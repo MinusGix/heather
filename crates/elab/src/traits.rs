@@ -350,6 +350,23 @@ impl Traits {
             && self.kinded.contains(name.rsplit("::").next().unwrap_or(name))
     }
 
+    /// Deterministic list of `(child_leaf, ancestor_leaf)` inheritance edges
+    /// for all committed classes, used to seed [`crate::demand_index::DemandIndex`]
+    /// so demand-first instance lookup knows external class hierarchies.
+    pub(crate) fn class_extends_edges(&self) -> Vec<(String, String)> {
+        let mut edges: std::collections::BTreeSet<(String, String)> = Default::default();
+        for (ckey, info) in &self.classes {
+            let child_leaf = ckey.rsplit("::").next().unwrap_or(ckey).to_string();
+            for anc in &info.ancestors {
+                let anc_leaf = anc.name.rsplit("::").next().unwrap_or(&anc.name).to_string();
+                if anc_leaf != child_leaf {
+                    edges.insert((child_leaf.clone(), anc_leaf));
+                }
+            }
+        }
+        edges.into_iter().collect()
+    }
+
     pub(crate) fn class(&self, key: &str) -> Option<&Rc<ClassInfo>> {
         self.classes.get(key)
     }
@@ -2427,6 +2444,28 @@ impl Classes<'_> {
     /// off `applied`'s spine — the type arguments lead it — and its own spine
     /// head is a global the current Ψ names. A written applied former
     /// resolves the way an instance head does at declaration.
+    /// Extract the canonical carrier head key from a solved type-code term
+    /// (`Nat`, inductive `GlobalTm`, or a lowered `record`/`TmSigma` tag).
+    pub(crate) fn carrier_key_of_code(&self, code: &Term) -> Option<String> {
+        let mut head = code;
+        while let Some((fun, _)) = crate::spelling::app_of(head) {
+            head = fun;
+        }
+        if matches!(head, Term::TmNat) {
+            return Some("Nat".to_string());
+        }
+        if let Term::GlobalTm { var, .. } = head {
+            let abs = self.global_abs_of(*var)?;
+            return self.names.global_name_at(abs as u32).map(str::to_string);
+        }
+        let ty = heather_kernel::term::Type::El {
+            level: heather_kernel::level::Level::Zero,
+            tm: Rc::new(code.clone()),
+        };
+        self.tag_of(&ty)
+            .map(|ind| crate::names::qkey(&ind.scope.module, &ind.name))
+    }
+
     pub(crate) fn solver_carrier_head(
         &self,
         written: &Ty,
@@ -2453,15 +2492,8 @@ impl Classes<'_> {
                 head = fun;
             }
             type_args.reverse();
-            let mut head = *type_args.get(position)?;
-            while let Some((fun, _)) = crate::spelling::app_of(head) {
-                head = fun;
-            }
-            let Term::GlobalTm { var, .. } = head else {
-                return None;
-            };
-            let abs = self.global_abs_of(*var)?;
-            return self.names.global_name_at(abs as u32).map(str::to_string);
+            let arg = *type_args.get(position)?;
+            return self.carrier_key_of_code(arg);
         }
         // A class over a type constructor (issues/higher-kinded-classes.md):
         // the carrier is a value parameter `{M: Type → Type}`, solved by now
@@ -2900,6 +2932,11 @@ impl Classes<'_> {
     }
 
     pub(crate) fn syntax_class(&self, key: &str) -> Option<(Rc<ClassInfo>, Rc<crate::inductive::Inductive>)> {
+        if self.traits.class(key).is_none()
+            && self.demand_with(|d, active, tac| d.check_closure_key(active, key, tac))
+        {
+            return None;
+        }
         let class = self.traits.class(key)?.clone();
         if class.params.len() != 1 || !class.valparams.is_empty() {
             return None;
@@ -3716,7 +3753,7 @@ impl ClassesMut<'_> {
 
 impl Elaborator {
     pub(crate) fn instance_visible_in_active_scope(&self, owner: &str, vis: Visibility) -> bool {
-        let scopes = self.scope.resolution_scopes.borrow();
+        let scopes = self.scope.ambient_scopes.borrow();
         let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
         self.names.instance_visible_in(scope, owner, vis)
     }
@@ -3726,7 +3763,7 @@ impl Elaborator {
         owner: &str,
         vis: Visibility,
     ) -> bool {
-        let scopes = self.scope.resolution_scopes.borrow();
+        let scopes = self.scope.ambient_scopes.borrow();
         let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
         self.names.designation_visible_in(scope, owner, vis)
     }
@@ -3737,14 +3774,14 @@ impl Elaborator {
         vis: Visibility,
         class_key: &str,
     ) -> bool {
-        let scopes = self.scope.resolution_scopes.borrow();
+        let scopes = self.scope.ambient_scopes.borrow();
         let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
         self.names
             .instance_visible_in_for_class(scope, owner, vis, class_key)
     }
 
     pub(crate) fn evidence_visible_in_active_scope(&self, owner: &str) -> bool {
-        let scopes = self.scope.resolution_scopes.borrow();
+        let scopes = self.scope.ambient_scopes.borrow();
         let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
         self.names.evidence_visible_in(scope, owner)
     }
@@ -3834,6 +3871,32 @@ impl Elaborator {
         match self.visible_designation_lookup(sym, fixity, head_key) {
             VisibleDesignation::One { op, .. } => Some(op),
             VisibleDesignation::None | VisibleDesignation::Ambiguous(_) => None,
+        }
+    }
+
+    /// Like [`Self::designated`], but for sites that actually consume the
+    /// designation (slot pinning, `T::Class(op)`, `ring`/`linarith` carrier
+    /// discovery): demands unloaded designations on a miss and records the
+    /// designation's owning module in `import_usage` on a hit.
+    pub(crate) fn designated_for_use(
+        &self,
+        sym: &str,
+        fixity: OpFixity,
+        head_key: &str,
+    ) -> Option<String> {
+        match self.visible_designation_lookup(sym, fixity, head_key) {
+            VisibleDesignation::One { op, owner } => {
+                self.record_import_designation(Some(&owner), sym, head_key, &op);
+                Some(op)
+            }
+            VisibleDesignation::None => {
+                let leaf = head_key.rsplit("::").next().unwrap_or(head_key);
+                let _ = self.demand_with(|d, active, tac| {
+                    d.check_designations(active, fixity, sym, Some(leaf), tac)
+                });
+                None
+            }
+            VisibleDesignation::Ambiguous(_) => None,
         }
     }
 }

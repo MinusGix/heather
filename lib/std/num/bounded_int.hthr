@@ -23,7 +23,6 @@ import logic;
 import bool;
 import nat;
 import int;
-import omega;
 import fin;
 import algebra;
 import morphism;

@@ -36,7 +36,7 @@ use heather_cache::module_image::ImageFreshness;
 use heather_cli::loader;
 use heather_elab::{function_ir_source, LintProfile};
 
-use crate::native::{load_prefix_and_modules, resolve_in, NativeDaemonCtx};
+use crate::native::{load_cyclic_modules, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 
 /// The modules the probes import besides the file's own: the encoders name
 /// these types' constructors.
@@ -146,12 +146,22 @@ fn eval_in(
     }
     let [source, term] = positional[..] else { return Err(USAGE.into()) };
     let source = resolve_in(cwd, Path::new(source));
-    let (sources, source_hashes, base_len) = match daemon {
+    let loaded_acyclic = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&source, &search, IMPORTS, Some(&mut scan)).map_err(|e| e.msg)?
+            loader::load_extra_then_cached(&source, &search, IMPORTS, Some(&mut scan))
         }
-        None => loader::load_extra_then_cached(&source, &search, IMPORTS, None).map_err(|e| e.msg)?,
+        None => loader::load_extra_then_cached(&source, &search, IMPORTS, None),
+    };
+    let (sources, source_hashes, base_len, cyclic_graph) = match loaded_acyclic {
+        Ok((s, h, b)) => (s, h, b, None),
+        Err(e) if e.code() == "load/import-cycle" => {
+            let (cg, h) = loader::load_extra_then_cyclic(&source, &search, IMPORTS)
+                .map_err(|e2| e2.msg)?;
+            let s = cg.graph.modules.clone();
+            (s, h, 0, Some(cg))
+        }
+        Err(e) => return Err(e.msg),
     };
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
@@ -196,18 +206,33 @@ fn eval_in(
         .map(|(m, &h)| (m.name.clone(), h))
         .collect();
 
-    let (mut elab, _session) = match load_prefix_and_modules(
-        daemon,
-        cache.as_deref(),
-        &cache_scope,
-        freshness,
-        kernel_workers,
-        gate,
-        &to_load,
-        &keys,
-        base_len,
-        err,
-    ) {
+    let loaded_elab = if let Some(cg) = &cyclic_graph {
+        load_cyclic_modules(
+            daemon,
+            cache.as_deref(),
+            freshness,
+            kernel_workers,
+            gate,
+            cg,
+            stdlib_dir.as_deref(),
+            err,
+        )
+    } else {
+        load_prefix_and_modules(
+            daemon,
+            cache.as_deref(),
+            &cache_scope,
+            freshness,
+            kernel_workers,
+            gate,
+            &to_load,
+            &keys,
+            base_len,
+            err,
+        )
+        .map(|(elab, _)| elab)
+    };
+    let mut elab = match loaded_elab {
         Ok(loaded) => {
             save(&verdicts, err);
             loaded

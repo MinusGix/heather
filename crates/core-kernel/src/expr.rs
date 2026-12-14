@@ -1,11 +1,11 @@
 //! Core syntax of `K0`: one Russell-style `Expr` sort for layer-free Heather.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
 
+use crate::hash::FastSet;
 use crate::subst::{lift, node_loose_bvars};
 
 /// Closed universe level. `Sort(l) : Sort(l + 1)`, non-cumulative.
@@ -49,20 +49,32 @@ impl PartialEq for Expr {
         if self.0.hash != other.0.hash {
             return false;
         }
-        let mut seen = HashSet::new();
-        expr_eq_dag(self, other, &mut seen)
+        let mut steps = 0u32;
+        let mut seen = None;
+        expr_eq_dag(self, other, &mut steps, &mut seen)
     }
 }
 
-fn expr_eq_dag(a: &Expr, b: &Expr, seen: &mut HashSet<(usize, usize)>) -> bool {
+fn expr_eq_dag(
+    a: &Expr,
+    b: &Expr,
+    steps: &mut u32,
+    seen: &mut Option<FastSet<(usize, usize)>>,
+) -> bool {
     if Rc::ptr_eq(&a.0, &b.0) {
         return true;
     }
     if a.0.hash != b.0.hash {
         return false;
     }
-    if !seen.insert((a.ptr_id(), b.ptr_id())) {
-        return true;
+    *steps = steps.saturating_add(1);
+    if *steps > 8 {
+        if !seen
+            .get_or_insert_with(FastSet::default)
+            .insert((a.ptr_id(), b.ptr_id()))
+        {
+            return true;
+        }
     }
     match (&**a, &**b) {
         (Node::Var(i), Node::Var(j)) => i == j,
@@ -78,7 +90,7 @@ fn expr_eq_dag(a: &Expr, b: &Expr, seen: &mut HashSet<(usize, usize)>) -> bool {
         | (Node::Snd(x1), Node::Snd(x2))
         | (Node::Succ(x1), Node::Succ(x2))
         | (Node::Squash(x1), Node::Squash(x2))
-        | (Node::UnsquashEmpty(x1), Node::UnsquashEmpty(x2)) => expr_eq_dag(x1, x2, seen),
+        | (Node::UnsquashEmpty(x1), Node::UnsquashEmpty(x2)) => expr_eq_dag(x1, x2, steps, seen),
         (Node::Pi(a1, b1), Node::Pi(a2, b2))
         | (Node::Lam(a1, b1), Node::Lam(a2, b2))
         | (Node::App(a1, b1), Node::App(a2, b2))
@@ -90,7 +102,7 @@ fn expr_eq_dag(a: &Expr, b: &Expr, seen: &mut HashSet<(usize, usize)>) -> bool {
         | (Node::ElimSEmpty(a1, b1), Node::ElimSEmpty(a2, b2))
         | (Node::MkSquash(a1, b1), Node::MkSquash(a2, b2))
         | (Node::W(a1, b1), Node::W(a2, b2)) => {
-            expr_eq_dag(a1, a2, seen) && expr_eq_dag(b1, b2, seen)
+            expr_eq_dag(a1, a2, steps, seen) && expr_eq_dag(b1, b2, steps, seen)
         }
         (Node::Inl(a1, b1, c1), Node::Inl(a2, b2, c2))
         | (Node::Inr(a1, b1, c1), Node::Inr(a2, b2, c2))
@@ -100,26 +112,28 @@ fn expr_eq_dag(a: &Expr, b: &Expr, seen: &mut HashSet<(usize, usize)>) -> bool {
         | (Node::ElimSquash(a1, b1, c1), Node::ElimSquash(a2, b2, c2))
         | (Node::ElimW(a1, b1, c1), Node::ElimW(a2, b2, c2))
         | (Node::ElimWf(a1, b1, c1), Node::ElimWf(a2, b2, c2)) => {
-            expr_eq_dag(a1, a2, seen) && expr_eq_dag(b1, b2, seen) && expr_eq_dag(c1, c2, seen)
+            expr_eq_dag(a1, a2, steps, seen)
+                && expr_eq_dag(b1, b2, steps, seen)
+                && expr_eq_dag(c1, c2, steps, seen)
         }
         (Node::Pair(a1, b1, c1, d1), Node::Pair(a2, b2, c2, d2))
         | (Node::Case(a1, b1, c1, d1), Node::Case(a2, b2, c2, d2))
         | (Node::ElimNat(a1, b1, c1, d1), Node::ElimNat(a2, b2, c2, d2))
         | (Node::Sup(a1, b1, c1, d1), Node::Sup(a2, b2, c2, d2)) => {
-            expr_eq_dag(a1, a2, seen)
-                && expr_eq_dag(b1, b2, seen)
-                && expr_eq_dag(c1, c2, seen)
-                && expr_eq_dag(d1, d2, seen)
+            expr_eq_dag(a1, a2, steps, seen)
+                && expr_eq_dag(b1, b2, steps, seen)
+                && expr_eq_dag(c1, c2, steps, seen)
+                && expr_eq_dag(d1, d2, steps, seen)
         }
         (Node::Wf(l1, a1, b1), Node::Wf(l2, a2, b2)) => {
-            l1 == l2 && expr_eq_dag(a1, a2, seen) && expr_eq_dag(b1, b2, seen)
+            l1 == l2 && expr_eq_dag(a1, a2, steps, seen) && expr_eq_dag(b1, b2, steps, seen)
         }
         (Node::Supf(l1, a1, b1, c1, d1), Node::Supf(l2, a2, b2, c2, d2)) => {
             l1 == l2
-                && expr_eq_dag(a1, a2, seen)
-                && expr_eq_dag(b1, b2, seen)
-                && expr_eq_dag(c1, c2, seen)
-                && expr_eq_dag(d1, d2, seen)
+                && expr_eq_dag(a1, a2, steps, seen)
+                && expr_eq_dag(b1, b2, steps, seen)
+                && expr_eq_dag(c1, c2, steps, seen)
+                && expr_eq_dag(d1, d2, steps, seen)
         }
         _ => false,
     }
@@ -295,6 +309,7 @@ pub struct Decl {
 #[derive(Clone, Default)]
 pub struct Env {
     slots: Vec<Option<Decl>>,
+    limit: usize,
     // Caches pin this token, so a new environment cannot reuse its identity.
     revision: Rc<()>,
 }
@@ -304,8 +319,40 @@ impl Env {
         Self::default()
     }
 
+    /// Construct a prefix view over `slots` exposing indices `0..limit.min(slots.len())`.
+    pub(crate) fn from_slots(slots: Vec<Option<Decl>>, limit: usize) -> Self {
+        let limit = limit.min(slots.len());
+        Self {
+            slots,
+            limit,
+            revision: Rc::new(()),
+        }
+    }
+
+    /// Retarget the visible prefix `0..limit` in O(1) without copying `slots`.
+    pub(crate) fn set_limit(&mut self, limit: usize) {
+        self.limit = limit.min(self.slots.len());
+        self.revision = Rc::new(());
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.limit.min(self.slots.len())
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub(crate) fn push(&mut self, decl: Option<Decl>) {
-        self.slots.push(decl);
+        if self.limit < self.slots.len() {
+            self.slots[self.limit] = decl;
+            self.limit += 1;
+        } else {
+            self.slots.push(decl);
+            self.limit = self.slots.len();
+        }
         self.revision = Rc::new(());
     }
 
@@ -319,7 +366,12 @@ impl Env {
     }
 
     pub fn get(&self, id: u32) -> Option<&Decl> {
-        self.slots.get(id as usize).and_then(|s| s.as_ref())
+        let i = id as usize;
+        if i < self.len() {
+            self.slots.get(i).and_then(|s| s.as_ref())
+        } else {
+            None
+        }
     }
 
     pub fn body(&self, id: u32) -> Option<&Expr> {

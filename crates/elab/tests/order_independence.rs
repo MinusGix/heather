@@ -354,3 +354,269 @@ fn step(fuel: Nat) -> Nat {
         "meaning-check mode must not report a false cycle: {errs2:?}"
     );
 }
+
+/// Regression for `lib/std/algebra/big_operator.hthr` + `ordered_field.hthr`:
+/// (1) demanding a parent class (`Base<Nat>`) must also demand a subclass
+///     instance (`instance Sub<Nat>`) that synthesizes `Base<Nat>`;
+/// (2) elaborating an explicit `instance Mid<Nat>` must NOT invert into its
+///     own subclass `instance Leaf<Nat>` while checking ancestors of `Mid`.
+#[test]
+fn subclass_instance_demand_synthesizes_parent_without_inverting_hierarchy() {
+    // Part 1: parent goal above a subclass instance that synthesizes Base<Nat>.
+    ok(r#"
+class Base<A> {
+    base_val: A,
+}
+class Sub<A> extends Base<A> {
+    sub_val: A,
+}
+fn use_base(b: Base<Nat> := infer) -> Nat { b.base_val }
+theorem check_synth(): use_base() = 7 { refl }
+instance Sub<Nat> {
+    base_val := 7,
+    sub_val := 9,
+}
+"#);
+
+    // Part 2: Mid extends Base; Leaf extends Mid; Base is NOT explicitly
+    // declared for Nat, so Mid synthesizes Base while Leaf inherits from Mid.
+    ok(r#"
+class Base<A> {
+    base_val: A,
+}
+class Mid<A> extends Base<A> {
+    mid_val: A,
+}
+class Leaf<A> extends Mid<A> {
+    leaf_val: A,
+}
+instance Mid<Nat> {
+    base_val := 1,
+    mid_val := 2,
+}
+instance Leaf<Nat> {
+    leaf_val := 3,
+}
+fn read_leaf(l: Leaf<Nat> := infer) -> Nat { l.mid_val }
+theorem check_leaf(): read_leaf() = 2 { refl }
+"#);
+}
+
+/// Regression for `lib/native/bytes_level/bytes_level.hthr`:
+/// a recursive type-owned method `Body::run` calling `inner.run(...)` via dot
+/// syntax must recognize its own `SelfRef` before probing bare `run`, so a
+/// later bare `fn run` that calls `Body::run` does not cause a false cycle.
+#[test]
+fn recursive_dot_method_does_not_demand_later_bare_fn_with_same_name() {
+    ok(r#"
+inductive Body {
+    Leaf(n: Nat),
+    Wrap(inner: Body),
+}
+
+inductive Prog {
+    MkProg(body: Body),
+}
+
+fn Body::run(self: Body) -> Nat {
+    match self {
+        Leaf(n) => n,
+        Wrap(inner) => inner.run(),
+    }
+}
+
+fn run(p: Prog) -> Nat {
+    match p {
+        MkProg(b) => b.run(),
+    }
+}
+
+theorem check_run(): run(MkProg(Wrap(Leaf(4)))) = 4 { refl }
+"#);
+}
+
+/// Regression for `lib/std/core/bool.hthr` + `lib/std/num/nat.hthr`:
+/// (1) a local constructor (`bool::False`) must not shadow an imported
+///     inductive type (`logic::False`) when kind-restricted demand lookup asks
+///     for `NameKind::Inductive`;
+/// (2) projecting a record field (`.mpr`) off a call to a forward-declared
+///     function whose return type is an unvisited record must demand the
+///     callee and record rather than falling through to bare method lookup.
+#[test]
+fn kind_filtered_demand_and_forward_record_field_projection() {
+    let modules = &[
+        (
+            "kf_logic",
+            r#"
+inductive False {}
+inductive True { Trivial }
+record BiImpl<P, Q> { mp: P -> Q, mpr: Q -> P }
+"#,
+        ),
+        (
+            "kf_client",
+            r#"
+import kf_logic;
+inductive Bit { False, True }
+
+fn Bit::as_prop(self b: Bit) -> Type {
+    match b {
+        False => False,
+        True => True,
+    }
+}
+
+theorem use_mpr(t: True): True {
+    id_bi().mpr(t)
+}
+
+theorem id_bi(): BiImpl<True, True> {
+    BiImpl(mp := λ x => x, mpr := λ x => x)
+}
+"#,
+        ),
+    ];
+    let mut e = crate::support::library(modules);
+    e.elab_module_source(
+        "kf_probe",
+        "import kf_logic;\nimport kf_client;\ntheorem check(): use_mpr(Trivial) = Trivial { refl }\n",
+    )
+    .unwrap_or_else(|err| panic!("kind-filtered demand + forward record field failed: {err}"));
+}
+
+/// Regression for recursive methods whose bare name matches a later top-level
+/// function (e.g. `bytes_level::Body::run` / `bytes_level::run` and
+/// `bytes_level_canonical::Body::run_canonical` / `run_canonical`). Over-applied
+/// recursive method calls (`self.run(k)(x)`), local-type method calls, and
+/// imported-type method calls must resolve to `cx.selfref` without demanding
+/// the same-named top-level function.
+#[test]
+fn recursive_method_does_not_demand_same_named_later_fn() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let def_mod = r#"
+inductive Body { Leaf(n: Nat), Seq(a: Body, b: Body) }
+
+fn Body::run(self b: Body) -> Nat -> Nat {
+    match b {
+        Leaf(n) => λ x => n,
+        Seq(a, c) => λ x => c.run(a.run(x)),
+    }
+}
+
+fn run(x: Nat, b: Body) -> Nat { b.run(x) }
+"#;
+    e.elab_module_source("rec_method_local", def_mod)
+        .unwrap_or_else(|err| panic!("local recursive method with same-named fn failed: {err}"));
+
+    let imp_mod = r#"
+import rec_method_local;
+
+fn Body::run_imp(self b: Body) -> Nat -> Nat {
+    match b {
+        Leaf(n) => λ x => n,
+        Seq(a, c) => λ x => c.run_imp(a.run_imp(x)),
+    }
+}
+
+fn run_imp(x: Nat, b: Body) -> Nat { b.run_imp(x) }
+"#;
+    e.elab_module_source("rec_method_imported", imp_mod)
+        .unwrap_or_else(|err| panic!("imported recursive method with same-named fn failed: {err}"));
+}
+
+/// Regression for `lib/std/text/string.hthr`:
+/// resolving a class goal at a `record` carrier (`MyDec<MyChar>`) must extract
+/// the carrier head from the record's type code (`TmSigma` tag) rather than
+/// falling back to `carrier = None` and spuriously demanding `instance MyDec<MyStr>`
+/// while `str_dec` is on the demand stack.
+#[test]
+fn record_carrier_instance_demand_does_not_cycle_with_same_module_instance() {
+    let modules = &[
+        (
+            "rc_char",
+            r#"
+class MyDec<A> { tag_num: A -> Nat }
+record MyChar { code: Nat }
+instance MyDec<MyChar> { tag_num := λ c => c.code }
+fn run_dec<A: MyDec>(x: A) -> Nat { A.tag_num(x) }
+"#,
+        ),
+        (
+            "rc_str",
+            r#"
+import rc_char;
+record MyStr { ch: MyChar }
+fn str_dec(s: MyStr) -> Nat { run_dec(s.ch) }
+instance MyDec<MyStr> { tag_num := str_dec }
+"#,
+        ),
+    ];
+    let mut e = crate::support::library(modules);
+    e.elab_module_source(
+        "rc_probe",
+        "import rc_char;\nimport rc_str;\ntheorem ok(): run_dec(MyStr(ch := MyChar(code := 5))) = 5 { refl }\n",
+    )
+    .unwrap_or_else(|err| panic!("record carrier instance demand failed: {err}"));
+}
+
+/// Regression for `lib/std/num/int.hthr` (`CommMonoid<Int>` / `Group<Int>`) and
+/// `lib/std/algebra/ordered_field.hthr`:
+/// (1) single-file `DemandIndex` must seed external committed class hierarchies
+///     so demanding `SibB<Nat>` finds earlier sibling `SibA<Nat>` synthesizing
+///     their shared `Base<Nat>` ancestor;
+/// (2) `SibA<Nat>` elaborating first must NOT invert into later same-module
+///     sibling `SibB<Nat>`.
+#[test]
+fn sibling_subclass_instances_seed_external_hierarchy_without_inverting() {
+    let ext_alg = r#"
+class Base<A> { base_v: A }
+class SibA<A> extends Base<A> { a_v: A }
+class SibB<A> extends Base<A> { b_v: A }
+fn read_sib_b<A: SibB>() -> A { A.base_v }
+"#;
+    // Case 1: SibB demanded first (by theorem above both instances) must demand
+    // earlier SibA (synthesizing Base), which in turn must NOT invert into SibB.
+    let client1 = r#"
+import ext_alg;
+theorem use_b(): read_sib_b<Nat>() = 1 { refl }
+instance SibA<Nat> { base_v := 1, a_v := 2 }
+instance SibB<Nat> { b_v := 3 }
+"#;
+    // Case 2: normal top-to-bottom order (SibA runs first, must not invert into SibB).
+    let client2 = r#"
+import ext_alg;
+instance SibA<Nat> { base_v := 1, a_v := 2 }
+instance SibB<Nat> { b_v := 3 }
+theorem use_b2(): read_sib_b<Nat>() = 1 { refl }
+"#;
+    let mut e = crate::support::library(&[("ext_alg", ext_alg)]);
+    e.elab_module_source("sib_client1", client1)
+        .unwrap_or_else(|err| panic!("sibling subclass client1 failed: {err}"));
+    let mut e2 = crate::support::library(&[("ext_alg", ext_alg)]);
+    e2.elab_module_source("sib_client2", client2)
+        .unwrap_or_else(|err| panic!("sibling subclass client2 failed: {err}"));
+}
+
+/// Regression for `issues/cache-replay-bind-tac-instance-missing.md`:
+/// post-commit `register_w_canon` / `register_gen_defs` must keep demand active
+/// so a tier-2 W-encoded inductive (like `Tac<A>`) demanded before its field
+/// types (`Req`, `Resp`) rolls back, materializes those dependencies, and
+/// registers `D#canon` so higher-kinded `Bind<D>` (`let g <- …;`) resolves.
+#[test]
+fn tier2_bind_carrier_demands_field_deps_for_w_canon() {
+    let src = r#"
+fn f() -> FwdTac<Nat> { let g <- fgoal(); fpure(g) }
+inductive FwdTac<A> { FPure(a: A), FAsk(r: FwdReq, k: FwdResp(r) -> FwdTac<A>) }
+inductive FwdReq { FGo }
+fn FwdResp(r: FwdReq) -> Type { match r { FGo => Nat } }
+fn fpure<A>(a: A) -> FwdTac<A> { FPure(a) }
+fn fgoal() -> FwdTac<Nat> { FAsk(FGo, λ x => FPure(x)) }
+fn FwdTac::bind<A, B>(self t: FwdTac<A>, k: A -> FwdTac<B>) -> FwdTac<B> {
+    match t { FPure(a) => k(a), FAsk(r, cont) => FAsk(r, λ x => cont(x).bind(k)) }
+}
+instance Bind<FwdTac> { bind := FwdTac::bind }
+"#;
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("fwd_tac", src)
+        .unwrap_or_else(|err| panic!("forward-referenced tier-2 Bind carrier failed: {err}"));
+}

@@ -680,15 +680,24 @@ struct PendingDecl {
 /// Restores the temporary name-resolution environment after re-lowering
 /// stored surface syntax.
 pub(crate) struct ResolutionScope<'a> {
-    stack: &'a RefCell<Vec<Rc<names::Scope>>>,
+    stack: Option<&'a RefCell<Vec<Rc<names::Scope>>>>,
+    ambient: Option<&'a RefCell<Vec<Rc<names::Scope>>>>,
 }
 
 impl Drop for ResolutionScope<'_> {
     fn drop(&mut self) {
-        self.stack
-            .borrow_mut()
-            .pop()
-            .expect("a resolution scope was installed");
+        if let Some(stack) = self.stack {
+            stack
+                .borrow_mut()
+                .pop()
+                .expect("a resolution scope was installed");
+        }
+        if let Some(ambient) = self.ambient {
+            ambient
+                .borrow_mut()
+                .pop()
+                .expect("an ambient scope was installed");
+        }
     }
 }
 
@@ -773,6 +782,64 @@ impl CommittedWorld {
         }
     }
 }
+
+/// An O(1) read-only `Send + Sync` fork of an [`Elaborator`]'s committed world
+/// and runtime policy, used by wave-parallel cyclic SCC workers to elaborate
+/// independent SCCs concurrently and replay their outcomes back onto the main
+/// elaborator via [`Elaborator::replay_scc_from_prefix`].
+pub struct ParallelWorldFork {
+    committed: Rc<CommittedWorld>,
+    base_psi_len: usize,
+    fuel: u64,
+    meaning_check: bool,
+    tactics_on_kernel: bool,
+    native_tactics: HashMap<String, fn() -> Box<dyn host::NativeTactic>>,
+    gate: Option<Arc<dyn gate::KernelGate>>,
+    keep_export_proofs: bool,
+}
+
+impl ParallelWorldFork {
+    /// The Ψ length at the instant this fork was taken.
+    pub fn base_psi_len(&self) -> usize {
+        self.base_psi_len
+    }
+
+    /// Materialize a fresh worker [`Elaborator`] on the current thread.
+    pub fn into_elaborator(
+        self,
+        kernel_workers: usize,
+        theorem_workers: usize,
+        review_lints: bool,
+    ) -> Elaborator {
+        let mut policy = Policy::new();
+        policy.gate = self.gate;
+        policy.fuel = self.fuel;
+        policy.review_lints = review_lints;
+        policy.meaning_check = self.meaning_check;
+        policy.tactics_on_kernel = self.tactics_on_kernel;
+        *policy.native_tactics.borrow_mut() = self.native_tactics;
+
+        let mut elab = Elaborator {
+            committed: self.committed,
+            pass: ModulePass::new(),
+            attempt: DeclAttempt::default(),
+            scope: DynamicScope::default(),
+            policy,
+            memos: Memos::default(),
+        };
+        elab.set_kernel_workers(kernel_workers);
+        elab.set_theorem_workers(theorem_workers);
+        if self.keep_export_proofs {
+            elab.pass.export_proofs.get_or_insert_with(Default::default);
+        }
+        elab
+    }
+}
+
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<ParallelWorldFork>();
+};
 
 /// An elaboration session. Its fields are grouped by lifetime, and each group
 /// has one clone rule and one rollback rule (`lifetimes.rs` has the table): a
@@ -1521,6 +1588,9 @@ impl recursion::SelfCallElab for Elaborator {
     }
 
     fn self_call_application_params(&self, name: &str) -> Rc<Vec<ParamMeta>> {
+        // The declaration under construction is not committed as a global yet;
+        // pause demand so probing parameter metadata never demands an unrelated
+        // forward declaration.
         let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         Callables(self).params_of(name)
     }
@@ -2270,6 +2340,27 @@ impl Elaborator {
     /// The installed kernel gate oracle, if any.
     pub fn gate(&self) -> Option<Arc<dyn gate::KernelGate>> {
         self.policy.gate.clone()
+    }
+
+    /// Capture an O(1) read-only `Send + Sync` fork of the committed semantic
+    /// world and runtime policy so a worker thread can elaborate an independent
+    /// SCC concurrently and replay its [`decl_record::CyclicElabOutcome`] back
+    /// onto `self` via [`Self::replay_scc_from_prefix`].
+    pub fn fork_world(&self) -> ParallelWorldFork {
+        ParallelWorldFork {
+            committed: Rc::clone(&self.committed),
+            base_psi_len: self.psi.bindings.len(),
+            fuel: self.policy.fuel,
+            meaning_check: self.policy.meaning_check,
+            tactics_on_kernel: self.policy.tactics_on_kernel,
+            native_tactics: self.policy.native_tactics.borrow().clone(),
+            gate: self
+                .policy
+                .gate
+                .as_ref()
+                .map(|g| g.fork_for_worker().unwrap_or_else(|| Arc::clone(g))),
+            keep_export_proofs: self.pass.export_proofs.is_some(),
+        }
     }
 
     /// How many kernel worker threads a module's proof obligations are checked
@@ -3091,8 +3182,13 @@ impl Elaborator {
     ) -> Result<T, String> {
         let scope = self.names.module_scope(module)
             .ok_or_else(|| format!("unknown checked module `{module}`"))?;
-        self.scope.resolution_scopes.borrow_mut().push(Rc::new(scope.clone()));
-        let _guard = ResolutionScope { stack: &self.scope.resolution_scopes };
+        let rc = Rc::new(scope.clone());
+        self.scope.resolution_scopes.borrow_mut().push(Rc::clone(&rc));
+        self.scope.ambient_scopes.borrow_mut().push(rc);
+        let _guard = ResolutionScope {
+            stack: Some(&self.scope.resolution_scopes),
+            ambient: Some(&self.scope.ambient_scopes),
+        };
         Ok(read(self))
     }
 
@@ -3101,12 +3197,26 @@ impl Elaborator {
     /// (issues/tactic-only-imports.md), restored when the guard drops.
     /// `None` where the scope has none.
     pub(crate) fn tactic_scope(&self) -> Option<ResolutionScope<'_>> {
-        let scope = {
+        let lex_scope = {
             let scopes = self.scope.resolution_scopes.borrow();
-            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()?
+            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()
         };
-        self.scope.resolution_scopes.borrow_mut().push(Rc::new(scope));
-        Some(ResolutionScope { stack: &self.scope.resolution_scopes })
+        let amb_scope = {
+            let scopes = self.scope.ambient_scopes.borrow();
+            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()
+        };
+        if lex_scope.is_none() && amb_scope.is_none() {
+            return None;
+        }
+        let stack = lex_scope.map(|s| {
+            self.scope.resolution_scopes.borrow_mut().push(Rc::new(s));
+            &self.scope.resolution_scopes
+        });
+        let ambient = amb_scope.map(|s| {
+            self.scope.ambient_scopes.borrow_mut().push(Rc::new(s));
+            &self.scope.ambient_scopes
+        });
+        Some(ResolutionScope { stack, ambient })
     }
 
     /// Install the declaration scope for one read of stored inductive syntax.
@@ -3116,7 +3226,8 @@ impl Elaborator {
             .borrow_mut()
             .push(Rc::clone(&ind.scope));
         ResolutionScope {
-            stack: &self.scope.resolution_scopes,
+            stack: Some(&self.scope.resolution_scopes),
+            ambient: None,
         }
     }
 
@@ -3179,7 +3290,7 @@ impl Elaborator {
     /// gets overridden when ambiguity is the real reason.
     fn name_miss(&self, name: &str, fallback: impl Into<String>, span: Span) -> ElabError {
         let res = self.resolve_name(name);
-        if matches!(res, NameRes::NotFound) && !crate::counterexample::Speculation::is_active() {
+        if matches!(res, NameRes::NotFound | NameRes::NoSuchQualifier(_)) {
             self.demand_with(|d, active, tac| d.check_generators(active, name, tac));
         }
         let mut msg = miss_msg(&res, name, fallback.into())
@@ -3706,6 +3817,35 @@ impl Elaborator {
         f(d, active, in_tactic_scope)
     }
 
+    /// Like [`Self::demand_with`], using the active **ambient** registry scope
+    /// (`ambient_scopes`, falling back to `self.names.module()`) rather than a
+    /// lexical-hygiene overlay from a stored default.
+    #[inline]
+    pub(crate) fn demand_with_ambient(
+        &self,
+        f: impl FnOnce(&crate::demand::DemandContext, &str, bool) -> bool,
+    ) -> bool {
+        let Some(d) = &self.pass.demand else {
+            return false;
+        };
+        if d.is_paused() {
+            return false;
+        }
+        let scopes = self.scope.ambient_scopes.borrow();
+        let (active, in_tactic_scope) = match scopes.last() {
+            Some(s) => {
+                let is_tactic = s.tactics.is_empty()
+                    && self
+                        .names
+                        .module_scope(&s.module)
+                        .is_some_and(|ms| !ms.tactics.is_empty());
+                (s.module.as_str(), is_tactic)
+            }
+            None => (self.names.module(), false),
+        };
+        f(d, active, in_tactic_scope)
+    }
+
     /// Temporarily pause demand recording during speculative checks that have
     /// an existing direct reading.
     pub(crate) fn pause_demand(&self) -> Option<crate::demand::DemandPause<'_>> {
@@ -3791,12 +3931,12 @@ impl Elaborator {
     fn shadowed(&self, cx: &Cx, name: &str) -> bool {
         cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.lookup_global(name).is_some()
-            // The declaration's own name. It is not in `globals` until it is
-            // checked, so without this a `fn map` could not recurse: its
-            // self-call took the built-in vector-`map` path instead
-            // (found writing docs/language/surface-polymorphism.md §9's headline test).
+            // The declaration's own name: checked before `lookup_global` so a
+            // recursive self-call inside `Body::run_canonical` never demands an
+            // unrelated later top-level `run_canonical` (which would form a
+            // spurious demand cycle).
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.lookup_global(name).is_some()
     }
 
     /// Whether a written `refl` is a binding rather than the built-in form:

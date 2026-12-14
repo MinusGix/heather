@@ -47,9 +47,6 @@ import bitvec;
 import bitvec_rotate;
 import bitvec_div;
 import bitvec_count;
-import span_set;
-import store;
-import atom;
 import steps;
 import shape;
 

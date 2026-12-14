@@ -1628,6 +1628,10 @@ fn int_value(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Option<Z> {
     let head = oracle.bounded(ATOM_COMPUTATION_STEPS).whnf_term(&cx.gamma, tm).ok()?;
     let (of_nat, payload) = int_ctor_payload(elab, &head)?;
     let n = Z::try_from(oracle.nat_value(&cx.gamma, payload, ATOM_COMPUTATION_STEPS)?).ok()?;
+    if !EVAL_LARGE_POWERS.with(|c| c.get()) && n > SMALL_POWER_VALUE {
+        SAW_LARGE_POWER.with(|c| c.set(true));
+        return None;
+    }
     if of_nat { Some(n) } else { n.checked_add(1)?.checked_neg() }
 }
 
@@ -1876,6 +1880,19 @@ fn field_as_put_within(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, depth: u32) ->
 /// The most kernel steps a closed power may cost to be read as its value.
 const POWER_EVALUATION_STEPS: Z = 4096;
 
+/// Maximum value of `Nat::pow(a, b)` evaluated eagerly during the first
+/// (symbolic) Omega pass. Larger closed powers (e.g. `2^31`, `2^32`, `2^47`,
+/// `2^64`) stay symbolic atoms first so certificates remain `K0`-checkable
+/// without unary `Nat::pow` reduction; if the symbolic pass cannot refute the
+/// goal, `reconstruct` retries with `EVAL_LARGE_POWERS = true`.
+const SMALL_POWER_VALUE: Z = 4096;
+const SMALL_WORD_RANGE_WIDTH: u32 = 12;
+
+thread_local! {
+    static EVAL_LARGE_POWERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SAW_LARGE_POWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The value of `pow(a, b)` at literal `a` and `b`, which is how a word's
 /// bound is written (`pow(2, 64)`). The certificate states the value and the
 /// kernel checks it by evaluation: `b` steps of the exponent, each a
@@ -1893,7 +1910,12 @@ fn closed_power(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Option<Z> {
     if base.checked_add(1)?.checked_mul(exponent)? > POWER_EVALUATION_STEPS {
         return None;
     }
-    base.checked_pow(u32::try_from(exponent).ok()?)
+    let value = base.checked_pow(u32::try_from(exponent).ok()?)?;
+    if !EVAL_LARGE_POWERS.with(|c| c.get()) && value > SMALL_POWER_VALUE {
+        SAW_LARGE_POWER.with(|c| c.set(true));
+        return None;
+    }
+    Some(value)
 }
 
 fn nat_affine_syntax(
@@ -2133,7 +2155,11 @@ fn nat_affine_syntax_within(
         match elab.goal_oracle().nat_value_within(&cx.gamma, tm, steps) {
             Ok(Some(value)) => {
                 let value = Z::from(value);
-                return Ok(AffineSyntax::Const { value });
+                if !EVAL_LARGE_POWERS.with(|c| c.get()) && value > SMALL_POWER_VALUE {
+                    SAW_LARGE_POWER.with(|c| c.set(true));
+                } else {
+                    return Ok(AffineSyntax::Const { value });
+                }
             }
             Ok(None) => {}
             Err(()) => stopped(format!("`{}` did not compute within {steps} steps", elab.display_rough_term(cx, tm, &[]))),
@@ -2148,7 +2174,12 @@ fn nat_affine_syntax_within(
             | Term::Lam { .. }
     ) && let Some(value) = elab.goal_oracle().nat_value(&cx.gamma, tm, ATOM_COMPUTATION_STEPS)
     {
-        return Ok(AffineSyntax::Const { value: Z::from(value) });
+        let value = Z::from(value);
+        if !EVAL_LARGE_POWERS.with(|c| c.get()) && value > SMALL_POWER_VALUE {
+            SAW_LARGE_POWER.with(|c| c.set(true));
+        } else {
+            return Ok(AffineSyntax::Const { value });
+        }
     }
     // The atom fallback (docs/tactics/omega-measure-reduction-design.md §2): before a
     // measure at a constructor pattern becomes an opaque atom, ask whether
@@ -3686,7 +3717,15 @@ fn word_ranges(elab: &Elaborator, _cx: &Cx, atoms: &AtomTable<ReflectedAtom>) ->
         let Some(args) = named_args(elab, &entry.term, "bitvec::BitVec::toNat") else { continue };
         let [width, word] = args.as_slice() else { continue };
         let Some(width) = term_nat_value(width) else { continue };
-        let Some(top) = u32::try_from(width).ok().filter(|w| *w <= WORD_RANGE_WIDTH).and_then(|w| 2i128.checked_pow(w)) else {
+        let eval_large = EVAL_LARGE_POWERS.with(|c| c.get());
+        if !eval_large
+            && u32::try_from(width).ok().is_some_and(|w| w > SMALL_WORD_RANGE_WIDTH && w <= WORD_RANGE_WIDTH)
+        {
+            SAW_LARGE_POWER.with(|c| c.set(true));
+            continue;
+        }
+        let max_width = if eval_large { WORD_RANGE_WIDTH } else { SMALL_WORD_RANGE_WIDTH };
+        let Some(top) = u32::try_from(width).ok().filter(|w| *w <= max_width).and_then(|w| 2i128.checked_pow(w)) else {
             continue;
         };
         out.push(WordRange {
@@ -6852,6 +6891,43 @@ pub(crate) fn reconstruct(
         ));
     }
 
+    let prev_eval = EVAL_LARGE_POWERS.with(|c| c.replace(false));
+    let prev_saw = SAW_LARGE_POWER.with(|c| c.replace(false));
+    let first = reconstruct_false(
+        elab,
+        cx,
+        allow_disequality_split,
+        allow_connective_split,
+        allow_cutsat,
+    );
+    let saw_large = SAW_LARGE_POWER.with(|c| c.get());
+    let res = match first {
+        Ok(cert) => Ok(cert),
+        Err(ref e) if e == crate::omega_term::OMEGA_ATOMS_RESTART => first,
+        Err(_) if saw_large && !prev_eval => {
+            EVAL_LARGE_POWERS.with(|c| c.set(true));
+            reconstruct_false(
+                elab,
+                cx,
+                allow_disequality_split,
+                allow_connective_split,
+                allow_cutsat,
+            )
+        }
+        Err(e) => Err(e),
+    };
+    EVAL_LARGE_POWERS.with(|c| c.set(prev_eval));
+    SAW_LARGE_POWER.with(|c| c.set(prev_saw || saw_large));
+    res
+}
+
+fn reconstruct_false(
+    elab: &Elaborator,
+    cx: &Cx,
+    allow_disequality_split: bool,
+    allow_connective_split: bool,
+    allow_cutsat: bool,
+) -> Result<Certificate, String> {
     take_stopped();
     let all_facts = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
         local_fact_entries_with(elab, cx, false)

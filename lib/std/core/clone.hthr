@@ -43,9 +43,7 @@
 // are affine by default and a leak is never unsound, so there is no
 // operation whose meaning a class would fix and no law to state. A
 // capability that must not be dropped says so in its type, not here.
-import logic;
 import bool;
-import nat;
 import list;
 import option;
 import pair;

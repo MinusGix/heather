@@ -24,7 +24,6 @@ import nat;
 import int;
 import omega;
 import ring;
-import relation;
 import relation_props;
 import algebra;
 import algebra_rel;

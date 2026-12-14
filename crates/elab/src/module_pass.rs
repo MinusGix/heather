@@ -32,6 +32,67 @@ pub(crate) enum DemandTargets<'a> {
     Items(&'a [(usize, usize)]),
 }
 
+/// Snapshot captured immediately before a module/SCC Phase A item loop when
+/// Stage 3 parallel leaf theorem deferral is enabled, allowing Phase C to roll
+/// back and run a per-theorem serial retry pass reusing verified Phase B proofs.
+struct RetryRollbackState {
+    pass_cp: crate::session::ModulePassCheckpoint,
+    base_psi_len: usize,
+    info_len: usize,
+    emission_len: usize,
+    container_decls: Vec<(String, bool, usize)>,
+    unfold_refusals: HashMap<String, String>,
+    recursions: HashMap<String, (heather_kernel::rc::Rc<Decl>, crate::branch_equations::Recursion)>,
+    slice_plan: Option<crate::module_delta::SlicePlan>,
+    deferred_unseals_len: usize,
+    deferred_glued_len: usize,
+}
+
+impl RetryRollbackState {
+    fn capture(elab: &Elaborator) -> Self {
+        let (deferred_unseals_len, deferred_glued_len) = elab
+            .pass
+            .module_journal
+            .borrow()
+            .as_ref()
+            .map_or((0, 0), |j| (j.deferred_unseals.len(), j.deferred_glued.len()));
+        Self {
+            pass_cp: elab.module_pass_checkpoint(),
+            base_psi_len: elab.psi.bindings.len(),
+            info_len: elab.policy.info.as_ref().map_or(0, |v| v.borrow().len()),
+            emission_len: elab
+                .policy
+                .emission_findings
+                .as_ref()
+                .map_or(0, |v| v.borrow().len()),
+            container_decls: elab.pass.container_decls.borrow().clone(),
+            unfold_refusals: elab.pass.unfold_refusals.borrow().clone(),
+            recursions: elab.pass.recursions.borrow().clone(),
+            slice_plan: elab.pass.slice_plan.clone(),
+            deferred_unseals_len,
+            deferred_glued_len,
+        }
+    }
+
+    fn restore(self, elab: &mut Elaborator) {
+        elab.restore_demand_attempt(self.pass_cp);
+        if let Some(info) = elab.policy.info.as_ref() {
+            info.borrow_mut().truncate(self.info_len);
+        }
+        if let Some(em) = elab.policy.emission_findings.as_ref() {
+            em.borrow_mut().truncate(self.emission_len);
+        }
+        *elab.pass.container_decls.borrow_mut() = self.container_decls;
+        *elab.pass.unfold_refusals.borrow_mut() = self.unfold_refusals;
+        *elab.pass.recursions.borrow_mut() = self.recursions;
+        elab.pass.slice_plan = self.slice_plan;
+        if let Some(journal) = elab.pass.module_journal.borrow_mut().as_mut() {
+            journal.deferred_unseals.truncate(self.deferred_unseals_len);
+            journal.deferred_glued.truncate(self.deferred_glued_len);
+        }
+    }
+}
+
 /// A module pass's part of the elaborator: entering a module and elaborating its items in order.
 pub(crate) struct ModulePassMut<'e>(pub(crate) &'e mut Elaborator);
 
@@ -308,7 +369,13 @@ impl ModulePassMut<'_> {
         self.enter_module(module, &file, src)?;
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
-        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
+        let retry_cp = crate::parallel_theorems::can_defer_leaf_theorems(self)
+            .then(|| RetryRollbackState::capture(self));
+        let mut old_item_psi: Option<HashMap<(usize, usize), (usize, usize)>> =
+            retry_cp.as_ref().map(|_| HashMap::new());
+        let ext_extends = self.traits.class_extends_edges();
+        let demand_ctx =
+            crate::demand::DemandContext::for_file_with_extends(module, &file, &ext_extends);
         let prev_demand = self.pass.demand.replace(heather_kernel::rc::Rc::clone(&demand_ctx));
         let mut out_of_order = false;
         let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
@@ -324,6 +391,8 @@ impl ModulePassMut<'_> {
                 &demand_ctx,
                 &mut out_of_order,
                 &mut deferred_leaves,
+                &mut old_item_psi,
+                None,
                 deferred_failed,
             ) {
                 loop_res = Err(e);
@@ -358,30 +427,103 @@ impl ModulePassMut<'_> {
                 &cfg,
                 self.theorem_workers(),
             );
-            drop(frozen_world);
+            let mut first_failed: Option<(&crate::parallel_theorems::DeferredLeafTheorem, &crate::parallel_theorems::LeafTheoremStatus)> = None;
+            let mut any_fallback = false;
             for (job, outcome) in deferred_leaves.iter().zip(&outcomes) {
                 match &outcome.status {
-                    crate::parallel_theorems::LeafTheoremStatus::Ok { .. } => {}
-                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
-                        let _ = self.join_kernel_gate();
-                        *deferred_failed = true;
-                        return Err(e.clone());
+                    crate::parallel_theorems::LeafTheoremStatus::Ok(_) => {}
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback(_) => {
+                        any_fallback = true;
                     }
-                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback => {
-                        let _ = self.join_kernel_gate();
-                        *deferred_failed = true;
-                        return err("internal: replaying deferred leaf theorem serially", job.span);
-                    }
-                    crate::parallel_theorems::LeafTheoremStatus::Panicked => {
-                        let _ = self.join_kernel_gate();
-                        *deferred_failed = true;
-                        return err(
-                            format!("internal: leaf theorem worker panicked while checking `{}`", job.name),
-                            job.span,
-                        );
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(_)
+                    | crate::parallel_theorems::LeafTheoremStatus::Panicked => {
+                        if first_failed.is_none() {
+                            first_failed = Some((job, &outcome.status));
+                        }
                     }
                 }
             }
+            if let Some((job, status)) = first_failed {
+                drop(frozen_world);
+                let _ = self.join_kernel_gate();
+                *deferred_failed = true;
+                return match status {
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => Err(e.clone()),
+                    crate::parallel_theorems::LeafTheoremStatus::Panicked => err(
+                        format!("internal: leaf theorem worker panicked while checking `{}`", job.name),
+                        job.span,
+                    ),
+                    _ => unreachable!(),
+                };
+            }
+            if any_fallback {
+                if let Some(e) = self.join_kernel_gate() {
+                    drop(frozen_world);
+                    *deferred_failed = true;
+                    return Err(e);
+                }
+                let Some(cp) = retry_cp else {
+                    drop(frozen_world);
+                    *deferred_failed = true;
+                    return err(
+                        "internal: replaying deferred leaf theorem serially",
+                        deferred_leaves[0].span,
+                    );
+                };
+                let base_psi_len = cp.base_psi_len;
+                let mut retry_plan = crate::parallel_theorems::RetryPlan::new(
+                    frozen_world,
+                    old_item_psi.unwrap_or_default(),
+                    base_psi_len,
+                    deferred_leaves,
+                    outcomes,
+                );
+                cp.restore(self);
+                let prev_thm = self.pass.theorem_workers;
+                self.pass.theorem_workers = 1;
+                let prev_kw = self.pass.kernel_pool.swap_width(1);
+                self.pass.kernel_replay.arm();
+                let retry_demand = crate::demand::DemandContext::for_file_with_extends(
+                    module,
+                    &file,
+                    &ext_extends,
+                );
+                let retry_prev_demand = self
+                    .pass
+                    .demand
+                    .replace(heather_kernel::rc::Rc::clone(&retry_demand));
+                let mut retry_out_of_order = false;
+                let mut no_deferred = Vec::new();
+                let mut no_old_psi = None;
+                let mut retry_res = Ok(());
+                for idx in 0..file.items.len() {
+                    if let Err(e) = self.elab_item_demand(
+                        module,
+                        &file,
+                        src,
+                        idx,
+                        &plan,
+                        &lint_source,
+                        &retry_demand,
+                        &mut retry_out_of_order,
+                        &mut no_deferred,
+                        &mut no_old_psi,
+                        Some(&mut retry_plan),
+                        deferred_failed,
+                    ) {
+                        retry_res = Err(e);
+                        break;
+                    }
+                }
+                self.pass.demand = retry_prev_demand;
+                self.pass.container_decls.borrow_mut().clear();
+                self.pass.kernel_replay.finish();
+                self.pass.kernel_pool.swap_width(prev_kw);
+                self.pass.theorem_workers = prev_thm;
+                return retry_res;
+            }
+            drop(frozen_world);
+            drop(retry_cp);
             if loop_res.is_ok() {
                 crate::parallel_theorems::commit_single_file_outcomes(
                     self,
@@ -418,6 +560,8 @@ impl ModulePassMut<'_> {
         demand_ctx: &crate::demand::DemandContext,
         out_of_order: &mut bool,
         deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
+        old_item_psi: &mut Option<HashMap<(usize, usize), (usize, usize)>>,
+        mut retry_plan: Option<&mut crate::parallel_theorems::RetryPlan>,
         deferred_failed: &mut bool,
     ) -> R<()> {
         use crate::demand::{DemandNeed, ItemStatus};
@@ -500,6 +644,7 @@ impl ModulePassMut<'_> {
         // Fast path: when items have elaborated in source order so far,
         // replay cached declaration slices identically to the serial loop.
         if !*out_of_order && !forced {
+            let psi_before = self.psi.bindings.len();
             let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
             let gluing = heather_kernel::withheld::Recording::start();
@@ -518,6 +663,13 @@ impl ModulePassMut<'_> {
                         unsealing.finish(),
                         gluing.finish(),
                     );
+                }
+                let psi_after = self.psi.bindings.len();
+                if let Some(map) = old_item_psi.as_mut() {
+                    map.insert((0, rep), (psi_before, psi_after));
+                }
+                if let Some(retry) = retry_plan.as_deref_mut() {
+                    retry.record_item_committed(self, 0, rep, psi_before, psi_after);
                 }
                 demand_ctx.mark_committed(&members);
                 return Ok(());
@@ -544,6 +696,7 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
+            self.pass.import_usage.borrow_mut().reset();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -562,6 +715,7 @@ impl ModulePassMut<'_> {
             if let Some(metrics) = &self.policy.value_metrics {
                 metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
             }
+            let psi_before_item = self.psi.bindings.len();
             let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
             // Every sealed proof the item opens, here or in its kernel
             // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
@@ -569,6 +723,41 @@ impl ModulePassMut<'_> {
             let gluing = heather_kernel::withheld::Recording::start();
             let warn_mark = self.pass.warnings.borrow().len();
             let omega_mark = self.pass.omega_reports.borrow().len();
+            if let Some(retry) = retry_plan.as_deref_mut()
+                && let Item::Decl(decl) = item
+                && retry.has_preproved(0, rep)
+            {
+                self.pass.container_at.set(rep);
+                if let Some((warns, mut mapped_unsealed, mut mapped_glued)) =
+                    retry.try_commit_preproved_leaf(self, 0, rep, item, decl, demand_ctx)
+                {
+                    #[cfg(feature = "value-metrics")]
+                    if let Some(metrics) = &self.policy.value_metrics {
+                        metrics.set_current_item(None);
+                    }
+                    drop(_item_scope);
+                    self.pass.warnings.borrow_mut().extend(warns);
+                    mapped_unsealed.extend(unsealing.finish());
+                    mapped_unsealed.sort_unstable();
+                    mapped_unsealed.dedup();
+                    mapped_glued.extend(gluing.finish());
+                    mapped_glued.sort_unstable();
+                    mapped_glued.dedup();
+                    if let Some(mark) = slice_mark {
+                        DeltasMut(self).slice_elaborated();
+                        DeltasMut(self).slice_end(
+                            mark,
+                            slice_source,
+                            slice_start,
+                            false,
+                            mapped_unsealed,
+                            mapped_glued,
+                        );
+                    }
+                    demand_ctx.pop_active(&members, ItemStatus::Committed);
+                    return Ok(());
+                }
+            }
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -594,6 +783,9 @@ impl ModulePassMut<'_> {
                             metrics.set_current_item(None);
                         }
                         drop(_item_scope);
+                        if let Some(map) = old_item_psi.as_mut() {
+                            map.insert((0, rep), (psi_before_item, self.psi.bindings.len()));
+                        }
                         let unsealed_phase_a = unsealing.finish();
                         let glued_phase_a = gluing.finish();
                         if let Some(mark) = slice_mark {
@@ -641,7 +833,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
                 // Drain any in-flight deferred kernel proofs before rolling
                 // back the suspended attempt.
                 if !self.pass.kernel_pool.is_inline()
@@ -681,6 +873,8 @@ impl ModulePassMut<'_> {
                                 demand_ctx,
                                 out_of_order,
                                 deferred_leaves,
+                                old_item_psi,
+                                retry_plan.as_deref_mut(),
                                 deferred_failed,
                             ) {
                                 demand_ctx.pop_active(&members, ItemStatus::Poisoned);
@@ -724,6 +918,13 @@ impl ModulePassMut<'_> {
                     unsealing.finish(),
                     gluing.finish(),
                 );
+            }
+            let psi_after_item = self.psi.bindings.len();
+            if let Some(map) = old_item_psi.as_mut() {
+                map.insert((0, rep), (psi_before_item, psi_after_item));
+            }
+            if let Some(retry) = retry_plan.as_deref_mut() {
+                retry.record_item_committed(self, 0, rep, psi_before_item, psi_after_item);
             }
             demand_ctx.pop_active(&members, ItemStatus::Committed);
             return Ok(());
@@ -1021,6 +1222,8 @@ impl ModulePassMut<'_> {
             }
         }
 
+        let mut demand_index = demand_index;
+        demand_index.seed_external_class_extends(&self.traits.class_extends_edges());
         let item_counts: Vec<usize> = files.iter().map(|f| f.items.len()).collect();
         let demand_ctx = DemandContext::for_modules(demand_index, &item_counts);
         for (mod_idx, file) in files.iter().enumerate() {
@@ -1051,11 +1254,18 @@ impl ModulePassMut<'_> {
             None
         };
         let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); k];
+        let mut per_mod_import_usage: Vec<crate::import_usage::ImportUsage> =
+            vec![crate::import_usage::ImportUsage::default(); k];
+        let mut per_mod_replayed: Vec<usize> = vec![0; k];
         let mut recorded_decls: Vec<DeclRecord> = Vec::new();
         let mut replayed_items = 0usize;
         let mut elaborated_items = 0usize;
         let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
         let mut loop_res: Result<(), (usize, ElabError)> = Ok(());
+        let retry_cp = crate::parallel_theorems::can_defer_leaf_theorems(self)
+            .then(|| RetryRollbackState::capture(self));
+        let mut old_item_psi: Option<HashMap<(usize, usize), (usize, usize)>> =
+            retry_cp.as_ref().map(|_| HashMap::new());
 
         let drive_items: Vec<ItemId> = match targets {
             DemandTargets::All => (0..k)
@@ -1080,7 +1290,7 @@ impl ModulePassMut<'_> {
                 .collect(),
         };
 
-        for id in drive_items {
+        for &id in &drive_items {
             if let Err(e) = self.elab_item_demand_multi(
                 id,
                 &canon_names,
@@ -1098,7 +1308,11 @@ impl ModulePassMut<'_> {
                 &mut replayed_items,
                 &mut elaborated_items,
                 &mut per_mod_warnings,
+                &mut per_mod_import_usage,
+                &mut per_mod_replayed,
                 &mut deferred_leaves,
+                &mut old_item_psi,
+                None,
                 deferred_failed,
             ) {
                 loop_res = Err(e);
@@ -1135,62 +1349,158 @@ impl ModulePassMut<'_> {
                 &cfg,
                 self.theorem_workers(),
             );
-            drop(frozen_world);
+            let mut first_failed: Option<(&crate::parallel_theorems::DeferredLeafTheorem, &crate::parallel_theorems::LeafTheoremStatus)> = None;
+            let mut any_fallback = false;
             for (job, outcome) in deferred_leaves.iter().zip(&outcomes) {
                 match &outcome.status {
-                    crate::parallel_theorems::LeafTheoremStatus::Ok { .. } => {}
-                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
-                        let _ = self.join_kernel_gate();
-                        self.names.finish_layer();
-                        if capture_records {
-                            *self.pass.module_journal.borrow_mut() = prev_journal;
-                        }
-                        *deferred_failed = true;
-                        return Err((job.mod_idx, e.clone()));
+                    crate::parallel_theorems::LeafTheoremStatus::Ok(_) => {}
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback(_) => {
+                        any_fallback = true;
                     }
-                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback => {
-                        let _ = self.join_kernel_gate();
-                        self.names.finish_layer();
-                        if capture_records {
-                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(_)
+                    | crate::parallel_theorems::LeafTheoremStatus::Panicked => {
+                        if first_failed.is_none() {
+                            first_failed = Some((job, &outcome.status));
                         }
-                        *deferred_failed = true;
-                        return Err((
-                            job.mod_idx,
-                            ElabError::Elab {
-                                msg: "internal: replaying deferred leaf theorem serially".into(),
-                                span: job.span,
-                            },
-                        ));
-                    }
-                    crate::parallel_theorems::LeafTheoremStatus::Panicked => {
-                        let _ = self.join_kernel_gate();
-                        self.names.finish_layer();
-                        if capture_records {
-                            *self.pass.module_journal.borrow_mut() = prev_journal;
-                        }
-                        *deferred_failed = true;
-                        return Err((
-                            job.mod_idx,
-                            ElabError::Elab {
-                                msg: format!(
-                                    "internal: leaf theorem worker panicked while checking `{}`",
-                                    job.name
-                                ),
-                                span: job.span,
-                            },
-                        ));
                     }
                 }
             }
-            if loop_res.is_ok() {
-                crate::parallel_theorems::commit_cyclic_outcomes(
-                    self,
-                    &deferred_leaves,
+            if let Some((job, status)) = first_failed {
+                drop(frozen_world);
+                let _ = self.join_kernel_gate();
+                self.names.finish_layer();
+                if capture_records {
+                    *self.pass.module_journal.borrow_mut() = prev_journal;
+                }
+                *deferred_failed = true;
+                return match status {
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
+                        Err((job.mod_idx, e.clone()))
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::Panicked => Err((
+                        job.mod_idx,
+                        ElabError::Elab {
+                            msg: format!(
+                                "internal: leaf theorem worker panicked while checking `{}`",
+                                job.name
+                            ),
+                            span: job.span,
+                        },
+                    )),
+                    _ => unreachable!(),
+                };
+            }
+            if any_fallback {
+                if let Some(e) = self.join_kernel_gate() {
+                    drop(frozen_world);
+                    self.names.finish_layer();
+                    if capture_records {
+                        *self.pass.module_journal.borrow_mut() = prev_journal;
+                    }
+                    *deferred_failed = true;
+                    return Err((0, e));
+                }
+                let Some(cp) = retry_cp else {
+                    drop(frozen_world);
+                    self.names.finish_layer();
+                    if capture_records {
+                        *self.pass.module_journal.borrow_mut() = prev_journal;
+                    }
+                    *deferred_failed = true;
+                    return Err((
+                        deferred_leaves[0].mod_idx,
+                        ElabError::Elab {
+                            msg: "internal: replaying deferred leaf theorem serially".into(),
+                            span: deferred_leaves[0].span,
+                        },
+                    ));
+                };
+                let base_psi_len = cp.base_psi_len;
+                let mut retry_plan = crate::parallel_theorems::RetryPlan::new(
+                    frozen_world,
+                    old_item_psi.unwrap_or_default(),
+                    base_psi_len,
+                    deferred_leaves,
                     outcomes,
-                    &mut per_mod_warnings,
-                    &mut recorded_decls,
                 );
+                cp.restore(self);
+                let prev_thm = self.pass.theorem_workers;
+                self.pass.theorem_workers = 1;
+                let prev_kw = self.pass.kernel_pool.swap_width(1);
+                self.pass.kernel_replay.arm();
+                let retry_demand = DemandContext::for_modules(
+                    (*demand_ctx.index).clone(),
+                    &item_counts,
+                );
+                for (mod_idx, file) in files.iter().enumerate() {
+                    for (item_idx, item) in file.items.iter().enumerate() {
+                        if matches!(item, Item::Import(_)) {
+                            retry_demand.mark_committed(&[ItemId { module_idx: mod_idx, item_idx }]);
+                        }
+                    }
+                }
+                let retry_prev_demand = self
+                    .pass
+                    .demand
+                    .replace(heather_kernel::rc::Rc::clone(&retry_demand));
+                let retry_prev_profile = self.policy.lint_profile;
+                per_mod_warnings = vec![Vec::new(); k];
+                per_mod_import_usage = vec![crate::import_usage::ImportUsage::default(); k];
+                per_mod_replayed = vec![0; k];
+                recorded_decls.clear();
+                replayed_items = 0;
+                elaborated_items = 0;
+                let mut no_deferred = Vec::new();
+                let mut no_old_psi = None;
+                loop_res = Ok(());
+                for &id in &drive_items {
+                    if let Err(e) = self.elab_item_demand_multi(
+                        id,
+                        &canon_names,
+                        &files,
+                        modules,
+                        &scopes,
+                        &plans,
+                        &container_decls_per_mod,
+                        &lint_sources,
+                        &reexporters_of,
+                        &retry_demand,
+                        &mut provider,
+                        capture_records,
+                        &mut recorded_decls,
+                        &mut replayed_items,
+                        &mut elaborated_items,
+                        &mut per_mod_warnings,
+                        &mut per_mod_import_usage,
+                        &mut per_mod_replayed,
+                        &mut no_deferred,
+                        &mut no_old_psi,
+                        Some(&mut retry_plan),
+                        deferred_failed,
+                    ) {
+                        loop_res = Err(e);
+                        break;
+                    }
+                }
+                self.pass.demand = retry_prev_demand;
+                self.policy.lint_profile = retry_prev_profile;
+                self.pass.container_decls.borrow_mut().clear();
+                self.pass.kernel_replay.finish();
+                self.pass.kernel_pool.swap_width(prev_kw);
+                self.pass.theorem_workers = prev_thm;
+            } else {
+                drop(frozen_world);
+                drop(retry_cp);
+                if loop_res.is_ok() {
+                    crate::parallel_theorems::commit_cyclic_outcomes(
+                        self,
+                        &deferred_leaves,
+                        outcomes,
+                        &mut per_mod_warnings,
+                        &mut per_mod_import_usage,
+                        &mut recorded_decls,
+                    );
+                }
             }
         }
 
@@ -1235,6 +1545,7 @@ impl ModulePassMut<'_> {
                                 rec.base_psi_len,
                                 &rec.extension,
                                 &rec.sealed,
+                                &rec.export_proofs,
                                 &rec.opened_deps,
                                 &rec.glued_deps,
                                 &rec.events,
@@ -1261,6 +1572,7 @@ impl ModulePassMut<'_> {
                                 rec.base_psi_len,
                                 &rec.extension,
                                 &rec.sealed,
+                                &rec.export_proofs,
                                 &rec.opened_deps,
                                 &rec.glued_deps,
                                 &rec.events,
@@ -1270,6 +1582,40 @@ impl ModulePassMut<'_> {
                 }
             }
         }
+
+        // Run per-module unused-import finalization for every fully-elaborated
+        // target module (zero replayed items in that module, and not a partial
+        // `--only` pass). Leave the last finalized target's `ImportUsage` and
+        // scope installed so `last_import_explanation` works after demand-first
+        // checking too.
+        let finalize_mods: Vec<usize> = match targets {
+            DemandTargets::All => (0..k).collect(),
+            DemandTargets::Modules(req) => req.to_vec(),
+            DemandTargets::Items(_) => Vec::new(),
+        };
+        let saved_profile_final = self.policy.lint_profile;
+        for mod_idx in finalize_mods {
+            if per_mod_replayed[mod_idx] > 0 {
+                continue;
+            }
+            self.names.switch_scope(scopes[mod_idx].clone());
+            self.policy.lint_profile = modules[mod_idx].2;
+            *self.pass.import_usage.borrow_mut() = per_mod_import_usage[mod_idx].clone();
+            let unused = crate::import_usage::unused_import_warnings(
+                self,
+                &canon_names[mod_idx],
+                modules[mod_idx].1,
+            );
+            for w in unused {
+                if !per_mod_warnings[mod_idx]
+                    .iter()
+                    .any(|e| e.lint == w.lint && e.span == w.span)
+                {
+                    per_mod_warnings[mod_idx].push(w);
+                }
+            }
+        }
+        self.policy.lint_profile = saved_profile_final;
 
         let mut reexport_aliases: Vec<(String, String, String)> = Vec::new();
         for reexps in reexporters_of.values() {
@@ -1664,7 +2010,11 @@ impl ModulePassMut<'_> {
         replayed_items: &mut usize,
         elaborated_items: &mut usize,
         per_mod_warnings: &mut [Vec<Warning>],
+        per_mod_import_usage: &mut [crate::import_usage::ImportUsage],
+        per_mod_replayed: &mut [usize],
         deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
+        old_item_psi: &mut Option<HashMap<(usize, usize), (usize, usize)>>,
+        mut retry_plan: Option<&mut crate::parallel_theorems::RetryPlan>,
         deferred_failed: &mut bool,
     ) -> Result<(), (usize, ElabError)> {
         use crate::decl_record::DeclRecord;
@@ -1755,6 +2105,7 @@ impl ModulePassMut<'_> {
                 if let Ok(replayed_warns) = replay_res {
                     per_mod_warnings[mod_idx].extend(replayed_warns.clone());
                     *replayed_items += 1;
+                    per_mod_replayed[mod_idx] += 1;
                     if capture_records {
                         let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
@@ -1789,6 +2140,8 @@ impl ModulePassMut<'_> {
                             .unwrap_or_default();
                         let static_fp =
                             self.item_static_fingerprint(&canon_names[mod_idx], src_key);
+                        let (export_proofs, export_proofs_captured) =
+                            self.collect_export_proofs_since(psi_mark);
                         recorded_decls.push(DeclRecord::capture(
                             canon_names[mod_idx].clone(),
                             name.clone(),
@@ -1797,6 +2150,8 @@ impl ModulePassMut<'_> {
                             psi_mark,
                             extension,
                             sealed,
+                            export_proofs,
+                            export_proofs_captured,
                             opened_deps,
                             glued_deps,
                             events,
@@ -1821,6 +2176,13 @@ impl ModulePassMut<'_> {
                     ) {
                         self.propagate_scc_reexports(canon_names, &demand_ctx.index);
                     }
+                    let psi_after = self.psi.bindings.len();
+                    if let Some(map) = old_item_psi.as_mut() {
+                        map.insert((mod_idx, rep), (psi_mark, psi_after));
+                    }
+                    if let Some(retry) = retry_plan.as_deref_mut() {
+                        retry.record_item_committed(self, mod_idx, rep, psi_mark, psi_after);
+                    }
                     demand_ctx.pop_active(&members, ItemStatus::Committed);
                     return Ok(());
                 }
@@ -1828,6 +2190,7 @@ impl ModulePassMut<'_> {
 
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
+            self.pass.import_usage.borrow_mut().reset();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -1853,6 +2216,103 @@ impl ModulePassMut<'_> {
                 .map_or(0, |j| j.events.len());
             let unsealing = capture_records.then(heather_kernel::unseal::Recording::start);
             let gluing = capture_records.then(heather_kernel::withheld::Recording::start);
+            if let Some(retry) = retry_plan.as_deref_mut()
+                && let Item::Decl(decl) = item
+                && retry.has_preproved(mod_idx, rep)
+            {
+                self.pass.container_at.set(rep);
+                if let Some((warns, mut mapped_unsealed, mut mapped_glued)) =
+                    retry.try_commit_preproved_leaf(self, mod_idx, rep, item, decl, demand_ctx)
+                {
+                    #[cfg(feature = "value-metrics")]
+                    if let Some(metrics) = &self.policy.value_metrics {
+                        metrics.set_current_item(None);
+                    }
+                    drop(_item_scope);
+                    per_mod_warnings[mod_idx].extend(warns.clone());
+                    per_mod_import_usage[mod_idx].merge(&self.pass.import_usage.borrow());
+                    *elaborated_items += 1;
+                    if capture_records {
+                        if let Some(u) = unsealing {
+                            mapped_unsealed.extend(u.finish());
+                            mapped_unsealed.sort_unstable();
+                            mapped_unsealed.dedup();
+                        }
+                        if let Some(g) = gluing {
+                            mapped_glued.extend(g.finish());
+                            mapped_glued.sort_unstable();
+                            mapped_glued.dedup();
+                        }
+                        let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .map(|p| self.psi.bindings[p].clone())
+                            .collect();
+                        let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .filter_map(|p| {
+                                self.psi
+                                    .sealed_kept(p)
+                                    .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                            })
+                            .collect();
+                        let opened_deps: Vec<_> = mapped_unsealed
+                            .into_iter()
+                            .filter(|&p| p < psi_mark)
+                            .filter_map(|p| {
+                                self.psi
+                                    .sealed_kept(p)
+                                    .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
+                            })
+                            .collect();
+                        let events = self
+                            .pass
+                            .module_journal
+                            .borrow()
+                            .as_ref()
+                            .map(|j| j.events[ev_mark..].to_vec())
+                            .unwrap_or_default();
+                        let src_key = item_slice_src.clone().unwrap_or_default();
+                        let static_fp =
+                            self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                        let (export_proofs, export_proofs_captured) =
+                            self.collect_export_proofs_since(psi_mark);
+                        recorded_decls.push(DeclRecord::capture(
+                            canon_names[mod_idx].clone(),
+                            name.clone(),
+                            src_key,
+                            span.start,
+                            psi_mark,
+                            extension,
+                            sealed,
+                            export_proofs,
+                            export_proofs_captured,
+                            opened_deps,
+                            mapped_glued,
+                            events,
+                            static_fp,
+                            warns,
+                        ));
+                    } else {
+                        if let Some(u) = unsealing {
+                            let _ = u.finish();
+                        }
+                        if let Some(g) = gluing {
+                            let _ = g.finish();
+                        }
+                    }
+                    for &member_id in &members {
+                        if let Some(reexps) = reexporters_of.get(&member_id) {
+                            for (facade_idx, origin_mod, sym_name) in reexps {
+                                self.names.publish_reexport_alias(
+                                    &canon_names[*facade_idx],
+                                    origin_mod,
+                                    sym_name,
+                                );
+                            }
+                        }
+                    }
+                    demand_ctx.pop_active(&members, ItemStatus::Committed);
+                    return Ok(());
+                }
+            }
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -1880,6 +2340,10 @@ impl ModulePassMut<'_> {
                             metrics.set_current_item(None);
                         }
                         drop(_item_scope);
+                        per_mod_import_usage[mod_idx].merge(&self.pass.import_usage.borrow());
+                        if let Some(map) = old_item_psi.as_mut() {
+                            map.insert((mod_idx, rep), (psi_mark, self.psi.bindings.len()));
+                        }
                         *elaborated_items += 1;
                         if capture_records {
                             let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
@@ -1914,6 +2378,8 @@ impl ModulePassMut<'_> {
                             let static_fp =
                                 self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
                             job.record_idx = Some(recorded_decls.len());
+                            let (export_proofs, export_proofs_captured) =
+                                self.collect_export_proofs_since(psi_mark);
                             recorded_decls.push(DeclRecord::capture(
                                 canon_names[mod_idx].clone(),
                                 name.clone(),
@@ -1922,6 +2388,8 @@ impl ModulePassMut<'_> {
                                 psi_mark,
                                 extension,
                                 sealed,
+                                export_proofs,
+                                export_proofs_captured,
                                 opened_deps,
                                 glued_deps,
                                 events,
@@ -1973,7 +2441,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2012,7 +2480,11 @@ impl ModulePassMut<'_> {
                                 replayed_items,
                                 elaborated_items,
                                 per_mod_warnings,
+                                per_mod_import_usage,
+                                per_mod_replayed,
                                 deferred_leaves,
+                                old_item_psi,
+                                retry_plan.as_deref_mut(),
                                 deferred_failed,
                             ) {
                                 demand_ctx.pop_active(&members, ItemStatus::Poisoned);
@@ -2049,6 +2521,7 @@ impl ModulePassMut<'_> {
             let new_warns: Vec<Warning> =
                 self.pass.warnings.borrow_mut().drain(warn_mark..).collect();
             per_mod_warnings[mod_idx].extend(new_warns.clone());
+            per_mod_import_usage[mod_idx].merge(&self.pass.import_usage.borrow());
             *elaborated_items += 1;
 
             if capture_records {
@@ -2082,6 +2555,8 @@ impl ModulePassMut<'_> {
                     .unwrap_or_default();
                 let src_key = item_slice_src.clone().unwrap_or_default();
                 let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                let (export_proofs, export_proofs_captured) =
+                    self.collect_export_proofs_since(psi_mark);
                 recorded_decls.push(DeclRecord::capture(
                     canon_names[mod_idx].clone(),
                     name.clone(),
@@ -2090,6 +2565,8 @@ impl ModulePassMut<'_> {
                     psi_mark,
                     extension,
                     sealed,
+                    export_proofs,
+                    export_proofs_captured,
                     opened_deps,
                     glued_deps,
                     events,
@@ -2117,6 +2594,13 @@ impl ModulePassMut<'_> {
                 self.propagate_scc_reexports(canon_names, &demand_ctx.index);
             }
 
+            let psi_after_item = self.psi.bindings.len();
+            if let Some(map) = old_item_psi.as_mut() {
+                map.insert((mod_idx, rep), (psi_mark, psi_after_item));
+            }
+            if let Some(retry) = retry_plan.as_deref_mut() {
+                retry.record_item_committed(self, mod_idx, rep, psi_mark, psi_after_item);
+            }
             demand_ctx.pop_active(&members, ItemStatus::Committed);
             return Ok(());
         }
@@ -2476,7 +2960,13 @@ impl ModulePassMut<'_> {
         }
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
-        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
+        let retry_cp = crate::parallel_theorems::can_defer_leaf_theorems(self)
+            .then(|| RetryRollbackState::capture(self));
+        let mut old_item_psi: Option<HashMap<(usize, usize), (usize, usize)>> =
+            retry_cp.as_ref().map(|_| HashMap::new());
+        let ext_extends = self.traits.class_extends_edges();
+        let demand_ctx =
+            crate::demand::DemandContext::for_file_with_extends(module, &file, &ext_extends);
         let prev_demand = self
             .pass
             .demand
@@ -2507,6 +2997,8 @@ impl ModulePassMut<'_> {
                 &mut out_of_order,
                 &mut order_seq,
                 &mut deferred_leaves,
+                &mut old_item_psi,
+                None,
                 deferred_failed,
                 &mut ordered_errs,
             );
@@ -2538,15 +3030,101 @@ impl ModulePassMut<'_> {
                 &cfg,
                 self.theorem_workers(),
             );
-            drop(frozen_world);
-            let any_non_ok = outcomes
-                .iter()
-                .any(|o| !matches!(o.status, crate::parallel_theorems::LeafTheoremStatus::Ok { .. }));
-            if any_non_ok {
+            let any_failed = outcomes.iter().any(|o| {
+                matches!(
+                    o.status,
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(_)
+                        | crate::parallel_theorems::LeafTheoremStatus::Panicked
+                )
+            });
+            let any_fallback = outcomes.iter().any(|o| {
+                matches!(
+                    o.status,
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback(_)
+                )
+            });
+            if any_failed {
+                drop(frozen_world);
                 let _ = self.join_kernel_gate();
                 *deferred_failed = true;
                 return Vec::new();
             }
+            if any_fallback {
+                if let Some(e) = self.join_kernel_gate() {
+                    drop(frozen_world);
+                    *deferred_failed = true;
+                    return vec![e];
+                }
+                let Some(cp) = retry_cp else {
+                    drop(frozen_world);
+                    *deferred_failed = true;
+                    return Vec::new();
+                };
+                let base_psi_len = cp.base_psi_len;
+                let mut retry_plan = crate::parallel_theorems::RetryPlan::new(
+                    frozen_world,
+                    old_item_psi.unwrap_or_default(),
+                    base_psi_len,
+                    deferred_leaves,
+                    outcomes,
+                );
+                cp.restore(self);
+                let prev_thm = self.pass.theorem_workers;
+                self.pass.theorem_workers = 1;
+                let prev_kw = self.pass.kernel_pool.swap_width(1);
+                self.pass.kernel_replay.arm();
+                let retry_demand = crate::demand::DemandContext::for_file_with_extends(
+                    module,
+                    &file,
+                    &ext_extends,
+                );
+                let retry_prev_demand = self
+                    .pass
+                    .demand
+                    .replace(heather_kernel::rc::Rc::clone(&retry_demand));
+                let mut retry_out_of_order = false;
+                let mut retry_order_seq = 0usize;
+                let mut no_deferred = Vec::new();
+                let mut no_old_psi = None;
+                ordered_errs.clear();
+                for idx in 0..file.items.len() {
+                    if self.policy.interrupted() {
+                        ordered_errs.push((
+                            retry_order_seq,
+                            ElabError::Elab {
+                                msg: "the check was interrupted".into(),
+                                span: lint::item_span(&file.items[idx]),
+                            },
+                        ));
+                        break;
+                    }
+                    self.check_item_demand(
+                        module,
+                        &file,
+                        src,
+                        idx,
+                        &plan,
+                        &lint_source,
+                        &retry_demand,
+                        &mut retry_out_of_order,
+                        &mut retry_order_seq,
+                        &mut no_deferred,
+                        &mut no_old_psi,
+                        Some(&mut retry_plan),
+                        deferred_failed,
+                        &mut ordered_errs,
+                    );
+                }
+                self.pass.demand = retry_prev_demand;
+                self.pass.container_decls.borrow_mut().clear();
+                self.pass.kernel_replay.finish();
+                self.pass.kernel_pool.swap_width(prev_kw);
+                self.pass.theorem_workers = prev_thm;
+                ordered_errs.sort_by_key(|(seq, _)| *seq);
+                return ordered_errs.into_iter().map(|(_, e)| e).collect();
+            }
+            drop(frozen_world);
+            drop(retry_cp);
             crate::parallel_theorems::commit_single_file_outcomes(
                 self,
                 &deferred_leaves,
@@ -2581,6 +3159,8 @@ impl ModulePassMut<'_> {
         out_of_order: &mut bool,
         order_seq: &mut usize,
         deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
+        old_item_psi: &mut Option<HashMap<(usize, usize), (usize, usize)>>,
+        mut retry_plan: Option<&mut crate::parallel_theorems::RetryPlan>,
         deferred_failed: &mut bool,
         errs: &mut Vec<(usize, ElabError)>,
     ) {
@@ -2674,6 +3254,7 @@ impl ModulePassMut<'_> {
         let forced = DeltasMut(self).slice_forced(&slice_names(file, rep, plan));
 
         if !*out_of_order && !forced {
+            let psi_before = self.psi.bindings.len();
             let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
             let gluing = heather_kernel::withheld::Recording::start();
@@ -2692,6 +3273,13 @@ impl ModulePassMut<'_> {
                         unsealing.finish(),
                         gluing.finish(),
                     );
+                }
+                let psi_after = self.psi.bindings.len();
+                if let Some(map) = old_item_psi.as_mut() {
+                    map.insert((0, rep), (psi_before, psi_after));
+                }
+                if let Some(retry) = retry_plan.as_deref_mut() {
+                    retry.record_item_committed(self, 0, rep, psi_before, psi_after);
                 }
                 *order_seq += 1;
                 demand_ctx.mark_committed(&members);
@@ -2713,6 +3301,7 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
+            self.pass.import_usage.borrow_mut().reset();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -2728,9 +3317,46 @@ impl ModulePassMut<'_> {
             if let Some(metrics) = &self.policy.value_metrics {
                 metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
             }
+            let psi_before_item = self.psi.bindings.len();
             let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
             let unsealing = heather_kernel::unseal::Recording::start();
             let gluing = heather_kernel::withheld::Recording::start();
+            if let Some(retry) = retry_plan.as_deref_mut()
+                && let Item::Decl(decl) = item
+                && retry.has_preproved(0, rep)
+            {
+                self.pass.container_at.set(rep);
+                if let Some((warns, mut mapped_unsealed, mut mapped_glued)) =
+                    retry.try_commit_preproved_leaf(self, 0, rep, item, decl, demand_ctx)
+                {
+                    #[cfg(feature = "value-metrics")]
+                    if let Some(metrics) = &self.policy.value_metrics {
+                        metrics.set_current_item(None);
+                    }
+                    drop(item_scope);
+                    self.pass.warnings.borrow_mut().extend(warns);
+                    mapped_unsealed.extend(unsealing.finish());
+                    mapped_unsealed.sort_unstable();
+                    mapped_unsealed.dedup();
+                    mapped_glued.extend(gluing.finish());
+                    mapped_glued.sort_unstable();
+                    mapped_glued.dedup();
+                    if let Some(mark) = slice_mark {
+                        DeltasMut(self).slice_elaborated();
+                        DeltasMut(self).slice_end(
+                            mark,
+                            slice_source,
+                            slice_start,
+                            false,
+                            mapped_unsealed,
+                            mapped_glued,
+                        );
+                    }
+                    *order_seq += 1;
+                    demand_ctx.pop_active(&members, ItemStatus::Committed);
+                    return;
+                }
+            }
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -2758,6 +3384,9 @@ impl ModulePassMut<'_> {
                             metrics.set_current_item(None);
                         }
                         drop(item_scope);
+                        if let Some(map) = old_item_psi.as_mut() {
+                            map.insert((0, rep), (psi_before_item, self.psi.bindings.len()));
+                        }
                         let unsealed_phase_a = unsealing.finish();
                         let glued_phase_a = gluing.finish();
                         if let Some(mark) = slice_mark {
@@ -2800,7 +3429,7 @@ impl ModulePassMut<'_> {
             }
             drop(item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2842,6 +3471,8 @@ impl ModulePassMut<'_> {
                                 out_of_order,
                                 order_seq,
                                 deferred_leaves,
+                                old_item_psi,
+                                retry_plan.as_deref_mut(),
                                 deferred_failed,
                                 errs,
                             );
@@ -2886,6 +3517,13 @@ impl ModulePassMut<'_> {
                     unsealing.finish(),
                     gluing.finish(),
                 );
+            }
+            let psi_after_item = self.psi.bindings.len();
+            if let Some(map) = old_item_psi.as_mut() {
+                map.insert((0, rep), (psi_before_item, psi_after_item));
+            }
+            if let Some(retry) = retry_plan.as_deref_mut() {
+                retry.record_item_committed(self, 0, rep, psi_before_item, psi_after_item);
             }
             *order_seq += 1;
             demand_ctx.pop_active(&members, ItemStatus::Committed);

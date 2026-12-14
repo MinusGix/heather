@@ -844,6 +844,11 @@ fn BitVec::signed_lt_bit({n: Nat}, self a, b: BitVec(n)) → Bool {
 
 fn BitVec::unsigned_le_bit({n: Nat}, self a, b: BitVec(n)) → Bool { !b.unsigned_lt_bit(a) }
 
+// Unsigned minimum: returns the smaller word under `toNat`.
+fn BitVec::umin({n: Nat}, self a, b: BitVec(n)) → BitVec(n) {
+    if a.unsigned_lt_bit(b) { a } else { b }
+}
+
 // Equality as a bit: every pair of bits agrees. Structural over the width,
 // so a closed comparison costs the width and never the operands' magnitude
 // (docs/archive/native-programs-read-like-programs-design.md §3, S3).
@@ -1054,7 +1059,13 @@ theorem BitVec::arithmetic_shift_right_add({n: Nat}, self x: BitVec(n), a, b: Na
         Succ(k, ih) => j(ih, λ y _ => x.arithmetic_shift_right(a + k).arithmetic_shift_right_one() = y.arithmetic_shift_right_one(), refl),
     }
 }
-theorem BitVec::shift_left_32(x: BitVec(64)): x.shift_left(32) = BitVec::zero(n := 32).concat(x.take_low(32, 32)) { refl }
+theorem BitVec::shift_left_16(x: BitVec(64)): x.shift_left(16) = BitVec::zero(n := 16).concat(x.take_low(48, 16)) { refl }
+theorem BitVec::shift_left_32(x: BitVec(64)): x.shift_left(32) = BitVec::zero(n := 32).concat(x.take_low(32, 32)) {
+    let mid = BitVec::zero(n := 16).concat(x.take_low(48, 16));
+    trans(x.shift_left_add(16, 16),
+        trans(j(BitVec::shift_left_16(x), λ y _ => x.shift_left(16).shift_left(16) = y.shift_left(16), refl),
+            BitVec::shift_left_16(mid)))
+}
 theorem BitVec::shift_left_64(x: BitVec(64)): x.shift_left(64) = BitVec::zero() {
     let low = BitVec::zero(n := 32).concat(x.take_low(32, 32));
     trans(x.shift_left_add(32, 32),
@@ -1065,10 +1076,28 @@ theorem BitVec::shift_left_past(x: BitVec(64), m: Nat): x.shift_left(m + 64) = B
     trans(x.shift_left_add(m, 64), BitVec::shift_left_64(x.shift_left(m)))
 }
 theorem BitVec::shift_right_past(x: BitVec(64), m: Nat): x.shift_right(m + 64) = BitVec::zero() { refl }
+theorem BitVec::arithmetic_shift_right_16(z: BitVec(64)):
+    z.arithmetic_shift_right(16) = z.drop_low(16, 48).concat(BitVec::repeat_bit(z.sign_bit(), n := 16)) { refl }
+theorem BitVec::arithmetic_shift_right_15(z: BitVec(64)):
+    z.arithmetic_shift_right(15) = z.drop_low(15, 49).concat(BitVec::repeat_bit(z.sign_bit(), n := 15)) { refl }
 theorem BitVec::arithmetic_shift_right_32(z: BitVec(64)):
-    z.arithmetic_shift_right(32) = z.drop_low(32, 32).concat(BitVec::repeat_bit(z.sign_bit(), n := 32)) { refl }
+    z.arithmetic_shift_right(32) = z.drop_low(32, 32).concat(BitVec::repeat_bit(z.sign_bit(), n := 32)) {
+    let w = z.arithmetic_shift_right(16);
+    trans(z.arithmetic_shift_right_add(16, 16),
+        trans(BitVec::arithmetic_shift_right_16(w),
+            j(BitVec::arithmetic_shift_right_16(z),
+                λ y _ => w.drop_low(16, 48).concat(BitVec::repeat_bit(w.sign_bit(), n := 16)) =
+                    y.drop_low(16, 48).concat(BitVec::repeat_bit(y.sign_bit(), n := 16)), refl)))
+}
 theorem BitVec::arithmetic_shift_right_31(z: BitVec(64)):
-    z.arithmetic_shift_right(31) = z.drop_low(31, 33).concat(BitVec::repeat_bit(z.sign_bit(), n := 31)) { refl }
+    z.arithmetic_shift_right(31) = z.drop_low(31, 33).concat(BitVec::repeat_bit(z.sign_bit(), n := 31)) {
+    let w = z.arithmetic_shift_right(15);
+    trans(z.arithmetic_shift_right_add(15, 16),
+        trans(BitVec::arithmetic_shift_right_16(w),
+            j(BitVec::arithmetic_shift_right_15(z),
+                λ y _ => w.drop_low(16, 48).concat(BitVec::repeat_bit(w.sign_bit(), n := 16)) =
+                    y.drop_low(16, 48).concat(BitVec::repeat_bit(y.sign_bit(), n := 16)), refl)))
+}
 theorem BitVec::arithmetic_shift_right_63(y: BitVec(64)): y.arithmetic_shift_right(63) = BitVec::repeat_bit(y.sign_bit()) {
     let w = y.arithmetic_shift_right(31);
     trans(y.arithmetic_shift_right_add(31, 32),
@@ -1452,6 +1481,8 @@ instance(n: Nat) Cmp<BitVec(n)> {
     le_bit := BitVec::unsigned_le_bit,
     le_reflects := BitVec::reflects_le(n),
 }
+
+instance(n: Nat) Default<BitVec(n)> { default := BitVec::zero() }
 
 // What a step writes about bytes (docs/archive/native-programs-read-like-programs-design.md
 // §3, S3): `b < 32` and `'\t' <= b` are the unsigned orders, as Lean reads

@@ -266,15 +266,24 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
-    let graph = match loader::load_graph(&root_refs, &search) {
-        Ok(g) => g,
+    enum Loaded {
+        Acyclic(loader::Graph),
+        Cyclic(loader::CyclicGraph),
+    }
+    let loaded = match loader::load_graph(&root_refs, &search) {
+        Ok(g) => Loaded::Acyclic(g),
+        Err(e) if e.code() == "load/import-cycle" => match loader::load_cyclic_graph(&root_refs, &search) {
+            Ok(cg) => Loaded::Cyclic(cg),
+            Err(e2) => {
+                eprintln!("error: {}", e2.msg);
+                return ExitCode::from(2);
+            }
+        },
         Err(e) => {
             eprintln!("error: {}", e.msg);
             return ExitCode::from(2);
         }
     };
-    let modules = graph.modules;
-    let raw_imports = graph.raw_imports;
 
     // Elaborate the closure (retaining theorem proofs only when exporting `.k0`).
     let only_emit_elf =
@@ -305,56 +314,218 @@ pub fn run(args: &[String]) -> ExitCode {
         c
     });
 
-    if opts.cache {
-        let image_dir = if only_emit_elf {
-            opts.cache_dir.clone()
-        } else {
-            opts.cache_dir.join("k0-export-images")
-        };
-        let mut session = SemanticSession::new(Some(image_dir));
-        let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
-        let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
-        let imports: Vec<Vec<String>> = modules
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let mut imps: Vec<String> = raw_imports[i]
+    let image_dir = if only_emit_elf {
+        opts.cache_dir.clone()
+    } else {
+        opts.cache_dir.join("k0-export-images")
+    };
+    let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+
+    match loaded {
+        Loaded::Acyclic(graph) => {
+            let modules = graph.modules;
+            let raw_imports = graph.raw_imports;
+            if opts.cache {
+                let mut session = SemanticSession::new(Some(image_dir));
+                let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
+                let imports: Vec<Vec<String>> = modules
                     .iter()
-                    .filter(|d| modules[i..].iter().all(|later| later.name != **d))
-                    .cloned()
+                    .enumerate()
+                    .map(|(i, m)| {
+                        let mut imps: Vec<String> = raw_imports[i]
+                            .iter()
+                            .filter(|d| modules[i..].iter().all(|later| later.name != **d))
+                            .cloned()
+                            .collect();
+                        let common = heather_elab::COMMON_MODULE;
+                        if common_at.is_some_and(|c| c < i)
+                            && m.name != common
+                            && !imps.iter().any(|d| d == common)
+                        {
+                            imps.push(common.to_string());
+                        }
+                        imps
+                    })
                     .collect();
-                let common = heather_elab::COMMON_MODULE;
-                if common_at.is_some_and(|c| c < i)
-                    && m.name != common
-                    && !imps.iter().any(|d| d == common)
-                {
-                    imps.push(common.to_string());
+                session.expect_load(
+                    modules
+                        .iter()
+                        .zip(&imports)
+                        .map(|(m, i)| (m.name.as_str(), i.as_slice())),
+                );
+                for (i, m) in modules.iter().enumerate() {
+                    let profile = m.lint_profile_with(stdlib_dir.as_deref());
+                    let outcome = session.check_with_imports(&mut elab, m, profile, Some(&imports[i]));
+                    if !outcome.errors.is_empty() {
+                        let shown = m.path.display().to_string();
+                        for err in &outcome.errors {
+                            eprint!("{}", err.render_snippet(&m.src, &shown));
+                            eprintln!();
+                        }
+                        return ExitCode::from(1);
+                    }
                 }
-                imps
-            })
-            .collect();
-        session.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
-        for (i, m) in modules.iter().enumerate() {
-            let profile = m.lint_profile_with(stdlib_dir.as_deref());
-            let outcome = session.check_with_imports(&mut elab, m, profile, Some(&imports[i]));
-            if !outcome.errors.is_empty() {
-                let shown = m.path.display().to_string();
-                for err in &outcome.errors {
-                    eprint!("{}", err.render_snippet(&m.src, &shown));
-                    eprintln!();
+            } else {
+                for m in &modules {
+                    if let Err(err) = elab.elab_module_source(&m.name, &m.src) {
+                        let shown = m.path.display().to_string();
+                        eprint!("{}", err.render_snippet(&m.src, &shown));
+                        eprintln!();
+                        return ExitCode::from(1);
+                    }
+                    let _ = elab.take_warnings();
                 }
-                return ExitCode::from(1);
             }
         }
-    } else {
-        for m in &modules {
-            if let Err(err) = elab.elab_module_source(&m.name, &m.src) {
-                let shown = m.path.display().to_string();
-                eprint!("{}", err.render_snippet(&m.src, &shown));
-                eprintln!();
-                return ExitCode::from(1);
+        Loaded::Cyclic(cyclic) => {
+            let n_mods = cyclic.graph.modules.len();
+            let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
+                .graph
+                .modules
+                .iter()
+                .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
+                .collect();
+            let mut is_acyclic = vec![false; n_mods];
+            let mut acyclic_order: Vec<usize> = Vec::new();
+            for scc in &cyclic.sccs {
+                if scc.len() == 1 {
+                    let i = scc[0];
+                    if cyclic.graph.imports[i]
+                        .iter()
+                        .all(|&d| d == i || is_acyclic[d])
+                    {
+                        is_acyclic[i] = true;
+                        acyclic_order.push(i);
+                    }
+                }
             }
-            let _ = elab.take_warnings();
+
+            let mut handled_acyclic = vec![false; n_mods];
+            if opts.cache && !acyclic_order.is_empty() {
+                let mut session = SemanticSession::new(Some(image_dir.clone()));
+                let common_pos = acyclic_order
+                    .iter()
+                    .position(|&i| cyclic.graph.modules[i].name == heather_elab::COMMON_MODULE);
+                let acyclic_pos: HashMap<usize, usize> = acyclic_order
+                    .iter()
+                    .enumerate()
+                    .map(|(pos, &i)| (i, pos))
+                    .collect();
+                let acyclic_imports: Vec<Vec<String>> = acyclic_order
+                    .iter()
+                    .enumerate()
+                    .map(|(pos, &i)| {
+                        let m = &cyclic.graph.modules[i];
+                        let mut imps: Vec<String> = cyclic.graph.imports[i]
+                            .iter()
+                            .filter(|&&d| acyclic_pos.get(&d).is_some_and(|&dp| dp < pos))
+                            .map(|&d| cyclic.graph.modules[d].name.clone())
+                            .collect();
+                        let common = heather_elab::COMMON_MODULE;
+                        if common_pos.is_some_and(|c| c < pos)
+                            && m.name != common
+                            && !imps.iter().any(|d| d == common)
+                        {
+                            imps.push(common.to_string());
+                        }
+                        imps
+                    })
+                    .collect();
+                session.expect_load(
+                    acyclic_order
+                        .iter()
+                        .zip(&acyclic_imports)
+                        .map(|(&i, imps)| (cyclic.graph.modules[i].name.as_str(), imps.as_slice())),
+                );
+                for (pos, &i) in acyclic_order.iter().enumerate() {
+                    let m = &cyclic.graph.modules[i];
+                    let outcome = session.check_with_imports(
+                        &mut elab,
+                        m,
+                        lint_profiles[i],
+                        Some(&acyclic_imports[pos]),
+                    );
+                    if !outcome.errors.is_empty() {
+                        let shown = m.path.display().to_string();
+                        for err in &outcome.errors {
+                            eprint!("{}", err.render_snippet(&m.src, &shown));
+                            eprintln!();
+                        }
+                        return ExitCode::from(1);
+                    }
+                    handled_acyclic[i] = true;
+                }
+            }
+
+            let decl_cache = opts
+                .cache
+                .then(|| heather_cache::decl_cache::DeclRecordCache::new(&image_dir));
+            let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+            let freshness = heather_cache::module_image::ImageFreshness::Exact;
+
+            for scc in &cyclic.sccs {
+                if scc.len() == 1 && handled_acyclic[scc[0]] {
+                    continue;
+                }
+                let specs: Vec<(&str, &str, heather_elab::LintProfile)> = scc
+                    .iter()
+                    .map(|&i| {
+                        let m = &cyclic.graph.modules[i];
+                        (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                    })
+                    .collect();
+                if let Some(dcache) = &decl_cache {
+                    let upstream = psi_index.world_digest(&elab);
+                    let exact_key =
+                        heather_cache::decl_cache::SccCacheKey::compute(&specs, &upstream, false, false);
+                    let scc_id = heather_cache::decl_cache::SccId::compute(&specs);
+                    if let Some(bundle) = dcache.load_exact(exact_key, freshness)
+                        && heather_cache::decl_cache::replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+                    {
+                        continue;
+                    }
+                    let prev_bundle = dcache.load_latest(scc_id, freshness);
+                    let res = match &prev_bundle {
+                        Some(prev) => {
+                            let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::new(
+                                prev,
+                                &mut psi_index,
+                            );
+                            elab.elab_cyclic_modules_cached(&specs, Some(&mut prov), true)
+                        }
+                        None => elab.elab_cyclic_modules_cached(&specs, None, true),
+                    };
+                    match res {
+                        Ok(outcome) => {
+                            elab.take_omega_reports();
+                            let _ = dcache.save(exact_key, scc_id, &outcome, &elab, &mut psi_index);
+                        }
+                        Err((fail_pos, err)) => {
+                            elab.take_omega_reports();
+                            let m = &cyclic.graph.modules[scc[fail_pos]];
+                            let shown = m.path.display().to_string();
+                            eprint!("{}", err.render_snippet(&m.src, &shown));
+                            eprintln!();
+                            return ExitCode::from(1);
+                        }
+                    }
+                } else {
+                    match elab.elab_cyclic_modules_cached(&specs, None, true) {
+                        Ok(_) => {
+                            elab.take_omega_reports();
+                            let _ = elab.take_warnings();
+                        }
+                        Err((fail_pos, err)) => {
+                            elab.take_omega_reports();
+                            let m = &cyclic.graph.modules[scc[fail_pos]];
+                            let shown = m.path.display().to_string();
+                            eprint!("{}", err.render_snippet(&m.src, &shown));
+                            eprintln!();
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
         }
     }
     elab.set_gate(Arc::new(heather_elab::gate::NoGate));
@@ -940,6 +1111,8 @@ pub fn translate_psi_roots(e: &Elaborator, roots: &[String]) -> BridgeResult {
     }
     let psi: &GlobalCtx = e.psi();
     let total = psi.bindings.len();
+    let profile = std::env::var_os("HEATHER_EXPORT_PROFILE").is_some();
+    let t0 = std::time::Instant::now();
     let mut name_to_abs: HashMap<String, usize> = HashMap::with_capacity(total);
     for abs in 0..total {
         let name = e
@@ -990,16 +1163,46 @@ pub fn translate_psi_roots(e: &Elaborator, roots: &[String]) -> BridgeResult {
             }
         }
     }
+    if profile {
+        let n_reach = reachable.iter().filter(|&&b| b).count();
+        eprintln!(
+            "[export-k0 profile] reachability: {n_reach}/{total} decls in {:.3}s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
     translate_psi_filtered(e, Some(&reachable))
 }
 
 fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResult {
+    let profile = std::env::var_os("HEATHER_EXPORT_PROFILE").is_some();
+    let t_all = std::time::Instant::now();
     let psi: &GlobalCtx = e.psi();
     let total = psi.bindings.len();
     let mut remap: Vec<Option<u32>> = vec![None; total];
     let mut decls = Vec::new();
     let mut refused = Vec::new();
 
+    struct SpellTask {
+        abs: usize,
+        name: String,
+        ctx: heather_kernel::term::LocalCtx,
+        ty: KRc<Type>,
+        level: Level,
+        proof: Option<KRc<Term>>,
+    }
+
+    enum SpellOutcome {
+        Ok {
+            spelled_ctx: Vec<KRc<Type>>,
+            spelled_ty: KRc<Type>,
+            spelled_body: Option<KRc<Term>>,
+            elapsed: std::time::Duration,
+        },
+        Refused(String),
+    }
+
+    let t_collect = std::time::Instant::now();
+    let mut tasks: Vec<SpellTask> = Vec::new();
     for abs in 0..total {
         if let Some(mask) = filter
             && !mask[abs]
@@ -1028,82 +1231,145 @@ fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResu
             });
             continue;
         }
-        let prefix = psi.prefix(abs);
         let proof = body
             .clone()
             .or_else(|| psi.sealed_proof(abs).cloned())
             .or_else(|| e.export_proof(abs).cloned());
+        tasks.push(SpellTask {
+            abs,
+            name,
+            ctx: ctx.clone(),
+            ty: ty.clone(),
+            level: level.clone(),
+            proof,
+        });
+    }
+    let dt_collect = t_collect.elapsed();
 
-        let spelled_ctx: Result<Vec<KRc<Type>>, String> = ctx
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, entry)| {
-                spell_checked_for_export_ty(
-                    &prefix,
-                    0,
-                    Layer::Prog,
-                    &ctx.prefix(i),
-                    entry.ty.clone(),
-                    &entry.level,
-                    KERNEL_EXPORT_FUEL,
-                )
-                .map_err(|err| format!("ctx spelling: {err:?}"))
-            })
-            .collect();
-        let spelled_ctx = match spelled_ctx {
-            Ok(v) => v,
-            Err(reason) => {
-                refused.push(RefusedDecl { abs, name, reason });
-                continue;
+    let spell_one = |task: &SpellTask| -> SpellOutcome {
+        let t_start = std::time::Instant::now();
+        let prefix = psi.prefix(task.abs);
+        let mut spelled_ctx = Vec::with_capacity(task.ctx.entries.len());
+        for (i, entry) in task.ctx.entries.iter().enumerate() {
+            match spell_checked_for_export_ty(
+                &prefix,
+                0,
+                Layer::Prog,
+                &task.ctx.prefix(i),
+                entry.ty.clone(),
+                &entry.level,
+                KERNEL_EXPORT_FUEL,
+            ) {
+                Ok(t) => spelled_ctx.push(t),
+                Err(err) => return SpellOutcome::Refused(format!("ctx spelling: {err:?}")),
             }
-        };
-
+        }
         let spelled_ty = match spell_checked_for_export_ty(
             &prefix,
             0,
             Layer::Prog,
-            ctx,
-            ty.clone(),
-            level,
+            &task.ctx,
+            task.ty.clone(),
+            &task.level,
             KERNEL_EXPORT_FUEL,
         ) {
             Ok(t) => t,
-            Err(err) => {
+            Err(err) => return SpellOutcome::Refused(format!("ty spelling: {err:?}")),
+        };
+        let spelled_body = match &task.proof {
+            Some(p) => match spell_checked_for_export(
+                &prefix,
+                0,
+                Layer::Code,
+                &task.ctx,
+                p.clone(),
+                &task.ty,
+                &task.level,
+                KERNEL_EXPORT_FUEL,
+            ) {
+                Ok(b) => Some(b),
+                Err(err) => return SpellOutcome::Refused(format!("body spelling: {err:?}")),
+            },
+            None => None,
+        };
+        SpellOutcome::Ok {
+            spelled_ctx,
+            spelled_ty,
+            spelled_body,
+            elapsed: t_start.elapsed(),
+        }
+    };
+
+    let t_spell = std::time::Instant::now();
+    let workers = heather_elab::kernel_workers_from_env()
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get().min(8))
+                .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS)
+        })
+        .clamp(1, tasks.len().max(1));
+
+    let outcomes: Vec<SpellOutcome> = if workers <= 1 || tasks.len() < 8 {
+        tasks.iter().map(spell_one).collect()
+    } else {
+        // Schedule later (generally larger) declarations first so heavy
+        // theorems start immediately instead of trailing at the end.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<SpellOutcome>>> =
+            (0..tasks.len()).map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                let next = &next;
+                let tasks = &tasks;
+                let slots = &slots;
+                let spell_one = &spell_one;
+                std::thread::Builder::new()
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(s, move || loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if k >= tasks.len() {
+                            break;
+                        }
+                        let idx = tasks.len() - 1 - k;
+                        let out = spell_one(&tasks[idx]);
+                        *slots[idx].lock().unwrap() = Some(out);
+                    })
+                    .expect("spawn export-k0 spelling worker");
+            }
+        });
+        slots
+            .into_iter()
+            .map(|m| m.into_inner().unwrap().expect("spelled slot"))
+            .collect()
+    };
+    let dt_spell = t_spell.elapsed();
+
+    let t_bridge = std::time::Instant::now();
+    let mut slow: Vec<(std::time::Duration, String, usize)> = Vec::new();
+    for (task, outcome) in tasks.into_iter().zip(outcomes) {
+        let (spelled_ctx, spelled_ty, spelled_body) = match outcome {
+            SpellOutcome::Ok {
+                spelled_ctx,
+                spelled_ty,
+                spelled_body,
+                elapsed,
+            } => {
+                if profile && elapsed.as_millis() >= 20 {
+                    slow.push((elapsed, task.name.clone(), task.abs));
+                }
+                (spelled_ctx, spelled_ty, spelled_body)
+            }
+            SpellOutcome::Refused(reason) => {
                 refused.push(RefusedDecl {
-                    abs,
-                    name,
-                    reason: format!("ty spelling: {err:?}"),
+                    abs: task.abs,
+                    name: task.name,
+                    reason,
                 });
                 continue;
             }
         };
 
-        let spelled_body = match proof {
-            Some(p) => match spell_checked_for_export(
-                &prefix,
-                0,
-                Layer::Code,
-                ctx,
-                p,
-                ty,
-                level,
-                KERNEL_EXPORT_FUEL,
-            ) {
-                Ok(b) => Some(b),
-                Err(err) => {
-                    refused.push(RefusedDecl {
-                        abs,
-                        name,
-                        reason: format!("body spelling: {err:?}"),
-                    });
-                    continue;
-                }
-            },
-            None => None,
-        };
-
-        let mut bridge = Bridge::new(abs, &remap);
+        let mut bridge = Bridge::new(task.abs, &remap);
         let tr = (|| -> Result<(Expr, Option<Expr>), String> {
             let mut k_ctx = Vec::with_capacity(spelled_ctx.len());
             for c in &spelled_ctx {
@@ -1125,16 +1391,37 @@ fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResu
         match tr {
             Ok((k_ty, k_body)) => {
                 let k0_id = decls.len() as u32;
-                remap[abs] = Some(k0_id);
+                remap[task.abs] = Some(k0_id);
                 decls.push(Decl {
-                    name,
+                    name: task.name,
                     ty: k_ty,
                     body: k_body,
                 });
             }
             Err(reason) => {
-                refused.push(RefusedDecl { abs, name, reason });
+                refused.push(RefusedDecl {
+                    abs: task.abs,
+                    name: task.name,
+                    reason,
+                });
             }
+        }
+    }
+    let dt_bridge = t_bridge.elapsed();
+
+    if profile {
+        slow.sort_by(|a, b| b.0.cmp(&a.0));
+        eprintln!(
+            "[export-k0 profile] translate_psi_filtered total={:.3}s (workers={workers}) collect={:.3}s spell={:.3}s bridge={:.3}s ({} decls, {} refused)",
+            t_all.elapsed().as_secs_f64(),
+            dt_collect.as_secs_f64(),
+            dt_spell.as_secs_f64(),
+            dt_bridge.as_secs_f64(),
+            decls.len(),
+            refused.len(),
+        );
+        for (d, n, a) in slow.iter().take(15) {
+            eprintln!("  slow {:7.3}s  abs={a}  {n}", d.as_secs_f64());
         }
     }
 

@@ -135,18 +135,37 @@ impl Members<'_> {
             let (t, ty, lvl) = self.elab_infer(cx, &e)?;
             return Ok(DotResolution::Project(t, ty, lvl, None));
         }
-        if self.types.has_record_field(name) {
+        let has_record_field = self.types.has_record_field(name)
+            || self
+                .pass
+                .demand
+                .as_ref()
+                .is_some_and(|d| d.index.registries.record_fields.contains(name));
+        if has_record_field {
             // Inference failure is not an error *here*: the fallback is what
             // handles a receiver whose type only the method call determines,
             // and reporting this failure would regress every such call.
-            if let Ok((t, ty, lvl)) = self.elab_infer(cx, recv)
-                && let Some(ind) = self.record_of_at(cx, &ty, span)
-                && let Some(idx) = ind.field_index(name)
-            {
-                let (t, fty, flvl) = self.project_field(cx, &ind, &ty, Rc::new(t), idx, span)?;
-                let _ = lvl;
-                let skel = skel_of_ty(&ind.ctors[0].fields[idx].1);
-                return Ok(DotResolution::Project(t, fty, flvl, skel));
+            match self.elab_infer(cx, recv) {
+                Ok((t, ty, lvl)) => {
+                    if let Some(ind) = self.record_of_at(cx, &ty, span)
+                        && let Some(idx) = ind.field_index(name)
+                    {
+                        let (t, fty, flvl) = self.project_field(cx, &ind, &ty, Rc::new(t), idx, span)?;
+                        let _ = lvl;
+                        let skel = skel_of_ty(&ind.ctors[0].fields[idx].1);
+                        return Ok(DotResolution::Project(t, fty, flvl, skel));
+                    }
+                }
+                Err(_)
+                    if self
+                        .pass
+                        .demand
+                        .as_ref()
+                        .is_some_and(|d| d.has_pending()) =>
+                {
+                    return err("deferred for receiver record type", span);
+                }
+                Err(_) => {}
             }
         }
         let Some(args) = args else {
@@ -510,8 +529,20 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
-        let is_selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(&qualified));
-        if !is_selfref {
+        // The declaration under construction is reached by its written name:
+        // a recursive `first.run(…)` inside `fn Body::run` (or `Body::run_canonical`
+        // when `Body` is imported from another module so `owner` is `mod::Body`)
+        // is not yet in `self.names`, and falling back to bare `name` would
+        // falsely demand an unrelated later top-level function of the same name.
+        let short_owner = owner.rsplit("::").next().unwrap_or(&owner);
+        let short_qualified = format!("{short_owner}::{name}");
+        if cx
+            .selfref
+            .as_ref()
+            .is_some_and(|s| s.matches(&qualified) || s.matches(&short_qualified))
+        {
+            return Ok(short_qualified);
+        }
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
@@ -524,7 +555,7 @@ impl Members<'_> {
                     && {
                         let _pause = self.pass.demand.as_ref().map(|d| d.pause());
                         matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
-                            || self.ambient_reading_survives(cx, name, Some(&qualified), &carrier, span)
+                            || self.ambient_reading_survives(cx, name, &carrier, span)
                     } =>
             {
                 return Ok(name.to_string());
@@ -549,7 +580,6 @@ impl Members<'_> {
                 return Ok(name.to_string());
             }
         }
-        }
         // `Vec` is spelled by two owners: the vector type `[A; n]`
         // (`VECTOR_NAMESPACE`) and a type a file declares under that name. A
         // member of one is not the other's, so a member whose subject provably
@@ -558,7 +588,7 @@ impl Members<'_> {
         if owner == VECTOR_NAMESPACE && self.global_subject_excludes(&qualified, &carrier, span) {
             return Ok(name.to_string());
         }
-        if self.ambient_reading_survives(cx, name, Some(&qualified), &carrier, span) {
+        if self.ambient_reading_survives(cx, name, &carrier, span) {
             // A receiver owned by its head reached this point only because
             // inference gave up, and before this route the call went to the
             // ambient reading from there. It still does: §0 keeps every
@@ -704,16 +734,18 @@ impl Members<'_> {
         &self,
         cx: &Cx,
         name: &str,
-        qualified: Option<&str>,
         carrier: &ReceiverCarrier,
         span: Span,
     ) -> bool {
         if let Some(takes) = self.local_reading_takes(cx, name, carrier, span) {
             return takes;
         }
-        let selfref = cx.selfref.as_ref().is_some_and(|s| {
-            s.matches(name) && qualified.is_none_or(|q| !s.matches(q))
-        }) && !self.selfref_subject_excludes(cx, name, carrier, span);
+        let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            && !self.selfref_subject_excludes(cx, name, carrier, span);
+        // Pause demand during this speculative ambient-rival probe so a
+        // resolved member call like `first.run(…)` inside `Body::run` never
+        // demands an unvisited same-named top-level `fn run(p: Program, …)`
+        // declared later in the file (which would form a spurious cycle).
         let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);
@@ -748,7 +780,7 @@ impl Members<'_> {
     /// cannot take a receiver of type `rty`? An unknown carrier answers no.
     pub(crate) fn ambient_cannot_take(&self, cx: &Cx, name: &str, rty: &Type, span: Span) -> bool {
         self.receiver_carrier(cx, rty, span)
-            .is_some_and(|carrier| !self.ambient_reading_survives(cx, name, None, &carrier, span))
+            .is_some_and(|carrier| !self.ambient_reading_survives(cx, name, &carrier, span))
     }
 
     /// Whether the local or `let` alias `name` resolves to could take the

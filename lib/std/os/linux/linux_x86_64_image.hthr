@@ -21,7 +21,6 @@
 // The loader classifies an address by its value rather than its bits, so a
 // fact about the image at an open offset is arithmetic, not bit slicing.
 import x86_64;
-import x86_64_fetch;
 import x86_64_fetched_code;
 import x86_64_byte_memory;
 import x86_64_store;
@@ -30,13 +29,11 @@ import elf64;
 import linux_x86_64_byte_memory;
 import memory;
 import bitvec;
-import bitvec_nat;
 import bool;
 import list;
 import logic;
 import nat;
 import option;
-import omega;
 
 // Where the program starts: its first byte, past the 288-byte header.
 fn io_entry() → BitVec(64) { BitVec::ofNat(0x400120) }

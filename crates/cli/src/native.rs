@@ -391,6 +391,163 @@ pub(crate) fn load_prefix_and_modules(
     Ok((elab, session))
 }
 
+/// Load a cyclic closure (containing e.g. `ordered_field <-> linarith`) into an
+/// `Elaborator`, replaying the maximal acyclic prefix via `SemanticSession` and
+/// elaborating/replaying the remaining SCCs via `DeclRecordCache`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn load_cyclic_modules(
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    cache_dir: Option<&Path>,
+    freshness: ImageFreshness,
+    kernel_workers: Option<usize>,
+    gate: Arc<dyn heather_elab::gate::KernelGate>,
+    cyclic: &loader::CyclicGraph,
+    stdlib_dir: Option<&Path>,
+    err: &mut dyn std::io::Write,
+) -> Result<Elaborator, String> {
+    let width = kernel_workers
+        .or_else(heather_elab::kernel_workers_from_env)
+        .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS);
+    let mut elab = match daemon {
+        Some(ctx) => ctx.prelude_image.elaborator(),
+        None => Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?,
+    };
+    elab.set_kernel_workers(width);
+    elab.set_gate(Arc::clone(&gate));
+
+    let n_mods = cyclic.graph.modules.len();
+    let lint_profiles: Vec<LintProfile> = cyclic
+        .graph
+        .modules
+        .iter()
+        .map(|m| m.lint_profile_with(stdlib_dir))
+        .collect();
+    let mut is_acyclic = vec![false; n_mods];
+    let mut acyclic_order: Vec<usize> = Vec::new();
+    for scc in &cyclic.sccs {
+        if scc.len() == 1 {
+            let i = scc[0];
+            if cyclic.graph.imports[i].iter().all(|&d| d == i || is_acyclic[d]) {
+                is_acyclic[i] = true;
+                acyclic_order.push(i);
+            }
+        }
+    }
+
+    let mut handled_acyclic = vec![false; n_mods];
+    if !acyclic_order.is_empty() {
+        let mut session = SemanticSession::new(cache_dir.map(Path::to_path_buf)).with_freshness(freshness);
+        if let Some(ctx) = daemon {
+            session = session.with_shared_deltas(Arc::clone(ctx.shared_deltas));
+        }
+        let common_pos = acyclic_order
+            .iter()
+            .position(|&i| cyclic.graph.modules[i].name == heather_elab::COMMON_MODULE);
+        let acyclic_pos: std::collections::HashMap<usize, usize> = acyclic_order
+            .iter()
+            .enumerate()
+            .map(|(pos, &i)| (i, pos))
+            .collect();
+        let acyclic_imports: Vec<Vec<String>> = acyclic_order
+            .iter()
+            .enumerate()
+            .map(|(pos, &i)| {
+                let m = &cyclic.graph.modules[i];
+                let mut imps: Vec<String> = cyclic.graph.imports[i]
+                    .iter()
+                    .filter(|&&d| acyclic_pos.get(&d).is_some_and(|&dp| dp < pos))
+                    .map(|&d| cyclic.graph.modules[d].name.clone())
+                    .collect();
+                let common = heather_elab::COMMON_MODULE;
+                if common_pos.is_some_and(|c| c < pos)
+                    && m.name != common
+                    && !imps.iter().any(|d| d == common)
+                {
+                    imps.push(common.to_string());
+                }
+                imps
+            })
+            .collect();
+        session.expect_load(
+            acyclic_order
+                .iter()
+                .zip(&acyclic_imports)
+                .map(|(&i, imps)| (cyclic.graph.modules[i].name.as_str(), imps.as_slice())),
+        );
+        for (pos, &i) in acyclic_order.iter().enumerate() {
+            let m = &cyclic.graph.modules[i];
+            let outcome = session.check_with_imports(&mut elab, m, lint_profiles[i], Some(&acyclic_imports[pos]));
+            if !outcome.errors.is_empty() {
+                let shown = m.path.display().to_string();
+                for e in &outcome.errors {
+                    let _ = writeln!(err, "{}", e.render_snippet(&m.src, &shown));
+                }
+                return Err(format!("{shown}: failed to check"));
+            }
+            handled_acyclic[i] = true;
+            if pos % 8 == 7 {
+                session.trim_states(6, false);
+            }
+        }
+        session.trim_states(4, false);
+    }
+
+    let decl_cache = cache_dir.map(heather_cache::decl_cache::DeclRecordCache::new);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    for scc in &cyclic.sccs {
+        if scc.len() == 1 && handled_acyclic[scc[0]] {
+            continue;
+        }
+        let specs: Vec<(&str, &str, LintProfile)> = scc
+            .iter()
+            .map(|&i| {
+                let m = &cyclic.graph.modules[i];
+                (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+            })
+            .collect();
+        if let Some(dcache) = &decl_cache {
+            let upstream = psi_index.world_digest(&elab);
+            let exact_key = heather_cache::decl_cache::SccCacheKey::compute(&specs, &upstream, false, false);
+            let scc_id = heather_cache::decl_cache::SccId::compute(&specs);
+            if let Some(bundle) = dcache.load_exact(exact_key, freshness)
+                && heather_cache::decl_cache::replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+            {
+                continue;
+            }
+            let prev_bundle = dcache.load_latest(scc_id, freshness);
+            let res = match &prev_bundle {
+                Some(prev) => {
+                    let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::new(prev, &mut psi_index);
+                    elab.elab_cyclic_modules_cached(&specs, Some(&mut prov), true)
+                }
+                None => elab.elab_cyclic_modules_cached(&specs, None, true),
+            };
+            match res {
+                Ok(outcome) => {
+                    elab.take_omega_reports();
+                    let _ = dcache.save(exact_key, scc_id, &outcome, &elab, &mut psi_index);
+                }
+                Err((fail_pos, e)) => {
+                    let m = &cyclic.graph.modules[scc[fail_pos]];
+                    let shown = m.path.display().to_string();
+                    let _ = writeln!(err, "{}", e.render_snippet(&m.src, &shown));
+                    return Err(format!("{shown}: failed to check"));
+                }
+            }
+        } else {
+            let pairs: Vec<(&str, &str)> = specs.iter().map(|&(n, s, _)| (n, s)).collect();
+            if let Err((fail_pos, e)) = elab.elab_cyclic_modules(&pairs) {
+                let m = &cyclic.graph.modules[scc[fail_pos]];
+                let shown = m.path.display().to_string();
+                let _ = writeln!(err, "{}", e.render_snippet(&m.src, &shown));
+                return Err(format!("{shown}: failed to check"));
+            }
+            let _ = elab.take_warnings();
+        }
+    }
+    Ok(elab)
+}
+
 /// Best-effort in-process parallel pre-warm of unbuilt modules into `cache_dir`
 /// when `load_prefix_and_modules` runs outside the daemon on a cold store.
 /// Any module error simply ends the pre-warm early so the caller's serial pass
@@ -1035,14 +1192,31 @@ fn compile_in(
     // A program may import the native support library by its module names,
     // which are provided directly from the selected support corpus.
     let bundled = support.names();
-    let (sources, source_hashes) = match daemon {
+    let loaded_acyclic = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_providing_cached(&source, &search, &bundled, Some(&mut scan)).map_err(|e| e.msg)?
+            loader::load_providing_cached(&source, &search, &bundled, Some(&mut scan))
         }
-        None => loader::load_providing_cached(&source, &search, &bundled, None).map_err(|e| e.msg)?,
+        None => loader::load_providing_cached(&source, &search, &bundled, None),
     };
-    let root_name = sources.last().ok_or("empty source closure")?.name.clone();
+    let (sources, source_hashes, cyclic_graph) = match loaded_acyclic {
+        Ok((s, h)) => (s, h, None),
+        Err(e) if e.code() == "load/import-cycle" => {
+            let (cg, h) = loader::load_extra_then_cyclic(&source, &search, &bundled)
+                .map_err(|e2| e2.msg)?;
+            let s = cg.graph.modules.clone();
+            (s, h, Some(cg))
+        }
+        Err(e) => return Err(e.msg),
+    };
+    let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
+    let root_name = sources
+        .iter()
+        .find(|m| m.path == canonical)
+        .or_else(|| sources.last())
+        .ok_or("empty source closure")?
+        .name
+        .clone();
 
     // Open or fork the verdict store before loading modules so resident
     // requests reuse the daemon's parsed store and shared Merkle worlds.
@@ -1188,7 +1362,9 @@ fn compile_in(
             .chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
     );
 
-    let (mut elab, mut session, run_scope) = if let Some(path) = &timings {
+    let (mut elab, mut session, run_scope) = if let Some(path) = &timings
+        && cyclic_graph.is_none()
+    {
         // Local `--timings` path: enable instrumentation before loading modules
         // so module replay phases (`image_decode_ns`, `image_recheck_ns`) are attributed.
         let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
@@ -1219,6 +1395,19 @@ fn compile_in(
             }
         }
         (elab, session, run_scope)
+    } else if let Some(cg) = &cyclic_graph {
+        let elab = load_cyclic_modules(
+            daemon,
+            cache.as_deref(),
+            freshness,
+            kernel_workers,
+            Arc::clone(&gate),
+            cg,
+            stdlib_dir.as_deref(),
+            err,
+        )?;
+        let session = SemanticSession::new(cache.clone()).with_freshness(freshness);
+        (elab, session, None)
     } else {
         let (elab, session) = load_prefix_and_modules(
             daemon,
@@ -1856,25 +2045,39 @@ mod tests {
 
     #[test]
     fn the_bundled_library_checks() {
-        let mut elab = Elaborator::with_prelude().unwrap();
-        elab.set_kernel_workers(
-            heather_elab::kernel_workers_from_env().unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
-        );
         let cache_dir = heather_cli::showcase::native_test_images();
         let (verdicts, _) = heather_cache::Cache::open(cache_dir.clone());
         let verdicts = Arc::new(verdicts);
-        elab.set_gate(Arc::clone(&verdicts) as Arc<dyn heather_elab::gate::KernelGate>);
         let freshness = if std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale") {
             heather_cache::module_image::ImageFreshness::AcceptStale
         } else {
             heather_cache::module_image::ImageFreshness::Exact
         };
-        let mut session = SemanticSession::new(Some(cache_dir)).with_freshness(freshness);
-        let support = support::load_support(&heather_cli::showcase::repo_root(), None, false)
+        let root = heather_cli::showcase::repo_root();
+        let support = support::load_support(&root, None, false)
             .expect("repo native support library");
-        for module in &support.modules {
-            check_module(&mut elab, &mut session, module).unwrap_or_else(|error| panic!("{}: {error}", module.name));
-        }
+        let search = vec![support.root.join("std"), support.root.clone()];
+        let root_paths: Vec<PathBuf> = support
+            .modules
+            .iter()
+            .map(|m| root.join(&m.path))
+            .collect();
+        let root_refs: Vec<&Path> = root_paths.iter().map(PathBuf::as_path).collect();
+        let cg = loader::load_cyclic_graph(&root_refs, &search)
+            .unwrap_or_else(|e| panic!("bundled library cyclic graph: {}", e.msg));
+        let stdlib_dir = support.root.join("std").canonicalize().ok();
+        let mut stderr = std::io::stderr();
+        load_cyclic_modules(
+            None,
+            Some(&cache_dir),
+            freshness,
+            None,
+            Arc::clone(&verdicts) as Arc<dyn heather_elab::gate::KernelGate>,
+            &cg,
+            stdlib_dir.as_deref(),
+            &mut stderr,
+        )
+        .expect("bundled native support library checks");
         let _ = verdicts.save();
     }
 }

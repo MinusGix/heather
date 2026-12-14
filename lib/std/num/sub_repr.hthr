@@ -13,7 +13,6 @@
 // `Float` in `Rat`, `NonZero<N>` in `Nat`) follow the same interface.
 
 import logic;
-import bool;
 
 class SubRepr<C, M>(to_model: C → M) {
     Fits: M → Type,

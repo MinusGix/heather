@@ -615,7 +615,7 @@ impl Resolution<'_> {
         goal_tag: Option<u32>,
     ) -> Option<Term> {
         let active_module = {
-            let scopes = self.scope.resolution_scopes.borrow();
+            let scopes = self.scope.ambient_scopes.borrow();
             scopes
                 .last()
                 .map_or_else(|| self.names.scope().module.clone(), |s| s.module.clone())
@@ -823,7 +823,9 @@ impl Resolution<'_> {
                     return Some(t);
                 }
             }
-            if self.demand_with(|d, active, tac| d.check_evidence(active, Some(&ind.name), tac)) {
+            if self.demand_with_ambient(|d, active, tac| {
+                d.check_evidence(active, Some(&ind.name), tac)
+            }) {
                 return None;
             }
             if self.visible_evidence_rules(&ckey).is_empty() {
@@ -918,21 +920,19 @@ impl Resolution<'_> {
                         head = fun;
                     }
                     args.reverse();
-                    let mut arg0 = *args.first()?;
-                    while let Some((fun, _)) = crate::spelling::app_of(arg0) {
-                        arg0 = fun;
+                    let arg0 = *args.first()?;
+                    if let Some(k) = crate::traits::Classes(self).carrier_key_of_code(arg0) {
+                        return clean_leaf(&k);
                     }
-                    if matches!(arg0, Term::TmNat) {
-                        return Some("Nat".to_string());
-                    }
-                    let Term::GlobalTm { var, .. } = arg0 else {
-                        return None;
+                    let arg_ty = Type::El {
+                        level: Level::Zero,
+                        tm: Rc::new(arg0.clone()),
                     };
-                    let abs = self.global_abs_of(*var)?;
-                    let gname = self.names.global_name_at(abs as u32)?;
-                    clean_leaf(gname)
+                    crate::dispatch::Carriers(self)
+                        .carrier_of_ty(cx, &arg_ty, span)
+                        .and_then(|c| clean_leaf(&c.key))
                 });
-            self.demand_with(|d, active, tac| {
+            self.demand_with_ambient(|d, active, tac| {
                 d.check_instances(active, &ind.name, carrier_leaf.as_deref(), tac)
             });
         };
@@ -1282,7 +1282,9 @@ impl Resolution<'_> {
             }
         }
         let pred_leaf = relation.rsplit("::").next().unwrap_or(&relation);
-        if self.demand_with(|d, active, tac| d.check_evidence(active, Some(pred_leaf), tac)) {
+        if self.demand_with_ambient(|d, active, tac| {
+            d.check_evidence(active, Some(pred_leaf), tac)
+        }) {
             return None;
         }
         // A relation no rule is about at all may be a *computed* proposition

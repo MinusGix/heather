@@ -1,0 +1,259 @@
+// Certified polymorphic native x86-64 data-structure kernels written once over
+// typeclasses (`Monoid<T>(op)` and `Cmp<T> + Default<T>`) and monomorphized
+// automatically into zero-axiom certified x86-64 symbols for `u64`, `u32`, and
+// signed `SInt(64)` (`i64`):
+//   - Segment tree (Al.Cash bottom-up `2 * n` layout, non-commutative-safe):
+//       * `poly_segtree_sum_{set,query}` (`u64`, `BitVec::add`, unit `0`)
+//       * `poly_segtree_min_{set,query}` (`u64`, `BitVec::umin`, unit `0xFFFFFFFFFFFFFFFF`)
+//       * `poly_segtree_i64_{set,query}` (`SInt(64)`, `SInt::add`, unit `0`)
+//   - Eytzinger branchless lower bound (1-indexed `len = n + 1`):
+//       * `poly_eytz_lb_u64` (`&[u64], u64 -> u64`)
+//       * `poly_eytz_lb_u32` (`&[u32], u32 -> u64`)
+//       * `poly_eytz_lb_i64` (`&[i64], i64 -> u64`, signed two's-complement order)
+//
+// Compiled via `heather compile-owned` (`crates/linked/generated/OWNED.tsv`)
+// and exercised live on x86-64 in `crates/linked/tests/poly_linkage.rs`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import algebra;
+import bitvec;
+import bitvec_ring;
+import bitvec_omega;
+import sint;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// ---------------------------------------------------------------------------
+// 1. Generic bottom-up `2 * n` Segment Tree over any `Monoid<T>(op)`
+
+// O(log n) point update: sets leaf `idx` (`0 <= idx < n`) to `val` and
+// recomputes internal ancestors `tree[parent] = op(tree[2*parent], tree[2*parent + 1])`.
+// Preserves operand order so non-commutative monoids work as well.
+owned fn segtree_poly_set<T: Monoid(op)>(op: T → T → T, tree: &mut List<T>, idx: u64, val: T) → u64 {
+    let cap: u64 = tree.len_u64();
+    let n: u64 = cap >> 1;
+    if n == 0 || !(idx < n) {
+        0
+    } else {
+        let mut p: u64 = n + idx;
+        tree[p.toNat()] := val;
+        let mut fuel: u64 = 64;
+        while 0 < fuel decreases fuel.toNat() {
+            if p <= 1 {
+                break;
+            }
+            let parent: u64 = p >> 1;
+            let left: u64 = parent << 1;
+            let right: u64 = left + 1;
+            let lv: T = tree.nth(left.toNat()).unwrap_or(T.unit);
+            let rv: T = tree.nth(right.toNat()).unwrap_or(T.unit);
+            tree[parent.toNat()] := op(lv, rv);
+            p := parent;
+            fuel := fuel - 1;
+        }
+        1
+    }
+}
+
+// O(log n) half-open `[l, r)` range query over `0 <= l <= r <= n`.
+// Clamps `r` to `n`, returns `T.unit` on empty/invalid ranges, and combines
+// left/right accumulators in order (`op(acc_l, acc_r)`).
+owned fn segtree_poly_query<T: Monoid(op)>(op: T → T → T, tree: List<T>, l: u64, r: u64) → T {
+    let cap: u64 = tree.len_u64();
+    let n: u64 = cap >> 1;
+    let hi: u64 = if r < n { r } else { n };
+    if n == 0 || !(l < hi) {
+        T.unit
+    } else {
+        let mut lo: u64 = l + n;
+        let mut rcur: u64 = hi + n;
+        let mut acc_l: T = T.unit;
+        let mut acc_r: T = T.unit;
+        let mut fuel: u64 = 64;
+        while 0 < fuel decreases fuel.toNat() {
+            if !(lo < rcur) {
+                break;
+            }
+            if (lo & 1) != 0 {
+                acc_l := op(acc_l, tree.nth(lo.toNat()).unwrap_or(T.unit));
+                lo := lo + 1;
+            }
+            if (rcur & 1) != 0 {
+                rcur := rcur - 1;
+                acc_r := op(tree.nth(rcur.toNat()).unwrap_or(T.unit), acc_r);
+            }
+            lo := lo >> 1;
+            rcur := rcur >> 1;
+            fuel := fuel - 1;
+        }
+        op(acc_l, acc_r)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Generic branchless Eytzinger lower bound over any `Cmp<T> + Default<T>`
+
+// Returns the 1-indexed Eytzinger position `pos` (`1 <= pos <= n`) of the
+// first element `>= x` under `T.le_bit`, or `0` when all elements are `< x`
+// (or `a.len() <= 1`).
+owned fn eytzinger_poly_lower_bound<T: Cmp + Default>(a: List<T>, x: T) → u64 {
+    let cap: u64 = a.len_u64();
+    if cap <= 1 {
+        0
+    } else {
+        let mut i: u64 = 1;
+        let mut fuel: u64 = 64;
+        while 0 < fuel decreases fuel.toNat() {
+            if !(i < cap) {
+                break;
+            }
+            let v: T = a.nth(i.toNat()).unwrap_or(T.default);
+            let step: u64 = if T.le_bit(x, v) { 0 } else { 1 };
+            i := (i << 1) + step;
+            fuel := fuel - 1;
+        }
+        let sh: u64 = i.complement().ctz() + 1;
+        if sh < 64 {
+            i >> sh.toNat()
+        } else {
+            0
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Concrete exported `owned fn` instantiations
+
+owned fn poly_segtree_sum_set(tree: &mut List<u64>, idx: u64, val: u64) → u64 {
+    segtree_poly_set(BitVec::add, &mut tree, idx, val)
+}
+
+owned fn poly_segtree_sum_query(tree: List<u64>, l: u64, r: u64) → u64 {
+    segtree_poly_query(BitVec::add, tree, l, r)
+}
+
+owned fn poly_segtree_min_set(tree: &mut List<u64>, idx: u64, val: u64) → u64 {
+    segtree_poly_set(BitVec::umin, &mut tree, idx, val)
+}
+
+owned fn poly_segtree_min_query(tree: List<u64>, l: u64, r: u64) → u64 {
+    segtree_poly_query(BitVec::umin, tree, l, r)
+}
+
+owned fn poly_segtree_i64_set(tree: &mut List<SInt(64)>, idx: u64, val: SInt(64)) → u64 {
+    segtree_poly_set(SInt::add, &mut tree, idx, val)
+}
+
+owned fn poly_segtree_i64_query(tree: List<SInt(64)>, l: u64, r: u64) → SInt(64) {
+    segtree_poly_query(SInt::add, tree, l, r)
+}
+
+owned fn poly_eytz_lb_u64(a: List<u64>, x: u64) → u64 {
+    eytzinger_poly_lower_bound(a, x)
+}
+
+owned fn poly_eytz_lb_u32(a: List<u32>, x: u32) → u64 {
+    eytzinger_poly_lower_bound(a, x)
+}
+
+owned fn poly_eytz_lb_i64(a: List<SInt(64)>, x: SInt(64)) → u64 {
+    eytzinger_poly_lower_bound(a, x)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Generic correctness theorems proved ONCE at the polymorphic level
+
+theorem segtree_poly_query_nil<T: Monoid(op)>(op: T → T → T, l, r: u64):
+    segtree_poly_query(op, Nil, l, r) = T.unit
+{
+    refl
+}
+
+theorem segtree_poly_query_single<T: Monoid(op)>(op: T → T → T, d, v: T):
+    segtree_poly_query(op, [d, v], 0, 1) = v
+{
+    trans(cong(T.unit_l(v), f := λ z => op(z, T.unit)), T.unit_r(v))
+}
+
+theorem eytzinger_poly_lb_nil<T: Cmp + Default>(x: T):
+    eytzinger_poly_lower_bound(Nil, x) = 0
+{
+    refl
+}
+
+theorem eytzinger_poly_lb_singleton<T: Cmp + Default>(v, x: T):
+    eytzinger_poly_lower_bound([v], x) = 0
+{
+    refl
+}
+
+fn eytz_poly_finish(i: u64) → u64 {
+    let sh: u64 = i.complement().ctz() + 1;
+    if sh < 64 { i >> sh.toNat() } else { 0 }
+}
+
+theorem eytzinger_poly_lb_single<T>(d, v, x: T, C: Cmp<T> := infer, D: Default<T> := infer):
+    eytzinger_poly_lower_bound([d, v], x) = if C.le_bit(x, v) { 1 } else { 0 }
+{
+    let step: u64 = if C.le_bit(x, v) { 0 } else { 1 };
+    let i1: u64 = (1 << 1) + step;
+    have hstep: (eytzinger_poly_lower_bound([d, v], x) = eytz_poly_finish((eytzinger_poly_lower_bound::run(C, D, [d, v], x, 2, i1, 63)).i)) = refl;
+    trans(hstep, match C.le_bit(x, v) as λ b =>
+        eytz_poly_finish((eytzinger_poly_lower_bound::run(C, D, [d, v], x, 2, (1 << 1) + (if b { (0: u64) } else { 1 }), 63)).i)
+        = if b { 1 } else { 0 }
+    {
+        True => refl,
+        False => refl,
+    })
+}
+
+// Concrete corollaries inherited directly from the polymorphic theorems.
+theorem poly_segtree_sum_query_single(d, v: u64): poly_segtree_sum_query([d, v], 0, 1) = v {
+    segtree_poly_query_single(BitVec::add, d, v)
+}
+
+theorem poly_segtree_min_query_single(d, v: u64): poly_segtree_min_query([d, v], 0, 1) = v {
+    segtree_poly_query_single(BitVec::umin, d, v)
+}
+
+theorem poly_segtree_i64_query_single(d, v: SInt(64)): poly_segtree_i64_query([d, v], 0, 1) = v {
+    segtree_poly_query_single(SInt::add, d, v)
+}
+
+theorem poly_eytz_lb_u64_single(d, v, x: u64):
+    poly_eytz_lb_u64([d, v], x) = if x.unsigned_le_bit(v) { 1 } else { 0 }
+{
+    eytzinger_poly_lb_single(d, v, x)
+}
+
+theorem poly_eytz_lb_u32_single(d, v, x: u32):
+    poly_eytz_lb_u32([d, v], x) = if x.unsigned_le_bit(v) { 1 } else { 0 }
+{
+    eytzinger_poly_lb_single(d, v, x)
+}
+
+theorem poly_eytz_lb_i64_single(d, v, x: SInt(64)):
+    poly_eytz_lb_i64([d, v], x) = if SInt::le_bit(x, v) { 1 } else { 0 }
+{
+    eytzinger_poly_lb_single(d, v, x)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Zero-axiom `SpecTotal` preconditions for safe Rust wrappers
+
+generate prove_spec_total("poly_segtree_sum_set", poly_segtree_sum_set::program);
+generate prove_spec_total("poly_segtree_sum_query", poly_segtree_sum_query::program);
+generate prove_spec_total("poly_segtree_min_set", poly_segtree_min_set::program);
+generate prove_spec_total("poly_segtree_min_query", poly_segtree_min_query::program);
+generate prove_spec_total("poly_segtree_i64_set", poly_segtree_i64_set::program);
+generate prove_spec_total("poly_segtree_i64_query", poly_segtree_i64_query::program);
+generate prove_spec_total("poly_eytz_lb_u64", poly_eytz_lb_u64::program);
+generate prove_spec_total("poly_eytz_lb_u32", poly_eytz_lb_u32::program);
+generate prove_spec_total("poly_eytz_lb_i64", poly_eytz_lb_i64::program);

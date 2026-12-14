@@ -1120,28 +1120,43 @@ theorem stored_past_holds(stored: Option<Stored>, id: Nat, c, c2: Config, refs: 
 fn byte0() → BitVec(8) { BitVec::ofNat(0) }
 
 theorem low1_ext(y: BitVec(8)): word_of_bytes(low_bytes(1, y.resize(64))) = y.resize(64) {
-    let form: (word_of_bytes(low_bytes(1, y.zero_extend(56))) =
-        immediate_from_bytes(imm_byte0(y.zero_extend(56)), byte0(), byte0(), byte0(), byte0(), byte0(), byte0(), byte0())) = refl;
-    let bits: (immediate_from_bytes(imm_byte0(y.zero_extend(56)), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8),
-        BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8)) = y.zero_extend(56)) = by bv_decide();
-    j(sym(BitVec::resize_zero_extend(8, 56, y)), λ x _ => word_of_bytes(low_bytes(1, x)) = x, trans(form, bits))
+    let x = y.zero_extend(56);
+    let form: (word_of_bytes(low_bytes(1, x)) = imm_byte0(x).concat(BitVec::zero(n := 56))) = refl;
+    let hi: (BitVec::zero(n := 56) = x.drop_low(8, 56)) = sym(BitVec::split_concat_high(8, 56, y, BitVec::zero(n := 56)));
+    let bits: (imm_byte0(x).concat(BitVec::zero(n := 56)) = x) =
+        trans(cong_fn<BitVec(56), BitVec(64)>(λ r => imm_byte0(x).concat(r), hi), BitVec::concat_split(8, 56, x));
+    j(sym(BitVec::resize_zero_extend(8, 56, y)), λ w _ => word_of_bytes(low_bytes(1, w)) = w, trans(form, bits))
 }
 
 theorem low2_ext(y: BitVec(16)): word_of_bytes(low_bytes(2, y.resize(64))) = y.resize(64) {
-    let form: (word_of_bytes(low_bytes(2, y.zero_extend(48))) =
-        immediate_from_bytes(imm_byte0(y.zero_extend(48)), imm_byte1(y.zero_extend(48)), byte0(), byte0(), byte0(), byte0(), byte0(), byte0())) = refl;
-    let bits: (immediate_from_bytes(imm_byte0(y.zero_extend(48)), imm_byte1(y.zero_extend(48)), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8),
-        BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8)) = y.zero_extend(48)) = by bv_decide();
-    j(sym(BitVec::resize_zero_extend(16, 48, y)), λ x _ => word_of_bytes(low_bytes(2, x)) = x, trans(form, bits))
+    let x = y.zero_extend(48);
+    let r0 = x.drop_low(8, 56);
+    let form: (word_of_bytes(low_bytes(2, x)) = imm_byte0(x).concat(imm_byte1(x).concat(BitVec::zero(n := 48)))) = refl;
+    let hi: (BitVec::zero(n := 48) = r0.drop_low(8, 48)) = sym(BitVec::split_concat_high(16, 48, y, BitVec::zero(n := 48)));
+    let s1: (imm_byte1(x).concat(BitVec::zero(n := 48)) = r0) =
+        trans(cong_fn<BitVec(48), BitVec(56)>(λ r => imm_byte1(x).concat(r), hi), BitVec::concat_split(8, 48, r0));
+    let bits: (imm_byte0(x).concat(imm_byte1(x).concat(BitVec::zero(n := 48))) = x) =
+        trans(cong_fn<BitVec(56), BitVec(64)>(λ r => imm_byte0(x).concat(r), s1), BitVec::concat_split(8, 56, x));
+    j(sym(BitVec::resize_zero_extend(16, 48, y)), λ w _ => word_of_bytes(low_bytes(2, w)) = w, trans(form, bits))
 }
 
 theorem low4_ext(y: BitVec(32)): word_of_bytes(low_bytes(4, y.resize(64))) = y.resize(64) {
-    let form: (word_of_bytes(low_bytes(4, y.zero_extend(32))) =
-        immediate_from_bytes(imm_byte0(y.zero_extend(32)), imm_byte1(y.zero_extend(32)), imm_byte2(y.zero_extend(32)), imm_byte3(y.zero_extend(32)),
-            byte0(), byte0(), byte0(), byte0())) = refl;
-    let bits: (immediate_from_bytes(imm_byte0(y.zero_extend(32)), imm_byte1(y.zero_extend(32)), imm_byte2(y.zero_extend(32)), imm_byte3(y.zero_extend(32)),
-        BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8), BitVec::ofNat(0, n := 8)) = y.zero_extend(32)) = by bv_decide();
-    j(sym(BitVec::resize_zero_extend(32, 32, y)), λ x _ => word_of_bytes(low_bytes(4, x)) = x, trans(form, bits))
+    let x = y.zero_extend(32);
+    let r0 = x.drop_low(8, 56);
+    let r1 = r0.drop_low(8, 48);
+    let r2 = r1.drop_low(8, 40);
+    let form: (word_of_bytes(low_bytes(4, x)) =
+        imm_byte0(x).concat(imm_byte1(x).concat(imm_byte2(x).concat(imm_byte3(x).concat(BitVec::zero(n := 32)))))) = refl;
+    let hi: (BitVec::zero(n := 32) = r2.drop_low(8, 32)) = sym(BitVec::split_concat_high(32, 32, y, BitVec::zero(n := 32)));
+    let s3: (imm_byte3(x).concat(BitVec::zero(n := 32)) = r2) =
+        trans(cong_fn<BitVec(32), BitVec(40)>(λ r => imm_byte3(x).concat(r), hi), BitVec::concat_split(8, 32, r2));
+    let s2: (imm_byte2(x).concat(imm_byte3(x).concat(BitVec::zero(n := 32))) = r1) =
+        trans(cong_fn<BitVec(40), BitVec(48)>(λ r => imm_byte2(x).concat(r), s3), BitVec::concat_split(8, 40, r1));
+    let s1: (imm_byte1(x).concat(imm_byte2(x).concat(imm_byte3(x).concat(BitVec::zero(n := 32)))) = r0) =
+        trans(cong_fn<BitVec(48), BitVec(56)>(λ r => imm_byte1(x).concat(r), s2), BitVec::concat_split(8, 48, r0));
+    let bits: (imm_byte0(x).concat(imm_byte1(x).concat(imm_byte2(x).concat(imm_byte3(x).concat(BitVec::zero(n := 32))))) = x) =
+        trans(cong_fn<BitVec(56), BitVec(64)>(λ r => imm_byte0(x).concat(r), s1), BitVec::concat_split(8, 56, x));
+    j(sym(BitVec::resize_zero_extend(32, 32, y)), λ w _ => word_of_bytes(low_bytes(4, w)) = w, trans(form, bits))
 }
 
 // A store of one, two, four or eight bytes.

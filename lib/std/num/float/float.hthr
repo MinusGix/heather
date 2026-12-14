@@ -37,7 +37,6 @@ import logic;
 import bool;
 import nat;
 import int;
-import omega;
 import ring;
 import option;
 import relation_props;

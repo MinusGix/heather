@@ -31,12 +31,12 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import pair;
 import list;
 import list_words;
 import bitvec;
+import bitvec_bits;
 import bitvec_bounds;
 import bitvec_nat;
 import bitvec_resize;
@@ -65,43 +65,25 @@ theorem u8_bxor_zero_r(a: u8): a.bxor(0) = a {
 }
 
 theorem u8_bxor_zero_l(a: u8): (0: u8).bxor(a) = a {
-    trans(u8_bxor_comm(0, a), u8_bxor_zero_r(a))
+    BitVec::bxor_zero_l(8, a)
 }
 
 theorem u8_bxor_solve_0(fp, b1, b2: u8):
     (fp.bxor(b1).bxor(b2)).bxor(b1).bxor(b2) = fp
 {
-    calc {
-        (fp.bxor(b1).bxor(b2)).bxor(b1).bxor(b2)
-            = (fp.bxor(b1).bxor(b2)).bxor(b1.bxor(b2)) := u8_bxor_assoc(fp.bxor(b1).bxor(b2), b1, b2),
-            = (fp.bxor(b1.bxor(b2))).bxor(b1.bxor(b2)) := cong_fn(λ (v: u8) => v.bxor(b1.bxor(b2)), u8_bxor_assoc(fp, b1, b2)),
-            = fp.bxor((b1.bxor(b2)).bxor(b1.bxor(b2))) := u8_bxor_assoc(fp, b1.bxor(b2), b1.bxor(b2)),
-            = fp.bxor(0) := cong_fn(λ (v: u8) => fp.bxor(v), u8_bxor_self(b1.bxor(b2))),
-            = fp := u8_bxor_zero_r(fp),
-    }
+    BitVec::bxor_solve_0(8, fp, b1, b2)
 }
 
 theorem u8_bxor_solve_1(fp, b0, b2: u8):
     b0.bxor(fp.bxor(b0).bxor(b2)).bxor(b2) = fp
 {
-    calc {
-        b0.bxor(fp.bxor(b0).bxor(b2)).bxor(b2)
-            = (fp.bxor(b0).bxor(b2)).bxor(b0).bxor(b2) := cong_fn(λ (v: u8) => v.bxor(b2), u8_bxor_comm(b0, fp.bxor(b0).bxor(b2))),
-            = fp := u8_bxor_solve_0(fp, b0, b2),
-    }
+    BitVec::bxor_solve_1(8, fp, b0, b2)
 }
 
 theorem u8_bxor_solve_2(fp, b0, b1: u8):
     b0.bxor(b1).bxor(fp.bxor(b0).bxor(b1)) = fp
 {
-    calc {
-        b0.bxor(b1).bxor(fp.bxor(b0).bxor(b1))
-            = (fp.bxor(b0).bxor(b1)).bxor(b0.bxor(b1)) := u8_bxor_comm(b0.bxor(b1), fp.bxor(b0).bxor(b1)),
-            = (fp.bxor(b0.bxor(b1))).bxor(b0.bxor(b1)) := cong_fn(λ (v: u8) => v.bxor(b0.bxor(b1)), u8_bxor_assoc(fp, b0, b1)),
-            = fp.bxor((b0.bxor(b1)).bxor(b0.bxor(b1))) := u8_bxor_assoc(fp, b0.bxor(b1), b0.bxor(b1)),
-            = fp.bxor(0) := cong_fn(λ (v: u8) => fp.bxor(v), u8_bxor_self(b0.bxor(b1))),
-            = fp := u8_bxor_zero_r(fp),
-    }
+    BitVec::bxor_solve_2(8, fp, b0, b1)
 }
 
 register def u8_bxor_rules: GrindRule = grind_rule(name_of(BitVec::bxor), Rewrite, [

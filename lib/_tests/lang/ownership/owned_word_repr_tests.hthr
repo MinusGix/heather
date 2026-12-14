@@ -180,14 +180,45 @@ theorem hdr_set_placed(): owned::place_ok(hdr_set::schema, hdr_set::ir) = True {
 theorem hdr_set_lowers(): lowers(hdr_set::schema, [hdr_set::ir]) = True { refl }
 
 // ---------------------------------------------------------------------------
-// Refused: the word's unsigned order is not `SInt`'s signed one, so an order
-// comparison of values held by their word is not reflected (an equality
-// is: `to_bits` is injective).
+// Signed comparisons on `SInt(64)`: lowered via sign-bit XOR so two's-complement
+// order maps cleanly to unsigned `TLt`/`TLe`.
 
-// expect-error: the word's unsigned order is not the type's own
 owned fn i64_less(a: SInt(64), b: SInt(64)) → u64 { if a.lt_bit(b) { 1 } else { 0 } }
+owned fn i64_le(a: SInt(64), b: SInt(64)) → u64 { if SInt::le_bit(a, b) { 1 } else { 0 } }
+owned fn i64_lt_prop(a: SInt(64), b: SInt(64)) → u64 { if a < b { 1 } else { 0 } }
+owned fn i64_le_prop(a: SInt(64), b: SInt(64)) → u64 { if a <= b { 1 } else { 0 } }
+owned fn i64_min(a: SInt(64), b: SInt(64)) → SInt(64) { a.min(b) }
+
+theorem i64_less_placed(): owned::place_ok(i64_less::schema, i64_less::ir) = True { i64_less::placed }
+theorem i64_less_lowers(): lowers(i64_less::schema, [i64_less::ir]) = True { refl }
+// -5 < 3 is true (unsigned 2^64-5 > 3, so sign-bit XOR is essential!).
+theorem i64_less_neg_pos(): runs(i64_less::schema, [i64_less::ir], 16, [word(18446744073709551611), word(3)]) = answers(1) { refl }
+// 0 < -1 is false.
+theorem i64_less_zero_neg(): runs(i64_less::schema, [i64_less::ir], 16, [word(0), word(18446744073709551615)]) = answers(0) { refl }
+// -10 < -2 is true.
+theorem i64_less_neg_neg(): runs(i64_less::schema, [i64_less::ir], 16, [word(18446744073709551606), word(18446744073709551614)]) = answers(1) { refl }
+
+theorem i64_le_placed(): owned::place_ok(i64_le::schema, i64_le::ir) = True { i64_le::placed }
+theorem i64_le_eq(): runs(i64_le::schema, [i64_le::ir], 16, [word(18446744073709551611), word(18446744073709551611)]) = answers(1) { refl }
+theorem i64_le_gt(): runs(i64_le::schema, [i64_le::ir], 16, [word(3), word(18446744073709551611)]) = answers(0) { refl }
+
+theorem i64_lt_prop_placed(): owned::place_ok(i64_lt_prop::schema, i64_lt_prop::ir) = True { i64_lt_prop::placed }
+theorem i64_lt_prop_runs(): runs(i64_lt_prop::schema, [i64_lt_prop::ir], 16, [word(18446744073709551615), word(0)]) = answers(1) { refl }
+theorem i64_le_prop_placed(): owned::place_ok(i64_le_prop::schema, i64_le_prop::ir) = True { i64_le_prop::placed }
+theorem i64_le_prop_runs(): runs(i64_le_prop::schema, [i64_le_prop::ir], 16, [word(18446744073709551615), word(18446744073709551615)]) = answers(1) { refl }
+
+theorem i64_min_placed(): owned::place_ok(i64_min::schema, i64_min::ir) = True { i64_min::placed }
+theorem i64_min_runs(): runs(i64_min::schema, [i64_min::ir], 16, [word(3), word(18446744073709551611)]) = answers(18446744073709551611) { refl }
 
 owned fn i64_same(a: SInt(64), b: SInt(64)) → u64 { if a == b { 1 } else { 0 } }
 
 theorem i64_same_placed(): owned::place_ok(i64_same::schema, i64_same::ir) = True { i64_same::placed }
 theorem i64_same_runs(): runs(i64_same::schema, [i64_same::ir], 16, [word(18446744073709551615), word(18446744073709551615)]) = answers(1) { refl }
+
+// ---------------------------------------------------------------------------
+// Refused: an arbitrary custom `WordRepr` type (`Hdr`) has no reflected order
+// (equality is reflected since `to_bits` is injective).
+fn Hdr::lt_bit(self a, b: Hdr) → Bool { a.to_bits().unsigned_lt_bit(b.to_bits()) }
+
+// expect-error: the word's unsigned order is not the type's own
+owned fn hdr_less(a: Hdr, b: Hdr) → u64 { if a.lt_bit(b) { 1 } else { 0 } }

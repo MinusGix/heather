@@ -18,7 +18,7 @@ const BOOL: &str = include_str!("../../../lib/std/core/bool.hthr");
 const NAT: &str = include_str!("../../../lib/std/num/nat.hthr");
 
 fn run(extra: &str) -> Result<(), String> {
-    let mut e = support::library(&[("logic", LOGIC), ("bool", BOOL), ("nat", NAT)]);
+    let mut e = support::semantic_test_base(&[("logic", LOGIC), ("bool", BOOL), ("nat", NAT)]);
     let src = format!("import logic;\nimport bool;\nimport nat;\n{extra}");
     e.elab_module_source("probe", &src).map_err(|err| match err {
         ElabError::Elab { msg, .. } => msg,

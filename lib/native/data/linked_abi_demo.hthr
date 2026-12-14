@@ -1,0 +1,283 @@
+// End-to-end certified native ABI linkage demonstrations exercised from Rust
+// through `crates/linked`:
+// - `&mut Record` (naturally aligned `#[repr(C)]`) and `&Record` (unaligned
+//   `#[repr(C, packed)]`) parameters
+// - 3-word return tuples lowered via the System V `sret` convention
+// - Typed `SInt(64)` (`&[i64]`, `i64` -> `i64`) wrappers via `WordRepr`
+// - Niche-packed `Option<NonZero64>` (`Option<NonZeroU64>` -> `Option<u64>`)
+//   wrappers via `PackedRepr`
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import sint;
+import word_repr;
+import shape;
+import body;
+import verdict;
+import placement_seam;
+import owned;
+import owned_spec;
+import spec_world;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// ---------------------------------------------------------------------------
+// 1. `&mut Record` (`#[repr(C)]`) + `&mut List<u64>`
+
+record RingCursor { head: u64, len: u64, cap: u64 }
+
+owned fn abi_ring_push(cur: &mut RingCursor, buf: &mut List<u64>, val: u64) → u64 {
+    let cap: u64 = cur.cap;
+    let len: u64 = cur.len;
+    let head: u64 = cur.head;
+    let n: u64 = buf.len_u64();
+    if cap == 0 {
+        0
+    } else if (cap & (cap - 1)) != 0 {
+        0
+    } else if n < cap {
+        0
+    } else if !(len < cap) {
+        0
+    } else {
+        let slot: u64 = (head + len) & (cap - 1);
+        if !(slot < n) {
+            0
+        } else {
+            buf[slot.toNat()] := val;
+            cur.len := len + 1;
+            1
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `&Record` with mixed widths (`#[repr(C, packed)]`: `{u8, u64}`)
+
+record PackedHdr { tag: u8, val: u64 }
+
+owned fn abi_packed_read(hdr: PackedHdr) → u64 {
+    hdr.tag.as_u64() + hdr.val
+}
+
+// ---------------------------------------------------------------------------
+// 3. 3-word return tuple (`sret` in the System V shim)
+
+owned fn abi_triple_stats(xs: List<u64>) → (min_v: u64, max_v: u64, sum_v: u64) {
+    let n: u64 = xs.len_u64();
+    if n == 0 {
+        (0, 0, 0)
+    } else {
+        let first: u64 = xs.nth(0).unwrap_or(0);
+        let mut lo: u64 = first;
+        let mut hi: u64 = first;
+        let mut sum: u64 = first;
+        let mut i: u64 = 1;
+        while i < n {
+            let x: u64 = xs.nth(i.toNat()).unwrap_or(0);
+            if x < lo { lo := x; }
+            if hi < x { hi := x; }
+            sum := sum + x;
+            i := i + 1;
+        }
+        (lo, hi, sum)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Signed `SInt(64)` (`&[i64]`, `i64`, `i64` -> `i64`)
+
+owned fn abi_i64_axpy_sum(xs: List<SInt(64)>, scale: SInt(64), bias: SInt(64)) → SInt(64) {
+    let n: u64 = xs.len_u64();
+    let mut acc: SInt(64) = bias;
+    let mut i: u64 = 0;
+    while i < n {
+        let x: SInt(64) = xs.nth(i.toNat()).unwrap_or(0);
+        acc := acc + x * scale;
+        i := i + 1;
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// 5. Niche-packed `Option<NonZero64>` (`Option<NonZeroU64>` -> `Option<u64>`)
+
+record AbiNonZero64 { val: u64, nz: ∥val ≠ 0∥ }
+
+fn AbiNonZero64::repr() → PackedRepr<AbiNonZero64>(64) {
+    PackedRepr(λ (b: u64) => ∥b ≠ 0∥, λ (b: u64) ok => AbiNonZero64(b, squash_join(ok)), λ (x: AbiNonZero64) => x.val, λ x => x.nz, λ _ => refl)
+}
+
+theorem AbiNonZero64::zero_outside(): ¬(AbiNonZero64::repr().inv(0)) {
+    λ (q: ∥(0: u64) ≠ 0∥) => unsquash_empty(squash_map(q, λ (n: (0: u64) ≠ 0) => n(refl)))
+}
+
+fn AbiNonZero64::option_repr() → PackedRepr<Option<AbiNonZero64>>(64) {
+    AbiNonZero64::repr().option_niche(0, AbiNonZero64::zero_outside())
+}
+
+register def abi_nz64_packed_repr: PackedReprEntry =
+    PackedReprEntry::of(AbiNonZero64::repr(), name_of(AbiNonZero64), name_of(AbiNonZero64::repr));
+register def abi_opt_nz64_packed_repr: PackedReprEntry =
+    PackedReprEntry::of(AbiNonZero64::option_repr(), name_of(Option), name_of(AbiNonZero64::option_repr));
+
+owned fn abi_opt_nz_first(xs: List<Option<AbiNonZero64>>, fallback: Option<AbiNonZero64>) → Option<AbiNonZero64> {
+    let mut i: u64 = xs.len_u64();
+    let mut found: Option<AbiNonZero64> = fallback;
+    while 0 < i {
+        i := i - 1;
+        let cur: Option<AbiNonZero64> = xs.nth(i.toNat()).unwrap_or(None);
+        match cur {
+            None => {},
+            Some(v) => { found := Some(v); },
+        }
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// Closed `SpecTotal` preconditions for safe Rust wrappers
+
+theorem abi_packed_read_pres_total():
+    SpecTotal(spec_tys(abi_packed_read::schema), spec_strs(abi_packed_read::schema), owned::program_fns([abi_packed_read::ir]), spec_dflt(abi_packed_read::schema))
+{
+    let ds = abi_packed_read::schema;
+    let fs = owned::program_fns([abi_packed_read::ir]);
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let fns = placement_seam::funcs_at(fs);
+    let df = spec_dflt(ds);
+    λ g a inv => match g {
+        Succ(_) => Exists(1, ⟨inv.left, ⟨refl, trivial⟩⟩),
+        Zero => match a as λ xs => Dyn::coded(tys, xs, [Param(SNamed(0), ByRead)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, xs) {
+            Nil => λ no => absurd(no),
+            Cons(d0, r0) => match r0 as λ xs => Dyn::coded(tys, Cons(d0, xs), [Param(SNamed(0), ByRead)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, Cons(d0, xs)) {
+                Cons(_, _) => λ h => absurd(sc_r(h)),
+                Nil => λ h => sc_dyn_at(tys, SNamed(0), λ x => spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, [x]),
+                    λ r => Exists(1, ⟨refl, ⟨refl, trivial⟩⟩), d0, sc_l(h)),
+            },
+        }(inv.left),
+    }
+}
+
+theorem abi_convoy_true(b: Bool, {x, y: Bool}, hx: x = True, hy: y = True): convoy(b, x, y) = True {
+    match b as λ b2 => convoy(b2, x, y) = True { True => hx, False => hy }
+}
+
+theorem abi_and_true({a, b: Bool}, ha: a = True, hb: b = True): (a && b) = True { sw_and_i(a, b, ha, hb) }
+
+fn abi_and_i<A, B>(a: A, b: B) → A ∧ B { ⟨a, b⟩ }
+
+theorem abi_one_lt_bound(): 1 < spec_bound() {
+    let sb: (spec_bound() = Nat::pow(2, 128)) = refl;
+    let p: (1 <= Nat::pow(2, 127)) = Nat::one_le_pow(2, 127, { omega });
+    let e: (Nat::pow(2, 128) = 2 * Nat::pow(2, 127)) = refl;
+    omega(sb, p, e)
+}
+
+theorem abi_coded_if({tys: Nat → Type}, {ps: List<body::Param>}, b: Bool, {x, y: List<Dyn(tys)>},
+    hx: Dyn::coded(tys, x, ps) = True, hy: Dyn::coded(tys, y, ps) = True):
+    Dyn::coded(tys, convoy(b, x, y), ps) = True
+{
+    match b as λ b2 => Dyn::coded(tys, convoy(b2, x, y), ps) = True { True => hx, False => hy }
+}
+
+// Closed `SpecTotal` for `abi_ring_push`: once all checks pass,
+// `slot < buf.len()` holds directly from the guard `slot < n`.
+theorem abi_ring_push_pres_total():
+    SpecTotal(spec_tys(abi_ring_push::schema), spec_strs(abi_ring_push::schema), owned::program_fns([abi_ring_push::ir]), spec_dflt(abi_ring_push::schema))
+{
+    let ds = abi_ring_push::schema;
+    let fs = owned::program_fns([abi_ring_push::ir]);
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let fns = placement_seam::funcs_at(fs);
+    let df = spec_dflt(ds);
+    λ g a inv => match g {
+        Succ(_) => Exists(1, ⟨inv.left, ⟨refl, trivial⟩⟩),
+        Zero => sc_vals3(tys, SNamed(0), SNamed(1), SWord(WBits(64)),
+            λ xs => Small(tys, strs, xs) → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, xs),
+            λ cur buf val sm => {
+                let blen: (buf.len() < Nat::pow(2, 64)) = sm.right.left;
+                let head = cur.left;
+                let len = cur.right.left;
+                let cap = cur.right.right.left;
+                let blv: u64 = BitVec::ofNat(buf.len());
+                let slot = (head + len) & (cap - 1);
+                let args: List<Dyn(tys)> = [Dyn(SNamed(0), cur), Dyn(SNamed(1), buf), Dyn(SWord(WBits(64)), val)];
+                let c1 = cap.eq_bit(0);
+                let c2 = (cap & (cap - 1)).eq_bit(0);
+                let c3 = Width::lt(WBits(64), blv, cap);
+                let c4 = Width::lt(WBits(64), len, cap);
+                let c5 = Width::lt(WBits(64), slot, blv);
+                let rps = Shape::params((fns(0)).sig.ret_codes());
+                let cur1: RecVal([SWord(WBits(64)), SWord(WBits(64)), SWord(WBits(64))]) = ⟨head, ⟨len + 1, ⟨cap, trivial⟩⟩⟩;
+                let buf1: List<u64> = buf.update(slot.toNat(), λ _ => val);
+                let r0: List<Dyn(tys)> = [Dyn(SWord(WBits(64)), 0), Dyn(SNamed(0), cur), Dyn(SNamed(1), buf)];
+                let r1: List<Dyn(tys)> = [Dyn(SWord(WBits(64)), 1), Dyn(SNamed(0), cur1), Dyn(SNamed(1), buf1)];
+                have hc5: (Dyn::coded(tys, convoy(c5, r1, r0), rps) = True) = abi_coded_if(c5, refl, refl, tys := tys, ps := rps, x := r1, y := r0);
+                have hc4: (Dyn::coded(tys, convoy(c4, convoy(c5, r1, r0), r0), rps) = True) = abi_coded_if(c4, hc5, refl, tys := tys, ps := rps, x := convoy(c5, r1, r0), y := r0);
+                have hc3: (Dyn::coded(tys, convoy(c3, r0, convoy(c4, convoy(c5, r1, r0), r0)), rps) = True) = abi_coded_if(c3, refl, hc4, tys := tys, ps := rps, x := r0, y := convoy(c4, convoy(c5, r1, r0), r0));
+                have hc2: (Dyn::coded(tys, convoy(c2, convoy(c3, r0, convoy(c4, convoy(c5, r1, r0), r0)), r0), rps) = True) = abi_coded_if(c2, hc3, refl, tys := tys, ps := rps, x := convoy(c3, r0, convoy(c4, convoy(c5, r1, r0), r0)), y := r0);
+                have coded_ok: (Dyn::coded(tys, (fns(0)).denote(tys, strs, spec_iter(tys, strs, fns, df, 0), 0, args), rps) = True) =
+                    abi_coded_if(c1, refl, hc2, tys := tys, ps := rps, x := r0, y := convoy(c2, convoy(c3, r0, convoy(c4, convoy(c5, r1, r0), r0)), r0));
+                let w5 = convoy(c5, True, True);
+                let w4 = convoy(c4, w5, True);
+                let w3 = convoy(c3, True, w4);
+                let w2 = convoy(c2, w3, True);
+                have hw5: (w5 = True) = abi_convoy_true(c5, refl, refl, x := True, y := True);
+                have hw4: (w4 = True) = abi_convoy_true(c4, hw5, refl, x := w5, y := True);
+                have hw3: (w3 = True) = abi_convoy_true(c3, refl, hw4, x := True, y := w4);
+                have hw2: (w2 = True) = abi_convoy_true(c2, hw3, refl, x := w3, y := True);
+                have walk_ok: ((fns(0)).body.walk(tys, strs, spec_iter(tys, strs, fns, df, 0), 0, Env::start(tys, args), spec_ends(tys, strs, fns, df, 0), λ _ => True) = True) =
+                    abi_convoy_true(c1, refl, hw2, x := True, y := w2);
+                have ends: (spec_ends(tys, strs, fns, df, 1, 0, args) = True) = abi_and_true(coded_ok, walk_ok);
+                let p5: Type = Cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True);
+                let p4: Type = Cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True);
+                let p3: Type = Cases(c3, True, p4);
+                let p2: Type = Cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True);
+                have hp5: p5 = sc_cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True,
+                    λ hb => abi_and_i(squash(j(BitVec::toNat_ofNat(64, buf.len(), blen), λ m _ => slot.toNat() < m, decide_bit_true<slot.unsigned_lt(blv)>(hb))), trivial),
+                    λ _ => trivial);
+                have hp4: p4 = sc_cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True, λ _ => abi_and_i(blen, hp5), λ _ => trivial);
+                have hp3: p3 = sc_cases(c3, True, p4, λ _ => trivial, λ _ => hp4);
+                have hp2: p2 = sc_cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True, λ _ => abi_and_i(blen, hp3), λ _ => trivial);
+                have due: (spec_vd(tys, strs, fns, True, 0)).Due(tys, spec_cx(tys, strs, fns, df, True, spec_safe(tys, strs, fns, df, True, 0), 0, args), fns(0)) =
+                    sc_cases(c1, True, p2, λ _ => trivial, λ _ => hp2);
+                have need_ok: (spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, 0, args), 0, args) = True) =
+                    (spec_find_least(tys, λ k => spec_ends(tys, strs, fns, df, k), 0, args, 1, ends, spec_bound(), 0, { omega }, abi_one_lt_bound())).right;
+                Exists(1, ⟨refl, ⟨need_ok, due⟩⟩)
+            }, a, [ByWrite, ByWrite, ByTake], inv.left, inv.right),
+    }
+}
+
+theorem abi_triple_stats_pres_total():
+    SpecTotal(spec_tys(abi_triple_stats::schema), spec_strs(abi_triple_stats::schema), owned::program_fns(abi_triple_stats::program), spec_dflt(abi_triple_stats::schema))
+{
+    let fs = owned::program_fns(abi_triple_stats::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(abi_triple_stats::schema, fs, rs, refl, refl, refl)
+}
+
+theorem abi_i64_axpy_sum_pres_total():
+    SpecTotal(spec_tys(abi_i64_axpy_sum::schema), spec_strs(abi_i64_axpy_sum::schema), owned::program_fns(abi_i64_axpy_sum::program), spec_dflt(abi_i64_axpy_sum::schema))
+{
+    let fs = owned::program_fns(abi_i64_axpy_sum::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(abi_i64_axpy_sum::schema, fs, rs, refl, refl, refl)
+}
+
+theorem abi_opt_nz_first_pres_total():
+    SpecTotal(spec_tys(abi_opt_nz_first::schema), spec_strs(abi_opt_nz_first::schema), owned::program_fns(abi_opt_nz_first::program), spec_dflt(abi_opt_nz_first::schema))
+{
+    let fs = owned::program_fns(abi_opt_nz_first::program);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(abi_opt_nz_first::schema, fs, rs, refl, refl, refl)
+}

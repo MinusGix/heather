@@ -8,11 +8,8 @@
 //! position, an equality that must *fail*, and the full-width literal.
 
 use heather_elab::{ElabError, Elaborator};
-use std::sync::Mutex;
 
 use crate::support;
-
-static ELAB_LOCK: Mutex<()> = Mutex::new(());
 
 const LOGIC: &str = include_str!("../../../lib/std/core/logic.hthr");
 const BOOL: &str = include_str!("../../../lib/std/core/bool.hthr");
@@ -24,26 +21,24 @@ const ALGEBRA: &str = include_str!("../../../lib/std/algebra/algebra.hthr");
 const OPTION: &str = include_str!("../../../lib/std/core/option.hthr");
 const BITVEC: &str = include_str!("../../../lib/std/bitvec/bitvec.hthr");
 
+const MODULES: &[(&str, &str)] = &[
+    ("logic", LOGIC),
+    ("bool", BOOL),
+    ("nat", NAT),
+    ("option", OPTION),
+    ("pair", PAIR),
+    ("list", LIST),
+    ("relation", include_str!("../../../lib/std/relation/relation.hthr")),
+    ("relation_props", include_str!("../../../lib/std/relation/relation_props.hthr")),
+    ("algebra_rel", include_str!("../../../lib/std/algebra/algebra_rel.hthr")),
+    ("algebra", ALGEBRA),
+    ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
+    ("int", INT),
+    ("bitvec", BITVEC),
+];
+
 fn run(extra: &str) -> Result<(), String> {
-    let _guard = ELAB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut e = Elaborator::with_prelude().expect("prelude");
-    let mut prefix_error = None;
-    let load = |e: &mut Elaborator| {
-        for (name, src) in [
-            ("logic", LOGIC), ("bool", BOOL), ("nat", NAT), ("option", OPTION),
-            ("pair", PAIR), ("list", LIST), ("relation", include_str!("../../../lib/std/relation/relation.hthr")), ("relation_props", include_str!("../../../lib/std/relation/relation_props.hthr")), ("algebra_rel", include_str!("../../../lib/std/algebra/algebra_rel.hthr")), ("algebra", ALGEBRA), ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")), ("int", INT),
-            ("bitvec", BITVEC),
-        ] {
-            if let Err(err) = e.elab_module_source(name, src) {
-                prefix_error = Some(format!("{name}: {}", err.render(src)));
-                break;
-            }
-        }
-    };
-    support::with_decl_cache(&mut e, load);
-    if let Some(err) = prefix_error {
-        return Err(err);
-    }
+    let mut e = support::semantic_test_base(MODULES);
     let src = format!("import bitvec;\nimport bool;\nimport logic;\nimport int;\nimport algebra;\n{extra}");
     if let Err(err) = e.elab_module_source("probe", &src) {
         return Err(match err {

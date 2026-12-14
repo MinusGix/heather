@@ -36,7 +36,7 @@ use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, Instanc
 
 const MAGIC: &[u8; 8] = b"HTHMOD\0\x34";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x04";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x05";
 const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -3344,6 +3344,8 @@ pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8
         w.vec(&rec.dep_positions, |w, p| w.usize(*p));
         w.vec(&rec.extension, put_binding);
         w.vec(&rec.sealed, put_sealed);
+        w.vec(&rec.export_proofs, put_sealed);
+        w.bool(rec.export_proofs_captured);
         w.vec(&rec.opened_deps, put_sealed);
         w.vec(&rec.glued_deps, |w, p| w.usize(*p));
         w.vec(&rec.events, put_event);
@@ -3385,6 +3387,8 @@ fn decode_decl_records_here(
         let dep_positions = r.vec(Reader::usize)?;
         let extension = r.vec(get_binding)?;
         let sealed = r.vec(get_sealed)?;
+        let export_proofs = r.vec(get_sealed)?;
+        let export_proofs_captured = r.bool()?;
         let opened_deps = r.vec(get_sealed)?;
         let glued_deps = r.vec(Reader::usize)?;
         let events = r.vec(get_event)?;
@@ -3399,6 +3403,8 @@ fn decode_decl_records_here(
             dep_positions,
             extension,
             sealed,
+            export_proofs,
+            export_proofs_captured,
             opened_deps,
             glued_deps,
             events,

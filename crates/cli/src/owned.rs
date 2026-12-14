@@ -43,7 +43,7 @@ use heather_elab::{function_ir_source, Elaborator, LintProfile};
 
 use crate::color;
 use crate::native::verified::spelled_text;
-use crate::native::{answers::ElfAnswers, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
+use crate::native::{answers::ElfAnswers, load_cyclic_modules, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 use crate::perf_heatmap::{self, ExplainJsonMeta};
 use crate::perf_obj::{self, CoreProfile};
 
@@ -228,7 +228,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-type ReadPayload = (Lowered, Vec<Param>, Vec<Layout>, Vec<String>, staged::Staging, String, Vec<u64>);
+type ReadPayload = (Lowered, Vec<Param>, Vec<Layout>, Vec<String>, staged::Staging, String, Vec<u64>, Vec<u64>);
 
 /// Try to reconstruct the probe's untrusted read-back payload from a cached
 /// [`ElfAnswers`] file. Any missing or unparseable entry returns `None` so
@@ -278,7 +278,8 @@ fn cached_owned_reads(
     let staging = staged::Staging { routines, inputs, preps, mids, replay_steps, emits, parts, cyclic, places: places.clone(), callees, frames };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
     let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
-    Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack)))
+    let abi = answers.get("oc_abi").map(|s| s.to_vec()).unwrap_or_default();
+    Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi)))
 }
 
 fn compile_in(
@@ -300,12 +301,22 @@ fn compile_in(
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     if explaining { imports.push("owned_explain"); }
-    let (sources, source_hashes, base_len) = match daemon {
+    let loaded_acyclic = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&o.source, &o.search, &imports, Some(&mut scan)).map_err(|e| e.msg)?
+            loader::load_extra_then_cached(&o.source, &o.search, &imports, Some(&mut scan))
         }
-        None => loader::load_extra_then_cached(&o.source, &o.search, &imports, None).map_err(|e| e.msg)?,
+        None => loader::load_extra_then_cached(&o.source, &o.search, &imports, None),
+    };
+    let (sources, source_hashes, base_len, cyclic_graph) = match loaded_acyclic {
+        Ok((s, h, b)) => (s, h, b, None),
+        Err(e) if e.code() == "load/import-cycle" => {
+            let (cg, h) = loader::load_extra_then_cyclic(&o.source, &o.search, &imports)
+                .map_err(|e2| e2.msg)?;
+            let s = cg.graph.modules.clone();
+            (s, h, 0, Some(cg))
+        }
+        Err(e) => return Err(e.msg),
     };
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
@@ -374,36 +385,50 @@ fn compile_in(
      -> Result<(), String> {
         if world.is_none() {
             let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
-            let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
-                .iter()
-                .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
-                .collect();
-            let (elab, _session) = match load_prefix_and_modules(
-                daemon,
-                o.cache.as_deref(),
-                &cache_scope,
-                o.freshness,
-                o.kernel_workers,
-                Arc::clone(&gate),
-                &to_load,
-                &keys,
-                base_len,
-                err,
-            ) {
-                Ok(loaded) => loaded,
+            let loaded_elab = if let Some(cg) = &cyclic_graph {
+                load_cyclic_modules(
+                    daemon,
+                    o.cache.as_deref(),
+                    o.freshness,
+                    o.kernel_workers,
+                    Arc::clone(&gate),
+                    cg,
+                    stdlib_dir.as_deref(),
+                    err,
+                )
+            } else {
+                let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
+                    .iter()
+                    .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
+                    .collect();
+                load_prefix_and_modules(
+                    daemon,
+                    o.cache.as_deref(),
+                    &cache_scope,
+                    o.freshness,
+                    o.kernel_workers,
+                    Arc::clone(&gate),
+                    &to_load,
+                    &keys,
+                    base_len,
+                    err,
+                )
+                .map(|(elab, _)| elab)
+            };
+            match loaded_elab {
+                Ok(elab) => *world = Some(elab),
                 Err(e) => {
                     save(&verdicts, err);
                     return Err(e);
                 }
-            };
-            *world = Some(elab);
+            }
         }
         Ok(())
     };
 
-    let (defs, lowered, params, results, stack, signature, certificate_text, cert_voucher, cert_vouched) =
+    let (defs, lowered, params, results, stack, abi, signature, certificate_text, cert_voucher, cert_vouched) =
         match cached {
-            Some((has_program, Some(has_pres), (lowered, params, results, places, staging, plans, stack)))
+            Some((has_program, Some(has_pres), (lowered, params, results, places, staging, plans, stack, abi)))
                 if o.certify =>
             {
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
@@ -428,13 +453,13 @@ fn compile_in(
                 if vouched_only && !vouched {
                     return Err(crate::native::FAST_LANE_MISS.into());
                 }
-                (defs, lowered, params, results, stack, signature, certificate_text, Some(vouchers.0), vouched)
+                (defs, lowered, params, results, stack, abi, signature, certificate_text, Some(vouchers.0), vouched)
             }
             cached => {
             if vouched_only {
                 return Err(crate::native::FAST_LANE_MISS.into());
             }
-            let (mut defs, lowered, params, results, stack, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack))) = cached {
+            let (mut defs, lowered, params, results, stack, abi, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi))) = cached {
                 // Ensure the source closure itself is loaded & checked even on
                 // `--no-certify` or when the voucher did not apply.
                 load_world(&mut world, err)?;
@@ -453,7 +478,7 @@ fn compile_in(
                     allocates: false,
                     certify: o.certify,
                 };
-                (defs, lowered, params, results, stack, has_pres)
+                (defs, lowered, params, results, stack, abi, has_pres)
             } else {
                 load_world(&mut world, err)?;
                 let elab = world.as_mut().unwrap();
@@ -475,6 +500,8 @@ fn compile_in(
                 let has_program = names_it("List<body::Func>", "::program");
                 // Its stack arrays (owned_stack.hthr), published only where it has some.
                 let has_stack = names_it("List<Nat>", "::stack");
+                // Its optional rich ABI tags (`SInt` / niche `Option`), published only where used.
+                let has_abi = names_it("List<Nat>", "::abi");
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None,
                     plans: None, optimize: o.optimize, arena: image::arena_code(o.arena), allocates: false, certify: o.certify };
@@ -486,6 +513,8 @@ fn compile_in(
                 let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
                     let stack = if has_stack { reads.numbers(&format!("{f_key}::stack")).map_err(|e| format!("reading `{f}::stack`: {e}"))? } else { Vec::new() };
                     answers.record("oc_stack", stack.clone());
+                    let abi = if has_abi { reads.numbers(&format!("{f_key}::abi")).map_err(|e| format!("reading `{f}::abi`: {e}"))? } else { Vec::new() };
+                    answers.record("oc_abi", abi.clone());
                     let bundle = read(reads, "oc_bundle")?;
                     if bundle.first() != Some(&0) { return Ok(Err(bundle)); }
                     let mut pos = 1usize;
@@ -512,7 +541,7 @@ fn compile_in(
                         // certified whole (`Defs::arena_certificate`), not
                         // staged; `--no-certify` needs no staging witnesses.
                         let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)?;
-                        return Ok(Ok((lowered, params, results, places, None, plans, stack, allocates == 1)));
+                        return Ok(Ok((lowered, params, results, places, None, plans, stack, abi, allocates == 1)));
                     }
                     let raw_routines = take(&mut pos, "oc_routines")?;
                     let routines = staged::routines(&raw_routines)?;
@@ -565,15 +594,15 @@ fn compile_in(
                         answers.record("oc_guards", raw_guards);
                         answers.record("oc_rooms", rooms);
                     }
-                    Ok(Ok((lowered, params, results, places, Some(staging), plans, stack, false)))
+                    Ok(Ok((lowered, params, results, places, Some(staging), plans, stack, abi, false)))
                 })?;
-                let (lowered, params, results, stack) = match read_out {
-                    Ok((lowered, params, results, places, staging, plans, stack, allocates)) => {
+                let (lowered, params, results, stack, abi) = match read_out {
+                    Ok((lowered, params, results, places, staging, plans, stack, abi, allocates)) => {
                         defs.places = Some(places.join(", "));
                         defs.plans = Some(plans);
                         defs.allocates = allocates;
                         defs.staging = staging;
-                        (lowered, params, results, stack)
+                        (lowered, params, results, stack, abi)
                     }
                     Err(stage) => {
                         let said = refusal(&o.function, &stage, &names, o.budget);
@@ -618,6 +647,27 @@ fn compile_in(
                                         Err(e) => format!("\n  (the refusal report could not be read: {e})"),
                                     }
                                 }
+                                Err(e) if e.code() == "load/import-cycle" => {
+                                    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+                                    match loader::load_extra_then_cyclic(&o.source, &o.search, &refusal_imports)
+                                        .map_err(|e2| e2.msg)
+                                        .and_then(|(cg, _)| {
+                                            load_cyclic_modules(
+                                                daemon,
+                                                o.cache.as_deref(),
+                                                o.freshness,
+                                                o.kernel_workers,
+                                                Arc::clone(&gate),
+                                                &cg,
+                                                stdlib_dir.as_deref(),
+                                                err,
+                                            )
+                                        }) {
+                                        Ok(mut ref_elab) => refusal_report(&mut ref_elab, &defs)
+                                            .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})")),
+                                        Err(e) => format!("\n  (the refusal report could not be read: {e})"),
+                                    }
+                                }
                                 Err(e) => format!("\n  (the refusal report could not be read: {})", e.msg),
                             }
                         } else {
@@ -627,7 +677,7 @@ fn compile_in(
                         return Err(said + &report);
                     }
                 };
-                (defs, lowered, params, results, stack, None)
+                (defs, lowered, params, results, stack, abi, None)
             };
             // The precondition in closed form: a theorem `<function>_pres_total` of
             // the source, `SpecTotal` at its program (spec_closed.hthr: `spec_pres`
@@ -665,7 +715,7 @@ fn compile_in(
                 .certify
                 .then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
             let vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
-            (defs, lowered, params, results, stack, signature, certificate_text, vouchers.map(|v| v.0), vouched)
+            (defs, lowered, params, results, stack, abi, signature, certificate_text, vouchers.map(|v| v.0), vouched)
             }
         };
     // The stack arrays: the entry's last parameters, which no caller passes.
@@ -747,7 +797,7 @@ fn compile_in(
                 return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
             }
             let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
-                .ok_or_else(|| format!("`{}` answers more than two words, which System V returns in memory: the `.s` shim does not say that", o.function))?;
+                .ok_or_else(|| format!("`{}` answers more than {} words: the `.s` shim does not say that", o.function, image::RESULT_REGISTERS.len()))?;
             Some((path, &symbol, declaration))
         }
     };
@@ -851,6 +901,9 @@ fn compile_in(
             },
         ];
         let mut about = about;
+        if let Some(abi_line) = format_abi_line(visible(&params, &stack), &results, &abi) {
+            about.push(format!("abi: {abi_line}"));
+        }
         if !arrays.0.is_empty() {
             about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the certified code fills each before reading it",
                 arrays.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), arrays.carve()));
@@ -952,6 +1005,60 @@ fn results_words(lowered: &Lowered) -> usize { lowered.results.len() }
 
 /// The parameters a caller passes: all but the stack arrays, the last.
 fn visible<'a>(params: &'a [Param], stack: &[u64]) -> &'a [Param] { &params[..params.len().saturating_sub(stack.len())] }
+
+/// Format the optional `# abi:` overlay line from `<function>::abi` tags
+/// (`[tag, aux]` per visible parameter and result word: `0` unsigned,
+/// `1` signed `SInt`, `2` niche-packed `Option` at `aux`).
+fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> Option<String> {
+    if abi.is_empty() || abi.len() != 2 * (params.len() + results.len()) {
+        return None;
+    }
+    let fmt_word = |bytes: u8, tag: u64, aux: u64| match tag {
+        1 => format!("i{}", 8 * bytes as u32),
+        2 => format!("Option<u{}, niche={aux}>", 8 * bytes as u32),
+        _ => format!("u{}", 8 * bytes as u32),
+    };
+    let mut ps = Vec::with_capacity(params.len());
+    for (i, p) in params.iter().enumerate() {
+        let (tag, aux) = (abi[2 * i], abi[2 * i + 1]);
+        let s = match &p.layout {
+            image::Layout::Word(b) => fmt_word(*b, tag, aux),
+            image::Layout::Seq(e) => {
+                let elem = fmt_word(*e, tag, aux);
+                match p.mode {
+                    image::Mode::Read => format!("&[{elem}]"),
+                    image::Mode::Write => format!("&mut [{elem}]"),
+                    image::Mode::Take => format!("move [{elem}]"),
+                }
+            }
+            image::Layout::Record(fs) => {
+                let fields: Vec<String> = fs.iter().map(|b| format!("u{}", 8 * *b as u32)).collect();
+                let body = format!("{{{}}}", fields.join(", "));
+                match p.mode {
+                    image::Mode::Read => format!("&{body}"),
+                    image::Mode::Write => format!("&mut {body}"),
+                    image::Mode::Take => format!("move {body}"),
+                }
+            }
+        };
+        ps.push(s);
+    }
+    let mut rs = Vec::with_capacity(results.len());
+    for (j, r) in results.iter().enumerate() {
+        let idx = params.len() + j;
+        let (tag, aux) = (abi[2 * idx], abi[2 * idx + 1]);
+        match r {
+            image::Layout::Word(b) => rs.push(fmt_word(*b, tag, aux)),
+            _ => return None,
+        }
+    }
+    let ret = match rs.len() {
+        0 => String::new(),
+        1 => format!(" -> {}", rs[0]),
+        _ => format!(" -> ({})", rs.join(", ")),
+    };
+    Some(format!("({}){ret}", ps.join(", ")))
+}
 
 /// The stack arrays' elements and counts, from the entry's last
 /// parameters and `<function>::stack`.
@@ -2399,5 +2506,20 @@ mod tests {
         assert!(!needs_report(&[2, 0, 8, 9]));
         assert!(!needs_report(&[1, 0, 1, 1, 1, 0]));
         assert!(!needs_report(&[4, 9000, 1, 1]));
+    }
+
+    #[test]
+    fn abi_line_formats_signed_and_niche_overlays() {
+        let params = vec![
+            Param { name: "xs".into(), layout: image::Layout::Seq(8), mode: image::Mode::Read },
+            Param { name: "x".into(), layout: image::Layout::Word(8), mode: image::Mode::Take },
+            Param { name: "o".into(), layout: image::Layout::Word(4), mode: image::Mode::Take },
+        ];
+        let results = vec![image::Layout::Word(8), image::Layout::Word(8)];
+        assert_eq!(format_abi_line(&params, &results, &[]), None);
+        assert_eq!(
+            format_abi_line(&params, &results, &[1, 0, 1, 0, 2, 0xffff_ffff, 1, 0, 2, 0]).as_deref(),
+            Some("(&[i64], i64, Option<u32, niche=4294967295>) -> (i64, Option<u64, niche=0>)")
+        );
     }
 }

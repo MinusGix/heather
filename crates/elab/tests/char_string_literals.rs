@@ -22,7 +22,7 @@ const STRING: &str = include_str!("../../../lib/std/text/string.hthr");
 const PREAMBLE: &str = "import logic;\nimport bool;\nimport nat;\nimport list;\nimport char;\nimport string;\n";
 
 fn library() -> Elaborator {
-    let mut e = support::library(&[
+    support::semantic_test_base(&[
         ("logic", LOGIC),
         ("bool", BOOL),
         ("nat", NAT),
@@ -31,8 +31,7 @@ fn library() -> Elaborator {
         ("list", LIST),
         ("char", CHAR),
         ("string", STRING),
-    ]);
-    e
+    ])
 }
 
 fn check(body: &str) {

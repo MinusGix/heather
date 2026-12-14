@@ -10,17 +10,177 @@ import logic;
 import bool;
 import nat;
 import bitvec;
-import bv_decide;
+import bitvec_nat;
+import bitvec_shift_nat;
 
 // The guard's bit, at 64 bits: one where the divisor is zero, else zero.
-fn zero_bit(y: BitVec(64)) → BitVec(64) { (BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63) }
+fn zero_bit(y: BitVec(64)) → BitVec(64) { (BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63) }
+
+theorem zero_mask_cong<A, B>(f: A → B, {a, b: A}, p: a = b): f(a) = f(b) {
+    j(p, λ v _ => f(a) = f(v), refl)
+}
+
+theorem zero_mask_cong2<A, B, C>(f: A → B → C, {a1, a2: A}, {b1, b2: B}, ea: a1 = a2, eb: b1 = b2): f(a1, b1) = f(a2, b2) {
+    trans(zero_mask_cong(λ (x: A) => f(x, b1), ea), zero_mask_cong(λ (y: B) => f(a2, y), eb))
+}
+
+theorem zero_mask_low_all_ones(n: Nat): BitVec::low_mask(n, n := n) = BitVec::all_ones(n := n) {
+    match n {
+        Zero => refl,
+        Succ(k, ih) => BitVec::cons_bit_cong(k, refl, ih, a := True, b := True),
+    }
+}
+
+theorem zero_mask_ofNat_all_ones(n: Nat): BitVec::ofNat(Nat::pow(2, n) - 1, n := n) = BitVec::all_ones(n := n) {
+    trans(sym(BitVec::low_mask_eq_ofNat(n, n)), zero_mask_low_all_ones(n))
+}
+
+theorem zero_mask_band_all_ones_l(n: Nat, x: BitVec(n)): BitVec::all_ones(n := n).band(x) = x {
+    trans(BitVec::band_comm(n, BitVec::all_ones(n := n), x), BitVec::band_all_ones_r(n, x))
+}
+
+theorem zero_mask_toNat_all_ones(n: Nat): BitVec::all_ones(n := n).toNat() = Nat::pow(2, n) - 1 {
+    trans(zero_mask_cong(λ (w: BitVec(n)) => w.toNat(), sym(zero_mask_low_all_ones(n))), BitVec::toNat_low_mask(n, n, Nat::le_refl(n)))
+}
+
+theorem zero_mask_toNat_add_comp(n: Nat, y: BitVec(n)): y.toNat() + y.complement().toNat() = Nat::pow(2, n) - 1 {
+    let sp = BitVec::toNat_band_add_complement(n, BitVec::all_ones(n := n), y);
+    let lhs = zero_mask_cong2(λ (a: Nat) (b: Nat) => a + b,
+        zero_mask_cong(λ (w: BitVec(n)) => w.toNat(), zero_mask_band_all_ones_l(n, y)),
+        zero_mask_cong(λ (w: BitVec(n)) => w.toNat(), zero_mask_band_all_ones_l(n, y.complement())));
+    trans(sym(lhs), trans(sp, zero_mask_toNat_all_ones(n)))
+}
+
+theorem zero_mask_band_le_l(n: Nat, a, b: BitVec(n)): a.band(b).toNat() <= a.toNat() {
+    j(BitVec::toNat_band_add_complement(n, a, b), λ v _ => a.band(b).toNat() <= v,
+        Nat::le_add_l(a.band(b).toNat(), a.band(b.complement()).toNat()))
+}
+
+theorem zero_mask_band_le_r(n: Nat, a, b: BitVec(n)): a.band(b).toNat() <= b.toNat() {
+    j(BitVec::band_comm(n, b, a), λ w _ => w.toNat() <= b.toNat(), zero_mask_band_le_l(n, b, a))
+}
+
+theorem zero_mask_le_cancel_r(k, a, b: Nat): a + k <= b + k → a <= b {
+    match k {
+        Zero => λ h => h,
+        Succ(m, ih) => λ h => ih(h),
+    }
+}
+
+theorem zero_bit_eq_comp(y: BitVec(64)): zero_bit(y) = y.complement().band(y.sub(BitVec::ofNat(1))).shift_right(63) {
+    let c: (BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y) = y.complement()) =
+        trans(zero_mask_cong(λ (w: BitVec(64)) => w.bxor(y), zero_mask_ofNat_all_ones(64)),
+            trans(BitVec::bxor_comm(64, BitVec::all_ones(n := 64), y), BitVec::bxor_all_ones(64, y)));
+    zero_mask_cong(λ (w: BitVec(64)) => w.band(y.sub(BitVec::ofNat(1))).shift_right(63), c)
+}
+
+theorem zero_mask_zero_sub_one(k: Nat): BitVec::ofNat(0, n := k + 1).sub(BitVec::ofNat(1)) = BitVec::all_ones(n := k + 1) {
+    let p = Nat::pow(2, k + 1);
+    let p_pos: (0 < p) = (2).one_le_pow(k + 1, trivial);
+    let zp: (BitVec::ofNat(p, n := k + 1) = BitVec::ofNat(0, n := k + 1)) =
+        BitVec::toNat_inj(k + 1,
+            trans(BitVec::toNat_ofNat_mod(k + 1, p),
+                trans(p.mod_self(), sym(BitVec::toNat_ofNat(k + 1, 0, p_pos)))));
+    trans(zero_mask_cong(λ (w: BitVec(k + 1)) => w.sub(BitVec::ofNat(1)), sym(zp)),
+        trans(sym(BitVec::low_mask_eq_sub_one(k + 1, k + 1)), zero_mask_low_all_ones(k + 1)))
+}
+
+theorem zero_mask_all_ones_shr(k: Nat): BitVec::all_ones(n := k + 1).shift_right(k) = BitVec::ofNat(1, n := k + 1) {
+    let p = Nat::pow(2, k);
+    let p_pos: (0 < p) = (2).one_le_pow(k, trivial);
+    let p2_eq: (Nat::pow(2, k + 1) = p + p) = trans(BitVec::pow_two_succ_twice(k), p.twice_add_self());
+    let add_sub: (p + (p - 1) = (p + p) - 1) =
+        match p as λ q => 0 < q → q + (q - 1) = (q + q) - 1 {
+            Zero => λ h => match h {},
+            Succ(r) => λ _ => trans(zero_mask_cong(λ (t: Nat) => (r + 1) + t, Nat::sub_zero(r)),
+                sym(Nat::sub_zero((r + 1) + r))),
+        }(p_pos);
+    let parts: (1 * p + (p - 1) = Nat::pow(2, k + 1) - 1) =
+        trans(zero_mask_cong(λ (t: Nat) => t + (p - 1), trans(Nat::mul_comm(1, p), p.add_left_zero())),
+            trans(add_sub, zero_mask_cong(λ (t: Nat) => t - 1, sym(p2_eq))));
+    let div1: ((Nat::pow(2, k + 1) - 1).div(p) = 1) =
+        (Nat::pow(2, k + 1) - 1).div_mod_unique(p, 1, p - 1, parts, p.sub_lt_of_pos(1, trivial, p_pos)).left;
+    let one_lt: (1 < Nat::pow(2, k + 1)) =
+        j(sym(p2_eq), λ v _ => 1 < v,
+            Nat::le_trans(2, p + 1, p + p,
+                j(Nat::add_comm(1, p), λ v _ => 2 <= v, Nat::add_le_mono_l(1, 1, p, p_pos)),
+                Nat::add_le_mono_l(p, 1, p, p_pos)));
+    let eq_nat: (BitVec::all_ones(n := k + 1).shift_right(k).toNat() = BitVec::ofNat(1, n := k + 1).toNat()) =
+        trans(BitVec::toNat_shift_right(k + 1, BitVec::all_ones(n := k + 1), k),
+            trans(zero_mask_cong(λ (t: Nat) => t.div(p), zero_mask_toNat_all_ones(k + 1)),
+                trans(div1, sym(BitVec::toNat_ofNat(k + 1, 1, one_lt)))));
+    BitVec::toNat_inj(k + 1, eq_nat)
+}
+
+// At zero, the guard bit is one.
+theorem zero_bit_at_zero(): zero_bit(BitVec::ofNat(0, n := 64)) = BitVec::ofNat(1, n := 64) {
+    let e0: (BitVec::ofNat(0, n := 64).complement() = BitVec::all_ones(n := 64)) =
+        trans(zero_mask_cong(λ (w: BitVec(64)) => w.complement(), BitVec::ofNat_zero(64)), BitVec::complement_zero(64));
+    let sub1: (BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1)) = BitVec::all_ones(n := 64)) = zero_mask_zero_sub_one(63);
+    trans(zero_bit_eq_comp(BitVec::ofNat(0, n := 64)),
+        trans(zero_mask_cong(λ (w: BitVec(64)) => w.shift_right(63),
+            trans(zero_mask_cong2(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), e0, sub1), BitVec::band_self(64, BitVec::all_ones(n := 64)))),
+            zero_mask_all_ones_shr(63)))
+}
+
+theorem zero_mask_comp_lt(k: Nat, y: BitVec(k + 1), ge: Nat::pow(2, k) <= y.toNat()): y.complement().toNat() < Nat::pow(2, k) {
+    let p = Nat::pow(2, k);
+    let c = y.complement().toNat();
+    let sum: (c + y.toNat() = Nat::pow(2, k + 1) - 1) =
+        trans(Nat::add_comm(c, y.toNat()), zero_mask_toNat_add_comp(k + 1, y));
+    let p2_pos: (0 < Nat::pow(2, k + 1)) = (2).one_le_pow(k + 1, trivial);
+    let p2_eq: (Nat::pow(2, k + 1) = p + p) = trans(BitVec::pow_two_succ_twice(k), p.twice_add_self());
+    let sum_lt: (c + y.toNat() < p + p) =
+        j(p2_eq, λ v _ => c + y.toNat() < v,
+            j(sym(sum), λ v _ => v < Nat::pow(2, k + 1), Nat::pow(2, k + 1).sub_lt_of_pos(1, trivial, p2_pos)));
+    let step1: (c + p <= c + y.toNat()) = Nat::add_le_mono_l(c, p, y.toNat(), ge);
+    let reassoc: ((c + p) + 1 = (c + 1) + p) =
+        trans(Nat::add_assoc(c, p, 1), trans(zero_mask_cong(λ (t: Nat) => c + t, Nat::add_comm(p, 1)), sym(Nat::add_assoc(c, 1, p))));
+    let step2: ((c + 1) + p <= p + p) =
+        j(reassoc, λ v _ => v <= p + p,
+            Nat::le_trans((c + p) + 1, (c + y.toNat()) + 1, p + p, step1, sum_lt));
+    zero_mask_le_cancel_r(p, c + 1, p, step2)
+}
+
+theorem zero_bit_of_nz(y: BitVec(64), nz: y.eq_bit(BitVec::ofNat(0)) = False): zero_bit(y) = BitVec::ofNat(0, n := 64) {
+    let z = y.complement().band(y.sub(BitVec::ofNat(1)));
+    let p = Nat::pow(2, 63);
+    let z_lt: (z.toNat() < p) = match y.toNat().lt_or_ge(p) {
+        Inl(lt) => {
+            let sub_lt: (y.sub(BitVec::ofNat(1)).toNat() < p) = Nat::lt_trans(y.sub(BitVec::ofNat(1)).toNat(), y.toNat(), p, toNat_sub_one_lt(y, nz), lt);
+            Nat::le_trans(z.toNat() + 1, y.sub(BitVec::ofNat(1)).toNat() + 1, p, zero_mask_band_le_r(64, y.complement(), y.sub(BitVec::ofNat(1))), sub_lt)
+        },
+        Inr(ge) => {
+            let c_lt: (y.complement().toNat() < p) = zero_mask_comp_lt(63, y, ge);
+            Nat::le_trans(z.toNat() + 1, y.complement().toNat() + 1, p, zero_mask_band_le_l(64, y.complement(), y.sub(BitVec::ofNat(1))), c_lt)
+        },
+    };
+    let z_sh: (z.shift_right(63).toNat() = BitVec::ofNat(0, n := 64).toNat()) =
+        trans(BitVec::toNat_shift_right(64, z, 63), trans(z.toNat().div_of_lt(p, z_lt), sym(BitVec::toNat_ofNat(64, 0, (2).one_le_pow(64, trivial)))));
+    trans(zero_bit_eq_comp(y), BitVec::toNat_inj(64, z_sh))
+}
 
 // The bit is one at zero, and elsewhere zero.
-theorem zero_bit_cases(y: BitVec(64)): (y.eq_bit(BitVec::ofNat(0)) || (BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63).eq_bit(BitVec::ofNat(0))) = True {
-    by bv_decide()
+theorem zero_bit_cases(y: BitVec(64)): (y.eq_bit(BitVec::ofNat(0)) || (BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63).eq_bit(BitVec::ofNat(0))) = True {
+    (match y.eq_bit(BitVec::ofNat(0)) as λ b => y.eq_bit(BitVec::ofNat(0)) = b → (b || zero_bit(y).eq_bit(BitVec::ofNat(0))) = True {
+        True => λ _ => refl,
+        False => λ h => BitVec::eq_bit_of_eq(64, zero_bit(y), BitVec::ofNat(0, n := 64), zero_bit_of_nz(y, h)),
+    })(refl)
 }
 
 // The guarded divisor is never zero.
-theorem guarded_nonzero(y: BitVec(64)): (!(y.bor((BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63))).eq_bit(BitVec::ofNat(0))) = True {
-    by bv_decide()
+theorem guarded_nonzero(y: BitVec(64)): (!(y.bor((BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))).shift_right(63))).eq_bit(BitVec::ofNat(0))) = True {
+    (match y.eq_bit(BitVec::ofNat(0)) as λ b => y.eq_bit(BitVec::ofNat(0)) = b → (!(y.bor(zero_bit(y))).eq_bit(BitVec::ofNat(0))) = True {
+        True => λ h => {
+            let y0: (y = BitVec::ofNat(0, n := 64)) = BitVec::eq_of_eq_bit(64, y, BitVec::ofNat(0, n := 64), h);
+            let at0: ((!(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64)))).eq_bit(BitVec::ofNat(0))) = True) =
+                j(sym(zero_bit_at_zero()), λ v _ => (!(BitVec::ofNat(0, n := 64).bor(v)).eq_bit(BitVec::ofNat(0))) = True, refl);
+            j(sym(y0), λ v _ => (!(v.bor(zero_bit(v))).eq_bit(BitVec::ofNat(0))) = True, at0)
+        },
+        False => λ h => {
+            let orb: (y.bor(zero_bit(y)) = y) =
+                trans(zero_mask_cong(λ (v: BitVec(64)) => y.bor(v), trans(zero_bit_of_nz(y, h), BitVec::ofNat_zero(64))), BitVec::bor_zero_r(64, y));
+            j(sym(orb), λ v _ => (!(v.eq_bit(BitVec::ofNat(0)))) = True, j(sym(h), λ b _ => (!b) = True, refl))
+        },
+    })(refl)
 }

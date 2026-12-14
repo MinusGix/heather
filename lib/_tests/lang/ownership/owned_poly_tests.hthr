@@ -1,0 +1,297 @@
+// Typeclass-driven polymorphic `owned fn` tests: generic `owned fn` templates
+// over `Monoid<T>(op)`, `Cmp<T>`, `Default<T>`, and `NatArith<N>` (`bounded`),
+// monomorphized automatically at concrete instantiations (`u64`, `u32`, `SInt(64)`),
+// including `for` loops, lifted `while` loops, `&mut List<T>`, and negative
+// signed comparisons. Tests, not library: nothing imports this module.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import relation;
+import relation_props;
+import algebra_rel;
+import algebra;
+import bitvec;
+import bitvec_ring;
+import bv_decide;
+import sint;
+import bounded;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => False), fuel, 0, args,
+            x86_64_memory_contract::Heap(Nil, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+fn count_calls(b: body::Body) → Nat {
+    match b {
+        Ret(_) => 0,
+        Yield(_) => 0,
+        Jump(_) => 0,
+        Do(s, rest) => (match s { Call(_, _, _) => 1, _ => 0 }) + count_calls(rest),
+        Join(_, y, n, rest) => count_calls(y) + count_calls(n) + count_calls(rest),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Generic `owned fn` over `Monoid<T>(op)`: simple ops, `for`, and `&mut` `while`
+
+owned fn poly_combine3<T: Monoid(op)>(op: T → T → T, a, b, c: T) → T {
+    op(op(a, b), c)
+}
+
+// Generic correctness proved ONCE at any `Monoid<T>(op)`.
+theorem poly_combine3_reassoc<T: Monoid(op)>(op: T → T → T, a, b, c: T):
+    poly_combine3(op, a, b, c) = op(a, op(b, c))
+{
+    T.assoc(a, b, c)
+}
+
+owned fn sum3_u64(a, b, c: u64) → u64 { poly_combine3(BitVec::add, a, b, c) }
+owned fn sum3_i64(a, b, c: SInt(64)) → SInt(64) { poly_combine3(SInt::add, a, b, c) }
+
+theorem sum3_u64_placed(): owned::place_ok(sum3_u64::schema, sum3_u64::ir) = True { sum3_u64::placed }
+theorem sum3_u64_lowers(): lowers(sum3_u64::schema, [sum3_u64::ir]) = True { refl }
+theorem sum3_u64_runs(): runs(sum3_u64::schema, [sum3_u64::ir], 16, [word(10), word(20), word(12)]) = answers(42) { refl }
+theorem sum3_u64_reassoc(a, b, c: u64): sum3_u64(a, b, c) = a + (b + c) { poly_combine3_reassoc(BitVec::add, a, b, c) }
+
+theorem sum3_i64_placed(): owned::place_ok(sum3_i64::schema, sum3_i64::ir) = True { sum3_i64::placed }
+theorem sum3_i64_lowers(): lowers(sum3_i64::schema, [sum3_i64::ir]) = True { refl }
+// -5 + 3 + 10 = 8
+theorem sum3_i64_runs(): runs(sum3_i64::schema, [sum3_i64::ir], 16, [word(18446744073709551611), word(3), word(10)]) = answers(8) { refl }
+theorem sum3_i64_reassoc(a, b, c: SInt(64)): sum3_i64(a, b, c) = a + (b + c) { poly_combine3_reassoc(SInt::add, a, b, c) }
+
+// Polymorphic `for x in xs` over `Monoid<T>(op)`.
+owned fn poly_fold_list<T: Monoid(op)>(op: T → T → T, xs: List<T>) → T {
+    let mut acc: T = T.unit;
+    for x in xs {
+        acc := op(acc, x);
+    }
+    acc
+}
+
+owned fn fold_sum_u64(xs: List<u64>) → u64 { poly_fold_list(BitVec::add, xs) }
+owned fn fold_sum_i64(xs: List<SInt(64)>) → SInt(64) { poly_fold_list(SInt::add, xs) }
+
+theorem fold_sum_u64_placed(): owned::place_prog_ok(fold_sum_u64::schema, fold_sum_u64::program) = True { fold_sum_u64::placed }
+theorem fold_sum_u64_lowers(): lowers(fold_sum_u64::schema, fold_sum_u64::program) = True { refl }
+theorem fold_sum_u64_meaning(): fold_sum_u64([10, 20, 12]) = 42 { refl }
+
+theorem fold_sum_i64_placed(): owned::place_prog_ok(fold_sum_i64::schema, fold_sum_i64::program) = True { fold_sum_i64::placed }
+theorem fold_sum_i64_lowers(): lowers(fold_sum_i64::schema, fold_sum_i64::program) = True { refl }
+theorem fold_sum_i64_meaning(): fold_sum_i64([-5, 3, 10]) = 8 { refl }
+
+// Polymorphic `&mut List<T>` with lifted `while` loop over `Monoid<T>(op)`.
+owned fn poly_prefix_sum<T: Monoid(op)>(op: T → T → T, xs: &mut List<T>, n: u64) {
+    let mut i: u64 = 0;
+    let mut acc: T = T.unit;
+    while i < n decreases n.toNat() - i.toNat() {
+        let v: T = xs.nth(i.toNat()).unwrap_or(T.unit);
+        acc := op(acc, v);
+        xs[i.toNat()] := acc;
+        i := i + 1;
+    }
+}
+
+owned fn prefix_sum_u64(xs: &mut List<u64>, n: u64) { poly_prefix_sum(BitVec::add, &mut xs, n); }
+owned fn prefix_sum_i64(xs: &mut List<SInt(64)>, n: u64) { poly_prefix_sum(SInt::add, &mut xs, n); }
+
+theorem prefix_sum_u64_placed(): owned::place_prog_ok(prefix_sum_u64::schema, prefix_sum_u64::program) = True { prefix_sum_u64::placed }
+theorem prefix_sum_u64_lowers(): lowers(prefix_sum_u64::schema, prefix_sum_u64::program) = True { refl }
+theorem prefix_sum_i64_placed(): owned::place_prog_ok(prefix_sum_i64::schema, prefix_sum_i64::program) = True { prefix_sum_i64::placed }
+theorem prefix_sum_i64_lowers(): lowers(prefix_sum_i64::schema, prefix_sum_i64::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Generic `owned fn` over `Cmp<T>` + `Default<T>` + `NatArith<N>` (`bounded`)
+
+owned fn poly_min2<T: Cmp>(a, b: T) → T {
+    if T.le_bit(a, b) { a } else { b }
+}
+
+owned fn min2_u64(a, b: u64) → u64 { poly_min2(a, b) }
+owned fn min2_i64(a, b: SInt(64)) → SInt(64) { poly_min2(a, b) }
+
+theorem min2_u64_placed(): owned::place_ok(min2_u64::schema, min2_u64::ir) = True { min2_u64::placed }
+theorem min2_u64_runs(): runs(min2_u64::schema, [min2_u64::ir], 16, [word(9), word(4)]) = answers(4) { refl }
+
+theorem min2_i64_placed(): owned::place_ok(min2_i64::schema, min2_i64::ir) = True { min2_i64::placed }
+// min(3, -5) = -5 (signed!)
+theorem min2_i64_runs(): runs(min2_i64::schema, [min2_i64::ir], 16, [word(3), word(18446744073709551611)]) = answers(18446744073709551611) { refl }
+
+// Generic bounded-index loop over `NatArith<N>` and `Cmp<T>`: count elements `<= key`.
+owned fn poly_count_le<N: NatArith, T: Cmp + Default>(
+    xs: List<T>, n: N, key: T, ok_one: ∥N.Fits(1)∥
+) → N {
+    let one: N = N.of_nat(1, ok_one);
+    let h1: (one.to_nat() = 1) = N.to_nat_of_nat(1, ok_one);
+    let mut i: N = SubNat::zero<N>();
+    let mut cnt: N = SubNat::zero<N>();
+    while i.to_nat() < n.to_nat() decreases n.to_nat() - i.to_nat() {
+        let v: T = xs.nth(i.to_nat()).unwrap_or(T.default);
+        if T.le_bit(v, key) {
+            cnt := cnt.inc_if_lt(n, one, h1);
+        }
+        have _dec = NatArith::inc_if_lt_dec_or_done(i, n, one, h1);
+        i := i.inc_if_lt(n, one, h1);
+    }
+    cnt
+}
+
+owned fn count_le_u64(xs: List<u64>, n: u64, key: u64) → u64 {
+    poly_count_le(xs, n, key, squash(omega))
+}
+
+owned fn count_le_u32(xs: List<u32>, n: u32, key: u32) → u32 {
+    poly_count_le(xs, n, key, squash(omega))
+}
+
+owned fn count_le_i64(xs: List<SInt(64)>, n: u64, key: SInt(64)) → u64 {
+    poly_count_le(xs, n, key, squash(omega))
+}
+
+theorem count_le_u64_placed(): owned::place_prog_ok(count_le_u64::schema, count_le_u64::program) = True { count_le_u64::placed }
+theorem count_le_u64_lowers(): lowers(count_le_u64::schema, count_le_u64::program) = True { refl }
+theorem count_le_u64_meaning(): count_le_u64([5, 2, 8, 3, 1], 5, 3) = 3 { refl }
+
+theorem count_le_u32_placed(): owned::place_prog_ok(count_le_u32::schema, count_le_u32::program) = True { count_le_u32::placed }
+theorem count_le_u32_lowers(): lowers(count_le_u32::schema, count_le_u32::program) = True { refl }
+theorem count_le_u32_meaning(): count_le_u32([5, 2, 8, 3, 1], 5, 3) = 3 { refl }
+
+theorem count_le_i64_placed(): owned::place_prog_ok(count_le_i64::schema, count_le_i64::program) = True { count_le_i64::placed }
+theorem count_le_i64_lowers(): lowers(count_le_i64::schema, count_le_i64::program) = True { refl }
+// Among [-5, 3, -1, 10, 0], elements <= 0 are -5, -1, 0 -> count = 3 (signed!).
+theorem count_le_i64_meaning(): count_le_i64([-5, 3, -1, 10, 0], 5, 0) = 3 { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Plain (non-`owned`) static `fn` operation unfolded inline during
+//    polymorphic monomorphization (`issues/owned-poly-unfold-static-fn-ops.md`)
+
+fn u64_max(a, b: u64) → u64 {
+    if a < b { b } else { a }
+}
+
+theorem u64_max_assoc(a, b, c: u64): u64_max(u64_max(a, b), c) = u64_max(a, u64_max(b, c)) {
+    match hab: a.unsigned_lt_bit(b) as λ b1 =>
+        (if (if b1 { b } else { a }).unsigned_lt_bit(c) { c } else { if b1 { b } else { a } })
+        = (if a.unsigned_lt_bit(if b.unsigned_lt_bit(c) { c } else { b }) { if b.unsigned_lt_bit(c) { c } else { b } } else { a })
+    {
+        True => {
+            have h1: (a.toNat() < b.toNat()) = a.lt_of_unsigned_lt_bit(b, hab);
+            match hbc: b.unsigned_lt_bit(c) as λ b2 =>
+                (if b.unsigned_lt_bit(c) { c } else { b })
+                = (if a.unsigned_lt_bit(if b2 { c } else { b }) { if b2 { c } else { b } } else { a })
+            {
+                True => {
+                    have h2: (b.toNat() < c.toNat()) = b.lt_of_unsigned_lt_bit(c, hbc);
+                    have hac: (a.unsigned_lt_bit(c) = True) = a.unsigned_lt_bit_true(c, { omega });
+                    trans(cong(hbc, f := λ x => if x { c } else { b }), sym(cong(hac, f := λ x => if x { c } else { a })))
+                },
+                False => trans(cong(hbc, f := λ x => if x { c } else { b }), sym(cong(hab, f := λ x => if x { b } else { a }))),
+            }
+        },
+        False => {
+            have h1: (b.toNat() <= a.toNat()) = a.ge_of_unsigned_lt_bit_false(b, hab);
+            match hbc: b.unsigned_lt_bit(c) as λ b2 =>
+                (if a.unsigned_lt_bit(c) { c } else { a })
+                = (if a.unsigned_lt_bit(if b2 { c } else { b }) { if b2 { c } else { b } } else { a })
+            {
+                True => refl,
+                False => {
+                    have h2: (c.toNat() <= b.toNat()) = b.ge_of_unsigned_lt_bit_false(c, hbc);
+                    have hac: (a.unsigned_lt_bit(c) = False) = a.unsigned_lt_bit_false(c, { omega });
+                    trans(cong(hac, f := λ x => if x { c } else { a }), sym(cong(hab, f := λ x => if x { b } else { a })))
+                },
+            }
+        },
+    }
+}
+
+theorem u64_max_unit_l(a: u64): u64_max(0, a) = a {
+    match h: (0: u64).unsigned_lt_bit(a) as λ b =>
+        (if b { a } else { (0: u64) }) = a
+    {
+        True => refl,
+        False => {
+            have hge: (a.toNat() <= (0: u64).toNat()) = (0: u64).ge_of_unsigned_lt_bit_false(a, h);
+            have h0: ((0: u64).toNat() = 0) = refl;
+            have heq: (0 = a.toNat()) = { omega };
+            trans(cong(heq, f := λ k => BitVec::ofNat(k, n := 64)), BitVec::ofNat_toNat(64, a))
+        },
+    }
+}
+
+theorem u64_max_unit_r(a: u64): u64_max(a, 0) = a {
+    have h0: ((0: u64).toNat() = 0) = refl;
+    have hf: (a.unsigned_lt_bit(0) = False) = a.unsigned_lt_bit_false(0, { omega });
+    cong(hf, f := λ x => if x { (0: u64) } else { a })
+}
+
+instance Monoid<BitVec(64)>(u64_max) {
+    rel_refl := λ _ => refl,
+    rel_sym := λ _ _ h => sym(h),
+    rel_trans := λ _ _ _ h1 h2 => trans(h1, h2),
+    respects2 := respects2_relid(u64_max),
+    assoc := u64_max_assoc,
+    unit := (0: u64),
+    unit_l := u64_max_unit_l,
+    unit_r := u64_max_unit_r,
+}
+
+owned fn max3_u64(a, b, c: u64) → u64 { poly_combine3(u64_max, a, b, c) }
+owned fn fold_max_u64(xs: List<u64>) → u64 { poly_fold_list(u64_max, xs) }
+owned fn prefix_max_u64(xs: &mut List<u64>, n: u64) { poly_prefix_sum(u64_max, &mut xs, n); }
+
+theorem max3_u64_placed(): owned::place_ok(max3_u64::schema, max3_u64::ir) = True { max3_u64::placed }
+theorem max3_u64_lowers(): lowers(max3_u64::schema, [max3_u64::ir]) = True { refl }
+theorem max3_u64_no_calls(): count_calls(max3_u64::ir.body) = 0 { refl }
+theorem max3_u64_runs(): runs(max3_u64::schema, [max3_u64::ir], 16, [word(10), word(42), word(12)]) = answers(42) { refl }
+theorem max3_u64_reassoc(a, b, c: u64): max3_u64(a, b, c) = u64_max(a, u64_max(b, c)) { poly_combine3_reassoc(u64_max, a, b, c) }
+
+theorem fold_max_u64_placed(): owned::place_prog_ok(fold_max_u64::schema, fold_max_u64::program) = True { fold_max_u64::placed }
+theorem fold_max_u64_lowers(): lowers(fold_max_u64::schema, fold_max_u64::program) = True { refl }
+theorem fold_max_u64_prog_len(): fold_max_u64::program.len() = 2 { refl }
+theorem fold_max_u64_loop_no_calls(): fold_max_u64::program.nth(1).map(λ (f: body::Func) => count_calls(f.body)) = Some(0) { refl }
+theorem fold_max_u64_meaning(): fold_max_u64([10, 42, 12, 7]) = 42 { refl }
+
+theorem prefix_max_u64_placed(): owned::place_prog_ok(prefix_max_u64::schema, prefix_max_u64::program) = True { prefix_max_u64::placed }
+theorem prefix_max_u64_lowers(): lowers(prefix_max_u64::schema, prefix_max_u64::program) = True { refl }
+theorem prefix_max_u64_prog_len(): prefix_max_u64::program.len() = 2 { refl }
+theorem prefix_max_u64_loop_no_calls(): prefix_max_u64::program.nth(1).map(λ (f: body::Func) => count_calls(f.body)) = Some(0) { refl }
+theorem prefix_max_u64_meaning(): prefix_max_u64([3, 1, 7, 4], 4).after = [3, 3, 7, 7] { refl }
+
+// Recursive non-`owned` plain `fn` produces a clear diagnostic naming the callee.
+fn plain_rec_down(n: u64) → u64 decreases n.toNat() {
+    if n == 0 { 0 } else { plain_rec_down(n - 1) }
+}
+
+// expect-error: is not an `owned fn` and could not be inlined
+owned fn calls_plain_rec(n: u64) → u64 { plain_rec_down(n) }
+
+// ---------------------------------------------------------------------------
+// 4. Template-level sanity check: concrete closure parameter refused early
+
+// expect-error: closures are not reflected
+owned fn bad_poly_closure<T>(f: u64 → u64, x: T) → T { x }

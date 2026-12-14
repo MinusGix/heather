@@ -471,7 +471,7 @@ impl Dictionaries<'_> {
             if sols[slot].solved().is_some() || matches!(sols[slot], Sol::Withheld) {
                 continue;
             }
-            let Some(op) = self.designated(sym, OpFixity::Infix, &head.key) else {
+            let Some(op) = self.designated_for_use(sym, OpFixity::Infix, &head.key) else {
                 continue;
             };
             // **Checked** against the slot's own domain, not inferred: the

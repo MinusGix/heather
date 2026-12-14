@@ -52,3 +52,17 @@ lib/native/data/slot_map_native.hthr	slotmap_remove
 lib/native/data/ring_buffer_native.hthr	ring_push
 lib/native/data/ring_buffer_native.hthr	ring_pop_or
 lib/native/data/ring_buffer_native.hthr	ring_peek_or
+lib/native/data/linked_abi_demo.hthr	abi_ring_push
+lib/native/data/linked_abi_demo.hthr	abi_packed_read
+lib/native/data/linked_abi_demo.hthr	abi_triple_stats
+lib/native/data/linked_abi_demo.hthr	abi_i64_axpy_sum
+lib/native/data/linked_abi_demo.hthr	abi_opt_nz_first
+lib/native/data/poly_data_native.hthr	poly_segtree_sum_set
+lib/native/data/poly_data_native.hthr	poly_segtree_sum_query
+lib/native/data/poly_data_native.hthr	poly_segtree_min_set
+lib/native/data/poly_data_native.hthr	poly_segtree_min_query
+lib/native/data/poly_data_native.hthr	poly_segtree_i64_set
+lib/native/data/poly_data_native.hthr	poly_segtree_i64_query
+lib/native/data/poly_data_native.hthr	poly_eytz_lb_u64
+lib/native/data/poly_data_native.hthr	poly_eytz_lb_u32
+lib/native/data/poly_data_native.hthr	poly_eytz_lb_i64

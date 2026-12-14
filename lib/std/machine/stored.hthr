@@ -21,12 +21,10 @@
 // value is placed, not to what its bytes are.
 
 import logic;
-import bool;
 import nat;
 import option;
 import pair;
 import list;
-import omega;
 import bitvec;
 import vector;
 import bitvec_bytes;

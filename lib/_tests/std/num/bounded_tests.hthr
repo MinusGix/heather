@@ -476,6 +476,37 @@ theorem generic_int_arith_le<Z: IntArith>(a, b: Z, h: a <= b): a.to_int() <= b.t
     IntArith::le_iff_int_le(a, b).mp(h)
 }
 
+// `NatArith` loop-step helpers (`inc_below`, `inc_if_lt`, `inc_if_lt_dec_or_done`)
+// across `Nat`, `u64`, `u32`, and `Fin(16)`:
+theorem generic_inc_if_lt_step<N: NatArith>(i, n, one: N, h1: one.to_nat() = 1, hlt: i.to_nat() < n.to_nat()):
+    i.inc_if_lt(n, one, h1).to_nat() = i.to_nat() + 1
+{
+    NatArith::inc_if_lt_to_nat(i, n, one, h1, hlt)
+}
+
+theorem generic_inc_if_lt_measure<N: NatArith>(i, n, one: N, h1: one.to_nat() = 1):
+    n.to_nat() - i.inc_if_lt(n, one, h1).to_nat() < n.to_nat() - i.to_nat() ∨ n.to_nat() <= i.to_nat()
+{
+    NatArith::inc_if_lt_dec_or_done(i, n, one, h1)
+}
+
+theorem inc_if_lt_concrete_carriers():
+    (NatArith::inc_if_lt<Nat>(3, 5, 1, refl) = 4)
+    ∧ (NatArith::inc_if_lt<Nat>(5, 5, 1, refl) = 5)
+    ∧ (NatArith::inc_if_lt<u64>(3, 5, 1, refl) = 4)
+    ∧ (NatArith::inc_if_lt<u64>(5, 5, 1, refl) = 5)
+    ∧ (NatArith::inc_if_lt<u32>(3, 5, 1, refl) = 4)
+    ∧ (NatArith::inc_if_lt<Fin(16)>(SubNat::from_nat<Fin(16)>(3), SubNat::from_nat<Fin(16)>(5), SubNat::from_nat<Fin(16)>(1), refl) = SubNat::from_nat<Fin(16)>(4))
+{
+    And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))
+}
+
+theorem inc_below_u64_spec(x, n: u64, hlt: x.toNat() < n.toNat()):
+    NatArith::inc_below<u64>(x, n, 1, refl, squash(hlt)).to_nat() = x.toNat() + 1
+{
+    NatArith::inc_below_to_nat<u64>(x, n, 1, refl, squash(hlt))
+}
+
 // ===========================================================================
 // 7. Negative controls: out-of-range conversions are refused
 

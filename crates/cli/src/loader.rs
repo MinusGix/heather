@@ -233,6 +233,60 @@ pub fn load_extra_then_cached(
     Ok((w.out, hashes, extra_len))
 }
 
+/// Like [`load_extra_then_cached`], but allows file-level import cycles and
+/// returns the strongly connected components in topological order plus
+/// precomputed source SHA-256 digests.
+pub fn load_extra_then_cyclic(
+    root: &Path,
+    search: &[PathBuf],
+    extra: &[&str],
+) -> Result<(CyclicGraph, Vec<[u8; 32]>), LoadError> {
+    let from = root
+        .canonicalize()
+        .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", root.display()), root))?;
+    let none = HashMap::new();
+    let mut w = Walk {
+        search,
+        below_files: None,
+        below_dirs: Vec::new(),
+        overlays: &none,
+        provided: &[],
+        done: HashMap::new(),
+        scan_cache: HashMap::new(),
+        resident: None,
+        stack: Vec::new(),
+        out: Vec::new(),
+        imports: Vec::new(),
+        raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
+        by_name: HashMap::new(),
+        common: None,
+        allow_cycles: true,
+    };
+    for module in extra {
+        match w.resolve(module, &from) {
+            Ok(path) => w.visit(&path)?,
+            Err(Unresolved::Missing(e) | Unresolved::Refused(e)) => return Err(e),
+        }
+    }
+    w.visit(&from)?;
+    let hashes: Vec<[u8; 32]> = w
+        .out
+        .iter()
+        .map(|m| heather_cache::sha256::sha256(m.src.as_bytes()))
+        .collect();
+    let at: HashMap<&str, usize> =
+        w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+    let imports: Vec<Vec<usize>> =
+        w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
+    let names: Vec<&str> = w.out.iter().map(|m| m.name.as_str()).collect();
+    let sccs = tarjan_sccs(w.out.len(), &imports, &names);
+    Ok((
+        CyclicGraph { graph: Graph { modules: w.out, imports, raw_imports: w.raw_imports }, sccs },
+        hashes,
+    ))
+}
+
 /// Load `root`'s closure, then the modules named by `extra` (resolved as
 /// imports of `root` would be) and theirs: a tool that writes modules of its
 /// own over the root (`write-elf`'s probes and certificate) imports them

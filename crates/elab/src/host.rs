@@ -3115,18 +3115,40 @@ impl Host<'_> {
     /// `Lookup` reaches a qualified name. A `by` needs the protocol loaded,
     /// not its short names (`pure`, `goal`, `open`, …) in scope, where they
     /// would rival the client's own members.
+    /// True if `target` is reachable in the active module's demand closure
+    /// (including through intermediate modules that have not yet finished
+    /// `end_module` under demand-first `DeclRecordCache` replay).
+    fn demand_reaches_module(&self, target: &str) -> bool {
+        self.pass.demand.as_ref().is_some_and(|d| {
+            let scopes = self.scope.resolution_scopes.borrow();
+            let active = scopes
+                .last()
+                .map(|s| s.module.as_str())
+                .unwrap_or_else(|| self.names.module());
+            let canon = crate::names::canonical_module_name(target);
+            d.index
+                .by_name
+                .get(active)
+                .zip(d.index.by_name.get(&canon))
+                .is_some_and(|(&in_mod, &tgt_mod)| d.index.closure_contains(in_mod, tgt_mod, true))
+        })
+    }
+
     pub(crate) fn protocol_abs(&self, name: &str) -> Option<usize> {
         let key = format!("tactic::{name}");
         // Under demand-first checking (`elab_modules_on_demand`), `tactic`
         // may be reachable through an imported tactic library without having
-        // elaborated `tactic::{name}` yet.
+        // elaborated `tactic::{name}` yet (or before intermediate modules finish
+        // `end_module`).
         if self.demand_with(|d, active, tac| {
-            d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
+            d.check_closure_key(active, &key, true)
+                || d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
         }) {
             return None;
         }
         let abs = self.global_abs(&key).or_else(|| {
-            (self.names.reaches("tactic") && self.names.declares("tactic", name))
+            ((self.names.reaches("tactic") || self.demand_reaches_module("tactic"))
+                && self.names.declares("tactic", name))
                 .then(|| self.names.global(&key).map(|info| info.abs as usize))
                 .flatten()
         });
@@ -3208,8 +3230,12 @@ impl Host<'_> {
     /// Run the Heather-level `cutsat::cutsat` tactic directly as `bv_omega`
     /// without going through surface elaboration of a `by` expression.
     pub(crate) fn run_cutsat_bv_omega(&self, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
+        if self.demand_with(|d, active, _| d.check_closure_key(active, "cutsat::cutsat", true)) {
+            return err("deferred for `cutsat::cutsat`", span);
+        }
         let cutsat_abs = self.global_abs("cutsat::cutsat").or_else(|| {
-            (self.names.reaches("cutsat") && self.names.declares("cutsat", "cutsat"))
+            ((self.names.reaches("cutsat") || self.demand_reaches_module("cutsat"))
+                && self.names.declares("cutsat", "cutsat"))
                 .then(|| self.names.global("cutsat::cutsat").map(|info| info.abs as usize))
                 .flatten()
         });
@@ -3547,7 +3573,14 @@ impl Host<'_> {
                 }
                 Request::Lookup(name) => {
                     self.compiled_artifact_gate(run, &name)?;
-                    Answer::Global(self.lookup_request(run, &name))
+                    if self.demand_with(|d, active, _| d.check_closure_key(active, &name, true)) {
+                        return Err(format!("deferred tactic lookup `{name}`"));
+                    }
+                    let res = self.lookup_request(run, &name);
+                    if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+                        return Err(format!("deferred tactic lookup `{name}`"));
+                    }
+                    Answer::Global(res)
                 }
                 Request::Cases(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, false, false))?),
                 Request::Branches(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, true, true))?),
@@ -4260,9 +4293,12 @@ impl Host<'_> {
             }
             if matches!(head, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. }) {
                 let oracle = self.goal_oracle();
-                if let Some(reduct) = oracle.unfold_to(&gamma, &t, crate::oracle::Unfold::WordShape, |r| {
+                let is_proj = |tm: &Term| {
+                    matches!(crate::spelling::app_spine(tm).0, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. })
+                };
+                if let Some(reduct) = oracle.unfold_to(&gamma, &t, crate::oracle::Unfold::NextHead, |r| {
                     let c = crate::spelling::contract_projections(&Rc::new(r.clone()));
-                    (*c != r && *c != t).then_some((*c).clone())
+                    ((*c != r || !is_proj(&c)) && *c != t).then_some((*c).clone())
                 }) {
                     return Ok(run.issue(at, Held::Term(reduct, ty, level)));
                 }
@@ -5338,6 +5374,23 @@ impl Host<'_> {
             if let Some(info) = self.names.global(&full) {
                 self.record_import_reached_name(&module, base, name);
                 return Ok(run.global_ref(GlobalKey::At(info.abs as usize)));
+            }
+        }
+        // Under demand-first `DeclRecordCache` replay, an intermediate module
+        // in the closure may not have finished `end_module` yet, so check
+        // `demand_reaches_module` for qualified `module::item` keys too.
+        if let Some((mod_raw, base)) = name.split_once("::") {
+            let module = crate::names::canonical_module_name(mod_raw);
+            if self.demand_reaches_module(&module) {
+                let full = crate::names::qkey(&module, base);
+                if let Some(ind) = self.types.inductive(&full) {
+                    self.record_import_reached_name(&module, base, name);
+                    return Ok(run.global_ref(GlobalKey::Type(ind.tag)));
+                }
+                if let Some(info) = self.names.global(&full) {
+                    self.record_import_reached_name(&module, base, name);
+                    return Ok(run.global_ref(GlobalKey::At(info.abs as usize)));
+                }
             }
         }
         let key = match name {
@@ -7176,13 +7229,11 @@ impl HostMut<'_> {
                     false => me.elab_decl(d),
                     true => {
                         let width = me.pass.kernel_pool.swap_width(1);
-                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| {
-                            let _spec = crate::counterexample::Speculation::enter();
-                            me.session_transaction(|me| me.elab_decl(d))
-                        });
+                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d)));
                         me.pass.kernel_pool.swap_width(width);
                         match tried {
                             Ok(()) => Ok(()),
+                            Err(e) if me.pass.demand.as_ref().is_some_and(|d| d.has_pending()) => Err(e),
                             Err(e) => {
                                 if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
                                     eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());

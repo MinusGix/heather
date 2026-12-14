@@ -34,7 +34,6 @@ import string;
 import tactic;
 import rat;
 import creal;
-import dyadic;
 import interval;
 import creal_interval;
 

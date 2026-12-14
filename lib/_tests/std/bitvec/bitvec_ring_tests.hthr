@@ -4,7 +4,7 @@
 // issues/function-ir-pass-arithmetic-folds.md cites); a word's value modulo
 // `2^n`; and wrap-around read both ways. Tests, not library
 // (docs/test-value-audit.md §4.5).
-import bool; import logic; import nat; import int; import algebra; import semiring; import ring;
+import bool; import logic; import nat; import int; import option; import list; import algebra; import semiring; import ring;
 import bitvec; import bitvec_nat; import bitvec_ring;
 
 // P1 of docs/surveys/native-mathematics-survey.md.
@@ -88,4 +88,46 @@ theorem count_open(n, m: Nat): word_of_nat(n, m) = BitVec::ofNat(m) { word_of_na
 theorem add_literal_open(n: Nat, a: BitVec(n), k: Nat): a.add_nat(k) = a.iterate_increment(k) { BitVec::add_nat_iterate(n, a, k) }
 theorem sum_of_ofNats(n: Nat, a, b: BitVec(n), p, q: Nat, ha: a = BitVec::ofNat(p), hb: b = BitVec::ofNat(q)): a.add(b) = BitVec::ofNat(p + q) {
     BitVec::ofNat_add_of(n, ha, hb)
+}
+
+// Canonical `Default<BitVec(n)>`, `CommMonoid<BitVec(n)>(BitVec::add)`, and
+// `CommMonoid<BitVec(n)>(BitVec::umin)` instances resolve as `Monoid` / `Default`
+// at both open and concrete widths alongside `CommRing` with zero ambiguity.
+fn bv_combine3<T: Monoid(op)>(op: T → T → T, a, b, c: T) → T { op(op(a, b), c) }
+
+theorem bv_combine3_reassoc<T: Monoid(op)>(op: T → T → T, a, b, c: T):
+    bv_combine3(op, a, b, c) = op(a, op(b, c))
+{
+    T.assoc(a, b, c)
+}
+
+theorem default_bitvec_open(n: Nat): (None<BitVec(n)>).or_default() = BitVec::zero() { refl }
+theorem default_u64(): (None<u64>).or_default() = 0 { refl }
+theorem default_u8(): (None<u8>).or_default() = 0 { refl }
+
+theorem monoid_add_u64_mconcat(): ([10, 20, 12]: List<u64>).sum_all() = 42 { refl }
+theorem monoid_add_u8_wraps(): ([200, 100]: List<u8>).mconcat(BitVec::add) = 44 { refl }
+theorem monoid_add_open_reassoc(n: Nat, a, b, c: BitVec(n)):
+    bv_combine3(BitVec::add, a, b, c) = a + (b + c)
+{
+    bv_combine3_reassoc(BitVec::add, a, b, c)
+}
+theorem comm_monoid_add_open_unit(n: Nat, x: BitVec(n)): x + BitVec::ofNat(0) = x {
+    op_unit_of_comm(x)
+}
+
+theorem umin_u64_values(): (9: u64).umin(4) = 4 ∧ (4: u64).umin(9) = 4 { And(refl, refl) }
+theorem monoid_umin_u64_mconcat(): ([9, 4, 7]: List<u64>).mconcat(BitVec::umin) = 4 { refl }
+theorem monoid_umin_u64_nil(): (Nil<u64>).mconcat(BitVec::umin) = 0xFFFFFFFFFFFFFFFF { refl }
+theorem monoid_umin_u8_nil(): (Nil<u8>).mconcat(BitVec::umin) = 255 { refl }
+theorem monoid_umin_open_reassoc(n: Nat, a, b, c: BitVec(n)):
+    bv_combine3(BitVec::umin, a, b, c) = a.umin(b.umin(c))
+{
+    bv_combine3_reassoc(BitVec::umin, a, b, c)
+}
+theorem monoid_umin_open_single(n: Nat, x: BitVec(n)): ([x]).mconcat(BitVec::umin) = x {
+    x.mconcat_single(BitVec::umin)
+}
+theorem monoid_umin_zero_width(a: BitVec(0)): a.umin(BitVec::all_ones()) = a {
+    BitVec::umin_all_ones_r(0, a)
 }

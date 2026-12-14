@@ -22,7 +22,7 @@ const STRING: &str = include_str!("../../../lib/std/text/string.hthr");
 const PREAMBLE: &str = "import logic;\nimport bool;\nimport nat;\nimport list;\nimport char;\nimport string;\n";
 
 fn elaborated() -> Elaborator {
-    support::library(&[
+    support::semantic_test_base(&[
         ("logic", LOGIC),
         ("bool", BOOL),
         ("nat", NAT),

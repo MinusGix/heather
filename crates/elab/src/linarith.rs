@@ -94,7 +94,7 @@ fn stated(elab: &Elaborator, cx: &Cx, ty: &Type, span: Span) -> Option<Stated> {
         });
     };
     [("≈", Rel::Same), ("<", Rel::Lt), ("<=", Rel::Le)].into_iter().find_map(|(sym, rel)| {
-        let name = elab.designated(sym, OpFixity::Infix, &carrier.key)?;
+        let name = elab.designated_for_use(sym, OpFixity::Infix, &carrier.key)?;
         (named_args(elab, tm, &name)?.len() == 2).then(|| Stated {
             rel,
             left: Rc::clone(&relation.left),
@@ -1583,6 +1583,7 @@ impl Linarith<'_> {
         if self.key_of("linarith::lin_finish_le").is_none() {
             return Err(err(format!("`{tactic}` requires its certificate library; add `import linarith;`")));
         }
+        self.record_import_feature("linarith", &format!("built-in `{tactic}` tactic"));
         // A conjunction goal, or a definition that unfolds to one
         // (`AbsLe(z, e)`), is proved side by side, each side by the same
         // call (docs/tactics/linarith-design.md §9).

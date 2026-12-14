@@ -14,17 +14,13 @@
 // import `string`. A carrier above it (`Stored`, `Valuation`) registers its
 // set in its own module.
 
-import logic;
-import bool;
 import nat;
 import list;
-import option;
 import char;
 import string;
 import list_window;
 import vector;
 import bitvec;
-import bitvec_nat;
 import bitvec_concat;
 import bitvec_shift_nat;
 

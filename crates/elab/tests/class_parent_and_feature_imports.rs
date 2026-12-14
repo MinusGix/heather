@@ -65,6 +65,8 @@ const BIG_OP_MODULES: &[(&str, &str)] = &[
     ("char", include_str!("../../../lib/std/text/char.hthr")),
     ("string", include_str!("../../../lib/std/text/string.hthr")),
     ("mono_laws", include_str!("../../../lib/std/tactic/mono_laws.hthr")),
+    ("ring", include_str!("../../../lib/std/tactic/ring.hthr")),
+    ("linarith", include_str!("../../../lib/std/tactic/linarith.hthr")),
     ("ordered_field", include_str!("../../../lib/std/algebra/ordered_field.hthr")),
     ("big_operator", include_str!("../../../lib/std/algebra/big_operator.hthr")),
 ];
@@ -395,6 +397,31 @@ fn mk_local() -> Pass {{ LocalPass }}
     );
     e.elab_module_source("while_qualified_client", &src)
         .expect("`while` should elaborate via qualified `loop::*` even when Pass/Loop are shadowed");
+
+    // `loops::tested` emits qualified `bool::decide_bit<P>()`; verify that
+    // `Inference::reduced_decision` still reduces it to the instance's own bit
+    // (`Nat::leb`) so downstream reflectors (like `owned fn`) never see raw
+    // unreduced `bool::decide_bit`.
+    let find_abs = |key: &str| {
+        (0..e.psi().bindings.len())
+            .find(|&abs| e.global_key_at(abs) == Some(key))
+            .unwrap_or_else(|| panic!("{key} must be declared"))
+    };
+    let decide_bit_abs = find_abs("bool::decide_bit");
+    let step_abs = find_abs("while_qualified_client::count_down#step");
+    let step_body = match &e.psi().bindings[step_abs] {
+        heather_kernel::term::GlobalBinding::Tm { body: Some(b), .. } => b.clone(),
+        _ => panic!("expected transparent body for count_down#step"),
+    };
+    let mut collector = heather_kernel::subst::GlobalPositionCollector::new();
+    collector
+        .collect_tm(step_abs, &step_body)
+        .expect("collect count_down#step refs");
+    let refs = collector.into_positions();
+    assert!(
+        !refs.contains(&decide_bit_abs),
+        "count_down#step should reduce `bool::decide_bit` to `Nat::leb` instead of leaving raw `bool::decide_bit` in body"
+    );
 
     // Negative control: bare `Pass` refers to the client's local inductive, not
     // `loop::Pass`, and `loop::Pass` is not imported bare.

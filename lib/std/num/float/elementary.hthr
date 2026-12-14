@@ -27,19 +27,13 @@
 // (issues/elementary-functions-at-reals.md).
 
 import logic;
-import bool;
 import nat;
 import int;
 import relation_props;
 import algebra;
-import algebra_rel;
-import order;
-import ordered_field;
 import semiring;
 import rat;
 import creal;
-import dyadic;
-import interval;
 import creal_interval;
 import series;
 import omega;

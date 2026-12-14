@@ -27,7 +27,6 @@ import bitvec_resize;
 import bool;
 import logic;
 import nat;
-import omega;
 import list;
 
 // ---------------------------------------------------------------------------

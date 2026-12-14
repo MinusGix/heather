@@ -55,7 +55,7 @@ theorem leb_below(n, m: Nat, h: n.leb(m) = True): n <= m { n.leb_sound(m, Bool::
 
 // A constant is within itself.
 rule theorem within_const(v: Nat, fits: v <= word_top()): BitVec::ofNat(v, n := 64).within(v, v) {
-    j(sym(BitVec::toNat_ofNat(64, v, fits)), λ n _ => (v <= n) ∧ (n <= v), ⟨v.le_refl(), v.le_refl()⟩)
+    j(sym(BitVec::toNat_ofNat(64, v, le_word_top_to_lt(v, fits))), λ n _ => (v <= n) ∧ (n <= v), ⟨v.le_refl(), v.le_refl()⟩)
 }
 
 // A copy is within what it copies.
@@ -67,7 +67,7 @@ rule theorem within_move(s, o: u64, a, b: Nat, copy: o = s, in: s.within(a, b)):
 rule theorem within_add(l, r: u64, a, b, c, d: Nat, left: l.within(a, b), right: r.within(c, d), fits: b + d <= word_top()): (l + r).within(a + c, b + d) {
     let high: (l.toNat() + r.toNat() <= b + d) = Nat::add_le_mono(l.toNat(), b, r.toNat(), d, left.right, right.right);
     let sum: (l.add(r).toNat() = l.toNat() + r.toNat()) = trans(BitVec::toNat_add_mod(64, l, r),
-        (l.toNat() + r.toNat()).mod_of_lt(Nat::pow(2, 64), Nat::le_trans(l.toNat() + r.toNat(), b + d, word_top(), high, fits)));
+        (l.toNat() + r.toNat()).mod_of_lt(Nat::pow(2, 64), le_word_top_to_lt(l.toNat() + r.toNat(), Nat::le_trans(l.toNat() + r.toNat(), b + d, word_top(), high, fits))));
     j(sym(sum), λ n _ => (a + c <= n) ∧ (n <= b + d), ⟨Nat::add_le_mono(a, l.toNat(), c, r.toNat(), left.left, right.left), high⟩)
 }
 
@@ -82,7 +82,7 @@ rule theorem within_sub(l, r: u64, a, b, c, d: Nat, left: l.within(a, b), right:
 rule theorem within_shift(x: u64, n, a, b: Nat, in: x.within(a, b), fits: b * Nat::pow(2, n) <= word_top()):
     (x << n).within(a * Nat::pow(2, n), b * Nat::pow(2, n)) {
     let high: (x.toNat() * Nat::pow(2, n) <= b * Nat::pow(2, n)) = Nat::mul_le_mono_r(Nat::pow(2, n), x.toNat(), b, in.right);
-    j(sym(BitVec::toNat_shift_left(64, x, n, Nat::le_trans(x.toNat() * Nat::pow(2, n), b * Nat::pow(2, n), word_top(), high, fits))),
+    j(sym(BitVec::toNat_shift_left(64, x, n, le_word_top_to_lt(x.toNat() * Nat::pow(2, n), Nat::le_trans(x.toNat() * Nat::pow(2, n), b * Nat::pow(2, n), word_top(), high, fits)))),
         λ m _ => (a * Nat::pow(2, n) <= m) ∧ (m <= b * Nat::pow(2, n)), ⟨Nat::mul_le_mono_r(Nat::pow(2, n), a, x.toNat(), in.left), high⟩)
 }
 
@@ -288,9 +288,10 @@ theorem sum_kept(x, k, n: Nat, low: x < n, small: k < n, kept: x <= (x + k).mod(
 // the operand and the constant.
 theorem sum_is_tested(i: u64, v: Nat, fits: v <= word_top(), kept: i.toNat() + 0 <= i.add(BitVec::ofNat(v)).toNat() + 0):
     i.add(BitVec::ofNat(v)).toNat() = i.toNat() + v {
-    let is = sum_number(i, v, fits);
+    let lt_v = le_word_top_to_lt(v, fits);
+    let is = sum_number(i, v, lt_v);
     let above: (i.toNat() <= (i.toNat() + v).mod(Nat::pow(2, 64))) = j(is, λ n _ => i.toNat() <= n, omega(kept));
-    trans(is, sum_kept(i.toNat(), v, Nat::pow(2, 64), BitVec::toNat_lt_pow(64, i), fits, above))
+    trans(is, sum_kept(i.toNat(), v, Nat::pow(2, 64), BitVec::toNat_lt_pow(64, i), lt_v, above))
 }
 
 rule theorem sum_tested_low(i: u64, v: Nat, kept: i.toNat() + 0 <= (i + BitVec::ofNat(v)).toNat() + 0, fits: v <= word_top()):
@@ -331,7 +332,7 @@ rule theorem sum_roomed_high(i, x: u64, v, m, n: Nat, room: i.toNat() + m <= x.t
 // top: the same. So a sum is known not to wrap by a test of it, by an
 // order with room, or by a range with room.
 theorem sum_is_within(i: u64, v, a, b: Nat, range: Range(a, b).Holds(i), fits: b + v <= word_top()): i.add(BitVec::ofNat(v)).toNat() = i.toNat() + v {
-    let under: (i.toNat() + v <= word_top()) = omega(range.right, fits);
+    let under: (i.toNat() + v < Nat::pow(2, 64)) = le_word_top_to_lt(i.toNat() + v, Nat::le_trans(i.toNat() + v, b + v, word_top(), Nat::add_le_mono_r(v, i.toNat(), b, range.right), fits));
     trans(sum_number(i, v, sum_part(i.toNat(), v, Nat::pow(2, 64), under)), (i.toNat() + v).mod_of_lt(Nat::pow(2, 64), under))
 }
 

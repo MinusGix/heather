@@ -30,29 +30,19 @@
 // it (`Format::exp_off_grid`); exp(0) = 1 is the exact case.
 
 import logic;
-import bool;
 import nat;
 import int;
 import relation_props;
 import algebra;
-import algebra_rel;
-import order;
 import ordered_field;
 import semiring;
 import rat;
 import big_operator;
 import creal;
 import dyadic;
-import interval;
-import creal_interval;
-import omega;
 import list;
-import tactic;
-import mono;
 import linarith;
 import ring;
-import cast;
-import morphism;
 import series;
 import elementary;
 import float;

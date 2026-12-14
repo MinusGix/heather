@@ -1,0 +1,1585 @@
+// ============================================================================
+// Constructive Token-Indexed Logical Relation: `convSymm` & `transTm` Steps
+// (`lib/c0/k0_lr_inv_step2.hthr`)
+//
+// Phase 2 of Track 1C: per-branch opaque step theorems for `RelInvConvSymm`
+// and `RelInvTransTm` directly over Token-Set `D_∞`.
+// ============================================================================
+
+import k0_domain_proj;
+import k0_domain_tok;
+import k0_exec;
+import k0_inversion;
+import k0_lr_inv_step;
+import k0_lr_rel;
+import k0_lr_subst;
+import k0_spec;
+import k0_subst_cong;
+import k0_substitution;
+import k0_w_step;
+import list;
+import logic;
+import option;
+
+// ============================================================================
+// 1. Step (2): `relInv_convSymm_step`
+// ============================================================================
+
+theorem relInv_convSymm_sort(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, guardSort(tv, pTyStep(λ a1 x1 => pD_k(k, a1, x1), v))) {
+    let p = λ (a1: D()) (x1: D()) => pD_k(k, a1, x1);
+    relTmInf_guardSort(env, ctx, t2, u2, u1, tv, pTyStep(p, v), λ _ => {
+        have h1 = relTmInf_mono(env, ctx, t1, u1, u2, pTyStep(p, v), v, pTyStep_defl(p, pD_k_defl(k), v), ht);
+        have hty1 = relTmInf_to_relTyInf_pTyStep(env, ctx, t1, u1, u2, p, v, h1);
+        have hty2 = relInv_symmTy_pTyStep(env, em, k, ih, ctx, u1, u2, pTyStep(p, v), hty1);
+        have hty3 = relTyInf_mono(env, ctx, u2, u1, pTyStep(p, v), pTyStep(p, pTyStep(p, v)), k0_lr_inv_step::pTyStep_idem(k, v), hty2);
+        relTyInf_to_relTmInf_pTyStep(env, ctx, t2, u2, u1, p, v, hty3)
+    })
+}
+
+theorem relInv_convSymm_nat(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, guardHead(HTAtom(ATNat), tv, pNatStep(λ a1 x1 => pD_k(k, a1, x1), v))) {
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTAtom(ATNat), tv, pNatStep(λ a1 x1 => pD_k(k, a1, x1), v), λ _ =>
+        relTmInf_join2(env, ctx, t2, u2, u1,
+            guardHead(HTAtom(ATZero), v, zeroD()),
+            guardHead(HTTag1(T1Succ), v, succD(pD_k(k, natD(), projTag1(T1Succ, v)))),
+            relTmInf_guardHead(env, ctx, t2, u2, u1, HTAtom(ATZero), v, zeroD(), λ hz => {
+                have p = relTmTok_unfold(env, ctx, t1, u1, u2, THead(HTAtom(ATZero)),
+                    relTmInf_cl(env, ctx, t1, u1, u2, v, ht, THead(HTAtom(ATZero)), hz));
+                relTmInf_zero_iff(env, ctx, t2, u2, u1).right(And(p.right, p.left))
+            }),
+            relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag1(T1Succ), v, succD(pD_k(k, natD(), projTag1(T1Succ, v))), λ hs => {
+                have sh = relTmInf_succ_head(env, ctx, t1, u1, u2, v, ht, hs);
+                have hwf = k0_ctx_wf_of_has_type(env, ctx, sh.k1, K0Nat, em.reg(ctx, K0Nat, sh.k1, sh.k2, sh.eq).left);
+                have hnat = relTyInf_nat_refl(env, ctx, hwf);
+                let sh2: SuccHead(env, ctx, u2, u1) = SuccHead(sh.k2, sh.k1, sh.r2, sh.r1, k0_def_eq_symm(env, ctx, K0Nat, sh.k1, sh.k2, sh.eq));
+                relTmInf_succ_intro(env, ctx, t2, u2, u1, pD_k(k, natD(), projTag1(T1Succ, v)), sh2,
+                    ih(IVConvSymm, ctx, K0Nat, K0Nat, sh.k1, sh.k2, natD(), projTag1(T1Succ, v), hnat, hnat, hnat, hnat,
+                        sh.eq, relTmInf_succ_proj(env, ctx, t1, u1, u2, v, ht, sh)))
+            })))
+}
+
+theorem relInv_convSymm_sum(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hT12: RelTyInf(env, ctx, t1, t2, tv), hT21: RelTyInf(env, ctx, t2, t1, tv),
+    hT11: RelTyInf(env, ctx, t1, t1, tv), hT22: RelTyInf(env, ctx, t2, t2, tv),
+    ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, pSumStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projTag2L(T2Sum, tv);
+    let vb = projTag2R(T2Sum, tv);
+    let vx = projTag1(T1Inl, v);
+    let vy = projTag1(T1Inr, v);
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag2(T2Sum), tv,
+        join2D(guardHead(HTTag1(T1Inl), v, inlD(pD_k(k, va, vx))), guardHead(HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy)))),
+        λ hh => {
+        have s12 = relTyInf_sum_head(env, ctx, t1, t2, tv, hT12, hh);
+        have s21 = relTyInf_sum_head(env, ctx, t2, t1, tv, hT21, hh);
+        have s11 = relTyInf_sum_head(env, ctx, t1, t1, tv, hT11, hh);
+        have s22 = relTyInf_sum_head(env, ctx, t2, t2, tv, hT22, hh);
+        have e21_1 = k0_sum_inj(s21.a1, s21.b1, s12.a2, s12.b2, k0_reduces_det(env, t2, K0Sum(s21.a1, s21.b1), K0Sum(s12.a2, s12.b2), refl, refl, s21.r1.left, s12.r2.left));
+        have e21_2 = k0_sum_inj(s21.a2, s21.b2, s12.a1, s12.b1, k0_reduces_det(env, t1, K0Sum(s21.a2, s21.b2), K0Sum(s12.a1, s12.b1), refl, refl, s21.r2.left, s12.r1.left));
+        have e11_1 = k0_sum_inj(s11.a1, s11.b1, s12.a1, s12.b1, k0_reduces_det(env, t1, K0Sum(s11.a1, s11.b1), K0Sum(s12.a1, s12.b1), refl, refl, s11.r1.left, s12.r1.left));
+        have e11_2 = k0_sum_inj(s11.a2, s11.b2, s12.a1, s12.b1, k0_reduces_det(env, t1, K0Sum(s11.a2, s11.b2), K0Sum(s12.a1, s12.b1), refl, refl, s11.r2.left, s12.r1.left));
+        have e22_1 = k0_sum_inj(s22.a1, s22.b1, s12.a2, s12.b2, k0_reduces_det(env, t2, K0Sum(s22.a1, s22.b1), K0Sum(s12.a2, s12.b2), refl, refl, s22.r1.left, s12.r2.left));
+        have e22_2 = k0_sum_inj(s22.a2, s22.b2, s12.a2, s12.b2, k0_reduces_det(env, t2, K0Sum(s22.a2, s22.b2), K0Sum(s12.a2, s12.b2), refl, refl, s22.r2.left, s12.r2.left));
+        have ha12 = relTyInf_sum_projL(env, ctx, t1, t2, tv, hT12, s12);
+        have ha21: RelTyInf(env, ctx, s12.a2, s12.a1, va) =
+            j(e21_2.left, λ y _ => RelTyInf(env, ctx, s12.a2, y, va), j(e21_1.left, λ x _ => RelTyInf(env, ctx, x, s21.a2, va), relTyInf_sum_projL(env, ctx, t2, t1, tv, hT21, s21)));
+        have ha11: RelTyInf(env, ctx, s12.a1, s12.a1, va) =
+            j(e11_2.left, λ y _ => RelTyInf(env, ctx, s12.a1, y, va), j(e11_1.left, λ x _ => RelTyInf(env, ctx, x, s11.a2, va), relTyInf_sum_projL(env, ctx, t1, t1, tv, hT11, s11)));
+        have ha22: RelTyInf(env, ctx, s12.a2, s12.a2, va) =
+            j(e22_2.left, λ y _ => RelTyInf(env, ctx, s12.a2, y, va), j(e22_1.left, λ x _ => RelTyInf(env, ctx, x, s22.a2, va), relTyInf_sum_projL(env, ctx, t2, t2, tv, hT22, s22)));
+        have hb12 = relTyInf_sum_projR(env, ctx, t1, t2, tv, hT12, s12);
+        have hb21: RelTyInf(env, ctx, s12.b2, s12.b1, vb) =
+            j(e21_2.right, λ y _ => RelTyInf(env, ctx, s12.b2, y, vb), j(e21_1.right, λ x _ => RelTyInf(env, ctx, x, s21.b2, vb), relTyInf_sum_projR(env, ctx, t2, t1, tv, hT21, s21)));
+        have hb11: RelTyInf(env, ctx, s12.b1, s12.b1, vb) =
+            j(e11_2.right, λ y _ => RelTyInf(env, ctx, s12.b1, y, vb), j(e11_1.right, λ x _ => RelTyInf(env, ctx, x, s11.b2, vb), relTyInf_sum_projR(env, ctx, t1, t1, tv, hT11, s11)));
+        have hb22: RelTyInf(env, ctx, s12.b2, s12.b2, vb) =
+            j(e22_2.right, λ y _ => RelTyInf(env, ctx, s12.b2, y, vb), j(e22_1.right, λ x _ => RelTyInf(env, ctx, x, s22.b2, vb), relTyInf_sum_projR(env, ctx, t2, t2, tv, hT22, s22)));
+        have hSumEq: K0DefEqTy(env, ctx, K0Sum(s12.a1, s12.b1), K0Sum(s12.a2, s12.b2)) =
+            k0_def_eq_ty_trans(env, ctx, K0Sum(s12.a1, s12.b1), t1, K0Sum(s12.a2, s12.b2),
+                k0_def_eq_ty_symm(env, ctx, t1, K0Sum(s12.a1, s12.b1), s12.r1.right),
+                k0_def_eq_ty_trans(env, ctx, t1, t2, K0Sum(s12.a2, s12.b2), s12.eqAB, s12.r2.right));
+        relTmInf_join2(env, ctx, t2, u2, u1,
+            guardHead(HTTag1(T1Inl), v, inlD(pD_k(k, va, vx))),
+            guardHead(HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy))),
+            relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag1(T1Inl), v, inlD(pD_k(k, va, vx)), λ hinl =>
+                relTmInf_inl_intro(env, ctx, t2, u2, u1, pD_k(k, va, vx), λ k0 ctx1 hext hwf lTy rTy hred2 => {
+                    have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0))) =
+                        j(k0_lift_sum(s12.a2, s12.b2, k0, 0), λ x _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), x),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0Sum(s12.a2, s12.b2), s12.r2));
+                    have eq_lr = k0_sum_inj(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0), lTy, rTy,
+                        k0_reduces_det(env, k0_lift(t2, k0, 0), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0)), K0Sum(lTy, rTy), refl, refl, hr2w.left, hred2.left));
+                    have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0))) =
+                        j(k0_lift_sum(s12.a1, s12.b1, k0, 0), λ x _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), x),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0Sum(s12.a1, s12.b1), s12.r1));
+                    have ih1 = relTmInf_inl_head(env, ctx, t1, u1, u2, v, ht, hinl, k0, ctx1, hext, hwf, k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0), hr1w);
+                    have hsumW: K0DefEqTy(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0))) =
+                        j(k0_lift_sum(s12.a2, s12.b2, k0, 0), λ y _ => K0DefEqTy(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), y),
+                            j(k0_lift_sum(s12.a1, s12.b1, k0, 0), λ x _ => K0DefEqTy(env, ctx1, x, k0_lift(K0Sum(s12.a2, s12.b2), k0, 0)),
+                                k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, K0Sum(s12.a1, s12.b1), K0Sum(s12.a2, s12.b2), hSumEq)));
+                    have heqaW = k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, s12.a1, s12.a2, s12.eqa);
+                    let ih2: InlHead(env, ctx1, k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0)) =
+                        InlHead(ih1.a2, ih1.b2, ih1.x2, ih1.a1, ih1.b1, ih1.x1,
+                            And(ih1.r2.left, k0_def_eq_conv(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0)), k0_lift(u2, k0, 0), K0Inl(ih1.a2, ih1.b2, ih1.x2), ih1.r2.right, hsumW)),
+                            And(ih1.r1.left, k0_def_eq_conv(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0)), k0_lift(u1, k0, 0), K0Inl(ih1.a1, ih1.b1, ih1.x1), ih1.r1.right, hsumW)),
+                            k0_def_eq_symm(env, ctx1, k0_lift(s12.a2, k0, 0), ih1.x1, ih1.x2,
+                                k0_def_eq_conv(env, ctx1, k0_lift(s12.a1, k0, 0), k0_lift(s12.a2, k0, 0), ih1.x1, ih1.x2, ih1.eqx, heqaW)));
+                    have hrx = ih(IVConvSymm, ctx1, k0_lift(s12.a1, k0, 0), k0_lift(s12.a2, k0, 0), ih1.x1, ih1.x2, va, vx,
+                        relTyInf_weaken(env, em.closed, ctx, s12.a1, s12.a2, va, k0, ctx1, hext, hwf, ha12),
+                        relTyInf_weaken(env, em.closed, ctx, s12.a2, s12.a1, va, k0, ctx1, hext, hwf, ha21),
+                        relTyInf_weaken(env, em.closed, ctx, s12.a1, s12.a1, va, k0, ctx1, hext, hwf, ha11),
+                        relTyInf_weaken(env, em.closed, ctx, s12.a2, s12.a2, va, k0, ctx1, hext, hwf, ha22),
+                        ih1.eqx, relTmInf_inl_proj(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0), hr1w, ih1));
+                    j(eq_lr.right, λ rb _ => Exists<InlHead(env, ctx1, lTy, rb, k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 => RelTmInf(env, ctx1, lTy, h0.x1, h0.x2, pD_k(k, va, vx))),
+                        j(eq_lr.left, λ la _ => Exists<InlHead(env, ctx1, la, k0_lift(s12.b2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 => RelTmInf(env, ctx1, la, h0.x1, h0.x2, pD_k(k, va, vx))),
+                            Exists(ih2, hrx)))
+                })),
+            relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy)), λ hinr =>
+                relTmInf_inr_intro(env, ctx, t2, u2, u1, pD_k(k, vb, vy), λ k0 ctx1 hext hwf lTy rTy hred2 => {
+                    have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0))) =
+                        j(k0_lift_sum(s12.a2, s12.b2, k0, 0), λ x _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), x),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0Sum(s12.a2, s12.b2), s12.r2));
+                    have eq_lr = k0_sum_inj(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0), lTy, rTy,
+                        k0_reduces_det(env, k0_lift(t2, k0, 0), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0)), K0Sum(lTy, rTy), refl, refl, hr2w.left, hred2.left));
+                    have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0))) =
+                        j(k0_lift_sum(s12.a1, s12.b1, k0, 0), λ x _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), x),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0Sum(s12.a1, s12.b1), s12.r1));
+                    have ih1 = relTmInf_inr_head(env, ctx, t1, u1, u2, v, ht, hinr, k0, ctx1, hext, hwf, k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0), hr1w);
+                    have hsumW: K0DefEqTy(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0))) =
+                        j(k0_lift_sum(s12.a2, s12.b2, k0, 0), λ y _ => K0DefEqTy(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), y),
+                            j(k0_lift_sum(s12.a1, s12.b1, k0, 0), λ x _ => K0DefEqTy(env, ctx1, x, k0_lift(K0Sum(s12.a2, s12.b2), k0, 0)),
+                                k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, K0Sum(s12.a1, s12.b1), K0Sum(s12.a2, s12.b2), hSumEq)));
+                    have heqbW = k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, s12.b1, s12.b2, s12.eqb);
+                    let ih2: InrHead(env, ctx1, k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0)) =
+                        InrHead(ih1.a2, ih1.b2, ih1.y2, ih1.a1, ih1.b1, ih1.y1,
+                            And(ih1.r2.left, k0_def_eq_conv(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0)), k0_lift(u2, k0, 0), K0Inr(ih1.a2, ih1.b2, ih1.y2), ih1.r2.right, hsumW)),
+                            And(ih1.r1.left, k0_def_eq_conv(env, ctx1, K0Sum(k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0)), K0Sum(k0_lift(s12.a2, k0, 0), k0_lift(s12.b2, k0, 0)), k0_lift(u1, k0, 0), K0Inr(ih1.a1, ih1.b1, ih1.y1), ih1.r1.right, hsumW)),
+                            k0_def_eq_symm(env, ctx1, k0_lift(s12.b2, k0, 0), ih1.y1, ih1.y2,
+                                k0_def_eq_conv(env, ctx1, k0_lift(s12.b1, k0, 0), k0_lift(s12.b2, k0, 0), ih1.y1, ih1.y2, ih1.eqy, heqbW)));
+                    have hry = ih(IVConvSymm, ctx1, k0_lift(s12.b1, k0, 0), k0_lift(s12.b2, k0, 0), ih1.y1, ih1.y2, vb, vy,
+                        relTyInf_weaken(env, em.closed, ctx, s12.b1, s12.b2, vb, k0, ctx1, hext, hwf, hb12),
+                        relTyInf_weaken(env, em.closed, ctx, s12.b2, s12.b1, vb, k0, ctx1, hext, hwf, hb21),
+                        relTyInf_weaken(env, em.closed, ctx, s12.b1, s12.b1, vb, k0, ctx1, hext, hwf, hb11),
+                        relTyInf_weaken(env, em.closed, ctx, s12.b2, s12.b2, vb, k0, ctx1, hext, hwf, hb22),
+                        ih1.eqy, relTmInf_inr_proj(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(s12.a1, k0, 0), k0_lift(s12.b1, k0, 0), hr1w, ih1));
+                    j(eq_lr.right, λ rb _ => Exists<InrHead(env, ctx1, lTy, rb, k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 => RelTmInf(env, ctx1, rb, h0.y1, h0.y2, pD_k(k, vb, vy))),
+                        j(eq_lr.left, λ la _ => Exists<InrHead(env, ctx1, la, k0_lift(s12.b2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 => RelTmInf(env, ctx1, k0_lift(s12.b2, k0, 0), h0.y1, h0.y2, pD_k(k, vb, vy))),
+                            Exists(ih2, hry)))
+                })))
+    })
+}
+
+theorem relInv_convSymm_id(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hT12: RelTyInf(env, ctx, t1, t2, tv), hT21: RelTyInf(env, ctx, t2, t1, tv),
+    hT11: RelTyInf(env, ctx, t1, t1, tv), hT22: RelTyInf(env, ctx, t2, t2, tv),
+    ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, pIdStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projTri(T3Id, P1, tv);
+    let vx = projTri(T3Id, P2, tv);
+    let vy = projTri(T3Id, P3, tv);
+    let vz = projTag1(T1Refl, v);
+    let m = meetD(vz, meetD(vx, vy));
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTId, tv, guardHead(HTTag1(T1Refl), v, reflD(pD_k(k, va, m))), λ hh =>
+        relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag1(T1Refl), v, reflD(pD_k(k, va, m)), λ hr => {
+            have i12 = relTyInf_id_head(env, ctx, t1, t2, tv, hT12, hh);
+            have i21 = relTyInf_id_head(env, ctx, t2, t1, tv, hT21, hh);
+            have i11 = relTyInf_id_head(env, ctx, t1, t1, tv, hT11, hh);
+            have i22 = relTyInf_id_head(env, ctx, t2, t2, tv, hT22, hh);
+            have e21_1 = k0_id_inj(i21.a1, i21.x1, i21.y1, i12.a2, i12.x2, i12.y2, k0_reduces_det(env, t2, K0Id(i21.a1, i21.x1, i21.y1), K0Id(i12.a2, i12.x2, i12.y2), refl, refl, i21.r1.left, i12.r2.left));
+            have e21_2 = k0_id_inj(i21.a2, i21.x2, i21.y2, i12.a1, i12.x1, i12.y1, k0_reduces_det(env, t1, K0Id(i21.a2, i21.x2, i21.y2), K0Id(i12.a1, i12.x1, i12.y1), refl, refl, i21.r2.left, i12.r1.left));
+            have e11_1 = k0_id_inj(i11.a1, i11.x1, i11.y1, i12.a1, i12.x1, i12.y1, k0_reduces_det(env, t1, K0Id(i11.a1, i11.x1, i11.y1), K0Id(i12.a1, i12.x1, i12.y1), refl, refl, i11.r1.left, i12.r1.left));
+            have e11_2 = k0_id_inj(i11.a2, i11.x2, i11.y2, i12.a1, i12.x1, i12.y1, k0_reduces_det(env, t1, K0Id(i11.a2, i11.x2, i11.y2), K0Id(i12.a1, i12.x1, i12.y1), refl, refl, i11.r2.left, i12.r1.left));
+            have e22_1 = k0_id_inj(i22.a1, i22.x1, i22.y1, i12.a2, i12.x2, i12.y2, k0_reduces_det(env, t2, K0Id(i22.a1, i22.x1, i22.y1), K0Id(i12.a2, i12.x2, i12.y2), refl, refl, i22.r1.left, i12.r2.left));
+            have e22_2 = k0_id_inj(i22.a2, i22.x2, i22.y2, i12.a2, i12.x2, i12.y2, k0_reduces_det(env, t2, K0Id(i22.a2, i22.x2, i22.y2), K0Id(i12.a2, i12.x2, i12.y2), refl, refl, i22.r2.left, i12.r2.left));
+            have ha12 = relTyInf_id_proj1(env, ctx, t1, t2, tv, hT12, i12);
+            have ha21: RelTyInf(env, ctx, i12.a2, i12.a1, va) =
+                j(e21_2.left, λ y _ => RelTyInf(env, ctx, i12.a2, y, va), j(e21_1.left, λ x _ => RelTyInf(env, ctx, x, i21.a2, va), relTyInf_id_proj1(env, ctx, t2, t1, tv, hT21, i21)));
+            have ha11: RelTyInf(env, ctx, i12.a1, i12.a1, va) =
+                j(e11_2.left, λ y _ => RelTyInf(env, ctx, i12.a1, y, va), j(e11_1.left, λ x _ => RelTyInf(env, ctx, x, i11.a2, va), relTyInf_id_proj1(env, ctx, t1, t1, tv, hT11, i11)));
+            have ha22: RelTyInf(env, ctx, i12.a2, i12.a2, va) =
+                j(e22_2.left, λ y _ => RelTyInf(env, ctx, i12.a2, y, va), j(e22_1.left, λ x _ => RelTyInf(env, ctx, x, i22.a2, va), relTyInf_id_proj1(env, ctx, t2, t2, tv, hT22, i22)));
+            have hrx12 = relTyInf_id_proj2(env, ctx, t1, t2, tv, hT12, i12);
+            have hry12 = relTyInf_id_proj3(env, ctx, t1, t2, tv, hT12, i12);
+            have hIdEq: K0DefEqTy(env, ctx, K0Id(i12.a1, i12.x1, i12.y1), K0Id(i12.a2, i12.x2, i12.y2)) =
+                k0_def_eq_ty_trans(env, ctx, K0Id(i12.a1, i12.x1, i12.y1), t1, K0Id(i12.a2, i12.x2, i12.y2),
+                    k0_def_eq_ty_symm(env, ctx, t1, K0Id(i12.a1, i12.x1, i12.y1), i12.r1.right),
+                    k0_def_eq_ty_trans(env, ctx, t1, t2, K0Id(i12.a2, i12.x2, i12.y2), i12.eqAB, i12.r2.right));
+            have hm_z: DLe(m, vz) = meetD_le_l(vz, meetD(vx, vy));
+            have hm_x: DLe(m, vx) = dle_trans(m, meetD(vx, vy), vx, meetD_le_r(vz, meetD(vx, vy)), meetD_le_l(vx, vy));
+            have hm_y: DLe(m, vy) = dle_trans(m, meetD(vx, vy), vy, meetD_le_r(vz, meetD(vx, vy)), meetD_le_r(vx, vy));
+            relTmInf_refl_intro(env, ctx, t2, u2, u1, pD_k(k, va, m), λ k0 ctx1 hext hwf aTy x y hred2 => {
+                have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0Id(k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0))) =
+                    j(k0_lift_id(i12.a2, i12.x2, i12.y2, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0Id(i12.a2, i12.x2, i12.y2), i12.r2));
+                have eq_axy = k0_id_inj(k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0), aTy, x, y,
+                    k0_reduces_det(env, k0_lift(t2, k0, 0), K0Id(k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0)), K0Id(aTy, x, y), refl, refl, hr2w.left, hred2.left));
+                have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0Id(k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0))) =
+                    j(k0_lift_id(i12.a1, i12.x1, i12.y1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0Id(i12.a1, i12.x1, i12.y1), i12.r1));
+                have rh1 = relTmInf_refl_head(env, ctx, t1, u1, u2, v, ht, hr, k0, ctx1, hext, hwf, k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0), hr1w);
+                have rhp = relTmInf_refl_proj(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0), hr1w, rh1);
+                have hidW: K0DefEqTy(env, ctx1, K0Id(k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0)), K0Id(k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0))) =
+                    j(k0_lift_id(i12.a2, i12.x2, i12.y2, k0, 0), λ s _ => K0DefEqTy(env, ctx1, K0Id(k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0)), s),
+                        j(k0_lift_id(i12.a1, i12.x1, i12.y1, k0, 0), λ s _ => K0DefEqTy(env, ctx1, s, k0_lift(K0Id(i12.a2, i12.x2, i12.y2), k0, 0)),
+                            k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, K0Id(i12.a1, i12.x1, i12.y1), K0Id(i12.a2, i12.x2, i12.y2), hIdEq)));
+                have heqaW = k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, i12.a1, i12.a2, i12.eqa);
+                have heqxW = k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, i12.a1, i12.x1, i12.x2, i12.eqx);
+                have heqyW = k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, i12.a1, i12.y1, i12.y2, i12.eqy);
+                have heq12_2 = k0_def_eq_conv(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), rh1.x1, rh1.x2, rh1.eq12, heqaW);
+                have heqx21_2 = k0_def_eq_symm(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.x2, k0, 0),
+                    k0_def_eq_conv(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.x2, k0, 0), heqxW, heqaW));
+                have heqy21_2 = k0_def_eq_symm(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y1, k0, 0), k0_lift(i12.y2, k0, 0),
+                    k0_def_eq_conv(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.y1, k0, 0), k0_lift(i12.y2, k0, 0), heqyW, heqaW));
+                have heqx1u1_2 = k0_def_eq_conv(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.x1, k0, 0), rh1.x1, rh1.eqx1, heqaW);
+                have heqy1u1_2 = k0_def_eq_conv(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.y1, k0, 0), rh1.x1, rh1.eqy1, heqaW);
+                have heqx2u1_2 = k0_def_eq_trans(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.x1, k0, 0), rh1.x1, heqx21_2, heqx1u1_2);
+                have heqy2u1_2 = k0_def_eq_trans(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y2, k0, 0), k0_lift(i12.y1, k0, 0), rh1.x1, heqy21_2, heqy1u1_2);
+                let rh2: ReflHead(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0)) =
+                    ReflHead(rh1.t2p, rh1.x2, rh1.t1p, rh1.x1,
+                        And(rh1.r2.left, k0_def_eq_conv(env, ctx1, K0Id(k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0)), K0Id(k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0)), k0_lift(u2, k0, 0), K0Refl(rh1.t2p, rh1.x2), rh1.r2.right, hidW)),
+                        And(rh1.r1.left, k0_def_eq_conv(env, ctx1, K0Id(k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.y1, k0, 0)), K0Id(k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0)), k0_lift(u1, k0, 0), K0Refl(rh1.t1p, rh1.x1), rh1.r1.right, hidW)),
+                        k0_def_eq_symm(env, ctx1, k0_lift(i12.a2, k0, 0), rh1.x1, rh1.x2, heq12_2),
+                        k0_def_eq_trans(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), rh1.x1, rh1.x2, heqx2u1_2, heq12_2),
+                        k0_def_eq_trans(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y2, k0, 0), rh1.x1, rh1.x2, heqy2u1_2, heq12_2));
+                have ha12w = relTyInf_weaken(env, em.closed, ctx, i12.a1, i12.a2, va, k0, ctx1, hext, hwf, ha12);
+                have ha21w = relTyInf_weaken(env, em.closed, ctx, i12.a2, i12.a1, va, k0, ctx1, hext, hwf, ha21);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, i12.a1, i12.a1, va, k0, ctx1, hext, hwf, ha11);
+                have ha22w = relTyInf_weaken(env, em.closed, ctx, i12.a2, i12.a2, va, k0, ctx1, hext, hwf, ha22);
+                have hu12 = ih(IVConv, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), rh1.x1, rh1.x2, va, m, ha12w, ha21w, ha11w, ha22w, rh1.eq12,
+                    relTmInf_mono(env, ctx1, k0_lift(i12.a1, k0, 0), rh1.x1, rh1.x2, m, vz, hm_z, rhp.left));
+                have hu21 = ih(IVConvSymm, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), rh1.x1, rh1.x2, va, m, ha12w, ha21w, ha11w, ha22w, rh1.eq12,
+                    relTmInf_mono(env, ctx1, k0_lift(i12.a1, k0, 0), rh1.x1, rh1.x2, m, vz, hm_z, rhp.left));
+                have hx21 = ih(IVConvSymm, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.x2, k0, 0), va, m, ha12w, ha21w, ha11w, ha22w, heqxW,
+                    relTmInf_mono(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), k0_lift(i12.x2, k0, 0), m, vx, hm_x,
+                        relTmInf_weaken(env, em.closed, ctx, i12.a1, i12.x1, i12.x2, vx, k0, ctx1, hext, hwf, hrx12)));
+                have hx1u1 = ih(IVConv, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.x1, k0, 0), rh1.x1, va, m, ha12w, ha21w, ha11w, ha22w, rh1.eqx1,
+                    relTmInf_mono(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.x1, k0, 0), rh1.x1, m, vz, hm_z, rhp.right.left));
+                have hx2u1 = relTmInf_mono(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), rh1.x1, pD_k(k, va, m), pD_k(k, va, pD_k(k, va, m)), pD_k_idem(k, va, m),
+                    ih(IVTransTm, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), k0_lift(i12.x1, k0, 0), rh1.x1, va, pD_k(k, va, m), ha22w, heqx21_2, heqx1u1_2, hx21, hx1u1));
+                have hx2u2 = relTmInf_mono(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), rh1.x2, pD_k(k, va, m), pD_k(k, va, pD_k(k, va, m)), pD_k_idem(k, va, m),
+                    ih(IVTransTm, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.x2, k0, 0), rh1.x1, rh1.x2, va, pD_k(k, va, m), ha22w, heqx2u1_2, heq12_2, hx2u1, hu12));
+                have hy21 = ih(IVConvSymm, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.y1, k0, 0), k0_lift(i12.y2, k0, 0), va, m, ha12w, ha21w, ha11w, ha22w, heqyW,
+                    relTmInf_mono(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.y1, k0, 0), k0_lift(i12.y2, k0, 0), m, vy, hm_y,
+                        relTmInf_weaken(env, em.closed, ctx, i12.a1, i12.y1, i12.y2, vy, k0, ctx1, hext, hwf, hry12)));
+                have hy1u1 = ih(IVConv, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.a2, k0, 0), k0_lift(i12.y1, k0, 0), rh1.x1, va, m, ha12w, ha21w, ha11w, ha22w, rh1.eqy1,
+                    relTmInf_mono(env, ctx1, k0_lift(i12.a1, k0, 0), k0_lift(i12.y1, k0, 0), rh1.x1, m, vz, hm_z, rhp.right.right));
+                have hy2u1 = relTmInf_mono(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y2, k0, 0), rh1.x1, pD_k(k, va, m), pD_k(k, va, pD_k(k, va, m)), pD_k_idem(k, va, m),
+                    ih(IVTransTm, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y2, k0, 0), k0_lift(i12.y1, k0, 0), rh1.x1, va, pD_k(k, va, m), ha22w, heqy21_2, heqy1u1_2, hy21, hy1u1));
+                have hy2u2 = relTmInf_mono(env, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y2, k0, 0), rh1.x2, pD_k(k, va, m), pD_k(k, va, pD_k(k, va, m)), pD_k_idem(k, va, m),
+                    ih(IVTransTm, ctx1, k0_lift(i12.a2, k0, 0), k0_lift(i12.y2, k0, 0), rh1.x1, rh1.x2, va, pD_k(k, va, m), ha22w, heqy2u1_2, heq12_2, hy2u1, hu12));
+                j(eq_axy.right.right, λ yy _ => Exists<ReflHead(env, ctx1, aTy, x, yy, k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                        RelTmInf(env, ctx1, aTy, h0.x1, h0.x2, pD_k(k, va, m)) ∧ RelTmInf(env, ctx1, aTy, x, h0.x1, pD_k(k, va, m)) ∧ RelTmInf(env, ctx1, aTy, yy, h0.x1, pD_k(k, va, m))),
+                    j(eq_axy.right.left, λ xx _ => Exists<ReflHead(env, ctx1, aTy, xx, k0_lift(i12.y2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                            RelTmInf(env, ctx1, aTy, h0.x1, h0.x2, pD_k(k, va, m)) ∧ RelTmInf(env, ctx1, aTy, xx, h0.x1, pD_k(k, va, m)) ∧ RelTmInf(env, ctx1, aTy, k0_lift(i12.y2, k0, 0), h0.x1, pD_k(k, va, m))),
+                        j(eq_axy.left, λ aa _ => Exists<ReflHead(env, ctx1, aa, k0_lift(i12.x2, k0, 0), k0_lift(i12.y2, k0, 0), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                                RelTmInf(env, ctx1, aa, h0.x1, h0.x2, pD_k(k, va, m)) ∧ RelTmInf(env, ctx1, aa, k0_lift(i12.x2, k0, 0), h0.x1, pD_k(k, va, m)) ∧ RelTmInf(env, ctx1, aa, k0_lift(i12.y2, k0, 0), h0.x1, pD_k(k, va, m))),
+                            Exists(rh2, And(hu21, And(hx2u2, hy2u2))))))
+            })
+        }))
+}
+
+theorem relInv_convSymm_pi(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hT12: RelTyInf(env, ctx, t1, t2, tv), hT21: RelTyInf(env, ctx, t2, t1, tv),
+    hT11: RelTyInf(env, ctx, t1, t1, tv), hT22: RelTyInf(env, ctx, t2, t2, tv),
+    hEq: K0DefEq(env, ctx, t1, u1, u2), ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, pPiStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTPi, tv);
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTFam(FTPi), tv,
+        lamD(λ w => pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w)))), λ hh => {
+        have p12 = relTyInf_pi_head(env, ctx, t1, t2, tv, hT12, hh);
+        have p21 = relTyInf_pi_head(env, ctx, t2, t1, tv, hT21, hh);
+        have p11 = relTyInf_pi_head(env, ctx, t1, t1, tv, hT11, hh);
+        have p22 = relTyInf_pi_head(env, ctx, t2, t2, tv, hT22, hh);
+        have e21_1 = k0_pi_inj(p21.d1, p21.c1, p12.d2, p12.c2, k0_reduces_det(env, t2, K0Pi(p21.d1, p21.c1), K0Pi(p12.d2, p12.c2), refl, refl, p21.r1.left, p12.r2.left));
+        have e21_2 = k0_pi_inj(p21.d2, p21.c2, p12.d1, p12.c1, k0_reduces_det(env, t1, K0Pi(p21.d2, p21.c2), K0Pi(p12.d1, p12.c1), refl, refl, p21.r2.left, p12.r1.left));
+        have e11_1 = k0_pi_inj(p11.d1, p11.c1, p12.d1, p12.c1, k0_reduces_det(env, t1, K0Pi(p11.d1, p11.c1), K0Pi(p12.d1, p12.c1), refl, refl, p11.r1.left, p12.r1.left));
+        have e11_2 = k0_pi_inj(p11.d2, p11.c2, p12.d1, p12.c1, k0_reduces_det(env, t1, K0Pi(p11.d2, p11.c2), K0Pi(p12.d1, p12.c1), refl, refl, p11.r2.left, p12.r1.left));
+        have e22_1 = k0_pi_inj(p22.d1, p22.c1, p12.d2, p12.c2, k0_reduces_det(env, t2, K0Pi(p22.d1, p22.c1), K0Pi(p12.d2, p12.c2), refl, refl, p22.r1.left, p12.r2.left));
+        have e22_2 = k0_pi_inj(p22.d2, p22.c2, p12.d2, p12.c2, k0_reduces_det(env, t2, K0Pi(p22.d2, p22.c2), K0Pi(p12.d2, p12.c2), refl, refl, p22.r2.left, p12.r2.left));
+        have ha12 = relTyInf_pi_projA(env, ctx, t1, t2, tv, hT12, p12);
+        have ha21: RelTyInf(env, ctx, p12.d2, p12.d1, va) =
+            j(e21_2.left, λ y _ => RelTyInf(env, ctx, p12.d2, y, va), j(e21_1.left, λ x _ => RelTyInf(env, ctx, x, p21.d2, va), relTyInf_pi_projA(env, ctx, t2, t1, tv, hT21, p21)));
+        have ha11: RelTyInf(env, ctx, p12.d1, p12.d1, va) =
+            j(e11_2.left, λ y _ => RelTyInf(env, ctx, p12.d1, y, va), j(e11_1.left, λ x _ => RelTyInf(env, ctx, x, p11.d2, va), relTyInf_pi_projA(env, ctx, t1, t1, tv, hT11, p11)));
+        have ha22: RelTyInf(env, ctx, p12.d2, p12.d2, va) =
+            j(e22_2.left, λ y _ => RelTyInf(env, ctx, p12.d2, y, va), j(e22_1.left, λ x _ => RelTyInf(env, ctx, x, p22.d2, va), relTyInf_pi_projA(env, ctx, t2, t2, tv, hT22, p22)));
+        relTmInf_lam_intro(env, ctx, t2, u2, u1, λ w => pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w))),
+            λ k0 ctx1 hext hwf d c hred2 a1 a2 w ha hra => {
+                have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0Pi(k0_lift(p12.d2, k0, 0), k0_lift(p12.c2, k0, 1))) =
+                    j(k0_lift_pi(p12.d2, p12.c2, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0Pi(p12.d2, p12.c2), p12.r2));
+                have eq_dc = k0_pi_inj(k0_lift(p12.d2, k0, 0), k0_lift(p12.c2, k0, 1), d, c,
+                    k0_reduces_det(env, k0_lift(t2, k0, 0), K0Pi(k0_lift(p12.d2, k0, 0), k0_lift(p12.c2, k0, 1)), K0Pi(d, c), refl, refl, hr2w.left, hred2.left));
+                have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0Pi(k0_lift(p12.d1, k0, 0), k0_lift(p12.c1, k0, 1))) =
+                    j(k0_lift_pi(p12.d1, p12.c1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0Pi(p12.d1, p12.c1), p12.r1));
+                have ha_d2: K0DefEq(env, ctx1, k0_lift(p12.d2, k0, 0), a1, a2) = j(sym(eq_dc.left), λ x _ => K0DefEq(env, ctx1, x, a1, a2), ha);
+                have hra_d2: RelTmInf(env, ctx1, k0_lift(p12.d2, k0, 0), a1, a2, w) = j(sym(eq_dc.left), λ x _ => RelTmInf(env, ctx1, x, a1, a2, w), hra);
+                have hd12w = k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, p12.d1, p12.d2, p12.eqd);
+                have ha12_d1 = k0_def_eq_conv(env, ctx1, k0_lift(p12.d2, k0, 0), k0_lift(p12.d1, k0, 0), a1, a2, ha_d2,
+                    k0_def_eq_ty_symm(env, ctx1, k0_lift(p12.d1, k0, 0), k0_lift(p12.d2, k0, 0), hd12w));
+                have ha21_d1 = k0_def_eq_symm(env, ctx1, k0_lift(p12.d1, k0, 0), a1, a2, ha12_d1);
+                have ha12w = relTyInf_weaken(env, em.closed, ctx, p12.d1, p12.d2, va, k0, ctx1, hext, hwf, ha12);
+                have ha21w = relTyInf_weaken(env, em.closed, ctx, p12.d2, p12.d1, va, k0, ctx1, hext, hwf, ha21);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, p12.d1, p12.d1, va, k0, ctx1, hext, hwf, ha11);
+                have ha22w = relTyInf_weaken(env, em.closed, ctx, p12.d2, p12.d2, va, k0, ctx1, hext, hwf, ha22);
+                have hra12_d1 = ih(IVConv, ctx1, k0_lift(p12.d2, k0, 0), k0_lift(p12.d1, k0, 0), a1, a2, va, w, ha21w, ha12w, ha22w, ha11w, ha_d2, hra_d2);
+                have hra21_d1 = ih(IVConvSymm, ctx1, k0_lift(p12.d2, k0, 0), k0_lift(p12.d1, k0, 0), a1, a2, va, w, ha21w, ha12w, ha22w, ha11w, ha_d2, hra_d2);
+                have ha22_d1 = k0_def_eq_refl(env, ctx1, a2, k0_lift(p12.d1, k0, 0), em.reg(ctx1, k0_lift(p12.d1, k0, 0), a1, a2, ha12_d1).right);
+                have hra22_d1 = relTmInf_mono(env, ctx1, k0_lift(p12.d1, k0, 0), a2, a2, pD_k(k, va, w), pD_k(k, va, pD_k(k, va, w)), pD_k_idem(k, va, w),
+                    ih(IVTransTm, ctx1, k0_lift(p12.d1, k0, 0), a2, a1, a2, va, pD_k(k, va, w), ha11w, ha21_d1, ha12_d1, hra21_d1, hra12_d1));
+                have ha11_d2 = k0_def_eq_refl(env, ctx1, a1, k0_lift(p12.d2, k0, 0), em.reg(ctx1, k0_lift(p12.d2, k0, 0), a1, a2, ha_d2).left);
+                have hra12_d2 = relTmInf_mono(env, ctx1, k0_lift(p12.d2, k0, 0), a1, a2, pD_k(k, va, w), w, pD_k_defl(k, va, w), hra_d2);
+                have hra21_d2 = ih(IVConvSymm, ctx1, k0_lift(p12.d2, k0, 0), k0_lift(p12.d2, k0, 0), a1, a2, va, w, ha22w, ha22w, ha22w, ha22w, ha_d2, hra_d2);
+                have hra11_d2 = relTmInf_mono(env, ctx1, k0_lift(p12.d2, k0, 0), a1, a1, pD_k(k, va, w), pD_k(k, va, pD_k(k, va, w)), pD_k_idem(k, va, w),
+                    ih(IVTransTm, ctx1, k0_lift(p12.d2, k0, 0), a1, a2, a1, va, pD_k(k, va, w), ha22w, ha_d2, k0_def_eq_symm(env, ctx1, k0_lift(p12.d2, k0, 0), a1, a2, ha_d2), hra12_d2, hra21_d2));
+                have hb12 = relTyInf_pi_projB(env, ctx, t1, t2, tv, hT12, p12, k0, ctx1, hext, hwf, a2, a1, pD_k(k, va, w), ha21_d1, hra21_d1);
+                have hb21: RelTyInf(env, ctx1, k0_subst(k0_lift(p12.c2, k0, 1), a1), k0_subst(k0_lift(p12.c1, k0, 1), a2), projFamB(FTPi, tv, pD_k(k, va, w))) =
+                    j(e21_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(p12.c2, k0, 1), a1), k0_subst(k0_lift(y, k0, 1), a2), projFamB(FTPi, tv, pD_k(k, va, w))),
+                        j(e21_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), a1), k0_subst(k0_lift(p21.c2, k0, 1), a2), projFamB(FTPi, tv, pD_k(k, va, w))),
+                            relTyInf_pi_projB(env, ctx, t2, t1, tv, hT21, p21, k0, ctx1, hext, hwf, a1, a2, pD_k(k, va, w),
+                                j(sym(e21_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), a1, a2), ha_d2),
+                                j(sym(e21_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), a1, a2, pD_k(k, va, w)), hra12_d2))));
+                have hb11: RelTyInf(env, ctx1, k0_subst(k0_lift(p12.c1, k0, 1), a2), k0_subst(k0_lift(p12.c1, k0, 1), a2), projFamB(FTPi, tv, pD_k(k, va, w))) =
+                    j(e11_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(p12.c1, k0, 1), a2), k0_subst(k0_lift(y, k0, 1), a2), projFamB(FTPi, tv, pD_k(k, va, w))),
+                        j(e11_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), a2), k0_subst(k0_lift(p11.c2, k0, 1), a2), projFamB(FTPi, tv, pD_k(k, va, w))),
+                            relTyInf_pi_projB(env, ctx, t1, t1, tv, hT11, p11, k0, ctx1, hext, hwf, a2, a2, pD_k(k, va, w),
+                                j(sym(e11_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), a2, a2), ha22_d1),
+                                j(sym(e11_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), a2, a2, pD_k(k, va, w)), hra22_d1))));
+                have hb22: RelTyInf(env, ctx1, k0_subst(k0_lift(p12.c2, k0, 1), a1), k0_subst(k0_lift(p12.c2, k0, 1), a1), projFamB(FTPi, tv, pD_k(k, va, w))) =
+                    j(e22_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(p12.c2, k0, 1), a1), k0_subst(k0_lift(y, k0, 1), a1), projFamB(FTPi, tv, pD_k(k, va, w))),
+                        j(e22_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), a1), k0_subst(k0_lift(p22.c2, k0, 1), a1), projFamB(FTPi, tv, pD_k(k, va, w))),
+                            relTyInf_pi_projB(env, ctx, t2, t2, tv, hT22, p22, k0, ctx1, hext, hwf, a1, a1, pD_k(k, va, w),
+                                j(sym(e22_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), a1, a1), ha11_d2),
+                                j(sym(e22_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), a1, a1, pD_k(k, va, w)), hra11_d2))));
+                have hEqW: K0DefEq(env, ctx1, K0Pi(k0_lift(p12.d1, k0, 0), k0_lift(p12.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0)) =
+                    k0_def_eq_conv(env, ctx1, k0_lift(t1, k0, 0), K0Pi(k0_lift(p12.d1, k0, 0), k0_lift(p12.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, t1, u1, u2, hEq), hr1w.right);
+                have hc1_is: K0DefEqTy(env, k0_ctx_push(ctx1, k0_lift(p12.d1, k0, 0)), k0_lift(p12.c1, k0, 1), k0_lift(p12.c1, k0, 1)) =
+                    k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(p12.d1, k0, 0)), k0_lift(p12.c1, k0, 1), k0_lift(p12.c2, k0, 1),
+                        k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, p12.d1, p12.c1, p12.c2, p12.eqc));
+                have happEq = k0_app_cong(env, ctx1, k0_lift(p12.d1, k0, 0), k0_lift(p12.c1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0), a2, a1, hEqW, ha21_d1,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(p12.c1, k0, 1), a2), k0_subst(k0_lift(p12.c1, k0, 1), a1),
+                        k0_subst_val_cong_ty(env, em, ctx1, k0_lift(p12.d1, k0, 0), k0_lift(p12.c1, k0, 1), a2, a1, hc1_is, ha21_d1)));
+                have happ = relTmInf_appD(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(p12.d1, k0, 0), k0_lift(p12.c1, k0, 1), hr1w, a2, a1, pD_k(k, va, w), ha21_d1, hra21_d1);
+                have res = ih(IVConvSymm, ctx1, k0_subst(k0_lift(p12.c1, k0, 1), a2), k0_subst(k0_lift(p12.c2, k0, 1), a1),
+                    K0App(k0_lift(u1, k0, 0), a2), K0App(k0_lift(u2, k0, 0), a1), projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w)),
+                    hb12, hb21, hb11, hb22, happEq, happ);
+                j(eq_dc.right, λ cc _ => RelTmInf(env, ctx1, k0_subst(cc, a1), K0App(k0_lift(u2, k0, 0), a1), K0App(k0_lift(u1, k0, 0), a2),
+                    pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w)))), res)
+            })
+    })
+}
+
+theorem relInv_convSymm_sigma(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hT12: RelTyInf(env, ctx, t1, t2, tv), hT21: RelTyInf(env, ctx, t2, t1, tv),
+    hT11: RelTyInf(env, ctx, t1, t1, tv), hT22: RelTyInf(env, ctx, t2, t2, tv),
+    hEq: K0DefEq(env, ctx, t1, u1, u2), ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, pSigmaStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTSigma, tv);
+    let a0 = pD_k(k, va, fstD(v));
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTFam(FTSigma), tv,
+        pairD(a0, pD_k(k, projFamB(FTSigma, tv, a0), sndD(v))), λ hh => {
+        have s12 = relTyInf_sigma_head(env, ctx, t1, t2, tv, hT12, hh);
+        have s21 = relTyInf_sigma_head(env, ctx, t2, t1, tv, hT21, hh);
+        have s11 = relTyInf_sigma_head(env, ctx, t1, t1, tv, hT11, hh);
+        have s22 = relTyInf_sigma_head(env, ctx, t2, t2, tv, hT22, hh);
+        have e21_1 = k0_sigma_inj(s21.d1, s21.c1, s12.d2, s12.c2, k0_reduces_det(env, t2, K0Sigma(s21.d1, s21.c1), K0Sigma(s12.d2, s12.c2), refl, refl, s21.r1.left, s12.r2.left));
+        have e21_2 = k0_sigma_inj(s21.d2, s21.c2, s12.d1, s12.c1, k0_reduces_det(env, t1, K0Sigma(s21.d2, s21.c2), K0Sigma(s12.d1, s12.c1), refl, refl, s21.r2.left, s12.r1.left));
+        have e11_1 = k0_sigma_inj(s11.d1, s11.c1, s12.d1, s12.c1, k0_reduces_det(env, t1, K0Sigma(s11.d1, s11.c1), K0Sigma(s12.d1, s12.c1), refl, refl, s11.r1.left, s12.r1.left));
+        have e11_2 = k0_sigma_inj(s11.d2, s11.c2, s12.d1, s12.c1, k0_reduces_det(env, t1, K0Sigma(s11.d2, s11.c2), K0Sigma(s12.d1, s12.c1), refl, refl, s11.r2.left, s12.r1.left));
+        have e22_1 = k0_sigma_inj(s22.d1, s22.c1, s12.d2, s12.c2, k0_reduces_det(env, t2, K0Sigma(s22.d1, s22.c1), K0Sigma(s12.d2, s12.c2), refl, refl, s22.r1.left, s12.r2.left));
+        have e22_2 = k0_sigma_inj(s22.d2, s22.c2, s12.d2, s12.c2, k0_reduces_det(env, t2, K0Sigma(s22.d2, s22.c2), K0Sigma(s12.d2, s12.c2), refl, refl, s22.r2.left, s12.r2.left));
+        have ha12 = relTyInf_sigma_projA(env, ctx, t1, t2, tv, hT12, s12);
+        have ha21: RelTyInf(env, ctx, s12.d2, s12.d1, va) =
+            j(e21_2.left, λ y _ => RelTyInf(env, ctx, s12.d2, y, va), j(e21_1.left, λ x _ => RelTyInf(env, ctx, x, s21.d2, va), relTyInf_sigma_projA(env, ctx, t2, t1, tv, hT21, s21)));
+        have ha11: RelTyInf(env, ctx, s12.d1, s12.d1, va) =
+            j(e11_2.left, λ y _ => RelTyInf(env, ctx, s12.d1, y, va), j(e11_1.left, λ x _ => RelTyInf(env, ctx, x, s11.d2, va), relTyInf_sigma_projA(env, ctx, t1, t1, tv, hT11, s11)));
+        have ha22: RelTyInf(env, ctx, s12.d2, s12.d2, va) =
+            j(e22_2.left, λ y _ => RelTyInf(env, ctx, s12.d2, y, va), j(e22_1.left, λ x _ => RelTyInf(env, ctx, x, s22.d2, va), relTyInf_sigma_projA(env, ctx, t2, t2, tv, hT22, s22)));
+        relTmInf_pair_intro(env, ctx, t2, u2, u1, a0, pD_k(k, projFamB(FTSigma, tv, a0), sndD(v)),
+            λ k0 ctx1 hext hwf d c hred2 => {
+                have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0Sigma(k0_lift(s12.d2, k0, 0), k0_lift(s12.c2, k0, 1))) =
+                    j(k0_lift_sigma(s12.d2, s12.c2, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0Sigma(s12.d2, s12.c2), s12.r2));
+                have eq_dc = k0_sigma_inj(k0_lift(s12.d2, k0, 0), k0_lift(s12.c2, k0, 1), d, c,
+                    k0_reduces_det(env, k0_lift(t2, k0, 0), K0Sigma(k0_lift(s12.d2, k0, 0), k0_lift(s12.c2, k0, 1)), K0Sigma(d, c), refl, refl, hr2w.left, hred2.left));
+                have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0Sigma(k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1))) =
+                    j(k0_lift_sigma(s12.d1, s12.c1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0Sigma(s12.d1, s12.c1), s12.r1));
+                have hEqW: K0DefEq(env, ctx1, K0Sigma(k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0)) =
+                    k0_def_eq_conv(env, ctx1, k0_lift(t1, k0, 0), K0Sigma(k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, t1, u1, u2, hEq), hr1w.right);
+                have hfstEq1 = k0_def_eq_cong_fst(env, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0), hEqW);
+                have hfst = relTmInf_fstD(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1), hr1w);
+                have hsnd = relTmInf_sndD(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1), hr1w);
+                have ha12w = relTyInf_weaken(env, em.closed, ctx, s12.d1, s12.d2, va, k0, ctx1, hext, hwf, ha12);
+                have ha21w = relTyInf_weaken(env, em.closed, ctx, s12.d2, s12.d1, va, k0, ctx1, hext, hwf, ha21);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, s12.d1, s12.d1, va, k0, ctx1, hext, hwf, ha11);
+                have ha22w = relTyInf_weaken(env, em.closed, ctx, s12.d2, s12.d2, va, k0, ctx1, hext, hwf, ha22);
+                have hfst12_2 = ih(IVConv, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), va, fstD(v),
+                    ha12w, ha21w, ha11w, ha22w, hfstEq1, hfst);
+                have hfst21_2 = ih(IVConvSymm, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), va, fstD(v),
+                    ha12w, ha21w, ha11w, ha22w, hfstEq1, hfst);
+                have hd12w = k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, s12.d1, s12.d2, s12.eqd);
+                have hfstEq2 = k0_def_eq_conv(env, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfstEq1, hd12w);
+                have hfstEq2_s = k0_def_eq_symm(env, ctx1, k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfstEq2);
+                have hf11_d1 = k0_def_eq_refl(env, ctx1, K0Fst(k0_lift(u1, k0, 0)), k0_lift(s12.d1, k0, 0), em.reg(ctx1, k0_lift(s12.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfstEq1).left);
+                have hf22_d2 = k0_def_eq_refl(env, ctx1, K0Fst(k0_lift(u2, k0, 0)), k0_lift(s12.d2, k0, 0), em.reg(ctx1, k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfstEq2).right);
+                have hrf12_d1 = relTmInf_mono(env, ctx1, k0_lift(s12.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, fstD(v), pD_k_defl(k, va, fstD(v)), hfst);
+                have hrf21_d1 = ih(IVConvSymm, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), va, fstD(v), ha11w, ha11w, ha11w, ha11w, hfstEq1, hfst);
+                have hrf11_d1 = relTmInf_mono(env, ctx1, k0_lift(s12.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ih(IVTransTm, ctx1, k0_lift(s12.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), va, a0, ha11w, hfstEq1,
+                        k0_def_eq_symm(env, ctx1, k0_lift(s12.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfstEq1), hrf12_d1, hrf21_d1));
+                have hrf22_d2 = relTmInf_mono(env, ctx1, k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ih(IVTransTm, ctx1, k0_lift(s12.d2, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), va, a0, ha22w, hfstEq2_s, hfstEq2, hfst21_2, hfst12_2));
+                have hb12 = relTyInf_sigma_projB(env, ctx, t1, t2, tv, hT12, s12, k0, ctx1, hext, hwf, K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, hfstEq1, hrf12_d1);
+                have hb21: RelTyInf(env, ctx1, k0_subst(k0_lift(s12.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), projFamB(FTSigma, tv, a0)) =
+                    j(e21_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(s12.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u1, k0, 0))), projFamB(FTSigma, tv, a0)),
+                        j(e21_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(s21.c2, k0, 1), K0Fst(k0_lift(u1, k0, 0))), projFamB(FTSigma, tv, a0)),
+                            relTyInf_sigma_projB(env, ctx, t2, t1, tv, hT21, s21, k0, ctx1, hext, hwf, K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0,
+                                j(sym(e21_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0))), hfstEq2_s),
+                                j(sym(e21_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0), hfst21_2))));
+                have hb11: RelTyInf(env, ctx1, k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), projFamB(FTSigma, tv, a0)) =
+                    j(e11_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u1, k0, 0))), projFamB(FTSigma, tv, a0)),
+                        j(e11_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(s11.c2, k0, 1), K0Fst(k0_lift(u1, k0, 0))), projFamB(FTSigma, tv, a0)),
+                            relTyInf_sigma_projB(env, ctx, t1, t1, tv, hT11, s11, k0, ctx1, hext, hwf, K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0,
+                                j(sym(e11_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u1, k0, 0))), hf11_d1),
+                                j(sym(e11_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0), hrf11_d1))));
+                have hb22: RelTyInf(env, ctx1, k0_subst(k0_lift(s12.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(s12.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))), projFamB(FTSigma, tv, a0)) =
+                    j(e22_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(s12.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u2, k0, 0))), projFamB(FTSigma, tv, a0)),
+                        j(e22_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(s22.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))), projFamB(FTSigma, tv, a0)),
+                            relTyInf_sigma_projB(env, ctx, t2, t2, tv, hT22, s22, k0, ctx1, hext, hwf, K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0,
+                                j(sym(e22_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u2, k0, 0))), hf22_d2),
+                                j(sym(e22_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0), hrf22_d2))));
+                have hc1_is: K0DefEqTy(env, k0_ctx_push(ctx1, k0_lift(s12.d1, k0, 0)), k0_lift(s12.c1, k0, 1), k0_lift(s12.c1, k0, 1)) =
+                    k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(s12.d1, k0, 0)), k0_lift(s12.c1, k0, 1), k0_lift(s12.c2, k0, 1),
+                        k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, s12.d1, s12.c1, s12.c2, s12.eqc));
+                have hsndEq1 = k0_def_eq_cong_snd(env, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0), hEqW,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))),
+                        k0_subst_val_cong_ty(env, em, ctx1, k0_lift(s12.d1, k0, 0), k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hc1_is, hfstEq1)));
+                have hsnd2 = ih(IVConvSymm, ctx1, k0_subst(k0_lift(s12.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(s12.c2, k0, 1), K0Fst(k0_lift(u2, k0, 0))),
+                    K0Snd(k0_lift(u1, k0, 0)), K0Snd(k0_lift(u2, k0, 0)), projFamB(FTSigma, tv, a0), sndD(v), hb12, hb21, hb11, hb22, hsndEq1, hsnd);
+                And(j(eq_dc.left, λ dd _ => RelTmInf(env, ctx1, dd, K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0), hfst21_2),
+                    j(eq_dc.right, λ cc _ => RelTmInf(env, ctx1, k0_subst(cc, K0Fst(k0_lift(u2, k0, 0))), K0Snd(k0_lift(u2, k0, 0)), K0Snd(k0_lift(u1, k0, 0)),
+                        pD_k(k, projFamB(FTSigma, tv, a0), sndD(v))), hsnd2))
+            })
+    })
+}
+
+theorem relInv_convSymm_w(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hT12: RelTyInf(env, ctx, t1, t2, tv), hT21: RelTyInf(env, ctx, t2, t1, tv),
+    hT11: RelTyInf(env, ctx, t1, t1, tv), hT22: RelTyInf(env, ctx, t2, t2, tv),
+    ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, pWStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTW, tv);
+    let vx = projTag2L(T2Sup, v);
+    let vf = projTag2R(T2Sup, v);
+    let a0 = pD_k(k, va, vx);
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTFam(FTW), tv,
+        guardHead(HTTag2(T2Sup), v, supD_ctor(a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)))))),
+        λ hh => relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag2(T2Sup), v,
+            supD_ctor(a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w))))), λ hs => {
+            have w12 = relTyInf_w_head(env, ctx, t1, t2, tv, hT12, hh);
+            have w21 = relTyInf_w_head(env, ctx, t2, t1, tv, hT21, hh);
+            have w11 = relTyInf_w_head(env, ctx, t1, t1, tv, hT11, hh);
+            have w22 = relTyInf_w_head(env, ctx, t2, t2, tv, hT22, hh);
+            have e21_1 = k0_w_inj(w21.s1, w21.p1, w12.s2, w12.p2, k0_reduces_det(env, t2, K0W(w21.s1, w21.p1), K0W(w12.s2, w12.p2), refl, refl, w21.r1.left, w12.r2.left));
+            have e21_2 = k0_w_inj(w21.s2, w21.p2, w12.s1, w12.p1, k0_reduces_det(env, t1, K0W(w21.s2, w21.p2), K0W(w12.s1, w12.p1), refl, refl, w21.r2.left, w12.r1.left));
+            have e11_1 = k0_w_inj(w11.s1, w11.p1, w12.s1, w12.p1, k0_reduces_det(env, t1, K0W(w11.s1, w11.p1), K0W(w12.s1, w12.p1), refl, refl, w11.r1.left, w12.r1.left));
+            have e11_2 = k0_w_inj(w11.s2, w11.p2, w12.s1, w12.p1, k0_reduces_det(env, t1, K0W(w11.s2, w11.p2), K0W(w12.s1, w12.p1), refl, refl, w11.r2.left, w12.r1.left));
+            have e22_1 = k0_w_inj(w22.s1, w22.p1, w12.s2, w12.p2, k0_reduces_det(env, t2, K0W(w22.s1, w22.p1), K0W(w12.s2, w12.p2), refl, refl, w22.r1.left, w12.r2.left));
+            have e22_2 = k0_w_inj(w22.s2, w22.p2, w12.s2, w12.p2, k0_reduces_det(env, t2, K0W(w22.s2, w22.p2), K0W(w12.s2, w12.p2), refl, refl, w22.r2.left, w12.r2.left));
+            have ha12 = relTyInf_w_projA(env, ctx, t1, t2, tv, hT12, w12);
+            have ha21: RelTyInf(env, ctx, w12.s2, w12.s1, va) =
+                j(e21_2.left, λ y _ => RelTyInf(env, ctx, w12.s2, y, va), j(e21_1.left, λ x _ => RelTyInf(env, ctx, x, w21.s2, va), relTyInf_w_projA(env, ctx, t2, t1, tv, hT21, w21)));
+            have ha11: RelTyInf(env, ctx, w12.s1, w12.s1, va) =
+                j(e11_2.left, λ y _ => RelTyInf(env, ctx, w12.s1, y, va), j(e11_1.left, λ x _ => RelTyInf(env, ctx, x, w11.s2, va), relTyInf_w_projA(env, ctx, t1, t1, tv, hT11, w11)));
+            have ha22: RelTyInf(env, ctx, w12.s2, w12.s2, va) =
+                j(e22_2.left, λ y _ => RelTyInf(env, ctx, w12.s2, y, va), j(e22_1.left, λ x _ => RelTyInf(env, ctx, x, w22.s2, va), relTyInf_w_projA(env, ctx, t2, t2, tv, hT22, w22)));
+            have hWEq: K0DefEqTy(env, ctx, K0W(w12.s1, w12.p1), K0W(w12.s2, w12.p2)) =
+                k0_def_eq_ty_trans(env, ctx, K0W(w12.s1, w12.p1), t1, K0W(w12.s2, w12.p2),
+                    k0_def_eq_ty_symm(env, ctx, t1, K0W(w12.s1, w12.p1), w12.r1.right),
+                    k0_def_eq_ty_trans(env, ctx, t1, t2, K0W(w12.s2, w12.p2), w12.eqAB, w12.r2.right));
+            have hW12_0 = relTyInf_whnf_endpoints(env, ctx, t1, t2, K0W(w12.s1, w12.p1), K0W(w12.s2, w12.p2), tv, refl, refl, w12.r1, w12.r2, hT12);
+            have hW21_0 = relTyInf_whnf_endpoints(env, ctx, t2, t1, K0W(w12.s2, w12.p2), K0W(w12.s1, w12.p1), tv, refl, refl, w12.r2, w12.r1, hT21);
+            have hW11_0 = relTyInf_whnf_endpoints(env, ctx, t1, t1, K0W(w12.s1, w12.p1), K0W(w12.s1, w12.p1), tv, refl, refl, w12.r1, w12.r1, hT11);
+            have hW22_0 = relTyInf_whnf_endpoints(env, ctx, t2, t2, K0W(w12.s2, w12.p2), K0W(w12.s2, w12.p2), tv, refl, refl, w12.r2, w12.r2, hT22);
+            relTmInf_sup_intro(env, ctx, t2, u2, u1, a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)))),
+                λ k0 ctx1 hext hwf shape pos hred2 => {
+                    have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0W(k0_lift(w12.s2, k0, 0), k0_lift(w12.p2, k0, 1))) =
+                        j(k0_lift_w(w12.s2, w12.p2, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), s),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0W(w12.s2, w12.p2), w12.r2));
+                    have eq_sp = k0_w_inj(k0_lift(w12.s2, k0, 0), k0_lift(w12.p2, k0, 1), shape, pos,
+                        k0_reduces_det(env, k0_lift(t2, k0, 0), K0W(k0_lift(w12.s2, k0, 0), k0_lift(w12.p2, k0, 1)), K0W(shape, pos), refl, refl, hr2w.left, hred2.left));
+                    have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0W(k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1))) =
+                        j(k0_lift_w(w12.s1, w12.p1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), s),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0W(w12.s1, w12.p1), w12.r1));
+                    have sh1 = relTmInf_sup_head(env, ctx, t1, u1, u2, v, ht, hs, k0, ctx1, hext, hwf, k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1), hr1w);
+                    have hrx = relTmInf_sup_projL(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1), hr1w, sh1);
+                    have hrf = relTmInf_sup_projR(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1), hr1w, sh1);
+                    have hWEqW: K0DefEqTy(env, ctx1, K0W(k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1)), K0W(k0_lift(w12.s2, k0, 0), k0_lift(w12.p2, k0, 1))) =
+                        j(k0_lift_w(w12.s2, w12.p2, k0, 0), λ y _ => K0DefEqTy(env, ctx1, K0W(k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1)), y),
+                            j(k0_lift_w(w12.s1, w12.p1, k0, 0), λ x _ => K0DefEqTy(env, ctx1, x, k0_lift(K0W(w12.s2, w12.p2), k0, 0)),
+                                k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, K0W(w12.s1, w12.p1), K0W(w12.s2, w12.p2), hWEq)));
+                    have hsEqW = k0_weaken_ext_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, w12.s1, w12.s2, w12.eqs);
+                    have heX2 = k0_def_eq_conv(env, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, sh1.eqx, hsEqW);
+                    have heX2_s = k0_def_eq_symm(env, ctx1, k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, heX2);
+                    have hregX = em.reg(ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.eqx);
+                    have hx11_1 = k0_def_eq_refl(env, ctx1, sh1.x1, k0_lift(w12.s1, k0, 0), hregX.left);
+                    have hx22_1 = k0_def_eq_refl(env, ctx1, sh1.x2, k0_lift(w12.s1, k0, 0), hregX.right);
+                    have hx22_2 = k0_def_eq_refl(env, ctx1, sh1.x2, k0_lift(w12.s2, k0, 0), em.reg(ctx1, k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, heX2).right);
+                    have hwPi_x12 = w12.pi_eq(k0, ctx1, hext, hwf, sh1.x1, sh1.x2, sh1.eqx);
+                    let w1_k0 = K0W(k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1));
+                    let w2_k0 = K0W(k0_lift(w12.s2, k0, 0), k0_lift(w12.p2, k0, 1));
+                    let sh2: SupHead(env, ctx1, k0_lift(w12.s2, k0, 0), k0_lift(w12.p2, k0, 1), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0)) =
+                        SupHead(sh1.sh2, sh1.p2, sh1.x2, sh1.f2, sh1.sh1, sh1.p1, sh1.x1, sh1.f1,
+                            And(sh1.r2.left, k0_def_eq_conv(env, ctx1, w1_k0, w2_k0, k0_lift(u2, k0, 0), K0Sup(sh1.sh2, sh1.p2, sh1.x2, sh1.f2), sh1.r2.right, hWEqW)),
+                            And(sh1.r1.left, k0_def_eq_conv(env, ctx1, w1_k0, w2_k0, k0_lift(u1, k0, 0), K0Sup(sh1.sh1, sh1.p1, sh1.x1, sh1.f1), sh1.r1.right, hWEqW)),
+                            heX2_s,
+                            k0_def_eq_symm(env, ctx1, K0Pi(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_lift(w2_k0, 1, 0)), sh1.f1, sh1.f2,
+                                k0_def_eq_conv(env, ctx1, K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)),
+                                    K0Pi(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_lift(w2_k0, 1, 0)), sh1.f1, sh1.f2, sh1.eqf, hwPi_x12)),
+                            domPiEq_trans(env, em.closed, ctx1, k0_subst(sh1.p2, sh1.x2), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x2), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2),
+                                sh1.dp2, w12.dom_eq(k0, ctx1, hext, hwf, sh1.x2, sh1.x2, hx22_1)),
+                            domPiEq_trans(env, em.closed, ctx1, k0_subst(sh1.p1, sh1.x1), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x1),
+                                sh1.dp1, w12.dom_eq(k0, ctx1, hext, hwf, sh1.x1, sh1.x1, hx11_1)));
+                    have ha12w = relTyInf_weaken(env, em.closed, ctx, w12.s1, w12.s2, va, k0, ctx1, hext, hwf, ha12);
+                    have ha21w = relTyInf_weaken(env, em.closed, ctx, w12.s2, w12.s1, va, k0, ctx1, hext, hwf, ha21);
+                    have ha11w = relTyInf_weaken(env, em.closed, ctx, w12.s1, w12.s1, va, k0, ctx1, hext, hwf, ha11);
+                    have ha22w = relTyInf_weaken(env, em.closed, ctx, w12.s2, w12.s2, va, k0, ctx1, hext, hwf, ha22);
+                    have hrx12_2 = ih(IVConv, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, va, vx, ha12w, ha21w, ha11w, ha22w, sh1.eqx, hrx);
+                    have hrx21_2 = ih(IVConvSymm, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, va, vx, ha12w, ha21w, ha11w, ha22w, sh1.eqx, hrx);
+                    have hrx12_1 = relTmInf_mono(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, a0, vx, pD_k_defl(k, va, vx), hrx);
+                    have hrx21_1 = ih(IVConvSymm, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, va, vx, ha11w, ha11w, ha11w, ha11w, sh1.eqx, hrx);
+                    have hrx11_1 = relTmInf_mono(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x1, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                        ih(IVTransTm, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.x1, va, a0, ha11w, sh1.eqx, k0_def_eq_symm(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.eqx), hrx12_1, hrx21_1));
+                    have hrx22_2 = relTmInf_mono(env, ctx1, k0_lift(w12.s2, k0, 0), sh1.x2, sh1.x2, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                        ih(IVTransTm, ctx1, k0_lift(w12.s2, k0, 0), sh1.x2, sh1.x1, sh1.x2, va, a0, ha22w, heX2_s, heX2, hrx21_2, hrx12_2));
+                    have hp12 = relTyInf_w_projB(env, ctx, t1, t2, tv, hT12, w12, k0, ctx1, hext, hwf, sh1.x1, sh1.x2, a0, sh1.eqx, hrx12_1);
+                    have hp21: RelTyInf(env, ctx1, k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), projFamB(FTW, tv, a0)) =
+                        j(e21_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_subst(k0_lift(y, k0, 1), sh1.x1), projFamB(FTW, tv, a0)),
+                            j(e21_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), sh1.x2), k0_subst(k0_lift(w21.p2, k0, 1), sh1.x1), projFamB(FTW, tv, a0)),
+                                relTyInf_w_projB(env, ctx, t2, t1, tv, hT21, w21, k0, ctx1, hext, hwf, sh1.x2, sh1.x1, a0,
+                                    j(sym(e21_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x1), heX2_s),
+                                    j(sym(e21_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x1, a0), hrx21_2))));
+                    have hp11: RelTyInf(env, ctx1, k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), projFamB(FTW, tv, a0)) =
+                        j(e11_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(y, k0, 1), sh1.x1), projFamB(FTW, tv, a0)),
+                            j(e11_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), sh1.x1), k0_subst(k0_lift(w11.p2, k0, 1), sh1.x1), projFamB(FTW, tv, a0)),
+                                relTyInf_w_projB(env, ctx, t1, t1, tv, hT11, w11, k0, ctx1, hext, hwf, sh1.x1, sh1.x1, a0,
+                                    j(sym(e11_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), sh1.x1, sh1.x1), hx11_1),
+                                    j(sym(e11_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), sh1.x1, sh1.x1, a0), hrx11_1))));
+                    have hp22: RelTyInf(env, ctx1, k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), projFamB(FTW, tv, a0)) =
+                        j(e22_2.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_subst(k0_lift(y, k0, 1), sh1.x2), projFamB(FTW, tv, a0)),
+                            j(e22_1.right, λ x _ => RelTyInf(env, ctx1, k0_subst(k0_lift(x, k0, 1), sh1.x2), k0_subst(k0_lift(w22.p2, k0, 1), sh1.x2), projFamB(FTW, tv, a0)),
+                                relTyInf_w_projB(env, ctx, t2, t2, tv, hT22, w22, k0, ctx1, hext, hwf, sh1.x2, sh1.x2, a0,
+                                    j(sym(e22_1.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x2), hx22_2),
+                                    j(sym(e22_1.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x2, a0), hrx22_2))));
+                    have hpEq_x12: K0DefEqTy(env, ctx1, k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2)) =
+                        k0_def_eq_ty_trans(env, ctx1, k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x2), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2),
+                            k0_subst_val_cong_ty(env, em, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1), sh1.x1, sh1.x2,
+                                k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(w12.s1, k0, 0)), k0_lift(w12.p1, k0, 1), k0_lift(w12.p2, k0, 1),
+                                    k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, w12.s1, w12.p1, w12.p2, w12.eqp)), sh1.eqx),
+                            k0_subst_def_eq_ty(env, em.closed, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.p1, k0, 1), k0_lift(w12.p2, k0, 1), sh1.x2,
+                                k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, w12.s1, w12.p1, w12.p2, w12.eqp), hregX.right));
+                    have hrf2 = relTmInf_lam_intro(env, ctx1, K0Pi(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_lift(w2_k0, 1, 0)), sh1.f2, sh1.f1,
+                        λ w => pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w))),
+                        λ k2 ctx2 hext2 hwf2 d c hred_pi a1 a2 w ha hra => {
+                            have hlift_pi2 = k0_lift_pi(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_lift(w2_k0, 1, 0), k2, 0);
+                            have eq_dc = k0_pi_inj(k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), k0_lift(k0_lift(w2_k0, 1, 0), k2, 1), d, c,
+                                k0_reduces_det(env, k0_lift(K0Pi(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_lift(w2_k0, 1, 0)), k2, 0),
+                                    K0Pi(k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), k0_lift(k0_lift(w2_k0, 1, 0), k2, 1)), K0Pi(d, c), refl, refl,
+                                    j(sym(hlift_pi2), λ x _ => K0Reduces(env, x, K0Pi(k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), k0_lift(k0_lift(w2_k0, 1, 0), k2, 1))),
+                                        k0_reduces_refl(env, K0Pi(k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), k0_lift(k0_lift(w2_k0, 1, 0), k2, 1)))),
+                                    hred_pi.left));
+                            have ha_p2: K0DefEq(env, ctx2, k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), a1, a2) =
+                                j(sym(eq_dc.left), λ x _ => K0DefEq(env, ctx2, x, a1, a2), ha);
+                            have hra_p2: RelTmInf(env, ctx2, k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), a1, a2, w) =
+                                j(sym(eq_dc.left), λ x _ => RelTmInf(env, ctx2, x, a1, a2, w), hra);
+                            have hpEq2 = k0_weaken_ext_def_eq_ty(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), hpEq_x12);
+                            have ha21_p1 = k0_def_eq_symm(env, ctx2, k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), a1, a2,
+                                k0_def_eq_conv(env, ctx2, k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0),
+                                    k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), a1, a2, ha_p2,
+                                    k0_def_eq_ty_symm(env, ctx2, k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0),
+                                        k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0), hpEq2)));
+                            have hra21_p1 = ih(IVConvSymm, ctx2, k0_lift(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k2, 0),
+                                k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), a1, a2, projFamB(FTW, tv, a0), w,
+                                relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), projFamB(FTW, tv, a0), k2, ctx2, hext2, hwf2, hp21),
+                                relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), projFamB(FTW, tv, a0), k2, ctx2, hext2, hwf2, hp12),
+                                relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), projFamB(FTW, tv, a0), k2, ctx2, hext2, hwf2, hp22),
+                                relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), projFamB(FTW, tv, a0), k2, ctx2, hext2, hwf2, hp11),
+                                ha_p2, hra_p2);
+                            have hlift_pi1 = k0_lift_pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0), k2, 0);
+                            have hpi1_is = k0_is_type_left(env, ctx1, K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)),
+                                K0Pi(k0_subst(k0_lift(w12.p2, k0, 1), sh1.x2), k0_lift(w2_k0, 1, 0)), hwPi_x12);
+                            have hred_pi1: TypedReducesTy(env, ctx2, k0_lift(K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)), k2, 0),
+                                K0Pi(k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1))) =
+                                j(hlift_pi1, λ y _ => TypedReducesTy(env, ctx2, k0_lift(K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)), k2, 0), y),
+                                    And(k0_reduces_refl(env, k0_lift(K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)), k2, 0)),
+                                        k0_weaken_ext_def_eq_ty(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                            K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)),
+                                            K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)), hpi1_is)));
+                            have happ0 = relTmInf_appD(env, ctx1, K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)), sh1.f1, sh1.f2, vf, hrf,
+                                k2, ctx2, hext2, hwf2, k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1), hred_pi1,
+                                a2, a1, pD_k(k, projFamB(FTW, tv, a0), w), ha21_p1, hra21_p1);
+                            have hsub1_a1 = k0_lift_pi_w_body_subst(w1_k0, a1, k2);
+                            have hsub1_a2 = k0_lift_pi_w_body_subst(w1_k0, a2, k2);
+                            have hsub2_a1 = k0_lift_pi_w_body_subst(w2_k0, a1, k2);
+                            have happ: RelTmInf(env, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(sh1.f1, k2, 0), a2), K0App(k0_lift(sh1.f2, k2, 0), a1),
+                                appD(vf, pD_k(k, projFamB(FTW, tv, a0), w))) =
+                                j(hsub1_a2, λ x _ => RelTmInf(env, ctx2, x, K0App(k0_lift(sh1.f1, k2, 0), a2), K0App(k0_lift(sh1.f2, k2, 0), a1),
+                                    appD(vf, pD_k(k, projFamB(FTW, tv, a0), w))), happ0);
+                            have hfW: K0DefEq(env, ctx2, K0Pi(k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1)),
+                                k0_lift(sh1.f1, k2, 0), k0_lift(sh1.f2, k2, 0)) =
+                                j(hlift_pi1, λ x _ => K0DefEq(env, ctx2, x, k0_lift(sh1.f1, k2, 0), k0_lift(sh1.f2, k2, 0)),
+                                    k0_weaken_ext_def_eq(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                        K0Pi(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k0_lift(w1_k0, 1, 0)), sh1.f1, sh1.f2, sh1.eqf));
+                            have hW1_is = k0_weaken_ext_def_eq_ty(env, em.closed, ctx1, k2, ctx2, hext2, hwf2, w1_k0, w1_k0,
+                                k0_is_type_left(env, ctx1, w1_k0, w2_k0, hWEqW));
+                            have happEq: K0DefEq(env, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(sh1.f1, k2, 0), a2), K0App(k0_lift(sh1.f2, k2, 0), a1)) =
+                                j(hsub1_a2, λ x _ => K0DefEq(env, ctx2, x, K0App(k0_lift(sh1.f1, k2, 0), a2), K0App(k0_lift(sh1.f2, k2, 0), a1)),
+                                    k0_app_cong(env, ctx2, k0_lift(k0_subst(k0_lift(w12.p1, k0, 1), sh1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1),
+                                        k0_lift(sh1.f1, k2, 0), k0_lift(sh1.f2, k2, 0), a2, a1, hfW, ha21_p1,
+                                        j(sym(hsub1_a2), λ y _ => K0DefEqTy(env, ctx2, k0_subst(k0_lift(k0_lift(w1_k0, 1, 0), k2, 1), a1), y),
+                                            j(sym(hsub1_a1), λ x _ => K0DefEqTy(env, ctx2, x, k0_lift(w1_k0, k2, 0)), hW1_is))));
+                            have hW12_w: RelTyInf(env, ctx2, k0_lift(w1_k0, k2, 0), k0_lift(w2_k0, k2, 0), tv) =
+                                relTyInf_weaken(env, em.closed, ctx1, w1_k0, w2_k0, tv, k2, ctx2, hext2, hwf2,
+                                    j(k0_lift_w(w12.s2, w12.p2, k0, 0), λ y _ => RelTyInf(env, ctx1, w1_k0, y, tv),
+                                        j(k0_lift_w(w12.s1, w12.p1, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0W(w12.s2, w12.p2), k0, 0), tv),
+                                            relTyInf_weaken(env, em.closed, ctx, K0W(w12.s1, w12.p1), K0W(w12.s2, w12.p2), tv, k0, ctx1, hext, hwf, hW12_0))));
+                            have hW21_w: RelTyInf(env, ctx2, k0_lift(w2_k0, k2, 0), k0_lift(w1_k0, k2, 0), tv) =
+                                relTyInf_weaken(env, em.closed, ctx1, w2_k0, w1_k0, tv, k2, ctx2, hext2, hwf2,
+                                    j(k0_lift_w(w12.s1, w12.p1, k0, 0), λ y _ => RelTyInf(env, ctx1, w2_k0, y, tv),
+                                        j(k0_lift_w(w12.s2, w12.p2, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0W(w12.s1, w12.p1), k0, 0), tv),
+                                            relTyInf_weaken(env, em.closed, ctx, K0W(w12.s2, w12.p2), K0W(w12.s1, w12.p1), tv, k0, ctx1, hext, hwf, hW21_0))));
+                            have hW11_w: RelTyInf(env, ctx2, k0_lift(w1_k0, k2, 0), k0_lift(w1_k0, k2, 0), tv) =
+                                relTyInf_weaken(env, em.closed, ctx1, w1_k0, w1_k0, tv, k2, ctx2, hext2, hwf2,
+                                    j(k0_lift_w(w12.s1, w12.p1, k0, 0), λ y _ => RelTyInf(env, ctx1, w1_k0, y, tv),
+                                        j(k0_lift_w(w12.s1, w12.p1, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0W(w12.s1, w12.p1), k0, 0), tv),
+                                            relTyInf_weaken(env, em.closed, ctx, K0W(w12.s1, w12.p1), K0W(w12.s1, w12.p1), tv, k0, ctx1, hext, hwf, hW11_0))));
+                            have hW22_w: RelTyInf(env, ctx2, k0_lift(w2_k0, k2, 0), k0_lift(w2_k0, k2, 0), tv) =
+                                relTyInf_weaken(env, em.closed, ctx1, w2_k0, w2_k0, tv, k2, ctx2, hext2, hwf2,
+                                    j(k0_lift_w(w12.s2, w12.p2, k0, 0), λ y _ => RelTyInf(env, ctx1, w2_k0, y, tv),
+                                        j(k0_lift_w(w12.s2, w12.p2, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0W(w12.s2, w12.p2), k0, 0), tv),
+                                            relTyInf_weaken(env, em.closed, ctx, K0W(w12.s2, w12.p2), K0W(w12.s2, w12.p2), tv, k0, ctx1, hext, hwf, hW22_0))));
+                            have res = ih(IVConvSymm, ctx2, k0_lift(w1_k0, k2, 0), k0_lift(w2_k0, k2, 0),
+                                K0App(k0_lift(sh1.f1, k2, 0), a2), K0App(k0_lift(sh1.f2, k2, 0), a1), tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)),
+                                hW12_w, hW21_w, hW11_w, hW22_w, happEq, happ);
+                            j(eq_dc.right, λ cc _ => RelTmInf(env, ctx2, k0_subst(cc, a1), K0App(k0_lift(sh1.f2, k2, 0), a1), K0App(k0_lift(sh1.f1, k2, 0), a2),
+                                    pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)))),
+                                j(sym(hsub2_a1), λ x _ => RelTmInf(env, ctx2, x, K0App(k0_lift(sh1.f2, k2, 0), a1), K0App(k0_lift(sh1.f1, k2, 0), a2),
+                                    pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)))), res))
+                        });
+                    j(eq_sp.right, λ pp _ => Exists<SupHead(env, ctx1, shape, pp, k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                            RelTmInf(env, ctx1, shape, h0.x1, h0.x2, a0) ∧
+                            RelTmInf(env, ctx1, K0Pi(k0_subst(pp, h0.x1), k0_lift(K0W(shape, pp), 1, 0)), h0.f1, h0.f2,
+                                lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)))))),
+                        j(eq_sp.left, λ ss _ => Exists<SupHead(env, ctx1, ss, k0_lift(w12.p2, k0, 1), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                                RelTmInf(env, ctx1, ss, h0.x1, h0.x2, a0) ∧
+                                RelTmInf(env, ctx1, K0Pi(k0_subst(k0_lift(w12.p2, k0, 1), h0.x1), k0_lift(K0W(ss, k0_lift(w12.p2, k0, 1)), 1, 0)), h0.f1, h0.f2,
+                                    lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, projFamB(FTW, tv, a0), w)))))),
+                            Exists(sh2, And(hrx21_2, hrf2))))
+                })
+        }))
+}
+
+theorem relInv_convSymm_wf(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, l: Nat, tv, v: D(),
+    hT12: RelTyInf(env, ctx, t1, t2, tv), hT21: RelTyInf(env, ctx, t2, t1, tv),
+    hT11: RelTyInf(env, ctx, t1, t1, tv), hT22: RelTyInf(env, ctx, t2, t2, tv),
+    ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, pWfBranch(λ a1 x1 => pD_k(k, a1, x1), l, tv, v)) {
+    let va = projFamA(FTWf(l), tv);
+    let vx = projTag2L(T2Supf, v);
+    let vcs = projTag2R(T2Supf, v);
+    let a0 = pD_k(k, va, vx);
+    let vvec = vecD(l, tv, projFamB(FTWf(l), tv, a0));
+    let pcs = pD_k(k, vvec, vcs);
+    relTmInf_guardHead(env, ctx, t2, u2, u1, HTFam(FTWf(l)), tv, guardHead(HTTag2(T2Supf), v, supfD(a0, pcs)), λ hh =>
+        relTmInf_guardHead(env, ctx, t2, u2, u1, HTTag2(T2Supf), v, supfD(a0, pcs), λ hs => {
+            have w12 = relTyInf_wf_head(env, ctx, t1, t2, l, tv, hT12, hh);
+            have w21 = relTyInf_wf_head(env, ctx, t2, t1, l, tv, hT21, hh);
+            have w11 = relTyInf_wf_head(env, ctx, t1, t1, l, tv, hT11, hh);
+            have w22 = relTyInf_wf_head(env, ctx, t2, t2, l, tv, hT22, hh);
+            have e21_1 = k0_wf_inj(l, w21.s1, w21.n1, l, w12.s2, w12.n2, k0_reduces_det(env, t2, K0Wf(l, w21.s1, w21.n1), K0Wf(l, w12.s2, w12.n2), refl, refl, w21.r1.left, w12.r2.left));
+            have e21_2 = k0_wf_inj(l, w21.s2, w21.n2, l, w12.s1, w12.n1, k0_reduces_det(env, t1, K0Wf(l, w21.s2, w21.n2), K0Wf(l, w12.s1, w12.n1), refl, refl, w21.r2.left, w12.r1.left));
+            have e11_1 = k0_wf_inj(l, w11.s1, w11.n1, l, w12.s1, w12.n1, k0_reduces_det(env, t1, K0Wf(l, w11.s1, w11.n1), K0Wf(l, w12.s1, w12.n1), refl, refl, w11.r1.left, w12.r1.left));
+            have e11_2 = k0_wf_inj(l, w11.s2, w11.n2, l, w12.s1, w12.n1, k0_reduces_det(env, t1, K0Wf(l, w11.s2, w11.n2), K0Wf(l, w12.s1, w12.n1), refl, refl, w11.r2.left, w12.r1.left));
+            have e22_1 = k0_wf_inj(l, w22.s1, w22.n1, l, w12.s2, w12.n2, k0_reduces_det(env, t2, K0Wf(l, w22.s1, w22.n1), K0Wf(l, w12.s2, w12.n2), refl, refl, w22.r1.left, w12.r2.left));
+            have e22_2 = k0_wf_inj(l, w22.s2, w22.n2, l, w12.s2, w12.n2, k0_reduces_det(env, t2, K0Wf(l, w22.s2, w22.n2), K0Wf(l, w12.s2, w12.n2), refl, refl, w22.r2.left, w12.r2.left));
+            have ha12 = relTyInf_wf_projA(env, ctx, t1, t2, l, tv, hT12, w12);
+            have ha21: RelTyInf(env, ctx, w12.s2, w12.s1, va) =
+                j(e21_2.right.left, λ y _ => RelTyInf(env, ctx, w12.s2, y, va), j(e21_1.right.left, λ x _ => RelTyInf(env, ctx, x, w21.s2, va), relTyInf_wf_projA(env, ctx, t2, t1, l, tv, hT21, w21)));
+            have ha11: RelTyInf(env, ctx, w12.s1, w12.s1, va) =
+                j(e11_2.right.left, λ y _ => RelTyInf(env, ctx, w12.s1, y, va), j(e11_1.right.left, λ x _ => RelTyInf(env, ctx, x, w11.s2, va), relTyInf_wf_projA(env, ctx, t1, t1, l, tv, hT11, w11)));
+            have ha22: RelTyInf(env, ctx, w12.s2, w12.s2, va) =
+                j(e22_2.right.left, λ y _ => RelTyInf(env, ctx, w12.s2, y, va), j(e22_1.right.left, λ x _ => RelTyInf(env, ctx, x, w22.s2, va), relTyInf_wf_projA(env, ctx, t2, t2, l, tv, hT22, w22)));
+            have hn2_ht: K0HasType(env, k0_ctx_push(ctx, w12.s2), w12.n2, K0Nat) =
+                j(e22_1.right.right, λ y _ => K0HasType(env, k0_ctx_push(ctx, w12.s2), y, K0Nat),
+                    j(e22_1.right.left, λ x _ => K0HasType(env, k0_ctx_push(ctx, x), w22.n1, K0Nat),
+                        em.reg(k0_ctx_push(ctx, w22.s1), K0Nat, w22.n1, w22.n2, w22.eqn).left));
+            have hWf12 = k0_def_eq_cong_wf(env, ctx, l, w12.s1, w12.s2, w12.n1, w12.n2, w12.lt_max, w12.eqs, w12.eqn, hn2_ht);
+            have hWfR12_0 = relTyInf_whnf_endpoints(env, ctx, t1, t2, K0Wf(l, w12.s1, w12.n1), K0Wf(l, w12.s2, w12.n2), tv, refl, refl, w12.r1, w12.r2, hT12);
+            have hWfR21_0 = relTyInf_whnf_endpoints(env, ctx, t2, t1, K0Wf(l, w12.s2, w12.n2), K0Wf(l, w12.s1, w12.n1), tv, refl, refl, w12.r2, w12.r1, hT21);
+            have hWfR11_0 = relTyInf_whnf_endpoints(env, ctx, t1, t1, K0Wf(l, w12.s1, w12.n1), K0Wf(l, w12.s1, w12.n1), tv, refl, refl, w12.r1, w12.r1, hT11);
+            have hWfR22_0 = relTyInf_whnf_endpoints(env, ctx, t2, t2, K0Wf(l, w12.s2, w12.n2), K0Wf(l, w12.s2, w12.n2), tv, refl, refl, w12.r2, w12.r2, hT22);
+            relTmInf_supf_intro(env, ctx, t2, u2, u1, a0, pcs, λ k0 ctx1 hext hwf l1 shape arity hred2 => {
+                have hr2w: TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), K0Wf(l, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1))) =
+                    j(k0_lift_wf(l, w12.s2, w12.n2, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t2, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t2, K0Wf(l, w12.s2, w12.n2), w12.r2));
+                have eq_sa = k0_wf_inj(l, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1), l1, shape, arity,
+                    k0_reduces_det(env, k0_lift(t2, k0, 0), K0Wf(l, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1)), K0Wf(l1, shape, arity), refl, refl, hr2w.left, hred2.left));
+                have hr1w: TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), K0Wf(l, k0_lift(w12.s1, k0, 0), k0_lift(w12.n1, k0, 1))) =
+                    j(k0_lift_wf(l, w12.s1, w12.n1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(t1, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, t1, K0Wf(l, w12.s1, w12.n1), w12.r1));
+                have sh1 = relTmInf_supf_head(env, ctx, t1, u1, u2, v, ht, hs, k0, ctx1, hext, hwf, l, k0_lift(w12.s1, k0, 0), k0_lift(w12.n1, k0, 1), hr1w);
+                have hrx = relTmInf_supf_projL(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, l, k0_lift(w12.s1, k0, 0), k0_lift(w12.n1, k0, 1), hr1w, sh1);
+                have hpr = relTmInf_supf_projR(env, ctx, t1, u1, u2, v, ht, k0, ctx1, hext, hwf, l, k0_lift(w12.s1, k0, 0), k0_lift(w12.n1, k0, 1), hr1w, sh1);
+                have hsEqW: K0DefEq(env, ctx1, K0Sort(l), k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0)) =
+                    j(k0_lift_sort(l, k0, 0), λ x _ => K0DefEq(env, ctx1, x, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0)),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, K0Sort(l), w12.s1, w12.s2, w12.eqs));
+                have hsEqTyW = k0_lr_rel::k0_def_eq_ty_of_sort(env, ctx1, l, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), hsEqW);
+                let wf1_k0 = K0Wf(l, k0_lift(w12.s1, k0, 0), k0_lift(w12.n1, k0, 1));
+                let wf2_k0 = K0Wf(l, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1));
+                have hWf12W: K0DefEq(env, ctx1, K0Sort(l), wf1_k0, wf2_k0) =
+                    j(k0_lift_wf(l, w12.s2, w12.n2, k0, 0), λ y _ => K0DefEq(env, ctx1, K0Sort(l), wf1_k0, y),
+                        j(k0_lift_wf(l, w12.s1, w12.n1, k0, 0), λ x _ => K0DefEq(env, ctx1, K0Sort(l), x, k0_lift(K0Wf(l, w12.s2, w12.n2), k0, 0)),
+                            j(k0_lift_sort(l, k0, 0), λ t _ => K0DefEq(env, ctx1, t, k0_lift(K0Wf(l, w12.s1, w12.n1), k0, 0), k0_lift(K0Wf(l, w12.s2, w12.n2), k0, 0)),
+                                k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, K0Sort(l), K0Wf(l, w12.s1, w12.n1), K0Wf(l, w12.s2, w12.n2), hWf12))));
+                have hWf12TyW = k0_lr_rel::k0_def_eq_ty_of_sort(env, ctx1, l, wf1_k0, wf2_k0, hWf12W);
+                have heX2 = k0_def_eq_conv(env, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, sh1.eqx, hsEqTyW);
+                have heX2_s = k0_def_eq_symm(env, ctx1, k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, heX2);
+                have hregX = em.reg(ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.eqx);
+                have hx11_1 = k0_def_eq_refl(env, ctx1, sh1.x1, k0_lift(w12.s1, k0, 0), hregX.left);
+                have hx22_1 = k0_def_eq_refl(env, ctx1, sh1.x2, k0_lift(w12.s1, k0, 0), hregX.right);
+                have hx22_2 = k0_def_eq_refl(env, ctx1, sh1.x2, k0_lift(w12.s2, k0, 0), em.reg(ctx1, k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, heX2).right);
+                have hnEqW: K0DefEq(env, k0_ctx_push(ctx1, k0_lift(w12.s1, k0, 0)), K0Nat, k0_lift(w12.n1, k0, 1), k0_lift(w12.n2, k0, 1)) =
+                    j(k0_lift_nat(k0, 1), λ t _ => K0DefEq(env, k0_ctx_push(ctx1, k0_lift(w12.s1, k0, 0)), t, k0_lift(w12.n1, k0, 1), k0_lift(w12.n2, k0, 1)),
+                        k0_weaken_ext_under1_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, w12.s1, K0Nat, w12.n1, w12.n2, w12.eqn));
+                have hn12_x12 = k0_subst_cong_nat(env, em, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.n1, k0, 1), k0_lift(w12.n2, k0, 1), sh1.x1, sh1.x2, hnEqW, sh1.eqx);
+                have hvecEq12 = k0_def_eq_mk_vec(env, em.closed, em.reg, ctx1, l, wf1_k0, wf2_k0, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), w12.lt_max, hWf12W, hn12_x12);
+                have hwf_s2 = k0_ctx_wf_cons(env, ctx1, k0_lift(w12.s2, k0, 0), l, hwf, em.reg(ctx1, K0Sort(l), k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), hsEqW).right);
+                let sh2: SupfHead(env, ctx1, l, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0)) =
+                    SupfHead(sh1.sh2, sh1.ar2, sh1.x2, sh1.cs2, sh1.sh1, sh1.ar1, sh1.x1, sh1.cs1,
+                        And(sh1.r2.left, k0_def_eq_conv(env, ctx1, wf1_k0, wf2_k0, k0_lift(u2, k0, 0), K0Supf(l, sh1.sh2, sh1.ar2, sh1.x2, sh1.cs2), sh1.r2.right, hWf12TyW)),
+                        And(sh1.r1.left, k0_def_eq_conv(env, ctx1, wf1_k0, wf2_k0, k0_lift(u1, k0, 0), K0Supf(l, sh1.sh1, sh1.ar1, sh1.x1, sh1.cs1), sh1.r1.right, hWf12TyW)),
+                        heX2_s,
+                        k0_def_eq_symm(env, ctx1, k0_mk_vec(l, wf2_k0, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2)), sh1.cs1, sh1.cs2,
+                            k0_def_eq_conv(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1)),
+                                k0_mk_vec(l, wf2_k0, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2)), sh1.cs1, sh1.cs2, sh1.eqcs,
+                                k0_lr_rel::k0_def_eq_ty_of_sort(env, ctx1, l, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1)),
+                                    k0_mk_vec(l, wf2_k0, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2)), hvecEq12))),
+                        k0_def_eq_trans(env, ctx1, K0Sort(l), sh1.sh2, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.eqs2, hsEqW),
+                        k0_ctx_conv_def_eq_nat(env, em, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.ar2, k0_lift(w12.n2, k0, 1), hsEqTyW, hwf_s2,
+                            k0_def_eq_trans(env, k0_ctx_push(ctx1, k0_lift(w12.s1, k0, 0)), K0Nat, sh1.ar2, k0_lift(w12.n1, k0, 1), k0_lift(w12.n2, k0, 1), sh1.eqa2, hnEqW)),
+                        k0_def_eq_trans(env, ctx1, K0Sort(l), sh1.sh1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.eqs1, hsEqW),
+                        k0_ctx_conv_def_eq_nat(env, em, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.ar1, k0_lift(w12.n2, k0, 1), hsEqTyW, hwf_s2,
+                            k0_def_eq_trans(env, k0_ctx_push(ctx1, k0_lift(w12.s1, k0, 0)), K0Nat, sh1.ar1, k0_lift(w12.n1, k0, 1), k0_lift(w12.n2, k0, 1), sh1.eqa1, hnEqW)));
+                have ha12w = relTyInf_weaken(env, em.closed, ctx, w12.s1, w12.s2, va, k0, ctx1, hext, hwf, ha12);
+                have ha21w = relTyInf_weaken(env, em.closed, ctx, w12.s2, w12.s1, va, k0, ctx1, hext, hwf, ha21);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, w12.s1, w12.s1, va, k0, ctx1, hext, hwf, ha11);
+                have ha22w = relTyInf_weaken(env, em.closed, ctx, w12.s2, w12.s2, va, k0, ctx1, hext, hwf, ha22);
+                have hrx12_2 = ih(IVConv, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, va, vx, ha12w, ha21w, ha11w, ha22w, sh1.eqx, hrx);
+                have hrx21_2 = ih(IVConvSymm, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s2, k0, 0), sh1.x1, sh1.x2, va, vx, ha12w, ha21w, ha11w, ha22w, sh1.eqx, hrx);
+                have hrx12_1 = relTmInf_mono(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, a0, vx, pD_k_defl(k, va, vx), hrx);
+                have hrx21_1 = ih(IVConvSymm, ctx1, k0_lift(w12.s1, k0, 0), k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, va, vx, ha11w, ha11w, ha11w, ha11w, sh1.eqx, hrx);
+                have hrx11_1 = relTmInf_mono(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x1, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                    ih(IVTransTm, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.x1, va, a0, ha11w, sh1.eqx, k0_def_eq_symm(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.eqx), hrx12_1, hrx21_1));
+                have hrx22_1 = relTmInf_mono(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x2, sh1.x2, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                    ih(IVTransTm, ctx1, k0_lift(w12.s1, k0, 0), sh1.x2, sh1.x1, sh1.x2, va, a0, ha11w, k0_def_eq_symm(env, ctx1, k0_lift(w12.s1, k0, 0), sh1.x1, sh1.x2, sh1.eqx), sh1.eqx, hrx21_1, hrx12_1));
+                have hrx22_2 = relTmInf_mono(env, ctx1, k0_lift(w12.s2, k0, 0), sh1.x2, sh1.x2, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                    ih(IVTransTm, ctx1, k0_lift(w12.s2, k0, 0), sh1.x2, sh1.x1, sh1.x2, va, a0, ha22w, heX2_s, heX2, hrx21_2, hrx12_2));
+                have hWfR12: RelTyInf(env, ctx1, wf1_k0, wf2_k0, tv) =
+                    j(k0_lift_wf(l, w12.s2, w12.n2, k0, 0), λ y _ => RelTyInf(env, ctx1, wf1_k0, y, tv),
+                        j(k0_lift_wf(l, w12.s1, w12.n1, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0Wf(l, w12.s2, w12.n2), k0, 0), tv),
+                            relTyInf_weaken(env, em.closed, ctx, K0Wf(l, w12.s1, w12.n1), K0Wf(l, w12.s2, w12.n2), tv, k0, ctx1, hext, hwf, hWfR12_0)));
+                have hWfR21: RelTyInf(env, ctx1, wf2_k0, wf1_k0, tv) =
+                    j(k0_lift_wf(l, w12.s1, w12.n1, k0, 0), λ y _ => RelTyInf(env, ctx1, wf2_k0, y, tv),
+                        j(k0_lift_wf(l, w12.s2, w12.n2, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0Wf(l, w12.s1, w12.n1), k0, 0), tv),
+                            relTyInf_weaken(env, em.closed, ctx, K0Wf(l, w12.s2, w12.n2), K0Wf(l, w12.s1, w12.n1), tv, k0, ctx1, hext, hwf, hWfR21_0)));
+                have hWfR11: RelTyInf(env, ctx1, wf1_k0, wf1_k0, tv) =
+                    j(k0_lift_wf(l, w12.s1, w12.n1, k0, 0), λ y _ => RelTyInf(env, ctx1, wf1_k0, y, tv),
+                        j(k0_lift_wf(l, w12.s1, w12.n1, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0Wf(l, w12.s1, w12.n1), k0, 0), tv),
+                            relTyInf_weaken(env, em.closed, ctx, K0Wf(l, w12.s1, w12.n1), K0Wf(l, w12.s1, w12.n1), tv, k0, ctx1, hext, hwf, hWfR11_0)));
+                have hWfR22: RelTyInf(env, ctx1, wf2_k0, wf2_k0, tv) =
+                    j(k0_lift_wf(l, w12.s2, w12.n2, k0, 0), λ y _ => RelTyInf(env, ctx1, wf2_k0, y, tv),
+                        j(k0_lift_wf(l, w12.s2, w12.n2, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0Wf(l, w12.s2, w12.n2), k0, 0), tv),
+                            relTyInf_weaken(env, em.closed, ctx, K0Wf(l, w12.s2, w12.n2), K0Wf(l, w12.s2, w12.n2), tv, k0, ctx1, hext, hwf, hWfR22_0)));
+                have hbn12 = relTyInf_wf_projB(env, ctx, t1, t2, l, tv, hT12, w12, k0, ctx1, hext, hwf, sh1.x1, sh1.x2, a0, sh1.eqx, hrx12_1);
+                have hbn12_x1 = relTyInf_wf_projB(env, ctx, t1, t2, l, tv, hT12, w12, k0, ctx1, hext, hwf, sh1.x1, sh1.x1, a0, hx11_1, hrx11_1);
+                have hbn12_x2 = relTyInf_wf_projB(env, ctx, t1, t2, l, tv, hT12, w12, k0, ctx1, hext, hwf, sh1.x2, sh1.x2, a0, hx22_1, hrx22_1);
+                have hbn21: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), projFamB(FTWf(l), tv, a0)) =
+                    j(e21_2.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), k0_subst(k0_lift(y, k0, 1), sh1.x1), projFamB(FTWf(l), tv, a0)),
+                        j(e21_1.right.right, λ x _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(x, k0, 1), sh1.x2), k0_subst(k0_lift(w21.n2, k0, 1), sh1.x1), projFamB(FTWf(l), tv, a0)),
+                            relTyInf_wf_projB(env, ctx, t2, t1, l, tv, hT21, w21, k0, ctx1, hext, hwf, sh1.x2, sh1.x1, a0,
+                                j(sym(e21_1.right.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x1), heX2_s),
+                                j(sym(e21_1.right.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x1, a0), hrx21_2))));
+                have hbn11: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), projFamB(FTWf(l), tv, a0)) =
+                    j(e11_2.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(y, k0, 1), sh1.x1), projFamB(FTWf(l), tv, a0)),
+                        j(e11_1.right.right, λ x _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(x, k0, 1), sh1.x1), k0_subst(k0_lift(w11.n2, k0, 1), sh1.x1), projFamB(FTWf(l), tv, a0)),
+                            relTyInf_wf_projB(env, ctx, t1, t1, l, tv, hT11, w11, k0, ctx1, hext, hwf, sh1.x1, sh1.x1, a0,
+                                j(sym(e11_1.right.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), sh1.x1, sh1.x1), hx11_1),
+                                j(sym(e11_1.right.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), sh1.x1, sh1.x1, a0), hrx11_1))));
+                have hbn22: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), projFamB(FTWf(l), tv, a0)) =
+                    j(e22_2.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), k0_subst(k0_lift(y, k0, 1), sh1.x2), projFamB(FTWf(l), tv, a0)),
+                        j(e22_1.right.right, λ x _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(x, k0, 1), sh1.x2), k0_subst(k0_lift(w22.n2, k0, 1), sh1.x2), projFamB(FTWf(l), tv, a0)),
+                            relTyInf_wf_projB(env, ctx, t2, t2, l, tv, hT22, w22, k0, ctx1, hext, hwf, sh1.x2, sh1.x2, a0,
+                                j(sym(e22_1.right.left), λ x _ => K0DefEq(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x2), hx22_2),
+                                j(sym(e22_1.right.left), λ x _ => RelTmInf(env, ctx1, k0_lift(x, k0, 0), sh1.x2, sh1.x2, a0), hrx22_2))));
+                have hregWf = em.reg(ctx1, K0Sort(l), wf1_k0, wf2_k0, hWf12W);
+                have hregN = em.reg(ctx1, K0Nat, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), hn12_x12);
+                have hVec12 = relTyInf_mkVec(env, em, ctx1, l, w12.lt_max, wf1_k0, wf2_k0, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), tv, projFamB(FTWf(l), tv, a0), hWf12W, hWfR12, hn12_x12, hbn12);
+                have hVec21 = relTyInf_mkVec(env, em, ctx1, l, w12.lt_max, wf2_k0, wf1_k0, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), tv, projFamB(FTWf(l), tv, a0),
+                    k0_def_eq_symm(env, ctx1, K0Sort(l), wf1_k0, wf2_k0, hWf12W), hWfR21, k0_def_eq_symm(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), hn12_x12), hbn21);
+                have hVec11 = relTyInf_mkVec(env, em, ctx1, l, w12.lt_max, wf1_k0, wf1_k0, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), tv, projFamB(FTWf(l), tv, a0),
+                    k0_def_eq_refl(env, ctx1, wf1_k0, K0Sort(l), hregWf.left), hWfR11, k0_def_eq_refl(env, ctx1, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), K0Nat, hregN.left), hbn11);
+                have hVec22 = relTyInf_mkVec(env, em, ctx1, l, w12.lt_max, wf2_k0, wf2_k0, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), tv, projFamB(FTWf(l), tv, a0),
+                    k0_def_eq_refl(env, ctx1, wf2_k0, K0Sort(l), hregWf.right), hWfR22, k0_def_eq_refl(env, ctx1, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), K0Nat, hregN.right), hbn22);
+                have hrcs2 = ih(IVConvSymm, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1)),
+                    k0_mk_vec(l, wf2_k0, k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2)), sh1.cs1, sh1.cs2, vvec, vcs, hVec12, hVec21, hVec11, hVec22, sh1.eqcs, hpr.left);
+                have hlen_le_vcs = vecLenD_mono(pcs, vcs, pD_k_defl(k, vvec, vcs));
+                have hlen_le_vn: DLe(vecLenD(pcs), projFamB(FTWf(l), tv, a0)) =
+                    dle_trans(vecLenD(pcs), pD_k(k, natD(), projFamB(FTWf(l), tv, a0)), projFamB(FTWf(l), tv, a0),
+                        vecLenD_pD_k_vecD_le(k, l, tv, projFamB(FTWf(l), tv, a0), vcs), pD_k_defl(k, natD(), projFamB(FTWf(l), tv, a0)));
+                have hrn1_2 = relTmInf_vecLenD_trans(env, ctx1, k0_subst(sh1.ar2, sh1.x2), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x2), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), pcs,
+                    relTmInf_mono(env, ctx1, K0Nat, k0_subst(sh1.ar2, sh1.x2), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x2), vecLenD(pcs), vecLenD(vcs), hlen_le_vcs, hpr.right.right),
+                    relTmInf_mono(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x2), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x2), vecLenD(pcs), projFamB(FTWf(l), tv, a0), hlen_le_vn, hbn12_x2));
+                have hrn2_2 = relTmInf_vecLenD_trans(env, ctx1, k0_subst(sh1.ar1, sh1.x1), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x1), pcs,
+                    relTmInf_mono(env, ctx1, K0Nat, k0_subst(sh1.ar1, sh1.x1), k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), vecLenD(pcs), vecLenD(vcs), hlen_le_vcs, hpr.right.left),
+                    relTmInf_mono(env, ctx1, K0Nat, k0_subst(k0_lift(w12.n1, k0, 1), sh1.x1), k0_subst(k0_lift(w12.n2, k0, 1), sh1.x1), vecLenD(pcs), projFamB(FTWf(l), tv, a0), hlen_le_vn, hbn12_x1));
+                j(eq_sa.right.right, λ ar _ => Exists<SupfHead(env, ctx1, l1, shape, ar, k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                        RelTmInf(env, ctx1, shape, h0.x1, h0.x2, a0) ∧
+                        RelTmInf(env, ctx1, k0_mk_vec(l1, K0Wf(l1, shape, ar), k0_subst(ar, h0.x1)), h0.cs1, h0.cs2, pcs) ∧
+                        RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar1, h0.x1), k0_subst(ar, h0.x1), vecLenD(pcs)) ∧
+                        RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar2, h0.x2), k0_subst(ar, h0.x2), vecLenD(pcs))),
+                    j(eq_sa.right.left, λ ss _ => Exists<SupfHead(env, ctx1, l1, ss, k0_lift(w12.n2, k0, 1), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                            RelTmInf(env, ctx1, ss, h0.x1, h0.x2, a0) ∧
+                            RelTmInf(env, ctx1, k0_mk_vec(l1, K0Wf(l1, ss, k0_lift(w12.n2, k0, 1)), k0_subst(k0_lift(w12.n2, k0, 1), h0.x1)), h0.cs1, h0.cs2, pcs) ∧
+                            RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar1, h0.x1), k0_subst(k0_lift(w12.n2, k0, 1), h0.x1), vecLenD(pcs)) ∧
+                            RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar2, h0.x2), k0_subst(k0_lift(w12.n2, k0, 1), h0.x2), vecLenD(pcs))),
+                        j(eq_sa.left, λ ll _ => Exists<SupfHead(env, ctx1, ll, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1), k0_lift(u2, k0, 0), k0_lift(u1, k0, 0))>(λ h0 =>
+                                RelTmInf(env, ctx1, k0_lift(w12.s2, k0, 0), h0.x1, h0.x2, a0) ∧
+                                RelTmInf(env, ctx1, k0_mk_vec(ll, K0Wf(ll, k0_lift(w12.s2, k0, 0), k0_lift(w12.n2, k0, 1)), k0_subst(k0_lift(w12.n2, k0, 1), h0.x1)), h0.cs1, h0.cs2, pcs) ∧
+                                RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar1, h0.x1), k0_subst(k0_lift(w12.n2, k0, 1), h0.x1), vecLenD(pcs)) ∧
+                                RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar2, h0.x2), k0_subst(k0_lift(w12.n2, k0, 1), h0.x2), vecLenD(pcs))),
+                            Exists(sh2, And(hrx21_2, And(hrcs2, And(hrn1_2, hrn2_2)))))))
+            })
+        }))
+}
+
+theorem relInv_convSymm_step(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k)):
+    RelInvConvSymm(env, Succ(k)) {
+    let p = λ (a1: D()) (x1: D()) => pD_k(k, a1, x1);
+    λ ctx t1 t2 u1 u2 tv v hT12 hT21 hT11 hT22 hEq ht =>
+        relTmInf_join2(env, ctx, t2, u2, u1,
+            join2D(join2D(guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v))),
+                join2D(pSumStep(p, tv, v), pIdStep(p, tv, v))),
+            join2D(join2D(pPiStep(p, tv, v), pSigmaStep(p, tv, v)), join2D(pWStep(p, tv, v), pWfStep(p, tv, v))),
+            relTmInf_join2(env, ctx, t2, u2, u1,
+                join2D(guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v))),
+                join2D(pSumStep(p, tv, v), pIdStep(p, tv, v)),
+                relTmInf_join2(env, ctx, t2, u2, u1, guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v)),
+                    relInv_convSymm_sort(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, ht),
+                    relInv_convSymm_nat(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, ht)),
+                relTmInf_join2(env, ctx, t2, u2, u1, pSumStep(p, tv, v), pIdStep(p, tv, v),
+                    relInv_convSymm_sum(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, ht),
+                    relInv_convSymm_id(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, ht))),
+            relTmInf_join2(env, ctx, t2, u2, u1,
+                join2D(pPiStep(p, tv, v), pSigmaStep(p, tv, v)), join2D(pWStep(p, tv, v), pWfStep(p, tv, v)),
+                relTmInf_join2(env, ctx, t2, u2, u1, pPiStep(p, tv, v), pSigmaStep(p, tv, v),
+                    relInv_convSymm_pi(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, hEq, ht),
+                    relInv_convSymm_sigma(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, hEq, ht)),
+                relTmInf_join2(env, ctx, t2, u2, u1, pWStep(p, tv, v), pWfStep(p, tv, v),
+                    relInv_convSymm_w(env, em, k, ih, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, ht),
+                    relTmInf_sup(env, ctx, t2, u2, u1, λ l => pWfBranch(p, l, tv, v),
+                        λ l => relInv_convSymm_wf(env, em, k, ih, ctx, t1, t2, u1, u2, l, tv, v, hT12, hT21, hT11, hT22, ht)))))
+}
+
+// ============================================================================
+// 2. Step (5): `relInv_transTm_step`
+// ============================================================================
+
+theorem relInv_transTm_sort(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, guardSort(tv, pTyStep(λ a1 x1 => pD_k(k, a1, x1), v))) {
+    let p = λ (a1: D()) (x1: D()) => pD_k(k, a1, x1);
+    relTmInf_guardSort(env, ctx, ty, u1, u3, tv, pTyStep(p, v), λ _ => {
+        have h1 = relTmInf_to_relTyInf_pTyStep(env, ctx, ty, u1, u2, p, v,
+            relTmInf_mono(env, ctx, ty, u1, u2, pTyStep(p, v), v, pTyStep_defl(p, pD_k_defl(k), v), h12));
+        have h2 = relTmInf_to_relTyInf_pTyStep(env, ctx, ty, u2, u3, p, v,
+            relTmInf_mono(env, ctx, ty, u2, u3, pTyStep(p, v), v, pTyStep_defl(p, pD_k_defl(k), v), h23));
+        have h13 = relTyInf_mono(env, ctx, u1, u3, pTyStep(p, v), pTyStep(p, pTyStep(p, v)), k0_lr_inv_step::pTyStep_idem(k, v),
+            relInv_transTy_pTyStep(env, em, k, ih, ctx, u1, u2, u3, pTyStep(p, v), h1, h2));
+        relTyInf_to_relTmInf_pTyStep(env, ctx, ty, u1, u3, p, v, h13)
+    })
+}
+
+theorem relInv_transTm_nat(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, guardHead(HTAtom(ATNat), tv, pNatStep(λ a1 x1 => pD_k(k, a1, x1), v))) {
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTAtom(ATNat), tv, pNatStep(λ a1 x1 => pD_k(k, a1, x1), v), λ _ =>
+        relTmInf_join2(env, ctx, ty, u1, u3,
+            guardHead(HTAtom(ATZero), v, zeroD()),
+            guardHead(HTTag1(T1Succ), v, succD(pD_k(k, natD(), projTag1(T1Succ, v)))),
+            relTmInf_guardHead(env, ctx, ty, u1, u3, HTAtom(ATZero), v, zeroD(), λ hz => {
+                have p1 = relTmTok_unfold(env, ctx, ty, u1, u2, THead(HTAtom(ATZero)),
+                    relTmInf_cl(env, ctx, ty, u1, u2, v, h12, THead(HTAtom(ATZero)), hz));
+                have p2 = relTmTok_unfold(env, ctx, ty, u2, u3, THead(HTAtom(ATZero)),
+                    relTmInf_cl(env, ctx, ty, u2, u3, v, h23, THead(HTAtom(ATZero)), hz));
+                relTmInf_zero_iff(env, ctx, ty, u1, u3).right(And(p1.left, p2.right))
+            }),
+            relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag1(T1Succ), v, succD(pD_k(k, natD(), projTag1(T1Succ, v))), λ hs => {
+                have s1 = relTmInf_succ_head(env, ctx, ty, u1, u2, v, h12, hs);
+                have s2 = relTmInf_succ_head(env, ctx, ty, u2, u3, v, h23, hs);
+                have eqk = typedReducesToSucc_det(env, ctx, u2, s2.k1, s1.k2, s2.r1, s1.r2);
+                have heq23: K0DefEq(env, ctx, K0Nat, s1.k2, s2.k2) = j(eqk, λ x _ => K0DefEq(env, ctx, K0Nat, x, s2.k2), s2.eq);
+                have hr23: RelTmInf(env, ctx, K0Nat, s1.k2, s2.k2, projTag1(T1Succ, v)) =
+                    j(eqk, λ x _ => RelTmInf(env, ctx, K0Nat, x, s2.k2, projTag1(T1Succ, v)), relTmInf_succ_proj(env, ctx, ty, u2, u3, v, h23, s2));
+                have hwf = k0_ctx_wf_of_has_type(env, ctx, s1.k1, K0Nat, em.reg(ctx, K0Nat, s1.k1, s1.k2, s1.eq).left);
+                let s13: SuccHead(env, ctx, u1, u3) = SuccHead(s1.k1, s2.k2, s1.r1, s2.r2, k0_def_eq_trans(env, ctx, K0Nat, s1.k1, s1.k2, s2.k2, s1.eq, heq23));
+                relTmInf_succ_intro(env, ctx, ty, u1, u3, pD_k(k, natD(), projTag1(T1Succ, v)), s13,
+                    ih(IVTransTm, ctx, K0Nat, s1.k1, s1.k2, s2.k2, natD(), projTag1(T1Succ, v), relTyInf_nat_refl(env, ctx, hwf),
+                        s1.eq, heq23, relTmInf_succ_proj(env, ctx, ty, u1, u2, v, h12, s1), hr23))
+            })))
+}
+
+theorem relInv_transTm_sum(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, pSumStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projTag2L(T2Sum, tv);
+    let vb = projTag2R(T2Sum, tv);
+    let vx = projTag1(T1Inl, v);
+    let vy = projTag1(T1Inr, v);
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag2(T2Sum), tv,
+        join2D(guardHead(HTTag1(T1Inl), v, inlD(pD_k(k, va, vx))), guardHead(HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy)))),
+        λ hh => {
+        have s = relTyInf_sum_head(env, ctx, ty, ty, tv, hTT, hh);
+        have eq12 = k0_sum_inj(s.a2, s.b2, s.a1, s.b1, k0_reduces_det(env, ty, K0Sum(s.a2, s.b2), K0Sum(s.a1, s.b1), refl, refl, s.r2.left, s.r1.left));
+        have ha11: RelTyInf(env, ctx, s.a1, s.a1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, s.a1, y, va), relTyInf_sum_projL(env, ctx, ty, ty, tv, hTT, s));
+        have hb11: RelTyInf(env, ctx, s.b1, s.b1, vb) = j(eq12.right, λ y _ => RelTyInf(env, ctx, s.b1, y, vb), relTyInf_sum_projR(env, ctx, ty, ty, tv, hTT, s));
+        relTmInf_join2(env, ctx, ty, u1, u3,
+            guardHead(HTTag1(T1Inl), v, inlD(pD_k(k, va, vx))),
+            guardHead(HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy))),
+            relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag1(T1Inl), v, inlD(pD_k(k, va, vx)), λ hinl =>
+                relTmInf_inl_intro(env, ctx, ty, u1, u3, pD_k(k, va, vx), λ k0 ctx1 hext hwf lTy rTy hred => {
+                    have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Sum(k0_lift(s.a1, k0, 0), k0_lift(s.b1, k0, 0))) =
+                        j(k0_lift_sum(s.a1, s.b1, k0, 0), λ x _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), x),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Sum(s.a1, s.b1), s.r1));
+                    have eq_lr = k0_sum_inj(k0_lift(s.a1, k0, 0), k0_lift(s.b1, k0, 0), lTy, rTy,
+                        k0_reduces_det(env, k0_lift(ty, k0, 0), K0Sum(k0_lift(s.a1, k0, 0), k0_lift(s.b1, k0, 0)), K0Sum(lTy, rTy), refl, refl, hrw.left, hred.left));
+                    have h1 = relTmInf_inl_head(env, ctx, ty, u1, u2, v, h12, hinl, k0, ctx1, hext, hwf, lTy, rTy, hred);
+                    have h2 = relTmInf_inl_head(env, ctx, ty, u2, u3, v, h23, hinl, k0, ctx1, hext, hwf, lTy, rTy, hred);
+                    have eqx = k0_inl_inj(h2.a1, h2.b1, h2.x1, h1.a2, h1.b2, h1.x2,
+                        k0_reduces_det(env, k0_lift(u2, k0, 0), K0Inl(h2.a1, h2.b1, h2.x1), K0Inl(h1.a2, h1.b2, h1.x2), refl, refl, h2.r1.left, h1.r2.left)).right.right;
+                    have heq23: K0DefEq(env, ctx1, lTy, h1.x2, h2.x2) = j(eqx, λ x _ => K0DefEq(env, ctx1, lTy, x, h2.x2), h2.eqx);
+                    have hr23: RelTmInf(env, ctx1, lTy, h1.x2, h2.x2, vx) =
+                        j(eqx, λ x _ => RelTmInf(env, ctx1, lTy, x, h2.x2, vx), relTmInf_inl_proj(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, lTy, rTy, hred, h2));
+                    have haW: RelTyInf(env, ctx1, lTy, lTy, va) =
+                        j(eq_lr.left, λ x _ => RelTyInf(env, ctx1, x, x, va), relTyInf_weaken(env, em.closed, ctx, s.a1, s.a1, va, k0, ctx1, hext, hwf, ha11));
+                    let h13: InlHead(env, ctx1, lTy, rTy, k0_lift(u1, k0, 0), k0_lift(u3, k0, 0)) =
+                        InlHead(h1.a1, h1.b1, h1.x1, h2.a2, h2.b2, h2.x2, h1.r1, h2.r2, k0_def_eq_trans(env, ctx1, lTy, h1.x1, h1.x2, h2.x2, h1.eqx, heq23));
+                    Exists(h13, ih(IVTransTm, ctx1, lTy, h1.x1, h1.x2, h2.x2, va, vx, haW, h1.eqx, heq23,
+                        relTmInf_inl_proj(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, lTy, rTy, hred, h1), hr23))
+                })),
+            relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy)), λ hinr =>
+                relTmInf_inr_intro(env, ctx, ty, u1, u3, pD_k(k, vb, vy), λ k0 ctx1 hext hwf lTy rTy hred => {
+                    have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Sum(k0_lift(s.a1, k0, 0), k0_lift(s.b1, k0, 0))) =
+                        j(k0_lift_sum(s.a1, s.b1, k0, 0), λ x _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), x),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Sum(s.a1, s.b1), s.r1));
+                    have eq_lr = k0_sum_inj(k0_lift(s.a1, k0, 0), k0_lift(s.b1, k0, 0), lTy, rTy,
+                        k0_reduces_det(env, k0_lift(ty, k0, 0), K0Sum(k0_lift(s.a1, k0, 0), k0_lift(s.b1, k0, 0)), K0Sum(lTy, rTy), refl, refl, hrw.left, hred.left));
+                    have h1 = relTmInf_inr_head(env, ctx, ty, u1, u2, v, h12, hinr, k0, ctx1, hext, hwf, lTy, rTy, hred);
+                    have h2 = relTmInf_inr_head(env, ctx, ty, u2, u3, v, h23, hinr, k0, ctx1, hext, hwf, lTy, rTy, hred);
+                    have eqy = k0_inr_inj(h2.a1, h2.b1, h2.y1, h1.a2, h1.b2, h1.y2,
+                        k0_reduces_det(env, k0_lift(u2, k0, 0), K0Inr(h2.a1, h2.b1, h2.y1), K0Inr(h1.a2, h1.b2, h1.y2), refl, refl, h2.r1.left, h1.r2.left)).right.right;
+                    have heq23: K0DefEq(env, ctx1, rTy, h1.y2, h2.y2) = j(eqy, λ x _ => K0DefEq(env, ctx1, rTy, x, h2.y2), h2.eqy);
+                    have hr23: RelTmInf(env, ctx1, rTy, h1.y2, h2.y2, vy) =
+                        j(eqy, λ x _ => RelTmInf(env, ctx1, rTy, x, h2.y2, vy), relTmInf_inr_proj(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, lTy, rTy, hred, h2));
+                    have hbW: RelTyInf(env, ctx1, rTy, rTy, vb) =
+                        j(eq_lr.right, λ x _ => RelTyInf(env, ctx1, x, x, vb), relTyInf_weaken(env, em.closed, ctx, s.b1, s.b1, vb, k0, ctx1, hext, hwf, hb11));
+                    let h13: InrHead(env, ctx1, lTy, rTy, k0_lift(u1, k0, 0), k0_lift(u3, k0, 0)) =
+                        InrHead(h1.a1, h1.b1, h1.y1, h2.a2, h2.b2, h2.y2, h1.r1, h2.r2, k0_def_eq_trans(env, ctx1, rTy, h1.y1, h1.y2, h2.y2, h1.eqy, heq23));
+                    Exists(h13, ih(IVTransTm, ctx1, rTy, h1.y1, h1.y2, h2.y2, vb, vy, hbW, h1.eqy, heq23,
+                        relTmInf_inr_proj(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, lTy, rTy, hred, h1), hr23))
+                })))
+    })
+}
+
+theorem relInv_transTm_id(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, pIdStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projTri(T3Id, P1, tv);
+    let vx = projTri(T3Id, P2, tv);
+    let vy = projTri(T3Id, P3, tv);
+    let vz = projTag1(T1Refl, v);
+    let m = meetD(vz, meetD(vx, vy));
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTId, tv, guardHead(HTTag1(T1Refl), v, reflD(pD_k(k, va, m))), λ hh =>
+        relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag1(T1Refl), v, reflD(pD_k(k, va, m)), λ hr => {
+            have ih0 = relTyInf_id_head(env, ctx, ty, ty, tv, hTT, hh);
+            have eq12 = k0_id_inj(ih0.a2, ih0.x2, ih0.y2, ih0.a1, ih0.x1, ih0.y1,
+                k0_reduces_det(env, ty, K0Id(ih0.a2, ih0.x2, ih0.y2), K0Id(ih0.a1, ih0.x1, ih0.y1), refl, refl, ih0.r2.left, ih0.r1.left));
+            have ha11: RelTyInf(env, ctx, ih0.a1, ih0.a1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, ih0.a1, y, va), relTyInf_id_proj1(env, ctx, ty, ty, tv, hTT, ih0));
+            have hm_z: DLe(m, vz) = meetD_le_l(vz, meetD(vx, vy));
+            have hle_z: DLe(pD_k(k, va, m), vz) = dle_trans(pD_k(k, va, m), m, vz, pD_k_defl(k, va, m), hm_z);
+            relTmInf_refl_intro(env, ctx, ty, u1, u3, pD_k(k, va, m), λ k0 ctx1 hext hwf aTy x y hred => {
+                have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Id(k0_lift(ih0.a1, k0, 0), k0_lift(ih0.x1, k0, 0), k0_lift(ih0.y1, k0, 0))) =
+                    j(k0_lift_id(ih0.a1, ih0.x1, ih0.y1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Id(ih0.a1, ih0.x1, ih0.y1), ih0.r1));
+                have eq_a = k0_id_inj(k0_lift(ih0.a1, k0, 0), k0_lift(ih0.x1, k0, 0), k0_lift(ih0.y1, k0, 0), aTy, x, y,
+                    k0_reduces_det(env, k0_lift(ty, k0, 0), K0Id(k0_lift(ih0.a1, k0, 0), k0_lift(ih0.x1, k0, 0), k0_lift(ih0.y1, k0, 0)), K0Id(aTy, x, y), refl, refl, hrw.left, hred.left)).left;
+                have r1 = relTmInf_refl_head(env, ctx, ty, u1, u2, v, h12, hr, k0, ctx1, hext, hwf, aTy, x, y, hred);
+                have r2 = relTmInf_refl_head(env, ctx, ty, u2, u3, v, h23, hr, k0, ctx1, hext, hwf, aTy, x, y, hred);
+                have p1 = relTmInf_refl_proj(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, aTy, x, y, hred, r1);
+                have p2 = relTmInf_refl_proj(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, aTy, x, y, hred, r2);
+                have eqx = k0_refl_inj(r2.t1p, r2.x1, r1.t2p, r1.x2,
+                    k0_reduces_det(env, k0_lift(u2, k0, 0), K0Refl(r2.t1p, r2.x1), K0Refl(r1.t2p, r1.x2), refl, refl, r2.r1.left, r1.r2.left)).right;
+                have heq23: K0DefEq(env, ctx1, aTy, r1.x2, r2.x2) = j(eqx, λ s _ => K0DefEq(env, ctx1, aTy, s, r2.x2), r2.eq12);
+                have hr23: RelTmInf(env, ctx1, aTy, r1.x2, r2.x2, vz) = j(eqx, λ s _ => RelTmInf(env, ctx1, aTy, s, r2.x2, vz), p2.left);
+                have haW: RelTyInf(env, ctx1, aTy, aTy, va) =
+                    j(eq_a, λ s _ => RelTyInf(env, ctx1, s, s, va), relTyInf_weaken(env, em.closed, ctx, ih0.a1, ih0.a1, va, k0, ctx1, hext, hwf, ha11));
+                let r13: ReflHead(env, ctx1, aTy, x, y, k0_lift(u1, k0, 0), k0_lift(u3, k0, 0)) =
+                    ReflHead(r1.t1p, r1.x1, r2.t2p, r2.x2, r1.r1, r2.r2,
+                        k0_def_eq_trans(env, ctx1, aTy, r1.x1, r1.x2, r2.x2, r1.eq12, heq23), r1.eqx1, r1.eqy1);
+                Exists(r13, And(
+                    ih(IVTransTm, ctx1, aTy, r1.x1, r1.x2, r2.x2, va, m, haW, r1.eq12, heq23,
+                        relTmInf_mono(env, ctx1, aTy, r1.x1, r1.x2, m, vz, hm_z, p1.left),
+                        relTmInf_mono(env, ctx1, aTy, r1.x2, r2.x2, m, vz, hm_z, hr23)),
+                    And(relTmInf_mono(env, ctx1, aTy, x, r1.x1, pD_k(k, va, m), vz, hle_z, p1.right.left),
+                        relTmInf_mono(env, ctx1, aTy, y, r1.x1, pD_k(k, va, m), vz, hle_z, p1.right.right))))
+            })
+        }))
+}
+
+theorem relInv_transTm_pi(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hEq12: K0DefEq(env, ctx, ty, u1, u2), hEq23: K0DefEq(env, ctx, ty, u2, u3),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, pPiStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTPi, tv);
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTFam(FTPi), tv,
+        lamD(λ w => pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w)))), λ hh => {
+        have ph = relTyInf_pi_head(env, ctx, ty, ty, tv, hTT, hh);
+        have eq12 = k0_pi_inj(ph.d2, ph.c2, ph.d1, ph.c1, k0_reduces_det(env, ty, K0Pi(ph.d2, ph.c2), K0Pi(ph.d1, ph.c1), refl, refl, ph.r2.left, ph.r1.left));
+        have ha11: RelTyInf(env, ctx, ph.d1, ph.d1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, ph.d1, y, va), relTyInf_pi_projA(env, ctx, ty, ty, tv, hTT, ph));
+        relTmInf_lam_intro(env, ctx, ty, u1, u3, λ w => pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w))),
+            λ k0 ctx1 hext hwf d c hred a1 a2 w ha hra => {
+                have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1))) =
+                    j(k0_lift_pi(ph.d1, ph.c1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Pi(ph.d1, ph.c1), ph.r1));
+                have eq_dc = k0_pi_inj(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), d, c,
+                    k0_reduces_det(env, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), K0Pi(d, c), refl, refl, hrw.left, hred.left));
+                have ha_d: K0DefEq(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2) = j(sym(eq_dc.left), λ x _ => K0DefEq(env, ctx1, x, a1, a2), ha);
+                have hra_d: RelTmInf(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, w) = j(sym(eq_dc.left), λ x _ => RelTmInf(env, ctx1, x, a1, a2, w), hra);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, ph.d1, ph.d1, va, k0, ctx1, hext, hwf, ha11);
+                have hra12 = relTmInf_mono(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, pD_k(k, va, w), w, pD_k_defl(k, va, w), hra_d);
+                have hra21 = ih(IVConvSymm, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.d1, k0, 0), a1, a2, va, w, ha11w, ha11w, ha11w, ha11w, ha_d, hra_d);
+                have hregA = em.reg(ctx1, k0_lift(ph.d1, k0, 0), a1, a2, ha_d);
+                have ha11_eq = k0_def_eq_refl(env, ctx1, a1, k0_lift(ph.d1, k0, 0), hregA.left);
+                have ha22_eq = k0_def_eq_refl(env, ctx1, a2, k0_lift(ph.d1, k0, 0), hregA.right);
+                have ha21_eq = k0_def_eq_symm(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, ha_d);
+                have hra11 = relTmInf_mono(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a1, pD_k(k, va, w), pD_k(k, va, pD_k(k, va, w)), pD_k_idem(k, va, w),
+                    ih(IVTransTm, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, a1, va, pD_k(k, va, w), ha11w, ha_d, ha21_eq, hra12, hra21));
+                have hra22 = relTmInf_mono(env, ctx1, k0_lift(ph.d1, k0, 0), a2, a2, pD_k(k, va, w), pD_k(k, va, pD_k(k, va, w)), pD_k_idem(k, va, w),
+                    ih(IVTransTm, ctx1, k0_lift(ph.d1, k0, 0), a2, a1, a2, va, pD_k(k, va, w), ha11w, ha21_eq, ha_d, hra21, hra12));
+                let vb = projFamB(FTPi, tv, pD_k(k, va, w));
+                have hc12: RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(ph.c1, k0, 1), a2), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(y, k0, 1), a2), vb),
+                        relTyInf_pi_projB(env, ctx, ty, ty, tv, hTT, ph, k0, ctx1, hext, hwf, a1, a2, pD_k(k, va, w), ha_d, hra12));
+                have hc21: RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a2), k0_subst(k0_lift(ph.c1, k0, 1), a1), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a2), k0_subst(k0_lift(y, k0, 1), a1), vb),
+                        relTyInf_pi_projB(env, ctx, ty, ty, tv, hTT, ph, k0, ctx1, hext, hwf, a2, a1, pD_k(k, va, w), ha21_eq, hra21));
+                have hc11: RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(ph.c1, k0, 1), a1), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(y, k0, 1), a1), vb),
+                        relTyInf_pi_projB(env, ctx, ty, ty, tv, hTT, ph, k0, ctx1, hext, hwf, a1, a1, pD_k(k, va, w), ha11_eq, hra11));
+                have hc22: RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a2), k0_subst(k0_lift(ph.c1, k0, 1), a2), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a2), k0_subst(k0_lift(y, k0, 1), a2), vb),
+                        relTyInf_pi_projB(env, ctx, ty, ty, tv, hTT, ph, k0, ctx1, hext, hwf, a2, a2, pD_k(k, va, w), ha22_eq, hra22));
+                have hEq12W: K0DefEq(env, ctx1, K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0)) =
+                    k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, u1, u2, hEq12), hrw.right);
+                have hEq23W: K0DefEq(env, ctx1, K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0)) =
+                    k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, u2, u3, hEq23), hrw.right);
+                have hc1_is: K0DefEqTy(env, k0_ctx_push(ctx1, k0_lift(ph.d1, k0, 0)), k0_lift(ph.c1, k0, 1), k0_lift(ph.c1, k0, 1)) =
+                    k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(ph.d1, k0, 0)), k0_lift(ph.c1, k0, 1), k0_lift(ph.c2, k0, 1),
+                        k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, ph.d1, ph.c1, ph.c2, ph.eqc));
+                have hsub12 = k0_subst_val_cong_ty(env, em, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), a1, a2, hc1_is, ha_d);
+                have hsub22 = k0_subst_def_eq_ty(env, em.closed, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), k0_lift(ph.c1, k0, 1), a2, hc1_is, hregA.right);
+                have happEq12 = k0_app_cong(env, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0), a1, a2, hEq12W, ha_d,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(ph.c1, k0, 1), a2), hsub12));
+                have happEq23 = k0_app_cong(env, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0), a2, a2, hEq23W, ha22_eq, hsub22);
+                have happ12 = relTmInf_appD(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), hrw, a1, a2, pD_k(k, va, w), ha_d, hra12);
+                have happ23 = relTmInf_appD(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), hrw, a2, a2, pD_k(k, va, w), ha22_eq, hra22);
+                have happ23_1 = ih(IVConv, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a2), k0_subst(k0_lift(ph.c1, k0, 1), a1),
+                    K0App(k0_lift(u2, k0, 0), a2), K0App(k0_lift(u3, k0, 0), a2), vb, appD(v, pD_k(k, va, w)), hc21, hc12, hc22, hc11, happEq23, happ23);
+                have happ12_p = relTmInf_mono(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), K0App(k0_lift(u1, k0, 0), a1), K0App(k0_lift(u2, k0, 0), a2),
+                    pD_k(k, vb, appD(v, pD_k(k, va, w))), appD(v, pD_k(k, va, w)), pD_k_defl(k, vb, appD(v, pD_k(k, va, w))), happ12);
+                have res = relTmInf_mono(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), K0App(k0_lift(u1, k0, 0), a1), K0App(k0_lift(u3, k0, 0), a2),
+                    pD_k(k, vb, appD(v, pD_k(k, va, w))), pD_k(k, vb, pD_k(k, vb, appD(v, pD_k(k, va, w)))), pD_k_idem(k, vb, appD(v, pD_k(k, va, w))),
+                    ih(IVTransTm, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), K0App(k0_lift(u1, k0, 0), a1), K0App(k0_lift(u2, k0, 0), a2), K0App(k0_lift(u3, k0, 0), a2),
+                        vb, pD_k(k, vb, appD(v, pD_k(k, va, w))), hc11, happEq12,
+                        k0_def_eq_conv(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a2), k0_subst(k0_lift(ph.c1, k0, 1), a1),
+                            K0App(k0_lift(u2, k0, 0), a2), K0App(k0_lift(u3, k0, 0), a2), happEq23,
+                            k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(ph.c1, k0, 1), a2), hsub12)),
+                        happ12_p, happ23_1));
+                j(eq_dc.right, λ cc _ => RelTmInf(env, ctx1, k0_subst(cc, a1), K0App(k0_lift(u1, k0, 0), a1), K0App(k0_lift(u3, k0, 0), a2),
+                    pD_k(k, vb, appD(v, pD_k(k, va, w)))), res)
+            })
+    })
+}
+
+theorem relInv_transTm_sigma(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hEq12: K0DefEq(env, ctx, ty, u1, u2), hEq23: K0DefEq(env, ctx, ty, u2, u3),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, pSigmaStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTSigma, tv);
+    let a0 = pD_k(k, va, fstD(v));
+    let vb = projFamB(FTSigma, tv, a0);
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTFam(FTSigma), tv, pairD(a0, pD_k(k, vb, sndD(v))), λ hh => {
+        have sh = relTyInf_sigma_head(env, ctx, ty, ty, tv, hTT, hh);
+        have eq12 = k0_sigma_inj(sh.d2, sh.c2, sh.d1, sh.c1, k0_reduces_det(env, ty, K0Sigma(sh.d2, sh.c2), K0Sigma(sh.d1, sh.c1), refl, refl, sh.r2.left, sh.r1.left));
+        have ha11: RelTyInf(env, ctx, sh.d1, sh.d1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, sh.d1, y, va), relTyInf_sigma_projA(env, ctx, ty, ty, tv, hTT, sh));
+        relTmInf_pair_intro(env, ctx, ty, u1, u3, a0, pD_k(k, vb, sndD(v)),
+            λ k0 ctx1 hext hwf d c hred => {
+                have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1))) =
+                    j(k0_lift_sigma(sh.d1, sh.c1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Sigma(sh.d1, sh.c1), sh.r1));
+                have eq_dc = k0_sigma_inj(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), d, c,
+                    k0_reduces_det(env, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), K0Sigma(d, c), refl, refl, hrw.left, hred.left));
+                have hEq12W: K0DefEq(env, ctx1, K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0)) =
+                    k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, u1, u2, hEq12), hrw.right);
+                have hEq23W: K0DefEq(env, ctx1, K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0)) =
+                    k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, u2, u3, hEq23), hrw.right);
+                have hfEq12 = k0_def_eq_cong_fst(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0), hEq12W);
+                have hfEq23 = k0_def_eq_cong_fst(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0), hEq23W);
+                have hfst12 = relTmInf_fstD(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), hrw);
+                have hfst23 = relTmInf_fstD(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), hrw);
+                have hsnd12 = relTmInf_sndD(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), hrw);
+                have hsnd23 = relTmInf_sndD(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), hrw);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, sh.d1, sh.d1, va, k0, ctx1, hext, hwf, ha11);
+                have hfst13 = ih(IVTransTm, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u3, k0, 0)), va, fstD(v), ha11w, hfEq12, hfEq23, hfst12, hfst23);
+                have hrf12 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, fstD(v), pD_k_defl(k, va, fstD(v)), hfst12);
+                have hrf21 = ih(IVConvSymm, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), va, fstD(v), ha11w, ha11w, ha11w, ha11w, hfEq12, hfst12);
+                have hfEq21 = k0_def_eq_symm(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfEq12);
+                have hregF = em.reg(ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hfEq12);
+                have hf11 = k0_def_eq_refl(env, ctx1, K0Fst(k0_lift(u1, k0, 0)), k0_lift(sh.d1, k0, 0), hregF.left);
+                have hf22 = k0_def_eq_refl(env, ctx1, K0Fst(k0_lift(u2, k0, 0)), k0_lift(sh.d1, k0, 0), hregF.right);
+                have hrf11 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ih(IVTransTm, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), va, a0, ha11w, hfEq12, hfEq21, hrf12, hrf21));
+                have hrf22 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ih(IVTransTm, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), va, a0, ha11w, hfEq21, hfEq12, hrf21, hrf12));
+                have hc12: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u2, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, hfEq12, hrf12));
+                have hc21: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u1, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0, hfEq21, hrf21));
+                have hc11: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u1, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u1, k0, 0)), a0, hf11, hrf11));
+                have hc22: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(u2, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), a0, hf22, hrf22));
+                have hc1_is: K0DefEqTy(env, k0_ctx_push(ctx1, k0_lift(sh.d1, k0, 0)), k0_lift(sh.c1, k0, 1), k0_lift(sh.c1, k0, 1)) =
+                    k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(sh.d1, k0, 0)), k0_lift(sh.c1, k0, 1), k0_lift(sh.c2, k0, 1),
+                        k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, sh.d1, sh.c1, sh.c2, sh.eqc));
+                have hsub12 = k0_subst_val_cong_ty(env, em, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u2, k0, 0)), hc1_is, hfEq12);
+                have hsub23 = k0_subst_val_cong_ty(env, em, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0)), K0Fst(k0_lift(u3, k0, 0)), hc1_is, hfEq23);
+                have hsndEq12 = k0_def_eq_cong_snd(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u2, k0, 0), hEq12W,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), hsub12));
+                have hsndEq23 = k0_def_eq_cong_snd(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(u2, k0, 0), k0_lift(u3, k0, 0), hEq23W,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u3, k0, 0))), hsub23));
+                have hsnd23_1 = ih(IVConv, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))),
+                    K0Snd(k0_lift(u2, k0, 0)), K0Snd(k0_lift(u3, k0, 0)), vb, sndD(v), hc21, hc12, hc22, hc11, hsndEq23, hsnd23);
+                have hsnd12_p = relTmInf_mono(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), K0Snd(k0_lift(u1, k0, 0)), K0Snd(k0_lift(u2, k0, 0)),
+                    pD_k(k, vb, sndD(v)), sndD(v), pD_k_defl(k, vb, sndD(v)), hsnd12);
+                have hsnd13 = relTmInf_mono(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), K0Snd(k0_lift(u1, k0, 0)), K0Snd(k0_lift(u3, k0, 0)),
+                    pD_k(k, vb, sndD(v)), pD_k(k, vb, pD_k(k, vb, sndD(v))), pD_k_idem(k, vb, sndD(v)),
+                    ih(IVTransTm, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), K0Snd(k0_lift(u1, k0, 0)), K0Snd(k0_lift(u2, k0, 0)), K0Snd(k0_lift(u3, k0, 0)),
+                        vb, pD_k(k, vb, sndD(v)), hc11, hsndEq12,
+                        k0_def_eq_conv(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))),
+                            K0Snd(k0_lift(u2, k0, 0)), K0Snd(k0_lift(u3, k0, 0)), hsndEq23,
+                            k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(u2, k0, 0))), hsub12)),
+                        hsnd12_p, hsnd23_1));
+                And(j(eq_dc.left, λ dd _ => RelTmInf(env, ctx1, dd, K0Fst(k0_lift(u1, k0, 0)), K0Fst(k0_lift(u3, k0, 0)), a0), hfst13),
+                    j(eq_dc.right, λ cc _ => RelTmInf(env, ctx1, k0_subst(cc, K0Fst(k0_lift(u1, k0, 0))), K0Snd(k0_lift(u1, k0, 0)), K0Snd(k0_lift(u3, k0, 0)), pD_k(k, vb, sndD(v))), hsnd13))
+            })
+    })
+}
+
+theorem relInv_transTm_w(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, pWStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTW, tv);
+    let vx = projTag2L(T2Sup, v);
+    let vf = projTag2R(T2Sup, v);
+    let a0 = pD_k(k, va, vx);
+    let vb = projFamB(FTW, tv, a0);
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTFam(FTW), tv,
+        guardHead(HTTag2(T2Sup), v, supD_ctor(a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w)))))),
+        λ hh => relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag2(T2Sup), v,
+            supD_ctor(a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w))))), λ hs => {
+            have wh = relTyInf_w_head(env, ctx, ty, ty, tv, hTT, hh);
+            have eq12 = k0_w_inj(wh.s2, wh.p2, wh.s1, wh.p1, k0_reduces_det(env, ty, K0W(wh.s2, wh.p2), K0W(wh.s1, wh.p1), refl, refl, wh.r2.left, wh.r1.left));
+            have ha11: RelTyInf(env, ctx, wh.s1, wh.s1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, wh.s1, y, va), relTyInf_w_projA(env, ctx, ty, ty, tv, hTT, wh));
+            have hW11_0 = relTyInf_whnf_endpoints(env, ctx, ty, ty, K0W(wh.s1, wh.p1), K0W(wh.s1, wh.p1), tv, refl, refl, wh.r1, wh.r1, hTT);
+            relTmInf_sup_intro(env, ctx, ty, u1, u3, a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w)))),
+                λ k0 ctx1 hext hwf shape pos hred => {
+                    have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0W(k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1))) =
+                        j(k0_lift_w(wh.s1, wh.p1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                            typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0W(wh.s1, wh.p1), wh.r1));
+                    have eq_sp = k0_w_inj(k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), shape, pos,
+                        k0_reduces_det(env, k0_lift(ty, k0, 0), K0W(k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1)), K0W(shape, pos), refl, refl, hrw.left, hred.left));
+                    have s1 = relTmInf_sup_head(env, ctx, ty, u1, u2, v, h12, hs, k0, ctx1, hext, hwf, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), hrw);
+                    have s2 = relTmInf_sup_head(env, ctx, ty, u2, u3, v, h23, hs, k0, ctx1, hext, hwf, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), hrw);
+                    have hrx12 = relTmInf_sup_projL(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), hrw, s1);
+                    have hrx23_0 = relTmInf_sup_projL(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), hrw, s2);
+                    have hrf12 = relTmInf_sup_projR(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), hrw, s1);
+                    have hrf23_0 = relTmInf_sup_projR(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), hrw, s2);
+                    have eq_mid = k0_sup_inj(s2.sh1, s2.p1, s2.x1, s2.f1, s1.sh2, s1.p2, s1.x2, s1.f2,
+                        k0_reduces_det(env, k0_lift(u2, k0, 0), K0Sup(s2.sh1, s2.p1, s2.x1, s2.f1), K0Sup(s1.sh2, s1.p2, s1.x2, s1.f2), refl, refl, s2.r1.left, s1.r2.left));
+                    have eqx2 = eq_mid.right.right.left;
+                    have eqf2 = eq_mid.right.right.right;
+                    have heX23: K0DefEq(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s2.x2) = j(eqx2, λ x _ => K0DefEq(env, ctx1, k0_lift(wh.s1, k0, 0), x, s2.x2), s2.eqx);
+                    let w1_k0 = K0W(k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1));
+                    have heF23: K0DefEq(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), s1.f2, s2.f2) =
+                        j(eqf2, λ f _ => K0DefEq(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), f, s2.f2),
+                            j(eqx2, λ x _ => K0DefEq(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), x), k0_lift(w1_k0, 1, 0)), s2.f1, s2.f2), s2.eqf));
+                    have hrx23: RelTmInf(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s2.x2, vx) =
+                        j(eqx2, λ x _ => RelTmInf(env, ctx1, k0_lift(wh.s1, k0, 0), x, s2.x2, vx), hrx23_0);
+                    have hrf23: RelTmInf(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), s1.f2, s2.f2, vf) =
+                        j(eqf2, λ f _ => RelTmInf(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), f, s2.f2, vf),
+                            j(eqx2, λ x _ => RelTmInf(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), x), k0_lift(w1_k0, 1, 0)), s2.f1, s2.f2, vf), hrf23_0));
+                    have hwPi_x12: K0DefEqTy(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)),
+                        K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0))) =
+                        j(eq12.right, λ p _ => K0DefEqTy(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)),
+                            K0Pi(k0_subst(k0_lift(p, k0, 1), s1.x2), k0_lift(K0W(k0_lift(wh.s1, k0, 0), k0_lift(p, k0, 1)), 1, 0))),
+                            j(eq12.left, λ s _ => K0DefEqTy(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)),
+                                K0Pi(k0_subst(k0_lift(wh.p2, k0, 1), s1.x2), k0_lift(K0W(k0_lift(s, k0, 0), k0_lift(wh.p2, k0, 1)), 1, 0))),
+                                wh.pi_eq(k0, ctx1, hext, hwf, s1.x1, s1.x2, s1.eqx)));
+                    let s13: SupHead(env, ctx1, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u3, k0, 0)) =
+                        SupHead(s1.sh1, s1.p1, s1.x1, s1.f1, s2.sh2, s2.p2, s2.x2, s2.f2, s1.r1, s2.r2,
+                            k0_def_eq_trans(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s2.x2, s1.eqx, heX23),
+                            k0_def_eq_trans(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)), s1.f1, s1.f2, s2.f2, s1.eqf,
+                                k0_def_eq_conv(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)),
+                                    K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)), s1.f2, s2.f2, heF23,
+                                    k0_def_eq_ty_symm(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)),
+                                        K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), hwPi_x12))),
+                            s1.dp1, s2.dp2);
+                    have ha11w = relTyInf_weaken(env, em.closed, ctx, wh.s1, wh.s1, va, k0, ctx1, hext, hwf, ha11);
+                    have hrx13 = ih(IVTransTm, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s2.x2, va, vx, ha11w, s1.eqx, heX23, hrx12, hrx23);
+                    have hrx12_p = relTmInf_mono(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, a0, vx, pD_k_defl(k, va, vx), hrx12);
+                    have hrx21_p = ih(IVConvSymm, ctx1, k0_lift(wh.s1, k0, 0), k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, va, vx, ha11w, ha11w, ha11w, ha11w, s1.eqx, hrx12);
+                    have hx21 = k0_def_eq_symm(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s1.eqx);
+                    have hregX = em.reg(ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s1.eqx);
+                    have hx11 = k0_def_eq_refl(env, ctx1, s1.x1, k0_lift(wh.s1, k0, 0), hregX.left);
+                    have hx22 = k0_def_eq_refl(env, ctx1, s1.x2, k0_lift(wh.s1, k0, 0), hregX.right);
+                    have hrx11_p = relTmInf_mono(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x1, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                        ih(IVTransTm, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s1.x1, va, a0, ha11w, s1.eqx, hx21, hrx12_p, hrx21_p));
+                    have hrx22_p = relTmInf_mono(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s1.x2, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                        ih(IVTransTm, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s1.x1, s1.x2, va, a0, ha11w, hx21, s1.eqx, hrx21_p, hrx12_p));
+                    have hp12: RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), vb) =
+                        j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(y, k0, 1), s1.x2), vb),
+                            relTyInf_w_projB(env, ctx, ty, ty, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x1, s1.x2, a0, s1.eqx, hrx12_p));
+                    have hp21: RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), vb) =
+                        j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_subst(k0_lift(y, k0, 1), s1.x1), vb),
+                            relTyInf_w_projB(env, ctx, ty, ty, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x2, s1.x1, a0, hx21, hrx21_p));
+                    have hp11: RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), vb) =
+                        j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(y, k0, 1), s1.x1), vb),
+                            relTyInf_w_projB(env, ctx, ty, ty, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x1, s1.x1, a0, hx11, hrx11_p));
+                    have hp22: RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), vb) =
+                        j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_subst(k0_lift(y, k0, 1), s1.x2), vb),
+                            relTyInf_w_projB(env, ctx, ty, ty, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x2, s1.x2, a0, hx22, hrx22_p));
+                    have hpEq_x12: K0DefEqTy(env, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(wh.p1, k0, 1), s1.x2)) =
+                        k0_subst_val_cong_ty(env, em, ctx1, k0_lift(wh.s1, k0, 0), k0_lift(wh.p1, k0, 1), s1.x1, s1.x2,
+                            k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(wh.s1, k0, 0)), k0_lift(wh.p1, k0, 1), k0_lift(wh.p2, k0, 1),
+                                k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, wh.s1, wh.p1, wh.p2, wh.eqp)), s1.eqx);
+                    have hrf13 = relTmInf_lam_intro(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)), s1.f1, s2.f2,
+                        λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w))),
+                        λ k2 ctx2 hext2 hwf2 d c hred_pi a1 a2 w ha hra => {
+                            have hlift_pi1 = k0_lift_pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0), k2, 0);
+                            have eq_dc = k0_pi_inj(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1), d, c,
+                                k0_reduces_det(env, k0_lift(K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)), k2, 0),
+                                    K0Pi(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1)), K0Pi(d, c), refl, refl,
+                                    j(sym(hlift_pi1), λ x _ => K0Reduces(env, x, K0Pi(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1))),
+                                        k0_reduces_refl(env, K0Pi(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1)))),
+                                    hred_pi.left));
+                            have ha_p1: K0DefEq(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), a1, a2) =
+                                j(sym(eq_dc.left), λ x _ => K0DefEq(env, ctx2, x, a1, a2), ha);
+                            have hra_p1: RelTmInf(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), a1, a2, w) =
+                                j(sym(eq_dc.left), λ x _ => RelTmInf(env, ctx2, x, a1, a2, w), hra);
+                            have hpEq2 = k0_weaken_ext_def_eq_ty(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), hpEq_x12);
+                            have ha_p2 = k0_def_eq_conv(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0),
+                                k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), a1, a2, ha_p1, hpEq2);
+                            have ha22_p2 = k0_def_eq_refl(env, ctx2, a2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0),
+                                em.reg(ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), a1, a2, ha_p2).right);
+                            have hp12w = relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), vb, k2, ctx2, hext2, hwf2, hp12);
+                            have hp21w = relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), vb, k2, ctx2, hext2, hwf2, hp21);
+                            have hp11w = relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), vb, k2, ctx2, hext2, hwf2, hp11);
+                            have hp22w = relTyInf_weaken(env, em.closed, ctx1, k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), vb, k2, ctx2, hext2, hwf2, hp22);
+                            have hra12_p1 = relTmInf_mono(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), a1, a2, pD_k(k, vb, w), w, pD_k_defl(k, vb, w), hra_p1);
+                            have hra12_p2 = ih(IVConv, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0),
+                                a1, a2, vb, w, hp12w, hp21w, hp11w, hp22w, ha_p1, hra_p1);
+                            have hra21_p2 = ih(IVConvSymm, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0),
+                                a1, a2, vb, w, hp12w, hp21w, hp11w, hp22w, ha_p1, hra_p1);
+                            have hra22_p2 = relTmInf_mono(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), a2, a2, pD_k(k, vb, w), pD_k(k, vb, pD_k(k, vb, w)), pD_k_idem(k, vb, w),
+                                ih(IVTransTm, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), a2, a1, a2, vb, pD_k(k, vb, w), hp22w,
+                                    k0_def_eq_symm(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), a1, a2, ha_p2), ha_p2, hra21_p2, hra12_p2));
+                            have hlift_pi2 = k0_lift_pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0), k2, 0);
+                            have hpi2_is = k0_is_type_right(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)),
+                                K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), hwPi_x12);
+                            have hred_pi2: TypedReducesTy(env, ctx2, k0_lift(K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), k2, 0),
+                                K0Pi(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1))) =
+                                j(hlift_pi2, λ y _ => TypedReducesTy(env, ctx2, k0_lift(K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), k2, 0), y),
+                                    And(k0_reduces_refl(env, k0_lift(K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), k2, 0)),
+                                        k0_weaken_ext_def_eq_ty(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                            K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)),
+                                            K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), hpi2_is)));
+                            have hsub_a1 = k0_lift_pi_w_body_subst(w1_k0, a1, k2);
+                            have hsub_a2 = k0_lift_pi_w_body_subst(w1_k0, a2, k2);
+                            have happ12_0 = relTmInf_appD(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)), s1.f1, s1.f2, vf, hrf12,
+                                k2, ctx2, hext2, hwf2, d, c, hred_pi, a1, a2, pD_k(k, vb, w), ha,
+                                j(eq_dc.left, λ x _ => RelTmInf(env, ctx2, x, a1, a2, pD_k(k, vb, w)), hra12_p1));
+                            have happ12: RelTmInf(env, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s1.f2, k2, 0), a2), appD(vf, pD_k(k, vb, w))) =
+                                j(hsub_a1, λ x _ => RelTmInf(env, ctx2, x, K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s1.f2, k2, 0), a2), appD(vf, pD_k(k, vb, w))),
+                                    j(sym(eq_dc.right), λ cc _ => RelTmInf(env, ctx2, k0_subst(cc, a1), K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s1.f2, k2, 0), a2), appD(vf, pD_k(k, vb, w))), happ12_0));
+                            have happ23_0 = relTmInf_appD(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), s1.f2, s2.f2, vf, hrf23,
+                                k2, ctx2, hext2, hwf2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1), hred_pi2,
+                                a2, a2, pD_k(k, vb, w), ha22_p2, hra22_p2);
+                            have happ23: RelTmInf(env, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(s1.f2, k2, 0), a2), K0App(k0_lift(s2.f2, k2, 0), a2), appD(vf, pD_k(k, vb, w))) =
+                                j(hsub_a2, λ x _ => RelTmInf(env, ctx2, x, K0App(k0_lift(s1.f2, k2, 0), a2), K0App(k0_lift(s2.f2, k2, 0), a2), appD(vf, pD_k(k, vb, w))), happ23_0);
+                            have hf12W: K0DefEq(env, ctx2, K0Pi(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1)),
+                                k0_lift(s1.f1, k2, 0), k0_lift(s1.f2, k2, 0)) =
+                                j(hlift_pi1, λ x _ => K0DefEq(env, ctx2, x, k0_lift(s1.f1, k2, 0), k0_lift(s1.f2, k2, 0)),
+                                    k0_weaken_ext_def_eq(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                        K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k0_lift(w1_k0, 1, 0)), s1.f1, s1.f2, s1.eqf));
+                            have hf23W: K0DefEq(env, ctx2, K0Pi(k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1)),
+                                k0_lift(s1.f2, k2, 0), k0_lift(s2.f2, k2, 0)) =
+                                j(hlift_pi2, λ x _ => K0DefEq(env, ctx2, x, k0_lift(s1.f2, k2, 0), k0_lift(s2.f2, k2, 0)),
+                                    k0_weaken_ext_def_eq(env, em.closed, ctx1, k2, ctx2, hext2, hwf2,
+                                        K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k0_lift(w1_k0, 1, 0)), s1.f2, s2.f2, heF23));
+                            have hW1_is = k0_weaken_ext_def_eq_ty(env, em.closed, ctx1, k2, ctx2, hext2, hwf2, w1_k0, w1_k0,
+                                k0_is_type_right(env, ctx1, k0_lift(ty, k0, 0), w1_k0, hrw.right));
+                            have happEq12: K0DefEq(env, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s1.f2, k2, 0), a2)) =
+                                j(hsub_a1, λ x _ => K0DefEq(env, ctx2, x, K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s1.f2, k2, 0), a2)),
+                                    k0_app_cong(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x1), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1),
+                                        k0_lift(s1.f1, k2, 0), k0_lift(s1.f2, k2, 0), a1, a2, hf12W, ha_p1,
+                                        j(sym(hsub_a1), λ y _ => K0DefEqTy(env, ctx2, k0_subst(k0_lift(k0_lift(w1_k0, 1, 0), k2, 1), a2), y),
+                                            j(sym(hsub_a2), λ x _ => K0DefEqTy(env, ctx2, x, k0_lift(w1_k0, k2, 0)), hW1_is))));
+                            have happEq23: K0DefEq(env, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(s1.f2, k2, 0), a2), K0App(k0_lift(s2.f2, k2, 0), a2)) =
+                                j(hsub_a2, λ x _ => K0DefEq(env, ctx2, x, K0App(k0_lift(s1.f2, k2, 0), a2), K0App(k0_lift(s2.f2, k2, 0), a2)),
+                                    k0_app_cong(env, ctx2, k0_lift(k0_subst(k0_lift(wh.p1, k0, 1), s1.x2), k2, 0), k0_lift(k0_lift(w1_k0, 1, 0), k2, 1),
+                                        k0_lift(s1.f2, k2, 0), k0_lift(s2.f2, k2, 0), a2, a2, hf23W, ha22_p2,
+                                        j(sym(hsub_a2), λ y _ => K0DefEqTy(env, ctx2, k0_subst(k0_lift(k0_lift(w1_k0, 1, 0), k2, 1), a2), y),
+                                            j(sym(hsub_a2), λ x _ => K0DefEqTy(env, ctx2, x, k0_lift(w1_k0, k2, 0)), hW1_is))));
+                            have hW11_w: RelTyInf(env, ctx2, k0_lift(w1_k0, k2, 0), k0_lift(w1_k0, k2, 0), tv) =
+                                relTyInf_weaken(env, em.closed, ctx1, w1_k0, w1_k0, tv, k2, ctx2, hext2, hwf2,
+                                    j(k0_lift_w(wh.s1, wh.p1, k0, 0), λ y _ => RelTyInf(env, ctx1, w1_k0, y, tv),
+                                        j(k0_lift_w(wh.s1, wh.p1, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0W(wh.s1, wh.p1), k0, 0), tv),
+                                            relTyInf_weaken(env, em.closed, ctx, K0W(wh.s1, wh.p1), K0W(wh.s1, wh.p1), tv, k0, ctx1, hext, hwf, hW11_0))));
+                            have res = ih(IVTransTm, ctx2, k0_lift(w1_k0, k2, 0), K0App(k0_lift(s1.f1, k2, 0), a1),
+                                K0App(k0_lift(s1.f2, k2, 0), a2), K0App(k0_lift(s2.f2, k2, 0), a2), tv, appD(vf, pD_k(k, vb, w)),
+                                hW11_w, happEq12, happEq23, happ12, happ23);
+                            j(eq_dc.right, λ cc _ => RelTmInf(env, ctx2, k0_subst(cc, a1), K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s2.f2, k2, 0), a2),
+                                    pD_k(k, tv, appD(vf, pD_k(k, vb, w)))),
+                                j(sym(hsub_a1), λ x _ => RelTmInf(env, ctx2, x, K0App(k0_lift(s1.f1, k2, 0), a1), K0App(k0_lift(s2.f2, k2, 0), a2),
+                                    pD_k(k, tv, appD(vf, pD_k(k, vb, w)))), res))
+                        });
+                    j(eq_sp.right, λ pp _ => Exists<SupHead(env, ctx1, shape, pp, k0_lift(u1, k0, 0), k0_lift(u3, k0, 0))>(λ h0 =>
+                            RelTmInf(env, ctx1, shape, h0.x1, h0.x2, a0) ∧
+                            RelTmInf(env, ctx1, K0Pi(k0_subst(pp, h0.x1), k0_lift(K0W(shape, pp), 1, 0)), h0.f1, h0.f2,
+                                lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w)))))),
+                        j(eq_sp.left, λ ss _ => Exists<SupHead(env, ctx1, ss, k0_lift(wh.p1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u3, k0, 0))>(λ h0 =>
+                                RelTmInf(env, ctx1, ss, h0.x1, h0.x2, a0) ∧
+                                RelTmInf(env, ctx1, K0Pi(k0_subst(k0_lift(wh.p1, k0, 1), h0.x1), k0_lift(K0W(ss, k0_lift(wh.p1, k0, 1)), 1, 0)), h0.f1, h0.f2,
+                                    lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w)))))),
+                            Exists(s13, And(hrx13, hrf13))))
+                })
+        }))
+}
+
+theorem relInv_transTm_wf(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k),
+    ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, l: Nat, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, pWfBranch(λ a1 x1 => pD_k(k, a1, x1), l, tv, v)) {
+    let va = projFamA(FTWf(l), tv);
+    let vx = projTag2L(T2Supf, v);
+    let vcs = projTag2R(T2Supf, v);
+    let a0 = pD_k(k, va, vx);
+    let vb = projFamB(FTWf(l), tv, a0);
+    let vvec = vecD(l, tv, vb);
+    let pcs = pD_k(k, vvec, vcs);
+    relTmInf_guardHead(env, ctx, ty, u1, u3, HTFam(FTWf(l)), tv, guardHead(HTTag2(T2Supf), v, supfD(a0, pcs)), λ hh =>
+        relTmInf_guardHead(env, ctx, ty, u1, u3, HTTag2(T2Supf), v, supfD(a0, pcs), λ hs => {
+            have wh = relTyInf_wf_head(env, ctx, ty, ty, l, tv, hTT, hh);
+            have eq12 = k0_wf_inj(l, wh.s2, wh.n2, l, wh.s1, wh.n1, k0_reduces_det(env, ty, K0Wf(l, wh.s2, wh.n2), K0Wf(l, wh.s1, wh.n1), refl, refl, wh.r2.left, wh.r1.left));
+            have ha11: RelTyInf(env, ctx, wh.s1, wh.s1, va) = j(eq12.right.left, λ y _ => RelTyInf(env, ctx, wh.s1, y, va), relTyInf_wf_projA(env, ctx, ty, ty, l, tv, hTT, wh));
+            have hregS = em.reg(ctx, K0Sort(l), wh.s1, wh.s2, wh.eqs);
+            have hregN = em.reg(k0_ctx_push(ctx, wh.s1), K0Nat, wh.n1, wh.n2, wh.eqn);
+            have hWf11 = k0_def_eq_refl(env, ctx, K0Wf(l, wh.s1, wh.n1), K0Sort(l), k0_has_type_wf(env, ctx, l, wh.s1, wh.n1, wh.lt_max, hregS.left, hregN.left));
+            have hWfR11_0 = relTyInf_whnf_endpoints(env, ctx, ty, ty, K0Wf(l, wh.s1, wh.n1), K0Wf(l, wh.s1, wh.n1), tv, refl, refl, wh.r1, wh.r1, hTT);
+            relTmInf_supf_intro(env, ctx, ty, u1, u3, a0, pcs, λ k0 ctx1 hext hwf l1 shape arity hred => {
+                have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Wf(l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1))) =
+                    j(k0_lift_wf(l, wh.s1, wh.n1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Wf(l, wh.s1, wh.n1), wh.r1));
+                have eq_sa = k0_wf_inj(l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), l1, shape, arity,
+                    k0_reduces_det(env, k0_lift(ty, k0, 0), K0Wf(l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1)), K0Wf(l1, shape, arity), refl, refl, hrw.left, hred.left));
+                have s1 = relTmInf_supf_head(env, ctx, ty, u1, u2, v, h12, hs, k0, ctx1, hext, hwf, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), hrw);
+                have s2 = relTmInf_supf_head(env, ctx, ty, u2, u3, v, h23, hs, k0, ctx1, hext, hwf, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), hrw);
+                have hrx12 = relTmInf_supf_projL(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), hrw, s1);
+                have hrx23_0 = relTmInf_supf_projL(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), hrw, s2);
+                have hp1 = relTmInf_supf_projR(env, ctx, ty, u1, u2, v, h12, k0, ctx1, hext, hwf, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), hrw, s1);
+                have hp2 = relTmInf_supf_projR(env, ctx, ty, u2, u3, v, h23, k0, ctx1, hext, hwf, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), hrw, s2);
+                have eq_mid = k0_supf_inj(l, s2.sh1, s2.ar1, s2.x1, s2.cs1, l, s1.sh2, s1.ar2, s1.x2, s1.cs2,
+                    k0_reduces_det(env, k0_lift(u2, k0, 0), K0Supf(l, s2.sh1, s2.ar1, s2.x1, s2.cs1), K0Supf(l, s1.sh2, s1.ar2, s1.x2, s1.cs2), refl, refl, s2.r1.left, s1.r2.left));
+                have eqx2 = eq_mid.right.right.right.left;
+                have eqc2 = eq_mid.right.right.right.right;
+                let wf1_k0 = K0Wf(l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1));
+                have heX23: K0DefEq(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s2.x2) = j(eqx2, λ x _ => K0DefEq(env, ctx1, k0_lift(wh.s1, k0, 0), x, s2.x2), s2.eqx);
+                have heCs23: K0DefEq(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)), s1.cs2, s2.cs2) =
+                    j(eqc2, λ c _ => K0DefEq(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)), c, s2.cs2),
+                        j(eqx2, λ x _ => K0DefEq(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), x)), s2.cs1, s2.cs2), s2.eqcs));
+                have hrx23: RelTmInf(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s2.x2, vx) =
+                    j(eqx2, λ x _ => RelTmInf(env, ctx1, k0_lift(wh.s1, k0, 0), x, s2.x2, vx), hrx23_0);
+                have hrcs23: RelTmInf(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)), s1.cs2, s2.cs2, vcs) =
+                    j(eqc2, λ c _ => RelTmInf(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)), c, s2.cs2, vcs),
+                        j(eqx2, λ x _ => RelTmInf(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), x)), s2.cs1, s2.cs2, vcs), hp2.left));
+                have hWf11W: K0DefEq(env, ctx1, K0Sort(l), wf1_k0, wf1_k0) =
+                    j(k0_lift_wf(l, wh.s1, wh.n1, k0, 0), λ y _ => K0DefEq(env, ctx1, K0Sort(l), wf1_k0, y),
+                        j(k0_lift_wf(l, wh.s1, wh.n1, k0, 0), λ x _ => K0DefEq(env, ctx1, K0Sort(l), x, k0_lift(K0Wf(l, wh.s1, wh.n1), k0, 0)),
+                            j(k0_lift_sort(l, k0, 0), λ t _ => K0DefEq(env, ctx1, t, k0_lift(K0Wf(l, wh.s1, wh.n1), k0, 0), k0_lift(K0Wf(l, wh.s1, wh.n1), k0, 0)),
+                                k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, K0Sort(l), K0Wf(l, wh.s1, wh.n1), K0Wf(l, wh.s1, wh.n1), hWf11))));
+                have hn11: K0DefEq(env, k0_ctx_push(ctx, wh.s1), K0Nat, wh.n1, wh.n1) = k0_def_eq_refl(env, k0_ctx_push(ctx, wh.s1), wh.n1, K0Nat, hregN.left);
+                have hn11W: K0DefEq(env, k0_ctx_push(ctx1, k0_lift(wh.s1, k0, 0)), K0Nat, k0_lift(wh.n1, k0, 1), k0_lift(wh.n1, k0, 1)) =
+                    j(k0_lift_nat(k0, 1), λ t _ => K0DefEq(env, k0_ctx_push(ctx1, k0_lift(wh.s1, k0, 0)), t, k0_lift(wh.n1, k0, 1), k0_lift(wh.n1, k0, 1)),
+                        k0_weaken_ext_under1_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, wh.s1, K0Nat, wh.n1, wh.n1, hn11));
+                have hn_x12 = k0_subst_cong_nat(env, em, ctx1, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), k0_lift(wh.n1, k0, 1), s1.x1, s1.x2, hn11W, s1.eqx);
+                have hvec_x12 = k0_def_eq_mk_vec(env, em.closed, em.reg, ctx1, l, wf1_k0, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), wh.lt_max, hWf11W, hn_x12);
+                have hvec_x12_ty = k0_lr_rel::k0_def_eq_ty_of_sort(env, ctx1, l,
+                    k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)),
+                    k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)), hvec_x12);
+                have heCs23_1 = k0_def_eq_conv(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)),
+                    k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)), s1.cs2, s2.cs2, heCs23,
+                    k0_def_eq_ty_symm(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)),
+                        k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)), hvec_x12_ty));
+                let s13: SupfHead(env, ctx1, l, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u3, k0, 0)) =
+                    SupfHead(s1.sh1, s1.ar1, s1.x1, s1.cs1, s2.sh2, s2.ar2, s2.x2, s2.cs2, s1.r1, s2.r2,
+                        k0_def_eq_trans(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s2.x2, s1.eqx, heX23),
+                        k0_def_eq_trans(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)), s1.cs1, s1.cs2, s2.cs2, s1.eqcs, heCs23_1),
+                        s1.eqs1, s1.eqa1, s2.eqs2, s2.eqa2);
+                have ha11w = relTyInf_weaken(env, em.closed, ctx, wh.s1, wh.s1, va, k0, ctx1, hext, hwf, ha11);
+                have hrx13 = ih(IVTransTm, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s2.x2, va, vx, ha11w, s1.eqx, heX23, hrx12, hrx23);
+                have hrx12_p = relTmInf_mono(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, a0, vx, pD_k_defl(k, va, vx), hrx12);
+                have hrx21_p = ih(IVConvSymm, ctx1, k0_lift(wh.s1, k0, 0), k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, va, vx, ha11w, ha11w, ha11w, ha11w, s1.eqx, hrx12);
+                have hx21 = k0_def_eq_symm(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s1.eqx);
+                have hregX = em.reg(ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s1.eqx);
+                have hx11 = k0_def_eq_refl(env, ctx1, s1.x1, k0_lift(wh.s1, k0, 0), hregX.left);
+                have hx22 = k0_def_eq_refl(env, ctx1, s1.x2, k0_lift(wh.s1, k0, 0), hregX.right);
+                have hrx11_p = relTmInf_mono(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x1, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                    ih(IVTransTm, ctx1, k0_lift(wh.s1, k0, 0), s1.x1, s1.x2, s1.x1, va, a0, ha11w, s1.eqx, hx21, hrx12_p, hrx21_p));
+                have hrx22_p = relTmInf_mono(env, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s1.x2, a0, pD_k(k, va, a0), pD_k_idem(k, va, vx),
+                    ih(IVTransTm, ctx1, k0_lift(wh.s1, k0, 0), s1.x2, s1.x1, s1.x2, va, a0, ha11w, hx21, s1.eqx, hrx21_p, hrx12_p));
+                have hWfR11: RelTyInf(env, ctx1, wf1_k0, wf1_k0, tv) =
+                    j(k0_lift_wf(l, wh.s1, wh.n1, k0, 0), λ y _ => RelTyInf(env, ctx1, wf1_k0, y, tv),
+                        j(k0_lift_wf(l, wh.s1, wh.n1, k0, 0), λ x _ => RelTyInf(env, ctx1, x, k0_lift(K0Wf(l, wh.s1, wh.n1), k0, 0), tv),
+                            relTyInf_weaken(env, em.closed, ctx, K0Wf(l, wh.s1, wh.n1), K0Wf(l, wh.s1, wh.n1), tv, k0, ctx1, hext, hwf, hWfR11_0)));
+                have hbn12: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), vb) =
+                    j(eq12.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(y, k0, 1), s1.x2), vb),
+                        relTyInf_wf_projB(env, ctx, ty, ty, l, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x1, s1.x2, a0, s1.eqx, hrx12_p));
+                have hbn21: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), vb) =
+                    j(eq12.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), k0_subst(k0_lift(y, k0, 1), s1.x1), vb),
+                        relTyInf_wf_projB(env, ctx, ty, ty, l, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x2, s1.x1, a0, hx21, hrx21_p));
+                have hbn11: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), vb) =
+                    j(eq12.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(y, k0, 1), s1.x1), vb),
+                        relTyInf_wf_projB(env, ctx, ty, ty, l, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x1, s1.x1, a0, hx11, hrx11_p));
+                have hbn22: RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), vb) =
+                    j(eq12.right.right, λ y _ => RelTmInf(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), k0_subst(k0_lift(y, k0, 1), s1.x2), vb),
+                        relTyInf_wf_projB(env, ctx, ty, ty, l, tv, hTT, wh, k0, ctx1, hext, hwf, s1.x2, s1.x2, a0, hx22, hrx22_p));
+                have hregNx = em.reg(ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), hn_x12);
+                have hVec12 = relTyInf_mkVec(env, em, ctx1, l, wh.lt_max, wf1_k0, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), tv, vb, hWf11W, hWfR11, hn_x12, hbn12);
+                have hVec21 = relTyInf_mkVec(env, em, ctx1, l, wh.lt_max, wf1_k0, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), tv, vb, hWf11W, hWfR11,
+                    k0_def_eq_symm(env, ctx1, K0Nat, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), hn_x12), hbn21);
+                have hVec11 = relTyInf_mkVec(env, em, ctx1, l, wh.lt_max, wf1_k0, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), tv, vb, hWf11W, hWfR11,
+                    k0_def_eq_refl(env, ctx1, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), K0Nat, hregNx.left), hbn11);
+                have hVec22 = relTyInf_mkVec(env, em, ctx1, l, wh.lt_max, wf1_k0, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), tv, vb, hWf11W, hWfR11,
+                    k0_def_eq_refl(env, ctx1, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2), K0Nat, hregNx.right), hbn22);
+                have hrcs23_1 = ih(IVConv, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x2)),
+                    k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)), s1.cs2, s2.cs2, vvec, vcs, hVec21, hVec12, hVec22, hVec11, heCs23, hrcs23);
+                have hrcs12_p = relTmInf_mono(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)), s1.cs1, s1.cs2, pcs, vcs, pD_k_defl(k, vvec, vcs), hp1.left);
+                have hrcs13 = relTmInf_mono(env, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)), s1.cs1, s2.cs2, pcs, pD_k(k, vvec, pcs), pD_k_idem(k, vvec, vcs),
+                    ih(IVTransTm, ctx1, k0_mk_vec(l, wf1_k0, k0_subst(k0_lift(wh.n1, k0, 1), s1.x1)), s1.cs1, s1.cs2, s2.cs2, vvec, pcs, hVec11, s1.eqcs, heCs23_1, hrcs12_p, hrcs23_1));
+                have hlen_le_vcs = vecLenD_mono(pcs, vcs, pD_k_defl(k, vvec, vcs));
+                have hrn1_13 = relTmInf_mono(env, ctx1, K0Nat, k0_subst(s1.ar1, s1.x1), k0_subst(k0_lift(wh.n1, k0, 1), s1.x1), vecLenD(pcs), vecLenD(vcs), hlen_le_vcs, hp1.right.left);
+                have hrn2_13 = relTmInf_mono(env, ctx1, K0Nat, k0_subst(s2.ar2, s2.x2), k0_subst(k0_lift(wh.n1, k0, 1), s2.x2), vecLenD(pcs), vecLenD(vcs), hlen_le_vcs, hp2.right.right);
+                j(eq_sa.right.right, λ ar _ => Exists<SupfHead(env, ctx1, l1, shape, ar, k0_lift(u1, k0, 0), k0_lift(u3, k0, 0))>(λ h0 =>
+                        RelTmInf(env, ctx1, shape, h0.x1, h0.x2, a0) ∧
+                        RelTmInf(env, ctx1, k0_mk_vec(l1, K0Wf(l1, shape, ar), k0_subst(ar, h0.x1)), h0.cs1, h0.cs2, pcs) ∧
+                        RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar1, h0.x1), k0_subst(ar, h0.x1), vecLenD(pcs)) ∧
+                        RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar2, h0.x2), k0_subst(ar, h0.x2), vecLenD(pcs))),
+                    j(eq_sa.right.left, λ ss _ => Exists<SupfHead(env, ctx1, l1, ss, k0_lift(wh.n1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u3, k0, 0))>(λ h0 =>
+                            RelTmInf(env, ctx1, ss, h0.x1, h0.x2, a0) ∧
+                            RelTmInf(env, ctx1, k0_mk_vec(l1, K0Wf(l1, ss, k0_lift(wh.n1, k0, 1)), k0_subst(k0_lift(wh.n1, k0, 1), h0.x1)), h0.cs1, h0.cs2, pcs) ∧
+                            RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar1, h0.x1), k0_subst(k0_lift(wh.n1, k0, 1), h0.x1), vecLenD(pcs)) ∧
+                            RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar2, h0.x2), k0_subst(k0_lift(wh.n1, k0, 1), h0.x2), vecLenD(pcs))),
+                        j(eq_sa.left, λ ll _ => Exists<SupfHead(env, ctx1, ll, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1), k0_lift(u1, k0, 0), k0_lift(u3, k0, 0))>(λ h0 =>
+                                RelTmInf(env, ctx1, k0_lift(wh.s1, k0, 0), h0.x1, h0.x2, a0) ∧
+                                RelTmInf(env, ctx1, k0_mk_vec(ll, K0Wf(ll, k0_lift(wh.s1, k0, 0), k0_lift(wh.n1, k0, 1)), k0_subst(k0_lift(wh.n1, k0, 1), h0.x1)), h0.cs1, h0.cs2, pcs) ∧
+                                RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar1, h0.x1), k0_subst(k0_lift(wh.n1, k0, 1), h0.x1), vecLenD(pcs)) ∧
+                                RelTmInf(env, ctx1, K0Nat, k0_subst(h0.ar2, h0.x2), k0_subst(k0_lift(wh.n1, k0, 1), h0.x2), vecLenD(pcs))),
+                            Exists(s13, And(hrx13, And(hrcs13, And(hrn1_13, hrn2_13)))))))
+            })
+        }))
+}
+
+theorem relInv_transTm_step(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ih: RelInvAll(env, k)):
+    RelInvTransTm(env, Succ(k)) {
+    let p = λ (a1: D()) (x1: D()) => pD_k(k, a1, x1);
+    λ ctx ty u1 u2 u3 tv v hTT hEq12 hEq23 h12 h23 =>
+        relTmInf_join2(env, ctx, ty, u1, u3,
+            join2D(join2D(guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v))),
+                join2D(pSumStep(p, tv, v), pIdStep(p, tv, v))),
+            join2D(join2D(pPiStep(p, tv, v), pSigmaStep(p, tv, v)), join2D(pWStep(p, tv, v), pWfStep(p, tv, v))),
+            relTmInf_join2(env, ctx, ty, u1, u3,
+                join2D(guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v))),
+                join2D(pSumStep(p, tv, v), pIdStep(p, tv, v)),
+                relTmInf_join2(env, ctx, ty, u1, u3, guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v)),
+                    relInv_transTm_sort(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, h12, h23),
+                    relInv_transTm_nat(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, h12, h23)),
+                relTmInf_join2(env, ctx, ty, u1, u3, pSumStep(p, tv, v), pIdStep(p, tv, v),
+                    relInv_transTm_sum(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, hTT, h12, h23),
+                    relInv_transTm_id(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, hTT, h12, h23))),
+            relTmInf_join2(env, ctx, ty, u1, u3,
+                join2D(pPiStep(p, tv, v), pSigmaStep(p, tv, v)), join2D(pWStep(p, tv, v), pWfStep(p, tv, v)),
+                relTmInf_join2(env, ctx, ty, u1, u3, pPiStep(p, tv, v), pSigmaStep(p, tv, v),
+                    relInv_transTm_pi(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, hTT, hEq12, hEq23, h12, h23),
+                    relInv_transTm_sigma(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, hTT, hEq12, hEq23, h12, h23)),
+                relTmInf_join2(env, ctx, ty, u1, u3, pWStep(p, tv, v), pWfStep(p, tv, v),
+                    relInv_transTm_w(env, em, k, ih, ctx, ty, u1, u2, u3, tv, v, hTT, h12, h23),
+                    relTmInf_sup(env, ctx, ty, u1, u3, λ l => pWfBranch(p, l, tv, v),
+                        λ l => relInv_transTm_wf(env, em, k, ih, ctx, ty, u1, u2, u3, l, tv, v, hTT, h12, h23)))))
+}

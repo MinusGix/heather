@@ -20,9 +20,7 @@
 
 import logic;
 import nat;
-import int;
 import relation_props;
-import order;
 import algebra_rel;
 import semiring;
 import ordered_field;
@@ -257,160 +255,15 @@ theorem OrderedField::sub_div(a, b, c: A, h: c.Invertible() := infer): (a + A.in
 }
 
 // ---------------------------------------------------------------------------
-// Halving, scaling and two-sided bounds over an ordered field.
+// Halving over `/` (division-free scaling and `AbsLe` bound lemmas live beside
+// `OrderedField` in `ordered_field.hthr`).
 
 section<K: OrderedField(≈, <, <=, +, *)> {
-
-theorem OrderedField::two_pos(): K.unit < 2 {
-    let o: (0 < 1) = K.zero_lt_one;
-    linarith(o)
-}
 
 theorem OrderedField::half_add(e: K): e / 2 + e / 2 ≈ e { ring }
 
 theorem OrderedField::half_pos(e: K, he: 0 < e): 0 < e / 2 { linarith(he) }
 
 theorem OrderedField::half_lt(e: K, he: 0 < e): e / 2 < e { linarith(he) }
-
-// A positive below two positives, with no minimum: cotransitivity places `b`
-// against the gap `a/2 < a`. Either `a/2 < b`, and `a/2` is below both, or
-// `b < a`, and `b` is.
-theorem OrderedField::below_both(a, b: K, ha: 0 < a, hb: 0 < b): ∃ d: K, 0 < d ∧ d <= a ∧ d <= b {
-    match K.rel_cotrans(a / 2, a, b, OrderedField::half_lt(a, ha)) {
-        Inl(below) => Exists(a / 2, And(OrderedField::half_pos(a, ha),
-            And(StrictOrder::le_of_lt(a / 2, a, OrderedField::half_lt(a, ha)), StrictOrder::le_of_lt(a / 2, b, below)))),
-        Inr(above) => Exists(b, And(hb, And(StrictOrder::le_of_lt(b, a, above), StrictOrder::le_refl(b)))),
-    }
-}
-
-// A positive `e2` with `c·e2 <= e`, for a nonnegative `c`: `e/(c + 1)`.
-// What a rule spends to make a factor's bound fit inside its share of `ε`.
-theorem OrderedField::shrink(c, e: K, hc: 0 <= c, he: 0 < e): ∃ e2: K, 0 < e2 ∧ c * e2 <= e {
-    let o: (0 < 1) = K.zero_lt_one;
-    let pc: (0 < c + 1) = linarith(hc, o);
-    let r = e / (c + 1);
-    let k: (c * r + r ≈ e) = ring;
-    let pr: (0 < r) = linarith(he, pc);
-    Exists(r, And(pr, linarith(k, pr)))
-}
-
-theorem OrderedField::of_nat_nonneg(n: Nat): K.unit <= K.of_nat(n) {
-    match n {
-        Zero => StrictOrder::le_of_same(K.unit, K.of_nat(Zero), K.rel_sym(K.of_nat(Zero), K.unit, K.of_nat_zero)),
-        Succ(m) => StrictOrder::le_of_lt(K.unit, K.of_nat(m + 1), OrderedField::of_nat_pos(m)),
-    }
-}
-
-// `n·x` at `n = 0` is zero.
-theorem OrderedField::of_nat_zero_mul(x: K): K.of_nat(Zero) * x ≈ K.unit {
-    let z0: (K.of_nat(Zero) ≈ K.unit) = K.of_nat_zero;
-    ring(z0)
-}
-
-theorem LocatedAddGroup::abs_le_intro(x, e: K, l: K.inv(e) <= x, r: x <= e): AbsLe(x, e) { And(l, r) }
-
-// A bound is nonnegative: `-e <= z <= e`.
-theorem LocatedAddGroup::abs_le_nonneg(z, e: K, hz: AbsLe(z, e)): K.unit <= e {
-    linarith(hz)
-}
-
-// Anything `≈ 0` is below a nonnegative bound.
-theorem LocatedAddGroup::abs_le_zero(z, e: K, hz: z ≈ K.unit, he: K.unit <= e): AbsLe(z, e) {
-    linarith(hz, he)
-}
-
-// A negated term has the same bound.
-theorem LocatedAddGroup::abs_le_neg(z, e: K, hz: AbsLe(z, e)): AbsLe(K.inv(z), e) {
-    let l: (K.inv(e) <= z) = hz.left;
-    linarith(hz.right, l)
-}
-
-// A bound moves along `≈` in the bounded term and up in the bound.
-theorem LocatedAddGroup::abs_le_weaken(z, z2, e, e2: K, h: AbsLe(z, e), hz: z ≈ z2, he: e <= e2): AbsLe(z2, e2) {
-    linarith(h, hz, he)
-}
-
-// The triangle inequality, for a term that is a sum of two (three) bounded
-// terms up to `≈`.
-theorem LocatedAddGroup::abs_le_sum2(a, b, r, x, y, c: K, ha: AbsLe(a, x), hb: AbsLe(b, y), hr: r ≈ a + b,
-    hc: x + y <= c): AbsLe(r, c)
-{
-    linarith(ha, hb, hr, hc)
-}
-
-theorem LocatedAddGroup::abs_le_sum3(a, b, c, r, x, y, z, w: K, ha: AbsLe(a, x), hb: AbsLe(b, y), hc: AbsLe(c, z),
-    hr: r ≈ a + b + c, hw: x + y + z <= w): AbsLe(r, w)
-{
-    linarith(ha, hb, hc, hr, hw)
-}
-
-// A nonnegative difference bounds itself.
-theorem LocatedAddGroup::abs_le_self(x, y: K, xy: x <= y): AbsLe(y + K.inv(x), y + K.inv(x)) {
-    LocatedAddGroup::abs_le_intro(y + K.inv(x), y + K.inv(x), linarith(xy), StrictOrder::le_refl(y + K.inv(x)))
-}
-
-// A two-sided bound may be proved by cases on the order of two points: each
-// side is a `≤`, which needs no decision.
-theorem LocatedAddGroup::abs_le_by_cases(z, e, u, v: K, below: u < v → AbsLe(z, e), above: v <= u → AbsLe(z, e)): AbsLe(z, e) {
-    let lo = StrictOrder::le_by_cases(K.inv(e), z, u, v, λ h => { let l: (K.inv(e) <= z) = below(h).left; l },
-        λ h => { let l: (K.inv(e) <= z) = above(h).left; l });
-    let hi = StrictOrder::le_by_cases(z, e, u, v, λ h => below(h).right, λ h => above(h).right);
-    LocatedAddGroup::abs_le_intro(z, e, lo, hi)
-}
-
-// Bounds multiply, with no sign split: the four products `(x ± a)(y ± b)`
-// are nonnegative.
-theorem OrderedField::abs_le_mul(a, b, x, y: K, ha: AbsLe(a, x), hb: AbsLe(b, y)): AbsLe(a * b, x * y) {
-    nlinarith(ha, hb)
-}
-
-// Every element has a bound, computed from it: `|c| <= c² + 1`, from
-// `(c - 1)² >= 0` and `c² >= 0` (and the same at `-c`).
-theorem OrderedField::abs_le_sq_succ(c: K): AbsLe(c, c * c + K.multiplicative.unit) {
-    let s: (K.unit <= c * c) = OrderedRing::sq_nonneg(c);
-    let s1: (K.unit <= (c + K.inv(K.multiplicative.unit)) * (c + K.inv(K.multiplicative.unit))) =
-        OrderedRing::sq_nonneg(c + K.inv(K.multiplicative.unit));
-    let s2: (K.unit <= (c + K.multiplicative.unit) * (c + K.multiplicative.unit)) = OrderedRing::sq_nonneg(c + K.multiplicative.unit);
-    linarith(s, s2, s1)
-}
-
-// The Archimedean property, scaled: any `a` is below some `n·d`, `d > 0`.
-theorem OrderedField::archimedean_mul(a, d: K, pd: K.unit < d): ∃ n: Nat, a <= K.of_nat(n) * d {
-    let r = K.recip(d, Inr(pd));
-    let pr: (K.unit < r) = OrderedField::recip_pos(d, Inr(pd), pd);
-    let m: (d * r ≈ K.multiplicative.unit) = K.mul_recip(d, Inr(pd));
-    let n = K.archimedean(a * r);
-    let lt: (a * r * d < K.of_nat(n.witness) * d) = OrderedSemiring::mul_lt_mono_r(a * r, K.of_nat(n.witness), d, n.proof, pd);
-    let back: (a * r * d ≈ a) = ring(m);
-    Exists(n.witness, StrictOrder::le_of_lt(a, K.of_nat(n.witness) * d, linarith(lt, back)))
-}
-
-// A bound `c + ε·w` for every `ε > 0`, with `w >= 0`, is a bound `c`: were
-// `c < z`, the `ε` with `w·ε <= (z - c)/2` would put `z` below itself.
-theorem OrderedField::forall_pos_step(z, c, w, e: K, hz: z <= c + e * w, he: w * e <= (z + K.inv(c)) / 2,
-    gap: c < z): False
-{
-    let hl = OrderedField::half_lt(z + K.inv(c), OrderedAddGroup::sub_pos(c, z, gap));
-    let bad: (z < z) = linarith(hz, he, hl);
-    K.lt_irrefl(z, bad)
-}
-
-theorem OrderedField::le_of_forall_pos(z, c, w: K, pw: K.unit <= w, h: (e: K) → K.unit < e → z <= c + e * w): z <= c {
-    K.le_of_not_lt(z, c, λ gap => {
-        let s = OrderedField::shrink(w, (z + K.inv(c)) / 2, pw,
-            OrderedField::half_pos(z + K.inv(c), OrderedAddGroup::sub_pos(c, z, gap)));
-        OrderedField::forall_pos_step(z, c, w, s.witness, h(s.witness, s.proof.left), s.proof.right, gap)
-    })
-}
-
-theorem OrderedField::abs_le_of_forall_pos(z, c, w: K, pw: K.unit <= w, h: (e: K) → K.unit < e → AbsLe(z, c + e * w)): AbsLe(z, c) {
-    let hi = OrderedField::le_of_forall_pos(z, c, w, pw, λ e pe => h(e, pe).right);
-    let lo = OrderedField::le_of_forall_pos(K.inv(z), c, w, pw, λ e pe => {
-        let l: (K.inv(c + e * w) <= z) = h(e, pe).left;
-        let r: (K.inv(z) <= c + e * w) = linarith(l);
-        r
-    });
-    LocatedAddGroup::abs_le_intro(z, c, linarith(lo), hi)
-}
 
 }

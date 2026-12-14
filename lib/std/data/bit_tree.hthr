@@ -23,473 +23,29 @@ import option;
 import pair;
 import list;
 import bitvec;
+import bitvec_bits;
 import bitvec_count;
 import world;
 import dec_set;
 import solver_laws;
 import collection_api;
 import omega;
-import solver_push_inv for tactics;
 import solver_induct for tactics;
 
 // ---------------------------------------------------------------------------
-// 1. Width-polymorphic `BitVec` bit-scan, mask, and popcount helpers
+// 1. 64-bit word operations & exact specifications (generic BitVec lemmas in `bitvec_bits.hthr`)
 
-theorem bv_bit_at_all_ones(n: Nat): (i: Nat) → i < n → BitVec::all_ones(n := n).bit_at(i) = True {
-    match n {
-        Zero => λ _ lt => false_elim(lt),
-        Succ(_, ih) => λ i => match i {
-            Zero => λ _ => refl,
-            Succ(k) => λ lt => ih(k, lt),
-        },
-    }
-}
+fn word_set_bit(w: u64, b: Nat) → u64 { w | BitVec::single_bit(64, b) }
 
-theorem bv_bit_at_ge(n: Nat): (x: BitVec(n)) → (i: Nat) → n <= i → x.bit_at(i) = False {
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(_, ih) => λ x i => match i {
-            Zero => λ le => false_elim(le),
-            Succ(k) => λ le => ih(x.tail_bits(), k, le),
-        },
-    }
-}
-
-theorem bv_bit_at_lt_of_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True): i < n {
-    match (i + 1).le_dec(n) {
-        Inl(lt) => lt,
-        Inr(nlt) => {
-            let ge: (n <= i) = omega(nlt);
-            let f: (x.bit_at(i) = False) = bv_bit_at_ge(n, x, i, ge);
-            absurd(trans(sym(f), h))
-        },
-    }
-}
-
-theorem bv_bit_at_complement(n: Nat): (x: BitVec(n)) → (i: Nat) → i < n →
-    x.complement().bit_at(i) = !x.bit_at(i)
-{
-    match n {
-        Zero => λ _ _ lt => false_elim(lt),
-        Succ(_, ih) => λ x i => match i {
-            Zero => λ _ => refl,
-            Succ(k) => λ lt => ih(x.tail_bits(), k, lt),
-        },
-    }
-}
-
-theorem bv_ext_bit_at(n: Nat): (x, y: BitVec(n)) → ((i: Nat) → i < n → x.bit_at(i) = y.bit_at(i)) → x = y {
-    match n {
-        Zero => λ x y _ => BitVec::extensionality(0, x, y, λ i => match i { }),
-        Succ(m, ih) => λ x y same => {
-            let hd: (x.head_bit() = y.head_bit()) = same(0, { omega });
-            let tl: (x.tail_bits() = y.tail_bits()) =
-                ih(x.tail_bits(), y.tail_bits(), λ i lt => same(i + 1, { omega(lt) }));
-            trans(sym(BitVec::cons_head_tail(m, x)),
-                trans(BitVec::cons_bit_cong(m, hd, tl), BitVec::cons_head_tail(m, y)))
-        },
-    }
-}
-
-theorem bv_eq_zero_of_bits_false(n: Nat, x: BitVec(n), all: (i: Nat) → i < n → x.bit_at(i) = False):
-    x = BitVec::zero()
-{
-    bv_ext_bit_at(n, x, BitVec::zero(), λ i lt => trans(all(i, lt), sym(BitVec::bit_at_zero(n, i))))
-}
-
-theorem bv_ne_zero_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True): x ≠ BitVec::zero() {
-    λ eq => {
-        let f: (x.bit_at(i) = False) = trans(cong_fn(λ v => v.bit_at(i), eq), BitVec::bit_at_zero(n, i));
-        absurd(trans(sym(f), h))
-    }
-}
-
-fn bv_single_bit(n, b: Nat) → BitVec(n) {
-    match n {
-        Zero => BitVec::nil(),
-        Succ(m) => match b {
-            Zero => BitVec::zero(n := m).cons_bit(True),
-            Succ(k) => bv_single_bit(m, k).cons_bit(False),
-        },
-    }
-}
-
-theorem bv_bit_at_single_same(n: Nat): (b: Nat) → b < n → bv_single_bit(n, b).bit_at(b) = True {
-    match n {
-        Zero => λ _ lt => false_elim(lt),
-        Succ(_, ih) => λ b => match b {
-            Zero => λ _ => refl,
-            Succ(k) => λ lt => ih(k, lt),
-        },
-    }
-}
-
-theorem bv_bit_at_single_other(n: Nat): (b, i: Nat) → i ≠ b → bv_single_bit(n, b).bit_at(i) = False {
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(m, ih) => λ b => match b {
-            Zero => λ i => match i {
-                Zero => λ ne => false_elim(ne(refl)),
-                Succ(k) => λ _ => BitVec::bit_at_zero(m, k),
-            },
-            Succ(jb) => λ i => match i {
-                Zero => λ _ => refl,
-                Succ(k) => λ ne => ih(jb, k, λ eq => ne(cong(eq))),
-            },
-        },
-    }
-}
-
-// Mask with bits `>= b` set and bits `< b` clear.
-fn bv_mask_ge(n, b: Nat) → BitVec(n) {
-    match n {
-        Zero => BitVec::nil(),
-        Succ(m) => match b {
-            Zero => BitVec::all_ones(n := m).cons_bit(True),
-            Succ(k) => bv_mask_ge(m, k).cons_bit(False),
-        },
-    }
-}
-
-theorem bv_bit_at_mask_ge_lt(n: Nat): (b, i: Nat) → i < b → bv_mask_ge(n, b).bit_at(i) = False {
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(_, ih) => λ b => match b {
-            Zero => λ _ lt => false_elim(lt),
-            Succ(kb) => λ i => match i {
-                Zero => λ _ => refl,
-                Succ(ki) => λ lt => ih(kb, ki, lt),
-            },
-        },
-    }
-}
-
-theorem bv_bit_at_mask_ge_ge(n: Nat): (b, i: Nat) → b <= i → i < n → bv_mask_ge(n, b).bit_at(i) = True {
-    match n {
-        Zero => λ _ _ _ lt => false_elim(lt),
-        Succ(m, ih) => λ b => match b {
-            Zero => λ i => match i {
-                Zero => λ _ _ => refl,
-                Succ(ki) => λ _ lt => bv_bit_at_all_ones(m, ki, lt),
-            },
-            Succ(kb) => λ i => match i {
-                Zero => λ le _ => false_elim(le),
-                Succ(ki) => λ le lt => ih(kb, ki, le, lt),
-            },
-        },
-    }
-}
-
-// Mask with bits `<= b` set and bits `> b` clear.
-fn bv_mask_le(n, b: Nat) → BitVec(n) {
-    match n {
-        Zero => BitVec::nil(),
-        Succ(m) => match b {
-            Zero => BitVec::zero(n := m).cons_bit(True),
-            Succ(k) => bv_mask_le(m, k).cons_bit(True),
-        },
-    }
-}
-
-theorem bv_bit_at_mask_le_gt(n: Nat): (b, i: Nat) → b < i → bv_mask_le(n, b).bit_at(i) = False {
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(m, ih) => λ b => match b {
-            Zero => λ i => match i {
-                Zero => λ lt => false_elim(lt),
-                Succ(ki) => λ _ => BitVec::bit_at_zero(m, ki),
-            },
-            Succ(kb) => λ i => match i {
-                Zero => λ lt => false_elim(lt),
-                Succ(ki) => λ lt => ih(kb, ki, lt),
-            },
-        },
-    }
-}
-
-theorem bv_bit_at_mask_le_le(n: Nat): (b, i: Nat) → i <= b → i < n → bv_mask_le(n, b).bit_at(i) = True {
-    match n {
-        Zero => λ _ _ _ lt => false_elim(lt),
-        Succ(_, ih) => λ b => match b {
-            Zero => λ i => match i {
-                Zero => λ _ _ => refl,
-                Succ(_) => λ le _ => false_elim(le),
-            },
-            Succ(kb) => λ i => match i {
-                Zero => λ _ _ => refl,
-                Succ(ki) => λ le lt => ih(kb, ki, le, lt),
-            },
-        },
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 2. Width-polymorphic bit-scan (`trailing_zeros`, `bit_length`, `count_ones`) laws
-
-theorem bv_trailing_zeros_lt_of_ne_zero(n: Nat, x: BitVec(n), ne: x ≠ BitVec::zero()):
-    x.trailing_zeros() < n
-{
-    let le = BitVec::trailing_zeros_le(n, x);
-    match Nat::eq_dec(x.trailing_zeros(), n) {
-        Inl(eq) => false_elim(ne(BitVec::eq_zero_of_trailing_zeros(n, x, eq))),
-        Inr(ne_tz) => omega(le, ne_tz),
-    }
-}
-
-theorem bv_trailing_zeros_le_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True):
-    x.trailing_zeros() <= i
-{
-    match (i + 1).le_dec(x.trailing_zeros()) {
-        Inl(lt) => absurd(trans(sym(BitVec::bit_at_under_trailing_zeros(n, x, i, lt)), h)),
-        Inr(nlt) => omega(nlt),
-    }
-}
-
-theorem bv_bit_length_pos_of_ne_zero(n: Nat, x: BitVec(n), ne: x ≠ BitVec::zero()):
-    0 < x.bit_length()
-{
-    match Nat::eq_dec(x.bit_length(), 0) {
-        Inl(eq) => false_elim(ne(BitVec::eq_zero_of_bit_length(n, x, eq))),
-        Inr(ne_bl) => omega(ne_bl),
-    }
-}
-
-theorem bv_bit_at_bit_length_pred(n: Nat): (x: BitVec(n)) → 0 < x.bit_length() →
-    x.bit_at(x.bit_length() - 1) = True
-{
-    match n {
-        Zero => λ _ pos => false_elim(pos),
-        Succ(k, ih) => λ x pos => (match (x.tail_bits()).bit_length() as λ q =>
-            (x.tail_bits()).bit_length() = q → x.bit_at(x.bit_length() - 1) = True {
-            Zero => λ l => {
-                let e = BitVec::bit_length_low(k, x, l);
-                (match x.head_bit() as λ b => x.head_bit() = b → x.bit_at(x.bit_length() - 1) = True {
-                    False => λ hf => {
-                        let z: (Nat::of_bit(x.head_bit()) = 0) = cong_fn(λ c => Nat::of_bit(c), hf);
-                        let ff: False = omega(e, z, pos);
-                        false_elim(ff)
-                    },
-                    True => λ ht => {
-                        let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), ht);
-                        let idx: (x.bit_length() - 1 = 0) = omega(e, one);
-                        rewrite idx;
-                        ht
-                    },
-                })(refl)
-            },
-            Succ(j) => λ l => {
-                let e = BitVec::bit_length_high(k, x, j, l);
-                let pos_t: (0 < (x.tail_bits()).bit_length()) = omega(l);
-                let ih_res = ih(x.tail_bits(), pos_t);
-                let idx1: (x.bit_length() - 1 = j + 1) = omega(e);
-                let idx2: ((x.tail_bits()).bit_length() - 1 = j) = omega(l);
-                let ih_j: ((x.tail_bits()).bit_at(j) = True) = rewrite(idx2, in := ih_res);
-                rewrite idx1;
-                ih_j
-            },
-        })(refl),
-    }
-}
-
-theorem bv_bit_at_ge_bit_length(n: Nat): (x: BitVec(n)) → (i: Nat) → x.bit_length() <= i →
-    x.bit_at(i) = False
-{
-    match n {
-        Zero => λ _ _ _ => refl,
-        Succ(k, ih) => λ x i ge => (match (x.tail_bits()).bit_length() as λ q =>
-            (x.tail_bits()).bit_length() = q → x.bit_at(i) = False {
-            Zero => λ l => {
-                let e = BitVec::bit_length_low(k, x, l);
-                match i {
-                    Zero => (match x.head_bit() as λ b => x.head_bit() = b → x.head_bit() = False {
-                        False => λ hf => hf,
-                        True => λ ht => {
-                            let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), ht);
-                            let ff: False = omega(e, one, ge);
-                            false_elim(ff)
-                        },
-                    })(refl),
-                    Succ(p) => ih(x.tail_bits(), p, { omega(l) }),
-                }
-            },
-            Succ(j) => λ l => {
-                let e = BitVec::bit_length_high(k, x, j, l);
-                match i {
-                    Zero => { let ff: False = omega(e, ge); false_elim(ff) },
-                    Succ(p) => ih(x.tail_bits(), p, { omega(e, l, ge) }),
-                }
-            },
-        })(refl),
-    }
-}
-
-theorem bv_le_bit_length_pred_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True):
-    i + 1 <= x.bit_length()
-{
-    match (x.bit_length()).le_dec(i) {
-        Inl(ge) => absurd(trans(sym(bv_bit_at_ge_bit_length(n, x, i, ge)), h)),
-        Inr(nge) => omega(nge),
-    }
-}
-
-theorem bv_eq_zero_of_count_ones_zero(n: Nat): (x: BitVec(n)) → x.count_ones() = 0 → x = BitVec::zero() {
-    match n {
-        Zero => λ x _ => BitVec::extensionality(0, x, BitVec::zero(), λ i => match i { }),
-        Succ(k, ih) => λ x z => {
-            let step: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
-            let zt: ((x.tail_bits()).count_ones() = 0) = omega(z, step);
-            let zh: (Nat::of_bit(x.head_bit()) = 0) = omega(z, step);
-            let hd: (x.head_bit() = False) = (match x.head_bit() as λ b => x.head_bit() = b → x.head_bit() = False {
-                False => λ h => h,
-                True => λ h => {
-                    let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), h);
-                    let ff: False = omega(zh, one);
-                    false_elim(ff)
-                },
-            })(refl);
-            trans(sym(BitVec::cons_head_tail(k, x)), BitVec::cons_bit_cong(k, hd, ih(x.tail_bits(), zt)))
-        },
-    }
-}
-
-theorem bv_set_bit_of_true(n: Nat, x: BitVec(n), b: Nat, ht: x.bit_at(b) = True):
-    (x | bv_single_bit(n, b)) = x
-{
-    bv_ext_bit_at(n, x | bv_single_bit(n, b), x, λ i _ => {
-        rewrite BitVec::bit_at_bor(n, x, bv_single_bit(n, b), i);
-        match Nat::eq_dec(i, b) {
-            Inl(eq) => {
-                let hxi: (x.bit_at(i) = True) = rewrite(sym(eq), in := ht);
-                rewrite hxi;
-                refl
-            },
-            Inr(ne) => {
-                rewrite bv_bit_at_single_other(n, b, i, ne);
-                Bool::or_false_r(x.bit_at(i))
-            },
-        }
-    })
-}
-
-theorem bv_clear_bit_of_false(n: Nat, x: BitVec(n), b: Nat, hf: x.bit_at(b) = False):
-    (x & bv_single_bit(n, b).complement()) = x
-{
-    bv_ext_bit_at(n, x & bv_single_bit(n, b).complement(), x, λ i hi => {
-        rewrite BitVec::bit_at_band(n, x, bv_single_bit(n, b).complement(), i);
-        rewrite bv_bit_at_complement(n, bv_single_bit(n, b), i, hi);
-        match Nat::eq_dec(i, b) {
-            Inl(eq) => {
-                let hxi: (x.bit_at(i) = False) = rewrite(sym(eq), in := hf);
-                rewrite hxi;
-                refl
-            },
-            Inr(ne) => {
-                rewrite bv_bit_at_single_other(n, b, i, ne);
-                Bool::and_true_r(x.bit_at(i))
-            },
-        }
-    })
-}
-
-theorem bv_bor_zero_r(n: Nat): (x: BitVec(n)) → (x | BitVec::zero()) = x {
-    λ x => bv_ext_bit_at(n, x | BitVec::zero(), x, λ i _ => {
-        rewrite BitVec::bit_at_bor(n, x, BitVec::zero(), i), BitVec::bit_at_zero(n, i);
-        Bool::or_false_r(x.bit_at(i))
-    })
-}
-
-theorem bv_band_all_ones_r(n: Nat): (x: BitVec(n)) → (x & BitVec::all_ones()) = x {
-    λ x => bv_ext_bit_at(n, x & BitVec::all_ones(), x, λ i hi => {
-        rewrite BitVec::bit_at_band(n, x, BitVec::all_ones(), i), bv_bit_at_all_ones(n, i, hi);
-        Bool::and_true_r(x.bit_at(i))
-    })
-}
-
-theorem bv_complement_zero(n: Nat): BitVec::zero(n := n).complement() = BitVec::all_ones() {
-    bv_ext_bit_at(n, BitVec::zero(n := n).complement(), BitVec::all_ones(), λ i hi => {
-        rewrite bv_bit_at_complement(n, BitVec::zero(n := n), i, hi),
-            BitVec::bit_at_zero(n, i), bv_bit_at_all_ones(n, i, hi);
-        refl
-    })
-}
-
-theorem bv_count_ones_set_bit_false(n: Nat): (x: BitVec(n)) → (b: Nat) → b < n → x.bit_at(b) = False →
-    (x | bv_single_bit(n, b)).count_ones() = x.count_ones() + 1
-{
-    match n {
-        Zero => λ _ _ lt _ => false_elim(lt),
-        Succ(m, ih) => λ x b => match b {
-            Zero => λ _ hf => {
-                let tail_eq: ((x.tail_bits() | BitVec::zero()) = x.tail_bits()) = bv_bor_zero_r(m, x.tail_bits());
-                let step: ((x | bv_single_bit(m + 1, 0)).count_ones() =
-                    (x.tail_bits() | BitVec::zero()).count_ones() + Nat::of_bit(x.head_bit() || True)) = refl;
-                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
-                let h_or: ((x.head_bit() || True) = True) = match x.head_bit() { False => refl, True => refl };
-                let c_tail: ((x.tail_bits() | BitVec::zero()).count_ones() = (x.tail_bits()).count_ones()) =
-                    cong_fn(λ v => v.count_ones(), tail_eq);
-                let h_hf: (Nat::of_bit(x.head_bit()) = 0) = cong_fn(λ c => Nat::of_bit(c), hf);
-                let h_one: (Nat::of_bit(x.head_bit() || True) = 1) = cong_fn(λ c => Nat::of_bit(c), h_or);
-                omega(step, step_x, c_tail, h_hf, h_one)
-            },
-            Succ(k) => λ lt hf => {
-                let rec = ih(x.tail_bits(), k, lt, hf);
-                let step: ((x | bv_single_bit(m + 1, k + 1)).count_ones() =
-                    (x.tail_bits() | bv_single_bit(m, k)).count_ones() + Nat::of_bit(x.head_bit() || False)) = refl;
-                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
-                let h_or: (Nat::of_bit(x.head_bit() || False) = Nat::of_bit(x.head_bit())) =
-                    cong_fn(λ c => Nat::of_bit(c), Bool::or_false_r(x.head_bit()));
-                omega(step, step_x, rec, h_or)
-            },
-        },
-    }
-}
-
-theorem bv_count_ones_clear_bit_true(n: Nat): (x: BitVec(n)) → (b: Nat) → b < n → x.bit_at(b) = True →
-    (x & bv_single_bit(n, b).complement()).count_ones() + 1 = x.count_ones()
-{
-    match n {
-        Zero => λ _ _ lt _ => false_elim(lt),
-        Succ(m, ih) => λ x b => match b {
-            Zero => λ _ ht => {
-                let tail_eq: ((x.tail_bits() & BitVec::zero(n := m).complement()) = x.tail_bits()) =
-                    trans(cong_fn(λ v => x.tail_bits() & v, bv_complement_zero(m)), bv_band_all_ones_r(m, x.tail_bits()));
-                let step: ((x & bv_single_bit(m + 1, 0).complement()).count_ones() =
-                    (x.tail_bits() & BitVec::zero(n := m).complement()).count_ones() + Nat::of_bit(x.head_bit() && False)) = refl;
-                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
-                let c_tail: ((x.tail_bits() & BitVec::zero(n := m).complement()).count_ones() = (x.tail_bits()).count_ones()) =
-                    cong_fn(λ v => v.count_ones(), tail_eq);
-                let h_and: (Nat::of_bit(x.head_bit() && False) = 0) =
-                    cong_fn(λ c => Nat::of_bit(c), Bool::and_false_r(x.head_bit()));
-                let h_ht: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), ht);
-                omega(step, step_x, c_tail, h_and, h_ht)
-            },
-            Succ(k) => λ lt ht => {
-                let rec = ih(x.tail_bits(), k, lt, ht);
-                let step: ((x & bv_single_bit(m + 1, k + 1).complement()).count_ones() =
-                    (x.tail_bits() & bv_single_bit(m, k).complement()).count_ones() + Nat::of_bit(x.head_bit() && True)) = refl;
-                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
-                let h_and: (Nat::of_bit(x.head_bit() && True) = Nat::of_bit(x.head_bit())) =
-                    cong_fn(λ c => Nat::of_bit(c), Bool::and_true_r(x.head_bit()));
-                omega(step, step_x, rec, h_and)
-            },
-        },
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 3. 64-bit word operations & exact specifications
-
-fn word_set_bit(w: u64, b: Nat) → u64 { w | bv_single_bit(64, b) }
-
-fn word_clear_bit(w: u64, b: Nat) → u64 { w & bv_single_bit(64, b).complement() }
+fn word_clear_bit(w: u64, b: Nat) → u64 { w & BitVec::single_bit(64, b).complement() }
 
 fn word_min_bit(w: u64) → Nat { w.trailing_zeros() }
 
 fn word_max_bit(w: u64) → Nat { w.bit_length() - 1 }
 
-fn word_mask_ge(w: u64, b: Nat) → u64 { w & bv_mask_ge(64, b) }
+fn word_mask_ge(w: u64, b: Nat) → u64 { w & BitVec::mask_ge(64, b) }
 
-fn word_mask_le(w: u64, b: Nat) → u64 { w & bv_mask_le(64, b) }
+fn word_mask_le(w: u64, b: Nat) → u64 { w & BitVec::mask_le(64, b) }
 
 fn word_next_ge(w: u64, b: Nat) → Option<Nat> {
     let m = word_mask_ge(w, b);
@@ -510,32 +66,32 @@ fn word_prev_le(w: u64, b: Nat) → Option<Nat> {
 fn word_count(w: u64) → Nat { w.count_ones() }
 
 theorem word_set_bit_same(w: u64, b: Nat, hb: b < 64): word_set_bit(w, b).bit_at(b) = True {
-    rewrite BitVec::bit_at_bor(64, w, bv_single_bit(64, b), b), bv_bit_at_single_same(64, b, hb);
+    rewrite BitVec::bit_at_bor(64, w, BitVec::single_bit(64, b), b), BitVec::bit_at_single_same(64, b, hb);
     match w.bit_at(b) { False => refl, True => refl }
 }
 
 theorem word_set_bit_other(w: u64, b, i: Nat, ne: i ≠ b): word_set_bit(w, b).bit_at(i) = w.bit_at(i) {
-    rewrite BitVec::bit_at_bor(64, w, bv_single_bit(64, b), i), bv_bit_at_single_other(64, b, i, ne);
+    rewrite BitVec::bit_at_bor(64, w, BitVec::single_bit(64, b), i), BitVec::bit_at_single_other(64, b, i, ne);
     Bool::or_false_r(w.bit_at(i))
 }
 
 theorem word_set_bit_ne_zero(w: u64, b: Nat, hb: b < 64): word_set_bit(w, b) ≠ (0: u64) {
-    bv_ne_zero_of_bit_true(64, word_set_bit(w, b), b, word_set_bit_same(w, b, hb))
+    BitVec::ne_zero_of_bit_true(64, word_set_bit(w, b), b, word_set_bit_same(w, b, hb))
 }
 
 theorem word_clear_bit_same(w: u64, b: Nat, hb: b < 64): word_clear_bit(w, b).bit_at(b) = False {
-    rewrite BitVec::bit_at_band(64, w, bv_single_bit(64, b).complement(), b),
-        bv_bit_at_complement(64, bv_single_bit(64, b), b, hb),
-        bv_bit_at_single_same(64, b, hb);
+    rewrite BitVec::bit_at_band(64, w, BitVec::single_bit(64, b).complement(), b),
+        BitVec::bit_at_complement(64, BitVec::single_bit(64, b), b, hb),
+        BitVec::bit_at_single_same(64, b, hb);
     Bool::and_false_r(w.bit_at(b))
 }
 
 theorem word_clear_bit_other(w: u64, b, i: Nat, hi: i < 64, ne: i ≠ b):
     word_clear_bit(w, b).bit_at(i) = w.bit_at(i)
 {
-    rewrite BitVec::bit_at_band(64, w, bv_single_bit(64, b).complement(), i),
-        bv_bit_at_complement(64, bv_single_bit(64, b), i, hi),
-        bv_bit_at_single_other(64, b, i, ne);
+    rewrite BitVec::bit_at_band(64, w, BitVec::single_bit(64, b).complement(), i),
+        BitVec::bit_at_complement(64, BitVec::single_bit(64, b), i, hi),
+        BitVec::bit_at_single_other(64, b, i, ne);
     Bool::and_true_r(w.bit_at(i))
 }
 
@@ -543,47 +99,47 @@ theorem word_min_bit_spec(w: u64, ne: w ≠ (0: u64)):
     word_min_bit(w) < 64 ∧ w.bit_at(word_min_bit(w)) = True ∧
     ((i: Nat) → w.bit_at(i) = True → word_min_bit(w) <= i)
 {
-    let lt = bv_trailing_zeros_lt_of_ne_zero(64, w, ne);
+    let lt = BitVec::trailing_zeros_lt_of_ne_zero(64, w, ne);
     let bit = BitVec::bit_at_trailing_zeros(64, w, lt);
-    And(lt, And(bit, λ i hi => bv_trailing_zeros_le_of_bit_true(64, w, i, hi)))
+    And(lt, And(bit, λ i hi => BitVec::trailing_zeros_le_of_bit_true(64, w, i, hi)))
 }
 
 theorem word_max_bit_spec(w: u64, ne: w ≠ (0: u64)):
     word_max_bit(w) < 64 ∧ w.bit_at(word_max_bit(w)) = True ∧
     ((i: Nat) → w.bit_at(i) = True → i <= word_max_bit(w))
 {
-    let pos = bv_bit_length_pos_of_ne_zero(64, w, ne);
+    let pos = BitVec::bit_length_pos_of_ne_zero(64, w, ne);
     let le = BitVec::bit_length_le(64, w);
     let def_m: (word_max_bit(w) = w.bit_length() - 1) = refl;
     let lt: (word_max_bit(w) < 64) = omega(def_m, pos, le);
-    let bit = bv_bit_at_bit_length_pred(64, w, pos);
+    let bit = BitVec::bit_at_bit_length_pred(64, w, pos);
     And(lt, And(bit, λ i hi => {
-        let le_bl = bv_le_bit_length_pred_of_bit_true(64, w, i, hi);
+        let le_bl = BitVec::le_bit_length_pred_of_bit_true(64, w, i, hi);
         omega(def_m, pos, le_bl)
     }))
 }
 
 theorem word_mask_ge_lt(w: u64, b, i: Nat, lt: i < b): word_mask_ge(w, b).bit_at(i) = False {
-    rewrite BitVec::bit_at_band(64, w, bv_mask_ge(64, b), i), bv_bit_at_mask_ge_lt(64, b, i, lt);
+    rewrite BitVec::bit_at_band(64, w, BitVec::mask_ge(64, b), i), BitVec::bit_at_mask_ge_lt(64, b, i, lt);
     Bool::and_false_r(w.bit_at(i))
 }
 
 theorem word_mask_ge_ge(w: u64, b, i: Nat, ge: b <= i, hi: i < 64):
     word_mask_ge(w, b).bit_at(i) = w.bit_at(i)
 {
-    rewrite BitVec::bit_at_band(64, w, bv_mask_ge(64, b), i), bv_bit_at_mask_ge_ge(64, b, i, ge, hi);
+    rewrite BitVec::bit_at_band(64, w, BitVec::mask_ge(64, b), i), BitVec::bit_at_mask_ge_ge(64, b, i, ge, hi);
     Bool::and_true_r(w.bit_at(i))
 }
 
 theorem word_mask_le_gt(w: u64, b, i: Nat, gt: b < i): word_mask_le(w, b).bit_at(i) = False {
-    rewrite BitVec::bit_at_band(64, w, bv_mask_le(64, b), i), bv_bit_at_mask_le_gt(64, b, i, gt);
+    rewrite BitVec::bit_at_band(64, w, BitVec::mask_le(64, b), i), BitVec::bit_at_mask_le_gt(64, b, i, gt);
     Bool::and_false_r(w.bit_at(i))
 }
 
 theorem word_mask_le_le(w: u64, b, i: Nat, le: i <= b, hi: i < 64):
     word_mask_le(w, b).bit_at(i) = w.bit_at(i)
 {
-    rewrite BitVec::bit_at_band(64, w, bv_mask_le(64, b), i), bv_bit_at_mask_le_le(64, b, i, le, hi);
+    rewrite BitVec::bit_at_band(64, w, BitVec::mask_le(64, b), i), BitVec::bit_at_mask_le_le(64, b, i, le, hi);
     Bool::and_true_r(w.bit_at(i))
 }
 
@@ -611,7 +167,7 @@ theorem word_next_ge_some(w: u64, b, r: Nat, h: word_next_ge(w, b) = Some(r)):
             };
             let wr_bit: (w.bit_at(r) = True) = trans(sym(word_mask_ge_ge(w, b, r, b_le_r, r_lt)), mr_bit);
             And(r_lt, And(b_le_r, And(wr_bit, λ i bi wi => {
-                let ilt = bv_bit_at_lt_of_true(64, w, i, wi);
+                let ilt = BitVec::bit_at_lt_of_true(64, w, i, wi);
                 let mi: (m.bit_at(i) = True) = trans(word_mask_ge_ge(w, b, i, bi, ilt), wi);
                 let le_tz = mmin(i, mi);
                 omega(r_eq, le_tz)
@@ -633,7 +189,7 @@ theorem word_next_ge_none(w: u64, b: Nat, h: word_next_ge(w, b) = None, i: Nat, 
         True => {
             let m0: (m = (0: u64)) = BitVec::eq_of_eq_bit(64, m, 0, hz);
             match (i + 1).le_dec(64) {
-                Inr(nlt) => bv_bit_at_ge(64, w, i, { omega(nlt) }),
+                Inr(nlt) => BitVec::bit_at_ge(64, w, i, { omega(nlt) }),
                 Inl(ilt) => trans(sym(word_mask_ge_ge(w, b, i, bi, ilt)),
                     trans(cong_fn(λ v => v.bit_at(i), m0), BitVec::bit_at_zero(64, i))),
             }
@@ -665,7 +221,7 @@ theorem word_prev_le_some(w: u64, b, r: Nat, h: word_prev_le(w, b) = Some(r)):
             };
             let wr_bit: (w.bit_at(r) = True) = trans(sym(word_mask_le_le(w, b, r, r_le_b, r_lt)), mr_bit);
             And(r_lt, And(r_le_b, And(wr_bit, λ i ib wi => {
-                let ilt = bv_bit_at_lt_of_true(64, w, i, wi);
+                let ilt = BitVec::bit_at_lt_of_true(64, w, i, wi);
                 let mi: (m.bit_at(i) = True) = trans(word_mask_le_le(w, b, i, ib, ilt), wi);
                 let le_max = mmax(i, mi);
                 omega(r_eq, le_max)
@@ -687,7 +243,7 @@ theorem word_prev_le_none(w: u64, b: Nat, h: word_prev_le(w, b) = None, i: Nat, 
         True => {
             let m0: (m = (0: u64)) = BitVec::eq_of_eq_bit(64, m, 0, hz);
             match (i + 1).le_dec(64) {
-                Inr(nlt) => bv_bit_at_ge(64, w, i, { omega(nlt) }),
+                Inr(nlt) => BitVec::bit_at_ge(64, w, i, { omega(nlt) }),
                 Inl(ilt) => trans(sym(word_mask_le_le(w, b, i, ib, ilt)),
                     trans(cong_fn(λ v => v.bit_at(i), m0), BitVec::bit_at_zero(64, i))),
             }
@@ -808,7 +364,7 @@ theorem words_clear_bit_len(ws: List<u64>): (idx, b: Nat) → words_clear_bit(ws
 }
 
 theorem word_clear_bit_zero(b: Nat): word_clear_bit(0, b) = (0: u64) {
-    bv_clear_bit_of_false(64, 0, b, BitVec::bit_at_zero(64, b))
+    BitVec::clear_bit_of_false(64, 0, b, BitVec::bit_at_zero(64, b))
 }
 
 theorem word_at_clear_bit_same(ws: List<u64>): (idx, b: Nat) →
@@ -895,39 +451,18 @@ theorem words_diff_len_le(a: List<u64>): (b: List<u64>) → words_diff(a, b).len
     }
 }
 
-theorem bv_bor_zero_l(n: Nat, x: BitVec(n)): (BitVec::zero(n := n) | x) = x {
-    bv_ext_bit_at(n, BitVec::zero(n := n) | x, x, λ i _ => {
-        rewrite BitVec::bit_at_bor(n, BitVec::zero(n := n), x, i), BitVec::bit_at_zero(n, i);
-        refl
-    })
-}
-
-theorem bv_band_zero_l(n: Nat, x: BitVec(n)): (BitVec::zero(n := n) & x) = BitVec::zero() {
-    bv_ext_bit_at(n, BitVec::zero(n := n) & x, BitVec::zero(), λ i _ => {
-        rewrite BitVec::bit_at_band(n, BitVec::zero(n := n), x, i), BitVec::bit_at_zero(n, i);
-        refl
-    })
-}
-
-theorem bv_band_zero_r_local(n: Nat, x: BitVec(n)): (x & BitVec::zero()) = BitVec::zero() {
-    bv_ext_bit_at(n, x & BitVec::zero(), BitVec::zero(), λ i _ => {
-        rewrite BitVec::bit_at_band(n, x, BitVec::zero(), i), BitVec::bit_at_zero(n, i);
-        Bool::and_false_r(x.bit_at(i))
-    })
-}
-
 theorem word_at_union(a: List<u64>): (b: List<u64>) → (idx: Nat) →
     word_at(words_union(a, b), idx) = (word_at(a, idx) | word_at(b, idx))
 {
     match a {
         Nil => λ b idx => {
             rewrite word_at_nil(idx);
-            sym(bv_bor_zero_l(64, word_at(b, idx)))
+            sym(BitVec::bor_zero_l(64, word_at(b, idx)))
         },
         Cons(wa, ra) => λ b idx => match b {
             Nil => {
                 rewrite word_at_nil(idx);
-                sym(bv_bor_zero_r(64, word_at(Cons(wa, ra), idx)))
+                sym(BitVec::bor_zero_r(64, word_at(Cons(wa, ra), idx)))
             },
             Cons(_, rb) => match idx {
                 Zero => refl,
@@ -943,12 +478,12 @@ theorem word_at_inter(a: List<u64>): (b: List<u64>) → (idx: Nat) →
     match a {
         Nil => λ b idx => {
             rewrite word_at_nil(idx);
-            sym(bv_band_zero_l(64, word_at(b, idx)))
+            sym(BitVec::band_zero_l(64, word_at(b, idx)))
         },
         Cons(wa, ra) => λ b idx => match b {
             Nil => {
                 rewrite word_at_nil(idx);
-                sym(bv_band_zero_r_local(64, word_at(Cons(wa, ra), idx)))
+                sym(BitVec::band_zero_r(64, word_at(Cons(wa, ra), idx)))
             },
             Cons(_, rb) => match idx {
                 Zero => refl,
@@ -964,12 +499,12 @@ theorem word_at_diff(a: List<u64>): (b: List<u64>) → (idx: Nat) →
     match a {
         Nil => λ b idx => {
             rewrite word_at_nil(idx);
-            sym(bv_band_zero_l(64, word_at(b, idx).complement()))
+            sym(BitVec::band_zero_l(64, word_at(b, idx).complement()))
         },
         Cons(wa, ra) => λ b idx => match b {
             Nil => {
-                rewrite word_at_nil(idx), bv_complement_zero(64);
-                sym(bv_band_all_ones_r(64, word_at(Cons(wa, ra), idx)))
+                rewrite word_at_nil(idx), BitVec::complement_zero(64);
+                sym(BitVec::band_all_ones_r(64, word_at(Cons(wa, ra), idx)))
             },
             Cons(_, rb) => match idx {
                 Zero => refl,
@@ -1109,7 +644,7 @@ theorem words_all_zero_of_count_zero(ws: List<u64>): words_count(ws) = 0 → (k:
     match ws {
         Nil => λ _ k => word_at_nil(k),
         Cons(w, rest) => λ z k => match k {
-            Zero => bv_eq_zero_of_count_ones_zero(64, w, add_eq_zero_l(w.count_ones(), words_count(rest), z)),
+            Zero => BitVec::eq_zero_of_count_ones_zero(64, w, add_eq_zero_l(w.count_ones(), words_count(rest), z)),
             Succ(j) => words_all_zero_of_count_zero(rest, add_eq_zero_r(w.count_ones(), words_count(rest), z), j),
         },
     }
@@ -1125,7 +660,7 @@ theorem words_count_set_bit_nil_fresh(idx: Nat): (b: Nat) → b < 64 →
 {
     match idx {
         Zero => λ b hb => {
-            let c = bv_count_ones_set_bit_false(64, 0, b, hb, BitVec::bit_at_zero(64, b));
+            let c = BitVec::count_ones_set_bit_false(64, 0, b, hb, BitVec::bit_at_zero(64, b));
             let c0 = BitVec::count_ones_zero(64);
             let c1: (word_set_bit(0, b).count_ones() = 1) = trans(c, cong_fn(λ n => n + 1, c0));
             cong_fn(λ n => n + 0, c1)
@@ -1147,7 +682,7 @@ theorem words_count_set_bit_fresh(ws: List<u64>): (idx, b: Nat) → b < 64 →
         Nil => λ idx b hb _ => words_count_set_bit_nil_fresh(idx, b, hb),
         Cons(w, rest) => λ idx b hb hf => match idx {
             Zero => add_eq_succ_l(word_set_bit(w, b).count_ones(), w.count_ones(), words_count(rest),
-                bv_count_ones_set_bit_false(64, w, b, hb, hf)),
+                BitVec::count_ones_set_bit_false(64, w, b, hb, hf)),
             Succ(k) => add_eq_succ_r(w.count_ones(), words_count(words_set_bit(rest, k, b)), words_count(rest),
                 words_count_set_bit_fresh(rest, k, b, hb, hf)),
         },
@@ -1165,7 +700,7 @@ theorem words_count_set_bit_dup(ws: List<u64>): (idx, b: Nat) →
             absurd(trans(sym(hf), ht))
         },
         Cons(w, rest) => λ idx b ht => match idx {
-            Zero => cong_fn(λ v => v.count_ones() + words_count(rest), bv_set_bit_of_true(64, w, b, ht)),
+            Zero => cong_fn(λ v => v.count_ones() + words_count(rest), BitVec::set_bit_of_true(64, w, b, ht)),
             Succ(k) => cong_fn(λ n => w.count_ones() + n, words_count_set_bit_dup(rest, k, b, ht)),
         },
     }
@@ -1183,7 +718,7 @@ theorem words_count_clear_bit_present(ws: List<u64>): (idx, b: Nat) → b < 64 �
         },
         Cons(w, rest) => λ idx b hb ht => match idx {
             Zero => add_succ_eq_l(word_clear_bit(w, b).count_ones(), w.count_ones(), words_count(rest),
-                bv_count_ones_clear_bit_true(64, w, b, hb, ht)),
+                BitVec::count_ones_clear_bit_true(64, w, b, hb, ht)),
             Succ(k) => add_succ_eq_r(w.count_ones(), words_count(words_clear_bit(rest, k, b)), words_count(rest),
                 words_count_clear_bit_present(rest, k, b, hb, ht)),
         },
@@ -1197,7 +732,7 @@ theorem words_count_clear_bit_absent(ws: List<u64>): (idx, b: Nat) →
     match ws {
         Nil => λ _ _ _ => refl,
         Cons(w, rest) => λ idx b hf => match idx {
-            Zero => cong_fn(λ v => v.count_ones() + words_count(rest), bv_clear_bit_of_false(64, w, b, hf)),
+            Zero => cong_fn(λ v => v.count_ones() + words_count(rest), BitVec::clear_bit_of_false(64, w, b, hf)),
             Succ(k) => cong_fn(λ n => w.count_ones() + n, words_count_clear_bit_absent(rest, k, b, hf)),
         },
     }
@@ -1554,7 +1089,7 @@ theorem BitTree::is_empty_iff(t: BitTree): t.is_empty() = True ↔ ((x: Nat) →
             let inv <- t.inv;
             let s0: (t.summary = 0) = BitVec::eq_of_eq_bit(64, t.summary, 0, he);
             let w_lt = div64_lt_of_lt_4096(x, m.left);
-            let w_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), m.right);
+            let w_ne = BitVec::ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), m.right);
             let sb: (t.summary.bit_at(x.div(64)) = True) =
                 (BitTreeInv::summary_iff(t.summary, t.leaves, inv, x.div(64), w_lt)).mpr(w_ne);
             let sf: (t.summary.bit_at(x.div(64)) = False) =
@@ -2017,7 +1552,7 @@ theorem BitTree::min_some(t: BitTree, m: Nat, h: t.min() = Some(m)):
             And(And(m_lt, m_bit), λ x mx => {
                 rewrite sym(meq);
                 let xw_lt = div64_lt_of_lt_4096(x, mx.left);
-                let xw_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), mx.right);
+                let xw_ne = BitVec::ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), mx.right);
                 let xw_bit: (t.summary.bit_at(x.div(64)) = True) = match hb: t.summary.bit_at(x.div(64)) {
                     True => refl,
                     False => false_elim(within Squash {
@@ -2101,7 +1636,7 @@ theorem BitTree::max_some(t: BitTree, m: Nat, h: t.max() = Some(m)):
             And(And(m_lt, m_bit), λ x mx => {
                 rewrite sym(meq);
                 let xw_lt = div64_lt_of_lt_4096(x, mx.left);
-                let xw_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), mx.right);
+                let xw_ne = BitVec::ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), mx.right);
                 let xw_bit: (t.summary.bit_at(x.div(64)) = True) = match hb: t.summary.bit_at(x.div(64)) {
                     True => refl,
                     False => false_elim(within Squash {
@@ -2128,7 +1663,7 @@ theorem BitTree::summary_bit_of_mem(t: BitTree, z: Nat, mz: t.Mem(z)):
     t.summary.bit_at(z.div(64)) = True
 {
     let zw_lt = div64_lt_of_lt_4096(z, mz.left);
-    let zw_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, z.div(64)), z.mod(64), mz.right);
+    let zw_ne = BitVec::ne_zero_of_bit_true(64, word_at(t.leaves, z.div(64)), z.mod(64), mz.right);
     match hb: t.summary.bit_at(z.div(64)) {
         True => refl,
         False => false_elim(within Squash {
@@ -2587,7 +2122,7 @@ theorem BitTree::count_zero_iff(t: BitTree): t.count() = 0 ↔ t.is_empty() = Tr
                         BitVec::ne_of_eq_bit(64, word_at(t.leaves, k), 0, hz, w0)
                     }),
                 },
-                Inl(k_lt) => bv_eq_zero_of_bits_false(64, word_at(t.leaves, k), λ b hb =>
+                Inl(k_lt) => BitVec::eq_zero_of_bits_false(64, word_at(t.leaves, k), λ b hb =>
                     match hbit: word_at(t.leaves, k).bit_at(b) {
                         False => refl,
                         True => {
@@ -2781,7 +2316,7 @@ theorem bor_eq_zero_bit(wa, wb: u64):
     match ha: wa.eq_bit(0) {
         True => {
             let a0: (wa = 0) = BitVec::eq_of_eq_bit(64, wa, 0, ha);
-            rewrite a0, bv_bor_zero_l(64, wb);
+            rewrite a0, BitVec::bor_zero_l(64, wb);
             refl
         },
         False => {
@@ -2792,7 +2327,7 @@ theorem bor_eq_zero_bit(wa, wb: u64):
                 rewrite BitVec::bit_at_bor(64, wa, wb, i), i_bit;
                 refl
             };
-            let or_ne = bv_ne_zero_of_bit_true(64, wa | wb, i, or_bit);
+            let or_ne = BitVec::ne_zero_of_bit_true(64, wa | wb, i, or_bit);
             let hz = BitVec::eq_bit_of_ne(64, wa | wb, 0, or_ne);
             rewrite hz;
             refl
@@ -2890,7 +2425,7 @@ theorem BitTree::contains_diff(a, b: BitTree, x: Nat):
             let hb: (mod64(x) < 64) = rewrite(sym(mod64_eq(x)), in := x.mod_lt(64));
             rewrite word_at_diff(a.leaves, b.leaves, div64(x)),
                 BitVec::bit_at_band(64, word_at(a.leaves, div64(x)), word_at(b.leaves, div64(x)).complement(), mod64(x)),
-                bv_bit_at_complement(64, word_at(b.leaves, div64(x)), mod64(x), hb);
+                BitVec::bit_at_complement(64, word_at(b.leaves, div64(x)), mod64(x), hb);
             refl
         },
     }

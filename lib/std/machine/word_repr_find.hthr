@@ -8,12 +8,9 @@
 // global a name looks up, not by spelling. Of the entries whose carrier is
 // the type's head, the first whose `WordRepr<T>(w)` is at the type itself
 // (`SInt(64)`, not `SInt(32)`) is the type's.
-import logic;
-import bool;
 import nat;
 import option;
 import list;
-import string;
 import tactic;
 import word_repr;
 
@@ -94,6 +91,90 @@ fn term_repr(reprs: List<WordReprEntry>, h: Handle) → Tac<Option<ReprHit>> {
         Cons(_, _) => {
             let ct <- infer(Hd(h));
             match ct { Refused(_) => pure(None), Accepted(th) => repr_hit(reprs, th) }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Packed word representations (`PackedRepr<T>(w)`, `registered(PackedReprEntry)`)
+
+// A registered packed representation of a type: its entry, its global, and the
+// type it represents (`T` of its `PackedRepr<T>(w)`).
+record PackedHit { entry: PackedReprEntry, g: GlobalRef, ty: Handle }
+
+fn packed_hit_in(es: List<PackedReprEntry>, hw: Handle) → Tac<Option<PackedHit>> {
+    match es {
+        Nil => pure(None),
+        Cons(en, rest) => {
+            let cg <- lookup(en.repr);
+            match cg {
+                Refused(_) => packed_hit_in(rest, hw),
+                Accepted(g) => {
+                    let ct <- infer(Global(g));
+                    match ct {
+                        Refused(_) => packed_hit_in(rest, hw),
+                        Accepted(t) => {
+                            let tv <- view(t);
+                            match tv {
+                                HGlobal(_, _, targs) => match targs {
+                                    Cons(ty, _) => {
+                                        let same <- defeq(Hd(ty), Hd(hw));
+                                        match same { True => pure(Some(PackedHit(en, g, ty))), False => packed_hit_in(rest, hw) }
+                                    },
+                                    Nil => packed_hit_in(rest, hw),
+                                },
+                                _ => packed_hit_in(rest, hw),
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// The packed entries whose carrier is the global `tg`.
+fn packed_carried(packed: List<PackedReprEntry>, tg: GlobalRef) → Tac<List<PackedReprEntry>> {
+    match packed {
+        Nil => pure(Nil),
+        Cons(en, rest) => {
+            let more <- packed_carried(rest, tg);
+            let cg <- lookup(en.carrier);
+            match cg { Accepted(g) => match g.id.same(tg.id) { True => pure(Cons(en, more)), False => pure(more) }, Refused(_) => pure(more) }
+        },
+    }
+}
+
+// The packed representation registered for the type `th`, if any.
+fn packed_hit(packed: List<PackedReprEntry>, th: Handle) → Tac<Option<PackedHit>> {
+    match packed {
+        Nil => pure(None),
+        Cons(_, _) => {
+            let cw <- whnf(th);
+            match cw {
+                Refused(_) => pure(None),
+                Accepted(hw) => {
+                    let v <- view(hw);
+                    match v {
+                        HGlobal(tg, _, _) => {
+                            let es <- packed_carried(packed, tg);
+                            match es { Nil => pure(None), Cons(_, _) => packed_hit_in(es, hw) }
+                        },
+                        _ => pure(None),
+                    }
+                },
+            }
+        },
+    }
+}
+
+// The packed representation of a term's type, if it has one.
+fn term_packed(packed: List<PackedReprEntry>, h: Handle) → Tac<Option<PackedHit>> {
+    match packed {
+        Nil => pure(None),
+        Cons(_, _) => {
+            let ct <- infer(Hd(h));
+            match ct { Refused(_) => pure(None), Accepted(th) => packed_hit(packed, th) }
         },
     }
 }

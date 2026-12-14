@@ -1,0 +1,1615 @@
+// Foundation Helpers for End-to-End Linux `_start` Soundness of `k0_5_elf_prog()` (`k0_5_start_helpers`).
+//
+// Provides:
+//   1. Pure BitVec / word / byte helpers (`bv_bor_zero_iff`, `bv_band_concat`,
+//      `k0_1_word_mask`, `read_word_bytes`, `env_summary_writes_from`, `BufBytes`
+//      builders from byte lists).
+//   2. Linux syscall trace (`LinuxRun`) peeling and determinism lemmas
+//      (`LinuxByteStoreLaws`, `EventsAnswered`, `LastExitIs`, `linux_run_peel_steps`,
+//      `linux_run_at_exit`, `linux_run_exit_ne_zero`, `linux_run_at_read`,
+//      `linux_run_at_write`, `received_from` / `sent_to` algebra).
+//   3. `K05ElfAddrEqs` (the 14 raw `NatLit` base-address equalities for zero-fuel
+//      K0 checking + `refl` discharge), extended 512 MiB BSS layout (`hdr`, `arena <= 432 MiB`,
+//      `stdin_buf`, `ctx`, `summary`, `meta`, `lctx..work <= 517 MiB`), `vb0 = 2^50`
+//      arithmetic bound, and `BssInitial` memory-setup lemmas.
+//   4. Direct machine micro-step combinators on `Site<M>` (`site_step_block`,
+//      `site_step_load`, `site_step_store`, `site_step_jcc`, `site_step_jmp`,
+//      `site_step_call`, `site_syscall_at`, `site_step_store_imm64`,
+//      `site_step_copy_qword`).
+//
+// 100% layer-free Heather, strictly K0-verified under `--max-level 3`, zero axioms.
+
+import k0_spec;
+import k0_5_sound;
+import k0_5_arena;
+import k0_5_arena_sound;
+import k0_5_parse;
+import k0_5_parse_helpers_sound;
+import k0_5_parse_sound;
+import k0_5_core_sound;
+import k0_5_conv_spec;
+import k0_5_conv_sound;
+import k0_5_check_env_sound;
+import k0_5_elf;
+import k0_5_elf_sound;
+import c0;
+import c0_ir;
+import c0_high_hoare;
+import c0_high_state;
+import linux_calls;
+import linux_x86_64_entry;
+import linux_x86_64_io;
+import linux_x86_64_determinism;
+import x86_64;
+import x86_64_fetch;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_block;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import transition;
+
+// ---------------------------------------------------------------------------
+// 1. Pure BitVec, Word/Byte Extraction, and Summary-Bytes Helpers
+
+theorem bv_zero_unique(a: BitVec(0)): a = BitVec::zero(n := 0) {
+    BitVec::toNat_inj(0, match a.toNat() as λ x => x < 1 → x = 0 {
+        Zero => λ _ => refl,
+        Succ(k) => λ h => false_elim(h),
+    }(BitVec::toNat_lt_pow(0, a)))
+}
+
+theorem bv_bor_zero_iff(n: Nat): (a, b: BitVec(n)) →
+    a.bor(b) = BitVec::zero(n := n) → (a = BitVec::zero(n := n)) ∧ (b = BitVec::zero(n := n)) {
+    match n {
+        Zero => λ a b _ => ⟨bv_zero_unique(a), bv_zero_unique(b)⟩,
+        Succ(k, ih) => λ a b heq => {
+            have hhead: ((a.head_bit() || b.head_bit()) = False) = cong_fn<BitVec(Succ(k)), Bool>(λ v => v.head_bit(), heq);
+            have htail: (a.tail_bits().bor(b.tail_bits()) = BitVec::zero(n := k)) = cong_fn<BitVec(Succ(k)), BitVec(k)>(λ v => v.tail_bits(), heq);
+            have hab: (a.head_bit() = False) ∧ (b.head_bit() = False) =
+                match a.head_bit() as λ ba => (ba || b.head_bit()) = False → (ba = False) ∧ (b.head_bit() = False) {
+                    True => λ hbad => false_elim(absurd(hbad)),
+                    False => λ hhb => ⟨refl, hhb⟩,
+                }(hhead);
+            have iht = ih(a.tail_bits(), b.tail_bits(), htail);
+            ⟨BitVec::cons_bit_cong(k, hab.left, iht.left),
+             BitVec::cons_bit_cong(k, hab.right, iht.right)⟩
+        },
+    }
+}
+
+theorem bv_band_concat(n: Nat): (m: Nat) → (lo1, lo2: BitVec(n)) → (hi1, hi2: BitVec(m)) →
+    lo1.concat(hi1).band(lo2.concat(hi2)) = lo1.band(lo2).concat(hi1.band(hi2)) {
+    match n {
+        Zero => λ m lo1 lo2 hi1 hi2 => refl,
+        Succ(k, ih) => λ m lo1 lo2 hi1 hi2 => BitVec::cons_bit_cong(m + k, refl,
+            ih(m, lo1.tail_bits(), lo2.tail_bits(), hi1, hi2), a := lo1.head_bit() && lo2.head_bit(), b := lo1.head_bit() && lo2.head_bit()),
+    }
+}
+
+// Masking the 8-byte little-endian word whose low 4 bytes are `"k0 1"` with `0xFFFFFFFF`
+// yields `pack8(107, 48, 32, 49, 0, 0, 0, 0)` regardless of bytes 4..7.
+theorem k0_1_word_mask(b4, b5, b6, b7: BitVec(8)):
+    immediate_from_bytes(BitVec::ofNat(107, n := 8), BitVec::ofNat(48, n := 8),
+        BitVec::ofNat(32, n := 8), BitVec::ofNat(49, n := 8), b4, b5, b6, b7)
+        .band(pack8(255, 255, 255, 255, 0, 0, 0, 0)) =
+    pack8(107, 48, 32, 49, 0, 0, 0, 0) {
+    let hi32: BitVec(32) = b4.concat(b5.concat(b6.concat(b7)));
+    let z32: BitVec(32) = BitVec::zero(n := 32);
+    let m255: BitVec(8) = BitVec::ofNat(255, n := 8);
+    have hmask: (pack8(255, 255, 255, 255, 0, 0, 0, 0) = m255.concat(m255.concat(m255.concat(m255.concat(z32))))) = refl;
+    have hres: (pack8(107, 48, 32, 49, 0, 0, 0, 0) =
+        BitVec::ofNat(107, n := 8).concat(BitVec::ofNat(48, n := 8).concat(BitVec::ofNat(32, n := 8).concat(BitVec::ofNat(49, n := 8).concat(z32))))) = refl;
+    have h0 = bv_band_concat(8, 56, BitVec::ofNat(107, n := 8), m255,
+        BitVec::ofNat(48, n := 8).concat(BitVec::ofNat(32, n := 8).concat(BitVec::ofNat(49, n := 8).concat(hi32))),
+        m255.concat(m255.concat(m255.concat(z32))));
+    have h1 = bv_band_concat(8, 48, BitVec::ofNat(48, n := 8), m255,
+        BitVec::ofNat(32, n := 8).concat(BitVec::ofNat(49, n := 8).concat(hi32)),
+        m255.concat(m255.concat(z32)));
+    have h2 = bv_band_concat(8, 40, BitVec::ofNat(32, n := 8), m255,
+        BitVec::ofNat(49, n := 8).concat(hi32),
+        m255.concat(z32));
+    have h3 = bv_band_concat(8, 32, BitVec::ofNat(49, n := 8), m255, hi32, z32);
+    have h4: (hi32.band(z32) = z32) = BitVec::band_zero_r(32, hi32);
+    trans(cong_fn<BitVec(64), BitVec(64)>(λ mask => immediate_from_bytes(BitVec::ofNat(107, n := 8), BitVec::ofNat(48, n := 8),
+        BitVec::ofNat(32, n := 8), BitVec::ofNat(49, n := 8), b4, b5, b6, b7).band(mask), hmask),
+    trans(h0,
+    trans(cong_fn<BitVec(56), BitVec(64)>(λ r => BitVec::ofNat(107, n := 8).concat(r),
+        trans(h1,
+        cong_fn<BitVec(48), BitVec(56)>(λ r => BitVec::ofNat(48, n := 8).concat(r),
+            trans(h2,
+            cong_fn<BitVec(40), BitVec(48)>(λ r => BitVec::ofNat(32, n := 8).concat(r),
+                trans(h3, cong_fn<BitVec(32), BitVec(40)>(λ r => BitVec::ofNat(49, n := 8).concat(r), h4))))))),
+        sym(hres))))
+}
+
+// Extracting the 8 individual byte reads from `read_word(data, m, a) = Some(w)`.
+theorem imm_byte0_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte0(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b0 {
+    BitVec::split_concat_low(8, 56, b0, b1.concat(b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7)))))))
+}
+theorem imm_rest0_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_rest0(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b1.concat(b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7)))))) {
+    BitVec::split_concat_high(8, 56, b0, b1.concat(b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7)))))))
+}
+theorem imm_byte1_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte1(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b1 {
+    trans(cong_fn<BitVec(56), BitVec(8)>(λ r => r.take_low(8, 48), imm_rest0_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_low(8, 48, b1, b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7)))))))
+}
+theorem imm_rest1_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_rest1(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7))))) {
+    trans(cong_fn<BitVec(56), BitVec(48)>(λ r => r.drop_low(8, 48), imm_rest0_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_high(8, 48, b1, b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7)))))))
+}
+theorem imm_byte2_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte2(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b2 {
+    trans(cong_fn<BitVec(48), BitVec(8)>(λ r => r.take_low(8, 40), imm_rest1_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_low(8, 40, b2, b3.concat(b4.concat(b5.concat(b6.concat(b7))))))
+}
+theorem imm_rest2_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_rest2(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b3.concat(b4.concat(b5.concat(b6.concat(b7)))) {
+    trans(cong_fn<BitVec(48), BitVec(40)>(λ r => r.drop_low(8, 40), imm_rest1_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_high(8, 40, b2, b3.concat(b4.concat(b5.concat(b6.concat(b7))))))
+}
+theorem imm_byte3_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte3(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b3 {
+    trans(cong_fn<BitVec(40), BitVec(8)>(λ r => r.take_low(8, 32), imm_rest2_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_low(8, 32, b3, b4.concat(b5.concat(b6.concat(b7)))))
+}
+theorem imm_rest3_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_rest3(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b4.concat(b5.concat(b6.concat(b7))) {
+    trans(cong_fn<BitVec(40), BitVec(32)>(λ r => r.drop_low(8, 32), imm_rest2_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_high(8, 32, b3, b4.concat(b5.concat(b6.concat(b7)))))
+}
+theorem imm_byte4_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte4(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b4 {
+    trans(cong_fn<BitVec(32), BitVec(8)>(λ r => r.take_low(8, 24), imm_rest3_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_low(8, 24, b4, b5.concat(b6.concat(b7))))
+}
+theorem imm_rest4_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_rest4(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b5.concat(b6.concat(b7)) {
+    trans(cong_fn<BitVec(32), BitVec(24)>(λ r => r.drop_low(8, 24), imm_rest3_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_high(8, 24, b4, b5.concat(b6.concat(b7))))
+}
+theorem imm_byte5_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte5(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b5 {
+    trans(cong_fn<BitVec(24), BitVec(8)>(λ r => r.take_low(8, 16), imm_rest4_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_low(8, 16, b5, b6.concat(b7)))
+}
+theorem imm_rest5_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_rest5(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b6.concat(b7) {
+    trans(cong_fn<BitVec(24), BitVec(16)>(λ r => r.drop_low(8, 16), imm_rest4_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_high(8, 16, b5, b6.concat(b7)))
+}
+theorem imm_byte6_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte6(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b6 {
+    trans(cong_fn<BitVec(16), BitVec(8)>(λ r => r.take_low(8, 8), imm_rest5_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_low(8, 8, b6, b7))
+}
+theorem imm_byte7_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    imm_byte7(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)) = b7 {
+    trans(cong_fn<BitVec(16), BitVec(8)>(λ r => r.drop_low(8, 8), imm_rest5_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)),
+        BitVec::split_concat_high(8, 8, b6, b7))
+}
+
+theorem word_of_reads_invert(o0, o1, o2, o3, o4, o5, o6, o7: Option<BitVec(8)>, w: BitVec(64),
+    h: word_of_reads(o0, o1, o2, o3, o4, o5, o6, o7) = Some(w)):
+    (o0 = Some(imm_byte0(w))) ∧ ((o1 = Some(imm_byte1(w))) ∧ ((o2 = Some(imm_byte2(w))) ∧ ((o3 = Some(imm_byte3(w))) ∧
+    ((o4 = Some(imm_byte4(w))) ∧ ((o5 = Some(imm_byte5(w))) ∧ ((o6 = Some(imm_byte6(w))) ∧ (o7 = Some(imm_byte7(w))))))))) {
+    let G = λ (x0: Option<BitVec(8)>) (x1: Option<BitVec(8)>) (x2: Option<BitVec(8)>) (x3: Option<BitVec(8)>)
+        (x4: Option<BitVec(8)>) (x5: Option<BitVec(8)>) (x6: Option<BitVec(8)>) (x7: Option<BitVec(8)>) =>
+        (x0 = Some(imm_byte0(w))) ∧ ((x1 = Some(imm_byte1(w))) ∧ ((x2 = Some(imm_byte2(w))) ∧ ((x3 = Some(imm_byte3(w))) ∧
+        ((x4 = Some(imm_byte4(w))) ∧ ((x5 = Some(imm_byte5(w))) ∧ ((x6 = Some(imm_byte6(w))) ∧ (x7 = Some(imm_byte7(w)))))))));
+    (match o0 as λ x0 => word_of_reads(x0, o1, o2, o3, o4, o5, o6, o7) = Some(w) → G(x0, o1, o2, o3, o4, o5, o6, o7) {
+        None => λ bad => absurd(bad),
+        Some(b0) => match o1 as λ x1 => word_of_reads(Some(b0), x1, o2, o3, o4, o5, o6, o7) = Some(w) → G(Some(b0), x1, o2, o3, o4, o5, o6, o7) {
+            None => λ bad => absurd(bad),
+            Some(b1) => match o2 as λ x2 => word_of_reads(Some(b0), Some(b1), x2, o3, o4, o5, o6, o7) = Some(w) → G(Some(b0), Some(b1), x2, o3, o4, o5, o6, o7) {
+                None => λ bad => absurd(bad),
+                Some(b2) => match o3 as λ x3 => word_of_reads(Some(b0), Some(b1), Some(b2), x3, o4, o5, o6, o7) = Some(w) → G(Some(b0), Some(b1), Some(b2), x3, o4, o5, o6, o7) {
+                    None => λ bad => absurd(bad),
+                    Some(b3) => match o4 as λ x4 => word_of_reads(Some(b0), Some(b1), Some(b2), Some(b3), x4, o5, o6, o7) = Some(w) → G(Some(b0), Some(b1), Some(b2), Some(b3), x4, o5, o6, o7) {
+                        None => λ bad => absurd(bad),
+                        Some(b4) => match o5 as λ x5 => word_of_reads(Some(b0), Some(b1), Some(b2), Some(b3), Some(b4), x5, o6, o7) = Some(w) → G(Some(b0), Some(b1), Some(b2), Some(b3), Some(b4), x5, o6, o7) {
+                            None => λ bad => absurd(bad),
+                            Some(b5) => match o6 as λ x6 => word_of_reads(Some(b0), Some(b1), Some(b2), Some(b3), Some(b4), Some(b5), x6, o7) = Some(w) → G(Some(b0), Some(b1), Some(b2), Some(b3), Some(b4), Some(b5), x6, o7) {
+                                None => λ bad => absurd(bad),
+                                Some(b6) => match o7 as λ x7 => word_of_reads(Some(b0), Some(b1), Some(b2), Some(b3), Some(b4), Some(b5), Some(b6), x7) = Some(w) → G(Some(b0), Some(b1), Some(b2), Some(b3), Some(b4), Some(b5), Some(b6), x7) {
+                                    None => λ bad => absurd(bad),
+                                    Some(b7) => λ hok => {
+                                        have eqw: (immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7) = w) = Option::some_inj(immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7), w, hok);
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte0_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte0(v), eqw))),
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte1_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte1(v), eqw))),
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte2_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte2(v), eqw))),
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte3_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte3(v), eqw))),
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte4_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte4(v), eqw))),
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte5_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte5(v), eqw))),
+                                        ⟨cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte6_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte6(v), eqw))),
+                                         cong_fn<BitVec(8), Option<BitVec(8)>>(λ x => Some(x), trans(sym(imm_byte7_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)), cong_fn<BitVec(64), BitVec(8)>(λ v => imm_byte7(v), eqw)))⟩⟩⟩⟩⟩⟩⟩
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    })(h)
+}
+
+theorem next_rip_eq_word_of_nat(a: BitVec(64), k: Nat):
+    next_rip(a, k) = bitvec_nat::word_of_nat(64, a.toNat() + k) {
+    trans(cong_fn<BitVec(64), BitVec(64)>(λ v => next_rip(v, k), sym(BitVec::ofNat_toNat(64, a))),
+        trans(BitVec::iterate_increment_ofNat(64, a.toNat(), k),
+            sym(bitvec_nat::word_of_nat_eq_ofNat(64, a.toNat() + k))))
+}
+
+theorem word_bytes_read_from<M>(io: LinuxIo<M>, m: M, a, w: BitVec(64),
+    hrd: read_word(io.data, m, a) = Some(w)):
+    LinuxWritesFrom(io, m, a, word_bytes(w)) {
+    let inv = word_of_reads_invert(
+        io.data.read(m, a), io.data.read(m, next_rip(a, 1)),
+        io.data.read(m, next_rip(a, 2)), io.data.read(m, next_rip(a, 3)),
+        io.data.read(m, next_rip(a, 4)), io.data.read(m, next_rip(a, 5)),
+        io.data.read(m, next_rip(a, 6)), io.data.read(m, next_rip(a, 7)), w, hrd);
+    have step = λ (t: Nat) (b: BitVec(8)) (h: io.data.read(m, next_rip(a, t)) = Some(b)) =>
+        j(next_rip_eq_word_of_nat(a, t), λ addr _ => io.data.read(m, addr) = Some(b), h);
+    λ i byte hn => match i as λ k => word_bytes(w).nth(k) = Some(byte) →
+        io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + k)) = Some(byte) {
+        Zero => λ h0 => j(Option::some_inj(imm_byte0(w), byte, h0), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 0)) = Some(b),
+            step(0, imm_byte0(w), inv.left)),
+        Succ(i1) => match i1 as λ k => word_bytes(w).nth(Succ(k)) = Some(byte) →
+            io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(k))) = Some(byte) {
+            Zero => λ h1 => j(Option::some_inj(imm_byte1(w), byte, h1), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 1)) = Some(b),
+                step(1, imm_byte1(w), inv.right.left)),
+            Succ(i2) => match i2 as λ k => word_bytes(w).nth(Succ(Succ(k))) = Some(byte) →
+                io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(Succ(k)))) = Some(byte) {
+                Zero => λ h2 => j(Option::some_inj(imm_byte2(w), byte, h2), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 2)) = Some(b),
+                    step(2, imm_byte2(w), inv.right.right.left)),
+                Succ(i3) => match i3 as λ k => word_bytes(w).nth(Succ(Succ(Succ(k)))) = Some(byte) →
+                    io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(Succ(Succ(k))))) = Some(byte) {
+                    Zero => λ h3 => j(Option::some_inj(imm_byte3(w), byte, h3), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 3)) = Some(b),
+                        step(3, imm_byte3(w), inv.right.right.right.left)),
+                    Succ(i4) => match i4 as λ k => word_bytes(w).nth(Succ(Succ(Succ(Succ(k))))) = Some(byte) →
+                        io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(Succ(Succ(Succ(k)))))) = Some(byte) {
+                        Zero => λ h4 => j(Option::some_inj(imm_byte4(w), byte, h4), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 4)) = Some(b),
+                            step(4, imm_byte4(w), inv.right.right.right.right.left)),
+                        Succ(i5) => match i5 as λ k => word_bytes(w).nth(Succ(Succ(Succ(Succ(Succ(k)))))) = Some(byte) →
+                            io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(Succ(Succ(Succ(Succ(k))))))) = Some(byte) {
+                            Zero => λ h5 => j(Option::some_inj(imm_byte5(w), byte, h5), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 5)) = Some(b),
+                                step(5, imm_byte5(w), inv.right.right.right.right.right.left)),
+                            Succ(i6) => match i6 as λ k => word_bytes(w).nth(Succ(Succ(Succ(Succ(Succ(Succ(k))))))) = Some(byte) →
+                                io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(Succ(Succ(Succ(Succ(Succ(k)))))))) = Some(byte) {
+                                Zero => λ h6 => j(Option::some_inj(imm_byte6(w), byte, h6), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 6)) = Some(b),
+                                    step(6, imm_byte6(w), inv.right.right.right.right.right.right.left)),
+                                Succ(i7) => match i7 as λ k => word_bytes(w).nth(Succ(Succ(Succ(Succ(Succ(Succ(Succ(k)))))))) = Some(byte) →
+                                    io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + Succ(Succ(Succ(Succ(Succ(Succ(Succ(k))))))))) = Some(byte) {
+                                    Zero => λ h7 => j(Option::some_inj(imm_byte7(w), byte, h7), λ b _ => io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + 7)) = Some(b),
+                                        step(7, imm_byte7(w), inv.right.right.right.right.right.right.right)),
+                                    Succ(_) => λ hbad => absurd(hbad),
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }(hn)
+}
+
+theorem linux_writes_from_append<M>(io: LinuxIo<M>, m: M, xs: List<BitVec(8)>):
+    (a: BitVec(64)) → (ys: List<BitVec(8)>) →
+    (a.toNat() + xs.len() < Nat::pow(2, 64)) →
+    LinuxWritesFrom(io, m, a, xs) →
+    LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, a.toNat() + xs.len()), ys) →
+    LinuxWritesFrom(io, m, a, xs ++ ys) {
+    match xs {
+        Nil => λ a ys _ _ hy i byte hn => {
+            have ha: (bitvec_nat::word_of_nat(64, a.toNat() + 0) = a) =
+                trans(bitvec_nat::word_of_nat_eq_ofNat(64, a.toNat() + 0), BitVec::ofNat_toNat(64, a));
+            j(ha, λ base _ => io.data.read(m, bitvec_nat::word_of_nat(64, base.toNat() + i)) = Some(byte), hy(i, byte, hn))
+        },
+        Cons(x, tl) => λ a ys hf hx hy i byte hn => match i as λ k => (Cons(x, tl) ++ ys).nth(k) = Some(byte) →
+            io.data.read(m, bitvec_nat::word_of_nat(64, a.toNat() + k)) = Some(byte) {
+            Zero => λ h0 => hx(0, byte, h0),
+            Succ(k) => λ hk => {
+                let a1 = bitvec_nat::word_of_nat(64, a.toNat() + 1);
+                have ha1_lt: a.toNat() + 1 < Nat::pow(2, 64) =
+                    Nat::le_trans((a.toNat() + 1) + 1, a.toNat() + Succ(tl.len()) + 1, Nat::pow(2, 64),
+                        Nat::add_le_mono_r(1, a.toNat() + 1, a.toNat() + Succ(tl.len()),
+                            Nat::add_le_mono_l(a.toNat(), 1, Succ(tl.len()), trivial)), hf);
+                have ha1_nat: (a1.toNat() = a.toNat() + 1) =
+                    trans(cong_fn<BitVec(64), Nat>(λ v => v.toNat(), bitvec_nat::word_of_nat_eq_ofNat(64, a.toNat() + 1)),
+                        bv64_toNat_ofNat(a.toNat() + 1, ha1_lt));
+                have hshift: (a.toNat() + Succ(tl.len()) = a1.toNat() + tl.len()) =
+                    trans(sym(Nat::add_succ_left(a.toNat(), tl.len())),
+                        cong_fn<Nat, Nat>(λ u => u + tl.len(), sym(ha1_nat)));
+                have hshift_k: (a.toNat() + Succ(k) = a1.toNat() + k) =
+                    trans(sym(Nat::add_succ_left(a.toNat(), k)),
+                        cong_fn<Nat, Nat>(λ u => u + k, sym(ha1_nat)));
+                have hxt: LinuxWritesFrom(io, m, a1, tl) = λ j b hj =>
+                    j(trans(sym(Nat::add_succ_left(a.toNat(), j)),
+                        cong_fn<Nat, Nat>(λ u => u + j, sym(ha1_nat))),
+                        λ u _ => io.data.read(m, bitvec_nat::word_of_nat(64, u)) = Some(b), hx(Succ(j), b, hj));
+                have hyt: LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, a1.toNat() + tl.len()), ys) =
+                    j(hshift, λ u _ => LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, u), ys), hy);
+                j(sym(hshift_k), λ u _ => io.data.read(m, bitvec_nat::word_of_nat(64, u)) = Some(byte),
+                    linux_writes_from_append(io, m, tl, a1, ys,
+                        j(hshift, λ u _ => u < Nat::pow(2, 64), hf), hxt, hyt, k, byte, hk))
+            },
+        }(hn),
+    }
+}
+
+fn summary_bytes(r0, r1, r2, r3, r4: Nat) → List<BitVec(8)> {
+    word_bytes(BitVec::ofNat(r0, n := 64)) ++
+    (word_bytes(BitVec::ofNat(r1, n := 64)) ++
+     (word_bytes(BitVec::ofNat(r2, n := 64)) ++
+      (word_bytes(BitVec::ofNat(r3, n := 64)) ++
+       word_bytes(BitVec::ofNat(r4, n := 64)))))
+}
+
+theorem summary_bytes_len(r0, r1, r2, r3, r4: Nat): summary_bytes(r0, r1, r2, r3, r4).len() = 40 { refl }
+
+theorem env_summary_writes_from<M>(io: LinuxIo<M>, m: M, sum_ptr: BitVec(64),
+    r0, r1, r2, r3, r4: Nat,
+    huser: sum_ptr.toNat() + 40 <= Nat::pow(2, 47),
+    hsum: EnvSummary(io.data, m, sum_ptr, r0, r1, r2, r3, r4)):
+    LinuxWritesFrom(io, m, sum_ptr, summary_bytes(r0, r1, r2, r3, r4)) {
+    have mk_off: ((k: Nat) → k <= 40 → (sum_ptr.toNat() + k < Nat::pow(2, 64)) ∧ (bitvec_nat::word_of_nat(64, sum_ptr.toNat() + k).toNat() = sum_ptr.toNat() + k)) =
+        λ k hk => {
+        have hlt: sum_ptr.toNat() + k < Nat::pow(2, 64) =
+            bv64_le_pow47_lt_pow64(sum_ptr.toNat() + k,
+                Nat::le_trans(sum_ptr.toNat() + k, sum_ptr.toNat() + 40, Nat::pow(2, 47),
+                    Nat::add_le_mono_l(sum_ptr.toNat(), k, 40, hk), huser));
+        ⟨hlt, trans(cong_fn<BitVec(64), Nat>(λ v => v.toNat(), bitvec_nat::word_of_nat_eq_ofNat(64, sum_ptr.toNat() + k)),
+            bv64_toNat_ofNat(sum_ptr.toNat() + k, hlt))⟩
+    };
+    have eq_wb = λ (idx: Nat) => trans(BitVec::add_ofNat_r(64, sum_ptr, 8 * idx), sym(bitvec_nat::word_of_nat_eq_ofNat(64, sum_ptr.toNat() + 8 * idx)));
+    have w0: LinuxWritesFrom(io, m, sum_ptr, word_bytes(BitVec::ofNat(r0, n := 64))) =
+        word_bytes_read_from(io, m, sum_ptr, BitVec::ofNat(r0, n := 64),
+            j(bv64_add_zero_r(sum_ptr), λ a _ => read_word(io.data, m, a) = Some(BitVec::ofNat(r0, n := 64)), hsum.w0));
+    have w1: LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 8), word_bytes(BitVec::ofNat(r1, n := 64))) =
+        word_bytes_read_from(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 8), BitVec::ofNat(r1, n := 64),
+            j(eq_wb(1), λ a _ => read_word(io.data, m, a) = Some(BitVec::ofNat(r1, n := 64)), hsum.w1));
+    have w2: LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 16), word_bytes(BitVec::ofNat(r2, n := 64))) =
+        word_bytes_read_from(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 16), BitVec::ofNat(r2, n := 64),
+            j(eq_wb(2), λ a _ => read_word(io.data, m, a) = Some(BitVec::ofNat(r2, n := 64)), hsum.w2));
+    have w3: LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 24), word_bytes(BitVec::ofNat(r3, n := 64))) =
+        word_bytes_read_from(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 24), BitVec::ofNat(r3, n := 64),
+            j(eq_wb(3), λ a _ => read_word(io.data, m, a) = Some(BitVec::ofNat(r3, n := 64)), hsum.w3));
+    have w4: LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 32), word_bytes(BitVec::ofNat(r4, n := 64))) =
+        word_bytes_read_from(io, m, bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 32), BitVec::ofNat(r4, n := 64),
+            j(eq_wb(4), λ a _ => read_word(io.data, m, a) = Some(BitVec::ofNat(r4, n := 64)), hsum.w4));
+    have h8 = mk_off(8, trivial); have h16 = mk_off(16, trivial);
+    have h24 = mk_off(24, trivial); have h32 = mk_off(32, trivial);
+    have w34 = linux_writes_from_append(io, m, word_bytes(BitVec::ofNat(r3, n := 64)),
+        bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 24), word_bytes(BitVec::ofNat(r4, n := 64)),
+        j(sym(h24.right), λ u _ => u + 8 < Nat::pow(2, 64),
+            j(Nat::add_assoc(sum_ptr.toNat(), 24, 8), λ u _ => u < Nat::pow(2, 64), h32.left)),
+        w3,
+        j(sym(trans(cong_fn<Nat, Nat>(λ u => u + 8, h24.right), sym(Nat::add_assoc(sum_ptr.toNat(), 24, 8)))),
+            λ u _ => LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, u), word_bytes(BitVec::ofNat(r4, n := 64))), w4));
+    have w234 = linux_writes_from_append(io, m, word_bytes(BitVec::ofNat(r2, n := 64)),
+        bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 16), word_bytes(BitVec::ofNat(r3, n := 64)) ++ word_bytes(BitVec::ofNat(r4, n := 64)),
+        j(sym(h16.right), λ u _ => u + 8 < Nat::pow(2, 64),
+            j(Nat::add_assoc(sum_ptr.toNat(), 16, 8), λ u _ => u < Nat::pow(2, 64), h24.left)),
+        w2,
+        j(sym(trans(cong_fn<Nat, Nat>(λ u => u + 8, h16.right), sym(Nat::add_assoc(sum_ptr.toNat(), 16, 8)))),
+            λ u _ => LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, u), word_bytes(BitVec::ofNat(r3, n := 64)) ++ word_bytes(BitVec::ofNat(r4, n := 64))), w34));
+    have w1234 = linux_writes_from_append(io, m, word_bytes(BitVec::ofNat(r1, n := 64)),
+        bitvec_nat::word_of_nat(64, sum_ptr.toNat() + 8),
+        word_bytes(BitVec::ofNat(r2, n := 64)) ++ (word_bytes(BitVec::ofNat(r3, n := 64)) ++ word_bytes(BitVec::ofNat(r4, n := 64))),
+        j(sym(h8.right), λ u _ => u + 8 < Nat::pow(2, 64),
+            j(Nat::add_assoc(sum_ptr.toNat(), 8, 8), λ u _ => u < Nat::pow(2, 64), h16.left)),
+        w1,
+        j(sym(trans(cong_fn<Nat, Nat>(λ u => u + 8, h8.right), sym(Nat::add_assoc(sum_ptr.toNat(), 8, 8)))),
+            λ u _ => LinuxWritesFrom(io, m, bitvec_nat::word_of_nat(64, u),
+                word_bytes(BitVec::ofNat(r2, n := 64)) ++ (word_bytes(BitVec::ofNat(r3, n := 64)) ++ word_bytes(BitVec::ofNat(r4, n := 64)))), w234));
+    linux_writes_from_append(io, m, word_bytes(BitVec::ofNat(r0, n := 64)), sum_ptr,
+        word_bytes(BitVec::ofNat(r1, n := 64)) ++
+        (word_bytes(BitVec::ofNat(r2, n := 64)) ++
+         (word_bytes(BitVec::ofNat(r3, n := 64)) ++ word_bytes(BitVec::ofNat(r4, n := 64)))),
+        h8.left, w0, w1234)
+}
+
+fn bytes_to_nat_fn(bs: List<BitVec(8)>, i: Nat) → Nat {
+    match bs.nth(i) {
+        None => 0,
+        Some(b) => b.toNat(),
+    }
+}
+
+theorem list_nth_append_left<A>(xs: List<A>): (ys: List<A>) → (i: Nat) → i < xs.len() →
+    (xs ++ ys).nth(i) = xs.nth(i) {
+    match xs {
+        Nil => λ _ i hi => false_elim(hi),
+        Cons(x, tl) => λ ys i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ hk => list_nth_append_left(tl, ys, k, hk),
+        },
+    }
+}
+
+theorem list_nth_append_right<A>(xs: List<A>): (ys: List<A>) → (j: Nat) →
+    (xs ++ ys).nth(xs.len() + j) = ys.nth(j) {
+    match xs {
+        Nil => λ ys j => cong_fn<Nat, Option<A>>(λ k => ys.nth(k), Nat::add_left_zero(j)),
+        Cons(x, tl) => λ ys j =>
+            trans(cong_fn<Nat, Option<A>>(λ k => (Cons(x, tl ++ ys)).nth(k), Nat::add_succ_left(tl.len(), j)),
+                list_nth_append_right(tl, ys, j)),
+    }
+}
+
+theorem read_word_of_readable_8<M>(data: ByteReadAccess<M>, m: M, a: BitVec(64),
+    hr: (t: Nat) → t < 8 → Exists<BitVec(8)>(λ b => data.read(m, next_rip(a, t)) = Some(b))):
+    Exists<BitVec(64)>(λ w => read_word(data, m, a) = Some(w)) {
+    let e0 = hr(0, trivial); let e1 = hr(1, trivial); let e2 = hr(2, trivial); let e3 = hr(3, trivial);
+    let e4 = hr(4, trivial); let e5 = hr(5, trivial); let e6 = hr(6, trivial); let e7 = hr(7, trivial);
+    Exists(immediate_from_bytes(e0.witness, e1.witness, e2.witness, e3.witness, e4.witness, e5.witness, e6.witness, e7.witness),
+        word_of_eight(data.read(m, a), data.read(m, next_rip(a, 1)), data.read(m, next_rip(a, 2)), data.read(m, next_rip(a, 3)),
+            data.read(m, next_rip(a, 4)), data.read(m, next_rip(a, 5)), data.read(m, next_rip(a, 6)), data.read(m, next_rip(a, 7)),
+            e0.witness, e1.witness, e2.witness, e3.witness, e4.witness, e5.witness, e6.witness, e7.witness,
+            e0.proof, e1.proof, e2.proof, e3.proof, e4.proof, e5.proof, e6.proof, e7.proof))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Linux Byte-Store Laws & `LinuxRun` Determinism / Syscall-Peeling Layer
+
+record LinuxByteStoreLaws<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64), prog: Prog) {
+    writes_eq: stack.writes = linux_writes(io),
+    store_reads_in: (m: M) → (addr: BitVec(64)) → (bytes: List<BitVec(8)>) → (i: Nat) → (b: BitVec(8)) →
+        addr.toNat() + bytes.len() <= Nat::pow(2, 47) →
+        io.writable(m, addr, bytes.len()) →
+        bytes.nth(i) = Some(b) →
+        io.data.read(io.store(m, addr, bytes), bitvec_nat::word_of_nat(64, addr.toNat() + i)) = Some(b),
+    store_preserves_out: (m: M) → (addr: BitVec(64)) → (bytes: List<BitVec(8)>) → (a: BitVec(64)) →
+        addr.toNat() + bytes.len() <= Nat::pow(2, 47) →
+        io.writable(m, addr, bytes.len()) →
+        SpanDisjoint(addr.toNat(), bytes.len(), a.toNat(), 1) →
+        io.data.read(io.store(m, addr, bytes), a) = io.data.read(m, a),
+    store_keeps_writable: (m: M) → (addr: BitVec(64)) → (bytes: List<BitVec(8)>) → (a: BitVec(64)) → (len: Nat) →
+        addr.toNat() + bytes.len() <= Nat::pow(2, 47) →
+        io.writable(m, addr, bytes.len()) →
+        io.writable(m, a, len) →
+        io.writable(io.store(m, addr, bytes), a, len),
+    store_keeps_code: (m: M) → (addr: BitVec(64)) → (bytes: List<BitVec(8)>) →
+        addr.toNat() + bytes.len() <= Nat::pow(2, 47) →
+        io.writable(m, addr, bytes.len()) →
+        SpanDisjoint(addr.toNat(), bytes.len(), origin.toNat(), prog_len(prog)) →
+        Site<M>(io.fetch, io.data, prog, Nil, origin).Resident(m) →
+        Site<M>(io.fetch, io.data, prog, Nil, origin).Resident(io.store(m, addr, bytes)),
+    writable_sub: (m: M) → (a: BitVec(64)) → (off, len, total: Nat) →
+        a.toNat() + total <= Nat::pow(2, 47) →
+        off + len <= total →
+        io.writable(m, a, total) →
+        io.writable(m, bitvec_nat::word_of_nat(64, a.toNat() + off), len),
+}
+
+// Every call event in `events` has a valid Linux answer (`c.Answers(a)`).
+fn EventsAnswered(events: List<LinuxEvent>) → Type {
+    match events {
+        Nil => True,
+        Cons(ev, rest) => match ev {
+            CallEvent(c, a) => c.Answers(a) ∧ EventsAnswered(rest),
+            ExitEvent(_) => EventsAnswered(rest),
+        },
+    }
+}
+
+// `events` terminates at `ExitEvent(code)`.
+fn LastExitIs(events: List<LinuxEvent>, code: BitVec(64)) → Type {
+    match events {
+        Nil => False,
+        Cons(ev, rest) => match ev {
+            ExitEvent(st) => (st = code) ∧ (rest = Nil),
+            CallEvent(_, _) => LastExitIs(rest, code),
+        },
+    }
+}
+
+theorem linux_run_peel_steps<M>(io: LinuxIo<M>, events: List<LinuxEvent>, s, t, r: MachineState<M>,
+    same: SameDefinedState<M>(s, r),
+    steps: LinuxSteps(io, s, t),
+    run: LinuxRun(io, events, r)):
+    Exists<MachineState<M>>(λ r2 => SameDefinedState<M>(t, r2) ∧ LinuxRun(io, events, r2)) {
+    (match events as λ evs => LinuxRun(io, evs, r) →
+        Exists<MachineState<M>>(λ r2 => SameDefinedState<M>(t, r2) ∧ LinuxRun(io, evs, r2)) {
+        Nil => λ bad => false_elim(bad),
+        Cons(ev, rest) => λ ran => {
+            let at = ran.witness;
+            let k_run = ran.proof.left.witness;
+            let steps_run = ran.proof.left.proof;
+            let at_sys = ran.proof.right.left;
+            let peeled = linux_steps_peel(io, steps.witness, k_run, s, r, t, at, same, steps.proof, steps_run, at_sys);
+            Exists(peeled.witness, ⟨peeled.proof.left,
+                Exists(at, ⟨Exists(peeled.proof.right.witness, peeled.proof.right.proof.left), ran.proof.right⟩)⟩)
+        },
+    })(run)
+}
+
+theorem linux_run_peel_machine<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data),
+    weq: stack.writes = linux_writes(io),
+    events: List<LinuxEvent>, s, t, r: MachineState<M>,
+    same: SameDefinedState<M>(s, r),
+    steps: MachineSteps(io.fetch, io.data, stack.writes, s, t),
+    run: LinuxRun(io, events, r)):
+    Exists<MachineState<M>>(λ r2 => SameDefinedState<M>(t, r2) ∧ LinuxRun(io, events, r2)) {
+    have lsteps: LinuxSteps(io, s, t) =
+        linux_steps_of_machine(io, s, t, j(weq, λ w _ => MachineSteps(io.fetch, io.data, w, s, t), steps));
+    linux_run_peel_steps(io, events, s, t, r, same, lsteps, run)
+}
+
+theorem linux_run_at_exit<M>(io: LinuxIo<M>, events: List<LinuxEvent>, at, r: MachineState<M>,
+    code: BitVec(64),
+    same: SameDefinedState<M>(at, r),
+    sys: LinuxSyscallAt(io, at),
+    exits: LinuxExits(at, code),
+    run: LinuxRun(io, events, r)):
+    events = [ExitEvent(code)] {
+    (match events as λ evs => LinuxRun(io, evs, r) → evs = [ExitEvent(code)] {
+        Nil => λ bad => false_elim(bad),
+        Cons(ev, rest) => λ ran => {
+            let r_at = ran.witness;
+            have same_at: SameDefinedState<M>(at, r_at) =
+                linux_steps_meet(io, 0, ran.proof.left.witness, at, r, at, r_at, same, refl, ran.proof.left.proof, sys, ran.proof.right.left);
+            (match ev as λ e => RunAt(io, e, rest, r_at) → Cons(e, rest) = [ExitEvent(code)] {
+                CallEvent(c, a) => λ ra => false_elim(exits_not_asks(io, at, r_at, same_at, code, c, exits, ra.left)),
+                ExitEvent(st) => λ ra => {
+                    have hst: (st = code) = trans(sym(ra.left.right), trans(sym(register_related(Rdi, at, r_at, same_at)), exits.right));
+                    trans(cong_fn<BitVec(64), List<LinuxEvent>>(λ x => Cons(ExitEvent(x), rest), hst),
+                        cong_fn<List<LinuxEvent>, List<LinuxEvent>>(λ tl => Cons(ExitEvent(code), tl), ra.right))
+                },
+            })(ran.proof.right.right)
+        },
+    })(run)
+}
+
+theorem linux_run_exit_ne_zero<M>(io: LinuxIo<M>, events: List<LinuxEvent>, at, r: MachineState<M>,
+    code: BitVec(64),
+    same: SameDefinedState<M>(at, r),
+    sys: LinuxSyscallAt(io, at),
+    exits: LinuxExits(at, code),
+    hne: code ≠ BitVec::ofNat(0, n := 64),
+    run: LinuxRun(io, events, r),
+    hlast: LastExitIs(events, BitVec::ofNat(0, n := 64))):
+    False {
+    have hev: (events = [ExitEvent(code)]) = linux_run_at_exit(io, events, at, r, code, same, sys, exits, run);
+    have h0: (code = BitVec::ofNat(0, n := 64)) =
+        (j(hev, λ evs _ => LastExitIs(evs, BitVec::ofNat(0, n := 64)), hlast)).left;
+    hne(h0)
+}
+
+theorem linux_run_at_read<M>(io: LinuxIo<M>, events: List<LinuxEvent>, at, r: MachineState<M>,
+    fd, exit_code: BitVec(64), max: Nat,
+    same: SameDefinedState<M>(at, r),
+    sys: LinuxSyscallAt(io, at),
+    asks: LinuxAsks(io, at, ReadCmd(fd, max)),
+    run: LinuxRun(io, events, r),
+    hans: EventsAnswered(events),
+    hlast: LastExitIs(events, exit_code)):
+    Exists<ReadResult>(λ a => Exists<List<LinuxEvent>>(λ rest =>
+        (events = Cons(CallEvent(ReadCmd(fd, max), a), rest)) ∧
+        (ReadCmd(fd, max).Answers(a) ∧
+         (EventsAnswered(rest) ∧
+          (LastExitIs(rest, exit_code) ∧
+           Exists<List<BitVec(8)>>(λ junk => LinuxLeaves(ReadCmd(fd, max), a, junk) ∧
+               Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                   Exists<MachineState<M>>(λ r_next =>
+                       SameDefinedState<M>(linux_answered(io, at, ReadCmd(fd, max), a, junk, rcx, r11), r_next) ∧
+                       LinuxRun(io, rest, r_next)))))))))) {
+    (match events as λ evs => LinuxRun(io, evs, r) → EventsAnswered(evs) → LastExitIs(evs, exit_code) →
+        Exists<ReadResult>(λ a => Exists<List<LinuxEvent>>(λ rest =>
+            (evs = Cons(CallEvent(ReadCmd(fd, max), a), rest)) ∧
+            (ReadCmd(fd, max).Answers(a) ∧
+             (EventsAnswered(rest) ∧
+              (LastExitIs(rest, exit_code) ∧
+               Exists<List<BitVec(8)>>(λ junk => LinuxLeaves(ReadCmd(fd, max), a, junk) ∧
+                   Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                       Exists<MachineState<M>>(λ r_next =>
+                           SameDefinedState<M>(linux_answered(io, at, ReadCmd(fd, max), a, junk, rcx, r11), r_next) ∧
+                           LinuxRun(io, rest, r_next)))))))))) {
+        Nil => λ bad _ _ => false_elim(bad),
+        Cons(ev, rest) => λ ran ha hl => {
+            let r_at = ran.witness;
+            have same_at: SameDefinedState<M>(at, r_at) =
+                linux_steps_meet(io, 0, ran.proof.left.witness, at, r, at, r_at, same, refl, ran.proof.left.proof, sys, ran.proof.right.left);
+            (match ev as λ e => RunAt(io, e, rest, r_at) → EventsAnswered(Cons(e, rest)) → LastExitIs(Cons(e, rest), exit_code) →
+                Exists<ReadResult>(λ a => Exists<List<LinuxEvent>>(λ rest2 =>
+                    (Cons(e, rest) = Cons(CallEvent(ReadCmd(fd, max), a), rest2)) ∧
+                    (ReadCmd(fd, max).Answers(a) ∧
+                     (EventsAnswered(rest2) ∧
+                      (LastExitIs(rest2, exit_code) ∧
+                       Exists<List<BitVec(8)>>(λ junk => LinuxLeaves(ReadCmd(fd, max), a, junk) ∧
+                           Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                               Exists<MachineState<M>>(λ r_next =>
+                                   SameDefinedState<M>(linux_answered(io, at, ReadCmd(fd, max), a, junk, rcx, r11), r_next) ∧
+                                   LinuxRun(io, rest2, r_next)))))))))) {
+                ExitEvent(st) => λ ra _ _ => false_elim(exits_not_asks(io, r_at, at, sym(same_at), st, ReadCmd(fd, max), ra.left, asks)),
+                CallEvent(c, a) => λ ra ha1 hl1 => {
+                    have ceq: (c = ReadCmd(fd, max)) = sym(asks_meet(io, at, r_at, same_at, ReadCmd(fd, max), c, asks, ra.left));
+                    let tr: (d: LinuxCmd<Nat>) → (b: d.Resp()) → (d = ReadCmd(fd, max)) →
+                        d.Answers(b) → LinuxResumed(io, r_at, d, b, LinuxRun(io, rest)) →
+                        Exists<ReadResult>(λ a2 => Exists<List<LinuxEvent>>(λ rest2 =>
+                            (Cons(CallEvent(d, b), rest) = Cons(CallEvent(ReadCmd(fd, max), a2), rest2)) ∧
+                            (ReadCmd(fd, max).Answers(a2) ∧
+                             (EventsAnswered(rest2) ∧
+                              (LastExitIs(rest2, exit_code) ∧
+                               Exists<List<BitVec(8)>>(λ junk => LinuxLeaves(ReadCmd(fd, max), a2, junk) ∧
+                                   Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                                       Exists<MachineState<M>>(λ r_next =>
+                                           SameDefinedState<M>(linux_answered(io, at, ReadCmd(fd, max), a2, junk, rcx, r11), r_next) ∧
+                                           LinuxRun(io, rest2, r_next)))))))))) =
+                        λ d b eqd => j(sym(eqd), λ cmd _ => (resp: cmd.Resp()) → cmd.Answers(resp) →
+                            LinuxResumed(io, r_at, cmd, resp, LinuxRun(io, rest)) →
+                            Exists<ReadResult>(λ a2 => Exists<List<LinuxEvent>>(λ rest2 =>
+                                (Cons(CallEvent(cmd, resp), rest) = Cons(CallEvent(ReadCmd(fd, max), a2), rest2)) ∧
+                                (ReadCmd(fd, max).Answers(a2) ∧
+                                 (EventsAnswered(rest2) ∧
+                                  (LastExitIs(rest2, exit_code) ∧
+                                   Exists<List<BitVec(8)>>(λ junk => LinuxLeaves(ReadCmd(fd, max), a2, junk) ∧
+                                       Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                                           Exists<MachineState<M>>(λ r_next =>
+                                               SameDefinedState<M>(linux_answered(io, at, ReadCmd(fd, max), a2, junk, rcx, r11), r_next) ∧
+                                               LinuxRun(io, rest2, r_next)))))))))),
+                            λ resp h_ans h_res => {
+                                let junk = h_res.witness;
+                                let rcx = h_res.proof.right.witness;
+                                let r11 = h_res.proof.right.proof.witness;
+                                let r_next = linux_answered(io, r_at, ReadCmd(fd, max), resp, junk, rcx, r11);
+                                Exists(resp, Exists(rest, ⟨refl, ⟨h_ans, ⟨ha1.right, ⟨hl1,
+                                    Exists(junk, ⟨h_res.proof.left, Exists(rcx, Exists(r11, Exists(r_next,
+                                        ⟨linux_answered_respects(io, ReadCmd(fd, max), resp, junk, rcx, r11, at, r_at, same_at),
+                                         h_res.proof.right.proof.proof⟩)))⟩)⟩⟩⟩⟩))
+                            })(b);
+                    tr(c, a, ceq, ha1.left, ra.right)
+                },
+            })(ran.proof.right.right, ha, hl)
+        },
+    })(run, hans, hlast)
+}
+
+theorem linux_run_at_write<M>(io: LinuxIo<M>, events: List<LinuxEvent>, at, r: MachineState<M>,
+    fd, exit_code: BitVec(64), bytes: List<BitVec(8)>,
+    same: SameDefinedState<M>(at, r),
+    sys: LinuxSyscallAt(io, at),
+    asks: LinuxAsks(io, at, WriteCmd(fd, bytes)),
+    run: LinuxRun(io, events, r),
+    hans: EventsAnswered(events),
+    hlast: LastExitIs(events, exit_code)):
+    Exists<WriteResult>(λ a => Exists<List<LinuxEvent>>(λ rest =>
+        (events = Cons(CallEvent(WriteCmd(fd, bytes), a), rest)) ∧
+        (WriteCmd(fd, bytes).Answers(a) ∧
+         (EventsAnswered(rest) ∧
+          (LastExitIs(rest, exit_code) ∧
+           Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+               Exists<MachineState<M>>(λ r_next =>
+                   SameDefinedState<M>(linux_answered(io, at, WriteCmd(fd, bytes), a, Nil, rcx, r11), r_next) ∧
+                   LinuxRun(io, rest, r_next))))))))) {
+    (match events as λ evs => LinuxRun(io, evs, r) → EventsAnswered(evs) → LastExitIs(evs, exit_code) →
+        Exists<WriteResult>(λ a => Exists<List<LinuxEvent>>(λ rest =>
+            (evs = Cons(CallEvent(WriteCmd(fd, bytes), a), rest)) ∧
+            (WriteCmd(fd, bytes).Answers(a) ∧
+             (EventsAnswered(rest) ∧
+              (LastExitIs(rest, exit_code) ∧
+               Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                   Exists<MachineState<M>>(λ r_next =>
+                       SameDefinedState<M>(linux_answered(io, at, WriteCmd(fd, bytes), a, Nil, rcx, r11), r_next) ∧
+                       LinuxRun(io, rest, r_next))))))))) {
+        Nil => λ bad _ _ => false_elim(bad),
+        Cons(ev, rest) => λ ran ha hl => {
+            let r_at = ran.witness;
+            have same_at: SameDefinedState<M>(at, r_at) =
+                linux_steps_meet(io, 0, ran.proof.left.witness, at, r, at, r_at, same, refl, ran.proof.left.proof, sys, ran.proof.right.left);
+            (match ev as λ e => RunAt(io, e, rest, r_at) → EventsAnswered(Cons(e, rest)) → LastExitIs(Cons(e, rest), exit_code) →
+                Exists<WriteResult>(λ a => Exists<List<LinuxEvent>>(λ rest2 =>
+                    (Cons(e, rest) = Cons(CallEvent(WriteCmd(fd, bytes), a), rest2)) ∧
+                    (WriteCmd(fd, bytes).Answers(a) ∧
+                     (EventsAnswered(rest2) ∧
+                      (LastExitIs(rest2, exit_code) ∧
+                       Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                           Exists<MachineState<M>>(λ r_next =>
+                               SameDefinedState<M>(linux_answered(io, at, WriteCmd(fd, bytes), a, Nil, rcx, r11), r_next) ∧
+                               LinuxRun(io, rest2, r_next))))))))) {
+                ExitEvent(st) => λ ra _ _ => false_elim(exits_not_asks(io, r_at, at, sym(same_at), st, WriteCmd(fd, bytes), ra.left, asks)),
+                CallEvent(c, a) => λ ra ha1 hl1 => {
+                    have ceq: (c = WriteCmd(fd, bytes)) = sym(asks_meet(io, at, r_at, same_at, WriteCmd(fd, bytes), c, asks, ra.left));
+                    let tr: (d: LinuxCmd<Nat>) → (b: d.Resp()) → (d = WriteCmd(fd, bytes)) →
+                        d.Answers(b) → LinuxResumed(io, r_at, d, b, LinuxRun(io, rest)) →
+                        Exists<WriteResult>(λ a2 => Exists<List<LinuxEvent>>(λ rest2 =>
+                            (Cons(CallEvent(d, b), rest) = Cons(CallEvent(WriteCmd(fd, bytes), a2), rest2)) ∧
+                            (WriteCmd(fd, bytes).Answers(a2) ∧
+                             (EventsAnswered(rest2) ∧
+                              (LastExitIs(rest2, exit_code) ∧
+                               Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                                   Exists<MachineState<M>>(λ r_next =>
+                                       SameDefinedState<M>(linux_answered(io, at, WriteCmd(fd, bytes), a2, Nil, rcx, r11), r_next) ∧
+                                       LinuxRun(io, rest2, r_next))))))))) =
+                        λ d b eqd => j(sym(eqd), λ cmd _ => (resp: cmd.Resp()) → cmd.Answers(resp) →
+                            LinuxResumed(io, r_at, cmd, resp, LinuxRun(io, rest)) →
+                            Exists<WriteResult>(λ a2 => Exists<List<LinuxEvent>>(λ rest2 =>
+                                (Cons(CallEvent(cmd, resp), rest) = Cons(CallEvent(WriteCmd(fd, bytes), a2), rest2)) ∧
+                                (WriteCmd(fd, bytes).Answers(a2) ∧
+                                 (EventsAnswered(rest2) ∧
+                                  (LastExitIs(rest2, exit_code) ∧
+                                   Exists<BitVec(64)>(λ rcx => Exists<BitVec(64)>(λ r11 =>
+                                       Exists<MachineState<M>>(λ r_next =>
+                                           SameDefinedState<M>(linux_answered(io, at, WriteCmd(fd, bytes), a2, Nil, rcx, r11), r_next) ∧
+                                           LinuxRun(io, rest2, r_next))))))))),
+                            λ resp h_ans h_res => {
+                                let junk = h_res.witness;
+                                have hjunk: (junk = Nil) = h_res.proof.left;
+                                let rcx = h_res.proof.right.witness;
+                                let r11 = h_res.proof.right.proof.witness;
+                                let r_next = linux_answered(io, r_at, WriteCmd(fd, bytes), resp, Nil, rcx, r11);
+                                Exists(resp, Exists(rest, ⟨refl, ⟨h_ans, ⟨ha1.right, ⟨hl1,
+                                    Exists(rcx, Exists(r11, Exists(r_next,
+                                        ⟨linux_answered_respects(io, WriteCmd(fd, bytes), resp, Nil, rcx, r11, at, r_at, same_at),
+                                         j(hjunk, λ j0 _ => LinuxRun(io, rest, linux_answered(io, r_at, WriteCmd(fd, bytes), resp, j0, rcx, r11)),
+                                             h_res.proof.right.proof.proof)⟩)))⟩⟩⟩⟩))
+                            })(b);
+                    tr(c, a, ceq, ha1.left, ra.right)
+                },
+            })(ran.proof.right.right, ha, hl)
+        },
+    })(run, hans, hlast)
+}
+
+theorem received_from_read_fd0(max: Nat, bs: List<BitVec(8)>, rest: List<LinuxEvent>):
+    received_from(BitVec::ofNat(0, n := 64), Cons(CallEvent(ReadCmd(BitVec::ofNat(0, n := 64), max), ReadBytes(bs)), rest)) =
+    bs ++ received_from(BitVec::ofNat(0, n := 64), rest) {
+    refl
+}
+
+theorem received_from_write_fd1(bs: List<BitVec(8)>, a: WriteResult, rest: List<LinuxEvent>):
+    received_from(BitVec::ofNat(0, n := 64), Cons(CallEvent(WriteCmd(BitVec::ofNat(1, n := 64), bs), a), rest)) =
+    received_from(BitVec::ofNat(0, n := 64), rest) {
+    refl
+}
+
+theorem received_from_exit(code: BitVec(64)):
+    received_from(BitVec::ofNat(0, n := 64), [ExitEvent(code)]) = Nil {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 3. `K05ElfAddrEqs` & Extended 512 MiB BSS Layout (Zero-Fuel K0 Algebra)
+
+fn bss_hdr_nat() → Nat { 5 * bss_p20() }
+fn bss_stdin_nat() → Nat { 432 * bss_p20() }
+fn bss_stdin_cap() → Nat { 64 * bss_p20() }
+fn bss_meta_nat() → Nat { 496 * bss_p20() + 384 }
+fn bss_fuel_nat() → Nat { (20 * 1000) * 1000 }
+fn bss_vb0() → Nat { Nat::pow(2, 50) }
+
+// The 14 base address/capacity equalities connecting `k0_5_elf.hthr`'s factored
+// constants (`elf_*`) to `k0_5_elf_sound.hthr`'s `bss_*` constants (all `refl` in O(1) K0 fuel).
+record K05ElfAddrEqs {
+    eq_hdr: elf_hdr() = bss_hdr_nat(),
+    eq_stdin: elf_stdin() = bss_stdin_nat(),
+    eq_stdin_cap: elf_stdin_cap() = bss_stdin_cap(),
+    eq_ctx: elf_ctx() = bss_ctx_nat(),
+    eq_lctx: elf_lctx() = bss_lctx_nat(),
+    eq_bodies: elf_decl_bodies() = bss_decl_bodies_nat(),
+    eq_tys: elf_decl_tys() = bss_decl_tys_nat(),
+    eq_decls_in: elf_decls_in() = bss_decls_in_nat(),
+    eq_visited: elf_visited() = bss_visited_nat(),
+    eq_work: elf_work() = bss_work_nat(),
+    eq_arena_cap: elf_arena_cap() = bss_arena_cap(),
+    eq_decl_cap: elf_decl_cap() = bss_decl_cap(),
+    eq_work_cap: elf_work_cap() = bss_work_cap(),
+    eq_fuel: elf_fuel() = bss_fuel_nat(),
+}
+
+theorem k0_5_elf_addr_eqs_refl(): K05ElfAddrEqs {
+    K05ElfAddrEqs(
+        eq_hdr := refl, eq_stdin := refl, eq_stdin_cap := refl,
+        eq_ctx := refl, eq_lctx := refl, eq_bodies := refl,
+        eq_tys := refl, eq_decls_in := refl, eq_visited := refl,
+        eq_work := refl, eq_arena_cap := refl, eq_decl_cap := refl,
+        eq_work_cap := refl, eq_fuel := refl,
+    )
+}
+
+theorem eqs_arena(eqs: K05ElfAddrEqs): elf_arena() = bss_arena_nat() { refl }
+theorem eqs_summary(eqs: K05ElfAddrEqs): elf_summary() = bss_summary_nat() { refl }
+theorem eqs_meta(eqs: K05ElfAddrEqs): elf_meta() = bss_meta_nat() { refl }
+
+theorem eqs_wb_off(base, target, j: Nat, hb: base = target):
+    BitVec::ofNat(base + 8 * j, n := 64) = WordBufAddr(BitVec::ofNat(target, n := 64), j) {
+    trans(cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(x + 8 * j, n := 64), hb),
+        sym(BitVec::ofNat_add(64, target, 8 * j)))
+}
+
+// Tight O(1) proof that `arena_end = (5 * 2^20 + 40) + 64 * 6,900,000 <= 432 * 2^20 = stdin_buf`.
+theorem bss_arena_le_stdin(): bss_arena_nat() + 64 * bss_arena_cap() <= bss_stdin_nat() {
+    have h69: (69 * 100: Nat) <= 27 * 256 = trivial;
+    have h125: (27 * 125: Nat) <= 423 * 8 = trivial;
+    have h1000: (27 * 1000: Nat) <= 423 * 64 = {
+        have h1: (27 * 125) * 8 <= (423 * 8) * 8 = Nat::mul_le_mono_r(8, 27 * 125, 423 * 8, h125);
+        j(Nat::mul_assoc(27, 125, 8), λ x _ => x <= 423 * 64,
+            j(Nat::mul_assoc(423, 8, 8), λ y _ => (27 * 125) * 8 <= y, h1))
+    };
+    have h_cap: bss_arena_cap() <= 423 * (64 * 256) = {
+        have h1: (69 * 100) * 1000 <= (27 * 256) * 1000 = Nat::mul_le_mono_r(1000, 69 * 100, 27 * 256, h69);
+        have h2: ((27 * 256) * 1000 = 256 * (27 * 1000)) =
+            trans(Nat::mul_assoc(27, 256, 1000),
+                trans(cong_fn<Nat, Nat>(λ x => 27 * x, Nat::mul_comm(256, 1000)),
+                    trans(sym(Nat::mul_assoc(27, 1000, 256)), Nat::mul_comm(27 * 1000, 256))));
+        have h3: 256 * (27 * 1000) <= 256 * (423 * 64) = Nat::mul_le_mono_l(256, 27 * 1000, 423 * 64, h1000);
+        have h4: (256 * (423 * 64) = 423 * (64 * 256)) =
+            trans(Nat::mul_comm(256, 423 * 64),
+                trans(Nat::mul_assoc(423, 64, 256), refl));
+        Nat::le_trans(bss_arena_cap(), (27 * 256) * 1000, 423 * (64 * 256), h1,
+            j(sym(h2), λ x _ => x <= 423 * (64 * 256), j(h4, λ y _ => 256 * (27 * 1000) <= y, h3)))
+    };
+    have h64_p20: (64 * (64 * 256) = bss_p20()) = {
+        have hp6: (Nat::pow(2, 6) = 64) = refl;
+        have hp8: (Nat::pow(2, 8) = 256) = refl;
+        have h14: (Nat::pow(2, 6) * Nat::pow(2, 8) = Nat::pow(2, 14)) = sym(Nat::pow_add(2, 6, 8));
+        have h20: (Nat::pow(2, 6) * Nat::pow(2, 14) = bss_p20()) = sym(Nat::pow_add(2, 6, 14));
+        trans(cong_fn<Nat, Nat>(λ x => x * (64 * 256), sym(hp6)),
+        trans(cong_fn<Nat, Nat>(λ y => Nat::pow(2, 6) * y,
+                trans(cong_fn<Nat, Nat>(λ a => a * 256, sym(hp6)),
+                trans(cong_fn<Nat, Nat>(λ b => Nat::pow(2, 6) * b, sym(hp8)), h14))),
+            h20))
+    };
+    have hsz: 64 * bss_arena_cap() <= 423 * bss_p20() = {
+        have h1: 64 * bss_arena_cap() <= 64 * (423 * (64 * 256)) =
+            Nat::mul_le_mono_l(64, bss_arena_cap(), 423 * (64 * 256), h_cap);
+        have h2: (64 * (423 * (64 * 256)) = 423 * bss_p20()) =
+            trans(sym(Nat::mul_assoc(64, 423, 64 * 256)),
+            trans(cong_fn<Nat, Nat>(λ x => x * (64 * 256), Nat::mul_comm(64, 423)),
+            trans(Nat::mul_assoc(423, 64, 64 * 256),
+                cong_fn<Nat, Nat>(λ y => 423 * y, h64_p20))));
+        j(h2, λ y _ => 64 * bss_arena_cap() <= y, h1)
+    };
+    have h40: 40 <= bss_p20() = Nat::le_trans(40, bss_p12(), bss_p20(),
+        j(sym(bss_p12_eq()), λ x _ => 40 <= x, trivial), Nat::pow_le_pow_add(2, 12, trivial, 8));
+    have h5a: bss_arena_nat() <= 6 * bss_p20() = {
+        have h1p: (bss_p20() = 1 * bss_p20()) = sym(Nat::mul_left_one(bss_p20()));
+        j(sym(bss_mul_add_r(5, 1, bss_p20())), λ y _ => bss_arena_nat() <= y,
+            Nat::add_le_mono_l(5 * bss_p20(), 40, 1 * bss_p20(), j(h1p, λ z _ => 40 <= z, h40)))
+    };
+    have h429: (6 * bss_p20() + 423 * bss_p20() = 429 * bss_p20()) = sym(bss_mul_add_r(6, 423, bss_p20()));
+    Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 429 * bss_p20(), bss_stdin_nat(),
+        j(h429, λ y _ => bss_arena_nat() + 64 * bss_arena_cap() <= y,
+            Nat::add_le_mono(bss_arena_nat(), 6 * bss_p20(), 64 * bss_arena_cap(), 423 * bss_p20(), h5a, hsz)),
+        Nat::mul_le_mono_r(bss_p20(), 429, 432, trivial))
+}
+
+theorem bss_stdin_end_eq_ctx(): bss_stdin_nat() + bss_stdin_cap() = bss_ctx_nat() {
+    sym(bss_mul_add_r(432, 64, bss_p20()))
+}
+
+theorem bss_hdr_le_arena(): bss_hdr_nat() + 40 <= bss_arena_nat() { Nat::le_refl(bss_arena_nat()) }
+
+theorem bss_summary_le_meta(): bss_summary_nat() + 40 <= bss_meta_nat() {
+    j(sym(Nat::add_assoc(496 * bss_p20(), 256, 40)), λ x _ => x <= bss_meta_nat(),
+        Nat::add_le_mono_l(496 * bss_p20(), 256 + 40, 384, trivial))
+}
+
+theorem bss_meta_le_lctx(): bss_meta_nat() + 48 <= bss_lctx_nat() {
+    have h432: 384 + 48 <= bss_p12() = j(sym(bss_p12_eq()), λ x _ => 384 + 48 <= x, trivial);
+    j(sym(Nat::add_assoc(496 * bss_p20(), 384, 48)), λ x _ => x <= bss_lctx_nat(),
+        Nat::add_le_mono_l(496 * bss_p20(), 384 + 48, bss_p12(), h432))
+}
+
+theorem bss_t_hdr(): BitVec::ofNat(bss_hdr_nat(), n := 64).toNat() = bss_hdr_nat() {
+    bss_to_n(bss_hdr_nat(), Nat::mul_le_mono_r(bss_p20(), 5, 517, trivial))
+}
+theorem bss_t_stdin(): BitVec::ofNat(bss_stdin_nat(), n := 64).toNat() = bss_stdin_nat() {
+    bss_to_n(bss_stdin_nat(), Nat::mul_le_mono_r(bss_p20(), 432, 517, trivial))
+}
+theorem bss_t_meta(): BitVec::ofNat(bss_meta_nat(), n := 64).toNat() = bss_meta_nat() {
+    bss_to_n(bss_meta_nat(), Nat::le_trans(bss_meta_nat(), bss_lctx_nat(), 517 * bss_p20(),
+        bss_step(bss_meta_nat(), 48, bss_lctx_nat(), bss_meta_le_lctx()),
+        Nat::le_trans(bss_lctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l38(), bss_l8h())))
+}
+
+theorem bss_hdr_wb<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))):
+    WordBuf<M>(site, stack, BitVec::ofNat(bss_hdr_nat(), n := 64), 5) {
+    bss_mk_wb(site, stack, h_stk, h_cod, bss_hdr_nat(), 5, bss_t_hdr(), Nat::le_refl(5 * bss_p20()),
+        Nat::le_trans(bss_hdr_nat() + 40, bss_ctx_nat(), 517 * bss_p20(), bss_l01(),
+            Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l18(), bss_l8h())))
+}
+
+theorem bss_meta_wb<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))):
+    WordBuf<M>(site, stack, BitVec::ofNat(bss_meta_nat(), n := 64), 6) {
+    bss_mk_wb(site, stack, h_stk, h_cod, bss_meta_nat(), 6, bss_t_meta(),
+        Nat::le_trans(5 * bss_p20(), bss_ctx_nat(), bss_meta_nat(), bss_lo1(), Nat::le_add_l(496 * bss_p20(), 384)),
+        Nat::le_trans(bss_meta_nat() + 48, bss_lctx_nat(), 517 * bss_p20(), bss_meta_le_lctx(),
+            Nat::le_trans(bss_lctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l38(), bss_l8h())))
+}
+
+// Arithmetic bounds for `EnvStatic` with `vb0 = 2^50` and `fuel = 20,000,000` (O(1) K0 fuel).
+theorem bss_vb0_ge4(): 4 <= bss_vb0() {
+    have hp2: (Nat::pow(2, 2) = 4) = refl;
+    j(hp2, λ x _ => x <= bss_vb0(), Nat::pow_le_pow_add(2, 2, trivial, 48))
+}
+
+theorem bss_vb0_lt64(): bss_vb0() < Nat::pow(2, 64) {
+    have h1: bss_vb0() + 1 <= Nat::pow(2, 51) =
+        j(sym(Nat::pow_two_succ_add(50)), λ y _ => bss_vb0() + 1 <= y,
+            Nat::add_le_mono_l(bss_vb0(), 1, bss_vb0(), Nat::one_le_pow(2, 50, trivial)));
+    Nat::le_trans(bss_vb0() + 1, Nat::pow(2, 51), Nat::pow(2, 64), h1, Nat::pow_le_pow_add(2, 51, trivial, 13))
+}
+
+theorem bss_env_vb_fuel_lt64():
+    bss_vb0() + (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()) < Nat::pow(2, 64) {
+    // 1. `bss_lctx_cap() + 5 = 2 * 2^12 + 5 <= 2^14`.
+    have hlctx14: bss_lctx_cap() + 5 <= Nat::pow(2, 14) = {
+        have h12: (2 * bss_p12() = Nat::pow(2, 13)) =
+            trans(Nat::mul_comm(2, bss_p12()),
+                trans(cong_fn<Nat, Nat>(λ x => x + bss_p12(), Nat::add_left_zero(bss_p12())),
+                    sym(Nat::pow_two_succ_add(12))));
+        have h5: 5 <= Nat::pow(2, 13) =
+            Nat::le_trans(5, bss_p12(), Nat::pow(2, 13), j(sym(bss_p12_eq()), λ x _ => 5 <= x, trivial),
+                Nat::pow_le_pow_add(2, 12, trivial, 1));
+        j(sym(h12), λ a _ => a + 5 <= Nat::pow(2, 14),
+            j(sym(Nat::pow_two_succ_add(13)), λ y _ => Nat::pow(2, 13) + 5 <= y,
+                Nat::add_le_mono_l(Nat::pow(2, 13), 5, Nat::pow(2, 13), h5)))
+    };
+    // 2. `64 * ((20 * 1000) * 1000) <= 2^31`.
+    have hfuel31: 64 * bss_fuel_nat() <= Nat::pow(2, 31) = {
+        have h20: 20 <= Nat::pow(2, 5) = trivial;
+        have h10: 1000 <= Nat::pow(2, 10) = bss_1000_le_p10();
+        have h15: 20 * 1000 <= Nat::pow(2, 15) =
+            j(sym(Nat::pow_add(2, 5, 10)), λ y _ => 20 * 1000 <= y,
+                Nat::le_trans(20 * 1000, Nat::pow(2, 5) * 1000, Nat::pow(2, 5) * Nat::pow(2, 10),
+                    Nat::mul_le_mono_r(1000, 20, Nat::pow(2, 5), h20),
+                    Nat::mul_le_mono_l(Nat::pow(2, 5), 1000, Nat::pow(2, 10), h10)));
+        have h25: bss_fuel_nat() <= Nat::pow(2, 25) =
+            j(sym(Nat::pow_add(2, 15, 10)), λ y _ => bss_fuel_nat() <= y,
+                Nat::le_trans((20 * 1000) * 1000, Nat::pow(2, 15) * 1000, Nat::pow(2, 15) * Nat::pow(2, 10),
+                    Nat::mul_le_mono_r(1000, 20 * 1000, Nat::pow(2, 15), h15),
+                    Nat::mul_le_mono_l(Nat::pow(2, 15), 1000, Nat::pow(2, 10), h10)));
+        have hp6: (Nat::pow(2, 6) = 64) = refl;
+        j(sym(Nat::pow_add(2, 6, 25)), λ y _ => 64 * bss_fuel_nat() <= y,
+            j(hp6, λ a _ => a * bss_fuel_nat() <= Nat::pow(2, 6) * Nat::pow(2, 25),
+                Nat::mul_le_mono_l(Nat::pow(2, 6), bss_fuel_nat(), Nat::pow(2, 25), h25)))
+    };
+    // 3. Product <= 2^45 <= 2^50, sum <= 2^51 < 2^64.
+    have hprod45: (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()) <= Nat::pow(2, 45) =
+        j(sym(Nat::pow_add(2, 14, 31)), λ y _ => (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()) <= y,
+            Nat::le_trans((bss_lctx_cap() + 5) * (64 * bss_fuel_nat()), Nat::pow(2, 14) * (64 * bss_fuel_nat()),
+                Nat::pow(2, 14) * Nat::pow(2, 31),
+                Nat::mul_le_mono_r(64 * bss_fuel_nat(), bss_lctx_cap() + 5, Nat::pow(2, 14), hlctx14),
+                Nat::mul_le_mono_l(Nat::pow(2, 14), 64 * bss_fuel_nat(), Nat::pow(2, 31), hfuel31)));
+    have hprod50: (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()) <= bss_vb0() =
+        Nat::le_trans((bss_lctx_cap() + 5) * (64 * bss_fuel_nat()), Nat::pow(2, 45), bss_vb0(),
+            hprod45, Nat::pow_le_pow_add(2, 45, trivial, 5));
+    have hsum51: bss_vb0() + (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()) <= Nat::pow(2, 51) =
+        j(sym(Nat::pow_two_succ_add(50)), λ y _ => bss_vb0() + (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()) <= y,
+            Nat::add_le_mono_l(bss_vb0(), (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()), bss_vb0(), hprod50));
+    have h51_64: Nat::pow(2, 51) + 1 <= Nat::pow(2, 64) =
+        Nat::le_trans(Nat::pow(2, 51) + 1, Nat::pow(2, 52), Nat::pow(2, 64),
+            j(sym(Nat::pow_two_succ_add(51)), λ y _ => Nat::pow(2, 51) + 1 <= y,
+                Nat::add_le_mono_l(Nat::pow(2, 51), 1, Nat::pow(2, 51), Nat::one_le_pow(2, 51, trivial))),
+            Nat::pow_le_pow_add(2, 52, trivial, 12));
+    Nat::le_trans((bss_vb0() + (bss_lctx_cap() + 5) * (64 * bss_fuel_nat())) + 1,
+        Nat::pow(2, 51) + 1, Nat::pow(2, 64),
+        Nat::add_le_mono_r(1, bss_vb0() + (bss_lctx_cap() + 5) * (64 * bss_fuel_nat()), Nat::pow(2, 51), hsum51),
+        h51_64)
+}
+
+// Initial 512 MiB ELF64 BSS contract (`[0x500000, 0x20500000)` readable & writable,
+// disjoint from the process stack and code segment).
+record BssInitial<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64), m0: M) {
+    h_stk_bss: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_code_bss: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), origin.toNat(), prog_len(k0_5_elf_prog())),
+    bss_writable: io.writable(m0, BitVec::ofNat(bss_hdr_nat(), n := 64), 512 * bss_p20()),
+    bss_readable: (off: Nat) → off < 512 * bss_p20() →
+        Exists<BitVec(8)>(λ b => io.data.read(m0, BitVec::ofNat(bss_hdr_nat() + off, n := 64)) = Some(b)),
+}
+
+theorem nat_add_le_cancel_l(k: Nat): (a, b: Nat) → k + a <= k + b → a <= b {
+    match k {
+        Zero => λ a b h => j(Nat::add_left_zero(a), λ x _ => x <= b, j(Nat::add_left_zero(b), λ y _ => (0: Nat) + a <= y, h)),
+        Succ(k1) => λ a b h => nat_add_le_cancel_l(k1, a, b,
+            j(Nat::add_succ_left(k1, a), λ x _ => x <= Succ(k1 + b),
+                j(Nat::add_succ_left(k1, b), λ y _ => Succ(k1) + a <= y, h))),
+    }
+}
+
+theorem bss_span_writable<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64),
+    laws: LinuxByteStoreLaws<M>(io, stack, origin, k0_5_elf_prog()),
+    m: M, a, len: Nat,
+    hwr: io.writable(m, BitVec::ofNat(bss_hdr_nat(), n := 64), 512 * bss_p20()),
+    hlo: 5 * bss_p20() <= a,
+    hhi: a + len <= 517 * bss_p20()):
+    io.writable(m, BitVec::ofNat(a, n := 64), len) {
+    let off = a - 5 * bss_p20();
+    have h_eq_a: (5 * bss_p20() + off = a) = trans(Nat::add_comm(5 * bss_p20(), off), Nat::sub_add_cancel(5 * bss_p20(), a, hlo));
+    have h_off_le: off + len <= 512 * bss_p20() = {
+        have hsum: 5 * bss_p20() + (off + len) <= 5 * bss_p20() + 512 * bss_p20() =
+            j(sym(bss_eq_hi()), λ y _ => 5 * bss_p20() + (off + len) <= y,
+                j(Nat::add_assoc(5 * bss_p20(), off, len), λ z _ => z <= 517 * bss_p20(),
+                    j(sym(h_eq_a), λ x _ => x + len <= 517 * bss_p20(), hhi)));
+        nat_add_le_cancel_l(5 * bss_p20(), off + len, 512 * bss_p20(), hsum)
+    };
+    have h_user: BitVec::ofNat(bss_hdr_nat(), n := 64).toNat() + 512 * bss_p20() <= Nat::pow(2, 47) =
+        j(sym(bss_t_hdr()), λ x _ => x + 512 * bss_p20() <= Nat::pow(2, 47),
+            j(sym(bss_eq_hi()), λ y _ => y <= Nat::pow(2, 47), bss_le_pow30_user(517 * bss_p20(), bss_517_le_pow30())));
+    have hsub = laws.writable_sub(m, BitVec::ofNat(bss_hdr_nat(), n := 64), off, len, 512 * bss_p20(), h_user, h_off_le, hwr);
+    have hsub2: io.writable(m, BitVec::ofNat(BitVec::ofNat(bss_hdr_nat(), n := 64).toNat() + off, n := 64), len) =
+        j(bitvec_nat::word_of_nat_eq_ofNat(64, BitVec::ofNat(bss_hdr_nat(), n := 64).toNat() + off),
+            λ v _ => io.writable(m, v, len), hsub);
+    j(trans(cong_fn<Nat, Nat>(λ x => x + off, bss_t_hdr()), h_eq_a),
+        λ u _ => io.writable(m, BitVec::ofNat(u, n := 64), len), hsub2)
+}
+
+theorem writes_sym<M>({a, b: ByteWrites<M>}, eq: a = b): b = a {
+    j(eq, λ x _ => x = a, refl)
+}
+
+theorem bss_wb_writable<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64),
+    laws: LinuxByteStoreLaws<M>(io, stack, origin, k0_5_elf_prog()),
+    m: M, a, cap: Nat,
+    hwr: io.writable(m, BitVec::ofNat(bss_hdr_nat(), n := 64), 512 * bss_p20()),
+    hlo: 5 * bss_p20() <= a,
+    hhi: a + 8 * cap <= 517 * bss_p20()):
+    WordBufWritable(stack, m, BitVec::ofNat(a, n := 64), cap) {
+    λ idx hidx => {
+        have h_lo_i: 5 * bss_p20() <= a + 8 * idx = Nat::le_trans(5 * bss_p20(), a, a + 8 * idx, hlo, Nat::le_add_l(a, 8 * idx));
+        have h_hi_i: (a + 8 * idx) + 8 <= 517 * bss_p20() =
+            Nat::le_trans((a + 8 * idx) + 8, a + 8 * cap, 517 * bss_p20(),
+                j(sym(Nat::add_assoc(a, 8 * idx, 8)), λ x _ => x <= a + 8 * cap,
+                    Nat::add_le_mono_l(a, 8 * idx + 8, 8 * cap,
+                        j(Nat::mul_add_distr(8, idx, 1), λ y _ => y <= 8 * cap, Nat::mul_le_mono_l(8, idx + 1, cap, hidx)))), hhi);
+        have hw1: io.writable(m, BitVec::ofNat(a + 8 * idx, n := 64), 8) =
+            bss_span_writable(io, stack, origin, laws, m, a + 8 * idx, 8, hwr, h_lo_i, h_hi_i);
+        j(writes_sym(laws.writes_eq), λ w _ => w.writable(m, WordBufAddr(BitVec::ofNat(a, n := 64), idx), 8),
+            j(sym(BitVec::ofNat_add(64, a, 8 * idx)), λ addr _ => io.writable(m, addr, 8), hw1))
+    }
+}
+
+theorem bss_arena_writable<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64),
+    laws: LinuxByteStoreLaws<M>(io, stack, origin, k0_5_elf_prog()),
+    m: M, cap: Nat,
+    hwr: io.writable(m, BitVec::ofNat(bss_hdr_nat(), n := 64), 512 * bss_p20()),
+    hcap: cap <= bss_arena_cap()):
+    ArenaWritable(stack, m, BitVec::ofNat(bss_arena_nat(), n := 64), cap) {
+    λ i hi off hoff => {
+        have h64_off: 64 * i + 8 * off + 8 <= 64 * cap = {
+            have ho8: 8 * off + 8 <= 64 =
+                j(Nat::mul_add_distr(8, off, 1), λ x _ => x <= 64, Nat::mul_le_mono_l(8, off + 1, 8, hoff));
+            have hi64: 64 * i + 64 <= 64 * cap =
+                j(Nat::mul_add_distr(64, i, 1), λ x _ => x <= 64 * cap, Nat::mul_le_mono_l(64, i + 1, cap, hi));
+            Nat::le_trans(64 * i + 8 * off + 8, 64 * i + 64, 64 * cap,
+                j(sym(Nat::add_assoc(64 * i, 8 * off, 8)), λ x _ => x <= 64 * i + 64, Nat::add_le_mono_l(64 * i, 8 * off + 8, 64, ho8)),
+                hi64)
+        };
+        have hlo: 5 * bss_p20() <= bss_arena_nat() + (64 * i + 8 * off) =
+            Nat::le_trans(5 * bss_p20(), bss_arena_nat(), bss_arena_nat() + (64 * i + 8 * off),
+                bss_lo0(), Nat::le_add_l(bss_arena_nat(), 64 * i + 8 * off));
+        have hhi: (bss_arena_nat() + (64 * i + 8 * off)) + 8 <= 517 * bss_p20() =
+            Nat::le_trans((bss_arena_nat() + (64 * i + 8 * off)) + 8, bss_arena_nat() + 64 * cap, 517 * bss_p20(),
+                j(sym(Nat::add_assoc(bss_arena_nat(), 64 * i + 8 * off, 8)), λ x _ => x <= bss_arena_nat() + 64 * cap,
+                    Nat::add_le_mono_l(bss_arena_nat(), (64 * i + 8 * off) + 8, 64 * cap, h64_off)),
+                Nat::le_trans(bss_arena_nat() + 64 * cap, bss_arena_nat() + 64 * bss_arena_cap(), 517 * bss_p20(),
+                    Nat::add_le_mono_l(bss_arena_nat(), 64 * cap, 64 * bss_arena_cap(), Nat::mul_le_mono_l(64, cap, bss_arena_cap(), hcap)),
+                    bss_hi0()));
+        have hw1 = bss_span_writable(io, stack, origin, laws, m, bss_arena_nat() + (64 * i + 8 * off), 8, hwr, hlo, hhi);
+        have eq_addr: (BitVec::ofNat(bss_arena_nat() + (64 * i + 8 * off), n := 64) = ArenaWordAddr(BitVec::ofNat(bss_arena_nat(), n := 64), i, off)) =
+            trans(sym(BitVec::ofNat_add(64, bss_arena_nat(), 64 * i + 8 * off)),
+                sym(arena_word_addr_eq_sum(BitVec::ofNat(bss_arena_nat(), n := 64), i, off)));
+        j(writes_sym(laws.writes_eq), λ w _ => w.writable(m, ArenaWordAddr(BitVec::ofNat(bss_arena_nat(), n := 64), i, off), 8),
+            j(eq_addr, λ addr _ => io.writable(m, addr, 8), hw1))
+    }
+}
+
+theorem bss_arena_ab<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))):
+    ArenaBuf<M>(site, stack, BitVec::ofNat(bss_arena_nat(), n := 64), bss_arena_cap()) {
+    ArenaBuf(
+        in_user := j(sym(bss_t0()), λ x _ => x + 64 * bss_arena_cap() <= Nat::pow(2, 47),
+            bss_le_pow30_user(bss_arena_nat() + 64 * bss_arena_cap(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 517 * bss_p20(), Nat::pow(2, 30), bss_hi0(), bss_517_le_pow30()))),
+        disj_stack := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), stack.low.toNat(), stack.size),
+            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), stack.low.toNat(), stack.size, bss_lo0(), bss_hi0(), h_stk, bss_eq_hi())),
+        disj_code := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program)),
+            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program), bss_lo0(), bss_hi0(), h_cod, bss_eq_hi())))
+}
+
+// Transparent symbolic packers mirroring `k0_5_elf_sound::bss_pack_conv_layout` /
+// `bss_pack_env_layout`, so projections reduce definitionally to abstract pointers/caps
+// without triggering unary WHNF reduction of `BitVec::ofNat(bss_*_nat())` in K0!
+fn bss_pack_conv_fn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    p0, p1, p3, p4, p5, p8: BitVec(64),
+    cap_a, cap_w, cap_d, cap_l: Nat,
+    ab0: ArenaBuf<M>(site, stack, p0, cap_a),
+    wb1: WordBuf<M>(site, stack, p1, 32),
+    wb3: WordBuf<M>(site, stack, p3, cap_l),
+    wb4: WordBuf<M>(site, stack, p4, cap_d),
+    wb5: WordBuf<M>(site, stack, p5, cap_d),
+    wb8: WordBuf<M>(site, stack, p8, cap_w),
+    h_lctx_ge: 4096 <= cap_l,
+    d_10: SpanDisjoint(p1.toNat(), 8 * 32, p0.toNat(), 64 * cap_a),
+    d_18: SpanDisjoint(p1.toNat(), 8 * 32, p8.toNat(), 8 * cap_w),
+    d_14: SpanDisjoint(p1.toNat(), 8 * 32, p4.toNat(), 8 * cap_d),
+    d_13: SpanDisjoint(p1.toNat(), 8 * 32, p3.toNat(), 8 * cap_l),
+    d_08: SpanDisjoint(p0.toNat(), 64 * cap_a, p8.toNat(), 8 * cap_w),
+    d_04: SpanDisjoint(p0.toNat(), 64 * cap_a, p4.toNat(), 8 * cap_d),
+    d_03: SpanDisjoint(p0.toNat(), 64 * cap_a, p3.toNat(), 8 * cap_l),
+    d_84: SpanDisjoint(p8.toNat(), 8 * cap_w, p4.toNat(), 8 * cap_d),
+    d_83: SpanDisjoint(p8.toNat(), 8 * cap_w, p3.toNat(), 8 * cap_l),
+    d_43: SpanDisjoint(p4.toNat(), 8 * cap_d, p3.toNat(), 8 * cap_l),
+    d_15: SpanDisjoint(p1.toNat(), 8 * 32, p5.toNat(), 8 * cap_d),
+    d_05: SpanDisjoint(p0.toNat(), 64 * cap_a, p5.toNat(), 8 * cap_d),
+    d_85: SpanDisjoint(p8.toNat(), 8 * cap_w, p5.toNat(), 8 * cap_d),
+    d_45: SpanDisjoint(p4.toNat(), 8 * cap_d, p5.toNat(), 8 * cap_d),
+    d_35: SpanDisjoint(p3.toNat(), 8 * cap_l, p5.toNat(), 8 * cap_d)) → K05ConvLayout<M>(site, stack) {
+    let core: K05CoreLayout<M>(site, stack) = K05CoreLayout(
+        ctx_ptr := p1, ctx_wb := wb1,
+        ctx_ro := λ k => if k0_nat_eqb(k, 11) { p5 } else { BitVec::ofNat(0, n := 64) },
+        arena_ptr := p0, arena_cap := cap_a, arena_ab := ab0,
+        work_ptr := p8, work_cap := cap_w, work_wb := wb8,
+        decl_bodies_ptr := p4, decl_cap := cap_d, decl_bodies_wb := wb4,
+        lctx_ptr := p3, lctx_cap := cap_l, lctx_wb := wb3,
+        disj_ctx_arena := d_10, disj_ctx_work := d_18, disj_ctx_decl := d_14, disj_ctx_lctx := d_13,
+        disj_arena_work := d_08, disj_arena_decl := d_04, disj_arena_lctx := d_03,
+        disj_work_decl := d_84, disj_work_lctx := d_83, disj_decl_lctx := d_43);
+    K05ConvLayout(
+        core := core, lctx_cap_ge := h_lctx_ge, decl_tys_ptr := p5, decl_tys_wb := wb5, ctx_ro11 := refl,
+        disj_dt := K05DeclTysDisj(
+            disj_ctx := d_15, disj_arena := d_05, disj_work := d_85, disj_bodies := d_45, disj_lctx := d_35))
+}
+
+fn bss_pack_env_fn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    p0, p1, p2, p3, p4, p5, p6, p7, p8: BitVec(64),
+    cap_a, cap_w, cap_d, cap_l, cap_v: Nat,
+    ab0: ArenaBuf<M>(site, stack, p0, cap_a),
+    wb1: WordBuf<M>(site, stack, p1, 32),
+    wb2: WordBuf<M>(site, stack, p2, 5),
+    wb3: WordBuf<M>(site, stack, p3, cap_l),
+    wb4: WordBuf<M>(site, stack, p4, cap_d),
+    wb5: WordBuf<M>(site, stack, p5, cap_d),
+    wb6: WordBuf<M>(site, stack, p6, 3 * cap_d),
+    wb7: WordBuf<M>(site, stack, p7, cap_v),
+    wb8: WordBuf<M>(site, stack, p8, cap_w),
+    h_lctx_ge: 4096 <= cap_l,
+    d_10: SpanDisjoint(p1.toNat(), 8 * 32, p0.toNat(), 64 * cap_a),
+    d_18: SpanDisjoint(p1.toNat(), 8 * 32, p8.toNat(), 8 * cap_w),
+    d_14: SpanDisjoint(p1.toNat(), 8 * 32, p4.toNat(), 8 * cap_d),
+    d_13: SpanDisjoint(p1.toNat(), 8 * 32, p3.toNat(), 8 * cap_l),
+    d_08: SpanDisjoint(p0.toNat(), 64 * cap_a, p8.toNat(), 8 * cap_w),
+    d_04: SpanDisjoint(p0.toNat(), 64 * cap_a, p4.toNat(), 8 * cap_d),
+    d_03: SpanDisjoint(p0.toNat(), 64 * cap_a, p3.toNat(), 8 * cap_l),
+    d_84: SpanDisjoint(p8.toNat(), 8 * cap_w, p4.toNat(), 8 * cap_d),
+    d_83: SpanDisjoint(p8.toNat(), 8 * cap_w, p3.toNat(), 8 * cap_l),
+    d_43: SpanDisjoint(p4.toNat(), 8 * cap_d, p3.toNat(), 8 * cap_l),
+    d_15: SpanDisjoint(p1.toNat(), 8 * 32, p5.toNat(), 8 * cap_d),
+    d_05: SpanDisjoint(p0.toNat(), 64 * cap_a, p5.toNat(), 8 * cap_d),
+    d_85: SpanDisjoint(p8.toNat(), 8 * cap_w, p5.toNat(), 8 * cap_d),
+    d_45: SpanDisjoint(p4.toNat(), 8 * cap_d, p5.toNat(), 8 * cap_d),
+    d_35: SpanDisjoint(p3.toNat(), 8 * cap_l, p5.toNat(), 8 * cap_d),
+    d_16: SpanDisjoint(p1.toNat(), 8 * 32, p6.toNat(), 8 * (3 * cap_d)),
+    d_06: SpanDisjoint(p0.toNat(), 64 * cap_a, p6.toNat(), 8 * (3 * cap_d)),
+    d_86: SpanDisjoint(p8.toNat(), 8 * cap_w, p6.toNat(), 8 * (3 * cap_d)),
+    d_46: SpanDisjoint(p4.toNat(), 8 * cap_d, p6.toNat(), 8 * (3 * cap_d)),
+    d_36: SpanDisjoint(p3.toNat(), 8 * cap_l, p6.toNat(), 8 * (3 * cap_d)),
+    d_56: SpanDisjoint(p5.toNat(), 8 * cap_d, p6.toNat(), 8 * (3 * cap_d)),
+    d_17: SpanDisjoint(p1.toNat(), 8 * 32, p7.toNat(), 8 * cap_v),
+    d_07: SpanDisjoint(p0.toNat(), 64 * cap_a, p7.toNat(), 8 * cap_v),
+    d_87: SpanDisjoint(p8.toNat(), 8 * cap_w, p7.toNat(), 8 * cap_v),
+    d_47: SpanDisjoint(p4.toNat(), 8 * cap_d, p7.toNat(), 8 * cap_v),
+    d_37: SpanDisjoint(p3.toNat(), 8 * cap_l, p7.toNat(), 8 * cap_v),
+    d_57: SpanDisjoint(p5.toNat(), 8 * cap_d, p7.toNat(), 8 * cap_v),
+    d_12: SpanDisjoint(p1.toNat(), 8 * 32, p2.toNat(), 8 * 5),
+    d_02: SpanDisjoint(p0.toNat(), 64 * cap_a, p2.toNat(), 8 * 5),
+    d_82: SpanDisjoint(p8.toNat(), 8 * cap_w, p2.toNat(), 8 * 5),
+    d_42: SpanDisjoint(p4.toNat(), 8 * cap_d, p2.toNat(), 8 * 5),
+    d_32: SpanDisjoint(p3.toNat(), 8 * cap_l, p2.toNat(), 8 * 5),
+    d_52: SpanDisjoint(p5.toNat(), 8 * cap_d, p2.toNat(), 8 * 5),
+    d_67: SpanDisjoint(p6.toNat(), 8 * (3 * cap_d), p7.toNat(), 8 * cap_v),
+    d_62: SpanDisjoint(p6.toNat(), 8 * (3 * cap_d), p2.toNat(), 8 * 5),
+    d_72: SpanDisjoint(p7.toNat(), 8 * cap_v, p2.toNat(), 8 * 5)) → K05EnvLayout<M>(site, stack) {
+    let conv = bss_pack_conv_fn(site, stack, p0, p1, p3, p4, p5, p8, cap_a, cap_w, cap_d, cap_l,
+        ab0, wb1, wb3, wb4, wb5, wb8, h_lctx_ge,
+        d_10, d_18, d_14, d_13, d_08, d_04, d_03, d_84, d_83, d_43, d_15, d_05, d_85, d_45, d_35);
+    let ex: K05EnvExtra<M>(site, stack, cap_d) = K05EnvExtra(
+        decls_in_ptr := p6, decls_in_wb := wb6,
+        visited_ptr := p7, visited_cap := cap_v, visited_wb := wb7,
+        summary_ptr := p2, summary_wb := wb2);
+    let disj: K05EnvExtraDisj<M>(site, stack, conv, ex) = K05EnvExtraDisj(
+        disj_di := K05BufDisjConv(disj_ctx := d_16, disj_arena := d_06, disj_work := d_86, disj_bodies := d_46, disj_lctx := d_36, disj_tys := d_56),
+        disj_vis := K05BufDisjConv(disj_ctx := d_17, disj_arena := d_07, disj_work := d_87, disj_bodies := d_47, disj_lctx := d_37, disj_tys := d_57),
+        disj_sum := K05BufDisjConv(disj_ctx := d_12, disj_arena := d_02, disj_work := d_82, disj_bodies := d_42, disj_lctx := d_32, disj_tys := d_52),
+        disj_di_vis := d_67, disj_di_sum := d_62, disj_vis_sum := d_72);
+    K05EnvLayout(conv := conv, ex := ex, disj := disj)
+}
+
+// Transparent `K05EnvLayout` constructor for the 512 MiB ELF64 BSS: all address/capacity
+// projections reduce definitionally to `BitVec::ofNat(bss_*_nat())` / `bss_*_cap()`, while
+// every proof field calls opaque `theorem`s (`bss_mk_wb`, `bss_dl`, `bss_dr`) in O(1) K0 fuel.
+fn bss_elf_env_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))) → K05EnvLayout<M>(site, stack) {
+    bss_pack_env_fn(site, stack,
+        BitVec::ofNat(bss_arena_nat(), n := 64),
+        BitVec::ofNat(bss_ctx_nat(), n := 64),
+        BitVec::ofNat(bss_summary_nat(), n := 64),
+        BitVec::ofNat(bss_lctx_nat(), n := 64),
+        BitVec::ofNat(bss_decl_bodies_nat(), n := 64),
+        BitVec::ofNat(bss_decl_tys_nat(), n := 64),
+        BitVec::ofNat(bss_decls_in_nat(), n := 64),
+        BitVec::ofNat(bss_visited_nat(), n := 64),
+        BitVec::ofNat(bss_work_nat(), n := 64),
+        bss_arena_cap(), bss_work_cap(), bss_decl_cap(), bss_lctx_cap(), bss_visited_cap(),
+        bss_arena_ab(site, stack, h_stk, h_cod),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_ctx_nat(), 32, bss_t1(), bss_lo1(), bss_hi1()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_summary_nat(), 5, bss_t2(), bss_lo2(), bss_hi2()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_lctx_nat(), bss_lctx_cap(), bss_t3(), bss_lo3(), bss_hi3()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_decl_bodies_nat(), bss_decl_cap(), bss_t4(), bss_lo4(), bss_hi4()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_decl_tys_nat(), bss_decl_cap(), bss_t5(), bss_lo5(), bss_hi5()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_decls_in_nat(), 3 * bss_decl_cap(), bss_t6(), bss_lo6(), bss_hi6()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_visited_nat(), bss_visited_cap(), bss_t7(), bss_lo7(), bss_hi7()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_work_nat(), bss_work_cap(), bss_t8(), bss_lo8(), bss_work_end_le_517()),
+        bss_lctx_cap_ge(),
+        bss_dr(bss_ctx_nat(), 8 * 32, bss_arena_nat(), 64 * bss_arena_cap(), bss_t1(), bss_t0(), bss_arena_le_ctx()),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_work_nat(), 8 * bss_work_cap(), bss_t1(), bss_t8(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_work_nat(), bss_ctx_le_summary(), bss_l28())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t4(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_bodies_nat(), bss_ctx_le_summary(), bss_l24())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t1(), bss_t3(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_lctx_nat(), bss_ctx_le_summary(), bss_l23())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_work_nat(), 8 * bss_work_cap(), bss_t0(), bss_t8(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_work_nat(), bss_arena_le_ctx(), bss_l18())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t0(), bss_t4(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decl_bodies_nat(), bss_arena_le_ctx(), bss_l14())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t0(), bss_t3(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_lctx_nat(), bss_arena_le_ctx(), bss_l13())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t8(), bss_t4(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_work_nat(), bss_bodies_le_tys(), bss_l58())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t8(), bss_t3(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_work_nat(), bss_lctx_le_bodies(), bss_l48())),
+        bss_dr(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t4(), bss_t3(), bss_lctx_le_bodies()),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t5(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_tys_nat(), bss_ctx_le_summary(), bss_l25())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t0(), bss_t5(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decl_tys_nat(), bss_arena_le_ctx(), bss_l15())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t8(), bss_t5(), Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), bss_work_nat(), bss_tys_le_decls_in(), bss_l68())),
+        bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t4(), bss_t5(), bss_bodies_le_tys()),
+        bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t3(), bss_t5(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_decl_tys_nat(), bss_lctx_le_bodies(), bss_l45())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t1(), bss_t6(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decls_in_nat(), bss_ctx_le_summary(), bss_l26())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t0(), bss_t6(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decls_in_nat(), bss_arena_le_ctx(), bss_l16())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t8(), bss_t6(), Nat::le_trans(bss_decls_in_nat() + 8 * (3 * bss_decl_cap()), bss_visited_nat(), bss_work_nat(), bss_decls_in_le_visited(), bss_l78())),
+        bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t4(), bss_t6(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_decls_in_nat(), bss_bodies_le_tys(), bss_l56())),
+        bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t3(), bss_t6(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_decls_in_nat(), bss_lctx_le_bodies(), bss_l46())),
+        bss_dl(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t5(), bss_t6(), bss_tys_le_decls_in()),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_visited_nat(), 8 * bss_visited_cap(), bss_t1(), bss_t7(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_visited_nat(), bss_ctx_le_summary(), bss_l27())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t0(), bss_t7(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_visited_nat(), bss_arena_le_ctx(), bss_l17())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t8(), bss_t7(), bss_visited_le_work()),
+        bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t4(), bss_t7(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_visited_nat(), bss_bodies_le_tys(), bss_l57())),
+        bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t3(), bss_t7(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_visited_nat(), bss_lctx_le_bodies(), bss_l47())),
+        bss_dl(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t5(), bss_t7(), Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), bss_visited_nat(), bss_tys_le_decls_in(), bss_l67())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_summary_nat(), 8 * 5, bss_t1(), bss_t2(), bss_ctx_le_summary()),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_summary_nat(), 8 * 5, bss_t0(), bss_t2(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_summary_nat(), bss_arena_le_ctx(), bss_l12())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_summary_nat(), 8 * 5, bss_t8(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_work_nat(), bss_summary_le_lctx(), bss_l38())),
+        bss_dr(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_summary_nat(), 8 * 5, bss_t4(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decl_bodies_nat(), bss_summary_le_lctx(), bss_l34())),
+        bss_dr(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_summary_nat(), 8 * 5, bss_t3(), bss_t2(), bss_summary_le_lctx()),
+        bss_dr(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_summary_nat(), 8 * 5, bss_t5(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decl_tys_nat(), bss_summary_le_lctx(), bss_l35())),
+        bss_dl(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_visited_nat(), 8 * bss_visited_cap(), bss_t6(), bss_t7(), bss_decls_in_le_visited()),
+        bss_dr(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_summary_nat(), 8 * 5, bss_t6(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decls_in_nat(), bss_summary_le_lctx(), bss_l36())),
+        bss_dr(bss_visited_nat(), 8 * bss_visited_cap(), bss_summary_nat(), 8 * 5, bss_t7(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_visited_nat(), bss_summary_le_lctx(), bss_l37())))
+}
+
+theorem bss_env_writable<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64),
+    laws: LinuxByteStoreLaws<M>(io, stack, origin, k0_5_elf_prog()),
+    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), origin.toNat(), prog_len(k0_5_elf_prog())),
+    m: M, hwr: io.writable(m, BitVec::ofNat(bss_hdr_nat(), n := 64), 512 * bss_p20())):
+    EnvWritable<M>(Site<M>(io.fetch, io.data, k0_5_elf_prog(), Nil, origin), stack,
+        bss_elf_env_layout(Site<M>(io.fetch, io.data, k0_5_elf_prog(), Nil, origin), stack, h_stk, h_cod), m) {
+    EnvWritable(
+        ctx_wr := bss_wb_writable(io, stack, origin, laws, m, bss_ctx_nat(), 32, hwr, bss_lo1(), bss_hi1()),
+        arena_wr := bss_arena_writable(io, stack, origin, laws, m, bss_arena_cap(), hwr, Nat::le_refl(bss_arena_cap())),
+        work_wr := bss_wb_writable(io, stack, origin, laws, m, bss_work_nat(), bss_work_cap(), hwr, bss_lo8(), bss_work_end_le_517()),
+        bodies_wr := bss_wb_writable(io, stack, origin, laws, m, bss_decl_bodies_nat(), bss_decl_cap(), hwr, bss_lo4(), bss_hi4()),
+        lctx_wr := bss_wb_writable(io, stack, origin, laws, m, bss_lctx_nat(), bss_lctx_cap(), hwr, bss_lo3(), bss_hi3()),
+        tys_wr := bss_wb_writable(io, stack, origin, laws, m, bss_decl_tys_nat(), bss_decl_cap(), hwr, bss_lo5(), bss_hi5()),
+        di_wr := bss_wb_writable(io, stack, origin, laws, m, bss_decls_in_nat(), 3 * bss_decl_cap(), hwr, bss_lo6(), bss_hi6()),
+        vis_wr := bss_wb_writable(io, stack, origin, laws, m, bss_visited_nat(), bss_visited_cap(), hwr, bss_lo7(), bss_hi7()),
+        sum_wr := bss_wb_writable(io, stack, origin, laws, m, bss_summary_nat(), 5, hwr, bss_lo2(), bss_hi2()))
+}
+
+theorem bss_span_readable_word<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64),
+    m0: M, bss: BssInitial<M>(io, stack, origin, m0),
+    a: Nat, hlo: 5 * bss_p20() <= a, hhi: a + 8 <= 517 * bss_p20()):
+    Exists<BitVec(64)>(λ w => read_word(io.data, m0, BitVec::ofNat(a, n := 64)) = Some(w)) {
+    let off = a - 5 * bss_p20();
+    have h_eq_a: (5 * bss_p20() + off = a) = trans(Nat::add_comm(5 * bss_p20(), off), Nat::sub_add_cancel(5 * bss_p20(), a, hlo));
+    have ha_le: a <= 517 * bss_p20() = Nat::le_trans(a, a + 8, 517 * bss_p20(), Nat::le_add_l(a, 8), hhi);
+    have ta: (BitVec::ofNat(a, n := 64).toNat() = a) = bss_to_n(a, ha_le);
+    read_word_of_readable_8(io.data, m0, BitVec::ofNat(a, n := 64), λ t ht => {
+        have hot_lt: off + t < 512 * bss_p20() = {
+            have h_eq_ot: (5 * bss_p20() + ((off + t) + 1) = a + (t + 1)) =
+                trans(cong_fn<Nat, Nat>(λ u => 5 * bss_p20() + u, Nat::add_assoc(off, t, 1)),
+                    trans(sym(Nat::add_assoc(5 * bss_p20(), off, t + 1)),
+                        cong_fn<Nat, Nat>(λ x => x + (t + 1), h_eq_a)));
+            have h1: 5 * bss_p20() + ((off + t) + 1) <= 5 * bss_p20() + 512 * bss_p20() =
+                j(sym(bss_eq_hi()), λ y _ => 5 * bss_p20() + ((off + t) + 1) <= y,
+                    Nat::le_trans(5 * bss_p20() + ((off + t) + 1), a + 8, 517 * bss_p20(),
+                        j(sym(h_eq_ot), λ x _ => x <= a + 8, Nat::add_le_mono_l(a, t + 1, 8, ht)), hhi));
+            nat_add_le_cancel_l(5 * bss_p20(), (off + t) + 1, 512 * bss_p20(), h1)
+        };
+        let ex = bss.bss_readable(off + t, hot_lt);
+        have eq_addr: (BitVec::ofNat(bss_hdr_nat() + (off + t), n := 64) = next_rip(BitVec::ofNat(a, n := 64), t)) =
+            trans(cong_fn<Nat, BitVec(64)>(λ u => BitVec::ofNat(u, n := 64),
+                trans(sym(Nat::add_assoc(5 * bss_p20(), off, t)),
+                    trans(cong_fn<Nat, Nat>(λ u => u + t, h_eq_a), cong_fn<Nat, Nat>(λ u => u + t, sym(ta))))),
+                sym(trans(next_rip_eq_word_of_nat(BitVec::ofNat(a, n := 64), t),
+                    bitvec_nat::word_of_nat_eq_ofNat(64, BitVec::ofNat(a, n := 64).toNat() + t))));
+        Exists(ex.witness, j(eq_addr, λ addr _ => io.data.read(m0, addr) = Some(ex.witness), ex.proof))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 4. Direct Micro-Step Combinators on `Site<M>` for `_start`
+
+theorem site_step_block<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, insns: List<Instruction>,
+    at: asm_back(site.program, k) = At(before, name, Block(insns)),
+    reads: block_reads(insns, DefinedFlags::none()) = True,
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory)):
+    MachineSteps(site.fetch, site.data, writes, s, execute_block_normal(insns, s)) ∧
+    ((execute_block_normal(insns, s).rip = next_rip(site.origin, prog_len(before) + block_length(insns))) ∧
+     (execute_block_normal(insns, s).memory = s.memory)) {
+    let item = site.item_resident(fits, s.memory, res, k, before, name, Block(insns), at);
+    let ran = block_steps(site.fetch, site.data, insns, s,
+        j(sym(here), λ address _ => CodeResident(site.fetch, s.memory, canonical_block_bytes(insns), address), item),
+        block_reads_from_none(insns, reads, s.flags.defined));
+    ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, execute_block_normal(insns, s), ran.left),
+     ⟨trans(ran.right.left, site.rip_after(s, prog_len(before), block_length(insns), here)), ran.right.right⟩⟩
+}
+
+theorem site_step_load<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, load: WordLoad,
+    at: asm_back(site.program, k) = At(before, name, Load(load)),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory),
+    word: BitVec(64),
+    hcan: read_gpr(load.base, s.gprs).toNat() + 8 <= Nat::pow(2, 47),
+    hrd: read_word(site.data, s.memory, read_gpr(load.base, s.gprs)) = Some(word)):
+    MachineSteps(site.fetch, site.data, writes, s, word_load_after(load, word, s)) ∧
+    ((word_load_after(load, word, s).rip = next_rip(site.origin, prog_len(before) + word_load_bytes(load).len())) ∧
+     (word_load_after(load, word, s).memory = s.memory)) {
+    let after = word_load_after(load, word, s);
+    let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitWordLoad(load),
+        ⟨site.item_fetched(fits, s, res, k, before, name, Load(load), at, here),
+         Exists(word, WordLoadStep(canonical := hcan, present := hrd, execution := refl))⟩);
+    ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+     ⟨site.rip_after(s, prog_len(before), word_load_bytes(load).len(), here), refl⟩⟩
+}
+
+theorem site_step_store<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, store: WordStore,
+    at: asm_back(site.program, k) = At(before, name, Store(store)),
+    plain: store_base_plain(store.base) = True,
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory),
+    hwr: writes.writable(s.memory, read_gpr(store.base, s.gprs), 8)):
+    MachineSteps(site.fetch, site.data, writes, s, word_store_after(writes, store, s)) ∧
+    (word_store_after(writes, store, s).rip = next_rip(site.origin, prog_len(before) + 3)) {
+    let after = word_store_after(writes, store, s);
+    ⟨machine_steps_one(site.fetch, site.data, writes, s, after,
+        Inr(Inl(store_step(site.fetch, site.data, writes, store, s, plain,
+            site.item_fetched(fits, s, res, k, before, name, Store(store), at, here), hwr)))),
+     site.rip_after(s, prog_len(before), 3, here)⟩
+}
+
+theorem site_step_jcc<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, cc: ConditionCode, target: Nat,
+    at: asm_back(site.program, k) = At(before, name, Jcc(cc, target)),
+    to: Nat, lands: JumpsForward(prog_len(before), 6, asm_jump_of(asm_labels(site.program), prog_len(before), Jcc(cc, target)), to),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory),
+    reads: condition_defined(cc, s.flags.defined) = True):
+    Exists<MachineState<M>>(λ t =>
+        MachineSteps(site.fetch, site.data, writes, s, t) ∧
+        (((t.gprs = s.gprs) ∧ (t.memory = s.memory)) ∧
+         ((condition_holds(cc, s.flags) = False → t.rip = next_rip(site.origin, prog_len(before) + 6)) ∧
+          (condition_holds(cc, s.flags) = True → t.rip = next_rip(site.origin, to))))) {
+    let stepped = site.jcc_item_steps(fits, k, before, name, False, cc, target, at, to, Inl(lands), s, here, res, reads);
+    let t = jcc_after(asm_labels(site.program), prog_len(before), False, cc, target, s);
+    Exists(t, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, t, fetched_steps_one(site.fetch, site.data, s, t, stepped.left)),
+        ⟨⟨refl, refl⟩, stepped.right⟩⟩)
+}
+
+theorem site_step_jmp<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name, target: Nat,
+    at: asm_back(site.program, k) = At(before, name, Jmp(target)),
+    to: Nat, lands: NearLands(prog_len(before), asm_jump_of(asm_labels(site.program), prog_len(before), Jmp(target)), to),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory)):
+    Exists<MachineState<M>>(λ t =>
+        MachineSteps(site.fetch, site.data, writes, s, t) ∧
+        ((t.gprs = s.gprs) ∧ ((t.memory = s.memory) ∧ (t.rip = next_rip(site.origin, to))))) {
+    let moved = site.moves_jump(writes, fits, k, before, name, target, at, to, lands, λ g m => (g = s.gprs) ∧ (m = s.memory))(s, here, res, ⟨refl, refl⟩);
+    Exists(moved.witness, ⟨moved.proof.left, ⟨moved.proof.right.right.right.left, ⟨moved.proof.right.right.right.right, moved.proof.right.left⟩⟩⟩)
+}
+
+theorem site_step_call<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name, target: Nat,
+    at: asm_back(site.program, k) = At(before, name, CallTo(target)),
+    entry: Nat, lands: NearLands(prog_len(before), asm_jump_of(asm_labels(site.program), prog_len(before), CallTo(target)), entry),
+    callee_pre: Nat → MachineState<M> → Type,
+    callee_post: Nat → MachineState<M> → MachineState<M> → Type,
+    callee: site.Returns(stack, entry, callee_pre, callee_post),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory),
+    idx: Nat, rsp: read_gpr(Rsp, s.gprs) = stack.at(idx + 8), room: idx + 8 <= stack.size,
+    hpre: callee_pre(idx, call_near_after(stack.writes, asm_jump_of(asm_labels(site.program), prog_len(before), CallTo(target)), s))):
+    Exists<MachineState<M>>(λ t =>
+        MachineSteps(site.fetch, site.data, stack.writes, s, t) ∧
+        ((t.rip = next_rip(site.origin, prog_len(before) + 5)) ∧
+         (site.Resident(t.memory) ∧
+          ((read_gpr(Rsp, t.gprs) = stack.at(idx + 8)) ∧
+           callee_post(idx, call_near_after(stack.writes, asm_jump_of(asm_labels(site.program), prog_len(before), CallTo(target)), s), t))))) {
+    let moved = site.moves_call(stack, fits, k, before, name, target, at, entry, lands, callee_pre, callee_post, callee,
+        λ st => st = s,
+        λ t => (read_gpr(Rsp, t.gprs) = stack.at(idx + 8)) ∧
+            callee_post(idx, call_near_after(stack.writes, asm_jump_of(asm_labels(site.program), prog_len(before), CallTo(target)), s), t),
+        λ _ => idx,
+        λ st eq => j(sym(eq), λ x _ => (read_gpr(Rsp, x.gprs) = stack.at(idx + 8)) ∧ (idx + 8 <= stack.size ∧
+            callee_pre(idx, call_near_after(stack.writes, asm_jump_of(asm_labels(site.program), prog_len(before), CallTo(target)), x))),
+            ⟨rsp, ⟨room, hpre⟩⟩),
+        λ st t eq hrsp hp => ⟨hrsp, j(eq, λ x _ => callee_post(idx, call_near_after(stack.writes, asm_jump_of(asm_labels(site.program), prog_len(before), CallTo(target)), x), t), hp)⟩)(s, here, res, refl);
+    Exists(moved.witness, ⟨moved.proof.left, ⟨moved.proof.right.left, ⟨moved.proof.right.right.left, moved.proof.right.right.right⟩⟩⟩)
+}
+
+theorem site_syscall_at<M>(io: LinuxIo<M>, prog: Prog, origin: BitVec(64),
+    fits: FillsFit(prog, no_fills()), k: Nat, before: Prog, name: Nat,
+    at: asm_back(prog, k) = At(before, name, Syscall),
+    s: MachineState<M>, here: s.rip = next_rip(origin, prog_len(before)),
+    res: Site<M>(io.fetch, io.data, prog, Nil, origin).Resident(s.memory)):
+    LinuxSyscallAt(io, s) {
+    Site<M>(io.fetch, io.data, prog, Nil, origin).item_fetched(fits, s, res, k, before, name, Syscall, at, here)
+}
+
+// Execute `store_imm64_at(before, addr_lit, val_lit)` into word-buffer slot `idx` of `wb`!
+theorem site_step_store_imm64<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, addr_lit, val_lit: Nat,
+    at: asm_back(site.program, k) = store_imm64_at(before, addr_lit, val_lit),
+    base_ptr: BitVec(64), cap, idx: Nat,
+    wb: WordBuf<M>(site, stack, base_ptr, cap), hidx: idx < cap,
+    haddr: BitVec::ofNat(addr_lit, n := 64) = WordBufAddr(base_ptr, idx),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory),
+    hwr: WordBufWritable(stack, s.memory, base_ptr, cap)):
+    Exists<MachineState<M>>(λ t =>
+        MachineSteps(site.fetch, site.data, stack.writes, s, t) ∧
+        ((t.rip = next_rip(site.origin, prog_len(store_imm64_at(before, addr_lit, val_lit)))) ∧
+         (site.Resident(t.memory) ∧
+          ((t.gprs = write_gpr(R9, BitVec::ofNat(val_lit, n := 64), write_gpr(R8, BitVec::ofNat(addr_lit, n := 64), s.gprs))) ∧
+           ((read_word(site.data, t.memory, WordBufAddr(base_ptr, idx)) = Some(BitVec::ofNat(val_lit, n := 64))) ∧
+            (((j: Nat) → j < cap → (j = idx → logic::False) →
+                read_word(site.data, t.memory, WordBufAddr(base_ptr, j)) = read_word(site.data, s.memory, WordBufAddr(base_ptr, j))) ∧
+             HeapPres(site, stack, WordBufDisj(base_ptr, cap), s.memory, t.memory))))))) {
+    let p1 = then(before, Block([MovRI(R8, BitVec::ofNat(addr_lit)), MovRI(R9, BitVec::ofNat(val_lit))]));
+    have at1: (asm_back(site.program, Succ(k)) = p1) =
+        trans(cong_fn<Nat, Prog>(λ n => asm_back(site.program, n), Nat::add_comm(k, 1)),
+            trans(sym(asm_back_back(k, site.program, 1)), cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at)));
+    let st1 = site_step_block(site, stack.writes, fits, Succ(k), before, 0,
+        [MovRI(R8, BitVec::ofNat(addr_lit)), MovRI(R9, BitVec::ofNat(val_lit))], at1, refl, s, here, res);
+    let s1 = execute_block_normal([MovRI(R8, BitVec::ofNat(addr_lit)), MovRI(R9, BitVec::ofNat(val_lit))], s);
+    have hg1: (s1.gprs = write_gpr(R9, BitVec::ofNat(val_lit, n := 64), write_gpr(R8, BitVec::ofNat(addr_lit, n := 64), s.gprs))) = refl;
+    let addr = WordBufAddr(base_ptr, idx);
+    let val = BitVec::ofNat(val_lit, n := 64);
+    have hr8: (read_gpr(R8, s1.gprs) = addr) = haddr;
+    have hr9: (read_gpr(R9, s1.gprs) = val) = refl;
+    have hwr1: stack.writes.writable(s1.memory, read_gpr(R8, s1.gprs), 8) =
+        j(sym(hr8), λ a _ => stack.writes.writable(s.memory, a, 8), hwr(idx, hidx));
+    let st2 = site_step_store(site, stack.writes, fits, k, p1, 0, WordStore(base := R8, source := R9), at, refl, s1, st1.right.left, res, hwr1);
+    let t = word_store_after(stack.writes, WordStore(base := R8, source := R9), s1);
+    have hmem_t: (t.memory = stack.writes.store(s.memory, addr, word_bytes(val))) =
+        cong_fn<BitVec(64), M>(λ a => stack.writes.store(s.memory, a, word_bytes(val)), hr8);
+    have hres_t: site.Resident(t.memory) =
+        j(sym(hmem_t), λ m _ => site.Resident(m),
+            fh.resident_store_disjoint(s.memory, addr, val, word_buf_disj_code<M>(wb, idx, hidx), res));
+    have hrd_t: (read_word(site.data, t.memory, addr) = Some(val)) =
+        j(sym(hmem_t), λ m _ => read_word(site.data, m, addr) = Some(val),
+            fh.read_word_store_same(s.memory, addr, val, hwr(idx, hidx), word_buf_in_user<M>(wb, idx, hidx)));
+    have hoth_t: ((j: Nat) → j < cap → (j = idx → logic::False) →
+        read_word(site.data, t.memory, WordBufAddr(base_ptr, j)) = read_word(site.data, s.memory, WordBufAddr(base_ptr, j))) =
+        λ j hj hne => j(sym(hmem_t), λ m _ => read_word(site.data, m, WordBufAddr(base_ptr, j)) = read_word(site.data, s.memory, WordBufAddr(base_ptr, j)),
+            fh.read_word_store_disjoint(s.memory, addr, WordBufAddr(base_ptr, j), val,
+                match Nat::lt_or_ge(idx, j) {
+                    Inl(hij) => word_buf_disjoint_lt<M>(wb, idx, j, hidx, hj, hij),
+                    Inr(hji) => span_disjoint_sym(WordBufAddr(base_ptr, j).toNat(), 8, addr.toNat(), 8,
+                        word_buf_disjoint_lt<M>(wb, j, idx, hj, hidx, nat_lt_of_le_ne(j, idx, hji, hne))),
+                }));
+    have hp_t: HeapPres(site, stack, WordBufDisj(base_ptr, cap), s.memory, t.memory) =
+        j(sym(hmem_t), λ m _ => HeapPres(site, stack, WordBufDisj(base_ptr, cap), s.memory, m),
+            heap_pres_store(site, stack, fh, WordBufDisj(base_ptr, cap), s.memory, addr, val,
+                λ b bw hd => word_buf_subspan<M>(wb, idx, b, bw, hidx, hd),
+                word_buf_disj_code<M>(wb, idx, hidx)));
+    Exists(t, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, s, s1, t, st1.left, st2.left),
+        ⟨st2.right, ⟨hres_t, ⟨hg1, ⟨hrd_t, ⟨hoth_t, hp_t⟩⟩⟩⟩⟩⟩)
+}
+
+// Execute `copy_qword_at(before, src_lit, dst_lit)` reading `val` from `src_addr` and writing it to `wb[idx]`!
+theorem site_step_copy_qword<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, src_lit, dst_lit: Nat,
+    at: asm_back(site.program, k) = copy_qword_at(before, src_lit, dst_lit),
+    src_addr, val: BitVec(64),
+    hsrc: BitVec::ofNat(src_lit, n := 64) = src_addr,
+    hsrc_can: src_addr.toNat() + 8 <= Nat::pow(2, 47),
+    base_ptr: BitVec(64), cap, idx: Nat,
+    wb: WordBuf<M>(site, stack, base_ptr, cap), hidx: idx < cap,
+    hdst: BitVec::ofNat(dst_lit, n := 64) = WordBufAddr(base_ptr, idx),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(before)),
+    res: site.Resident(s.memory),
+    hrd_src: read_word(site.data, s.memory, src_addr) = Some(val),
+    hwr: WordBufWritable(stack, s.memory, base_ptr, cap)):
+    Exists<MachineState<M>>(λ t =>
+        MachineSteps(site.fetch, site.data, stack.writes, s, t) ∧
+        ((t.rip = next_rip(site.origin, prog_len(copy_qword_at(before, src_lit, dst_lit)))) ∧
+         (site.Resident(t.memory) ∧
+          ((t.gprs = write_gpr(R8, BitVec::ofNat(dst_lit, n := 64), write_gpr(R9, val, write_gpr(R14, BitVec::ofNat(src_lit, n := 64), s.gprs)))) ∧
+           ((read_word(site.data, t.memory, WordBufAddr(base_ptr, idx)) = Some(val)) ∧
+            (((j: Nat) → j < cap → (j = idx → logic::False) →
+                read_word(site.data, t.memory, WordBufAddr(base_ptr, j)) = read_word(site.data, s.memory, WordBufAddr(base_ptr, j))) ∧
+             HeapPres(site, stack, WordBufDisj(base_ptr, cap), s.memory, t.memory))))))) {
+    let p1 = then(before, Block([MovRI(R14, BitVec::ofNat(src_lit))]));
+    let p2 = then(p1, Load(WordLoad(destination := R9, base := R14)));
+    let p3 = then(p2, Block([MovRI(R8, BitVec::ofNat(dst_lit))]));
+    have at3: (asm_back(site.program, Succ(k)) = p3) =
+        trans(cong_fn<Nat, Prog>(λ n => asm_back(site.program, n), Nat::add_comm(k, 1)),
+            trans(sym(asm_back_back(k, site.program, 1)), cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at)));
+    have at2: (asm_back(site.program, Succ(Succ(k))) = p2) =
+        trans(cong_fn<Nat, Prog>(λ n => asm_back(site.program, n), Nat::add_comm(Succ(k), 1)),
+            trans(sym(asm_back_back(Succ(k), site.program, 1)), cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at3)));
+    have at1: (asm_back(site.program, Succ(Succ(Succ(k)))) = p1) =
+        trans(cong_fn<Nat, Prog>(λ n => asm_back(site.program, n), Nat::add_comm(Succ(Succ(k)), 1)),
+            trans(sym(asm_back_back(Succ(Succ(k)), site.program, 1)), cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at2)));
+    let st1 = site_step_block(site, stack.writes, fits, Succ(Succ(Succ(k))), before, 0, [MovRI(R14, BitVec::ofNat(src_lit))], at1, refl, s, here, res);
+    let s1 = execute_block_normal([MovRI(R14, BitVec::ofNat(src_lit))], s);
+    let st2 = site_step_load(site, stack.writes, fits, Succ(Succ(k)), p1, 0, WordLoad(destination := R9, base := R14), at2, s1, st1.right.left, res, val,
+        j(sym(hsrc), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), hsrc_can),
+        j(sym(hsrc), λ a _ => read_word(site.data, s.memory, a) = Some(val), hrd_src));
+    let s2 = word_load_after(WordLoad(destination := R9, base := R14), val, s1);
+    let st3 = site_step_block(site, stack.writes, fits, Succ(k), p2, 0, [MovRI(R8, BitVec::ofNat(dst_lit))], at3, refl, s2, st2.right.left, res);
+    let s3 = execute_block_normal([MovRI(R8, BitVec::ofNat(dst_lit))], s2);
+    let addr = WordBufAddr(base_ptr, idx);
+    have hwr3: stack.writes.writable(s3.memory, read_gpr(R8, s3.gprs), 8) =
+        j(sym(hdst), λ a _ => stack.writes.writable(s.memory, a, 8), hwr(idx, hidx));
+    let st4 = site_step_store(site, stack.writes, fits, k, p3, 0, WordStore(base := R8, source := R9), at, refl, s3, st3.right.left, res, hwr3);
+    let t = word_store_after(stack.writes, WordStore(base := R8, source := R9), s3);
+    have hmem_t: (t.memory = stack.writes.store(s.memory, addr, word_bytes(val))) =
+        cong_fn<BitVec(64), M>(λ a => stack.writes.store(s.memory, a, word_bytes(val)), hdst);
+    have hres_t: site.Resident(t.memory) =
+        j(sym(hmem_t), λ m _ => site.Resident(m),
+            fh.resident_store_disjoint(s.memory, addr, val, word_buf_disj_code<M>(wb, idx, hidx), res));
+    have hrd_t: (read_word(site.data, t.memory, addr) = Some(val)) =
+        j(sym(hmem_t), λ m _ => read_word(site.data, m, addr) = Some(val),
+            fh.read_word_store_same(s.memory, addr, val, hwr(idx, hidx), word_buf_in_user<M>(wb, idx, hidx)));
+    have hoth_t: ((j: Nat) → j < cap → (j = idx → logic::False) →
+        read_word(site.data, t.memory, WordBufAddr(base_ptr, j)) = read_word(site.data, s.memory, WordBufAddr(base_ptr, j))) =
+        λ j hj hne => j(sym(hmem_t), λ m _ => read_word(site.data, m, WordBufAddr(base_ptr, j)) = read_word(site.data, s.memory, WordBufAddr(base_ptr, j)),
+            fh.read_word_store_disjoint(s.memory, addr, WordBufAddr(base_ptr, j), val,
+                match Nat::lt_or_ge(idx, j) {
+                    Inl(hij) => word_buf_disjoint_lt<M>(wb, idx, j, hidx, hj, hij),
+                    Inr(hji) => span_disjoint_sym(WordBufAddr(base_ptr, j).toNat(), 8, addr.toNat(), 8,
+                        word_buf_disjoint_lt<M>(wb, j, idx, hj, hidx, nat_lt_of_le_ne(j, idx, hji, hne))),
+                }));
+    have hp_t: HeapPres(site, stack, WordBufDisj(base_ptr, cap), s.memory, t.memory) =
+        j(sym(hmem_t), λ m _ => HeapPres(site, stack, WordBufDisj(base_ptr, cap), s.memory, m),
+            heap_pres_store(site, stack, fh, WordBufDisj(base_ptr, cap), s.memory, addr, val,
+                λ b bw hd => word_buf_subspan<M>(wb, idx, b, bw, hidx, hd),
+                word_buf_disj_code<M>(wb, idx, hidx)));
+    have hsteps = machine_steps_trans(site.fetch, site.data, stack.writes, s, s1, t, st1.left,
+        machine_steps_trans(site.fetch, site.data, stack.writes, s1, s2, t, st2.left,
+            machine_steps_trans(site.fetch, site.data, stack.writes, s2, s3, t, st3.left, st4.left)));
+    Exists(t, ⟨hsteps, ⟨st4.right, ⟨hres_t, ⟨refl, ⟨hrd_t, ⟨hoth_t, hp_t⟩⟩⟩⟩⟩⟩)
+}

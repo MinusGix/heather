@@ -22,7 +22,7 @@ FILES=()
 
 usage() {
   cat <<'EOF' >&2
-usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--rust-subst-limit N] [--lean-fuel N] [--lean-parallel] [--max-level N] [--allow-axioms] <file.k0> [more.k0 ...]
+usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--rust-subst-limit N] [--rust-parallel] [--rust-jobs N] [--rust-progress] [--rust-print-slow N] [--rust-print-roots N] [--lean-fuel N] [--lean-parallel] [--lean-jobs N] [--lean-legacy] [--lean-progress] [--lean-print-slow N] [--max-level N] [--allow-axioms] <file.k0> [more.k0 ...]
 
 Cross-checks each `.k0` certificate with both Rust `k0_check` and Lean 4 `k0_lean`
 and verifies exact declaration-by-declaration parity (`diff = 0`).
@@ -44,9 +44,45 @@ while [[ $# -gt 0 ]]; do
       RUST_FLAGS+=(--subst-limit "$2")
       shift 2
       ;;
+    --rust-parallel)
+      RUST_FLAGS+=(--parallel)
+      shift
+      ;;
+    --rust-jobs)
+      RUST_FLAGS+=(--jobs "$2")
+      shift 2
+      ;;
+    --rust-progress)
+      RUST_FLAGS+=(--progress)
+      shift
+      ;;
+    --rust-print-slow)
+      RUST_FLAGS+=(--print-slow "$2")
+      shift 2
+      ;;
+    --rust-print-roots)
+      RUST_FLAGS+=(--print-roots "$2")
+      shift 2
+      ;;
     --lean-parallel)
       LEAN_FLAGS+=(--parallel)
       shift
+      ;;
+    --lean-jobs)
+      LEAN_FLAGS+=(--jobs "$2")
+      shift 2
+      ;;
+    --lean-legacy)
+      LEAN_FLAGS+=(--legacy)
+      shift
+      ;;
+    --lean-progress)
+      LEAN_FLAGS+=(--progress)
+      shift
+      ;;
+    --lean-print-slow)
+      LEAN_FLAGS+=(--print-slow "$2")
+      shift 2
       ;;
     --lean-fuel)
       LEAN_FUEL="$2"

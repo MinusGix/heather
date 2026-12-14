@@ -920,7 +920,7 @@ impl<'a> Lift<'a> {
         }
         self.implicit_captures(&mut captures, state_tys.iter());
         let (step, state, step_designed, state_designed) = self.names("step");
-        let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
+        let tyargs = self.state_tyargs(&state_tys, span);
         let single = vars.len() == 1;
         let state_ty = if single { state_tys[0].clone() } else { named_ty(&state, tyargs.clone(), span) };
         let s = "#s";
@@ -1188,7 +1188,7 @@ impl Lift<'_> {
             return self.lift_steps(span, &body, &captures, &names, &state_tys, cond, at.clone(), at, measure, &word);
         }
         let (run, state, run_designed, state_designed) = self.names("run");
-        let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
+        let tyargs = self.state_tyargs(&state_tys, span);
         let single = vars.len() == 1;
         let state_ty = if single { state_tys[0].clone() } else { named_ty(&state, tyargs, span) };
         let state_of = |at: Span| {
@@ -1199,12 +1199,37 @@ impl Lift<'_> {
             self.push_state(&state, &vars, &state_tys, span);
             self.designations.push((state_designed, state.clone()));
         }
-        let mut params: Vec<Param> = self.solver_params();
-        params.extend(captures.iter().map(|(n, t)| param(n, t.clone(), span)));
+        let solvers = self.solver_params();
+        if !solvers.is_empty() {
+            self.implicit_captures(&mut captures, state_tys.iter().chain(solvers.iter().map(|p| &p.ty)));
+        }
+        // Captures named by a solver parameter's type (e.g. `op` in
+        // `Monoid<T>(op)`) must precede the solver parameters; captures whose
+        // types use a solver parameter (e.g. `h: x.to_nat() = 1` under
+        // `NatArith<N>`) follow them.
+        let mut pre_captures: Vec<(String, Ty)> = Vec::new();
+        let mut post_captures: Vec<(String, Ty)> = Vec::new();
+        for c in &captures {
+            if solvers.iter().any(|s| measure::mentions_ty(&s.ty, &c.0)) {
+                pre_captures.push(c.clone());
+            } else {
+                post_captures.push(c.clone());
+            }
+        }
+        let mut params: Vec<Param> = pre_captures.iter().map(|(n, t)| param(n, t.clone(), span)).collect();
+        params.extend(solvers.iter().map(|p| Param { solver: None, implicit: false, ..p.clone() }));
+        params.extend(post_captures.iter().map(|(n, t)| param(n, t.clone(), span)));
         params.extend(vars.iter().zip(&state_tys).map(|(v, t)| param(v, t.clone(), span)));
         params.extend(facts.iter().cloned());
         let args = |at: Span| -> Vec<Expr> {
-            captures.iter().map(|(n, _)| var(n, at)).chain(vars.iter().map(|v| var(v, at))).chain(found(at)).collect()
+            pre_captures
+                .iter()
+                .map(|(n, _)| var(n, at))
+                .chain(solvers.iter().map(|p| var(&p.name, at)))
+                .chain(post_captures.iter().map(|(n, _)| var(n, at)))
+                .chain(vars.iter().map(|v| var(v, at)))
+                .chain(found(at))
+                .collect()
         };
         // The body runs before the condition's match, in SSA form, so the
         // condition placed after its `let`s still reads the parameters (the
@@ -1270,9 +1295,11 @@ impl Lift<'_> {
         // proofs cite too (§7.3).
         self.designations.push((measure::unfold_name(&run_designed), measure::unfold_name(&run)));
         self.designations.push((run_designed.clone(), run.clone()));
-        let entry: Vec<Expr> = captures
+        let entry: Vec<Expr> = pre_captures
             .iter()
             .map(|(n, _)| var(n, span))
+            .chain(solvers.iter().map(|p| var(&p.name, span)))
+            .chain(post_captures.iter().map(|(n, _)| var(n, span)))
             .chain(vars.iter().map(|v| var(v, span)))
             .chain(facts.iter().map(|f| found_at_entry(f, span)))
             .collect();
@@ -1381,7 +1408,7 @@ impl Lift<'_> {
             .filter(|(n, _)| field_tys.iter().any(|t| measure::mentions_ty(t, n)))
             .cloned()
             .collect();
-        let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
+        let tyargs = self.state_tyargs(&state_tys, span);
         // `f#State<T̄>(c̄)`: a value parameter is applied as `Bytes(n)` is.
         let state_ty = if valparams.is_empty() {
             Ty { kind: TyKind::Named { name: state.clone(), args: tyargs.clone() }, span }
@@ -1655,7 +1682,7 @@ impl Lift<'_> {
         // `\0next` leaves (no receiver): each is the next state.
         let exits = receiver.is_none() && has_tail_leaf(&body.result, &[heather_syntax::NEXT]);
         let (looped, state, looped_designed, state_designed) = self.names("loop");
-        let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
+        let tyargs = self.state_tyargs(&state_tys, span);
         let words_ty = if single { state_tys[0].clone() } else { named_ty(&state, tyargs, span) };
         let state_ty = match &receiver {
             None => words_ty.clone(),
@@ -2376,12 +2403,28 @@ impl Lift<'_> {
         out
     }
 
+    /// Type parameters actually mentioned in a lifted loop state's fields:
+    /// omitting unused enclosing `tyvars` avoids phantom record parameters
+    /// that `display_targs` cannot recover from the `Σ` encoding.
+    fn state_tyvars(&self, tys: &[Ty]) -> Vec<String> {
+        self.decl
+            .tyvars
+            .iter()
+            .filter(|tv| tys.iter().any(|t| measure::mentions_ty(t, &tv.name)))
+            .map(|t| t.name.clone())
+            .collect()
+    }
+
+    fn state_tyargs(&self, tys: &[Ty], span: Span) -> Vec<Ty> {
+        self.state_tyvars(tys).into_iter().map(|n| named_ty(&n, vec![], span)).collect()
+    }
+
     /// `record f#State { v₁: T₁, … }`, the state of a loop with several locals.
     fn push_state(&mut self, state: &str, vars: &[&str], tys: &[Ty], span: Span) {
         self.parts.push(Part::State(InductiveDecl {
             visibility: heather_syntax::Visibility::Public,
             name: state.to_string(),
-            params: self.decl.tyvars.iter().map(|t| t.name.clone()).collect(),
+            params: self.state_tyvars(tys),
             valparams: vec![],
             varies: None,
             ctors: vec![CtorDecl {
@@ -2795,7 +2838,7 @@ impl Lift<'_> {
         if receiver.is_some() {
             run = self.method_name();
         }
-        let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
+        let tyargs = self.state_tyargs(&state_tys, span);
         let single = vars.len() == 1;
         let state_ty = if single { state_tys[0].clone() } else { named_ty(&state, tyargs, span) };
         if !single && receiver.is_none() {

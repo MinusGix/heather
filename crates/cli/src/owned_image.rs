@@ -446,7 +446,8 @@ pub fn signature(name: &str, params: &[Param], results: &[Layout]) -> String {
 }
 
 /// The C declaration the `.s` file's symbol answers to, where System V
-/// can say it: at most eight words in, at most two out.
+/// can say it: at most eight words in, at most nine out (three or more
+/// returned in memory via System V `sret`).
 pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Option<String> {
     let mut ps = Vec::new();
     for p in params {
@@ -466,6 +467,10 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
         ([Layout::Word(b)], 1) => Layout::c_word(*b).to_string(),
         (_, 1) => "void *".to_string(),
         (_, 2) => format!("struct {symbol}_answer {{ uint64_t first, second; }}"),
+        (_, k) if k <= RESULT_REGISTERS.len() => {
+            let fields = (0..k).map(|i| format!("w{i}")).collect::<Vec<_>>().join(", ");
+            format!("struct {symbol}_answer {{ uint64_t {fields}; }}")
+        }
         _ => return None,
     };
     Some(format!("{answer} {symbol}({});", if ps.is_empty() { "void".to_string() } else { ps.join(", ") }))
@@ -474,31 +479,37 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
 /// Whether the `.s` shim needs a call frame around the entry rather than
 /// falling through / tail-jumping directly into `.L{symbol}_entry`:
 /// guarded entries read the stack floor from `rbp` (so the shim must save
-/// `rbp` and compute the floor), stack arrays carve space from the shim's
-/// frame, and entries with stacked (7th+) word parameters re-push them above
-/// the entry's return address (and clear any narrow stacked words on our copy).
+/// `rbp` and compute the floor), `sret` entries (3..=9 result words) save `rbx`
+/// and the hidden `sret` pointer (`rdi`) and unpack `RESULT_REGISTERS` back
+/// into `[sret]`, stack arrays carve space from the shim's frame, and entries
+/// with stacked (7th+) word parameters re-push them above the entry's return
+/// address (and clear any narrow stacked words on our copy).
 ///
 /// Certified `owned fn` entries already speak System V AMD64 directly
 /// (`Site::Returned` in `x86_64_call_contract.hthr` proves `Kept(callee_kept(),
 /// ...)` for `rbx, rbp, r12, r13, r14, r15`, args in `rdi..r9`, return in
-/// `rax`/`rdx`), so unguarded entries with <= 6 word args and no stack arrays
-/// need zero stack frame and zero callee-save pushes/pops.
+/// `rax`/`rdx`), so unguarded entries with <= 2 results, <= 6 word args, and
+/// no stack arrays need zero stack frame and zero callee-save pushes/pops.
 fn shim_needs_frame(lowered: &Lowered, arrays: &StackArrays) -> bool {
-    lowered.guarded || !arrays.0.is_empty() || lowered.parameters.len() > ARGUMENT_REGISTERS.len()
+    lowered.guarded
+        || lowered.results.len() >= 3
+        || !arrays.0.is_empty()
+        || lowered.parameters.len() > ARGUMENT_REGISTERS.len()
 }
 
 /// The bytes of stack the `.s` shim takes below its own return address
 /// before the entry's room: zero when the shim jumps/falls straight into the
-/// entry; otherwise `rbp` (only when `guarded`, since the certified entry
-/// already preserves `rbx, rbp, r12..r15`), the carved stack arrays, the
-/// re-pushed seventh+ words, and the entry's return address.
+/// entry; otherwise `rbp` (only when `guarded`), `rbx` and the saved System V
+/// `sret` pointer (only when answering three or more words), the carved stack
+/// arrays, the re-pushed seventh+ words, and the entry's return address.
 pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays) -> u64 {
     if !shim_needs_frame(lowered, arrays) {
         return 0;
     }
-    let saved = u64::from(lowered.guarded);
+    let sret = u64::from(lowered.results.len() >= 3);
+    let saved = u64::from(lowered.guarded) + sret;
     let stacked = lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len()) as u64;
-    8 * (saved + stacked + 1) + arrays.carve()
+    8 * (saved + sret + stacked + 1) + arrays.carve()
 }
 
 pub fn shim_stack(lowered: &Lowered) -> u64 {
@@ -607,15 +618,18 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     for line in about { writeln!(out, "# {line}").unwrap(); }
     out.push_str("\t.intel_syntax noprefix\n\t.text\n");
     writeln!(out, "\t.globl {symbol}\n\t.type {symbol}, @function\n\t.p2align 4\n{symbol}:").unwrap();
+    let sret = lowered.results.len() >= 3;
+    assert!(lowered.results.len() <= RESULT_REGISTERS.len(), "owned shim answers at most {} words", RESULT_REGISTERS.len());
     let words = lowered.parameters.len();
     let stacked = words.saturating_sub(ARGUMENT_REGISTERS.len());
     let (offsets, carve) = arrays.layout();
     let needs_frame = shim_needs_frame(lowered, arrays);
     if !needs_frame {
-        // Fast path: unguarded entry, <= 6 word args, no stack arrays.
-        // Certified `owned fn` code already obeys System V AMD64 (`callee_kept`
-        // preserved, args in `rdi..r9`, return in `rax`/`rdx`), so clear any
-        // narrow register arguments and enter `.L{symbol}_entry` directly.
+        // Fast path: unguarded entry, <= 2 results, <= 6 word args, no stack
+        // arrays. Certified `owned fn` code already obeys System V AMD64
+        // (`callee_kept` preserved, args in `rdi..r9`, return in `rax`/`rdx`),
+        // so clear any narrow register arguments and enter `.L{symbol}_entry`
+        // directly.
         for &(word, bytes) in narrow {
             let ext = match bytes { 4 => "mov", _ => "movzx" };
             if let Some(&reg) = ARGUMENT_REGISTERS.get(word) {
@@ -627,15 +641,24 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
         }
     } else {
         // The certified entry already preserves `rbx, rbp, r12..r15`; only
-        // save `rbp` when this shim overwrites it to pass the stack floor.
-        let saved_regs = u64::from(lowered.guarded);
+        // save `rbp` when this shim overwrites it to pass the stack floor,
+        // and `rbx` when `sret` uses it to scatter `RESULT_REGISTERS`.
+        let saved_regs = u64::from(lowered.guarded) + u64::from(sret);
         if lowered.guarded {
             writeln!(out, "\tpush {}", REGISTER_NAMES[5]).unwrap();
         }
-        // `saved_regs` (0 or 1) and the caller's return address lie below the
-        // caller's seventh word: push the last word first, each push moving
-        // the rest up by 8.
-        let caller_stack_base = 8 * (saved_regs + 1);
+        if sret {
+            writeln!(out, "\tpush {}", REGISTER_NAMES[3]).unwrap();
+            // When answering 3..=9 words, System V passes the hidden `sret`
+            // pointer in RDI and shifts user words right by one (words 0..4
+            // in RSI..R9, words 5..7 on the caller's stack). Save RDI on the
+            // shim's stack before carving stack arrays and pushing words 6..7.
+            writeln!(out, "\tpush rdi").unwrap();
+        }
+        // `saved_regs`, the saved `sret` pointer (when `sret`), and the
+        // caller's return address lie below the caller's stack words: push the
+        // last word first, each push moving the rest up by 8.
+        let caller_stack_base = 8 * (saved_regs + u64::from(sret) + 1);
         // The arrays' words are the entry's last: `(word index, what)`, the
         // address (`Some(offset)` into the carve) then the count.
         let first_array_word = words - 2 * arrays.0.len();
@@ -648,9 +671,30 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
         for (pushed, w) in (ARGUMENT_REGISTERS.len()..words).rev().enumerate() {
             let pushed = 8 * pushed as u64;
             match array_word(w) {
-                None => writeln!(out, "\tpush qword ptr [rsp + {}]", carve + caller_stack_base + 8 * (w - ARGUMENT_REGISTERS.len()) as u64 + pushed).unwrap(),
+                None => {
+                    let off = if sret {
+                        // Under `sret`, caller word 5 is at +0, word 6 at +8, word 7 at +16.
+                        carve + caller_stack_base + 8 * (w - (ARGUMENT_REGISTERS.len() - 1)) as u64 + pushed
+                    } else {
+                        carve + caller_stack_base + 8 * (w - ARGUMENT_REGISTERS.len()) as u64 + pushed
+                    };
+                    writeln!(out, "\tpush qword ptr [rsp + {off}]").unwrap();
+                }
                 Some((Some(at), _)) => writeln!(out, "\tlea rax, [rsp + {}]\n\tpush rax", at + pushed).unwrap(),
                 Some((None, count)) => writeln!(out, "\tpush {count}").unwrap(),
+            }
+        }
+        if sret {
+            // Shift caller words 0..4 down from RSI, RDX, RCX, R8, R9 into
+            // RDI, RSI, RDX, RCX, R8 (low to high so no source is clobbered),
+            // and load caller word 5 from the caller's stack into R9.
+            for (w, &dst) in ARGUMENT_REGISTERS.iter().enumerate().take(words) {
+                if array_word(w).is_some() { continue; }
+                if w + 1 < ARGUMENT_REGISTERS.len() {
+                    writeln!(out, "\tmov {}, {}", REGISTER_NAMES[dst as usize], REGISTER_NAMES[ARGUMENT_REGISTERS[w + 1] as usize]).unwrap();
+                } else {
+                    writeln!(out, "\tmov {}, qword ptr [rsp + {}]", REGISTER_NAMES[dst as usize], 8 * stacked as u64 + carve + caller_stack_base).unwrap();
+                }
             }
         }
         for (w, &reg) in ARGUMENT_REGISTERS.iter().enumerate().take(words) {
@@ -674,7 +718,19 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
             writeln!(out, "\tmovabs rax, {}\n\tmov rbp, rsp\n\tsub rbp, rax", lowered.budget).unwrap();
         }
         writeln!(out, "\tcall .L{symbol}_entry").unwrap();
-        if stacked > 0 || carve > 0 { writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve).unwrap(); }
+        if sret {
+            // RBX is not in RESULT_REGISTERS: load the saved `sret` pointer,
+            // store every answer word in order, and return `sret` in RAX per System V.
+            writeln!(out, "\tmov rbx, qword ptr [rsp + {}]", 8 * stacked as u64 + carve).unwrap();
+            for (i, &reg) in RESULT_REGISTERS.iter().take(lowered.results.len()).enumerate() {
+                writeln!(out, "\tmov qword ptr [rbx + {}], {}", 8 * i, REGISTER_NAMES[reg as usize]).unwrap();
+            }
+            writeln!(out, "\tmov rax, rbx").unwrap();
+            writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve + 8).unwrap();
+            writeln!(out, "\tpop {}", REGISTER_NAMES[3]).unwrap();
+        } else if stacked > 0 || carve > 0 {
+            writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve).unwrap();
+        }
         if lowered.guarded {
             writeln!(out, "\tpop {}", REGISTER_NAMES[5]).unwrap();
         }
@@ -881,5 +937,49 @@ mod tests {
         assert_eq!(signature("f", &params, &[Layout::Word(8)]), "f(text: &[u8], n: u64, dst: &mut [u64]) -> u64");
         assert_eq!(c_declaration("f", &params, &[]).as_deref(),
             Some("void f(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t *dst, uint64_t dst_len);"));
+        assert_eq!(
+            c_declaration("f3", &[word("a")], &[Layout::Word(8), Layout::Word(8), Layout::Word(4)]).as_deref(),
+            Some("struct f3_answer { uint64_t w0, w1, w2; } f3(uint64_t a);")
+        );
+    }
+
+    #[test]
+    fn the_shim_implements_system_v_sret_for_three_or_more_results() {
+        // 3 results, 7 input words (unguarded: saves only rbx + sret + ret = 24 B
+        // below caller stack: word 6 pushed from [rsp + 32], word 5 loaded from
+        // [rsp + 32] after push).
+        let lowered = Lowered {
+            bytes: vec![0xc3],
+            program_len: 1,
+            labels: vec![0],
+            parameters: vec![false; 7],
+            results: vec![false; 3],
+            budget: 4096,
+            guarded: false,
+            room: 64,
+        };
+        let text = assembly("f3", &lowered, &[], &[]);
+        for line in [
+            "\tpush rbx\n",
+            "\tpush rdi\n",
+            "\tpush qword ptr [rsp + 32]\n",
+            "\tmov rdi, rsi\n",
+            "\tmov rsi, rdx\n",
+            "\tmov rdx, rcx\n",
+            "\tmov rcx, r8\n",
+            "\tmov r8, r9\n",
+            "\tmov r9, qword ptr [rsp + 32]\n",
+            "\tmov rbx, qword ptr [rsp + 8]\n",
+            "\tmov qword ptr [rbx + 0], rax\n",
+            "\tmov qword ptr [rbx + 8], rdx\n",
+            "\tmov qword ptr [rbx + 16], rcx\n",
+            "\tmov rax, rbx\n",
+            "\tadd rsp, 16\n",
+            "\tpop rbx\n",
+        ] {
+            assert!(text.contains(line), "missing {line:?}:\n{text}");
+        }
+        assert!(!text.contains("push rbp") && !text.contains("push r12"), "{text}");
+        assert_eq!(shim_stack(&lowered), 8 * (1 + 1 + 1 + 1));
     }
 }

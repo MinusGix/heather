@@ -125,3 +125,74 @@ fn record_referencing_type_fn_does_not_prematurely_fire_generate() {
     elab.elab_module_source("consumer", &consumer)
         .unwrap_or_else(|err| panic!("consumer failed: {err}"));
 }
+
+/// Regression for `issues/demand-premature-generate-on-owned-poly.md`:
+/// speculative fallbacks that hit `name_miss` and recover — such as
+/// `elab_condition` probing `decide_bit<b>()` on a local `Bool` variable `b`
+/// in `if b { … } else { … }`, or `type_subject` probing `elab_infer` on
+/// builtin `Nat` in `Nat.dval` — must not prematurely fire later `generate`
+/// items in the same module.
+#[test]
+fn speculative_if_bool_and_type_subject_do_not_prematurely_fire_generate() {
+    let mut elab = elaborator();
+    let src = format!(
+        r#"{PRELUDE}
+class MyDflt<A> {{ dval: A }}
+instance MyDflt<Nat> {{ dval := 0 }}
+
+fn mk_prog(name: String) → Tac<List<Decl>> {{
+    if name == "conc_f" {{
+        pure([source_decl(name ++ "::program", "fn " ++ name ++ "::program() → Nat {{ 0 }}\n")])
+    }} else {{
+        pure([])
+    }}
+}}
+
+theorem bool_if_in_stmt(a: Nat, b: Bool): (if b {{ 0 }} else {{ a }}) = (if b {{ 0 }} else {{ a }}) {{
+    refl
+}}
+
+fn use_nat_dflt() → Nat {{ Nat.dval }}
+
+mk_prog fn poly_tpl<T: MyDflt>(x: T) → T {{ x }}
+
+mk_prog fn conc_f(x: Nat) → Nat {{ poly_tpl(use_nat_dflt() + x) }}
+
+fn noop_gen(_x: Nat) → Tac<List<Decl>> {{ pure([]) }}
+
+generate noop_gen(conc_f::program());
+"#
+    );
+    elab.elab_module_source("spec_gen", &src)
+        .unwrap_or_else(|err| panic!("speculative name_miss fired generate prematurely: {err}"));
+}
+
+/// Forward references to both (1) a prefixed companion `conc::program` whose
+/// owner is not yet in `self.names` (`NameRes::NoSuchQualifier`), and (2) a
+/// declaration synthesized by a later `generate` in the same module, must
+/// resolve on demand.
+#[test]
+fn forward_reference_to_prefixed_companion_and_later_generate() {
+    let mut elab = elaborator();
+    let src = format!(
+        r#"{PRELUDE}
+fn mk_prog(name: String) → Tac<List<Decl>> {{
+    pure([source_decl(name ++ "::program", "fn " ++ name ++ "::program() → Nat {{ 7 }}\n")])
+}}
+
+theorem use_prog_before_decl(): conc::program() = 7 {{ refl }}
+
+mk_prog fn conc(x: Nat) → Nat {{ x }}
+
+inductive Box {{ Mk(n: Nat) }}
+
+theorem use_gen_before_generate(n: Nat): Box::Mk(n + 0) = Box::Mk(n) {{
+    Box::cong_Mk(refl)
+}}
+
+generate congruences(Box);
+"#
+    );
+    elab.elab_module_source("fwd_gen", &src)
+        .unwrap_or_else(|err| panic!("forward prefixed/generated lookup failed: {err}"));
+}

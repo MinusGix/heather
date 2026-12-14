@@ -14,7 +14,6 @@
 // `clear`) and registered `GrindRule`s.
 
 import logic;
-import bool;
 import nat;
 import option;
 import pair;

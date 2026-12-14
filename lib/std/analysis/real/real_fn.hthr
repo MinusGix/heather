@@ -44,8 +44,9 @@
 // (`DerivOn::bounded_on_interval`, `DerivOn::mul_on_interval` at the end of
 // this file).
 //
-// The ordered-field division and bound lemmas (`OrderedField::half_add`,
-// `below_both`, `shrink`, `LocatedAddGroup::abs_le_*`, …) live in
+// The ordered-field scaling and `AbsLe` bound lemmas (`OrderedField::below_both`,
+// `shrink`, `LocatedAddGroup::abs_le_*`, …) live in `ordered_field.hthr`; the
+// `/` division and halving lemmas (`OrderedField::half_add`, …) live in
 // `field_division.hthr` and are re-exported here for callers.
 
 import logic;

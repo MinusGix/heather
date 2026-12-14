@@ -2,11 +2,8 @@
 // then specialize them to the compound substitutions used by the rules.
 import bool;
 import list;
-import logic;
 import nat;
-import option;
 import k0_spec;
-import k0_exec;
 import k0_batch;
 import k0_lift;
 

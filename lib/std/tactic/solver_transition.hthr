@@ -10,7 +10,6 @@ import string;
 import tactic;
 import derive;
 import proof_context;
-import pair;
 import snapshot_query;
 import solver_frame;
 import solver_laws;

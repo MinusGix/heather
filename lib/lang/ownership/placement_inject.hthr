@@ -28,8 +28,6 @@ import list;
 import list_window;
 import pair;
 import bitvec;
-import span_set;
-import store;
 import atom;
 import steps;
 import shape;
@@ -43,7 +41,6 @@ import bytes_level;
 import x86_64_memory_contract;
 import x86_64_store;
 import omega;
-import bitvec_omega;
 
 // ---------------------------------------------------------------------------
 // Lists: a middle read and written
@@ -371,8 +368,7 @@ theorem encode_rec(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<Sha
 }
 
 theorem ix64_num(n: Nat, small: n < Nat::pow(2, 64)): (ix64(n)).toNat() = n {
-    let r: ((BitVec::ofNat(n): BitVec(64)).toNat() = n) = bv_omega;
-    r
+    BitVec::toNat_ofNat(64, n, small)
 }
 
 theorem List::window_after<A>(xs, ys: List<A>, a, b: Nat): (xs ++ ys).window(xs.len() + a, xs.len() + b) = ys.window(a, b) {
@@ -465,6 +461,20 @@ theorem fields_offset_nth(fs: List<Shape>): (i, k: Nat) → fields_offset(fs, i)
         },
     }
 }
+
+theorem pi_lt_of_le_lt(a, b, c: Nat, h1: a <= b, h2: b < c): a < c { omega(h1, h2) }
+theorem pi_le_add_r(a, d: Nat): a <= a + d { omega() }
+theorem pi_win_hi_le(a, d, p, q, l: Nat, h1: p <= q, h2: p = a + d, h3: l = q): a + d <= l { omega(h1, h2, h3) }
+theorem pi_win_len_lt(wl, a, d, p, q, l, lim: Nat, h1: wl = (a + d) - a, h2: l < lim, h3: p <= q, h4: p = a + d, h5: l = q): wl < lim { omega(h1, h2, h3, h4, h5) }
+theorem pi_win_inner_le(r, sz, wl, a, d, p, q, l: Nat, h1: r + sz <= wl, h2: wl = (a + d) - a, h3: p <= q, h4: p = a + d, h5: l = q): (a + r) + sz <= l { omega(h1, h2, h3, h4, h5) }
+theorem pi_win_nested_fits(wbl, sz, r, wl, a, d: Nat, h1: wbl = sz, h2: r + sz <= wl, h3: wl = (a + d) - a): r + wbl <= (a + d) - a { omega(h1, h2, h3) }
+theorem pi_win_sub_fits(r, sz, wl, a, d: Nat, h1: r + sz <= wl, h2: wl = (a + d) - a): (r + sz) + a <= a + d { omega(h1, h2) }
+theorem pi_add_comm(a, b: Nat): a + b = b + a { omega() }
+theorem pi_add_comm3(a, b, c: Nat): a + b + c = c + a + b { omega() }
+theorem pi_mul_one(n: Nat): n * 1 = n { omega() }
+theorem pi_elem_fit_1(p, q, a, b, sz, l: Nat, h1: p <= q, h2: a = b, h3: l = q, h4: p = b + sz): a + sz <= l { omega(h1, h2, h3, h4) }
+theorem pi_elem_fit_2(p, q, a, k, sz0, sz, l: Nat, h1: p <= q, h2: p = a + sz0, h3: a = k, h4: l = q, h5: sz0 = sz): k + sz <= l { omega(h1, h2, h3, h4, h5) }
+theorem pi_add_le_eq(k, a, b, l: Nat, h1: k + a <= l, h2: a = b): k + b <= l { omega(h1, h2) }
 
 theorem zero_add(n: Nat): 0 + n = n { omega() }
 
@@ -598,20 +608,20 @@ theorem elem_located(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, s
     let sl = laid.left(d.code, el, size, wc, lay).left;
     let rng = Shape::size_range(el, size, sl.el_size);
     let lb = len_below(tys, strs, d, size, rng, bs, is);
-    let ei = elem_image(tys, strs, laid, d, el, size, wc, lay, i, fit, omega(lb, short));
+    let ei = elem_image(tys, strs, laid, d, el, size, wc, lay, i, fit, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
     let x = Dyn::at(tys, strs, el_sel(i), d);
     let code: (x.code.word_size() = Some(size)) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), sl.el_size);
     let l = encode_elems_len(tys, strs, d, size, rng.right, 0, Dyn::len(tys, strs, d));
     let lbs: (bs.len() = size * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
     let up = Nat::mul_le_mono_l(size, i.toNat() + 1, Dyn::len(tys, strs, d), ei.left);
     let kc: (i.toNat() * size = size * i.toNat()) = Nat::mul_comm(i.toNat(), size);
-    let one: (size * 1 = size) = omega();
+    let one: (size * 1 = size) = pi_mul_one(size);
     let w0 = trans(cong_fn(λ (y: List<BitVec(8)>) => y.window(size * i.toNat(), size * i.toNat() + size * 1), sym(is)), ei.right.right);
     let w1: (bs.window(i.toNat() * size, i.toNat() * size + size) = word_bytes_at(size, Dyn::index(tys, x))) =
         trans(cong_fn(λ (m: Nat) => bs.window(m, m + size), kc), trans(cong_fn(λ (m: Nat) => bs.window(size * i.toNat(), size * i.toNat() + m), sym(one)),
             trans(w0, (word_bytes_at(size, Dyn::index(tys, x))).append_nil())));
     let sp: (size * (i.toNat() + 1) = size * i.toNat() + size) = refl;
-    word_located(tys, strs, x, size, code, rest, off, i.toNat() * size, p, at, bs, omega(up, kc, lbs, sp), w1)
+    word_located(tys, strs, x, size, code, rest, off, i.toNat() * size, p, at, bs, pi_elem_fit_1(size * (i.toNat() + 1), size * Dyn::len(tys, strs, d), i.toNat() * size, size * i.toNat(), size, bs.len(), up, kc, lbs, sp), w1)
 }
 
 // Located through a window of a sequence: the rest located in the window.
@@ -623,7 +633,7 @@ theorem win_located(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, st
     let sl = laid.left(d.code, el, size, Some(w), lay).left;
     let rng = Shape::size_range(el, size, sl.el_size);
     let lb = len_below(tys, strs, d, size, rng, bs, is);
-    let wi = win_image(tys, strs, laid, d, el, size, w, lay, lo, n, fit, omega(lb, short));
+    let wi = win_image(tys, strs, laid, d, el, size, w, lay, lo, n, fit, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
     let a = size * lo.toNat();
     let b = size * lo.toNat() + size * n.toNat();
     let l = encode_elems_len(tys, strs, d, size, rng.right, 0, Dyn::len(tys, strs, d));
@@ -632,19 +642,19 @@ theorem win_located(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, st
     let dist = Nat::mul_add_distr(size, lo.toNat(), n.toNat());
     let enc: (Dyn::encode(tys, strs, Dyn::at(tys, strs, win_sel(lo, n), d)) = Some(bs.window(a, b))) =
         trans(wi.right.right, cong_fn(λ (y: List<BitVec(8)>) => Some(y.window(a, b)), is));
-    let wlen: ((bs.window(a, b)).len() = b - a) = bs.len_window(a, b, omega(), omega(up, dist, lbs));
-    let inner = ih(Dyn::at(tys, strs, win_sel(lo, n), d), bs.window(a, b), enc, omega(wlen, short, up, dist, lbs), fit_rest, off + lo.toNat() * size, p, at);
+    let wlen: ((bs.window(a, b)).len() = b - a) = bs.len_window(a, b, pi_le_add_r(a, size * n.toNat()), pi_win_hi_le(a, size * n.toNat(), size * (lo.toNat() + n.toNat()), size * Dyn::len(tys, strs, d), bs.len(), up, dist, lbs));
+    let inner = ih(Dyn::at(tys, strs, win_sel(lo, n), d), bs.window(a, b), enc, pi_win_len_lt((bs.window(a, b)).len(), a, size * n.toNat(), size * (lo.toNat() + n.toNat()), size * Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), wlen, short, up, dist, lbs), fit_rest, off + lo.toNat() * size, p, at);
     let r1 = inner.witness;
     let ys = inner.proof.right.witness;
     let parts = inner.proof.right.proof;
     let kc: (lo.toNat() * size = a) = Nat::mul_comm(lo.toNat(), size);
-    let ww = bs.window_window(a, b, r1, r1 + ys.len(), omega(parts.right.left, wlen));
-    let c1: (r1 + a = a + r1) = omega();
-    let c2: (r1 + ys.len() + a = a + r1 + ys.len()) = omega();
+    let ww = bs.window_window(a, b, r1, r1 + ys.len(), pi_win_sub_fits(r1, ys.len(), (bs.window(a, b)).len(), a, size * n.toNat(), parts.right.left, wlen));
+    let c1: (r1 + a = a + r1) = pi_add_comm(r1, a);
+    let c2: (r1 + ys.len() + a = a + r1 + ys.len()) = pi_add_comm3(r1, ys.len(), a);
     let win: (bs.window(a + r1, a + r1 + ys.len()) = ys) =
         trans(cong_fn(λ (m: Nat) => bs.window(m, a + r1 + ys.len()), sym(c1)), trans(cong_fn(λ (m: Nat) => bs.window(r1 + a, m), sym(c2)), trans(sym(ww), parts.right.right)));
     let fst: (p.fst = off + (a + r1)) = trans(inner.proof.left, trans(cong_fn(λ (m: Nat) => off + m + r1, kc), off.add_assoc(a, r1)));
-    Exists(a + r1, ⟨fst, Exists(ys, ⟨parts.left, ⟨omega(parts.right.left, wlen, up, dist, lbs), win⟩⟩)⟩)
+    Exists(a + r1, ⟨fst, Exists(ys, ⟨parts.left, ⟨pi_win_inner_le(r1, ys.len(), (bs.window(a, b)).len(), a, size * n.toNat(), size * (lo.toNat() + n.toNat()), size * Dyn::len(tys, strs, d), bs.len(), parts.right.left, wlen, up, dist, lbs), win⟩⟩)⟩)
 }
 
 // Located through a record's field.
@@ -956,7 +966,7 @@ theorem put_through_window(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(
     let wl: WinLaid(tys, strs, d.code, el, size0, w) = both.right;
     let rng = Shape::size_range(el, size0, sl.el_size);
     let lb = len_below(tys, strs, d, size0, rng, bs, is);
-    let wi = win_image(tys, strs, laid, d, el, size0, w, lay, lo, n, f1, omega(lb, short));
+    let wi = win_image(tys, strs, laid, d, el, size0, w, lay, lo, n, f1, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
     let at = Dyn::at(tys, strs, win_sel(lo, n), d);
     let a = size0 * lo.toNat();
     let b = size0 * lo.toNat() + size0 * n.toNat();
@@ -965,8 +975,8 @@ theorem put_through_window(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(
     let up = Nat::mul_le_mono_l(size0, lo.toNat() + n.toNat(), Dyn::len(tys, strs, d), wi.left);
     let dist = Nat::mul_add_distr(size0, lo.toNat(), n.toNat());
     let enc_at: (Dyn::encode(tys, strs, at) = Some(bs.window(a, b))) = trans(wi.right.right, cong_fn(λ (y: List<BitVec(8)>) => Some(y.window(a, b)), is));
-    let wlen: ((bs.window(a, b)).len() = b - a) = bs.len_window(a, b, omega(), omega(up, dist, lbs));
-    let inner = ih(at, bs.window(a, b), enc_at, omega(wlen, short, up, dist, lbs), fr, off + k, p, at1, size, sized, x, xc);
+    let wlen: ((bs.window(a, b)).len() = b - a) = bs.len_window(a, b, pi_le_add_r(a, size0 * n.toNat()), pi_win_hi_le(a, size0 * n.toNat(), size0 * (lo.toNat() + n.toNat()), size0 * Dyn::len(tys, strs, d), bs.len(), up, dist, lbs));
+    let inner = ih(at, bs.window(a, b), enc_at, pi_win_len_lt((bs.window(a, b)).len(), a, size0 * n.toNat(), size0 * (lo.toNat() + n.toNat()), size0 * Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), wlen, short, up, dist, lbs), fr, off + k, p, at1, size, sized, x, xc);
     let r1 = inner.witness;
     let xlay = wi.right.left;
     let y = Sel::write_at(tys, strs, rest, λ _ => x, at);
@@ -983,13 +993,13 @@ theorem put_through_window(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(
     let wp = win_put_image(tys, strs, laid, d, el, size0, w, lay, bs, is, short, lo, n, f1, y, yfacts.left, yfacts.right,
         (bs.window(a, b)).put_window(r1, word_bytes_at(size, Dyn::index(tys, x))), inner.proof.right.right);
     let srng = Shape::size_range(p.snd.code, size, sized);
-    let wbl = word_bytes_at_len(size, Dyn::index(tys, x), omega(srng));
-    let nested = List::put_window_nested(bs, a, b, r1, word_bytes_at(size, Dyn::index(tys, x)), omega(), omega(up, dist, lbs), omega(wbl, inner.proof.right.left, wlen));
+    let wbl = word_bytes_at_len(size, Dyn::index(tys, x), srng.right);
+    let nested = List::put_window_nested(bs, a, b, r1, word_bytes_at(size, Dyn::index(tys, x)), pi_le_add_r(a, size0 * n.toNat()), pi_win_hi_le(a, size0 * n.toNat(), size0 * (lo.toNat() + n.toNat()), size0 * Dyn::len(tys, strs, d), bs.len(), up, dist, lbs), pi_win_nested_fits((word_bytes_at(size, Dyn::index(tys, x))).len(), size, r1, (bs.window(a, b)).len(), a, size0 * n.toNat(), wbl, inner.proof.right.left, wlen));
     let kc: (k = a) = trans(sym(kk), Nat::mul_comm(lo.toNat(), size0));
     let wr: (Sel::write_at(tys, strs, Cons(win_sel(lo, n), rest), λ _ => x, d) = Dyn::over(tys, strs, win_sel(lo, n), λ _ => y, d)) =
         over_at(tys, strs, win_sel(lo, n), λ z => Sel::write_at(tys, strs, rest, λ _ => x, z), d);
     Exists(a + r1, ⟨trans(inner.proof.left, trans(cong_fn(λ (m: Nat) => off + m + r1, kc), off.add_assoc(a, r1))),
-        ⟨omega(inner.proof.right.left, wlen, up, dist, lbs),
+        ⟨pi_win_inner_le(r1, size, (bs.window(a, b)).len(), a, size0 * n.toNat(), size0 * (lo.toNat() + n.toNat()), size0 * Dyn::len(tys, strs, d), bs.len(), inner.proof.right.left, wlen, up, dist, lbs),
          trans(cong_fn(λ (z: Dyn(tys)) => Dyn::encode(tys, strs, z), wr), trans(wp, cong_fn(λ (l2: List<BitVec(8)>) => Some(l2), nested)))⟩⟩)
 }
 
@@ -1024,7 +1034,7 @@ theorem put_field(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs
                         λ m ne => rl.field_other(d.val, m, i, λ e => ne(trans(e, sym(zero_add(i)))), λ _ => x),
                         trans(cong_fn(λ (m: Nat) => Dyn::at(tys, strs, OnField(m), d2), zero_add(i)), rl.field_put(d.val, i, f, fe.proof, x, xf)));
                     let fi = fields_image(tys, strs, d, fs, 0, i, k, f, sz, bs, enc2, so1, fe.proof, fsz);
-                    Exists(k, ⟨cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.fst, sym(pe)), ⟨omega(fi.left, szs),
+                    Exists(k, ⟨cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.fst, sym(pe)), ⟨pi_add_le_eq(k, sz, size, bs.len(), fi.left, szs),
                         trans(encode_rec(tys, strs, d2, fs, lay), trans(fp, cong_fn(λ (m: Nat) => Some(bs.put_window(k, word_bytes_at(m, Dyn::index(tys, x)))), szs)))⟩⟩)
                 },
             })(at1)
@@ -1069,7 +1079,7 @@ theorem put_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs
                                         let pe: (Pair(off + k, ex) = p) = Option::some_inj(Pair(off + k, ex), p, at2);
                                         let szs: (size0 = size) = Option::some_inj(size0, size, trans(sym(ecode), trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code.word_size(), pe), sized)));
                                         let xel: (x.code = el) = trans(xc, trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code, sym(pe)), sl.elem_code(d.val, i)));
-                                        let ei = elem_image(tys, strs, laid, d, el, size0, wc, lay, i, f1, omega(lb, short));
+                                        let ei = elem_image(tys, strs, laid, d, el, size0, wc, lay, i, f1, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
                                         let pi = elem_put_image(tys, strs, laid, d, el, size0, wc, lay, bs, is, short, i, f1, x, xel);
                                         let kc: (size0 * i.toNat() = k) = trans(Nat::mul_comm(size0, i.toNat()), kk);
                                         let l = encode_elems_len(tys, strs, d, size0, rng.right, 0, Dyn::len(tys, strs, d));
@@ -1081,7 +1091,7 @@ theorem put_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs
                                                 trans(cong_fn(λ (m: Nat) => Pair(m, word_bytes_at(size0, Dyn::index(tys, x)) ++ Nil), kc),
                                                     trans(cong_fn(λ (l2: List<BitVec(8)>) => Pair(k, l2), (word_bytes_at(size0, Dyn::index(tys, x))).append_nil()),
                                                         cong_fn(λ (m: Nat) => Pair(k, word_bytes_at(m, Dyn::index(tys, x))), szs)))));
-                                        Exists(k, ⟨cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.fst, sym(pe)), ⟨omega(up, sp, kc, lbs, szs), stored⟩⟩)
+                                        Exists(k, ⟨cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.fst, sym(pe)), ⟨pi_elem_fit_2(size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), size0 * i.toNat(), k, size0, size, bs.len(), up, sp, kc, lbs, szs), stored⟩⟩)
                                     },
                                 })(at1)
                             },

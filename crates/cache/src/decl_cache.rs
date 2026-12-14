@@ -1482,4 +1482,87 @@ theorem closed_wrap(): wrap(0) = 0 { refl }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn decl_record_cache_preserves_export_proofs_and_rejects_check_mode_replay() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-decl-cache-export-proofs-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src_a = "\
+import m_b;
+theorem thm_a(): Zero = Zero { refl }
+";
+        let src_b = "\
+import m_a;
+theorem thm_b(): Zero = Zero { thm_a() }
+";
+        let specs = [
+            ("m_a", src_a, LintProfile::Default),
+            ("m_b", src_b, LintProfile::Default),
+        ];
+
+        // 1. Capture in export mode -> exact replay into a fresh export-mode Elaborator
+        //    must retain `export_proof` for every theorem in the cyclic SCC!
+        let mut elab_exp = Elaborator::with_prelude_for_export().expect("prelude for export");
+        let mut psi1 = PsiHashIndex::new();
+        let out_exp = elab_exp
+            .elab_cyclic_modules_cached(&specs, None, true)
+            .unwrap_or_else(|(i, e)| panic!("export cold failed at {i}: {e}"));
+        let export_cache = DeclRecordCache::new(&dir.join("export-decls"));
+        let key = SccCacheKey::compute(&specs, &psi1.world_digest(&elab_exp), false, false);
+        let id = SccId::compute(&specs);
+        // Compute key BEFORE elaboration on a fresh elaborator so replay matches.
+        let mut elab_exp2 = Elaborator::with_prelude_for_export().expect("prelude for export 2");
+        let mut psi2 = PsiHashIndex::new();
+        let pre_key = SccCacheKey::compute(&specs, &psi2.world_digest(&elab_exp2), false, false);
+        let _ = key;
+        export_cache
+            .save(pre_key, id, &out_exp, &elab_exp, &mut psi1)
+            .expect("save export bundle");
+        let bundle = export_cache
+            .load_exact(pre_key, ImageFreshness::Exact)
+            .expect("load export bundle");
+        replay_exact_scc(&mut elab_exp2, &bundle, &mut psi2).expect("replay export SCC");
+        let mut found_proofs = 0usize;
+        for abs in 0..elab_exp2.psi().bindings.len() {
+            if let Some(name) = elab_exp2.global_key_at(abs)
+                && (name.ends_with("thm_a") || name.ends_with("thm_b"))
+            {
+                assert!(
+                    elab_exp2.export_proof(abs).is_some(),
+                    "replayed theorem `{name}` must retain its export_proof"
+                );
+                found_proofs += 1;
+            }
+        }
+        assert_eq!(found_proofs, 2, "expected both cyclic theorems to retain export proofs");
+
+        // 2. Capture in normal check mode -> replaying that bundle into an export-mode
+        //    Elaborator MUST fail cleanly instead of turning theorems into bodyless axioms!
+        let mut elab_chk = Elaborator::with_prelude().expect("prelude");
+        let mut psi_chk = PsiHashIndex::new();
+        let chk_key = SccCacheKey::compute(&specs, &psi_chk.world_digest(&elab_chk), false, false);
+        let out_chk = elab_chk
+            .elab_cyclic_modules_cached(&specs, None, true)
+            .unwrap_or_else(|(i, e)| panic!("check cold failed at {i}: {e}"));
+        let chk_cache = DeclRecordCache::new(&dir.join("check-decls"));
+        chk_cache
+            .save(chk_key, id, &out_chk, &elab_chk, &mut psi_chk)
+            .expect("save check bundle");
+        let chk_bundle = chk_cache
+            .load_exact(chk_key, ImageFreshness::Exact)
+            .expect("load check bundle");
+        let mut elab_exp3 = Elaborator::with_prelude_for_export().expect("prelude for export 3");
+        let mut psi3 = PsiHashIndex::new();
+        let err = replay_exact_scc(&mut elab_exp3, &chk_bundle, &mut psi3);
+        assert!(
+            err.is_err(),
+            "check-mode DeclRecord bundle must NOT replay into an export-mode Elaborator"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

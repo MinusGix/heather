@@ -15,8 +15,6 @@
 // `k0_lean`, zero axioms).
 
 import c0;
-import c0_asm;
-import c0_mem;
 import c0_call;
 import c0_ir;
 import x86_64;
@@ -32,7 +30,6 @@ import x86_64_stack;
 import x86_64_stack_runs;
 import bitvec;
 import bitvec_nat;
-import bitvec_signed;
 import bool;
 import list;
 import logic;

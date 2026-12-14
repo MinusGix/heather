@@ -28,20 +28,14 @@
 // with both laws and no proof written for it. SHA-256's context is
 // lib/native/crypto/sha256_context.hthr.
 
-import logic;
-import bool;
 import nat;
-import option;
 import pair;
 import list;
 import list_window;
-import omega;
 import bitvec;
 import vector;
-import bitvec_bytes;
 import layout;
 import stored;
-import string;
 import simp_laws;
 
 // A part of a stored `A` that is a `B`: a field of a record, an element

@@ -7,14 +7,12 @@
 // the additive group, and `CommRingOfInt` at `RelId`, so `≈` at `BitVec(n)`
 // is `=` and `ring` normalises a word goal at any width, open or literal.
 
-import bool;
 import logic;
 import nat;
 import int;
 import relation;
-import relation_props;
-import algebra;
 import algebra_rel;
+import algebra;
 import semiring;
 import bitvec;
 import bitvec_nat;
@@ -255,6 +253,130 @@ instance(n: Nat) CommRingOfInt<BitVec(n)>(RelId<BitVec(n)>, BitVec::add, BitVec:
     of_int_one := refl,
     of_int_add := BitVec::ofInt_add(n),
     of_int_mul := BitVec::ofInt_mul(n),
+}
+
+// Canonical identity monoids on `BitVec(n)`: wrapping addition (unit `0`) and
+// unsigned minimum `BitVec::umin` (unit `BitVec::all_ones()`).
+
+instance(n: Nat) CommMonoid<BitVec(n)>(BitVec::add) {
+    rel_refl := λ _ => refl,
+    rel_sym := λ _ _ h => sym(h),
+    rel_trans := λ _ _ _ hxy hyz => trans(hxy, hyz),
+    respects2 := respects2_relid(BitVec::add),
+    assoc := BitVec::add_assoc(n),
+    unit := BitVec::ofNat(0),
+    unit_l := BitVec::zero_add(n),
+    unit_r := BitVec::add_zero(n),
+    comm := BitVec::add_comm(n),
+}
+
+theorem BitVec::toNat_le_all_ones(n: Nat): (a: BitVec(n)) → a.toNat() <= BitVec::all_ones(n := n).toNat() {
+    match n {
+        Zero => λ a => trivial,
+        Succ(k, ih) => λ a => {
+            let hb: (Nat::of_bit(a.head_bit()) <= 1) = match a.head_bit() {
+                False => trivial,
+                True => Nat::le_refl(1),
+            };
+            let ht: (a.tail_bits().toNat() <= BitVec::all_ones(n := k).toNat()) = ih(a.tail_bits());
+            let h2: (a.tail_bits().toNat().twice() <= BitVec::all_ones(n := k).toNat().twice()) =
+                Nat::twice_le_twice_iff(a.tail_bits().toNat(), BitVec::all_ones(n := k).toNat()).mpr(ht);
+            Nat::add_le_mono(Nat::of_bit(a.head_bit()), 1,
+                a.tail_bits().toNat().twice(), BitVec::all_ones(n := k).toNat().twice(), hb, h2)
+        },
+    }
+}
+
+theorem BitVec::umin_assoc(n: Nat, a, b, c: BitVec(n)): a.umin(b).umin(c) = a.umin(b.umin(c)) {
+    match hab: a.unsigned_lt_bit(b) as λ b1 =>
+        (if (if b1 { a } else { b }).unsigned_lt_bit(c) { if b1 { a } else { b } } else { c })
+        = (if a.unsigned_lt_bit(if b.unsigned_lt_bit(c) { b } else { c }) { a } else { if b.unsigned_lt_bit(c) { b } else { c } })
+    {
+        True => {
+            have h1: (a.toNat() < b.toNat()) = a.lt_of_unsigned_lt_bit(b, hab);
+            match hbc: b.unsigned_lt_bit(c) as λ b2 =>
+                (if a.unsigned_lt_bit(c) { a } else { c })
+                = (if a.unsigned_lt_bit(if b2 { b } else { c }) { a } else { if b2 { b } else { c } })
+            {
+                True => {
+                    have h2: (b.toNat() < c.toNat()) = b.lt_of_unsigned_lt_bit(c, hbc);
+                    have hac: (a.unsigned_lt_bit(c) = True) = a.unsigned_lt_bit_true(c, Nat::lt_trans(a.toNat(), b.toNat(), c.toNat(), h1, h2));
+                    trans(cong(hac, f := λ x => if x { a } else { c }), sym(cong(hab, f := λ x => if x { a } else { b })))
+                },
+                False => refl,
+            }
+        },
+        False => {
+            have h1: (b.toNat() <= a.toNat()) = a.ge_of_unsigned_lt_bit_false(b, hab);
+            match hbc: b.unsigned_lt_bit(c) as λ b2 =>
+                (if b.unsigned_lt_bit(c) { b } else { c })
+                = (if a.unsigned_lt_bit(if b2 { b } else { c }) { a } else { if b2 { b } else { c } })
+            {
+                True => trans(cong(hbc, f := λ x => if x { b } else { c }), sym(cong(hab, f := λ x => if x { a } else { b }))),
+                False => {
+                    have h2: (c.toNat() <= b.toNat()) = b.ge_of_unsigned_lt_bit_false(c, hbc);
+                    have hac: (a.unsigned_lt_bit(c) = False) = a.unsigned_lt_bit_false(c, Nat::le_trans(c.toNat(), b.toNat(), a.toNat(), h2, h1));
+                    trans(cong(hbc, f := λ x => if x { b } else { c }), sym(cong(hac, f := λ x => if x { a } else { c })))
+                },
+            }
+        },
+    }
+}
+
+theorem BitVec::umin_comm(n: Nat, a, b: BitVec(n)): a.umin(b) = b.umin(a) {
+    match hab: a.unsigned_lt_bit(b) as λ b1 =>
+        (if b1 { a } else { b }) = (if b.unsigned_lt_bit(a) { b } else { a })
+    {
+        True => {
+            have h1: (a.toNat() < b.toNat()) = a.lt_of_unsigned_lt_bit(b, hab);
+            have hba: (b.unsigned_lt_bit(a) = False) = b.unsigned_lt_bit_false(a, Nat::le_of_lt(a.toNat(), b.toNat(), h1));
+            sym(cong(hba, f := λ x => if x { b } else { a }))
+        },
+        False => {
+            have h1: (b.toNat() <= a.toNat()) = a.ge_of_unsigned_lt_bit_false(b, hab);
+            match hba: b.unsigned_lt_bit(a) as λ b2 =>
+                b = (if b2 { b } else { a })
+            {
+                True => refl,
+                False => {
+                    have h2: (a.toNat() <= b.toNat()) = b.ge_of_unsigned_lt_bit_false(a, hba);
+                    BitVec::toNat_inj(n, Nat::le_antisym(b.toNat(), a.toNat(), h1, h2))
+                },
+            }
+        },
+    }
+}
+
+theorem BitVec::umin_all_ones_l(n: Nat, a: BitVec(n)): BitVec::all_ones(n := n).umin(a) = a {
+    have hf: (BitVec::all_ones(n := n).unsigned_lt_bit(a) = False) =
+        BitVec::all_ones(n := n).unsigned_lt_bit_false(a, BitVec::toNat_le_all_ones(n, a));
+    cong(hf, f := λ x => if x { BitVec::all_ones(n := n) } else { a })
+}
+
+theorem BitVec::umin_all_ones_r(n: Nat, a: BitVec(n)): a.umin(BitVec::all_ones(n := n)) = a {
+    match h: a.unsigned_lt_bit(BitVec::all_ones(n := n)) as λ b =>
+        (if b { a } else { BitVec::all_ones(n := n) }) = a
+    {
+        True => refl,
+        False => {
+            have hge: (BitVec::all_ones(n := n).toNat() <= a.toNat()) =
+                a.ge_of_unsigned_lt_bit_false(BitVec::all_ones(n := n), h);
+            have hle: (a.toNat() <= BitVec::all_ones(n := n).toNat()) = BitVec::toNat_le_all_ones(n, a);
+            BitVec::toNat_inj(n, Nat::le_antisym(BitVec::all_ones(n := n).toNat(), a.toNat(), hge, hle))
+        },
+    }
+}
+
+instance(n: Nat) CommMonoid<BitVec(n)>(BitVec::umin) {
+    rel_refl := λ _ => refl,
+    rel_sym := λ _ _ h => sym(h),
+    rel_trans := λ _ _ _ hxy hyz => trans(hxy, hyz),
+    respects2 := respects2_relid(BitVec::umin),
+    assoc := BitVec::umin_assoc(n),
+    unit := BitVec::all_ones(),
+    unit_l := BitVec::umin_all_ones_l(n),
+    unit_r := BitVec::umin_all_ones_r(n),
+    comm := BitVec::umin_comm(n),
 }
 
 // ---------------------------------------------------------------------------

@@ -6,14 +6,8 @@
 // and equalities between elements. Only the entry types live here, so a
 // theory module can import this without the tactic.
 
-import logic;
 import bool;
-import nat;
-import list;
-import option;
-import char;
 import string;
-import set_solve;
 
 // A Boolean spelling of list membership by name, its law (a `SetBitLaw`, by
 // `name_of`), whether the law reads the negation, and `implicits`, the

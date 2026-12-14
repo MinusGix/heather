@@ -3,12 +3,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::time::Instant;
+use std::io::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::conv::{is_def_eq_ty, same_expr};
 use crate::expr::{Decl, Env, Expr, Level, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, sort, var};
+use crate::hash::{FastMap, FastSet};
 use crate::reduce::{Budget, whnf};
 use crate::subst::{for_each_child, lift, lift_b, subst_b, subst_many_b, subst2_b};
+use crate::wire::WireProgram;
 
 /// Local typing context. `entries.last()` is the innermost binder (`Var(0)`).
 /// Each entry lives in the prefix of the context strictly before it, so
@@ -24,11 +29,13 @@ use crate::subst::{for_each_child, lift, lift_b, subst_b, subst_many_b, subst2_b
 pub struct Ctx {
     entries: Vec<Expr>,
     id_stack: Vec<u64>,
+    saved_empty_ids: Vec<u64>,
     next_id: u64,
     revision: Option<std::rc::Rc<()>>,
-    infer_memo: HashMap<(u64, usize), (Expr, Expr)>,
-    lookup_memo: HashMap<(u64, u32), Expr>,
-    conv_ty_memo: HashMap<(u64, usize, usize), (Expr, Expr)>,
+    closed_infer_memo: FastMap<u64, (Expr, Expr)>,
+    open_infer_memo: FastMap<(u64, usize), (Expr, Expr)>,
+    lookup_memo: FastMap<(u64, u32), Expr>,
+    conv_ty_memo: FastMap<(u64, u64, u64), (Expr, Expr)>,
 }
 
 impl Default for Ctx {
@@ -42,11 +49,13 @@ impl Ctx {
         Self {
             entries: Vec::new(),
             id_stack: vec![1],
+            saved_empty_ids: vec![1],
             next_id: 2,
             revision: None,
-            infer_memo: HashMap::new(),
-            lookup_memo: HashMap::new(),
-            conv_ty_memo: HashMap::new(),
+            closed_infer_memo: FastMap::default(),
+            open_infer_memo: FastMap::default(),
+            lookup_memo: FastMap::default(),
+            conv_ty_memo: FastMap::default(),
         }
     }
 
@@ -55,7 +64,8 @@ impl Ctx {
     #[inline]
     pub(crate) fn enter_env(&mut self, env: &Env) {
         if env.sync_revision(&mut self.revision) {
-            self.infer_memo.clear();
+            self.closed_infer_memo.clear();
+            self.open_infer_memo.clear();
             self.conv_ty_memo.clear();
         }
     }
@@ -67,14 +77,14 @@ impl Ctx {
         } else {
             self.id()
         };
-        let (pa, pb) = (a.ptr_id(), b.ptr_id());
-        let (key, e1, e2) = if pa <= pb {
-            ((scope, pa, pb), a, b)
+        let (ha, hb) = (a.hash_u64(), b.hash_u64());
+        let (key, e1, e2) = if ha <= hb {
+            ((scope, ha, hb), a, b)
         } else {
-            ((scope, pb, pa), b, a)
+            ((scope, hb, ha), b, a)
         };
         if let Some((oa, ob)) = self.conv_ty_memo.get(&key) {
-            Expr::ptr_eq(oa, e1) && Expr::ptr_eq(ob, e2)
+            same_expr(oa, e1) && same_expr(ob, e2)
         } else {
             false
         }
@@ -88,13 +98,13 @@ impl Ctx {
             } else {
                 self.id()
             };
-            let (pa, pb) = (a.ptr_id(), b.ptr_id());
-            if pa <= pb {
+            let (ha, hb) = (a.hash_u64(), b.hash_u64());
+            if ha <= hb {
                 self.conv_ty_memo
-                    .insert((scope, pa, pb), (a.clone(), b.clone()));
+                    .insert((scope, ha, hb), (a.clone(), b.clone()));
             } else {
                 self.conv_ty_memo
-                    .insert((scope, pb, pa), (b.clone(), a.clone()));
+                    .insert((scope, hb, ha), (b.clone(), a.clone()));
             }
         }
     }
@@ -201,38 +211,55 @@ pub fn check(
 /// Synthesize the unique type of `e` in `(env, ctx)`.
 pub fn infer(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
     ctx.enter_env(env);
-    let closed = e.loose_bvars() == 0;
-    let memo_key = if closed {
-        (0u64, e.ptr_id())
-    } else {
-        (ctx.id(), e.ptr_id())
-    };
-    if let Some((orig, ty)) = ctx.infer_memo.get(&memo_key) {
+    if e.loose_bvars() == 0 {
+        let h = e.hash_u64();
+        if let Some((orig, ty)) = ctx.closed_infer_memo.get(&h) {
+            if same_expr(orig, e) {
+                return Ok(ty.clone());
+            }
+        }
+        let ty = if !ctx.entries.is_empty() {
+            // Temporarily switch to the empty context so the inferred type is
+            // valid in `[]` (and hence in every well-formed context by weakening),
+            // while reusing the same `closed_infer_memo` table!
+            let saved_entries = std::mem::take(&mut ctx.entries);
+            let mut empty_ids = std::mem::take(&mut ctx.saved_empty_ids);
+            if empty_ids.is_empty() {
+                empty_ids.push(1);
+            }
+            let saved_ids = std::mem::replace(&mut ctx.id_stack, empty_ids);
+            let res = budget.with_depth(|budget| infer_inner(env, ctx, e, budget));
+            ctx.entries = saved_entries;
+            let used_empty_ids = std::mem::replace(&mut ctx.id_stack, saved_ids);
+            ctx.saved_empty_ids = used_empty_ids;
+            res?
+        } else {
+            budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?
+        };
+        if !is_atomic_leaf(e) && ty.loose_bvars() == 0 {
+            if ctx.closed_infer_memo.len() >= 65_536 {
+                ctx.closed_infer_memo.clear();
+            }
+            ctx.closed_infer_memo.insert(h, (e.clone(), ty.clone()));
+        }
+        return Ok(ty);
+    }
+
+    let memo_key = (ctx.id(), e.ptr_id());
+    if let Some((orig, ty)) = ctx.open_infer_memo.get(&memo_key) {
         if Expr::ptr_eq(orig, e) {
             return Ok(ty.clone());
         }
     }
-    let ty = if closed && !ctx.entries.is_empty() {
-        // Temporarily switch to the empty context so the inferred type is
-        // valid in `[]` (and hence in every well-formed context by weakening),
-        // while reusing the same `infer_memo` table!
-        let saved_entries = std::mem::take(&mut ctx.entries);
-        let saved_ids = std::mem::replace(&mut ctx.id_stack, vec![1]);
-        let res = budget.with_depth(|budget| infer_inner(env, ctx, e, budget));
-        ctx.entries = saved_entries;
-        ctx.id_stack = saved_ids;
-        res?
-    } else {
-        budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?
-    };
-    // On long proofs, release stale scopes and cache the current subterm.
-    if ctx.infer_memo.len() >= 8_192 {
-        ctx.infer_memo.clear();
+    let ty = budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?;
+    // On long proofs, release stale open scopes while preserving closed terms.
+    if ctx.open_infer_memo.len() >= 8_192 {
+        ctx.open_infer_memo.clear();
         ctx.lookup_memo.clear();
         ctx.conv_ty_memo.clear();
     }
     if !is_atomic_leaf(e) {
-        ctx.infer_memo.insert(memo_key, (e.clone(), ty.clone()));
+        ctx.open_infer_memo.insert(memo_key, (e.clone(), ty.clone()));
     }
     Ok(ty)
 }
@@ -266,7 +293,22 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             Ok(pi(dom.clone(), cod?))
         }
 
-        Node::App(_, _) => {
+        Node::App(f0, a0) => {
+            // Zero-allocation fast path for single-argument applications.
+            if !matches!(&**f0, Node::App(_, _)) {
+                let mut cur_ty = infer(env, ctx, f0, budget)?;
+                if !matches!(&*cur_ty, Node::Pi(_, _)) {
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Pi(dom, cod) = &*cur_ty else {
+                    return Err(Error::ExpectedFormer {
+                        expected: "Pi",
+                        got: format!("{cur_ty:?}"),
+                    });
+                };
+                check(env, ctx, a0, dom, budget)?;
+                return subst_b(cod, a0, budget);
+            }
             // Unroll the application spine `head a_0 a_1 ... a_{m-1}` and
             // batch Pi-codomain substitutions via `subst_many_b` ($O(m)$ instead
             // of $O(m^2)$ on multi-argument constructors and recursors).
@@ -982,7 +1024,7 @@ impl CheckReport {
 }
 
 /// Collect every `Const(id)` reachable in `e` (DAG-aware via pointer set).
-fn collect_consts(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<u32>) {
+fn collect_consts(e: &Expr, seen: &mut FastSet<usize>, out: &mut Vec<u32>) {
     if !seen.insert(e.ptr_id()) {
         return;
     }
@@ -1019,6 +1061,91 @@ fn is_atomic_leaf(e: &Expr) -> bool {
     )
 }
 
+/// Single-declaration checker shared identically by serial and speculative parallel paths.
+fn check_one_decl(
+    env: &Env,
+    idx: usize,
+    decl: &Decl,
+    config: CheckConfig,
+    subst_limit: u64,
+) -> (Option<Decl>, DeclStatus, u64, u64, u64) {
+    let mut refs = Vec::new();
+    let mut seen = FastSet::default();
+    collect_consts(&decl.ty, &mut seen, &mut refs);
+    if let Some(body) = &decl.body {
+        collect_consts(body, &mut seen, &mut refs);
+    }
+
+    // Check dependency scope and poison propagation first.
+    let mut bad_deps = Vec::new();
+    let mut out_of_scope = None;
+    for &r in &refs {
+        if (r as usize) >= idx {
+            out_of_scope = Some(r);
+            break;
+        }
+        if env.get(r).is_none() {
+            bad_deps.push(r);
+        }
+    }
+    if let Some(r) = out_of_scope {
+        return (None, DeclStatus::Rejected(Error::UnknownConst(r)), 0, 0, 0);
+    }
+    if !bad_deps.is_empty() {
+        bad_deps.sort_unstable();
+        bad_deps.dedup();
+        return (None, DeclStatus::SkippedDependsOn(bad_deps), 0, 0, 0);
+    }
+
+    if decl.body.is_none() && !config.allow_axioms {
+        return (
+            None,
+            DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())),
+            0,
+            0,
+            0,
+        );
+    }
+
+    if let Some(max_level) = config.max_level {
+        if !decl_levels_within(decl, max_level) {
+            return (None, DeclStatus::Rejected(Error::LevelOverflow), 0, 0, 0);
+        }
+    }
+
+    let t0 = Instant::now();
+    let mut budget = Budget::new(config.fuel_per_decl);
+    budget.subst_fuel = config
+        .fuel_per_decl
+        .saturating_mul(crate::reduce::SUBST_FUEL_PER_STEP)
+        .min(subst_limit);
+    let init_subst = budget.subst_fuel;
+    let mut ctx = Ctx::new();
+    let verdict = infer_sort(env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {
+        if let Some(body) = &decl.body {
+            check(env, &mut ctx, body, &decl.ty, &mut budget)
+        } else {
+            Ok(())
+        }
+    });
+    let fuel_u = config.fuel_per_decl.saturating_sub(budget.fuel);
+    let subst_u = init_subst.saturating_sub(budget.subst_fuel);
+    let us = t0.elapsed().as_micros() as u64;
+
+    match verdict {
+        Ok(()) => {
+            let status = if decl.body.is_some() {
+                DeclStatus::Verified
+            } else {
+                DeclStatus::Axiom
+            };
+            (Some(decl.clone()), status, fuel_u, subst_u, us)
+        }
+        Err(Error::OutOfFuel) => (None, DeclStatus::SkippedFuel, fuel_u, subst_u, us),
+        Err(err) => (None, DeclStatus::Rejected(err), fuel_u, subst_u, us),
+    }
+}
+
 /// Check declarations `0..decls.len()` in order with sound fuel-skipping.
 ///
 /// Every accepted declaration is guaranteed well-typed in the verified prefix
@@ -1035,109 +1162,358 @@ pub fn check_env_with_subst_limit(
     config: CheckConfig,
     subst_limit: u64,
 ) -> CheckReport {
+    check_env_serial_inner(decls, config, subst_limit, false)
+}
+
+fn fmt_sec_ms(ms: u64) -> String {
+    let tenths = ms / 100;
+    format!("{}.{}s", tenths / 10, tenths % 10)
+}
+
+struct ActiveDecl {
+    name: String,
+    start: Instant,
+}
+
+struct ProgressState {
+    done: usize,
+    verified: usize,
+    failed: usize,
+    slowest_us: u64,
+    slowest_name: String,
+    last_report: Instant,
+    reported_final: bool,
+    active: HashMap<usize, ActiveDecl>,
+}
+
+impl ProgressState {
+    fn new(start: Instant) -> Self {
+        Self {
+            done: 0,
+            verified: 0,
+            failed: 0,
+            slowest_us: 0,
+            slowest_name: String::new(),
+            last_report: start,
+            reported_final: false,
+            active: HashMap::new(),
+        }
+    }
+
+    fn format_line(&self, total: usize, start_all: Instant, now: Instant) -> String {
+        let elapsed = fmt_sec_ms(now.duration_since(start_all).as_millis() as u64);
+        let counts = if self.failed == 0 {
+            format!("{}/{total} verified", self.verified)
+        } else {
+            format!(
+                "{}/{total} done ({} verified, {} non-verified)",
+                self.done, self.verified, self.failed
+            )
+        };
+        let slowest = if self.slowest_name.is_empty() {
+            "none".to_string()
+        } else {
+            format!("{} ({})", self.slowest_name, fmt_sec_ms(self.slowest_us / 1000))
+        };
+        let mut active_list: Vec<(usize, &ActiveDecl)> =
+            self.active.iter().map(|(&idx, a)| (idx, a)).collect();
+        active_list.sort_by(|a, b| a.1.start.cmp(&b.1.start).then_with(|| a.0.cmp(&b.0)));
+        let active_str = if active_list.is_empty() {
+            "none".to_string()
+        } else {
+            let parts: Vec<String> = active_list
+                .iter()
+                .take(4)
+                .map(|(idx, act)| {
+                    format!(
+                        "#{idx} {} ({})",
+                        act.name,
+                        fmt_sec_ms(now.duration_since(act.start).as_millis() as u64)
+                    )
+                })
+                .collect();
+            let base = parts.join(", ");
+            if active_list.len() > 4 {
+                format!("{base}, ... (+{})", active_list.len() - 4)
+            } else {
+                base
+            }
+        };
+        format!("[k0-check] {counts} ({elapsed}) | slowest: {slowest} | active: {active_str}")
+    }
+}
+
+fn emit_progress_line(line: &str) {
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
+}
+
+fn check_env_serial_inner(
+    decls: &[Decl],
+    config: CheckConfig,
+    subst_limit: u64,
+    progress: bool,
+) -> CheckReport {
     let mut env = Env::new();
-    let mut statuses = Vec::with_capacity(decls.len());
-    let mut fuel_used = Vec::with_capacity(decls.len());
-    let mut subst_used = Vec::with_capacity(decls.len());
-    let mut elapsed_us = Vec::with_capacity(decls.len());
+    let n = decls.len();
+    let mut statuses = Vec::with_capacity(n);
+    let mut fuel_used = Vec::with_capacity(n);
+    let mut subst_used = Vec::with_capacity(n);
+    let mut elapsed_us = Vec::with_capacity(n);
+
+    let start_all = Instant::now();
+    let mut prog_state = ProgressState::new(start_all);
 
     for (idx, decl) in decls.iter().enumerate() {
-        let mut refs = Vec::new();
-        let mut seen = HashSet::new();
-        collect_consts(&decl.ty, &mut seen, &mut refs);
-        if let Some(body) = &decl.body {
-            collect_consts(body, &mut seen, &mut refs);
-        }
+        let (slot, status, fuel_u, subst_u, us) =
+            check_one_decl(&env, idx, decl, config, subst_limit);
+        let is_verified = matches!(status, DeclStatus::Verified);
+        env.push(slot);
+        statuses.push(status);
+        fuel_used.push(fuel_u);
+        subst_used.push(subst_u);
+        elapsed_us.push(us);
 
-        // Check dependency scope and poison propagation first.
-        let mut bad_deps = Vec::new();
-        let mut out_of_scope = None;
-        for &r in &refs {
-            if (r as usize) >= idx {
-                out_of_scope = Some(r);
-                break;
-            }
-            if env.get(r).is_none() {
-                bad_deps.push(r);
-            }
-        }
-        if let Some(r) = out_of_scope {
-            env.push(None);
-            statuses.push(DeclStatus::Rejected(Error::UnknownConst(r)));
-            fuel_used.push(0);
-            subst_used.push(0);
-            elapsed_us.push(0);
-            continue;
-        }
-        if !bad_deps.is_empty() {
-            bad_deps.sort_unstable();
-            bad_deps.dedup();
-            env.push(None);
-            statuses.push(DeclStatus::SkippedDependsOn(bad_deps));
-            fuel_used.push(0);
-            subst_used.push(0);
-            elapsed_us.push(0);
-            continue;
-        }
-
-        if decl.body.is_none() && !config.allow_axioms {
-            env.push(None);
-            statuses.push(DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())));
-            fuel_used.push(0);
-            subst_used.push(0);
-            elapsed_us.push(0);
-            continue;
-        }
-
-        if let Some(max_level) = config.max_level {
-            if !decl_levels_within(decl, max_level) {
-                env.push(None);
-                statuses.push(DeclStatus::Rejected(Error::LevelOverflow));
-                fuel_used.push(0);
-                subst_used.push(0);
-                elapsed_us.push(0);
-                continue;
-            }
-        }
-
-        let t0 = Instant::now();
-        let mut budget = Budget::new(config.fuel_per_decl);
-        budget.subst_fuel = config
-            .fuel_per_decl
-            .saturating_mul(crate::reduce::SUBST_FUEL_PER_STEP)
-            .min(subst_limit);
-        let init_subst = budget.subst_fuel;
-        let mut ctx = Ctx::new();
-        let verdict = infer_sort(&env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {
-            if let Some(body) = &decl.body {
-                check(&env, &mut ctx, body, &decl.ty, &mut budget)
+        if progress {
+            prog_state.done += 1;
+            if is_verified {
+                prog_state.verified += 1;
             } else {
-                Ok(())
+                prog_state.failed += 1;
             }
-        });
-        fuel_used.push(config.fuel_per_decl.saturating_sub(budget.fuel));
-        subst_used.push(init_subst.saturating_sub(budget.subst_fuel));
-        elapsed_us.push(t0.elapsed().as_micros() as u64);
-
-        match verdict {
-            Ok(()) => {
-                env.push(Some(decl.clone()));
-                if decl.body.is_some() {
-                    statuses.push(DeclStatus::Verified);
-                } else {
-                    statuses.push(DeclStatus::Axiom);
-                }
+            if us > prog_state.slowest_us || prog_state.slowest_name.is_empty() {
+                prog_state.slowest_us = us;
+                prog_state.slowest_name = decl.name.clone();
             }
-            Err(Error::OutOfFuel) => {
-                env.push(None);
-                statuses.push(DeclStatus::SkippedFuel);
-            }
-            Err(err) => {
-                env.push(None);
-                statuses.push(DeclStatus::Rejected(err));
+            let now = Instant::now();
+            if now.duration_since(prog_state.last_report) >= Duration::from_secs(2) || idx + 1 == n
+            {
+                prog_state.last_report = now;
+                emit_progress_line(&prog_state.format_line(n, start_all, now));
             }
         }
     }
 
-    CheckReport { env, statuses, fuel_used, subst_used, elapsed_us }
+    CheckReport {
+        env,
+        statuses,
+        fuel_used,
+        subst_used,
+        elapsed_us,
+    }
+}
+
+/// Bounded speculative parallel environment check over a parsed `WireProgram`.
+///
+/// Mirrors `k0_lean`'s `FastParallel` architecture:
+/// - Spawns `jobs` (bounded, default 4) worker threads via `std::thread::scope`.
+/// - Each worker materializes its own thread-local `Rc`-backed DAG once (~0.05s,
+///   zero atomic RC contention, `#![forbid(unsafe_code)]`) and reuses a single
+///   O(1)-prefix `Env` (`env.set_limit(idx)`).
+/// - Workers steal declaration indices in descending order so heavy late theorems
+///   start at `t = 0`.
+/// - Results are joined in ascending order; if any declaration `k` fails to enter
+///   `Env` (neither `Verified` nor `Axiom`), checking finishes serially from `k + 1`,
+///   guaranteeing exact status/fuel/subst parity with `check_env_with_subst_limit`.
+pub fn check_wire_parallel(
+    prog: &WireProgram,
+    config: CheckConfig,
+    subst_limit: u64,
+    jobs: usize,
+    progress: bool,
+) -> CheckReport {
+    let n = prog.decls.len();
+    if jobs <= 1 || n <= 1 {
+        let decls = prog.materialize();
+        return check_env_serial_inner(&decls, config, subst_limit, progress);
+    }
+
+    let worker_count = jobs.max(1).min(n);
+    let next_idx = AtomicUsize::new(n);
+    let finished = AtomicBool::new(false);
+    let start_all = Instant::now();
+    let progress_state = Mutex::new(ProgressState::new(start_all));
+
+    type WorkerItem = (usize, DeclStatus, u64, u64, u64);
+    let mut chunks: Vec<Vec<WorkerItem>> = Vec::with_capacity(worker_count);
+
+    std::thread::scope(|scope| {
+        let heartbeat = if progress {
+            Some(scope.spawn(|| {
+                while !finished.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(150));
+                    if finished.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let line_opt = {
+                        let mut st = progress_state.lock().unwrap();
+                        let now = Instant::now();
+                        if now.duration_since(st.last_report) >= Duration::from_secs(5) {
+                            st.last_report = now;
+                            Some(st.format_line(n, start_all, now))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(line) = line_opt {
+                        emit_progress_line(&line);
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
+        let mut handles = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            handles.push(scope.spawn(|| {
+                let local_decls = prog.materialize();
+                let full_slots: Vec<Option<Decl>> =
+                    local_decls.iter().cloned().map(Some).collect();
+                let mut env = Env::from_slots(full_slots, 0);
+                let mut local_res: Vec<WorkerItem> = Vec::new();
+
+                loop {
+                    let prev = next_idx
+                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                            cur.checked_sub(1)
+                        });
+                    let Ok(rem) = prev else { break };
+                    let idx = rem - 1;
+                    let decl = &local_decls[idx];
+                    if progress {
+                        let mut st = progress_state.lock().unwrap();
+                        st.active.insert(
+                            idx,
+                            ActiveDecl {
+                                name: decl.name.clone(),
+                                start: Instant::now(),
+                            },
+                        );
+                    }
+                    env.set_limit(idx);
+                    let (_slot, status, fuel_u, subst_u, us) =
+                        check_one_decl(&env, idx, decl, config, subst_limit);
+                    if progress {
+                        let is_verified = matches!(status, DeclStatus::Verified);
+                        let line_opt = {
+                            let mut st = progress_state.lock().unwrap();
+                            st.active.remove(&idx);
+                            st.done += 1;
+                            if is_verified {
+                                st.verified += 1;
+                            } else {
+                                st.failed += 1;
+                            }
+                            if us > st.slowest_us || st.slowest_name.is_empty() {
+                                st.slowest_us = us;
+                                st.slowest_name = decl.name.clone();
+                            }
+                            let now = Instant::now();
+                            if now.duration_since(st.last_report) >= Duration::from_secs(2) {
+                                st.last_report = now;
+                                if st.done == n {
+                                    st.reported_final = true;
+                                }
+                                Some(st.format_line(n, start_all, now))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(line) = line_opt {
+                            emit_progress_line(&line);
+                        }
+                    }
+                    local_res.push((idx, status, fuel_u, subst_u, us));
+                }
+
+                local_res
+            }));
+        }
+
+        for h in handles {
+            chunks.push(h.join().expect("k0-check worker thread panicked"));
+        }
+        finished.store(true, Ordering::Release);
+        if let Some(hb) = heartbeat {
+            let _ = hb.join();
+        }
+    });
+
+    let mut statuses: Vec<Option<DeclStatus>> = vec![None; n];
+    let mut fuel_used: Vec<u64> = vec![0; n];
+    let mut subst_used: Vec<u64> = vec![0; n];
+    let mut elapsed_us: Vec<u64> = vec![0; n];
+
+    for chunk in chunks {
+        for (idx, status, fuel_u, subst_u, us) in chunk {
+            statuses[idx] = Some(status);
+            fuel_used[idx] = fuel_u;
+            subst_used[idx] = subst_u;
+            elapsed_us[idx] = us;
+        }
+    }
+
+    let mut final_statuses: Vec<DeclStatus> = statuses
+        .into_iter()
+        .map(|s| s.expect("internal error: missing parallel check result"))
+        .collect();
+
+    let first_missing = final_statuses
+        .iter()
+        .position(|s| !matches!(s, DeclStatus::Verified | DeclStatus::Axiom));
+
+    let main_decls = prog.materialize();
+    match first_missing {
+        None => {
+            if progress {
+                let st = progress_state.lock().unwrap();
+                if !st.reported_final {
+                    let now = Instant::now();
+                    emit_progress_line(&st.format_line(n, start_all, now));
+                }
+            }
+            let env = Env::from_slots(main_decls.into_iter().map(Some).collect(), n);
+            CheckReport {
+                env,
+                statuses: final_statuses,
+                fuel_used,
+                subst_used,
+                elapsed_us,
+            }
+        }
+        Some(k) => {
+            if progress {
+                let elapsed = fmt_sec_ms(start_all.elapsed().as_millis() as u64);
+                emit_progress_line(&format!(
+                    "[k0-check] first non-admitted at #{k} {} ({elapsed}); finishing serially from #{}",
+                    main_decls[k].name,
+                    k + 1
+                ));
+            }
+            let mut slots: Vec<Option<Decl>> = Vec::with_capacity(n);
+            for d in &main_decls[..k] {
+                slots.push(Some(d.clone()));
+            }
+            slots.push(None);
+            let mut env = Env::from_slots(slots, k + 1);
+            for idx in (k + 1)..n {
+                let (slot, status, fuel_u, subst_u, us) =
+                    check_one_decl(&env, idx, &main_decls[idx], config, subst_limit);
+                env.push(slot);
+                final_statuses[idx] = status;
+                fuel_used[idx] = fuel_u;
+                subst_used[idx] = subst_u;
+                elapsed_us[idx] = us;
+            }
+            CheckReport {
+                env,
+                statuses: final_statuses,
+                fuel_used,
+                subst_used,
+                elapsed_us,
+            }
+        }
+    }
 }

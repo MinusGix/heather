@@ -21,14 +21,12 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import list;
 import result;
 import bitvec;
 import bitvec_nat;
 import bitvec_bytes;
-import vector;
 import span_set;
 
 // ---------------------------------------------------------------------------

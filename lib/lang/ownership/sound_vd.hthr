@@ -6,18 +6,10 @@ import nat;
 import option;
 import list;
 import bitvec;
-import span_set;
-import store;
-import atom;
-import steps;
 import shape;
 import body;
-import level2;
-import run;
-import linux_world;
 import verdict;
 import checker;
-import sound_lens;
 import solver_push_inv;
 
 theorem vd_then_ok(v: Vd, f: CRes → Vd, cr: CRes, h: v.then(f) = VOk(cr)): Exists<CRes>(λ c0 => (v = VOk(c0)) ∧ (f(c0) = VOk(cr))) {

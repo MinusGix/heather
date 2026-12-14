@@ -5,12 +5,14 @@
 // (bytes_level_search::replay_routines_kept).
 // The certificate checks replay at the written plan. The composed theorem
 // in owned_optimized.hthr makes no assumptions about the search.
-import bytes_level::{run};
+import bytes_level;
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
 import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
+// Register default LoopPass (`bytes_level_guards`) and WordPass
+// (`bytes_level_polarity`) entries read via `registered(...)`.
 import bytes_level_guards;
 import bytes_level_polarity;
 import bytes_level_branchless;
@@ -22,7 +24,6 @@ import function_ir_rule::{RuleEntry};
 import function_ir_match::{Learner};
 import bool;
 import list;
-import nat;
 import option;
 
 // Registry defaults are read at the call site, in the module importing

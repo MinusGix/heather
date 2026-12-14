@@ -19,7 +19,6 @@ import bool;
 import nat;
 import omega;
 import bitvec;
-import bitvec_bounds;
 import bitvec_nat;
 import bitvec_shift_nat;
 import bitvec_count;

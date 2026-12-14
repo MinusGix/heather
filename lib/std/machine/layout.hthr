@@ -28,7 +28,6 @@ import logic;
 import bool;
 import nat;
 import algebra;
-import omega;
 import option;
 import list;
 

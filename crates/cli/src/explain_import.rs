@@ -413,28 +413,134 @@ fn json_str(s: &str) -> String {
     out
 }
 
-/// Load `file` and its import closure from `search`, elaborate into a fresh
-/// [`Elaborator`], explain `file`'s direct imports, and format the report.
+/// Load `file` and its import closure from `search` (acyclic or cyclic),
+/// elaborate into a fresh [`Elaborator`] (reusing `HEATHER_CACHE_DIR` demand
+/// records when available), explain `file`'s direct imports, and format the
+/// report.
 pub fn run_explain_import(
     file: &Path,
     search: &[PathBuf],
     opts: &ExplainImportOptions,
 ) -> Result<String, String> {
-    let modules = loader::load_many(&[file], search).map_err(|e| e.msg)?;
-    let Some((target, deps)) = modules.split_last() else {
-        return Err(format!("no module loaded for `{}`", file.display()));
-    };
+    let cyclic = loader::load_cyclic_graph(&[file], search).map_err(|e| e.msg)?;
+    let canon_target = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let target_idx = cyclic
+        .graph
+        .modules
+        .iter()
+        .position(|m| m.path.canonicalize().unwrap_or_else(|_| m.path.clone()) == canon_target)
+        .ok_or_else(|| format!("no module loaded for `{}`", file.display()))?;
+    let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+    let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
+        .graph
+        .modules
+        .iter()
+        .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
+        .collect();
+
     let mut elab = Elaborator::with_prelude()
         .map_err(|e| format!("the prelude failed to check: {e}"))?;
-    for dep in deps {
-        elab.set_lint_profile(dep.lint_profile());
-        elab.elab_module_source(&dep.name, &dep.src)
-            .map_err(|e| e.render_snippet(&dep.src, &dep.path.display().to_string()))?;
+
+    // Fast path: when `HEATHER_CACHE_DIR` holds a clean upstream closure,
+    // replay upstream declarations demand-first and elaborate `file` fresh so
+    // `last_import_explanation` has exact usage data without cold checking.
+    let target = &cyclic.graph.modules[target_idx];
+    let mut explanation = None;
+    if let Some(cache_dir) = std::env::var_os("HEATHER_CACHE_DIR").map(PathBuf::from)
+        && let Some(plan) = crate::semantic::plan_cyclic_demand_replay(
+            &cache_dir,
+            heather_cache::module_image::ImageFreshness::Exact,
+            &cyclic,
+            &lint_profiles,
+            &[target_idx],
+            true,
+            false,
+        )
+    {
+        let (store, _) = heather_cache::Cache::open(cache_dir.clone());
+        let store = std::sync::Arc::new(store);
+        store.begin_run();
+        elab.set_gate(store as std::sync::Arc<dyn heather_elab::gate::KernelGate>);
+        elab.set_review_lints(true);
+        match crate::semantic::run_cyclic_demand_replay(
+            &mut elab,
+            &cache_dir,
+            heather_cache::module_image::ImageFreshness::Exact,
+            &cyclic,
+            &lint_profiles,
+            &plan,
+        ) {
+            crate::semantic::DemandCheckOutcome::Ok { .. } => {
+                explanation = Some(elab.last_import_explanation(&target.name, &target.src));
+            }
+            crate::semantic::DemandCheckOutcome::Err { fail_pos, error }
+                if fail_pos == target_idx =>
+            {
+                return Err(error.render_snippet(&target.src, &target.path.display().to_string()));
+            }
+            crate::semantic::DemandCheckOutcome::Err { .. } => {
+                elab = Elaborator::with_prelude()
+                    .map_err(|e| format!("the prelude failed to check: {e}"))?;
+            }
+        }
     }
-    elab.set_lint_profile(target.lint_profile());
-    let explanation = elab
-        .explain_module_imports(&target.name, &target.src)
-        .map_err(|e| e.render_snippet(&target.src, &target.path.display().to_string()))?;
+
+    let explanation = match explanation {
+        Some(exp) => exp,
+        None => {
+            for scc in &cyclic.sccs {
+                if scc.len() == 1 && scc[0] == target_idx {
+                    elab.set_lint_profile(lint_profiles[target_idx]);
+                    explanation = Some(
+                        elab.explain_module_imports(&target.name, &target.src)
+                            .map_err(|e| {
+                                e.render_snippet(&target.src, &target.path.display().to_string())
+                            })?,
+                    );
+                    break;
+                }
+                let specs: Vec<(&str, &str, heather_elab::LintProfile)> = scc
+                    .iter()
+                    .map(|&i| {
+                        let m = &cyclic.graph.modules[i];
+                        (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                    })
+                    .collect();
+                if scc.contains(&target_idx) {
+                    // Target lives inside a multi-module cyclic SCC: elaborate the
+                    // SCC with target last so `last_import_explanation` holds target's
+                    // finalized `ImportUsage`.
+                    let mut ordered_specs = specs;
+                    if let Some(pos) = scc.iter().position(|&i| i == target_idx)
+                        && pos + 1 < ordered_specs.len()
+                    {
+                        let t = ordered_specs.remove(pos);
+                        ordered_specs.push(t);
+                    }
+                    elab.elab_cyclic_modules_with_profiles(&ordered_specs).map_err(|(p, e)| {
+                        let m_idx = scc.get(p).copied().unwrap_or(target_idx);
+                        let m = &cyclic.graph.modules[m_idx];
+                        e.render_snippet(&m.src, &m.path.display().to_string())
+                    })?;
+                    explanation = Some(elab.last_import_explanation(&target.name, &target.src));
+                    break;
+                } else if scc.len() == 1 {
+                    let i = scc[0];
+                    let dep = &cyclic.graph.modules[i];
+                    elab.set_lint_profile(lint_profiles[i]);
+                    elab.elab_module_source(&dep.name, &dep.src).map_err(|e| {
+                        e.render_snippet(&dep.src, &dep.path.display().to_string())
+                    })?;
+                } else {
+                    elab.elab_cyclic_modules_with_profiles(&specs).map_err(|(p, e)| {
+                        let m = &cyclic.graph.modules[scc[p]];
+                        e.render_snippet(&m.src, &m.path.display().to_string())
+                    })?;
+                }
+            }
+            explanation.ok_or_else(|| format!("no module elaborated for `{}`", file.display()))?
+        }
+    };
     if opts.json {
         format_json(&explanation, opts.target_import.as_deref())
     } else {

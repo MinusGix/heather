@@ -5,7 +5,6 @@
 import logic;
 import bool;
 import list;
-import nat;
 import option;
 import tactic;
 import proof_context;

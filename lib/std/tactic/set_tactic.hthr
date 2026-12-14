@@ -60,7 +60,6 @@ import option;
 import char;
 import string;
 import tactic;
-import dec_set;
 import set_solve;
 import set_ops;
 

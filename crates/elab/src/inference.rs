@@ -591,7 +591,10 @@ impl Inference<'_> {
     fn reduced_decision(&self, cx: &Cx, e: &Expr, term: Term) -> Term {
         let ExprKind::App { head, args, named, .. } = &e.kind else { return term };
         let ExprKind::TyApp { head: callee, .. } = &head.kind else { return term };
-        if !matches!(&callee.kind, ExprKind::Var(name) if name == "decide_bit" || name == "bool::decide_bit") || !args.is_empty() || !named.is_empty() {
+        if !matches!(&callee.kind, ExprKind::Var(name) if name == "decide_bit" || name == "bool::decide_bit")
+            || !args.is_empty()
+            || !named.is_empty()
+        {
             return term;
         }
         let Term::GlobalTm { var, .. } = crate::spelling::app_spine(&term).0 else { return term };

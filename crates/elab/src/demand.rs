@@ -53,6 +53,15 @@ pub(crate) struct DemandContext {
     /// Active demand frames: `(member_items, display_label, span)`.
     stack: RefCell<Vec<(Vec<ItemId>, String, Span)>>,
     pending: RefCell<Option<DemandNeed>>,
+    /// Catch-all `Item::Generate` candidates recorded by `name_miss` during
+    /// the current item attempt. Kept separate from targeted `pending` so
+    /// speculative fallbacks (`elab_condition` trying `decide_bit<b1>()` on a
+    /// `Bool` local, `type_subject` probing `elab_infer` on a builtin type,
+    /// `probe`, etc.) never abort via `has_pending()` and never roll back an
+    /// item that succeeded (`Ok`). Only promoted to a demand by
+    /// [`Self::take_pending_after`] when the item actually failed (`Err`) with
+    /// no targeted `pending`.
+    pending_generators: RefCell<Vec<ItemId>>,
     /// Non-zero while speculative non-mandatory lookups (e.g. receiver
     /// class-dispatch ambiguity checks when a direct member reading already
     /// exists) should read only already-committed items without triggering
@@ -81,15 +90,22 @@ impl DemandContext {
         self.paused.get() > 0
     }
 
-    /// Construct a demand context for a single module file (`Stage 1b`).
-    pub(crate) fn for_file(module: &str, file: &File) -> Rc<Self> {
-        let index = Arc::new(DemandIndex::build_for_file(module, file));
+    /// Construct a demand context for a single module file (`Stage 1b`),
+    /// seeded with already-committed external class inheritance edges.
+    pub(crate) fn for_file_with_extends(
+        module: &str,
+        file: &File,
+        external_extends: &[(String, String)],
+    ) -> Rc<Self> {
+        let mut index = DemandIndex::build_for_file(module, file);
+        index.seed_external_class_extends(external_extends);
         let statuses = vec![vec![ItemStatus::Unvisited; file.items.len()]];
         Rc::new(Self {
-            index,
+            index: Arc::new(index),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            pending_generators: RefCell::new(Vec::new()),
             paused: Cell::new(0),
         })
     }
@@ -105,6 +121,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            pending_generators: RefCell::new(Vec::new()),
             paused: Cell::new(0),
         })
     }
@@ -130,6 +147,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            pending_generators: RefCell::new(Vec::new()),
             paused: Cell::new(0),
         });
         ctx.push_active(&[active_id], label, span);
@@ -189,8 +207,39 @@ impl DemandContext {
         self.pending.borrow().is_some()
     }
 
+    pub(crate) fn has_pending_generators(&self) -> bool {
+        !self.pending_generators.borrow().is_empty()
+    }
+
     pub(crate) fn take_pending(&self) -> Option<DemandNeed> {
+        self.pending_generators.borrow_mut().clear();
         self.pending.borrow_mut().take()
+    }
+
+    /// Take any pending demand after an item elaboration attempt finishes.
+    ///
+    /// Targeted demands (`pending`) always take effect (even when
+    /// `item_failed` is `false`, so a speculative probe can never silently
+    /// fall back over an unelaborated forward declaration or registry entry).
+    /// Catch-all `Item::Generate` hooks (`pending_generators`) only fire when
+    /// the item actually failed (`item_failed == true`); if the item
+    /// succeeded, any transient `name_miss` inside a speculative probe or
+    /// fallback recovered and must not trigger unrelated `generate` items.
+    pub(crate) fn take_pending_after(&self, item_failed: bool) -> Option<DemandNeed> {
+        let gens = std::mem::take(&mut *self.pending_generators.borrow_mut());
+        if let Some(need) = self.pending.borrow_mut().take() {
+            return Some(need);
+        }
+        if item_failed {
+            let unvisited: Vec<ItemId> = gens
+                .into_iter()
+                .filter(|&id| self.status(id) == ItemStatus::Unvisited)
+                .collect();
+            if !unvisited.is_empty() {
+                return Some(DemandNeed::Items(unvisited));
+            }
+        }
+        None
     }
 
     /// Push a demand frame covering `items` (a singleton or mutual group).
@@ -325,24 +374,9 @@ impl DemandContext {
             return false;
         };
         let zero = Span { start: 0, end: 0 };
-        let outcome = self.lookup_in_index(in_mod, name, include_tactics);
+        let outcome = self.lookup_in_index_kinds(in_mod, name, kinds, include_tactics);
         let matches_kinds = |sk: crate::demand_index::SymbolKind| -> bool {
-            if kinds.is_empty() {
-                return true;
-            }
-            use crate::demand_index::SymbolKind;
-            use crate::names::NameKind;
-            match sk {
-                SymbolKind::Fn => kinds.iter().any(|k| matches!(k, NameKind::Global | NameKind::Meta)),
-                SymbolKind::Theorem | SymbolKind::Axiom => {
-                    kinds.iter().any(|k| matches!(k, NameKind::Global))
-                }
-                SymbolKind::Inductive | SymbolKind::Class | SymbolKind::Datarepr => {
-                    kinds.iter().any(|k| matches!(k, NameKind::Inductive))
-                }
-                SymbolKind::Ctor => kinds.iter().any(|k| matches!(k, NameKind::Ctor)),
-                SymbolKind::Prefixed | SymbolKind::PrefixedRecord => true,
-            }
+            crate::demand_index::symbol_kind_matches(sk, kinds)
         };
         match outcome {
             LookupOutcome::Found(entry) => {
@@ -393,18 +427,23 @@ impl DemandContext {
         }
     }
 
-    /// Check whether a name that genuinely failed resolution (`name_miss`)
-    /// may be synthesized by a pending `Item::Generate` hook in scope.
-    /// Restricting `NeedsGenerators` to actual resolution failures keeps
-    /// speculative kind/value/member probes (e.g. `lookup_inductive("BitVec")`
-    /// while elaborating `record SInt`) from prematurely firing later
-    /// `generate` items that depend on the active declaration.
+    /// Record candidate `Item::Generate` hooks in scope for a name that missed
+    /// resolution (`name_miss`). Candidates are buffered in
+    /// `pending_generators` rather than `pending` so speculative probes and
+    /// recoverable fallbacks (e.g. `elab_condition` trying `decide_bit<b>()`
+    /// on a `Bool` local, or `type_subject` probing `elab_infer` on `Nat`)
+    /// never roll back a succeeding item or trip `has_pending()` early; they
+    /// are promoted by [`Self::take_pending_after`] only when the item itself
+    /// fails (`Err`) with no targeted demand.
     pub(crate) fn check_generators(
         &self,
         active_module: &str,
         name: &str,
         include_tactics: bool,
     ) -> bool {
+        if self.is_paused() {
+            return false;
+        }
         if self.pending.borrow().is_some() {
             return true;
         }
@@ -413,11 +452,17 @@ impl DemandContext {
         };
         match self.lookup_in_index(in_mod, name, include_tactics) {
             LookupOutcome::NeedsGenerators(mods) => {
-                let mut gens = Vec::new();
+                let mut gens = self.pending_generators.borrow_mut();
+                let mut added = false;
                 for m in mods {
-                    gens.extend(self.index.modules[m].generators.iter().copied());
+                    for &id in &self.index.modules[m].generators {
+                        if self.status(id) == ItemStatus::Unvisited && !gens.contains(&id) {
+                            gens.push(id);
+                            added = true;
+                        }
+                    }
                 }
-                self.require_unvisited(gens)
+                added
             }
             LookupOutcome::Found(_)
             | LookupOutcome::Ambiguous(_)
@@ -432,8 +477,20 @@ impl DemandContext {
         name: &str,
         include_tactics: bool,
     ) -> LookupOutcome {
-        let bare = self.index.resolve_bare_in_mode(in_mod, name, include_tactics);
-        if !matches!(bare, LookupOutcome::NotFound) || !name.contains("::") {
+        self.lookup_in_index_kinds(in_mod, name, &[], include_tactics)
+    }
+
+    fn lookup_in_index_kinds(
+        &self,
+        in_mod: usize,
+        name: &str,
+        kinds: &[crate::names::NameKind],
+        include_tactics: bool,
+    ) -> LookupOutcome {
+        let bare = self.index.resolve_bare_in_mode_kinds(in_mod, name, kinds, include_tactics);
+        if !matches!(bare, LookupOutcome::NotFound | LookupOutcome::NeedsGenerators(_))
+            || !name.contains("::")
+        {
             return bare;
         }
         // Try module-qualified splits longest module prefix first so both
@@ -464,7 +521,37 @@ impl DemandContext {
                 return closure_member;
             }
         }
-        LookupOutcome::NotFound
+        bare
+    }
+
+    /// Demand a canonical `module::name` key (such as `algebra::Numeral` or
+    /// `char::CharLiteral`) when its declaring module is in `active_module`'s
+    /// transitive import closure.
+    pub(crate) fn check_closure_key(
+        &self,
+        active_module: &str,
+        key: &str,
+        include_tactics: bool,
+    ) -> bool {
+        if self.pending.borrow().is_some() {
+            return true;
+        }
+        let Some((mod_name, item_name)) = key.split_once("::") else {
+            return false;
+        };
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        let Some(&target_mod) = self.index.by_name.get(mod_name) else {
+            return false;
+        };
+        if !self.index.closure_contains(in_mod, target_mod, include_tactics) {
+            return false;
+        }
+        let Some(entry) = self.index.modules[target_mod].exported.get(item_name) else {
+            return false;
+        };
+        self.require_item(entry.origin.item, Span { start: 0, end: 0 })
     }
 
     /// True if any module in `active_module`'s closure declares a member
@@ -550,10 +637,46 @@ impl DemandContext {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let ids = self
+        let direct = self
             .index
             .instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics);
-        self.require_unvisited(ids)
+        if self.require_unvisited(direct) {
+            return true;
+        }
+        // Fallback: transitive subclass instances (e.g. `instance CommSemiring<Nat>`
+        // synthesizing `MonoidRel<Nat>`). Never demand a subclass of any `instance`
+        // currently on the active demand stack, and never defer an active `instance`
+        // to a same-module sibling subclass declared at or after it (e.g.
+        // `CommMonoid<Int>` at line 1553 must not defer to `Group<Int>` at line 1569).
+        let active_instances: Vec<(ItemId, String)> = {
+            let stack = self.stack.borrow();
+            stack
+                .iter()
+                .flat_map(|(ids, _, _)| ids.iter())
+                .filter_map(|&id| {
+                    self.index
+                        .registries
+                        .instance_class
+                        .get(&id)
+                        .map(|cls| (id, cls.clone()))
+                })
+                .collect()
+        };
+        let sub_ids: Vec<ItemId> = self
+            .index
+            .subclass_instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics)
+            .into_iter()
+            .filter(|&id| {
+                let Some(cand_class) = self.index.registries.instance_class.get(&id) else {
+                    return true;
+                };
+                !active_instances.iter().any(|(act_id, act_class)| {
+                    self.index.is_same_or_subclass(cand_class, act_class)
+                        || (id.module_idx == act_id.module_idx && id.item_idx >= act_id.item_idx)
+                })
+            })
+            .collect();
+        self.require_unvisited(sub_ids)
     }
 
     /// Check whether evidence search for `pred_leaf` in `active_module` has
@@ -594,5 +717,86 @@ impl DemandContext {
             .index
             .registered_candidates_in_mode(in_mod, ty_leaf, include_tactics);
         self.require_unvisited(ids)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use heather_syntax::parse_file;
+
+    #[test]
+    fn check_generators_buffers_until_item_fails() {
+        let src = r#"
+fn helper() -> Nat { 0 }
+fn target() -> Nat { 1 }
+generate make_extra();
+"#;
+        let file = parse_file(src).expect("parse");
+        let ctx = DemandContext::for_file_with_extends("m", &file, &[]);
+
+        // Speculative `name_miss` on an unknown local name records generator
+        // candidates without tripping `has_pending()`.
+        assert!(ctx.check_generators("m", "b1", false));
+        assert!(!ctx.has_pending());
+        assert!(ctx.has_pending_generators());
+
+        // When the item succeeds (`item_failed = false`), buffered generators
+        // are discarded and must not roll back the item.
+        assert!(ctx.take_pending_after(false).is_none());
+        assert!(!ctx.has_pending_generators());
+
+        // When the item genuinely fails (`item_failed = true`), buffered
+        // unvisited generators are promoted into a demand.
+        assert!(ctx.check_generators("m", "generated_sym", false));
+        match ctx.take_pending_after(true) {
+            Some(DemandNeed::Items(ids)) => {
+                assert_eq!(ids, vec![ItemId { module_idx: 0, item_idx: 2 }]);
+            }
+            other => panic!("expected generator demand on item failure, got {other:?}"),
+        }
+
+        // Targeted demands take precedence over buffered generators.
+        assert!(ctx.check_generators("m", "b1", false));
+        assert!(ctx.check_static_name("m", "target", &[], false));
+        assert!(ctx.has_pending());
+        match ctx.take_pending_after(true) {
+            Some(DemandNeed::Items(ids)) => {
+                assert_eq!(ids, vec![ItemId { module_idx: 0, item_idx: 1 }]);
+            }
+            other => panic!("expected targeted demand for `target`, got {other:?}"),
+        }
+        assert!(!ctx.has_pending_generators());
+    }
+
+    #[test]
+    fn lookup_in_index_finds_qualified_inductive_and_prefix_despite_generators() {
+        let src = r#"
+fn user() -> Nat { 0 }
+inductive MyOpt { MyNone, MySome(n: Nat) }
+owned fn conc(x: Nat) -> Nat { x }
+generate prove_it(conc::program);
+"#;
+        let file = parse_file(src).expect("parse");
+        let ctx = DemandContext::for_file_with_extends("m", &file, &[]);
+
+        // Type-qualified constructor resolves to `MyOpt` (item 1) even though
+        // the module contains an `Item::Generate`.
+        assert!(ctx.check_static_name("m", "MyOpt::MySome", &[], false));
+        match ctx.take_pending() {
+            Some(DemandNeed::Items(ids)) => {
+                assert_eq!(ids, vec![ItemId { module_idx: 0, item_idx: 1 }]);
+            }
+            other => panic!("expected static demand for `MyOpt`, got {other:?}"),
+        }
+
+        // Prefixed companion resolves to `owned fn conc` (item 2).
+        assert!(ctx.check_prefixed_name("m", "conc::program", false));
+        match ctx.take_pending() {
+            Some(DemandNeed::Items(ids)) => {
+                assert_eq!(ids, vec![ItemId { module_idx: 0, item_idx: 2 }]);
+            }
+            other => panic!("expected prefixed demand for `conc`, got {other:?}"),
+        }
     }
 }

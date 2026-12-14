@@ -4,7 +4,7 @@ status: open
 labels: [frontend, syntax, elaboration, design, modules]
 area: language
 created: 2026-08-05
-updated: 2026-10-26
+updated: 2026-12-14
 ---
 
 Direction issue, not scheduled — filed from the 2026-08-05 namespace
@@ -190,3 +190,4 @@ the prelude layer-2 round or the first file that wants two order kits.
 - 2026-10-26: The non-receiver reach inside an owner is filed as [[owner-sibling-names]] (docs/language/sections-design.md §6): inside a member of `T`, `T`'s members are bare-name candidates at ambiguity rank, no precedence. The library writes `Owner::x` inside `Owner`'s own members 3,409 times. Owner blocks were weighed and not recommended (doc §5.4): owners stay on heads for grep.
 - 2026-10-26: 2026-10-26: inside a member of T, T's other members are now reachable bare at ambiguity rank (issues/owner-sibling-names.md, docs/language/sections-design.md §6) — the elimination half of this issue in non-receiver positions.
 - 2026-11-05: gardener: cites a file it shares with [[requires-placement-syntax]] (`docs/language/sections-design.md`).
+- 2026-12-14: Expected-type (introduction-shaped) member resolution landed (`NameLookup::expected_type_member_rewrite` in `crates/elab/src/name_lookup.rs`, hooked in `crates/elab/src/checking.rs`; tests in `crates/elab/tests/expected_type_members.rs`, mounted in `crates/elab/tests/families/surface.rs`). In checking position, a bare unqualified value, unsaturated function (peeling leading `Π`/`UPi`/`TyPi`/`CtxPi`), `TyApp`, or call head (including `refl(…)` and bare `refl` once built-in `=` reflexivity declines) with no local/alias/self-ref/instance binding, no built-in form, and no visible bare declaration in scope resolves `Owner::name` from the expected type's subject — covering inductives, records, classes, indexed/mutual families, `Nat`/`Fin`/`Vec`/`Squash`, `fn P(…) -> Type` predicates (extracted from `Type::El` before `whnf`), and type aliases (via `whnf`, reporting ambiguity if both alias and target define distinct members). Guarded by an O(1) `member_bases` check before bare resolution or `whnf`, and strictly honoring Invariant 2 (any visible bare declaration, unique or ambiguous, makes the route stand down; competing `Owner::name` declarations across modules remain ambiguous; `priv`/`pkg` visibility, facades, closure paths, and demand-first forward references all flow through `NameLookup`). Remaining gaps kept open here: standing disambiguation syntax `import m::{T::f};` and head-symbol picking for function-subject lemmas (`add_comm` from goal head `add`).

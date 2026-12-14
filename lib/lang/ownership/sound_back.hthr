@@ -12,7 +12,6 @@ import bool;
 import nat;
 import option;
 import list;
-import omega;
 import atom;
 import steps;
 import shape;

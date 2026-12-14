@@ -981,3 +981,46 @@ theorem ok_ev(): need_good(5) = 5 { refl }
     )
     .expect_err("evidence theorem from m1 must be suppressed by `hiding evidence`");
 }
+
+#[test]
+fn field_and_param_defaults_use_caller_ambient_scope_for_evidence_and_hiding() {
+    let base = r#"
+inductive Good(n: Nat) {
+    IsGood(h: n = n),
+}
+record Guarded {
+    n: Nat,
+    ok: Good(n) := positivity,
+}
+fn take_guarded(n: Nat, ok: Good(n) := positivity) -> Nat { n }
+"#;
+    let ev_mod = r#"
+import base;
+evidence theorem good_any({n: Nat}): Good(n) { IsGood(refl) }
+"#;
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("base", base).expect("base");
+    e.elab_module_source("ev_mod", ev_mod).expect("ev_mod");
+
+    // 1. Caller declares its own `evidence theorem` (unknown to `base`), both
+    //    before and after constructing `Guarded(...)` / calling `take_guarded(...)`.
+    let caller_ok = r#"
+import base;
+fn special(x: Nat) -> Nat { x }
+fn before_ev(x: Nat) -> Guarded { Guarded(special(x)) }
+fn before_param(x: Nat) -> Nat { take_guarded(special(x)) }
+evidence theorem special_good({x: Nat}): Good(special(x)) { IsGood(refl) }
+fn after_ev(x: Nat) -> Guarded { Guarded(special(x)) }
+"#;
+    e.elab_module_source("caller_ok", caller_ok)
+        .expect("record field and param defaults must see caller's own evidence rules");
+
+    // 2. Caller's `import ev_mod hiding evidence;` is respected inside `base`'s
+    //    field default even though `base` itself did not hide `ev_mod`.
+    e.elab_module_source(
+        "caller_hides",
+        "import base;\nimport ev_mod hiding evidence;\nfn bad() -> Guarded { Guarded(5) }\n",
+    )
+    .expect_err("caller's `hiding evidence` must apply inside defaulted record fields");
+}

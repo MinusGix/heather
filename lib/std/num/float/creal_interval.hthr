@@ -32,10 +32,8 @@ import logic;
 import bool;
 import nat;
 import int;
-import relation_props;
 import algebra;
 import algebra_rel;
-import order;
 import ordered_field;
 import semiring;
 import rat;
@@ -45,9 +43,7 @@ import morphism;
 import interval;
 import list;
 import tactic;
-import mono;
 import cast;
-import omega;
 
 // A dyadic as a constant real is `CReal::ofRat(d.rat())`.
 

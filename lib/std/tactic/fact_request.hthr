@@ -19,10 +19,7 @@
 // a proof is checked here, and again by the kernel with the declaration it
 // ends up in.
 import list;
-import logic;
-import nat;
 import option;
-import string;
 import tactic;
 
 // `t`, allowed at most `fuel` requests: a search with a budget. Past it, the

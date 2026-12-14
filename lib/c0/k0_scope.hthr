@@ -1,6 +1,5 @@
 // Closed declarations and transport from declaration prefixes. These
 // proofs use only the declarative judgments, independently of K0AlgMeta.
-import bool;
 import list;
 import logic;
 import nat;

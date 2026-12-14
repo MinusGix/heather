@@ -34,9 +34,7 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import list;
-import vector;
 import rat;
 import span_set;
 import memory;

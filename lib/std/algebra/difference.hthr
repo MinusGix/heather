@@ -37,17 +37,13 @@
 import logic;
 import nat;
 import int;
-import omega;
-import list;
 import relation;
 import relation_props;
-import order;
 import algebra_rel;
 import semiring;
 import ordered_field;
 import big_operator;
 import ring;
-import tactic;
 
 // ---------------------------------------------------------------------------
 // At an abelian group: the difference and telescoping.

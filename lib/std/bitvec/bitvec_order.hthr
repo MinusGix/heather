@@ -1,6 +1,5 @@
 // The unsigned order on words, as order classes. Its own module so the many
 // hand-listed closures over `bitvec_nat` need not grow `order`.
-import logic;
 import nat;
 import bitvec;
 import bitvec_nat;

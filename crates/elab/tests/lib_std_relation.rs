@@ -19,7 +19,7 @@ const RELATION: &str = include_str!("../../../lib/std/relation/relation.hthr");
 const RELATION_PROPS: &str = include_str!("../../../lib/std/relation/relation_props.hthr");
 
 fn elaborated() -> Elaborator {
-    support::library(&[
+    support::semantic_test_base(&[
         ("logic", LOGIC),
         ("bool", BOOL),
         ("nat", NAT),

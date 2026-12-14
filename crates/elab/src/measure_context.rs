@@ -30,6 +30,7 @@ impl MeasureContext<'_> {
             let mut head = decl.clone();
             head.params = selected.iter().map(|b| measure_param(&b.name, b.ty.as_ref().unwrap(), span)).collect();
             let mut query = self.0.clone();
+            query.pass.demand = None;
             query.attempt.prepare();
             query.attempt.goal_arena.configure(0, 0);
             query.refresh_delta_psi();
@@ -64,6 +65,7 @@ impl MeasureContext<'_> {
         trial.result = goal.clone();
         trial.body = body;
         let mut query = self.0.clone();
+        query.pass.demand = None;
         ModulePassMut(&mut query).serially(|q| q.elab_decl_one(&trial, None)).ok()?;
         Some(proof)
     }
@@ -94,6 +96,7 @@ impl MeasureContext<'_> {
 
     fn measure_query_base(&self, decl: &Decl, signatures: &[(String, Ty)]) -> Option<(Elaborator, Cx)> {
         let mut query = self.0.clone();
+        query.pass.demand = None;
         query.attempt.prepare();
         query.attempt.goal_arena.configure(0, 0);
         query.refresh_delta_psi();

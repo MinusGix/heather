@@ -14,12 +14,7 @@
 // This module holds only the entries' types, so a domain module can
 // register rules without importing the tactics.
 
-import logic;
-import bool;
-import nat;
 import list;
-import option;
-import char;
 import string;
 
 // A select-after-store pair a `FrameRule` names (`reads`): a call of `read`

@@ -12,10 +12,10 @@
 //! Every child index in `n` line `i` must be `< i`, guaranteeing acyclicity
 //! and O(N) non-recursive decoding with full DAG sharing preserved.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::expr::{Decl, Expr, Node, rc};
+use crate::hash::{FastMap, FastSet};
 use crate::subst::{for_each_child, map_children};
 
 /// Maximum AST depth accepted by `decode` so untrusted `.k0` inputs cannot
@@ -45,14 +45,14 @@ impl std::fmt::Display for WireError {
 /// structural hash-consing across all declarations.
 pub fn encode(decls: &[Decl]) -> String {
     let mut out = String::from("k0 1\n");
-    let mut ptr_intern: HashMap<usize, u32> = HashMap::new();
-    let mut struct_intern: HashMap<String, u32> = HashMap::new();
+    let mut ptr_intern: FastMap<usize, u32> = FastMap::default();
+    let mut struct_intern: FastMap<String, u32> = FastMap::default();
     let mut next_id: u32 = 0;
 
     fn emit(
         e: &Expr,
-        ptr_intern: &mut HashMap<usize, u32>,
-        struct_intern: &mut HashMap<String, u32>,
+        ptr_intern: &mut FastMap<usize, u32>,
+        struct_intern: &mut FastMap<String, u32>,
         next_id: &mut u32,
         out: &mut String,
     ) -> u32 {
@@ -324,14 +324,14 @@ pub fn encode(decls: &[Decl]) -> String {
 /// - `n_decls × 24 B` decl table (`[ty_id, body_id_or_u64_max, 0]` LE `u64`s)
 pub fn encode_bin(decls: &[Decl], fuel_per_decl: u64, allow_axioms: bool) -> Vec<u8> {
     type RawNode = [u64; 6];
-    let mut ptr_intern: HashMap<usize, u64> = HashMap::new();
-    let mut struct_intern: HashMap<RawNode, u64> = HashMap::new();
+    let mut ptr_intern: FastMap<usize, u64> = FastMap::default();
+    let mut struct_intern: FastMap<RawNode, u64> = FastMap::default();
     let mut nodes: Vec<RawNode> = Vec::new();
 
     fn emit(
         e: &Expr,
-        ptr_intern: &mut HashMap<usize, u64>,
-        struct_intern: &mut HashMap<RawNode, u64>,
+        ptr_intern: &mut FastMap<usize, u64>,
+        struct_intern: &mut FastMap<RawNode, u64>,
         nodes: &mut Vec<RawNode>,
     ) -> u64 {
         let key = e.ptr_id();
@@ -552,7 +552,7 @@ pub fn encode_bin(decls: &[Decl], fuel_per_decl: u64, allow_axioms: bool) -> Vec
 ///
 /// The pruned slice is still checked from scratch by `check_env`.
 pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
-    fn collect(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
+    fn collect(e: &Expr, seen: &mut FastSet<usize>, out: &mut Vec<usize>) {
         if !seen.insert(e.ptr_id()) {
             return;
         }
@@ -563,7 +563,7 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
         for_each_child(e, |c, _| collect(c, seen, out));
     }
 
-    fn remap_expr(e: &Expr, remap: &[Option<u32>], memo: &mut HashMap<usize, Expr>) -> Expr {
+    fn remap_expr(e: &Expr, remap: &[Option<u32>], memo: &mut FastMap<usize, Expr>) -> Expr {
         let ptr = e.ptr_id();
         if let Some(hit) = memo.get(&ptr) {
             return hit.clone();
@@ -585,7 +585,7 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
             continue;
         }
         needed[i] = true;
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         let mut deps = Vec::new();
         collect(&decls[i].ty, &mut seen, &mut deps);
         if let Some(body) = &decls[i].body {
@@ -600,7 +600,7 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
 
     let mut remap: Vec<Option<u32>> = vec![None; decls.len()];
     let mut out = Vec::new();
-    let mut memo = HashMap::new();
+    let mut memo = FastMap::default();
     for (old, d) in decls.iter().enumerate() {
         if !needed[old] {
             continue;
@@ -618,8 +618,376 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
     out
 }
 
-/// Decode a `.k0` DAG document into declarations.
-pub fn decode(input: &str) -> Result<Vec<Decl>, WireError> {
+/// Flat `Send + Sync` DAG node parsed from a `.k0` wire file.
+///
+/// Every child index is strictly less than the node's own index in
+/// `WireProgram::nodes`, guaranteeing acyclicity and O(N) non-recursive
+/// materialization into thread-local `Rc`-backed `Expr` graphs with zero
+/// atomic reference-counting overhead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireNode {
+    Var(u32),
+    Const(u32),
+    Sort(u64),
+    Pi(u32, u32),
+    Lam(u32, u32),
+    App(u32, u32),
+    Sigma(u32, u32),
+    Pair(u32, u32, u32, u32),
+    Fst(u32),
+    Snd(u32),
+    Unit(u64),
+    Triv(u64),
+    Empty(u64),
+    ElimEmpty(u32, u32),
+    Sum(u32, u32),
+    Inl(u32, u32, u32),
+    Inr(u32, u32, u32),
+    Case(u32, u32, u32, u32),
+    Nat,
+    Zero,
+    NatLit(u64),
+    Succ(u32),
+    ElimNat(u32, u32, u32, u32),
+    Id(u32, u32, u32),
+    Refl(u32, u32),
+    J(u32, u32, u32),
+    SEq(u32, u32, u32),
+    SRefl(u32, u32),
+    SEmpty(u64),
+    ElimSEmpty(u32, u32),
+    Squash(u32),
+    MkSquash(u32, u32),
+    ElimSquash(u32, u32, u32),
+    UnsquashEmpty(u32),
+    W(u32, u32),
+    Sup(u32, u32, u32, u32),
+    ElimW(u32, u32, u32),
+    Wf(u64, u32, u32),
+    Supf(u64, u32, u32, u32, u32),
+    ElimWf(u32, u32, u32),
+}
+
+/// Flat `Send + Sync` declaration entry referencing indices in `WireProgram::nodes`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireDecl {
+    pub name: String,
+    pub ty: u32,
+    pub body: Option<u32>,
+}
+
+/// Parsed `.k0` DAG document ready to share read-only across worker threads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireProgram {
+    pub nodes: Vec<WireNode>,
+    pub decls: Vec<WireDecl>,
+}
+
+impl WireProgram {
+    /// Materialize this acyclic DAG into thread-local `Rc`-shared `Decl`s in O(|nodes|).
+    pub fn materialize(&self) -> Vec<Decl> {
+        let mut exprs: Vec<Expr> = Vec::with_capacity(self.nodes.len());
+        for &wn in &self.nodes {
+            let g = |id: u32| exprs[id as usize].clone();
+            let node = match wn {
+                WireNode::Var(i) => Node::Var(i),
+                WireNode::Const(c) => Node::Const(c),
+                WireNode::Sort(l) => Node::Sort(l),
+                WireNode::Pi(a, b) => Node::Pi(g(a), g(b)),
+                WireNode::Lam(a, b) => Node::Lam(g(a), g(b)),
+                WireNode::App(a, b) => Node::App(g(a), g(b)),
+                WireNode::Sigma(a, b) => Node::Sigma(g(a), g(b)),
+                WireNode::Pair(a, b, c, d) => Node::Pair(g(a), g(b), g(c), g(d)),
+                WireNode::Fst(p) => Node::Fst(g(p)),
+                WireNode::Snd(p) => Node::Snd(g(p)),
+                WireNode::Unit(l) => Node::Unit(l),
+                WireNode::Triv(l) => Node::Triv(l),
+                WireNode::Empty(l) => Node::Empty(l),
+                WireNode::ElimEmpty(m, s) => Node::ElimEmpty(g(m), g(s)),
+                WireNode::Sum(a, b) => Node::Sum(g(a), g(b)),
+                WireNode::Inl(a, b, x) => Node::Inl(g(a), g(b), g(x)),
+                WireNode::Inr(a, b, y) => Node::Inr(g(a), g(b), g(y)),
+                WireNode::Case(m, cl, cr, s) => Node::Case(g(m), g(cl), g(cr), g(s)),
+                WireNode::Nat => Node::Nat,
+                WireNode::Zero => Node::Zero,
+                WireNode::NatLit(n) => Node::NatLit(n),
+                WireNode::Succ(n) => Node::Succ(g(n)),
+                WireNode::ElimNat(m, b, st, s) => Node::ElimNat(g(m), g(b), g(st), g(s)),
+                WireNode::Id(t, a, b) => Node::Id(g(t), g(a), g(b)),
+                WireNode::Refl(t, a) => Node::Refl(g(t), g(a)),
+                WireNode::J(m, b, eq) => Node::J(g(m), g(b), g(eq)),
+                WireNode::SEq(t, a, b) => Node::SEq(g(t), g(a), g(b)),
+                WireNode::SRefl(t, a) => Node::SRefl(g(t), g(a)),
+                WireNode::SEmpty(l) => Node::SEmpty(l),
+                WireNode::ElimSEmpty(m, s) => Node::ElimSEmpty(g(m), g(s)),
+                WireNode::Squash(a) => Node::Squash(g(a)),
+                WireNode::MkSquash(t, a) => Node::MkSquash(g(t), g(a)),
+                WireNode::ElimSquash(m, c, s) => Node::ElimSquash(g(m), g(c), g(s)),
+                WireNode::UnsquashEmpty(s) => Node::UnsquashEmpty(g(s)),
+                WireNode::W(s, p) => Node::W(g(s), g(p)),
+                WireNode::Sup(s, p, a, f) => Node::Sup(g(s), g(p), g(a), g(f)),
+                WireNode::ElimW(m, st, s) => Node::ElimW(g(m), g(st), g(s)),
+                WireNode::Wf(l, s, n) => Node::Wf(l, g(s), g(n)),
+                WireNode::Supf(l, s, n, a, cs) => Node::Supf(l, g(s), g(n), g(a), g(cs)),
+                WireNode::ElimWf(m, st, s) => Node::ElimWf(g(m), g(st), g(s)),
+            };
+            exprs.push(rc(node));
+        }
+        self.decls
+            .iter()
+            .map(|d| Decl {
+                name: d.name.clone(),
+                ty: exprs[d.ty as usize].clone(),
+                body: d.body.map(|b| exprs[b as usize].clone()),
+            })
+            .collect()
+    }
+
+    /// Format a declaration's type statement with human-readable global names
+    /// (bounded to `max_depth` and `max_chars` so DAG-shared types stay readable).
+    pub fn format_decl_type(&self, idx: usize, max_depth: usize, max_chars: usize) -> String {
+        let Some(d) = self.decls.get(idx) else {
+            return "<out-of-range>".to_string();
+        };
+        let mut out = String::new();
+        self.fmt_node(d.ty, 0, max_depth, max_chars, &mut out);
+        out
+    }
+
+    fn fmt_node(
+        &self,
+        id: u32,
+        depth: usize,
+        max_depth: usize,
+        max_chars: usize,
+        out: &mut String,
+    ) {
+        if out.len() >= max_chars {
+            return;
+        }
+        if depth >= max_depth {
+            out.push_str("...");
+            return;
+        }
+        let Some(&wn) = self.nodes.get(id as usize) else {
+            let _ = write!(out, "<?>");
+            return;
+        };
+        match wn {
+            WireNode::Var(i) => {
+                let _ = write!(out, "#{i}");
+            }
+            WireNode::Const(c) => {
+                if let Some(d) = self.decls.get(c as usize) {
+                    out.push_str(&d.name);
+                } else {
+                    let _ = write!(out, "@{c}");
+                }
+            }
+            WireNode::Sort(l) => {
+                let _ = write!(out, "Type({l})");
+            }
+            WireNode::Pi(a, b) => {
+                out.push_str("(Pi ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(" -> ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Lam(a, b) => {
+                out.push_str("(lam ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(" => ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::App(f, a) => {
+                out.push('(');
+                self.fmt_node(f, depth + 1, max_depth, max_chars, out);
+                out.push(' ');
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Sigma(a, b) => {
+                out.push_str("(Sigma ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(", ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Pair(_, _, a, b) => {
+                out.push('<');
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(", ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push('>');
+            }
+            WireNode::Fst(p) => {
+                out.push_str("(fst ");
+                self.fmt_node(p, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Snd(p) => {
+                out.push_str("(snd ");
+                self.fmt_node(p, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Unit(l) => {
+                let _ = write!(out, "Unit({l})");
+            }
+            WireNode::Triv(l) => {
+                let _ = write!(out, "triv({l})");
+            }
+            WireNode::Empty(l) => {
+                let _ = write!(out, "Empty({l})");
+            }
+            WireNode::ElimEmpty(_, s) => {
+                out.push_str("(elim_Empty ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Sum(a, b) => {
+                out.push('(');
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(" + ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Inl(_, _, x) => {
+                out.push_str("(inl ");
+                self.fmt_node(x, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Inr(_, _, y) => {
+                out.push_str("(inr ");
+                self.fmt_node(y, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Case(_, _, _, s) => {
+                out.push_str("(case ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Nat => out.push_str("Nat"),
+            WireNode::Zero => out.push('0'),
+            WireNode::NatLit(n) => {
+                let _ = write!(out, "{n}");
+            }
+            WireNode::Succ(n) => {
+                out.push_str("(S ");
+                self.fmt_node(n, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::ElimNat(_, _, _, s) => {
+                out.push_str("(elim_Nat ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Id(_, a, b) => {
+                out.push('(');
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(" = ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Refl(_, a) => {
+                out.push_str("(refl ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::J(_, _, eq) => {
+                out.push_str("(J ");
+                self.fmt_node(eq, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::SEq(_, a, b) => {
+                out.push('(');
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str(" == ");
+                self.fmt_node(b, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::SRefl(_, a) => {
+                out.push_str("(srefl ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::SEmpty(l) => {
+                let _ = write!(out, "SEmpty({l})");
+            }
+            WireNode::ElimSEmpty(_, s) => {
+                out.push_str("(elim_SEmpty ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Squash(a) => {
+                out.push_str("||");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push_str("||");
+            }
+            WireNode::MkSquash(_, a) => {
+                out.push_str("(squash ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::ElimSquash(_, _, s) => {
+                out.push_str("(elim_Squash ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::UnsquashEmpty(s) => {
+                out.push_str("(unsquash_empty ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::W(s, p) => {
+                out.push_str("(W ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(' ');
+                self.fmt_node(p, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Sup(_, _, a, f) => {
+                out.push_str("(sup ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push(' ');
+                self.fmt_node(f, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::ElimW(_, _, s) => {
+                out.push_str("(elim_W ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Wf(l, s, n) => {
+                let _ = write!(out, "(Wf({l}) ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(' ');
+                self.fmt_node(n, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::Supf(l, _, _, a, cs) => {
+                let _ = write!(out, "(supf({l}) ");
+                self.fmt_node(a, depth + 1, max_depth, max_chars, out);
+                out.push(' ');
+                self.fmt_node(cs, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+            WireNode::ElimWf(_, _, s) => {
+                out.push_str("(elim_Wf ");
+                self.fmt_node(s, depth + 1, max_depth, max_chars, out);
+                out.push(')');
+            }
+        }
+        if out.len() >= max_chars {
+            out.truncate(max_chars);
+            out.push_str("...");
+        }
+    }
+}
+
+/// Parse a `.k0` DAG document into a flat `Send + Sync` `WireProgram`.
+pub fn decode_wire(input: &str) -> Result<WireProgram, WireError> {
     let mut lines = input.lines().enumerate();
     let Some((_, header)) = lines.next() else {
         return Err(WireError::BadHeader);
@@ -628,9 +996,9 @@ pub fn decode(input: &str) -> Result<Vec<Decl>, WireError> {
         return Err(WireError::BadHeader);
     }
 
-    let mut nodes: Vec<Expr> = Vec::new();
+    let mut nodes: Vec<WireNode> = Vec::new();
     let mut depths: Vec<u32> = Vec::new();
-    let mut decls: Vec<Decl> = Vec::new();
+    let mut decls: Vec<WireDecl> = Vec::new();
 
     for (idx, raw) in lines {
         let line_no = idx + 1;
@@ -656,138 +1024,127 @@ pub fn decode(input: &str) -> Result<Vec<Decl>, WireError> {
                 .map_err(|_| err("invalid u64"))
         };
         let mut max_child_depth: u32 = 0;
-        let mut get_node = |i: usize, nodes: &[Expr], depths: &[u32]| -> Result<Expr, WireError> {
-            let id = get_u32(i)? as usize;
-            let e = nodes.get(id).cloned().ok_or_else(|| err("node index out of range"))?;
-            max_child_depth = max_child_depth.max(depths[id]);
-            Ok(e)
+        let mut get_node = |i: usize, depths: &[u32]| -> Result<u32, WireError> {
+            let id = get_u32(i)?;
+            let d = *depths
+                .get(id as usize)
+                .ok_or_else(|| err("node index out of range"))?;
+            max_child_depth = max_child_depth.max(d);
+            Ok(id)
         };
 
         match toks[0] {
             "n" => {
                 let tag = *toks.get(1).ok_or_else(|| err("missing node tag"))?;
                 let node = match tag {
-                    "var" => Node::Var(get_u32(2)?),
-                    "const" => Node::Const(get_u32(2)?),
-                    "sort" => Node::Sort(get_u64(2)?),
-                    "pi" => Node::Pi(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?),
-                    "lam" => Node::Lam(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?),
-                    "app" => Node::App(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?),
-                    "sigma" => {
-                        Node::Sigma(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?)
+                    "var" => WireNode::Var(get_u32(2)?),
+                    "const" => WireNode::Const(get_u32(2)?),
+                    "sort" => WireNode::Sort(get_u64(2)?),
+                    "pi" => WireNode::Pi(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "lam" => WireNode::Lam(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "app" => WireNode::App(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "sigma" => WireNode::Sigma(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "pair" => WireNode::Pair(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
+                        get_node(5, &depths)?,
+                    ),
+                    "fst" => WireNode::Fst(get_node(2, &depths)?),
+                    "snd" => WireNode::Snd(get_node(2, &depths)?),
+                    "unit" => WireNode::Unit(get_u64(2)?),
+                    "triv" => WireNode::Triv(get_u64(2)?),
+                    "empty" => WireNode::Empty(get_u64(2)?),
+                    "elim_empty" => {
+                        WireNode::ElimEmpty(get_node(2, &depths)?, get_node(3, &depths)?)
                     }
-                    "pair" => Node::Pair(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                        get_node(5, &nodes, &depths)?,
+                    "sum" => WireNode::Sum(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "inl" => WireNode::Inl(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "fst" => Node::Fst(get_node(2, &nodes, &depths)?),
-                    "snd" => Node::Snd(get_node(2, &nodes, &depths)?),
-                    "unit" => Node::Unit(get_u64(2)?),
-                    "triv" => Node::Triv(get_u64(2)?),
-                    "empty" => Node::Empty(get_u64(2)?),
-                    "elim_empty" => Node::ElimEmpty(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
+                    "inr" => WireNode::Inr(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "sum" => Node::Sum(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?),
-                    "inl" => Node::Inl(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
+                    "case" => WireNode::Case(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
+                        get_node(5, &depths)?,
                     ),
-                    "inr" => Node::Inr(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
+                    "nat" => WireNode::Nat,
+                    "zero" => WireNode::Zero,
+                    "nat_lit" => WireNode::NatLit(get_u64(2)?),
+                    "succ" => WireNode::Succ(get_node(2, &depths)?),
+                    "elim_nat" => WireNode::ElimNat(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
+                        get_node(5, &depths)?,
                     ),
-                    "case" => Node::Case(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                        get_node(5, &nodes, &depths)?,
+                    "id" => WireNode::Id(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "nat" => Node::Nat,
-                    "zero" => Node::Zero,
-                    "nat_lit" => Node::NatLit(get_u64(2)?),
-                    "succ" => Node::Succ(get_node(2, &nodes, &depths)?),
-                    "elim_nat" => Node::ElimNat(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                        get_node(5, &nodes, &depths)?,
+                    "refl" => WireNode::Refl(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "j" => WireNode::J(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "id" => Node::Id(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
+                    "seq" => WireNode::SEq(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "refl" => {
-                        Node::Refl(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?)
+                    "srefl" => WireNode::SRefl(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "sempty" => WireNode::SEmpty(get_u64(2)?),
+                    "elim_sempty" => {
+                        WireNode::ElimSEmpty(get_node(2, &depths)?, get_node(3, &depths)?)
                     }
-                    "j" => Node::J(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
+                    "squash" => WireNode::Squash(get_node(2, &depths)?),
+                    "mk_squash" => WireNode::MkSquash(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "elim_squash" => WireNode::ElimSquash(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "seq" => Node::SEq(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
+                    "unsquash_empty" => WireNode::UnsquashEmpty(get_node(2, &depths)?),
+                    "w" => WireNode::W(get_node(2, &depths)?, get_node(3, &depths)?),
+                    "sup" => WireNode::Sup(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
+                        get_node(5, &depths)?,
                     ),
-                    "srefl" => {
-                        Node::SRefl(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?)
-                    }
-                    "sempty" => Node::SEmpty(get_u64(2)?),
-                    "elim_sempty" => Node::ElimSEmpty(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
+                    "elim_w" => WireNode::ElimW(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "squash" => Node::Squash(get_node(2, &nodes, &depths)?),
-                    "mk_squash" => Node::MkSquash(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                    ),
-                    "elim_squash" => Node::ElimSquash(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                    ),
-                    "unsquash_empty" => Node::UnsquashEmpty(get_node(2, &nodes, &depths)?),
-                    "w" => Node::W(get_node(2, &nodes, &depths)?, get_node(3, &nodes, &depths)?),
-                    "sup" => Node::Sup(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                        get_node(5, &nodes, &depths)?,
-                    ),
-                    "elim_w" => Node::ElimW(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                    ),
-                    "wf" => Node::Wf(
+                    "wf" => WireNode::Wf(get_u64(2)?, get_node(3, &depths)?, get_node(4, &depths)?),
+                    "supf" => WireNode::Supf(
                         get_u64(2)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
+                        get_node(5, &depths)?,
+                        get_node(6, &depths)?,
                     ),
-                    "supf" => Node::Supf(
-                        get_u64(2)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                        get_node(5, &nodes, &depths)?,
-                        get_node(6, &nodes, &depths)?,
+                    "elim_wf" => WireNode::ElimWf(
+                        get_node(2, &depths)?,
+                        get_node(3, &depths)?,
+                        get_node(4, &depths)?,
                     ),
-                    "elim_wf" => Node::ElimWf(
-                        get_node(2, &nodes, &depths)?,
-                        get_node(3, &nodes, &depths)?,
-                        get_node(4, &nodes, &depths)?,
-                    ),
-                    other => return Err(WireError::Line {
-                        line: line_no,
-                        msg: format!("unknown node tag `{other}`"),
-                    }),
+                    other => {
+                        return Err(WireError::Line {
+                            line: line_no,
+                            msg: format!("unknown node tag `{other}`"),
+                        });
+                    }
                 };
                 let depth = max_child_depth + 1;
                 if depth > MAX_WIRE_DEPTH {
@@ -796,19 +1153,19 @@ pub fn decode(input: &str) -> Result<Vec<Decl>, WireError> {
                         max: MAX_WIRE_DEPTH,
                     });
                 }
-                nodes.push(rc(node));
+                nodes.push(node);
                 depths.push(depth);
             }
             "d" => {
                 let name = (*toks.get(1).ok_or_else(|| err("missing decl name"))?).to_string();
-                let ty = get_node(2, &nodes, &depths)?;
+                let ty = get_node(2, &depths)?;
                 let body_tok = *toks.get(3).ok_or_else(|| err("missing decl body"))?;
                 let body = if body_tok == "-" {
                     None
                 } else {
-                    Some(get_node(3, &nodes, &depths)?)
+                    Some(get_node(3, &depths)?)
                 };
-                decls.push(Decl { name, ty, body });
+                decls.push(WireDecl { name, ty, body });
             }
             other => {
                 return Err(WireError::Line {
@@ -819,5 +1176,10 @@ pub fn decode(input: &str) -> Result<Vec<Decl>, WireError> {
         }
     }
 
-    Ok(decls)
+    Ok(WireProgram { nodes, decls })
+}
+
+/// Decode a `.k0` DAG document into declarations.
+pub fn decode(input: &str) -> Result<Vec<Decl>, WireError> {
+    decode_wire(input).map(|prog| prog.materialize())
 }

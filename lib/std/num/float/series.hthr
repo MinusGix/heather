@@ -29,7 +29,6 @@ import int;
 import relation_props;
 import algebra;
 import algebra_rel;
-import order;
 import ordered_field;
 import semiring;
 import rat;

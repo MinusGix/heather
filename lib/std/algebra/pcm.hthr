@@ -26,7 +26,6 @@
 // valid keeps the composite valid (`Pcm::update_frame`).
 
 import logic;
-import relation;
 import relation_props;
 import algebra_rel;
 import pair;

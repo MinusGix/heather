@@ -24,7 +24,6 @@
 // Lean 4 `k0_lean --max-level 3` (`diff = 0`), and bare-metal `./k0_5`.
 
 import k0_spec;
-import x86_64_fetch;
 import x86_64_data_read;
 import bitvec;
 import bool;

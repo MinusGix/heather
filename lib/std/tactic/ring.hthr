@@ -17,11 +17,9 @@
 // soundness lemma holds whatever order the comparisons pick, so a mistake in
 // `cmp` could make `ring` refuse a true identity, never accept a false one.
 
-import logic;
 import nat;
 import int;
 import list;
-import relation;
 import relation_props;
 import algebra_rel;
 import semiring;

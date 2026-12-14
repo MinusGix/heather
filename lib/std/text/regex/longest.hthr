@@ -11,9 +11,7 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import list;
-import option;
 import super;
 import super::language;
 import super::dfa;
