@@ -390,6 +390,9 @@ impl Follow<'_> {
         if let Some(args) = head_is(e, crate::imperative::BRK) {
             return vec![(false, leaf(self, args, env))];
         }
+        if head_is(e, crate::imperative::RET).is_some() {
+            return vec![(false, Delta::Same)];
+        }
         // A carrier loop's step: `Pointed::ret(Step::Continue(state))`.
         if let Some([inner]) = head_is(e, crate::try_lower::POINTED_RET) {
             return self.paths(inner, env);

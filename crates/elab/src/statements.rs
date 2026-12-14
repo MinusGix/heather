@@ -200,7 +200,21 @@ pub(crate) fn elaborate<'s>(
                     continue;
                 }
                 match mut_call_value(elab, &mut cx, name, call, claimed, *span)? {
-                    MutCall::Plain(value) => values.push(value),
+                    MutCall::Plain(term, ty, level) => {
+                        if binds_as_redex(&cx, name, false, call) && elab.is_data_type(&cx, &ty, call.span) {
+                            let bound = BoundLet {
+                                name: name.clone(),
+                                term,
+                                ty,
+                                level,
+                                skeleton: None,
+                                dictionary: None,
+                                parts: None,
+                            };
+                            return Ok((cx, values, Stop::Bound(bound, &statements[index + 1..])));
+                        }
+                        values.push(push_let_alias(&mut cx, name, term, ty, level, None, None));
+                    }
                     // The call bound once, and its parts read from the
                     // local ([`binder_of`]): a flat return tuple's under the
                     // `let`'s own name, which is the whole record.
@@ -223,7 +237,17 @@ pub(crate) fn elaborate<'s>(
             // splits a claimed one through a private name): an ordinary
             // `let`, where a `mut self` call is refused at the dot call.
             Stmt::Let { name, ty: Some(ty), expr, .. } if let Some((call, _)) = method_on_mutable(expr) => {
-                values.extend(elaborate_let(elab, &mut cx, name, Some(ty), call)?);
+                if elab.binds_lets() && binds_as_redex(&cx, name, true, call) {
+                    let (term, ty_elab, level, skeleton) = let_value(elab, &cx, Some(ty), call)?;
+                    let dictionary = elab.dictionary_alias(name, ty);
+                    if elab.is_data_type(&cx, &ty_elab, call.span) && dictionary.is_none() {
+                        let bound = BoundLet { name: name.clone(), term, ty: ty_elab, level, skeleton, dictionary, parts: None };
+                        return Ok((cx, values, Stop::Bound(bound, &statements[index + 1..])));
+                    }
+                    values.push(push_let_alias(&mut cx, name, term, ty_elab, level, skeleton, dictionary));
+                } else {
+                    values.extend(elaborate_let(elab, &mut cx, name, Some(ty), call)?);
+                }
             }
             Stmt::Let { name, ty, expr, span, .. } if heather_syntax::unwrap_let_instance(expr).is_some() => {
                 let inner = heather_syntax::unwrap_let_instance(expr).expect("checked");
@@ -236,7 +260,9 @@ pub(crate) fn elaborate<'s>(
                     _ => None,
                 };
                 let dictionary = annotation.and_then(|annotation| elab.dictionary_alias(name, annotation));
-                if elab.is_data_type(&cx, &ty, expr.span) && dictionary.is_none() {
+                let mutated_proj = matches!(expr.kind, ExprKind::Dot { args: None, .. })
+                    && elab.record_for_destructuring(&cx, &ty, expr.span).is_some_and(|r| r.name == heather_syntax::MUTATED_RECORD);
+                if elab.is_data_type(&cx, &ty, expr.span) && dictionary.is_none() && !mutated_proj {
                     let bound = BoundLet { name: name.clone(), term, ty, level, skeleton, dictionary, parts: None };
                     return Ok((cx, values, Stop::Bound(bound, &statements[index + 1..])));
                 }
@@ -303,14 +329,20 @@ pub(crate) fn binds_as_redex(cx: &Cx, name: &str, annotated: bool, expression: &
     if matches!(&expression.kind, ExprKind::RecordUpdate { .. } | ExprKind::RecordLit { .. }) {
         return false;
     }
-    fn place(e: &Expr) -> bool {
+    // Bare variable renamings (`let y = x;`) and literals cost nothing to
+    // repeat; field projections of synthetic state records (`#stage.after`,
+    // `#path0.\0end:1`, `#s.x`) are read directly out of their bound `LetBind`
+    // / `Alias` by `owned.hthr` without emitting a load. User record-field
+    // reads (`let cap = cur.cap;`) emit a memory load (`Stmt::Read`) and must
+    // bind as kernel redexes so branches share the single load.
+    fn synthetic_place(e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Var(_) => true,
-            ExprKind::Dot { recv, args: None, .. } => place(recv),
+            ExprKind::Var(n) => n.contains('#') || n.starts_with("__"),
+            ExprKind::Dot { recv, name, args: None, .. } => name.starts_with('\0') || synthetic_place(recv),
             _ => false,
         }
     }
-    !place(expression) && !matches!(expression.kind, ExprKind::Num(_) | ExprKind::Str(_))
+    !matches!(expression.kind, ExprKind::Var(_) | ExprKind::Num(_) | ExprKind::Str(_)) && !synthetic_place(expression)
 }
 
 /// A method call on a mutable local (docs/language/sequencing-surface-design.md §8.2,
@@ -340,7 +372,7 @@ fn elaborate_mut_call(
     span: Span,
 ) -> R<Option<LetValue>> {
     match mut_call_value(elab, cx, name, call, claimed, span)? {
-        MutCall::Plain(value) => Ok(Some(value)),
+        MutCall::Plain(term, ty, level) => Ok(Some(push_let_alias(cx, name, term, ty, level, None, None))),
         MutCall::Threaded(threaded) => {
             let whole = LetValue::new(Rc::new(threaded.term.clone()), threaded.ty.clone(), threaded.level.clone());
             threaded.bind_parts(elab, cx, Rc::clone(&whole.term), &threaded.ty, Some(&whole.spliced))?;
@@ -359,7 +391,7 @@ fn elaborate_mut_call(
 /// as an alias already) when the method does not thread its receiver, or
 /// the threaded call, whose parts the caller binds.
 enum MutCall<'c> {
-    Plain(LetValue),
+    Plain(Term, Type, Level),
     Threaded(Threaded<'c>),
 }
 
@@ -403,9 +435,7 @@ fn mut_call_value<'c>(
                 span,
             );
         }
-        let value = LetValue::new(Rc::new(term), ty, level);
-        cx.aliases.push(Rc::new(value.alias(name.to_string(), cx.names.len(), None)));
-        return Ok(MutCall::Plain(value));
+        return Ok(MutCall::Plain(term, ty, level));
     };
     if !claimed {
         return err(

@@ -616,6 +616,8 @@ impl<'a> Lift<'a> {
         let later: Vec<bool> = (0..all.len())
             .map(|i| all[i + 1..].iter().any(|s| matches!(s, Stmt::Let { expr, .. } if contains_loop(expr))) || contains_loop(&b.result))
             .collect();
+        let after_loop = after_parts(&b.result).map(|(l, _)| l);
+        let mut deferred_alias: Option<(String, Expr, Span, Vec<Held>)> = None;
         for (i, s) in all.into_iter().enumerate() {
             match s {
                 Stmt::Let { name, ty, expr, span, opaque } => {
@@ -648,41 +650,72 @@ impl<'a> Lift<'a> {
                         scope.push(Local { name: r.clone(), written: None, value: Some(after.clone()) });
                         stmts.push(Stmt::Let { name: r, ty: None, expr: after, span, opaque: false });
                     }
-                    // The loop's invariant, at its result: read by the code
-                    // after it as the facts in scope (`s[j] := key` after a
-                    // loop that keeps `j <= i`).
-                    for (k, held) in std::mem::take(&mut self.held).into_iter().enumerate() {
-                        // A lifted run's fact is an alias, its proof where it
-                        // is read: a prefix generator's reflector reads a
-                        // `let`'s value as data, and the run's theorem takes
-                        // the fact as a parameter it cannot hold.
-                        let opaque = held.reads.is_none();
-                        let (fact, proof) = match &held.field {
-                            Some((field, locals)) => {
-                                let pairs: Vec<(&str, &str)> = locals.iter().map(|l| (l.as_str(), l.as_str())).collect();
-                                let read = Expr {
-                                    kind: ExprKind::Dot { recv: Box::new(var(&name, span)), name: field.clone(), tyargs: vec![], args: None, named: vec![] },
-                                    span,
-                                };
-                                (at_result(&held.fact, &pairs, &|at| var(&name, at)), read)
-                            }
-                            None => match &held.reads {
-                                Some(reads) => (at_value(&held.fact, reads, &|at| var(&name, at)), held.proof),
-                                None => (at_result(&held.fact, &[(&held.receiver, "after"), (&held.local, "value")], &|at| var(&name, at)), held.proof),
-                            },
-                        };
-                        self.next_if += 1;
-                        let local = format!("__held{}_{k}", self.next_if);
-                        scope.push(Local { name: local.clone(), written: Some(fact.clone()), value: None });
-                        stmts.push(Stmt::Let { name: local, ty: Some(fact), expr: proof, span, opaque });
-                    }
+                    let held_now = std::mem::take(&mut self.held);
                     if let Some((s, init)) = alias {
-                        let read = Expr {
-                            kind: ExprKind::Dot { recv: Box::new(var(&name, span)), name: "state".into(), tyargs: vec![], args: Some(vec![init]), named: vec![] },
-                            span,
-                        };
-                        scope.push(Local { name: s.clone(), written: None, value: Some(read.clone()) });
-                        stmts.push(Stmt::Let { name: s, ty: None, expr: read, span, opaque: false });
+                        if after_loop.as_deref() == Some(name.as_str()) {
+                            // For a loop that may `return`, bind `#forN#s = #forN.state(init)`
+                            // (and any invariant facts read off it) inside the `_` arm of
+                            // `match #forN { Return(#r) => #r, _ => rest }` so `owned fn`
+                            // reflects the loop once at the `match` before `.state(init)`.
+                            deferred_alias = Some((s, init, span, held_now));
+                        } else {
+                            for (k, held) in held_now.into_iter().enumerate() {
+                                let opaque = held.reads.is_none();
+                                let (fact, proof) = match &held.field {
+                                    Some((field, locals)) => {
+                                        let pairs: Vec<(&str, &str)> = locals.iter().map(|l| (l.as_str(), l.as_str())).collect();
+                                        let read = Expr {
+                                            kind: ExprKind::Dot { recv: Box::new(var(&name, span)), name: field.clone(), tyargs: vec![], args: None, named: vec![] },
+                                            span,
+                                        };
+                                        (at_result(&held.fact, &pairs, &|at| var(&name, at)), read)
+                                    }
+                                    None => match &held.reads {
+                                        Some(reads) => (at_value(&held.fact, reads, &|at| var(&name, at)), held.proof),
+                                        None => (at_result(&held.fact, &[(&held.receiver, "after"), (&held.local, "value")], &|at| var(&name, at)), held.proof),
+                                    },
+                                };
+                                self.next_if += 1;
+                                let local = format!("__held{}_{k}", self.next_if);
+                                scope.push(Local { name: local.clone(), written: Some(fact.clone()), value: None });
+                                stmts.push(Stmt::Let { name: local, ty: Some(fact), expr: proof, span, opaque });
+                            }
+                            let read = Expr {
+                                kind: ExprKind::Dot { recv: Box::new(var(&name, span)), name: "state".into(), tyargs: vec![], args: Some(vec![init]), named: vec![] },
+                                span,
+                            };
+                            scope.push(Local { name: s.clone(), written: None, value: Some(read.clone()) });
+                            stmts.push(Stmt::Let { name: s, ty: None, expr: read, span, opaque: false });
+                        }
+                    } else {
+                        // The loop's invariant, at its result: read by the code
+                        // after it as the facts in scope (`s[j] := key` after a
+                        // loop that keeps `j <= i`).
+                        for (k, held) in held_now.into_iter().enumerate() {
+                            // A lifted run's fact is an alias, its proof where it
+                            // is read: a prefix generator's reflector reads a
+                            // `let`'s value as data, and the run's theorem takes
+                            // the fact as a parameter it cannot hold.
+                            let opaque = held.reads.is_none();
+                            let (fact, proof) = match &held.field {
+                                Some((field, locals)) => {
+                                    let pairs: Vec<(&str, &str)> = locals.iter().map(|l| (l.as_str(), l.as_str())).collect();
+                                    let read = Expr {
+                                        kind: ExprKind::Dot { recv: Box::new(var(&name, span)), name: field.clone(), tyargs: vec![], args: None, named: vec![] },
+                                        span,
+                                    };
+                                    (at_result(&held.fact, &pairs, &|at| var(&name, at)), read)
+                                }
+                                None => match &held.reads {
+                                    Some(reads) => (at_value(&held.fact, reads, &|at| var(&name, at)), held.proof),
+                                    None => (at_result(&held.fact, &[(&held.receiver, "after"), (&held.local, "value")], &|at| var(&name, at)), held.proof),
+                                },
+                            };
+                            self.next_if += 1;
+                            let local = format!("__held{}_{k}", self.next_if);
+                            scope.push(Local { name: local.clone(), written: Some(fact.clone()), value: None });
+                            stmts.push(Stmt::Let { name: local, ty: Some(fact), expr: proof, span, opaque });
+                        }
                     }
                 }
                 other => {
@@ -702,13 +735,53 @@ impl<'a> Lift<'a> {
             // runs the rest of the body.
             Some((l, rest)) => {
                 let span = result.span;
+                let mut prefix: Vec<Stmt> = Vec::new();
+                let mut inner = scope.clone();
+                if let Some((s, init, aspan, held_now)) = deferred_alias {
+                    let read = Expr {
+                        kind: ExprKind::Dot { recv: Box::new(var(&l, aspan)), name: "state".into(), tyargs: vec![], args: Some(vec![init]), named: vec![] },
+                        span: aspan,
+                    };
+                    inner.push(Local { name: s.clone(), written: None, value: Some(read.clone()) });
+                    prefix.push(Stmt::Let { name: s.clone(), ty: None, expr: read, span: aspan, opaque: false });
+                    for (k, held) in held_now.into_iter().enumerate() {
+                        let opaque = held.reads.is_none();
+                        let (fact, proof) = match &held.field {
+                            Some((field, locals)) => {
+                                let pairs: Vec<(&str, &str)> = locals.iter().map(|l| (l.as_str(), l.as_str())).collect();
+                                let read = Expr {
+                                    kind: ExprKind::Dot { recv: Box::new(var(&s, aspan)), name: field.clone(), tyargs: vec![], args: None, named: vec![] },
+                                    span: aspan,
+                                };
+                                (at_result(&held.fact, &pairs, &|at| var(&s, at)), read)
+                            }
+                            None => match &held.reads {
+                                Some(reads) => (at_value(&held.fact, reads, &|at| var(&s, at)), held.proof),
+                                None => (at_result(&held.fact, &[(&held.receiver, "after"), (&held.local, "value")], &|at| var(&s, at)), held.proof),
+                            },
+                        };
+                        self.next_if += 1;
+                        let local = format!("__held{}_{k}", self.next_if);
+                        inner.push(Local { name: local.clone(), written: Some(fact.clone()), value: None });
+                        prefix.push(Stmt::Let { name: local, ty: Some(fact), expr: proof, span: aspan, opaque });
+                    }
+                }
                 let rest = match &rest.kind {
                     ExprKind::Block(rb) => {
-                        let mut inner = scope.clone();
-                        let rb = self.block_after((**rb).clone(), &mut inner, results.clone())?;
+                        let mut rb = self.block_after((**rb).clone(), &mut inner, results.clone())?;
+                        if !prefix.is_empty() {
+                            rb.stmts.splice(0..0, prefix);
+                        }
                         Expr { span: rest.span, kind: ExprKind::Block(Box::new(rb)) }
                     }
-                    _ => self.expr(rest.clone(), scope)?,
+                    _ => {
+                        let res = self.expr(rest.clone(), &mut inner)?;
+                        if prefix.is_empty() {
+                            res
+                        } else {
+                            Expr { span: rest.span, kind: ExprKind::Block(Box::new(Block { stmts: prefix, result: Box::new(res), ons: Vec::new(), span: rest.span })) }
+                        }
+                    }
                 };
                 Expr {
                     kind: ExprKind::Match {
@@ -1039,14 +1112,12 @@ impl Lift<'_> {
     fn lift_while(&mut self, e: &Expr, scope: &[Local], cond: &Expr, measure: &Expr, invariant: Option<&Expr>, kept: usize) -> R<(Expr, Shape, Option<Expr>)> {
         let (_, x, body, vars) = loop_parts(e).expect("a loop");
         let span = e.span;
-        // A body that `break`s or `continue`s ends in a tree of
-        // `\0next`/`\0brk` leaves (the parser's tail lowering; it refuses a
-        // `return`): each `\0next` goes round, each `\0brk` answers the
-        // state as it stands there.
-        let exits = has_leaf(&body.result, &[heather_syntax::NEXT, heather_syntax::BRK]);
-        if has_leaf(&body.result, &[heather_syntax::RET]) {
-            return err("`return` in a `while` is not built yet (§5.3): `break` out of the loop, then return after it", span);
-        }
+        // A body that `break`s, `continue`s, or `return`s ends in a tree of
+        // `\0next`/`\0brk`/`\0ret` leaves (the parser's tail lowering): each
+        // `\0next` goes round, each `\0brk` answers the state as it stands
+        // there, and when `\0ret` appears the loop returns `ForStep<S, R>`.
+        let returns = has_leaf(&body.result, &[heather_syntax::RET]);
+        let exits = has_leaf(&body.result, &[heather_syntax::NEXT, heather_syntax::BRK, heather_syntax::RET]);
         let typed = self.typed(scope);
         let ty_of = |n: &str| typed.iter().rev().find(|b| b.name == n);
         let mut state_tys = Vec::new();
@@ -1165,7 +1236,7 @@ impl Lift<'_> {
         // (docs/language/loop-combinator-design.md §5). A `runtime fn`'s
         // loops are lifted until its reflector reads the combinator.
         if self.free {
-            return self.lift_while_loop(span, body, captures, &vars, &state_tys, cond, measure, facts, explicit, exits);
+            return self.lift_while_loop(span, body, captures, &vars, &state_tys, cond, measure, facts, explicit, exits, returns);
         }
         // In a `runtime fn`, a loop over words is the library's
         // `Loop::steps` where it stands, which the reflector reads as one
@@ -1175,9 +1246,9 @@ impl Lift<'_> {
         // (docs/language/loop-combinator-design.md §6.2).
         // A body spread into tail position (a nested loop's facts reaching
         // the decrease, heather_syntax::loop_measure) ends in `\0next`
-        // leaves, each a next state of its own; a `break` stays lifted.
+        // leaves, each a next state of its own; a `break` or `return` stays lifted.
         let words_only = state_tys.iter().all(is_u64) && captures.iter().all(|(_, t)| is_u64(t)) && self.solver_params().is_empty();
-        let only_next = !has_tail_leaf(&body.result, &[heather_syntax::BRK]);
+        let only_next = !has_tail_leaf(&body.result, &[heather_syntax::BRK, heather_syntax::RET]);
         if words_only && only_next && facts.is_empty() && given.is_empty() && self.receiver_in(&vars).is_none() && measured_word(measure).is_some() {
             let names: Vec<String> = vars.iter().map(|v| v.to_string()).collect();
             let at: Vec<Expr> = vars.iter().map(|v| var(v, span)).collect();
@@ -1193,7 +1264,7 @@ impl Lift<'_> {
         let state_ty = if single { state_tys[0].clone() } else { named_ty(&state, tyargs, span) };
         let state_of = |at: Span| {
             let args: Vec<Expr> = vars.iter().map(|v| var(v, at)).collect();
-            if single { args.into_iter().next().expect("one local") } else { call(var(&state, at), args, at) }
+            if single { args.into_iter().next().expect("one local") } else if args.is_empty() { var(&state, at) } else { call(var(&state, at), args, at) }
         };
         if !single {
             self.push_state(&state, &vars, &state_tys, span);
@@ -1248,10 +1319,27 @@ impl Lift<'_> {
         // qualified one is not yet in scope while the member is checked.
         // With exits, each `\0next` leaf is that call and each `\0brk` the
         // state there (the leaves name the locals as they stand).
+        let done_of = |at: Span| {
+            if returns {
+                call(var("list::Next", at), vec![state_of(at)], at)
+            } else {
+                state_of(at)
+            }
+        };
         if exits {
             let result = std::mem::replace(&mut *again.result, var("", end));
-            *again.result = leaves(result, &|m, _, at| {
-                if m == heather_syntax::NEXT { call(var(base_name(&run), at), args(at), at) } else { state_of(at) }
+            *again.result = leaves(result, &|m, ret_args, at| {
+                if m == heather_syntax::NEXT {
+                    call(var(base_name(&run), at), args(at), at)
+                } else if m == heather_syntax::BRK {
+                    if returns {
+                        call(var("list::Break", at), vec![state_of(at)], at)
+                    } else {
+                        state_of(at)
+                    }
+                } else {
+                    call(var("list::Return", at), ret_args, at)
+                }
             });
         } else {
             *again.result = call(var(base_name(&run), end), args(end), end);
@@ -1260,12 +1348,17 @@ impl Lift<'_> {
         crate::alpha::ssa(&mut again, &telescope);
         let again = if self.tested_body {
             let pass = Expr { kind: ExprKind::Block(Box::new(again)), span: body.span };
-            let tested = self.tested(cond, pass, &|| state_of(span), span);
+            let tested = self.tested(cond, pass, &|| done_of(span), span);
             Block { stmts: vec![], result: Box::new(tested), ons: vec![], span }
         } else {
             let next = std::mem::replace(&mut *again.result, var("", end));
-            *again.result = self.tested(cond, next, &|| state_of(span), span);
+            *again.result = self.tested(cond, next, &|| done_of(span), span);
             again
+        };
+        let run_result = if returns {
+            named_ty("list::ForStep", vec![state_ty.clone(), self.decl.result.clone()], span)
+        } else {
+            state_ty
         };
         self.parts.push(Part::Decl(Decl {
             visibility: heather_syntax::Visibility::Public,
@@ -1280,7 +1373,7 @@ impl Lift<'_> {
             name: run.clone(),
             tyvars: self.decl.tyvars.clone(),
             params: params.clone(),
-            result: state_ty,
+            result: run_result,
             return_view: None,
             decreases: Some(measure.clone()),
             depth: None,
@@ -1309,7 +1402,7 @@ impl Lift<'_> {
         // a nested loop is given, issues/loop-nested-facts-on-lifted-run-path.md).
         // A loop whose solver parameters its calls leave to unification is
         // not inducted on.
-        if (explicit > 0 || !given.is_empty()) && self.solver_params().is_empty() {
+        if !returns && (explicit > 0 || !given.is_empty()) && self.solver_params().is_empty() {
             let reads: Vec<(String, Option<String>)> =
                 vars.iter().map(|v| (v.to_string(), if single { None } else { Some(v.to_string()) })).collect();
             let held_of = |theorem: String, fact: Ty, proof_args: Vec<Expr>| Held {
@@ -1362,7 +1455,7 @@ impl Lift<'_> {
             }
             self.held = held;
         }
-        Ok((call(var(&run, span), entry, span), Shape::of(single), None))
+        Ok((call(var(&run, span), entry, span), Shape::of(single), returns.then(|| state_of(span))))
     }
 
     /// A `while` as the loop combinator (docs/language/loop-combinator-design.md §5):
@@ -1399,6 +1492,7 @@ impl Lift<'_> {
         facts: Vec<Param>,
         explicit: usize,
         exits: bool,
+        returns: bool,
     ) -> R<(Expr, Shape, Option<Expr>)> {
         let (step, state, step_designed, state_designed) = self.names("step");
         // The state's value parameters: the captures its fields' types name.
@@ -1523,21 +1617,40 @@ impl Lift<'_> {
             },
             span: end,
         };
-        // With exits, each `\0next` leaf goes round and each `\0brk` is
-        // `Done` at the state there, its facts found as a round's are.
+        let res_ty = if returns {
+            named_ty("list::ForStep", vec![state_ty.clone(), self.decl.result.clone()], span)
+        } else {
+            state_ty.clone()
+        };
+        // With exits, each `\0next` leaf goes round, each `\0brk` is `Done`
+        // at the state there, and each `\0ret` is `Done(ForStep::Return(e))`.
         if exits {
             let result = std::mem::replace(&mut *again.result, var("", end));
-            *again.result = leaves(result, &|m, _, at| {
-                if m == heather_syntax::NEXT { call(var("loop::Again", at), vec![lower.clone()], at) } else { call(var("loop::Done", at), vec![next.clone()], at) }
+            *again.result = leaves(result, &|m, ret_args, at| {
+                if m == heather_syntax::NEXT {
+                    call(var("loop::Again", at), vec![lower.clone()], at)
+                } else if m == heather_syntax::BRK {
+                    let v = if returns { call(var("list::Break", at), vec![next.clone()], at) } else { next.clone() };
+                    call(var("loop::Done", at), vec![v], at)
+                } else {
+                    call(var("loop::Done", at), vec![call(var("list::Return", at), ret_args, at)], at)
+                }
             });
         } else {
             *again.result = call(var("loop::Again", end), vec![lower], end);
         }
-        let done = || call(var("loop::Done", span), vec![var("__loop_s", span)], span);
+        let done = || {
+            let v = if returns {
+                call(var("list::Next", span), vec![var("__loop_s", span)], span)
+            } else {
+                var("__loop_s", span)
+            };
+            call(var("loop::Done", span), vec![v], span)
+        };
         let tested = self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span);
-        // `Pass<S, S>(measure, #s)`.
+        // `Pass<S, R>(measure, #s)`.
         let pass_head = Expr {
-            kind: ExprKind::TyApp { head: Box::new(var("loop::Pass", span)), args: vec![state_ty.clone(), state_ty.clone()] },
+            kind: ExprKind::TyApp { head: Box::new(var("loop::Pass", span)), args: vec![state_ty.clone(), res_ty.clone()] },
             span,
         };
         let pass_ty = Ty { kind: TyKind::OfExpr(Box::new(call(pass_head, vec![measure_fn(span), var("__loop_s", span)], span))), span };
@@ -1593,7 +1706,7 @@ impl Lift<'_> {
         let looped = Expr {
             kind: ExprKind::App {
                 head: Box::new(Expr {
-                    kind: ExprKind::TyApp { head: Box::new(var("loop::Loop", span)), args: vec![state_ty.clone(), state_ty.clone()] },
+                    kind: ExprKind::TyApp { head: Box::new(var("loop::Loop", span)), args: vec![state_ty.clone(), res_ty] },
                     span,
                 }),
                 args: vec![],
@@ -1607,7 +1720,7 @@ impl Lift<'_> {
             span,
         };
         let run = Expr {
-            kind: ExprKind::Dot { recv: Box::new(looped), name: "run".into(), tyargs: vec![], args: Some(vec![start]), named: vec![] },
+            kind: ExprKind::Dot { recv: Box::new(looped), name: "run".into(), tyargs: vec![], args: Some(vec![start.clone()]), named: vec![] },
             span,
         };
         // Each invariant fact, read off the answer after the loop.
@@ -1622,7 +1735,7 @@ impl Lift<'_> {
                 reads: None,
             })
             .collect();
-        Ok((run, Shape::Record, None))
+        Ok((run, Shape::Record, returns.then_some(start)))
     }
 
     /// A `runtime fn`'s loop over words as the library's `Loop::steps`
