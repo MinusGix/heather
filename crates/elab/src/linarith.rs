@@ -94,7 +94,7 @@ fn stated(elab: &Elaborator, cx: &Cx, ty: &Type, span: Span) -> Option<Stated> {
         });
     };
     [("≈", Rel::Same), ("<", Rel::Lt), ("<=", Rel::Le)].into_iter().find_map(|(sym, rel)| {
-        let name = elab.designated(sym, OpFixity::Infix, &carrier.key)?;
+        let name = elab.designated_for_use(sym, OpFixity::Infix, &carrier.key)?;
         (named_args(elab, tm, &name)?.len() == 2).then(|| Stated {
             rel,
             left: Rc::clone(&relation.left),

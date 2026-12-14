@@ -452,7 +452,7 @@ fn relation_equation(elab: &Elaborator, cx: &Cx, ty: &Type, span: Span) -> Optio
 /// applied to, as the `≈` reading counts them off `RelId<T>(lhs, rhs)`.
 fn identity_equation(elab: &Elaborator, cx: &Cx, carrier_ty: &Type, level: &Level, lhs: &Rc<Term>, rhs: &Rc<Term>, span: Span) -> Option<Equation> {
     let carrier = Carriers(elab).carrier_of_ty(cx, carrier_ty, span)?;
-    if elab.designated("≈", OpFixity::Infix, &carrier.key)? != "relation::RelId" {
+    if elab.designated_for_use("≈", OpFixity::Infix, &carrier.key)? != "relation::RelId" {
         return None;
     }
     // Written `BitVec(n)`, a binder's type arrives as the record's
@@ -502,14 +502,14 @@ fn rel_carrier_at(elab: &Elaborator, cx: &Cx, carrier_ty: &Type, params: Option<
     // their operands; the goal's relation shows how many, and the carrier's
     // other designations are read as coming from the same section. A
     // reading with no goal (`linarith`'s) is at a carrier with no parameters.
-    let same = elab.designated("≈", OpFixity::Infix, &carrier.key)?;
+    let same = elab.designated_for_use("≈", OpFixity::Infix, &carrier.key)?;
     let prefix = match (params, goal) {
         (Some(params), _) => params,
         (None, Some(goal)) => named_args(elab, goal, &same)?.len().checked_sub(2)?,
         (None, None) => 0,
     };
     let op = |sym: &str, fixity| {
-        elab.designated(sym, fixity, &carrier.key).map(|name| if prefix == 0 { Op::Global(name) } else { Op::GlobalAfter(name, prefix) })
+        elab.designated_for_use(sym, fixity, &carrier.key).map(|name| if prefix == 0 { Op::Global(name) } else { Op::GlobalAfter(name, prefix) })
     };
     // A carrier with parameters may spell short (`Hurwitz<…>`); the
     // certificate names it in full.

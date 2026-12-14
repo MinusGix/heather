@@ -5,8 +5,6 @@ import list;
 import pair;
 import result;
 import option;
-import int;
-import omega;
 import super::core::{Cursor, Success, Failure, ErrorView, Reply, Parser, observe};
 import super::contracts::{Bound, Consumes, bound_on_success, Post, Sound, post_on_success, Certified, forget_at};
 import super::diagnostics::{commit_after, merge_error, commit_same, commit_chain};

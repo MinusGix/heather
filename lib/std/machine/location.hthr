@@ -5,8 +5,6 @@
 // represented by this type: it composes with locations through an outcome or
 // relation supplied by the partial-access layer.
 
-import logic;
-
 record Location<S, A> { read: S → A, write: S → A → S }
 
 // Laws are evidence about a location rather than constructor fields. This

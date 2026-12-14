@@ -24,7 +24,6 @@ import bitvec_nat;
 import list;
 import logic;
 import nat;
-import omega;
 import relation_props;
 import relation;
 import transition;

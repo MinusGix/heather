@@ -11,10 +11,8 @@
 import bitvec;
 import bitvec_nat;
 import bitvec_div;
-import bool;
 import logic;
 import nat;
-import omega;
 
 // A common positive right factor cancels from a comparison.
 theorem Nat::le_of_mul_le_mul_r(self a, b, c: Nat, positive: 0 < c, h: a * c <= b * c): a <= b {

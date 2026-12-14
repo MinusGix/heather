@@ -3,7 +3,6 @@
 // unused class hierarchy.
 
 import logic;
-import nat;
 import relation;
 
 // Each property is indexed by the relation it describes, for the same reason

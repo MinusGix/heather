@@ -14,7 +14,6 @@ import coitree;
 import coitree_eutt;
 import coitree_rec;
 import coitree_bridge;
-import relation;
 import relation_props;
 import linux_calls;
 import linux_trees;

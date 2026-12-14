@@ -1,8 +1,6 @@
 // Small, bounded queries on a proof context. Inspection never applies a
 // theorem or reduces a named predicate to decide what sort of fact it is.
-import logic;
 import bool;
-import nat;
 import list;
 import option;
 import string;

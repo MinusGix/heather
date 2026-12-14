@@ -511,3 +511,81 @@ fn odd_n(n: Nat) -> Nat decreases n {
     let opt = exp.imports.iter().find(|i| i.module == "option").unwrap();
     assert!(!opt.required, "option should be unused: {opt:?}");
 }
+
+#[test]
+fn common_module_closure_imports_are_not_flagged_unused() {
+    let deps = [("base_theory", "fn base_num() -> Nat { 7 }\n")];
+    let src = "import base_theory;\n";
+    let (ws, exp) = check_and_explain(&deps, "common", src);
+    assert!(
+        ws.is_empty(),
+        "`common` prelude closure imports must not be flagged unused: {ws:?}"
+    );
+    assert_eq!(exp.imports.len(), 1);
+    assert!(exp.imports[0].required);
+    assert!(
+        exp.imports[0].reasons.iter().any(|r| matches!(
+            r,
+            ImportUseReason::Feature { detail, .. } if detail.contains("`common` prelude closure")
+        )),
+        "expected common prelude closure reason, got {:?}",
+        exp.imports[0].reasons
+    );
+}
+
+#[test]
+fn designated_operation_index_records_designation_import_usage() {
+    // Regression for `lib/std/algebra/difference.hthr`: when an operation-indexed
+    // class (`OpBox<A>(op)`) fills its operation index from a `designation`
+    // (`designation + at Nat := my_add`) without writing `+` directly, the module
+    // providing that designation must be marked used.
+    let deps = [
+        (
+            "op_cls",
+            r#"
+inductive MyNum { MkNum(n: Nat) }
+fn my_add(x: MyNum, y: MyNum) -> MyNum { x }
+class OpBox<A>(op: A -> A -> A) {
+    combine: A -> A -> A,
+    law: (x: A) -> combine(x, x) = op(x, x),
+}
+fn go<A: OpBox(+)>(x: A) -> A {
+    A.combine(x, x)
+}
+"#,
+        ),
+        (
+            "op_des",
+            r#"
+import op_cls;
+designation + at MyNum := my_add
+"#,
+        ),
+        (
+            "op_inst",
+            r#"
+import op_cls;
+instance OpBox<MyNum>(my_add) {
+    combine := my_add,
+    law := λ x => refl,
+}
+"#,
+        ),
+    ];
+    let src = r#"import op_cls;
+import op_des;
+import op_inst;
+fn check_it(x: MyNum) -> MyNum { go(x) }
+"#;
+    let (ws, exp) = check_and_explain(&deps, "op_client", src);
+    assert!(
+        ws.is_empty(),
+        "designation-providing import `op_des` must not be flagged unused: {ws:?}"
+    );
+    let des_entry = exp
+        .imports
+        .iter()
+        .find(|i| i.module == "op_des")
+        .expect("op_des entry");
+    assert!(des_entry.required, "op_des should be required: {des_entry:?}");
+}

@@ -135,18 +135,37 @@ impl Members<'_> {
             let (t, ty, lvl) = self.elab_infer(cx, &e)?;
             return Ok(DotResolution::Project(t, ty, lvl, None));
         }
-        if self.types.has_record_field(name) {
+        let has_record_field = self.types.has_record_field(name)
+            || self
+                .pass
+                .demand
+                .as_ref()
+                .is_some_and(|d| d.index.registries.record_fields.contains(name));
+        if has_record_field {
             // Inference failure is not an error *here*: the fallback is what
             // handles a receiver whose type only the method call determines,
             // and reporting this failure would regress every such call.
-            if let Ok((t, ty, lvl)) = self.elab_infer(cx, recv)
-                && let Some(ind) = self.record_of_at(cx, &ty, span)
-                && let Some(idx) = ind.field_index(name)
-            {
-                let (t, fty, flvl) = self.project_field(cx, &ind, &ty, Rc::new(t), idx, span)?;
-                let _ = lvl;
-                let skel = skel_of_ty(&ind.ctors[0].fields[idx].1);
-                return Ok(DotResolution::Project(t, fty, flvl, skel));
+            match self.elab_infer(cx, recv) {
+                Ok((t, ty, lvl)) => {
+                    if let Some(ind) = self.record_of_at(cx, &ty, span)
+                        && let Some(idx) = ind.field_index(name)
+                    {
+                        let (t, fty, flvl) = self.project_field(cx, &ind, &ty, Rc::new(t), idx, span)?;
+                        let _ = lvl;
+                        let skel = skel_of_ty(&ind.ctors[0].fields[idx].1);
+                        return Ok(DotResolution::Project(t, fty, flvl, skel));
+                    }
+                }
+                Err(_)
+                    if self
+                        .pass
+                        .demand
+                        .as_ref()
+                        .is_some_and(|d| d.has_pending()) =>
+                {
+                    return err("deferred for receiver record type", span);
+                }
+                Err(_) => {}
             }
         }
         let Some(args) = args else {
@@ -510,6 +529,15 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
+        // A recursive method calling itself through a receiver (`first.run(…)`
+        // inside `fn Body::run(self body: Body, …)`) is not committed to
+        // `self.names` yet, so `resolve_name("Body::run")` returns `NotFound`.
+        // Match `cx.selfref` on the qualified member name first so we never
+        // fall back to bare `run` and falsely demand a later bare `fn run`
+        // (causing a cycle `Body::run -> run -> ... -> Body::run`).
+        if cx.selfref.as_ref().is_some_and(|s| s.matches(&qualified)) {
+            return Ok(qualified);
+        }
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
@@ -709,6 +737,11 @@ impl Members<'_> {
         }
         let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
             && !self.selfref_subject_excludes(cx, name, carrier, span);
+        // Pause demand during this speculative rival probe so a member call
+        // like `stmt.run(...)` inside `Body::run` never demands a later bare
+        // `fn run(p: Program, ...)` that itself calls `Body::run`, avoiding a
+        // false cyclic-dependency error (`lib/native/bytes_level/bytes_level.hthr`).
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);
         selfref || global

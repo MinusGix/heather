@@ -8,12 +8,9 @@
 // global a name looks up, not by spelling. Of the entries whose carrier is
 // the type's head, the first whose `WordRepr<T>(w)` is at the type itself
 // (`SInt(64)`, not `SInt(32)`) is the type's.
-import logic;
-import bool;
 import nat;
 import option;
 import list;
-import string;
 import tactic;
 import word_repr;
 

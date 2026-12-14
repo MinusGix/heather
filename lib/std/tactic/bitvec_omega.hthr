@@ -18,8 +18,6 @@ import bool;
 import logic;
 import nat;
 import bitvec_nat;
-import cutsat_cert;
-import cutsat;
 
 // ---------------------------------------------------------------------------
 // Forms.

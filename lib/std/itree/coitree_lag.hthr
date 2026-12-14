@@ -16,7 +16,6 @@
 // `bind` (`Lag::bind_up`), loops (`Lag::iter_cong`), and bisimilarity on
 // either side (`Lag::up_to_bisim`).
 
-import logic;
 import nat;
 import itree;
 import itree_trace;

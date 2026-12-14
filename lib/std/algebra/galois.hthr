@@ -14,8 +14,6 @@
 // not trusted.
 
 import logic;
-import nat;
-import relation;
 import relation_props;
 import order;
 import algebra_rel;

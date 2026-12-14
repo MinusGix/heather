@@ -20,7 +20,6 @@ import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_store;
-import memory;
 import bitvec;
 import bitvec_signed;
 import bitvec_concat;
@@ -29,7 +28,6 @@ import list;
 import logic;
 import nat;
 import option;
-import omega;
 import relation;
 import transition;
 

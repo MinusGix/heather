@@ -325,24 +325,9 @@ impl DemandContext {
             return false;
         };
         let zero = Span { start: 0, end: 0 };
-        let outcome = self.lookup_in_index(in_mod, name, include_tactics);
+        let outcome = self.lookup_in_index_kinds(in_mod, name, kinds, include_tactics);
         let matches_kinds = |sk: crate::demand_index::SymbolKind| -> bool {
-            if kinds.is_empty() {
-                return true;
-            }
-            use crate::demand_index::SymbolKind;
-            use crate::names::NameKind;
-            match sk {
-                SymbolKind::Fn => kinds.iter().any(|k| matches!(k, NameKind::Global | NameKind::Meta)),
-                SymbolKind::Theorem | SymbolKind::Axiom => {
-                    kinds.iter().any(|k| matches!(k, NameKind::Global))
-                }
-                SymbolKind::Inductive | SymbolKind::Class | SymbolKind::Datarepr => {
-                    kinds.iter().any(|k| matches!(k, NameKind::Inductive))
-                }
-                SymbolKind::Ctor => kinds.iter().any(|k| matches!(k, NameKind::Ctor)),
-                SymbolKind::Prefixed | SymbolKind::PrefixedRecord => true,
-            }
+            crate::demand_index::symbol_kind_matches(sk, kinds)
         };
         match outcome {
             LookupOutcome::Found(entry) => {
@@ -432,7 +417,17 @@ impl DemandContext {
         name: &str,
         include_tactics: bool,
     ) -> LookupOutcome {
-        let bare = self.index.resolve_bare_in_mode(in_mod, name, include_tactics);
+        self.lookup_in_index_kinds(in_mod, name, &[], include_tactics)
+    }
+
+    fn lookup_in_index_kinds(
+        &self,
+        in_mod: usize,
+        name: &str,
+        kinds: &[crate::names::NameKind],
+        include_tactics: bool,
+    ) -> LookupOutcome {
+        let bare = self.index.resolve_bare_in_mode_kinds(in_mod, name, kinds, include_tactics);
         if !matches!(bare, LookupOutcome::NotFound) || !name.contains("::") {
             return bare;
         }
@@ -465,6 +460,36 @@ impl DemandContext {
             }
         }
         LookupOutcome::NotFound
+    }
+
+    /// Demand a canonical `module::name` key (such as `algebra::Numeral` or
+    /// `char::CharLiteral`) when its declaring module is in `active_module`'s
+    /// transitive import closure.
+    pub(crate) fn check_closure_key(
+        &self,
+        active_module: &str,
+        key: &str,
+        include_tactics: bool,
+    ) -> bool {
+        if self.pending.borrow().is_some() {
+            return true;
+        }
+        let Some((mod_name, item_name)) = key.split_once("::") else {
+            return false;
+        };
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        let Some(&target_mod) = self.index.by_name.get(mod_name) else {
+            return false;
+        };
+        if !self.index.closure_contains(in_mod, target_mod, include_tactics) {
+            return false;
+        }
+        let Some(entry) = self.index.modules[target_mod].exported.get(item_name) else {
+            return false;
+        };
+        self.require_item(entry.origin.item, Span { start: 0, end: 0 })
     }
 
     /// True if any module in `active_module`'s closure declares a member
@@ -550,10 +575,38 @@ impl DemandContext {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let ids = self
+        let direct = self
             .index
             .instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics);
-        self.require_unvisited(ids)
+        if self.require_unvisited(direct) {
+            return true;
+        }
+        // Fallback: transitive subclass instances (e.g. `instance CommSemiring<Nat>`
+        // synthesizing `MonoidRel<Nat>`). Never demand a subclass of any `instance`
+        // currently on the active demand stack, so parent-instance elaboration never
+        // inverts into its own subclasses.
+        let active_classes: Vec<String> = {
+            let stack = self.stack.borrow();
+            stack
+                .iter()
+                .flat_map(|(ids, _, _)| ids.iter())
+                .filter_map(|id| self.index.registries.instance_class.get(id).cloned())
+                .collect()
+        };
+        let sub_ids: Vec<ItemId> = self
+            .index
+            .subclass_instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics)
+            .into_iter()
+            .filter(|id| {
+                let Some(cand_class) = self.index.registries.instance_class.get(id) else {
+                    return true;
+                };
+                !active_classes
+                    .iter()
+                    .any(|act| self.index.is_same_or_subclass(cand_class, act))
+            })
+            .collect();
+        self.require_unvisited(sub_ids)
     }
 
     /// Check whether evidence search for `pred_leaf` in `active_module` has

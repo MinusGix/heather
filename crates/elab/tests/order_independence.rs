@@ -354,3 +354,132 @@ fn step(fuel: Nat) -> Nat {
         "meaning-check mode must not report a false cycle: {errs2:?}"
     );
 }
+
+/// Regression for `lib/std/algebra/big_operator.hthr` + `ordered_field.hthr`:
+/// (1) demanding a parent class (`Base<Nat>`) must also demand a subclass
+///     instance (`instance Sub<Nat>`) that synthesizes `Base<Nat>`;
+/// (2) elaborating an explicit `instance Mid<Nat>` must NOT invert into its
+///     own subclass `instance Leaf<Nat>` while checking ancestors of `Mid`.
+#[test]
+fn subclass_instance_demand_synthesizes_parent_without_inverting_hierarchy() {
+    // Part 1: parent goal above a subclass instance that synthesizes Base<Nat>.
+    ok(r#"
+class Base<A> {
+    base_val: A,
+}
+class Sub<A> extends Base<A> {
+    sub_val: A,
+}
+fn use_base(b: Base<Nat> := infer) -> Nat { b.base_val }
+theorem check_synth(): use_base() = 7 { refl }
+instance Sub<Nat> {
+    base_val := 7,
+    sub_val := 9,
+}
+"#);
+
+    // Part 2: Mid extends Base; Leaf extends Mid; Base is NOT explicitly
+    // declared for Nat, so Mid synthesizes Base while Leaf inherits from Mid.
+    ok(r#"
+class Base<A> {
+    base_val: A,
+}
+class Mid<A> extends Base<A> {
+    mid_val: A,
+}
+class Leaf<A> extends Mid<A> {
+    leaf_val: A,
+}
+instance Mid<Nat> {
+    base_val := 1,
+    mid_val := 2,
+}
+instance Leaf<Nat> {
+    leaf_val := 3,
+}
+fn read_leaf(l: Leaf<Nat> := infer) -> Nat { l.mid_val }
+theorem check_leaf(): read_leaf() = 2 { refl }
+"#);
+}
+
+/// Regression for `lib/native/bytes_level/bytes_level.hthr`:
+/// a recursive type-owned method `Body::run` calling `inner.run(...)` via dot
+/// syntax must recognize its own `SelfRef` before probing bare `run`, so a
+/// later bare `fn run` that calls `Body::run` does not cause a false cycle.
+#[test]
+fn recursive_dot_method_does_not_demand_later_bare_fn_with_same_name() {
+    ok(r#"
+inductive Body {
+    Leaf(n: Nat),
+    Wrap(inner: Body),
+}
+
+inductive Prog {
+    MkProg(body: Body),
+}
+
+fn Body::run(self: Body) -> Nat {
+    match self {
+        Leaf(n) => n,
+        Wrap(inner) => inner.run(),
+    }
+}
+
+fn run(p: Prog) -> Nat {
+    match p {
+        MkProg(b) => b.run(),
+    }
+}
+
+theorem check_run(): run(MkProg(Wrap(Leaf(4)))) = 4 { refl }
+"#);
+}
+
+/// Regression for `lib/std/core/bool.hthr` + `lib/std/num/nat.hthr`:
+/// (1) a local constructor (`bool::False`) must not shadow an imported
+///     inductive type (`logic::False`) when kind-restricted demand lookup asks
+///     for `NameKind::Inductive`;
+/// (2) projecting a record field (`.mpr`) off a call to a forward-declared
+///     function whose return type is an unvisited record must demand the
+///     callee and record rather than falling through to bare method lookup.
+#[test]
+fn kind_filtered_demand_and_forward_record_field_projection() {
+    let modules = &[
+        (
+            "kf_logic",
+            r#"
+inductive False {}
+inductive True { Trivial }
+record BiImpl<P, Q> { mp: P -> Q, mpr: Q -> P }
+"#,
+        ),
+        (
+            "kf_client",
+            r#"
+import kf_logic;
+inductive Bit { False, True }
+
+fn Bit::as_prop(self b: Bit) -> Type {
+    match b {
+        False => False,
+        True => True,
+    }
+}
+
+theorem use_mpr(t: True): True {
+    id_bi().mpr(t)
+}
+
+theorem id_bi(): BiImpl<True, True> {
+    BiImpl(mp := λ x => x, mpr := λ x => x)
+}
+"#,
+        ),
+    ];
+    let mut e = crate::support::library(modules);
+    e.elab_module_source(
+        "kf_probe",
+        "import kf_logic;\nimport kf_client;\ntheorem check(): use_mpr(Trivial) = Trivial { refl }\n",
+    )
+    .unwrap_or_else(|err| panic!("kind-filtered demand + forward record field failed: {err}"));
+}

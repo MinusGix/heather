@@ -9,7 +9,6 @@ import bitvec;
 import bool;
 import list;
 import logic;
-import nat;
 import option;
 
 theorem execute_block_memory<M>(instructions: List<Instruction>):

@@ -2900,6 +2900,11 @@ impl Classes<'_> {
     }
 
     pub(crate) fn syntax_class(&self, key: &str) -> Option<(Rc<ClassInfo>, Rc<crate::inductive::Inductive>)> {
+        if self.traits.class(key).is_none()
+            && self.demand_with(|d, active, tac| d.check_closure_key(active, key, tac))
+        {
+            return None;
+        }
         let class = self.traits.class(key)?.clone();
         if class.params.len() != 1 || !class.valparams.is_empty() {
             return None;
@@ -3834,6 +3839,32 @@ impl Elaborator {
         match self.visible_designation_lookup(sym, fixity, head_key) {
             VisibleDesignation::One { op, .. } => Some(op),
             VisibleDesignation::None | VisibleDesignation::Ambiguous(_) => None,
+        }
+    }
+
+    /// Like [`Self::designated`], but for sites that actually consume the
+    /// designation (slot pinning, `T::Class(op)`, `ring`/`linarith` carrier
+    /// discovery): demands unloaded designations on a miss and records the
+    /// designation's owning module in `import_usage` on a hit.
+    pub(crate) fn designated_for_use(
+        &self,
+        sym: &str,
+        fixity: OpFixity,
+        head_key: &str,
+    ) -> Option<String> {
+        match self.visible_designation_lookup(sym, fixity, head_key) {
+            VisibleDesignation::One { op, owner } => {
+                self.record_import_designation(Some(&owner), sym, head_key, &op);
+                Some(op)
+            }
+            VisibleDesignation::None => {
+                let leaf = head_key.rsplit("::").next().unwrap_or(head_key);
+                let _ = self.demand_with(|d, active, tac| {
+                    d.check_designations(active, fixity, sym, Some(leaf), tac)
+                });
+                None
+            }
+            VisibleDesignation::Ambiguous(_) => None,
         }
     }
 }

@@ -29,7 +29,6 @@ import bool;
 import nat;
 import int;
 import list;
-import option;
 import result;
 import char;
 import string;

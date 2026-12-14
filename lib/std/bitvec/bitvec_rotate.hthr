@@ -15,8 +15,6 @@
 // still owed.
 
 import bitvec;
-import bool;
-import logic;
 import nat;
 
 fn BitVec::rotr({n: Nat}, self x: BitVec(n), count: Nat) → BitVec(n) {

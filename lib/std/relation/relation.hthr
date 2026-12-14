@@ -4,7 +4,6 @@
 // surface or an executable set-valued representation.
 
 import logic;
-import nat;
 import list;
 import pair;
 

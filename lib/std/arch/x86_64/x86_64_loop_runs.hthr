@@ -16,7 +16,6 @@
 // - `readable_first` / `readable_drop_one`: a span read one byte at a time.
 import x86_64;
 import x86_64_block;
-import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_layout;
@@ -33,7 +32,6 @@ import list;
 import logic;
 import nat;
 import option;
-import omega;
 
 // Every state at offset `from`, the program resident, satisfying `pre`,
 // runs to a state satisfying `goal`.

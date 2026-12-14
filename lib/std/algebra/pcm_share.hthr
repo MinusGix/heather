@@ -22,11 +22,8 @@ import logic;
 import bool;
 import nat;
 import int;
-import omega;
 import ring;
-import relation;
 import relation_props;
-import algebra_rel;
 import rat;
 import pcm;
 

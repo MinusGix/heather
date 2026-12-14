@@ -32,9 +32,6 @@ import option;
 import list;
 import string;
 import bitvec;
-import vector;
-import bitvec_bytes;
-import layout;
 import stored;
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,4 @@
 // Preserve a named observation in both directions of a state change.
-import logic;
 import bool;
 import nat;
 import list;

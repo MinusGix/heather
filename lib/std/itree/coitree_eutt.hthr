@@ -21,9 +21,7 @@ import nat;
 import itree;
 import itree_trace;
 import coitree;
-import relation;
 import relation_props;
-import algebra_rel;
 
 // ---------------------------------------------------------------------------
 // Dropping silent steps

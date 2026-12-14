@@ -183,6 +183,16 @@ pub struct ModuleIndex {
 pub struct RegistryHeadIndex {
     /// `class C` by leaf name.
     pub classes: BTreeMap<String, Vec<ItemId>>,
+    /// Direct superclass leaf names declared in `class Child extends Parent`.
+    pub class_extends: BTreeMap<String, BTreeSet<String>>,
+    /// Transitive subclass leaf names for each ancestor class leaf, built from
+    /// `class_extends`. Used by `DemandContext::check_instances` so demanding
+    /// `Parent<T>` can also demand `instance Child<T>` (which synthesizes
+    /// `Parent<T>`), without polluting direct `instances` buckets or inverting
+    /// in-progress parent instances.
+    pub class_subclasses: BTreeMap<String, BTreeSet<String>>,
+    /// Declared class leaf name of each `Item::Instance` item.
+    pub instance_class: BTreeMap<ItemId, String>,
     /// `instance C<T, …>` by `(class_leaf, arg0_head_or_wildcard)`.
     pub instances: BTreeMap<(String, HeadKey), Vec<ItemId>>,
     /// `designation [fixity] op at T := f` by `(fixity_key, symbol, carrier_head)`.
@@ -202,6 +212,10 @@ pub struct RegistryHeadIndex {
     /// Declared visibility for non-public registry items (`priv`/`pkg`
     /// instances and designations). Absent entries are `Visibility::Public`.
     pub item_vis: BTreeMap<ItemId, Visibility>,
+    /// Field names declared on any `record` or `class` in the closure, so
+    /// `resolve_dot` does not skip record-field projection when the record
+    /// type has not yet been materialized under demand-first replay.
+    pub record_fields: BTreeSet<String>,
 }
 
 /// Complete Stage 1a static index over a (possibly cyclic) multi-file closure.
@@ -247,6 +261,7 @@ impl DemandIndex {
         }
 
         let exported = local.clone();
+        finalize_class_subclasses(&mut registries);
         let mut ordinary_closure = BTreeSet::new();
         ordinary_closure.insert(0);
         let mut by_name = BTreeMap::new();
@@ -371,6 +386,7 @@ impl DemandIndex {
                 use_instances,
             });
         }
+        finalize_class_subclasses(&mut registries);
 
         let mut has_external_reexport = vec![false; n];
 
@@ -838,16 +854,39 @@ impl DemandIndex {
         name: &str,
         include_tactics: bool,
     ) -> LookupOutcome {
+        self.resolve_bare_in_mode_kinds(in_mod, name, &[], include_tactics)
+    }
+
+    /// Like [`Self::resolve_bare_in_mode`], filtering candidates by `kinds`
+    /// before applying local-beats-unlisted precedence (matching
+    /// `names.rs::resolve_bare_kinds`, so a local constructor like `bool::False`
+    /// does not shadow an imported inductive type like `logic::False` in type
+    /// position).
+    pub(crate) fn resolve_bare_in_mode_kinds(
+        &self,
+        in_mod: usize,
+        name: &str,
+        kinds: &[crate::names::NameKind],
+        include_tactics: bool,
+    ) -> LookupOutcome {
         let m = &self.modules[in_mod];
 
-        // 1. Local declaration beats unlisted imports.
-        if let Some(local) = m.local.get(name) {
+        // 1. Local declaration of a matching kind beats unlisted imports.
+        if let Some(local) = m.local.get(name)
+            && symbol_kind_matches(local.origin.kind, kinds)
+        {
             return LookupOutcome::Found(local.clone());
         }
 
         // 2. Standing disambiguation (`import M::{name}`).
         if let Some(&(target, _)) = m.listed_disambigs.get(name) {
-            return self.resolve_in_module(in_mod, target, name);
+            let res = self.resolve_in_module(in_mod, target, name);
+            return match res {
+                LookupOutcome::Found(e) if !symbol_kind_matches(e.origin.kind, kinds) => {
+                    LookupOutcome::NotFound
+                }
+                other => other,
+            };
         }
         if m.external_listed.contains(name) {
             return LookupOutcome::NotFound;
@@ -872,6 +911,7 @@ impl DemandIndex {
             }
             let target = &self.modules[imp.target];
             if let Some(entry) = target.exported.get(name)
+                && symbol_kind_matches(entry.origin.kind, kinds)
                 && vis_allows(entry.vis, &entry.origin.origin_module, &m.name)
             {
                 found.entry(entry.origin.clone()).or_insert_with(|| entry.clone());
@@ -1005,7 +1045,7 @@ impl DemandIndex {
         }
     }
 
-    fn closure_contains(&self, in_mod: usize, target: usize, include_tactics: bool) -> bool {
+    pub(crate) fn closure_contains(&self, in_mod: usize, target: usize, include_tactics: bool) -> bool {
         self.modules[in_mod].ordinary_closure.contains(&target)
             || (include_tactics && self.modules[in_mod].tactic_closure.contains(&target))
     }
@@ -1082,6 +1122,51 @@ impl DemandIndex {
     ) -> Vec<ItemId> {
         let mut out = Vec::new();
         out.extend(self.modules[in_mod].use_instances.iter().copied());
+        self.collect_direct_instance_candidates(in_mod, class_leaf, carrier, include_tactics, &mut out);
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Candidate `instance Child<T>` items for transitive subclasses `Child` of
+    /// `class_leaf` (which synthesize `class_leaf<T>` when elaborated).
+    pub fn subclass_instance_candidates_in_mode(
+        &self,
+        in_mod: usize,
+        class_leaf: &str,
+        carrier: Option<&str>,
+        include_tactics: bool,
+    ) -> Vec<ItemId> {
+        let Some(subs) = self.registries.class_subclasses.get(class_leaf) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for sub in subs {
+            self.collect_direct_instance_candidates(in_mod, sub, carrier, include_tactics, &mut out);
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// True if `candidate` is `ancestor` or a transitive subclass of `ancestor`.
+    pub fn is_same_or_subclass(&self, candidate: &str, ancestor: &str) -> bool {
+        candidate == ancestor
+            || self
+                .registries
+                .class_subclasses
+                .get(ancestor)
+                .is_some_and(|subs| subs.contains(candidate))
+    }
+
+    fn collect_direct_instance_candidates(
+        &self,
+        in_mod: usize,
+        class_leaf: &str,
+        carrier: Option<&str>,
+        include_tactics: bool,
+        out: &mut Vec<ItemId>,
+    ) {
         if let Some(c) = carrier {
             let key = (class_leaf.to_string(), HeadKey::Named(c.to_string()));
             if let Some(ids) = self.registries.instances.get(&key) {
@@ -1110,9 +1195,6 @@ impl DemandIndex {
                 }
             }
         }
-        out.sort();
-        out.dedup();
-        out
     }
 
     /// All `designation` items in `in_mod`'s ordinary visibility closure for
@@ -1596,6 +1678,13 @@ fn index_item(
             add_sym(ind.name.clone(), SymbolKind::Inductive, ind.visibility);
             let mut ctor_names = Vec::new();
             for ctor in &ind.ctors {
+                if ind.is_record {
+                    for f in &ctor.fields {
+                        if let Some(fname) = &f.name {
+                            registries.record_fields.insert(fname.clone());
+                        }
+                    }
+                }
                 if !ind.is_record || ctor.name != ind.name {
                     add_sym(ctor.name.clone(), SymbolKind::Ctor, ind.visibility);
                     ctor_names.push(ctor.name.clone());
@@ -1609,9 +1698,22 @@ fn index_item(
         }
         Item::Class(c) => {
             add_sym(c.name.clone(), SymbolKind::Class, c.visibility);
+            for f in &c.fields {
+                if let Some(fname) = &f.name {
+                    registries.record_fields.insert(fname.clone());
+                }
+            }
+            let child_leaf = leaf_segment(&c.name).to_string();
+            for parent in &c.extends {
+                registries
+                    .class_extends
+                    .entry(child_leaf.clone())
+                    .or_default()
+                    .insert(leaf_segment(&parent.name).to_string());
+            }
             registries
                 .classes
-                .entry(leaf_segment(&c.name).to_string())
+                .entry(child_leaf)
                 .or_default()
                 .push(id);
         }
@@ -1620,6 +1722,7 @@ fn index_item(
                 registries.item_vis.insert(id, inst.visibility);
             }
             let class_leaf = leaf_segment(&inst.class.name).to_string();
+            registries.instance_class.insert(id, class_leaf.clone());
             let bound: Vec<&str> = inst.tyvars.iter().map(|t| t.name.as_str()).collect();
             let carrier_head = inst
                 .class
@@ -1671,6 +1774,13 @@ fn index_item(
         }
         Item::PrefixedRecord(p) => {
             add_sym(p.record.name.clone(), SymbolKind::PrefixedRecord, p.visibility);
+            for ctor in &p.record.ctors {
+                for f in &ctor.fields {
+                    if let Some(fname) = &f.name {
+                        registries.record_fields.insert(fname.clone());
+                    }
+                }
+            }
             prefix_hooks.entry(p.record.name.clone()).or_default().push(id);
         }
         Item::Generate(_) => {
@@ -1680,6 +1790,53 @@ fn index_item(
             use_instances.push(id);
         }
         Item::Import(_) => {}
+    }
+}
+
+/// Whether a static [`SymbolKind`] matches a `NameKind` restriction (empty
+/// slice accepts every kind).
+pub(crate) fn symbol_kind_matches(sk: SymbolKind, kinds: &[crate::names::NameKind]) -> bool {
+    if kinds.is_empty() {
+        return true;
+    }
+    use crate::names::NameKind;
+    match sk {
+        SymbolKind::Fn => kinds.iter().any(|k| matches!(k, NameKind::Global | NameKind::Meta)),
+        SymbolKind::Theorem | SymbolKind::Axiom => {
+            kinds.iter().any(|k| matches!(k, NameKind::Global))
+        }
+        SymbolKind::Inductive | SymbolKind::Class | SymbolKind::Datarepr => {
+            kinds.iter().any(|k| matches!(k, NameKind::Inductive))
+        }
+        SymbolKind::Ctor => kinds.iter().any(|k| matches!(k, NameKind::Ctor)),
+        SymbolKind::Prefixed | SymbolKind::PrefixedRecord => true,
+    }
+}
+
+/// Invert `registries.class_extends` into transitive `parent -> subclasses`
+/// sets (`registries.class_subclasses`).
+fn finalize_class_subclasses(registries: &mut RegistryHeadIndex) {
+    if registries.class_extends.is_empty() {
+        return;
+    }
+    let children: Vec<String> = registries.class_extends.keys().cloned().collect();
+    for child in &children {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut stack: Vec<&str> = vec![child.as_str()];
+        while let Some(cur) = stack.pop() {
+            if let Some(parents) = registries.class_extends.get(cur) {
+                for p in parents {
+                    if seen.insert(p.as_str()) {
+                        registries
+                            .class_subclasses
+                            .entry(p.clone())
+                            .or_default()
+                            .insert(child.clone());
+                        stack.push(p.as_str());
+                    }
+                }
+            }
+        }
     }
 }
 

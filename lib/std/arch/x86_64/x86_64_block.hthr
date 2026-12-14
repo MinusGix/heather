@@ -10,7 +10,6 @@ import logic;
 import nat;
 import option;
 import relation;
-import relation_props;
 
 // SYSCALL, 0F 05: not a block instruction (it leaves the machine for the
 // kernel), but every profile's code places it between blocks.

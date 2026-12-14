@@ -15,7 +15,6 @@
 import bool;
 import logic;
 import nat;
-import omega;
 import list::{cong_fn};
 import bitvec;
 import bitvec_nat;

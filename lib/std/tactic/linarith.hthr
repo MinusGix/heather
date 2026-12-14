@@ -25,12 +25,10 @@ import logic;
 import nat;
 import int;
 import relation_props;
-import order;
 import algebra_rel;
 import semiring;
 import ordered_field;
 import ring;
-import omega;
 
 // One dictionary: the two constraints share `≈`, `+` and `*` at `A`, so they
 // are one `CommRingOfInt+OrderedField` with one `CommRing` under both

@@ -20,7 +20,6 @@ import option;
 import pair;
 import nat_map;
 import lrat;
-import omega;
 import bitvec;
 import bitvec_nat;
 import bitvec_shift_nat;

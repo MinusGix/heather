@@ -41,7 +41,6 @@ import list;
 import relation;
 import relation_props;
 import algebra_rel;
-import order;
 
 // ---------------------------------------------------------------------------
 // The two-operation theories.

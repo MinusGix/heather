@@ -29,7 +29,6 @@ import dec_set;
 import solver_laws;
 import collection_api;
 import omega;
-import solver_push_inv for tactics;
 import solver_induct for tactics;
 
 // ---------------------------------------------------------------------------

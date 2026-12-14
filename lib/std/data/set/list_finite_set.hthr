@@ -2,7 +2,6 @@
 import logic;
 import list;
 import relation_props;
-import algebra_rel;
 import list_setoid;
 import finite_set;
 

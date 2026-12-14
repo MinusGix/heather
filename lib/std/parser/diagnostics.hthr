@@ -2,11 +2,8 @@
 import logic;
 import nat;
 import list;
-import pair;
 import result;
-import option;
 import int;
-import omega;
 import string;
 import tactic for tactics;
 import grind for tactics;

@@ -26,7 +26,6 @@ import logic;
 import bitvec;
 import bitvec_div;
 import sint;
-import omega;
 
 // ---------------------------------------------------------------------------
 // Moduli and unsigned bounds, as naturals

@@ -4,7 +4,6 @@
 
 import logic;
 import list;
-import relation_props;
 import algebra_rel;
 
 fn SameMembers<A>(xs, ys: List<A>) → Type {

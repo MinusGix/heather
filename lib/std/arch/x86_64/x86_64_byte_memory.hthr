@@ -38,14 +38,11 @@ import x86_64_stack;
 import x86_64_memory_contract;
 import memory;
 import bitvec;
-import bitvec_nat;
 import bool;
 import list;
 import logic;
 import nat;
 import option;
-import omega;
-import result;
 
 // ---------------------------------------------------------------------------
 // Profiles, memories and their access records

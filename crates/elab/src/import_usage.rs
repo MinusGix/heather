@@ -1217,6 +1217,19 @@ fn analyze_module_imports(
     for w in &written {
         if w.item.reexport {
             required_ordinary.insert(w.target.clone());
+        } else if current == crate::COMMON_MODULE && !w.item.tactic {
+            // `common` intentionally imports modules (e.g. `ordered_field`)
+            // solely to place them in the implicit prelude closure
+            // (`names::common_reaches`) without exporting their bare names.
+            direct_reasons
+                .entry((w.target.clone(), false))
+                .or_default()
+                .insert(ImportUseReason::Feature {
+                    origin: w.target.clone(),
+                    detail: "populates the implicit `common` prelude closure".into(),
+                    in_tactic: false,
+                });
+            required_ordinary.insert(w.target.clone());
         } else if w.item.hidden_registries.any() {
             // An explicit `hiding` clause actively suppresses ambient
             // registries from this module (even in diamonds), so removing the

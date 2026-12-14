@@ -10,11 +10,8 @@
 
 import bitvec;
 import bitvec_resize;
-import bool;
 import list;
-import logic;
 import nat;
-import option;
 import vector;
 
 fn BitVec::bytes_le(k: Nat, self w: BitVec(8 * k)) → [BitVec(8); k] {
