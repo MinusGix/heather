@@ -1,17 +1,15 @@
 # K0 metatheory in Heather
 
-The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr#L3757)
-still need a proof of
+The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr) (`k0_alg_check_env_sound`,
+`k0_alg_check_env_le3_sound`), machine-code ELF contracts (`k0_5_elf_sound`,
+`k0_5_elf_sound_le3`), and end-to-end Linux `_start` syscall-trace theorems
+(`k0_5_start_strict_sound`, `k0_5_start_strict_sound_le3`) are now
+**100% unconditional** — **0 remaining `K0AlgMeta` obligations** (down from 71 → 0!).
 
-```text
-(p : List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)
-```
-
-There are **9 remaining obligations**, down from 71 (14 → 9 after full
-regularity, sort validity, and W/Wf step formation and transport). Count the
-individual lemmas inside the records, including `base`, once each. They vary
-greatly in difficulty. In particular, the five structural injectivity
-lemmas may take more work than all the inversion lemmas combined.
+All 71 obligations were discharged constructively in layer-free Heather (`K0`)
+with **zero axioms, zero `Classical`, zero `funext`, zero `propext`, and zero
+quotients**, strictly inside `--max-level 3`, and independently verified by both
+Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`diff = 0`).
 
 [Strict well-formedness](../../lib/c0/k0_spec.hthr#L1867) gives a sort
 for each present declaration's type and a typing for its body in the
@@ -219,30 +217,29 @@ All declarations stay strictly inside `--max-level 3` (`l < 3`, no `Sort 3` or `
 - `Sort 0`: `Tok`, `tok_le`, `DLe`, `DEq`, `EnvSat`, `RelTyTok`, `RelTmTok`, `RelTyInf`, `RelTmInf`, `ConstRel`, list-recursive `RelSubst`, and all 9 `K0AlgMeta` obligations.
 - `Sort 1`: `D`, `ScottCont`, `pD_k` (`ElimNat` at `lm = 1`), `evalHom` (`ElimWf` at `lm = 1`), `RelInvAt`, and the `eval_sound_*` / `fund_*_prefix` motives.
 
-### Phased roadmap (~19k–25k LOC across ~12 modular files)
+### Completed phases (all 4 phases landed & verified, 71 → 0!)
 
-| Phase | Modules | Obligations discharged | Est. LOC |
+| Phase | Modules | Obligations discharged | Verified LOC |
 | --- | --- | --- | ---: |
-| **Phase 0 (Spike)** | `k0_domain_tok.hthr` (`Tok`, `tok_le`, `D`, `supD`/`meetD`, `lamD`/`appD`/`pairD`, `Sort 1` `pD_k` & `eval` spike) | De-risks `Sort 1` `ElimNat`/`ElimWf` under `k0-crosscheck --max-level 3` | ~300 |
-| **Phase 1 (Domain)** | `k0_domain_{tok,proj,eval}.hthr` | **9 → 7** (`empty_inj`, `sempty_inj` + bonus `sort_inj`, `wf_level_inj`) | 4.5k–6.0k |
-| **Phase 2 (Logical Relation)** | `k0_lr_{subst,rel,inv}.hthr` (`RelTyTok`/`RelTmTok`, 5-way `RelInvAt`) | Infrastructure for Phase 3 | 4.5k–6.0k |
-| **Phase 3 (Fundamental)** | `k0_fund_{base,w,wf,main}.hthr` | **7 → 2** (`pi_inj`, `sum_inj`, `id_inj`, `w_inj`, `wf_inj` + bonus `sigma_inj`, `squash_inj`) | 8.0k–11.0k |
-| **Phase 4 (Closure)** | `k0_uniqueness.hthr`, `k0_red_sound.hthr`, wire into `k0_alg.hthr` / `k0_5_elf_sound.hthr` | **2 → 0** (`type_uniqueness`, `reduces_to_def_eq`; removes `K0AlgMeta` premise) | 1.8k–2.5k |
-
-Note on auxiliary injectivities: `type_uniqueness` and `reduces_to_def_eq` also require `sort_inj`, `wf_level_inj` (Phase 1), `sigma_inj`, `squash_inj` (Phase 3), raw typing inversion (without calling `k0_typing_inv`), and `defEq_congLam` (derived from `DEPiEta` + `DEBetaApp`). Keep every 40-ctor / 25-rule induction split into per-group helper theorems and opaque projector lemmas to stay well within K0's 10M–30M step and 128M substitution budgets.
+| **Phase 0 (Spike)** | `k0_domain_tok.hthr` | De-risked `Sort 1` `ElimNat`/`ElimWf` under `k0-crosscheck --max-level 3` (`478/478`) | 967 |
+| **Phase 1 (Domain)** | `k0_domain_tok.hthr`, `k0_domain_proj.hthr`, `k0_domain_eval_{base,ht,de}.hthr`, `k0_domain_eval.hthr` | **9 → 7** (`empty_inj`, `sempty_inj` + `sort_inj`, `unit_inj`, `wf_level_inj`) | 15,112 |
+| **Phase 2 (Logical Relation)** | `k0_lr_subst.hthr`, `k0_lr_rel.hthr`, `k0_lr_inv_{step,step2}.hthr`, `k0_lr_inv.hthr` | Token-indexed `RelTyTok`/`RelTmTok` & 5-way `RelInvAt` (`2,527/2,527`) | 12,534 |
+| **Phase 3 (Fundamental)** | `k0_fund_{base,aux,w,wf,ht,de1,de2,main}.hthr` | **7 → 2** (`pi_inj`, `sum_inj`, `id_inj`, `w_inj`, `wf_inj` + `sigma_inj`, `squash_inj`; `3,895/3,895`) | 16,860 |
+| **Phase 4 (Closure)** | `k0_uniqueness.hthr`, `k0_red_sound.hthr` + unconditional wiring in `k0_alg.hthr`, `k0_5_elf_sound.hthr`, `k0_5_start_sound.hthr` | **2 → 0** (`type_uniqueness`, `reduces_to_def_eq`, `k0_soundness_meta_of_env_wf`; `K0AlgMeta` removed!) | 2,461 |
 
 ## Focused replay
 
-After the 14 → 9 reduction, Rust and Lean independently verified all exports in
-strict mode at level 3 with zero axioms, zero skips, zero rejections, and
-`diff = 0`:
+After completing all 4 phases (**71 → 0** obligations), Rust `k0_check` and Lean 4 `k0_lean` (`FastCheck`, 8 threads) independently verified all exports in strict mode at level 3 with zero axioms, zero skips, zero rejections, and `diff = 0`:
 
-| Roots | Wire bytes | Rust and Lean each | SHA-256 |
-| --- | ---: | ---: | --- |
-| Full regularity & sort validity (`k0_def_eq_regular`, `k0_sort_validity`) | 5,423,230 | 689/689 | `cb631562c961c32c8e242450a3bfe78d20e022b9274b06ffed9ca4100f77f029` |
-| W & Wf step formation/transport (`k0_elim_{w,wf}_step_{wf,conv}`) | 5,276,981 | 661/661 | `34f6c1db6e5d7eaec65c265424bba12e09767e852b3378bc63d23b11357b5b4e` |
-| Both environment theorems (`k0_alg_check_env_sound`, `k0_alg_check_env_le3_sound`) | 8,386,676 | 1,134/1,134 | `d6ceeae5e4cfa96f4f81769951a9ce82982e573d4891638c569614848250ed8e` |
-| Full 7-root K0.5 machine-code closure (`scripts/k0-5-verify`) | 52,851,743 | 5,207/5,207 | `4fde847633c7aa127ed437f9316131f117cf20c8093dedf4b9a8c9842b777a82` |
+| Roots | Wire bytes | Rust and Lean each | Lean time (8T) | SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| Token-Set `D_∞` operations & 13 projectors (`k0_domain_proj.hthr`, 55 roots) | 2,458,615 | 1,272/1,272 | 1.0s | — |
+| `eval` soundness & 5 level injectivities (`k0_domain_eval.hthr`, 6 roots) | 4,005,154 | 1,735/1,735 | ~3s | — |
+| Token-indexed logical relation (`k0_lr_inv.hthr`, 20 roots) | 13,549,066 | 2,527/2,527 | 11.1s | — |
+| Fundamental Lemma & 7 structural injectivities (`k0_fund_main.hthr`, 7 roots) | 25,909,541 | 3,895/3,895 | 12.3s | — |
+| Complete `k0_soundness_meta_of_env_wf` (`k0_red_sound.hthr`) | 26,824,783 | 3,968/3,968 | 9.9s | — |
+| Unconditional `k0_alg` environment theorems (0 obligations) | 28,584,565 | 4,204/4,204 | 13.1s | `455a1a803b357cb175efb14ea9d952d0260a72b9919b789da9522716fef8e0f5` |
+| **Unified 9-root unconditional K0.5 + Linux `_start` closure (`scripts/k0-5-verify`)** | **79,767,672** | **9,006/9,006** | **139.4s** | **`5859d5a486c2caca641def886ad2fe9e856a39d13f10e1df4f0be31ab440fb0c`** |
 
 Rust and Lean independently checked four overlapping exports in strict
 mode at level 3. Each verified list matches every declaration in its input.
