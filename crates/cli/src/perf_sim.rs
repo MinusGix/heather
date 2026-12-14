@@ -22,7 +22,7 @@ use std::process::{Command, ExitCode};
 use crate::color;
 use crate::perf_obj::CoreProfile;
 
-const USAGE: &str = "usage: heather obj sim <file.o> [symbol] [--workload <eytzinger:N|eytzinger-sweep|sparse:CAP|uf:N|swiss:CAP|swiss-miss:CAP|scan:LEN>] [--queries <n>] [--cpu <name>] [--profile-file <path.json>] [--compare <other.o>] [--compare-symbol <sym>] [--validate] [--fit-out <fitted.json>] [--hotspots] [--json]";
+const USAGE: &str = "usage: heather obj sim <file.o> [symbol] [--workload <eytzinger:N|eytzinger-sweep|stree:N|stree-sweep|sparse:CAP|uf:N|swiss:CAP|swiss-miss:CAP|rh:CAP|rh-miss:CAP|scan:LEN>] [--queries <n>] [--cpu <name>] [--profile-file <path.json>] [--compare <other.o>] [--compare-symbol <sym>] [--validate] [--fit-out <fitted.json>] [--hotspots] [--json]";
 
 // ===========================================================================
 // 1. Full Microarchitecture Profile `θ_full` (extending `CoreProfile`)
@@ -2802,9 +2802,11 @@ fn exec_call(
 #[derive(Clone, Debug)]
 enum WorkloadKind {
     Eytzinger(usize),
+    Stree(usize),
     Sparse(usize),
     UnionFind(usize),
     Swiss { cap: usize, hit: bool },
+    RobinHood { cap: usize, hit: bool },
     Scan(usize),
 }
 
@@ -2816,10 +2818,20 @@ impl WorkloadKind {
                 if kb >= 1024 { format!("eytzinger(N={n}, {}MiB)", kb / 1024) }
                 else { format!("eytzinger(N={n}, {}KiB)", kb.max(1)) }
             }
+            WorkloadKind::Stree(n) => {
+                let num_nodes = (*n).max(8).div_ceil(8);
+                let cap = num_nodes * 8;
+                let kb = (cap * 8) / 1024;
+                if kb >= 1024 { format!("stree(N={cap}, {}MiB)", kb / 1024) }
+                else { format!("stree(N={cap}, {}KiB)", kb.max(1)) }
+            }
             WorkloadKind::Sparse(cap) => format!("sparse(cap={cap})"),
             WorkloadKind::UnionFind(n) => format!("uf(N={n})"),
             WorkloadKind::Swiss { cap, hit } => {
                 if *hit { format!("swiss(cap={cap})") } else { format!("swiss-miss(cap={cap})") }
+            }
+            WorkloadKind::RobinHood { cap, hit } => {
+                if *hit { format!("rh(cap={cap})") } else { format!("rh-miss(cap={cap})") }
             }
             WorkloadKind::Scan(len) => format!("scan(len={len}B)"),
         }
@@ -2831,9 +2843,11 @@ fn parse_workloads(spec: &str, sym_hint: &str) -> Result<Vec<WorkloadKind>, Stri
     if s == "auto" {
         let low = sym_hint.to_ascii_lowercase();
         if low.contains("eytz") { return Ok(vec![WorkloadKind::Eytzinger(1023)]); }
+        if low.contains("stree") { return Ok(vec![WorkloadKind::Stree(1024)]); }
         if low.contains("sparse") { return Ok(vec![WorkloadKind::Sparse(1024)]); }
         if low.contains("uf_") { return Ok(vec![WorkloadKind::UnionFind(4096)]); }
         if low.contains("swiss") { return Ok(vec![WorkloadKind::Swiss { cap: 1024, hit: true }]); }
+        if low.contains("rh_") || low.contains("robin") { return Ok(vec![WorkloadKind::RobinHood { cap: 1024, hit: true }]); }
         return Ok(vec![WorkloadKind::Scan(4096)]);
     }
     if s == "eytzinger-sweep" {
@@ -2848,6 +2862,18 @@ fn parse_workloads(spec: &str, sym_hint: &str) -> Result<Vec<WorkloadKind>, Stri
         return Ok(vec![WorkloadKind::Eytzinger(n.max(7))]);
     }
     if s == "eytzinger" { return Ok(vec![WorkloadKind::Eytzinger(1023)]); }
+    if s == "stree-sweep" {
+        return Ok(vec![
+            WorkloadKind::Stree(1024),    // L1: 8 KiB
+            WorkloadKind::Stree(16384),   // L2: 128 KiB
+            WorkloadKind::Stree(524288),  // L3: 4 MiB
+        ]);
+    }
+    if let Some(rest) = s.strip_prefix("stree:") {
+        let n = rest.parse::<usize>().map_err(|_| format!("bad stree size `{rest}`"))?;
+        return Ok(vec![WorkloadKind::Stree(n.max(8))]);
+    }
+    if s == "stree" { return Ok(vec![WorkloadKind::Stree(1024)]); }
     if let Some(rest) = s.strip_prefix("sparse:") {
         let n = rest.parse::<usize>().map_err(|_| format!("bad sparse cap `{rest}`"))?;
         return Ok(vec![WorkloadKind::Sparse(n.max(16))]);
@@ -2868,12 +2894,22 @@ fn parse_workloads(spec: &str, sym_hint: &str) -> Result<Vec<WorkloadKind>, Stri
         return Ok(vec![WorkloadKind::Swiss { cap: n.max(16), hit: true }]);
     }
     if s == "swiss" { return Ok(vec![WorkloadKind::Swiss { cap: 1024, hit: true }]); }
+    if let Some(rest) = s.strip_prefix("rh-miss:") {
+        let n = rest.parse::<usize>().map_err(|_| format!("bad rh-miss cap `{rest}`"))?;
+        return Ok(vec![WorkloadKind::RobinHood { cap: n.max(16), hit: false }]);
+    }
+    if s == "rh-miss" { return Ok(vec![WorkloadKind::RobinHood { cap: 1024, hit: false }]); }
+    if let Some(rest) = s.strip_prefix("rh:") {
+        let n = rest.parse::<usize>().map_err(|_| format!("bad rh cap `{rest}`"))?;
+        return Ok(vec![WorkloadKind::RobinHood { cap: n.max(16), hit: true }]);
+    }
+    if s == "rh" { return Ok(vec![WorkloadKind::RobinHood { cap: 1024, hit: true }]); }
     if let Some(rest) = s.strip_prefix("scan:") {
         let n = rest.parse::<usize>().map_err(|_| format!("bad scan len `{rest}`"))?;
         return Ok(vec![WorkloadKind::Scan(n.max(16))]);
     }
     if s == "scan" { return Ok(vec![WorkloadKind::Scan(4096)]); }
-    Err(format!("unknown workload `{spec}` (expected eytzinger:N, eytzinger-sweep, sparse:CAP, uf:N, swiss:CAP, swiss-miss:CAP, or scan:LEN)"))
+    Err(format!("unknown workload `{spec}` (expected eytzinger:N, eytzinger-sweep, stree:N, stree-sweep, sparse:CAP, uf:N, swiss:CAP, swiss-miss:CAP, rh:CAP, rh-miss:CAP, or scan:LEN)"))
 }
 
 fn build_eytzinger(sorted: &[u64], eytz: &mut [u64], n: usize, mut i: usize, k: usize) -> usize {
@@ -2884,6 +2920,50 @@ fn build_eytzinger(sorted: &[u64], eytz: &mut [u64], n: usize, mut i: usize, k: 
         i = build_eytzinger(sorted, eytz, n, i, 2 * k + 1);
     }
     i
+}
+
+fn build_stree(buf: &mut [u64], num_nodes: usize, node: usize, next_val: &mut u64) {
+    if node >= num_nodes {
+        return;
+    }
+    for j in 0..8 {
+        build_stree(buf, num_nodes, 9 * node + j + 1, next_val);
+        buf[8 * node + j] = *next_val;
+        *next_val += 2;
+    }
+    build_stree(buf, num_nodes, 9 * node + 9, next_val);
+}
+
+fn build_robin_hood(cap_p2: usize, nkeys: usize) -> (Vec<u64>, Vec<u64>) {
+    let mask = cap_p2 - 1;
+    let mut meta = vec![0u64; cap_p2];
+    let mut kv = vec![0u64; 2 * cap_p2];
+    for i in 0..nkeys {
+        let mut cur_k = ((i as u64) + 1) * 2;
+        let mut cur_v = cur_k.wrapping_mul(3).wrapping_add(7);
+        let hx = cur_k.wrapping_mul(0x9e3779b97f4a7c15);
+        let h = hx ^ (hx >> 32);
+        let mut idx = (h as usize) & mask;
+        let mut cur_tag = 1u64;
+        loop {
+            let occ = meta[idx];
+            if occ == 0 {
+                meta[idx] = cur_tag;
+                kv[idx * 2] = cur_k;
+                kv[idx * 2 + 1] = cur_v;
+                break;
+            }
+            if occ < cur_tag {
+                meta[idx] = cur_tag;
+                std::mem::swap(&mut kv[idx * 2], &mut cur_k);
+                std::mem::swap(&mut kv[idx * 2 + 1], &mut cur_v);
+                cur_tag = occ;
+            }
+            idx = (idx + 1) & mask;
+            cur_tag += 1;
+        }
+    }
+    (meta, kv)
 }
 
 #[derive(Clone, Debug)]
@@ -2941,6 +3021,44 @@ fn simulate_workload(
             }
             ooo.stats.cycles = ooo.last_retire.saturating_sub(start_cyc);
             ooo.stats.uops = ooo.stats.instructions; // exact retired uops tracked in ROB; also expose cleanly
+            Ok(SimOutcome { workload: wl.label(), symbol: prog.name.clone(), checksum: acc, stats: ooo.stats })
+        }
+        WorkloadKind::Stree(n) => {
+            let num_nodes = n.max(8).div_ceil(8);
+            let cap = num_nodes * 8;
+            let mut stree = vec![0u64; cap];
+            let mut next_val = 1u64;
+            build_stree(&mut stree, num_nodes, 0, &mut next_val);
+            let bytes: Vec<u8> = stree.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let base = mem.alloc_aligned(bytes.len());
+            mem.write_bytes(base, &bytes);
+            ooo.warm_buffer(base, bytes.len());
+
+            let mod_val = (2 * cap + 2) as u64;
+            let warmup = (queries / 4).clamp(64, 512);
+            let mut r = 0x9e3779b97f4a7c15u64;
+            let mut acc = 0u64;
+            for _ in 0..warmup {
+                r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+                let key = (r ^ acc) % mod_val;
+                acc = acc.wrapping_add(exec_call(prog, &mut mem, &mut ooo, [base, cap as u64, key, 0, 0, 0], false, 200_000)?);
+            }
+            let start_cyc = ooo.last_retire;
+            ooo.stats = SimStats::default();
+            r = 0x9e3779b97f4a7c15u64 ^ 1234567u64;
+            acc = 0;
+            for _ in 0..queries {
+                r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+                let key = (r ^ acc) % mod_val;
+                let rax_ready = ooo.reg_ready[RAX as usize];
+                ooo.reg_ready[RDX as usize] = ooo.fetch_cyc.max(rax_ready);
+                ooo.reg_ready[RDI as usize] = ooo.fetch_cyc;
+                ooo.reg_ready[RSI as usize] = ooo.fetch_cyc;
+                let res = exec_call(prog, &mut mem, &mut ooo, [base, cap as u64, key, 0, 0, 0], true, 200_000)?;
+                acc = acc.wrapping_add(res);
+            }
+            ooo.stats.cycles = ooo.last_retire.saturating_sub(start_cyc);
+            ooo.stats.uops = ooo.stats.instructions;
             Ok(SimOutcome { workload: wl.label(), symbol: prog.name.clone(), checksum: acc, stats: ooo.stats })
         }
         WorkloadKind::Sparse(cap) => {
@@ -3090,6 +3208,55 @@ fn simulate_workload(
             ooo.stats.uops = ooo.stats.instructions;
             Ok(SimOutcome { workload: wl.label(), symbol: prog.name.clone(), checksum: acc, stats: ooo.stats })
         }
+        WorkloadKind::RobinHood { cap, hit } => {
+            let cap_p2 = cap.max(16).next_power_of_two();
+            let nkeys = (cap_p2 * 3) / 4; // 75% load factor
+            let (meta, kv) = build_robin_hood(cap_p2, nkeys);
+            let m_bytes: Vec<u8> = meta.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let kv_bytes: Vec<u8> = kv.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let m_base = mem.alloc_aligned(m_bytes.len());
+            mem.write_bytes(m_base, &m_bytes);
+            ooo.warm_buffer(m_base, m_bytes.len());
+            let kv_base = mem.alloc_aligned(kv_bytes.len());
+            mem.write_bytes(kv_base, &kv_bytes);
+            ooo.warm_buffer(kv_base, kv_bytes.len());
+
+            const FALLBACK: u64 = 0xdead_beef;
+            let warmup = (queries / 4).clamp(64, 512);
+            let mut r = 0x517cc1b727220a95u64;
+            let mut acc = 0u64;
+            for _ in 0..warmup {
+                r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+                let idx = (r ^ acc) % (nkeys as u64);
+                let key = if hit { (idx + 1) * 2 } else { (idx + 1) * 2 + 1 };
+                acc = acc.wrapping_add(exec_call(
+                    prog, &mut mem, &mut ooo,
+                    [m_base, cap_p2 as u64, kv_base, (2 * cap_p2) as u64, key, FALLBACK],
+                    false, 200_000,
+                )?);
+            }
+            let start_cyc = ooo.last_retire;
+            ooo.stats = SimStats::default();
+            r = 0x517cc1b727220a95u64 ^ 77773u64;
+            acc = 0;
+            for _ in 0..queries {
+                r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+                let idx = (r ^ acc) % (nkeys as u64);
+                let key = if hit { (idx + 1) * 2 } else { (idx + 1) * 2 + 1 };
+                let rax_ready = ooo.reg_ready[RAX as usize];
+                ooo.reg_ready[R8 as usize] = ooo.fetch_cyc.max(rax_ready);
+                for reg in [RDI, RSI, RDX, RCX, R9] { ooo.reg_ready[reg as usize] = ooo.fetch_cyc; }
+                let res = exec_call(
+                    prog, &mut mem, &mut ooo,
+                    [m_base, cap_p2 as u64, kv_base, (2 * cap_p2) as u64, key, FALLBACK],
+                    true, 200_000,
+                )?;
+                acc = acc.wrapping_add(res);
+            }
+            ooo.stats.cycles = ooo.last_retire.saturating_sub(start_cyc);
+            ooo.stats.uops = ooo.stats.instructions;
+            Ok(SimOutcome { workload: wl.label(), symbol: prog.name.clone(), checksum: acc, stats: ooo.stats })
+        }
         WorkloadKind::Scan(len) => {
             let mut buf = vec![b'a'; len];
             for i in (0..len).step_by(37) { buf[i] = b'\n'; }
@@ -3199,6 +3366,55 @@ DEFINE_PASS(run_one_pass, {sym})
 DEFINE_PASS(run_baseline_pass, heather_empty_callee)
 "#),
         ),
+        WorkloadKind::Stree(n) => {
+            let num_nodes = n.max(8).div_ceil(8);
+            let cap = num_nodes * 8;
+            (
+                format!(
+                    "extern uint64_t {sym}(const uint64_t *buf, uint64_t buf_len, uint64_t x);\n\
+                     extern uint64_t heather_empty_callee(const uint64_t *buf, uint64_t buf_len, uint64_t x);"
+                ),
+                format!(r#"
+static void build_stree(uint64_t *buf, size_t num_nodes, size_t node, uint64_t *next_val) {{
+    if (node >= num_nodes) return;
+    for (size_t j = 0; j < 8; j++) {{
+        build_stree(buf, num_nodes, 9 * node + j + 1, next_val);
+        buf[8 * node + j] = *next_val;
+        *next_val += 2ULL;
+    }}
+    build_stree(buf, num_nodes, 9 * node + 9, next_val);
+}}
+static uint64_t *g_stree = NULL;
+static void prep_pass(void) {{
+    const size_t NUM_NODES = {num_nodes};
+    const size_t CAP = {cap};
+    if (!g_stree) {{
+        size_t sz = ((CAP * sizeof(uint64_t)) + 63) & ~63ULL;
+        g_stree = aligned_alloc(64, sz);
+        uint64_t nv = 1ULL;
+        build_stree(g_stree, NUM_NODES, 0, &nv);
+    }}
+}}
+#define DEFINE_PASS(FN_NAME, CALLEE) \
+static __attribute__((noinline)) uint64_t FN_NAME(uint64_t *out_q, uint64_t burst_idx) {{ \
+    const size_t CAP = {cap}; \
+    const uint64_t Q = {queries}ULL; \
+    const uint64_t mod_val = (uint64_t)(2 * CAP + 2); \
+    uint64_t r = 0x9e3779b97f4a7c15ULL ^ (burst_idx * 0xbf58476d1ce4e5b9ULL + 1234567ULL); \
+    uint64_t acc = 0; \
+    for (uint64_t i = 0; i < Q; i++) {{ \
+        r ^= r << 13; r ^= r >> 7; r ^= r << 17; \
+        uint64_t key = (r ^ acc) % mod_val; \
+        acc += CALLEE(g_stree, (uint64_t)CAP, key); \
+    }} \
+    *out_q = Q; \
+    return acc; \
+}}
+DEFINE_PASS(run_one_pass, {sym})
+DEFINE_PASS(run_baseline_pass, heather_empty_callee)
+"#),
+            )
+        }
         WorkloadKind::Sparse(cap) => {
             let cap_p2 = cap.next_power_of_two();
             (
@@ -3332,6 +3548,76 @@ static __attribute__((noinline)) uint64_t FN_NAME(uint64_t *out_q, uint64_t burs
         uint64_t idx = (r ^ acc) % NKEYS; \
         uint64_t key = {key_expr}; \
         acc += CALLEE(g_ctrl, NG, g_kv, 2 * CAP, key, 0xdeadbeefULL); \
+    }} \
+    *out_q = Q; \
+    return acc; \
+}}
+DEFINE_PASS(run_one_pass, {sym})
+DEFINE_PASS(run_baseline_pass, heather_empty_callee)
+"#),
+            )
+        }
+        WorkloadKind::RobinHood { cap, hit } => {
+            let cap_p2 = cap.max(16).next_power_of_two();
+            let nkeys = (cap_p2 * 3) / 4;
+            let key_expr = if hit { "((idx + 1ULL) * 2ULL)" } else { "((idx + 1ULL) * 2ULL + 1ULL)" };
+            (
+                format!(
+                    "extern uint64_t {sym}(const uint64_t *meta, uint64_t meta_len, const uint64_t *kv, uint64_t kv_len, uint64_t key, uint64_t fallback);\n\
+                     extern uint64_t heather_empty_callee(const uint64_t *meta, uint64_t meta_len, const uint64_t *kv, uint64_t kv_len, uint64_t key, uint64_t fallback);"
+                ),
+                format!(r#"
+static uint64_t *g_meta = NULL, *g_rh_kv = NULL;
+static void prep_pass(void) {{
+    const size_t CAP = {cap_p2};
+    const size_t MASK = CAP - 1;
+    const size_t NKEYS = {nkeys};
+    if (!g_meta) {{
+        size_t msz = ((CAP * sizeof(uint64_t)) + 63) & ~63ULL;
+        size_t ksz = ((2 * CAP * sizeof(uint64_t)) + 63) & ~63ULL;
+        g_meta = aligned_alloc(64, msz);
+        g_rh_kv = aligned_alloc(64, ksz);
+        memset(g_meta, 0, msz);
+        memset(g_rh_kv, 0, ksz);
+        for (size_t i = 0; i < NKEYS; i++) {{
+            uint64_t cur_k = ((uint64_t)i + 1ULL) * 2ULL;
+            uint64_t cur_v = cur_k * 3ULL + 7ULL;
+            uint64_t hx = cur_k * 0x9e3779b97f4a7c15ULL;
+            uint64_t h = hx ^ (hx >> 32);
+            size_t idx = (size_t)(h & MASK);
+            uint64_t cur_tag = 1ULL;
+            for (;;) {{
+                uint64_t occ = g_meta[idx];
+                if (occ == 0) {{
+                    g_meta[idx] = cur_tag;
+                    g_rh_kv[idx * 2] = cur_k;
+                    g_rh_kv[idx * 2 + 1] = cur_v;
+                    break;
+                }}
+                if (occ < cur_tag) {{
+                    g_meta[idx] = cur_tag;
+                    uint64_t tk = g_rh_kv[idx * 2]; g_rh_kv[idx * 2] = cur_k; cur_k = tk;
+                    uint64_t tv = g_rh_kv[idx * 2 + 1]; g_rh_kv[idx * 2 + 1] = cur_v; cur_v = tv;
+                    cur_tag = occ;
+                }}
+                idx = (idx + 1) & MASK;
+                cur_tag++;
+            }}
+        }}
+    }}
+}}
+#define DEFINE_PASS(FN_NAME, CALLEE) \
+static __attribute__((noinline)) uint64_t FN_NAME(uint64_t *out_q, uint64_t burst_idx) {{ \
+    const size_t CAP = {cap_p2}; \
+    const size_t NKEYS = {nkeys}; \
+    const uint64_t Q = {queries}ULL; \
+    uint64_t r = 0x517cc1b727220a95ULL ^ (burst_idx * 0xbf58476d1ce4e5b9ULL + 77773ULL); \
+    uint64_t acc = 0; \
+    for (uint64_t i = 0; i < Q; i++) {{ \
+        r ^= r << 13; r ^= r >> 7; r ^= r << 17; \
+        uint64_t idx = (r ^ acc) % NKEYS; \
+        uint64_t key = {key_expr}; \
+        acc += CALLEE(g_meta, CAP, g_rh_kv, 2 * CAP, key, 0xdeadbeefULL); \
     }} \
     *out_q = Q; \
     return acc; \
@@ -4318,5 +4604,56 @@ mod tests {
         let cmp_ansi = render_compare_table(&rows, &prof, true);
         assert!(!cmp_plain.contains('\x1b'));
         assert_eq!(color::strip_ansi(&cmp_ansi), cmp_plain);
+    }
+
+    #[test]
+    fn stree_and_rh_workloads_parse_and_build() {
+        let w_stree = super::parse_workloads("auto", "stree_lower_bound").unwrap();
+        assert_eq!(w_stree.len(), 1);
+        assert!(w_stree[0].label().starts_with("stree(N=1024"));
+
+        let w_sweep = super::parse_workloads("stree-sweep", "x").unwrap();
+        assert_eq!(w_sweep.len(), 3);
+
+        let mut buf = vec![0u64; 80]; // 10 nodes = root + 9 children
+        let mut nv = 1u64;
+        super::build_stree(&mut buf, 10, 0, &mut nv);
+        assert_eq!(nv, 161);
+        for j in 0..7 {
+            assert!(buf[j] < buf[j + 1]);
+        }
+        for j in 0..8 {
+            assert!(buf[8 * (j + 1) + 7] < buf[j]);
+            assert!(buf[j] < buf[8 * (j + 2)]);
+        }
+
+        let w_rh = super::parse_workloads("auto", "rh_get_or").unwrap();
+        assert_eq!(w_rh.len(), 1);
+        assert_eq!(w_rh[0].label(), "rh(cap=1024)");
+
+        let w_rh_miss = super::parse_workloads("rh-miss:256", "x").unwrap();
+        assert_eq!(w_rh_miss[0].label(), "rh-miss(cap=256)");
+
+        let (meta, kv) = super::build_robin_hood(64, 48);
+        assert_eq!(meta.iter().filter(|&&t| t > 0).count(), 48);
+        for i in 0..48usize {
+            let key = ((i as u64) + 1) * 2;
+            let want = key.wrapping_mul(3).wrapping_add(7);
+            let hx = key.wrapping_mul(0x9e3779b97f4a7c15);
+            let mut idx = ((hx ^ (hx >> 32)) as usize) & 63;
+            let mut tag = 1u64;
+            let mut got = None;
+            for _ in 0..64 {
+                let occ = meta[idx];
+                if occ < tag { break; }
+                if occ == tag && kv[idx * 2] == key {
+                    got = Some(kv[idx * 2 + 1]);
+                    break;
+                }
+                idx = (idx + 1) & 63;
+                tag += 1;
+            }
+            assert_eq!(got, Some(want), "key {key} lookup mismatch");
+        }
     }
 }

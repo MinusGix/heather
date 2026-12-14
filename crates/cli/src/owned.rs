@@ -698,8 +698,8 @@ fn compile_in(
             explain_misp_rate,
         );
         let heatmap = perf_heatmap::build_heatmap(final_rep, &explain_profile, explain_misp_rate);
+        let summary = perf_heatmap::parse_explain_report(&report);
         if json_explain {
-            let summary = perf_heatmap::parse_explain_report(&report);
             explain_json_payload = Some((summary, waterfall, heatmap));
         } else {
             let _ = writeln!(out);
@@ -708,6 +708,13 @@ fn compile_in(
             let _ = write!(out, "{}", perf_heatmap::render_terminal_waterfall(&waterfall, &explain_profile, explain_misp_rate, use_color));
             let _ = writeln!(out);
             let _ = write!(out, "{}", perf_heatmap::render_terminal_hotspots(&heatmap, &explain_profile, explain_misp_rate, 6, use_color));
+            if detail {
+                let blocked = perf_heatmap::rank_blocked_opportunities(&summary, &explain_profile, explain_misp_rate);
+                if !blocked.is_empty() {
+                    let _ = writeln!(out);
+                    let _ = write!(out, "{}", perf_heatmap::render_terminal_blocked(&blocked, &explain_profile, 8, use_color));
+                }
+            }
             let _ = writeln!(out);
         }
     } else if json_explain {

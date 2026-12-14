@@ -289,34 +289,57 @@ fn Routine::word_lines(self r: Routine, reg: Registry) → List<Nat> {
 // same range inference and rule printer as the two optimizers.
 record Remaining { said: List<Nat>, known: Known }
 
-fn remaining_leaf(xs: List<Instr>, k: Known, choices: Tables) → Remaining {
+fn depth_tag(depth: Nat) → List<Nat> {
+    text("[L") ++ number(depth) ++ text("] ")
+}
+
+fn prefix_missed(depth: Nat, line_bytes: List<Nat>) → List<Nat> {
+    match line_bytes {
+        Nil => [],
+        Cons(c, rest) => match depth {
+            Zero => Cons(c, rest),
+            Succ(_) => text("  ") ++ depth_tag(depth) ++ Cons(c, rest).drop(2),
+        },
+    }
+}
+
+fn unpruned_branch_line(depth, c: Nat, k: Known) → List<Nat> {
+    let fs: List<Fact> = k.facts.map(λ (n: Node) => Is(n));
+    text("  unpruned branch ") ++ depth_tag(depth) ++ text("on ") ++ say_named(fs, c, [10])
+}
+
+fn remaining_leaf(xs: List<Instr>, k: Known, choices: Tables, depth: Nat) → Remaining {
     match xs {
         Nil => Remaining([], k),
         Cons(x, rest) => {
             let next = k.after(x);
-            let later = remaining_leaf(rest, next, choices);
+            let later = remaining_leaf(rest, next, choices, depth);
             match x {
-                Compute(n) => Remaining(node_missed(choices.placed, choices, n, infer_bounds(choices, next.facts).had, later.said), later.known),
+                Compute(n) => {
+                    let here = prefix_missed(depth, node_missed(choices.placed, choices, n, infer_bounds(choices, next.facts).had, []));
+                    Remaining(here ++ later.said, later.known)
+                },
                 _ => later,
             }
         },
     }
 }
 
-fn Body::remaining(self b: Body, k: Known, choices: Tables) → Remaining {
+fn Body::remaining(self b: Body, k: Known, choices: Tables, depth: Nat) → Remaining {
     match b {
-        Leaf(xs) => remaining_leaf(xs, k, choices),
+        Leaf(xs) => remaining_leaf(xs, k, choices, depth),
         Seq(a, rest) => {
-            let first = a.remaining(k, choices);
-            let last = rest.remaining(first.known, choices);
+            let first = a.remaining(k, choices, depth);
+            let last = rest.remaining(first.known, choices, depth);
             Remaining(first.said ++ last.said, last.known)
         },
         Branch(c, yes, no) => {
-            let a = yes.remaining(k.when(c, True), choices);
-            let d = no.remaining(k.when(c, False), choices);
-            Remaining(a.said ++ d.said, a.known.meet(d.known))
+            let br = unpruned_branch_line(depth, c, k);
+            let a = yes.remaining(k.when(c, True), choices, depth);
+            let d = no.remaining(k.when(c, False), choices, depth);
+            Remaining(br ++ (a.said ++ d.said), a.known.meet(d.known))
         },
-        Loop(ins, ps, inner, outs) => Remaining(inner.remaining(k.header(ins, ps, inner), choices).said, k.returned(outs)),
+        Loop(ins, ps, inner, outs) => Remaining(inner.remaining(k.header(ins, ps, inner), choices, depth + 1).said, k.returned(outs)),
         Call(_, _, outs) => Remaining([], k.returned(outs)),
         _ => Remaining([], Known::none()),
     }
@@ -327,7 +350,7 @@ fn rule_misses(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → Li
         False => [],
         True => match replay_words(r, merge, plan, patches := reg.words, table := reg.choices.rules) {
             None => line("  replay unavailable"),
-            Some(done) => match done.body.remaining(Known::none(), reg.choices).said {
+            Some(done) => match done.body.remaining(Known::none(), reg.choices, 0).said {
                 Nil => [],
                 Cons(c, more) => line("  remaining rule patterns after replay") ++ Cons(c, more),
             },

@@ -62,6 +62,7 @@ mod perf_obj;
 mod perf_heatmap;
 mod perf_fit;
 mod perf_sim;
+mod perf_superopt;
 mod native;
 mod owned;
 mod probe;
@@ -325,6 +326,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "perf-obj" => perf_obj::run(rest),
         Some((cmd, rest)) if cmd == "perf-fit" => perf_fit::run(rest),
         Some((cmd, rest)) if cmd == "sim-obj" => perf_sim::run(rest),
+        Some((cmd, rest)) if cmd == "superopt-obj" => perf_superopt::run(rest),
         Some((cmd, rest)) if cmd == "export-k0" => heather_cli::export_k0::run(rest),
         Some((cmd, rest)) if cmd == "probe" => probe::run(rest),
         Some((cmd, rest)) if cmd == "web-bundle" => web_bundle::run(rest),

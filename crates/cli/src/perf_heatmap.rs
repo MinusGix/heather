@@ -128,7 +128,20 @@ pub(crate) struct EditCounts {
     pub(crate) drop_stores: usize,
     pub(crate) prunes: usize,
     pub(crate) reuses: usize,
+    pub(crate) licm_hoisted: usize,
     pub(crate) rejected: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct BlockedOpportunity {
+    pub(crate) routine: usize,
+    pub(crate) kind: String,
+    pub(crate) loop_depth: usize,
+    pub(crate) expr: String,
+    pub(crate) blocked_rules: Vec<String>,
+    pub(crate) known_facts: String,
+    pub(crate) est_cyc_impact: f64,
+    pub(crate) suggestion: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -504,12 +517,256 @@ pub(crate) fn parse_explain_report(report: &str) -> ExplainSummary {
             } else if line.contains("reused t") {
                 summary.counts.reuses += 1;
             }
-        } else if line.starts_with("not applied at") {
+        } else if line.starts_with("licm  ") {
+            summary.counts.licm_hoisted += 1;
+            summary.loop_passes_applied.push(line.to_string());
+        } else if line.starts_with("not applied at")
+            || line.starts_with("[L") && line.contains("] not applied at")
+            || line.starts_with("unpruned branch ")
+        {
             summary.counts.rejected += 1;
             summary.rejected_candidates.push(line.to_string());
         }
     }
     summary
+}
+
+fn parse_depth_prefix(s: &str) -> (usize, &str) {
+    if let Some(rest) = s.strip_prefix("[L")
+        && let Some((num, after)) = rest.split_once("] ")
+        && let Ok(d) = num.parse::<usize>()
+    {
+        return (d, after);
+    }
+    (0, s)
+}
+
+fn depth_weight(depth: usize) -> f64 {
+    match depth {
+        0 => 1.0,
+        1 => 8.0,
+        2 => 32.0,
+        _ => 64.0,
+    }
+}
+
+/// Extract and rank optimizer opportunities blocked by missing proofs using
+/// `M_core(profile)` cycle costs weighted by loop nesting depth.
+pub(crate) fn rank_blocked_opportunities(
+    explain: &ExplainSummary,
+    profile: &CoreProfile,
+    misp_rate_pct: u64,
+) -> Vec<BlockedOpportunity> {
+    let misp_cyc = (misp_rate_pct as f64 / 100.0) * (profile.branch_mispredict_cost as f64);
+    let mut routine = 0usize;
+    let mut items: Vec<BlockedOpportunity> = Vec::new();
+    let mut seen: BTreeMap<(usize, String, usize, String), usize> = BTreeMap::new();
+
+    for raw in &explain.raw_lines {
+        let line = raw.trim();
+        if let Some(rest) = line.strip_prefix("routine ")
+            && let Ok(idx) = rest.trim().parse::<usize>()
+        {
+            routine = idx;
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("unpruned branch ") {
+            let (depth, after) = parse_depth_prefix(rest);
+            let expr = after.strip_prefix("on ").unwrap_or(after).trim().to_string();
+            let impact = (profile.alu_lat as f64 + misp_cyc) * depth_weight(depth);
+            let suggestion = if expr.contains(" < ") {
+                "prove range/header invariant (e.g. HeaderFact HBelow/HShr or rule theorem) to prune branch"
+            } else if expr.contains(" == ") {
+                "prove non-zero/equality invariant (HeaderFact HNonZero/HEqual) or fold branchless"
+            } else {
+                "prove branch condition constant or lower to CMOV/setcc"
+            };
+            let key = (routine, "unpruned_branch".to_string(), depth, expr.clone());
+            if let Some(&pos) = seen.get(&key) {
+                if impact > items[pos].est_cyc_impact {
+                    items[pos].est_cyc_impact = impact;
+                }
+            } else {
+                seen.insert(key, items.len());
+                items.push(BlockedOpportunity {
+                    routine,
+                    kind: "unpruned_branch".to_string(),
+                    loop_depth: depth,
+                    expr,
+                    blocked_rules: vec!["prune_branch".to_string()],
+                    known_facts: String::new(),
+                    est_cyc_impact: impact,
+                    suggestion: suggestion.to_string(),
+                });
+            }
+            continue;
+        }
+
+        let (depth, without_depth) = parse_depth_prefix(line);
+        if let Some(rest) = without_depth.strip_prefix("not applied at ") {
+            let (before_known, known_facts) = match rest.split_once("   (known: ") {
+                Some((a, b)) => (a, b.trim_end_matches(')').to_string()),
+                None => (rest, String::new()),
+            };
+            let (expr, rules_str) = match before_known.split_once(": ") {
+                Some((e, r)) => (e.trim().to_string(), r.trim()),
+                None => (before_known.trim().to_string(), ""),
+            };
+            let blocked_rules: Vec<String> = rules_str
+                .split(',')
+                .map(|r| r.trim())
+                .filter(|r| !r.is_empty())
+                .map(String::from)
+                .collect();
+            let has_rule = |needle: &str| blocked_rules.iter().any(|r| r.contains(needle));
+            let base_cyc = if has_rule("below_yes") || has_rule("below_no") || has_rule("equal") {
+                profile.alu_lat as f64 + misp_cyc
+            } else if has_rule("within_shift") || has_rule("shl") || has_rule("shr") {
+                profile.shift_lat as f64 + 1.0
+            } else if has_rule("mul") || has_rule("div") {
+                profile.mul_lat as f64
+            } else {
+                profile.alu_lat as f64 + 0.5
+            };
+            let impact = base_cyc * depth_weight(depth);
+            let suggestion = if has_rule("below_yes") || has_rule("below_no") {
+                "supply upper/lower range bound or header invariant so comparison folds to constant"
+            } else if has_rule("within_shift") {
+                "bound shift operand below 2^(64-sh) to unlock shift/bounds rules"
+            } else if has_rule("narrow_back") {
+                "prove value fits in narrow width to eliminate resize"
+            } else {
+                "discharge rule premise via learner, header invariant, or `heather obj superopt --abduce`"
+            };
+            let key = (routine, "rule_miss".to_string(), depth, expr.clone());
+            if let Some(&pos) = seen.get(&key) {
+                if impact > items[pos].est_cyc_impact {
+                    items[pos].est_cyc_impact = impact;
+                }
+            } else {
+                seen.insert(key, items.len());
+                items.push(BlockedOpportunity {
+                    routine,
+                    kind: "rule_miss".to_string(),
+                    loop_depth: depth,
+                    expr,
+                    blocked_rules,
+                    known_facts,
+                    est_cyc_impact: impact,
+                    suggestion: suggestion.to_string(),
+                });
+            }
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("word  ")
+            && let Some((head, reason)) = rest.split_once("  rejected: ")
+        {
+            let impact = 2.0 * (profile.alu_lat as f64);
+            let expr = head.trim().to_string();
+            let key = (routine, "word_rejected".to_string(), 0, expr.clone());
+            if !seen.contains_key(&key) {
+                seen.insert(key, items.len());
+                items.push(BlockedOpportunity {
+                    routine,
+                    kind: "word_rejected".to_string(),
+                    loop_depth: 0,
+                    expr,
+                    blocked_rules: vec!["word_pass".to_string()],
+                    known_facts: reason.trim().to_string(),
+                    est_cyc_impact: impact,
+                    suggestion: format!("word pass blocked ({}); widen live/skip window or refactor scratch", reason.trim()),
+                });
+            }
+        }
+    }
+
+    items.sort_by(|a, b| {
+        b.est_cyc_impact
+            .total_cmp(&a.est_cyc_impact)
+            .then_with(|| b.loop_depth.cmp(&a.loop_depth))
+            .then_with(|| a.routine.cmp(&b.routine))
+            .then_with(|| a.expr.cmp(&b.expr))
+    });
+    items
+}
+
+pub(crate) fn render_terminal_blocked(
+    blocked: &[BlockedOpportunity],
+    profile: &CoreProfile,
+    limit: usize,
+    use_color: bool,
+) -> String {
+    if blocked.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    let shown = blocked.len().min(limit);
+    let _ = writeln!(
+        out,
+        "{} {}",
+        color::bold("blocked by missing proof", use_color),
+        color::dim(
+            &format!(
+                "(top {shown} of {}, ranked by {} impact):",
+                blocked.len(),
+                profile.name
+            ),
+            use_color,
+        ),
+    );
+    let _ = writeln!(
+        out,
+        "  {}",
+        color::bold(
+            &format!(
+                "{:<4} {:<3} {:>8}  {:<15} {:<32} {}",
+                "rt", "lp", "est cyc", "kind", "expression", "blocked rules / hint"
+            ),
+            use_color,
+        ),
+    );
+    let _ = writeln!(out, "  {}", color::rule(96, use_color));
+    for item in blocked.iter().take(limit) {
+        let lp = format!("L{}", item.loop_depth);
+        let lp_cell = if item.loop_depth > 0 {
+            color::yellow(&format!("{lp:<3}"), use_color)
+        } else {
+            color::dim(&format!("{lp:<3}"), use_color)
+        };
+        let cyc_raw = format!("{:>8.1}", item.est_cyc_impact);
+        let cyc_cell = if item.est_cyc_impact >= 40.0 {
+            color::bold_red(&cyc_raw, use_color)
+        } else if item.est_cyc_impact >= 10.0 {
+            color::yellow(&cyc_raw, use_color)
+        } else {
+            color::dim(&cyc_raw, use_color)
+        };
+        let expr_short = if item.expr.len() > 32 {
+            format!("{}...", &item.expr[..29])
+        } else {
+            item.expr.clone()
+        };
+        let rules = if item.blocked_rules.is_empty() {
+            item.suggestion.clone()
+        } else if item.known_facts.is_empty() {
+            item.blocked_rules.join(", ")
+        } else {
+            format!("{}  (known: {})", item.blocked_rules.join(", "), item.known_facts)
+        };
+        let _ = writeln!(
+            out,
+            "  {} {} {}  {} {:<32} {}",
+            color::dim(&format!("r{:<3}", item.routine), use_color),
+            lp_cell,
+            cyc_cell,
+            color::cyan(&format!("{:<15}", item.kind), use_color),
+            expr_short,
+            color::dim(&rules, use_color),
+        );
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1317,6 +1574,12 @@ pub(crate) fn render_explain_report(function: &str, report: &str, use_color: boo
             let _ = writeln!(out, "  {gutter} {tag}  {body}");
             continue;
         }
+        if let Some(rest) = raw.strip_prefix("  licm  ") {
+            let tag = color::cyan(&format!("{:<tag_w$}", "licm"), use_color);
+            let body = color::bold_green(rest, use_color);
+            let _ = writeln!(out, "  {gutter} {tag}  {body}");
+            continue;
+        }
         if let Some(rest) = raw.strip_prefix("  replay ")
             && let Some((id, body_raw)) = rest.split_once("  ")
         {
@@ -1347,7 +1610,29 @@ pub(crate) fn render_explain_report(function: &str, report: &str, use_color: boo
             let _ = writeln!(out, "  {gutter} {}", color::dim(trimmed, use_color));
         } else if trimmed == "remaining rule patterns after replay" {
             let _ = writeln!(out, "  {gutter} {}", color::bold_yellow(trimmed, use_color));
-        } else if let Some(rest) = trimmed.strip_prefix("not applied at ") {
+        } else if let Some(rest) = trimmed.strip_prefix("unpruned branch ") {
+            let (depth, after) = parse_depth_prefix(rest);
+            let lp = if depth > 0 {
+                color::yellow(&format!("[L{depth}] "), use_color)
+            } else {
+                color::dim("[L0] ", use_color)
+            };
+            let _ = writeln!(
+                out,
+                "  {gutter} {}{lp}{}",
+                color::dim("unpruned branch ", use_color),
+                after,
+            );
+        } else if let Some(rest) = trimmed.strip_prefix("not applied at ").or_else(|| {
+            let (d, after) = parse_depth_prefix(trimmed);
+            if d > 0 { after.strip_prefix("not applied at ") } else { None }
+        }) {
+            let (depth, _) = parse_depth_prefix(trimmed);
+            let depth_prefix = if depth > 0 {
+                color::yellow(&format!("[L{depth}] "), use_color)
+            } else {
+                String::new()
+            };
             let (before_known, known_suffix) = match rest.split_once("   (known: ") {
                 Some((a, b)) => (a, Some(format!("   (known: {b}"))),
                 None => (rest, None),
@@ -1367,7 +1652,7 @@ pub(crate) fn render_explain_report(function: &str, report: &str, use_color: boo
                 .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "  {gutter} {}{main_part}{known_styled}",
+                "  {gutter} {depth_prefix}{}{main_part}{known_styled}",
                 color::dim("not applied at ", use_color),
             );
         } else {
@@ -1729,7 +2014,7 @@ pub(crate) fn render_explain_json(
     let _ = writeln!(out, "  \"optimizer\": {{");
     let _ = writeln!(
         out,
-        "    \"counts\": {{\"loop_passes\": {}, \"word_passes\": {}, \"versionings\": {}, \"schedule_decisions\": {}, \"rules\": {}, \"folds\": {}, \"drops\": {}, \"forwards\": {}, \"drop_stores\": {}, \"prunes\": {}, \"reuses\": {}, \"rejected\": {}}},",
+        "    \"counts\": {{\"loop_passes\": {}, \"word_passes\": {}, \"versionings\": {}, \"schedule_decisions\": {}, \"rules\": {}, \"folds\": {}, \"drops\": {}, \"forwards\": {}, \"drop_stores\": {}, \"prunes\": {}, \"reuses\": {}, \"licm_hoisted\": {}, \"rejected\": {}}},",
         explain.counts.loop_passes,
         explain.counts.word_passes,
         explain.counts.versionings,
@@ -1741,6 +2026,7 @@ pub(crate) fn render_explain_json(
         explain.counts.drop_stores,
         explain.counts.prunes,
         explain.counts.reuses,
+        explain.counts.licm_hoisted,
         explain.counts.rejected,
     );
     out.push_str("    \"loop_passes_applied\": ");
@@ -1760,6 +2046,34 @@ pub(crate) fn render_explain_json(
     let _ = writeln!(out, ",");
     out.push_str("    \"rejected_candidates\": ");
     write_str_array(&mut out, &explain.rejected_candidates);
+    let _ = writeln!(out, ",");
+    let blocked = rank_blocked_opportunities(explain, profile, misp_rate_pct);
+    out.push_str("    \"blocked_opportunities\": [");
+    if !blocked.is_empty() {
+        let _ = writeln!(out);
+        for (idx, item) in blocked.iter().enumerate() {
+            let comma = if idx + 1 < blocked.len() { "," } else { "" };
+            let _ = write!(
+                out,
+                "      {{\"routine\": {}, \"kind\": {}, \"loop_depth\": {}, \"expr\": {}, \"blocked_rules\": ",
+                item.routine,
+                json_str(&item.kind),
+                item.loop_depth,
+                json_str(&item.expr),
+            );
+            write_str_array(&mut out, &item.blocked_rules);
+            let _ = writeln!(
+                out,
+                ", \"known_facts\": {}, \"est_cyc_impact\": {:.2}, \"suggestion\": {}}}{comma}",
+                json_str(&item.known_facts),
+                item.est_cyc_impact,
+                json_str(&item.suggestion),
+            );
+        }
+        out.push_str("    ]");
+    } else {
+        out.push(']');
+    }
     let _ = writeln!(out, ",");
     out.push_str("    \"raw_lines\": ");
     write_str_array(&mut out, &explain.raw_lines);
@@ -2459,6 +2773,34 @@ routine 0
             .collect();
         assert_eq!(cols.len(), 5, "{plain}");
         assert!(cols.iter().all(|&c| c == cols[0]), "misaligned payload columns {cols:?}:\n{plain}");
+    }
+
+    #[test]
+    fn blocked_opportunities_rank_loop_bounds_above_cold_misses() {
+        let raw = "\
+routine 0
+  licm  hoisted 1 loop-invariant large constant(s)
+  remaining rule patterns after replay
+  unpruned branch [L0] on t4 = t1 == 0
+  unpruned branch [L1] on t33 = t21 < t23
+  [L1] not applied at t34 = t21 << 3: within_shift   (known: t21 within 0 ..= 18446744073709551614)
+  not applied at t9 = t7.resize(64): narrow_back
+";
+        let summary = parse_explain_report(raw);
+        assert_eq!(summary.counts.licm_hoisted, 1);
+        let profile = CoreProfile::zen3();
+        let ranked = rank_blocked_opportunities(&summary, &profile, 50);
+        assert_eq!(ranked.len(), 4);
+        assert_eq!(ranked[0].kind, "unpruned_branch");
+        assert_eq!(ranked[0].loop_depth, 1);
+        assert!(ranked[0].est_cyc_impact > ranked[1].est_cyc_impact);
+        let plain = render_terminal_blocked(&ranked, &profile, 8, false);
+        let ansi = render_terminal_blocked(&ranked, &profile, 8, true);
+        assert!(!plain.contains('\x1b'));
+        assert!(ansi.contains('\x1b'));
+        assert_eq!(color::strip_ansi(&ansi), plain);
+        assert!(plain.contains("blocked by missing proof"), "{plain}");
+        assert!(plain.contains("t33 = t21 < t23"), "{plain}");
     }
 }
 

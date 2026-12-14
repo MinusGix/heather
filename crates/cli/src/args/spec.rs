@@ -1554,7 +1554,7 @@ pub static PERF_SIM_WORKLOAD: Flag = Flag {
     group: Group::Common,
     effect: Effect::Input,
     daemon: Daemon::None,
-    help: "workload driver (`auto`, `eytzinger:<N>`, `eytzinger-sweep`, `sparse:<CAP>`, `uf:<N>`, or `scan:<LEN>`)",
+    help: "workload driver (`auto`, `eytzinger:<N>`, `eytzinger-sweep`, `stree:<N>`, `stree-sweep`, `sparse:<CAP>`, `uf:<N>`, `swiss:<CAP>`, `swiss-miss:<CAP>`, `rh:<CAP>`, `rh-miss:<CAP>`, or `scan:<LEN>`)",
 };
 
 pub static PERF_SIM_QUERIES: Flag = Flag {
@@ -1625,6 +1625,121 @@ pub static PERF_SIM: Command = Command {
     ],
     notes: &[
         "Simulates ROB window, per-port reservations, PSF/STLF/4K-aliasing, L1D/L2/L3 LRU caches, MSHRs (MLP), dTLB, stride prefetcher, and tournament branch prediction with speculative dispatch.",
+    ],
+};
+
+pub static SUPEROPT_EXPR: Flag = Flag {
+    name: "--expr",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<expr>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "target bitvector expression over x, y, z (e.g. `x * 9`, `(x & (y - 1)) < y`)",
+};
+
+pub static SUPEROPT_PRESET: Flag = Flag {
+    name: "--preset",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<name>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "run a built-in superoptimizer preset (use `--list-presets` to see all)",
+};
+
+pub static SUPEROPT_LIST_PRESETS: Flag = Flag {
+    name: "--list-presets",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "list built-in exact and abductive superoptimizer presets",
+};
+
+pub static SUPEROPT_WIDTH: Flag = Flag {
+    name: "--width",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<bits>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "bitvector width (`8`, `16`, `32`, or `64`; default `64`)",
+};
+
+pub static SUPEROPT_MAX_LEN: Flag = Flag {
+    name: "--max-len",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<ops>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "maximum candidate operation count in CEGIS enumeration (`1..=4`; default `3`)",
+};
+
+pub static SUPEROPT_ABDUCE: Flag = Flag {
+    name: "--abduce",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "when no cheaper unconditional rewrite exists, abduce the weakest precondition P unlocking a cheaper rewrite",
+};
+
+pub static SUPEROPT_EMIT: Flag = Flag {
+    name: "--emit",
+    aliases: &[],
+    arity: Arity::Value(Kind::File, "<out.hthr>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Output,
+    daemon: Daemon::None,
+    help: "write the synthesized zero-axiom `by bv_decide()` Heather theorem to a file",
+};
+
+pub static SUPEROPT_VERIFY: Flag = Flag {
+    name: "--verify",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "kernel-check the synthesized rewrite with `heather check --deny-axioms` (`by bv_decide()`)",
+};
+
+pub static PERF_SUPEROPT: Command = Command {
+    name: "superopt",
+    section: Section::Object,
+    about: "abductive `bv_decide` bitvector superoptimizer scored under `M_core(cpu)` with zero-axiom Heather certificate emission",
+    positionals: &[
+        Positional { name: "[<expr>]", help: "optional positional target expression (or pass `--expr` / `--preset`)" },
+    ],
+    min: 0,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[
+        &SUPEROPT_EXPR, &SUPEROPT_PRESET, &SUPEROPT_LIST_PRESETS, &SUPEROPT_WIDTH,
+        &SUPEROPT_MAX_LEN, &SUPEROPT_ABDUCE, &PERF_PROFILE, &SUPEROPT_EMIT,
+        &SUPEROPT_VERIFY, &CACHE_DIR, &PERF_JSON,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather obj superopt --preset mul_pow2_add --verify",
+        "heather obj superopt --preset abduce_and_lt --abduce --verify",
+        "heather obj superopt --expr '(x >> 3) << 3' --cpu zen3 --verify",
+    ],
+    notes: &[
+        "Enumerates observational-equivalence classes up to `--max-len` ops, ranks strictly cheaper rewrites under `M_core(cpu)`, optionally abduces weakest preconditions, and emits standalone zero-axiom `by bv_decide()` theorems.",
     ],
 };
 
@@ -2143,9 +2258,9 @@ pub static NATIVE: Command = group(
 pub static OBJ: Command = group(
     "obj",
     Section::Object,
-    "lift, audit, model, calibrate, and simulate x86-64 object code",
-    &[&LIFT_OBJ, &AUDIT_OBJ, &PERF_OBJ, &PERF_FIT, &PERF_SIM],
-    &["heather obj audit sum_bytes.o --tsv", "heather obj perf sparse_has.o sparse_has", "heather obj fit --cpu zen3 --out host_zen3.json", "heather obj sim sparse_has.o --workload sparse:1024"],
+    "lift, audit, model, calibrate, simulate, and superoptimize x86-64 object code",
+    &[&LIFT_OBJ, &AUDIT_OBJ, &PERF_OBJ, &PERF_FIT, &PERF_SIM, &PERF_SUPEROPT],
+    &["heather obj audit sum_bytes.o --tsv", "heather obj perf sparse_has.o sparse_has", "heather obj fit --cpu zen3 --out host_zen3.json", "heather obj sim sparse_has.o --workload sparse:1024", "heather obj superopt --preset mul_pow2_add --verify"],
 );
 
 pub static EXPORT: Command = group(
@@ -2202,6 +2317,7 @@ pub static RENAMED: &[(&str, &[&str])] = &[
     ("perf-obj", &["obj", "perf"]),
     ("perf-fit", &["obj", "fit"]),
     ("sim-obj", &["obj", "sim"]),
+    ("superopt-obj", &["obj", "superopt"]),
     ("export-k0", &["export", "k0"]),
     ("web-bundle", &["export", "web"]),
     ("probe", &["dev", "probe"]),
