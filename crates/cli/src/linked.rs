@@ -453,9 +453,9 @@ pub enum OwnedParam {
     /// (`&mut [uN]`/`&mut [iN]`): two words, its first element's address
     /// and its element count.
     Seq { elem: WordAbi, write: bool },
-    /// A packed record of words (`&{u64, u32}` or `&mut {u64, u32}`):
+    /// A packed record of words (`&{u64, u32}` or `&mut {u64, i64}`):
     /// one address word pointing to the fields tightly packed in order.
-    Record { fields: Vec<u8>, write: bool },
+    Record { fields: Vec<WordAbi>, write: bool },
 }
 
 /// What an `owned fn`'s `.s` file states of its symbol: the signature
@@ -536,10 +536,10 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
 /// Whether `fields` (packed with zero padding, as `placement.hthr`'s
 /// `fields_offset` lays out `LRecord`) are all naturally aligned so Rust's
 /// `#[repr(C)]` has identical field offsets with no interior padding.
-fn record_naturally_aligned(fields: &[u8]) -> bool {
+fn record_naturally_aligned(fields: &[WordAbi]) -> bool {
     let mut offset = 0usize;
-    for &sz in fields {
-        let align = sz as usize;
+    for &f in fields {
+        let align = f.bytes() as usize;
         if align == 0 || !offset.is_multiple_of(align) {
             return false;
         }
@@ -578,9 +578,9 @@ impl OwnedSignature {
                 return Err(format!("`{symbol}`'s parameter `{name}` is no Rust parameter's name, or is one twice"));
             }
             let seq = |ty: &str| ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')).and_then(word_bytes);
-            let rec = |ty: &str| -> Option<Vec<u8>> {
+            let rec = |ty: &str| -> Option<Vec<WordAbi>> {
                 let inner = ty.strip_prefix('{')?.strip_suffix('}')?;
-                let fields: Option<Vec<u8>> = inner.split(", ").filter(|f| !f.is_empty()).map(word_bytes).collect();
+                let fields: Option<Vec<WordAbi>> = inner.split(", ").filter(|f| !f.is_empty()).map(|f| word_bytes(f).map(WordAbi::Unsigned)).collect();
                 fields.filter(|fs| !fs.is_empty())
             };
             let param = if let Some(bytes) = word_bytes(ty) {
@@ -640,7 +640,22 @@ impl OwnedSignature {
                         }
                         *elem = parsed;
                     }
-                    OwnedParam::Record { .. } => {}
+                    OwnedParam::Record { fields, write } => {
+                        let prefix = if *write { "&mut {" } else { "&{" };
+                        let inner = abi_ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('}'))
+                            .ok_or_else(|| format!("`{symbol}`: invalid `# abi:` record `{abi_ty}`"))?;
+                        let fparts = split_top_level_commas(inner);
+                        if fparts.len() != fields.len() {
+                            return Err(format!("`{symbol}`: `# abi:` record `{abi_ty}` field count mismatch"));
+                        }
+                        for (f, fty) in fields.iter_mut().zip(fparts) {
+                            let parsed = parse_word_abi(fty).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` record field `{fty}`"))?;
+                            if parsed.bytes() != f.bytes() {
+                                return Err(format!("`{symbol}`: `# abi:` record `{abi_ty}` field width mismatch"));
+                            }
+                            *f = parsed;
+                        }
+                    }
                 }
             }
             let abi_rs = if abi_ans.is_empty() { Vec::new() } else { split_top_level_commas(abi_ans) };
@@ -781,8 +796,8 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
                     };
                     record_defs.push_str(&format!("\n/// Packed record argument `{raw_name}` of `{symbol}` (`placement`'s tightly-packed `LRecord` layout).\n\
                         #[allow(non_camel_case_types)]\n{repr_attr}\n{derive_attr}\npub struct {struct_name} {{\n"));
-                    for (fi, &sz) in fields.iter().enumerate() {
-                        record_defs.push_str(&format!("    pub f{fi}: {},\n", word(sz)));
+                    for (fi, &f) in fields.iter().enumerate() {
+                        record_defs.push_str(&format!("    pub f{fi}: {},\n", f.seq_elem_ty()));
                     }
                     record_defs.push_str("}\n");
                     let (pointer, borrow) = if *write { ("*mut", "&mut ") } else { ("*const", "&") };
@@ -1416,9 +1431,25 @@ mod tests {
         ];
         let read_rec = OwnedSignature::read(&owned_stated("step", &rec_params, &[Layout::Word(8)], false), "step").unwrap();
         assert_eq!(read_rec.params, vec![
-            ("st".into(), OwnedParam::Record { fields: vec![8, 4], write: true }),
-            ("cfg".into(), OwnedParam::Record { fields: vec![1, 8], write: false }),
+            ("st".into(), OwnedParam::Record { fields: vec![WordAbi::Unsigned(8), WordAbi::Unsigned(4)], write: true }),
+            ("cfg".into(), OwnedParam::Record { fields: vec![WordAbi::Unsigned(1), WordAbi::Unsigned(8)], write: false }),
         ]);
+        // Optional `# abi:` overlay refining record field types (`{u64, i64}`).
+        let rec_abi_asm = format!(
+            "{}# abi: (&mut {{u64, i64}}, i64) -> i64\n",
+            owned_stated(
+                "slot_add",
+                &[owned_param("s", Layout::Record(vec![8, 8]), Mode::Write), owned_param("d", Layout::Word(8), Mode::Read)],
+                &[Layout::Word(8)],
+                false,
+            )
+        );
+        let read_rec_abi = OwnedSignature::read(&rec_abi_asm, "slot_add").unwrap();
+        assert_eq!(read_rec_abi.params, vec![
+            ("s".into(), OwnedParam::Record { fields: vec![WordAbi::Unsigned(8), WordAbi::Signed(8)], write: true }),
+            ("d".into(), OwnedParam::Word(WordAbi::Signed(8))),
+        ]);
+        assert_eq!(read_rec_abi.results, vec![WordAbi::Signed(8)]);
         // Optional `# abi:` overlay for signed words and niche `Option`.
         let abi_asm = format!(
             "{}# abi: (&mut [i64], Option<u64, niche=0>) -> (i64, Option<u32, niche=4294967295>)\n",
@@ -1482,9 +1513,21 @@ mod tests {
                     false,
                 )
             ),
+            "slot_add_i64" => format!(
+                "{}# abi: (&mut {{u64, i64}}, i64) -> i64\n",
+                owned_stated(
+                    "slot_add_i64",
+                    &[
+                        owned_param("s", Layout::Record(vec![8, 8]), Mode::Write),
+                        owned_param("delta", Layout::Word(8), Mode::Read),
+                    ],
+                    &[Layout::Word(8)],
+                    false,
+                )
+            ),
             other => return Err(format!("{other}.s was read")),
         });
-        let text = owned_rs("m.hthr\tring_step\nm.hthr\tsigned_find\n", "", &assembly).unwrap();
+        let text = owned_rs("m.hthr\tring_step\nm.hthr\tsigned_find\nm.hthr\tslot_add_i64\n", "", &assembly).unwrap();
         // Naturally-aligned record uses #[repr(C)] + Debug/PartialEq; unaligned uses #[repr(C, packed)].
         assert!(text.contains("#[repr(C)]\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]\npub struct ring_step_st {"), "{text}");
         assert!(text.contains("#[repr(C, packed)]\n#[derive(Clone, Copy, Default)]\npub struct ring_step_hdr {"), "{text}");
@@ -1495,6 +1538,9 @@ mod tests {
         assert!(text.contains("pub fn signed_find(xs: &[i64], target: i64, hint: Option<core::num::NonZeroU64>) -> Option<u32> {"), "{text}");
         assert!(text.contains("xs.as_ptr() as *const u64, xs.len() as u64, target as u64, match hint { None => 0, Some(v) => v.get() }"), "{text}");
         assert!(text.contains("if raw_v == 4294967295u32 { None } else { Some(raw_v) }"), "{text}");
+        // Typed record field `{u64, i64}` generates `pub f0: u64, pub f1: i64`.
+        assert!(text.contains("pub struct slot_add_i64_s {\n    pub f0: u64,\n    pub f1: i64,\n}"), "{text}");
+        assert!(text.contains("pub fn slot_add_i64(s: &mut slot_add_i64_s, delta: i64) -> i64 {"), "{text}");
     }
 
     // A wrapper takes slices where the code takes an address and a count,

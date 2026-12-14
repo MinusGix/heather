@@ -6691,6 +6691,57 @@ fn reflect_if_expr(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Han
     }
 }
 
+// Reflect an arm of a branched polymorphic `&mut` call returning a `nw`-written
+// return tuple (`Mutated` for `nw = 1`, or a flat `#ret` tuple for `nw >= 2`),
+// handling arbitrarily nested `if`/`else if`/`match` branches and nested
+// polymorphic `&mut` tail calls.
+fn reflect_mut_arm(
+    fuel: Nat,
+    go: REnv → Handle → Tac<ReflectedVal>,
+    peel: REnv → Handle → Tac<LetOpened>,
+    nw: Nat,
+    is_void: Bool,
+    vs: List<Var>,
+    e: REnv,
+    h: Handle,
+) → Tac<ReflectedBody> {
+    match fuel {
+        Zero => fail("`owned`: nested branch depth exceeded while specializing `&mut` call", []),
+        Succ(f) => {
+            let lo <- peel(e, h);
+            let leaf: True → Tac<ReflectedBody> = λ _u => {
+                let p <- peel_mutated(nw, lo.body);
+                // Reflect the pure return value BEFORE mutating `&mut` places
+                // in-place (matching `reflect_leaf`), so `p.inner` reads the
+                // pre-mutation memory that functional `Mutated(after, value)` sees.
+                let ls = match is_void { True => p.written, False => Cons(p.inner, p.written) };
+                let r <- reflect_list(go, lo.env, ls);
+                pure(ReflectedBody(r.env.close(Yield(r.vars)), r.env.callees, r.env.tbl, Nil, Nil, r.shapes))
+            };
+            let v <- view(lo.body);
+            match v {
+                HMatch(scrut) => {
+                    let ar <- match_arms(lo.env.reprs.packed, lo.body, scrut);
+                    let br <- reflect_arms(go, lo.env, ar, Some(Yield(vs)), λ ah env =>
+                        reflect_mut_arm(f, go, peel, nw, is_void, vs, env, ah));
+                    pure(br.rb)
+                },
+                HGlobal(cg, cgn, _) => match is_lifted_loop_name(cgn) || is_builtin_poly_base(base_name(cgn)) {
+                    True => leaf(trivial),
+                    False => is_poly_global(cg).bind(λ poly => match poly {
+                        True => unfold(lo.body).bind(λ cu => match cu {
+                            Accepted(u) => reflect_mut_arm(f, go, peel, nw, is_void, vs, lo.env, u),
+                            Refused(_) => leaf(trivial),
+                        }),
+                        False => leaf(trivial),
+                    }),
+                },
+                _ => leaf(trivial),
+            }
+        },
+    }
+}
+
 // A value a `let` binds, reflected whole (`Whole`): a call that writes
 // places, or an `if` that assigns several locals, with every part; any
 // other value as itself.
@@ -6722,10 +6773,31 @@ fn reflect_whole_go(fuel: Nat, go: REnv → Handle → Tac<ReflectedVal>, peel: 
                                         Succ(_) => {
                                             let bv <- view(lo.body);
                                             match bv {
-                                                HMatch(_) => reflect_whole_go(f, go, peel, lo.env, lo.body),
+                                                HMatch(scrut) => {
+                                                    let ct <- infer(Hd(lo.body));
+                                                    let is_void <- match ct as λ _ => Tac<Bool> {
+                                                        Refused(_) => pure(False),
+                                                        Accepted(ty) => peel_mutated_ty(nw, ty).bind(is_true_ty),
+                                                    };
+                                                    let m = match is_void { True => nw, False => nw + 1 };
+                                                    let vs = nat_range(m).map(λ j => Loc(m - 1 - j));
+                                                    let ar <- match_arms(lo.env.reprs.packed, lo.body, scrut);
+                                                    let br <- reflect_arms(go, lo.env.with_items(Nil), ar, Some(Yield(vs)), λ ah env =>
+                                                        reflect_mut_arm(32, go, peel, nw, is_void, vs, env, ah));
+                                                    let e2 <- joined_after(lo.env, br, br.rb.outs);
+                                                    match is_void {
+                                                        True => {
+                                                            let rv0 = rv_plain(e2, vs.nth(0).unwrap_or(Loc(0)), br.rb.outs.nth(0).unwrap_or(nat_s()));
+                                                            pure(Whole(rv0, vs, br.rb.outs))
+                                                        },
+                                                        False => {
+                                                            let rv = rv_plain(e2, vs.nth(0).unwrap_or(Loc(0)), br.rb.outs.nth(0).unwrap_or(nat_s()));
+                                                            pure(Whole(rv, vs.drop(1), br.rb.outs.drop(1)))
+                                                        },
+                                                    }
+                                                },
                                                 _ => {
                                                     let p <- peel_mutated(nw, lo.body);
-                                                    let rw <- reflect_list(go, lo.env, p.written);
                                                     let ct <- infer(Hd(p.inner));
                                                     let is_void <- match ct as λ _ => Tac<Bool> {
                                                         Refused(_) => pure(False),
@@ -6733,13 +6805,18 @@ fn reflect_whole_go(fuel: Nat, go: REnv → Handle → Tac<ReflectedVal>, peel: 
                                                     };
                                                     match is_void {
                                                         True => {
+                                                            let rw <- reflect_list(go, lo.env, p.written);
                                                             let rv0 = rv_plain(rw.env, rw.vars.nth(0).unwrap_or(Loc(0)), rw.shapes.nth(0).unwrap_or(nat_s()));
                                                             pure(Whole(rv0, rw.vars, rw.shapes))
                                                         },
                                                         False => {
-                                                            let rres <- go(rw.env, p.inner);
-                                                            let d = rres.env.locs.len() - rw.env.locs.len();
-                                                            pure(Whole(rres, rw.vars.map(λ w => w.shift(d)), rw.shapes))
+                                                            // Evaluate the return value BEFORE executing in-place writes so
+                                                            // `p.inner` reads pre-mutation memory (matching `reflect_leaf`).
+                                                            let rres <- go(lo.env, p.inner);
+                                                            let rw <- reflect_list(go, rres.env, p.written);
+                                                            let d = rw.env.locs.len() - rres.env.locs.len();
+                                                            let rv = ReflectedVal(rw.env, rres.var.shift(d), rres.shape, rres.win_len.map(λ w => w + d), rres.parts.map(λ (w: Var) => w.shift(d)), rres.pshapes);
+                                                            pure(Whole(rv, rw.vars, rw.shapes))
                                                         },
                                                     }
                                                 },
@@ -11087,23 +11164,52 @@ fn hits_add(acc: List<ReprHit>, o: Option<ReprHit>) → List<ReprHit> {
     }
 }
 
-// A type's representation, and its elements' where it is a list.
+fn is_prim_ty_base(bn: String) → Bool {
+    str_same(bn, "BitVec") || str_same(bn, "Nat") || str_same(bn, "Bool") || str_same(bn, "Char") || str_same(bn, "True")
+}
+
+fn fields_reprs(go: Handle → List<ReprHit> → Tac<List<ReprHit>>, fs: List<FieldInfo>, acc: List<ReprHit>) → Tac<List<ReprHit>> {
+    match fs {
+        Nil => pure(acc),
+        Cons(fi, rest) => match fi.ty {
+            None => fields_reprs(go, rest, acc),
+            Some(fty) => go(fty, acc).bind(λ acc1 => fields_reprs(go, rest, acc1)),
+        },
+    }
+}
+
+// A type's representation, its elements' where it is a list, and its fields'
+// where it is a record.
 fn type_reprs(fuel: Nat, reprs: List<WordReprEntry>, th: Handle, acc: List<ReprHit>) → Tac<List<ReprHit>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
             let hit <- repr_hit(reprs, th);
             let acc1 = hits_add(acc, hit);
-            let cw <- whnf(th);
-            match cw {
-                Refused(_) => pure(acc1),
-                Accepted(hw) => view(hw).bind(λ v => match v {
-                    HGlobal(_, n, args) => match str_same(base_name(n), "List") {
-                        True => match args { Cons(el, Nil) => type_reprs(f, reprs, el, acc1), _ => pure(acc1) },
-                        False => pure(acc1),
-                    },
-                    _ => pure(acc1),
-                }),
+            match hit {
+                Some(_) => pure(acc1),
+                None => {
+                    let cw <- whnf(th);
+                    match cw {
+                        Refused(_) => pure(acc1),
+                        Accepted(hw) => view(hw).bind(λ v => match v {
+                            HGlobal(_, n, args) => {
+                                let bn = base_name(n);
+                                match str_same(bn, "List") {
+                                    True => match args { Cons(el, Nil) => type_reprs(f, reprs, el, acc1), _ => pure(acc1) },
+                                    False => match is_prim_ty_base(bn) {
+                                        True => pure(acc1),
+                                        False => ctors(hw).bind(λ cs => match cs {
+                                            Accepted(Cons(ci, Nil)) => fields_reprs(λ fh a => type_reprs(f, reprs, fh, a), ci.fields, acc1),
+                                            _ => pure(acc1),
+                                        }),
+                                    },
+                                }
+                            },
+                            _ => pure(acc1),
+                        }),
+                    }
+                },
             }
         },
     }
@@ -11166,22 +11272,46 @@ fn phits_add(acc: List<PackedHit>, o: Option<PackedHit>) → List<PackedHit> {
     }
 }
 
+fn fields_packed(go: Handle → List<PackedHit> → Tac<List<PackedHit>>, fs: List<FieldInfo>, acc: List<PackedHit>) → Tac<List<PackedHit>> {
+    match fs {
+        Nil => pure(acc),
+        Cons(fi, rest) => match fi.ty {
+            None => fields_packed(go, rest, acc),
+            Some(fty) => go(fty, acc).bind(λ acc1 => fields_packed(go, rest, acc1)),
+        },
+    }
+}
+
 fn type_packed(fuel: Nat, packed: List<PackedReprEntry>, th: Handle, acc: List<PackedHit>) → Tac<List<PackedHit>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
             let hit <- packed_hit(packed, th);
             let acc1 = phits_add(acc, hit);
-            let cw <- whnf(th);
-            match cw {
-                Refused(_) => pure(acc1),
-                Accepted(hw) => view(hw).bind(λ v => match v {
-                    HGlobal(_, n, args) => match str_same(base_name(n), "List") {
-                        True => match args { Cons(el, Nil) => type_packed(f, packed, el, acc1), _ => pure(acc1) },
-                        False => pure(acc1),
-                    },
-                    _ => pure(acc1),
-                }),
+            match hit {
+                Some(_) => pure(acc1),
+                None => {
+                    let cw <- whnf(th);
+                    match cw {
+                        Refused(_) => pure(acc1),
+                        Accepted(hw) => view(hw).bind(λ v => match v {
+                            HGlobal(_, n, args) => {
+                                let bn = base_name(n);
+                                match str_same(bn, "List") {
+                                    True => match args { Cons(el, Nil) => type_packed(f, packed, el, acc1), _ => pure(acc1) },
+                                    False => match is_prim_ty_base(bn) {
+                                        True => pure(acc1),
+                                        False => ctors(hw).bind(λ cs => match cs {
+                                            Accepted(Cons(ci, Nil)) => fields_packed(λ fh a => type_packed(f, packed, fh, a), ci.fields, acc1),
+                                            _ => pure(acc1),
+                                        }),
+                                    },
+                                }
+                            },
+                            _ => pure(acc1),
+                        }),
+                    }
+                },
             }
         },
     }
@@ -11264,11 +11394,37 @@ fn packed_niche_of(ph: PackedHit) → Tac<Option<Nat>> {
     }
 }
 
-// ABI tag pair `[tag, aux]` for a single parameter or result type:
-// - `[0, 0]`: unsigned word / plain record / unsigned sequence
+// ABI tag encoding for a single parameter or result type:
+// - `[0, 0]`: unsigned word / plain unsigned record / unsigned sequence
 // - `[1, 0]`: signed `SInt(w)` word or `List<SInt(w)>`
 // - `[2, niche]`: niche-packed `Option<T>` (`None` at `niche`)
-fn abi_tag_of(fuel: Nat, rs: Reprs, th: Handle) → Tac<List<Nat>> {
+// - `[3, k, tag_0, aux_0, ..., tag_{k-1}, aux_{k-1}]`: record parameter with at
+//   least one rich (`SInt` or niche `Option`) field (`allow_rec = True` only)
+fn abi_has_rich(xs: List<Nat>) → Bool {
+    match xs {
+        Nil => False,
+        Cons(tag, more) => match more {
+            Nil => False,
+            Cons(_, rest) => match tag { Zero => abi_has_rich(rest), Succ(_) => True },
+        },
+    }
+}
+
+fn abi_fields_tags_with(go: Handle → Tac<List<Nat>>, fs: List<FieldInfo>) → Tac<List<Nat>> {
+    match fs {
+        Nil => pure(Nil),
+        Cons(fi, rest) => {
+            let head <- match fi.ty as λ _ => Tac<List<Nat>> {
+                Some(fty) => go(fty),
+                None => pure([0, 0]),
+            };
+            let tail <- abi_fields_tags_with(go, rest);
+            pure(head ++ tail)
+        },
+    }
+}
+
+fn abi_tag_of(fuel: Nat, rs: Reprs, allow_rec: Bool, th: Handle) → Tac<List<Nat>> {
     match fuel {
         Zero => pure([0, 0]),
         Succ(f) => {
@@ -11278,30 +11434,43 @@ fn abi_tag_of(fuel: Nat, rs: Reprs, th: Handle) → Tac<List<Nat>> {
                 Accepted(hw) => {
                     let v <- view(hw);
                     match v {
-                        HGlobal(_, n, args) => match str_same(base_name(n), "List") {
-                            True => match args {
-                                Cons(el, Nil) => abi_tag_of(f, rs, el),
-                                _ => pure([0, 0]),
-                            },
-                            False => {
-                                let rh <- repr_hit(rs.words, hw);
-                                match rh {
-                                    Some(h) => match str_same(base_name(h.entry.carrier), "SInt") {
-                                        True => pure([1, 0]),
-                                        False => pure([0, 0]),
-                                    },
-                                    None => {
-                                        let ph <- packed_hit(rs.packed, hw);
-                                        match ph {
-                                            Some(h) => match str_same(base_name(h.entry.carrier), "Option") {
-                                                True => packed_niche_of(h).bind(λ on => match on { Some(nv) => pure([2, nv]), None => pure([0, 0]) }),
-                                                False => pure([0, 0]),
-                                            },
-                                            None => pure([0, 0]),
-                                        }
-                                    },
-                                }
-                            },
+                        HGlobal(_, n, args) => {
+                            let bn = base_name(n);
+                            match str_same(bn, "List") {
+                                True => match args {
+                                    Cons(el, Nil) => abi_tag_of(f, rs, False, el),
+                                    _ => pure([0, 0]),
+                                },
+                                False => {
+                                    let rh <- repr_hit(rs.words, hw);
+                                    match rh {
+                                        Some(h) => match str_same(base_name(h.entry.carrier), "SInt") {
+                                            True => pure([1, 0]),
+                                            False => pure([0, 0]),
+                                        },
+                                        None => {
+                                            let ph <- packed_hit(rs.packed, hw);
+                                            match ph {
+                                                Some(h) => match str_same(base_name(h.entry.carrier), "Option") {
+                                                    True => packed_niche_of(h).bind(λ on => match on { Some(nv) => pure([2, nv]), None => pure([0, 0]) }),
+                                                    False => pure([0, 0]),
+                                                },
+                                                None => match allow_rec && !is_prim_ty_base(bn) {
+                                                    False => pure([0, 0]),
+                                                    True => ctors(hw).bind(λ cs => match cs {
+                                                        Accepted(Cons(ci, Nil)) => abi_fields_tags_with(λ fh => abi_tag_of(f, rs, False, fh), ci.fields).bind(λ ftags =>
+                                                            pure(match abi_has_rich(ftags) {
+                                                                True => Cons(3, Cons(ci.fields.len(), ftags)),
+                                                                False => [0, 0],
+                                                            })),
+                                                        _ => pure([0, 0]),
+                                                    }),
+                                                },
+                                            }
+                                        },
+                                    }
+                                },
+                            }
                         },
                         _ => pure([0, 0]),
                     }
@@ -11312,17 +11481,7 @@ fn abi_tag_of(fuel: Nat, rs: Reprs, th: Handle) → Tac<List<Nat>> {
 }
 
 fn abi_fields_tags(rs: Reprs, fs: List<FieldInfo>) → Tac<List<Nat>> {
-    match fs {
-        Nil => pure(Nil),
-        Cons(fi, rest) => {
-            let head <- match fi.ty as λ _ => Tac<List<Nat>> {
-                Some(fty) => abi_tag_of(8, rs, fty),
-                None => pure([0, 0]),
-            };
-            let tail <- abi_fields_tags(rs, rest);
-            pure(head ++ tail)
-        },
-    }
+    abi_fields_tags_with(λ fh => abi_tag_of(8, rs, False, fh), fs)
 }
 
 fn abi_sig_tags(fuel: Nat, rs: Reprs, g: GlobalRef, nw: Nat, keep: List<Bool>, t: Handle, acc: List<Nat>) → Tac<List<Nat>> {
@@ -11338,7 +11497,7 @@ fn abi_sig_tags(fuel: Nat, rs: Reprs, g: GlobalRef, nw: Nat, keep: List<Bool>, t
                         let k_rest = match keep { Nil => Nil, Cons(_, r) => r };
                         let acc1 <- match k_here as λ _ => Tac<List<Nat>> {
                             False => pure(acc),
-                            True => abi_tag_of(8, rs, dom).bind(λ tag => pure(acc ++ tag)),
+                            True => abi_tag_of(8, rs, True, dom).bind(λ tag => pure(acc ++ tag)),
                         };
                         let co <- open(tw, "p");
                         match co { Refused(_) => pure(acc1), Accepted(op) => abi_sig_tags(f, rs, g, nw, k_rest, op.body, acc1) }
@@ -11354,27 +11513,17 @@ fn abi_sig_tags(fuel: Nat, rs: Reprs, g: GlobalRef, nw: Nat, keep: List<Bool>, t
                                     match ctup {
                                         Accepted(_) => ctors(inner_ty).bind(λ cs => match cs {
                                             Accepted(Cons(ci, Nil)) => abi_fields_tags(rs, ci.fields).bind(λ rt => pure(acc ++ rt)),
-                                            _ => abi_tag_of(8, rs, inner_ty).bind(λ rt => pure(acc ++ rt)),
+                                            _ => abi_tag_of(8, rs, False, inner_ty).bind(λ rt => pure(acc ++ rt)),
                                         }),
-                                        Refused(_) => abi_tag_of(8, rs, inner_ty).bind(λ rt => pure(acc ++ rt)),
+                                        Refused(_) => abi_tag_of(8, rs, False, inner_ty).bind(λ rt => pure(acc ++ rt)),
                                     }
                                 },
-                                Succ(_) => abi_tag_of(8, rs, inner_ty).bind(λ rt => pure(acc ++ rt)),
+                                Succ(_) => abi_tag_of(8, rs, False, inner_ty).bind(λ rt => pure(acc ++ rt)),
                             },
                         }
                     },
                 }),
             }
-        },
-    }
-}
-
-fn abi_has_rich(xs: List<Nat>) → Bool {
-    match xs {
-        Nil => False,
-        Cons(tag, more) => match more {
-            Nil => False,
-            Cons(_, rest) => match tag { Zero => abi_has_rich(rest), Succ(_) => True },
         },
     }
 }

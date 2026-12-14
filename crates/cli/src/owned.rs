@@ -897,19 +897,28 @@ fn visible<'a>(params: &'a [Param], stack: &[u64]) -> &'a [Param] { &params[..pa
 
 /// Format the optional `# abi:` overlay line from `<function>::abi` tags
 /// (`[tag, aux]` per visible parameter and result word: `0` unsigned,
-/// `1` signed `SInt`, `2` niche-packed `Option` at `aux`).
+/// `1` signed `SInt`, `2` niche-packed `Option` at `aux`, or
+/// `[3, k, tag_0, aux_0, ...]` for a record parameter with `k` fields when at
+/// least one field is signed or niche-packed).
 fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> Option<String> {
-    if abi.is_empty() || abi.len() != 2 * (params.len() + results.len()) {
+    if abi.is_empty() {
         return None;
     }
+    let mut pos = 0usize;
+    let take_pair = |pos: &mut usize| -> Option<(u64, u64)> {
+        let tag = *abi.get(*pos)?;
+        let aux = *abi.get(*pos + 1)?;
+        *pos += 2;
+        Some((tag, aux))
+    };
     let fmt_word = |bytes: u8, tag: u64, aux: u64| match tag {
         1 => format!("i{}", 8 * bytes as u32),
         2 => format!("Option<u{}, niche={aux}>", 8 * bytes as u32),
         _ => format!("u{}", 8 * bytes as u32),
     };
     let mut ps = Vec::with_capacity(params.len());
-    for (i, p) in params.iter().enumerate() {
-        let (tag, aux) = (abi[2 * i], abi[2 * i + 1]);
+    for p in params {
+        let (tag, aux) = take_pair(&mut pos)?;
         let s = match &p.layout {
             image::Layout::Word(b) => fmt_word(*b, tag, aux),
             image::Layout::Seq(e) => {
@@ -921,7 +930,21 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
                 }
             }
             image::Layout::Record(fs) => {
-                let fields: Vec<String> = fs.iter().map(|b| format!("u{}", 8 * *b as u32)).collect();
+                let fields: Vec<String> = match tag {
+                    0 => fs.iter().map(|b| format!("u{}", 8 * *b as u32)).collect(),
+                    3 => {
+                        if aux as usize != fs.len() {
+                            return None;
+                        }
+                        let mut out = Vec::with_capacity(fs.len());
+                        for &b in fs {
+                            let (ftag, faux) = take_pair(&mut pos)?;
+                            out.push(fmt_word(b, ftag, faux));
+                        }
+                        out
+                    }
+                    _ => return None,
+                };
                 let body = format!("{{{}}}", fields.join(", "));
                 match p.mode {
                     image::Mode::Read => format!("&{body}"),
@@ -933,13 +956,15 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
         ps.push(s);
     }
     let mut rs = Vec::with_capacity(results.len());
-    for (j, r) in results.iter().enumerate() {
-        let idx = params.len() + j;
-        let (tag, aux) = (abi[2 * idx], abi[2 * idx + 1]);
+    for r in results {
+        let (tag, aux) = take_pair(&mut pos)?;
         match r {
             image::Layout::Word(b) => rs.push(fmt_word(*b, tag, aux)),
             _ => return None,
         }
+    }
+    if pos != abi.len() {
+        return None;
     }
     let ret = match rs.len() {
         0 => String::new(),
@@ -2089,6 +2114,15 @@ mod tests {
         assert_eq!(
             format_abi_line(&params, &results, &[1, 0, 1, 0, 2, 0xffff_ffff, 1, 0, 2, 0]).as_deref(),
             Some("(&[i64], i64, Option<u32, niche=4294967295>) -> (i64, Option<u64, niche=0>)")
+        );
+        // Record with typed fields (`tag = 3, count = 2, [0, 0, 1, 0]`): `&mut {u64, i64}`.
+        let rec_params = vec![
+            Param { name: "s".into(), layout: image::Layout::Record(vec![8, 8]), mode: image::Mode::Write },
+            Param { name: "delta".into(), layout: image::Layout::Word(8), mode: image::Mode::Take },
+        ];
+        assert_eq!(
+            format_abi_line(&rec_params, &[image::Layout::Word(8)], &[3, 2, 0, 0, 1, 0, 1, 0, 1, 0]).as_deref(),
+            Some("(&mut {u64, i64}, i64) -> i64")
         );
     }
 }

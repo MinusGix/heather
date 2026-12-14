@@ -4329,10 +4329,17 @@ impl Host<'_> {
         }
         let locals = run.cx(at)?.gamma.len() as u32;
         let mut out = body.shift_global((len - abs) as u32).shift_local(locals);
+        // Contract only the applications supplied by the call being unfolded,
+        // leaving leading `let` redexes inside `body` intact so `redex` /
+        // `peel_lets` (e.g. `owned.hthr`) keep `let`-sharing instead of
+        // duplicating shared expressions across mutations. Callers that only
+        // inspect via `view` still look through head β-redexes (`view_term`).
         for a in args {
-            out = Term::AppAt { fun: Rc::new(out), arg: Rc::clone(a) };
+            out = match out {
+                Term::Lam { body: lam_body, .. } => lam_body.inst_top(0, a),
+                other => Term::AppAt { fun: Rc::new(other), arg: Rc::clone(a) },
+            };
         }
-        let out = crate::spelling::beta_head(&out).unwrap_or(out);
         Ok(run.issue(at, Held::Term(out, ty, level)))
     }
 
