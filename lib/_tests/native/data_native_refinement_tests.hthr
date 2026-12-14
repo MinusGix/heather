@@ -19,11 +19,11 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import list;
 import list_words;
 import bitvec;
+import bitvec_bits;
 import bitvec_bounds;
 import bitvec_nat;
 import bitvec_shift_nat;
@@ -566,102 +566,15 @@ theorem u64_mod64_mask(x: u64): (x & 63).toNat() = x.toNat().mod(64) {
     trans(cong_fn(λ (m: u64) => (x & m).toNat(), lm), BitVec::toNat_band_low_mask(64, 6, x))
 }
 
-theorem bv_single_bit_toNat(n: Nat): (b: Nat) → b < n → bv_single_bit(n, b).toNat() = Nat::pow(2, b) {
-    match n {
-        Zero => λ _ lt => false_elim(lt),
-        Succ(m, ih) => λ b => match b {
-            Zero => λ _ => {
-                let z = BitVec::zero_toNat(m);
-                let step: (bv_single_bit(m + 1, 0).toNat() = 1 + BitVec::zero(n := m).toNat().twice()) = refl;
-                let tw: ((0: Nat).twice() = 0) = refl;
-                trans(step, trans(cong_fn(λ v => 1 + v.twice(), z), cong_fn(λ v => 1 + v, tw)))
-            },
-            Succ(k) => λ lt => {
-                let step: (bv_single_bit(m + 1, k + 1).toNat() = 0 + bv_single_bit(m, k).toNat().twice()) = refl;
-                let rec = ih(k, lt);
-                let p2 = BitVec::pow_two_succ_twice(k);
-                trans(step, trans(Nat::add_left_zero(bv_single_bit(m, k).toNat().twice()),
-                    trans(cong_fn(Nat::twice, rec), sym(p2))))
-            },
-        },
-    }
-}
-
 theorem u64_shl_one_eq_single_bit(b: Nat, hb: b < 64):
-    ((1: u64) << b) = bv_single_bit(64, b) {
-    let sh = BitVec::shift_left_eq_ofNat(64, 1, b);
-    let mul1: ((1: u64).toNat() * Nat::pow(2, b) = Nat::pow(2, b)) = {
-        let o: ((1: u64).toNat() = 1) = refl;
-        rewrite o;
-        Nat::mul_left_one(Nat::pow(2, b))
-    };
-    let lhs: (((1: u64) << b) = BitVec::ofNat(Nat::pow(2, b))) = trans(sh, cong_fn(BitVec::ofNat, mul1));
-    let rhs: (bv_single_bit(64, b) = BitVec::ofNat(Nat::pow(2, b))) =
-        trans(sym(BitVec::ofNat_toNat(64, bv_single_bit(64, b))),
-              cong_fn(BitVec::ofNat, bv_single_bit_toNat(64, b, hb)));
-    trans(lhs, sym(rhs))
-}
-
-theorem bv_init_all_ones(n: Nat): BitVec::all_ones(n := n + 1).init() = BitVec::all_ones(n := n) {
-    match n {
-        Zero => refl,
-        Succ(m, ih) => BitVec::cons_bit_cong(m, refl, ih, a := True, b := True),
-    }
-}
-
-theorem bv_mask_ge_init(n: Nat): (k: Nat) → bv_mask_ge(n + 1, k).init() = bv_mask_ge(n, k) {
-    match n {
-        Zero => λ _ => refl,
-        Succ(m, ih) => λ k => match k {
-            Zero => BitVec::cons_bit_cong(m, refl, bv_init_all_ones(m), a := True, b := True),
-            Succ(j) => BitVec::cons_bit_cong(m, refl, ih(j), a := False, b := False),
-        },
-    }
-}
-
-theorem bv_mask_ge_zero(n: Nat): bv_mask_ge(n, 0) = BitVec::all_ones(n := n) {
-    match n {
-        Zero => refl,
-        Succ(_) => refl,
-    }
-}
-
-theorem bv_mask_ge_shl_one(n, k: Nat): bv_mask_ge(n, k).shift_left_one() = bv_mask_ge(n, k + 1) {
-    match n {
-        Zero => refl,
-        Succ(m) => BitVec::cons_bit_cong(m, refl, bv_mask_ge_init(m, k), a := False, b := False),
-    }
-}
-
-theorem bv_all_ones_shl_eq_mask_ge(n, b: Nat):
-    BitVec::all_ones(n := n).shift_left(b) = bv_mask_ge(n, b) {
-    match b {
-        Zero => sym(bv_mask_ge_zero(n)),
-        Succ(k, ih) => trans(cong_fn(λ (w: BitVec(n)) => w.shift_left_one(), ih), bv_mask_ge_shl_one(n, k)),
-    }
+    ((1: u64) << b) = BitVec::single_bit(64, b) {
+    BitVec::shl_one_eq_single_bit(64, b, hb)
 }
 
 theorem u64_all_ones_shl_eq_mask_ge(b: Nat):
-    ((0xFFFFFFFFFFFFFFFF: u64) << b) = bv_mask_ge(64, b) {
+    ((0xFFFFFFFFFFFFFFFF: u64) << b) = BitVec::mask_ge(64, b) {
     let ao: ((0xFFFFFFFFFFFFFFFF: u64) = BitVec::all_ones(n := 64)) = refl;
-    trans(cong_fn(λ (w: u64) => w << b, ao), bv_all_ones_shl_eq_mask_ge(64, b))
-}
-
-theorem bv_low_mask_zero(n: Nat): BitVec::low_mask(0, n := n) = BitVec::zero(n := n) {
-    match n {
-        Zero => refl,
-        Succ(_) => refl,
-    }
-}
-
-theorem bv_mask_le_eq_low_mask(n: Nat): (b: Nat) → bv_mask_le(n, b) = BitVec::low_mask(Succ(b), n := n) {
-    match n {
-        Zero => λ _ => refl,
-        Succ(m, ih) => λ b => match b {
-            Zero => BitVec::cons_bit_cong(m, refl, sym(bv_low_mask_zero(m)), a := True, b := True),
-            Succ(k) => BitVec::cons_bit_cong(m, refl, ih(k), a := True, b := True),
-        },
-    }
+    trans(cong_fn(λ (w: u64) => w << b, ao), BitVec::all_ones_shl_eq_mask_ge(64, b))
 }
 
 theorem nat_pow2_sub_one_div(n, s: Nat, hs: s <= n):
@@ -689,7 +602,7 @@ theorem u64_all_ones_toNat(): (0xFFFFFFFFFFFFFFFF: u64).toNat() = Nat::pow(2, 64
 }
 
 theorem u64_all_ones_shr_eq_mask_le(b: Nat, hb: b < 64):
-    ((0xFFFFFFFFFFFFFFFF: u64) >> (63 - b)) = bv_mask_le(64, b) {
+    ((0xFFFFFFFFFFFFFFFF: u64) >> (63 - b)) = BitVec::mask_le(64, b) {
     let s = 63 - b;
     let lhs_nat: (((0xFFFFFFFFFFFFFFFF: u64) >> s).toNat() = Nat::pow(2, b + 1) - 1) = {
         let e1 = BitVec::toNat_shift_right(64, 0xFFFFFFFFFFFFFFFF, s);
@@ -698,8 +611,8 @@ theorem u64_all_ones_shr_eq_mask_le(b: Nat, hb: b < 64):
         let d_eq: (64 - s = b + 1) = { omega(hb) };
         trans(e3, cong_fn(λ e => Nat::pow(2, e) - 1, d_eq))
     };
-    let rhs_nat: (bv_mask_le(64, b).toNat() = Nat::pow(2, b + 1) - 1) =
-        trans(cong_fn(λ (w: u64) => w.toNat(), bv_mask_le_eq_low_mask(64, b)),
+    let rhs_nat: (BitVec::mask_le(64, b).toNat() = Nat::pow(2, b + 1) - 1) =
+        trans(cong_fn(λ (w: u64) => w.toNat(), BitVec::mask_le_eq_low_mask(64, b)),
               BitVec::toNat_low_mask(64, b + 1, { omega(hb) }));
     BitVec::toNat_inj(64, trans(lhs_nat, sym(rhs_nat)))
 }
@@ -707,7 +620,7 @@ theorem u64_all_ones_shr_eq_mask_le(b: Nat, hb: b < 64):
 theorem u64_clz_max_bit(w: u64, ne: w ≠ (0: u64)):
     ((63: u64) - w.clz()).toNat() = word_max_bit(w) {
     let clz_nat = BitVec::clz_toNat(w);
-    let pos = bv_bit_length_pos_of_ne_zero(64, w, ne);
+    let pos = BitVec::bit_length_pos_of_ne_zero(64, w, ne);
     let bl_le = BitVec::bit_length_le(64, w);
     let lz_def: (w.leading_zeros() = 64 - w.bit_length()) = refl;
     let le63: (w.clz().toNat() <= (63: u64).toNat()) = {
@@ -940,8 +853,8 @@ theorem bittree_insert_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
             let b_lt: (b.toNat() < 64) = rewrite(sym(b_nat), in := x.toNat().mod_lt(64));
             let leaf_idx: u64 = w + 1;
             let li_nat: (leaf_idx.toNat() = w.toNat() + 1) = u64_add_one_toNat_of_lt64(w, w_lt);
-            let bit_eq: (((1: u64) << b.toNat()) = bv_single_bit(64, b.toNat())) = u64_shl_one_eq_single_bit(b.toNat(), b_lt);
-            let wbit_eq: (((1: u64) << w.toNat()) = bv_single_bit(64, w.toNat())) = u64_shl_one_eq_single_bit(w.toNat(), w_lt);
+            let bit_eq: (((1: u64) << b.toNat()) = BitVec::single_bit(64, b.toNat())) = u64_shl_one_eq_single_bit(b.toNat(), b_lt);
+            let wbit_eq: (((1: u64) << w.toNat()) = BitVec::single_bit(64, w.toNat())) = u64_shl_one_eq_single_bit(w.toNat(), w_lt);
             let old_leaf: u64 = buf.nth(leaf_idx.toNat()).unwrap_or(0);
             let old_leaf_eq: (old_leaf = word_at(t.leaves, w.toNat())) =
                 trans(cong_fn(λ idx => buf.nth(idx).unwrap_or(0), li_nat), abs.leaf_eq(w.toNat(), w_lt));
@@ -975,7 +888,7 @@ theorem bittree_insert_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
                         sb
                     };
                     let sum_same: (t.insert(x.toNat()).summary = t.summary) =
-                        trans(t_sum_eq, bv_set_bit_of_true(64, t.summary, w.toNat(), sum_bit));
+                        trans(t_sum_eq, BitVec::set_bit_of_true(64, t.summary, w.toNat(), sum_bit));
                     let abs_after: BitTreeAbs(buf, t.insert(x.toNat())) = BitTreeAbs(
                         len_eq := abs.len_eq,
                         sum_eq := trans(abs.sum_eq, cong_fn(Some, sym(sum_same))),
@@ -1013,7 +926,7 @@ theorem bittree_insert_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
                             rewrite w_nat, b_nat;
                             mx.right
                         };
-                        let same = bv_set_bit_of_true(64, word_at(t.leaves, w.toNat()), b.toNat(), bt);
+                        let same = BitVec::set_bit_of_true(64, word_at(t.leaves, w.toNat()), b.toNat(), bt);
                         ne_leaf(trans(new_leaf_eq, trans(same, sym(old_leaf_eq))))
                     };
                     let b1_len: (b1.len() = 65) = trans(buf.len_put(leaf_idx.toNat(), old_leaf | ((1: u64) << b.toNat())), abs.len_eq);
@@ -1178,22 +1091,22 @@ theorem bittree_remove_in_eval(buf: List<u64>, x: u64,
 }
 
 theorem u64_band_single_bit_zero_iff(w: u64, b: Nat, hb: b < 64):
-    (w & bv_single_bit(64, b)) = 0 ↔ w.bit_at(b) = False {
+    (w & BitVec::single_bit(64, b)) = 0 ↔ w.bit_at(b) = False {
     Iff(
         mp := λ hz => {
-            let b0: ((w & bv_single_bit(64, b)).bit_at(b) = False) =
+            let b0: ((w & BitVec::single_bit(64, b)).bit_at(b) = False) =
                 trans(cong_fn(λ v => v.bit_at(b), hz), BitVec::bit_at_zero(64, b));
-            let b1: ((w & bv_single_bit(64, b)).bit_at(b) = w.bit_at(b)) = {
-                rewrite BitVec::bit_at_band(64, w, bv_single_bit(64, b), b), bv_bit_at_single_same(64, b, hb);
+            let b1: ((w & BitVec::single_bit(64, b)).bit_at(b) = w.bit_at(b)) = {
+                rewrite BitVec::bit_at_band(64, w, BitVec::single_bit(64, b), b), BitVec::bit_at_single_same(64, b, hb);
                 Bool::and_true_r(w.bit_at(b))
             };
             trans(sym(b1), b0)
         },
-        mpr := λ hf => bv_ext_bit_at(64, w & bv_single_bit(64, b), 0, λ i _ => {
-            rewrite BitVec::bit_at_band(64, w, bv_single_bit(64, b), i), BitVec::bit_at_zero(64, i);
+        mpr := λ hf => BitVec::ext_bit_at(64, w & BitVec::single_bit(64, b), 0, λ i _ => {
+            rewrite BitVec::bit_at_band(64, w, BitVec::single_bit(64, b), i), BitVec::bit_at_zero(64, i);
             match Nat::eq_dec(i, b) {
                 Inl(eq) => { rewrite eq, hf; refl },
-                Inr(ne) => { rewrite bv_bit_at_single_other(64, b, i, ne); Bool::and_false_r(w.bit_at(i)) },
+                Inr(ne) => { rewrite BitVec::bit_at_single_other(64, b, i, ne); Bool::and_false_r(w.bit_at(i)) },
             }
         }),
     )
@@ -1247,8 +1160,8 @@ theorem bittree_remove_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
             let b_lt: (b.toNat() < 64) = rewrite(sym(b_nat), in := x.toNat().mod_lt(64));
             let leaf_idx: u64 = w + 1;
             let li_nat: (leaf_idx.toNat() = w.toNat() + 1) = u64_add_one_toNat_of_lt64(w, w_lt);
-            let bit_eq: (((1: u64) << b.toNat()) = bv_single_bit(64, b.toNat())) = u64_shl_one_eq_single_bit(b.toNat(), b_lt);
-            let wbit_eq: (((1: u64) << w.toNat()) = bv_single_bit(64, w.toNat())) = u64_shl_one_eq_single_bit(w.toNat(), w_lt);
+            let bit_eq: (((1: u64) << b.toNat()) = BitVec::single_bit(64, b.toNat())) = u64_shl_one_eq_single_bit(b.toNat(), b_lt);
+            let wbit_eq: (((1: u64) << w.toNat()) = BitVec::single_bit(64, w.toNat())) = u64_shl_one_eq_single_bit(w.toNat(), w_lt);
             let old_leaf: u64 = buf.nth(leaf_idx.toNat()).unwrap_or(0);
             let old_leaf_eq: (old_leaf = word_at(t.leaves, w.toNat())) =
                 trans(cong_fn(λ idx => buf.nth(idx).unwrap_or(0), li_nat), abs.leaf_eq(w.toNat(), w_lt));
@@ -1274,7 +1187,7 @@ theorem bittree_remove_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
                     let ev = bittree_remove_in_eval(buf, x, hg, True, new_leaf.eq_bit(0), ca, refl);
                     let eq_a: (bit_tree_native::bittree_remove(buf, x).after = buf) = cong_fn(λ r => r.after, ev);
                     let eq_v: (bit_tree_native::bittree_remove(buf, x).value = 0) = cong_fn(λ r => r.value, ev);
-                    let z_and: ((word_at(t.leaves, w.toNat()) & bv_single_bit(64, b.toNat())) = 0) =
+                    let z_and: ((word_at(t.leaves, w.toNat()) & BitVec::single_bit(64, b.toNat())) = 0) =
                         trans(sym(cong_args(BitVec::band, old_leaf_eq, bit_eq)),
                               BitVec::eq_of_eq_bit(64, old_leaf & ((1: u64) << b.toNat()), 0, ca));
                     let bit_f: (word_at(t.leaves, w.toNat()).bit_at(b.toNat()) = False) =
@@ -1287,7 +1200,7 @@ theorem bittree_remove_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
                         absurd(trans(sym(bit_f), bt))
                     };
                     let clr_same: (word_clear_bit(word_at(t.leaves, w.toNat()), b.toNat()) = word_at(t.leaves, w.toNat())) =
-                        bv_clear_bit_of_false(64, word_at(t.leaves, w.toNat()), b.toNat(), bit_f);
+                        BitVec::clear_bit_of_false(64, word_at(t.leaves, w.toNat()), b.toNat(), bit_f);
                     let sum_same: (t.remove(x.toNat()).summary = t.summary) = match cz: new_leaf.eq_bit(0) {
                         False => rewrite(cz, in := t_sum_eq),
                         True => {
@@ -1297,7 +1210,7 @@ theorem bittree_remove_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
                                 False => refl,
                                 True => false_elim(BitTree::leaf_ne_zero_of_summary_bit(t, w.toNat(), w_lt, sb, old_zero)),
                             };
-                            trans(rewrite(cz, in := t_sum_eq), bv_clear_bit_of_false(64, t.summary, w.toNat(), sbit_f))
+                            trans(rewrite(cz, in := t_sum_eq), BitVec::clear_bit_of_false(64, t.summary, w.toNat(), sbit_f))
                         },
                     };
                     let abs_after: BitTreeAbs(buf, t.remove(x.toNat())) = BitTreeAbs(
@@ -1324,7 +1237,7 @@ theorem bittree_remove_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, 
                     )
                 },
                 False => {
-                    let nz_and: ((word_at(t.leaves, w.toNat()) & bv_single_bit(64, b.toNat())) ≠ 0) = λ hz =>
+                    let nz_and: ((word_at(t.leaves, w.toNat()) & BitVec::single_bit(64, b.toNat())) ≠ 0) = λ hz =>
                         BitVec::ne_of_eq_bit(64, old_leaf & ((1: u64) << b.toNat()), 0, ca,
                             trans(cong_args(BitVec::band, old_leaf_eq, bit_eq), hz));
                     let bit_t: (word_at(t.leaves, w.toNat()).bit_at(b.toNat()) = True) = match bt: word_at(t.leaves, w.toNat()).bit_at(b.toNat()) {
@@ -1569,9 +1482,9 @@ theorem bittree_next_ge_in_eval(buf: List<u64>, x: u64,
     }), refl)))))
 }
 
-theorem bv_mask_ge_64_zero(): bv_mask_ge(64, 64) = 0 {
-    bv_ext_bit_at(64, bv_mask_ge(64, 64), 0, λ i hi =>
-        trans(bv_bit_at_mask_ge_lt(64, 64, i, hi), sym(BitVec::bit_at_zero(64, i))))
+theorem bv_mask_ge_64_zero(): BitVec::mask_ge(64, 64) = 0 {
+    BitVec::ext_bit_at(64, BitVec::mask_ge(64, 64), 0, λ i hi =>
+        trans(BitVec::bit_at_mask_ge_lt(64, 64, i, hi), sym(BitVec::bit_at_zero(64, i))))
 }
 
 theorem bittree_next_ge_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, t), x: u64):
@@ -1646,7 +1559,7 @@ theorem bittree_next_ge_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf,
                     };
                     let mne: (masked ≠ 0) = BitVec::ne_of_eq_bit(64, masked, 0, cm);
                     let tz_lt: (masked.ctz().toNat() < 64) =
-                        rewrite(sym(BitVec::ctz_toNat(masked)), in := bv_trailing_zeros_lt_of_ne_zero(64, masked, mne));
+                        rewrite(sym(BitVec::ctz_toNat(masked)), in := BitVec::trailing_zeros_lt_of_ne_zero(64, masked, mne));
                     let pack = trans(u64_pack_wb(w, masked.ctz(), w_lt, tz_lt),
                         cong_fn(λ k => BitVec::ofNat(w.toNat() * 64 + k, n := 64), BitVec::ctz_toNat(masked)));
                     let std_res: (t.next_ge(x.toNat()) = Some(w.toNat() * 64 + masked.trailing_zeros())) =
@@ -1685,7 +1598,7 @@ theorem bittree_next_ge_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf,
                             let w1_64: (w.toNat() + 1 = 64) = { omega(w_is_63) };
                             let sm0: (word_mask_ge(t.summary, w.toNat() + 1) = 0) =
                                 trans(cong_fn(λ k => word_mask_ge(t.summary, k), w1_64),
-                                    trans(cong_fn(λ m => t.summary & m, bv_mask_ge_64_zero()), bv_band_zero_r_local(64, t.summary)));
+                                    trans(cong_fn(λ m => t.summary & m, bv_mask_ge_64_zero()), BitVec::band_zero_r(64, t.summary)));
                             let sm_eq0: (word_mask_ge(t.summary, w.toNat() + 1).eq_bit(0) = True) =
                                 trans(cong_fn(λ v => v.eq_bit(0), sm0), BitVec::eq_bit_self(64, 0));
                             let sng_none: (word_next_ge(t.summary, w.toNat() + 1) = None) = {
@@ -1740,7 +1653,7 @@ theorem bittree_next_ge_refines(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf,
                                 let cl2_f: (leaf2.eq_bit(0) = False) = BitVec::eq_bit_of_ne(64, leaf2, 0, leaf2_ne);
                                 let ev = bittree_next_ge_in_eval(buf, x, hg, True, False, False, False, cm, cw63, cs, cl2_f);
                                 let tz2_lt: (leaf2.ctz().toNat() < 64) =
-                                    rewrite(sym(BitVec::ctz_toNat(leaf2)), in := bv_trailing_zeros_lt_of_ne_zero(64, leaf2, leaf2_ne));
+                                    rewrite(sym(BitVec::ctz_toNat(leaf2)), in := BitVec::trailing_zeros_lt_of_ne_zero(64, leaf2, leaf2_ne));
                                 let pack = trans(u64_pack_wb(w2, leaf2.ctz(), w2_lt, tz2_lt),
                                     cong_fn(λ k => BitVec::ofNat(w2.toNat() * 64 + k, n := 64),
                                         trans(BitVec::ctz_toNat(leaf2), cong_fn(λ v => v.trailing_zeros(), leaf2_eq))));
@@ -2295,104 +2208,7 @@ theorem bittree_prev_le_spec(buf: List<u64>, t: BitTree, abs: BitTreeAbs(buf, t)
 // ===========================================================================
 // 4. FenwickTree: abstraction relation & universal loop-invariant refinement
 
-// --- 4a. Bitwise two's-complement lowbit bridge (`i & (0 - i)`) ---
-
-theorem bv_complement_toNat_add(n: Nat): (i: BitVec(n)) →
-    i.toNat() + i.complement().toNat() = Nat::pow(2, n) - 1 {
-    match n {
-        Zero => λ _ => refl,
-        Succ(k, ih) => λ i => {
-            let hb = i.head_bit();
-            let tl = i.tail_bits();
-            let h_sum: (Nat::of_bit(hb) + Nat::of_bit(!hb) = 1) = match hb { False => refl, True => refl };
-            let rec = ih(tl);
-            let p_pos: (1 <= Nat::pow(2, k)) = Nat::one_le_pow(2, k, { omega });
-            let p2: (Nat::pow(2, k + 1) = Nat::pow(2, k).twice()) = BitVec::pow_two_succ_twice(k);
-            let t_add: (tl.toNat().twice() + tl.complement().toNat().twice() = (tl.toNat() + tl.complement().toNat()).twice()) =
-                sym(tl.toNat().twice_add(tl.complement().toNat()));
-            let d1: (i.toNat() = Nat::of_bit(hb) + tl.toNat().twice()) = refl;
-            let d2: (i.complement().toNat() = Nat::of_bit(!hb) + tl.complement().toNat().twice()) = refl;
-            let tw_self = Nat::twice_add_self(Nat::pow(2, k));
-            let tw_sum = Nat::twice_add_self(tl.toNat() + tl.complement().toNat());
-            omega(d1, d2, h_sum, rec, p_pos, p2, t_add, tw_self, tw_sum)
-        },
-    }
-}
-
-theorem bv_zero_sub_eq_complement_inc(n: Nat, i: BitVec(n), nz: i ≠ BitVec::zero()):
-    BitVec::zero(n := n).sub(i) = i.complement().increment() {
-    let sub_of = BitVec::sub_eq_ofNat(n, BitVec::zero(n := n), i);
-    let z0 = BitVec::zero_toNat(n);
-    let comp_add = bv_complement_toNat_add(n, i);
-    let i_pos: (0 < i.toNat()) = BitVec::toNat_pos_of_ne_zero(n, i, nz);
-    let i_lt: (i.toNat() < Nat::pow(2, n)) = BitVec::toNat_lt_pow(n, i);
-    let eq_nat: (BitVec::zero(n := n).toNat() + Nat::pow(2, n) - i.toNat() = i.complement().toNat() + 1) =
-        omega(z0, comp_add, i_pos, i_lt);
-    let lhs: (BitVec::zero(n := n).sub(i) = BitVec::ofNat(i.complement().toNat() + 1)) =
-        trans(sub_of, cong_fn(BitVec::ofNat, eq_nat));
-    let rhs: (i.complement().increment() = BitVec::ofNat(i.complement().toNat() + 1)) =
-        trans(cong_fn(BitVec::increment, sym(BitVec::ofNat_toNat(n, i.complement()))),
-              BitVec::increment_ofNat(n, i.complement().toNat()));
-    trans(lhs, sym(rhs))
-}
-
-theorem bv_band_complement_zero(n: Nat): (x: BitVec(n)) → (x & x.complement()) = BitVec::zero() {
-    λ x => bv_ext_bit_at(n, x & x.complement(), BitVec::zero(), λ i hi => {
-        rewrite BitVec::bit_at_band(n, x, x.complement(), i), bv_bit_at_complement(n, x, i, hi), BitVec::bit_at_zero(n, i);
-        match x.bit_at(i) { False => refl, True => refl }
-    })
-}
-
-theorem bv_band_complement_inc_eq_single_bit(n: Nat): (i: BitVec(n)) → i ≠ BitVec::zero() →
-    (i & i.complement().increment()) = bv_single_bit(n, i.trailing_zeros()) {
-    match n {
-        Zero => λ i nz => false_elim(nz(BitVec::extensionality(0, i, BitVec::zero(), λ k => match k { }))),
-        Succ(k, ih) => λ i nz => (match i.head_bit() as λ b => i.head_bit() = b →
-            (i & i.complement().increment()) = bv_single_bit(k + 1, i.trailing_zeros()) {
-            True => λ ht => {
-                let tz0: (i.trailing_zeros() = 0) = BitVec::trailing_zeros_set(k, i, ht);
-                let ch: (i.complement().head_bit() = False) = cong_fn(Bool::not, ht);
-                let inc_eq: (i.complement().increment() = i.tail_bits().complement().cons_bit(True)) =
-                    j(sym(ch), λ b _ => (match b {
-                        False => i.complement().tail_bits().cons_bit(True),
-                        True => i.complement().tail_bits().increment().cons_bit(False),
-                    }) = i.tail_bits().complement().cons_bit(True), refl);
-                let i_eq: (i = i.tail_bits().cons_bit(True)) =
-                    trans(sym(BitVec::cons_head_tail(k, i)), BitVec::cons_bit_cong(k, ht, refl));
-                let lhs: ((i & i.complement().increment()) = (i.tail_bits() & i.tail_bits().complement()).cons_bit(True)) =
-                    cong_args(BitVec::band, i_eq, inc_eq);
-                let rhs: (bv_single_bit(k + 1, i.trailing_zeros()) = BitVec::zero(n := k).cons_bit(True)) =
-                    cong_fn(λ t => bv_single_bit(k + 1, t), tz0);
-                trans(lhs, trans(BitVec::cons_bit_cong(k, refl, bv_band_complement_zero(k, i.tail_bits()), a := True, b := True), sym(rhs)))
-            },
-            False => λ hf => {
-                let tz_s: (i.trailing_zeros() = i.tail_bits().trailing_zeros() + 1) = BitVec::trailing_zeros_clear(k, i, hf);
-                let ch: (i.complement().head_bit() = True) = cong_fn(Bool::not, hf);
-                let inc_eq: (i.complement().increment() = i.tail_bits().complement().increment().cons_bit(False)) =
-                    j(sym(ch), λ b _ => (match b {
-                        False => i.complement().tail_bits().cons_bit(True),
-                        True => i.complement().tail_bits().increment().cons_bit(False),
-                    }) = i.tail_bits().complement().increment().cons_bit(False), refl);
-                let i_eq: (i = i.tail_bits().cons_bit(False)) =
-                    trans(sym(BitVec::cons_head_tail(k, i)), BitVec::cons_bit_cong(k, hf, refl));
-                let tl_nz: (i.tail_bits() ≠ BitVec::zero()) = λ tz =>
-                    nz(trans(i_eq, BitVec::cons_bit_cong(k, refl, tz, a := False, b := False)));
-                let rec = ih(i.tail_bits(), tl_nz);
-                let lhs: ((i & i.complement().increment()) = (i.tail_bits() & i.tail_bits().complement().increment()).cons_bit(False)) =
-                    cong_args(BitVec::band, i_eq, inc_eq);
-                let rhs: (bv_single_bit(k + 1, i.trailing_zeros()) = bv_single_bit(k, i.tail_bits().trailing_zeros()).cons_bit(False)) =
-                    cong_fn(λ t => bv_single_bit(k + 1, t), tz_s);
-                trans(lhs, trans(BitVec::cons_bit_cong(k, refl, rec, a := False, b := False), sym(rhs)))
-            },
-        })(refl),
-    }
-}
-
-theorem bv_lowbit_eq_single_bit(n: Nat, i: BitVec(n), nz: i ≠ BitVec::zero()):
-    (i & (BitVec::zero(n := n) - i)) = bv_single_bit(n, i.trailing_zeros()) {
-    trans(cong_fn(λ w => i & w, bv_zero_sub_eq_complement_inc(n, i, nz)),
-          bv_band_complement_inc_eq_single_bit(n, i, nz))
-}
+// --- 4a. Bitwise two's-complement lowbit bridge (`i & (0 - i)`, via `bitvec_bits.hthr`) ---
 
 theorem bv_fenwick_lowbit_eq_pow2_tz(n: Nat): (i: BitVec(n)) → i ≠ BitVec::zero() →
     fenwick::lowbit(i.toNat()) = Nat::pow(2, i.trailing_zeros()) {
@@ -2438,43 +2254,12 @@ theorem bv_fenwick_lowbit_eq_pow2_tz(n: Nat): (i: BitVec(n)) → i ≠ BitVec::z
 
 theorem u64_lowbit_toNat(i: u64, nz: i ≠ (0: u64)):
     (i & ((0: u64) - i)).toNat() = fenwick::lowbit(i.toNat()) {
-    let tz_lt = bv_trailing_zeros_lt_of_ne_zero(64, i, nz);
-    trans(cong_fn(λ (w: u64) => w.toNat(), bv_lowbit_eq_single_bit(64, i, nz)),
-        trans(bv_single_bit_toNat(64, i.trailing_zeros(), tz_lt),
-              sym(bv_fenwick_lowbit_eq_pow2_tz(64, i, nz))))
-}
-
-theorem u64_band_single_bit_of_true(i: u64, b: Nat, hb: b < 64, ht: i.bit_at(b) = True):
-    (i & bv_single_bit(64, b)) = bv_single_bit(64, b) {
-    bv_ext_bit_at(64, i & bv_single_bit(64, b), bv_single_bit(64, b), λ k _ => {
-        rewrite BitVec::bit_at_band(64, i, bv_single_bit(64, b), k);
-        match Nat::eq_dec(k, b) {
-            Inl(eq) => { rewrite eq, ht, bv_bit_at_single_same(64, b, hb); refl },
-            Inr(ne) => { rewrite bv_bit_at_single_other(64, b, k, ne); Bool::and_false_r(i.bit_at(k)) },
-        }
-    })
+    trans(BitVec::lowbit_toNat(64, i, nz), sym(bv_fenwick_lowbit_eq_pow2_tz(64, i, nz)))
 }
 
 theorem u64_sub_lowbit_count_ones(i: u64, nz: i ≠ (0: u64)):
     (i - (i & ((0: u64) - i))).count_ones() + 1 = i.count_ones() {
-    let tz = i.trailing_zeros();
-    let tz_lt = bv_trailing_zeros_lt_of_ne_zero(64, i, nz);
-    let bit_t = BitVec::bit_at_trailing_zeros(64, i, tz_lt);
-    let s = bv_single_bit(64, tz);
-    let lb_eq: ((i & ((0: u64) - i)) = s) = bv_lowbit_eq_single_bit(64, i, nz);
-    let i_and_s: ((i & s) = s) = u64_band_single_bit_of_true(i, tz, tz_lt, bit_t);
-    let part = BitVec::toNat_band_add_complement(64, i, s);
-    let s_le_i: (s.toNat() <= i.toNat()) = {
-        let eq_n: ((i & s).toNat() = s.toNat()) = cong_fn(λ (w: u64) => w.toNat(), i_and_s);
-        omega(part, eq_n)
-    };
-    let sub_nat = toNat_sub(64, i, s, s_le_i);
-    let eq_n: ((i & s).toNat() = s.toNat()) = cong_fn(λ (w: u64) => w.toNat(), i_and_s);
-    let sub_eq_clr: ((i - s) = (i & s.complement())) = BitVec::toNat_inj(64, omega(sub_nat, part, eq_n));
-    let sub_lb_eq: ((i - (i & ((0: u64) - i))) = (i & s.complement())) =
-        trans(cong_fn(λ w => i - w, lb_eq), sub_eq_clr);
-    trans(cong_fn(λ (w: u64) => w.count_ones() + 1, sub_lb_eq),
-          bv_count_ones_clear_bit_true(64, i, tz, tz_lt, bit_t))
+    BitVec::sub_lowbit_count_ones(64, i, nz)
 }
 
 theorem u64_add_lowbit_tz_gt(i: u64, nz: i ≠ (0: u64),
@@ -2572,7 +2357,7 @@ theorem fenwick_prefix_sum_run_refines(buf: List<u64>, ft: FenwickTree, abs: Fen
                 False => {
                     let i_nz: (i ≠ 0) = BitVec::ne_of_eq_bit(64, i, 0, ci);
                     let ones_pos: (0 < i.count_ones()) = match Nat::eq_dec(i.count_ones(), 0) {
-                        Inl(z) => false_elim(i_nz(bv_eq_zero_of_count_ones_zero(64, i, z))),
+                        Inl(z) => false_elim(i_nz(BitVec::eq_zero_of_count_ones_zero(64, i, z))),
                         Inr(nz) => omega(nz),
                     };
                     let fl_pos: (0 < fl.toNat()) = omega(ones_pos, h_ones);
@@ -2732,7 +2517,7 @@ theorem fenwick_add_run_refines(n: Nat, delta, cap: u64,
                 },
                 False => {
                     let i_nz: (i ≠ 0) = BitVec::ne_of_eq_bit(64, i, 0, ci);
-                    let tz_lt: (i.trailing_zeros() < 64) = bv_trailing_zeros_lt_of_ne_zero(64, i, i_nz);
+                    let tz_lt: (i.trailing_zeros() < 64) = BitVec::trailing_zeros_lt_of_ne_zero(64, i, i_nz);
                     let fl_pos: (0 < fl.toNat()) = {
                         let hf = h_fuel(i_nz);
                         omega(tz_lt, hf)
@@ -2963,47 +2748,6 @@ theorem fenwick_add_oob_refines(buf: List<u64>, ft: FenwickTree, abs: FenwickAbs
 }
 
 // --- 4e. Universal loop-invariant refinement of `fenwick_lower_bound` ---
-
-theorem bv_toNat_lt_pow2_bit_length(n: Nat): (x: BitVec(n)) → x.toNat() < Nat::pow(2, x.bit_length()) {
-    match n {
-        Zero => λ _ => omega,
-        Succ(k, ih) => λ x => {
-            let rec = ih(x.tail_bits());
-            let d: (x.toNat() = Nat::of_bit(x.head_bit()) + x.tail_bits().toNat().twice()) = refl;
-            let tw = Nat::twice_add_self(x.tail_bits().toNat());
-            (match x.tail_bits().bit_length() as λ q => x.tail_bits().bit_length() = q →
-                x.toNat() < Nat::pow(2, x.bit_length()) {
-                Zero => λ lz => {
-                    let e = BitVec::bit_length_low(k, x, lz);
-                    let tz_lt: (x.tail_bits().toNat() < 1) = rewrite(lz, in := rec);
-                    (match x.head_bit() as λ b => x.head_bit() = b → x.toNat() < Nat::pow(2, x.bit_length()) {
-                        False => λ hf => {
-                            let h0: (Nat::of_bit(x.head_bit()) = 0) = cong_fn(Nat::of_bit, hf);
-                            let bl0: (x.bit_length() = 0) = trans(e, h0);
-                            let p0: (Nat::pow(2, x.bit_length()) = 1) = cong_fn(λ q => Nat::pow(2, q), bl0);
-                            omega(d, tw, tz_lt, h0, p0)
-                        },
-                        True => λ ht => {
-                            let h1: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(Nat::of_bit, ht);
-                            let bl1: (x.bit_length() = 1) = trans(e, h1);
-                            let p1: (Nat::pow(2, x.bit_length()) = 2) = cong_fn(λ q => Nat::pow(2, q), bl1);
-                            omega(d, tw, tz_lt, h1, p1)
-                        },
-                    })(refl)
-                },
-                Succ(j) => λ lh => {
-                    let e = BitVec::bit_length_high(k, x, j, lh);
-                    let rec_j: (x.tail_bits().toNat() < Nat::pow(2, j + 1)) = rewrite(lh, in := rec);
-                    let hb_le = BitVec::of_bit_le_one(x.head_bit());
-                    let p2 = Nat::pow_two_succ_add(j + 1);
-                    let p_bl: (Nat::pow(2, x.bit_length()) = Nat::pow(2, j + 1) + Nat::pow(2, j + 1)) =
-                        trans(cong_fn(λ q => Nat::pow(2, q), e), p2);
-                    omega(d, tw, rec_j, hb_le, p_bl)
-                },
-            })(refl)
-        },
-    }
-}
 
 theorem fenwick_lower_bound_run_refines(buf: List<u64>, ft: FenwickTree, abs: FenwickAbs(buf, ft),
     target, cap: u64, h_cap: cap.toNat() = ft.len() + 1, fuel: u64):
@@ -3300,7 +3044,7 @@ theorem fenwick_lower_bound_refines(buf: List<u64>, ft: FenwickTree, abs: Fenwic
                     let n_nz: (n_word ≠ 0) = BitVec::ne_zero_of_toNat_pos(64, n_word, n_pos);
                     let shift: u64 = 63 - n_word.clz();
                     let shift_nat: (shift.toNat() = n_word.bit_length() - 1) = u64_clz_max_bit(n_word, n_nz);
-                    let bl_pos: (0 < n_word.bit_length()) = bv_bit_length_pos_of_ne_zero(64, n_word, n_nz);
+                    let bl_pos: (0 < n_word.bit_length()) = BitVec::bit_length_pos_of_ne_zero(64, n_word, n_nz);
                     let bl_le: (n_word.bit_length() <= 64) = BitVec::bit_length_le(64, n_word);
                     let shift_lt: (shift.toNat() < 64) = omega(shift_nat, bl_pos, bl_le);
                     let fuel0: u64 = shift + 1;
@@ -3311,7 +3055,7 @@ theorem fenwick_lower_bound_refines(buf: List<u64>, ft: FenwickTree, abs: Fenwic
                     let step0: u64 = (1: u64) << shift.toNat();
                     let step0_nat: (step0.toNat() = Nat::pow(2, shift.toNat())) = {
                         let s_eq = u64_shl_one_eq_single_bit(shift.toNat(), shift_lt);
-                        trans(cong_fn(λ (w: u64) => w.toNat(), s_eq), bv_single_bit_toNat(64, shift.toNat(), shift_lt))
+                        trans(cong_fn(λ (w: u64) => w.toNat(), s_eq), BitVec::single_bit_toNat(64, shift.toNat(), shift_lt))
                     };
                     let room0: ((0: u64).toNat() + Nat::pow(2, fuel0.toNat()) <= Nat::pow(2, 64)) = {
                         let z0: ((0: u64).toNat() = 0) = refl;
@@ -3334,7 +3078,7 @@ theorem fenwick_lower_bound_refines(buf: List<u64>, ft: FenwickTree, abs: Fenwic
                         Nat::pow(2, k0), 0, 0, refl, Nat::nonneg(ft.len()),
                         Exists(0, sym(Nat::pow(2, k0).mul_left_zero())), refl, t_pos,
                         λ h0 => {
-                            let lt_bl = bv_toNat_lt_pow2_bit_length(64, n_word);
+                            let lt_bl = BitVec::toNat_lt_pow2_bit_length(64, n_word);
                             let z = Nat::pow(2, k0).add_left_zero();
                             false_elim({ omega(h0, lt_bl, n_nat, z) })
                         });
