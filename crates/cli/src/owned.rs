@@ -1070,6 +1070,21 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// `arena`: the arena's code (`ArenaCode`'s bump word and end, from
 /// `--arena`); `allocates`: the function allocates, so it is lowered and
 /// certified at it.
+/// Render a 64-bit word as a Heather `BitVec(64)` term without large unary
+/// `Nat` literals (so pure unary `K0` evaluates it in ~100 steps rather than
+/// `v` steps).
+fn u64_bv_expr(v: u64) -> String {
+    if v < 256 {
+        return format!("BitVec::ofNat({v})");
+    }
+    let b = v.to_le_bytes();
+    let mut s = format!("@bitvec::BitVec::ofNat(8, {})", b[7]);
+    for &byte in b[..7].iter().rev() {
+        s = format!("(@bitvec::BitVec::ofNat(8, {byte})).concat({s})");
+    }
+    s
+}
+
 struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, pres: Option<String>,
     plans: Option<String>, optimize: bool, arena: (u64, u64), allocates: bool, certify: bool }
 
@@ -1110,6 +1125,8 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
         let mut text = format!("import {};\n", self.root);
         for module in IMPORTS.iter().chain(&["x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) { text.push_str(&format!("import {module};\n")); }
         let Defs { schema, program, budget, arena: (head, end), .. } = self;
+        let head_bv = u64_bv_expr(*head);
+        let end_bv = u64_bv_expr(*end);
         let merge = if self.optimize { "True" } else { "False" };
         let need_cert = if self.certify { "True" } else { "False" };
         let plans_from_r = match &self.plans {
@@ -1117,7 +1134,7 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
             None => format!("owned_plans::owned_plans(r_opt, {merge})"),
         };
         text.push_str(&format!("\n\
-fn oc_arena() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}\n\
+fn oc_arena() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}\n\
 fn oc_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
 fn oc_fs() → List<body::Func> {{ {program} }}\n\
 fn oc_budget() → Nat {{ {budget} }}\n\
@@ -1667,6 +1684,8 @@ impl Defs<'_> {
         for module in IMPORTS.iter().chain(CERT_IMPORTS).chain(&["bytes_level_alloc"]) { text.push_str(&format!("import {module};\n")); }
         let (schema, program) = (&self.schema, &self.program);
         let plans = self.plans_def(p);
+        let head_bv = u64_bv_expr(*head);
+        let end_bv = u64_bv_expr(*end);
         text.push_str(&format!(r#"
 fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}
 fn {p}_fs() → List<body::Func> {{ {program} }}
@@ -1674,7 +1693,7 @@ fn {p}_r() → bytes_level::Program {{ owned::place_program({p}_ds(), {p}_fs()).
 {plans}fn {p}_q() → bytes_level::Program {{ owned_plans::placed_replayed(Some({p}_r()), {p}_merge(), {p}_plans()).unwrap_or(bytes_level::Program(Nil)) }}
 fn {p}_ps() → List<function_ir_lower::Place> {{ [{places}] }}
 fn {p}_budget() → Nat {{ {budget} }}
-fn {p}_code() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}
+fn {p}_code() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}
 fn {p}_started() → Started {{ {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}
 
 theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_r()) {{ refl }}

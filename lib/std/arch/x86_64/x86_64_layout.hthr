@@ -127,8 +127,9 @@ theorem layout_shift(lens: List<Nat>): (at, base, i: Nat) → layout_at(at + bas
 }
 
 // The displacement a near jump ending at `end` takes to land on `to`: their
-// distance modulo 2^32.
-fn near_rel(end, to: Nat) → BitVec(32) { BitVec::ofNat((Nat::pow(2, 32) + to) - end) }
+// distance modulo 2^32, computed by bitvector subtraction (avoiding unary
+// evaluation of `2^32` in pure K0).
+fn near_rel(end, to: Nat) → BitVec(32) { BitVec::ofNat(to).sub(BitVec::ofNat(end)) }
 
 // A near jump `size` bytes long at `from` lands on `to`, ahead of it or
 // behind it: its displacement's unsigned reading completes the distance, or
@@ -143,21 +144,110 @@ fn JumpsBack(from, size: Nat, displacement: BitVec(32), to: Nat) → Type {
 
 // Where a jump lands, by evaluation: both sides of the landing equation
 // are closed numbers, compared by `leb` each way and proved `= True` by
-// `refl`, so the kernel evaluates them and the elaborator does not. Meeting
-// them by conversion instead unfolds the two offsets' sums against each
-// other and runs out of fuel once the jump spans much of a program.
+// `refl`, so the kernel evaluates them and the elaborator does not.
+// Sign-bit guards and bitwise complement keep every evaluated `Nat` bounded
+// by the program's length (never materializing `2^64` in unary `Nat`).
 fn asm_same(a, b: Nat) → Bool { a.leb(b) && b.leb(a) }
 theorem asm_same_eq(a, b: Nat, same: asm_same(a, b) = True): a = b {
     let both = a.leb(b).is_true_and(b.leb(a), j(sym(same), λ x _ => x.IsTrue(), trivial));
     a.le_antisym(b, a.leb_sound(b, both.left), b.leb_sound(a, both.right))
 }
+
+priv theorem bv_complement_repeat(m: Nat): (b: Bool) → BitVec::repeat_bit(b, n := m).complement() = BitVec::repeat_bit(!b, n := m) {
+    match m {
+        Zero => λ _ => refl,
+        Succ(k, ih) => λ b => cong_fn<BitVec(k), BitVec(k + 1)>(λ t => t.cons_bit(!b), ih(b)),
+    }
+}
+
+priv theorem bv_complement_concat(n: Nat): (m: Nat) → (lo: BitVec(n)) → (hi: BitVec(m)) →
+    (lo.concat(hi)).complement() = (lo.complement()).concat(hi.complement()) {
+    match n {
+        Zero => λ m _ hi => refl,
+        Succ(k, ih) => λ m lo hi => cong_fn<BitVec(m + k), BitVec(m + k + 1)>(λ t => t.cons_bit(!lo.head_bit()), ih(m, lo.tail_bits(), hi)),
+    }
+}
+
+priv theorem nat_of_bit_add_not(b: Bool): Nat::of_bit(b) + Nat::of_bit(!b) = 1 {
+    match b { False => refl, True => refl }
+}
+
+priv theorem bv_toNat_add_complement_step(b: Bool, x, y, p: Nat, ih: x + y + 1 = p):
+    (Nat::of_bit(b) + x.twice()) + (Nat::of_bit(!b) + y.twice()) + 1 = p * 2 {
+    let a = Nat::of_bit(b);
+    let c = Nat::of_bit(!b);
+    let e1: ((a + x.twice()) + (c + y.twice()) = (a + c) + (x.twice() + y.twice())) =
+        trans(Nat::add_assoc(a, x.twice(), c + y.twice()),
+            trans(cong_fn<Nat, Nat>(λ z => a + z,
+                    trans(sym(Nat::add_assoc(x.twice(), c, y.twice())),
+                        trans(cong_fn<Nat, Nat>(λ z => z + y.twice(), Nat::add_comm(x.twice(), c)),
+                            Nat::add_assoc(c, x.twice(), y.twice())))),
+                sym(Nat::add_assoc(a, c, x.twice() + y.twice()))));
+    let e2: ((a + c) + (x.twice() + y.twice()) + 1 = (x + y + 1).twice()) =
+        trans(cong_fn<Nat, Nat>(λ z => z + (x.twice() + y.twice()) + 1, nat_of_bit_add_not(b)),
+            trans(cong_fn<Nat, Nat>(λ z => (1 + z) + 1, sym(Nat::twice_add(x, y))),
+                trans(Nat::add_comm(1 + (x + y).twice(), 1),
+                    trans(sym(Nat::add_assoc(1, 1, (x + y).twice())),
+                        trans(Nat::add_comm(2, (x + y).twice()), sym(Nat::twice_add(x + y, 1)))))));
+    trans(cong_fn<Nat, Nat>(λ z => z + 1, e1),
+        trans(e2,
+            trans(cong_fn<Nat, Nat>(λ z => z.twice(), ih),
+                trans(p.twice_add_self(), sym(p.mul_two())))))
+}
+
+priv theorem bv_toNat_add_complement(n: Nat): (x: BitVec(n)) → x.toNat() + x.complement().toNat() + 1 = Nat::pow(2, n) {
+    match n {
+        Zero => λ _ => refl,
+        Succ(k, ih) => λ x => bv_toNat_add_complement_step(x.head_bit(), (x.tail_bits()).toNat(), (x.tail_bits()).complement().toNat(), Nat::pow(2, k), ih(x.tail_bits())),
+    }
+}
+
+priv theorem bv_sign_extend_set_add_complement(w, extra: Nat, x: BitVec(w + 1), set: x.sign_bit() = True):
+    (x.sign_extend(extra)).toNat() + x.complement().toNat() + 1 = Nat::pow(2, extra + (w + 1)) {
+    let ext = x.sign_extend(extra);
+    let comp_eq: (ext.complement() = (x.complement()).concat(BitVec::zero(n := extra))) =
+        j(sym(set), λ b _ => (x.concat(BitVec::repeat_bit(b, n := extra))).complement() = (x.complement()).concat(BitVec::zero(n := extra)),
+            trans(bv_complement_concat(w + 1, extra, x, BitVec::repeat_bit(True, n := extra)),
+                cong_fn<BitVec(extra), BitVec(extra + (w + 1))>(λ hi => (x.complement()).concat(hi), bv_complement_repeat(extra, True))));
+    let comp_nat: (ext.complement().toNat() = x.complement().toNat()) =
+        trans(cong_fn<BitVec(extra + (w + 1)), Nat>(λ v => v.toNat(), comp_eq), BitVec::concat_zero_toNat(w + 1, extra, x.complement()));
+    trans(cong_fn<Nat, Nat>(λ v => ext.toNat() + v + 1, sym(comp_nat)), bv_toNat_add_complement(extra + (w + 1), ext))
+}
+
+priv theorem check_back_eq(end, to, ext, comp, p: Nat,
+    h_end: end = to + comp + 1,
+    h_sum: ext + comp + 1 = p): end + ext = to + p {
+    trans(cong_fn<Nat, Nat>(λ z => z + ext, h_end),
+        trans(Nat::add_assoc(to, comp + 1, ext),
+            cong_fn<Nat, Nat>(λ z => to + z,
+                trans(Nat::add_comm(comp + 1, ext),
+                    trans(sym(Nat::add_assoc(ext, comp, 1)), h_sum)))))
+}
+
+fn near_check_forward(from, size: Nat, displacement: BitVec(32), to: Nat) → Bool {
+    !displacement.sign_bit() && asm_same(from + size + displacement.toNat(), to)
+}
+fn near_check_back(from, size: Nat, displacement: BitVec(32), to: Nat) → Bool {
+    displacement.sign_bit() && asm_same(from + size, to + displacement.complement().toNat() + 1)
+}
 theorem asm_lands_forward(from, size: Nat, displacement: BitVec(32), to: Nat,
-    same: asm_same(from + size + displacement.sign_extend(32).toNat(), to) = True): JumpsForward(from, size, displacement, to) {
-    asm_same_eq(from + size + displacement.sign_extend(32).toNat(), to, same)
+    same: near_check_forward(from, size, displacement, to) = True): JumpsForward(from, size, displacement, to) {
+    let both = (!displacement.sign_bit()).is_true_and(asm_same(from + size + displacement.toNat(), to), j(sym(same), λ x _ => x.IsTrue(), trivial));
+    let clear: (displacement.sign_bit() = False) = match b: displacement.sign_bit() as λ x => (!x).IsTrue() → x = False {
+        False => λ _ => refl,
+        True => λ no => false_elim(no),
+    }(both.left);
+    let eq_nat = asm_same_eq(from + size + displacement.toNat(), to, eq_true_of_is_true(asm_same(from + size + displacement.toNat(), to), both.right));
+    trans(cong_fn<Nat, Nat>(λ v => from + size + v, BitVec::sign_extend_clear_toNat(31, 32, displacement, clear)), eq_nat)
 }
 theorem asm_lands_back(from, size: Nat, displacement: BitVec(32), to: Nat,
-    same: asm_same(from + size + displacement.sign_extend(32).toNat(), to + Nat::pow(2, 64)) = True): JumpsBack(from, size, displacement, to) {
-    asm_same_eq(from + size + displacement.sign_extend(32).toNat(), to + Nat::pow(2, 64), same)
+    same: near_check_back(from, size, displacement, to) = True): JumpsBack(from, size, displacement, to) {
+    let both = displacement.sign_bit().is_true_and(asm_same(from + size, to + displacement.complement().toNat() + 1), j(sym(same), λ x _ => x.IsTrue(), trivial));
+    let set: (displacement.sign_bit() = True) = eq_true_of_is_true(displacement.sign_bit(), both.left);
+    let eq_nat = asm_same_eq(from + size, to + displacement.complement().toNat() + 1,
+        eq_true_of_is_true(asm_same(from + size, to + displacement.complement().toNat() + 1), both.right));
+    check_back_eq(from + size, to, displacement.sign_extend(32).toNat(), displacement.complement().toNat(), Nat::pow(2, 64),
+        eq_nat, bv_sign_extend_set_add_complement(31, 32, displacement, set))
 }
 theorem jumps_forward(origin: BitVec(64), from, size: Nat, displacement: BitVec(32), to: Nat, lands: JumpsForward(from, size, displacement, to)):
     near_branch_target(next_rip(origin, from), size, displacement) = next_rip(origin, to) {
@@ -179,20 +269,37 @@ theorem jumps_back(origin: BitVec(64), from, size: Nat, displacement: BitVec(32)
 // and its landing, ahead or behind. A distance past a byte's signed range
 // reads as another one, so the landing check is what refuses a short jump
 // too far from its target.
-fn short_rel(end, to: Nat) → BitVec(8) { BitVec::ofNat((Nat::pow(2, 8) + to) - end) }
+fn short_rel(end, to: Nat) → BitVec(8) { BitVec::ofNat(to).sub(BitVec::ofNat(end)) }
 fn ShortForward(from: Nat, displacement: BitVec(8), to: Nat) → Type {
     from + 2 + displacement.sign_extend(56).toNat() = to
 }
 fn ShortBack(from: Nat, displacement: BitVec(8), to: Nat) → Type {
     from + 2 + displacement.sign_extend(56).toNat() = to + Nat::pow(2, 64)
 }
+fn short_check_forward(from: Nat, displacement: BitVec(8), to: Nat) → Bool {
+    !displacement.sign_bit() && asm_same(from + 2 + displacement.toNat(), to)
+}
+fn short_check_back(from: Nat, displacement: BitVec(8), to: Nat) → Bool {
+    displacement.sign_bit() && asm_same(from + 2, to + displacement.complement().toNat() + 1)
+}
 theorem short_lands_forward(from: Nat, displacement: BitVec(8), to: Nat,
-    same: asm_same(from + 2 + displacement.sign_extend(56).toNat(), to) = True): ShortForward(from, displacement, to) {
-    asm_same_eq(from + 2 + displacement.sign_extend(56).toNat(), to, same)
+    same: short_check_forward(from, displacement, to) = True): ShortForward(from, displacement, to) {
+    let both = (!displacement.sign_bit()).is_true_and(asm_same(from + 2 + displacement.toNat(), to), j(sym(same), λ x _ => x.IsTrue(), trivial));
+    let clear: (displacement.sign_bit() = False) = match b: displacement.sign_bit() as λ x => (!x).IsTrue() → x = False {
+        False => λ _ => refl,
+        True => λ no => false_elim(no),
+    }(both.left);
+    let eq_nat = asm_same_eq(from + 2 + displacement.toNat(), to, eq_true_of_is_true(asm_same(from + 2 + displacement.toNat(), to), both.right));
+    trans(cong_fn<Nat, Nat>(λ v => from + 2 + v, BitVec::sign_extend_clear_toNat(7, 56, displacement, clear)), eq_nat)
 }
 theorem short_lands_back(from: Nat, displacement: BitVec(8), to: Nat,
-    same: asm_same(from + 2 + displacement.sign_extend(56).toNat(), to + Nat::pow(2, 64)) = True): ShortBack(from, displacement, to) {
-    asm_same_eq(from + 2 + displacement.sign_extend(56).toNat(), to + Nat::pow(2, 64), same)
+    same: short_check_back(from, displacement, to) = True): ShortBack(from, displacement, to) {
+    let both = displacement.sign_bit().is_true_and(asm_same(from + 2, to + displacement.complement().toNat() + 1), j(sym(same), λ x _ => x.IsTrue(), trivial));
+    let set: (displacement.sign_bit() = True) = eq_true_of_is_true(displacement.sign_bit(), both.left);
+    let eq_nat = asm_same_eq(from + 2, to + displacement.complement().toNat() + 1,
+        eq_true_of_is_true(asm_same(from + 2, to + displacement.complement().toNat() + 1), both.right));
+    check_back_eq(from + 2, to, displacement.sign_extend(56).toNat(), displacement.complement().toNat(), Nat::pow(2, 64),
+        eq_nat, bv_sign_extend_set_add_complement(7, 56, displacement, set))
 }
 theorem short_jumps_forward(origin: BitVec(64), from: Nat, displacement: BitVec(8), to: Nat, lands: ShortForward(from, displacement, to)):
     short_branch_target(next_rip(origin, from), displacement) = next_rip(origin, to) {

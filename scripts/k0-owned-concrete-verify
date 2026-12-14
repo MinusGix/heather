@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Compile concrete `owned fn` programs (`dropin::memchr8` to System V `.s`,
+# `kernels::ident_end` to a runnable static Linux x86-64 ELF64), live-run the
+# ELF binary, export both concrete machine-code certificates (`end_to_end`,
+# `bytes`, `code_bytes`, `runs`, `tracks`) to `.k0`, and independently replay
+# them in BOTH Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`, `--max-level 3`).
+# Run from any directory. Requires the Rust build toolchain and Lean 4 (lake).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ulimit -c 0
+ulimit -S -t 86400
+RUST_JOBS="${RUST_JOBS:-4}"
+LEAN_JOBS="${LEAN_JOBS:-3}"
+export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-$LEAN_JOBS}"
+
+cargo build --release --locked --bin heather --bin k0_check
+(cd crates/core-kernel/lean && lake build k0_lean)
+bin="${CARGO_TARGET_DIR:-target}/release"
+export K0_CHECK_BIN="$bin/k0_check"
+export K0_LEAN_BIN=crates/core-kernel/lean/.lake/build/bin/k0_lean
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+# 1. Drop-in System V assembly: `examples/owned-native/dropin.hthr::memchr8`
+"$bin/heather" native owned --no-daemon --kernel-workers "$RUST_JOBS" \
+  --limits dev,memory=16G,cpu=600 --cache --accept-stale-images \
+  --stack 16384 --asm "$out/memchr8.s" \
+  examples/owned-native/dropin.hthr memchr8
+
+# 2. Live static Linux x86-64 ELF64: `examples/owned-native/kernels.hthr::ident_end`
+"$bin/heather" native owned --no-daemon --kernel-workers "$RUST_JOBS" \
+  --limits dev,memory=16G,cpu=600 --cache --accept-stale-images \
+  --stack 16384 --elf "$out/ident_end" \
+  --arg 'str:foo bar' --arg 7 --arg 0 \
+  examples/owned-native/kernels.hthr ident_end
+
+set +e
+"$out/ident_end"
+elf_rc=$?
+set -e
+if [[ "$elf_rc" -ne 3 ]]; then
+  echo "expected ident_end(\"foo bar\", 7, 0) to exit 3, got $elf_rc" >&2
+  exit 1
+fi
+echo "LIVE ELF OK: ident_end(\"foo bar\", 7, 0) exited $elf_rc" >&2
+
+verify_cert() {
+  local mod="$1" prefix="$2" cert_src="$3" cert_k0="$4"
+  local roots=(
+    "${mod}::${prefix}_end_to_end"
+    "${mod}::${prefix}_bytes"
+    "${mod}::${prefix}_code_bytes"
+    "${mod}::${prefix}_runs"
+    "${mod}::${prefix}_tracks"
+  )
+  local args=()
+  for name in "${roots[@]}"; do args+=(--root "$name"); done
+  "$bin/heather" export k0 --limits dev,memory=16G,cpu=600 --cache \
+    -L lib/std -L lib -L examples/owned-native -L "$out" \
+    "${args[@]}" -o "$cert_k0" "$cert_src"
+  for name in "${roots[@]}"; do
+    awk -v name="$name" '$1 == "d" && $2 == name { n++ } END { exit n != 1 }' "$cert_k0" ||
+      { echo "expected one declaration named $name" >&2; exit 1; }
+  done
+  sha256sum "$cert_k0"
+  (
+    ulimit -v 12582912
+    ulimit -s 131072
+    echo "Replaying $(grep -c '^d ' "$cert_k0") declarations ($mod) with Rust and Lean" >&2
+    scripts/k0-crosscheck --max-level 3 --rust-fuel 15000000 --rust-subst-limit 32000000 \
+      --rust-parallel --rust-jobs "$RUST_JOBS" --rust-progress --rust-print-slow 10 \
+      --rust-print-roots 5 \
+      --lean-parallel --lean-jobs "$LEAN_JOBS" --lean-progress --lean-print-slow 10 \
+      --lean-fuel 30000000 "$cert_k0"
+  )
+}
+
+verify_cert memchr8_certificate dropin_memchr8 "$out/memchr8_certificate.hthr" "$out/memchr8.k0"
+verify_cert ident_end_certificate kernels_ident_end "$out/ident_end_certificate.hthr" "$out/ident_end.k0"

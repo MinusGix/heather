@@ -212,17 +212,17 @@ fn asm_short_of(labels: Nat → Nat, here: Nat, item: Asm) → BitVec(8) {
 }
 // A short jump item's landing, ahead or behind, as `asm_item_lands`.
 fn asm_short_lands(labels: Nat → Nat, here: Nat, item: Asm, to: Nat) → Bool {
-    asm_same(here + 2 + asm_short_of(labels, here, item).sign_extend(56).toNat(), to)
+    short_check_forward(here, asm_short_of(labels, here, item), to)
 }
 fn asm_short_lands_back(labels: Nat → Nat, here: Nat, item: Asm, to: Nat) → Bool {
-    asm_same(here + 2 + asm_short_of(labels, here, item).sign_extend(56).toNat(), to + Nat::pow(2, 64))
+    short_check_back(here, asm_short_of(labels, here, item), to)
 }
 fn asm_jump(labels: Nat → Nat, l: Prog) → BitVec(32) { match l { Start => BitVec::ofNat(0), At(before, _, item) => asm_jump_of(labels, prog_len(before), item) } }
 
 // A jump item's own landing, its offset evaluated once (`here` is shared
 // by the jump's start and its displacement).
 fn asm_item_lands(labels: Nat → Nat, here, size: Nat, item: Asm, to: Nat) → Bool {
-    asm_same(here + size + asm_jump_of(labels, here, item).sign_extend(32).toNat(), to)
+    near_check_forward(here, size, asm_jump_of(labels, here, item), to)
 }
 fn asm_lands(labels: Nat → Nat, l: Prog, size, to: Nat) → Bool {
     match l { Start => False, At(before, _, item) => asm_item_lands(labels, prog_len(before), size, item, to) }
@@ -231,11 +231,11 @@ theorem asm_jump_lands(labels: Nat → Nat, l: Prog, size, to: Nat, same: asm_la
     JumpsForward(asm_at(l), size, asm_jump(labels, l), to) {
     match l {
         Start => absurd_of(same, λ (e: bool::False = bool::True) => j(e, λ x _ => x.IsTrue() → logic::False, λ u => u)(trivial)),
-        At(before, _, item) => asm_same_eq(prog_len(before) + size + asm_jump_of(labels, prog_len(before), item).sign_extend(32).toNat(), to, same),
+        At(before, _, item) => asm_lands_forward(prog_len(before), size, asm_jump_of(labels, prog_len(before), item), to, same),
     }
 }
 fn asm_item_lands_back(labels: Nat → Nat, here, size: Nat, item: Asm, to: Nat) → Bool {
-    asm_same(here + size + asm_jump_of(labels, here, item).sign_extend(32).toNat(), to + Nat::pow(2, 64))
+    near_check_back(here, size, asm_jump_of(labels, here, item), to)
 }
 fn asm_lands_back_to(labels: Nat → Nat, l: Prog, size, to: Nat) → Bool {
     match l { Start => False, At(before, _, item) => asm_item_lands_back(labels, prog_len(before), size, item, to) }
@@ -244,7 +244,7 @@ theorem asm_jump_lands_back(labels: Nat → Nat, l: Prog, size, to: Nat, same: a
     JumpsBack(asm_at(l), size, asm_jump(labels, l), to) {
     match l {
         Start => absurd_of(same, λ (e: bool::False = bool::True) => j(e, λ x _ => x.IsTrue() → logic::False, λ u => u)(trivial)),
-        At(before, _, item) => asm_same_eq(prog_len(before) + size + asm_jump_of(labels, prog_len(before), item).sign_extend(32).toNat(), to + Nat::pow(2, 64), same),
+        At(before, _, item) => asm_lands_back(prog_len(before), size, asm_jump_of(labels, prog_len(before), item), to, same),
     }
 }
 
