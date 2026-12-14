@@ -66,3 +66,8 @@ lib/native/data/poly_data_native.hthr	poly_segtree_i64_query
 lib/native/data/poly_data_native.hthr	poly_eytz_lb_u64
 lib/native/data/poly_data_native.hthr	poly_eytz_lb_u32
 lib/native/data/poly_data_native.hthr	poly_eytz_lb_i64
+lib/native/data/poly_containers_native.hthr	poly_slot_read_u8_u64
+lib/native/data/poly_containers_native.hthr	poly_slot_add_i64
+lib/native/data/poly_containers_native.hthr	poly_ring_push_u64
+lib/native/data/poly_containers_native.hthr	poly_ring_push_i64
+lib/native/data/poly_containers_native.hthr	poly_opt_first_nz64

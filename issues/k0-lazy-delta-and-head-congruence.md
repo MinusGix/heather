@@ -1,11 +1,11 @@
 ---
 title: K0 lazy-delta and syntactic head-congruence before full WHNF (Rust + Lean parity)
-status: open
+status: closed
 labels: [kernel,perf,metatheory]
 area: kernel
 milestone: [none]
 created: 2026-12-10
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 Follow-up to [[core-kernel-bootstrap]] after closing Horizon 1 (`a6f8b0549`).
@@ -28,3 +28,4 @@ In `crates/core-kernel/src/conv.rs` and `crates/core-kernel/lean/CoreKernel/Chec
 
 - 2026-12-12: Implemented head comparison and lazy unfolding in Rust and Lean. Both checkers agreed at level 3 on the batched beta proof (318), algorithm (613) and ELF bridge (1,554). The Lean soundness and consistency audit reported only propext, Classical.choice and Quot.sound. With a 32M substitution visit cap per declaration, Rust completed the older 4,065-declaration certificate with 3,831 verified, 12 fuel skips, 222 dependency skips and no rejections. Full parity on the large certificate remains open.
 - 2026-12-12: Full K0.5 parity now passes. Rust and Lean verified all 4,721 declarations from scripts/k0-5-verify at level 3, with identical indices and names, no axioms and no skips. Before function and pair eta, both checkers expose blocked eliminations first. Keeping the original order for other types preserves k05_lbl4_eq. Rust passed with 10M steps and a 128M substitution limit. Lean checkEnvParallel_eq proves the parallel and serial reports equal. The native self-check is tracked in [[k0-5-whnf-conv-cache-and-fuel]].
+- 2026-12-14: Closed — lazy delta, head congruence, and pure arena-backed `FastCheck` parity are complete and strictly verified across the 9,006-decl unconditional K0.5 + `_start` closure (`scripts/k0-5-verify`), the 6,507-decl `bytes_level` closure (`scripts/k0-bytes-level-verify`), and the 14,808-decl full `owned_optimized` closure (`scripts/k0-owned-optimized-verify`: 31.4s Rust / 1m25.5s Lean `--parallel --jobs 4`, `diff = 0`, 0 axioms, 0 skips, 0 rejections, commit `3ab693b6e`).

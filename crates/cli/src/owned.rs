@@ -1008,19 +1008,28 @@ fn visible<'a>(params: &'a [Param], stack: &[u64]) -> &'a [Param] { &params[..pa
 
 /// Format the optional `# abi:` overlay line from `<function>::abi` tags
 /// (`[tag, aux]` per visible parameter and result word: `0` unsigned,
-/// `1` signed `SInt`, `2` niche-packed `Option` at `aux`).
+/// `1` signed `SInt`, `2` niche-packed `Option` at `aux`, or
+/// `[3, k, tag_0, aux_0, ...]` for a record parameter with `k` fields when at
+/// least one field is signed or niche-packed).
 fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> Option<String> {
-    if abi.is_empty() || abi.len() != 2 * (params.len() + results.len()) {
+    if abi.is_empty() {
         return None;
     }
+    let mut pos = 0usize;
+    let take_pair = |pos: &mut usize| -> Option<(u64, u64)> {
+        let tag = *abi.get(*pos)?;
+        let aux = *abi.get(*pos + 1)?;
+        *pos += 2;
+        Some((tag, aux))
+    };
     let fmt_word = |bytes: u8, tag: u64, aux: u64| match tag {
         1 => format!("i{}", 8 * bytes as u32),
         2 => format!("Option<u{}, niche={aux}>", 8 * bytes as u32),
         _ => format!("u{}", 8 * bytes as u32),
     };
     let mut ps = Vec::with_capacity(params.len());
-    for (i, p) in params.iter().enumerate() {
-        let (tag, aux) = (abi[2 * i], abi[2 * i + 1]);
+    for p in params {
+        let (tag, aux) = take_pair(&mut pos)?;
         let s = match &p.layout {
             image::Layout::Word(b) => fmt_word(*b, tag, aux),
             image::Layout::Seq(e) => {
@@ -1032,7 +1041,21 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
                 }
             }
             image::Layout::Record(fs) => {
-                let fields: Vec<String> = fs.iter().map(|b| format!("u{}", 8 * *b as u32)).collect();
+                let fields: Vec<String> = match tag {
+                    0 => fs.iter().map(|b| format!("u{}", 8 * *b as u32)).collect(),
+                    3 => {
+                        if aux as usize != fs.len() {
+                            return None;
+                        }
+                        let mut out = Vec::with_capacity(fs.len());
+                        for &b in fs {
+                            let (ftag, faux) = take_pair(&mut pos)?;
+                            out.push(fmt_word(b, ftag, faux));
+                        }
+                        out
+                    }
+                    _ => return None,
+                };
                 let body = format!("{{{}}}", fields.join(", "));
                 match p.mode {
                     image::Mode::Read => format!("&{body}"),
@@ -1044,13 +1067,15 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
         ps.push(s);
     }
     let mut rs = Vec::with_capacity(results.len());
-    for (j, r) in results.iter().enumerate() {
-        let idx = params.len() + j;
-        let (tag, aux) = (abi[2 * idx], abi[2 * idx + 1]);
+    for r in results {
+        let (tag, aux) = take_pair(&mut pos)?;
         match r {
             image::Layout::Word(b) => rs.push(fmt_word(*b, tag, aux)),
             _ => return None,
         }
+    }
+    if pos != abi.len() {
+        return None;
     }
     let ret = match rs.len() {
         0 => String::new(),
@@ -1318,6 +1343,21 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// `arena`: the arena's code (`ArenaCode`'s bump word and end, from
 /// `--arena`); `allocates`: the function allocates, so it is lowered and
 /// certified at it.
+/// Render a 64-bit word as a Heather `BitVec(64)` term without large unary
+/// `Nat` literals (so pure unary `K0` evaluates it in ~100 steps rather than
+/// `v` steps).
+fn u64_bv_expr(v: u64) -> String {
+    if v < 256 {
+        return format!("BitVec::ofNat({v})");
+    }
+    let b = v.to_le_bytes();
+    let mut s = format!("@bitvec::BitVec::ofNat(8, {})", b[7]);
+    for &byte in b[..7].iter().rev() {
+        s = format!("(@bitvec::BitVec::ofNat(8, {byte})).concat({s})");
+    }
+    s
+}
+
 struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, pres: Option<String>,
     plans: Option<String>, optimize: bool, arena: (u64, u64), allocates: bool, certify: bool }
 
@@ -1358,6 +1398,8 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
         let mut text = format!("import {};\n", self.root);
         for module in IMPORTS.iter().chain(&["function_ir_replay", "x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) { text.push_str(&format!("import {module};\n")); }
         let Defs { schema, program, budget, arena: (head, end), .. } = self;
+        let head_bv = u64_bv_expr(*head);
+        let end_bv = u64_bv_expr(*end);
         let merge = if self.optimize { "True" } else { "False" };
         let need_cert = if self.certify { "True" } else { "False" };
         let plans_from_r = match &self.plans {
@@ -1365,7 +1407,7 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
             None => format!("owned_plans::owned_plans(r_opt, {merge})"),
         };
         text.push_str(&format!("\n\
-fn oc_arena() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}\n\
+fn oc_arena() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}\n\
 fn oc_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
 fn oc_fs() → List<body::Func> {{ {program} }}\n\
 fn oc_budget() → Nat {{ {budget} }}\n\
@@ -2073,6 +2115,8 @@ impl Defs<'_> {
         for module in IMPORTS.iter().chain(CERT_IMPORTS).chain(&["bytes_level_alloc"]) { text.push_str(&format!("import {module};\n")); }
         let (schema, program) = (&self.schema, &self.program);
         let plans = self.plans_def(p);
+        let head_bv = u64_bv_expr(*head);
+        let end_bv = u64_bv_expr(*end);
         text.push_str(&format!(r#"
 fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}
 fn {p}_fs() → List<body::Func> {{ {program} }}
@@ -2080,7 +2124,7 @@ fn {p}_r() → bytes_level::Program {{ owned::place_program({p}_ds(), {p}_fs()).
 {plans}fn {p}_q() → bytes_level::Program {{ owned_plans::placed_replayed(Some({p}_r()), {p}_merge(), {p}_plans()).unwrap_or(bytes_level::Program(Nil)) }}
 fn {p}_ps() → List<function_ir_lower::Place> {{ [{places}] }}
 fn {p}_budget() → Nat {{ {budget} }}
-fn {p}_code() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}
+fn {p}_code() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}
 fn {p}_started() → Started {{ {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}
 
 theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_r()) {{ refl }}
@@ -2520,6 +2564,15 @@ mod tests {
         assert_eq!(
             format_abi_line(&params, &results, &[1, 0, 1, 0, 2, 0xffff_ffff, 1, 0, 2, 0]).as_deref(),
             Some("(&[i64], i64, Option<u32, niche=4294967295>) -> (i64, Option<u64, niche=0>)")
+        );
+        // Record with typed fields (`tag = 3, count = 2, [0, 0, 1, 0]`): `&mut {u64, i64}`.
+        let rec_params = vec![
+            Param { name: "s".into(), layout: image::Layout::Record(vec![8, 8]), mode: image::Mode::Write },
+            Param { name: "delta".into(), layout: image::Layout::Word(8), mode: image::Mode::Take },
+        ];
+        assert_eq!(
+            format_abi_line(&rec_params, &[image::Layout::Word(8)], &[3, 2, 0, 0, 1, 0, 1, 0, 1, 0]).as_deref(),
+            Some("(&mut {u64, i64}, i64) -> i64")
         );
     }
 }

@@ -815,7 +815,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let count = items.len();
     let offsets = labels::offsets(&lens);
     if offsets[count] as usize != program_len || bytes.len() < program_len { return Err(bad("lengths")); }
-    let pieces = verified::cut_pieces(&lens, verified::PIECE);
+    let pieces = verified::cut_pieces_capped(&lens, verified::PIECE, 16);
     let mut cuts: BTreeSet<usize> = ends.iter().copied().collect();
     cuts.insert(emitted);
     cuts.insert(count);

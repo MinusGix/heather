@@ -14,7 +14,7 @@ Heather now has **two distinct verification worlds** that have not yet been full
 1. **The Production Heather Stack (`Ψ` + `bytes_level` + `tactic/` + `lift-obj`)**
    - Full 4-layer DeLaM kernel (`crates/kernel/src/`, **43.3k LOC** Rust) with modal code recursion, `Wf`/`IWf`/`M` inductives and codata, `sEq`/`Squash`, and heavy operational accelerations.
    - Optimizing verified native pipeline (`owned fn` → `placement` → `bytes_level` + proved plan-replayer → x86-64/ELF/SysV `.s`), dynamic arena allocation (`Fresh` + `EndToEndArena`), verified data structures (`SparseSet`, `SwissTable`), drop-in `.o` equivalence (`lift-obj`, `audit-obj`, `x86_64_walk`), and reflected tactics (`bv_decide`, `blackboard`).
-   - **Trust status:** Zero-axiom inside Heather's own 43.3k-LOC Rust kernel `Ψ`; the **full optimizing `owned fn` native compiler stack** — both the `bytes_level` backend (`bytes_level_{whole,arena,replay,start}`, **6,507/6,507**, 13.2s Lean) and the complete `owned_optimized` frontend + borrow checker + placement + optimizer + arena + x86-64 stack (`owned_end_to_end_replayed`, `owned_end_to_end_arena`, and staged replay combinators, **14,808/14,808**, **31.4s** Rust `--parallel --jobs 4`, **1m25.5s** Lean `--jobs 4`, max subst `19.9M`, warm `export k0 --cache` **47.0s** via `export_proofs`-preserving `DeclRecordCache`) — is now **independently verified** by both Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections). Modal/codata modules (`ForeverN`) and concrete drop-in `.o` certificates remain next.
+   - **Trust status:** Zero-axiom inside Heather's own 43.3k-LOC Rust kernel `Ψ`; the **full optimizing `owned fn` native compiler stack** — the `bytes_level` backend (`bytes_level_{whole,arena,replay,start}`, **6,507/6,507**, 13.2s Lean), the complete `owned_optimized` frontend + borrow checker + placement + optimizer + arena + x86-64 stack (`owned_end_to_end_replayed`, `owned_end_to_end_arena`, and staged replay combinators, **14,808/14,808**, **31.4s** Rust `--parallel --jobs 4`, **1m25.5s** Lean `--jobs 4`, max subst `19.9M`, warm `export k0 --cache` **47.0s** via `export_proofs`-preserving `DeclRecordCache`), AND **concrete compiled machine-code certificates** (`scripts/k0-owned-concrete-verify`: System V drop-in `dropin::memchr8` **15,250/15,250**, Rust 36.3s / Lean 1m32.7s; live static Linux ELF64 `kernels::ident_end` **15,397/15,397**, Rust 37.5s / Lean 1m33.8s, exiting `3` on `"foo bar"`) — is now **independently verified** by both Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections). Large-immediate (`>= 2^28`) `function_ir` constants (`crc32`, `sort_u64` `-1`), 64-bit `bv_omega` specs, unstaged `arena_certificate` (`echo_fresh`), and modal/codata modules (`ForeverN`) remain next.
 
 2. **The Minimal Bootstrap & Independent-Trust Stack (`K0` + Lean 4 + `C0`/`c0_high` + `K0.5`)**
    - **Independent tiny checker `K0`** (`crates/core-kernel`, **3.7k LOC** `#![forbid(unsafe_code)]`, zero runtime deps) and an independent **Lean 4 twin `k0_lean`** (`crates/core-kernel/lean`, **1.6k LOC** executable checker + **44.0k LOC** machine-checked metatheory, zero `sorry`, zero Mathlib, zero custom axioms) proving unconditional soundness (`checkEnv_sound`) and bounded-universe logical consistency (`Consistency.lean`, `ZFSet.{4}`).
@@ -38,21 +38,21 @@ Rust `k0_check` and pure kernel-verified Lean 4 `k0_lean` (`FastCheck`, 8 thread
 Run [`scripts/k0-5-verify`](../../scripts/k0-5-verify) with the Rust toolchain
 and the repository’s pinned Lean toolchain. It builds the exporter and both
 checkers, exports the shared certificate and compares their reports. Even
-a skip caused solely by a dependency fails the run. Allow time for a long
-CPU-bound job. The full Lean replay took about 32 minutes on this machine.
+a skip caused solely by a dependency fails the run. With arena-backed
+`FastCheck` (`--parallel --jobs 4`), the full 9,006-declaration Lean replay
+takes ~2m20s on this machine (down from ~32m under `--legacy` tree-walking).
 
-Rust meters substitution visits separately from reduction steps. A repeat
-on the same bytes passed with 10 million steps and 128 million substitution
-visits per declaration, the settings now in the script. The largest observed
-substitution count was 115,681,400 in `hstep_whnf_iter`. The default cap for
-other Rust runs remains 32 million.
+Rust meters substitution visits separately from reduction steps. The 9-root
+K0.5 replay uses 10 million steps and 128 million substitution visits per
+declaration (peak observed: `115,681,400` in `hstep_whnf_iter`). The default
+cap for other Rust runs (including `scripts/k0-owned-optimized-verify`, peak
+`19.9M`) is 32 million.
 
-Lean walks shared terms as trees. The script allows three billion steps
-per declaration and uses the [parallel checker](../../crates/core-kernel/lean/CoreKernel/Parallel.lean).
-Each job runs the ordinary declaration check against the proposed prefix.
-If a job fails, the checker discards speculative results after it and resumes
-serially from the actual result. `checkEnvParallel_eq` proves equality to
-the serial report, including for invalid input.
+`k0_lean` defaults to `FastCheck` with [bounded parallel replay](../../crates/core-kernel/lean/CoreKernel/FastParallel.lean)
+(`checkEnvFast_of_all_verified` proves parallel acceptance implies serial
+`checkEnvFast` acceptance, which composes with `checkEnvFast_sound` and
+`checkEnvFast_le3_consistent`); `--legacy` retains tree-walking `Check.lean`
+and `checkEnvParallel_eq`.
 
 Read the [ELF proofs](../../lib/c0/k0_5_elf_sound.hthr) as separate claims.
 
@@ -64,13 +64,17 @@ Read the [ELF proofs](../../lib/c0/k0_5_elf_sound.hthr) as separate claims.
 | `k0_5_parse_machine_sound`, `k0_5_arena_machine_sound` | The parser and arena routines satisfy their individual machine-code contracts. |
 | `mem_arena_match_to_raw`, `mem_decls_match_to_decls_in` | The memory representations used at stage boundaries agree under the stated hypotheses. |
 
-These roots do not compose the Linux `_start` read loop, calls, output and
-exit into a single theorem about stdin. Running the emitted ELF on its own
-certificate is a separate experiment. The Lean axiom audit of
-`checkEnvParallel_eq`, `checkEnv_sound` and `checkEnv_le3_consistent` on 2026-12-12 listed
-`propext`, `Classical.choice` and `Quot.sound` only. Zero Heather axioms
-means that every exported declaration has a checked body. Theorems may
-still have explicit premises.
+`k0_5_start_strict_sound` and `k0_5_start_strict_sound_le3` compose the full
+Linux `_start` read loop, parser, arena validation, mode-4 checker, output
+write, and exit into single end-to-end theorems over `stdin` (`LinuxRun`),
+modulo the explicit `hdom` input-domain hypothesis on parsed nodes/decls.
+Running the emitted ELF on its own certificate is a separate native self-check
+([`issues/k0-5-whnf-conv-cache-and-fuel.md`](../../issues/k0-5-whnf-conv-cache-and-fuel.md)).
+The Lean axiom audit of `checkEnvFast_sound`, `checkEnvFast_le3_consistent`,
+and `checkEnvFast_of_all_verified` on 2026-12-14 listed `propext`,
+`Classical.choice`, and `Quot.sound` only. Zero Heather axioms means that every
+exported declaration has a checked body. Theorems may still have explicit
+premises.
 
 ### Trust-Level Snapshot Across Areas
 
@@ -83,7 +87,7 @@ still have explicit premises.
 | **K0.5 ELF** | `lib/c0/k0_*.hthr` | 178 KB ELF | Parser, arena, checker and exit contracts | [Replay scope](#independent-replay-of-k05) | Instantiate the metatheory interface and connect the full Linux driver trace |
 | **Full Heather Kernel `Ψ`** | `crates/kernel/src/` | 43.3k | `lib/kernel_model/` models slices of semantics; runtime self-checks | Human audit + Rust tests | No machine-checked soundness proof for the 43.3k-LOC Rust implementation or full DeLaM metatheory |
 | **x86-64 & Linux Model** | `lib/std/arch/x86_64/`, `lib/std/os/linux/` | 21.2k+ | 120+ x86-64 encodings tested vs GNU `as` + live CPU; `Site::Returns`/`Finishes`; ELF64 header | Heather `Ψ` (subset in `K0` + Lean 4) | Physical ISA/kernel boundary (inherent TCB), plus remaining GCC ISA forms (mem-ALU, `ADC`/`SBB`, SIMD) |
-| **Optimizing Native Stack (`bytes_level` + `owned_optimized`)** | `lib/native/bytes_level/`, `lib/lang/ownership/` | ~148k+ (with `lib/native/`) | Zero-axiom `EndToEnd`, `EndToEndArena`, `replay_with_sound`, `lower_started_runs`, `lower_started_arena_runs`, `owned_end_to_end_{replayed,arena}`, `SparseSet`/`SwissTable`, `lift-obj`/`audit-obj` | **`bytes_level` (`whole`+`arena`+`replay`+`start`): `6,507/6,507` (13.2s Lean); full `owned_optimized` (7 roots): `14,808/14,808` (31.4s Rust / 1m25.5s Lean `--jobs 4`, max subst `19.9M`, warm export 47.0s) — BOTH Rust `K0` + Lean 4 `k0_lean --max-level 3` (`diff = 0`, 0 axioms)** | Concrete compiled `owned fn` / drop-in `.o` certificates under `K0` + Lean 4; `M` codata only for `ForeverN` divergence proofs |
+| **Optimizing Native Stack (`bytes_level` + `owned_optimized` + Concrete Certs)** | `lib/native/bytes_level/`, `lib/lang/ownership/` | ~148k+ (with `lib/native/`) | Zero-axiom `EndToEnd`, `EndToEndArena`, `replay_with_sound`, `lower_started_runs`, `lower_started_arena_runs`, `owned_end_to_end_{replayed,arena}`, concrete compiled `memchr8` (`.s`) & `ident_end` (ELF64), `SparseSet`/`SwissTable`, `lift-obj`/`audit-obj` | **`bytes_level` (13 roots): `6,507/6,507` (13.2s Lean); `owned_optimized` (7 roots): `14,808/14,808` (31.4s Rust / 1m25.5s Lean); concrete compiled certs (`scripts/k0-owned-concrete-verify`): `dropin::memchr8` `15,250/15,250` (36.3s Rust / 1m32.7s Lean) + live ELF64 `kernels::ident_end` `15,397/15,397` (37.5s Rust / 1m33.8s Lean) — BOTH Rust `K0` + Lean 4 `k0_lean --max-level 3` (`diff = 0`, 0 axioms)** | Byte-concat/binary `BitVec` literals for `>= 2^28` `function_ir` constants (`crc32`, `sort_u64` `-1`) & 64-bit `bv_omega` under pure unary `K0`; staged `arena_certificate` (`echo_fresh`); `M` codata only for `ForeverN` divergence proofs |
 | **Tactics & Reflection** | `lib/std/tactic/`, `crates/elab/src/` | ~28k+ Heather | Untrusted by design (all proof terms checked by kernel); reflected `bool_taut`, `bv_decide`, `blackboard` | Kernel-checked outputs | Proof-term size / fuel scaling under `K0` (tactics that emit huge terms can exceed `K0` fuel) |
 
 ---
@@ -188,7 +192,7 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
    - *Verified Horizon 2 milestones (`scripts/k0-bytes-level-verify`, `scripts/k0-owned-optimized-verify`, `crates/core-kernel/tests/bytes_level_sweep.rs`, 2026-12-14):*
      - **ZERO `IWf` refusals, ZERO `ULam`/`UApp` refusals, ZERO modal DeLaM refusals, ZERO `PairAt`/`InlAt`/`InrAt` spelling refusals, ZERO `k0_check` rejections, ZERO `--max-level 3` rejections** across the entire `bytes_level` + `owned_optimized` elaboration closure (only 6 unused `transition::ForeverN` `M`-codata refusals in unpruned mode).
      - **Backend `bytes_level` 13-root certificate (`scripts/k0-bytes-level-verify`):** `bytes_level_whole` (6) + `bytes_level_arena` (2) + `bytes_level_replay` (2) + `bytes_level_start` (3) — **6,507 / 6,507** strictly verified by BOTH Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms, `15,235,061` wire bytes, SHA-256 `502a4fe774b7c7fb1c5684e927261bc45a47d54418a263e32f2290854ddd61ab`, **13.2s** Lean).
-     - **Full `owned_optimized` 7-root certificate (`scripts/k0-owned-optimized-verify`):** `owned_end_to_end_replayed` + `owned_end_to_end_arena` + `placed_replayed_of_all` + `place_replay_tail_step` + `place_replay_tail_nil` + `place_replay_one_of` + `placed_replayed_runs_same` — **14,841 / 14,841** strictly verified by BOTH Rust `k0_check` (`--parallel --jobs 4 --fuel 15000000 --subst-limit 64000000`, **1m19.9s** — 5.1× faster than serial 6m43.9s, max subst `45,447,639` down 3.2× from `146,865,749`) and Lean 4 `k0_lean` `FastCheck` (`--parallel --jobs 4 --fuel 30000000`, **2m38.1s** — down from 4m21.6s, slowest decl 19.4s down from 47.2s, $O(1)$ `FastEnv` prefix view with zero `extract` copies) with `--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections (`59,406,774` wire bytes, SHA-256 `dbbb1fc9454783ab82fee7598222baa974dd9fabde381882d0fd8b6319051af8`)!
+     - **Full `owned_optimized` 7-root certificate (`scripts/k0-owned-optimized-verify`):** `owned_end_to_end_replayed` + `owned_end_to_end_arena` + `placed_replayed_of_all` + `place_replay_tail_step` + `place_replay_tail_nil` + `place_replay_one_of` + `placed_replayed_runs_same` — **14,808 / 14,808** strictly verified by BOTH Rust `k0_check` (`--parallel --jobs 4 --fuel 15000000 --subst-limit 32000000`, **31.4s** — 12.8× faster than serial 6m43.9s, max subst `19,867,512` down 7.3× from `146,865,749`) and Lean 4 `k0_lean` `FastCheck` (`--parallel --jobs 4 --fuel 30000000`, **1m25.5s** — 3.1× faster than 4m21.6s, slowest decl 14.9s down from 47.2s, $O(1)$ `FastEnv` prefix view + unboxed `WhnfEntry` + `UInt64`-packed `sameNode` + `openSizeWithin`-gated `*FastSmall`) with `--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections (`58.9 MB`, warm `heather export k0 --cache` **47.0s** via `export_proofs`-preserving `DeclRecordCache` v5)!
     - **Perf & TCB improvements (`k0/perf-and-tcb`):**
       - Eliminated $O(N^2)$ `fullSlots.extract 0 idx` slicing in Lean 4 `FastEnv` (`CoreKernel/FastArena.lean`, `FastCheck.lean`, `FastParallel.lean`, `Spec/FastReduce.lean`, `Spec/FastSoundness.lean`, `Main.lean` — 0 `sorry`, `[propext, Classical.choice, Quot.sound]` only).
       - Added bounded speculative `--parallel [--jobs N]` (default 4, `#![forbid(unsafe_code)]`, zero external deps, exact serial parity tests), `--progress`, and `--print-roots N` theorem-statement auditing to Rust `k0_check` (`crates/core-kernel/`).
@@ -199,7 +203,11 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
        - **Lifted-tactic context pruning (`prune_local_ctx` in `crates/kernel/src/subst.rs` + `lift_proved`):** strengthened lifted `omega` subgoals from up to 67 enclosing binders down to their transitive dependencies (~4–23 binders), shrinking `owned_optimized.k0` by 7.5 MB and cutting slowest Lean decls >3×.
        - **Bounded worker pool in `k0_lean --parallel` (`--jobs N`, default 4):** bounded peak memory during 15k-decl Lean replays.
        - **Symbolic `Nat::pow`/`BitVec` and `have` cleanup:** replaced 64-bit `bv_decide()` and opaque `NatLit(u64::MAX)` in `bitvec_zero_mask` / `placement` / `placement_leaves` with symbolic `Nat::pow(2, 64) - 1` algebraic proofs (dropping 661 `bv_decide` decls from the closure), replaced `Nat::pow(2, 64)` `omega`/`bv_omega` in `placement_inject::ix64_num` & `placement_walk::word_round`, replaced `omega` with `Nat::le_trans` in `sound_take`, and converted `let`-inlining chains in `placement_routine::routine_straight` and `sound_inv::inv_read_synced` to `have`.
-   - *Remaining Gap A4 scope:* Concrete compiled `owned fn` / drop-in `.o` certificates (e.g., `examples/owned-native/` + `audit-obj`) and `M` codata (only needed for infinite-divergence `ForeverN` proofs).
+     - **Concrete compiled `owned fn` machine-code certificates (`scripts/k0-owned-concrete-verify`, 2026-12-14):**
+       - **System V drop-in `examples/owned-native/dropin.hthr::memchr8`** (`--asm --stack 16384`, 2 routines, 47 B code + 36 B start): all 5 concrete roots (`end_to_end`, `bytes`, `code_bytes`, `runs`, `tracks`) — **15,250 / 15,250** strictly verified in Rust `k0_check` (**36.3s**, `dropin_memchr8_bytes` 2.35s) and Lean 4 `k0_lean` (**1m32.7s** `--jobs 3`, `dropin_memchr8_bytes` 1.9s) with `--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections.
+       - **Live static Linux x86-64 ELF64 `examples/owned-native/kernels.hthr::ident_end`** (`--elf --stack 16384`, 2 routines, 89 B code + 36 B start, `4,103 B` ELF live-tested on `"foo bar"` exiting `3`): all 5 concrete roots — **15,397 / 15,397** strictly verified in Rust `k0_check` (**37.5s**, `kernels_ident_end_bytes` 0.9s) and Lean 4 `k0_lean` (**1m33.8s** `--jobs 3`, `kernels_ident_end_bytes` 2.0s) with `--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections.
+       - *What unlocked concrete binary replay:* replaced unary `2^32`/`2^64` and `2^8 + to` evaluation in `x86_64_layout.hthr` (`near_rel`, `short_rel`, `near_check_{forward,back}`, `short_check_{forward,back}`), `x86_64_asm.hthr`, `bytes_level_start.hthr`, and `c0_{asm,call,ir}.hthr` with ripple-carry `BitVec::sub` and sign-bit/complement checks; fixed cyclic-import loading in `heather native owned`; added byte-concat `ArenaCode` in `owned.rs` and 16-item piece capping (`cut_pieces_capped`) in `owned/staged.rs`.
+   - *Remaining Gap A4 scope:* Three unary-`Nat` cliffs remain for concrete certificates with large immediates in pure `K0` (which lacks `Ψ`'s `NatRun` big-int acceleration): (1) large `>= 2^28` `function_ir::Const`/`Offset` literals (e.g. `crc32`'s `0xEDB88320`/`0xFFFFFFFF`, `sort_u64`'s `2^64 - 1` `-1` offset, `gcd`'s `-1` DIV guard) lowered via unary `BitVec::ofNat`; (2) 64-bit `bv_omega` (`cutsat_cert`) spec proofs (`dropin::memchr8_span`, not `EndToEnd`); and (3) unstaged `arena_certificate` for `Fresh` (`echo_fresh` re-evaluates `placed_replayed(place_program(...))` across 4 theorems instead of staging `q()`). Plus `M` codata (only needed for infinite-divergence `ForeverN` proofs).
 
 5. **Gap A5: `K0.5` Runtime Performance & Memory Scaling**
    - *Today:* `K0.5` uses naive arena-backed WHNF without WHNF memoization or per-node hash-consing during substitution/conversion, and fixed BSS tables.
@@ -251,8 +259,9 @@ remain for this goal.
 
 1. *(Done!)* **Audited & Verified the Full `bytes_level` Optimizing Native Compiler (`scripts/k0-bytes-level-verify`, `bytes_level_sweep.rs`):**
    - **6,507 / 6,507** declarations across `bytes_level_whole` (6 roots), `bytes_level_arena` (2 roots), `bytes_level_replay` (2 roots), and `bytes_level_start` (3 roots) strictly verified in both Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms, 13.2s Lean).
-2. **Extend Strict `K0` Verification to `owned_optimized` Frontend (`owned_end_to_end_{replayed,arena}`) & Concrete Drop-in `.o` Certificates:**
-   - `owned_optimized` already exports cleanly (`15,732` decls, `0` refused, `0` rejected); factor the remaining high-fuel ownership-soundness decls (`sound_call*`) so concrete `owned fn` and drop-in `.o` certificates replay end-to-end in `k0_lean`.
+2. *(Done for generic `owned_optimized` + concrete `memchr8` `.s` & `ident_end` ELF64!)* **Full `owned_optimized` Frontend & Concrete Binary Certificates Verified (`scripts/k0-owned-optimized-verify`, `scripts/k0-owned-concrete-verify`):**
+   - Generic compiler stack: **14,808 / 14,808** declarations across `owned_end_to_end_replayed`, `owned_end_to_end_arena`, and staged placement/replay combinators strictly verified in Rust `k0_check` (31.4s) and Lean 4 `k0_lean` `FastCheck` (1m25.5s, `--max-level 3`, `diff = 0`, 0 axioms, max subst 19.9M).
+   - Concrete compiled programs (`scripts/k0-owned-concrete-verify`): drop-in System V `dropin::memchr8` (**15,250 / 15,250**, Rust 36.3s / Lean 1m32.7s) and live-run static Linux ELF64 `kernels::ident_end` (**15,397 / 15,397**, Rust 37.5s / Lean 1m33.8s, exiting `3` on `"foo bar"`), both `diff = 0`, 0 axioms, 0 skips, 0 rejections. Next: bitvector-represented immediates in `function_ir` (unlocking `crc32`/`sort_u64`/`gcd`), staged `arena_certificate` (`echo_fresh`), and `lift-obj` drop-in equivalence certificates.
 3. **Converge Compiler Pipelines (Closes Gap B1):**
    - `bytes_level` is now strictly `K0` + Lean 4 verified and can compile future native checkers (`K1` / `K_full`) with full optimizations (coalescing, LICM, CSE, `Fresh` arena), retiring the need to optimize `C0`.
 
@@ -276,5 +285,5 @@ remain for this goal.
 The native checker now parses text certificates directly. The following work separates certificate replay from the remaining proof obligations.
 
 1. **Reduce verification costs (Gap A5).** The Rust and Lean replay budgets are independent of the fuel built into the standalone ELF. Prove a WHNF/conversion cache correct for `K0.5` (`issues/k0-5-whnf-conv-cache-and-fuel.md`) so the bare-metal ELF self-checks its own 9,006-decl certificate.
-2. **Extend Horizon 2 to `owned_optimized` & Concrete Drop-in `.o` Certificates:** `bytes_level` (`whole` + `arena` + `replay` + `start`, 6,507/6,507) is now strictly verified in Rust + Lean 4 (`diff = 0`, 13.2s Lean); next factor the remaining high-fuel `sound_call*` decls in `owned_optimized` so concrete `owned fn` / drop-in `.o` certificates verify under `k0_lean --max-level 3`.
+2. **Lift Concrete Binary Replay to Large-Immediate & Arena Kernels (`crc32`, `sort_u64`, `echo_fresh`, `lift-obj`):** Concrete `memchr8` (`.s`, 15,250/15,250) and live Linux ELF64 `ident_end` (15,397/15,397) now verify end-to-end via `scripts/k0-owned-concrete-verify`. Next: store `function_ir` immediates as binary/byte-concat `BitVec` (eliminating unary `BitVec::ofNat` on `0xEDB88320`/`2^64 - 1`), stage `q()` in `arena_certificate` for `echo_fresh`, and export combined Anchor A + Anchor B (`lift-obj`) drop-in equivalence certificates to `.k0`.
 3. **Formalize `LeanTT` in Layer-Free Heather + Proved `K0 ↔ LeanTT` Transfer (Horizon 2 / Independent Verifier):** Using the exact `k0_spec.hthr` + `k0_alg.hthr` pattern (strictly `K0`-verified under `k0-crosscheck --max-level 3`), formalize Lean's core type theory (`LeanTT`) in Heather and prove translation soundness between `K0Spec` and `LeanTT`.
