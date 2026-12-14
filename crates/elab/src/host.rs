@@ -4260,9 +4260,12 @@ impl Host<'_> {
             }
             if matches!(head, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. }) {
                 let oracle = self.goal_oracle();
-                if let Some(reduct) = oracle.unfold_to(&gamma, &t, crate::oracle::Unfold::WordShape, |r| {
+                let is_proj = |tm: &Term| {
+                    matches!(crate::spelling::app_spine(tm).0, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. })
+                };
+                if let Some(reduct) = oracle.unfold_to(&gamma, &t, crate::oracle::Unfold::NextHead, |r| {
                     let c = crate::spelling::contract_projections(&Rc::new(r.clone()));
-                    (*c != r && *c != t).then_some((*c).clone())
+                    ((*c != r || !is_proj(&c)) && *c != t).then_some((*c).clone())
                 }) {
                     return Ok(run.issue(at, Held::Term(reduct, ty, level)));
                 }

@@ -4004,6 +4004,16 @@ impl Inductives<'_> {
         ty: &Type,
         ind: &Inductive,
     ) -> Option<Vec<(Type, Level)>> {
+        self.display_targs_bounded(cx, ty, ind, 4)
+    }
+
+    fn display_targs_bounded(
+        &self,
+        cx: &Cx,
+        ty: &Type,
+        ind: &Inductive,
+        depth: u8,
+    ) -> Option<Vec<(Type, Level)>> {
         if ind.params.is_empty() {
             return Some(Vec::new());
         }
@@ -4050,7 +4060,7 @@ impl Inductives<'_> {
                 else {
                     return None;
                 };
-                learn_targs(cx, ind, written, fst, fst_level, crossed, &mut sols);
+                self.learn_targs(cx, ind, written, fst, fst_level, crossed, &mut sols, depth);
                 fields = Rc::clone(snd);
                 crossed += 1;
             }
@@ -4067,42 +4077,56 @@ impl Inductives<'_> {
         Some(args)
     }
 
+    /// [`Inductives::display_targs`]'s candidates from one payload field: a
+    /// field written as exactly one declaration parameter gives that parameter
+    /// its type, a non-dependent arrow gives what its two ends do (`Iff`'s
+    /// `mp: P → Q`), and an applied inductive (`List<T>`, `Option<T>`) recovers
+    /// its own type arguments recursively up to `depth`. `actual` is scoped
+    /// `crossed` binders below where the arguments live. Candidates only: the
+    /// caller re-lowers the declaration at them and compares.
+    fn learn_targs(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        written: &Ty,
+        actual: &Type,
+        level: &Level,
+        crossed: u32,
+        sols: &mut [Option<(Type, Level)>],
+        depth: u8,
+    ) {
+        match (&written.kind, actual) {
+            (TyKind::Named { name, args }, _) if args.is_empty() => {
+                if let Some(p) = ind.params.iter().position(|param| param == name)
+                    && sols[p].is_none()
+                    && let Some(candidate) = crate::strengthen_ty(&cx.gamma, actual, crossed)
+                {
+                    sols[p] = Some((candidate, level.clone()));
+                }
+            }
+            (TyKind::Named { args, .. }, _) if !args.is_empty() && depth > 0 => {
+                if let Some(outer) = crate::strengthen_ty(&cx.gamma, actual, crossed)
+                    && let Some(sub_ind) = self.0.display_tag_of(&outer)
+                    && sub_ind.params.len() == args.len()
+                    && let Some(sub_targs) = self.display_targs_bounded(cx, &outer, &sub_ind, depth - 1)
+                {
+                    for (w_arg, (a_ty, a_lvl)) in args.iter().zip(&sub_targs) {
+                        self.learn_targs(cx, ind, w_arg, a_ty, a_lvl, 0, sols, depth - 1);
+                    }
+                }
+            }
+            (TyKind::Fn { binder: None, implicit: false, dom: wd, cod: wc }, Type::Pi { dom_level, cod_level, dom, cod }) => {
+                self.learn_targs(cx, ind, wd, dom, dom_level, crossed, sols, depth);
+                self.learn_targs(cx, ind, wc, cod, cod_level, crossed + 1, sols, depth);
+            }
+            _ => {}
+        }
+    }
+
     /// The surface field types of a constructor, for the narrow type-argument
     /// inference in [`Constructors::infer_ctor`].
     pub(crate) fn ctor_fields(&self, ind: &Inductive, i: usize) -> Vec<Ty> {
         ind.ctors[i].fields.iter().map(|(_, t)| t.clone()).collect()
-    }
-}
-
-/// [`Inductives::display_targs`]'s candidates from one payload field: a
-/// field written as exactly one declaration parameter gives that parameter
-/// its type, and one written as a non-dependent arrow gives what its two
-/// ends do (`Iff`'s `mp: P → Q`). `actual` is scoped `crossed` binders below
-/// where the arguments live. Candidates only: the caller re-lowers the
-/// declaration at them and compares.
-fn learn_targs(
-    cx: &Cx,
-    ind: &Inductive,
-    written: &Ty,
-    actual: &Type,
-    level: &Level,
-    crossed: u32,
-    sols: &mut [Option<(Type, Level)>],
-) {
-    match (&written.kind, actual) {
-        (TyKind::Named { name, args }, _) if args.is_empty() => {
-            if let Some(p) = ind.params.iter().position(|param| param == name)
-                && sols[p].is_none()
-                && let Some(candidate) = crate::strengthen_ty(&cx.gamma, actual, crossed)
-            {
-                sols[p] = Some((candidate, level.clone()));
-            }
-        }
-        (TyKind::Fn { binder: None, implicit: false, dom: wd, cod: wc }, Type::Pi { dom_level, cod_level, dom, cod }) => {
-            learn_targs(cx, ind, wd, dom, dom_level, crossed, sols);
-            learn_targs(cx, ind, wc, cod, cod_level, crossed + 1, sols);
-        }
-        _ => {}
     }
 }
 
