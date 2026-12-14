@@ -24,9 +24,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use heather_cli::loader;
-use heather_elab::{ElabError, Elaborator, InfoItem, LintProfile, Span, Warning};
+use heather_elab::{
+    ElabError, Elaborator, ImportExplanation, InfoItem, LintProfile, Span, Warning,
+    canonical_module_name,
+};
 use heather_syntax::{DatareprBody, Decl, DeclKind, InductiveDecl, InstanceBody, Item, parse_file};
 use serde_json::{Value, json};
+
+mod code_actions;
+mod completions;
+mod import_hover;
+
+use completions::MemberCatalog;
 
 fn main() {
     if let Err(error) = Server::new().run() {
@@ -41,11 +50,16 @@ struct Server {
     documents: HashMap<String, String>,
     /// Buffers changed since their last check, in the order they changed.
     dirty: Vec<String>,
-    /// Each buffer's last check: the text checked and its info tree.
+    /// Each buffer's last check: the text checked, its info tree, warnings,
+    /// import explanation, and visible type-member catalog.
     checked: HashMap<String, Checked>,
-    /// The elaborator after a closure's imports, by those imports' names and
+    /// Last successfully parsed buffer-local member catalog per URI, so
+    /// completions stay available even while the current edit fails to parse.
+    buffer_members: HashMap<String, MemberCatalog>,
+    /// The elaborator and parsed member catalog after a closure's imports,
+    /// keyed by the importing module's package and those imports' names and
     /// sources: reused while they are unchanged.
-    prefix: Option<(Vec<(String, String)>, Elaborator)>,
+    prefix: Option<(String, Vec<(String, String)>, Elaborator, MemberCatalog)>,
     /// Set by the reader thread when an edit (or a close, or the end)
     /// arrives, and cleared as each batch is taken: a check running while
     /// it is set is about text that is gone, and stops
@@ -64,9 +78,12 @@ fn supersedes(message: &Value) -> bool {
 }
 
 /// What a check of a buffer left for the position requests.
-struct Checked {
-    text: String,
-    info: Vec<InfoItem>,
+pub(crate) struct Checked {
+    pub(crate) text: String,
+    pub(crate) info: Vec<InfoItem>,
+    pub(crate) warnings: Vec<Warning>,
+    pub(crate) import_explanation: Option<ImportExplanation>,
+    pub(crate) members: MemberCatalog,
 }
 
 /// What [`Server::handle`] says about the loop.
@@ -83,6 +100,7 @@ impl Server {
             documents: HashMap::new(),
             dirty: Vec::new(),
             checked: HashMap::new(),
+            buffer_members: HashMap::new(),
             prefix: None,
             superseded: Arc::new(AtomicBool::new(false)),
             shutdown: false,
@@ -142,6 +160,8 @@ impl Server {
                         "documentSymbolProvider": true,
                         "workspaceSymbolProvider": true,
                         "hoverProvider": true,
+                        "codeActionProvider": { "codeActionKinds": ["quickfix"] },
+                        "completionProvider": { "triggerCharacters": [".", ":"] },
                         "experimental": { "goalProvider": "heather/goal" }
                     },
                     "serverInfo": { "name": "heather-lsp", "version": env!("CARGO_PKG_VERSION") }
@@ -165,6 +185,14 @@ impl Server {
             (Some("textDocument/hover"), Some(id)) => {
                 let answer = self.at_position(message)?.map_or(Value::Null, |(checked, at)| hover(checked, at));
                 self.respond(id, answer)?;
+            }
+            (Some("textDocument/codeAction"), Some(id)) => {
+                let actions = self.code_actions_request(message)?;
+                self.respond(id, Value::Array(actions))?;
+            }
+            (Some("textDocument/completion"), Some(id)) => {
+                let items = self.completion_request(message)?;
+                self.respond(id, Value::Array(items))?;
             }
             (Some("heather/goal"), Some(id)) => {
                 let answer = self.at_position(message)?.map_or(Value::Null, |(checked, at)| goal(checked, at));
@@ -194,6 +222,15 @@ impl Server {
         }
     }
 
+    /// Ensure `uri` has been checked if it is currently marked dirty.
+    fn ensure_checked(&mut self, uri: &str) -> Result<(), String> {
+        if self.dirty.iter().any(|dirty| dirty == uri) {
+            self.dirty.retain(|dirty| dirty != uri);
+            self.check(uri)?;
+        }
+        Ok(())
+    }
+
     /// A position request's buffer, checked if it changed, and the byte
     /// the position names in it.
     fn at_position(&mut self, message: &Value) -> Result<Option<(&Checked, usize)>, String> {
@@ -201,13 +238,45 @@ impl Server {
         let line = message.pointer("/params/position/line").and_then(Value::as_u64);
         let character = message.pointer("/params/position/character").and_then(Value::as_u64);
         let (Some(line), Some(character)) = (line, character) else { return Ok(None) };
-        if self.dirty.contains(&uri) {
-            self.dirty.retain(|dirty| *dirty != uri);
-            self.check(&uri)?;
-        }
+        self.ensure_checked(&uri)?;
         let Some(checked) = self.checked.get(&uri) else { return Ok(None) };
         let at = byte_at(&checked.text, line as usize, character as usize);
         Ok(Some((checked, at)))
+    }
+
+    fn code_actions_request(&mut self, message: &Value) -> Result<Vec<Value>, String> {
+        let Some(uri) = pointer_str(message, "/params/textDocument/uri").map(str::to_string) else {
+            return Ok(Vec::new());
+        };
+        self.ensure_checked(&uri)?;
+        let Some(checked) = self.checked.get(&uri) else { return Ok(Vec::new()) };
+        if self.documents.get(&uri).is_some_and(|doc| doc != &checked.text) {
+            return Ok(Vec::new());
+        }
+        Ok(code_actions::code_actions(
+            &uri,
+            checked,
+            message.get("params").unwrap_or(&Value::Null),
+        ))
+    }
+
+    fn completion_request(&mut self, message: &Value) -> Result<Vec<Value>, String> {
+        let Some(uri) = pointer_str(message, "/params/textDocument/uri").map(str::to_string) else {
+            return Ok(Vec::new());
+        };
+        let line = message.pointer("/params/position/line").and_then(Value::as_u64);
+        let character = message.pointer("/params/position/character").and_then(Value::as_u64);
+        let (Some(line), Some(character)) = (line, character) else { return Ok(Vec::new()) };
+        self.ensure_checked(&uri)?;
+        let checked = self.checked.get(&uri);
+        let live_text = self
+            .documents
+            .get(&uri)
+            .map(String::as_str)
+            .or_else(|| checked.map(|c| c.text.as_str()));
+        let Some(live_text) = live_text else { return Ok(Vec::new()) };
+        let at = byte_at(live_text, line as usize, character as usize);
+        Ok(completions::complete(live_text, checked, self.buffer_members.get(&uri), at))
     }
 
     fn initialize(&mut self, params: &Value) {
@@ -252,6 +321,7 @@ impl Server {
         let Some(uri) = pointer_str(message, "/params/textDocument/uri") else { return Ok(()) };
         self.documents.remove(uri);
         self.checked.remove(uri);
+        self.buffer_members.remove(uri);
         self.dirty.retain(|dirty| dirty != uri);
         self.publish(uri, Vec::new())
     }
@@ -268,28 +338,35 @@ impl Server {
         let search = self.search_paths(&path);
         let modules = match loader::load_overlay(&path, &search, &source) {
             Ok(modules) => modules,
-            Err(error) => return self.publish(uri, vec![plain_diagnostic(&error.msg)]),
+            Err(error) => {
+                self.invalidate_check_metadata(uri);
+                return self.publish(uri, vec![plain_diagnostic(&error.msg)]);
+            }
         };
         let target = match path.canonicalize() {
             Ok(path) => path,
             Err(error) => {
+                self.invalidate_check_metadata(uri);
                 return self.publish(uri, vec![plain_diagnostic(&format!("cannot read `{}`: {error}", path.display()))]);
             }
         };
         let Some(at) = modules.iter().position(|module| module.path == target) else {
+            self.invalidate_check_metadata(uri);
             return self.publish(uri, vec![plain_diagnostic("the buffer is not in its own import closure")]);
         };
+        let module = &modules[at];
+        let current_package = completions::package_of(&canonical_module_name(&module.name)).to_string();
         let imports: Vec<(String, String)> =
             modules[..at].iter().map(|module| (module.name.clone(), module.src.clone())).collect();
-        let mut elab = match self.prefix_for(&imports) {
-            Ok(Some(elab)) => elab,
+        let (mut elab, import_members) = match self.prefix_for(&imports, &current_package) {
+            Ok(Some(pair)) => pair,
             Ok(None) => return Ok(self.interrupted(uri)),
             Err(error) => {
+                self.invalidate_check_metadata(uri);
                 let message = format!("the Heather prelude failed to check: {error}");
                 return self.publish(uri, vec![plain_diagnostic(&message)]);
             }
         };
-        let module = &modules[at];
         elab.set_lint_profile(self.lint_profile(&target));
         elab.set_info_tree(true);
         let errors = elab.check_module_source(&module.name, &module.src);
@@ -297,27 +374,64 @@ impl Server {
             return Ok(self.interrupted(uri));
         }
         let warnings = elab.take_warnings();
+        let import_explanation = if errors.is_empty() {
+            Some(elab.last_import_explanation(&module.name, &module.src))
+        } else {
+            None
+        };
+        if let Ok(file) = parse_file(&source) {
+            let mut local = MemberCatalog::default();
+            local.index_file(&module.name, &source, &file, true, &current_package);
+            self.buffer_members.insert(uri.to_string(), local);
+        }
+        let mut members = import_members;
+        if let Some(local) = self.buffer_members.get(uri) {
+            members.merge(local);
+        }
         let mut diagnostics: Vec<Value> = errors.iter().map(|error| error_diagnostic(error, &module.src)).collect();
         diagnostics.extend(warnings.iter().map(|warning| warning_diagnostic(warning, &module.src)));
-        self.checked.insert(uri.to_string(), Checked { text: source, info: elab.take_info() });
+        self.checked.insert(
+            uri.to_string(),
+            Checked {
+                text: source,
+                info: elab.take_info(),
+                warnings,
+                import_explanation,
+                members,
+            },
+        );
         self.publish(uri, diagnostics)
     }
 
-    /// A clone of the elaborator after `imports`, from the cache when they
-    /// are the cached ones. An import's own errors are not reported here:
-    /// the buffer's check says what they leave unbound, and opening the
-    /// import reports them.
+    /// Clear stale warnings and import explanations when loading fails before
+    /// elaboration, while keeping the last known member catalog for completions.
+    fn invalidate_check_metadata(&mut self, uri: &str) {
+        if let Some(checked) = self.checked.get_mut(uri) {
+            checked.warnings.clear();
+            checked.import_explanation = None;
+        }
+    }
+
+    /// A clone of the elaborator and parsed member catalog after `imports`,
+    /// from the cache when they are the cached ones. An import's own errors
+    /// are not reported here: the buffer's check says what they leave unbound,
+    /// and opening the import reports them.
     ///
     /// `None` when an edit interrupted it: a half-built prefix is never kept.
-    fn prefix_for(&mut self, imports: &[(String, String)]) -> Result<Option<Elaborator>, ElabError> {
+    fn prefix_for(
+        &mut self,
+        imports: &[(String, String)],
+        current_package: &str,
+    ) -> Result<Option<(Elaborator, MemberCatalog)>, ElabError> {
         let superseded = self.superseded.clone();
         let interrupt: heather_elab::Interrupt = std::rc::Rc::new(move || superseded.load(Ordering::Relaxed));
-        if let Some((cached, elab)) = &self.prefix
+        if let Some((cached_pkg, cached, elab, catalog)) = &self.prefix
+            && cached_pkg == current_package
             && cached.as_slice() == imports
         {
             let mut elab = elab.clone();
             elab.set_interrupt(Some(interrupt));
-            return Ok(Some(elab));
+            return Ok(Some((elab, catalog.clone())));
         }
         let mut elab = Elaborator::with_prelude()?;
         elab.set_kernel_workers(1);
@@ -330,10 +444,11 @@ impl Server {
                 return Ok(None);
             }
         }
+        let catalog = MemberCatalog::for_imports(imports, current_package);
         let mut kept = elab.clone();
         kept.set_interrupt(None);
-        self.prefix = Some((imports.to_vec(), kept));
-        Ok(Some(elab))
+        self.prefix = Some((current_package.to_string(), imports.to_vec(), kept, catalog.clone()));
+        Ok(Some((elab, catalog)))
     }
 
     /// A check an edit interrupted: nothing is published or kept, and the
@@ -450,10 +565,13 @@ fn byte_at(source: &str, line: usize, character: usize) -> usize {
     source.len()
 }
 
-/// Hover: the type of the innermost expression at `at`, then the goal
-/// there, as Markdown. Most editors have no infoview, so the goal rides
-/// along where they will show it.
+/// Hover: import explanation on `import …;` statements, else the type of the
+/// innermost expression at `at`, then the goal there, as Markdown. Most
+/// editors have no infoview, so the goal rides along where they will show it.
 fn hover(checked: &Checked, at: usize) -> Value {
+    if let Some(import_hover) = import_hover::hover_import(checked, at) {
+        return import_hover;
+    }
     let mut sections = Vec::new();
     let mut range = None;
     if let Some(typed) = heather_elab::type_at(&checked.info, at) {
