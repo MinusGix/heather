@@ -494,7 +494,23 @@ Internal logics translated back to plain constructive Heather at block exit (zer
 
 ---
 
-## 7. Current rough edges (mostly tracked open issues)
+## 7. Standard library quick index
+
+Key generic abstractions and reusable lemma modules under `lib/std/`:
+
+| Module | What it provides |
+|---|---|
+| `bounded` (`lib/std/num/bounded.hthr`) | Unsigned integer-subobject & index-carrier classes: `ToNat<A>`, `SubNat<N>` (`Fits`, `of_nat`, `to_nat`), `NatArith<N>` (`add_fit`, `sub_fit`, `mul_fit`, `Cmp`, `DecEq`), `Pow2Index<N>` (`rem_pow2`, `mul_pow2`, `div_pow2`, `wrap_inc`). Instantiated at `Nat`, `BitVec(w)`, and `Fin(n + 1)`. |
+| `bounded_int` (`lib/std/num/bounded_int.hthr`) | Signed & unsigned-middle classes: `ToInt<A>`, `SubInt<Z>`, `IntArith<Z>` (all 5 carriers: `Int`, `SInt(k + 1)`, `Nat`, `BitVec(w)`, `Fin(n + 1)`), and `SignedArith<Z>` (`neg_int`). |
+| `algebra`, `algebra_rel`, `semiring`, `order`, `lattice` (`lib/std/algebra/`) | Algebraic & order classes: `Semigroup`, `Monoid`, `CommMonoid`, `Group`, `Default`, `Numeral`, `Cmp`, `Semiring`, `Ring`, `CommRing`, `Preorder`, `PartialOrder`, `LinearOrder`, `Lattice`, `Cast`. |
+| `word_repr`, `word_repr_find` (`lib/std/machine/`) | Single-word storage representations for `owned fn` & `laid record`: total `WordRepr<T>(w)` (`SInt(8..64)`, bit-packed records) and refinement/niche `PackedRepr<T>(w)` (`NonZero`, niche `Option<T>`, custom-tag enums), registered via `register def …: WordReprEntry / PackedReprEntry`. |
+| `layout`, `stored`, `part`, `laid` (`lib/std/machine/`) | Proved multi-word byte layouts (`Layout`, `Stored<A>`, `Part<A, B>`, `laid record`). |
+| `bitvec_bits`, `bitvec_nat`, `bitvec_bounds`, `bitvec_shift_nat`, `sint` (`lib/std/bitvec/`) | Shared bitvector lemmas (`bitvec_bits` for bit extraction/masks/shifts), `toNat`/modulus bounds, and two's-complement `SInt(w)`. |
+| `collection_api`, `list_words` (`lib/std/data/`) | Shared container API conventions (`has`/`get`/`set`/`len`) and `u64`-indexed `List` helpers (`len_u64`, `xs[i]`, `xs[i] := v`). |
+
+---
+
+## 8. Current rough edges (mostly tracked open issues)
 
 1. **Equality annotations in `let`/`have` need parens:** `let p: (a = b) = …;` (`<=` and `<` parse bare).
 2. **`[x] ++ ys` lacks a carrier** (`[[list-literal-left-of-append]]`): write `Cons(x, ys)` or `List::append([x], ys)`.
