@@ -104,7 +104,7 @@ mod raw {
     }
 }
 
-/// `owned fn uf_find` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 424 bytes.
+/// `owned fn uf_find` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 352 bytes.
 pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -130,7 +130,7 @@ pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     unsafe { raw::uf_find(parent.as_mut_ptr(), parent.len() as u64, n, start) }
 }
 
-/// `owned fn uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 720 bytes.
+/// `owned fn uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 648 bytes.
 pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -156,7 +156,7 @@ pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     unsafe { raw::uf_union(parent.as_mut_ptr(), parent.len() as u64, n, a, b) }
 }
 
-/// `owned fn cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 6216 bytes.
+/// `owned fn cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 6056 bytes.
 pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -182,7 +182,7 @@ pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     unsafe { raw::cc_solve(buf.as_mut_ptr(), buf.len() as u64, mode) }
 }
 
-/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 5744 bytes.
+/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 5600 bytes.
 pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -208,7 +208,7 @@ pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64
     unsafe { raw::cutsat_solve(buf.as_mut_ptr(), buf.len() as u64, n_vars, max_rows, max_rounds) }
 }
 
-/// `owned fn snapshot_order` of `lib/native/solver/snapshot_native.hthr`. STACK: 992 bytes.
+/// `owned fn snapshot_order` of `lib/native/solver/snapshot_native.hthr`. STACK: 912 bytes.
 pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -234,7 +234,7 @@ pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
     unsafe { raw::snapshot_order(buf.as_mut_ptr(), buf.len() as u64, out, budget) }
 }
 
-/// `owned fn lex_escape_step` of `lib/lang/lexer/lexer_escape.hthr`. STACK: 1008 bytes.
+/// `owned fn lex_escape_step` of `lib/lang/lexer/lexer_escape.hthr`. STACK: 928 bytes.
 pub fn lex_escape_step(state: u64, b: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -252,7 +252,7 @@ pub fn lex_escape_step(state: u64, b: u64) -> u64 {
     unsafe { raw::lex_escape_step(state, b) }
 }
 
-/// `owned fn lex_numeral` of `lib/lang/lexer/lexer_numeral.hthr`. STACK: 2152 bytes.
+/// `owned fn lex_numeral` of `lib/lang/lexer/lexer_numeral.hthr`. STACK: 2024 bytes.
 pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -278,7 +278,7 @@ pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
     unsafe { raw::lex_numeral(out.as_mut_ptr(), out.len() as u64, text.as_ptr(), text.len() as u64) }
 }
 
-/// `owned fn lex_slot` of `lib/lang/lexer/lexer_slot.hthr`. STACK: 504 bytes.
+/// `owned fn lex_slot` of `lib/lang/lexer/lexer_slot.hthr`. STACK: 432 bytes.
 pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -303,7 +303,7 @@ pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     (answer.first as u64, answer.second as u64)
 }
 
-/// `owned fn eytzinger_lower_bound` of `lib/native/data/eytzinger_native.hthr`. STACK: 464 bytes.
+/// `owned fn eytzinger_lower_bound` of `lib/native/data/eytzinger_native.hthr`. STACK: 368 bytes.
 pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -325,7 +325,7 @@ pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
     unsafe { raw::eytzinger_lower_bound(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn eytzinger_has` of `lib/native/data/eytzinger_native.hthr`. STACK: 560 bytes.
+/// `owned fn eytzinger_has` of `lib/native/data/eytzinger_native.hthr`. STACK: 456 bytes.
 pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -347,7 +347,7 @@ pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
     unsafe { raw::eytzinger_has(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn sparse_has` of `lib/native/data/sparse_native.hthr`. STACK: 168 bytes.
+/// `owned fn sparse_has` of `lib/native/data/sparse_native.hthr`. STACK: 112 bytes.
 pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -369,7 +369,7 @@ pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
     unsafe { raw::sparse_has(dense.as_ptr(), dense.len() as u64, sparse.as_ptr(), sparse.len() as u64, n, x) }
 }
 
-/// `owned fn sparse_insert` of `lib/native/data/sparse_native.hthr`. STACK: 400 bytes.
+/// `owned fn sparse_insert` of `lib/native/data/sparse_native.hthr`. STACK: 336 bytes.
 pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -395,7 +395,7 @@ pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u
     unsafe { raw::sparse_insert(dense.as_mut_ptr(), dense.len() as u64, sparse.as_mut_ptr(), sparse.len() as u64, n, x) }
 }
 
-/// `owned fn sparse_remove` of `lib/native/data/sparse_native.hthr`. STACK: 392 bytes.
+/// `owned fn sparse_remove` of `lib/native/data/sparse_native.hthr`. STACK: 336 bytes.
 pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -421,7 +421,7 @@ pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u
     unsafe { raw::sparse_remove(dense.as_mut_ptr(), dense.len() as u64, sparse.as_mut_ptr(), sparse.len() as u64, n, x) }
 }
 
-/// `owned fn swiss_flat_get_or` of `lib/native/data/swiss_native.hthr`. STACK: 1208 bytes.
+/// `owned fn swiss_flat_get_or` of `lib/native/data/swiss_native.hthr`. STACK: 1032 bytes.
 pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -443,7 +443,7 @@ pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u
     unsafe { raw::swiss_flat_get_or(ctrl.as_ptr(), ctrl.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
 }
 
-/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 1928 bytes.
+/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 2016 bytes.
 pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -469,7 +469,7 @@ pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u6
     unsafe { raw::swiss_flat_insert(ctrl.as_mut_ptr(), ctrl.len() as u64, kv.as_mut_ptr(), kv.len() as u64, empties, key, val) }
 }
 
-/// `owned fn swiss_flat_remove` of `lib/native/data/swiss_native.hthr`. STACK: 1592 bytes.
+/// `owned fn swiss_flat_remove` of `lib/native/data/swiss_native.hthr`. STACK: 1448 bytes.
 pub fn swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):

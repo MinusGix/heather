@@ -3119,7 +3119,12 @@ impl Host<'_> {
         let key = format!("tactic::{name}");
         self.global_abs(&key).or_else(|| {
             (self.names.reaches("tactic") && self.names.declares("tactic", name))
-                .then(|| self.names.global(&key).map(|info| info.abs as usize))
+                .then(|| {
+                    self.names
+                        .global(&key)
+                        .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+                        .map(|info| info.abs as usize)
+                })
                 .flatten()
         })
     }
@@ -3198,7 +3203,12 @@ impl Host<'_> {
     pub(crate) fn run_cutsat_bv_omega(&self, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
         let cutsat_abs = self.global_abs("cutsat::cutsat").or_else(|| {
             (self.names.reaches("cutsat") && self.names.declares("cutsat", "cutsat"))
-                .then(|| self.names.global("cutsat::cutsat").map(|info| info.abs as usize))
+                .then(|| {
+                    self.names
+                        .global("cutsat::cutsat")
+                        .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+                        .map(|info| info.abs as usize)
+                })
                 .flatten()
         });
         let Some(abs) = cutsat_abs else {
@@ -5277,6 +5287,7 @@ impl Host<'_> {
                 .names
                 .split_reached_key(name, |_, _| false)
                 .and_then(|(module, base)| self.names.global(&crate::names::qkey(&module, base)))
+                .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
                 .and_then(|info| self.raw_global_at(info.abs as usize));
             if let Some((term, ty, level)) = reached.or_else(|| self.raw_global(name)) {
                 let n = root.gamma.len() as u32;
@@ -5317,7 +5328,11 @@ impl Host<'_> {
             if let Some(ind) = self.types.inductive(&full) {
                 return Ok(run.global_ref(GlobalKey::Type(ind.tag)));
             }
-            if let Some(info) = self.names.global(&full) {
+            if let Some(info) = self
+                .names
+                .global(&full)
+                .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+            {
                 return Ok(run.global_ref(GlobalKey::At(info.abs as usize)));
             }
         }

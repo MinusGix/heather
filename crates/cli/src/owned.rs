@@ -41,8 +41,11 @@ use heather_cli::owned_image::{self as image, Arg, Harness, Layout, Lowered, Mod
 use heather_cli::loader;
 use heather_elab::{function_ir_source, Elaborator, LintProfile};
 
-use crate::native::verified::{Explain, spelled_text};
+use crate::color;
+use crate::native::verified::spelled_text;
 use crate::native::{answers::ElfAnswers, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
+use crate::perf_heatmap::{self, ExplainJsonMeta};
+use crate::perf_obj::{self, CoreProfile};
 
 #[path = "owned/staged.rs"]
 mod staged;
@@ -63,13 +66,21 @@ const DEFAULT_BUDGET: u64 = 1 << 20;
 /// (issues/owned-io-fresh-buffers.md, Stage 5).
 const DEFAULT_ARENA: u64 = 1 << 20;
 
-const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all|json]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnedExplain {
+    No,
+    Used,
+    All,
+    Json,
+}
 
 pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    match compile_in(&cwd, args, None, false, &mut stdout, &mut stderr) {
+    match compile_in(&cwd, args, None, false, color::stdout_enabled(), &mut stdout, &mut stderr) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.starts_with("error: ") || error.starts_with("usage: ") => {
             eprintln!("{error}");
@@ -117,7 +128,7 @@ pub(crate) fn run_in_daemon(
 ) -> (u8, String, String) {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let res = compile_in(cwd, args, Some(daemon), false, &mut out, &mut err);
+    let res = compile_in(cwd, args, Some(daemon), false, false, &mut out, &mut err);
     owned_daemon_response(res, out, err).expect("non-vouched-only compile_in never returns FAST_LANE_MISS")
 }
 
@@ -128,7 +139,7 @@ pub(crate) fn try_vouched_in_daemon(
 ) -> Option<(u8, String, String)> {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let res = compile_in(cwd, args, Some(daemon), true, &mut out, &mut err);
+    let res = compile_in(cwd, args, Some(daemon), true, false, &mut out, &mut err);
     owned_daemon_response(res, out, err)
 }
 
@@ -145,7 +156,7 @@ struct Options {
     run: bool,
     certify: bool,
     optimize: bool,
-    explain: Explain,
+    explain: OwnedExplain,
     search: Vec<PathBuf>,
     cache: Option<PathBuf>,
     freshness: ImageFreshness,
@@ -167,7 +178,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
         run: false,
         certify: true,
         optimize: true,
-        explain: Explain::No,
+        explain: OwnedExplain::No,
         // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
         search: heather_cli::config::workspace_search(cwd)
             .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]),
@@ -192,9 +203,10 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             "--run" => o.run = true,
             "--no-certify" => o.certify = false,
             "--no-optimize" => o.optimize = false,
-            "--explain-optimizer" => o.explain = Explain::Used,
-            "--explain-optimizer=all" => o.explain = Explain::All,
-            s if s.starts_with("--explain-optimizer=") => return Err("use --explain-optimizer or --explain-optimizer=all".into()),
+            "--explain-optimizer" => o.explain = OwnedExplain::Used,
+            "--explain-optimizer=all" => o.explain = OwnedExplain::All,
+            "--explain-optimizer=json" => o.explain = OwnedExplain::Json,
+            s if s.starts_with("--explain-optimizer=") => return Err("use --explain-optimizer, --explain-optimizer=all, or --explain-optimizer=json".into()),
             "--cache" => { o.cache.get_or_insert_with(|| resolve_in(cwd, &heather_cache::default_dir())); }
             "--accept-stale-images" => o.freshness = ImageFreshness::AcceptStale,
             "-L" => { let dir = resolve_in(cwd, Path::new(&value()?)); if !o.search.contains(&dir) { o.search.push(dir); } }
@@ -243,6 +255,7 @@ fn cached_owned_reads(
     let places = places_literal(answers.get("oc_places")?).ok()?;
     let routines = staged::routines(answers.get("oc_routines")?).ok()?;
     let inputs = staged::replay_inputs(answers.get("oc_inputs")?, routines.len()).ok()?;
+    let mids = staged::replay_inputs(answers.get("oc_mids")?, routines.len()).ok()?;
     let emits = staged::emits(answers.get("oc_emits")?, routines.len()).ok()?;
     let cyclic = match layout.get(2) {
         Some(&1) => {
@@ -260,7 +273,7 @@ fn cached_owned_reads(
     let callees = staged::lists(answers.get("oc_callees")?).ok()?;
     let frames = answers.get("oc_frames")?.to_vec();
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
-    let staging = staged::Staging { routines, inputs, emits, parts, cyclic, places: places.clone(), callees, frames };
+    let staging = staged::Staging { routines, inputs, mids, emits, parts, cyclic, places: places.clone(), callees, frames };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
     let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
     Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack)))
@@ -271,14 +284,16 @@ fn compile_in(
     args: &[String],
     daemon: Option<&NativeDaemonCtx<'_>>,
     vouched_only: bool,
+    use_color: bool,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     let o = options_in(cwd, args)?;
     // Rendering the explanation needs the client's registrations, even
     // when a cached certificate can be accepted without loading the world.
-    let explaining = o.explain != Explain::No && o.optimize;
-    if vouched_only && (!o.certify || o.cache.is_none() || explaining) {
+    let explaining = o.explain != OwnedExplain::No && o.optimize;
+    let json_explain = o.explain == OwnedExplain::Json;
+    if vouched_only && (!o.certify || o.cache.is_none() || explaining || json_explain) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
@@ -501,6 +516,8 @@ fn compile_in(
                     let routines = staged::routines(&raw_routines)?;
                     let raw_inputs = take(&mut pos, "oc_inputs")?;
                     let inputs = staged::replay_inputs(&raw_inputs, routines.len())?;
+                    let raw_mids = take(&mut pos, "oc_mids")?;
+                    let mids = staged::replay_inputs(&raw_mids, routines.len())?;
                     let raw_emits = take(&mut pos, "oc_emits")?;
                     let emits = staged::emits(&raw_emits, routines.len())?;
                     let raw_parts = take(&mut pos, "oc_parts")?;
@@ -519,7 +536,7 @@ fn compile_in(
                         }
                         _ => (None, None),
                     };
-                    let staging = staged::Staging { routines, inputs, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
+                    let staging = staged::Staging { routines, inputs, mids, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
                     let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
                     answers.record("has_program", vec![u64::from(has_program)]);
                     answers.record("oc_layout", layout);
@@ -529,6 +546,7 @@ fn compile_in(
                     answers.record("oc_places", raw_places);
                     answers.record("oc_routines", raw_routines);
                     answers.record("oc_inputs", raw_inputs);
+                    answers.record("oc_mids", raw_mids);
                     answers.record("oc_emits", raw_emits);
                     answers.record("oc_parts", raw_parts);
                     answers.record("oc_callees", raw_callees);
@@ -647,16 +665,57 @@ fn compile_in(
     let mut params = params;
     for (k, p) in params.iter_mut().rev().take(stack.len()).rev().enumerate() { p.name = format!("stack{k}"); }
     let routines = lowered.labels.len();
-    let _ = writeln!(out, "`{}` ({root_surface}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
-        o.function, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
-    let _ = writeln!(out, "signature: {signature}");
+    if !json_explain {
+        let _ = writeln!(out, "`{}` ({root_surface}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
+            o.function, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
+        let _ = writeln!(out, "signature: {signature}");
+    }
+    let explain_misp_rate: u64 = 50;
+    let explain_profile = CoreProfile::by_name("zen3").unwrap_or_else(|_| CoreProfile::zen3());
+    let mut explain_json_payload: Option<(perf_heatmap::ExplainSummary, perf_heatmap::PassWaterfall, perf_heatmap::SymbolHeatmap)> = None;
+    let prog_bytes = &lowered.bytes[..lowered.program_len];
+
     if explaining {
         load_world(&mut world, err)?;
-        let report = optimizer_report(&mut world.as_ref().unwrap().fork(), &defs, o.explain == Explain::All)?;
-        let _ = writeln!(out, "optimizer for `{}`", o.function);
-        let _ = writeln!(out, "{}", report.trim_end());
-    } else if o.explain != Explain::No {
-        let _ = writeln!(out, "optimizer disabled by --no-optimize");
+        let detail = matches!(o.explain, OwnedExplain::All | OwnedExplain::Json);
+        let (report, stage_bytes) = optimizer_report_with_stages(&mut world.as_ref().unwrap().fork(), &defs, detail)?;
+        let final_rep = perf_obj::analyze_bytes(&root_surface, &o.function, prog_bytes, &explain_profile, explain_misp_rate);
+        let stage_rep = |bs: &Option<Vec<u8>>| {
+            bs.as_deref().map(|b| perf_obj::analyze_bytes(&root_surface, &o.function, b, &explain_profile, explain_misp_rate))
+        };
+        let waterfall = perf_heatmap::build_waterfall(
+            vec![
+                ("unoptimized", "unoptimized", stage_rep(&stage_bytes.unoptimized)),
+                ("loop_and_word_passes", "loop + word passes", stage_rep(&stage_bytes.after_loop_word)),
+                ("replay_rules", "replay rules", stage_rep(&stage_bytes.after_replay)),
+                ("short_jumps_final", "short jumps (final)", Some(final_rep.clone())),
+            ],
+            &explain_profile,
+            explain_misp_rate,
+        );
+        let heatmap = perf_heatmap::build_heatmap(final_rep, &explain_profile, explain_misp_rate);
+        if json_explain {
+            let summary = perf_heatmap::parse_explain_report(&report);
+            explain_json_payload = Some((summary, waterfall, heatmap));
+        } else {
+            let _ = writeln!(out);
+            let _ = write!(out, "{}", perf_heatmap::render_explain_report(&o.function, &report, use_color));
+            let _ = writeln!(out);
+            let _ = write!(out, "{}", perf_heatmap::render_terminal_waterfall(&waterfall, &explain_profile, explain_misp_rate, use_color));
+            let _ = writeln!(out);
+            let _ = write!(out, "{}", perf_heatmap::render_terminal_hotspots(&heatmap, &explain_profile, explain_misp_rate, 6, use_color));
+            let _ = writeln!(out);
+        }
+    } else if json_explain {
+        let heatmap = perf_heatmap::analyze_bytes(&root_surface, &o.function, prog_bytes, &explain_profile, explain_misp_rate);
+        let waterfall = perf_heatmap::build_waterfall(
+            vec![("unoptimized", "unoptimized", Some(heatmap.report.clone()))],
+            &explain_profile,
+            explain_misp_rate,
+        );
+        explain_json_payload = Some((perf_heatmap::ExplainSummary::default(), waterfall, heatmap));
+    } else if o.explain != OwnedExplain::No {
+        let _ = writeln!(out, "{}", color::yellow("optimizer disabled by --no-optimize", use_color));
     }
 
     // What the outputs need, settled before anything is written: the `.s`
@@ -736,13 +795,17 @@ fn compile_in(
         };
         if let Some(path) = &certificate_path {
             std::fs::write(path, &certificate_text).map_err(|e| format!("{}: {e}", path.display()))?;
-            let _ = writeln!(out, "certificate: {} (kernel-checked: {claims})", path.display());
-        } else {
+            if !json_explain {
+                let _ = writeln!(out, "certificate: {} (kernel-checked: {claims})", path.display());
+            }
+        } else if !json_explain {
             let _ = writeln!(out, "certificate: kernel-checked ({claims}); name an output to keep it");
         }
     } else {
         save(&verdicts, err);
-        let _ = writeln!(out, "certificate: not checked (--no-certify): the bytes are the untrusted evaluator's reading of the lowering");
+        if !json_explain {
+            let _ = writeln!(out, "certificate: not checked (--no-certify): the bytes are the untrusted evaluator's reading of the lowering");
+        }
     }
     // Release the loaded library world before writing outputs or spawning `--run`.
     drop(world);
@@ -779,7 +842,9 @@ fn compile_in(
         }
         let text = image::assembly_with(symbol, &lowered, &image::narrow_words(&params), &arrays, &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        let _ = writeln!(out, "wrote {} (`{symbol}`: {declaration})", path.display());
+        if !json_explain {
+            let _ = writeln!(out, "wrote {} (`{symbol}`: {declaration})", path.display());
+        }
     }
 
     let built = if let Some(args) = elf_args {
@@ -798,7 +863,7 @@ fn compile_in(
             }
         };
         write_executable(&path, &file)?;
-        if o.elf.is_some() {
+        if o.elf.is_some() && !json_explain {
             let _ = writeln!(out, "wrote {} (static ELF: {}; arguments {})", path.display(), match o.harness {
                 Harness::Start => "the certified start code, entered through an unverified prelude that loads the arguments",
                 Harness::Report => "an unverified --report harness around the certified program",
@@ -814,25 +879,56 @@ fn compile_in(
         let output = std::process::Command::new(&path).output().map_err(|e| format!("running {}: {e}", path.display()))?;
         if o.elf.is_none() { let _ = std::fs::remove_file(&path); }
         let status = output.status.code();
-        if status == Some(SPENT_STATUS as i32) {
-            let _ = writeln!(out, "ran: out of room (status {SPENT_STATUS}): {}", if defs.allocates {
-                "a guarded call found less than its need above the floor, or an allocation found the arena spent (raise --stack or --arena)"
-            } else {
-                "a guarded call found less than its need above the floor (raise --stack)"
-            });
-        }
-        match o.harness {
-            Harness::Start => {
-                let _ = writeln!(out, "ran: exit status {}", status.map_or("none (killed by a signal)".to_string(), |s| s.to_string()));
+        if !json_explain {
+            if status == Some(SPENT_STATUS as i32) {
+                let _ = writeln!(out, "ran: out of room (status {SPENT_STATUS}): {}", if defs.allocates {
+                    "a guarded call found less than its need above the floor, or an allocation found the arena spent (raise --stack or --arena)"
+                } else {
+                    "a guarded call found less than its need above the floor (raise --stack)"
+                });
             }
-            Harness::Report if status != Some(SPENT_STATUS as i32) => {
-                let (words, buffers) = image::read_report(&output.stdout, results_words(&lowered), &params, &args)?;
-                let _ = writeln!(out, "ran: answer {words:?}");
-                for (name, values) in buffers { let _ = writeln!(out, "ran: {name} = {values:?}"); }
-                let _ = writeln!(out, "ran: exit status {}", status.map_or("none (killed by a signal)".to_string(), |s| s.to_string()));
+            match o.harness {
+                Harness::Start => {
+                    let _ = writeln!(out, "ran: exit status {}", status.map_or("none (killed by a signal)".to_string(), |s| s.to_string()));
+                }
+                Harness::Report if status != Some(SPENT_STATUS as i32) => {
+                    let (words, buffers) = image::read_report(&output.stdout, results_words(&lowered), &params, &args)?;
+                    let _ = writeln!(out, "ran: answer {words:?}");
+                    for (name, values) in buffers { let _ = writeln!(out, "ran: {name} = {values:?}"); }
+                    let _ = writeln!(out, "ran: exit status {}", status.map_or("none (killed by a signal)".to_string(), |s| s.to_string()));
+                }
+                Harness::Report => {}
             }
-            Harness::Report => {}
         }
+    }
+
+    if let Some((explain_summary, waterfall, heatmap)) = explain_json_payload {
+        let cert_s = o.certify.then(|| certificate_path.as_ref().map(|p| p.display().to_string())).flatten();
+        let asm_s = o.asm.as_ref().map(|p| p.display().to_string());
+        let elf_s = o.elf.as_ref().map(|p| p.display().to_string());
+        let meta = ExplainJsonMeta {
+            module: &root_surface,
+            function: &o.function,
+            signature: &signature,
+            routines,
+            program_bytes: lowered.program_len,
+            start_bytes: lowered.start().len(),
+            stack_budget: o.budget,
+            optimized: o.optimize,
+            certified: o.certify,
+            certificate_path: cert_s.as_deref(),
+            asm_path: asm_s.as_deref(),
+            elf_path: elf_s.as_deref(),
+        };
+        let json = perf_heatmap::render_explain_json(
+            &meta,
+            &explain_profile,
+            explain_misp_rate,
+            &explain_summary,
+            &waterfall,
+            &heatmap,
+        );
+        let _ = write!(out, "{json}");
     }
     Ok(())
 }
@@ -865,16 +961,178 @@ fn needs_report(stage: &[u64]) -> bool {
     }
 }
 
-/// Read the actual plan literal, including on a cache hit. The report
-/// runs in a separate fork and is never included in the certificate.
-fn optimizer_report(elab: &mut Elaborator, defs: &Defs<'_>, all: bool) -> Result<String, String> {
-    let mut text = defs.head("oce", &["owned_explain"]);
+struct StageBytes {
+    unoptimized: Option<Vec<u8>>,
+    after_loop_word: Option<Vec<u8>>,
+    after_replay: Option<Vec<u8>>,
+}
+
+/// Read the optimizer explanation report AND lower the intermediate pipeline
+/// snapshots (`unoptimized`, `after loop/word passes`, `after replay near`) in
+/// one forked untrusted-evaluator pass. Never included in any certificate.
+fn optimizer_report_with_stages(elab: &mut Elaborator, defs: &Defs<'_>, all: bool) -> Result<(String, StageBytes), String> {
+    let mut text = format!("import {};\n", defs.root);
+    for module in IMPORTS.iter().chain(&["owned_explain", "x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) {
+        text.push_str(&format!("import {module};\n"));
+    }
     let detail = if all { "True" } else { "False" };
-    text.push_str(&format!("fn oce_report() → List<Nat> {{ owned_explain::explanation(owned::place_program(oce_ds(), oce_fs()), oce_plans(), {detail}) }}\n"));
+    let (head, end) = defs.arena;
+    text.push_str(&format!("\n\
+fn oce_arena() → ArenaCode {{ ArenaCode(BitVec::ofNat({head}), BitVec::ofNat({end})) }}\n\
+fn oce_ds() → List<owned::TypeDesc> {{ {} }}\n\
+fn oce_fs() → List<body::Func> {{ {} }}\n\
+{}\
+", defs.schema, defs.program, defs.plans_def("oce")));
+    text.push_str(r#"
+fn oce_emit_one(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
+    placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
+    match cyclic {
+        False => r.emit(Start, k, nr, placement, names),
+        True => r.emit_by(CallGuards(guards_at(guards, k), rooms, nr + 1, None), Start, k, nr, placement, names),
+    }
+}
+fn oce_emitted_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>, k: Nat,
+    placement: List<function_ir_lower::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rest) => match oce_emit_one(nr, cyclic, guards, rooms, r, k, placement, names) {
+            None => Nil,
+            Some(e) => Cons(e, oce_emitted_from(nr, cyclic, guards, rooms, rest, k + 1, e.placement, e.names)),
+        },
+    }
+}
+fn oce_prog_items(p: Prog, acc: List<Pair<Nat, Asm>>) → List<Pair<Nat, Asm>> {
+    match p { Start => acc, At(before, name, item) => oce_prog_items(before, Cons(Pair(name, item), acc)) }
+}
+fn oce_join_items(base: Prog, xs: List<Pair<Nat, Asm>>) → Prog {
+    match xs { Nil => base, Cons(q, rest) => oce_join_items(At(base, q.fst, q.snd), rest) }
+}
+fn oce_join_emitted(es: List<function_ir_lower_structured::Emitted>, acc: Prog) → Prog {
+    match es { Nil => acc, Cons(e, rest) => oce_join_emitted(rest, oce_join_items(acc, oce_prog_items(e.prog, Nil))) }
+}
+record OceScan { labels: NatMap<Nat>, total: Nat, ok: Bool }
+fn oce_scan_items(xs: List<Pair<Nat, Asm>>, off: Nat, m: NatMap<Nat>, ok: Bool) → OceScan {
+    match xs {
+        Nil => OceScan(m, off, ok),
+        Cons(q, rest) => {
+            let name = q.fst;
+            let item = q.snd;
+            let no_hole: Bool = match item { Hole(_, _) => False, _ => True };
+            let uniq: Bool = match name { Zero => True, Succ(_) => (nat_map_get(m, name)).is_none() };
+            let m1: NatMap<Nat> = match name { Zero => m, Succ(_) => nat_map_set(m, name, off) };
+            oce_scan_items(rest, off + asm_len(item), m1, ok && no_hole && uniq)
+        },
+    }
+}
+fn oce_bytes_fast(xs: List<Pair<Nat, Asm>>, labels: Nat → Nat, here: Nat, tail: List<BitVec(8)>) → List<BitVec(8)> {
+    match xs {
+        Nil => tail,
+        Cons(q, rest) => {
+            let bs = asm_bytes(no_fills(), labels, here, q.snd);
+            bs ++ oce_bytes_fast(rest, labels, here + asm_len(q.snd), tail)
+        },
+    }
+}
+fn oce_pack_prog(prog: Prog) → List<Nat> {
+    shared(oce_prog_items(prog, Nil), λ items =>
+    shared(oce_scan_items(items, 0, NatMap::empty(), True), λ sc =>
+    shared(λ (name: Nat) => (nat_map_get(sc.labels, name)).unwrap_or(0), λ lbls =>
+    shared(oce_bytes_fast(items, lbls, 0, Nil).map(λ (b: BitVec(8)) => b.toNat()), λ bs =>
+    Cons(1, Cons(bs.len(), bs))))))
+}
+fn oce_lower_near(q: bytes_level::Program) → List<Nat> {
+    match q.allocates() {
+        True => match q.plan() {
+            None => [0],
+            Some(ps) => match q.lower_arena(oce_arena(), ps) {
+                None => [0],
+                Some(prog) => oce_pack_prog(prog),
+            },
+        },
+        False => match q.plan_parts() {
+            None => [0],
+            Some(parts) =>
+                shared(q.routines.len(), λ nr =>
+                shared(program_guards(q.routines), λ guards =>
+                shared(any_guard(guards), λ cyclic =>
+                shared(room_table(rooms_rounds(q.routines, guards, nr + 1)), λ rooms =>
+                shared(rooms_settled(q.routines, guards, rooms), λ settled =>
+                match settled && q.valid() {
+                    False => [0],
+                    True =>
+                        shared(match cyclic as λ _ => Nat { False => nr, True => nr + 1 }, λ init_names =>
+                        shared(oce_emitted_from(nr, cyclic, guards, rooms, q.routines, 0, placed_parts(parts, Nil, 0), init_names), λ es =>
+                        match es.len().same(nr) {
+                            False => [0],
+                            True =>
+                                shared(oce_join_emitted(es, Start), λ p0 =>
+                                shared(match cyclic as λ _ => Prog { False => p0, True => p0.stopped_at(nr + 1) }, λ prog =>
+                                oce_pack_prog(prog))),
+                        })),
+                }))))),
+        },
+    }
+}
+fn oce_plans_move(ps: List<bytes_level_replay::RoutinePlan>) → Bool {
+    match ps {
+        Nil => False,
+        Cons(plan, rest) => owned_plans::leaves_move(plan.leaves) || oce_plans_move(rest),
+    }
+}
+fn oce_stages_of(r_opt: Option<bytes_level::Program>, plans: List<bytes_level_replay::RoutinePlan>) → List<Nat> {
+    match r_opt {
+        None => [0, 0, 0],
+        Some(q0) =>
+            shared(oce_lower_near(q0), λ s0 =>
+            shared(match q0.allocates() as λ _ => List<Nat> { True => [2], False => oce_lower_near(owned_plans::owned_base(q0, True)) }, λ s1 =>
+            shared(match oce_plans_move(plans) as λ _ => List<Nat> {
+                False => [2],
+                True => match owned_plans::placed_replayed(Some(q0), True, plans) as λ _ => List<Nat> {
+                    None => [0],
+                    Some(q2) => oce_lower_near(q2),
+                },
+            }, λ s2 => s0 ++ (s1 ++ s2)))),
+    }
+}
+"#);
+    text.push_str(&format!(
+        "fn oce_bundle() → List<Nat> {{\n\
+            shared(owned::place_program(oce_ds(), oce_fs()), λ r_opt =>\n\
+            shared(oce_plans(), λ plans =>\n\
+            shared(owned_explain::explanation(r_opt, plans, {detail}), λ rep =>\n\
+            Cons(rep.len(), rep) ++ oce_stages_of(r_opt, plans))))\n\
+        }}\n"
+    ));
     elab.elab_module_source("heather_owned_explain", &text).map_err(|e| e.render(&text))?;
     function_ir_source::with_reads(elab, |reads| {
-        let numbers = reads.numbers("heather_owned_explain::oce_report").map_err(|e| format!("reading the optimizer report: {e}"))?;
-        spelled_text(&numbers).ok_or_else(|| "the optimizer report did not read back".to_string())
+        let bundle = reads.numbers("heather_owned_explain::oce_bundle").map_err(|e| format!("reading the optimizer report: {e}"))?;
+        let rep_len = *bundle.first().ok_or_else(|| "the optimizer report bundle was empty".to_string())? as usize;
+        let rep_end = 1usize.checked_add(rep_len).ok_or_else(|| "optimizer report length overflow".to_string())?;
+        let rep_slice = bundle.get(1..rep_end).ok_or_else(|| "optimizer report was truncated".to_string())?;
+        let report = spelled_text(rep_slice).ok_or_else(|| "the optimizer report did not read back".to_string())?;
+
+        let mut pos = rep_end;
+        let mut take_stage = |prev: &Option<Vec<u8>>| -> Option<Vec<u8>> {
+            let status = *bundle.get(pos)?;
+            pos += 1;
+            match status {
+                0 => None,
+                1 => {
+                    let len = *bundle.get(pos)? as usize;
+                    pos += 1;
+                    let end = pos.checked_add(len)?;
+                    let slice = bundle.get(pos..end)?;
+                    pos = end;
+                    Some(slice.iter().map(|&b| b as u8).collect())
+                }
+                2 => prev.clone(),
+                _ => None,
+            }
+        };
+        let unoptimized = take_stage(&None);
+        let after_loop_word = take_stage(&unoptimized);
+        let after_replay = take_stage(&after_loop_word);
+        Ok((report, StageBytes { unoptimized, after_loop_word, after_replay }))
     })
 }
 
@@ -1090,6 +1348,32 @@ fn oc_replay_inputs(placed: Option<bytes_level::Program>) → List<Nat> {
                 Some(input) => shared(input.spelled(), λ ns => oc_pack(ns, acc)),
             }, Nil),
     }
+}
+
+fn oc_replay_mids_of(rs: List<bytes_level::Routine>, ps: List<bytes_level_replay::RoutinePlan>) → List<Nat> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rrest) => match ps {
+            Nil => Cons(0, oc_replay_mids_of(rrest, Nil)),
+            Cons(plan, prest) => {
+                let tail = oc_replay_mids_of(rrest, prest);
+                match oc_merge() {
+                    False => Cons(0, tail),
+                    True => match owned_plans::stage_input(r, True, !r.body.size().leb(REPLAY_LIMIT)) {
+                        None => Cons(0, tail),
+                        Some(input) => match owned_plans::replay_core(input, True, plan) {
+                            None => Cons(0, tail),
+                            Some(mid) => shared(mid.spelled(), λ ns => oc_pack(ns, tail)),
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn oc_replay_mids(placed: Option<bytes_level::Program>, plans: List<bytes_level_replay::RoutinePlan>) → List<Nat> {
+    match placed { None => Nil, Some(p) => oc_replay_mids_of(p.routines, plans) }
 }
 
 fn oc_routines_of(rs: List<bytes_level::Routine>) → List<Nat> {
@@ -1316,7 +1600,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
                                 oc_pack(guards.foldr(λ (gs: List<Nat>) (acc: List<Nat>) => Cons(gs.len(), gs) ++ acc, Nil),
                                     oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
                     };
-                    oc_pack(routines, oc_pack(oc_replay_inputs(placed), oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail))))))
+                    oc_pack(routines, oc_pack(oc_replay_inputs(placed), oc_pack(oc_replay_mids(placed, plans), oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail)))))))
                 },
             };
             Cons(0, Cons(0, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))

@@ -102,8 +102,8 @@ impl Callables<'_> {
         }
         if cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.ctor_of(name).is_some()
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.ctor_of(name).is_some()
         {
             return None;
         }
@@ -116,8 +116,8 @@ impl Callables<'_> {
         }
         if cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.ctor_of(name).is_some()
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.ctor_of(name).is_some()
         {
             return None;
         }
@@ -173,8 +173,8 @@ impl Callables<'_> {
         }
         if cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.ctor_of(name).is_some()
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.ctor_of(name).is_some()
         {
             return false;
         }

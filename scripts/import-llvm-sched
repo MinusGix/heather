@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Offline extractor from LLVM X86Sched*.td TableGen models to Heather JSON profiles.
+
+Reads LLVM's X86 scheduling models (Apache-2.0 WITH LLVM-exception) and emits
+compact, clearly-attributed JSON profiles under `profiles/llvm/` consumed by
+`heather obj perf` and `heather perf-fit`.
+
+Usage:
+    scripts/import-llvm-sched --input-dir <dir-with-td-and-LICENSE.TXT> \
+        --output-dir profiles/llvm \
+        --llvm-tag llvmorg-20.1.0 \
+        --llvm-commit 24a30daaa559829ad079f2ff7f73eb4e18095f88
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+TARGETS = [
+    ("zen2", "X86ScheduleZnver2.td", "AMD Zen 2 (Znver2)"),
+    ("zen3", "X86ScheduleZnver3.td", "AMD Zen 3 (Znver3)"),
+    ("zen4", "X86ScheduleZnver4.td", "AMD Zen 4 (Znver4)"),
+    ("skylake", "X86SchedSkylakeClient.td", "Intel Skylake Client"),
+    ("icelake", "X86SchedIceLake.td", "Intel Ice Lake"),
+    ("alderlake", "X86SchedAlderlakeP.td", "Intel Alder Lake P-core (Golden Cove)"),
+    ("sapphire_rapids", "X86SchedSapphireRapids.td", "Intel Sapphire Rapids (Golden Cove Xeon)"),
+]
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+def split_top_level(s: str) -> List[str]:
+    parts: List[str] = []
+    depth_sq = depth_an = depth_pa = depth_cu = 0
+    cur: List[str] = []
+    for ch in s:
+        if ch == "[":
+            depth_sq += 1
+        elif ch == "]":
+            depth_sq -= 1
+        elif ch == "<":
+            depth_an += 1
+        elif ch == ">":
+            depth_an -= 1
+        elif ch == "(":
+            depth_pa += 1
+        elif ch == ")":
+            depth_pa -= 1
+        elif ch == "{":
+            depth_cu += 1
+        elif ch == "}":
+            depth_cu -= 1
+        if ch == "," and depth_sq == depth_an == depth_pa == depth_cu == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def eval_int(expr: str, model_vars: Dict[str, int]) -> Optional[int]:
+    expr = expr.strip()
+    if re.fullmatch(r"-?\d+", expr):
+        return int(expr)
+    m = re.fullmatch(r"([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)", expr)
+    if m and m.group(2) in model_vars:
+        return model_vars[m.group(2)]
+    m = re.fullmatch(r"!add\((.+)\)", expr)
+    if m:
+        vals = [eval_int(a, model_vars) for a in split_top_level(m.group(1))]
+        if all(v is not None for v in vals):
+            return sum(v for v in vals if v is not None)
+    m = re.fullmatch(r"!mul\((.+)\)", expr)
+    if m:
+        vals = [eval_int(a, model_vars) for a in split_top_level(m.group(1))]
+        if all(v is not None for v in vals):
+            out = 1
+            for v in vals:
+                if v is not None:
+                    out *= v
+            return out
+    return None
+
+
+def parse_port_list(s: str) -> List[str]:
+    s = s.strip()
+    if s.startswith("[") and s.endswith("]"):
+        return [x.strip() for x in split_top_level(s[1:-1]) if x.strip()]
+    return []
+
+
+def parse_td(td_text: str) -> dict:
+    clean = strip_comments(td_text)
+
+    # 1. SchedMachineModel scalars
+    model_vars: Dict[str, int] = {}
+    m_model = re.search(r"def\s+(\w+)\s*:\s*SchedMachineModel\s*\{(.*?)\}", clean, flags=re.S)
+    model_name = m_model.group(1) if m_model else "UnknownModel"
+    if m_model:
+        body = m_model.group(2)
+        for m in re.finditer(r"(?:let|int)\s+(\w+)\s*=\s*([^;]+);", body):
+            val = eval_int(m.group(2), model_vars)
+            if val is not None:
+                model_vars[m.group(1)] = val
+
+    # 2. ProcResource / ProcResGroup / defvar aliases -> pipe counts
+    proc_units: Dict[str, int] = {}
+    proc_groups: Dict[str, List[str]] = {}
+    defvars: Dict[str, str] = {}
+
+    for m in re.finditer(r"def\s+(\w+)\s*:\s*ProcResource<\s*(\d+)\s*>", clean):
+        proc_units[m.group(1)] = int(m.group(2))
+    for m in re.finditer(r"defvar\s+(\w+)\s*=\s*(\w+)\s*;", clean):
+        defvars[m.group(1)] = m.group(2)
+    for m in re.finditer(r"def\s+(\w+)\s*:\s*ProcResGroup<\s*\[(.*?)\]\s*>", clean, flags=re.S):
+        members = [x.strip() for x in m.group(2).split(",") if x.strip()]
+        proc_groups[m.group(1)] = members
+
+    def resolve_pipes(res: str, seen=None) -> int:
+        if seen is None:
+            seen = set()
+        if res in seen:
+            return 1
+        seen = seen | {res}
+        if res in defvars:
+            return resolve_pipes(defvars[res], seen)
+        if res in proc_groups:
+            # Count distinct leaf execution units in this group
+            leaves = set()
+            stack = list(proc_groups[res])
+            while stack:
+                cur = stack.pop()
+                while cur in defvars:
+                    cur = defvars[cur]
+                if cur in proc_groups:
+                    stack.extend(proc_groups[cur])
+                else:
+                    leaves.add(cur)
+            return sum(proc_units.get(u, 1) for u in leaves)
+        return proc_units.get(res, 1)
+
+    # 3. SchedAlias mappings
+    aliases: Dict[str, str] = {}
+    for m in re.finditer(r"def\s*:\s*SchedAlias<\s*(\w+)\s*,\s*(\w+)\s*>", clean):
+        aliases[m.group(1)] = m.group(2)
+
+    # 4. WriteRes / X86WriteRes / *WriteResPair / *WriteResInt / *WriteResIntPair
+    # Map SchedWrite name -> {"ports": [...], "lat": int, "uops": int}
+    writes: Dict[str, dict] = {}
+
+    def record_write(rw: str, ports: List[str], lat: int, uops: int):
+        if rw not in writes:
+            writes[rw] = {"ports": ports, "lat": lat, "uops": uops}
+
+    # Form A: `def : WriteRes<RW, [Ports]> { let Latency = ...; let NumMicroOps = ...; }`
+    # or `def : WriteRes<RW, [Ports]>;`
+    for m in re.finditer(
+        r"def\s*:\s*WriteRes<\s*(\w+)\s*,\s*(\[[^\]]*\])\s*>\s*(?:\{([^}]*)\}|;)",
+        clean,
+        flags=re.S,
+    ):
+        rw = m.group(1)
+        ports = parse_port_list(m.group(2))
+        body = m.group(3) or ""
+        lat = 1
+        uops = 1
+        ml = re.search(r"let\s+Latency\s*=\s*([^;]+);", body)
+        if ml:
+            v = eval_int(ml.group(1), model_vars)
+            if v is not None:
+                lat = v
+        mu = re.search(r"let\s+NumMicroOps\s*=\s*([^;]+);", body)
+        if mu:
+            v = eval_int(mu.group(1), model_vars)
+            if v is not None:
+                uops = v
+        record_write(rw, ports, lat, uops)
+
+    # Form B: `defm : <Prefix>WriteRes<...> <RW, [Ports], Lat [, Res [, UOps ...]]>;`
+    for m in re.finditer(r"defm\s*:\s*(\w*WriteRes\w*)<([^;>]+)>\s*;", clean, flags=re.S):
+        cls = m.group(1)
+        if "Unsupported" in cls:
+            continue
+        args = split_top_level(m.group(2))
+        if len(args) < 3:
+            continue
+        rw = args[0].strip()
+        ports = parse_port_list(args[1])
+        lat = eval_int(args[2], model_vars)
+        if lat is None:
+            continue
+        uops = 1
+        if len(args) >= 5:
+            u = eval_int(args[4], model_vars)
+            if u is not None:
+                uops = u
+        record_write(rw, ports, lat, uops)
+
+    # Form C: `def <Name> : SchedWriteRes<[Ports]> { let Latency = ...; let NumMicroOps = ...; }`
+    # (used by SchedAlias targets like Zn2WriteMul64)
+    for m in re.finditer(
+        r"def\s+(\w+)\s*:\s*SchedWriteRes<\s*(\[[^\]]*\])\s*>\s*(?:\{([^}]*)\}|;)",
+        clean,
+        flags=re.S,
+    ):
+        rw = m.group(1)
+        ports = parse_port_list(m.group(2))
+        body = m.group(3) or ""
+        lat = 1
+        uops = 1
+        ml = re.search(r"let\s+Latency\s*=\s*([^;]+);", body)
+        if ml:
+            v = eval_int(ml.group(1), model_vars)
+            if v is not None:
+                lat = v
+        mu = re.search(r"let\s+NumMicroOps\s*=\s*([^;]+);", body)
+        if mu:
+            v = eval_int(mu.group(1), model_vars)
+            if v is not None:
+                uops = v
+        record_write(rw, ports, lat, uops)
+
+    def lookup_rw(rw: str) -> Optional[dict]:
+        seen = set()
+        cur = rw
+        while cur not in writes and cur in aliases and cur not in seen:
+            seen.add(cur)
+            cur = aliases[cur]
+        return writes.get(cur)
+
+    def rw_lat(rw: str, default: int) -> int:
+        info = lookup_rw(rw)
+        return info["lat"] if info else default
+
+    def rw_uops(rw: str, default: int) -> int:
+        info = lookup_rw(rw)
+        return info["uops"] if info else default
+
+    def rw_pipes(rw: str, default: int) -> int:
+        info = lookup_rw(rw)
+        if not info or not info["ports"]:
+            return default
+        # Bottleneck port group capacity (minimum across distinct port groups in the list)
+        caps = [resolve_pipes(p) for p in info["ports"]]
+        return max(1, min(caps))
+
+    def rw_first_pipes(rw: str, default: int) -> int:
+        info = lookup_rw(rw)
+        if not info or not info["ports"]:
+            return default
+        return max(1, resolve_pipes(info["ports"][0]))
+
+    issue_width = model_vars.get("IssueWidth", 4)
+    rob_size = model_vars.get("MicroOpBufferSize", 224)
+    load_l1_lat = model_vars.get("LoadLatency", 4)
+    mispredict_penalty = model_vars.get("MispredictPenalty", 15)
+
+    # For WriteLoad/WriteStore on Zen 3/4, the port list is `[Zn3AGU012, Zn3Load]` where
+    # Zn3Load has 2 units (2 loads/cyc) and Zn3Store has 1 unit (1 store/cyc on Zen 3, 2 on Zen 4? Let's read exact!).
+    alu_pipes = rw_pipes("WriteALU", 4)
+    agu_load_pipes = rw_pipes("WriteLoad", 2)
+    store_pipes = rw_pipes("WriteStore", 1)
+    branch_pipes = rw_pipes("WriteJump", 2)
+    mul_pipes = rw_first_pipes("WriteIMul64Reg", rw_first_pipes("WriteIMul64", 1))
+    div_pipes = rw_pipes("WriteIDiv64", 1)
+    shift_pipes = rw_pipes("WriteShift", 2)
+    bitcount_pipes = rw_pipes("WritePOPCNT", 1)
+
+    return {
+        "model_name": model_name,
+        "issue_width": issue_width,
+        "rob_size": rob_size,
+        "alu_pipes": alu_pipes,
+        "agu_load_pipes": agu_load_pipes,
+        "store_pipes": store_pipes,
+        "branch_pipes": branch_pipes,
+        "mul_pipes": mul_pipes,
+        "div_pipes": div_pipes,
+        "shift_pipes": shift_pipes,
+        "bitcount_pipes": bitcount_pipes,
+        "fetch_window_bytes": 32,
+        "alu_lat": rw_lat("WriteALU", 1),
+        "lea_lat": rw_lat("WriteLEA", 1),
+        "shift_lat": rw_lat("WriteShift", 1),
+        "mul_lat": rw_lat("WriteIMul64Reg", rw_lat("WriteIMul64", 3)),
+        "div_lat": rw_lat("WriteIDiv64", 20),
+        "popcnt_lat": rw_lat("WritePOPCNT", 1),
+        "tzcnt_lat": rw_lat("WriteTZCNT", 2),
+        "lzcnt_lat": rw_lat("WriteLZCNT", 1),
+        "bswap_lat": rw_lat("WriteBSWAP64", 1),
+        "bswap_uops": rw_uops("WriteBSWAP64", 1),
+        "cmov_lat": rw_lat("WriteCMOV", 1),
+        "cmov_uops": rw_uops("WriteCMOV", 1),
+        "setcc_lat": rw_lat("WriteSETCC", 1),
+        "setcc_uops": rw_uops("WriteSETCC", 1),
+        "load_l1_lat": load_l1_lat,
+        "store_lat": model_vars.get("StoreLatency", 1),
+        "branch_mispredict_cost": mispredict_penalty,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--input-dir", required=True, type=Path, help="Directory with LLVM X86Sched*.td and LICENSE.TXT")
+    ap.add_argument("--output-dir", required=True, type=Path, help="Output directory (e.g. profiles/llvm)")
+    ap.add_argument("--llvm-tag", default="llvmorg-20.1.0", help="LLVM release tag")
+    ap.add_argument("--llvm-commit", default="24a30daaa559829ad079f2ff7f73eb4e18095f88", help="Pinned LLVM git commit SHA")
+    args = ap.parse_args()
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    lic_src = args.input_dir / "LICENSE.TXT"
+    if lic_src.is_file():
+        shutil.copyfile(lic_src, args.output_dir / "LICENSE-LLVM.txt")
+
+    summary_rows = []
+    for slug, td_name, desc in TARGETS:
+        td_path = args.input_dir / td_name
+        if not td_path.is_file():
+            print(f"warning: missing {td_path}, skipping", file=sys.stderr)
+            continue
+        parsed = parse_td(td_path.read_text(encoding="utf-8"))
+        profile = {
+            "name": slug,
+            "description": desc,
+            "license": "Apache-2.0 WITH LLVM-exception",
+            "source": {
+                "project": "llvm-project",
+                "tag": args.llvm_tag,
+                "commit": args.llvm_commit,
+                "file": f"llvm/lib/Target/X86/{td_name}",
+                "sched_model": parsed.pop("model_name"),
+            },
+            **parsed,
+        }
+        out_path = args.output_dir / f"{slug}.json"
+        out_path.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+        summary_rows.append((slug, profile))
+        print(
+            f"wrote {out_path}: issue={profile['issue_width']} rob={profile['rob_size']} "
+            f"alu={profile['alu_pipes']} ld={profile['agu_load_pipes']} st={profile['store_pipes']} "
+            f"br={profile['branch_pipes']} l1={profile['load_l1_lat']} misp={profile['branch_mispredict_cost']} "
+            f"mul={profile['mul_lat']} div={profile['div_lat']} popcnt={profile['popcnt_lat']} "
+            f"tzcnt={profile['tzcnt_lat']} lzcnt={profile['lzcnt_lat']} bswap={profile['bswap_lat']}({profile['bswap_uops']}u)"
+        )
+
+    readme_lines = [
+        "# LLVM X86 Scheduling Model Profiles",
+        "",
+        "These compact microarchitecture profiles are extracted offline from the",
+        f"LLVM Project (`{args.llvm_tag}`, commit `{args.llvm_commit}`)",
+        "by `scripts/import-llvm-sched`.",
+        "",
+        "## License & Attribution",
+        "",
+        "All `.json` files in this directory are derived from LLVM's",
+        "`llvm/lib/Target/X86/X86Sched*.td` TableGen scheduling models and are",
+        "licensed under **`Apache-2.0 WITH LLVM-exception`** (see",
+        "[`LICENSE-LLVM.txt`](LICENSE-LLVM.txt)). Heather's own code remains",
+        "dual-licensed under `MIT OR Apache-2.0`.",
+        "",
+        "## Generated Profiles",
+        "",
+        "| Profile | CPU | Issue | ROB | ALU / Ld / St / Br | L1 Load | Misp | Mul | Div64 | Popcnt | Tzcnt | Lzcnt | Bswap64 |",
+        "|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    for slug, p in summary_rows:
+        readme_lines.append(
+            f"| `{slug}.json` | {p['description']} | {p['issue_width']} | {p['rob_size']} "
+            f"| {p['alu_pipes']} / {p['agu_load_pipes']} / {p['store_pipes']} / {p['branch_pipes']} "
+            f"| {p['load_l1_lat']} | {p['branch_mispredict_cost']} | {p['mul_lat']} | {p['div_lat']} "
+            f"| {p['popcnt_lat']} | {p['tzcnt_lat']} | {p['lzcnt_lat']} | {p['bswap_lat']} ({p['bswap_uops']}u) |"
+        )
+    readme_lines += [
+        "",
+        "## Regenerating",
+        "",
+        "```sh",
+        "scripts/import-llvm-sched --input-dir <dir-with-X86Sched-td> --output-dir profiles/llvm",
+        "```",
+        "",
+        "Note: LLVM `.td` models capture core pipeline widths, execution pipes,",
+        "and instruction latencies/µops, but do not model system-specific L2/L3/DRAM",
+        "latencies, prefetcher thresholds, or host branch-predictor dynamics. Use",
+        "these files as priors and refine them for a specific machine via",
+        "`heather obj perf --profile-file <calibrated.json>`.",
+        "",
+    ]
+    (args.output_dir / "README.md").write_text("\n".join(readme_lines), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

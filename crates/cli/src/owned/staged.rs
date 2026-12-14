@@ -100,6 +100,7 @@ pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub sh
 pub(super) struct Staging {
     pub routines: Vec<(String, String, String)>,
     pub inputs: Vec<Option<(String, Bd, String)>>,
+    pub mids: Vec<Option<(String, Bd, String)>>,
     pub emits: Vec<Emit>,
     pub parts: Vec<Option<Parts>>,
     pub cyclic: Option<Cyclic>,
@@ -453,7 +454,13 @@ impl Staging {
             let plan = format!("replay_plan_at({p}_plans(), {k})");
             let proof = if input.is_some() {
                 if !spec {
-                    text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_r{k}()) {{ refl }}\n"));
+                    if self.mids[k].is_some() {
+                        text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
+                        text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ refl }}\n"));
+                        text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_r{k}()) {{ replay_words_of({p}_input_{k}(), {p}_merge(), {plan}, {p}_mid_{k}(), {p}_r{k}(), {p}_replay_core_{k}(), {p}_replay_post_{k}()) }}\n"));
+                    } else {
+                        text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_r{k}()) {{ refl }}\n"));
+                    }
                 }
                 text.push_str(&format!("theorem {prefix}_input_eq_{k}(): place_replay_input({arguments}) = Some({p}_input_{k}()) {{ refl }}\n"));
                 format!("place_replay_one_of({arguments}, {plan}, {p}_input_{k}(), {p}_r{k}(), {prefix}_input_eq_{k}(), {p}_replay_{k}())")
@@ -506,6 +513,14 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             let (body, defs) = define_body(&input_prefix, k, tree);
             t.push_str(&defs);
             t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
+        }
+    }
+    let mid_prefix = format!("{p}_mid");
+    for (k, mid) in s.mids.iter().enumerate() {
+        if let Some((params, tree, results)) = mid {
+            let (body, defs) = define_body(&mid_prefix, k, tree);
+            t.push_str(&defs);
+            t.push_str(&format!("fn {p}_mid_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
         }
     }
     for (k, (params, b, results)) in s.routines.iter().enumerate() {
@@ -989,7 +1004,7 @@ impl Gen<'_> {
                     names: xl.names };
                 let (tn, right, _) = self.framed(&nn, bn, sn, &xn, slots, None, None)?;
                 let out = format!("FEmitted({}, {f})", self.emitted(s));
-                let proof = format!("Body::emit_by_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {m}, {moves}.get_some(trivial), {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), {right}, {tn}())",
+                let proof = format!("Body::emit_by_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {m}, {moves}.get_some(trivial), refl, {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), {right}, {tn}())",
                     args(x));
                 (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
             }

@@ -135,7 +135,9 @@ impl Members<'_> {
             let (t, ty, lvl) = self.elab_infer(cx, &e)?;
             return Ok(DotResolution::Project(t, ty, lvl, None));
         }
-        if self.types.has_record_field(name) {
+        if self.types.has_record_field(name)
+            || self.demand_with(|d, active, tac| d.has_record_field(active, name, tac))
+        {
             // Inference failure is not an error *here*: the fallback is what
             // handles a receiver whose type only the method call determines,
             // and reporting this failure would regress every such call.
@@ -245,10 +247,12 @@ impl Members<'_> {
                     desc: format!("`{name}`, a name in scope on its own"),
                     fix: format!("the bare call `{name}(…)` with the receiver as an argument"),
                     callee: callee(name),
-                    // A constructor is the bare reading unless a local or alias
-                    // shadows it, and a constructor is never discarded.
+                    // A constructor is the bare reading unless a local, alias,
+                    // or self-reference shadows it, and a constructor is never
+                    // discarded.
                     ambient: (cx.names.iter_inner().any(|n| n == name)
                         || cx.aliases.iter_inner().any(|a| a.name == *name)
+                        || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
                         || self.ctor_of(name).is_none())
                     .then(|| name.to_string()),
                 })
@@ -323,7 +327,7 @@ impl Members<'_> {
                 named[0].name_span,
             );
         }
-        self.refuse_unthreaded_mut_call(recv, name, span)?;
+        self.refuse_unthreaded_mut_call(cx, recv, name, span)?;
         let at = at.min(args.len());
         args.insert(at, recv.clone());
         let mut head = Expr {
@@ -376,11 +380,17 @@ impl Members<'_> {
     /// ([`Self::receiver_mode_of`]): a function whose receiver is a plain
     /// `self` and whose result is a `Mutated` record answers that record
     /// (issues/mutated-result-dot-call-diagnostic.md).
-    fn refuse_unthreaded_mut_call(&self, recv: &Expr, callee: &str, span: Span) -> R<()> {
+    fn refuse_unthreaded_mut_call(&self, cx: &Cx, recv: &Expr, callee: &str, span: Span) -> R<()> {
         if self.scope.mut_call_site.get() == Some(span) {
             return Ok(());
         }
-        if self.receiver_mode_of(callee) != Some(heather_syntax::ParamMode::Write) {
+        let mode = cx
+            .selfref
+            .as_ref()
+            .filter(|s| s.matches(callee))
+            .map(|s| s.receiver_mode)
+            .or_else(|| self.receiver_mode_of(callee));
+        if mode != Some(heather_syntax::ParamMode::Write) {
             return Ok(());
         }
         let method = callee.rsplit("::").next().unwrap_or(callee);
@@ -510,6 +520,8 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
+        let is_selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(&qualified));
+        if !is_selfref {
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
@@ -517,7 +529,7 @@ impl Members<'_> {
             NameRes::Found(_)
                 if !matches!(crate::names::without_closure_members(|| self.resolve_name(&qualified)), NameRes::Found(_))
                     && (matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
-                        || self.ambient_reading_survives(cx, name, &carrier, span)) =>
+                        || self.ambient_reading_survives(cx, name, Some(&qualified), &carrier, span)) =>
             {
                 return Ok(name.to_string());
             }
@@ -541,6 +553,7 @@ impl Members<'_> {
                 return Ok(name.to_string());
             }
         }
+        }
         // `Vec` is spelled by two owners: the vector type `[A; n]`
         // (`VECTOR_NAMESPACE`) and a type a file declares under that name. A
         // member of one is not the other's, so a member whose subject provably
@@ -549,7 +562,7 @@ impl Members<'_> {
         if owner == VECTOR_NAMESPACE && self.global_subject_excludes(&qualified, &carrier, span) {
             return Ok(name.to_string());
         }
-        if self.ambient_reading_survives(cx, name, &carrier, span) {
+        if self.ambient_reading_survives(cx, name, Some(&qualified), &carrier, span) {
             // A receiver owned by its head reached this point only because
             // inference gave up, and before this route the call went to the
             // ambient reading from there. It still does: §0 keeps every
@@ -695,17 +708,72 @@ impl Members<'_> {
         &self,
         cx: &Cx,
         name: &str,
+        qualified: Option<&str>,
         carrier: &ReceiverCarrier,
         span: Span,
     ) -> bool {
         if let Some(takes) = self.local_reading_takes(cx, name, carrier, span) {
             return takes;
         }
-        let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
-            && !self.selfref_subject_excludes(cx, name, carrier, span);
-        let global = self.lookup_global(name).is_some()
-            && !self.global_subject_excludes(name, carrier, span);
-        selfref || global
+        let selfref = cx.selfref.as_ref().is_some_and(|s| {
+            s.matches(name) && qualified.is_none_or(|q| !s.matches(q))
+        }) && !self.selfref_subject_excludes(cx, name, carrier, span);
+        if selfref {
+            return true;
+        }
+        if self.ambient_demand_excludes(name, carrier) {
+            return false;
+        }
+        self.lookup_global(name).is_some()
+            && !self.global_subject_excludes(name, carrier, span)
+    }
+
+    /// Non-demanding pre-filter for [`Self::ambient_reading_survives`]: when
+    /// bare `name` resolves statically in the active `DemandIndex` to an
+    /// `Unvisited` or `Active` declaration whose subject parameter is provably
+    /// a nominal `Inductive` or built-in carrier disjoint from `carrier`,
+    /// `global_subject_excludes` is guaranteed to reject it — so skip calling
+    /// `lookup_global(name)` and avoid demanding its body (which can form a
+    /// spurious cycle such as `Routine::call -> run -> program_calls -> Routine::call`).
+    fn ambient_demand_excludes(&self, name: &str, carrier: &ReceiverCarrier) -> bool {
+        use crate::demand_index::SubjectCarrier;
+        let mut external_ty: Option<String> = None;
+        let excluded = self.demand_with(|demand, active, include_tactics| {
+            let Some((decl_mod, subj)) = demand.pending_subject_carrier(active, name, include_tactics) else {
+                return false;
+            };
+            match subj {
+                SubjectCarrier::Vector => matches!(carrier, ReceiverCarrier::Named(_)),
+                SubjectCarrier::NonCarrier => true,
+                SubjectCarrier::Builtin(b) => {
+                    !matches!(carrier, ReceiverCarrier::Named(k) if k == b)
+                }
+                SubjectCarrier::Named(ty_name) => {
+                    match demand.static_inductive_in_mod(decl_mod, &ty_name) {
+                        Some(Ok(key)) => !matches!(carrier, ReceiverCarrier::Named(k) if k == &key),
+                        Some(Err(())) => false,
+                        None => {
+                            if demand.index.by_name.get(active) == Some(&decl_mod) {
+                                external_ty = Some(ty_name);
+                            }
+                            false
+                        }
+                    }
+                }
+            }
+        });
+        if excluded {
+            return true;
+        }
+        let Some(ty_name) = external_ty else {
+            return false;
+        };
+        let _pause = self.pause_demand();
+        let Some(ind) = self.lookup_inductive(&ty_name) else {
+            return false;
+        };
+        let key = crate::names::qkey(&ind.scope.module, &ind.name);
+        !matches!(carrier, ReceiverCarrier::Named(k) if k == &key)
     }
 
     /// Whether `name` is an earlier named field of the enclosing `record` /
@@ -736,7 +804,7 @@ impl Members<'_> {
     /// cannot take a receiver of type `rty`? An unknown carrier answers no.
     pub(crate) fn ambient_cannot_take(&self, cx: &Cx, name: &str, rty: &Type, span: Span) -> bool {
         self.receiver_carrier(cx, rty, span)
-            .is_some_and(|carrier| !self.ambient_reading_survives(cx, name, &carrier, span))
+            .is_some_and(|carrier| !self.ambient_reading_survives(cx, name, None, &carrier, span))
     }
 
     /// Whether the local or `let` alias `name` resolves to could take the

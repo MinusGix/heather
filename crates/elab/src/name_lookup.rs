@@ -71,7 +71,7 @@ impl NameLookup<'_> {
         {
             return NameRes::Found(module.to_string());
         }
-        if self.demand_with(|d, active, tac| d.check_static_name(active, name, tac)) {
+        if self.demand_with(|d, active, tac| d.check_static_name(active, name, kinds, tac)) {
             return NameRes::NotFound;
         }
         let res = self.names
@@ -139,11 +139,7 @@ impl NameLookup<'_> {
             }
             NameRes::Found(module) => {
                 if let Some(limit) = self.pass.psi_limit {
-                    let base = if self.names.declares(&module, name) {
-                        name
-                    } else {
-                        Self::base_name(name)
-                    };
+                    let base = self.names.resolved_base(&module, name);
                     let origin = self.names.origin(&module, base).unwrap_or(module.as_str());
                     if self
                         .names
@@ -215,6 +211,7 @@ impl NameLookup<'_> {
         if selfref.name == selfref.written_name || written != selfref.name {
             return None;
         }
+        let _pause = self.pause_demand();
         let key = self.key_of(self.instance_alias(written))?;
         if key == selfref.written_name || key.ends_with(&format!("::{}", selfref.written_name)) {
             return None;
@@ -250,7 +247,13 @@ impl NameLookup<'_> {
         // from a parent registered in a module it never imported
         // (`algebra`'s `CommMonoidRel<Nat>(RelId, add)` under `semiring`'s
         // `CommSemiring<Nat>`).
-        if name.contains('#') && split_qual(name).is_some() && self.names.global(name).is_some() {
+        if name.contains('#')
+            && split_qual(name).is_some()
+            && self
+                .names
+                .global(name)
+                .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+        {
             return Some(name.to_string());
         }
         if let Some(k) = self.key_of_declared_kinds(name, kinds) {
@@ -266,7 +269,12 @@ impl NameLookup<'_> {
             // `decreases` query's scope).
             return self.key_of_declared_kinds(target, kinds).or_else(|| {
                 let own = format!("{}::{target}", self.names.module());
-                (target.contains('#') && self.names.global(&own).is_some()).then_some(own)
+                (target.contains('#')
+                    && self
+                        .names
+                        .global(&own)
+                        .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit)))
+                .then_some(own)
             });
         }
         // `f::unfold`, the unfolding equation's designed spelling, is the

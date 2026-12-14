@@ -270,3 +270,106 @@ instance Base<Nat> {
 theorem check_val(): use_child() = 1 { refl }
 "#);
 }
+
+#[test]
+fn member_dot_call_does_not_demand_disjoint_ambient_decl() {
+    // Regression for `bytes_level.hthr`: `Body::run` (recursing via `first.run()`)
+    // and `Routine::call` (calling `r.body.run()`) must not demand a top-level
+    // `fn run(p: Program)` whose subject carrier `Program` is provably disjoint
+    // from `Body`, in either declaration order.
+    ok(r#"
+inductive Body { Done, Seq(a: Body, b: Body) }
+record Routine { body: Body }
+record Program { entry: Routine }
+
+fn Body::run(self b: Body) -> Nat {
+    match b {
+        Done => 1,
+        Seq(x, y) => x.run(),
+    }
+}
+
+fn Routine::call(self r: Routine) -> Nat {
+    r.body.run()
+}
+
+fn run(p: Program) -> Nat {
+    p.entry.call()
+}
+
+theorem check_fwd(): run(Program(entry := Routine(body := Seq(Done, Done)))) = 1 { refl }
+"#);
+
+    ok(r#"
+theorem check_rev(): run(Program(entry := Routine(body := Seq(Done, Done)))) = 1 { refl }
+
+fn run(p: Program) -> Nat {
+    p.entry.call()
+}
+
+fn Routine::call(self r: Routine) -> Nat {
+    r.body.run()
+}
+
+fn Body::run(self b: Body) -> Nat {
+    match b {
+        Done => 1,
+        Seq(x, y) => x.run(),
+    }
+}
+
+record Program { entry: Routine }
+record Routine { body: Body }
+inductive Body { Done, Seq(a: Body, b: Body) }
+"#);
+}
+
+#[test]
+fn member_dot_call_still_detects_ambiguous_ambient_decl_below() {
+    let msg = bad(r#"
+inductive Body { Done }
+fn Body::run(self b: Body) -> Nat { 1 }
+fn use_body(b: Body) -> Nat { b.run() }
+fn run(b: Body) -> Nat { 2 }
+"#);
+    assert!(
+        msg.contains("Body::run") && msg.contains("`run`"),
+        "expected ambiguity between `Body::run` and ambient `run`, got: {msg}"
+    );
+}
+
+#[test]
+fn out_of_order_record_field_call_demands_receiver_and_record() {
+    ok(r#"
+theorem use_field(n: Nat): make_pair(n).apply(n) = n { refl }
+fn make_pair(n: Nat) -> FnBox { FnBox(apply := λ x => x) }
+record FnBox { apply: Nat -> Nat }
+"#);
+}
+
+#[test]
+fn on_demand_umbrella_resolves_implicit_common_exports() {
+    // Regression for lazy-umbrella `elab_modules_on_demand`: modules outside
+    // `common`'s own closure must resolve bare exports from `common` (such as
+    // `Pair`) without explicitly writing `import pair;`.
+    let pair_src = "record Pair<A, B> { fst: A, snd: B }\n";
+    let common_src = "export pair::{Pair};\n";
+    let leaf_src = "fn leaf_id(n: Nat) -> Nat { n }\n";
+    let umbrella_src = "export leaf::{leaf_id};\n";
+    let user_src = "import umbrella;\nfn first(p: Pair<Nat, Nat>) -> Nat { leaf_id(p.fst) }\n";
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_modules_on_demand(
+        &[
+            ("pair", pair_src, heather_elab::LintProfile::Default),
+            ("common", common_src, heather_elab::LintProfile::Default),
+            ("leaf", leaf_src, heather_elab::LintProfile::Default),
+            ("umbrella", umbrella_src, heather_elab::LintProfile::Default),
+            ("user", user_src, heather_elab::LintProfile::Default),
+        ],
+        &[4],
+        None,
+        true,
+    )
+    .unwrap_or_else(|(i, err)| panic!("on-demand umbrella failed at mod {i}: {err}"));
+}

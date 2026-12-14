@@ -1626,17 +1626,21 @@ impl DeclarationsMut<'_> {
             }
             family
         };
-        let mut lifted = true;
-        for part in &family.obligations {
-            if let Err(why) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                self.pass.unfold_refusals.borrow_mut().insert(
-                    measure::unfold_name(&decl.name),
-                    format!("the lifted `{}` was refused ({why})", part.decl.name),
-                );
-                lifted = false;
-                break;
+        // Lifted obligations are speculative (falling back to non-lifted
+        // `family.decls` below, which still demands genuine forward refs),
+        // so a local refusal here must not fire later `generate` hooks.
+        let lifted = self.with_paused_demand(|me| {
+            for part in &family.obligations {
+                if let Err(why) = me.elab_decl_one(&part.decl, Some(&part.obligations)) {
+                    me.pass.unfold_refusals.borrow_mut().insert(
+                        measure::unfold_name(&decl.name),
+                        format!("the lifted `{}` was refused ({why})", part.decl.name),
+                    );
+                    return false;
+                }
             }
-        }
+            true
+        });
         if !lifted {
             let tys = crate::measure_context::CachedMeasureContext::new(self.0);
             family = measure::lower(decl, &self_name, &measure, omega_available, &tys, false, &measure::AutoEqs::Off)?;
@@ -1656,51 +1660,57 @@ impl DeclarationsMut<'_> {
         // reason quotes the checker, so the case stays diagnosable.
         let unfold = measure::unfold_name(&decl.name);
         if lifted && companions {
-            let comp_res = {
-                let tys = crate::measure_context::CachedMeasureContext::new(self.0);
-                measure::companions(decl, &self_name, &measure, omega_available, &tys, &auto, &family.obligations)
-            };
-            match comp_res {
-                Err(why) => {
-                    self.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
-                }
-                Ok(parts) => {
-                    let mut built = true;
-                    for part in parts {
-                        if let Err(e) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                            self.pass.unfold_refusals
-                                .borrow_mut()
-                                .insert(unfold.clone(), format!("the generated `{}` was refused ({e})", part.decl.name));
-                            built = false;
-                            break;
+            // Companions (`f_unfold`, `f::step`/`f::done`, `f::induct`, branch
+            // equations) are best-effort after `decl` itself has succeeded, so
+            // any refusal inside them must not poison `demand` or prematurely
+            // fire later `generate` items.
+            self.with_paused_demand(|me| {
+                let comp_res = {
+                    let tys = crate::measure_context::CachedMeasureContext::new(me);
+                    measure::companions(decl, &self_name, &measure, omega_available, &tys, &auto, &family.obligations)
+                };
+                match comp_res {
+                    Err(why) => {
+                        me.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
+                    }
+                    Ok(parts) => {
+                        let mut built = true;
+                        for part in parts {
+                            if let Err(e) = me.elab_decl_one(&part.decl, Some(&part.obligations)) {
+                                me.pass.unfold_refusals
+                                    .borrow_mut()
+                                    .insert(unfold.clone(), format!("the generated `{}` was refused ({e})", part.decl.name));
+                                built = false;
+                                break;
+                            }
+                        }
+                        // `f::ext` (the step's extensionality in its recursion)
+                        // and `f::irrel` (the recursor's bound irrelevance) are
+                        // what a `runtime fn`'s measured loop is proved from
+                        // (docs/native/runtime-fn-setups-design.md §16.10).
+                        if built {
+                            me.designate_access(&format!("{}::ext", decl.name), &measure::ext_name(&decl.name));
+                            me.designate_access(&format!("{}::irrel", decl.name), &measure::irrel_name(&decl.name));
+                            // `f::step` and `f::done`: `f_unfold` at the arm its
+                            // test picks (issues/loop-invariant-rules.md). Built
+                            // where the body is one test, and, like the
+                            // companions, skipped with the reason recorded where
+                            // the checker refuses one.
+                            DeclarationsMut(me).elab_step_equations(decl, &self_name);
+                            // `f::True`, `f::False`, … and `f::induct`: the
+                            // equations at every leaf, and induction along the
+                            // recursion (`function_induction`). Built with the
+                            // loop, so a module that imports it can do induction
+                            // along it; a structural recursion's are built on
+                            // demand (`demand_principles`).
+                            if decl.kind == DeclKind::Fn {
+                                me.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
+                                DeclarationsMut(me).elab_recursion_equations(decl, branch_equations::Recursion::Measure);
+                            }
                         }
                     }
-                    // `f::ext` (the step's extensionality in its recursion)
-                    // and `f::irrel` (the recursor's bound irrelevance) are
-                    // what a `runtime fn`'s measured loop is proved from
-                    // (docs/native/runtime-fn-setups-design.md §16.10).
-                    if built {
-                        self.designate_access(&format!("{}::ext", decl.name), &measure::ext_name(&decl.name));
-                        self.designate_access(&format!("{}::irrel", decl.name), &measure::irrel_name(&decl.name));
-                        // `f::step` and `f::done`: `f_unfold` at the arm its
-                        // test picks (issues/loop-invariant-rules.md). Built
-                        // where the body is one test, and, like the
-                        // companions, skipped with the reason recorded where
-                        // the checker refuses one.
-                        self.elab_step_equations(decl, &self_name);
-                        // `f::True`, `f::False`, … and `f::induct`: the
-                        // equations at every leaf, and induction along the
-                        // recursion (`function_induction`). Built with the
-                        // loop, so a module that imports it can do induction
-                        // along it; a structural recursion's are built on
-                        // demand (`demand_principles`).
-                        if decl.kind == DeclKind::Fn {
-                            self.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
-                            self.elab_recursion_equations(decl, branch_equations::Recursion::Measure);
-                        }
-                    }
                 }
-            }
+            });
         }
         // Without `f_unfold` there are no branch equations and no
         // `f::induct` either, since both are proved from it: a reference to

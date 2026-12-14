@@ -57,6 +57,27 @@ pub enum SymbolKind {
     PrefixedRecord,
 }
 
+impl SymbolKind {
+    /// Whether a static symbol of this kind can satisfy a lookup restricted to
+    /// `kinds` (`NameKind`). Conservative for `Datarepr`, `Prefixed`, and
+    /// `PrefixedRecord`, which may synthesize declarations of multiple kinds.
+    pub(crate) fn matches_name_kinds(self, kinds: &[crate::names::NameKind]) -> bool {
+        use crate::names::NameKind;
+        if kinds.is_empty() {
+            return true;
+        }
+        match self {
+            SymbolKind::Fn => kinds.iter().any(|k| matches!(k, NameKind::Global | NameKind::Meta)),
+            SymbolKind::Theorem | SymbolKind::Axiom => kinds.contains(&NameKind::Global),
+            SymbolKind::Inductive | SymbolKind::Class => {
+                kinds.iter().any(|k| matches!(k, NameKind::Inductive | NameKind::Ctor))
+            }
+            SymbolKind::Ctor => kinds.contains(&NameKind::Ctor),
+            SymbolKind::Datarepr | SymbolKind::Prefixed | SymbolKind::PrefixedRecord => true,
+        }
+    }
+}
+
 /// Canonical origin of one declared symbol.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct SymbolOrigin {
@@ -82,6 +103,24 @@ pub enum HeadKey {
     /// Type parameter, computed expression, or unknown head: matched by every
     /// query for that registry bucket.
     Wildcard,
+}
+
+/// Syntactic outer carrier of a declaration's method-receiver subject
+/// parameter (`self` if marked, otherwise its first explicit non-type
+/// parameter). Recorded purely from AST syntax so `ambient_reading_survives`
+/// can rule out unelaborated declarations whose subject is provably a
+/// distinct `Inductive` or kernel carrier without demanding their bodies.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SubjectCarrier {
+    /// Built-in kernel carrier (`"Nat"`, `"Fin"`, `"Squash"`).
+    Builtin(&'static str),
+    /// Built-in vector type `[A; n]`.
+    Vector,
+    /// Non-carrier type former (`A → B`, `Type`, `a = b`) that `reduct_excludes`
+    /// always rejects against any `ReceiverCarrier`.
+    NonCarrier,
+    /// Written type name (e.g. `"Program"`, `"List"`, `"m::Program"`).
+    Named(String),
 }
 
 /// One parsed import/re-export edge resolved to canonical module names.
@@ -128,6 +167,9 @@ pub struct ModuleIndex {
     pub exported: BTreeMap<String, SymbolEntry>,
     /// All resolved `import` / `export` items written in this file.
     pub imports: Vec<ResolvedImport>,
+    /// Implicit `common` prelude module index when this module is outside
+    /// `common`'s own closure and does not explicitly import `common`.
+    pub implicit_common: Option<usize>,
     /// Standing disambiguations (`import M::{x}`) in this file:
     /// `name -> (target_module_idx, span)`.
     pub listed_disambigs: BTreeMap<String, (usize, Span)>,
@@ -150,6 +192,10 @@ pub struct ModuleIndex {
     /// module, so `member_head`'s negative guard does not skip unelaborated
     /// forward-declared methods.
     pub member_bases: BTreeSet<String>,
+    /// Field names of `record` / `class` / `laid record` declarations in this
+    /// module, so `resolve_dot`'s `has_record_field` negative guard does not
+    /// skip unelaborated forward-declared or lazily-replayed record fields.
+    pub record_fields: BTreeSet<String>,
     /// Modules transitively reachable via ordinary (non-tactic) imports,
     /// including `self.idx`.
     pub ordinary_closure: BTreeSet<usize>,
@@ -187,6 +233,8 @@ pub struct DemandIndex {
     pub modules: Vec<ModuleIndex>,
     pub by_name: BTreeMap<String, usize>,
     pub registries: RegistryHeadIndex,
+    /// Syntactic subject-parameter carrier for static `Item::Decl` entries.
+    pub subject_carriers: BTreeMap<ItemId, SubjectCarrier>,
 }
 
 impl DemandIndex {
@@ -203,8 +251,10 @@ impl DemandIndex {
         let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
         let mut generators: Vec<ItemId> = Vec::new();
         let mut member_bases: BTreeSet<String> = BTreeSet::new();
+        let mut record_fields: BTreeSet<String> = BTreeSet::new();
         let mut registries = RegistryHeadIndex::default();
         let mut inductive_ctors: BTreeMap<ItemId, Vec<String>> = BTreeMap::new();
+        let mut subject_carriers: BTreeMap<ItemId, SubjectCarrier> = BTreeMap::new();
 
         for (item_idx, item) in file.items.iter().enumerate() {
             let id = ItemId { module_idx: 0, item_idx };
@@ -216,8 +266,10 @@ impl DemandIndex {
                 &mut prefix_hooks,
                 &mut generators,
                 &mut member_bases,
+                &mut record_fields,
                 &mut registries,
                 &mut inductive_ctors,
+                &mut subject_carriers,
             );
         }
 
@@ -234,6 +286,7 @@ impl DemandIndex {
                 local,
                 exported,
                 imports: Vec::new(),
+                implicit_common: None,
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -242,11 +295,13 @@ impl DemandIndex {
                 prefix_hooks,
                 generators,
                 member_bases,
+                record_fields,
                 ordinary_closure,
                 tactic_closure: BTreeSet::new(),
             }],
             by_name,
             registries,
+            subject_carriers,
         }
     }
 
@@ -287,6 +342,7 @@ impl DemandIndex {
         let mut modules: Vec<ModuleIndex> = Vec::with_capacity(n);
         let mut registries = RegistryHeadIndex::default();
         let mut inductive_ctors: BTreeMap<ItemId, Vec<String>> = BTreeMap::new();
+        let mut subject_carriers: BTreeMap<ItemId, SubjectCarrier> = BTreeMap::new();
 
         // Phase 1: scan each file's static declarations, hooks, and registries.
         for (mod_idx, (_, file)) in files.iter().enumerate() {
@@ -295,6 +351,7 @@ impl DemandIndex {
             let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
             let mut generators: Vec<ItemId> = Vec::new();
             let mut member_bases: BTreeSet<String> = BTreeSet::new();
+            let mut record_fields: BTreeSet<String> = BTreeSet::new();
 
             for (item_idx, item) in file.items.iter().enumerate() {
                 let id = ItemId { module_idx: mod_idx, item_idx };
@@ -306,8 +363,10 @@ impl DemandIndex {
                     &mut prefix_hooks,
                     &mut generators,
                     &mut member_bases,
+                    &mut record_fields,
                     &mut registries,
                     &mut inductive_ctors,
+                    &mut subject_carriers,
                 );
             }
 
@@ -318,6 +377,7 @@ impl DemandIndex {
                 local,
                 exported: BTreeMap::new(),
                 imports: Vec::new(),
+                implicit_common: None,
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -326,6 +386,7 @@ impl DemandIndex {
                 prefix_hooks,
                 generators,
                 member_bases,
+                record_fields,
                 ordinary_closure: BTreeSet::new(),
                 tactic_closure: BTreeSet::new(),
             });
@@ -501,7 +562,18 @@ impl DemandIndex {
         }
 
         // Phase 3: compute transitive ordinary and tactic closures.
+        let common_idx = by_name.get(COMMON_MODULE).copied();
+        let common_explicit_closure = common_idx
+            .map(|c_idx| compute_ordinary_closure(c_idx, &modules, &[]))
+            .unwrap_or_default();
         for mod_idx in 0..n {
+            modules[mod_idx].implicit_common = common_idx.filter(|&c_idx| {
+                c_idx != mod_idx
+                    && !common_explicit_closure.contains(&mod_idx)
+                    && implicit_imports
+                        .get(mod_idx)
+                        .is_some_and(|extras| extras.contains(&c_idx))
+            });
             let ord = compute_ordinary_closure(mod_idx, &modules, implicit_imports);
             let mut tac = BTreeSet::new();
             for imp in &modules[mod_idx].imports {
@@ -704,7 +776,7 @@ impl DemandIndex {
             }
         }
 
-        Ok(DemandIndex { modules, by_name, registries })
+        Ok(DemandIndex { modules, by_name, registries, subject_carriers })
     }
 
     /// Resolve a bare (unqualified) symbol `name` as seen from module `in_mod`,
@@ -773,6 +845,16 @@ impl DemandIndex {
                 if !target.generators.is_empty() {
                     gen_mods.push(imp.target);
                 }
+            }
+        }
+        if let Some(c_idx) = m.implicit_common
+            && seen_targets.insert(c_idx)
+        {
+            let target = &self.modules[c_idx];
+            if let Some(entry) = target.exported.get(name)
+                && vis_allows(entry.vis, &entry.origin.origin_module, &m.name)
+            {
+                found.entry(entry.origin.clone()).or_insert_with(|| entry.clone());
             }
         }
 
@@ -910,6 +992,14 @@ impl DemandIndex {
     pub fn has_member_base_in_mode(&self, in_mod: usize, base: &str, include_tactics: bool) -> bool {
         let check = |&m: &usize| {
             self.modules[m].member_bases.contains(base) || !self.modules[m].generators.is_empty()
+        };
+        self.modules[in_mod].ordinary_closure.iter().any(check)
+            || (include_tactics && self.modules[in_mod].tactic_closure.iter().any(check))
+    }
+
+    pub fn has_record_field_in_mode(&self, in_mod: usize, field: &str, include_tactics: bool) -> bool {
+        let check = |&m: &usize| {
+            self.modules[m].record_fields.contains(field) || !self.modules[m].generators.is_empty()
         };
         self.modules[in_mod].ordinary_closure.iter().any(check)
             || (include_tactics && self.modules[in_mod].tactic_closure.iter().any(check))
@@ -1320,6 +1410,35 @@ fn lookup_public_export(
         })
 }
 
+fn decl_subject_carrier(d: &heather_syntax::ast::Decl) -> Option<SubjectCarrier> {
+    let explicit: Vec<(usize, &heather_syntax::ast::Param)> = d
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.implicit && p.solver.is_none() && p.default.is_none())
+        .collect();
+    let &(subj_idx, subj) = explicit
+        .iter()
+        .find(|(_, p)| p.is_self)
+        .or_else(|| explicit.first())?;
+    let mut bound: Vec<&str> = d.tyvars.iter().map(|t| t.name.as_str()).collect();
+    for p in &d.params[..subj_idx] {
+        bound.push(p.name.as_str());
+    }
+    match &subj.ty.kind {
+        TyKind::Nat => Some(SubjectCarrier::Builtin("Nat")),
+        TyKind::Fin(_) => Some(SubjectCarrier::Builtin("Fin")),
+        TyKind::Squash(_) => Some(SubjectCarrier::Builtin("Squash")),
+        TyKind::Vec { .. } => Some(SubjectCarrier::Vector),
+        TyKind::Fn { .. } | TyKind::Univ { .. } | TyKind::Eq(..) => Some(SubjectCarrier::NonCarrier),
+        TyKind::Named { name, .. } if !bound.contains(&name.as_str()) => {
+            Some(SubjectCarrier::Named(name.clone()))
+        }
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn index_item(
     mod_name: &str,
     id: ItemId,
@@ -1328,8 +1447,10 @@ fn index_item(
     prefix_hooks: &mut BTreeMap<String, Vec<ItemId>>,
     generators: &mut Vec<ItemId>,
     member_bases: &mut BTreeSet<String>,
+    record_fields: &mut BTreeSet<String>,
     registries: &mut RegistryHeadIndex,
     inductive_ctors: &mut BTreeMap<ItemId, Vec<String>>,
+    subject_carriers: &mut BTreeMap<ItemId, SubjectCarrier>,
 ) {
     let mut add_sym = |name: String, kind: SymbolKind, vis: Visibility| {
         if let Some((_, tail)) = name.rsplit_once("::") {
@@ -1350,6 +1471,9 @@ fn index_item(
                 DeclKind::Axiom => SymbolKind::Axiom,
             };
             add_sym(d.name.clone(), kind, d.visibility);
+            if let Some(subj) = decl_subject_carrier(d) {
+                subject_carriers.insert(id, subj);
+            }
 
             if d.is_evidence {
                 let bound: Vec<&str> = d.tyvars.iter().map(|t| t.name.as_str()).collect();
@@ -1375,6 +1499,13 @@ fn index_item(
             add_sym(ind.name.clone(), SymbolKind::Inductive, ind.visibility);
             let mut ctor_names = Vec::new();
             for ctor in &ind.ctors {
+                if ind.is_record {
+                    for f in &ctor.fields {
+                        if let Some(fname) = &f.name {
+                            record_fields.insert(fname.clone());
+                        }
+                    }
+                }
                 if !ind.is_record || ctor.name != ind.name {
                     add_sym(ctor.name.clone(), SymbolKind::Ctor, ind.visibility);
                     ctor_names.push(ctor.name.clone());
@@ -1388,6 +1519,11 @@ fn index_item(
         }
         Item::Class(c) => {
             add_sym(c.name.clone(), SymbolKind::Class, c.visibility);
+            for f in &c.fields {
+                if let Some(fname) = &f.name {
+                    record_fields.insert(fname.clone());
+                }
+            }
             registries
                 .classes
                 .entry(leaf_segment(&c.name).to_string())
@@ -1445,6 +1581,13 @@ fn index_item(
         Item::PrefixedRecord(p) => {
             add_sym(p.record.name.clone(), SymbolKind::PrefixedRecord, p.visibility);
             prefix_hooks.entry(p.record.name.clone()).or_default().push(id);
+            for ctor in &p.record.ctors {
+                for f in &ctor.fields {
+                    if let Some(fname) = &f.name {
+                        record_fields.insert(fname.clone());
+                    }
+                }
+            }
         }
         Item::Generate(_) => {
             generators.push(id);

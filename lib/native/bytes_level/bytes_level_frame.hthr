@@ -36,6 +36,8 @@ import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_update;
+import bytes_level_prefetch;
+import bytes_level_cmov;
 import bytes_level_fill;
 import bytes_level_refinement;
 import transition;
@@ -848,6 +850,34 @@ theorem emit_branch_by_ext(yes_a, no_a, yes_b, no_b: Prog → File → List<Plac
     }
 }
 
+// A branch: lowered branchlessly with `CMOVcc` where both arms are a single
+// 64-bit `Move`/`Const` writing the same output, else the ordinary two-arm branch.
+fn choose_branch(yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
+    placement: List<Place>, names: Nat, short: List<Nat>) → Option<FEmitted> {
+    match cmov_branch(saves, file, condition, yes, no, placement) {
+        Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
+        None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short),
+    }
+}
+
+theorem choose_branch_ext(yes_a, no_a, yes_b, no_b: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    same_yes: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → yes_a(p, f, pl, nm) = yes_b(p, f, pl, nm),
+    same_no: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → no_a(p, f, pl, nm) = no_b(p, f, pl, nm),
+    saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
+    placement: List<Place>, names: Nat, short: List<Nat>):
+    choose_branch(yes_a, no_a, saves, prog, file, frame, condition, yes, no, placement, names, short) =
+        choose_branch(yes_b, no_b, saves, prog, file, frame, condition, yes, no, placement, names, short) {
+    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+        (match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
+                      None => emit_branch_by(yes_a, no_a, prog, file, condition, placement, names, short) }) =
+        (match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
+                      None => emit_branch_by(yes_b, no_b, prog, file, condition, placement, names, short) }) {
+        Some(_) => refl,
+        None => emit_branch_by_ext(yes_a, no_a, yes_b, no_b, same_yes, same_no, prog, file, condition, placement, names, short),
+    }
+}
+
 // A leaf: the moves heading each instruction's placement, then it.
 fn emit_framed_instrs(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>, names: Nat) →
     Option<FEmitted> {
@@ -898,10 +928,19 @@ fn selected_update(xs: List<Instr>, file: File, ps: List<Place>) → Option<Upda
     match update_request(ps) { True => indexed_update(xs, file), False => None }
 }
 
+fn emit_plain_leaf_after(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
+    placement: List<Place>, names: Nat, pick: Option<PrefetchMatch(saves, instrs, file)>) → Option<FEmitted> {
+    match pick {
+        None => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        Some(m) => emit_framed_instrs(saves, slots, m.prog(prog), m.out_file(), frame, m.tail, placement.drop(3), names),
+    }
+}
+
 fn emit_plain_leaf(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
     placement: List<Place>, names: Nat, pick: Option<UpdateMatch(instrs, file)>) → Option<FEmitted> {
     match pick {
-        None => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        None => emit_plain_leaf_after(saves, slots, prog, file, frame, instrs, placement, names,
+            selected_prefetch(saves, instrs, file, placement)),
         Some(m) => emit_framed_instrs(saves, slots, At(prog, 0, asm_indexed_or(m.op)), file, frame, m.tail, placement.drop(8), names),
     }
 }
@@ -980,10 +1019,10 @@ fn Body::emit_latch(self body: Body, saves, slots: Nat, short: List<Nat>, prog: 
             Some(_) => None,
             None => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => None,
-                Some(moved) => emit_branch_by(
+                Some(moved) => choose_branch(
                     λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
                     λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
-                    moved.prog, moved.file, condition, moved.placement, names, short),
+                    saves, moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short),
             },
         },
         Again(done) => match ends {
@@ -1208,10 +1247,10 @@ fn Body::emit_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<
         Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
             None => None,
             Some(moved) => match ends {
-                None => emit_branch_by(
+                None => choose_branch(
                     λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                     λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
-                    moved.prog, moved.file, condition, moved.placement, names, short),
+                    saves, moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short),
                 Some(e) => match moved.file.branch_test(condition) {
                     None => None,
                     Some(tested) => match yes.emit_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
@@ -1477,8 +1516,44 @@ theorem emit_leaf_emits<M>(g: CallGuards, saves: Nat, site: Site<M>, laid: site.
         None => match selected_update(instrs, file, placement) as λ pick =>
             MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
                 emit_plain_leaf(saves, n, prog, file, frame, instrs, placement, names, pick)) {
-            None => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, instrs, prog, file,
-                frame, placement, names, before, after),
+            None => match selected_prefetch(saves, instrs, file, placement) as λ ppick =>
+                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+                    emit_plain_leaf_after(saves, n, prog, file, frame, instrs, placement, names, ppick)) {
+                None => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, instrs, prog, file,
+                    frame, placement, names, before, after),
+                Some(m) => {
+                    let First = λ (mid: Now) => (m.ids.Facts(spans, values, before.heap) ∧ (mid.heap = before.heap)) ∧ (mid.io = before.io);
+                    let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, m.tail, mid.heap, after.heap) ∧ (after.io = mid.io);
+                    let parts = λ (h: facts) => {
+                        let hs = j(m.shape, λ xs _ => InstrsHold(spans, blocks, values, xs, before.heap, after.heap), h.left);
+                        let pieces = m.ids.split(spans, blocks, values, m.tail, before.heap, after.heap, hs);
+                        let lens = cong_fn<Io, Nat>(λ w => w.past.len(), h.right);
+                        let r: Exists<Now>(λ (z: Now) => (First(z) ∧ Rest(z)) ∧ Between(before, z, after)) =
+                            Exists(before, ⟨⟨⟨⟨pieces.left, refl⟩, refl⟩, ⟨pieces.right, h.right⟩⟩,
+                                ⟨before.io.past.len().le_refl(), j(sym(lens), λ v _ => before.io.past.len() <= v, before.io.past.len().le_refl())⟩⟩);
+                        r
+                    };
+                    let e = Emitted(m.prog(prog), m.out_file(), placement.drop(3), names);
+                    let out = emit_framed_instrs(saves, n, e.prog, e.file, frame, m.tail, e.placement, names);
+                    may_emit_framed_weaken<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+                        Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), facts, parts, before, frame, after, out,
+                        may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, First, Rest, before, after, frame, frame, e,
+                            λ mid h => j(h.right, λ w _ => Extends(after.io.past, w.past), extends_refl(after.io.past)),
+                            λ mid => lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, prog, file, First(mid), before, mid, frame, e,
+                                trivial, fits, λ s kept => emits_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, prog, file,
+                                    First(mid), before, mid, e, emits_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, prog, file,
+                                        m.ids.Facts(spans, values, before.heap) ∧ (mid.heap = before.heap), before, mid, e,
+                                        emits_by_still<M, Heap>(saves, site, stack, spans, heap_in<M>(site.data, spans), values, d + 8 * 0, s, prog, file,
+                                            m.ids.Facts(spans, values, before.heap) ∧ (mid.heap = before.heap), before.heap, mid.heap, λ h => h.right, e,
+                                            emits_by_weaken<M, Heap>(saves, site, stack, spans, heap_in<M>(site.data, spans), values, d + 8 * 0, s, prog, file,
+                                                m.ids.Facts(spans, values, before.heap), m.ids.Facts(spans, values, before.heap) ∧ (mid.heap = before.heap),
+                                                λ h => h.left, before.heap, before.heap, e,
+                                                prefetch_emits<M>(saves, site, laid, stack, top, spans, loan, values, d + 8 * 0, s, prog, file, instrs, m,
+                                                    e.placement, names, before.heap)))))),
+                            out, λ mid => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits,
+                                m.tail, e.prog, e.file, frame, e.placement, names, mid, after)))
+                },
+            },
             Some(m) => {
                 let First = λ (mid: Now) => m.ids.Facts(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io);
                 let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, m.tail, mid.heap, after.heap) ∧ (after.io = mid.io);
@@ -1610,6 +1685,60 @@ theorem branch_by_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
                 },
             })(yes_ok(yes_prog, file.know(Truth(condition)), placement, names + 2))
         },
+    }
+}
+
+theorem choose_branch_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), c: Ceiling<M>, blocks: Blocks, values: Valuation(),
+    answers: RoutineAnswers(), spare, d, n: Nat, s0: MachineState<M>, fits: d + 8 * n <= top,
+    yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
+    placement: List<Place>, names: Nat, short: List<Nat>, before, after: Now,
+    yes_ok: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, p, f,
+        yes.Holds(spans, blocks, values, answers, spare, before, after), before, frame, after, yes_of(p, f, pl, nm)),
+    no_ok: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, p, f,
+        no.Holds(spans, blocks, values, answers, spare, before, after), before, frame, after, no_of(p, f, pl, nm))):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+        Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after,
+        choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short)) {
+    let facts = Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after);
+    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+        MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+            match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
+                         None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) }) {
+        Some(m) => {
+            let e = m.emitted(prog, names);
+            lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, prog, file, facts, before, after, frame, e,
+                trivial, fits, λ s kept => emits_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, prog, file,
+                    facts, before, after, e,
+                    cmov_branch_emits<M>(saves, site, laid, stack, spans, blocks, values, answers, spare, d + 8 * 0, s, prog, file,
+                        condition, yes, no, names, before, after, m)))
+        },
+        None => branch_by_emits<M>(saves, site, laid, stack, spans, c, blocks, values, answers, spare, d, n, s0,
+            yes_of, no_of, prog, file, frame, condition, yes, no, placement, names, short, before, after, yes_ok, no_ok),
+    }
+}
+
+theorem choose_branch_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(), spare, d,
+    n: Nat, s0: MachineState<M>, yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    condition: Nat, yes, no: Body, placement: List<Place>, names: Nat, short: List<Nat>, fuel: Nat, before: Now,
+    yes_goes: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, p, f,
+        yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, frame, x.least(fuel), yes_of(p, f, pl, nm)),
+    no_goes: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, p, f,
+        no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, frame, x.least(fuel), no_of(p, f, pl, nm))):
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file,
+        Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, frame, x.least(fuel),
+        choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short)) {
+    let facts = Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
+    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+        MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, before, frame, x.least(fuel),
+            match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
+                         None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) }) {
+        Some(m) => ⟨prog.within_then(0, Block(m.code)), λ within r here resident held =>
+            false_elim(cmov_branch_not_stops(saves, file, condition, yes, no, m, spans, blocks, values, answers, goes, x, spare, fuel, before,
+                held.left.left.right))⟩,
+        None => branch_by_stops<M>(x, esc, saves, site, laid, stack, spans, blocks, values, answers, goes, spare, d, n, s0,
+            yes_of, no_of, prog, file, frame, condition, yes, no, placement, names, short, fuel, before, yes_goes, no_goes),
     }
 }
 
@@ -2433,11 +2562,11 @@ theorem Body::latch_emits<M>(self body: Body, saves, slots: Nat, site: Site<M>, 
                 Body::Branch(condition, yes, no).emit_latch(saves, slots, short, prog, file, frame, placement, names, o)) {
                 None => may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, rsp, fits, prog, file, frame, placement,
                     Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                    λ (moved: Moved) => emit_branch_by(
+                    λ (moved: Moved) => choose_branch(
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
-                        moved.prog, moved.file, condition, moved.placement, names, short),
-                    λ moved => branch_by_emits<M>(saves, site, laid, stack, spans, c, blocks, values, answers, spare, d, slots, s0,
+                        saves, moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short),
+                    λ moved => choose_branch_emits<M>(saves, site, laid, stack, top, spans, loan, c, blocks, values, answers, spare, d, slots, s0, fits,
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
                         moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short, before, after,
@@ -2764,11 +2893,12 @@ theorem Body::emit_in_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat
                 Body::Branch(condition, yes, no).emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, o)) {
                 None => may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
                     Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                    λ (moved: Moved) => emit_branch_by(
+                    λ (moved: Moved) => choose_branch(
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
-                        moved.prog, moved.file, condition, moved.placement, names, short),
-                    λ moved => branch_by_emits<M>(saves, site, laid, stack, spans, c, blocks, values, answers, spare, d, slots, s0,
+                        saves, moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short),
+                    λ moved => choose_branch_emits<M>(saves, site, laid, stack, top, spans, loan, c, blocks, values, answers, spare, d, slots, s0,
+                        stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                         moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short, before, after,
@@ -3046,11 +3176,11 @@ theorem Body::emit_in_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> →
                 Body::Branch(condition, yes, no).emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, o)) {
                 None => may_stop_after_moves<M>(x, esc, saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame,
                     placement, Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel),
-                    λ (moved: Moved) => emit_branch_by(
+                    λ (moved: Moved) => choose_branch(
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
-                        moved.prog, moved.file, condition, moved.placement, names, short),
-                    λ moved => branch_by_stops<M>(x, esc, saves, site, laid, stack, spans, blocks, values, answers, goes, spare, d, slots, s0,
+                        saves, moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short),
+                    λ moved => choose_branch_stops<M>(x, esc, saves, site, laid, stack, spans, blocks, values, answers, goes, spare, d, slots, s0,
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                         λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_in(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm, None),
                         moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short, fuel, before,

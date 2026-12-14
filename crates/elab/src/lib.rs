@@ -335,7 +335,6 @@ use crate::host::Host;
 use crate::indexed::IndexedFamilies;
 use crate::iwf_family::IwfFamily;
 use crate::quote::Quotation;
-use crate::application::Callables;
 use crate::constructor::Constructors;
 use crate::defaults::Defaults;
 use crate::dispatch::Dictionaries;
@@ -1491,8 +1490,11 @@ impl recursion::SelfCallElab for Elaborator {
                 .is_ok()
     }
 
-    fn self_call_application_params(&self, name: &str) -> Rc<Vec<ParamMeta>> {
-        Callables(self).params_of(name)
+    fn self_call_application_params(&self, _name: &str) -> Rc<Vec<ParamMeta>> {
+        // The enclosing declaration is not committed yet, so looking up `name`
+        // as a global can only hit an unrelated declaration sharing a member's
+        // base name (and spuriously demand it under order-independent checking).
+        Rc::new(Vec::new())
     }
 
     fn misplaced_recursion(&self, name: &str) -> Option<(usize, String)> {
@@ -3061,6 +3063,17 @@ impl Elaborator {
     }
 
     pub(crate) fn lookup_ctor(&self, name: &str) -> Option<(Rc<Inductive>, usize)> {
+        // When no committed module declares a constructor of this name and the
+        // demand index statically resolves it to a pending `Fn`/`Theorem`/`Axiom`,
+        // it cannot be a constructor — skip `key_of` so speculative constructor
+        // checks (e.g. `ctor_here` before the `selfref` arm in `inference.rs`)
+        // never demand an unrelated later declaration of the same base name.
+        let base = name.rsplit_once("::").map(|(_, b)| b).unwrap_or(name);
+        if !self.names.declares_any_as(base, &[NameKind::Ctor])
+            && self.demand_with(|d, active, tac| d.static_non_ctor_pending(active, name, tac))
+        {
+            return None;
+        }
         // `Option::None` resolves through the *type*, so the key is the
         // constructor's own name in the type's module.
         let key = self.key_of(name)?;
@@ -3588,6 +3601,14 @@ impl Elaborator {
         self.pass.demand.as_deref().map(|d| d.pause())
     }
 
+    /// Run `f` with `&mut self` while demand recording is paused (for best-effort
+    /// speculative elaboration such as lifted measure obligations and companions).
+    pub(crate) fn with_paused_demand<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let demand = self.pass.demand.clone();
+        let _pause = demand.as_deref().map(|d| d.pause());
+        f(self)
+    }
+
     fn elab_ty(&self, cx: &Cx, ty: &Ty) -> R<(Type, Level)> {
         // A class over a type constructor, `Bind<Option>`, is its record
         // applied to the constructor (issues/higher-kinded-classes.md).
@@ -3667,12 +3688,15 @@ impl Elaborator {
     fn shadowed(&self, cx: &Cx, name: &str) -> bool {
         cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.lookup_global(name).is_some()
             // The declaration's own name. It is not in `globals` until it is
             // checked, so without this a `fn map` could not recurse: its
             // self-call took the built-in vector-`map` path instead
             // (found writing docs/language/surface-polymorphism.md §9's headline test).
+            // Checked before `lookup_global` so a recursive member (`fn Body::run`
+            // calling `first.run(...)`) never demands an unrelated top-level
+            // declaration of the same base name (`fn run`).
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.lookup_global(name).is_some()
     }
 
     /// Whether a written `refl` is a binding rather than the built-in form:
@@ -3684,8 +3708,8 @@ impl Elaborator {
     fn refl_shadowed(&self, cx: &Cx) -> bool {
         cx.names.iter_inner().any(|n| n == "refl")
             || cx.aliases.iter_inner().any(|a| a.name == "refl")
-            || self.lookup_global("refl").is_some()
             || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
+            || self.lookup_global("refl").is_some()
     }
 
     /// Whether `name` resolves to `prelude::sym` (not shadowed by a local,
@@ -3804,7 +3828,8 @@ impl Elaborator {
         }
         let resolved_global = self
             .key_of(NameLookup(self).instance_alias(name))
-            .and_then(|key| self.names.global(&key).map(|info| (key, info)));
+            .and_then(|key| self.names.global(&key).map(|info| (key, info)))
+            .filter(|(_, info)| self.pass.psi_limit.is_none_or(|limit| info.abs < limit));
         match resolved_global {
             Some((key, GlobalInfo { abs, .. })) => {
                 // A committed binding is a constant: the same reference

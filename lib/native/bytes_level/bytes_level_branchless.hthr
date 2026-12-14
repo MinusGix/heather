@@ -1,0 +1,425 @@
+// Lower surviving boolean-select branches into branchless 1-to-64 resizes
+// (which x86-64 lowering compiles to `XOR d, d; CMP a, b; SETcc d` with a
+// zero-instruction Bit -> Word retag) and merge adjacent leaves via `seq_join`.
+//
+// Runs after `bytes_level_replay` so constant-folding and `Prune`/`PruneBy`
+// still eliminate statically-known branches first; every remaining
+// `Branch(cond, Leaf([Compute(Const(64, out, 1))]), Leaf([Compute(Const(64, out, 0))]))`
+// becomes `Leaf([Compute(Resize(1, 64, out, cond))])` under literal
+// operational equality (`SamePass` and `RunsSame`) with zero fresh IDs and
+// zero axioms.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import function_ir;
+import function_ir_eval;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+import bytes_level;
+import bytes_level_agree;
+
+// ---------------------------------------------------------------------------
+// 1-bit toNat bridge
+
+theorem bit1_toNat(x: BitVec(1)):
+    x.toNat() = match x.head_bit() { True => 1, False => 0 } {
+    match x.head_bit() as λ b => Nat::of_bit(b) + 0 = match b { True => 1, False => 0 } {
+        True => refl,
+        False => refl,
+    }
+}
+
+theorem select_one_zero_runs(cond, out1, out2: Nat, same: out1.same(out2) = True,
+    blocks: Blocks, calls: Calls(), fuel: Nat, c: Config):
+    Body::run(Leaf([Compute(Resize(1, 64, out1, cond))]), blocks, calls, fuel, c) =
+        Body::run(Branch(cond, Leaf([Compute(Const(64, out1, 1))]), Leaf([Compute(Const(64, out2, 0))])), blocks, calls, fuel, c) {
+    let e: (out1 = out2) = out1.same_sound(out2, same);
+    let bit = c.locals.words(1, cond);
+    let eq_nat: (bit.toNat() = match bit.head_bit() { True => 1, False => 0 }) = bit1_toNat(bit);
+    j(e, λ o2 _ =>
+        Done(Config(c.locals.set_word(out1, λ w => BitVec::ofNat(bit.toNat())), c.memory, c.io)) =
+            match bit.head_bit() {
+                True => Done(Config(c.locals.set_word(out1, λ w => BitVec::ofNat(1)), c.memory, c.io)),
+                False => Done(Config(c.locals.set_word(o2, λ w => BitVec::ofNat(0)), c.memory, c.io)),
+            },
+        match h: bit.head_bit() {
+            True => {
+                let n1: (bit.toNat() = 1) = trans(eq_nat, cong_fn(λ (b: Bool) => match b { True => 1, False => 0 }, h));
+                cong_fn(λ (n: Nat) => Done(Config(c.locals.set_word(out1, λ w => BitVec::ofNat(n)), c.memory, c.io)), n1)
+            },
+            False => {
+                let n0: (bit.toNat() = 0) = trans(eq_nat, cong_fn(λ (b: Bool) => match b { True => 1, False => 0 }, h));
+                cong_fn(λ (n: Nat) => Done(Config(c.locals.set_word(out1, λ w => BitVec::ofNat(n)), c.memory, c.io)), n0)
+            },
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Loop congruence for literal equality
+
+theorem loop_pass_eq(
+    step1, step2: Nat → Config → Ran<Config>,
+    parameters: List<Typed>,
+    ends1, ends2: Valuation() → Option<Turn>,
+    fuel: Nat,
+    later1, later2: List<Value> → Heap → Io → Ran<Ended>,
+    hstep: (n: Nat) → (c: Config) → step1(n, c) = step2(n, c),
+    hends: (w: Valuation()) → ends1(w) = ends2(w),
+    hlater: (st: List<Value>) → (m: Heap) → (io: Io) → later1(st, m, io) = later2(st, m, io),
+    state: List<Value>, m: Heap, io: Io):
+    loop_pass(step1, parameters, ends1, fuel, later1, state, m, io) =
+        loop_pass(step2, parameters, ends2, fuel, later2, state, m, io) {
+    Ran::then_cong(Ran::of(pass_locals(parameters, state), io),
+        λ (l: Locals) => step1(fuel, Config(l, m, io)).then(λ (after: Config) => Ran::of(ends1(after.locals.words), after.io).then(λ (t: Turn) =>
+            Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }))),
+        λ (l: Locals) => step2(fuel, Config(l, m, io)).then(λ (after: Config) => Ran::of(ends2(after.locals.words), after.io).then(λ (t: Turn) =>
+            Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                match t.again { True => later2(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }))),
+        λ l => trans(
+            cong_fn(λ (r: Ran<Config>) => r.then(λ (after: Config) => Ran::of(ends1(after.locals.words), after.io).then(λ (t: Turn) =>
+                Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                    match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }))),
+                hstep(fuel, Config(l, m, io))),
+            Ran::then_cong(step2(fuel, Config(l, m, io)),
+                λ (after: Config) => Ran::of(ends1(after.locals.words), after.io).then(λ (t: Turn) =>
+                    Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                        match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) })),
+                λ (after: Config) => Ran::of(ends2(after.locals.words), after.io).then(λ (t: Turn) =>
+                    Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                        match t.again { True => later2(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) })),
+                λ after => trans(
+                    cong_fn(λ (o: Option<Turn>) => Ran::of(o, after.io).then(λ (t: Turn) =>
+                        Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                            match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) })),
+                        hends(after.locals.words)),
+                    Ran::then_cong(Ran::of(ends2(after.locals.words), after.io),
+                        λ (t: Turn) => Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                            match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }),
+                        λ (t: Turn) => Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                            match t.again { True => later2(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }),
+                        λ t => Ran::then_cong(Ran::of(read_values(t.ids, after.locals), after.io),
+                            λ (more: List<Value>) => match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) },
+                            λ (more: List<Value>) => match t.again { True => later2(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) },
+                            λ more => match t.again {
+                                True => hlater(more, after.memory, after.io),
+                                False => refl,
+                            }))))))
+}
+
+theorem loop_later_eq(
+    step1, step2: Nat → Config → Ran<Config>,
+    parameters: List<Typed>,
+    ends1, ends2: Valuation() → Option<Turn>,
+    hstep: (n: Nat) → (c: Config) → step1(n, c) = step2(n, c),
+    hends: (w: Valuation()) → ends1(w) = ends2(w),
+    fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) →
+    loop_later(step1, parameters, ends1, fuel, state, m, io) =
+        loop_later(step2, parameters, ends2, fuel, state, m, io) {
+    match fuel {
+        Zero => λ state m io => refl,
+        Succ(rest) => λ state m io => loop_pass_eq(step1, step2, parameters, ends1, ends2, rest,
+            loop_later(step1, parameters, ends1, rest), loop_later(step2, parameters, ends2, rest),
+            hstep, hends, loop_later_eq(step1, step2, parameters, ends1, ends2, hstep, hends, rest),
+            state, m, io),
+    }
+}
+
+theorem loop_run_eq(
+    step1, step2: Nat → Config → Ran<Config>,
+    parameters: List<Typed>,
+    ends1, ends2: Valuation() → Option<Turn>,
+    hstep: (n: Nat) → (c: Config) → step1(n, c) = step2(n, c),
+    hends: (w: Valuation()) → ends1(w) = ends2(w),
+    fuel: Nat, state: List<Value>, m: Heap, io: Io):
+    loop_run(step1, parameters, ends1, fuel, state, m, io) =
+        loop_run(step2, parameters, ends2, fuel, state, m, io) {
+    loop_pass_eq(step1, step2, parameters, ends1, ends2, fuel,
+        loop_later(step1, parameters, ends1, fuel), loop_later(step2, parameters, ends2, fuel),
+        hstep, hends, loop_later_eq(step1, step2, parameters, ends1, ends2, hstep, hends, fuel),
+        state, m, io)
+}
+
+// ---------------------------------------------------------------------------
+// Branchless transform
+
+fn const_word(body: Body, expected: Nat) → Option<Nat> {
+    match body {
+        Leaf(Cons(Compute(Const(width, output, value)), Nil)) =>
+            (width.same(64) && value.same(expected)).then(Some(output)),
+        _ => None,
+    }
+}
+
+fn branch_select(cond: Nat, yes, no: Body) → Body {
+    match yes {
+        Leaf(Cons(Compute(Const(w1, out1, v1)), Nil)) => match no {
+            Leaf(Cons(Compute(Const(w2, out2, v2)), Nil)) =>
+                match w1.same(64) && (v1.same(1) && (w2.same(64) && (v2.same(0) && out1.same(out2)))) {
+                    True => Leaf([Compute(Resize(1, 64, out1, cond))]),
+                    False => Branch(cond, yes, no),
+                },
+            _ => Branch(cond, yes, no),
+        },
+        _ => Branch(cond, yes, no),
+    }
+}
+
+theorem branch_select_same(cond: Nat, yes, no: Body): SamePass(Branch(cond, yes, no), branch_select(cond, yes, no)) {
+    match yes {
+        Leaf(Cons(Compute(Const(w1, out1, v1)), Nil)) => match no {
+            Leaf(Cons(Compute(Const(w2, out2, v2)), Nil)) =>
+                match h: w1.same(64) && (v1.same(1) && (w2.same(64) && (v2.same(0) && out1.same(out2)))) as λ ok =>
+                    SamePass(Branch(cond, Leaf([Compute(Const(w1, out1, v1))]), Leaf([Compute(Const(w2, out2, v2))])),
+                        match ok { True => Leaf([Compute(Resize(1, 64, out1, cond))]), False => Branch(cond, Leaf([Compute(Const(w1, out1, v1))]), Leaf([Compute(Const(w2, out2, v2))])) }) {
+                    True => {
+                        let p1 = Bool::and_true_parts(w1.same(64), v1.same(1) && (w2.same(64) && (v2.same(0) && out1.same(out2))), h);
+                        let p2 = Bool::and_true_parts(v1.same(1), w2.same(64) && (v2.same(0) && out1.same(out2)), p1.right);
+                        let p3 = Bool::and_true_parts(w2.same(64), v2.same(0) && out1.same(out2), p2.right);
+                        let p4 = Bool::and_true_parts(v2.same(0), out1.same(out2), p3.right);
+                        let ew1: (w1 = 64) = w1.same_sound(64, p1.left);
+                        let ev1: (v1 = 1) = v1.same_sound(1, p2.left);
+                        let ew2: (w2 = 64) = w2.same_sound(64, p3.left);
+                        let ev2: (v2 = 0) = v2.same_sound(0, p4.left);
+                        SamePass(
+                            λ blocks calls fuel c =>
+                                j(sym(ew1), λ ww1 _ => Body::run(Leaf([Compute(Resize(1, 64, out1, cond))]), blocks, calls, fuel, c) =
+                                        Body::run(Branch(cond, Leaf([Compute(Const(ww1, out1, v1))]), Leaf([Compute(Const(w2, out2, v2))])), blocks, calls, fuel, c),
+                                    j(sym(ev1), λ vv1 _ => Body::run(Leaf([Compute(Resize(1, 64, out1, cond))]), blocks, calls, fuel, c) =
+                                            Body::run(Branch(cond, Leaf([Compute(Const(64, out1, vv1))]), Leaf([Compute(Const(w2, out2, v2))])), blocks, calls, fuel, c),
+                                        j(sym(ew2), λ ww2 _ => Body::run(Leaf([Compute(Resize(1, 64, out1, cond))]), blocks, calls, fuel, c) =
+                                                Body::run(Branch(cond, Leaf([Compute(Const(64, out1, 1))]), Leaf([Compute(Const(ww2, out2, v2))])), blocks, calls, fuel, c),
+                                            j(sym(ev2), λ vv2 _ => Body::run(Leaf([Compute(Resize(1, 64, out1, cond))]), blocks, calls, fuel, c) =
+                                                    Body::run(Branch(cond, Leaf([Compute(Const(64, out1, 1))]), Leaf([Compute(Const(64, out2, vv2))])), blocks, calls, fuel, c),
+                                                select_one_zero_runs(cond, out1, out2, p4.right, blocks, calls, fuel, c))))),
+                            λ w => match w(1, cond).head_bit() { True => refl, False => refl })
+                    },
+                    False => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+                },
+            _ => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+        },
+        _ => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+    }
+}
+
+fn Body::branchless(self body: Body) → Body {
+    match body {
+        Leaf(instrs) => Leaf(instrs),
+        Seq(first, rest) => seq_join(first.branchless(), rest.branchless()),
+        Branch(condition, yes, no) => branch_select(condition, yes.branchless(), no.branchless()),
+        Call(callee, arguments, results) => Call(callee, arguments, results),
+        Loop(inputs, parameters, inner, outputs) => Loop(inputs, parameters, inner.branchless(), outputs),
+        Sys(call) => Sys(call),
+        Exit(status) => Exit(status),
+        Again(next) => Again(next),
+        Leave(done) => Leave(done),
+    }
+}
+
+fn Body::branchless_count(self body: Body) → Nat {
+    match body {
+        Leaf(_) => 0,
+        Seq(first, rest) => first.branchless_count() + rest.branchless_count(),
+        Branch(_, yes, no) => {
+            let y = yes.branchless();
+            let n = no.branchless();
+            let here = match const_word(y, 1) {
+                Some(o1) => match const_word(n, 0) {
+                    Some(o2) => match o1.same(o2) { True => 1, False => 0 },
+                    None => 0,
+                },
+                None => 0,
+            };
+            here + yes.branchless_count() + no.branchless_count()
+        },
+        Call(_, _, _) => 0,
+        Loop(_, _, inner, _) => inner.branchless_count(),
+        Sys(_) => 0,
+        Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
+    }
+}
+
+theorem Body::branchless_same(self body: Body): SamePass(body, body.branchless()) {
+    match body {
+        Leaf(_) => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+        Seq(first, rest) => {
+            let sf = first.branchless_same();
+            let sr = rest.branchless_same();
+            SamePass(
+                λ blocks calls fuel c => trans(
+                    seq_join_run(first.branchless(), rest.branchless(), blocks, calls, fuel, c),
+                    trans(
+                        cong_fn(λ (r: Ran<Config>) => r.then(λ (m: Config) => rest.branchless().run(blocks, calls, fuel, m)), sf.runs(blocks, calls, fuel, c)),
+                        Ran::then_cong(first.run(blocks, calls, fuel, c),
+                            λ (m: Config) => rest.branchless().run(blocks, calls, fuel, m),
+                            λ (m: Config) => rest.run(blocks, calls, fuel, m),
+                            λ m => sr.runs(blocks, calls, fuel, m)))),
+                λ w => trans(seq_join_turn(first.branchless(), rest.branchless(), w), sr.turn(w)))
+        },
+        Branch(condition, yes, no) => {
+            let sy = yes.branchless_same();
+            let sn = no.branchless_same();
+            let bs = branch_select_same(condition, yes.branchless(), no.branchless());
+            SamePass(
+                λ blocks calls fuel c => trans(
+                    bs.runs(blocks, calls, fuel, c),
+                    match c.locals.words(1, condition).head_bit() {
+                        True => sy.runs(blocks, calls, fuel, c),
+                        False => sn.runs(blocks, calls, fuel, c),
+                    }),
+                λ w => trans(
+                    bs.turn(w),
+                    match w(1, condition).head_bit() {
+                        True => sy.turn(w),
+                        False => sn.turn(w),
+                    }))
+        },
+        Call(_, _, _) => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+        Loop(inputs, parameters, inner, outputs) => {
+            let si = inner.branchless_same();
+            SamePass(
+                λ blocks calls fuel c => Ran::then_cong(Ran::of(read_values(inputs, c.locals), c.io),
+                    λ (state: List<Value>) => loop_run(λ n pass => inner.branchless().run(blocks, calls, n, pass), parameters, λ w => inner.branchless().turn(w), fuel, state, c.memory, c.io)
+                        .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))),
+                    λ (state: List<Value>) => loop_run(λ n pass => inner.run(blocks, calls, n, pass), parameters, λ w => inner.turn(w), fuel, state, c.memory, c.io)
+                        .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))),
+                    λ state => cong_fn(λ (r: Ran<Ended>) => r.then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))),
+                        loop_run_eq(λ n pass => inner.branchless().run(blocks, calls, n, pass), λ n pass => inner.run(blocks, calls, n, pass),
+                            parameters, λ w => inner.branchless().turn(w), λ w => inner.turn(w),
+                            λ n pass => si.runs(blocks, calls, n, pass), si.turn, fuel, state, c.memory, c.io))),
+                λ _ => refl)
+        },
+        Sys(_) => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+        Exit(_) => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+        Again(_) => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+        Leave(_) => SamePass(λ _ _ _ _ => refl, λ _ => refl),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routines and programs
+
+fn Routine::branchless(self r: Routine) → Routine {
+    Routine(r.parameters, r.body.branchless(), r.results)
+}
+
+fn routines_branchless(rs: List<Routine>) → List<Routine> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rest) => Cons(r.branchless(), routines_branchless(rest)),
+    }
+}
+
+fn Program::branchless(self p: Program) → Program {
+    Program(routines_branchless(p.routines))
+}
+
+theorem routines_branchless_len(rs: List<Routine>): routines_branchless(rs).len() = rs.len() {
+    match rs {
+        Nil => refl,
+        Cons(_, rest) => cong_fn(λ (k: Nat) => Succ(k), routines_branchless_len(rest)),
+    }
+}
+
+theorem routines_branchless_nth(rs: List<Routine>): (f: Nat) →
+    routines_branchless(rs).nth(f) = rs.nth(f).map(λ (r: Routine) => r.branchless()) {
+    match rs {
+        Nil => λ f => match f { Zero => refl, Succ(_) => refl },
+        Cons(_, rest) => λ f => match f {
+            Zero => refl,
+            Succ(g) => routines_branchless_nth(rest, g),
+        },
+    }
+}
+
+theorem body_run_calls_eq(body: Body, blocks: Blocks, calls1, calls2: Calls(),
+    hc: (f: Nat) → (args: List<Value>) → (m: Heap) → (io: Io) → calls1(f, args, m, io) = calls2(f, args, m, io)):
+    (fuel: Nat) → (c: Config) → body.run(blocks, calls1, fuel, c) = body.run(blocks, calls2, fuel, c) {
+    match body {
+        Leaf(_) => λ _ _ => refl,
+        Seq(first, rest) => λ fuel c => trans(
+            cong_fn(λ (r: Ran<Config>) => r.then(λ (m: Config) => rest.run(blocks, calls1, fuel, m)),
+                body_run_calls_eq(first, blocks, calls1, calls2, hc, fuel, c)),
+            Ran::then_cong(first.run(blocks, calls2, fuel, c),
+                λ (m: Config) => rest.run(blocks, calls1, fuel, m),
+                λ (m: Config) => rest.run(blocks, calls2, fuel, m),
+                λ m => body_run_calls_eq(rest, blocks, calls1, calls2, hc, fuel, m))),
+        Branch(condition, yes, no) => λ fuel c => match c.locals.words(1, condition).head_bit() {
+            True => body_run_calls_eq(yes, blocks, calls1, calls2, hc, fuel, c),
+            False => body_run_calls_eq(no, blocks, calls1, calls2, hc, fuel, c),
+        },
+        Call(callee, arguments, results) => λ fuel c => Ran::then_cong(Ran::of(read_values(arguments, c.locals), c.io),
+            λ (args: List<Value>) => calls1(callee, args, c.memory, c.io).then(λ (answer: Answer) =>
+                Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io)))),
+            λ (args: List<Value>) => calls2(callee, args, c.memory, c.io).then(λ (answer: Answer) =>
+                Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io)))),
+            λ args => cong_fn(λ (r: Ran<Answer>) => r.then(λ (answer: Answer) =>
+                Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io)))),
+                hc(callee, args, c.memory, c.io))),
+        Loop(inputs, parameters, inner, outputs) => λ fuel c => Ran::then_cong(Ran::of(read_values(inputs, c.locals), c.io),
+            λ (state: List<Value>) => loop_run(λ n pass => inner.run(blocks, calls1, n, pass), parameters, λ w => inner.turn(w), fuel, state, c.memory, c.io)
+                .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))),
+            λ (state: List<Value>) => loop_run(λ n pass => inner.run(blocks, calls2, n, pass), parameters, λ w => inner.turn(w), fuel, state, c.memory, c.io)
+                .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))),
+            λ state => cong_fn(λ (r: Ran<Ended>) => r.then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))),
+                loop_run_eq(λ n pass => inner.run(blocks, calls1, n, pass), λ n pass => inner.run(blocks, calls2, n, pass),
+                    parameters, λ w => inner.turn(w), λ w => inner.turn(w),
+                    λ n pass => body_run_calls_eq(inner, blocks, calls1, calls2, hc, n, pass), λ _ => refl, fuel, state, c.memory, c.io))),
+        Sys(_) => λ _ _ => refl,
+        Exit(_) => λ _ _ => refl,
+        Again(_) => λ _ _ => refl,
+        Leave(_) => λ _ _ => refl,
+    }
+}
+
+theorem Routine::branchless_call_eq(self r: Routine, blocks: Blocks, calls1, calls2: Calls(),
+    hc: (f: Nat) → (args: List<Value>) → (m: Heap) → (io: Io) → calls1(f, args, m, io) = calls2(f, args, m, io),
+    fuel: Nat, args: List<Value>, heap: Heap, io: Io):
+    r.branchless().call(blocks, calls1, fuel, args, heap, io) = r.call(blocks, calls2, fuel, args, heap, io) {
+    Ran::then_cong(Ran::of(bind_values(r.parameters, args, Locals::empty()), io),
+        λ (l: Locals) => r.body.branchless().run(blocks, calls1, fuel, Config(l, heap, io)).then(λ (after: Config) =>
+            Ran::of(read_values(r.results, after.locals), after.io).then(λ (words: List<Value>) => Done(Answer(words, after.memory, after.io)))),
+        λ (l: Locals) => r.body.run(blocks, calls2, fuel, Config(l, heap, io)).then(λ (after: Config) =>
+            Ran::of(read_values(r.results, after.locals), after.io).then(λ (words: List<Value>) => Done(Answer(words, after.memory, after.io)))),
+        λ l => cong_fn(λ (x: Ran<Config>) => x.then(λ (after: Config) =>
+            Ran::of(read_values(r.results, after.locals), after.io).then(λ (words: List<Value>) => Done(Answer(words, after.memory, after.io)))),
+            trans(r.body.branchless_same().runs(blocks, calls1, fuel, Config(l, heap, io)),
+                body_run_calls_eq(r.body, blocks, calls1, calls2, hc, fuel, Config(l, heap, io)))))
+}
+
+theorem program_branchless_calls_eq(rs: List<Routine>, blocks: Blocks, fuel: Nat):
+    (f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) →
+    program_calls(routines_branchless(rs), blocks, fuel, f, args, heap, io) =
+        program_calls(rs, blocks, fuel, f, args, heap, io) {
+    match fuel {
+        Zero => λ f args heap io => refl,
+        Succ(rest) => λ f args heap io => {
+            let ih = program_branchless_calls_eq(rs, blocks, rest);
+            j(sym(routines_branchless_nth(rs, f)), λ o _ =>
+                (match o {
+                    None => Stuck(io),
+                    Some(routine) => routine.call(blocks, program_calls(routines_branchless(rs), blocks, rest), rest, args, heap, io),
+                }) = program_calls(rs, blocks, Succ(rest), f, args, heap, io),
+                match rs.nth(f) as λ o =>
+                    (match o.map(λ (r: Routine) => r.branchless()) {
+                        None => Stuck(io),
+                        Some(routine) => routine.call(blocks, program_calls(routines_branchless(rs), blocks, rest), rest, args, heap, io),
+                    }) = (match o {
+                        None => Stuck(io),
+                        Some(routine) => routine.call(blocks, program_calls(rs, blocks, rest), rest, args, heap, io),
+                    }) {
+                    None => refl,
+                    Some(routine) => routine.branchless_call_eq(blocks, program_calls(routines_branchless(rs), blocks, rest),
+                        program_calls(rs, blocks, rest), ih, rest, args, heap, io),
+                })
+        },
+    }
+}

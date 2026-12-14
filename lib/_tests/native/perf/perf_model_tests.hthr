@@ -1,0 +1,183 @@
+// Regression & concrete evaluation probes for the `lib/native/perf/` library:
+//   - `perf_trace`: Mattson LRU inclusion, cold-miss exactness, set-associative LRU
+//   - `x86_64_cost`: Zen 3 vs. Golden Cove core profiles, LEA superoptimizer
+//     certificate, and Eytzinger branchy-vs-branchless cost crossover
+//   - `eytzinger_cache_proofs`: Eytzinger cache-line compression & binary-search beat
+//   - `sparse_cache_proofs`: SparseSet (0/1/2/3 lines) & BitTree 9-line working set
+
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import x86_64;
+import x86_64_asm;
+import perf_trace;
+import x86_64_cost;
+import eytzinger_cache_proofs;
+import sparse_cache_proofs;
+import bytes_memory;
+import bytes_level;
+import bytes_level_trace;
+import speculative_mlp_proofs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// Concrete LRU miss counts: thrashing on 2-way cache vs. cold-only on 3-way cache.
+theorem test_lru_thrash_vs_fit():
+    lru_fa_misses(2, [1, 2, 3, 1, 2, 3]) = 6 ∧
+    lru_fa_misses(3, [1, 2, 3, 1, 2, 3]) = 3
+{
+    And(refl, refl)
+}
+
+// Concrete set-associative conflict miss: lines 0 and 64 map to the same set in a
+// 64-set, 1-way (direct-mapped) cache, thrashing, while Zen 3's 8-way L1D hits!
+theorem test_sa_conflict_vs_zen3_l1d():
+    lru_sa_misses(CacheGeometry(64, 64, 1, 4, 12), [0, 64, 0, 64]) = 4 ∧
+    lru_sa_misses(zen3_l1d(), [0, 64, 0, 64]) = 2
+{
+    And(refl, refl)
+}
+
+// Concrete Zen 3 vs. Golden Cove bitcount latency check (`POPCNT` = 1 cyc on Zen 3, 3 cyc on Golden Cove).
+theorem test_zen3_vs_golden_cove_popcnt():
+    eval_block_fresh(zen3_profile(), [BitCount(CountOnes, Rax, Rdi)]).max_ready = 1 ∧
+    eval_block_fresh(golden_cove_profile(), [BitCount(CountOnes, Rax, Rdi)]).max_ready = 3
+{
+    And(refl, refl)
+}
+
+// Concrete Eytzinger depth-5 probe: 5 word reads (`1, 3, 6, 13, 27` -> lines `0, 0, 0, 1, 3`)
+// touch exactly 3 distinct cache lines (saving 2 lines vs. 5 scattered probes).
+theorem test_eytzinger_depth5_distinct():
+    distinct_count(trace_lines64(array_read_trace(0, eytzinger_indices(1, [True, False, True, True, False])))) = 3
+{
+    refl
+}
+
+// Concrete SparseSet hit (2 distinct cache lines) vs. range-miss (0 cache lines).
+theorem test_sparse_has_concrete():
+    distinct_count(trace_lines64(sparse_has_trace(64, 128, [3, 7], [0, 0, 0, 0], 2, 3))) = 2 ∧
+    distinct_count(trace_lines64(sparse_has_trace(64, 128, [3, 7], [0, 0, 0, 0], 2, 99))) = 0
+{
+    And(refl, refl)
+}
+
+// Instantiate the universal theorems directly to ensure exported signatures compose cleanly.
+theorem test_universal_exports(ways: Nat, lines: List<Nat>):
+    lru_fa_misses(ways + 1, lines) <= lru_fa_misses(ways, lines)
+{
+    lru_fa_misses_mono(ways, ways + 1, ways.le_succ_r(ways, ways.le_refl()), lines)
+}
+
+theorem test_eytzinger_beats_bsearch_symbolic(k: Nat):
+    distinct_count(trace_lines64(array_read_trace(k * 64, eytzinger_indices(1, [True, False, True])))) <
+    distinct_count(trace_lines64(array_read_trace(k * 64, [32, 16, 48])))
+{
+    eytzinger_top3_beats_binary_search_top3(k * 64, k.mul_mod_self(64), True, False, True, 16, 32, 48, trivial, trivial)
+}
+
+theorem test_bittree_working_set_cap(k1, k2: Nat, ops: List<BitTreeOp>):
+    lru_fa_misses(16, trace_lines64(bittree_workload_trace(k1 * 64, k2 * 64, ops))) <= 9
+{
+    bittree_workload_cache_bounds(k1 * 64, k2 * 64, k1.mul_mod_self(64), k2.mul_mod_self(64), ops, 16, trivial).right
+}
+
+// Instantiate the `bytes_level` instrumented execution erasure theorem.
+theorem test_bytes_level_erasure(
+    p: Program,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel, f: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+): ran_erase(run_traced(p, layout, blocks, fuel, f, args, heap, io)) = run(p, blocks, fuel, f, args, heap, io) {
+    program_run_traced_erases(p, layout, blocks, fuel, f, args, heap, io)
+}
+
+// End-to-end IR-level cache & branch theorem over a `bytes_level::Program`
+// mirroring `sparse_has` (4 guard branches + 2 8-byte `Load`s: `sparse[x]`
+// then `dense[idx]`): every terminating run touches <= 2 distinct 64B cache
+// lines, suffers <= 2 misses in any >= 2-way fully-associative LRU cache
+// (via Mattson's inclusion theorem), and executes <= 4 conditional branches!
+fn sparse_has_ir_body() → Body {
+    Branch(
+        0,
+        Seq(
+            Leaf([Offset(1, 0, 2), Load(8, 64, 3, 1)]),
+            Branch(
+                4,
+                Branch(
+                    5,
+                    Seq(
+                        Leaf([Offset(6, 7, 3), Load(8, 64, 8, 6)]),
+                        Branch(9, Leaf(Nil), Leaf(Nil))
+                    ),
+                    Leaf(Nil)
+                ),
+                Leaf(Nil)
+            )
+        ),
+        Leaf(Nil)
+    )
+}
+
+fn sparse_has_ir_routine() → Routine {
+    Routine(Nil, sparse_has_ir_body(), Nil)
+}
+
+fn sparse_has_ir_prog() → Program {
+    Program([sparse_has_ir_routine()])
+}
+
+theorem test_sparse_has_bytes_level_bounds(
+    layout: BlockLayout(),
+    blocks: Blocks,
+    rest: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io,
+    ans: Answer,
+    tr: List<TraceEvent>,
+    ways: Nat,
+    h_done: run_traced(sparse_has_ir_prog(), layout, blocks, Succ(rest), 0, args, heap, io) = Done(Pair(ans, tr)),
+    h_single: AllSingleLine64(tr),
+    h_ways: 2 <= ways
+): (distinct_count(trace_lines64(tr)) <= 2) ∧
+   ((lru_fa_misses(ways, trace_lines64(tr)) <= 2) ∧
+    (trace_branch_count(tr) <= 4))
+{
+    program_entry_straight_cache_bounds(
+        sparse_has_ir_prog(),
+        sparse_has_ir_routine(),
+        layout,
+        blocks,
+        rest,
+        0,
+        args,
+        heap,
+        io,
+        ans,
+        tr,
+        ways,
+        refl,
+        refl,
+        h_done,
+        h_single,
+        h_ways
+    )
+}
+
+theorem test_zen3_speculative_mlp_crossover():
+    (branchless_step_x100(zen3_calibrated_hierarchy().load_l1_lat, 4) <
+        speculative_step_x100(zen3_calibrated_hierarchy().load_l1_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50)) ∧
+    ((branchless_step_x100(zen3_calibrated_hierarchy().load_l2_lat, 4) <
+        speculative_step_x100(zen3_calibrated_hierarchy().load_l2_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50)) ∧
+     (speculative_step_x100(zen3_calibrated_hierarchy().load_l3_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50) <
+        branchless_step_x100(zen3_calibrated_hierarchy().load_l3_lat, 4)))
+{
+    And(zen3_l1_branchless_wins(), And(zen3_l2_branchless_wins(), zen3_l3_speculative_flips()))
+}

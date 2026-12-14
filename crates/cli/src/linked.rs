@@ -1133,7 +1133,7 @@ mod tests {
         for (results, words) in [(vec![], vec![]), (vec![Layout::Word(4)], vec![4]), (vec![Layout::Word(8), Layout::Word(2)], vec![8, 2])] {
             let read = OwnedSignature::read(&owned_stated("uf", &params, &results, false), "uf").unwrap();
             assert_eq!(read, OwnedSignature { params: vec![("parent".into(), OwnedParam::Seq { elem: 8, write: true }), ("text".into(), OwnedParam::Seq { elem: 1, write: false }),
-                ("n".into(), OwnedParam::Word(8)), ("b".into(), OwnedParam::Word(1))], results: words, stack: 56 + 40, guarded: false, closed: true });
+                ("n".into(), OwnedParam::Word(8)), ("b".into(), OwnedParam::Word(1))], results: words, stack: 40, guarded: false, closed: true });
         }
         assert!(!OwnedSignature::read(&owned_stated_at("uf", &[], &[], false, false), "uf").unwrap().closed);
         let unstated = owned_stated("uf", &[], &[], false).replace("# precondition:", "# pre:");
@@ -1171,7 +1171,7 @@ mod tests {
         let text = owned_rs("# comment\nm.hthr\tuf_union\nk.hthr\tscan\n", "", &assembly).unwrap();
         assert!(text.contains("linked!(\"uf_union.s\");\nlinked!(\"scan.s\");\n"), "{text}");
         assert!(text.contains("        pub unsafe fn uf_union(parent: *mut u64, parent_len: u64, n: u64, r#type: u32) -> u64;\n"), "{text}");
-        assert!(text.contains("/// `owned fn uf_union` of `m.hthr`. STACK: 96 bytes.\npub fn uf_union(parent: &mut [u64], n: u64, r#type: u32) -> u64 {"), "{text}");
+        assert!(text.contains("/// `owned fn uf_union` of `m.hthr`. STACK: 40 bytes.\npub fn uf_union(parent: &mut [u64], n: u64, r#type: u32) -> u64 {"), "{text}");
         assert!(text.contains("unsafe { raw::uf_union(parent.as_mut_ptr(), parent.len() as u64, n, r#type) }"), "{text}");
         assert!(text.contains("`parent` is a\n    //   `&mut` borrow"), "{text}");
         assert!(text.contains("pub struct scan_answer {"), "{text}");

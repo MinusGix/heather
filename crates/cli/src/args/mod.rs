@@ -805,7 +805,7 @@ fn expand_targets(path: &[&'static Command], canonical: Vec<String>) -> Result<V
     // `obligations` lists whole files: a declaration is a selection within
     // a check, which it does not make. `watch` re-checks what `check` would.
     let whole_files = path[0].name == "obligations";
-    let at = path.len();
+    let at = spec::dispatch_name(path).len();
     let mut matches = read(path.to_vec(), &canonical[at..])?;
     let cwd = std::env::current_dir().unwrap_or_default();
     let flagged = |items: &[Item], names: &[&str]| {
@@ -950,7 +950,7 @@ fn expand_profiles(path: &[&'static Command], canonical: Vec<String>) -> Result<
     let cwd = std::env::current_dir().unwrap_or_default();
     let workspace = crate::config::discover(&cwd)?;
     crate::config::user()?;
-    let at = path.len();
+    let at = spec::dispatch_name(path).len();
     let end = canonical[at..].iter().position(|w| w == "--").map_or(canonical.len(), |p| p + at);
     if !canonical[at..end].iter().any(|w| w == "-P") {
         return Ok(canonical);
@@ -971,7 +971,10 @@ fn expand_profiles(path: &[&'static Command], canonical: Vec<String>) -> Result<
     }
     let matches = read(path.to_vec(), &words)?;
     check_counts(&matches)?;
-    Ok(matches.canonical())
+    let mut out = matches.canonical();
+    let dispatch = spec::dispatch_name(&matches.path);
+    out.splice(..matches.path.len(), dispatch.iter().map(|w| w.to_string()));
+    Ok(out)
 }
 
 fn print_stdout(text: String) -> Outcome {

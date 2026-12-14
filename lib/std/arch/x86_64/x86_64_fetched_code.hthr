@@ -53,6 +53,33 @@ theorem lea_rip_result<M>(lea: LeaRip, before: MachineState<M>):
     read_gpr_after_write(lea.destination, near_branch_target(before.rip, 7, lea.displacement), before.gprs)
 }
 
+// PREFETCHT0 [base + index*8] (REX 0F 18 /1, mod 00, SIB scale 8):
+// microarchitectural L1 cache prefetch hint. Architecturally a total,
+// non-faulting NOP that advances RIP by 5 bytes without modifying GPRs,
+// flags, or memory (Intel SDM Vol. 2B, PREFETCHh).
+record PrefetchT0 { base: SibBase, index: SibIndex }
+
+fn prefetch_t0_bytes(pf: PrefetchT0) → List<BitVec(8)> {
+    let base = pf.base.gpr();
+    let index = pf.index.gpr();
+    [byte_from_fields(gpr_extended(base), gpr_extended(index), False, False, False, False, True, False),
+        BitVec::ofNat(0x0f),
+        BitVec::ofNat(0x18),
+        BitVec::ofNat(0x0c),
+        byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base),
+            gpr_bit0(index), gpr_bit1(index), gpr_bit2(index), True, True)]
+}
+theorem prefetch_t0_length(pf: PrefetchT0): prefetch_t0_bytes(pf).len() = 5 { refl }
+
+fn prefetch_t0_after<M>(before: MachineState<M>) → MachineState<M> {
+    MachineState(gprs := before.gprs, flags := before.flags, rip := next_rip(before.rip, 5), memory := before.memory)
+}
+
+evidence theorem prefetch_t0_after_respects_defined<M>():
+    PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, prefetch_t0_after<M>) {
+    same_defined_respects(prefetch_t0_after<M>, λ state => refl)
+}
+
 // The forms the compiler emits. Each executes by its existing relation; a
 // fetched step adds only the fetch of its exact canonical bytes. Calls join
 // as another case when a fetched program first needs them.
@@ -62,6 +89,7 @@ inductive EmittedInstruction {
     EmitWordLoad(load: WordLoad),
     EmitLeaRip(lea: LeaRip),
     EmitIndexedWordLoad(load: IndexedWordLoad),
+    EmitPrefetchT0(prefetch: PrefetchT0),
     EmitIndexedByteLoad(load: IndexedByteLoad),
     EmitDwordLoad(load: DwordLoad),
     EmitShort(control: ShortControl),
@@ -76,6 +104,7 @@ fn emitted_bytes(emitted: EmittedInstruction) → List<BitVec(8)> {
         EmitWordLoad(load) => word_load_bytes(load),
         EmitLeaRip(lea) => lea_rip_bytes(lea),
         EmitIndexedWordLoad(load) => indexed_word_load_bytes(load),
+        EmitPrefetchT0(prefetch) => prefetch_t0_bytes(prefetch),
         EmitIndexedByteLoad(load) => indexed_byte_load_bytes(load),
         EmitDwordLoad(load) => dword_load_bytes(load),
         EmitShort(control) => short_control_bytes(control),
@@ -92,6 +121,7 @@ fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction,
         EmitWordLoad(load) => Exists<BitVec(64)>(λ word => WordLoadStep<M>(data, load, word, before, after)),
         EmitLeaRip(lea) => after = lea_rip_after(lea, before),
         EmitIndexedWordLoad(load) => Exists<BitVec(64)>(λ word => IndexedWordLoadStep<M>(data, load, word, before, after)),
+        EmitPrefetchT0(_) => after = prefetch_t0_after(before),
         EmitIndexedByteLoad(load) => Exists<BitVec(8)>(λ byte => IndexedByteLoadStep<M>(data, load, byte, before, after)),
         EmitDwordLoad(load) => Exists<BitVec(32)>(λ dword => DwordLoadStep<M>(data, load, dword, before, after)),
         EmitShort(control) => control.reads_defined(before.flags.defined) = True ∧ after = execute_short_control(control, before),
@@ -121,6 +151,7 @@ theorem emitted_exec_same_defined<M>(data: ByteReadAccess<M>, emitted: EmittedIn
         EmitLeaRip(_) => λ a b p q => SameDefinedState::of_equal(trans(p, sym(q))),
         EmitIndexedWordLoad(load) => λ a b p q => SameDefinedState::of_equal(
             indexed_word_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
+        EmitPrefetchT0(_) => λ a b p q => SameDefinedState::of_equal(trans(p, sym(q))),
         EmitIndexedByteLoad(load) => λ a b p q => SameDefinedState::of_equal(
             indexed_byte_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
         EmitDwordLoad(load) => λ a b p q => SameDefinedState::of_equal(
@@ -158,6 +189,11 @@ theorem emitted_exec_respects_defined<M>(data: ByteReadAccess<M>, emitted: Emitt
         },
         EmitIndexedWordLoad(load) => λ a b same x y p q =>
             indexed_word_load_respects_defined(data, load, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
+        EmitPrefetchT0(_) => λ a b same x y p q => calc {
+            x ≈ prefetch_t0_after(a) := SameDefinedState::of_equal(p),
+            ≈ prefetch_t0_after(b) := rel_cong(same),
+            ≈ y := SameDefinedState::of_equal(sym(q)),
+        },
         EmitIndexedByteLoad(load) => λ a b same x y p q =>
             indexed_byte_load_respects_defined(data, load, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
         EmitDwordLoad(load) => λ a b same x y p q =>

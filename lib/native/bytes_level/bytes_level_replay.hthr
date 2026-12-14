@@ -775,12 +775,18 @@ fn reuse_find(facts: List<Node>, node: Node) → Option<Nat> {
 
 // The node at `node`'s output that reads what the fact `fact` computed:
 // its constant where the facts know one at the node's width, else a move.
+// Re-materialize small constants so immediate folding stays open, but reuse
+// large 64-bit constants (which otherwise require a 10-byte `movabs`) via `Move`.
+fn reuse_const_direct(w: Nat, k: Constant) → Bool {
+    k.width.same(w) && !(w.same(64) && !k.value.leb(4294967295))
+}
+
 fn reuse_node(facts: List<Node>, node: Node, fact: Nat) → Option<Node> {
     let w = node_output(node).width;
     let out = node_output(node).id;
     (!fact.same(out) && facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact)).then(Some(match const_of(facts, fact) {
         None => Move(w, out, fact),
-        Some(c) => match c.width.same(w) { True => Const(w, out, c.value), False => Move(w, out, fact) },
+        Some(c) => match reuse_const_direct(w, c) { True => Const(w, out, c.value), False => Move(w, out, fact) },
     }))
 }
 
@@ -835,7 +841,7 @@ theorem reuse_holds(facts: List<Node>, node, node2: Node, fact: Nat, values: Val
     let out = node_output(node).id;
     let c = Bool::then_some(!fact.same(out) && facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact), Some(match const_of(facts, fact) {
         None => Move(w, out, fact),
-        Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+        Some(k) => match reuse_const_direct(w, k) { True => Const(w, out, k.value), False => Move(w, out, fact) },
     }), node2, made);
     let parts = Bool::and_true_parts(!fact.same(out), facts_have_norm(facts, facts, node.with_output(fact).norm(facts), fact), c.left);
     let ne: (fact ≠ out) = ne_of_same_false(fact, out, Bool::not_true_split(parts.left));
@@ -847,17 +853,18 @@ theorem reuse_holds(facts: List<Node>, node, node2: Node, fact: Nat, values: Val
     let goal = λ (n: Node) => NodeHolds(after, n);
     j(Option::some_inj(match const_of(facts, fact) {
             None => Move(w, out, fact),
-            Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+            Some(k) => match reuse_const_direct(w, k) { True => Const(w, out, k.value), False => Move(w, out, fact) },
         }, node2, c.right), λ n _ => goal(n),
         (match const_of(facts, fact) as λ o => const_of(facts, fact) = o → goal(match o {
                 None => Move(w, out, fact),
-                Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+                Some(k) => match reuse_const_direct(w, k) { True => Const(w, out, k.value), False => Move(w, out, fact) },
             }) {
             None => λ _ => moved,
-            Some(k) => λ found => (match k.width.same(w) as λ s => k.width.same(w) = s → goal(match s { True => Const(w, out, k.value), False => Move(w, out, fact) }) {
+            Some(k) => λ found => (match reuse_const_direct(w, k) as λ s => reuse_const_direct(w, k) = s → goal(match s { True => Const(w, out, k.value), False => Move(w, out, fact) }) {
                 True => λ ew => {
+                    let kw = (Bool::and_true_parts(k.width.same(w), !(w.same(64) && !k.value.leb(4294967295)), ew)).left;
                     let known: (values(k.width, fact) = BitVec::ofNat(k.value)) = const_of_holds(values, fact, facts, held, k, found);
-                    let known2: (values(w, fact) = BitVec::ofNat(k.value)) = j(k.width.same_sound(w, ew), λ u _ => values(u, fact) = BitVec::ofNat(k.value, n := u), known);
+                    let known2: (values(w, fact) = BitVec::ofNat(k.value)) = j(k.width.same_sound(w, kw), λ u _ => values(u, fact) = BitVec::ofNat(k.value, n := u), known);
                     trans(here, trans(sym(value), known2))
                 },
                 False => λ _ => moved,
@@ -1568,7 +1575,7 @@ theorem reuse_sim(live: Live, known: Known, node, node2: Node, fact: Nat, pure: 
     let out = node_output(node).id;
     let c = Bool::then_some(!fact.same(out) && facts_have_norm(known.facts, known.facts, node.with_output(fact).norm(known.facts), fact), Some(match const_of(known.facts, fact) {
         None => Move(w, out, fact),
-        Some(k) => match k.width.same(w) { True => Const(w, out, k.value), False => Move(w, out, fact) },
+        Some(k) => match reuse_const_direct(w, k) { True => Const(w, out, k.value), False => Move(w, out, fact) },
     }), node2, made);
     let has = (Bool::and_true_parts(!fact.same(out), facts_have_norm(known.facts, known.facts, node.with_output(fact).norm(known.facts), fact), c.left)).right;
     replace_sim_at(live, known, node, node2, pure, λ a held => reuse_defined(known.facts, node, fact, a.locals.words, held.left, has),

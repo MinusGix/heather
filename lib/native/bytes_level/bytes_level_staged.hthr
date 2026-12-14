@@ -31,6 +31,8 @@ import bytes_level;
 import bytes_level_lower;
 import bytes_level_scope;
 import bytes_level_frame;
+import bytes_level_prefetch;
+import bytes_level_cmov;
 import bytes_level_fill;
 import bytes_level_routines;
 import bytes_level_start;
@@ -255,7 +257,9 @@ theorem emit_framed_instrs_append_of(saves, slots: Nat, head, tail: List<Instr>,
 // the moves, the join.
 theorem Body::emit_by_branch_of(condition: Nat, yes, no: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog,
     file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved,
-    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved), tested: Tested(moved.file, condition),
+    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved),
+    ordinary: cmov_branch(saves, moved.file, condition, yes, no, moved.placement) = None,
+    tested: Tested(moved.file, condition),
     test: moved.file.branch_test(condition) = Some(tested), left: FEmitted,
     here: yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
         moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) = Some(left), right: FEmitted,
@@ -470,7 +474,7 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                         mid.emitted.names, ends, limit)),
             },
             Leaf(instrs) => match ends {
-                None => match selected_update(instrs, file, placement).is_some() {
+                None => match selected_update(instrs, file, placement).is_some() || selected_prefetch(saves, instrs, file, placement).is_some() {
                     True => whole,
                     False => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
                 },
@@ -481,15 +485,18 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                 Some(moved) => match moved.file.branch_test(condition) {
                     None => [9],
                     Some(tested) => match ends {
-                        None => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                            shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
-                            None => [9],
-                            Some(left) => Cons(3, yes.staged_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                                shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2, None, limit)
-                                ++ (no.staged_in(g, saves, slots, short, bound, spare, left.emitted.prog.else_label_by(names + 1, names + 2,
-                                    shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names,
-                                    None, limit)
-                                ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)))),
+                        None => match cmov_branch(saves, moved.file, condition, yes, no, moved.placement) {
+                            Some(_) => whole,
+                            None => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
+                                shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
+                                None => [9],
+                                Some(left) => Cons(3, yes.staged_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
+                                    shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2, None, limit)
+                                    ++ (no.staged_in(g, saves, slots, short, bound, spare, left.emitted.prog.else_label_by(names + 1, names + 2,
+                                        shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names,
+                                        None, limit)
+                                    ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)))),
+                            },
                         },
                         // At a pass's ends: no join, so the second arm's
                         // state is the branch's.

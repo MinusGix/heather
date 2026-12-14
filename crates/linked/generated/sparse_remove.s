@@ -3,7 +3,7 @@
 # signature: sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64
 # C: uint64_t sparse_remove(uint64_t *dense, uint64_t dense_len, uint64_t *sparse, uint64_t sparse_len, uint64_t n, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 392 bytes below the return address (the shim's 56 and the entry's room 336); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 336 bytes below the return address (the shim's 0 and the entry's room 336); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`sparse_native_sparse_remove_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 	.intel_syntax noprefix
 	.text
@@ -11,24 +11,6 @@
 	.type sparse_remove, @function
 	.p2align 4
 sparse_remove:
-	push rbp
-	push rbx
-	push r12
-	push r13
-	push r14
-	push r15
-	movabs rax, 1048576
-	mov rbp, rsp
-	sub rbp, rax
-	call .Lsparse_remove_entry
-	pop r15
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	pop rbp
-	ret
-	.p2align 4
 .Lsparse_remove_program:
 .Lsparse_remove_entry:
 	.byte 0x49, 0x39, 0xc9, 0x0f, 0x83, 0x61, 0x00, 0x00, 0x00, 0x4e, 0x8b, 0x14, 0xca, 0x4d, 0x39, 0xc2

@@ -818,7 +818,7 @@ impl Resolution<'_> {
             let carrier_leaf: Option<String> = prefer
                 .and_then(clean_leaf)
                 .or_else(|| {
-                    let Type::El { tm, .. } = spelled else {
+                    let Type::El { level, tm } = spelled else {
                         return None;
                     };
                     let mut args = Vec::new();
@@ -835,6 +835,12 @@ impl Resolution<'_> {
                     if matches!(arg0, Term::TmNat) {
                         return Some("Nat".to_string());
                     }
+                    if let Some(arg_ind) = self.tag_of(&Type::El {
+                        level: level.clone(),
+                        tm: Rc::new(arg0.clone()),
+                    }) {
+                        return clean_leaf(&arg_ind.name);
+                    }
                     let Term::GlobalTm { var, .. } = arg0 else {
                         return None;
                     };
@@ -850,7 +856,10 @@ impl Resolution<'_> {
         // declaration order and never `HashMap` order (design §3.1) — with
         // the instances keyed at the goal carrier's own head first, when the
         // caller could name it.
-        let cands = self.traits.candidates(&ckey, prefer);
+        let mut cands = self.traits.candidates(&ckey, prefer);
+        if let Some(limit) = self.pass.psi_limit {
+            cands.retain(|(g, _, _)| self.names.global(g).is_some_and(|info| info.abs < limit));
+        }
         if let Some(head) = prefer {
             tr.push(line(depth, "head", head.to_string()));
         }
@@ -1184,6 +1193,11 @@ impl Resolution<'_> {
                     && rule.heads.iter().zip(&heads).all(|(r, g)| heads_may_agree(r.as_deref(), g.as_deref()))
             })
             .map(|rule| rule.global.clone())
+            .filter(|g| {
+                self.pass
+                    .psi_limit
+                    .is_none_or(|limit| self.names.global(g).is_some_and(|info| info.abs < limit))
+            })
             .filter(|g| !self.rule_clashes(g, goal))
             .collect();
         // A **search rule** (docs/native/facts-on-demand-design.md §3) is a rule

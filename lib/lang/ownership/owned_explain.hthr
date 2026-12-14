@@ -13,6 +13,8 @@ import bytes_level_replay;
 import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
+import bytes_level_branchless;
+import bytes_level_loop_dead;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
@@ -340,6 +342,26 @@ fn version_line(r: Routine, reg: Registry) → List<Nat> {
     }
 }
 
+fn branchless_line(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → List<Nat> {
+    match merge {
+        False => [],
+        True => match replay_routine(reg.choices.rules, r.patched(reg.words).versioned(), plan) {
+            None => [],
+            Some(done) => {
+                let bl = match done.body.branchless_count() {
+                    Zero => [],
+                    Succ(k) => text("  branchless  folded ") ++ number(Succ(k)) ++ line(" boolean select(s) to setcc/resize"),
+                };
+                let ld = match done.branchless().pruned_loop_outputs_count() {
+                    Zero => [],
+                    Succ(k) => text("  loop_outputs  dropped ") ++ number(Succ(k)) ++ line(" dead loop output(s)"),
+                };
+                bl ++ ld
+            },
+        },
+    }
+}
+
 fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, allocates: Bool, k: Nat) → List<Nat> {
     match rs {
         Nil => [],
@@ -351,7 +373,7 @@ fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, a
                     True => [],
                     False => r.body.loop_report(reg) ++ base.word_lines(reg) ++ version_line(base, reg),
                 };
-                let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0);
+                let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0) ++ branchless_line(base, !allocates, plan, reg);
                 text("routine ") ++ number(k) ++ [10] ++ (match lines {
                     Nil => line("  no optimizer edits"),
                     _ => lines,

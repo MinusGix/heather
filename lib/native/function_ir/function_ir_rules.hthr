@@ -568,6 +568,37 @@ rule theorem masked_add_carries({w: Nat}, e, x: BitVec(w)): (x & (((e & x) + x).
     match w { Zero => refl, Succ(k) => carry_column(k, e, x, False) }
 }
 
+// Where an equality comparison with zero is clear, the word is at least one.
+rule theorem ne_zero_within(x: u64, ne: BitVec::ofBool(x.eq_bit(BitVec::ofNat(0))) = BitVec::ofNat(0)):
+    x.within(1, word_top()) {
+    let clear: (x.eq_bit(BitVec::ofNat(0)) = False) = trans(sym(BitVec::head_bit_ofBool(x.eq_bit(BitVec::ofNat(0)))),
+        trans(cong_fn(λ (w: BitVec(1)) => w.head_bit(), ne), BitVec::head_bit_ofBool(False)));
+    let lt = toNat_sub_one_lt(x, clear);
+    ⟨omega(lt), Range::any_holds(x).right⟩
+}
+
+// Masking any word against `n - 1` produces a value strictly below `n`
+// whenever `n` is known nonzero (e.g. power-of-two table index masking).
+rule theorem below_and_sub_one(x, n: u64, a, b: Nat, nz: n.within(Succ(a), b)):
+    (x & (n - BitVec::ofNat(1))).below(n) = 1 {
+    let one: (BitVec::ofNat(1, n := 64).toNat() = 1) = refl;
+    let sub_nat: ((n - BitVec::ofNat(1)).toNat() = n.toNat() - BitVec::ofNat(1, n := 64).toNat()) =
+        toNat_sub(64, n, BitVec::ofNat(1), omega(nz.left, one));
+    let band_le: ((x & (n - BitVec::ofNat(1))).toNat() <= (n - BitVec::ofNat(1)).toNat()) =
+        BitVec::toNat_band_le_right(64, x, n - BitVec::ofNat(1));
+    bit_of_below(x & (n - BitVec::ofNat(1)), n, omega(nz.left, one, sub_nat, band_le))
+}
+
+rule theorem below_and_sub_one_left(x, n: u64, a, b: Nat, nz: n.within(Succ(a), b)):
+    ((n - BitVec::ofNat(1)) & x).below(n) = 1 {
+    let one: (BitVec::ofNat(1, n := 64).toNat() = 1) = refl;
+    let sub_nat: ((n - BitVec::ofNat(1)).toNat() = n.toNat() - BitVec::ofNat(1, n := 64).toNat()) =
+        toNat_sub(64, n, BitVec::ofNat(1), omega(nz.left, one));
+    let band_le: (((n - BitVec::ofNat(1)) & x).toNat() <= (n - BitVec::ofNat(1)).toNat()) =
+        BitVec::toNat_band_le_left(64, n - BitVec::ofNat(1), x);
+    bit_of_below((n - BitVec::ofNat(1)) & x, n, omega(nz.left, one, sub_nat, band_le))
+}
+
 // The library's rules, each in its place: a plan's `Derive` steps index
 // the table by place, so a rule keeps its own and new ones are added at
 // the end.
@@ -640,6 +671,10 @@ fn library() → List<RuleEntry> {
         // 46
         xor_or_mask_entry,
         masked_add_carries_entry,
+        // 48
+        ne_zero_within_entry,
+        below_and_sub_one_entry,
+        below_and_sub_one_left_entry,
     ]
 }
 
@@ -656,7 +691,8 @@ fn rules() → List<Rule> { entries_rules(library()) }
 fn matchable() → List<Matchable> {
     [add_zero_entry.at(0), below_yes_entry.at(7), below_no_entry.at(8), narrow_back_entry.at(15), or_of_clear_entry.at(36), or_of_set_entry.at(37),
         or_of_set_right_entry.at(38), swap_twice_entry.at(44), mask_after_narrow_entry.at(45),
-        xor_or_mask_entry.at(46), masked_add_carries_entry.at(47)]
+        xor_or_mask_entry.at(46), masked_add_carries_entry.at(47),
+        below_and_sub_one_entry.at(49), below_and_sub_one_left_entry.at(50)]
 }
 
 // The rules that give the range of the word a node writes, read the same
@@ -680,7 +716,8 @@ fn ranging() → List<Matchable> {
 // node whose bit its premises test, where the walk knows the bit, and
 // narrows the range of the word its conclusion is about.
 fn testing() → List<Matchable> {
-    [below_left_entry.at_test(9), below_right_entry.at_test(10), above_left_entry.at_test(11), above_right_entry.at_test(12)]
+    [below_left_entry.at_test(9), below_right_entry.at_test(10), above_left_entry.at_test(11), above_right_entry.at_test(12),
+        ne_zero_within_entry.at_test(48)]
 }
 
 // ---------------------------------------------------------------------------

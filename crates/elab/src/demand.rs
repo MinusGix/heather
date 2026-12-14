@@ -53,6 +53,12 @@ pub(crate) struct DemandContext {
     /// Active demand frames: `(member_items, display_label, span)`.
     stack: RefCell<Vec<(Vec<ItemId>, String, Span)>>,
     pending: RefCell<Option<DemandNeed>>,
+    /// Fallback `Item::Generate` demands recorded by `name_miss`
+    /// (`check_generators`). Only consulted when the item actually returns
+    /// `Err`, so caught speculative `name_miss` probes never abort a healthy
+    /// declaration or prematurely fire later `generate` items that depend on
+    /// the active declaration.
+    pending_generators: RefCell<Option<Vec<ItemId>>>,
     /// Non-zero while speculative non-mandatory lookups (e.g. receiver
     /// class-dispatch ambiguity checks when a direct member reading already
     /// exists) should read only already-committed items without triggering
@@ -90,6 +96,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            pending_generators: RefCell::new(None),
             paused: Cell::new(0),
         })
     }
@@ -105,6 +112,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            pending_generators: RefCell::new(None),
             paused: Cell::new(0),
         })
     }
@@ -130,6 +138,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            pending_generators: RefCell::new(None),
             paused: Cell::new(0),
         });
         ctx.push_active(&[active_id], label, span);
@@ -189,8 +198,27 @@ impl DemandContext {
         self.pending.borrow().is_some()
     }
 
+    pub(crate) fn has_pending_generators(&self) -> bool {
+        self.pending_generators.borrow().is_some()
+    }
+
     pub(crate) fn take_pending(&self) -> Option<DemandNeed> {
         self.pending.borrow_mut().take()
+    }
+
+    pub(crate) fn clear_pending_generators(&self) {
+        *self.pending_generators.borrow_mut() = None;
+    }
+
+    pub(crate) fn take_pending_or_generators(&self, failed: bool) -> Option<DemandNeed> {
+        let gens = self.pending_generators.borrow_mut().take();
+        if let Some(need) = self.pending.borrow_mut().take() {
+            Some(need)
+        } else if failed {
+            gens.map(DemandNeed::Items)
+        } else {
+            None
+        }
     }
 
     /// Push a demand frame covering `items` (a singleton or mutual group).
@@ -313,6 +341,7 @@ impl DemandContext {
         &self,
         active_module: &str,
         name: &str,
+        kinds: &[crate::names::NameKind],
         include_tactics: bool,
     ) -> bool {
         if self.pending.borrow().is_some() {
@@ -324,11 +353,19 @@ impl DemandContext {
         let zero = Span { start: 0, end: 0 };
         let outcome = self.lookup_in_index(in_mod, name, include_tactics);
         match outcome {
-            LookupOutcome::Found(entry) => self.require_item(entry.origin.item, zero),
+            LookupOutcome::Found(entry) => {
+                if entry.origin.kind.matches_name_kinds(kinds) {
+                    self.require_item(entry.origin.item, zero)
+                } else {
+                    false
+                }
+            }
             LookupOutcome::Ambiguous(entries) => {
                 let mut unvisited = Vec::new();
                 for e in entries {
-                    if self.status(e.origin.item) == ItemStatus::Unvisited {
+                    if e.origin.kind.matches_name_kinds(kinds)
+                        && self.status(e.origin.item) == ItemStatus::Unvisited
+                    {
                         unvisited.push(e.origin.item);
                     }
                 }
@@ -338,6 +375,52 @@ impl DemandContext {
             | LookupOutcome::NeedsGenerators(_)
             | LookupOutcome::NotFound => false,
         }
+    }
+
+    /// Batch variant of [`Self::check_static_name`] for host requests (such as
+    /// SAT refutation certificates) that cite a fixed set of library symbols:
+    /// demands every unvisited symbol in one batch so the caller retries once
+    /// instead of once per symbol.
+    pub(crate) fn check_static_names(
+        &self,
+        active_module: &str,
+        names: &[&str],
+        kinds: &[crate::names::NameKind],
+        include_tactics: bool,
+    ) -> bool {
+        if self.pending.borrow().is_some() {
+            return true;
+        }
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        let mut unvisited = Vec::new();
+        for &name in names {
+            match self.lookup_in_index(in_mod, name, include_tactics) {
+                LookupOutcome::Found(entry) => {
+                    if entry.origin.kind.matches_name_kinds(kinds)
+                        && self.status(entry.origin.item) == ItemStatus::Unvisited
+                    {
+                        unvisited.push(entry.origin.item);
+                    }
+                }
+                LookupOutcome::Ambiguous(entries) => {
+                    for e in entries {
+                        if e.origin.kind.matches_name_kinds(kinds)
+                            && self.status(e.origin.item) == ItemStatus::Unvisited
+                        {
+                            unvisited.push(e.origin.item);
+                        }
+                    }
+                }
+                LookupOutcome::NeedsPrefixed(_)
+                | LookupOutcome::NeedsGenerators(_)
+                | LookupOutcome::NotFound => {}
+            }
+        }
+        unvisited.sort();
+        unvisited.dedup();
+        self.require_unvisited(unvisited)
     }
 
     /// Check whether a name that missed both static symbols and `self.names`
@@ -365,6 +448,25 @@ impl DemandContext {
         }
     }
 
+    fn require_unvisited_generators(&self, ids: Vec<ItemId>) -> bool {
+        if self.is_paused() {
+            return false;
+        }
+        if self.pending.borrow().is_some() || self.pending_generators.borrow().is_some() {
+            return true;
+        }
+        let unvisited: Vec<ItemId> = ids
+            .into_iter()
+            .filter(|&id| self.status(id) == ItemStatus::Unvisited)
+            .collect();
+        if unvisited.is_empty() {
+            false
+        } else {
+            *self.pending_generators.borrow_mut() = Some(unvisited);
+            true
+        }
+    }
+
     /// Check whether a name that genuinely failed resolution (`name_miss`)
     /// may be synthesized by a pending `Item::Generate` hook in scope.
     /// Restricting `NeedsGenerators` to actual resolution failures keeps
@@ -377,7 +479,7 @@ impl DemandContext {
         name: &str,
         include_tactics: bool,
     ) -> bool {
-        if self.pending.borrow().is_some() {
+        if self.pending.borrow().is_some() || self.pending_generators.borrow().is_some() {
             return true;
         }
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
@@ -389,7 +491,7 @@ impl DemandContext {
                 for m in mods {
                     gens.extend(self.index.modules[m].generators.iter().copied());
                 }
-                self.require_unvisited(gens)
+                self.require_unvisited_generators(gens)
             }
             LookupOutcome::Found(_)
             | LookupOutcome::Ambiguous(_)
@@ -405,9 +507,30 @@ impl DemandContext {
         include_tactics: bool,
     ) -> LookupOutcome {
         let bare = self.index.resolve_bare_in_mode(in_mod, name, include_tactics);
-        if !matches!(bare, LookupOutcome::NotFound) || !name.contains("::") {
+        if matches!(bare, LookupOutcome::Found(_) | LookupOutcome::Ambiguous(_))
+            || !name.contains("::")
+        {
             return bare;
         }
+        let mut fallback = bare;
+        let merge_fallback = |fb: &mut LookupOutcome, cand: LookupOutcome| match (fb, cand) {
+            (_, LookupOutcome::NotFound) => {}
+            (slot @ LookupOutcome::NotFound, other) => *slot = other,
+            (slot @ LookupOutcome::NeedsGenerators(_), other @ LookupOutcome::NeedsPrefixed(_)) => {
+                *slot = other;
+            }
+            (LookupOutcome::NeedsPrefixed(a), LookupOutcome::NeedsPrefixed(b)) => {
+                a.extend(b);
+                a.sort();
+                a.dedup();
+            }
+            (LookupOutcome::NeedsGenerators(a), LookupOutcome::NeedsGenerators(b)) => {
+                a.extend(b);
+                a.sort();
+                a.dedup();
+            }
+            _ => {}
+        };
         // Try module-qualified splits longest module prefix first so both
         // `pkg::sub::foo` (`pkg/sub` + `foo`) and `a::T::m` (`a` + `T::m`) work.
         let mut split_at = name.len();
@@ -415,9 +538,10 @@ impl DemandContext {
             let qual = &name[..pos];
             let sym = &name[pos + 2..];
             let res = self.index.resolve_qualified_in_mode(in_mod, qual, sym, include_tactics);
-            if !matches!(res, LookupOutcome::NotFound) {
+            if matches!(res, LookupOutcome::Found(_) | LookupOutcome::Ambiguous(_)) {
                 return res;
             }
+            merge_fallback(&mut fallback, res);
             split_at = pos;
         }
         // Type-qualified constructor (`Option::None`) or closure/facade member
@@ -432,11 +556,81 @@ impl DemandContext {
                 return LookupOutcome::Found(entry);
             }
             let closure_member = self.index.resolve_closure_member(in_mod, name, include_tactics);
-            if !matches!(closure_member, LookupOutcome::NotFound) {
+            if matches!(closure_member, LookupOutcome::Found(_) | LookupOutcome::Ambiguous(_)) {
                 return closure_member;
             }
+            merge_fallback(&mut fallback, closure_member);
         }
-        LookupOutcome::NotFound
+        fallback
+    }
+
+    /// Non-demanding lookup of a static `name` in `active_module` when it is
+    /// still `Unvisited` or `Active` (not yet `Committed`): returns its
+    /// `(origin_module_idx, SubjectCarrier)` if it resolves uniquely to a
+    /// non-committed declaration with a statically known subject carrier.
+    pub(crate) fn pending_subject_carrier(
+        &self,
+        active_module: &str,
+        name: &str,
+        include_tactics: bool,
+    ) -> Option<(usize, crate::demand_index::SubjectCarrier)> {
+        let &in_mod = self.index.by_name.get(active_module)?;
+        let LookupOutcome::Found(entry) = self.lookup_in_index(in_mod, name, include_tactics) else {
+            return None;
+        };
+        match self.status(entry.origin.item) {
+            ItemStatus::Unvisited | ItemStatus::Active(_) => {}
+            ItemStatus::Committed | ItemStatus::Poisoned => return None,
+        }
+        let subj = self.index.subject_carriers.get(&entry.origin.item)?.clone();
+        Some((entry.origin.item.module_idx, subj))
+    }
+
+    /// Non-demanding resolution of `ty_name` in `in_mod` inside this
+    /// `DemandIndex`: returns `Some(Ok(key))` if it resolves uniquely to a
+    /// static `SymbolKind::Inductive`, `Some(Err(()))` if it resolves to any
+    /// other static/lazy item in this index (so external fallback must not
+    /// fire), or `None` if absent from this index (allowing a paused check
+    /// against already-committed imported inductives).
+    pub(crate) fn static_inductive_in_mod(
+        &self,
+        in_mod: usize,
+        ty_name: &str,
+    ) -> Option<Result<String, ()>> {
+        match self.lookup_in_index(in_mod, ty_name, false) {
+            LookupOutcome::Found(entry) if entry.origin.kind == SymbolKind::Inductive => {
+                let base = entry.name.rsplit_once("::").map(|(_, b)| b).unwrap_or(&entry.name);
+                Some(Ok(crate::names::qkey(&entry.origin.origin_module, base)))
+            }
+            LookupOutcome::NotFound => None,
+            _ => Some(Err(())),
+        }
+    }
+
+    /// Non-demanding check: true when `name` resolves uniquely in
+    /// `active_module`'s `DemandIndex` to an `Unvisited` or `Active` static
+    /// `Fn` / `Theorem` / `Axiom` (never a `Ctor`, `Inductive`, `Prefixed`, or
+    /// `Generate`). Used by `lookup_ctor` so constructor probes never demand a
+    /// non-constructor declaration.
+    pub(crate) fn static_non_ctor_pending(
+        &self,
+        active_module: &str,
+        name: &str,
+        include_tactics: bool,
+    ) -> bool {
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        let LookupOutcome::Found(entry) = self.lookup_in_index(in_mod, name, include_tactics) else {
+            return false;
+        };
+        if !matches!(self.status(entry.origin.item), ItemStatus::Unvisited | ItemStatus::Active(_)) {
+            return false;
+        }
+        matches!(
+            entry.origin.kind,
+            SymbolKind::Fn | SymbolKind::Theorem | SymbolKind::Axiom
+        )
     }
 
     /// True if any module in `active_module`'s closure declares a member
@@ -452,6 +646,21 @@ impl DemandContext {
             return false;
         };
         self.index.has_member_base_in_mode(in_mod, base, include_tactics)
+    }
+
+    /// True if any module in `active_module`'s closure declares a `record` or
+    /// `class` field named `field` (so `resolve_dot` should not skip record
+    /// field projection before that record is demanded/replayed).
+    pub(crate) fn has_record_field(
+        &self,
+        active_module: &str,
+        field: &str,
+        include_tactics: bool,
+    ) -> bool {
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        self.index.has_record_field_in_mode(in_mod, field, include_tactics)
     }
 
     /// Non-demanding check: true if any module in `active_module`'s closure

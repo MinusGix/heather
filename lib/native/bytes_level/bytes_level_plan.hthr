@@ -108,6 +108,7 @@ import nat_map;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_update;
+import bytes_level_cmov;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
@@ -358,6 +359,10 @@ record PlanCx {
 // Inside a loop's pass, at its end: the state's registers a leaf going on
 // moves its words into, and the outputs' registers one leaving does.
 record Turns { state: List<Gpr>, outs: List<Gpr> }
+
+fn PlanCx::pin(self cx: PlanCx, ids: List<Nat>) → PlanCx {
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, ids ++ cx.pinned, cx.turns)
+}
 
 fn PlanCx::hinted(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>) → PlanCx {
     PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
@@ -770,6 +775,64 @@ fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed
         .map(λ (out: Emitted) => Plan([Spilling(mask)], out.file))
 }
 
+fn cmov_arm_coalesce(cx: PlanCx, file: File, arm: SelectArm, out: Nat, after: Reads()) → List<Gpr> {
+    match arm {
+        ArmConst(_, _) => Nil,
+        ArmMove(_, src) => match reads_has(after, src) || reads_has(cx.calls, out) {
+            True => Nil,
+            False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, src) && (avoid_of(cx.avoid, out).spare(r) &&
+                match hint_of(cx.hints, out) { None => True, Some(w) => w.same(r) })),
+        },
+    }
+}
+
+fn plan_cmov_scratch(saves: Nat, file: File, condition: Nat, yes, no: Body, dst: Gpr, after: Reads(), tmps: List<Gpr>) → Option<Plan> {
+    match tmps {
+        Nil => None,
+        Cons(tmp, rest) => match !tmp.same(dst) && plan_writable(file, tmp, after, saves) {
+            False => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
+            True => match cmov_branch(saves, file, condition, yes, no, [Into(dst), Into(tmp)]) {
+                Some(m) => Some(Plan([Into(dst), Into(tmp)], m.out_file)),
+                None => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
+            },
+        },
+    }
+}
+
+fn plan_cmov_try(saves: Nat, file: File, condition: Nat, yes, no: Body, after: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => match plan_writable(file, dst, after, saves) {
+            False => plan_cmov_try(saves, file, condition, yes, no, after, rest),
+            True => match cmov_branch(saves, file, condition, yes, no, [Into(dst), Into(dst)]) {
+                Some(m) => Some(Plan([Into(dst), Into(dst)], m.out_file)),
+                None => match plan_cmov_scratch(saves, file, condition, yes, no, dst, after, full_pool(saves)) {
+                    Some(p) => Some(p),
+                    None => plan_cmov_try(saves, file, condition, yes, no, after, rest),
+                },
+            },
+        },
+    }
+}
+
+fn plan_cmov(cx: PlanCx, file: File, condition: Nat, yes, no: Body, after: Reads()) → Option<Plan> {
+    match select_arm(yes) {
+        None => None,
+        Some(ya) => match select_arm(no) {
+            None => None,
+            Some(na) => match ya.out().same(na.out()) {
+                False => None,
+                True => {
+                    let out = ya.out();
+                    let cands = cmov_arm_coalesce(cx, file, na, out, after) ++
+                        (cmov_arm_coalesce(cx, file, ya, out, after) ++ plan_candidates(cx, out));
+                    plan_cmov_try(cx.saves, file, condition, yes, no, after, cands)
+                },
+            },
+        },
+    }
+}
+
 // A body's places from `file`, `k` read after it, in `Body::emit`'s order.
 fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
     match b {
@@ -787,10 +850,13 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                     None => None,
                     Some(py) => plan_body(cx.arm(k), file.know(Falsity(condition)), no, k).map(λ (pn: Plan) => Plan(py.places ++ pn.places, pn.file)),
                 },
-                // `yes` then `no` meeting it where `yes` left what is read
+                // Value-select branches lower directly to `CMOVcc` when possible;
+                // otherwise `yes` then `no` meeting it where `yes` left what is read
                 // after; where that join loses a value read after, `no`
                 // then `yes` meeting it.
-                None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
+                None => match plan_cmov(cx, file, condition, yes, no, k) {
+                    Some(p) => Some(p),
+                    None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
                         match plan_body(acx, file.know(Truth(condition)), yes, k) {
                             None => Arms(None, False),
                             Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
@@ -805,6 +871,7 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                                 Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
                             },
                         })),
+                },
             },
         },
         Call(callee, arguments, results) => match cx.turns {
@@ -983,11 +1050,11 @@ fn Top::reload(self st: Top, cx: PlanCx, id: Nat, keep: List<Nat>, live: Reads()
     match frame_slot_of(st.frame, id, 0) {
         None => Some(st),
         Some(k) => shared<List<Gpr>, Option<Top>>(plan_candidates(cx, id), λ (rs: List<Gpr>) =>
-            match st.reload_in(cx.saves, k, keep, unframed(live, st.frame), rs) {
+            match st.reload_in(cx.saves, k, keep ++ cx.pinned, unframed(live, st.frame), rs) {
                 Some(done) => Some(done),
                 None => match st.spill(cx.saves, keep ++ cx.pinned, live, rest) {
                     None => None,
-                    Some(spilled) => spilled.reload_in(cx.saves, k, keep, unframed(live, spilled.frame), rs),
+                    Some(spilled) => spilled.reload_in(cx.saves, k, keep ++ cx.pinned, unframed(live, spilled.frame), rs),
                 },
             }),
     }
@@ -1230,13 +1297,27 @@ fn top_keeps(arm, joined: Top, k: Reads(), pool: List<Gpr>) → Bool {
 // leave.
 record Yes { arm: Top, from: Top }
 
-fn top_yes(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, condition: Nat) → Option<Yes> {
+fn branch_test_pins(file: File, condition: Nat) → List<Nat> {
+    match known_comparison(file.known, condition) {
+        None => [condition],
+        Some(c) => [condition, c.left, c.right],
+    }
+}
+
+fn top_yes_with(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, condition: Nat) → Option<Yes> {
     match walk(cx, Top(Nil, st.file.know(Truth(condition)), st.frame)) {
         None => None,
         Some(py) => match st.moves(cx.saves, lead_slots(py.places)) {
             None => None,
             Some(from) => match from.file.branch_test(condition) { None => None, Some(_) => Some(Yes(py, from)) },
         },
+    }
+}
+
+fn top_yes(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, condition: Nat) → Option<Yes> {
+    match top_yes_with(cx, walk, st, condition) {
+        Some(y) => Some(y),
+        None => top_yes_with(cx.pin(branch_test_pins(st.file, condition)), walk, st, condition),
     }
 }
 
@@ -1374,6 +1455,24 @@ fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, p
     })
 }
 
+fn plan_cmov_top(cx: PlanCx, st: Top, condition: Nat, yes, no: Body, k: Reads()) → Option<Top> {
+    match select_arm(yes) {
+        None => None,
+        Some(_) => match select_arm(no) {
+            None => None,
+            Some(_) => {
+                let need = plan_reads(Branch(condition, yes, no));
+                let live = plan_after(k, need);
+                match st.reload_all(cx, need, need, live, []) {
+                    None => None,
+                    Some(reloaded) => plan_cmov(cx, reloaded.file, condition, yes, no, unframed(k, reloaded.frame))
+                        .map(λ (p: Plan) => reloaded.then(p)),
+                }
+            },
+        },
+    }
+}
+
 // A body's places at the top level, `k` read after it.
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
@@ -1386,10 +1485,13 @@ fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
             None => None,
             Some(done) => plan_top(cx, done, rest, k),
         },
-        Branch(condition, yes, no) => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
-                λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k, plan_after(k, plan_reads(b))) {
+        Branch(condition, yes, no) => match plan_cmov_top(cx, st, condition, yes, no, k) {
             Some(done) => Some(done),
-            None => top_whole(cx, st, b, k),
+            None => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
+                    λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k, plan_after(k, plan_reads(b))) {
+                Some(done) => Some(done),
+                None => top_whole(cx, st, b, k),
+            },
         },
         Call(_, _, _) => top_whole(cx, st, b, k),
         Loop(inputs, parameters, inner, outputs) => match top_whole(cx, st, b, k) {

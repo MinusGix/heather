@@ -434,6 +434,7 @@ impl ModulePassMut<'_> {
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
             demand_ctx.take_pending();
+            demand_ctx.clear_pending_generators();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -529,7 +530,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_or_generators(r.is_err()) {
                 // Drain any in-flight deferred kernel proofs before rolling
                 // back the suspended attempt.
                 if !self.pass.kernel_pool.is_inline()
@@ -1636,6 +1637,7 @@ impl ModulePassMut<'_> {
             }
 
             demand_ctx.take_pending();
+            demand_ctx.clear_pending_generators();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -1774,7 +1776,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_or_generators(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2490,6 +2492,7 @@ impl ModulePassMut<'_> {
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
             demand_ctx.take_pending();
+            demand_ctx.clear_pending_generators();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -2575,7 +2578,7 @@ impl ModulePassMut<'_> {
             }
             drop(item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_or_generators(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {

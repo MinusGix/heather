@@ -1,0 +1,214 @@
+// Rung 3 Phase B formal Layer-2 theorems:
+//   1. Speculative-MLP vs. Branchless Data-Dependency Crossover Theorem
+//      (explaining and proving the exact L2 -> L3 crossover observed on
+//      Zen 3 hardware between Heather's branchy and GCC's branchless
+//      `eytzinger_lower_bound`).
+//   2. Software-Prefetch Branchless Restoration Theorem.
+//   3. MSHR-bounded Memory-Level Parallelism (MLP) monotonicity.
+//   4. Multi-level LRU hierarchy miss-inclusion corollary.
+//
+// Zero axioms; all theorems depend only on elementary Nat arithmetic and
+// `perf_trace.hthr`'s Mattson LRU inclusion theorem.
+import nat;
+import bool;
+import list;
+import perf_trace;
+import x86_64_cost;
+import omega;
+
+// ===========================================================================
+// 1. Memory-hierarchy timing profile (extending `CoreProfile` for M_full(θ))
+
+record MemHierarchy {
+    load_l1_lat: Nat,
+    load_l2_lat: Nat,
+    load_l3_lat: Nat,
+    dram_lat: Nat,
+    branch_mispredict_cost: Nat,
+    l1_mshrs: Nat,
+    rob_size: Nat,
+}
+
+// Empirically calibrated AMD Ryzen 7 5700X (Zen 3) hierarchy via `heather obj fit`.
+fn zen3_calibrated_hierarchy() → MemHierarchy {
+    MemHierarchy(
+        load_l1_lat := 4,
+        load_l2_lat := 12,
+        load_l3_lat := 45,
+        dram_lat := 464,
+        branch_mispredict_cost := 17,
+        l1_mshrs := 22,
+        rob_size := 256,
+    )
+}
+
+// ===========================================================================
+// 2. Branchless data-dependency chain vs. Speculative-MLP branch cost (x100)
+//
+// In a dependent search loop (e.g. Eytzinger `k = 2*k + (a[k] < x)`):
+//   - Branchless (`cmp [a+8k], x; setb; lea`): every step has a strict data
+//     dependency through `a[k]`, paying `mem_lat + dep_alu` cycles per step.
+//   - Speculative branch (`cmp [a+8k], x; jae`): on a correctly predicted
+//     branch (`100 - misp_pct`%), the OoO engine speculatively dispatches the
+//     next child load after `hit_alu` cycles (hiding `mem_lat` via MLP); on a
+//     misprediction (`misp_pct`%), resolution waits for `mem_lat + hit_alu` and
+//     pays `misp_cost` to flush/refill.
+
+fn branchless_step_x100(mem_lat, dep_alu: Nat) → Nat {
+    (mem_lat + dep_alu) * 100
+}
+
+fn speculative_step_x100(mem_lat, hit_alu, misp_cost, misp_pct: Nat) → Nat {
+    (100 - misp_pct) * hit_alu + misp_pct * (mem_lat + hit_alu + misp_cost)
+}
+
+// Exact algebraic identity at 50% random misprediction rate.
+theorem speculative_step_50_eq(mem_lat, hit_alu, misp_cost: Nat):
+    speculative_step_x100(mem_lat, hit_alu, misp_cost, 50) =
+    50 * mem_lat + 100 * hit_alu + 50 * misp_cost
+{
+    omega()
+}
+
+// Regime 1 (L1 / L2): when memory latency is below the misprediction crossover
+// threshold (`mem_lat + 2 * dep_alu < 2 * hit_alu + misp_cost`), branchless
+// strictly beats speculative execution.
+theorem branchless_wins_below_crossover(mem_lat, dep_alu, hit_alu, misp_cost: Nat,
+    h: mem_lat + 2 * dep_alu < 2 * hit_alu + misp_cost):
+    branchless_step_x100(mem_lat, dep_alu) < speculative_step_x100(mem_lat, hit_alu, misp_cost, 50)
+{
+    omega()
+}
+
+// Regime 2 (L3 / DRAM): once memory latency crosses above the threshold
+// (`2 * hit_alu + misp_cost < mem_lat + 2 * dep_alu`), speculative execution
+// overlaps child loads on right guesses and strictly beats unprefetched branchless!
+theorem speculative_mlp_wins_above_crossover(mem_lat, dep_alu, hit_alu, misp_cost: Nat,
+    h: 2 * hit_alu + misp_cost < mem_lat + 2 * dep_alu):
+    speculative_step_x100(mem_lat, hit_alu, misp_cost, 50) < branchless_step_x100(mem_lat, dep_alu)
+{
+    omega()
+}
+
+// Software-Prefetch Restoration: if prefetching reduces effective demand load
+// latency from `mem_lat` to `pref_lat` below the threshold, prefetched
+// branchless strictly beats speculative execution even in L3/DRAM.
+theorem prefetched_branchless_restores_dominance(mem_lat, pref_lat, dep_alu, hit_alu, misp_cost: Nat,
+    h_pref: pref_lat + 2 * dep_alu < 2 * hit_alu + misp_cost,
+    h_gain: pref_lat <= mem_lat):
+    branchless_step_x100(pref_lat, dep_alu) < speculative_step_x100(mem_lat, hit_alu, misp_cost, 50)
+{
+    omega()
+}
+
+// Concrete calibrated Zen 3 5700X crossover certificates (dep_alu = 4, hit_alu = 2, misp = 17):
+//   L1 (4c):   branchless 800  < speculative 1250
+//   L2 (12c):  branchless 1600 < speculative 1650
+//   L3 (45c):  speculative 3300 < branchless 4900  (exact flip observed on hardware!)
+//   DRAM (464c): speculative 24250 < branchless 46800
+theorem zen3_l1_branchless_wins():
+    branchless_step_x100(zen3_calibrated_hierarchy().load_l1_lat, 4) <
+    speculative_step_x100(zen3_calibrated_hierarchy().load_l1_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50)
+{
+    branchless_wins_below_crossover(4, 4, 2, 17, omega())
+}
+
+theorem zen3_l2_branchless_wins():
+    branchless_step_x100(zen3_calibrated_hierarchy().load_l2_lat, 4) <
+    speculative_step_x100(zen3_calibrated_hierarchy().load_l2_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50)
+{
+    branchless_wins_below_crossover(12, 4, 2, 17, omega())
+}
+
+theorem zen3_l3_speculative_flips():
+    speculative_step_x100(zen3_calibrated_hierarchy().load_l3_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50) <
+    branchless_step_x100(zen3_calibrated_hierarchy().load_l3_lat, 4)
+{
+    speculative_mlp_wins_above_crossover(45, 4, 2, 17, omega())
+}
+
+theorem zen3_dram_speculative_flips():
+    speculative_step_x100(zen3_calibrated_hierarchy().dram_lat, 2, zen3_calibrated_hierarchy().branch_mispredict_cost, 50) <
+    branchless_step_x100(zen3_calibrated_hierarchy().dram_lat, 4)
+{
+    speculative_mlp_wins_above_crossover(464, 4, 2, 17, omega())
+}
+
+// ===========================================================================
+// 3. MSHR-bounded Memory-Level Parallelism (MLP) latency floor
+
+// Minimum cycles to service `misses` independent cache misses of latency `lat`
+// with `mshrs` concurrent miss-status holding registers.
+fn mshr_min_cycles(misses, mshrs, lat: Nat) → Nat {
+    ceil_div(misses, mshrs) * lat
+}
+
+theorem nat_div_mono_left(a, b, k: Nat, h: a <= b):
+    a.div(Succ(k)) <= b.div(Succ(k))
+{
+    let hmul: a.div(Succ(k)) * Succ(k) <= a =
+        rewrite(sym(a.div_mul_add_mod(Succ(k))), (a.div(Succ(k)) * Succ(k)).le_add_l(a.mod(Succ(k))), at := 2);
+    let h1: Succ(k) * a.div(Succ(k)) <= b =
+        (Succ(k) * a.div(Succ(k))).le_trans(a, b,
+            rewrite(sym(a.div(Succ(k)).mul_comm(Succ(k))), hmul), h);
+    b.le_div_of_mul_le(Succ(k), a.div(Succ(k)), h1)
+}
+
+theorem ceil_div_mono_left(a, b, d: Nat, h: a <= b):
+    ceil_div(a, d) <= ceil_div(b, d)
+{
+    match d {
+        Zero => omega(),
+        Succ(k) => nat_div_mono_left(a + k, b + k, k, omega()),
+    }
+}
+
+theorem mshr_min_cycles_mono_misses(m1, m2, mshrs, lat: Nat, h: m1 <= m2):
+    mshr_min_cycles(m1, mshrs, lat) <= mshr_min_cycles(m2, mshrs, lat)
+{
+    lat.mul_le_mono_r(ceil_div(m1, mshrs), ceil_div(m2, mshrs), ceil_div_mono_left(m1, m2, mshrs, h))
+}
+
+theorem mshr_min_cycles_mono_lat(misses, mshrs, l1, l2: Nat, h: l1 <= l2):
+    mshr_min_cycles(misses, mshrs, l1) <= mshr_min_cycles(misses, mshrs, l2)
+{
+    ceil_div(misses, mshrs).mul_le_mono_l(l1, l2, h)
+}
+
+// Zero misses cost zero MSHR cycles.
+theorem mshr_min_cycles_zero(mshrs, lat: Nat):
+    mshr_min_cycles(0, mshrs, lat) = 0
+{
+    match mshrs {
+        Zero => omega(),
+        Succ(k) => {
+            let hdiv = (0 + k).div_mod_unique(Succ(k), 0, k, omega(), omega()).left;
+            j(sym(hdiv), λ n _ => n * lat = 0, Nat::mul_left_zero(lat))
+        },
+    }
+}
+
+// ===========================================================================
+// 4. Multi-level LRU hierarchy miss-inclusion corollary
+
+// In a multi-level fully-associative LRU hierarchy where L2 holds at least as
+// many cache lines as L1 (`l1_lines <= l2_lines`), L2 misses never exceed L1
+// misses on any memory trace (direct corollary of Mattson's inclusion theorem).
+theorem two_level_lru_misses_le(l1_lines, l2_lines: Nat, tr: List<Nat>, h: l1_lines <= l2_lines):
+    lru_fa_misses(l2_lines, tr) <= lru_fa_misses(l1_lines, tr)
+{
+    lru_fa_misses_mono(l1_lines, l2_lines, h, tr)
+}
+
+// Three-level chain: L3 misses <= L2 misses <= L1 misses.
+theorem three_level_lru_misses_le(l1, l2, l3: Nat, tr: List<Nat>, h12: l1 <= l2, h23: l2 <= l3):
+    lru_fa_misses(l3, tr) <= lru_fa_misses(l1, tr)
+{
+    Nat::le_trans(
+        lru_fa_misses(l3, tr),
+        lru_fa_misses(l2, tr),
+        lru_fa_misses(l1, tr),
+        lru_fa_misses_mono(l2, l3, h23, tr),
+        lru_fa_misses_mono(l1, l2, h12, tr),
+    )
+}

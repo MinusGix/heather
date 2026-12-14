@@ -328,7 +328,13 @@ fn BackCopy() → Type { Nat → Nat → Bool }
 fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, known: Known, back: BackCopy()) → Edit {
     match instr {
         Compute(node) => {
-            let cheap = match node { Const(_, _, _) => [Drop], _ => Cons(Drop, Cons(Fold, reuse_edits(known, node))) };
+            let cheap = match node {
+                Const(w, _, v) => match w.same(64) && !v.leb(4294967295) {
+                    True => Cons(Drop, reuse_edits(known, node)),
+                    False => [Drop],
+                },
+                _ => Cons(Drop, Cons(Fold, reuse_edits(known, node))),
+            };
             let edit = first_accepted(instr, table, live, known, cheap);
             match edit {
                 Keep => try_rules(node, table, choices, live, known),

@@ -749,6 +749,24 @@ theorem Site::moves_indexed_load<M>(self site: Site<M>, writes: ByteWrites<M>, f
     }
 }
 
+// PREFETCHT0 [base + index*8] as a 5-byte Asm piece: architecturally a total
+// non-faulting NOP preserving every GPR, flag, and memory byte.
+fn asm_prefetch_t0(pf: PrefetchT0) → Asm { Asm::piece(prefetch_t0_bytes(pf), 5, prefetch_t0_length(pf)) }
+
+theorem Site::moves_prefetch_t0<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, pf: PrefetchT0, at: asm_back(site.program, k) = At(before, name, asm_prefetch_t0(pf)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → post(prefetch_t0_after(s))):
+    site.Moves(writes, prog_len(before), prog_len(before) + 5, pre, post) {
+    λ s here resident holds => {
+        let after = prefetch_t0_after(s);
+        let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitPrefetchT0(pf),
+            ⟨site.item_fetched(fits, s, resident, k, before, name, asm_prefetch_t0(pf), at, here), refl⟩);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+            ⟨site.rip_after(s, prog_len(before), 5, here), ⟨resident, step(s, holds)⟩⟩⟩)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // A constant table read in place
 

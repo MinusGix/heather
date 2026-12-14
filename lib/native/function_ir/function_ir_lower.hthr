@@ -1657,7 +1657,7 @@ fn File::compare_over(self file: File, op: CompareOp, low: LowByteGpr, output, l
             None => None,
             Some(b) => Some(Lowered(
                 [CmpRR(a.register, b.register),
-                 MovRI(low_byte_gpr(low), BitVec::zero()),
+                 MovRI32(low_byte_gpr(low), BitVec::zero()),
                  op.instruction(low)],
                 file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))))),
         },
@@ -1756,9 +1756,9 @@ theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: Co
             Some(b) => λ s represents holds => {
                 let register = low_byte_gpr(low);
                 let compared = execute_normal(decoded_canonical(CmpRR(a.register, b.register)), s);
-                let zeroing = execute_normal(decoded_canonical(MovRI(register, BitVec::zero())), compared);
+                let zeroing = execute_normal(decoded_canonical(MovRI32(register, BitVec::zero())), compared);
                 let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
-                    file.represents_write(values, s.gprs, register, None, BitVec::zero(), represents, trivial);
+                    file.represents_write(values, s.gprs, register, None, BitVec::zero(n := 32).zero_extend(32), represents, trivial);
                 j(sym(op.executes<M>(low, zeroing)),
                     λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).Represents(values, gprs),
                     file.cleared(low).represents_write(values, zeroing.gprs, register,
@@ -1772,7 +1772,7 @@ theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: Co
                             read_gpr(register, zeroing.gprs), holds,
                             a.at.rep(values, s.gprs, represents),
                             b.at.rep(values, s.gprs, represents),
-                            read_gpr_after_write(register, BitVec::zero(), s.gprs))))
+                            read_gpr_after_write(register, BitVec::zero(n := 32).zero_extend(32), s.gprs))))
             },
         },
     }
