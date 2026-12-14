@@ -704,7 +704,18 @@ import is their correct home either way.
   doing in v1's arm walk if it falls out), and bare constructors in
   checking position (`None` at expected `Option<A>`). Both are now
   built — the arm walk with v1, checking position 2026-08-16 (§4) —
-  and the second one found the first's *third* site, which is not free
+  and **expected-type member resolution** landed 2026-12-14
+  (`issues/type-owned-namespaces.md`, `NameLookup::expected_type_member_rewrite`):
+  in checking position, when a bare unqualified value, unsaturated function
+  (peeling leading quantifiers), `TyApp`, or call head (including `refl(…)`
+  and bare `refl` after built-in `=` reflexivity declines) has no local,
+  alias, self-ref, built-in, or visible bare declaration in scope, the
+  expected type's subject (inductive, record, class, indexed/mutual family,
+  `Nat`/`Fin`/`Vec`/`Squash`, or `fn P(…) -> Type` predicate head read before
+  `whnf`, plus `whnf` for type aliases) supplies `Owner::name`, standing down
+  on any visible bare declaration (unique or ambiguous) so library growth can
+  never reinterpret checked text.
+  The second constructor route also found the first's *third* site, which is not free
   and is not done: a bare name in a **deep pattern's column** is
   classified with no type evidence at all, so an ambiguous one becomes a
   binder silently (`issues/deep-pattern-ctor-needs-column-type.md`). It

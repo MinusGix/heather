@@ -1178,7 +1178,34 @@ impl Checking<'_> {
                 skel,
                 capture_slots,
             ),
-            ExprKind::ArgSlot(_) | ExprKind::Hole(_) | ExprKind::Refl | ExprKind::AutoRefl => self
+            ExprKind::Refl => match self
+                .expr_elab()
+                .check_form(self.0, cx, e, expected, lvl, hint)
+                .expect("classified as an ExprElab checking form")
+            {
+                Ok(t) => Ok(t),
+                Err(orig) => {
+                    let as_var = Expr {
+                        kind: ExprKind::Var("refl".to_string()),
+                        span: e.span,
+                    };
+                    match NameLookup(self)
+                        .expected_type_member_rewrite(cx, &as_var, expected, e.span)?
+                    {
+                        Some(rewritten) => self.elab_check_skel_slots(
+                            cx,
+                            &rewritten,
+                            expected,
+                            lvl,
+                            hint,
+                            skel,
+                            capture_slots,
+                        ),
+                        None => Err(orig),
+                    }
+                }
+            },
+            ExprKind::ArgSlot(_) | ExprKind::Hole(_) | ExprKind::AutoRefl => self
                 .expr_elab()
                 .check_form(self.0, cx, e, expected, lvl, hint)
                 .expect("classified as an ExprElab checking form"),
@@ -2322,6 +2349,23 @@ impl Checking<'_> {
                     return self
                         .expr_elab()
                         .check_at_universe(self.0, cx, e, want, e.span);
+                }
+                // Expected-type (introduction-shaped) member resolution
+                // (`issues/type-owned-namespaces.md`, `docs/language/modules-design.md` §8):
+                // strictly a fallback after locals, aliases, constructors,
+                // special forms, and any visible bare declaration.
+                if let Some(rewritten) =
+                    NameLookup(self).expected_type_member_rewrite(cx, e, expected, e.span)?
+                {
+                    return self.elab_check_skel_slots(
+                        cx,
+                        &rewritten,
+                        expected,
+                        lvl,
+                        hint,
+                        skel,
+                        capture_slots,
+                    );
                 }
                 // Inference is the fallback, but the expected type is *not*
                 // discarded on the way: an implicit-inserting call (or a bare

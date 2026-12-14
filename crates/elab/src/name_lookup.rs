@@ -433,6 +433,283 @@ impl NameLookup<'_> {
         Ok(Some(out))
     }
 
+    /// Expected-type (introduction-shaped) member resolution in checking
+    /// position (`issues/type-owned-namespaces.md`,
+    /// `docs/language/modules-design.md` §8): when a bare unqualified name
+    /// (as a value, unsaturated function, type application, or call head —
+    /// including `refl(…)` and bare `refl` after built-in `=` reflexivity
+    /// declines) has no local/alias/self-ref/instance binding and no visible
+    /// bare declaration in scope, look up `Owner::name` where `Owner` is the
+    /// subject of `expected` (after peeling leading `Π`/`UPi`/`TyPi`/`CtxPi`).
+    ///
+    /// Strictly a fallback guarded by the two invariants of
+    /// `docs/language/modules-design.md` §8:
+    /// 1. **Fallback, never first:** locals, aliases, self-references,
+    ///    instance-scope bindings, built-ins, and any visible bare declaration
+    ///    (unique or ambiguous) all make this route stand down.
+    /// 2. **Zero hot-path cost:** an O(1) `member_bases` probe runs before
+    ///    any bare resolution or `whnf` on `expected`.
+    /// 3. **Pre-`whnf` + post-`whnf` subject extraction:** checking `Type::El`
+    ///    before `whnf` preserves predicate `fn P(…) -> Type` heads (`Le(n, n)`
+    ///    → `Le::refl`); checking `whnf` as well reaches underlying owners
+    ///    through type aliases, reporting ambiguity if both own distinct
+    ///    members of the same name.
+    pub(crate) fn expected_type_member_rewrite(
+        &self,
+        cx: &Cx,
+        e: &Expr,
+        expected: &Type,
+        span: Span,
+    ) -> R<Option<Expr>> {
+        let Some((name, head_span, is_app)) = expected_member_head(e) else {
+            return Ok(None);
+        };
+        if name.contains("::") || is_builtin_surface_name(name, is_app) {
+            return Ok(None);
+        }
+        if cx.names.iter_inner().any(|n| n == name)
+            || cx.aliases.iter_inner().any(|a| a.name == *name)
+            || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.scope.instance_scope.iter().any(|(base, _)| base == name)
+        {
+            return Ok(None);
+        }
+        // O(1) fast-path guard before touching `resolve_declared` or `whnf`.
+        if !self.names.has_member_base(name)
+            && !self.demand_with(|d, active, tac| d.has_member_base(active, name, tac))
+        {
+            return Ok(None);
+        }
+        // Invariant 2 (shrink, never reinterpret): stand down if ANY visible
+        // bare non-member declaration (unique or ambiguous) is in scope, or if
+        // a forward bare declaration was just demanded.
+        match self.resolve_declared(name) {
+            NameRes::Found(_) | NameRes::Ambiguous(_) => return Ok(None),
+            NameRes::NotFound | NameRes::NoSuchQualifier(_) | NameRes::Restricted(_) => {}
+        }
+        if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+            return Ok(None);
+        }
+        let owners = self.expected_type_owners(cx, expected, span);
+        if owners.is_empty() {
+            return Ok(None);
+        }
+        let mut hits: Vec<(String, String)> = Vec::new();
+        let mut restricted: Option<String> = None;
+        for (owner, origin) in owners {
+            let member = format!("{owner}::{name}");
+            match self.resolve_name(&member) {
+                NameRes::Found(m) => {
+                    if self.names.declares_as(&m, &member, &[NameKind::Global, NameKind::Meta]) {
+                        let key = qkey(&m, &member);
+                        if !hits.iter().any(|(k, _)| *k == key) {
+                            hits.push((key, member));
+                        }
+                    }
+                }
+                NameRes::Ambiguous(_) => {
+                    return Err(self.name_miss(&member, String::new(), head_span));
+                }
+                NameRes::Restricted(msg) => {
+                    if self.access_refusal(&member).is_none() {
+                        restricted.get_or_insert(msg);
+                    }
+                }
+                NameRes::NotFound | NameRes::NoSuchQualifier(_) => {
+                    if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+                        return Ok(None);
+                    }
+                    // When the owner type itself is only reached qualified
+                    // (e.g. `a::Foo` via written path or closure without `import a;`),
+                    // look up `a::Foo::name` using its declaring module.
+                    if let Some(origin_mod) = origin {
+                        let mod_qualified = format!(
+                            "{}::{member}",
+                            crate::names::surface_module_name(&origin_mod)
+                        );
+                        match self.resolve_name(&mod_qualified) {
+                            NameRes::Found(m) => {
+                                if self
+                                    .names
+                                    .declares_as(&m, &member, &[NameKind::Global, NameKind::Meta])
+                                {
+                                    let key = qkey(&m, &member);
+                                    if !hits.iter().any(|(k, _)| *k == key) {
+                                        hits.push((key, mod_qualified));
+                                    }
+                                }
+                            }
+                            NameRes::Ambiguous(_) => {
+                                return Err(self.name_miss(&mod_qualified, String::new(), head_span));
+                            }
+                            NameRes::Restricted(msg) => {
+                                if self.access_refusal(&mod_qualified).is_none() {
+                                    restricted.get_or_insert(msg);
+                                }
+                            }
+                            NameRes::NotFound | NameRes::NoSuchQualifier(_) => {
+                                if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+                                    return Ok(None);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        match hits.as_slice() {
+            [] => match restricted {
+                Some(msg) => err(msg, head_span),
+                None => Ok(None),
+            },
+            [(_, spelling)] => Ok(Some(rewrite_expected_member_head(e, spelling.clone()))),
+            _ => {
+                hits.sort_by(|a, b| a.1.cmp(&b.1));
+                let list = hits
+                    .iter()
+                    .map(|(_, s)| format!("`{s}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                err(
+                    format!(
+                        "`{name}` is ambiguous at this expected type: it can name {list} — \
+                         qualify the one you meant"
+                    ),
+                    head_span,
+                )
+            }
+        }
+    }
+
+    /// Collect candidate `(owner_name, origin_module)` subjects from `expected`
+    /// after peeling leading function/universe/meta quantifiers. Inspects the
+    /// unreduced type first (preserving `fn P(…) -> Type` predicate heads and
+    /// `Vec`/`Fin`), and consults `whnf` when the head is not already a
+    /// concrete structural/nominal type.
+    fn expected_type_owners(
+        &self,
+        cx: &Cx,
+        expected: &Type,
+        span: Span,
+    ) -> Vec<(String, Option<String>)> {
+        let (peeled_cx, cod, entered_meta) = self.peel_expected_pis(cx, expected);
+        let mut owners: Vec<(String, Option<String>)> = Vec::new();
+        let is_concrete = match self.direct_subject_owner(&cod) {
+            Some((owner, origin, concrete)) => {
+                owners.push((owner, origin));
+                concrete
+            }
+            None => false,
+        };
+        if !is_concrete && !entered_meta
+            && let Ok(reduced) = self.whnf(&peeled_cx, &cod, span)
+        {
+            let (_, reduced_cod, _) = self.peel_expected_pis(&peeled_cx, &reduced);
+            if let Some((owner, origin, _)) = self.direct_subject_owner(&reduced_cod)
+                && !owners.iter().any(|(existing, _)| existing == &owner)
+            {
+                owners.push((owner, origin));
+            }
+        }
+        owners
+    }
+
+    /// Peel leading `Pi`, `UPi`, `TyPi`, `CtxPi` quantifiers, pushing dummy
+    /// binders for each `Pi` so subsequent `whnf` calls remain well-scoped.
+    fn peel_expected_pis(&self, cx: &Cx, ty: &Type) -> (Cx, Type, bool) {
+        let mut inner = cx.clone();
+        let mut cur = ty.clone();
+        let mut entered_meta = false;
+        loop {
+            let next = match &cur {
+                Type::Pi { dom_level, dom, cod, .. } => {
+                    inner.push("#expected_pi".to_string(), (**dom).clone(), dom_level.clone());
+                    (**cod).clone()
+                }
+                Type::UPi { body, .. } | Type::TyPi { body, .. } | Type::CtxPi { body, .. } => {
+                    entered_meta = true;
+                    (**body).clone()
+                }
+                Type::El { .. } => {
+                    let unspelled = self.unspell_here(&cur);
+                    let dec = crate::inductive::decoded(unspelled.as_ref().unwrap_or(&cur));
+                    match &*dec {
+                        Type::Pi { dom_level, dom, cod, .. } => {
+                            inner.push(
+                                "#expected_pi".to_string(),
+                                (**dom).clone(),
+                                dom_level.clone(),
+                            );
+                            (**cod).clone()
+                        }
+                        Type::UPi { body, .. }
+                        | Type::TyPi { body, .. }
+                        | Type::CtxPi { body, .. } => {
+                            entered_meta = true;
+                            (**body).clone()
+                        }
+                        _ => break,
+                    }
+                }
+                _ => break,
+            };
+            cur = next;
+        }
+        (inner, cur, entered_meta)
+    }
+
+    /// Extract `(owner_name, origin_module, is_concrete)` from a quantifier-peeled
+    /// type without running `whnf`.
+    fn direct_subject_owner(&self, ty: &Type) -> Option<(String, Option<String>, bool)> {
+        let unspelled = self.unspell_here(ty);
+        let ty = unspelled.as_ref().unwrap_or(ty);
+        if let Some((fam, k)) = crate::mutual_family::MutualFamily(self).member_of_family_ty(ty) {
+            return Some((fam.members[k].name.clone(), Some(fam.scope.module.clone()), true));
+        }
+        if let Some((ind, _)) = crate::iwf_family::IwfFamily(self).iwf_of(ty) {
+            return Some((ind.name.clone(), Some(ind.scope.module.clone()), true));
+        }
+        if let Some((ind, _)) = crate::indexed::IndexedFamilies(self).indexed_of(ty) {
+            return Some((ind.name.clone(), Some(ind.scope.module.clone()), true));
+        }
+        if let Some(ind) = self.tag_of(ty) {
+            return Some((ind.name.clone(), Some(ind.scope.module.clone()), true));
+        }
+        match &*crate::inductive::decoded(ty) {
+            Type::Nat => return Some(("Nat".to_string(), None, true)),
+            Type::Fin { .. } => return Some(("Fin".to_string(), None, true)),
+            Type::Vec { .. } => return Some(("Vec".to_string(), None, true)),
+            Type::Squash { .. } => return Some(("Squash".to_string(), None, true)),
+            _ => {}
+        }
+        if let Type::El { tm, .. } = ty {
+            let mut head = tm.as_ref();
+            loop {
+                match head {
+                    Term::App { fun, .. }
+                    | Term::AppAt { fun, .. }
+                    | Term::UApp { fun, .. }
+                    | Term::TyApp { fun, .. }
+                    | Term::CtxApp { fun, .. } => head = fun.as_ref(),
+                    _ => break,
+                }
+            }
+            if let Term::GlobalTm { var, .. } = head
+                && let Some(abs) = self.global_abs_of(*var)
+                && let Some(qname) = self.global_qualified_name_at(abs)
+            {
+                let (origin, decl) = match split_qual(&qname) {
+                    Some((m, d)) => (Some(m.to_string()), d),
+                    None => (None, qname.as_str()),
+                };
+                if !decl.contains('#') {
+                    return Some((decl.to_string(), origin, false));
+                }
+            }
+        }
+        None
+    }
+
     /// Inside an `instance` block, an unqualified name that is an *earlier*
     /// member of this block names that member's global
     /// (docs/language/classes/traits-layer1-design.md §4.2). A name rewrite and nothing more:
@@ -795,4 +1072,90 @@ impl NameLookup<'_> {
             .params_at(abs as u32)
             .unwrap_or_else(|| Rc::new(Vec::new()))
     }
+}
+
+/// Extract `(name, head_span, is_app)` for an expression eligible for
+/// expected-type member resolution: `Var(name)`, `TyApp { head, .. }`, or
+/// `App { head, .. }` (peeling nested `App`/`TyApp` to the innermost head,
+/// treating `ExprKind::Refl` inside `App`/`TyApp` as `"refl"`).
+fn expected_member_head(e: &Expr) -> Option<(&str, Span, bool)> {
+    match &e.kind {
+        ExprKind::Var(n) => Some((n.as_str(), e.span, false)),
+        ExprKind::TyApp { head, .. } => match &head.kind {
+            ExprKind::Var(n) => Some((n.as_str(), head.span, false)),
+            ExprKind::Refl => Some(("refl", head.span, false)),
+            _ => None,
+        },
+        ExprKind::App { head, .. } => {
+            let mut cur = head.as_ref();
+            loop {
+                match &cur.kind {
+                    ExprKind::App { head: inner, .. } | ExprKind::TyApp { head: inner, .. } => {
+                        cur = inner.as_ref();
+                    }
+                    ExprKind::Var(n) => return Some((n.as_str(), cur.span, true)),
+                    ExprKind::Refl => return Some(("refl", cur.span, true)),
+                    _ => return None,
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Replace the innermost head extracted by [`expected_member_head`] with
+/// `qualified`.
+fn rewrite_expected_member_head(e: &Expr, qualified: String) -> Expr {
+    let mut out = e.clone();
+    let mut cur = &mut out;
+    loop {
+        if matches!(cur.kind, ExprKind::Refl) {
+            cur.kind = ExprKind::Var(qualified);
+            return out;
+        }
+        match &mut cur.kind {
+            ExprKind::App { head, .. } | ExprKind::TyApp { head, .. } => {
+                cur = head.as_mut();
+            }
+            ExprKind::Var(n) => {
+                *n = qualified;
+                return out;
+            }
+            _ => unreachable!("rewrite_expected_member_head matched expected_member_head"),
+        }
+    }
+}
+
+/// Surface built-in names that `inference.rs` / `resolve_at` handle without a
+/// declaration in `Names`: expected-type member resolution always stands down
+/// on them so it can never hijack a built-in form.
+fn is_builtin_surface_name(name: &str, is_app: bool) -> bool {
+    if name.starts_with('\0') || name.starts_with("__") {
+        return true;
+    }
+    if matches!(name, "Zero" | "Succ" | "FZ" | "trivial" | "Fin") {
+        return true;
+    }
+    is_app
+        && matches!(
+            name,
+            "FS" | "map"
+                | "fold"
+                | "head"
+                | "tail"
+                | "cons"
+                | "cong"
+                | "inj"
+                | "absurd"
+                | "squash"
+                | "squash_ind"
+                | "unsquash_empty"
+                | "emit_code"
+                | "rewrite"
+                | "rel_cong"
+                | "rel_derive"
+                | "subst"
+                | "simp_only"
+                | "simp_show"
+        )
 }
