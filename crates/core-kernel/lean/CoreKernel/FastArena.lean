@@ -132,19 +132,34 @@ structure FastDecl where
 
 structure FastEnv where
   slots : Array (Option FastDecl) := #[]
+  limit : Nat := 0
   deriving Inhabited
 
 namespace FastEnv
 
+@[inline] def size (env : FastEnv) : Nat :=
+  min env.limit env.slots.size
+
 @[inline] def get (env : FastEnv) (id : UInt32) : Option FastDecl :=
   let i := id.toNat
-  if h : i < env.slots.size then env.slots[i] else none
+  if h : i < env.size then
+    env.slots[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _))
+  else none
 
 @[inline] def body (env : FastEnv) (id : UInt32) : Option NodeId :=
   (env.get id).bind (·.body)
 
+@[inline] def ofSlots (slots : Array (Option FastDecl)) : FastEnv :=
+  { slots, limit := slots.size }
+
+@[inline] def prefixOf (slots : Array (Option FastDecl)) (k : Nat) : FastEnv :=
+  { slots, limit := k }
+
 @[inline] def push (env : FastEnv) (slot : Option FastDecl) : FastEnv :=
-  { slots := env.slots.push slot }
+  if h : env.limit < env.slots.size then
+    { slots := env.slots.set env.limit slot, limit := env.limit + 1 }
+  else
+    { slots := env.slots.push slot, limit := env.slots.size + 1 }
 
 end FastEnv
 
@@ -407,9 +422,9 @@ def decodeDecl (a : Arena) (d : FastDecl) : Decl :=
     ty := a.decode d.ty.toNat
     body := d.body.map (fun b => a.decode b.toNat) }
 
-/-- Decode a `FastEnv` using `a`. -/
+/-- Decode a `FastEnv` using `a` (restricted to its visible prefix `0..env.size`). -/
 def decodeEnv (a : Arena) (env : FastEnv) : Env :=
-  { slots := env.slots.map (fun s => s.map (a.decodeDecl)) }
+  { slots := (env.slots.extract 0 env.size).map (fun s => s.map (a.decodeDecl)) }
 
 -- ---- Well-formedness and monotonic extension invariants ----
 

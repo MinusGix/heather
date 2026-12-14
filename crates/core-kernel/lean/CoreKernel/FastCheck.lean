@@ -1588,7 +1588,7 @@ abbrev checkDeclStatusFast (base : BaseArena) (cfg : CheckConfig) (env : FastEnv
     (none, .rejected (.unknownConst 0))
   else
     let a0 := Arena.ofBase base
-    let idx := env.slots.size
+    let idx := env.size
     let refs := declRefsFast a0 d
     let (outOfScope, badDeps) := scanRefsFast env idx refs 0 #[]
     match outOfScope with
@@ -1630,9 +1630,9 @@ termination_by decls.size - idx
 def checkEnvFast (base : BaseArena) (decls : Array FastDecl) (cfg : CheckConfig := {}) :
     FastCheckReport :=
   if !checkBaseWF base then
-    { env := { slots := Array.replicate decls.size none },
+    { env := FastEnv.ofSlots (Array.replicate decls.size none),
       statuses := Array.replicate decls.size (.rejected (.unknownConst 0)) }
   else
-    checkEnvLoopFast base decls cfg 0 {} (Array.mkEmpty decls.size)
+    checkEnvLoopFast base decls cfg 0 (FastEnv.prefixOf (decls.map some) 0) (Array.mkEmpty decls.size)
 
 end CoreKernel

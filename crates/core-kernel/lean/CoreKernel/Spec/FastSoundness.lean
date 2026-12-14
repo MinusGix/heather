@@ -11435,29 +11435,99 @@ def typingModel_soundness {env : Env} (M : SoundnessMeta env) : TypingModel env 
 
 private theorem decodeEnv_push (a : Arena) (env : FastEnv) (opt : Option FastDecl) :
     a.decodeEnv (env.push opt) = (a.decodeEnv env).push (opt.map a.decodeDecl) := by
-  simp [Arena.decodeEnv, FastEnv.push, Env.push]
+  unfold Arena.decodeEnv FastEnv.push Env.push FastEnv.size
+  congr 1
+  by_cases h : env.limit < env.slots.size
+  · simp only [h, ↓reduceDIte]
+    apply Array.ext
+    · simp only [Array.size_map, Array.size_extract, Array.size_set, Array.size_push, Nat.sub_zero]
+      omega
+    · intro i hi1 hi2
+      simp only [Array.size_map, Array.size_extract, Array.size_set, Nat.sub_zero] at hi1
+      have hmin1 : min (env.limit + 1) env.slots.size = env.limit + 1 := by omega
+      have hmin0 : min env.limit env.slots.size = env.limit := by omega
+      have hi : i < env.limit + 1 := by omega
+      simp only [Array.getElem_map, Array.getElem_extract, Nat.zero_add]
+      by_cases hlt : i < env.limit
+      · have hne : env.limit ≠ i := by omega
+        simp only [Array.getElem_set, hne, ↓reduceIte]
+        have hlt' : i < ((env.slots.extract 0 (min env.limit env.slots.size)).map
+            (fun s => s.map a.decodeDecl)).size := by
+          simp only [Array.size_map, Array.size_extract, Nat.sub_zero]; omega
+        rw [Array.getElem_push_lt hlt']
+        simp only [Array.getElem_map, Array.getElem_extract, Nat.zero_add]
+      · have heq : i = env.limit := by omega
+        subst heq
+        rw [Array.getElem_set_self]
+        have hnotlt : ¬ (env.limit < ((env.slots.extract 0 (min env.limit env.slots.size)).map
+            (fun s => s.map a.decodeDecl)).size) := by
+          simp only [Array.size_map, Array.size_extract, Nat.sub_zero]; omega
+        rw [Array.getElem_push, dite_eq_right hnotlt]
+  · simp only [h, ↓reduceDIte]
+    apply Array.ext
+    · simp only [Array.size_map, Array.size_extract, Array.size_push, Nat.sub_zero]
+      omega
+    · intro i hi1 hi2
+      simp only [Array.size_map, Array.size_extract, Array.size_push, Nat.sub_zero] at hi1
+      have hi : i < env.slots.size + 1 := by omega
+      simp only [Array.getElem_map, Array.getElem_extract, Nat.zero_add]
+      by_cases hlt : i < env.slots.size
+      · rw [Array.getElem_push_lt hlt]
+        have hlt' : i < ((env.slots.extract 0 (min env.limit env.slots.size)).map
+            (fun s => s.map a.decodeDecl)).size := by
+          simp only [Array.size_map, Array.size_extract, Nat.sub_zero]; omega
+        rw [Array.getElem_push_lt hlt']
+        simp only [Array.getElem_map, Array.getElem_extract, Nat.zero_add]
+      · have heq : i = env.slots.size := by omega
+        subst heq
+        rw [Array.getElem_push_eq]
+        have hnotlt : ¬ (env.slots.size < ((env.slots.extract 0 (min env.limit env.slots.size)).map
+            (fun s => s.map a.decodeDecl)).size) := by
+          simp only [Array.size_map, Array.size_extract, Nat.sub_zero]; omega
+        rw [Array.getElem_push, dite_eq_right hnotlt]
 
 private theorem fastEnvWF_pushNone {a : Arena} {env : FastEnv} (h : FastEnvWF a env) :
     FastEnvWF a (env.push none) := by
   intro i hi d hslot
-  simp only [FastEnv.push, Array.size_push] at hi
-  by_cases hlt : i < env.slots.size
-  · simp only [FastEnv.push, Array.getElem_push_lt hlt] at hslot
-    exact h i hlt d hslot
-  · have heq : i = env.slots.size := by omega
-    subst heq; simp [FastEnv.push] at hslot
+  unfold FastEnv.push FastEnv.size at hi
+  unfold FastEnv.push at hslot
+  by_cases hltL : env.limit < env.slots.size
+  · simp only [hltL, ↓reduceDIte, Array.size_set] at hi hslot
+    by_cases hlt : i < env.limit
+    · have hne : env.limit ≠ i := by omega
+      simp only [Array.getElem_set, hne, ↓reduceIte] at hslot
+      exact h i (by unfold FastEnv.size; omega) d hslot
+    · have heq : i = env.limit := by omega
+      subst heq; simp at hslot
+  · simp only [hltL, ↓reduceDIte, Array.size_push] at hi hslot
+    by_cases hlt : i < env.slots.size
+    · rw [Array.getElem_push_lt hlt] at hslot
+      exact h i (by unfold FastEnv.size; omega) d hslot
+    · have heq : i = env.slots.size := by omega
+      subst heq; simp at hslot
 
 private theorem fastEnvWF_pushSome {a : Arena} {env : FastEnv} {d : FastDecl} (h : FastEnvWF a env)
     (hty : d.ty.toNat < a.size) (hb : ∀ b, d.body = some b → b.toNat < a.size) :
     FastEnvWF a (env.push (some d)) := by
   intro i hi d' hslot
-  simp only [FastEnv.push, Array.size_push] at hi
-  by_cases hlt : i < env.slots.size
-  · simp only [FastEnv.push, Array.getElem_push_lt hlt] at hslot
-    exact h i hlt d' hslot
-  · have heq : i = env.slots.size := by omega
-    subst heq; simp only [FastEnv.push, Array.getElem_push_eq, Option.some.injEq] at hslot
-    subst hslot; exact ⟨hty, hb⟩
+  unfold FastEnv.push FastEnv.size at hi
+  unfold FastEnv.push at hslot
+  by_cases hltL : env.limit < env.slots.size
+  · simp only [hltL, ↓reduceDIte, Array.size_set] at hi hslot
+    by_cases hlt : i < env.limit
+    · have hne : env.limit ≠ i := by omega
+      simp only [Array.getElem_set, hne, ↓reduceIte] at hslot
+      exact h i (by unfold FastEnv.size; omega) d' hslot
+    · have heq : i = env.limit := by omega
+      subst heq; simp only [Array.getElem_set_self, Option.some.injEq] at hslot
+      subst hslot; exact ⟨hty, hb⟩
+  · simp only [hltL, ↓reduceDIte, Array.size_push] at hi hslot
+    by_cases hlt : i < env.slots.size
+    · rw [Array.getElem_push_lt hlt] at hslot
+      exact h i (by unfold FastEnv.size; omega) d' hslot
+    · have heq : i = env.slots.size := by omega
+      subst heq; simp only [Array.getElem_push_eq, Option.some.injEq] at hslot
+      subst hslot; exact ⟨hty, hb⟩
 
 private theorem inBoundsBool_spec {base : BaseArena} {d : FastDecl}
     (h : d.inBoundsBool base.nodes.size = true) :
@@ -11535,15 +11605,17 @@ theorem checkEnvFast_sound (base : BaseArena) (decls : Array FastDecl) (cfg : Ch
   by_cases hbwf : checkBaseWF base = true
   · simp only [hbwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     have hwf := checkBaseWF_sound base hbwf
-    have henv0 : FastEnvWF (Arena.ofBase base) {} := fun _ hi => by simp at hi
-    have hwf0 : Fundamental.EnvWF ((Arena.ofBase base).decodeEnv {}) := by
-      have : (Arena.ofBase base).decodeEnv {} = {} := by simp [Arena.decodeEnv]
+    have henv0 : FastEnvWF (Arena.ofBase base) (FastEnv.prefixOf (decls.map some) 0) :=
+      fun _ hi => by simp [FastEnv.prefixOf, FastEnv.size] at hi
+    have hwf0 : Fundamental.EnvWF ((Arena.ofBase base).decodeEnv (FastEnv.prefixOf (decls.map some) 0)) := by
+      have : (Arena.ofBase base).decodeEnv (FastEnv.prefixOf (decls.map some) 0) = {} := by
+        simp [Arena.decodeEnv, FastEnv.prefixOf, FastEnv.size]
       rw [this]; exact .empty
     exact checkEnvLoopFast_sound base decls cfg hwf 0 henv0 hwf0 (Array.mkEmpty decls.size)
   · simp only [hbwf, Bool.not_false, ↓reduceIte]
-    have hrep : (Arena.ofBase base).decodeEnv { slots := Array.replicate decls.size none } =
+    have hrep : (Arena.ofBase base).decodeEnv (FastEnv.ofSlots (Array.replicate decls.size none)) =
         ⟨Array.replicate decls.size none⟩ := by
-      simp [Arena.decodeEnv]
+      simp [Arena.decodeEnv, FastEnv.ofSlots, FastEnv.size]
     rw [hrep]
     exact envWF_replicate_none decls.size
 
@@ -13560,14 +13632,17 @@ theorem checkEnvFast_le3_consistent (base : BaseArena) (decls : Array FastDecl) 
   by_cases hbwf : checkBaseWF base = true
   · simp only [hbwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     have hwf := checkBaseWF_sound base hbwf
-    have henv0 : FastEnvWF (Arena.ofBase base) {} := fun _ hi => by simp at hi
-    have hwf0 : ∃ ev, SemEnvWF ((Arena.ofBase base).decodeEnv {}) ev := by
-      have : (Arena.ofBase base).decodeEnv {} = {} := by simp [Arena.decodeEnv]
+    have henv0 : FastEnvWF (Arena.ofBase base) (FastEnv.prefixOf (decls.map some) 0) :=
+      fun _ hi => by simp [FastEnv.prefixOf, FastEnv.size] at hi
+    have hwf0 : ∃ ev, SemEnvWF ((Arena.ofBase base).decodeEnv (FastEnv.prefixOf (decls.map some) 0)) ev := by
+      have : (Arena.ofBase base).decodeEnv (FastEnv.prefixOf (decls.map some) 0) = {} := by
+        simp [Arena.decodeEnv, FastEnv.prefixOf, FastEnv.size]
       rw [this]; exact ⟨_, sem_envWF_empty⟩
     exact checkEnvLoopFast_le3_consistent base decls cfg hml hax hwf 0 henv0 hwf0 (Array.mkEmpty decls.size)
   · simp only [hbwf, Bool.not_false, ↓reduceIte]
-    have hrep : (Arena.ofBase base).decodeEnv { slots := Array.replicate decls.size none } =
-        ⟨Array.replicate decls.size none⟩ := by simp [Arena.decodeEnv]
+    have hrep : (Arena.ofBase base).decodeEnv (FastEnv.ofSlots (Array.replicate decls.size none)) =
+        ⟨Array.replicate decls.size none⟩ := by
+      simp [Arena.decodeEnv, FastEnv.ofSlots, FastEnv.size]
     rw [hrep]; exact ⟨_, sem_envWF_replicate_none decls.size⟩
 
 /-- **Unconditional consistency of `checkEnvFast` (`--max-level 3`, no axioms)**:

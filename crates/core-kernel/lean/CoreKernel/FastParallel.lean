@@ -16,38 +16,30 @@ namespace CoreKernel
 
 open Arena
 
-/-- Speculative prefix `FastEnv` assuming declarations `0..i` all verified. -/
+/-- Speculative O(1)-slice prefix `FastEnv` assuming declarations `0..i` all verified. -/
 def specPrefixFast (ds : Array FastDecl) (i : Nat) : FastEnv :=
-  ⟨(ds.extract 0 i).map some⟩
+  FastEnv.prefixOf (ds.map some) i
 
-private theorem specPrefixFast_zero (ds : Array FastDecl) : specPrefixFast ds 0 = {} := by
-  simp [specPrefixFast]
+private theorem specPrefixFast_zero (ds : Array FastDecl) :
+    specPrefixFast ds 0 = FastEnv.prefixOf (ds.map some) 0 := rfl
 
 private theorem specPrefixFast_all (ds : Array FastDecl) :
-    specPrefixFast ds ds.size = ⟨ds.map some⟩ := by
-  simp [specPrefixFast]
-
-private theorem extract_map_some_fast (ds : Array FastDecl) (i : Nat) :
-    (ds.map some).extract 0 i = (ds.extract 0 i).map some := by
-  apply Array.ext
-  · simp
-  · intro j hj1 hj2
-    simp
+    specPrefixFast ds ds.size = FastEnv.ofSlots (ds.map some) := by
+  simp [specPrefixFast, FastEnv.prefixOf, FastEnv.ofSlots]
 
 private theorem specPrefixFast_push (ds : Array FastDecl) (i : Nat) (hi : i < ds.size) :
     (specPrefixFast ds i).push (some ds[i]) = specPrefixFast ds (i + 1) := by
-  unfold specPrefixFast FastEnv.push
+  unfold specPrefixFast FastEnv.prefixOf FastEnv.push
+  have hlt : i < (ds.map some).size := by simpa using hi
+  simp only [hlt, ↓reduceDIte]
   congr 1
   apply Array.ext
-  · simp; omega
+  · simp
   · intro j hj1 hj2
-    simp only [Array.size_push, Array.size_map, Array.size_extract] at hj1
-    by_cases hlt : j < i
-    · rw [Array.getElem_push_lt (by simp; omega)]
-      simp
-    · have heq : j = i := by omega
-      subst heq
-      simp [Array.getElem_push]
+    by_cases hji : j = i
+    · subst hji; simp
+    · have hne : i ≠ j := fun h => hji h.symm
+      simp [Array.getElem_set, hne]
 
 theorem checkDeclStatusFast_verified_slot (base : BaseArena) (cfg : CheckConfig)
     (env : FastEnv) (d : FastDecl)
@@ -67,7 +59,7 @@ private def spawnDescFast (base : BaseArena) (ds : Array FastDecl)
   | 0 => acc
   | k + 1 =>
     let d := ds[k]
-    let job := Task.spawn fun _ => checkDeclStatusFast base cfg ⟨fullSlots.extract 0 k⟩ d
+    let job := Task.spawn fun _ => checkDeclStatusFast base cfg (FastEnv.prefixOf fullSlots k) d
     spawnDescFast base ds fullSlots cfg k (by omega) (acc.push job)
 
 private theorem spawnDescFast_size (base : BaseArena) (ds : Array FastDecl)
@@ -106,7 +98,6 @@ private theorem spawnDescFast_get (base : BaseArena) (ds : Array FastDecl) (cfg 
       have hidx : ds.size - 1 - j = acc.size := by omega
       simp only [hidx, Array.getElem_push_eq]
       dsimp only [Task.spawn]
-      rw [extract_map_some_fast]
       rfl
     · have hlt : ds.size - 1 - j < acc.size := by omega
       rw [Array.getElem_push_lt hlt]
@@ -166,14 +157,14 @@ termination_by ds.size - i
 def checkEnvFastParallel (base : BaseArena) (ds : Array FastDecl) (cfg : CheckConfig) :
     FastCheckReport :=
   if !checkBaseWF base then
-    { env := { slots := Array.replicate ds.size none },
+    { env := FastEnv.ofSlots (Array.replicate ds.size none),
       statuses := Array.replicate ds.size (.rejected (.unknownConst 0)) }
   else
     let fullSlots := ds.map some
     let tasks := spawnDescFast base ds fullSlots cfg ds.size (Nat.le_refl _) (Array.mkEmpty ds.size)
     have ht : tasks.size = ds.size := by
       simp [tasks, spawnDescFast_size]
-    joinTasksFast base ds cfg tasks ht 0 {} (Array.mkEmpty ds.size)
+    joinTasksFast base ds cfg tasks ht 0 (FastEnv.prefixOf fullSlots 0) (Array.mkEmpty ds.size)
 
 theorem checkEnvFastParallel_eq (base : BaseArena) (ds : Array FastDecl) (cfg : CheckConfig) :
     checkEnvFastParallel base ds cfg = checkEnvFast base ds cfg := by
@@ -192,7 +183,7 @@ private theorem checkEnvLoopFast_of_all_verified (base : BaseArena) (ds : Array 
       checkDeclStatusFast base cfg (specPrefixFast ds i) ds[i] = (some ds[i], .verified))
     (i : Nat) (hi : i ≤ ds.size) :
     checkEnvLoopFast base ds cfg i (specPrefixFast ds i) (Array.replicate i .verified) =
-      { env := ⟨ds.map some⟩, statuses := Array.replicate ds.size .verified } := by
+      { env := FastEnv.ofSlots (ds.map some), statuses := Array.replicate ds.size .verified } := by
   unfold checkEnvLoopFast
   split
   · rename_i hlt
@@ -216,7 +207,7 @@ theorem checkEnvFast_of_all_verified (base : BaseArena) (ds : Array FastDecl) (c
     (hall : ∀ (i : Nat) (hi : i < ds.size),
       checkDeclStatusFast base cfg (specPrefixFast ds i) ds[i] = (some ds[i], .verified)) :
     checkEnvFast base ds cfg =
-      { env := ⟨ds.map some⟩, statuses := Array.replicate ds.size .verified } := by
+      { env := FastEnv.ofSlots (ds.map some), statuses := Array.replicate ds.size .verified } := by
   unfold checkEnvFast
   simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   have h0 : (Array.mkEmpty ds.size : Array DeclStatus) = Array.replicate 0 .verified := by

@@ -681,3 +681,108 @@ fn max_level_3_accepts_le2_and_rejects_above() {
         ]
     );
 }
+
+#[test]
+fn parallel_wire_matches_serial_on_verified_rejected_and_poisoned() {
+    use heather_core_kernel::check::{check_env_with_subst_limit, check_wire_parallel};
+    use heather_core_kernel::reduce::MAX_SUBST_FUEL;
+    use heather_core_kernel::wire::{decode_wire, encode};
+    let cnst = |i: u32| rc(Node::Const(i));
+
+    // Case 1: All verified chain of declarations.
+    let ok_decls = vec![
+        Decl {
+            name: "z".into(),
+            ty: nat(),
+            body: Some(zero()),
+        },
+        Decl {
+            name: "one".into(),
+            ty: nat(),
+            body: Some(succ(cnst(0))),
+        },
+        Decl {
+            name: "two".into(),
+            ty: nat(),
+            body: Some(succ(cnst(1))),
+        },
+        Decl {
+            name: "id_nat".into(),
+            ty: pi(nat(), nat()),
+            body: Some(lam(nat(), var(0))),
+        },
+        Decl {
+            name: "two_again".into(),
+            ty: nat(),
+            body: Some(app(cnst(3), cnst(2))),
+        },
+        Decl {
+            name: "two_eq".into(),
+            ty: rc(Node::Id(nat(), cnst(4), cnst(2))),
+            body: Some(rc(Node::Refl(nat(), cnst(2)))),
+        },
+    ];
+    let wire_ok = encode(&ok_decls);
+    let prog_ok = decode_wire(&wire_ok).expect("decode ok wire");
+    let cfg = CheckConfig {
+        fuel_per_decl: 10_000,
+        allow_axioms: false,
+        max_level: Some(3),
+    };
+    let serial_ok = check_env_with_subst_limit(&ok_decls, cfg, MAX_SUBST_FUEL);
+    let par1_ok = check_wire_parallel(&prog_ok, cfg, MAX_SUBST_FUEL, 1, false);
+    let par4_ok = check_wire_parallel(&prog_ok, cfg, MAX_SUBST_FUEL, 4, false);
+    assert_eq!(par1_ok.statuses, serial_ok.statuses);
+    assert_eq!(par4_ok.statuses, serial_ok.statuses);
+    assert_eq!(par4_ok.fuel_used, serial_ok.fuel_used);
+    assert_eq!(par4_ok.subst_used, serial_ok.subst_used);
+    assert_eq!(par4_ok.verified_count(), ok_decls.len());
+    assert!(prog_ok.format_decl_type(5, 8, 200).contains("two_again"));
+
+    // Case 2: Middle declaration rejected, later declaration poisoned (`SkippedDependsOn`),
+    // plus an independent later declaration that still verifies.
+    let mixed_decls = vec![
+        Decl {
+            name: "a_ok".into(),
+            ty: nat(),
+            body: Some(zero()),
+        },
+        Decl {
+            name: "b_bad".into(),
+            ty: nat(),
+            body: Some(rc(Node::Triv(0))), // ill-typed!
+        },
+        Decl {
+            name: "c_dep".into(),
+            ty: nat(),
+            body: Some(succ(cnst(1))), // depends on b_bad -> SkippedDependsOn([1])
+        },
+        Decl {
+            name: "d_indep".into(),
+            ty: nat(),
+            body: Some(succ(cnst(0))), // independent of b_bad -> Verified
+        },
+        Decl {
+            name: "e_trans".into(),
+            ty: nat(),
+            body: Some(succ(cnst(2))), // depends on c_dep -> SkippedDependsOn([2])
+        },
+    ];
+    let wire_mixed = encode(&mixed_decls);
+    let prog_mixed = decode_wire(&wire_mixed).expect("decode mixed wire");
+    let serial_mixed = check_env_with_subst_limit(&mixed_decls, cfg, MAX_SUBST_FUEL);
+    let par4_mixed = check_wire_parallel(&prog_mixed, cfg, MAX_SUBST_FUEL, 4, false);
+    assert_eq!(par4_mixed.statuses, serial_mixed.statuses);
+    assert_eq!(par4_mixed.fuel_used, serial_mixed.fuel_used);
+    assert_eq!(par4_mixed.subst_used, serial_mixed.subst_used);
+    assert!(matches!(par4_mixed.statuses[0], DeclStatus::Verified));
+    assert!(matches!(par4_mixed.statuses[1], DeclStatus::Rejected(_)));
+    assert_eq!(par4_mixed.statuses[2], DeclStatus::SkippedDependsOn(vec![1]));
+    assert!(matches!(par4_mixed.statuses[3], DeclStatus::Verified));
+    assert_eq!(par4_mixed.statuses[4], DeclStatus::SkippedDependsOn(vec![2]));
+    assert!(par4_mixed.env.get(0).is_some());
+    assert!(par4_mixed.env.get(1).is_none());
+    assert!(par4_mixed.env.get(2).is_none());
+    assert!(par4_mixed.env.get(3).is_some());
+    assert!(par4_mixed.env.get(4).is_none());
+}
