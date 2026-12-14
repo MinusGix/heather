@@ -1344,7 +1344,7 @@ impl ResidentState {
                                 .unwrap_or_else(|| {
                                     std::thread::available_parallelism()
                                         .map_or(1, |n| n.get())
-                                        .min(8)
+                                        .min(4)
                                 })
                         };
                         let scc_summary = heather_cli::semantic::run_cyclic_sccs(
