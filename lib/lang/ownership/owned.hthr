@@ -1980,10 +1980,776 @@ fn ty_mentions_id(fuel: Nat, ids: List<Nat>, h: Handle) → Tac<Bool> {
     }
 }
 
-// Lightweight template sanity check for polymorphic `owned fn`s: reject
-// concrete non-dependent closure parameters (`u64 → u64`) and function return
-// types early, while allowing type parameters, static ops over type parameters,
+// ---------------------------------------------------------------------------
+// Structural template validator for polymorphic `owned fn`s
+// (`issues/owned-poly-template-checking.md`):
+//
+// Runs at definition time on every polymorphic `owned fn` without requiring
+// concrete `WordRepr`/`TypeDesc` layouts. Walks the signature, body, and any
+// lifted `while`/`for`/`Loop::steps` helpers with abstract placeholders for
+// type parameters and constraint dictionaries, rejecting constructs that can
+// never reflect for any concrete instantiation while staying conservative on
+// typeclass projections, static op parameters, `List<T>`/`Option<T>`/record
+// operations, and other polymorphic `owned fn`s.
+
+// Proof type names excluding unit `True` (so void blocks/statements are walked).
+fn tcheck_is_proof_name(bn: String) → Bool {
+    str_same(bn, "Lt") || str_same(bn, "Le") || str_same(bn, "unsigned_lt") || str_same(bn, "unsigned_le")
+        || str_same(bn, "signed_lt") || str_same(bn, "signed_le") || str_same(bn, "Fits")
+        || str_same(bn, "And") || str_same(bn, "Or") || str_same(bn, "Not")
+        || str_same(bn, "False") || str_same(bn, "Iff") || str_same(bn, "Ne")
+}
+
+// Whether `ty` is an erased (non-unit) proof type, including universally
+// quantified or implication propositions `∀ x, P(x)`.
+fn tcheck_is_proof_ty(fuel: Nat, ty: Handle, under: Option<LocalRef>) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => view(ty).bind(λ v => match v {
+            HEq(_, _) => pure(True),
+            HGlobal(_, gn, _) => pure(tcheck_is_proof_name(base_name(gn))),
+            HOther => is_irrelevant_ty(ty, under),
+            HPi(_) => open(ty, "p").bind(λ co => match co {
+                Refused(_) => pure(False),
+                Accepted(op) => tcheck_is_proof_ty(f, op.body, Some(op.local.ref)),
+            }),
+            _ => pure(False),
+        }),
+    }
+}
+
+// Whether expression `h` is an erased proof or a type-level argument.
+fn tcheck_is_erased_expr(h: Handle, under: Option<LocalRef>) → Tac<Bool> {
+    infer(Hd(h)).bind(λ ct => match ct {
+        Refused(_) => pure(False),
+        Accepted(ty) => tcheck_is_proof_ty(12, ty, under).bind(λ pf => match pf {
+            True => pure(True),
+            False => is_universe_ty(ty, under),
+        }),
+    })
+}
+
+// Whether `ty` is a non-proof runtime function type (`HPi`).
+fn tcheck_is_fn_ty(ty: Handle, under: Option<LocalRef>) → Tac<Bool> {
+    tcheck_is_proof_ty(12, ty, under).bind(λ pf => match pf {
+        True => pure(False),
+        False => whnf(ty).bind(λ cw => match cw {
+            Refused(_) => pure(False),
+            Accepted(tw) => view(tw).bind(λ v => match v {
+                HPi(_) => tcheck_is_proof_ty(12, tw, under).bind(λ pf2 => pure(!pf2)),
+                _ => pure(False),
+            }),
+        }),
+    })
+}
+
+fn tcheck_count_writes(ms: List<tactic::ParamMode>) → Nat {
+    match ms {
+        Nil => 0,
+        Cons(m, rest) => match m {
+            ByRead => tcheck_count_writes(rest),
+            ByMove => tcheck_count_writes(rest),
+            ByWrite => 1 + tcheck_count_writes(rest),
+        },
+    }
+}
+
+// Defensively peel `Mutated<After, R>` (1 `&mut`) or a flat `#ret` return
+// tuple (2+ `&mut`) to reach the declared inner return type `R`.
+fn tcheck_peel_ret_ty(nw: Nat, ty: Handle) → Tac<Handle> {
+    match nw {
+        Zero => pure(ty),
+        Succ(k) => match k {
+            Zero => whnf(ty).bind(λ cw => match cw {
+                Refused(_) => pure(ty),
+                Accepted(tw) => view(tw).bind(λ v => match v {
+                    HGlobal(_, gn, args) => match str_same(base_name(gn), "Mutated") {
+                        True => match args { Cons(_, Cons(r, Nil)) => pure(r), _ => pure(ty) },
+                        False => pure(ty),
+                    },
+                    _ => pure(ty),
+                }),
+            }),
+            Succ(_) => ctors(ty).bind(λ cc => match cc {
+                Accepted(Cons(ci, Nil)) => match ci.fields.rev() {
+                    Cons(last, _) => pure(last.ty.unwrap_or(ty)),
+                    Nil => pure(ty),
+                },
+                _ => pure(ty),
+            }),
+        },
+    }
+}
+
+fn tcheck_hash_to_colons(cs: List<Char>) → String {
+    match cs {
+        Nil => "",
+        Cons(c, rest) => match c.code.same(35) {
+            True => "::" ++ tcheck_hash_to_colons(rest),
+            False => String([c]) ++ tcheck_hash_to_colons(rest),
+        },
+    }
+}
+
+fn tcheck_is_owned(gn: String) → Tac<Bool> {
+    lookup(gn ++ "::ir").bind(λ c1 => match c1 {
+        Accepted(_) => pure(True),
+        Refused(_) => lookup(gn ++ "::entry").bind(λ c2 => pure(match c2 { Accepted(_) => True, Refused(_) => False })),
+    })
+}
+
+// Builtin operations reflected directly by `owned` (never rejected as recursive
+// non-`owned` calls).
+fn tcheck_is_builtin_base(bn: String) → Bool {
+    is_builtin_poly_base(bn)
+        || op_of_name(bn).is_some()
+        || shift_of_name(bn).is_some()
+        || cast_width(bn).is_some()
+        || len_width(bn).is_some()
+        || str_same(bn, "ofNat") || str_same(bn, "zero") || str_same(bn, "one")
+        || str_same(bn, "all_ones") || str_same(bn, "low_mask")
+        || str_same(bn, "resize") || str_same(bn, "toNat") || str_same(bn, "to_nat") || str_same(bn, "of_nat")
+        || str_same(bn, "decide") || str_same(bn, "decide_bit")
+        || str_same(bn, "eq_bit") || str_same(bn, "ne_bit") || str_same(bn, "lt_bit") || str_same(bn, "le_bit")
+        || str_same(bn, "unsigned_lt_bit") || str_same(bn, "unsigned_le_bit")
+        || str_same(bn, "signed_lt_bit") || str_same(bn, "signed_le_bit")
+        || str_same(bn, "leb") || str_same(bn, "same")
+        || str_same(bn, "and") || str_same(bn, "or") || str_same(bn, "not") || str_same(bn, "bnot")
+        || str_same(bn, "umin") || str_same(bn, "umax") || str_same(bn, "smin") || str_same(bn, "smax")
+        || str_same(bn, "passes") || str_same(bn, "turn")
+        || str_same(bn, "read") || str_same(bn, "write") || str_same(bn, "exit")
+        || str_same(bn, "read_answer") || str_same(bn, "write_answer")
+}
+
+fn tcheck_any_mentions(check: Handle → Tac<Bool>, hs: List<Handle>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => check(h).bind(λ b => match b { True => pure(True), False => tcheck_any_mentions(check, rest) }),
+    }
+}
+
+fn tcheck_arms_mention(check: Handle → Tac<Bool>, as_: List<ArmInfo>) → Tac<Bool> {
+    match as_ {
+        Nil => pure(False),
+        Cons(ai, rest) => check(ai.body).bind(λ b => match b { True => pure(True), False => tcheck_arms_mention(check, rest) }),
+    }
+}
+
+// Whether a concrete non-`owned`, non-builtin callee's body is recursive:
+// either explicitly self-referential (`gid`), or containing a `Nat`/`List`/
+// `W`-type structural recursor (`HMatch` on `Nat`/`List`, or a `W`-eliminator
+// where `arms` is refused).
+fn tcheck_is_rec_scrut(h: Handle, scrut: Handle) → Tac<Bool> {
+    infer(Hd(scrut)).bind(λ ct => match ct {
+        Refused(_) => pure(False),
+        Accepted(sty) => whnf(sty).bind(λ cw => match cw {
+            Refused(_) => pure(False),
+            Accepted(stw) => view(stw).bind(λ sv => match sv {
+                HGlobal(_, tn, _) => {
+                    let tbn = base_name(tn);
+                    match str_same(tbn, "Nat") || str_same(tbn, "List") {
+                        True => pure(True),
+                        False => arms(h).bind(λ ca => pure(match ca { Refused(_) => True, Accepted(_) => False })),
+                    }
+                },
+                _ => pure(False),
+            }),
+        }),
+    })
+}
+
+fn tcheck_body_is_rec(fuel: Nat, gid: Nat, h: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => {
+            let sub = λ (x: Handle) => tcheck_body_is_rec(f, gid, x);
+            redex(h).bind(λ ro => match ro {
+                Accepted(ri) => sub(ri.value).bind(λ b => match b { True => pure(True), False => sub(ri.body) }),
+                Refused(_) => view(h).bind(λ v => match v {
+                    HGlobal(g, _, args) => match g.id.same(gid) { True => pure(True), False => tcheck_any_mentions(sub, args) },
+                    HLocal(_, args) => tcheck_any_mentions(sub, args),
+                    HCtor(_, _, _, args) => tcheck_any_mentions(sub, args),
+                    HField(recv, _, args) => sub(recv).bind(λ b => match b { True => pure(True), False => tcheck_any_mentions(sub, args) }),
+                    HLam(_) => open(h, "p").bind(λ co => match co { Accepted(op) => sub(op.body), Refused(_) => pure(False) }),
+                    HMatch(scrut) => tcheck_is_rec_scrut(h, scrut).bind(λ rs => match rs {
+                        True => pure(True),
+                        False => sub(scrut).bind(λ b => match b {
+                            True => pure(True),
+                            False => arms(h).bind(λ ca => match ca {
+                                Accepted(mi) => tcheck_arms_mention(sub, mi.arms),
+                                Refused(_) => pure(False),
+                            }),
+                        }),
+                    }),
+                    _ => pure(False),
+                }),
+            })
+        },
+    }
+}
+
+record TCheckFold { xs: Handle, lam: Handle, init: Handle, exits: Bool }
+
+fn tcheck_fold_call(bn: String, args: List<Handle>) → Tac<Option<TCheckFold>> {
+    match str_same(bn, "foldl") {
+        True => match args {
+            Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(TCheckFold(xh, lh, ih, False))),
+            _ => pure(None),
+        },
+        False => match str_same(bn, "state") {
+            True => match args {
+                Cons(inner, Cons(_, Nil)) => view(inner).bind(λ iv => match iv {
+                    HGlobal(_, ign, iargs) => match str_same(base_name(ign), "for_in") {
+                        True => match iargs {
+                            Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(TCheckFold(xh, lh, ih, True))),
+                            _ => pure(None),
+                        },
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                }),
+                _ => pure(None),
+            },
+            False => pure(None),
+        },
+    }
+}
+
+record TCheckEnv {
+    fn_name: String,
+    tparams: List<Nat>,
+    fn_params: List<Nat>,
+    visited: List<Nat>,
+    reprs: Reprs,
+    under: Option<LocalRef>,
+}
+
+fn TCheckEnv::with_under(self e: TCheckEnv, u: Option<LocalRef>) → TCheckEnv {
+    TCheckEnv(e.fn_name, e.tparams, e.fn_params, e.visited, e.reprs, u)
+}
+
+fn TCheckEnv::with_tparam(self e: TCheckEnv, id: Nat, u: Option<LocalRef>) → TCheckEnv {
+    TCheckEnv(e.fn_name, Cons(id, e.tparams), e.fn_params, e.visited, e.reprs, u)
+}
+
+fn TCheckEnv::with_fn_param(self e: TCheckEnv, id: Nat, u: Option<LocalRef>) → TCheckEnv {
+    TCheckEnv(e.fn_name, e.tparams, Cons(id, e.fn_params), e.visited, e.reprs, u)
+}
+
+fn TCheckEnv::with_visited(self e: TCheckEnv, id: Nat) → TCheckEnv {
+    TCheckEnv(e.fn_name, e.tparams, e.fn_params, Cons(id, e.visited), e.reprs, e.under)
+}
+
+fn tcheck_walk_list(walk: TCheckEnv → Handle → Tac<True>, env: TCheckEnv, hs: List<Handle>) → Tac<True> {
+    match hs {
+        Nil => pure(trivial),
+        Cons(h, rest) => walk(env, h).bind(λ _ => tcheck_walk_list(walk, env, rest)),
+    }
+}
+
+// Check that a loop state type is neither a function type nor a `#State`
+// record holding a concrete function field.
+fn tcheck_check_state_fields(env: TCheckEnv, fs: List<FieldInfo>, what: String) → Tac<True> {
+    match fs {
+        Nil => pure(trivial),
+        Cons(fi, rest) => match fi.ty {
+            None => tcheck_check_state_fields(env, rest, what),
+            Some(fty) => tcheck_is_fn_ty(fty, env.under).bind(λ is_fn => match is_fn {
+                False => tcheck_check_state_fields(env, rest, what),
+                True => ty_mentions_id(16, env.tparams, fty).bind(λ mt => match mt {
+                    True => tcheck_check_state_fields(env, rest, what),
+                    False => fail("`owned fn " ++ env.fn_name ++ "`: " ++ what ++ " holds a concrete function field `" ++ fi.name ++ "` (closures are not reflected in `owned fn`)", []),
+                }),
+            }),
+        },
+    }
+}
+
+fn tcheck_check_state_ty(env: TCheckEnv, ty: Handle, what: String) → Tac<True> {
+    tcheck_is_fn_ty(ty, env.under).bind(λ is_fn => match is_fn {
+        True => fail("`owned fn " ++ env.fn_name ++ "`: " ++ what ++ " has a function type (closures are not reflected in `owned fn`)", []),
+        False => whnf(ty).bind(λ cw => match cw {
+            Refused(_) => pure(trivial),
+            Accepted(tw) => ctors(tw).bind(λ cc => match cc {
+                Accepted(Cons(ci, Nil)) => tcheck_check_state_fields(env, ci.fields, what),
+                _ => pure(trivial),
+            }),
+        }),
+    })
+}
+
+record TCheckArmOpened { body: Handle, under: Option<LocalRef> }
+
+fn tcheck_open_arm(k: Nat, h: Handle, under: Option<LocalRef>) → Tac<TCheckArmOpened> {
+    match k {
+        Zero => pure(TCheckArmOpened(h, under)),
+        Succ(k1) => open(h, "_").bind(λ co => match co {
+            Refused(_) => pure(TCheckArmOpened(h, under)),
+            Accepted(op) => tcheck_open_arm(k1, op.body, Some(op.local.ref)),
+        }),
+    }
+}
+
+fn tcheck_walk_arms(walk: TCheckEnv → Handle → Tac<True>, env: TCheckEnv, extra: Nat, as_: List<ArmInfo>) → Tac<True> {
+    match as_ {
+        Nil => pure(trivial),
+        Cons(ai, rest) => tcheck_open_arm(extra, ai.body, env.under).bind(λ oa =>
+            walk(env.with_under(oa.under), oa.body).bind(λ _ => tcheck_walk_arms(walk, env, extra, rest))),
+    }
+}
+
+// Whether a constructor list has the 2-constructor niche shape `(0-field, 1-field)`
+// that `PackedRepr` can pack when instantiated downstream.
+fn tcheck_is_niche_shape(cs: List<CtorInfo>) → Bool {
+    match cs {
+        Cons(c0, Cons(c1, Nil)) => match c0.fields {
+            Nil => match c1.fields { Cons(_, Nil) => True, _ => False },
+            _ => False,
+        },
+        _ => False,
+    }
+}
+
+// Validate the scrutinee type of a `match` expression (handles both standard
+// `arms`-readable matches and tier-2 `W`-type / `Nat` eliminators).
+fn tcheck_check_scrut_ty(env: TCheckEnv, h: Handle, scrut: Handle, has_arms: Bool) → Tac<True> {
+    infer(Hd(scrut)).bind(λ ct => match ct {
+        Refused(_) => pure(trivial),
+        Accepted(sty) => whnf(sty).bind(λ cw => match cw {
+            Refused(_) => pure(trivial),
+            Accepted(stw) => view(stw).bind(λ sv => match sv {
+                HGlobal(_, tname, _) => {
+                    let tbn = base_name(tname);
+                    match str_same(tbn, "Bool") || str_same(tbn, "Decidable") || str_same(tbn, "Option") || str_same(tbn, "ForStep") {
+                        True => pure(trivial),
+                        False => match str_same(tbn, "List") {
+                            True => fail("`owned fn " ++ env.fn_name ++ "`: pattern matching directly on `List` is not reflected (use `for x in xs`, `while`, `len_u64`, and `nth(…).unwrap_or(…)`)", []),
+                            False => match str_same(tbn, "Nat") {
+                                True => fail("`owned fn " ++ env.fn_name ++ "`: pattern matching on inductive `" ++ tname ++ "` is not reflected (only `Bool`, `Decidable`, `Option`, flat enums, single-constructor records, and `PackedRepr` types are reflected)", []),
+                                False => repr_hit(env.reprs.words, stw).bind(λ rh => match rh {
+                                    Some(_) => pure(trivial),
+                                    None => packed_hit(env.reprs.packed, stw).bind(λ ph => match ph {
+                                        Some(_) => pure(trivial),
+                                        None => ctors(stw).bind(λ cc => match cc {
+                                            Refused(_) => match has_arms {
+                                                True => pure(trivial),
+                                                False => fail("`owned fn " ++ env.fn_name ++ "`: pattern matching on inductive `" ++ tname ++ "` is not reflected (only `Bool`, `Decidable`, `Option`, flat enums, single-constructor records, and `PackedRepr` types are reflected)", []),
+                                            },
+                                            Accepted(cs) => match cs {
+                                                // Single-constructor record (`PolyPairSlot`, `Mutated`, `#State`, …)
+                                                Cons(_, Nil) => pure(trivial),
+                                                _ => match is_flat_enum(cs) {
+                                                    True => pure(trivial),
+                                                    False => ty_mentions_id(16, env.tparams, stw).bind(λ mt => match mt && tcheck_is_niche_shape(cs) {
+                                                        True => pure(trivial),
+                                                        False => fail("`owned fn " ++ env.fn_name ++ "`: pattern matching on inductive `" ++ tname ++ "` is not reflected (only `Bool`, `Decidable`, `Option`, flat enums, single-constructor records, and `PackedRepr` types are reflected)", []),
+                                                    }),
+                                                },
+                                            },
+                                        }),
+                                    }),
+                                }),
+                            },
+                        },
+                    }
+                },
+                _ => pure(trivial),
+            }),
+        }),
+    })
+}
+
+// Validate a `match` expression's scrutinee type and walk its scrutinee and arms.
+fn tcheck_check_match(walk: TCheckEnv → Handle → Tac<True>, env: TCheckEnv, h: Handle, scrut: Handle) → Tac<True> {
+    arms(h).bind(λ ca => match ca {
+        Refused(_) => tcheck_check_scrut_ty(env, h, scrut, False).bind(λ _ => walk(env, scrut)),
+        Accepted(mi) => match mi.arms.any_bit(λ (a: ArmInfo) => str_same(base_name(a.ctor), "Return")) {
+            True => fail("`owned fn " ++ env.fn_name ++ "`: a `return` from inside a `for` loop is not reflected yet (`break` out of it, then return after the loop)", []),
+            False => walk(env, mi.scrut).bind(λ _ =>
+                tcheck_check_scrut_ty(env, h, mi.scrut, True).bind(λ _ =>
+                    tcheck_walk_arms(walk, env, 1 + mi.args.len(), mi.arms))),
+        },
+    })
+}
+
+// Reject calls to concrete non-`owned`, non-builtin recursive functions while
+// conservatively allowing builtins, polymorphic globals (including polymorphic
+// `owned fn`s and typeclass helpers), `WordRepr`/`PackedRepr` namespaces,
+// concrete `owned fn`s, and non-recursive inlineable helpers/projections.
+fn tcheck_check_callee(env: TCheckEnv, callee_g: GlobalRef, gn: String) → Tac<True> {
+    let bn = base_name(gn);
+    match tcheck_is_builtin_base(bn) {
+        True => pure(trivial),
+        False => is_poly_global(callee_g).bind(λ poly => match poly {
+            True => pure(trivial),
+            False => in_repr_namespace(env.reprs.words, callee_g, gn).bind(λ in_w => match in_w {
+                True => pure(trivial),
+                False => in_packed_namespace(env.reprs.packed, callee_g, gn).bind(λ in_p => match in_p {
+                    True => pure(trivial),
+                    False => tcheck_is_owned(gn).bind(λ own => match own {
+                        True => pure(trivial),
+                        False => lookup(gn ++ "::body").bind(λ cb => match cb {
+                            Accepted(_) => fail("`owned fn " ++ env.fn_name ++ "`: calls concrete recursive non-`owned` function `" ++ gn ++ "` (cannot be reflected; mark it `owned fn`)", []),
+                            Refused(_) => tactic::body(callee_g).bind(λ cdef => match cdef {
+                                Refused(_) => pure(trivial),
+                                Accepted(bh0) => tcheck_body_is_rec(32, callee_g.id, bh0).bind(λ rec => match rec {
+                                    True => fail("`owned fn " ++ env.fn_name ++ "`: calls concrete recursive non-`owned` function `" ++ gn ++ "` (cannot be reflected; mark it `owned fn`)", []),
+                                    False => pure(trivial),
+                                }),
+                            }),
+                        }),
+                    }),
+                }),
+            }),
+        }),
+    }
+}
+
+record TCheckOpenedBody { env: TCheckEnv, body: Handle }
+
+fn tcheck_open_lam_params(
+    ms: List<tactic::ParamMode>,
+    bh: Handle,
+    env: TCheckEnv,
+    idx: Nat,
+    what: String,
+) → Tac<TCheckOpenedBody> {
+    match ms {
+        Nil => pure(TCheckOpenedBody(env, bh)),
+        Cons(_, mrest) => view(bh).bind(λ v => match v {
+            HLam(_) => open(bh, "p").bind(λ co => match co {
+                Refused(_) => pure(TCheckOpenedBody(env, bh)),
+                Accepted(op) => is_universe_ty(op.local.ty, env.under).bind(λ iu => match iu {
+                    True => tcheck_open_lam_params(mrest, op.body, env.with_tparam(op.local.ref.id, Some(op.local.ref)), idx + 1, what),
+                    False => tcheck_is_proof_ty(12, op.local.ty, Some(op.local.ref)).bind(λ pf => match pf {
+                        True => tcheck_open_lam_params(mrest, op.body, env.with_under(Some(op.local.ref)), idx + 1, what),
+                        False => tcheck_is_fn_ty(op.local.ty, Some(op.local.ref)).bind(λ is_fn => match is_fn {
+                            False => tcheck_open_lam_params(mrest, op.body, env.with_under(Some(op.local.ref)), idx + 1, what),
+                            True => ty_mentions_id(16, env.tparams, op.local.ty).bind(λ mt => match mt || op.dependent {
+                                True => tcheck_open_lam_params(mrest, op.body, env.with_fn_param(op.local.ref.id, Some(op.local.ref)), idx + 1, what),
+                                False => fail("`owned fn " ++ env.fn_name ++ "`: " ++ what ++ " parameter " ++ nat_key(idx + 1) ++ " is a concrete function type (closures are not reflected in `owned fn`)", []),
+                            }),
+                        }),
+                    }),
+                }),
+            }),
+            _ => pure(TCheckOpenedBody(env, bh)),
+        }),
+    }
+}
+
+record TCheckPeeledStep { env: TCheckEnv, body_after_k: Handle, rest_ms: List<tactic::ParamMode>, idx: Nat }
+
+// Peel leading universe (`Type`) parameters plus the step bound `k` from a
+// `decreases` `::body` (`λ T₁ … Tₘ k g p… h => body`).
+fn tcheck_peel_step_head(fuel: Nat, bh: Handle, ms: List<tactic::ParamMode>, env: TCheckEnv, idx: Nat) → Tac<Option<TCheckPeeledStep>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => view(bh).bind(λ v => match v {
+            HLam(_) => open(bh, "t").bind(λ co => match co {
+                Refused(_) => pure(None),
+                Accepted(op) => as_type(Local(op.local.ref)).bind(λ ct => match ct {
+                    Accepted(_) => tcheck_peel_step_head(f, op.body, ms.drop(1), env.with_tparam(op.local.ref.id, Some(op.local.ref)), idx + 1),
+                    Refused(_) => pure(Some(TCheckPeeledStep(env.with_under(Some(op.local.ref)), op.body, ms, idx))),
+                }),
+            }),
+            _ => pure(None),
+        }),
+    }
+}
+
+// Lookup `<target>::body` (handling `#` -> `::` for lifted `while` loops).
+fn tcheck_lookup_step_body(target_name: String) → Tac<Option<GlobalRef>> {
+    lookup(target_name ++ "::body").bind(λ c1 => match c1 {
+        Accepted(sg) => pure(Some(sg)),
+        Refused(_) => {
+            let alt = tcheck_hash_to_colons(target_name.chars);
+            match str_same(alt, target_name) {
+                True => pure(None),
+                False => lookup(alt ++ "::body").bind(λ c2 => pure(match c2 { Accepted(sg) => Some(sg), Refused(_) => None })),
+            }
+        },
+    })
+}
+
+// Open a template or lifted loop/step declaration (`decreases` `::body` or plain
+// `tactic::body`) with fresh abstract local placeholders and walk its body.
+fn tcheck_open_and_walk_decl(
+    walk: TCheckEnv → Handle → Tac<True>,
+    env: TCheckEnv,
+    target_name: String,
+    target_g: GlobalRef,
+    what: String,
+    check_state_ret: Bool,
+) → Tac<True> {
+    let fresh = TCheckEnv(env.fn_name, Nil, Nil, Cons(target_g.id, env.visited), env.reprs, None);
+    modes(target_g).bind(λ cm => match cm {
+        Refused(_) => pure(trivial),
+        Accepted(ms) => tcheck_lookup_step_body(target_name).bind(λ osg => match osg {
+            Some(step_g) => tactic::body(step_g).bind(λ cb => match cb {
+                Refused(_) => pure(trivial),
+                Accepted(bh0) => tcheck_peel_step_head(16, bh0, ms, fresh, 0).bind(λ ops => match ops {
+                    None => pure(trivial),
+                    Some(ps) => open(ps.body_after_k, "g").bind(λ cog => match cog {
+                        Refused(_) => pure(trivial),
+                        Accepted(og) => {
+                            let env_g = ps.env.with_fn_param(og.local.ref.id, Some(og.local.ref));
+                            tcheck_open_lam_params(ps.rest_ms, og.body, env_g, ps.idx, what).bind(λ ob =>
+                                open(ob.body, "h").bind(λ coh => match coh {
+                                    Refused(_) => walk(ob.env, ob.body),
+                                    Accepted(oh) => {
+                                        let env_b = ob.env.with_under(Some(oh.local.ref));
+                                        let chk_ret <- match check_state_ret as λ _ => Tac<True> {
+                                            False => pure(trivial),
+                                            True => infer(Hd(oh.body)).bind(λ crt => match crt {
+                                                Accepted(rty) => tcheck_check_state_ty(env_b, rty, what ++ " state"),
+                                                Refused(_) => pure(trivial),
+                                            }),
+                                        };
+                                        walk(env_b, oh.body)
+                                    },
+                                }))
+                        },
+                    }),
+                }),
+            }),
+            None => tactic::body(target_g).bind(λ cb => match cb {
+                Refused(_) => pure(trivial),
+                Accepted(bh0) => tcheck_open_lam_params(ms, bh0, fresh, 0, what).bind(λ ob => {
+                    let chk_ret <- match check_state_ret as λ _ => Tac<True> {
+                        False => pure(trivial),
+                        True => infer(Hd(ob.body)).bind(λ crt => match crt {
+                            Accepted(rty) => tcheck_check_state_ty(ob.env, rty, what ++ " state"),
+                            Refused(_) => pure(trivial),
+                        }),
+                    };
+                    walk(ob.env, ob.body)
+                }),
+            }),
+        }),
+    })
+}
+
+// Structural expression walker for polymorphic `owned fn` templates.
+fn tcheck_expr(fuel: Nat, env: TCheckEnv, h: Handle) → Tac<True> {
+    match fuel {
+        Zero => pure(trivial),
+        Succ(f) => {
+            let walk = λ (e1: TCheckEnv) (h1: Handle) => tcheck_expr(f, e1, h1);
+            tcheck_is_erased_expr(h, env.under).bind(λ erased => match erased {
+                True => pure(trivial),
+                False => redex(h).bind(λ ro => match ro {
+                    Accepted(ri) => open(ri.body, "x").bind(λ co => match co {
+                        Refused(_) => pure(trivial),
+                        Accepted(op) => tcheck_is_proof_ty(12, op.local.ty, env.under).bind(λ pf =>
+                            is_universe_ty(op.local.ty, env.under).bind(λ iu => {
+                                let chk_val <- match pf || iu as λ _ => Tac<True> {
+                                    True => pure(trivial),
+                                    False => walk(env, ri.value).bind(λ _ =>
+                                        tcheck_is_fn_ty(op.local.ty, env.under).bind(λ is_fn => match is_fn {
+                                            False => pure(trivial),
+                                            True => ty_mentions_id(16, env.tparams, op.local.ty).bind(λ mt => match mt {
+                                                True => pure(trivial),
+                                                False => fail("`owned fn " ++ env.fn_name ++ "`: `let`-bound local has concrete function type (closures are not reflected in `owned fn`)", []),
+                                            }),
+                                        })),
+                                };
+                                let is_fn_alias <- match pf || iu as λ _ => Tac<Bool> {
+                                    True => pure(False),
+                                    False => view(ri.value).bind(λ rv => pure(match rv {
+                                        HLocal(lx, Nil) => has_id_in(env.fn_params, lx.id),
+                                        _ => False,
+                                    })),
+                                };
+                                let env1 = match is_fn_alias {
+                                    True => env.with_fn_param(op.local.ref.id, Some(op.local.ref)),
+                                    False => env.with_under(Some(op.local.ref)),
+                                };
+                                view(op.body).bind(λ bv => match bv {
+                                    HLam(dom) => tcheck_is_proof_ty(12, dom, env1.under).bind(λ is_eq => match is_eq {
+                                        True => open(op.body, "h").bind(λ coh => match coh {
+                                            Accepted(oh) => tcheck_expr(f, env1.with_under(Some(oh.local.ref)), oh.body),
+                                            Refused(_) => pure(trivial),
+                                        }),
+                                        False => tcheck_expr(f, env1, op.body),
+                                    }),
+                                    _ => tcheck_expr(f, env1, op.body),
+                                })
+                            })),
+                    }),
+                    Refused(_) => view(h).bind(λ v => match v {
+                        HLam(_) => fail("`owned fn " ++ env.fn_name ++ "`: non-erased lambda / closure value in body is not reflected", []),
+                        HLocal(x, args) => match args {
+                            Nil => pure(trivial),
+                            Cons(_, _) => match has_id_in(env.fn_params, x.id) {
+                                True => tcheck_walk_list(walk, env, args),
+                                False => fail("`owned fn " ++ env.fn_name ++ "`: higher-order local function application is not reflected", []),
+                            },
+                        },
+                        HField(recv, _, args) => walk(env, recv).bind(λ _ => tcheck_walk_list(walk, env, args)),
+                        HCtor(_, _, _, cargs) => tcheck_walk_list(walk, env, cargs),
+                        HMatch(scrut) => tcheck_check_match(walk, env, h, scrut),
+                        HGlobal(callee_g, gn, args) => {
+                            let bn = base_name(gn);
+                            tcheck_fold_call(bn, args).bind(λ ofold => match ofold {
+                                Some(fc) => walk(env, fc.xs).bind(λ _ =>
+                                    walk(env, fc.init).bind(λ _ =>
+                                        infer(Hd(fc.xs)).bind(λ ctxs => {
+                                            let chk_xs <- match ctxs as λ _ => Tac<True> {
+                                                Refused(_) => pure(trivial),
+                                                Accepted(txs) => whnf(txs).bind(λ cw => match cw {
+                                                    Refused(_) => pure(trivial),
+                                                    Accepted(tw) => view(tw).bind(λ tv => match tv {
+                                                        HGlobal(_, ln, largs) => match str_same(base_name(ln), "List") {
+                                                            False => render(tw).bind(λ rs => fail("`owned fn " ++ env.fn_name ++ "`: `for`/`foldl` over non-`List` type `" ++ rs ++ "` is not reflected", [])),
+                                                            True => match largs {
+                                                                Cons(el, Nil) => ty_mentions_id(16, env.tparams, el).bind(λ mt => match mt {
+                                                                    True => pure(trivial),
+                                                                    False => intern_ty(8, env.reprs, Nil, tw).bind(λ oi => match oi {
+                                                                        Some(ix) => match is_packed(ix.tbl, ix.shape) {
+                                                                            True => fail("`owned fn " ++ env.fn_name ++ "`: `for … in` over a list of concrete word records is not reflected (use an indexed `while` loop with `nth(…).unwrap_or(…)`)", []),
+                                                                            False => pure(trivial),
+                                                                        },
+                                                                        None => pure(trivial),
+                                                                    }),
+                                                                }),
+                                                                _ => pure(trivial),
+                                                            },
+                                                        },
+                                                        HLocal(lx, _) => match has_id_in(env.tparams, lx.id) {
+                                                            True => pure(trivial),
+                                                            False => fail("`owned fn " ++ env.fn_name ++ "`: `for`/`foldl` over non-`List` type is not reflected", []),
+                                                        },
+                                                        _ => fail("`owned fn " ++ env.fn_name ++ "`: `for`/`foldl` over non-`List` type is not reflected", []),
+                                                    }),
+                                                }),
+                                            };
+                                            open(fc.lam, "s").bind(λ co1 => match co1 {
+                                                Refused(_) => fail("`owned fn " ++ env.fn_name ++ "`: unsupported `for`/`foldl` step shape", []),
+                                                Accepted(o1) => {
+                                                    let env1 = env.with_under(Some(o1.local.ref));
+                                                    tcheck_check_state_ty(env1, o1.local.ty, "`for` loop state").bind(λ _ =>
+                                                        open(o1.body, "x").bind(λ co2 => match co2 {
+                                                            Refused(_) => fail("`owned fn " ++ env.fn_name ++ "`: unsupported `for`/`foldl` step shape", []),
+                                                            Accepted(o2) => {
+                                                                let env2 = env1.with_under(Some(o2.local.ref));
+                                                                view(o2.body).bind(λ sv => match sv {
+                                                                    HGlobal(step_g, step_n, sargs) =>
+                                                                        tcheck_walk_list(walk, env2, sargs).bind(λ _ => match has_id_in(env.visited, step_g.id) {
+                                                                            True => pure(trivial),
+                                                                            False => tcheck_open_and_walk_decl(walk, env, step_n, step_g, "`for` loop", False),
+                                                                        }),
+                                                                    _ => fail("`owned fn " ++ env.fn_name ++ "`: `for`/`foldl` step is not a lifted step function (inline `foldl` lambdas are not reflected; use a `for x in xs` loop)", []),
+                                                                })
+                                                            },
+                                                        }))
+                                                },
+                                            })
+                                        }))),
+                                None => match is_lifted_loop_name(gn) {
+                                    True => tcheck_walk_list(walk, env, args).bind(λ _ => match has_id_in(env.visited, callee_g.id) {
+                                        True => pure(trivial),
+                                        False => tcheck_open_and_walk_decl(walk, env, gn, callee_g, "lifted `while` loop", True),
+                                    }),
+                                    False => match str_same(bn, "steps") {
+                                        True => match args.nth(1) {
+                                            None => fail("`owned fn " ++ env.fn_name ++ "`: `Loop::steps` expects 3 arguments", []),
+                                            Some(step_h) => match args.nth(2) {
+                                                None => fail("`owned fn " ++ env.fn_name ++ "`: `Loop::steps` expects 3 arguments", []),
+                                                Some(init_h) => walk(env, init_h).bind(λ _ =>
+                                                    open(step_h, "t").bind(λ cot => match cot {
+                                                        Refused(_) => fail("`owned fn " ++ env.fn_name ++ "`: unsupported `Loop::steps` step shape", []),
+                                                        Accepted(ot) => {
+                                                            let env1 = env.with_under(Some(ot.local.ref));
+                                                            tcheck_check_state_ty(env1, ot.local.ty, "`Loop::steps` loop state").bind(λ _ =>
+                                                                view(ot.body).bind(λ tv => match tv {
+                                                                    HGlobal(_, _, Cons(bit_h, Cons(again_h, Cons(_, Nil)))) =>
+                                                                        walk(env1, bit_h).bind(λ _ =>
+                                                                            open(again_h, "_").bind(λ coa => match coa {
+                                                                                Refused(_) => fail("`owned fn " ++ env.fn_name ++ "`: unsupported `Loop::steps` pass body", []),
+                                                                                Accepted(oa) => walk(env1.with_under(Some(oa.local.ref)), oa.body),
+                                                                            })),
+                                                                    _ => fail("`owned fn " ++ env.fn_name ++ "`: unsupported `Loop::steps` pass shape", []),
+                                                                }))
+                                                        },
+                                                    })),
+                                            },
+                                        },
+                                        False => match str_same(bn, "update") {
+                                            True => match args {
+                                                Cons(xh, Cons(ih, Cons(fnh, Nil))) =>
+                                                    walk(env, xh).bind(λ _ => walk(env, ih).bind(λ _ =>
+                                                        open(fnh, "_").bind(λ co => match co {
+                                                            Refused(_) => pure(trivial),
+                                                            Accepted(op) => walk(env.with_under(Some(op.local.ref)), op.body),
+                                                        }))),
+                                                _ => tcheck_walk_list(walk, env, args),
+                                            },
+                                            False => tcheck_check_callee(env, callee_g, gn).bind(λ _ => tcheck_walk_list(walk, env, args)),
+                                        },
+                                    },
+                                },
+                            })
+                        },
+                        _ => pure(trivial),
+                    }),
+                }),
+            })
+        },
+    }
+}
+
+// Signature validator for polymorphic `owned fn`s: reject concrete
+// non-dependent closure parameters (`u64 → u64`) AND function return types
+// early, while allowing type parameters, static ops over type parameters,
 // typeclass dictionaries, proofs, and generic runtime values.
+fn template_check_sig_go(
+    fuel: Nat,
+    name: String,
+    ms: List<tactic::ParamMode>,
+    nw: Nat,
+    th: Handle,
+    tparams: List<Nat>,
+    idx: Nat,
+    under: Option<LocalRef>,
+) → Tac<True> {
+    match fuel {
+        Zero => pure(trivial),
+        Succ(f) => match ms {
+            Nil => tcheck_peel_ret_ty(nw, th).bind(λ inner_ret =>
+                tcheck_is_fn_ty(inner_ret, under).bind(λ is_fn => match is_fn {
+                    True => fail("`owned fn " ++ name ++ "`: return type is a function type (returning closures / function values is not reflected in `owned fn`)", []),
+                    False => pure(trivial),
+                })),
+            Cons(_, mrest) => whnf(th).bind(λ cw => match cw {
+                Refused(_) => pure(trivial),
+                Accepted(tw) => view(tw).bind(λ v => match v {
+                    HPi(_) => open(tw, "p").bind(λ co => match co {
+                        Refused(_) => pure(trivial),
+                        Accepted(op) => is_universe_ty(op.local.ty, under).bind(λ iu => match iu {
+                            True => template_check_sig_go(f, name, mrest, nw, op.body, Cons(op.local.ref.id, tparams), idx + 1, Some(op.local.ref)),
+                            False => is_proof_ty(op.local.ty, Some(op.local.ref)).bind(λ pf => match pf {
+                                True => template_check_sig_go(f, name, mrest, nw, op.body, tparams, idx + 1, Some(op.local.ref)),
+                                False => tcheck_is_fn_ty(op.local.ty, Some(op.local.ref)).bind(λ is_fn => match is_fn {
+                                    False => template_check_sig_go(f, name, mrest, nw, op.body, tparams, idx + 1, Some(op.local.ref)),
+                                    True => match op.dependent {
+                                        True => template_check_sig_go(f, name, mrest, nw, op.body, tparams, idx + 1, Some(op.local.ref)),
+                                        False => ty_mentions_id(16, tparams, op.local.ty).bind(λ mt => match mt {
+                                            True => template_check_sig_go(f, name, mrest, nw, op.body, tparams, idx + 1, Some(op.local.ref)),
+                                            False => fail("`owned fn " ++ name ++ "`: parameter " ++ nat_key(idx + 1) ++ " is a concrete function type (closures are not reflected in `owned fn`)", []),
+                                        }),
+                                    },
+                                }),
+                            }),
+                        }),
+                    }),
+                    _ => pure(trivial),
+                }),
+            }),
+        },
+    }
+}
+
 fn template_check_go(fuel: Nat, name: String, th: Handle, tparams: List<Nat>, idx: Nat, under: Option<LocalRef>) → Tac<True> {
     match fuel {
         Zero => pure(trivial),
@@ -2018,12 +2784,17 @@ fn template_check_go(fuel: Nat, name: String, th: Handle, tparams: List<Nat>, id
     }
 }
 
-fn template_check_poly(name: String, g: GlobalRef) → Tac<True> {
+fn template_check_poly(name: String, g: GlobalRef, reprs: Reprs) → Tac<True> {
     let ct <- infer(Global(g));
-    match ct {
+    let _sig_ok <- match ct as λ _ => Tac<True> {
         Refused(_) => pure(trivial),
-        Accepted(th) => template_check_go(32, name, th, Nil, 0, None),
-    }
+        Accepted(th) => modes(g).bind(λ cm => match cm {
+            Accepted(ms) => template_check_sig_go(32, name, ms, tcheck_count_writes(ms), th, Nil, 0, None),
+            Refused(_) => template_check_go(32, name, th, Nil, 0, None),
+        }),
+    };
+    let env0 = TCheckEnv(name, Nil, Nil, Nil, reprs, None);
+    tcheck_open_and_walk_decl(λ e1 h1 => tcheck_expr(64, e1, h1), env0, name, g, "template", False)
 }
 
 // A parameter index in the source signature (`Modes`' numbering) as the
@@ -12438,7 +13209,7 @@ fn owned(name: String, reprs: List<WordReprEntry> := registered(WordReprEntry), 
             let poly <- is_poly_global(g);
             match poly {
                 True => {
-                    let _ok <- template_check_poly(name, g);
+                    let _ok <- template_check_poly(name, g, Reprs(reprs, packed));
                     pure(Nil)
                 },
                 False => {

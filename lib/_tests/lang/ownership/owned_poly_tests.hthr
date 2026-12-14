@@ -291,7 +291,236 @@ fn plain_rec_down(n: u64) → u64 decreases n.toNat() {
 owned fn calls_plain_rec(n: u64) → u64 { plain_rec_down(n) }
 
 // ---------------------------------------------------------------------------
-// 4. Template-level sanity check: concrete closure parameter refused early
+// 4. Template-level structural validation: positive controls
+
+owned fn poly_call_poly<T: Monoid(op)>(op: T → T → T, a, b, c: T) → T {
+    poly_combine3(op, a, b, c)
+}
+
+owned fn call_poly_u64(a, b, c: u64) → u64 { poly_call_poly(BitVec::add, a, b, c) }
+
+theorem call_poly_u64_placed(): owned::place_ok(call_poly_u64::schema, call_poly_u64::ir) = True { call_poly_u64::placed }
+theorem call_poly_u64_meaning(): call_poly_u64(10, 20, 12) = 42 { refl }
+
+// Calling a concrete `owned fn` and a non-recursive plain helper from a
+// polymorphic template is allowed.
+owned fn poly_call_concrete_owned<T>(x: T, a, b, c: u64) → u64 { sum3_u64(a, b, c) }
+owned fn poly_call_inline_helper<T>(x: T, a, b: u64) → u64 { u64_max(a, b) }
+
+// Matching on a flat enum inside a polymorphic template is allowed.
+inductive PolyTag { TagZero, TagOne, TagTwo }
+
+owned fn poly_match_flat_enum<T>(t: PolyTag, a, b, c: T) → T {
+    match t {
+        TagZero => a,
+        TagOne => b,
+        TagTwo => c,
+    }
+}
+
+owned fn match_tag_u64(t: PolyTag, a, b, c: u64) → u64 { poly_match_flat_enum(t, a, b, c) }
+
+theorem match_tag_u64_placed(): owned::place_ok(match_tag_u64::schema, match_tag_u64::ir) = True { match_tag_u64::placed }
+theorem match_tag_u64_meaning(): match_tag_u64(TagOne, 10, 20, 30) = 20 { refl }
+
+// Matching on a single-constructor record inside a polymorphic template is allowed.
+record PolyBox<T> { inner: T }
+
+owned fn poly_unbox<T>(b: PolyBox<T>) → T {
+    match b {
+        PolyBox(v) => v,
+    }
+}
+
+// Erased proof lambdas and squashes inside a polymorphic template are allowed.
+owned fn poly_with_proof_lam<T>(x: T, a: u64) → T {
+    have _id: (∀ y: u64, y = y) = λ y => refl;
+    have _sq: ∥(a = a)∥ = squash(refl);
+    x
+}
+
+// `for` with `break` inside a polymorphic template is allowed (unlike `return`).
+owned fn poly_for_break<T: Monoid(op)>(op: T → T → T, xs: List<T>, limit: u64) → T {
+    let mut acc: T = T.unit;
+    let mut seen: u64 = 0;
+    for x in xs {
+        if !(seen < limit) {
+            break;
+        }
+        acc := op(acc, x);
+        seen := seen + 1;
+    }
+    acc
+}
+
+owned fn for_break_u64(xs: List<u64>, limit: u64) → u64 { poly_for_break(BitVec::add, xs, limit) }
+
+theorem for_break_u64_placed(): owned::place_prog_ok(for_break_u64::schema, for_break_u64::program) = True { for_break_u64::placed }
+theorem for_break_u64_meaning(): for_break_u64([10, 20, 30, 40], 2) = 30 { refl }
+
+// Directly recursive polymorphic `owned fn` with `decreases` is allowed.
+owned fn poly_rec_repeat<T>(op: T → T → T, n: u64, acc, x: T) → T decreases n.toNat() {
+    if n == 0 { acc } else { poly_rec_repeat(op, n - 1, op(acc, x), x) }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Template-level structural validation: unreflectable templates refused early
+
+// 5a. Closures, returning function values, and non-erased lambdas
 
 // expect-error: closures are not reflected
 owned fn bad_poly_closure<T>(f: u64 → u64, x: T) → T { x }
+
+// expect-error: return type is a function type
+owned fn bad_poly_return_fn<T>(x: T) → (u64 → u64) { λ y => y + 1 }
+
+// expect-error: return type is a function type
+owned fn bad_poly_return_poly_fn<T>(x: T) → (T → T) { λ y => y }
+
+// expect-error: return type is a function type
+owned fn bad_poly_mut_return_fn<T>(xs: &mut List<T>) → (u64 → u64) { λ y => y }
+
+fn apply_u64_fn(f: u64 → u64, a: u64) → u64 { f(a) }
+
+// expect-error: non-erased lambda
+owned fn bad_poly_local_lam<T>(x: T, a: u64) → u64 {
+    apply_u64_fn(λ y => y + 1, a)
+}
+
+// expect-error: non-erased lambda
+owned fn bad_poly_while_lam<T>(xs: &mut List<T>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases n.toNat() - i.toNat() {
+        acc := acc + BitVec::ofNat(xs.len()) + apply_u64_fn(λ y => y + 1, i);
+        i := i + 1;
+    }
+    acc
+}
+
+// 5b. Concrete non-`owned`, non-builtin recursive calls (direct, `while`, `for`)
+
+// expect-error: calls concrete recursive non-`owned` function
+owned fn bad_poly_calls_dec_rec<T>(x: T, n: u64) → u64 { plain_rec_down(n) }
+
+fn plain_nat_rec(n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(k) => k + plain_nat_rec(k),
+    }
+}
+
+// expect-error: calls concrete recursive non-`owned` function
+owned fn bad_poly_calls_struct_rec<T>(x: T, n: u64) → u64 {
+    BitVec::ofNat(plain_nat_rec(n.toNat()))
+}
+
+// expect-error: calls concrete recursive non-`owned` function
+owned fn bad_poly_while_rec<T>(xs: &mut List<T>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases n.toNat() - i.toNat() {
+        acc := acc + BitVec::ofNat(xs.len()) + plain_rec_down(i);
+        i := i + 1;
+    }
+    acc
+}
+
+// expect-error: calls concrete recursive non-`owned` function
+owned fn bad_poly_for_rec<T: Monoid(op)>(op: T → T → T, xs: List<T>, n: u64) → T {
+    let mut acc: T = T.unit;
+    for x in xs {
+        let _k: u64 = plain_rec_down(n);
+        acc := op(acc, x);
+    }
+    acc
+}
+
+// 5c. Unsupported concrete inductive pattern matches (`Nat`, custom sum, `List`)
+
+// expect-error: pattern matching on inductive
+owned fn bad_poly_match_nat<T>(x: T, n: u64) → u64 {
+    match n.toNat() {
+        Zero => 0,
+        Succ(_) => 1,
+    }
+}
+
+inductive BadConcreteSum { SumA(a: u64), SumB(b: u64) }
+
+// expect-error: pattern matching on inductive
+owned fn bad_poly_match_sum<T>(x: T, s: BadConcreteSum) → u64 {
+    match s {
+        SumA(a) => a,
+        SumB(b) => b,
+    }
+}
+
+// expect-error: pattern matching directly on `List`
+owned fn bad_poly_match_list<T>(xs: List<T>, fb: T) → T {
+    match xs {
+        Nil => fb,
+        Cons(h, _) => h,
+    }
+}
+
+// expect-error: pattern matching on inductive
+owned fn bad_poly_while_match_nat<T>(xs: &mut List<T>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases n.toNat() - i.toNat() {
+        acc := acc + BitVec::ofNat(xs.len()) + match i.toNat() { Zero => 0, Succ(_) => 1 };
+        i := i + 1;
+    }
+    acc
+}
+
+// 5d. Unreflectable loop shapes (`return` in `for`, raw inline `foldl`, `for` over packed records)
+
+// expect-error: `return` from inside a `for` loop is not reflected
+owned fn bad_poly_for_return<T>(xs: List<T>, fb: T) → T {
+    for x in xs {
+        return x;
+    }
+    fb
+}
+
+// expect-error: step is not a lifted step function
+owned fn bad_poly_raw_foldl<T: Monoid(op)>(op: T → T → T, xs: List<T>) → T {
+    xs.foldl(λ s x => op(s, x), T.unit)
+}
+
+record PolyWordPair { fst: u64, snd: u64 }
+
+// expect-error: over a list of concrete word records is not reflected
+owned fn bad_poly_for_packed<T>(xs: List<T>, ps: List<PolyWordPair>) → u64 {
+    let mut s: u64 = 0;
+    for p in ps {
+        s := s + BitVec::ofNat(xs.len()) + p.fst;
+    }
+    s
+}
+
+record FakeIter { n: u64 }
+
+fn FakeIter::foldl<S>(self it: FakeIter, f: S → u64 → S, init: S) → S { f(init, it.n) }
+
+// expect-error: `for`/`foldl` over non-`List` type
+owned fn bad_poly_foldl_non_list<T>(x: T, it: FakeIter) → u64 {
+    it.foldl(λ s y => s + y, 0)
+}
+
+fn u64_inc(a: u64) → u64 { a + 1 }
+
+// expect-error: closures are not reflected
+owned fn bad_poly_while_fn_state<T>(xs: &mut List<T>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    let mut f: u64 → u64 = u64_inc;
+    while i < n decreases n.toNat() - i.toNat() {
+        acc := acc + BitVec::ofNat(xs.len()) + f(i);
+        f := u64_inc;
+        i := i + 1;
+    }
+    acc
+}

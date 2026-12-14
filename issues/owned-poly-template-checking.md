@@ -1,6 +1,6 @@
 ---
 title: "owned: deeper template-level reflection checking for polymorphic `owned fn`s"
-status: open
+status: closed
 labels: [ownership,diagnostics,polymorphism,ergonomics]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -44,3 +44,42 @@ A lightweight structural template validator run inside `owned` on polymorphic
 - `lib/lang/ownership/owned.hthr` (`template_check_poly`, `is_poly_global`)
 - `crates/elab/src/lifetimes.rs`
 - `lib/_tests/lang/ownership/owned_poly_tests.hthr` (`bad_poly_closure`)
+
+## Resolution
+
+Implemented a lightweight structural template validator inside `template_check_poly`
+in `lib/lang/ownership/owned.hthr` that runs at definition time on every polymorphic
+`owned fn` without requiring concrete `WordRepr`/`TypeDesc` layouts:
+
+- **Signature & closure validation** (`template_check_sig_go`, `tcheck_expr`):
+  rejects concrete non-dependent function parameters, function return types
+  (including after peeling `Mutated` / multi-`&mut` return tuples), `let`-bound
+  concrete function values, non-erased lambda values in runtime positions, and
+  higher-order local applications — while allowing type parameters, static
+  function parameters mentioning type parameters (`op: T → T → T`), typeclass
+  dictionaries/projections, and erased proofs (including `∀`/implication proofs
+  and squashes).
+- **Concrete recursive non-`owned` callees** (`tcheck_check_callee`,
+  `tcheck_body_is_rec`): rejects calls to concrete non-`owned`, non-builtin
+  recursive functions (both `decreases`-recursive `::body` functions and
+  structurally recursive `Nat`/`List`/`W`-recursor functions), while conservatively
+  allowing builtins, polymorphic globals (including polymorphic `owned fn`s and
+  typeclass helpers), `WordRepr`/`PackedRepr` namespaces, concrete `owned fn`s,
+  and non-recursive inlineable helpers/projections.
+- **Unsupported inductive pattern matches** (`tcheck_check_match`,
+  `tcheck_check_scrut_ty`): rejects direct matches on `Nat`, `List`, and arbitrary
+  concrete/non-niche multi-constructor payload inductives while allowing `Bool`,
+  `Decidable`, `Option<...>`, flat enums, single-constructor records, registered
+  `WordRepr`/`PackedRepr` types, and polymorphic niche-shaped `(0-field, 1-field)`
+  inductives.
+- **Loop shapes & lifted helpers** (`tcheck_open_and_walk_decl`,
+  `tcheck_fold_call`, `tcheck_check_state_ty`): recursively opens and validates
+  lifted `while` loops (`f#run`), `for` step helpers (`f#step`), and `Loop::steps`
+  loops, rejecting `return` inside `for`, raw inline `foldl` lambdas, `for`/`foldl`
+  over non-`List` types, `for` over lists of concrete word records, and closure
+  loop state.
+
+Added 8 positive controls and 18 new template-level `expect-error` negative tests
+(19 template-level / 20 total expected refusals) in
+`lib/_tests/lang/ownership/owned_poly_tests.hthr` and verified zero-axiom across
+all polymorphic test suites and native modules.
