@@ -783,6 +783,60 @@ impl CommittedWorld {
     }
 }
 
+/// An O(1) read-only `Send + Sync` fork of an [`Elaborator`]'s committed world
+/// and runtime policy, used by wave-parallel cyclic SCC workers to elaborate
+/// independent SCCs concurrently and replay their outcomes back onto the main
+/// elaborator via [`Elaborator::replay_scc_from_prefix`].
+pub struct ParallelWorldFork {
+    committed: Rc<CommittedWorld>,
+    base_psi_len: usize,
+    fuel: u64,
+    meaning_check: bool,
+    tactics_on_kernel: bool,
+    native_tactics: HashMap<String, fn() -> Box<dyn host::NativeTactic>>,
+    gate: Option<Arc<dyn gate::KernelGate>>,
+}
+
+impl ParallelWorldFork {
+    /// The Ψ length at the instant this fork was taken.
+    pub fn base_psi_len(&self) -> usize {
+        self.base_psi_len
+    }
+
+    /// Materialize a fresh worker [`Elaborator`] on the current thread.
+    pub fn into_elaborator(
+        self,
+        kernel_workers: usize,
+        theorem_workers: usize,
+        review_lints: bool,
+    ) -> Elaborator {
+        let mut policy = Policy::new();
+        policy.gate = self.gate;
+        policy.fuel = self.fuel;
+        policy.review_lints = review_lints;
+        policy.meaning_check = self.meaning_check;
+        policy.tactics_on_kernel = self.tactics_on_kernel;
+        *policy.native_tactics.borrow_mut() = self.native_tactics;
+
+        let mut elab = Elaborator {
+            committed: self.committed,
+            pass: ModulePass::new(),
+            attempt: DeclAttempt::default(),
+            scope: DynamicScope::default(),
+            policy,
+            memos: Memos::default(),
+        };
+        elab.set_kernel_workers(kernel_workers);
+        elab.set_theorem_workers(theorem_workers);
+        elab
+    }
+}
+
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<ParallelWorldFork>();
+};
+
 /// An elaboration session. Its fields are grouped by lifetime, and each group
 /// has one clone rule and one rollback rule (`lifetimes.rs` has the table): a
 /// clone shares the committed world and copies or freshens the rest group by
@@ -2282,6 +2336,26 @@ impl Elaborator {
     /// The installed kernel gate oracle, if any.
     pub fn gate(&self) -> Option<Arc<dyn gate::KernelGate>> {
         self.policy.gate.clone()
+    }
+
+    /// Capture an O(1) read-only `Send + Sync` fork of the committed semantic
+    /// world and runtime policy so a worker thread can elaborate an independent
+    /// SCC concurrently and replay its [`decl_record::CyclicElabOutcome`] back
+    /// onto `self` via [`Self::replay_scc_from_prefix`].
+    pub fn fork_world(&self) -> ParallelWorldFork {
+        ParallelWorldFork {
+            committed: Rc::clone(&self.committed),
+            base_psi_len: self.psi.bindings.len(),
+            fuel: self.policy.fuel,
+            meaning_check: self.policy.meaning_check,
+            tactics_on_kernel: self.policy.tactics_on_kernel,
+            native_tactics: self.policy.native_tactics.borrow().clone(),
+            gate: self
+                .policy
+                .gate
+                .as_ref()
+                .map(|g| g.fork_for_worker().unwrap_or_else(|| Arc::clone(g))),
+        }
     }
 
     /// How many kernel worker threads a module's proof obligations are checked

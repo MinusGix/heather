@@ -6997,7 +6997,12 @@ pub fn run_demand_replay(
 ) -> DemandCheckOutcome {
     let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
-    if let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
+    // Under `--review`, always elaborate target declarations fresh (replaying
+    // upstream dependencies from `DeclRecordCache`) so module-level
+    // `Lint::UnusedImport` and review-only lints fire faithfully without
+    // serving cached exact bundles that omit module-level import warnings.
+    if !plan.review
+        && let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
         && let Ok(warnings) =
             heather_cache::decl_cache::replay_exact_scc(elab, &bundle, &mut psi_index)
     {
@@ -7051,7 +7056,9 @@ pub fn run_demand_replay(
                 .iter()
                 .map(|&i| modules[i].name.as_str())
                 .collect();
-            let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            if !plan.review {
+                let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            }
             let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
             // Publish chained clean-module stamps for verified targets so
             // subsequent `--only` probes and downstream importers immediately
@@ -7552,7 +7559,12 @@ pub fn run_cyclic_demand_replay(
         by_orig
     };
 
-    if let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
+    // Under `--review`, always elaborate target declarations fresh (replaying
+    // upstream dependencies from `DeclRecordCache`) so module-level
+    // `Lint::UnusedImport` and review-only lints fire faithfully without
+    // serving cached exact bundles that omit module-level import warnings.
+    if !plan.review
+        && let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
         && let Ok(warnings) =
             heather_cache::decl_cache::replay_exact_scc(elab, &bundle, &mut psi_index)
     {
@@ -7609,7 +7621,9 @@ pub fn run_cyclic_demand_replay(
                 .iter()
                 .map(|&ord| cyclic.graph.modules[plan.ordered_indices[ord]].name.as_str())
                 .collect();
-            let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            if !plan.review {
+                let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            }
             let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
             for (_, key) in &plan.target_scc_keys {
                 let iface =
@@ -7708,6 +7722,673 @@ fn item_span_of(item: &heather_syntax::Item) -> heather_syntax::Span {
         heather_syntax::Item::Prefixed(p) => p.span,
         heather_syntax::Item::PrefixedRecord(p) => p.span,
         heather_syntax::Item::Generate(g) => g.span,
+    }
+}
+
+/// Configuration for wave-parallel cyclic SCC execution ([`run_cyclic_sccs`]).
+pub struct CyclicSccRunOptions<'a> {
+    pub cache_dir: Option<&'a std::path::Path>,
+    pub freshness: ImageFreshness,
+    pub review: bool,
+    pub all_warnings: bool,
+    pub meaning_check: bool,
+    pub expectations: bool,
+    pub max_module_workers: usize,
+    pub target_indices: &'a [usize],
+}
+
+/// One module verdict emitted by [`run_cyclic_sccs`] in strict canonical SCC order.
+pub struct CyclicModuleEvent {
+    pub mod_idx: usize,
+    pub errors: Vec<heather_elab::ElabError>,
+    pub warnings: Vec<Warning>,
+}
+
+/// Summary counters returned by [`run_cyclic_sccs`].
+pub struct CyclicSccRunSummary {
+    pub modules_replayed: usize,
+    pub replayed_items: usize,
+    pub any_failed: bool,
+}
+
+struct CompletedSccWork {
+    scc_idx: usize,
+    base_psi_len: usize,
+    scc_review: bool,
+    scc_id: heather_cache::decl_cache::SccId,
+    result: Result<heather_elab::decl_record::CyclicElabOutcome, (usize, heather_elab::ElabError)>,
+    stats: stats::ThreadStats,
+}
+
+/// Elaborate/replay all non-`handled_acyclic` SCCs in `cyclic`, running
+/// independent ready SCCs concurrently on worker threads forked via O(1)
+/// [`Elaborator::fork_world`] when `opts.max_module_workers > 1` and caching
+/// is enabled, then replaying each completed SCC back onto `elab` via
+/// [`Elaborator::replay_scc_from_prefix`] and emitting module results in
+/// strict canonical SCC order.
+pub fn run_cyclic_sccs(
+    elab: &mut Elaborator,
+    cyclic: &crate::loader::CyclicGraph,
+    lint_profiles: &[LintProfile],
+    handled_acyclic: &[bool],
+    initial_mod_failed: &[bool],
+    opts: &CyclicSccRunOptions<'_>,
+    mut on_module: impl FnMut(CyclicModuleEvent) -> bool,
+) -> CyclicSccRunSummary {
+    let n = cyclic.graph.modules.len();
+    let s_count = cyclic.sccs.len();
+    let mut mod_failed = initial_mod_failed.to_vec();
+    let mut any_failed = mod_failed.iter().any(|&f| f);
+    let mut modules_replayed = 0usize;
+    let mut replayed_items = 0usize;
+
+    let decl_cache = opts
+        .cache_dir
+        .map(heather_cache::decl_cache::DeclRecordCache::new);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    let mut clean_identities = match opts.cache_dir {
+        Some(dir) => probe_cyclic_clean_closure(dir, opts.freshness, cyclic, lint_profiles),
+        None => vec![None; n],
+    };
+
+    // Map each module to its SCC index and build the SCC condensation DAG over
+    // the non-handled SCCs.
+    let mut scc_of = vec![0usize; n];
+    let mut skipped = vec![false; s_count];
+    for (s, scc) in cyclic.sccs.iter().enumerate() {
+        for &i in scc {
+            scc_of[i] = s;
+        }
+        if scc.len() == 1 && handled_acyclic[scc[0]] {
+            skipped[s] = true;
+        }
+    }
+
+    let mut remaining_deps = vec![0usize; s_count];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); s_count];
+    for (s, scc) in cyclic.sccs.iter().enumerate() {
+        if skipped[s] {
+            continue;
+        }
+        let mut upstream: BTreeSet<usize> = BTreeSet::new();
+        for &i in scc {
+            for &d in &cyclic.graph.imports[i] {
+                let u = scc_of[d];
+                if u != s && !skipped[u] {
+                    upstream.insert(u);
+                }
+            }
+        }
+        remaining_deps[s] = upstream.len();
+        for u in upstream {
+            dependents[u].push(s);
+        }
+    }
+
+    // Critical-path weight (source bytes along longest remaining chain).
+    let mut chain = vec![0usize; s_count];
+    for s in (0..s_count).rev() {
+        if skipped[s] {
+            continue;
+        }
+        let own_bytes: usize = cyclic.sccs[s]
+            .iter()
+            .map(|&i| cyclic.graph.modules[i].src.len())
+            .sum();
+        let child_max = dependents[s].iter().map(|&d| chain[d]).max().unwrap_or(0);
+        chain[s] = own_bytes + child_max;
+    }
+
+    let mut pending_total = 0usize;
+    let mut ready_queue: Vec<usize> = Vec::new();
+    let mut outcomes: Vec<Option<Vec<CyclicModuleEvent>>> = (0..s_count)
+        .map(|s| {
+            if skipped[s] {
+                Some(Vec::new())
+            } else {
+                pending_total += 1;
+                if remaining_deps[s] == 0 {
+                    ready_queue.push(s);
+                }
+                None
+            }
+        })
+        .collect();
+
+    let mut next_emit = 0usize;
+    let mut drain_canonical = |outcomes: &mut [Option<Vec<CyclicModuleEvent>>],
+                               mod_failed: &mut [bool],
+                               any_failed: &mut bool| {
+        while next_emit < s_count && outcomes[next_emit].is_some() {
+            let events = outcomes[next_emit].take().unwrap();
+            for ev in events {
+                let idx = ev.mod_idx;
+                if on_module(ev) {
+                    mod_failed[idx] = true;
+                    *any_failed = true;
+                }
+            }
+            next_emit += 1;
+        }
+    };
+    drain_canonical(&mut outcomes, &mut mod_failed, &mut any_failed);
+
+    if pending_total == 0 {
+        return CyclicSccRunSummary {
+            modules_replayed,
+            replayed_items,
+            any_failed,
+        };
+    }
+
+    let max_workers = opts.max_module_workers.max(1);
+    let total_kw = elab.kernel_workers().max(1);
+    let total_tw = elab.theorem_workers().max(1);
+    let saved_review = elab.review_lints();
+    let collect_timings = stats::collecting();
+
+    let run_serial_scc = |elab: &mut Elaborator,
+                          psi_index: &mut heather_cache::decl_cache::PsiHashIndex,
+                          clean_identities: &mut Vec<Option<[u8; 32]>>,
+                          modules_replayed: &mut usize,
+                          replayed_items: &mut usize,
+                          s: usize,
+                          scc_review: bool,
+                          scc_has_expectations: bool|
+     -> (Vec<CyclicModuleEvent>, bool) {
+        let scc = &cyclic.sccs[s];
+        elab.set_review_lints(scc_review);
+        let result = if let Some(dcache) = decl_cache.as_ref().filter(|_| !scc_has_expectations) {
+            let specs: Vec<(&str, &str, LintProfile)> = scc
+                .iter()
+                .map(|&i| {
+                    let m = &cyclic.graph.modules[i];
+                    (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                })
+                .collect();
+            let upstream = psi_index.world_digest(elab);
+            let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+                &specs,
+                &upstream,
+                scc_review,
+                opts.meaning_check,
+            );
+            let scc_id = heather_cache::decl_cache::SccId::compute(&specs);
+            if !scc_review
+                && let Some(bundle) = dcache.load_exact(exact_key, opts.freshness)
+                && let Ok(per_mod_warns) =
+                    heather_cache::decl_cache::replay_exact_scc(elab, &bundle, psi_index)
+            {
+                *modules_replayed += scc.len();
+                let _ = save_cyclic_scc_clean_stamp(
+                    dcache,
+                    cyclic,
+                    lint_profiles,
+                    scc,
+                    clean_identities,
+                );
+                let events = scc
+                    .iter()
+                    .enumerate()
+                    .map(|(pos, &i)| CyclicModuleEvent {
+                        mod_idx: i,
+                        errors: Vec::new(),
+                        warnings: per_mod_warns.get(pos).cloned().unwrap_or_default(),
+                    })
+                    .collect();
+                return (events, false);
+            }
+            let prev_bundle = if scc_review || opts.meaning_check {
+                None
+            } else {
+                dcache.load_latest(scc_id, opts.freshness)
+            };
+            elab.reset_value_metrics();
+            let res = match &prev_bundle {
+                Some(prev) => {
+                    let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::new(
+                        prev, psi_index,
+                    );
+                    elab.elab_cyclic_modules_cached(&specs, Some(&mut prov), true)
+                }
+                None => elab.elab_cyclic_modules_cached(&specs, None, true),
+            };
+            match res {
+                Ok(outcome) => {
+                    elab.take_omega_reports();
+                    *replayed_items += outcome.replayed_items;
+                    if !scc_review {
+                        let _ = dcache.save(exact_key, scc_id, &outcome, elab, psi_index);
+                    }
+                    let scc_names: Vec<&str> = scc
+                        .iter()
+                        .map(|&i| cyclic.graph.modules[i].name.as_str())
+                        .collect();
+                    let _ = dcache.save_module_records(&outcome, &scc_names, elab, psi_index);
+                    let _ = save_cyclic_scc_clean_stamp(
+                        dcache,
+                        cyclic,
+                        lint_profiles,
+                        scc,
+                        clean_identities,
+                    );
+                    let events = scc
+                        .iter()
+                        .enumerate()
+                        .map(|(pos, &i)| CyclicModuleEvent {
+                            mod_idx: i,
+                            errors: Vec::new(),
+                            warnings: outcome.warnings.get(pos).cloned().unwrap_or_default(),
+                        })
+                        .collect();
+                    (events, false)
+                }
+                Err((fail_pos, err)) => {
+                    elab.take_omega_reports();
+                    elab.take_warnings();
+                    let fail_idx = scc[fail_pos];
+                    (
+                        vec![CyclicModuleEvent {
+                            mod_idx: fail_idx,
+                            errors: vec![err],
+                            warnings: Vec::new(),
+                        }],
+                        true,
+                    )
+                }
+            }
+        } else if scc.len() == 1 {
+            let i = scc[0];
+            let m = &cyclic.graph.modules[i];
+            elab.set_lint_profile(lint_profiles[i]);
+            elab.reset_value_metrics();
+            let errors = elab.check_module_source(&m.name, &m.src);
+            elab.take_omega_reports();
+            let warnings = elab.take_warnings();
+            let had_err = !errors.is_empty();
+            (
+                vec![CyclicModuleEvent {
+                    mod_idx: i,
+                    errors,
+                    warnings,
+                }],
+                had_err,
+            )
+        } else {
+            let specs: Vec<(&str, &str, LintProfile)> = scc
+                .iter()
+                .map(|&i| {
+                    let m = &cyclic.graph.modules[i];
+                    (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                })
+                .collect();
+            elab.reset_value_metrics();
+            match elab.elab_cyclic_modules_with_profiles(&specs) {
+                Ok(per_mod_warns) => {
+                    elab.take_omega_reports();
+                    let events = scc
+                        .iter()
+                        .enumerate()
+                        .map(|(pos, &i)| CyclicModuleEvent {
+                            mod_idx: i,
+                            errors: Vec::new(),
+                            warnings: per_mod_warns.get(pos).cloned().unwrap_or_default(),
+                        })
+                        .collect();
+                    (events, false)
+                }
+                Err((fail_pos, err)) => {
+                    elab.take_omega_reports();
+                    elab.take_warnings();
+                    let fail_idx = scc[fail_pos];
+                    (
+                        vec![CyclicModuleEvent {
+                            mod_idx: fail_idx,
+                            errors: vec![err],
+                            warnings: Vec::new(),
+                        }],
+                        true,
+                    )
+                }
+            }
+        };
+        elab.set_review_lints(saved_review);
+        result
+    };
+
+    let mut total_done = 0usize;
+    let mut in_flight = 0usize;
+
+    std::thread::scope(|scope| {
+        let (tx, rx) =
+            std::sync::mpsc::channel::<Result<CompletedSccWork, (usize, Box<dyn std::any::Any + Send>)>>();
+
+        while total_done < pending_total {
+            while in_flight < max_workers && !ready_queue.is_empty() {
+                let pick_pos = if ready_queue.len() >= 2 {
+                    ready_queue
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|&(_, &s)| (chain[s], std::cmp::Reverse(s)))
+                        .map(|(pos, _)| pos)
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                let s = ready_queue.swap_remove(pick_pos);
+                let scc = &cyclic.sccs[s];
+                let blocked = scc.iter().any(|&i| {
+                    cyclic.graph.imports[i]
+                        .iter()
+                        .any(|&d| !scc.contains(&d) && mod_failed[d])
+                });
+                if blocked {
+                    for &i in scc {
+                        mod_failed[i] = true;
+                    }
+                    any_failed = true;
+                    outcomes[s] = Some(Vec::new());
+                    total_done += 1;
+                    for &dep in &dependents[s] {
+                        remaining_deps[dep] -= 1;
+                        if remaining_deps[dep] == 0 {
+                            ready_queue.push(dep);
+                        }
+                    }
+                    drain_canonical(&mut outcomes, &mut mod_failed, &mut any_failed);
+                    continue;
+                }
+
+                let scc_has_target = scc.iter().any(|&i| opts.target_indices.contains(&i));
+                let scc_review = opts.review && (opts.all_warnings || scc_has_target);
+                let scc_has_expectations = opts.expectations
+                    && scc
+                        .iter()
+                        .any(|&i| crate::expect::count(&cyclic.graph.modules[i].src) > 0);
+
+                // Fast path 1: exact `.hscc` cache hit on main thread (zero spawn).
+                if let Some(dcache) = decl_cache.as_ref().filter(|_| !scc_has_expectations && !scc_review) {
+                    let specs: Vec<(&str, &str, LintProfile)> = scc
+                        .iter()
+                        .map(|&i| {
+                            let m = &cyclic.graph.modules[i];
+                            (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                        })
+                        .collect();
+                    let upstream = psi_index.world_digest(elab);
+                    let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+                        &specs,
+                        &upstream,
+                        false,
+                        opts.meaning_check,
+                    );
+                    if let Some(bundle) = dcache.load_exact(exact_key, opts.freshness)
+                        && let Ok(per_mod_warns) = heather_cache::decl_cache::replay_exact_scc(
+                            elab,
+                            &bundle,
+                            &mut psi_index,
+                        )
+                    {
+                        modules_replayed += scc.len();
+                        let _ = save_cyclic_scc_clean_stamp(
+                            dcache,
+                            cyclic,
+                            lint_profiles,
+                            scc,
+                            &mut clean_identities,
+                        );
+                        let events = scc
+                            .iter()
+                            .enumerate()
+                            .map(|(pos, &i)| CyclicModuleEvent {
+                                mod_idx: i,
+                                errors: Vec::new(),
+                                warnings: per_mod_warns.get(pos).cloned().unwrap_or_default(),
+                            })
+                            .collect();
+                        outcomes[s] = Some(events);
+                        total_done += 1;
+                        for &dep in &dependents[s] {
+                            remaining_deps[dep] -= 1;
+                            if remaining_deps[dep] == 0 {
+                                ready_queue.push(dep);
+                            }
+                        }
+                        drain_canonical(&mut outcomes, &mut mod_failed, &mut any_failed);
+                        continue;
+                    }
+                }
+
+                // Fast path 2: run serially when single-threaded, uncached,
+                // expectation-probing, or this is the sole ready SCC with nothing
+                // else in flight (so it gets the full worker budget with zero
+                // thread-spawn or prefix-replay overhead).
+                let run_parallel = max_workers > 1
+                    && decl_cache.is_some()
+                    && !scc_has_expectations
+                    && (in_flight > 0 || !ready_queue.is_empty());
+                if !run_parallel {
+                    let (events, had_err) = run_serial_scc(
+                        elab,
+                        &mut psi_index,
+                        &mut clean_identities,
+                        &mut modules_replayed,
+                        &mut replayed_items,
+                        s,
+                        scc_review,
+                        scc_has_expectations,
+                    );
+                    if had_err && !scc_has_expectations {
+                        for &i in scc {
+                            mod_failed[i] = true;
+                        }
+                        any_failed = true;
+                    }
+                    outcomes[s] = Some(events);
+                    total_done += 1;
+                    if scc_has_expectations {
+                        // Drain immediately so expectation judging settles `mod_failed`
+                        // before downstream SCCs are scheduled.
+                        drain_canonical(&mut outcomes, &mut mod_failed, &mut any_failed);
+                    }
+                    for &dep in &dependents[s] {
+                        remaining_deps[dep] -= 1;
+                        if remaining_deps[dep] == 0 {
+                            ready_queue.push(dep);
+                        }
+                    }
+                    drain_canonical(&mut outcomes, &mut mod_failed, &mut any_failed);
+                    continue;
+                }
+
+                // Parallel wave dispatch: fork committed world in O(1) and run SCC on a worker.
+                let wave = (in_flight + ready_queue.len() + 1).min(max_workers);
+                let worker_kw = (total_kw / wave).max(1);
+                let worker_tw = (total_tw / wave).max(1);
+                let fork = elab.fork_world();
+                let base_psi_len = fork.base_psi_len();
+                let dcache = decl_cache.as_ref().expect("checked");
+                let specs_owned: Vec<(String, String, LintProfile)> = scc
+                    .iter()
+                    .map(|&i| {
+                        let m = &cyclic.graph.modules[i];
+                        (m.name.clone(), m.src.clone(), lint_profiles[i])
+                    })
+                    .collect();
+                let specs_ref: Vec<(&str, &str, LintProfile)> = specs_owned
+                    .iter()
+                    .map(|(n, src, lp)| (n.as_str(), src.as_str(), *lp))
+                    .collect();
+                let scc_id = heather_cache::decl_cache::SccId::compute(&specs_ref);
+                let prev_bundle = if scc_review || opts.meaning_check {
+                    None
+                } else {
+                    dcache.load_latest(scc_id, opts.freshness)
+                };
+                let tx_w = tx.clone();
+                in_flight += 1;
+                let _ = std::thread::Builder::new()
+                    .name(format!("heather-scc-{s}"))
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(scope, move || {
+                        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                            let mark = stats::collect_worker_start(collect_timings);
+                            let mut w_elab = fork.into_elaborator(worker_kw, worker_tw, scc_review);
+                            let specs: Vec<(&str, &str, LintProfile)> = specs_owned
+                                .iter()
+                                .map(|(n, src, lp)| (n.as_str(), src.as_str(), *lp))
+                                .collect();
+                            let result = match &prev_bundle {
+                                Some(prev) => {
+                                    let mut w_psi = heather_cache::decl_cache::PsiHashIndex::new();
+                                    let mut prov =
+                                        heather_cache::decl_cache::IncrementalDeclProvider::new(
+                                            prev,
+                                            &mut w_psi,
+                                        );
+                                    w_elab.elab_cyclic_modules_cached(&specs, Some(&mut prov), true)
+                                }
+                                None => w_elab.elab_cyclic_modules_cached(&specs, None, true),
+                            };
+                            let w_stats = stats::collect_worker_finish(mark);
+                            CompletedSccWork {
+                                scc_idx: s,
+                                base_psi_len,
+                                scc_review,
+                                scc_id,
+                                result,
+                                stats: w_stats,
+                            }
+                        }));
+                        let _ = tx_w.send(res.map_err(|p| (s, p)));
+                    });
+            }
+
+            if in_flight > 0 {
+                let completed = match rx.recv() {
+                    Ok(Ok(c)) => c,
+                    Ok(Err((_, payload))) => std::panic::resume_unwind(payload),
+                    Err(_) => break,
+                };
+                in_flight -= 1;
+                stats::merge_worker(completed.stats);
+                let s = completed.scc_idx;
+                let scc = &cyclic.sccs[s];
+                match completed.result {
+                    Ok(outcome) => {
+                        let dcache = decl_cache.as_ref().expect("checked");
+                        let specs: Vec<(&str, &str, LintProfile)> = scc
+                            .iter()
+                            .map(|&i| {
+                                let m = &cyclic.graph.modules[i];
+                                (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                            })
+                            .collect();
+                        let upstream = psi_index.world_digest(elab);
+                        let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+                            &specs,
+                            &upstream,
+                            completed.scc_review,
+                            opts.meaning_check,
+                        );
+                        match elab.replay_scc_from_prefix(completed.base_psi_len, &outcome) {
+                            Ok(relocated_records) => {
+                                let mut relocated = outcome;
+                                relocated.records = relocated_records;
+                                replayed_items += relocated.replayed_items;
+                                if !completed.scc_review {
+                                    let _ = dcache.save(
+                                        exact_key,
+                                        completed.scc_id,
+                                        &relocated,
+                                        elab,
+                                        &mut psi_index,
+                                    );
+                                }
+                                let scc_names: Vec<&str> = scc
+                                    .iter()
+                                    .map(|&i| cyclic.graph.modules[i].name.as_str())
+                                    .collect();
+                                let _ = dcache.save_module_records(
+                                    &relocated,
+                                    &scc_names,
+                                    elab,
+                                    &mut psi_index,
+                                );
+                                let _ = save_cyclic_scc_clean_stamp(
+                                    dcache,
+                                    cyclic,
+                                    lint_profiles,
+                                    scc,
+                                    &mut clean_identities,
+                                );
+                                let events = scc
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(pos, &i)| CyclicModuleEvent {
+                                        mod_idx: i,
+                                        errors: Vec::new(),
+                                        warnings: relocated
+                                            .warnings
+                                            .get(pos)
+                                            .cloned()
+                                            .unwrap_or_default(),
+                                    })
+                                    .collect();
+                                outcomes[s] = Some(events);
+                            }
+                            Err(_) => {
+                                // Defensive fallback: re-elaborate serially on main `elab`.
+                                let (events, had_err) = run_serial_scc(
+                                    elab,
+                                    &mut psi_index,
+                                    &mut clean_identities,
+                                    &mut modules_replayed,
+                                    &mut replayed_items,
+                                    s,
+                                    completed.scc_review,
+                                    false,
+                                );
+                                if had_err {
+                                    for &i in scc {
+                                        mod_failed[i] = true;
+                                    }
+                                    any_failed = true;
+                                }
+                                outcomes[s] = Some(events);
+                            }
+                        }
+                    }
+                    Err((fail_pos, err)) => {
+                        let fail_idx = scc[fail_pos];
+                        for &i in scc {
+                            mod_failed[i] = true;
+                        }
+                        any_failed = true;
+                        outcomes[s] = Some(vec![CyclicModuleEvent {
+                            mod_idx: fail_idx,
+                            errors: vec![err],
+                            warnings: Vec::new(),
+                        }]);
+                    }
+                }
+                total_done += 1;
+                for &dep in &dependents[s] {
+                    remaining_deps[dep] -= 1;
+                    if remaining_deps[dep] == 0 {
+                        ready_queue.push(dep);
+                    }
+                }
+                drain_canonical(&mut outcomes, &mut mod_failed, &mut any_failed);
+            }
+        }
+    });
+
+    elab.set_review_lints(saved_review);
+    CyclicSccRunSummary {
+        modules_replayed,
+        replayed_items,
+        any_failed,
     }
 }
 

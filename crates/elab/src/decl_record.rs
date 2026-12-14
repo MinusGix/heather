@@ -391,4 +391,136 @@ impl Elaborator {
         self.names.finish_layer();
         Ok(per_mod_warnings)
     }
+
+    /// Replay a freshly elaborated [`CyclicElabOutcome`] produced by a parallel
+    /// worker thread forked from this elaborator at `base_psi_len` (`0..base_psi_len`
+    /// is an exact prefix of `self.psi`).
+    ///
+    /// External dependencies (`old_abs < base_psi_len`) map by identity; intra-SCC
+    /// dependencies (`old_abs >= base_psi_len`) are remapped incrementally as each
+    /// record commits to `self`. Returns the relocated [`DeclRecord`]s aligned to
+    /// `self`'s Ψ positions so cache writers can persist them directly against `self`.
+    pub fn replay_scc_from_prefix(
+        &mut self,
+        base_psi_len: usize,
+        outcome: &CyclicElabOutcome,
+    ) -> Result<Vec<DeclRecord>, ModuleReplayError> {
+        let mut by_mod: BTreeMap<&str, usize> = BTreeMap::new();
+        for (i, s) in outcome.scopes.iter().enumerate() {
+            by_mod.insert(s.module.as_str(), i);
+        }
+
+        let checkpoint = self.module_pass_checkpoint();
+        self.names.finish_layer();
+        for s in &outcome.scopes {
+            self.names.register_module_scope(s.clone());
+        }
+
+        let mut intra_map: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut relocated_records: Vec<DeclRecord> = Vec::with_capacity(outcome.records.len());
+
+        for record in &outcome.records {
+            let Some(&mod_idx) = by_mod.get(record.module.as_str()) else {
+                self.restore_module_pass(checkpoint);
+                return Err(ModuleReplayError::MetadataConflict("record module not in SCC"));
+            };
+            self.names.switch_scope(outcome.scopes[mod_idx].clone());
+            let new_base = self.psi.bindings.len();
+            let relocated = match module_relocate::relocate_decl_record_parts(
+                record,
+                new_base,
+                &mut |old_abs| {
+                    if old_abs < base_psi_len {
+                        Some(old_abs)
+                    } else {
+                        intra_map.get(&old_abs).copied()
+                    }
+                },
+            ) {
+                Ok(r) => r,
+                Err(_) => {
+                    self.restore_module_pass(checkpoint);
+                    return Err(ModuleReplayError::DependencyIdentity);
+                }
+            };
+
+            for (dep_pos, expected) in &relocated.opened_deps {
+                if !self
+                    .psi
+                    .sealed_kept(*dep_pos)
+                    .is_some_and(|current| same_proof(current, expected))
+                {
+                    self.restore_module_pass(checkpoint);
+                    return Err(ModuleReplayError::OpenedProofChanged);
+                }
+            }
+            for event in &relocated.events {
+                if let Err(e) = Deltas(self).preflight_module_event(event) {
+                    self.restore_module_pass(checkpoint);
+                    return Err(e);
+                }
+            }
+            let mut clean = true;
+            if let Err(e) = DeltasMut(self).recheck_extension(
+                &record.module,
+                &relocated.extension,
+                &relocated.sealed,
+                false,
+                &mut clean,
+            ) {
+                self.restore_module_pass(checkpoint);
+                return Err(e);
+            }
+
+            extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
+            for event in &relocated.events {
+                DeltasMut(self).apply_module_event(event.clone());
+            }
+            self.refresh_delta_psi();
+            self.memos.clear_positional();
+
+            let glued_deps: Vec<usize> = record
+                .glued_deps
+                .iter()
+                .filter_map(|&old_a| {
+                    if old_a < base_psi_len {
+                        Some(old_a)
+                    } else {
+                        intra_map.get(&old_a).copied()
+                    }
+                })
+                .collect();
+
+            for k in 0..record.extension.len() {
+                intra_map.insert(record.base_psi_len + k, new_base + k);
+            }
+
+            relocated_records.push(DeclRecord::capture(
+                record.module.clone(),
+                record.item_name.clone(),
+                record.source.clone(),
+                record.span_start,
+                new_base,
+                relocated.extension,
+                relocated.sealed,
+                relocated.opened_deps,
+                glued_deps,
+                relocated.events,
+                record.static_fingerprint.clone(),
+                record.warnings.clone(),
+            ));
+        }
+
+        for (facade, origin, name) in &outcome.reexport_aliases {
+            self.names.publish_reexport_alias(facade, origin, name);
+        }
+        self.names.finish_layer();
+        Ok(relocated_records)
+    }
 }
+
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<DeclRecord>();
+    assert_send::<CyclicElabOutcome>();
+};

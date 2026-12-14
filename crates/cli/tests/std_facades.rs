@@ -242,6 +242,7 @@ fn run_warm_check(target: &Path) -> Result<(), String> {
     // without `--all-warnings` on the demand-first path.
     cmd.current_dir(&root).args(["check", "--no-daemon", "--all-warnings"]);
     apply_common_cache_args(&mut cmd, &cache);
+    cmd.env("HEATHER_MODULE_WORKERS", "1");
     cmd.env("HEATHER_THEOREM_WORKERS", theorem_workers.to_string());
     cmd.arg(target);
     let out = cmd.output().expect("run heather check for warmup");

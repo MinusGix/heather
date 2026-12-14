@@ -796,6 +796,12 @@ pub(crate) fn explain_module_imports(elab: &Elaborator, module: &str, src: &str)
     analyze_module_imports(elab, module, src).0
 }
 
+/// Compute [`Lint::UnusedImport`] warnings for `module` from the currently
+/// active `elab.pass.import_usage` table without mutating `elab.pass.warnings`.
+pub(crate) fn unused_import_warnings(elab: &Elaborator, module: &str, src: &str) -> Vec<Warning> {
+    analyze_module_imports(elab, module, src).1
+}
+
 struct WrittenImport {
     target: String,
     item: ImportItem,

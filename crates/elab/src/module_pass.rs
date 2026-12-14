@@ -696,6 +696,7 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
+            self.pass.import_usage.borrow_mut().reset();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -1253,6 +1254,9 @@ impl ModulePassMut<'_> {
             None
         };
         let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); k];
+        let mut per_mod_import_usage: Vec<crate::import_usage::ImportUsage> =
+            vec![crate::import_usage::ImportUsage::default(); k];
+        let mut per_mod_replayed: Vec<usize> = vec![0; k];
         let mut recorded_decls: Vec<DeclRecord> = Vec::new();
         let mut replayed_items = 0usize;
         let mut elaborated_items = 0usize;
@@ -1304,6 +1308,8 @@ impl ModulePassMut<'_> {
                 &mut replayed_items,
                 &mut elaborated_items,
                 &mut per_mod_warnings,
+                &mut per_mod_import_usage,
+                &mut per_mod_replayed,
                 &mut deferred_leaves,
                 &mut old_item_psi,
                 None,
@@ -1439,6 +1445,8 @@ impl ModulePassMut<'_> {
                     .replace(heather_kernel::rc::Rc::clone(&retry_demand));
                 let retry_prev_profile = self.policy.lint_profile;
                 per_mod_warnings = vec![Vec::new(); k];
+                per_mod_import_usage = vec![crate::import_usage::ImportUsage::default(); k];
+                per_mod_replayed = vec![0; k];
                 recorded_decls.clear();
                 replayed_items = 0;
                 elaborated_items = 0;
@@ -1463,6 +1471,8 @@ impl ModulePassMut<'_> {
                         &mut replayed_items,
                         &mut elaborated_items,
                         &mut per_mod_warnings,
+                        &mut per_mod_import_usage,
+                        &mut per_mod_replayed,
                         &mut no_deferred,
                         &mut no_old_psi,
                         Some(&mut retry_plan),
@@ -1487,6 +1497,7 @@ impl ModulePassMut<'_> {
                         &deferred_leaves,
                         outcomes,
                         &mut per_mod_warnings,
+                        &mut per_mod_import_usage,
                         &mut recorded_decls,
                     );
                 }
@@ -1569,6 +1580,40 @@ impl ModulePassMut<'_> {
                 }
             }
         }
+
+        // Run per-module unused-import finalization for every fully-elaborated
+        // target module (zero replayed items in that module, and not a partial
+        // `--only` pass). Leave the last finalized target's `ImportUsage` and
+        // scope installed so `last_import_explanation` works after demand-first
+        // checking too.
+        let finalize_mods: Vec<usize> = match targets {
+            DemandTargets::All => (0..k).collect(),
+            DemandTargets::Modules(req) => req.to_vec(),
+            DemandTargets::Items(_) => Vec::new(),
+        };
+        let saved_profile_final = self.policy.lint_profile;
+        for mod_idx in finalize_mods {
+            if per_mod_replayed[mod_idx] > 0 {
+                continue;
+            }
+            self.names.switch_scope(scopes[mod_idx].clone());
+            self.policy.lint_profile = modules[mod_idx].2;
+            *self.pass.import_usage.borrow_mut() = per_mod_import_usage[mod_idx].clone();
+            let unused = crate::import_usage::unused_import_warnings(
+                self,
+                &canon_names[mod_idx],
+                modules[mod_idx].1,
+            );
+            for w in unused {
+                if !per_mod_warnings[mod_idx]
+                    .iter()
+                    .any(|e| e.lint == w.lint && e.span == w.span)
+                {
+                    per_mod_warnings[mod_idx].push(w);
+                }
+            }
+        }
+        self.policy.lint_profile = saved_profile_final;
 
         let mut reexport_aliases: Vec<(String, String, String)> = Vec::new();
         for reexps in reexporters_of.values() {
@@ -1963,6 +2008,8 @@ impl ModulePassMut<'_> {
         replayed_items: &mut usize,
         elaborated_items: &mut usize,
         per_mod_warnings: &mut [Vec<Warning>],
+        per_mod_import_usage: &mut [crate::import_usage::ImportUsage],
+        per_mod_replayed: &mut [usize],
         deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
         old_item_psi: &mut Option<HashMap<(usize, usize), (usize, usize)>>,
         mut retry_plan: Option<&mut crate::parallel_theorems::RetryPlan>,
@@ -2056,6 +2103,7 @@ impl ModulePassMut<'_> {
                 if let Ok(replayed_warns) = replay_res {
                     per_mod_warnings[mod_idx].extend(replayed_warns.clone());
                     *replayed_items += 1;
+                    per_mod_replayed[mod_idx] += 1;
                     if capture_records {
                         let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
@@ -2136,6 +2184,7 @@ impl ModulePassMut<'_> {
 
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
+            self.pass.import_usage.borrow_mut().reset();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -2175,6 +2224,7 @@ impl ModulePassMut<'_> {
                     }
                     drop(_item_scope);
                     per_mod_warnings[mod_idx].extend(warns.clone());
+                    per_mod_import_usage[mod_idx].merge(&self.pass.import_usage.borrow());
                     *elaborated_items += 1;
                     if capture_records {
                         if let Some(u) = unsealing {
@@ -2280,6 +2330,7 @@ impl ModulePassMut<'_> {
                             metrics.set_current_item(None);
                         }
                         drop(_item_scope);
+                        per_mod_import_usage[mod_idx].merge(&self.pass.import_usage.borrow());
                         if let Some(map) = old_item_psi.as_mut() {
                             map.insert((mod_idx, rep), (psi_mark, self.psi.bindings.len()));
                         }
@@ -2415,6 +2466,8 @@ impl ModulePassMut<'_> {
                                 replayed_items,
                                 elaborated_items,
                                 per_mod_warnings,
+                                per_mod_import_usage,
+                                per_mod_replayed,
                                 deferred_leaves,
                                 old_item_psi,
                                 retry_plan.as_deref_mut(),
@@ -2454,6 +2507,7 @@ impl ModulePassMut<'_> {
             let new_warns: Vec<Warning> =
                 self.pass.warnings.borrow_mut().drain(warn_mark..).collect();
             per_mod_warnings[mod_idx].extend(new_warns.clone());
+            per_mod_import_usage[mod_idx].merge(&self.pass.import_usage.borrow());
             *elaborated_items += 1;
 
             if capture_records {
@@ -3229,6 +3283,7 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
+            self.pass.import_usage.borrow_mut().reset();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (

@@ -599,3 +599,188 @@ fn tactic_only_upstream_import_is_never_touched_under_demand_replay() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn review_cache_faithfully_reports_unused_imports_acyclic_and_cyclic() {
+    let root = scratch_dir("review-cache");
+    let cache = root.join("cache");
+
+    // Acyclic modules: `used`, `unused_a`, and `acyc_target`.
+    std::fs::write(root.join("used.hthr"), "fn used_fn(n: Nat) -> Nat { Succ(n) }\n").unwrap();
+    std::fs::write(root.join("unused_a.hthr"), "fn dead_a(n: Nat) -> Nat { n }\n").unwrap();
+    std::fs::write(
+        root.join("acyc_target.hthr"),
+        "import used;\nimport unused_a;\n\
+         theorem ok(): used_fn(1) = 2 { refl }\n",
+    )
+    .unwrap();
+
+    // Cyclic upstream `{cyc_a <-> cyc_b}` + dead `unused_b` + `cyc_target`.
+    std::fs::write(
+        root.join("cyc_a.hthr"),
+        "import cyc_b;\n\
+         fn a_base(n: Nat) -> Nat { Succ(n) }\n\
+         theorem a_uses_b(): b_fn(0) = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("cyc_b.hthr"),
+        "import cyc_a;\n\
+         fn b_fn(n: Nat) -> Nat { a_base(n) }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("unused_b.hthr"), "fn dead_b(n: Nat) -> Nat { n }\n").unwrap();
+    std::fs::write(
+        root.join("cyc_target.hthr"),
+        "import cyc_a;\nimport unused_b;\n\
+         theorem cyc_ok(): a_base(2) = 3 { refl }\n",
+    )
+    .unwrap();
+
+    // 1. Warm the cache WITHOUT `--review` for both targets.
+    let w1 = run_check(&root, &cache, &[], "acyc_target.hthr");
+    assert_eq!(w1.status.code(), Some(0), "warm acyc: {}", String::from_utf8_lossy(&w1.stderr));
+    let w2 = run_check(&root, &cache, &[], "cyc_target.hthr");
+    assert_eq!(w2.status.code(), Some(0), "warm cyc: {}", String::from_utf8_lossy(&w2.stderr));
+
+    // 2. Run `--review --cache` TWICE on both acyclic and cyclic targets:
+    //    `unused-import` MUST fire on BOTH the 1st and 2nd runs (never swallowed
+    //    by exact bundle or DeclRecord replay), while upstream replays from cache.
+    for (file, dead) in [
+        ("acyc_target.hthr", "unused_a"),
+        ("cyc_target.hthr", "unused_b"),
+    ] {
+        for run in 1..=2 {
+            let out = run_check(&root, &cache, &["--review", "--format", "json"], file);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{file} review run {run} stderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                stdout.contains("unused-import") && stdout.contains(dead),
+                "{file} review run {run} must report unused-import for `{dead}`, got:\n{stdout}"
+            );
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn wave_parallel_cyclic_scc_scheduler_runs_branches_and_replays_warm() {
+    let root = scratch_dir("parallel-scc");
+    let cache = root.join("cache");
+
+    // Shared 2-module cycle `{cyc_a <-> cyc_b}` at the base.
+    std::fs::write(
+        root.join("cyc_a.hthr"),
+        "import cyc_b;\n\
+         fn base_inc(n: Nat) -> Nat { Succ(n) }\n\
+         theorem a_chk(): cyc_double(1) = 3 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("cyc_b.hthr"),
+        "import cyc_a;\n\
+         fn cyc_double(n: Nat) -> Nat { base_inc(base_inc(n)) }\n",
+    )
+    .unwrap();
+
+    // 4 independent downstream branches that become ready simultaneously after `{cyc_a, cyc_b}`.
+    for k in 1..=4 {
+        std::fs::write(
+            root.join(format!("branch_{k}.hthr")),
+            format!(
+                "import cyc_a;\nimport cyc_b;\n\
+                 fn b{k}_fn(n: Nat) -> Nat {{ cyc_double(n) }}\n\
+                 theorem b{k}_thm(): b{k}_fn({k}) = {} {{ refl }}\n",
+                k + 2
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("top.hthr"),
+        "import branch_1;\nimport branch_2;\nimport branch_3;\nimport branch_4;\n\
+         theorem all_ok(): b1_fn(1) = 3 { refl }\n\
+         theorem all_ok4(): b4_fn(4) = 6 { refl }\n",
+    )
+    .unwrap();
+
+    // 1. Cold check with 4 module workers exercises wave-parallel SCC dispatch +
+    //    `replay_scc_from_prefix` + clean-stamp publication.
+    let cold = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .env("HEATHER_MODULE_WORKERS", "4")
+        .args([
+            "check",
+            "--no-daemon",
+            "--cache",
+            "--cache-dir",
+            cache.to_str().unwrap(),
+            "top.hthr",
+        ])
+        .output()
+        .expect("run cold parallel cyclic check");
+    assert_eq!(
+        cold.status.code(),
+        Some(0),
+        "cold parallel cyclic stderr: {}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+
+    // 2. Warm demand-first replay over the cached cyclic closure succeeds with 0 kernel checks.
+    let warm = run_check(&root, &cache, &[], "top.hthr");
+    assert_eq!(
+        warm.status.code(),
+        Some(0),
+        "warm cyclic stderr: {}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    let warm_out = String::from_utf8_lossy(&warm.stdout);
+    assert!(
+        warm_out.contains("0 declarations kernel-checked"),
+        "expected warm replay with 0 kernel checks after parallel cold build, got:\n{warm_out}"
+    );
+
+    // 3. Introduce an error in one parallel branch (`branch_3`) and verify deterministic failure.
+    std::fs::write(
+        root.join("branch_3.hthr"),
+        "import cyc_a;\nimport cyc_b;\n\
+         fn b3_fn(n: Nat) -> Nat { cyc_double(n) }\n\
+         theorem b3_bad(): b3_fn(3) = 999 { refl }\n",
+    )
+    .unwrap();
+    let broken = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .env("HEATHER_MODULE_WORKERS", "4")
+        .args([
+            "check",
+            "--no-daemon",
+            "--cache",
+            "--cache-dir",
+            cache.to_str().unwrap(),
+            "top.hthr",
+        ])
+        .output()
+        .expect("run broken parallel cyclic check");
+    assert_ne!(
+        broken.status.code(),
+        Some(0),
+        "broken branch_3 must fail under wave-parallel SCC scheduler"
+    );
+    let err_out = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&broken.stdout),
+        String::from_utf8_lossy(&broken.stderr)
+    );
+    assert!(
+        err_out.contains("branch_3.hthr"),
+        "expected diagnostic naming `branch_3.hthr`, got:\n{err_out}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

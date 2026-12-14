@@ -1620,6 +1620,7 @@ pub(crate) fn commit_cyclic_outcomes(
     jobs: &[DeferredLeafTheorem],
     outcomes: Vec<LeafTheoremOutcome>,
     per_mod_warnings: &mut [Vec<Warning>],
+    per_mod_import_usage: &mut [crate::import_usage::ImportUsage],
     recorded_decls: &mut [DeclRecord],
 ) {
     if jobs.is_empty() {
@@ -1652,10 +1653,13 @@ pub(crate) fn commit_cyclic_outcomes(
             emission_findings,
             unsealed,
             glued,
-            import_usage: _,
+            import_usage,
             proof_deps: _,
         }) = outcome.status
         {
+            if let Some(slot) = per_mod_import_usage.get_mut(job.mod_idx) {
+                slot.merge(&import_usage);
+            }
             prov_updates.insert(job.abs, direct_dependencies.clone());
             if let Some(ev_idx) = job.event_idx {
                 direct_by_event.push((ev_idx, direct_dependencies.clone()));
