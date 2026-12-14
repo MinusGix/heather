@@ -55,7 +55,7 @@ fn perf_obj_heatmap_terminal_on_eytzinger() {
     assert!(stdout.contains("cmp r10, rdx"), "missing cmp disasm:\n{stdout}");
     assert!(stdout.contains("setb r10b"), "missing branchless setb disasm:\n{stdout}");
     assert!(stdout.contains("tzcnt rcx, rcx"), "missing tzcnt disasm:\n{stdout}");
-    assert!(stdout.contains("setb cl"), "missing setb disasm:\n{stdout}");
+    assert!(stdout.contains("shr rdx, cl"), "missing guarded shift disasm:\n{stdout}");
     assert!(stdout.contains('█'), "missing heat bar blocks:\n{stdout}");
 
     // Also confirm `SPILL` marker rendering on a multi-register routine (`swiss_flat_get_or.s`).
@@ -93,7 +93,7 @@ fn perf_obj_heatmap_json_schema_v1() {
     assert_eq!(doc["misp_rate_pct"], 50);
     assert_eq!(doc["symbol"], "eytzinger_lower_bound");
     assert_eq!(doc["summary"]["full_coverage"], true);
-    assert_eq!(doc["summary"]["critical_path_cyc"], 17);
+    assert_eq!(doc["summary"]["critical_path_cyc"], 15);
     assert_eq!(doc["summary"]["spills"], 0);
     assert!(doc["summary"]["loop_count"].as_u64().unwrap() >= 1);
 

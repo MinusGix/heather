@@ -162,8 +162,8 @@ fn perf_obj_loads_llvm_profiles_and_distinguishes_uarchs() {
     assert!(adl_out.status.success(), "stderr: {}", String::from_utf8_lossy(&adl_out.stderr));
     let zen3_json = String::from_utf8_lossy(&zen3_out.stdout);
     let adl_json = String::from_utf8_lossy(&adl_out.stdout);
-    assert!(zen3_json.contains("\"critical_path_cyc\": 17"), "zen3 json:\n{zen3_json}");
-    assert!(adl_json.contains("\"critical_path_cyc\": 21"), "alderlake json:\n{adl_json}");
+    assert!(zen3_json.contains("\"critical_path_cyc\": 15"), "zen3 json:\n{zen3_json}");
+    assert!(adl_json.contains("\"critical_path_cyc\": 18"), "alderlake json:\n{adl_json}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

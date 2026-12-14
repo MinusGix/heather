@@ -549,8 +549,13 @@ fn File::indexed_byte_at(self file: File, place: Nat) → Option<IndexedAddress(
     (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<IndexedAddress(file, place, Times1)> {
         Cons(SumOf(id, base, amount), _) => λ get => match address: id.same(place) {
             False => None,
-            True => file.indexed_address_of(place, base, amount, Times1, λ v h =>
-                j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left)),
+            True => match file.indexed_address_of(place, base, amount, Times1, λ v h =>
+                j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left)) {
+                Some(addr) => Some(addr),
+                None => file.indexed_address_of(place, amount, base, Times1, λ v h =>
+                    trans(j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left),
+                        BitVec::add_comm(64, v(64, base), v(64, amount)))),
+            },
         },
         _ => λ _ => None,
     })(λ _ h => h)

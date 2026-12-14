@@ -604,21 +604,40 @@ and only then to full hash-table structures.
     | `swiss_flat_get_or`, `swiss-miss:16384` (L2 miss) | `31.45 cyc` | **`31.95 cyc`** | **`-1.6%`** | `92.1` vs `91.6` insns (`+0.6%`). |
     | `uf_find`, `uf:4096` | `18.45 cyc` | **`18.83 cyc`** | **`-2.0%`** | `92 B`, `0` spills, `35.1` vs `34.9` insns (`+0.7%`). |
 
-- **Next (Rung 4 Phase B):**
+- **Landed (Phase B — Broad zero-axiom x86-64/loop optimizations, recursive replay staging, `stree`/`rh` sim, blocked-proof explainer & abductive `bv_decide` superoptimizer):**
+  1. **Zero-axiom x86-64 instruction selection & peepholes (`function_ir_lower.hthr`, `bytes_level_lower.hthr`, `bytes_level_plan.hthr`):** `mul_pow2` (power-of-two `Mul` → `SHL` + `LEA` `×3/×5/×9`), `IMUL r, r, imm32`, shift-guard elision, `test r, r` / `xor r, r`, commuted logical/mul idioms, commutative byte-load SIB addressing (`File::indexed_byte_at` fusing `movzx` even when the base lives in `r13`/`rbp`), folded `File::compare`, and $O(1)$ `mul_split_bv`.
+  2. **Zero-axiom loop register preservation, multi-fact loop-header invariants, RMW/`rep stos` compatibility & large-constant LICM:**
+     - Untouched callee-saved registers and `file.known` facts preserved across `Loop`s (`bytes_level_frame.hthr`, `bytes_level_lower.hthr`, `bytes_level_plan.hthr`), plus full live-variable preservation across nested `Loop`s (`plan_loop_at_used` / `top_loop_smart`) and zero-axiom `seq_join_safe` RMW protection (`bytes_level_branchless.hthr`) + merged/trimmed `rep stosd`/`rep stosq` recognition (`bytes_level_fill.hthr`).
+     - Multi-fact loop-header invariant engine (`HeaderFact`: `HEqual`, `HConst`, `HShr`, `HNonZero`, `HBelow` in `bytes_level_replay.hthr`) + strided bounds rules (`shl_below_of_lt_shr`, `shl_add_below_of_lt_shr`, `below_and_sub_one_eq`, `below_and_sub_one_left_eq`, `below_of_le_ne` in `function_ir_rules.hthr`), O(1) non-recursive sticky-fact retention (`facts_kept = 16` + `7` sticky via `add_sticky`), single-pass `preserves_words`/`carried_words` with call-by-name forcing (`with_forced_facts`/`with_forced_ids`), and symmetric recursive `Seq`/`Branch`/`Loop` `BodyLeaves` replay staging (`replay_seq_bl_of`, `replay_branch_bl_of`, `replay_loop_of`, `crates/cli/src/owned{,/staged}.rs`), certifying **all 59/59** linked kernels (`17 EXPORTS.tsv` + `42 OWNED.tsv`, including 68-routine `cutsat_solve` and 42-routine `cc_solve`) cleanly under `--limits dev,cpu=1500` with zero axioms.
+     - Zero-axiom large-constant LICM ([`lib/native/bytes_level/bytes_level_licm.hthr`](../../lib/native/bytes_level/bytes_level_licm.hthr), `program_hoist_loop_consts_runs_same`), hoisting 64-bit constants outside signed-32-bit range out of `Loop`s with `ps.len() <= 11` (wired into `owned_plans.hthr`, `owned_optimized.hthr`, `owned_explain.hthr`).
+  3. **Rung 4 Phase B perf & synthesis tooling:**
+     - `stree:<N>` / `stree-sweep` and `rh:<CAP>` / `rh-miss:<CAP>` workloads in `heather obj sim` (`crates/cli/src/perf_sim.rs`), with matching `--validate` C harnesses (`0.0%–1.4%` instruction-count error on Zen 3 hardware).
+     - Cost-ranked **"blocked by missing proof"** opportunities in `heather native owned --explain-optimizer[=all|json]` (`owned_explain.hthr`, `perf_heatmap.rs`, `owned.rs`), threading loop depth `[L{depth}]` through `Body::remaining`, ranking unpruned loop bounds checks and hot rule misses by estimated cycle impact, and emitting structured `blocked_opportunities` JSON.
+     - **Abductive `bv_decide` superoptimizer** (`heather obj superopt`, `crates/cli/src/perf_superopt.rs`, zero `unsafe` Rust): bottom-up observational-equivalence CEGIS search scored by `M_core(cpu)` (recognizing scaled `LEA`), `--abduce` precondition lattice discovering strictly cheaper guarded rewrites (e.g., `y != 0 → (x & (y - 1)) < y = True`, `x < 2^61 → (x << 3) >> 3 = x`), emitting `by bv_decide()` Heather theorems and verifying `--verify` with `--deny-axioms`.
+  - **Code-size impact across all 59 certified kernels vs. `master` (`8acd6d657`):** **`106,856 B → 98,799 B` (`-8,057 B`, `-7.54%`)**, including `cutsat_solve` (`21,581 → 18,140 B`, `-15.9%`), `cc_solve` (`11,850 → 10,950 B`, `-7.6%`), `lex_numeral` (`2,162 → 1,431 B`, `-33.8%`), `lex_escape_step` (`922 → 639 B`, `-30.7%`), `stree_lower_bound` (`505 → 343 B`, `-32.1%`), `stree_has` (`574 → 415 B`, `-27.7%`), `eytzinger_lower_bound` (`184 → 135 B`, `-26.6%`), `rh_insert` (`1,261 → 1,028 B`, `-18.5%`), `eytzinger_has` (`276 → 227 B`, `-17.8%`), `swiss_flat_remove` (`801 → 707 B`, `-11.7%`), `swiss_flat_get_or` (`572 → 528 B`, `-7.7%`), and `uf_find` (`92 → 80 B`, `-13.0%`).
+  - **Measured Ryzen 7 5700X Zen 3 hardware validation vs. `master` (`8acd6d657`, `heather obj sim --cpu zen3 --validate`, empty-callee net cycles, all checksums OK):**
+
+    | Kernel & workload | `master` hw_net | After Phase B hw_net | Speedup | `M_full` pred (insns err) | Highlights |
+    |---|---|---|---|---|---|
+    | `stree_lower_bound` (`stree:1024`) | `170.72 cyc` (`3.38` brmiss) | **`76.38 cyc`** (`0.57` brmiss) | **2.24×** | `68.01 cyc` (`+0.6%`) | `368.3 → 254.9` insns (`-30.8%`), `-83.1%` br_miss; `M_full` predicted `2.67×` (`181.89 → 68.01`). |
+    | `swiss_flat_get_or` (`swiss:1024`) | `48.55 cyc` | **`39.27 cyc`** | **1.24×** | `34.08 cyc` (`+0.5%`) | Inner `ctrl.nth(g)` bounds check pruned via `HNonZero`/`HEqual` + `below_and_sub_one_eq`. |
+    | `uf_find` (`uf:4096`) | `51.26 cyc` | **`42.45 cyc`** | **1.21×** | `35.16 cyc` (`+1.4%`) | `92 → 80 B` (`-13.0%`), folded `test`/`xor` idioms. |
+    | `eytzinger_lower_bound` (`eytzinger:1023`) | `81.25 cyc` | **`75.59 cyc`** | **1.07×** | `90.05 cyc` (`+0.0%`) | `190.0 → 174.0` insns (`-8.4%`), `0.00` br_miss, `184 → 135 B`. |
+    | `rh_get_or` (`rh:1024`) | `57.97 cyc` | **`54.26 cyc`** | **1.07×** | `31.78 cyc` (`+0.9%`) | `93.0 → 84.3` insns (`-9.4%`), `359 → 336 B`. |
+    | `eytzinger_has` (`eytzinger:1023`) | `88.95 cyc` | **`86.13 cyc`** | **1.03×** | `98.44 cyc` (`+0.0%`) | `211.0 → 198.0` insns (`-6.2%`), `0.00` br_miss, `276 → 227 B`. |
+    | `sparse_has` (`sparse:1024`) | `6.78 cyc` | **`6.24 cyc`** | **1.09×** | `12.04 cyc` (`+0.0%`) | `15.0` insns, `0.00` br_miss, `63 → 54 B`. |
+
+- **Next (Rung 4 Phase C):**
   - Plug `M_full(θ)` into the untrusted `bytes_level` searcher
     (`bytes_level_search.hthr`) and scheduling so move selection, inlining, loop
     versioning, and branch-vs-`CMOV` decisions optimize fitted predicted cycles
     rather than ad-hoc instruction counts.
-  - Prototype an **abductive superoptimizer** for hot straight-line leaves
-    (`swiss_swar.hthr`, `levenshtein.hthr` scan recurrence): SMT search proposes
-    `(B, P)`, `M_full(θ)` scores the win, and Heather checks `P → A = B` via
-    `bv_decide` to emit a reusable `rule theorem` certificate.
-  - Wire cost-ranked *"blocked by missing proof"* notes into `--explain-optimizer`.
+  - Auto-mine hot straight-line leaves from `--explain-optimizer` into `heather obj superopt --abduce --verify`, emitting registered `rule theorem` certificates directly into `function_ir_rules.hthr`.
   - Scale cache-line and dominance proofs up the data-structure ladder:
-    [`bit_tree.hthr`](../../lib/std/data/bit_tree.hthr) ($\le 2$ cache lines for
-    `contains`/`next_ge`), [`fenwick.hthr`](../../lib/std/data/fenwick.hthr)
-    (`popcount` touch bound), [`robin_hood.hthr`](../../lib/std/data/robin_hood.hthr)
-    (contiguous linear cache-line scan), and finally
+    [`fenwick.hthr`](../../lib/std/data/fenwick.hthr) (`popcount` touch bound),
+    [`robin_hood.hthr`](../../lib/std/data/robin_hood.hthr) (contiguous linear
+    cache-line scan), [`static_btree.hthr`](../../lib/std/data/static_btree.hthr)
+    ($\le \lceil \log_9 N \rceil$ cache lines), and
     [`swiss_table.hthr`](../../lib/std/data/swiss_table.hthr) ($\le 1$ control
     line + 1 key/value line on first-group hit, plus termination-guard elimination
     via `empty_count > 0`).

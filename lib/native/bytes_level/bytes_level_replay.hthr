@@ -893,31 +893,30 @@ fn facts_kept() → Nat { 16 }
 
 fn is_sticky_fact(n: Node) → Bool {
     match n {
-        LogicalShiftRight(w, _, _, _) => w.same(64),
-        Move(w, _, _) => w.same(64),
-        Const(w, _, v) => w.same(1) || (w.same(64) && v.same(0)),
-        Equal(w, _, _, _) => w.same(64),
-        UnsignedLessThan(w, _, _, _) => w.same(64),
-        ShiftLeft(w, _, _, _) => w.same(64),
+        LogicalShiftRight(_, _, _, _) => True,
+        Move(_, _, _) => True,
+        Const(w, _, v) => match w { Succ(Zero) => True, _ => match v { Zero => True, _ => False } },
+        Equal(_, _, _, _) => True,
+        UnsignedLessThan(_, _, _, _) => True,
+        ShiftLeft(_, _, _, _) => True,
         _ => False,
     }
 }
 
-fn filter_sticky(xs: List<Node>) → List<Node> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => match is_sticky_fact(x) {
-            True => Cons(x, filter_sticky(rest)),
-            False => filter_sticky(rest),
-        },
+fn add_sticky(x: Node, rest: List<Node>) → List<Node> {
+    match rest {
+        Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Cons(f, Cons(g, _))))))) => [a, b, c, d, e, f, g],
+        _ => Cons(x, rest),
     }
 }
 
 fn trim_sticky(xs: List<Node>) → List<Node> {
-    let s = filter_sticky(xs);
-    match s.len().leb(7) {
-        True => s,
-        False => s.drop(s.len() - 7),
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match is_sticky_fact(x) {
+            False => rest.take(7),
+            True => add_sticky(x, rest),
+        },
     }
 }
 
@@ -933,33 +932,27 @@ fn facts_trim_at(n: Nat, xs: List<Node>) → List<Node> {
 
 fn facts_trim(xs: List<Node>) → List<Node> { facts_trim_at(facts_kept(), xs) }
 
-theorem nodes_hold_drop(ws: Valuation(), xs: List<Node>): (n: Nat) → NodesHold(ws, xs) → NodesHold(ws, xs.drop(n)) {
-    match xs {
-        Nil => λ n _ => match n { Zero => trivial, Succ(_) => trivial },
-        Cons(_, rest) => λ n held => match n {
-            Zero => held,
-            Succ(k) => nodes_hold_drop(ws, rest, k, held.right),
-        },
+theorem nodes_hold_add_sticky(ws: Valuation(), x: Node, hx: NodeHolds(ws, x), rest: List<Node>):
+    NodesHold(ws, rest) → NodesHold(ws, add_sticky(x, rest)) {
+    match rest {
+        Cons(_, Cons(_, Cons(_, Cons(_, Cons(_, Cons(_, Cons(_, _))))))) => λ hr =>
+            ⟨hr.left, ⟨hr.right.left, ⟨hr.right.right.left, ⟨hr.right.right.right.left,
+                ⟨hr.right.right.right.right.left, ⟨hr.right.right.right.right.right.left,
+                    ⟨hr.right.right.right.right.right.right.left, trivial⟩⟩⟩⟩⟩⟩⟩,
+        _ => λ hr => ⟨hx, hr⟩,
     }
 }
 
-theorem nodes_hold_filter_sticky(ws: Valuation(), xs: List<Node>): NodesHold(ws, xs) → NodesHold(ws, filter_sticky(xs)) {
+theorem nodes_hold_trim_sticky(ws: Valuation(), xs: List<Node>): NodesHold(ws, xs) → NodesHold(ws, trim_sticky(xs)) {
     match xs {
         Nil => λ _ => trivial,
-        Cons(x, rest) => λ held => match is_sticky_fact(x) as λ b => NodesHold(ws, match b { True => Cons(x, filter_sticky(rest)), False => filter_sticky(rest) }) {
-            True => ⟨held.left, nodes_hold_filter_sticky(ws, rest, held.right)⟩,
-            False => nodes_hold_filter_sticky(ws, rest, held.right),
+        Cons(x, rest) => λ held => match is_sticky_fact(x) as λ b => NodesHold(ws, match b {
+            False => rest.take(7),
+            True => add_sticky(x, rest),
+        }) {
+            False => nodes_hold_take(ws, rest, held.right, 7),
+            True => nodes_hold_add_sticky(ws, x, held.left, rest, held.right),
         },
-    }
-}
-
-theorem nodes_hold_trim_sticky(ws: Valuation(), xs: List<Node>, held: NodesHold(ws, xs)):
-    NodesHold(ws, trim_sticky(xs)) {
-    let s = filter_sticky(xs);
-    let hs = nodes_hold_filter_sticky(ws, xs, held);
-    match s.len().leb(7) as λ b => NodesHold(ws, match b { True => s, False => s.drop(s.len() - 7) }) {
-        True => hs,
-        False => nodes_hold_drop(ws, s, s.len() - 7, hs),
     }
 }
 
@@ -3626,6 +3619,208 @@ theorem Body::carried_sound(self body: Body, ps: List<Typed>, id: Nat, w: Valuat
     }
 }
 
+fn nat_mem(xs: List<Nat>, id: Nat) → Bool {
+    match xs {
+        Nil => False,
+        Cons(x, rest) => x.same(id) || nat_mem(rest, id),
+    }
+}
+
+fn nat_add_unique(id: Nat, xs: List<Nat>) → List<Nat> {
+    match nat_mem(xs, id) { True => xs, False => Cons(id, xs) }
+}
+
+theorem nat_mem_add_unique_self(id: Nat, xs: List<Nat>): nat_mem(nat_add_unique(id, xs), id) = True {
+    match h: nat_mem(xs, id) as λ b => nat_mem(xs, id) = b → nat_mem(match b { True => xs, False => Cons(id, xs) }, id) = True {
+        True => λ e => e,
+        False => λ _ => j(sym(Nat::same_self(id)), λ v _ => (v || nat_mem(xs, id)) = True, refl),
+    }(refl)
+}
+
+theorem nat_mem_add_unique_old(x, id: Nat, xs: List<Nat>, has: nat_mem(xs, id) = True): nat_mem(nat_add_unique(x, xs), id) = True {
+    match h: nat_mem(xs, x) as λ b => nat_mem(match b { True => xs, False => Cons(x, xs) }, id) = True {
+        True => has,
+        False => match x.same(id) {
+            True => refl,
+            False => has,
+        },
+    }
+}
+
+fn nat_avoids(ids: List<Nat>, out: Nat) → Bool {
+    match ids {
+        Nil => True,
+        Cons(id, rest) => !out.same(id) && nat_avoids(rest, out),
+    }
+}
+
+theorem nat_avoids_sound(ids: List<Nat>, out, id: Nat):
+    nat_avoids(ids, out) = True → nat_mem(ids, id) = True → (!out.same(id)) = True {
+    match ids {
+        Nil => λ _ no => absurd(no),
+        Cons(x, rest) => λ av mem => {
+            let p = Bool::and_true_parts(!out.same(x), nat_avoids(rest, out), av);
+            match s: x.same(id) as λ b => x.same(id) = b → (b || nat_mem(rest, id)) = True → (!out.same(id)) = True {
+                True => λ eq _ => j(x.same_sound(id, eq), λ y _ => (!out.same(y)) = True, p.left),
+                False => λ _ m => nat_avoids_sound(rest, out, id, p.right, m),
+            }(refl, mem)
+        },
+    }
+}
+
+fn param_avoids_all(outs: List<Typed>, ids: List<Nat>) → Bool {
+    match outs {
+        Nil => True,
+        Cons(o, rest) => nat_avoids(ids, o.id) && param_avoids_all(rest, ids),
+    }
+}
+
+theorem param_avoids_all_sound(outs: List<Typed>, ids: List<Nat>, id: Nat):
+    param_avoids_all(outs, ids) = True → nat_mem(ids, id) = True → param_avoids(outs, id) = True {
+    match outs {
+        Nil => λ _ _ => refl,
+        Cons(o, rest) => λ ok mem => {
+            let p = Bool::and_true_parts(nat_avoids(ids, o.id), param_avoids_all(rest, ids), ok);
+            let h1 = nat_avoids_sound(ids, o.id, id, p.left, mem);
+            let h2 = param_avoids_all_sound(rest, ids, id, p.right, mem);
+            j(sym(h1), λ a _ => (a && param_avoids(rest, id)) = True, h2)
+        },
+    }
+}
+
+fn instr_preserves_words(i: Instr, ids: List<Nat>) → Bool {
+    match i {
+        Compute(node) => nat_avoids(ids, node_output(node).id),
+        Load(_, _, output, _) => nat_avoids(ids, output),
+        _ => True,
+    }
+}
+
+theorem instr_preserves_words_sound(i: Instr, ids: List<Nat>, id: Nat,
+    ok: instr_preserves_words(i, ids) = True, mem: nat_mem(ids, id) = True): instr_preserves_word(i, id) = True {
+    match i {
+        Compute(node) => nat_avoids_sound(ids, node_output(node).id, id, ok, mem),
+        Load(_, _, output, _) => nat_avoids_sound(ids, output, id, ok, mem),
+        Store(_, _, _, _) => refl,
+        LoadRef(_, _) => refl,
+        StoreRef(_, _) => refl,
+        Offset(_, _, _) => refl,
+        Copy(_, _, _) => refl,
+        Alloc(_, _, _) => refl,
+    }
+}
+
+fn instrs_preserves_words(xs: List<Instr>, ids: List<Nat>) → Bool {
+    match xs {
+        Nil => True,
+        Cons(i, rest) => instr_preserves_words(i, ids) && instrs_preserves_words(rest, ids),
+    }
+}
+
+theorem instrs_preserves_words_sound(xs: List<Instr>, ids: List<Nat>, id: Nat):
+    instrs_preserves_words(xs, ids) = True → nat_mem(ids, id) = True → instrs_preserves_word(xs, id) = True {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(i, rest) => λ ok mem => {
+            let p = Bool::and_true_parts(instr_preserves_words(i, ids), instrs_preserves_words(rest, ids), ok);
+            let h1 = instr_preserves_words_sound(i, ids, id, p.left, mem);
+            let h2 = instrs_preserves_words_sound(rest, ids, id, p.right, mem);
+            j(sym(h1), λ a _ => (a && instrs_preserves_word(rest, id)) = True, h2)
+        },
+    }
+}
+
+fn Body::preserves_words(self body: Body, ids: List<Nat>) → Bool {
+    match body {
+        Leaf(xs) => instrs_preserves_words(xs, ids),
+        Seq(a, b) => a.preserves_words(ids) && b.preserves_words(ids),
+        Branch(_, yes, no) => yes.preserves_words(ids) && no.preserves_words(ids),
+        Call(_, _, outs) => param_avoids_all(outs, ids),
+        Loop(_, _, _, outs) => param_avoids_all(outs, ids),
+        Sys(_) => False,
+        Exit(_) => True,
+        Again(_) => True,
+        Leave(_) => True,
+    }
+}
+
+theorem Body::preserves_words_sound(self body: Body, ids: List<Nat>, id: Nat):
+    body.preserves_words(ids) = True → nat_mem(ids, id) = True → body.preserves_word(id) = True {
+    match body {
+        Leaf(xs) => instrs_preserves_words_sound(xs, ids, id),
+        Seq(a, b) => λ ok mem => {
+            let p = Bool::and_true_parts(a.preserves_words(ids), b.preserves_words(ids), ok);
+            let h1 = a.preserves_words_sound(ids, id, p.left, mem);
+            let h2 = b.preserves_words_sound(ids, id, p.right, mem);
+            j(sym(h1), λ x _ => (x && b.preserves_word(id)) = True, h2)
+        },
+        Branch(_, yes, no) => λ ok mem => {
+            let p = Bool::and_true_parts(yes.preserves_words(ids), no.preserves_words(ids), ok);
+            let h1 = yes.preserves_words_sound(ids, id, p.left, mem);
+            let h2 = no.preserves_words_sound(ids, id, p.right, mem);
+            j(sym(h1), λ x _ => (x && no.preserves_word(id)) = True, h2)
+        },
+        Call(_, _, outs) => param_avoids_all_sound(outs, ids, id),
+        Loop(_, _, _, outs) => param_avoids_all_sound(outs, ids, id),
+        Sys(_) => λ ok _ => ok,
+        Exit(_) => λ _ _ => refl,
+        Again(_) => λ _ _ => refl,
+        Leave(_) => λ _ _ => refl,
+    }
+}
+
+fn all_carried_at(ps, next: List<Typed>, ids: List<Nat>) → Bool {
+    match ids {
+        Nil => True,
+        Cons(id, rest) => (match source_of(ps, next, id, None) { None => False, Some(x) => x.same(id) }) && all_carried_at(ps, next, rest),
+    }
+}
+
+theorem all_carried_at_sound(ps, next: List<Typed>, ids: List<Nat>, id: Nat):
+    all_carried_at(ps, next, ids) = True → nat_mem(ids, id) = True →
+    (match source_of(ps, next, id, None) { None => False, Some(x) => x.same(id) }) = True {
+    match ids {
+        Nil => λ _ no => absurd(no),
+        Cons(x, rest) => λ ok mem => {
+            let p = Bool::and_true_parts(match source_of(ps, next, x, None) { None => False, Some(y) => y.same(x) }, all_carried_at(ps, next, rest), ok);
+            match s: x.same(id) as λ b => x.same(id) = b → (b || nat_mem(rest, id)) = True →
+                (match source_of(ps, next, id, None) { None => False, Some(y) => y.same(id) }) = True {
+                True => λ eq _ => j(x.same_sound(id, eq), λ u _ => (match source_of(ps, next, u, None) { None => False, Some(y) => y.same(u) }) = True, p.left),
+                False => λ _ m => all_carried_at_sound(ps, next, rest, id, p.right, m),
+            }(refl, mem)
+        },
+    }
+}
+
+fn Body::carried_words(self body: Body, ps: List<Typed>, ids: List<Nat>) → Bool {
+    match body {
+        Seq(_, rest) => rest.carried_words(ps, ids),
+        Branch(_, yes, no) => yes.carried_words(ps, ids) && no.carried_words(ps, ids),
+        Again(next) => all_carried_at(ps, next, ids),
+        _ => True,
+    }
+}
+
+theorem Body::carried_words_sound(self body: Body, ps: List<Typed>, ids: List<Nat>, id: Nat):
+    body.carried_words(ps, ids) = True → nat_mem(ids, id) = True → body.carried(ps, id) = True {
+    match body {
+        Seq(_, rest) => rest.carried_words_sound(ps, ids, id),
+        Branch(_, yes, no) => λ ok mem => {
+            let p = Bool::and_true_parts(yes.carried_words(ps, ids), no.carried_words(ps, ids), ok);
+            let h1 = yes.carried_words_sound(ps, ids, id, p.left, mem);
+            let h2 = no.carried_words_sound(ps, ids, id, p.right, mem);
+            j(sym(h1), λ x _ => (x && no.carried(ps, id)) = True, h2)
+        },
+        Again(next) => all_carried_at_sound(ps, next, ids, id),
+        Leave(_) => λ _ _ => refl,
+        Leaf(_) => λ _ _ => refl,
+        Call(_, _, _) => λ _ _ => refl,
+        Loop(_, _, _, _) => λ _ _ => refl,
+        Sys(_) => λ _ _ => refl,
+        Exit(_) => λ _ _ => refl,
+    }
+}
+
 fn HeaderFact::carried_ok(self f: HeaderFact, ps: List<Typed>, body: Body) → Bool {
     match f {
         HEqual(x, y) => body.preserves_word(x) && (body.carried(ps, x) && (body.preserves_word(y) && body.carried(ps, y))),
@@ -3637,11 +3832,199 @@ fn HeaderFact::carried_ok(self f: HeaderFact, ps: List<Typed>, body: Body) → B
     }
 }
 
-fn header_carried_ok(fs: List<HeaderFact>, ps: List<Typed>, body: Body) → Bool {
+fn header_each_carried_ok(fs: List<HeaderFact>, ps: List<Typed>, body: Body) → Bool {
     match fs {
         Nil => True,
-        Cons(f, rest) => f.carried_ok(ps, body) && header_carried_ok(rest, ps, body),
+        Cons(f, rest) => f.carried_ok(ps, body) && header_each_carried_ok(rest, ps, body),
     }
+}
+
+fn header_ids_into(fs: List<HeaderFact>, acc: List<Nat>) → List<Nat> {
+    match fs {
+        Nil => acc,
+        Cons(f, rest) => match f {
+            HEqual(x, y) => header_ids_into(rest, nat_add_unique(x, nat_add_unique(y, acc))),
+            HConst(x, _) => header_ids_into(rest, nat_add_unique(x, acc)),
+            HShr(x, y, _) => header_ids_into(rest, nat_add_unique(x, nat_add_unique(y, acc))),
+            HNonZero(x, _, _) => header_ids_into(rest, nat_add_unique(x, acc)),
+            HBelow(x, y, _, _) => header_ids_into(rest, nat_add_unique(x, nat_add_unique(y, acc))),
+        },
+    }
+}
+
+theorem header_ids_into_old(fs: List<HeaderFact>, id: Nat):
+    (acc: List<Nat>) → nat_mem(acc, id) = True → nat_mem(header_ids_into(fs, acc), id) = True {
+    match fs {
+        Nil => λ _ has => has,
+        Cons(f, rest) => λ acc has => match f {
+            HEqual(x, y) => header_ids_into_old(rest, id, nat_add_unique(x, nat_add_unique(y, acc)), nat_mem_add_unique_old(x, id, nat_add_unique(y, acc), nat_mem_add_unique_old(y, id, acc, has))),
+            HConst(x, _) => header_ids_into_old(rest, id, nat_add_unique(x, acc), nat_mem_add_unique_old(x, id, acc, has)),
+            HShr(x, y, _) => header_ids_into_old(rest, id, nat_add_unique(x, nat_add_unique(y, acc)), nat_mem_add_unique_old(x, id, nat_add_unique(y, acc), nat_mem_add_unique_old(y, id, acc, has))),
+            HNonZero(x, _, _) => header_ids_into_old(rest, id, nat_add_unique(x, acc), nat_mem_add_unique_old(x, id, acc, has)),
+            HBelow(x, y, _, _) => header_ids_into_old(rest, id, nat_add_unique(x, nat_add_unique(y, acc)), nat_mem_add_unique_old(x, id, nat_add_unique(y, acc), nat_mem_add_unique_old(y, id, acc, has))),
+        },
+    }
+}
+
+fn header_avoids_ok(fs: List<HeaderFact>, ps: List<Typed>) → Bool {
+    match fs {
+        Nil => True,
+        Cons(f, rest) => (match f {
+            HNonZero(_, b, z) => param_avoids(ps, b) && param_avoids(ps, z),
+            HBelow(_, _, lb, nb) => param_avoids(ps, lb) && param_avoids(ps, nb),
+            _ => True,
+        }) && header_avoids_ok(rest, ps),
+    }
+}
+
+fn with_forced_ids(ids: List<Nat>, k: List<Nat> → Bool) → Bool {
+    match ids {
+        Nil => k(Nil),
+        Cons(a, r1) => match r1 {
+            Nil => k([a]),
+            Cons(b, r2) => match r2 {
+                Nil => k([a, b]),
+                Cons(c, r3) => match r3 {
+                    Nil => k([a, b, c]),
+                    Cons(d, r4) => match r4 {
+                        Nil => k([a, b, c, d]),
+                        Cons(e, r5) => match r5 {
+                            Nil => k([a, b, c, d, e]),
+                            Cons(f, r6) => k(Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Cons(f, r6))))))),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem with_forced_ids_eq(ids: List<Nat>, k: List<Nat> → Bool): with_forced_ids(ids, k) = k(ids) {
+    match ids {
+        Nil => refl,
+        Cons(_, r1) => match r1 {
+            Nil => refl,
+            Cons(_, r2) => match r2 {
+                Nil => refl,
+                Cons(_, r3) => match r3 {
+                    Nil => refl,
+                    Cons(_, r4) => match r4 {
+                        Nil => refl,
+                        Cons(_, r5) => match r5 {
+                            Nil => refl,
+                            Cons(_, _) => refl,
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn header_carried_ok(fs: List<HeaderFact>, ps: List<Typed>, body: Body) → Bool {
+    header_avoids_ok(fs, ps) && with_forced_ids(header_ids_into(fs, Nil), λ (ids: List<Nat>) => body.preserves_words(ids) && body.carried_words(ps, ids))
+}
+
+theorem and_true_of(a, b: Bool, ha: a = True, hb: b = True): (a && b) = True {
+    j(sym(ha), λ x _ => (x && b) = True, hb)
+}
+
+theorem header_each_of_all(fs: List<HeaderFact>, ps: List<Typed>, body: Body):
+    (acc: List<Nat>) → header_avoids_ok(fs, ps) = True →
+    body.preserves_words(header_ids_into(fs, acc)) = True →
+    body.carried_words(ps, header_ids_into(fs, acc)) = True →
+    header_each_carried_ok(fs, ps, body) = True {
+    match fs {
+        Nil => λ _ _ _ _ => refl,
+        Cons(f, rest) => match f {
+            HEqual(x, y) => λ acc av pres car => {
+                let avp = Bool::and_true_parts(True, header_avoids_ok(rest, ps), av);
+                let acc1 = nat_add_unique(x, nat_add_unique(y, acc));
+                let mx = header_ids_into_old(rest, x, acc1, nat_mem_add_unique_self(x, nat_add_unique(y, acc)));
+                let my = header_ids_into_old(rest, y, acc1, nat_mem_add_unique_old(x, y, nat_add_unique(y, acc), nat_mem_add_unique_self(y, acc)));
+                let head = and_true_of(body.preserves_word(x), body.carried(ps, x) && (body.preserves_word(y) && body.carried(ps, y)),
+                    body.preserves_words_sound(header_ids_into(rest, acc1), x, pres, mx),
+                    and_true_of(body.carried(ps, x), body.preserves_word(y) && body.carried(ps, y),
+                        body.carried_words_sound(ps, header_ids_into(rest, acc1), x, car, mx),
+                        and_true_of(body.preserves_word(y), body.carried(ps, y),
+                            body.preserves_words_sound(header_ids_into(rest, acc1), y, pres, my),
+                            body.carried_words_sound(ps, header_ids_into(rest, acc1), y, car, my))));
+                and_true_of(HEqual(x, y).carried_ok(ps, body), header_each_carried_ok(rest, ps, body), head,
+                    header_each_of_all(rest, ps, body, acc1, avp.right, pres, car))
+            },
+            HConst(x, c) => λ acc av pres car => {
+                let avp = Bool::and_true_parts(True, header_avoids_ok(rest, ps), av);
+                let acc1 = nat_add_unique(x, acc);
+                let mx = header_ids_into_old(rest, x, acc1, nat_mem_add_unique_self(x, acc));
+                let head = and_true_of(body.preserves_word(x), body.carried(ps, x),
+                    body.preserves_words_sound(header_ids_into(rest, acc1), x, pres, mx),
+                    body.carried_words_sound(ps, header_ids_into(rest, acc1), x, car, mx));
+                and_true_of(HConst(x, c).carried_ok(ps, body), header_each_carried_ok(rest, ps, body), head,
+                    header_each_of_all(rest, ps, body, acc1, avp.right, pres, car))
+            },
+            HShr(x, y, sh) => λ acc av pres car => {
+                let avp = Bool::and_true_parts(True, header_avoids_ok(rest, ps), av);
+                let acc1 = nat_add_unique(x, nat_add_unique(y, acc));
+                let mx = header_ids_into_old(rest, x, acc1, nat_mem_add_unique_self(x, nat_add_unique(y, acc)));
+                let my = header_ids_into_old(rest, y, acc1, nat_mem_add_unique_old(x, y, nat_add_unique(y, acc), nat_mem_add_unique_self(y, acc)));
+                let head = and_true_of(body.preserves_word(x), body.carried(ps, x) && (body.preserves_word(y) && body.carried(ps, y)),
+                    body.preserves_words_sound(header_ids_into(rest, acc1), x, pres, mx),
+                    and_true_of(body.carried(ps, x), body.preserves_word(y) && body.carried(ps, y),
+                        body.carried_words_sound(ps, header_ids_into(rest, acc1), x, car, mx),
+                        and_true_of(body.preserves_word(y), body.carried(ps, y),
+                            body.preserves_words_sound(header_ids_into(rest, acc1), y, pres, my),
+                            body.carried_words_sound(ps, header_ids_into(rest, acc1), y, car, my))));
+                and_true_of(HShr(x, y, sh).carried_ok(ps, body), header_each_carried_ok(rest, ps, body), head,
+                    header_each_of_all(rest, ps, body, acc1, avp.right, pres, car))
+            },
+            HNonZero(x, b, z) => λ acc av pres car => {
+                let avp = Bool::and_true_parts(param_avoids(ps, b) && param_avoids(ps, z), header_avoids_ok(rest, ps), av);
+                let acc1 = nat_add_unique(x, acc);
+                let mx = header_ids_into_old(rest, x, acc1, nat_mem_add_unique_self(x, acc));
+                let bp = Bool::and_true_parts(param_avoids(ps, b), param_avoids(ps, z), avp.left);
+                let head = and_true_of(param_avoids(ps, b), param_avoids(ps, z) && (body.preserves_word(x) && body.carried(ps, x)),
+                    bp.left,
+                    and_true_of(param_avoids(ps, z), body.preserves_word(x) && body.carried(ps, x),
+                        bp.right,
+                        and_true_of(body.preserves_word(x), body.carried(ps, x),
+                            body.preserves_words_sound(header_ids_into(rest, acc1), x, pres, mx),
+                            body.carried_words_sound(ps, header_ids_into(rest, acc1), x, car, mx))));
+                and_true_of(HNonZero(x, b, z).carried_ok(ps, body), header_each_carried_ok(rest, ps, body), head,
+                    header_each_of_all(rest, ps, body, acc1, avp.right, pres, car))
+            },
+            HBelow(x, y, lb, nb) => λ acc av pres car => {
+                let avp = Bool::and_true_parts(param_avoids(ps, lb) && param_avoids(ps, nb), header_avoids_ok(rest, ps), av);
+                let acc1 = nat_add_unique(x, nat_add_unique(y, acc));
+                let mx = header_ids_into_old(rest, x, acc1, nat_mem_add_unique_self(x, nat_add_unique(y, acc)));
+                let my = header_ids_into_old(rest, y, acc1, nat_mem_add_unique_old(x, y, nat_add_unique(y, acc), nat_mem_add_unique_self(y, acc)));
+                let bp = Bool::and_true_parts(param_avoids(ps, lb), param_avoids(ps, nb), avp.left);
+                let head = and_true_of(param_avoids(ps, lb), param_avoids(ps, nb) &&
+                        (body.preserves_word(x) && (body.carried(ps, x) && (body.preserves_word(y) && body.carried(ps, y)))),
+                    bp.left,
+                    and_true_of(param_avoids(ps, nb), body.preserves_word(x) && (body.carried(ps, x) && (body.preserves_word(y) && body.carried(ps, y))),
+                        bp.right,
+                        and_true_of(body.preserves_word(x), body.carried(ps, x) && (body.preserves_word(y) && body.carried(ps, y)),
+                            body.preserves_words_sound(header_ids_into(rest, acc1), x, pres, mx),
+                            and_true_of(body.carried(ps, x), body.preserves_word(y) && body.carried(ps, y),
+                                body.carried_words_sound(ps, header_ids_into(rest, acc1), x, car, mx),
+                                and_true_of(body.preserves_word(y), body.carried(ps, y),
+                                    body.preserves_words_sound(header_ids_into(rest, acc1), y, pres, my),
+                                    body.carried_words_sound(ps, header_ids_into(rest, acc1), y, car, my))))));
+                and_true_of(HBelow(x, y, lb, nb).carried_ok(ps, body), header_each_carried_ok(rest, ps, body), head,
+                    header_each_of_all(rest, ps, body, acc1, avp.right, pres, car))
+            },
+        },
+    }
+}
+
+theorem header_carried_ok_to_each(fs: List<HeaderFact>, ps: List<Typed>, body: Body,
+    ok: header_carried_ok(fs, ps, body) = True): header_each_carried_ok(fs, ps, body) = True {
+    let ids = header_ids_into(fs, Nil);
+    let check = λ (xs: List<Nat>) => body.preserves_words(xs) && body.carried_words(ps, xs);
+    let p1 = Bool::and_true_parts(header_avoids_ok(fs, ps), with_forced_ids(ids, check), ok);
+    let both: (check(ids) = True) = trans(sym(with_forced_ids_eq(ids, check)), p1.right);
+    let p2 = Bool::and_true_parts(body.preserves_words(ids), body.carried_words(ps, ids), both);
+    header_each_of_all(fs, ps, body, Nil, p1.left, p2.left, p2.right)
 }
 
 theorem carried_param_eq(ps: List<Typed>, body: Body, blocks: Blocks, calls: Calls(), n, id: Nat,
@@ -3740,11 +4123,11 @@ theorem header_carried_step(fs: List<HeaderFact>, ps: List<Typed>, body: Body, b
     t: Turn, turn: body.turn(z.locals.words) = Some(t), again: t.again = True,
     state: List<Value>, read: read_values(t.ids, z.locals) = Some(state),
     l: Locals, bound: pass_locals(ps, state) = Some(l)):
-    header_carried_ok(fs, ps, body) = True → NodesHold(a.locals.words, header_equations(fs)) → NodesHold(l.words, header_equations(fs)) {
+    header_each_carried_ok(fs, ps, body) = True → NodesHold(a.locals.words, header_equations(fs)) → NodesHold(l.words, header_equations(fs)) {
     match fs {
         Nil => λ _ _ => trivial,
         Cons(f, rest) => λ ok held => {
-            let okp = Bool::and_true_parts(f.carried_ok(ps, body), header_carried_ok(rest, ps, body), ok);
+            let okp = Bool::and_true_parts(f.carried_ok(ps, body), header_each_carried_ok(rest, ps, body), ok);
             let hp = nodes_hold_append_parts(a.locals.words, f.equations(), header_equations(rest), held);
             nodes_hold_append(l.words, f.equations(), header_equations(rest),
                 f.carried_step(ps, body, blocks, calls, n, a, z, ran, t, turn, again, state, read, l, bound, okp.left, hp.left),
@@ -3759,7 +4142,8 @@ theorem header_carried_sound(fs: List<HeaderFact>, k: Known, inputs, ps: List<Ty
     let h = Bool::and_true_parts(header_sent(fs, ps, inputs, k), header_carried_ok(fs, ps, body), ok);
     ⟨λ _ held => ⟨held, trivial⟩, ⟨λ a held state read l bound => header_sent_sound(fs, ps, inputs, k, a, held, state, read, l, bound, h.left),
      λ n a z held ran t turn state read again l bound =>
-        header_carried_step(fs, ps, body, blocks, calls, n, a, z, ran, t, turn, again, state, read, l, bound, h.right, held)⟩⟩
+        header_carried_step(fs, ps, body, blocks, calls, n, a, z, ran, t, turn, again, state, read, l, bound,
+            header_carried_ok_to_each(fs, ps, body, h.right), held)⟩⟩
 }
 
 fn header_inductive_at(fs: List<HeaderFact>, k: Known, inputs, ps: List<Typed>, body: Body) → Bool {
@@ -3911,19 +4295,20 @@ fn conjecture_below_all(facts: List<Node>, p_id, p_u: Nat, nz_carried: List<Pair
     }
 }
 
-fn conjecture_carried(k: Known, carried, nz_carried: List<Pair<Nat, Nat>>, has_shr: Bool, rest: List<Pair<Nat, Nat>>, next_id: Nat) → Pair<List<HeaderFact>, Nat> {
+fn conjecture_carried(k: Known, carried, nz_carried: List<Pair<Nat, Nat>>, has_shr: Bool, seen_eq: List<Nat>, rest: List<Pair<Nat, Nat>>, next_id: Nat) → Pair<List<HeaderFact>, Nat> {
     match rest {
         Nil => Pair(Nil, next_id),
         Cons(p, tail) => {
             let p_id = p.fst;
             let p_u = p.snd;
-            let eqs = conjecture_eq_tail(p_id, p_u, tail);
+            let eqs = match nat_mem(seen_eq, p_u) { True => Nil, False => conjecture_eq_tail(p_id, p_u, tail) };
+            let next_seen = match eqs { Nil => seen_eq, Cons(_, _) => Cons(p_u, seen_eq) };
             let shrs = match has_shr { True => conjecture_shr_all(k.facts, p_id, p_u, carried), False => Nil };
             let const_f: List<HeaderFact> = match const_of(k.facts, p_u) {
                 Some(c) => match c.width.same(64) { True => [HConst(p_id, c.value)], False => Nil },
                 None => Nil,
             };
-            let more = conjecture_carried(k, carried, nz_carried, has_shr, tail, next_id);
+            let more = conjecture_carried(k, carried, nz_carried, has_shr, next_seen, tail, next_id);
             Pair(eqs ++ (shrs ++ (const_f ++ more.fst)), more.snd)
         },
     }
@@ -3997,46 +4382,180 @@ fn conjecture_eqs_all(origs: List<Pair<Nat, Nat>>) → List<HeaderFact> {
     }
 }
 
-fn conjecture_header(k: Known, inputs, ps: List<Typed>, body: Body) → List<HeaderFact> {
-    let origs = param_origins(k, ps, inputs, ps);
-    let carried = origs.filter(λ (p: Pair<Nat, Nat>) => body.carried(ps, p.fst));
-    let has_shr = facts_has_shr(k.facts);
-    let has_zb = facts_has_zero_bit(k.facts);
-    let nz_carried = match has_zb {
-        True => dedup_origins(carried.filter(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd)), Nil),
+fn instrs_has_bitand(xs: List<Instr>) → Bool {
+    match xs {
+        Nil => False,
+        Cons(i, rest) => (match i { Compute(BitAnd(_, _, _, _)) => True, _ => False }) || instrs_has_bitand(rest),
+    }
+}
+
+fn Body::has_bitand(self b: Body) → Bool {
+    match b {
+        Leaf(xs) => instrs_has_bitand(xs),
+        Seq(a, c) => a.has_bitand() || c.has_bitand(),
+        Branch(_, y, n) => y.has_bitand() || n.has_bitand(),
+        Loop(_, _, inner, _) => inner.has_bitand(),
+        _ => False,
+    }
+}
+
+fn instrs_has_shl(xs: List<Instr>) → Bool {
+    match xs {
+        Nil => False,
+        Cons(i, rest) => (match i { Compute(ShiftLeft(_, _, _, _)) => True, _ => False }) || instrs_has_shl(rest),
+    }
+}
+
+fn Body::has_shl(self b: Body) → Bool {
+    match b {
+        Leaf(xs) => instrs_has_shl(xs),
+        Seq(a, c) => a.has_shl() || c.has_shl(),
+        Branch(_, y, n) => y.has_shl() || n.has_shl(),
+        Loop(_, _, inner, _) => inner.has_shl(),
+        _ => False,
+    }
+}
+
+fn Body::small_for_ends(self b: Body, limit: Nat) → Option<Nat> {
+    match b {
+        Seq(a, c) => a.small_for_ends(limit).and_then(λ rem => c.small_for_ends(rem)),
+        Branch(_, y, n) => match limit {
+            Zero => None,
+            Succ(rem) => y.small_for_ends(rem).and_then(λ r2 => n.small_for_ends(r2)),
+        },
+        _ => Some(limit),
+    }
+}
+
+fn origin_interesting(facts: List<Node>, origs: List<Pair<Nat, Nat>>, has_shr, has_nz: Bool, p: Pair<Nat, Nat>) → Bool {
+    origs.any_bit(λ (q: Pair<Nat, Nat>) => !q.fst.same(p.fst) && q.snd.same(p.snd))
+        || const_of(facts, p.snd).is_some()
+        || (has_shr && origs.any_bit(λ (q: Pair<Nat, Nat>) => !q.fst.same(p.fst) && (find_shr_in(facts, p.snd, q.snd).is_some() || find_shr_in(facts, q.snd, p.snd).is_some())))
+        || (has_nz && has_nonzero_fact(facts, p.snd))
+}
+
+fn Body::carried_filter(self b: Body, ps: List<Typed>, acc: List<Pair<Nat, Nat>>) → List<Pair<Nat, Nat>> {
+    match acc {
+        Nil => Nil,
+        Cons(_, _) => match b {
+            Seq(_, rest) => rest.carried_filter(ps, acc),
+            Branch(_, yes, no) => no.carried_filter(ps, yes.carried_filter(ps, acc)),
+            Again(next) => acc.filter(λ (p: Pair<Nat, Nat>) => match source_of(ps, next, p.fst, None) { None => False, Some(x) => x.same(p.fst) }),
+            _ => acc,
+        },
+    }
+}
+
+fn conjecture_header_with(k: Known, inputs, ps: List<Typed>, body: Body, origs: List<Pair<Nat, Nat>>, has_shr, has_nz: Bool) → List<HeaderFact> {
+    let relevant = origs.filter(λ (p: Pair<Nat, Nat>) => origin_interesting(k.facts, origs, has_shr, has_nz, p));
+    let carried = body.carried_filter(ps, relevant);
+    let nz_carried = match has_nz {
+        True => dedup_origins(carried.filter(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd)), Nil).take(2),
         False => Nil,
     };
-    let fresh = (max_typed_id(ps)).max(body.max_id()) + 1;
-    let p1 = conjecture_carried(k, carried, nz_carried, has_shr, carried, fresh);
-    let p2 = conjecture_nz_list(nz_carried, p1.snd);
-    let p3 = conjecture_belows(k.facts, carried, nz_carried, p2.snd);
-    let base = p1.fst ++ (p2.fst ++ p3.fst);
-    let cands = (match base { Nil => conjecture_eqs_all(origs) ++ conjecture_tested(k.facts, origs), Cons(_, _) => base }).take(6);
-    let entered = cands.filter(λ (f: HeaderFact) => f.sent(ps, inputs, k));
-    match entered {
+    let p1 = conjecture_carried(k, carried, nz_carried, has_shr, Nil, carried, 0);
+    let nz_and_below = match nz_carried {
         Nil => Nil,
-        Cons(_, _) => match header_carried_ok(entered, ps, body) {
-            True => entered,
-            False => {
-                let r1 = body.filter_at_ends(Known(header_equations(entered), None), ps, entered);
-                match r1.len().same(entered.len()) {
-                    True => r1,
-                    False => body.filter_at_ends(Known(header_equations(r1), None), ps, r1),
+        Cons(_, _) => {
+            let fresh = (max_typed_id(ps)).max(body.max_id()) + 1;
+            let p2 = conjecture_nz_list(nz_carried, fresh);
+            let p3 = conjecture_belows(k.facts, carried, nz_carried, p2.snd);
+            p2.fst ++ p3.fst
+        },
+    };
+    let base = p1.fst ++ nz_and_below;
+    match base {
+        Cons(_, _) => base.take(6),
+        Nil => match body.small_for_ends(6).is_some() {
+            False => Nil,
+            True => {
+                let cands = (conjecture_eqs_all(relevant.filter(λ (p: Pair<Nat, Nat>) => body.preserves_word(p.fst))) ++ conjecture_tested(k.facts, relevant)).take(6);
+                let entered = cands.filter(λ (f: HeaderFact) => f.sent(ps, inputs, k));
+                match entered {
+                    Nil => Nil,
+                    Cons(_, _) => {
+                        let r1 = body.filter_at_ends(Known(header_equations(entered), None), ps, entered);
+                        match r1.len().same(entered.len()) {
+                            True => r1,
+                            False => body.filter_at_ends(Known(header_equations(r1), None), ps, r1),
+                        }
+                    },
                 }
             },
         },
     }
 }
 
-fn Known::header(self k: Known, inputs, ps: List<Typed>, body: Body) → Known {
-    let fs = conjecture_header(k, inputs, ps, body);
+fn conjecture_header(k: Known, inputs, ps: List<Typed>, body: Body) → List<HeaderFact> {
+    let origs = param_origins(k, ps, inputs, ps);
+    match facts_has_shr(k.facts) && body.has_shl() {
+        True => match facts_has_zero_bit(k.facts) && (origs.any_bit(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd)) && body.has_bitand()) {
+            True => conjecture_header_with(k, inputs, ps, body, origs, True, True),
+            False => conjecture_header_with(k, inputs, ps, body, origs, True, False),
+        },
+        False => match facts_has_zero_bit(k.facts) && (origs.any_bit(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd)) && body.has_bitand()) {
+            True => conjecture_header_with(k, inputs, ps, body, origs, False, True),
+            False => conjecture_header_with(k, inputs, ps, body, origs, False, False),
+        },
+    }
+}
+
+fn with_forced_facts(fs: List<HeaderFact>, k: List<HeaderFact> → Known) → Known {
+    match fs {
+        Nil => k(Nil),
+        Cons(a, r1) => match r1 {
+            Nil => k([a]),
+            Cons(b, r2) => match r2 {
+                Nil => k([a, b]),
+                Cons(c, r3) => match r3 {
+                    Nil => k([a, b, c]),
+                    Cons(d, r4) => match r4 {
+                        Nil => k([a, b, c, d]),
+                        Cons(e, r5) => match r5 {
+                            Nil => k([a, b, c, d, e]),
+                            Cons(f, r6) => k(Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Cons(f, r6))))))),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem with_forced_facts_eq(fs: List<HeaderFact>, k: List<HeaderFact> → Known): with_forced_facts(fs, k) = k(fs) {
+    match fs {
+        Nil => refl,
+        Cons(_, r1) => match r1 {
+            Nil => refl,
+            Cons(_, r2) => match r2 {
+                Nil => refl,
+                Cons(_, r3) => match r3 {
+                    Nil => refl,
+                    Cons(_, r4) => match r4 {
+                        Nil => refl,
+                        Cons(_, r5) => match r5 {
+                            Nil => refl,
+                            Cons(_, _) => refl,
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn header_use(k: Known, inputs, ps: List<Typed>, body: Body, fs: List<HeaderFact>) → Known {
     match fs {
         Nil => Known::none(),
-        Cons(_, _) => match header_inductive_at(fs, k, inputs, ps, body) {
-            True => Known(header_equations(fs), None),
+        Cons(f, rest) => match header_inductive_at(Cons(f, rest), k, inputs, ps, body) {
+            True => Known(header_equations(Cons(f, rest)), None),
             False => Known::none(),
         },
     }
+}
+
+fn Known::header(self k: Known, inputs, ps: List<Typed>, body: Body) → Known {
+    with_forced_facts(conjecture_header(k, inputs, ps, body), λ (fs: List<HeaderFact>) => header_use(k, inputs, ps, body, fs))
 }
 
 theorem Known::header_sound(self k: Known, inputs, ps: List<Typed>, body: Body, blocks: Blocks, calls: Calls()):
@@ -4044,24 +4563,21 @@ theorem Known::header_sound(self k: Known, inputs, ps: List<Typed>, body: Body, 
     let empty: k.Invariant(inputs, ps, body, blocks, calls, Known::none()) =
         ⟨λ c _ => Known::none_holds(c), ⟨λ _ _ _ _ _ _ => trivial, λ _ _ _ _ _ _ _ _ _ _ _ _ => trivial⟩⟩;
     let fs = conjecture_header(k, inputs, ps, body);
-    match fs as λ xs => k.Invariant(inputs, ps, body, blocks, calls, match xs {
-        Nil => Known::none(),
-        Cons(_, _) => match header_inductive_at(xs, k, inputs, ps, body) {
-            True => Known(header_equations(xs), None),
-            False => Known::none(),
-        },
-    }) {
-        Nil => empty,
-        Cons(f, rest) => (match header_inductive_at(Cons(f, rest), k, inputs, ps, body) as λ v =>
-                header_inductive_at(Cons(f, rest), k, inputs, ps, body) = v →
-                k.Invariant(inputs, ps, body, blocks, calls, match v {
-                    True => Known(header_equations(Cons(f, rest)), None),
-                    False => Known::none(),
-                }) {
-            True => λ ok => header_inductive_sound(Cons(f, rest), k, inputs, ps, body, blocks, calls, ok),
-            False => λ _ => empty,
-        })(refl),
-    }
+    let step: k.Invariant(inputs, ps, body, blocks, calls, header_use(k, inputs, ps, body, fs)) =
+        match fs as λ xs => k.Invariant(inputs, ps, body, blocks, calls, header_use(k, inputs, ps, body, xs)) {
+            Nil => empty,
+            Cons(f, rest) => (match header_inductive_at(Cons(f, rest), k, inputs, ps, body) as λ v =>
+                    header_inductive_at(Cons(f, rest), k, inputs, ps, body) = v →
+                    k.Invariant(inputs, ps, body, blocks, calls, match v {
+                        True => Known(header_equations(Cons(f, rest)), None),
+                        False => Known::none(),
+                    }) {
+                True => λ ok => header_inductive_sound(Cons(f, rest), k, inputs, ps, body, blocks, calls, ok),
+                False => λ _ => empty,
+            })(refl),
+        };
+    j(sym(with_forced_facts_eq(fs, λ (xs: List<HeaderFact>) => header_use(k, inputs, ps, body, xs))),
+        λ h _ => k.Invariant(inputs, ps, body, blocks, calls, h), step)
 }
 
 // ---------------------------------------------------------------------------
@@ -4513,6 +5029,104 @@ theorem replay_from_sound(entry: Known, table: List<Rule>, r: Routine, plan: Rou
 }
 
 fn replay_routine(table: List<Rule>, r: Routine, plan: RoutinePlan) → Option<Routine> { replay_from(Known::none(), table, r, plan) }
+
+record BodyLeaves { body: Body, leaves: List<List<Edit>> }
+
+fn shaped_bl(s: Shaped) → BodyLeaves { BodyLeaves(s.body, s.leaves) }
+
+theorem replay_seq_bl_of(table: List<Rule>, live: Live, known: Known, first, rest: Body, leaves: List<List<Edit>>,
+    b1, b2: Body, l1, l2: List<List<Edit>>, k1: Known,
+    h1: replay_body(table, live, known, first, leaves) = Some(Shaped(b1, l1, k1)),
+    h2: replay_body(table, live, k1, rest, l1).map(shaped_bl) = Some(BodyLeaves(b2, l2))):
+    replay_body(table, live, known, Seq(first, rest), leaves).map(shaped_bl) = Some(BodyLeaves(Seq(b1, b2), l2)) {
+    let x = map_some_parts(replay_body(table, live, k1, rest, l1), shaped_bl, BodyLeaves(b2, l2), h2);
+    let eb: (x.witness.body = b2) = cong_fn(λ (u: BodyLeaves) => u.body, x.proof.right);
+    let el: (x.witness.leaves = l2) = cong_fn(λ (u: BodyLeaves) => u.leaves, x.proof.right);
+    j(sym(h1), λ o _ => (o.and_then(λ (a: Shaped) => replay_body(table, live, a.known, rest, a.leaves).map(λ (y: Shaped) => Shaped(Seq(a.body, y.body), y.leaves, y.known)))).map(shaped_bl) = Some(BodyLeaves(Seq(b1, b2), l2)),
+        j(sym(x.proof.left), λ o2 _ => (o2.map(λ (y: Shaped) => Shaped(Seq(b1, y.body), y.leaves, y.known))).map(shaped_bl) = Some(BodyLeaves(Seq(b1, b2), l2)),
+            j(sym(eb), λ ub _ => Some(BodyLeaves(Seq(b1, ub), x.witness.leaves)) = Some(BodyLeaves(Seq(b1, b2), l2)),
+                cong_fn(λ (ul: List<List<Edit>>) => Some(BodyLeaves(Seq(b1, b2), ul)), el))))
+}
+
+theorem replay_branch_bl_of(table: List<Rule>, live: Live, known: Known, cond: Nat, yes, no: Body, leaves: List<List<Edit>>,
+    by, bn: Body, l1, l2: List<List<Edit>>,
+    np: is_prune(next_edits(leaves)) = False,
+    lv: live.has(1, cond) = True,
+    hy: replay_body(table, live, known.when(cond, True), yes, leaves).map(shaped_bl) = Some(BodyLeaves(by, l1)),
+    hn: replay_body(table, live, known.when(cond, False), no, l1).map(shaped_bl) = Some(BodyLeaves(bn, l2))):
+    replay_body(table, live, known, Branch(cond, yes, no), leaves).map(shaped_bl) = Some(BodyLeaves(Branch(cond, by, bn), l2)) {
+    let xy = map_some_parts(replay_body(table, live, known.when(cond, True), yes, leaves), shaped_bl, BodyLeaves(by, l1), hy);
+    let eby: (xy.witness.body = by) = cong_fn(λ (u: BodyLeaves) => u.body, xy.proof.right);
+    let el1: (xy.witness.leaves = l1) = cong_fn(λ (u: BodyLeaves) => u.leaves, xy.proof.right);
+    let hn2: (replay_body(table, live, known.when(cond, False), no, xy.witness.leaves).map(shaped_bl) = Some(BodyLeaves(bn, l2))) =
+        j(sym(el1), λ ll _ => replay_body(table, live, known.when(cond, False), no, ll).map(shaped_bl) = Some(BodyLeaves(bn, l2)), hn);
+    let xn = map_some_parts(replay_body(table, live, known.when(cond, False), no, xy.witness.leaves), shaped_bl, BodyLeaves(bn, l2), hn2);
+    let ebn: (xn.witness.body = bn) = cong_fn(λ (u: BodyLeaves) => u.body, xn.proof.right);
+    let el2: (xn.witness.leaves = l2) = cong_fn(λ (u: BodyLeaves) => u.leaves, xn.proof.right);
+    j(sym(np), λ p _ => (match p {
+            True => match yes.has_turns() || no.has_turns() {
+                True => None,
+                False => known.selected(table, cond, prune_reason(leaves)).and_then(λ (taken: Bool) => match taken {
+                    True => replay_body(table, live, known, yes, rest_edits(leaves)),
+                    False => replay_body(table, live, known, no, rest_edits(leaves)),
+                }),
+            },
+            False => live.has(1, cond).then(replay_body(table, live, known.when(cond, True), yes, leaves).and_then(λ (s: Shaped) =>
+                replay_body(table, live, known.when(cond, False), no, s.leaves).map(λ (t: Shaped) =>
+                    Shaped(Branch(cond, s.body, t.body), t.leaves, s.known.meet(t.known))))),
+        }).map(shaped_bl) = Some(BodyLeaves(Branch(cond, by, bn), l2)),
+        j(sym(lv), λ b _ => (b.then(replay_body(table, live, known.when(cond, True), yes, leaves).and_then(λ (s: Shaped) =>
+                replay_body(table, live, known.when(cond, False), no, s.leaves).map(λ (t: Shaped) =>
+                    Shaped(Branch(cond, s.body, t.body), t.leaves, s.known.meet(t.known)))))).map(shaped_bl) = Some(BodyLeaves(Branch(cond, by, bn), l2)),
+            j(sym(xy.proof.left), λ o1 _ => (o1.and_then(λ (s: Shaped) =>
+                replay_body(table, live, known.when(cond, False), no, s.leaves).map(λ (t: Shaped) =>
+                    Shaped(Branch(cond, s.body, t.body), t.leaves, s.known.meet(t.known))))).map(shaped_bl) = Some(BodyLeaves(Branch(cond, by, bn), l2)),
+                j(sym(xn.proof.left), λ o2 _ => (o2.map(λ (t: Shaped) =>
+                    Shaped(Branch(cond, xy.witness.body, t.body), t.leaves, xy.witness.known.meet(t.known)))).map(shaped_bl) = Some(BodyLeaves(Branch(cond, by, bn), l2)),
+                    j(sym(eby), λ uy _ => Some(BodyLeaves(Branch(cond, uy, xn.witness.body), xn.witness.leaves)) = Some(BodyLeaves(Branch(cond, by, bn), l2)),
+                        j(sym(ebn), λ un _ => Some(BodyLeaves(Branch(cond, by, un), xn.witness.leaves)) = Some(BodyLeaves(Branch(cond, by, bn), l2)),
+                            cong_fn(λ (ul: List<List<Edit>>) => Some(BodyLeaves(Branch(cond, by, bn), ul)), el2)))))))
+}
+
+theorem replay_loop_of(table: List<Rule>, live: Live, known: Known, ins, ps: List<Typed>, inner: Body, outs: List<Typed>, leaves: List<List<Edit>>,
+    hdr: Known, b_inner: Body, l1: List<List<Edit>>, out_k: Known,
+    cov: (live.covers(word_views(ins)) && live.covers(inner.turn_views())) = True,
+    hhdr: known.header(ins, ps, inner) = hdr,
+    h: replay_body(table, live, hdr, inner, leaves).map(shaped_bl) = Some(BodyLeaves(b_inner, l1)),
+    hout: known.returned(outs) = out_k):
+    replay_body(table, live, known, Loop(ins, ps, inner, outs), leaves) = Some(Shaped(Loop(ins, ps, b_inner, outs), l1, out_k)) {
+    let h0: (replay_body(table, live, known.header(ins, ps, inner), inner, leaves).map(shaped_bl) = Some(BodyLeaves(b_inner, l1))) =
+        j(sym(hhdr), λ hk _ => replay_body(table, live, hk, inner, leaves).map(shaped_bl) = Some(BodyLeaves(b_inner, l1)), h);
+    let x = map_some_parts(replay_body(table, live, known.header(ins, ps, inner), inner, leaves), shaped_bl, BodyLeaves(b_inner, l1), h0);
+    let eb: (x.witness.body = b_inner) = cong_fn(λ (u: BodyLeaves) => u.body, x.proof.right);
+    let el: (x.witness.leaves = l1) = cong_fn(λ (u: BodyLeaves) => u.leaves, x.proof.right);
+    j(sym(cov), λ c _ => c.then(replay_body(table, live, known.header(ins, ps, inner), inner, leaves).map(λ (s: Shaped) => Shaped(Loop(ins, ps, s.body, outs), s.leaves, known.returned(outs)))) = Some(Shaped(Loop(ins, ps, b_inner, outs), l1, out_k)),
+        j(sym(x.proof.left), λ o _ => o.map(λ (s: Shaped) => Shaped(Loop(ins, ps, s.body, outs), s.leaves, known.returned(outs))) = Some(Shaped(Loop(ins, ps, b_inner, outs), l1, out_k)),
+            j(sym(eb), λ ub _ => Some(Shaped(Loop(ins, ps, ub, outs), x.witness.leaves, known.returned(outs))) = Some(Shaped(Loop(ins, ps, b_inner, outs), l1, out_k)),
+                j(sym(el), λ ul _ => Some(Shaped(Loop(ins, ps, b_inner, outs), ul, known.returned(outs))) = Some(Shaped(Loop(ins, ps, b_inner, outs), l1, out_k)),
+                    cong_fn(λ (uk: Known) => Some(Shaped(Loop(ins, ps, b_inner, outs), l1, uk)), hout)))))
+}
+
+theorem replay_loop_bl_of(table: List<Rule>, live: Live, known: Known, ins, ps: List<Typed>, inner: Body, outs: List<Typed>, leaves: List<List<Edit>>,
+    hdr: Known, b_inner: Body, l1: List<List<Edit>>,
+    cov: (live.covers(word_views(ins)) && live.covers(inner.turn_views())) = True,
+    hhdr: known.header(ins, ps, inner) = hdr,
+    h: replay_body(table, live, hdr, inner, leaves).map(shaped_bl) = Some(BodyLeaves(b_inner, l1))):
+    replay_body(table, live, known, Loop(ins, ps, inner, outs), leaves).map(shaped_bl) = Some(BodyLeaves(Loop(ins, ps, b_inner, outs), l1)) {
+    cong_fn(λ (o: Option<Shaped>) => o.map(shaped_bl),
+        replay_loop_of(table, live, known, ins, ps, inner, outs, leaves, hdr, b_inner, l1, known.returned(outs), cov, hhdr, h, refl))
+}
+
+theorem replay_routine_bl_of(table: List<Rule>, r: Routine, plan: RoutinePlan, body: Body, leaves: List<List<Edit>>,
+    cov: plan.live.covers(word_views(r.results)) = True,
+    h: replay_body(table, plan.live, Known::none(), r.body, plan.leaves).map(shaped_bl) = Some(BodyLeaves(body, leaves))):
+    replay_routine(table, r, plan) = Some(Routine(r.parameters, body, r.results)) {
+    let x = map_some_parts(replay_body(table, plan.live, Known::none(), r.body, plan.leaves), shaped_bl, BodyLeaves(body, leaves), h);
+    let eb: (x.witness.body = body) = cong_fn(λ (u: BodyLeaves) => u.body, x.proof.right);
+    j(sym(cov), λ b _ => b.then(replay_body(table, plan.live, Known::none(), r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results))) = Some(Routine(r.parameters, body, r.results)),
+        j(sym(x.proof.left), λ o _ => o.map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) = Some(Routine(r.parameters, body, r.results)),
+            cong_fn(λ (u: Body) => Some(Routine(r.parameters, u, r.results)), eb)))
+}
 
 theorem replay_routine_sound(table: List<Rule>, r: Routine, plan: RoutinePlan, new: Routine, h: replay_routine(table, r, plan) = Some(new)): r.Sim(new) {
     let ⟨body, post, e, read, sim⟩ = replay_from_sound(Known::none(), table, r, plan, new, h);

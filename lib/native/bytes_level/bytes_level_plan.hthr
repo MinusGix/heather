@@ -1507,7 +1507,7 @@ fn top_backward(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, co
 }
 
 fn top_arms(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k: Reads(), pool: List<Gpr>, try_back: Bool) → TopArms {
-    shared<TopArms, TopArms>(top_forward(cx, yes, no, st, condition, k, pool), λ (f: TopArms) => match f.lossless || !try_back {
+    shared<TopArms, TopArms>(top_forward(cx, yes, no, st, condition, k, pool), λ (f: TopArms) => match f.lossless || (!try_back && f.top.is_some()) {
         True => f,
         False => shared<TopArms, TopArms>(top_backward(cx, yes, no, st, condition, k, pool), λ (b: TopArms) =>
             match b.lossless || f.top.is_none() { True => b, False => f }),
@@ -1717,7 +1717,7 @@ record LoopPlanned { top: Top, used_saves: Nat }
 fn plan_loop_at_used(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
     k: Reads(), ps: Nat, spill_inner: Bool) → Option<LoopPlanned> {
     let ins = typed_ids(inputs);
-    let live = reads_forget(k, cx.pinned);
+    let live = k;
     let kept_avail = kept_pool(cx.saves).drop(ps);
     let clobbered = plan_pool() ++ kept_pool(ps);
     match ready.park_loop_live(cx.saves, ps, ins, cx.pinned, clobbered, kept_avail, live, cx.store_bases, cx.park_eager) {
@@ -1764,7 +1764,7 @@ fn top_loop_smart(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inp
     shared<List<Nat>, Option<Top>>(typed_ids(inputs), λ (ins: List<Nat>) => match st.reload_all(cx, ins, ins, plan_after(k, ins), Nil) {
         None => None,
         Some(ready) => {
-            let live = reads_forget(k, cx.pinned);
+            let live = k;
             let try_reg: Option<LoopPlanned> = match inner.branch_count().leb(6) {
                 True => plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, cx.saves, False),
                 False => None,

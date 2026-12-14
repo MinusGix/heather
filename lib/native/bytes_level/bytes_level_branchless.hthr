@@ -208,10 +208,59 @@ theorem branch_select_same(cond: Nat, yes, no: Body): SamePass(Branch(cond, yes,
     }
 }
 
+fn starts_update(xs: List<Instr>) → Bool {
+    match xs {
+        Cons(Compute(ShiftLeft(_, _, _, _)), Cons(Offset(_, _, _), Cons(Load(_, _, _, _),
+            Cons(Compute(Move(_, _, _)), Cons(Compute(BitOr(_, _, _, _)), Cons(Compute(Move(_, _, _)),
+            Cons(Offset(_, _, _), Cons(Store(_, _, _, _), _)))))))) => True,
+        _ => False,
+    }
+}
+
+fn body_starts_update(b: Body) → Bool {
+    match b {
+        Leaf(xs) => starts_update(xs),
+        Seq(first, _) => body_starts_update(first),
+        _ => False,
+    }
+}
+
+fn body_nonempty_leaf(b: Body) → Bool {
+    match b {
+        Leaf(Cons(_, _)) => True,
+        _ => False,
+    }
+}
+
+fn seq_join_safe(a, b: Body) → Body {
+    match body_nonempty_leaf(a) && body_starts_update(b) {
+        True => Seq(a, b),
+        False => seq_join(a, b),
+    }
+}
+
+theorem seq_join_safe_run(a, b: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config):
+    seq_join_safe(a, b).run(blocks, calls, fuel, c) = Seq(a, b).run(blocks, calls, fuel, c) {
+    match body_nonempty_leaf(a) && body_starts_update(b) as λ keep =>
+        (match keep { True => Seq(a, b), False => seq_join(a, b) }).run(blocks, calls, fuel, c) = Seq(a, b).run(blocks, calls, fuel, c) {
+        True => refl,
+        False => seq_join_run(a, b, blocks, calls, fuel, c),
+    }
+}
+
+theorem seq_join_safe_turn(a, b: Body, w: Valuation()):
+    seq_join_safe(a, b).turn(w) = Seq(a, b).turn(w) {
+    match body_nonempty_leaf(a) && body_starts_update(b) as λ keep =>
+        (match keep { True => Seq(a, b), False => seq_join(a, b) }).turn(w) = Seq(a, b).turn(w) {
+        True => refl,
+        False => seq_join_turn(a, b, w),
+    }
+}
+
 fn Body::branchless(self body: Body) → Body {
     match body {
         Leaf(instrs) => Leaf(instrs),
-        Seq(first, rest) => seq_join(first.branchless(), rest.branchless()),
+        Seq(first, rest) => seq_join_safe(first.branchless(), rest.branchless()),
         Branch(condition, yes, no) => branch_select(condition, yes.branchless(), no.branchless()),
         Call(callee, arguments, results) => Call(callee, arguments, results),
         Loop(inputs, parameters, inner, outputs) => Loop(inputs, parameters, inner.branchless(), outputs),
@@ -255,14 +304,14 @@ theorem Body::branchless_same(self body: Body): SamePass(body, body.branchless()
             let sr = rest.branchless_same();
             SamePass(
                 λ blocks calls fuel c => trans(
-                    seq_join_run(first.branchless(), rest.branchless(), blocks, calls, fuel, c),
+                    seq_join_safe_run(first.branchless(), rest.branchless(), blocks, calls, fuel, c),
                     trans(
                         cong_fn(λ (r: Ran<Config>) => r.then(λ (m: Config) => rest.branchless().run(blocks, calls, fuel, m)), sf.runs(blocks, calls, fuel, c)),
                         Ran::then_cong(first.run(blocks, calls, fuel, c),
                             λ (m: Config) => rest.branchless().run(blocks, calls, fuel, m),
                             λ (m: Config) => rest.run(blocks, calls, fuel, m),
                             λ m => sr.runs(blocks, calls, fuel, m)))),
-                λ w => trans(seq_join_turn(first.branchless(), rest.branchless(), w), sr.turn(w)))
+                λ w => trans(seq_join_safe_turn(first.branchless(), rest.branchless(), w), sr.turn(w)))
         },
         Branch(condition, yes, no) => {
             let sy = yes.branchless_same();
