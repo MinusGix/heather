@@ -18,6 +18,7 @@
 import bool;
 import list;
 import bitvec;
+import bitvec_omega;
 import rt;
 import rt_file;
 

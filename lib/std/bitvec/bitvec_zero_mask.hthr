@@ -6,6 +6,7 @@
 // divisor or'd with the bit is never zero, and is the divisor wherever that
 // is not zero. The complement is the xor with all ones, as the guard's
 // nodes compute it.
+import logic;
 import bool;
 import nat;
 import bitvec;

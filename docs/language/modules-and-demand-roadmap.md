@@ -87,6 +87,16 @@ throwaway work.
 
 ---
 
+## Wave H — Wave-Parallel Cyclic CLI, Demand-Cached LSP, Faithful `--review --cache` & Remaining Library Sweep *(done, 2026-12-14)*
+
+| # | Item | Goal & Results | Tracking / Code | Status |
+|---|---|---|---|---|
+| **H1** | **Wave-parallel cyclic SCC scheduler & faithful `--review --cache` + cyclic `explain-import`** | Added O(1) `Send + Sync` `Elaborator::fork_world` / `ParallelWorldFork` (`lib.rs`) and `Elaborator::replay_scc_from_prefix` (`decl_record.rs`), replaced the duplicated serial cyclic SCC loops in `crates/cli/src/{main,daemon}.rs` with one shared critical-path wave-parallel DAG scheduler (`run_cyclic_sccs` in `semantic.rs`), cutting release cold `lib/std/std.hthr` from **107.99 → 45.27 s (2.39×)** at `HEATHER_MODULE_WORKERS=4`. Wired per-module `ImportUsage` finalization + Stage 3 `import_usage` merging into `elab_cyclic_modules_pass` / `commit_cyclic_outcomes`, skipped exact `.hscc` hit/save under `--review` (so `heather check --review --cache` always lints targets fresh over replayed upstream `DeclRecord`s), tracked discharge-default tactic imports (`defaults.rs::record_discharge_default_imports`), and upgraded `crates/cli/src/explain_import.rs` to support cyclic closures + `HEATHER_CACHE_DIR` demand replay. | `crates/elab/src/{lib,decl_record,module_pass,parallel_theorems,import_usage,defaults}.rs`, `crates/cli/src/{semantic,main,daemon,explain_import}.rs`, `crates/cli/tests/unified_demand_cache.rs` | Done |
+| **H2** | **Demand-first `DeclRecordCache` & cyclic closures inside `crates/lsp`** | Added read-only `DeclRecordCache` + `VerdictStorePool` consumption and in-memory `DemandPrefix` reuse (`crates/lsp/src/demand.rs`), plus cyclic-safe closure loading (`load_cyclic_graph_with_overlays` + `elab_cyclic_modules_with_profiles` fallback + direct multi-module SCC target checking) in `crates/lsp/src/main.rs`, keeping `check_module_source` fresh on the active buffer (preserving `info` hover, `heather/goal`, `import_hover`, `LintFix` code actions, and `MemberCatalog` completions) while ensuring unsaved edits in other open buffers override on-disk cache. Verified with 27/27 tests (17 unit + 10 JSON-RPC protocol tests, 0 warnings). | `crates/lsp/Cargo.toml`, `crates/lsp/src/{demand,main}.rs`, `crates/lsp/tests/protocol.rs` | Done |
+| **H3** | **Remaining unused-import sweep (`lib/lang/ownership/` & `lib/c0/`)** | Swept and individually verified **125 / 152 modules** across `lib/lang/ownership/` (62 pruned, 343 dead import entries removed, 6 clean) and `lib/c0/` (50 pruned, 151 dead imports removed, 7 clean) = **112 files pruned, 494 dead import entries removed** (**247 total pruned modules across F1+G1+H3**, all formatted and verified against 24 umbrella roots + 10 ownership test suites + `scripts/lib-closures` exit 0). Also caught & fixed two pre-existing regressions surfaced by the sweep: restored `import logic;` in `lib/std/bitvec/bitvec_zero_mask.hthr` (merge interaction with `ce9a78406`) and `import bitvec_omega;` in `lib/native/runtime/bytes.hthr` (now protected by `record_discharge_default_imports`). (16 giant `k0_5_core_sound.hthr` + downstream files exceed the 120 CPU-s `--limits dev` rail.) | `lib/lang/ownership/**`, `lib/c0/**`, `lib/std/bitvec/bitvec_zero_mask.hthr`, `lib/native/runtime/bytes.hthr` | Done |
+
+---
+
 ## Dependency Graph
 
 ```text
@@ -112,4 +122,6 @@ Wave E (done):          [Mutual Unfolding Eqns]   [Class Parent / Feature Bounda
 Wave F (F1–F5 done):    [F1 Unused Sweep]  [F2 Stage 3 Retry]  [F3 Test Prefix Cache]  [F4 Expected-Type Members]  [F5 Tactic Cycle]  ──▶ [F6 Quiet-Window lib/ Migration]
                                                                             │
 Wave G (done):          [G1 Demand-First & Default Scope Fixes + 38-File Sweep]   [G2 LSP Quick-Fixes / Import Hover / Completions]   [G3 CLI Test Perf (std_facades 2.34×, kernel_workers 62×)]
+                                                                            │
+Wave H (done):          [H1 Wave-Parallel Cyclic CLI (2.39×) + Faithful --review --cache + Cyclic explain-import]   [H2 Demand-Cached & Cyclic LSP]   [H3 112-File ownership/c0 Sweep (247 total)]
 ```
