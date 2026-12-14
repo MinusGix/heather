@@ -2394,6 +2394,12 @@ pub(crate) struct Piece { pub back: usize, pub count: usize, pub start: usize }
 
 /// Pieces of whole items, about `size` bytes each, from the end.
 pub(crate) fn cut_pieces(lens: &[u64], size: usize) -> Vec<Piece> {
+    cut_pieces_capped(lens, size, usize::MAX)
+}
+
+/// Like `cut_pieces`, also capping items per piece so `asm_code_ending`'s
+/// carried `Nat::sub` chain stays shallow for pure-`K0` replay.
+pub(crate) fn cut_pieces_capped(lens: &[u64], size: usize, max_items: usize) -> Vec<Piece> {
     let mut at: usize = lens.iter().sum::<u64>() as usize;
     let mut back = 0;
     let mut pieces = Vec::new();
@@ -2402,7 +2408,7 @@ pub(crate) fn cut_pieces(lens: &[u64], size: usize) -> Vec<Piece> {
     for len in lens.iter().rev() {
         start -= *len as usize;
         items_in += 1;
-        if at - start >= size {
+        if at - start >= size || items_in >= max_items {
             pieces.push(Piece { back, count: items_in, start });
             back += items_in;
             items_in = 0;

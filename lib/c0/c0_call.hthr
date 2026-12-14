@@ -45,20 +45,12 @@ theorem add_sub_shift(p, end, d: Nat): (p + (end + d)) - end = p + d {
 
 theorem near_rel_forward(end, to, d: Nat, eq_to: end + d = to):
     near_rel(end, to) = BitVec::ofNat(d, n := 32) {
-    let p32 = Nat::pow(2, 32);
-    have sub_eq: ((p32 + to) - end = p32 + d) =
-        trans(cong_fn<Nat, Nat>(λ x => (p32 + x) - end, sym(eq_to)),
-            add_sub_shift(p32, end, d));
     trans(
-        cong_fn<Nat, BitVec(32)>(λ n => BitVec::ofNat(n, n := 32), sub_eq),
+        cong_fn<Nat, BitVec(32)>(λ x => BitVec::ofNat(x, n := 32).sub(BitVec::ofNat(end, n := 32)), sym(eq_to)),
         trans(
-            sym(BitVec::ofNat_add(32, p32, d)),
-            trans(
-                cong_fn<BitVec(32), BitVec(32)>(λ x => x.add(BitVec::ofNat(d, n := 32)),
-                    BitVec::ofNat_pow_two(32)),
-                trans(
-                    BitVec::ofNat_add(32, 0, d),
-                    cong_fn<Nat, BitVec(32)>(λ n => BitVec::ofNat(n, n := 32), Nat::add_left_zero(d))))))
+            cong_fn<BitVec(32), BitVec(32)>(λ x => x.sub(BitVec::ofNat(end, n := 32)),
+                trans(sym(BitVec::ofNat_add(32, end, d)), BitVec::add_comm(32, BitVec::ofNat(end, n := 32), BitVec::ofNat(d, n := 32)))),
+            BitVec::add_sub_cancel(32, BitVec::ofNat(d, n := 32), BitVec::ofNat(end, n := 32))))
 }
 
 theorem near_forward_small(from, to, d: Nat,

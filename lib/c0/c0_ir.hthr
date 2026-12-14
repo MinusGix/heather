@@ -190,12 +190,27 @@ theorem near_back_any(from, size, to: Nat,
                 j(pow_31_plus_31(), λ x _ => Nat::pow(2, 31) + d <= x, h1));
         Nat::le_of_add_le_add_r(d, Nat::pow(2, 31), m, h2)
     };
-    have arg_eq: ((Nat::pow(2, 32) + to) - end = m) =
-        trans(cong_fn<Nat, Nat>(λ x => (Nat::pow(2, 32) + to) - x, sym(eq_end)),
-            nat_sub_add_shift_left(Nat::pow(2, 32), to, d));
     let rel = near_rel(end, to);
     let bv = BitVec::ofNat(m, n := 32);
-    have rel_eq: (rel = bv) = cong_fn<Nat, BitVec(32)>(λ k => BitVec::ofNat(k, n := 32), arg_eq);
+    have to_eq: (BitVec::ofNat(to, n := 32) = bv.add(BitVec::ofNat(end, n := 32))) = {
+        have h1: (m + end = Nat::pow(2, 32) + to) =
+            trans(cong_fn<Nat, Nat>(λ x => m + x, sym(eq_end)),
+                trans(cong_fn<Nat, Nat>(λ x => m + x, Nat::add_comm(to, d)),
+                    trans(sym(Nat::add_assoc(m, d, to)),
+                        cong_fn<Nat, Nat>(λ x => x + to, m_plus_d))));
+        have h2: (bv.add(BitVec::ofNat(end, n := 32)) = BitVec::ofNat(Nat::pow(2, 32) + to, n := 32)) =
+            trans(BitVec::ofNat_add(32, m, end),
+                cong_fn<Nat, BitVec(32)>(λ k => BitVec::ofNat(k, n := 32), h1));
+        have h3: (BitVec::ofNat(Nat::pow(2, 32) + to, n := 32) = BitVec::ofNat(to, n := 32)) =
+            trans(sym(BitVec::ofNat_add(32, Nat::pow(2, 32), to)),
+                trans(cong_fn<BitVec(32), BitVec(32)>(λ x => x.add(BitVec::ofNat(to, n := 32)), BitVec::ofNat_pow_two(32)),
+                    trans(BitVec::ofNat_add(32, 0, to),
+                        cong_fn<Nat, BitVec(32)>(λ k => BitVec::ofNat(k, n := 32), Nat::add_left_zero(to)))));
+        sym(trans(h2, h3))
+    };
+    have rel_eq: (rel = bv) =
+        trans(cong_fn<BitVec(32), BitVec(32)>(λ x => x.sub(BitVec::ofNat(end, n := 32)), to_eq),
+            BitVec::add_sub_cancel(32, bv, BitVec::ofNat(end, n := 32)));
     have bv_toNat: (bv.toNat() = m) =
         trans(BitVec::toNat_ofNat_mod(32, m), Nat::mod_of_lt(m, Nat::pow(2, 32), m_lt32));
     have bv_ge31: (Nat::pow(2, 31) <= bv.toNat()) = j(sym(bv_toNat), λ k _ => Nat::pow(2, 31) <= k, m_ge31);
