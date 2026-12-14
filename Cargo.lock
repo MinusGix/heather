@@ -198,6 +198,7 @@ dependencies = [
 name = "heather-lsp"
 version = "0.0.1"
 dependencies = [
+ "heather-cache",
  "heather-cli",
  "heather-elab-lib",
  "heather-syntax",

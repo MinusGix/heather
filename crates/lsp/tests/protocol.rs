@@ -2,9 +2,16 @@
 //! `heather/goal` at positions in it, answered from the check's info tree
 //! (docs/elaborator/info-tree-design.md).
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 
+use heather_cache::decl_cache::{DeclRecordCache, PsiHashIndex};
+use heather_cache::module_image::ModuleCacheKey;
+use heather_cli::loader;
+use heather_elab::{Elaborator, LintProfile, ModuleDependencyIdentity};
 use serde_json::{Value, json};
 
 struct Client {
@@ -28,11 +35,21 @@ fn server() -> std::path::PathBuf {
 
 impl Client {
     fn start() -> Self {
-        let mut child = Command::new(server())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the server starts");
+        Self::start_with_cache(None)
+    }
+
+    fn start_with_cache(cache_dir: Option<&Path>) -> Self {
+        let mut cmd = Command::new(server());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+        match cache_dir {
+            Some(dir) => {
+                cmd.env(heather_cache::CACHE_DIR_ENV, dir);
+            }
+            None => {
+                cmd.env_remove(heather_cache::CACHE_DIR_ENV);
+            }
+        }
+        let mut child = cmd.spawn().expect("the server starts");
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
         Client { child, input, output, notifications: Default::default() }
@@ -535,6 +552,508 @@ fn via_dot(p: Point) -> Nat {
     let dot_arr = dot_items.as_array().expect("dot completion array");
     let dot_labels: Vec<&str> = dot_arr.iter().map(|i| i["label"].as_str().unwrap()).collect();
     assert_eq!(dot_labels, vec!["x", "y"], "{dot_arr:?}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn list_files_recursive(root: &Path) -> BTreeSet<PathBuf> {
+    let mut out = BTreeSet::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.insert(p);
+            }
+        }
+    }
+    out
+}
+
+fn warm_acyclic_decl_cache(cache_dir: &Path, modules: &[(&str, &str)]) {
+    std::fs::create_dir_all(cache_dir).unwrap();
+    let (verdict_cache, _) = heather_cache::Cache::open(cache_dir.to_path_buf());
+    let verdict_cache = Arc::new(verdict_cache);
+    let dcache = DeclRecordCache::new(cache_dir);
+    let mut elab = Elaborator::with_prelude().unwrap();
+    elab.set_kernel_workers(1);
+    elab.set_gate(Arc::clone(&verdict_cache) as Arc<dyn heather_elab::gate::KernelGate>);
+    let mut psi_idx = PsiHashIndex::new();
+    for &(name, src) in modules {
+        let outcome = elab
+            .elab_cyclic_modules_cached(&[(name, src, LintProfile::Default)], None, true)
+            .expect("warm upstream module");
+        dcache
+            .save_module_records(&outcome, &[name], &elab, &mut psi_idx)
+            .unwrap();
+        let key = ModuleCacheKey::for_source(
+            name,
+            src,
+            &ModuleDependencyIdentity::new(Vec::new()),
+            LintProfile::Default,
+        );
+        let iface = DeclRecordCache::clean_stamp_interface(key);
+        dcache.save_clean_module_stamp(key, iface).unwrap();
+    }
+    verdict_cache.save().unwrap();
+}
+
+fn warm_cyclic_decl_cache(cache_dir: &Path, root_file: &Path, search: &[PathBuf]) {
+    std::fs::create_dir_all(cache_dir).unwrap();
+    let cyclic = loader::load_cyclic_graph(&[root_file], search)
+        .map_err(|e| e.msg)
+        .unwrap();
+    let profiles = vec![LintProfile::Default; cyclic.graph.modules.len()];
+    let (verdict_cache, _) = heather_cache::Cache::open(cache_dir.to_path_buf());
+    let verdict_cache = Arc::new(verdict_cache);
+    let dcache = DeclRecordCache::new(cache_dir);
+    let mut elab = Elaborator::with_prelude().unwrap();
+    elab.set_kernel_workers(1);
+    elab.set_gate(Arc::clone(&verdict_cache) as Arc<dyn heather_elab::gate::KernelGate>);
+    let mut psi_idx = PsiHashIndex::new();
+    let mut identities = vec![None; cyclic.graph.modules.len()];
+
+    for scc in &cyclic.sccs {
+        let specs: Vec<(&str, &str, LintProfile)> = scc
+            .iter()
+            .map(|&i| {
+                let m = &cyclic.graph.modules[i];
+                (m.name.as_str(), m.src.as_str(), profiles[i])
+            })
+            .collect();
+        let outcome = elab
+            .elab_cyclic_modules_cached(&specs, None, true)
+            .expect("warm cyclic SCC");
+        let scc_names: Vec<&str> = scc
+            .iter()
+            .map(|&i| cyclic.graph.modules[i].name.as_str())
+            .collect();
+        dcache
+            .save_module_records(&outcome, &scc_names, &elab, &mut psi_idx)
+            .unwrap();
+        heather_cli::semantic::save_cyclic_scc_clean_stamp(
+            &dcache,
+            &cyclic,
+            &profiles,
+            scc,
+            &mut identities,
+        )
+        .expect("saved clean SCC stamp");
+    }
+    verdict_cache.save().unwrap();
+}
+
+fn start_with_files_and_cache(
+    dir: &Path,
+    files: &[(&str, &str)],
+    open_file: &str,
+    cache_dir: Option<&Path>,
+) -> (Client, String) {
+    let mut opened_text = String::new();
+    for (name, content) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, content).unwrap();
+        if *name == open_file {
+            opened_text = (*content).to_string();
+        }
+    }
+    let path = dir.join(open_file);
+    let uri = format!("file://{}", path.display());
+    let mut client = Client::start_with_cache(cache_dir);
+    client.request(
+        1,
+        "initialize",
+        json!({ "rootUri": format!("file://{}", dir.display()), "capabilities": {} }),
+    );
+    client.send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "heather", "version": 1, "text": opened_text } }
+    }));
+    (client, uri)
+}
+
+#[test]
+fn demand_cache_preserves_diagnostics_hover_import_hover_code_actions_and_completions() {
+    let dir = temp_workspace("demand-cache-full");
+    let cache_dir = dir.join("warm-cache");
+    let mytypes_src = "\
+inductive MyOpt<A> { MyNone, MySome(v: A) }
+fn MyOpt::fallback<A>(x: A) -> MyOpt<A> { MySome(x) }
+fn untouched_heavy() -> Nat { 123 }
+";
+    let unused_src = "fn never_called() -> Nat { 9 }\n";
+    let listed_src = "fn used_v() -> Nat { 7 }\nfn dead_v() -> Nat { 8 }\n";
+    let main_src = "\
+import mytypes;
+import unused_mod;
+import listed_mod::{used_v, dead_v};
+
+fn make_opt() -> MyOpt<Nat> { MySome(used_v()) }
+";
+    warm_acyclic_decl_cache(
+        &cache_dir,
+        &[
+            ("mytypes", mytypes_src),
+            ("unused_mod", unused_src),
+            ("listed_mod", listed_src),
+        ],
+    );
+    let cache_files_before = list_files_recursive(&cache_dir);
+
+    let (mut client, uri) = start_with_files_and_cache(
+        &dir,
+        &[
+            ("mytypes.hthr", mytypes_src),
+            ("unused_mod.hthr", unused_src),
+            ("listed_mod.hthr", listed_src),
+            ("main.hthr", main_src),
+        ],
+        "main.hthr",
+        Some(&cache_dir),
+    );
+
+    // 1. Exact unused-import diagnostics (`unused_mod` and `dead_v`).
+    let diags = client.diagnostics(&uri);
+    assert_eq!(diags.len(), 2, "expected 2 unused-import warnings: {diags:?}");
+    for d in &diags {
+        assert_eq!(d["code"], "lint/unused-import", "{d}");
+    }
+
+    // 2. Expression hover on `used_v()` (line 4, col 38) from info tree.
+    let expr_hover = client.request(2, "textDocument/hover", at(&uri, 4, 38));
+    let expr_md = expr_hover["contents"]["value"].as_str().expect("expr hover markdown");
+    assert!(expr_md.contains("Nat"), "{expr_md}");
+
+    // 3. Import hover on `import mytypes;` (required) and `import unused_mod;` (unused).
+    let req_hover = client.request(3, "textDocument/hover", at(&uri, 0, 8));
+    let req_md = req_hover["contents"]["value"].as_str().expect("required import hover");
+    assert!(req_md.contains("**required**"), "{req_md}");
+
+    let unused_hover = client.request(4, "textDocument/hover", at(&uri, 1, 8));
+    let unused_md = unused_hover["contents"]["value"].as_str().expect("unused import hover");
+    assert!(unused_md.contains("**unused**"), "{unused_md}");
+    assert!(unused_md.contains("quick-fix"), "{unused_md}");
+
+    // 4. Quick-fix code actions (`Remove all unused imports`) cleanly remove both.
+    let actions = client.request(
+        5,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": { "uri": uri },
+            "range": {
+                "start": { "line": 1, "character": 0 },
+                "end": { "line": 1, "character": 18 }
+            },
+            "context": { "diagnostics": [] }
+        }),
+    );
+    let actions_arr = actions.as_array().expect("code actions array");
+    let remove_all = actions_arr
+        .iter()
+        .find(|a| a["title"] == "Remove all unused imports")
+        .unwrap_or_else(|| panic!("missing Remove all unused imports: {actions_arr:?}"));
+    let cleaned = apply_workspace_edit(main_src, &uri, &remove_all["edit"]);
+    assert_eq!(
+        cleaned,
+        "import mytypes;\nimport listed_mod::{used_v};\n\nfn make_opt() -> MyOpt<Nat> { MySome(used_v()) }\n"
+    );
+
+    // 5. MemberCatalog completions work over cached upstream modules (qualified & hole).
+    let with_hole = format!("{cleaned}\nfn hole_opt() -> MyOpt<Nat> {{\n    ?h\n}}\n");
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": with_hole }] }
+    }));
+    let comp = client.request(6, "textDocument/completion", at(&uri, 6, 6));
+    let comp_labels: Vec<&str> = comp
+        .as_array()
+        .expect("completion array")
+        .iter()
+        .map(|i| i["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(comp_labels, vec!["MyNone", "MySome", "fallback"]);
+
+    // 6. Read-only cache consumption: LSP wrote zero files into `cache_dir`.
+    assert_eq!(cache_files_before, list_files_recursive(&cache_dir));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editing_cached_buffer_updates_diagnostics_hover_and_completions() {
+    let dir = temp_workspace("demand-cache-edit");
+    let cache_dir = dir.join("warm-cache");
+    let helper_src = "\
+inductive Boxed<A> { MkBox(val: A) }
+fn Boxed::wrap<A>(x: A) -> Boxed<A> { MkBox(x) }
+fn first_fn() -> Nat { 1 }
+fn second_fn() -> Nat { 2 }
+";
+    let main_v1 = "\
+import helper;
+
+fn answer() -> Nat { first_fn() }
+";
+    warm_acyclic_decl_cache(&cache_dir, &[("helper", helper_src)]);
+
+    let (mut client, uri) = start_with_files_and_cache(
+        &dir,
+        &[("helper.hthr", helper_src), ("main.hthr", main_v1)],
+        "main.hthr",
+        Some(&cache_dir),
+    );
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+
+    // Edit 1: introduce a hole `?b` expecting `Boxed<Nat>` (a newly referenced upstream type).
+    let main_v2 = "\
+import helper;
+
+fn answer() -> Nat { first_fn() }
+fn make_box() -> Boxed<Nat> {
+    ?b
+}
+";
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": main_v2 }] }
+    }));
+    let goal = client.request(2, "heather/goal", at(&uri, 4, 5));
+    assert_eq!(goal["goal"], "Boxed<Nat>");
+    let comp = client.request(3, "textDocument/completion", at(&uri, 4, 6));
+    let comp_labels: Vec<&str> = comp
+        .as_array()
+        .expect("completion array")
+        .iter()
+        .map(|i| i["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(comp_labels, vec!["MkBox", "wrap"]);
+    let diags_v2 = client.diagnostics(&uri);
+    assert_eq!(diags_v2.len(), 1, "{diags_v2:?}");
+    assert_eq!(diags_v2[0]["code"], "elab/unsolved-goals");
+
+    // Edit 2: replace hole with previously un-demanded `second_fn()` inside `MkBox(...)`.
+    let main_v3 = "\
+import helper;
+
+fn answer() -> Nat { first_fn() }
+fn make_box() -> Boxed<Nat> {
+    MkBox(second_fn())
+}
+";
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": uri, "version": 3 }, "contentChanges": [{ "text": main_v3 }] }
+    }));
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+    let hover = client.request(4, "textDocument/hover", at(&uri, 4, 12));
+    let md = hover["contents"]["value"].as_str().expect("hover markdown");
+    assert!(md.contains("Nat"), "{md}");
+
+    // Edit 3: introduce an unbound identifier -> `resolve/unbound` diagnostic.
+    let main_v4 = "\
+import helper;
+
+fn answer() -> Nat { unknown_sym }
+";
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": uri, "version": 4 }, "contentChanges": [{ "text": main_v4 }] }
+    }));
+    let diags_v4 = client.diagnostics(&uri);
+    assert_eq!(diags_v4.len(), 1, "{diags_v4:?}");
+    assert_eq!(diags_v4[0]["code"], "resolve/unbound");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cyclic_two_module_closure_works_cold_and_from_warmed_decl_cache() {
+    let dir = temp_workspace("cyclic-closure");
+    let cache_dir = dir.join("cyclic-cache");
+    let a_src = "\
+import b;
+fn a_base() -> Nat { 3 }
+fn a_calls_b() -> Nat { b_val() }
+";
+    let b_src = "\
+import a;
+fn b_val() -> Nat { a_base() }
+fn b_extra() -> Nat { 11 }
+";
+    let user_src = "\
+import a;
+
+fn main_val() -> Nat { a_calls_b() }
+";
+    let files = [
+        ("a.hthr", a_src),
+        ("b.hthr", b_src),
+        ("user.hthr", user_src),
+    ];
+
+    // Part A: Cold (no cache) — opening `user.hthr` over cyclic `a <-> b` succeeds.
+    {
+        let (mut client, uri) = start_with_files_and_cache(&dir, &files, "user.hthr", None);
+        assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+
+        let expr_hover = client.request(2, "textDocument/hover", at(&uri, 2, 25));
+        let expr_md = expr_hover["contents"]["value"].as_str().expect("cold cyclic hover");
+        assert!(expr_md.contains("Nat"), "{expr_md}");
+
+        let imp_hover = client.request(3, "textDocument/hover", at(&uri, 0, 7));
+        let imp_md = imp_hover["contents"]["value"].as_str().expect("cold cyclic import hover");
+        assert!(imp_md.contains("**required**"), "{imp_md}");
+
+        // Opening `a.hthr` directly (target inside the 2-module cycle) also checks cleanly.
+        let a_uri = format!("file://{}", dir.join("a.hthr").display());
+        client.send(json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": a_uri, "languageId": "heather", "version": 1, "text": a_src } }
+        }));
+        assert_eq!(client.diagnostics(&a_uri), Vec::<Value>::new());
+    }
+
+    // Part B: Warm cyclic `DeclRecordCache` — demand-first replay over cyclic `a <-> b`.
+    warm_cyclic_decl_cache(&cache_dir, &dir.join("a.hthr"), std::slice::from_ref(&dir));
+    let cache_files_before = list_files_recursive(&cache_dir);
+    {
+        let (mut client, uri) =
+            start_with_files_and_cache(&dir, &files, "user.hthr", Some(&cache_dir));
+        assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+
+        let expr_hover = client.request(2, "textDocument/hover", at(&uri, 2, 25));
+        let expr_md = expr_hover["contents"]["value"].as_str().expect("warm cyclic hover");
+        assert!(expr_md.contains("Nat"), "{expr_md}");
+
+        let imp_hover = client.request(3, "textDocument/hover", at(&uri, 0, 7));
+        let imp_md = imp_hover["contents"]["value"].as_str().expect("warm cyclic import hover");
+        assert!(imp_md.contains("**required**"), "{imp_md}");
+
+        // Editing `user.hthr` to introduce a hole updates diagnostics & `heather/goal`.
+        let edited_user = "import a;\n\nfn main_val() -> Nat {\n    ?g\n}\n";
+        client.send(json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": { "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": edited_user }] }
+        }));
+        let goal = client.request(4, "heather/goal", at(&uri, 3, 5));
+        assert_eq!(goal["goal"], "Nat");
+        let diags = client.diagnostics(&uri);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0]["code"], "elab/unsolved-goals");
+
+        // Opening `a.hthr` directly with warmed cyclic cache also succeeds cleanly.
+        let a_uri = format!("file://{}", dir.join("a.hthr").display());
+        client.send(json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": a_uri, "languageId": "heather", "version": 1, "text": a_src } }
+        }));
+        assert_eq!(client.diagnostics(&a_uri), Vec::<Value>::new());
+    }
+    assert_eq!(cache_files_before, list_files_recursive(&cache_dir));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsaved_edits_to_imported_buffer_override_warmed_disk_cache() {
+    let dir = temp_workspace("unsaved-upstream-overlay");
+    let cache_dir = dir.join("warm-cache");
+    let helper_disk = "fn helper_val() -> Nat { 7 }\n";
+    let main_src = "\
+import helper;
+
+fn main_val() -> Nat { helper_val() }
+";
+    warm_acyclic_decl_cache(&cache_dir, &[("helper", helper_disk)]);
+
+    let (mut client, main_uri) = start_with_files_and_cache(
+        &dir,
+        &[("helper.hthr", helper_disk), ("main.hthr", main_src)],
+        "main.hthr",
+        Some(&cache_dir),
+    );
+    // Initial check hits warmed cache with zero diagnostics.
+    assert_eq!(client.diagnostics(&main_uri), Vec::<Value>::new());
+
+    // Open `helper.hthr` and make an UNSAVED in-memory edit changing `helper_val`'s
+    // signature and adding `unsaved_only` (on-disk file and disk cache stay unchanged!).
+    let helper_uri = format!("file://{}", dir.join("helper.hthr").display());
+    let helper_unsaved = "\
+fn helper_val(x: Nat) -> Nat { x }
+fn unsaved_only() -> Nat { 42 }
+";
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": helper_uri, "languageId": "heather", "version": 1, "text": helper_disk } }
+    }));
+    assert_eq!(client.diagnostics(&helper_uri), Vec::<Value>::new());
+
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": helper_uri, "version": 2 }, "contentChanges": [{ "text": helper_unsaved }] }
+    }));
+    assert_eq!(client.diagnostics(&helper_uri), Vec::<Value>::new());
+
+    // Re-checking `main.hthr` MUST see the unsaved `helper.hthr` (type mismatch `Nat -> Nat` vs `Nat`, NOT stale cache!).
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didSave",
+        "params": { "textDocument": { "uri": main_uri } }
+    }));
+    let diags_mismatch = client.diagnostics(&main_uri);
+    assert_eq!(diags_mismatch.len(), 1, "expected type mismatch from unsaved edit: {diags_mismatch:?}");
+    assert_eq!(diags_mismatch[0]["code"], "elab/type-mismatch", "{diags_mismatch:?}");
+    assert!(
+        diags_mismatch[0]["message"].as_str().unwrap().contains("Nat -> Nat"),
+        "{diags_mismatch:?}"
+    );
+
+    // Editing `main.hthr` to call `unsaved_only()` checks cleanly against the unsaved upstream!
+    let main_using_unsaved = "\
+import helper;
+
+fn main_val() -> Nat { unsaved_only() }
+";
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": main_uri, "version": 2 }, "contentChanges": [{ "text": main_using_unsaved }] }
+    }));
+    assert_eq!(client.diagnostics(&main_uri), Vec::<Value>::new());
+    let hover = client.request(2, "textDocument/hover", at(&main_uri, 2, 25));
+    let md = hover["contents"]["value"].as_str().expect("hover on unsaved_only()");
+    assert!(md.contains("Nat"), "{md}");
+
+    // Reverting `helper.hthr` back to match disk restores the on-disk/cached API.
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": helper_uri, "version": 3 }, "contentChanges": [{ "text": helper_disk }] }
+    }));
+    assert_eq!(client.diagnostics(&helper_uri), Vec::<Value>::new());
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": main_uri, "version": 3 }, "contentChanges": [{ "text": main_src }] }
+    }));
+    assert_eq!(client.diagnostics(&main_uri), Vec::<Value>::new());
 
     let _ = std::fs::remove_dir_all(dir);
 }
