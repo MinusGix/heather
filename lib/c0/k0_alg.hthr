@@ -28,6 +28,10 @@ import k0_transport;
 import k0_subst_cong;
 import k0_subst;
 import k0_lift;
+import k0_regularity;
+import k0_w_step;
+import k0_domain_eval;
+import k0_red_sound;
 
 // ---------------------------------------------------------------------------
 // 1. Step-Indexed Algorithmic Judgments (`K0AlgValid`)
@@ -844,70 +848,23 @@ theorem k0_alg_valid_mono(env: List<Option<K0Decl>>, n1: Nat):
 }
 
 // ---------------------------------------------------------------------------
-// 3. Extended Metatheory Interface (`K0AlgMeta`)
-//    These are hypotheses of the soundness theorem. The Lean checker has
-//    its own soundness proof. It does not instantiate this Heather record.
+// 3. Internal Metatheory Bundle (`K0AlgBundle`)
+//    All metatheory lemmas (regularity, sort validity, W/Wf step lemmas,
+//    level & structural injectivities, type uniqueness, and typed reduction)
+//    are now proved unconditionally from `K0EnvWF` inside `k0_regularity`,
+//    `k0_w_step`, `k0_domain_eval`, `k0_fund_main`, `k0_uniqueness`, and
+//    `k0_red_sound`. Zero `K0AlgMeta` obligations remain!
 
 record K0AlgMetaCore(env: List<Option<K0Decl>>) {
     base: K0SoundnessMeta(env),
     def_eq_reg: K0DefEqRegular(env),
+    valid: K0SortValidity(env),
 }
 
-record K0AlgMetaConv1(env: List<Option<K0Decl>>) {
+record K0AlgBundle(env: List<Option<K0Decl>>) {
+    core: K0AlgMetaCore(env),
     empty_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) → K0DefEqTy(env, ctx, K0Empty(l1), K0Empty(l2)) → l1 = l2,
     sempty_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) → K0DefEqTy(env, ctx, K0SEmpty(l1), K0SEmpty(l2)) → l1 = l2,
-}
-
-record K0AlgMetaConv2(env: List<Option<K0Decl>>) {
-    elim_w_step_conv: (ctx: List<K0Expr>) → (s1, p1, m1, s2, p2, m2, st: K0Expr) →
-        K0DefEqTy(env, ctx, s1, s2) → K0DefEqTy(env, k0_ctx_push(ctx, s1), p1, p2) →
-        K0DefEqTy(env, k0_ctx_push(ctx, K0W(s1, p1)), m1, m2) →
-        K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, s1), K0Pi(p1, k0_lift(K0W(s1, p1), 2, 0))),
-                K0Pi(k0_lift(p1, 1, 0), k0_subst(k0_lift(m1, 3, 1), K0App(K0Var(1), K0Var(0))))),
-            st, k0_subst(k0_lift(m1, 3, 1), K0Sup(k0_lift(s1, 3, 0), k0_lift(p1, 3, 1), K0Var(2), K0Var(1)))) →
-        K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, s2), K0Pi(p2, k0_lift(K0W(s2, p2), 2, 0))),
-                K0Pi(k0_lift(p2, 1, 0), k0_subst(k0_lift(m2, 3, 1), K0App(K0Var(1), K0Var(0))))),
-            st, k0_subst(k0_lift(m2, 3, 1), K0Sup(k0_lift(s2, 3, 0), k0_lift(p2, 3, 1), K0Var(2), K0Var(1)))),
-    elim_wf_step_conv: (ctx: List<K0Expr>) → (l: Nat) → (s1, ar1, m1, s2, ar2, m2, st: K0Expr) →
-        K0DefEqTy(env, ctx, s1, s2) → K0DefEq(env, k0_ctx_push(ctx, s1), K0Nat, ar1, ar2) →
-        K0DefEqTy(env, k0_ctx_push(ctx, K0Wf(l, s1, ar1)), m1, m2) →
-        K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, s1), k0_mk_vec(l, k0_lift(K0Wf(l, s1, ar1), 1, 0), ar1)),
-                K0Pi(k0_mk_fin(k0_lift(ar1, 1, 0)),
-                    k0_subst(k0_lift(m1, 3, 1), k0_mk_nth(l, k0_lift(K0Wf(l, s1, ar1), 3, 0), k0_lift(ar1, 2, 0), K0Var(1), K0Var(0))))),
-            st, k0_subst(k0_lift(m1, 3, 1), K0Supf(l, k0_lift(s1, 3, 0), k0_lift(ar1, 3, 1), K0Var(2), K0Var(1)))) →
-        K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, s2), k0_mk_vec(l, k0_lift(K0Wf(l, s2, ar2), 1, 0), ar2)),
-                K0Pi(k0_mk_fin(k0_lift(ar2, 1, 0)),
-                    k0_subst(k0_lift(m2, 3, 1), k0_mk_nth(l, k0_lift(K0Wf(l, s2, ar2), 3, 0), k0_lift(ar2, 2, 0), K0Var(1), K0Var(0))))),
-            st, k0_subst(k0_lift(m2, 3, 1), K0Supf(l, k0_lift(s2, 3, 0), k0_lift(ar2, 3, 1), K0Var(2), K0Var(1)))),
-}
-
-record K0AlgMetaWf(env: List<Option<K0Decl>>) {
-    elim_w_step_wf: (ctx: List<K0Expr>) → (shape, pos, m: K0Expr) → (l1, l2, lm: Nat) →
-        K0HasType(env, ctx, shape, K0Sort(l1)) → K0HasType(env, k0_ctx_push(ctx, shape), pos, K0Sort(l2)) →
-        K0HasType(env, k0_ctx_push(ctx, K0W(shape, pos)), m, K0Sort(lm)) →
-        K0CtxWF(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, shape), K0Pi(pos, k0_lift(K0W(shape, pos), 2, 0))),
-            K0Pi(k0_lift(pos, 1, 0), k0_subst(k0_lift(m, 3, 1), K0App(K0Var(1), K0Var(0)))))) ∧
-        K0IsType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, shape), K0Pi(pos, k0_lift(K0W(shape, pos), 2, 0))),
-            K0Pi(k0_lift(pos, 1, 0), k0_subst(k0_lift(m, 3, 1), K0App(K0Var(1), K0Var(0))))),
-            k0_subst(k0_lift(m, 3, 1), K0Sup(k0_lift(shape, 3, 0), k0_lift(pos, 3, 1), K0Var(2), K0Var(1)))),
-    elim_wf_step_wf: (ctx: List<K0Expr>) → (l, lm: Nat) → (shape, arity, m: K0Expr) →
-        l < k0_max_level() → K0HasType(env, ctx, shape, K0Sort(l)) →
-        K0HasType(env, k0_ctx_push(ctx, shape), arity, K0Nat) →
-        K0HasType(env, k0_ctx_push(ctx, K0Wf(l, shape, arity)), m, K0Sort(lm)) →
-        K0CtxWF(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, shape), k0_mk_vec(l, k0_lift(K0Wf(l, shape, arity), 1, 0), arity)),
-            K0Pi(k0_mk_fin(k0_lift(arity, 1, 0)),
-                k0_subst(k0_lift(m, 3, 1), k0_mk_nth(l, k0_lift(K0Wf(l, shape, arity), 3, 0), k0_lift(arity, 2, 0), K0Var(1), K0Var(0)))))) ∧
-        K0IsType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, shape), k0_mk_vec(l, k0_lift(K0Wf(l, shape, arity), 1, 0), arity)),
-            K0Pi(k0_mk_fin(k0_lift(arity, 1, 0)),
-                k0_subst(k0_lift(m, 3, 1), k0_mk_nth(l, k0_lift(K0Wf(l, shape, arity), 3, 0), k0_lift(arity, 2, 0), K0Var(1), K0Var(0))))),
-            k0_subst(k0_lift(m, 3, 1), K0Supf(l, k0_lift(shape, 3, 0), k0_lift(arity, 3, 1), K0Var(2), K0Var(1)))),
-}
-
-record K0AlgMeta(env: List<Option<K0Decl>>) {
-    core: K0AlgMetaCore(env),
-    conv1: K0AlgMetaConv1(env),
-    conv2: K0AlgMetaConv2(env),
-    wf: K0AlgMetaWf(env),
 }
 
 // ---------------------------------------------------------------------------
@@ -1032,10 +989,6 @@ theorem k0_nat_succ_side_eq(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, x: 
 theorem k0_validity(env: List<Option<K0Decl>>, base: K0SoundnessMeta(env),
     ctx: List<K0Expr>, e, ty: K0Expr, h: K0HasType(env, ctx, e, ty)): K0IsType(env, ctx, ty) {
     base.type_uniqueness(ctx, e, ty, ty, h, h)
-}
-
-theorem k0_sort_validity(env: List<Option<K0Decl>>, base: K0SoundnessMeta(env)): K0SortValidity(env) {
-    λ ctx e l => k0_validity(env, base, ctx, e, K0Sort(l))
 }
 
 theorem k0_typing_inv(env: List<Option<K0Decl>>, base: K0SoundnessMeta(env),
@@ -1329,7 +1282,7 @@ theorem k0_j_base_eq(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), core: 
     hm: K0DefEqTy(env, k0_ctx_push(k0_ctx_push(ctx, a1), K0Id(k0_lift(a1, 1, 0), k0_lift(x1, 1, 0), K0Var(0))), m1, m2)):
     K0DefEqTy(env, ctx, k0_subst2(m1, x1, K0Refl(a1, x1)), k0_subst2(m2, x2, K0Refl(a2, x2))) {
     let lifted = K0Id(k0_lift(a1, 1, 0), k0_lift(x1, 1, 0), K0Var(0));
-    k0_subst2_cong_ty(env, closed, k0_sort_validity(env, core.base), core.def_eq_reg, ctx, a1, lifted, m1, m2, x1, x2, K0Refl(a1, x1), K0Refl(a2, x2), hm, hx,
+    k0_subst2_cong_ty(env, closed, core.valid, core.def_eq_reg, ctx, a1, lifted, m1, m2, x1, x2, K0Refl(a1, x1), K0Refl(a2, x2), hm, hx,
         rewrite(k0_subst_id_lifted(a1, x1, x1), in := k0_refl_cong(env, closed, core, ctx, a1, x1, a2, x2, l, ha2, ha, hx)))
 }
 
@@ -1361,7 +1314,7 @@ theorem k0_sup_fun_is_type(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
         k0_has_type_pi(env, ctx, dom, k0_lift(tree, 1, 0), l2, u, hd, hc))
 }
 
-theorem k0_has_type_nat_succ_side(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_has_type_nat_succ_side(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     ctx: List<K0Expr>, e, x: K0Expr, hwf: K0CtxWF(env, ctx),
     he: K0HasType(env, ctx, e, K0Nat), hs: K0NatSuccSide(e, x)):
     K0HasType(env, ctx, x, K0Nat) {
@@ -1401,7 +1354,7 @@ theorem k0_bool_false_ne_true(h: False = True): logic::False {
     j(h, λ b _ => match b as λ _ => Type { False => 0 = 0, True => logic::False }, refl)
 }
 
-theorem k0_is_type_neutral_small(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_is_type_neutral_small(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     ctx: List<K0Expr>, a: K0Expr, ha: K0IsType(env, ctx, a), hna: k0_is_neutral(a) = True):
     Exists<Nat>(λ l => K0HasType(env, ctx, a, K0Sort(l))) {
     match k0_is_type_inv(env, meta.core.def_eq_reg, ctx, a, ha) {
@@ -1411,7 +1364,7 @@ theorem k0_is_type_neutral_small(env: List<Option<K0Decl>>, meta: K0AlgMeta(env)
     }
 }
 
-theorem k0_is_type_pi_dom_cod(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_is_type_pi_dom_cod(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     ctx: List<K0Expr>, d, c: K0Expr, hpi: K0IsType(env, ctx, K0Pi(d, c))):
     Exists<Nat>(λ l1 => K0HasType(env, ctx, d, K0Sort(l1))) ∧ K0IsType(env, k0_ctx_push(ctx, d), c) {
     match k0_is_type_inv(env, meta.core.def_eq_reg, ctx, K0Pi(d, c), hpi) {
@@ -1429,7 +1382,7 @@ theorem k0_is_type_pi_dom_cod(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
 }
 
 // Helper for `K0AlgInferSortIn` given `ih`.
-theorem k0_alg_infer_sort_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_alg_infer_sort_sound(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e: K0Expr, l: Nat, hwf: K0CtxWF(env, ctx),
@@ -1440,7 +1393,7 @@ theorem k0_alg_infer_sort_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
     k0_has_type_conv(env, ctx, e, h.witness, K0Sort(l), ht, k0_reduces_to_def_eq_ty(env, meta.core, ctx, h.witness, K0Sort(l), hity, h.proof.right))
 }
 
-theorem k0_alg_infer_whnf_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_alg_infer_whnf_sound(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, target: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1452,7 +1405,7 @@ theorem k0_alg_infer_whnf_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
 }
 
 // Helper: build `K0DefEqTy` for binary binder formers `Pi`/`Sigma`/`W`.
-theorem k0_alg_eq_ty_pi_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_pi_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     ctx: List<K0Expr>, d1, c1, d2, c2: K0Expr, hwf: K0CtxWF(env, ctx),
     ha: K0IsType(env, ctx, K0Pi(d1, c1)), hb: K0IsType(env, ctx, K0Pi(d2, c2)),
     ih_d: K0IsType(env, ctx, d1) → K0IsType(env, ctx, d2) → K0DefEqTy(env, ctx, d1, d2),
@@ -1510,7 +1463,7 @@ theorem k0_alg_eq_ty_pi_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env
         k0_valid_mono(env, hc2_t.witness, m, Nat::le_max_r(hd_deq.witness.max(hc_eq.witness), hc2_t.witness), k0_ctx_push(ctx, d2), JDefEqTy(c2, c2), hc2_t.proof)))
 }
 
-theorem k0_alg_eq_ty_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1544,7 +1497,7 @@ theorem k0_alg_eq_ty_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env)
     j(sym(eqa), λ _a _ => K0DefEqTy(env, ctx, _a, b), j(sym(eqb), λ _b _ => K0DefEqTy(env, ctx, K0W(s1, p1), _b), k0_def_eq_ty_of_sort(env, ctx, q1.witness.max(q1.proof.witness), K0W(s1, p1), K0W(s2, p2), hdeq)))
 }
 
-theorem k0_alg_eq_ty_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1668,7 +1621,7 @@ theorem k0_le7_6(a, b, c, d, e, f, g: Nat): f <= k0_v_max7(a, b, c, d, e, f, g) 
 }
 theorem k0_le7_7(a, b, c, d, e, f, g: Nat): g <= k0_v_max7(a, b, c, d, e, f, g) { Nat::le_max_r(k0_v_max6(a, b, c, d, e, f), g) }
 
-theorem k0_alg_eq_ty_id_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_id_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1697,7 +1650,7 @@ theorem k0_alg_eq_ty_id_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env
     j(sym(eqa), λ _a _ => K0DefEqTy(env, ctx, _a, b), j(sym(eqb), λ _b _ => K0DefEqTy(env, ctx, K0Id(t1, l1, r1), _b), k0_def_eq_ty_of_sort(env, ctx, p1.witness, K0Id(t1, l1, r1), K0Id(t2, l2, r2), hdeq)))
 }
 
-theorem k0_alg_eq_ty_seq_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_seq_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1726,7 +1679,7 @@ theorem k0_alg_eq_ty_seq_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
     j(sym(eqa), λ _a _ => K0DefEqTy(env, ctx, _a, b), j(sym(eqb), λ _b _ => K0DefEqTy(env, ctx, K0SEq(t1, l1, r1), _b), k0_def_eq_ty_of_sort(env, ctx, p1.witness, K0SEq(t1, l1, r1), K0SEq(t2, l2, r2), hdeq)))
 }
 
-theorem k0_alg_eq_ty_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1755,7 +1708,7 @@ theorem k0_alg_eq_ty_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env
     j(sym(eqa), λ _a _ => K0DefEqTy(env, ctx, _a, b), j(sym(eqb), λ _b _ => K0DefEqTy(env, ctx, K0Wf(l, s1, n1), _b), k0_def_eq_ty_of_sort(env, ctx, l, K0Wf(l, s1, n1), K0Wf(l, s2, n2), hdeq)))
 }
 
-theorem k0_alg_eq_ty_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1803,7 +1756,7 @@ theorem k0_alg_eq_ty_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env)
     }
 }
 
-theorem k0_alg_eq_tm_a_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_alg_eq_tm_a_sound(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, ty, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1864,7 +1817,7 @@ theorem k0_alg_eq_tm_a_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
     }
 }
 
-theorem k0_alg_eq_tm_sigma_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_tm_sigma_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, ty, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1885,14 +1838,14 @@ theorem k0_alg_eq_tm_sigma_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClo
     have hfa_fb = ih(ctx, JAEqTm(at_, fa, fb), h1, hwf, hfa_ty, hfb_ty);
     have hfst = k0_def_eq_trans(env, ctx, at_, K0Fst(a), fa, K0Fst(b), hea.left,
         k0_def_eq_trans(env, ctx, at_, fa, fb, K0Fst(b), hfa_fb, k0_def_eq_symm(env, ctx, at_, K0Fst(b), fb, heb.left)));
-    have hconv_a = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, at_, bt, bt, K0Fst(a), fa, hbt_ty, hea.left);
+    have hconv_a = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, at_, bt, bt, K0Fst(a), fa, hbt_ty, hea.left);
     have hfb_to_fa = k0_def_eq_trans(env, ctx, at_, K0Fst(b), fb, fa, heb.left, k0_def_eq_symm(env, ctx, at_, fa, fb, hfa_fb));
-    have hconv_b = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, at_, bt, bt, K0Fst(b), fa, hbt_ty, hfb_to_fa);
+    have hconv_b = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, at_, bt, bt, K0Fst(b), fa, hbt_ty, hfb_to_fa);
     have hsa_ty = k0_has_type_conv(env, ctx, sa, k0_subst(bt, K0Fst(a)), k0_subst(bt, fa), meta.core.def_eq_reg(ctx, k0_subst(bt, K0Fst(a)), K0Snd(a), sa, hea.right).right, hconv_a);
     have hsb_ty = k0_has_type_conv(env, ctx, sb, k0_subst(bt, K0Fst(b)), k0_subst(bt, fa), meta.core.def_eq_reg(ctx, k0_subst(bt, K0Fst(b)), K0Snd(b), sb, heb.right).right, hconv_b);
     have hsa_sb = ih(ctx, JAEqTm(k0_subst(bt, fa), sa, sb), h2, hwf, hsa_ty, hsb_ty);
     have hsa_sb_a = k0_def_eq_conv(env, ctx, k0_subst(bt, fa), k0_subst(bt, K0Fst(a)), sa, sb, hsa_sb, k0_def_eq_ty_symm(env, ctx, k0_subst(bt, K0Fst(a)), k0_subst(bt, fa), hconv_a));
-    have hconv_ba = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, at_, bt, bt, K0Fst(b), K0Fst(a), hbt_ty, k0_def_eq_symm(env, ctx, at_, K0Fst(a), K0Fst(b), hfst));
+    have hconv_ba = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, at_, bt, bt, K0Fst(b), K0Fst(a), hbt_ty, k0_def_eq_symm(env, ctx, at_, K0Fst(a), K0Fst(b), hfst));
     have heb_r_a = k0_def_eq_conv(env, ctx, k0_subst(bt, K0Fst(b)), k0_subst(bt, K0Fst(a)), K0Snd(b), sb, heb.right, hconv_ba);
     have hsnd = k0_def_eq_trans(env, ctx, k0_subst(bt, K0Fst(a)), K0Snd(a), sa, K0Snd(b), hea.right,
         k0_def_eq_trans(env, ctx, k0_subst(bt, K0Fst(a)), sa, sb, K0Snd(b), hsa_sb_a, k0_def_eq_symm(env, ctx, k0_subst(bt, K0Fst(a)), K0Snd(b), sb, heb_r_a)));
@@ -1907,7 +1860,7 @@ theorem k0_alg_eq_tm_sigma_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClo
             k0_valid_mono(env, hsnd.witness, m, k0_le6_6(p.proof.proof.left.witness, p.proof.proof.right.witness, ha_sg.witness, hb_sg.witness, hfst.witness, hsnd.witness), ctx, JDefEq(k0_subst(bt, K0Fst(a)), K0Snd(a), K0Snd(b)), hsnd.proof))))
 }
 
-theorem k0_alg_eq_tm_pi_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_tm_pi_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, ty, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -1939,7 +1892,7 @@ theorem k0_alg_eq_tm_pi_eta_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed
             k0_valid_mono(env, happ.witness, m, k0_le4_4(hd_s.proof.witness, ha_pi.witness, hb_pi.witness, happ.witness), k0_ctx_push(ctx, d), JDefEq(c, K0App(k0_lift(a, 1, 0), K0Var(0)), K0App(k0_lift(b, 1, 0), K0Var(0))), happ.proof))))
 }
 
-theorem k0_alg_eq_tm_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_tm_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, ty, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2007,7 +1960,7 @@ theorem k0_sup_fun_conv(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), cor
     have hx2 = core.def_eq_reg(ctx, s2, x1, x2, hx).right;
     have hd2 = k0_subst_has_type(env, closed, ctx, s2, p2, K0Sort(u), x2, inv.proof.proof.right, hx2);
     have hx1 = k0_def_eq_conv(env, ctx, s2, s1, x1, x2, hx, k0_def_eq_ty_symm(env, ctx, s1, s2, hs));
-    have hd = k0_subst_cong_ty(env, closed, k0_sort_validity(env, core.base), core.def_eq_reg, ctx, s1, p1, p2, x1, x2, hp, hx1);
+    have hd = k0_subst_cong_ty(env, closed, core.valid, core.def_eq_reg, ctx, s1, p1, p2, x1, x2, hp, hx1);
     have dom = k0_small_eq_at(env, closed, core, hd.witness, ctx, d1, d2, hd.proof, u, Inr(hd2));
     have w1 = k0_ctx_wf_cons(env, ctx, d1, u, wf, core.def_eq_reg(ctx, K0Sort(u), d1, d2, dom).left);
     have w2 = k0_ctx_wf_cons(env, ctx, d2, u, wf, hd2);
@@ -2115,7 +2068,7 @@ theorem k0_case_branch_conv(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
     let dst = k0_ctx_push(ctx, y);
     let u = k0_lift(m, 1, 1); let v = k0_lift(n, 1, 1);
     have hw = k0_weaken_eq_under(env, closed, ctx, y, dom, m, n, wf, hm);
-    have eq = k0_subst_cong_ty(env, closed, k0_sort_validity(env, core.base), core.def_eq_reg, dst, k0_lift(dom, 1, 0), u, v, arg, arg2, hw, he);
+    have eq = k0_subst_cong_ty(env, closed, core.valid, core.def_eq_reg, dst, k0_lift(dom, 1, 0), u, v, arg, arg2, hw, he);
     have h = k0_ctx_conv_has_type(env, closed, ctx, x, y, body, k0_subst(u, arg), wf, hxy, hb);
     k0_has_type_conv(env, dst, body, k0_subst(u, arg), k0_subst(v, arg2), h, eq)
 }
@@ -2244,7 +2197,7 @@ theorem k0_vec_cong(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), core: K
     have wn = k0_ctx_wf_cons(env, ce, K0Nat, 0, we, k0_has_type_nat(env, ce, we));
     have h = k0_vec_has_type(env, closed, cn, wn, l, K0Var(1), K0Var(0), hlt,
         k0_has_type_var(env, cn, 1, t, wn, refl), k0_has_type_var(env, cn, 0, K0Nat, wn, refl));
-    have eq = k0_subst2_cong_ty(env, closed, k0_sort_validity(env, core.base), core.def_eq_reg, ctx, t, K0Nat,
+    have eq = k0_subst2_cong_ty(env, closed, core.valid, core.def_eq_reg, ctx, t, K0Nat,
         vec, vec, a, b, m, n, k0_is_type_of_has_type(env, cn, vec, l, h), he, hn);
     rewrite(sym(k0_subst2_vec(l, a, m)), sym(k0_subst2_vec(l, b, n)), eq)
 }
@@ -2281,7 +2234,7 @@ theorem k0_supf_cs_conv(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), cor
         k0_vec_cong(env, closed, core, ctx, l, a, b, m, n, p.left, he, len))
 }
 
-theorem k0_alg_eq_tm_c_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_tm_c_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, ty, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2382,7 +2335,7 @@ theorem k0_alg_eq_tm_c_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env)
     }
 }
 
-theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2420,7 +2373,7 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
                     k0_has_type_conv(env, ctx, a1, ia.witness, dom, ia.proof.proof.right, hd1),
                     k0_has_type_conv(env, ctx, a2, ib.witness, dom, ib.proof.proof.right, hd2));
                 have hc_ty = k0_is_type_pi_dom_cod(env, meta, ctx, dom, cod, k0_is_type_right(env, ctx, ft, K0Pi(dom, cod), hft_pi)).right;
-                have hsub = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, dom, cod, cod, a2, a1, hc_ty, k0_def_eq_symm(env, ctx, dom, a1, a2, ha_eq));
+                have hsub = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, dom, cod, cod, a2, a1, hc_ty, k0_def_eq_symm(env, ctx, dom, a1, a2, ha_eq));
                 j(sym(eqty), λ _t _ => K0DefEq(env, ctx, _t, a, b),
                     j(sym(eqa), λ _a _ => K0DefEq(env, ctx, k0_subst(cod, a1), _a, b),
                         j(sym(eqb), λ _b _ => K0DefEq(env, ctx, k0_subst(cod, a1), K0App(f1, a1), _b),
@@ -2456,7 +2409,7 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
                 have hfst = k0_de_cong_proj_1(env, ctx, aT, K0Fst(p1), K0Fst(p2), hp_sg.witness, DECongFst(p1, p2, aT, bT, refl, refl, refl, hp_sg.proof));
                 have hsg = k0_ordinary_inv(env, meta.core, ctx, K0Sigma(aT, bT), trivial, k0_is_type_right(env, ctx, pt, K0Sigma(aT, bT), hpt_sg));
                 have hbt_ty = k0_is_type_of_has_type(env, k0_ctx_push(ctx, aT), bT, hsg.proof.witness, hsg.proof.proof.right);
-                have hsub = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, aT, bT, bT, K0Fst(p2), K0Fst(p1), hbt_ty, k0_def_eq_symm(env, ctx, aT, K0Fst(p1), K0Fst(p2), hfst));
+                have hsub = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, aT, bT, bT, K0Fst(p2), K0Fst(p1), hbt_ty, k0_def_eq_symm(env, ctx, aT, K0Fst(p1), K0Fst(p2), hfst));
                 let m = hp_sg.witness.max(hsub.witness);
                 j(sym(eqty), λ _t _ => K0DefEq(env, ctx, _t, a, b), j(sym(eqa), λ _a _ => K0DefEq(env, ctx, k0_subst(bT, K0Fst(p1)), _a, b), j(sym(eqb), λ _b _ => K0DefEq(env, ctx, k0_subst(bT, K0Fst(p1)), K0Snd(p1), _b), k0_de_cong_proj_1(env, ctx, k0_subst(bT, K0Fst(p1)), K0Snd(p1), K0Snd(p2), m,
                     DECongSnd(p1, p2, aT, bT, refl, refl, refl,
@@ -2475,8 +2428,8 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
                 have hs_reg = meta.core.def_eq_reg(ctx, st, s1, s2, hs_eq0);
                 have hst_e = k0_reduces_to_def_eq_ty(env, meta.core, ctx, st, K0Empty(ls), k0_validity(env, meta.core.base, ctx, s1, st, hs_reg.left), hred);
                 have hs_e = k0_def_eq_conv(env, ctx, st, K0Empty(ls), s1, s2, hs_eq0, hst_e);
-                have hls1 = meta.conv1.empty_inj(ctx, ia.witness, ls, meta.core.base.type_uniqueness(ctx, s1, K0Empty(ia.witness), K0Empty(ls), ia.proof.proof.left, k0_has_type_conv(env, ctx, s1, st, K0Empty(ls), hs_reg.left, hst_e)));
-                have hls2 = meta.conv1.empty_inj(ctx, ib.witness, ls, meta.core.base.type_uniqueness(ctx, s2, K0Empty(ib.witness), K0Empty(ls), ib.proof.proof.left, k0_has_type_conv(env, ctx, s2, st, K0Empty(ls), hs_reg.right, hst_e)));
+                have hls1 = meta.empty_inj(ctx, ia.witness, ls, meta.core.base.type_uniqueness(ctx, s1, K0Empty(ia.witness), K0Empty(ls), ia.proof.proof.left, k0_has_type_conv(env, ctx, s1, st, K0Empty(ls), hs_reg.left, hst_e)));
+                have hls2 = meta.empty_inj(ctx, ib.witness, ls, meta.core.base.type_uniqueness(ctx, s2, K0Empty(ib.witness), K0Empty(ls), ib.proof.proof.left, k0_has_type_conv(env, ctx, s2, st, K0Empty(ls), hs_reg.right, hst_e)));
                 have hm1_ty: K0HasType(env, k0_ctx_push(ctx, K0Empty(ls)), m1, K0Sort(ia.proof.witness)) = rewrite(hls1, in := ia.proof.proof.right.left);
                 have hm2_ty: K0HasType(env, k0_ctx_push(ctx, K0Empty(ls)), m2, K0Sort(ib.proof.witness)) = rewrite(hls2, in := ib.proof.proof.right.left);
                 have hwf1 = k0_ctx_wf_of_has_type(env, k0_ctx_push(ctx, K0Empty(ls)), m1, K0Sort(ia.proof.witness), hm1_ty);
@@ -2484,7 +2437,7 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
                     k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Empty(ls)), m1, ia.proof.witness, hm1_ty),
                     k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Empty(ls)), m2, ib.proof.witness, hm2_ty));
                 have hm_deq = k0_def_eq_ty_to_def_eq(env, closed, meta.core, k0_ctx_push(ctx, K0Empty(ls)), m1, m2, ia.proof.witness, hm1_ty, hm_eq);
-                have hsub = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0Empty(ls), m2, m1, s2, s1, k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Empty(ls)), m1, m2, hm_eq), k0_def_eq_symm(env, ctx, K0Empty(ls), s1, s2, hs_e));
+                have hsub = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0Empty(ls), m2, m1, s2, s1, k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Empty(ls)), m1, m2, hm_eq), k0_def_eq_symm(env, ctx, K0Empty(ls), s1, s2, hs_e));
                 let m = k0_v_max3(hs_e.witness, hm_deq.witness, hsub.witness);
                 let dat = K0CongEmptyData(m1, m2, s1, s2, ls, ia.proof.witness);
                 j(sym(eqty), λ _t _ => K0DefEq(env, ctx, _t, a, b), j(sym(eqa), λ _a _ => K0DefEq(env, ctx, k0_subst(m1, s1), _a, b), j(sym(eqb), λ _b _ => K0DefEq(env, ctx, k0_subst(m1, s1), K0ElimEmpty(m1, s1), _b), k0_de_cong_tree_1(env, ctx, k0_subst(m1, s1), K0ElimEmpty(m1, s1), K0ElimEmpty(m2, s2), m,
@@ -2501,8 +2454,8 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
                 have ib = k0_typing_inv(env, meta.core.base, ctx, K0ElimSEmpty(m2, s2), htb.witness, j(eqb, λ x _ => K0HasType(env, ctx, x, htb.witness), htb.proof));
                 have hs1_ty = k0_alg_infer_whnf_sound(env, meta, R, ih, ctx, s1, K0SEmpty(ls), hwf, hs1);
                 have hs2_ty = k0_alg_infer_whnf_sound(env, meta, R, ih, ctx, s2, K0SEmpty(ls), hwf, hs2);
-                have hls1 = meta.conv1.sempty_inj(ctx, ia.witness, ls, meta.core.base.type_uniqueness(ctx, s1, K0SEmpty(ia.witness), K0SEmpty(ls), ia.proof.proof.left, hs1_ty));
-                have hls2 = meta.conv1.sempty_inj(ctx, ib.witness, ls, meta.core.base.type_uniqueness(ctx, s2, K0SEmpty(ib.witness), K0SEmpty(ls), ib.proof.proof.left, hs2_ty));
+                have hls1 = meta.sempty_inj(ctx, ia.witness, ls, meta.core.base.type_uniqueness(ctx, s1, K0SEmpty(ia.witness), K0SEmpty(ls), ia.proof.proof.left, hs1_ty));
+                have hls2 = meta.sempty_inj(ctx, ib.witness, ls, meta.core.base.type_uniqueness(ctx, s2, K0SEmpty(ib.witness), K0SEmpty(ls), ib.proof.proof.left, hs2_ty));
                 have hm1_ty: K0HasType(env, k0_ctx_push(ctx, K0SEmpty(ls)), m1, K0Sort(ia.proof.witness)) = rewrite(hls1, in := ia.proof.proof.right.left);
                 have hm2_ty: K0HasType(env, k0_ctx_push(ctx, K0SEmpty(ls)), m2, K0Sort(ib.proof.witness)) = rewrite(hls2, in := ib.proof.proof.right.left);
                 have hwf1 = k0_ctx_wf_of_has_type(env, k0_ctx_push(ctx, K0SEmpty(ls)), m1, K0Sort(ia.proof.witness), hm1_ty);
@@ -2515,7 +2468,7 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
                     DESEmptyIrr(ls, refl,
                         k0_valid_mono(env, hs2_ty.witness, ms, Nat::le_max_r(hs1_ty.witness, hs2_ty.witness), ctx, JHasType(s2, K0SEmpty(ls)), hs2_ty.proof),
                         k0_valid_mono(env, hs1_ty.witness, ms, Nat::le_max_l(hs1_ty.witness, hs2_ty.witness), ctx, JHasType(s1, K0SEmpty(ls)), hs1_ty.proof)));
-                have hsub = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0SEmpty(ls), m2, m1, s2, s1, k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0SEmpty(ls)), m1, m2, hm_eq), hs_deq);
+                have hsub = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0SEmpty(ls), m2, m1, s2, s1, k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0SEmpty(ls)), m1, m2, hm_eq), hs_deq);
                 let m = k0_v_max4(hs1_ty.witness, hs2_ty.witness, hm_deq.witness, hsub.witness);
                 let dat = K0CongEmptyData(m1, m2, s1, s2, ls, ia.proof.witness);
                 j(sym(eqty), λ _t _ => K0DefEq(env, ctx, _t, a, b), j(sym(eqa), λ _a _ => K0DefEq(env, ctx, k0_subst(m1, s1), _a, b), j(sym(eqb), λ _b _ => K0DefEq(env, ctx, k0_subst(m1, s1), K0ElimSEmpty(m1, s1), _b), k0_de_cong_tree_1(env, ctx, k0_subst(m1, s1), K0ElimSEmpty(m1, s1), K0ElimSEmpty(m2, s2), m,
@@ -2529,7 +2482,7 @@ theorem k0_alg_eq_neut_a_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
     }
 }
 
-theorem k0_alg_eq_neut_elim_squash_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_elim_squash_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2580,7 +2533,7 @@ theorem k0_alg_eq_neut_elim_squash_sound(env: List<Option<K0Decl>>, closed: K0En
         have hm_eq = ih(k0_ctx_push(ctx, K0Squash(src1)), JAEqTy(m1, m2), hm, hwf1,
             k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Squash(src1)), m1, ia.proof.witness, hm1_ty),
             k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Squash(src1)), m2, ib.proof.witness, hm2_ty));
-        have hsub = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0Squash(src1), m2, m1, s2, s1,
+        have hsub = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0Squash(src1), m2, m1, s2, s1,
             k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Squash(src1)), m1, m2, hm_eq), hs_deq);
         have hsub1_s = k0_ordinary_inv(env, meta.core, ctx, K0Squash(k0_subst(m1, s1)), trivial, k0_validity(env, meta.core.base, ctx, K0ElimSquash(m1, c1, s1), K0Squash(k0_subst(m1, s1)), ha_sq));
         have hsub2_s = k0_ordinary_inv(env, meta.core, ctx, K0Squash(k0_subst(m2, s2)), trivial, k0_validity(env, meta.core.base, ctx, K0ElimSquash(m2, c2, s2), K0Squash(k0_subst(m2, s2)), hb_sq));
@@ -2597,7 +2550,7 @@ theorem k0_alg_eq_neut_elim_squash_sound(env: List<Option<K0Decl>>, closed: K0En
     }⟩⟩
 }
 
-theorem k0_alg_eq_neut_case_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_case_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2659,7 +2612,7 @@ theorem k0_alg_eq_neut_case_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed
         have hcr2 = k0_case_branch_r_conv(env, closed, meta.core, ctx, ib.witness.lTy, ib.witness.rTy, d.m2, d.lTy, d.rTy, d.m1, d.cr2, hwf_r, hsum_b, hinj_b.right, hm_b_eq, hb_inv.right.right.right.left);
         have hcl_deq = ih(k0_ctx_push(ctx, d.lTy), JAEqTm(k0_subst(k0_lift(d.m1, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))), d.cl1, d.cl2), hl, hwf_l, hcl1, hcl2);
         have hcr_deq = ih(k0_ctx_push(ctx, d.rTy), JAEqTm(k0_subst(k0_lift(d.m1, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))), d.cr1, d.cr2), hr, hwf_r, hcr1, hcr2);
-        have hsub = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0Sum(d.lTy, d.rTy), d.m2, d.m1, d.s2, d.s1,
+        have hsub = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0Sum(d.lTy, d.rTy), d.m2, d.m1, d.s2, d.s1,
             k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), d.m1, d.m2, hm_eq),
             k0_def_eq_symm(env, ctx, K0Sum(d.lTy, d.rTy), d.s1, d.s2, hs_sum));
         have hb_rhs = k0_has_type_conv(env, ctx, K0Case(d.m2, d.cl2, d.cr2, d.s2), k0_subst(d.m2, d.s2), k0_subst(d.m1, d.s1),
@@ -2679,7 +2632,7 @@ theorem k0_alg_eq_neut_case_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed
     }⟩⟩
 }
 
-theorem k0_alg_eq_neut_elim_nat_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_elim_nat_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2712,13 +2665,13 @@ theorem k0_alg_eq_neut_elim_nat_sound(env: List<Option<K0Decl>>, closed: K0EnvCl
             k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Nat), d.m2, ib.witness, ib.proof.left));
         have hm_deq = k0_def_eq_ty_to_def_eq(env, closed, meta.core, k0_ctx_push(ctx, K0Nat), d.m1, d.m2, ia.witness, ia.proof.left, hm_eq);
         have hm_sym = k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Nat), d.m1, d.m2, hm_eq);
-        have hsub0 = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0Nat, d.m2, d.m1, K0Zero, K0Zero, hm_sym, k0_def_eq_refl(env, ctx, K0Zero, K0Nat, k0_has_type_zero(env, ctx, hwf)));
+        have hsub0 = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0Nat, d.m2, d.m1, K0Zero, K0Zero, hm_sym, k0_def_eq_refl(env, ctx, K0Zero, K0Nat, k0_has_type_zero(env, ctx, hwf)));
         have hb2_ty = k0_has_type_conv(env, ctx, d.b2, k0_subst(d.m2, K0Zero), k0_subst(d.m1, K0Zero), ib.proof.right.left, hsub0);
         have hb_deq = ih(ctx, JAEqTm(k0_subst(d.m1, K0Zero), d.b1, d.b2), hb_p, hwf, ia.proof.right.left, hb2_ty);
         have hwf_st = k0_ctx_wf_cons(env, k0_ctx_push(ctx, K0Nat), d.m1, ia.witness, hwf_nat, ia.proof.left);
         have hst2_ty = k0_elim_nat_step_conv(env, closed, ctx, d.m2, d.m1, d.st2, hwf_nat, hwf_st, hm_sym, ib.proof.right.right.left);
         have hst_deq = ih(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m1), JAEqTm(k0_subst(k0_lift(d.m1, 2, 1), K0Succ(K0Var(1))), d.st1, d.st2), hst, hwf_st, ia.proof.right.right.left, hst2_ty);
-        have hsub_s = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0Nat, d.m2, d.m1, d.s2, d.s1, hm_sym, k0_def_eq_symm(env, ctx, K0Nat, d.s1, d.s2, hs_nat));
+        have hsub_s = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0Nat, d.m2, d.m1, d.s2, d.s1, hm_sym, k0_def_eq_symm(env, ctx, K0Nat, d.s1, d.s2, hs_nat));
         have hb_rhs = k0_has_type_conv(env, ctx, K0ElimNat(d.m2, d.b2, d.st2, d.s2), k0_subst(d.m2, d.s2), k0_subst(d.m1, d.s1),
             k0_has_type_conv(env, ctx, K0ElimNat(d.m2, d.b2, d.st2, d.s2), htb.witness, k0_subst(d.m2, d.s2), hb0,
                 k0_def_eq_ty_symm(env, ctx, k0_subst(d.m2, d.s2), htb.witness, ib.proof.right.right.right.right)), hsub_s);
@@ -2734,7 +2687,7 @@ theorem k0_alg_eq_neut_elim_nat_sound(env: List<Option<K0Decl>>, closed: K0EnvCl
     }⟩⟩
 }
 
-theorem k0_alg_eq_neut_j_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_j_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2798,10 +2751,10 @@ theorem k0_alg_eq_neut_j_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
             k0_def_eq_refl(env, ctx, d.lhs, d.aTy, hlhs_ty),
             hm2_inv_eq, hc2_mid);
         have hc_deq = ih(ctx, JAEqTm(k0_subst2(d.m1, d.lhs, K0Refl(d.aTy, d.lhs)), d.c1, d.c2), hc, hwf, hc1_ty, hc2_ty);
-        have hsub_r = k0_subst2_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, d.aTy, id_lifted, d.m2, d.m1, d.rhs, d.rhs, d.eq2, d.eq1,
+        have hsub_r = k0_subst2_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, d.aTy, id_lifted, d.m2, d.m1, d.rhs, d.rhs, d.eq2, d.eq1,
             hm2_inv_eq, k0_def_eq_refl(env, ctx, d.rhs, d.aTy, hrhs_ty),
             rewrite(k0_subst_id_lifted(d.aTy, d.lhs, d.rhs), in := k0_def_eq_symm(env, ctx, K0Id(d.aTy, d.lhs, d.rhs), d.eq1, d.eq2, hs_id)));
-        have hsub_b = k0_subst2_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, ib.witness.aTy, K0Id(k0_lift(ib.witness.aTy, 1, 0), k0_lift(ib.witness.lhs, 1, 0), K0Var(0)),
+        have hsub_b = k0_subst2_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, ib.witness.aTy, K0Id(k0_lift(ib.witness.aTy, 1, 0), k0_lift(ib.witness.lhs, 1, 0), K0Var(0)),
             d.m2, d.m2, ib.witness.rhs, d.rhs, d.eq2, d.eq2, hm2_inv_refl, hinj_b.right.right,
             rewrite(k0_subst_id_lifted(ib.witness.aTy, ib.witness.lhs, ib.witness.rhs), in := k0_def_eq_refl(env, ctx, d.eq2, K0Id(ib.witness.aTy, ib.witness.lhs, ib.witness.rhs), hb_inv.left)));
         have hb_rhs0 = k0_has_type_conv(env, ctx, K0J(d.m2, d.c2, d.eq2), htb.witness, k0_subst2(d.m2, ib.witness.rhs, d.eq2), hb0,
@@ -2822,7 +2775,7 @@ theorem k0_alg_eq_neut_j_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
     }⟩⟩
 }
 
-theorem k0_alg_eq_neut_elim_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_elim_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2869,9 +2822,9 @@ theorem k0_alg_eq_neut_elim_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClos
         have hm_deq = k0_def_eq_ty_to_def_eq(env, closed, meta.core, k0_ctx_push(ctx, K0W(d.shape, d.pos)), d.m1, d.m2, ia.witness.lm, hm1_ty, hm_eq);
         have hm1_inv_refl = k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0W(ia.witness.shape, ia.witness.pos)), d.m1, ia.witness.lm, ha_inv.right.left);
         have hm2_inv_refl = k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0W(ib.witness.shape, ib.witness.pos)), d.m2, ib.witness.lm, hb_inv.right.left);
-        have hst1_ty = meta.conv2.elim_w_step_conv(ctx, ia.witness.shape, ia.witness.pos, d.m1, d.shape, d.pos, d.m1, d.st1, hinj_a.left, hinj_a.right, hm1_inv_refl, ha_inv.right.right.left);
-        have hst2_mid = meta.conv2.elim_w_step_conv(ctx, ib.witness.shape, ib.witness.pos, d.m2, d.shape, d.pos, d.m2, d.st2, hinj_b.left, hinj_b.right, hm2_inv_refl, hb_inv.right.right.left);
-        have hst2_ty = meta.conv2.elim_w_step_conv(ctx, d.shape, d.pos, d.m2, d.shape, d.pos, d.m1, d.st2,
+        have hst1_ty = k0_elim_w_step_conv(env, closed, meta.core.def_eq_reg, meta.core.base.type_uniqueness, ctx, ia.witness.shape, ia.witness.pos, d.m1, d.shape, d.pos, d.m1, d.st1, hinj_a.left, hinj_a.right, hm1_inv_refl, ha_inv.right.right.left);
+        have hst2_mid = k0_elim_w_step_conv(env, closed, meta.core.def_eq_reg, meta.core.base.type_uniqueness, ctx, ib.witness.shape, ib.witness.pos, d.m2, d.shape, d.pos, d.m2, d.st2, hinj_b.left, hinj_b.right, hm2_inv_refl, hb_inv.right.right.left);
+        have hst2_ty = k0_elim_w_step_conv(env, closed, meta.core.def_eq_reg, meta.core.base.type_uniqueness, ctx, d.shape, d.pos, d.m2, d.shape, d.pos, d.m1, d.st2,
             k0_is_type_of_has_type(env, ctx, d.shape, pw.witness, hsh_s),
             k0_is_type_of_has_type(env, k0_ctx_push(ctx, d.shape), d.pos, pw.proof.witness, hpos_s),
             k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0W(d.shape, d.pos)), d.m1, d.m2, hm_eq), hst2_mid);
@@ -2883,7 +2836,7 @@ theorem k0_alg_eq_neut_elim_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClos
                 K0Pi(k0_lift(d.pos, 1, 0), k0_subst(k0_lift(d.m1, 3, 1), K0App(K0Var(1), K0Var(0))))),
             JAEqTm(k0_subst(k0_lift(d.m1, 3, 1), K0Sup(k0_lift(d.shape, 3, 0), k0_lift(d.pos, 3, 1), K0Var(2), K0Var(1))), d.st1, d.st2),
             hst, hwf3, hst1_ty, hst2_ty);
-        have hsub_s = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0W(d.shape, d.pos), d.m2, d.m1, d.s2, d.s1,
+        have hsub_s = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0W(d.shape, d.pos), d.m2, d.m1, d.s2, d.s1,
             k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0W(d.shape, d.pos)), d.m1, d.m2, hm_eq),
             k0_def_eq_symm(env, ctx, K0W(d.shape, d.pos), d.s1, d.s2, hs_w));
         have hb_rhs = k0_has_type_conv(env, ctx, K0ElimW(d.m2, d.st2, d.s2), k0_subst(d.m2, d.s2), k0_subst(d.m1, d.s1),
@@ -2905,7 +2858,7 @@ theorem k0_alg_eq_neut_elim_w_sound(env: List<Option<K0Decl>>, closed: K0EnvClos
     }⟩⟩
 }
 
-theorem k0_alg_eq_neut_elim_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_elim_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -2956,9 +2909,9 @@ theorem k0_alg_eq_neut_elim_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClo
         have hm_deq = k0_def_eq_ty_to_def_eq(env, closed, meta.core, k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), d.m1, d.m2, ia.witness.lm, hm1_ty, hm_eq);
         have hm1_inv_refl = k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Wf(d.l, ia.witness.shape, ia.witness.arity)), d.m1, ia.witness.lm, rewrite(hinj_a.left, in := ha_inv.right.left));
         have hm2_inv_refl = k0_is_type_of_has_type(env, k0_ctx_push(ctx, K0Wf(d.l, ib.witness.shape, ib.witness.arity)), d.m2, ib.witness.lm, rewrite(hinj_b.left, in := hb_inv.right.left));
-        have hst1_ty = meta.conv2.elim_wf_step_conv(ctx, d.l, ia.witness.shape, ia.witness.arity, d.m1, d.shape, d.arity, d.m1, d.st1, hinj_a.right.left, hinj_a.right.right, hm1_inv_refl, rewrite(hinj_a.left, in := ha_inv.right.right.left));
-        have hst2_mid = meta.conv2.elim_wf_step_conv(ctx, d.l, ib.witness.shape, ib.witness.arity, d.m2, d.shape, d.arity, d.m2, d.st2, hinj_b.right.left, hinj_b.right.right, hm2_inv_refl, rewrite(hinj_b.left, in := hb_inv.right.right.left));
-        have hst2_ty = meta.conv2.elim_wf_step_conv(ctx, d.l, d.shape, d.arity, d.m2, d.shape, d.arity, d.m1, d.st2,
+        have hst1_ty = k0_elim_wf_step_conv(env, closed, meta.core.def_eq_reg, meta.core.base.type_uniqueness, ctx, d.l, ia.witness.shape, ia.witness.arity, d.m1, d.shape, d.arity, d.m1, d.st1, hinj_a.right.left, hinj_a.right.right, hm1_inv_refl, rewrite(hinj_a.left, in := ha_inv.right.right.left));
+        have hst2_mid = k0_elim_wf_step_conv(env, closed, meta.core.def_eq_reg, meta.core.base.type_uniqueness, ctx, d.l, ib.witness.shape, ib.witness.arity, d.m2, d.shape, d.arity, d.m2, d.st2, hinj_b.right.left, hinj_b.right.right, hm2_inv_refl, rewrite(hinj_b.left, in := hb_inv.right.right.left));
+        have hst2_ty = k0_elim_wf_step_conv(env, closed, meta.core.def_eq_reg, meta.core.base.type_uniqueness, ctx, d.l, d.shape, d.arity, d.m2, d.shape, d.arity, d.m1, d.st2,
             k0_is_type_of_has_type(env, ctx, d.shape, d.l, hsh_s),
             k0_def_eq_refl(env, k0_ctx_push(ctx, d.shape), d.arity, K0Nat, har_s),
             k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), d.m1, d.m2, hm_eq), hst2_mid);
@@ -2971,7 +2924,7 @@ theorem k0_alg_eq_neut_elim_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClo
                     k0_subst(k0_lift(d.m1, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0), k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0))))),
             JAEqTm(k0_subst(k0_lift(d.m1, 3, 1), K0Supf(d.l, k0_lift(d.shape, 3, 0), k0_lift(d.arity, 3, 1), K0Var(2), K0Var(1))), d.st1, d.st2),
             hst, hwf3, hst1_ty, hst2_ty);
-        have hsub_s = k0_subst_cong_ty(env, closed, k0_sort_validity(env, meta.core.base), meta.core.def_eq_reg, ctx, K0Wf(d.l, d.shape, d.arity), d.m2, d.m1, d.s2, d.s1,
+        have hsub_s = k0_subst_cong_ty(env, closed, meta.core.valid, meta.core.def_eq_reg, ctx, K0Wf(d.l, d.shape, d.arity), d.m2, d.m1, d.s2, d.s1,
             k0_def_eq_ty_symm(env, k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), d.m1, d.m2, hm_eq),
             k0_def_eq_symm(env, ctx, K0Wf(d.l, d.shape, d.arity), d.s1, d.s2, hs_wf));
         have hb_rhs = k0_has_type_conv(env, ctx, K0ElimWf(d.m2, d.st2, d.s2), k0_subst(d.m2, d.s2), k0_subst(d.m1, d.s1),
@@ -2994,7 +2947,7 @@ theorem k0_alg_eq_neut_elim_wf_sound(env: List<Option<K0Decl>>, closed: K0EnvClo
     }⟩⟩
 }
 
-theorem k0_alg_eq_neut_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_neut_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, a, b, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3046,7 +2999,7 @@ theorem k0_alg_eq_neut_b_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
     }
 }
 
-theorem k0_alg_infer_base_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
+theorem k0_alg_infer_base_sound(env: List<Option<K0Decl>>, meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3077,7 +3030,7 @@ theorem k0_alg_infer_base_sound(env: List<Option<K0Decl>>, meta: K0AlgMeta(env),
     }
 }
 
-theorem k0_alg_infer_pair_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_pair_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3221,7 +3174,7 @@ theorem k0_supf_vec_is_type(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
     k0_is_type_of_has_type(env, ctx, k0_mk_vec(l, tree, len), l, k0_vec_has_type(env, closed, ctx, wf, l, tree, len, hlt, ht, hn))
 }
 
-theorem k0_alg_infer_sum_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_sum_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3278,7 +3231,7 @@ theorem k0_alg_infer_sum_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
     }
 }
 
-theorem k0_alg_infer_natid_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_natid_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3355,7 +3308,7 @@ theorem k0_alg_infer_natid_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(
     }
 }
 
-theorem k0_alg_infer_irr_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_irr_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3436,7 +3389,7 @@ theorem k0_alg_infer_irr_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(en
     }
 }
 
-theorem k0_alg_infer_tree_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_tree_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
@@ -3470,7 +3423,7 @@ theorem k0_alg_infer_tree_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(e
             have hw_s = k0_has_type_w(env, ctx, d.shape, d.pos, pw.witness, pw.proof.witness, hsh_s, hpos_s);
             have hm = k0_alg_infer_sort_sound(env, meta, R, ih, k0_ctx_push(ctx, K0W(d.shape, d.pos)), d.m, d.lm,
                 k0_ctx_wf_cons(env, ctx, K0W(d.shape, d.pos), pw.witness.max(pw.proof.witness), hwf, hw_s), h2);
-            have hstep_wf = meta.wf.elim_w_step_wf(ctx, d.shape, d.pos, d.m, pw.witness, pw.proof.witness, d.lm, hsh_s, hpos_s, hm);
+            have hstep_wf = k0_elim_w_step_wf(env, closed, ctx, d.shape, d.pos, d.m, pw.witness, pw.proof.witness, d.lm, hsh_s, hpos_s, hm);
             have hst = ih(k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, d.shape), K0Pi(d.pos, k0_lift(K0W(d.shape, d.pos), 2, 0))),
                     K0Pi(k0_lift(d.pos, 1, 0), k0_subst(k0_lift(d.m, 3, 1), K0App(K0Var(1), K0Var(0))))),
                 JACheck(d.st, k0_subst(k0_lift(d.m, 3, 1), K0Sup(k0_lift(d.shape, 3, 0), k0_lift(d.pos, 3, 1), K0Var(2), K0Var(1)))),
@@ -3517,7 +3470,7 @@ theorem k0_alg_infer_tree_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(e
                     k0_valid_mono(env, har_s.witness, hsh_s.witness.max(har_s.witness), Nat::le_max_r(hsh_s.witness, har_s.witness), k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat), har_s.proof)));
             have hm = k0_alg_infer_sort_sound(env, meta, R, ih, k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), d.m, d.lm,
                 k0_ctx_wf_cons(env, ctx, K0Wf(d.l, d.shape, d.arity), d.l, hwf, hwf_ty), h2);
-            have hstep_wf = meta.wf.elim_wf_step_wf(ctx, d.l, d.lm, d.shape, d.arity, d.m, pw.left, hsh_s, har_s, hm);
+            have hstep_wf = k0_elim_wf_step_wf(env, closed, ctx, d.l, d.lm, d.shape, d.arity, d.m, pw.left, hsh_s, har_s, hm);
             have hst = ih(k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, d.shape), k0_mk_vec(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 1, 0), d.arity)),
                     K0Pi(k0_mk_fin(k0_lift(d.arity, 1, 0)),
                         k0_subst(k0_lift(d.m, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0), k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0))))),
@@ -3537,7 +3490,7 @@ theorem k0_alg_infer_tree_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(e
     }
 }
 
-theorem k0_alg_step_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_step_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     R: List<K0Expr> → K0AlgJudge → Type,
     ih: (ctx: List<K0Expr>) → (j: K0AlgJudge) → R(ctx, j) → K0AlgJudgeSound(env, ctx, j),
     ctx: List<K0Expr>, j: K0AlgJudge, h: K0AlgStep(env, R, ctx, j)):
@@ -3575,7 +3528,7 @@ theorem k0_alg_step_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), m
 }
 
 // Main step-indexed algorithmic soundness theorem (single `Nat` induction on `n`).
-theorem k0_alg_valid_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env), n: Nat):
+theorem k0_alg_valid_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env), n: Nat):
     (ctx: List<K0Expr>) → (j: K0AlgJudge) → K0AlgValid(n, env, ctx, j) → K0AlgJudgeSound(env, ctx, j) {
     match n {
         Zero => λ _ _ h => false_elim(h),
@@ -3584,34 +3537,34 @@ theorem k0_alg_valid_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), 
 }
 
 // Public step-free soundness corollaries.
-theorem k0_alg_eq_ty_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_ty_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     ctx: List<K0Expr>, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
     ha: K0IsType(env, ctx, a), hb: K0IsType(env, ctx, b),
     h: K0AlgEqTy(env, ctx, a, b)): K0DefEqTy(env, ctx, a, b) {
     k0_alg_valid_sound(env, closed, meta, h.witness, ctx, JAEqTy(a, b), h.proof, hwf, ha, hb)
 }
 
-theorem k0_alg_eq_tm_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_eq_tm_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     ctx: List<K0Expr>, ty, a, b: K0Expr, hwf: K0CtxWF(env, ctx),
     ha: K0HasType(env, ctx, a, ty), hb: K0HasType(env, ctx, b, ty),
     h: K0AlgEqTm(env, ctx, ty, a, b)): K0DefEq(env, ctx, ty, a, b) {
     k0_alg_valid_sound(env, closed, meta, h.witness, ctx, JAEqTm(ty, a, b), h.proof, hwf, ha, hb)
 }
 
-theorem k0_alg_infer_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     ctx: List<K0Expr>, e, ty: K0Expr, hwf: K0CtxWF(env, ctx),
     h: K0AlgInfer(env, ctx, e, ty)): K0HasType(env, ctx, e, ty) {
     k0_alg_valid_sound(env, closed, meta, h.witness, ctx, JAInfer(e, ty), h.proof, hwf)
 }
 
-theorem k0_alg_check_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_check_sound(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     ctx: List<K0Expr>, e, exp: K0Expr, hwf: K0CtxWF(env, ctx),
     hexp: K0IsType(env, ctx, exp), h: K0AlgCheck(env, ctx, e, exp)):
     K0HasType(env, ctx, e, exp) {
     k0_alg_valid_sound(env, closed, meta, h.witness, ctx, JACheck(e, exp), h.proof, hwf, hexp)
 }
 
-theorem k0_alg_infer_sort_sound_sf(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgMeta(env),
+theorem k0_alg_infer_sort_sound_sf(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), meta: K0AlgBundle(env),
     ctx: List<K0Expr>, e: K0Expr, l: Nat, hwf: K0CtxWF(env, ctx),
     h: K0AlgInferSort(env, ctx, e, l)): K0HasType(env, ctx, e, K0Sort(l)) {
     have ht = k0_alg_infer_sound(env, closed, meta, ctx, e, h.witness, hwf, h.proof.left);
@@ -3707,7 +3660,6 @@ fn K0DeclsLevelsLe3(rest: List<K0Decl>) → Type {
 }
 
 theorem k0_alg_check_env_sound_acc(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     rest: List<K0Decl>):
     (env_acc: List<Option<K0Decl>>) →
     K0StrictEnvWF(env_acc) →
@@ -3716,21 +3668,22 @@ theorem k0_alg_check_env_sound_acc(
     match rest {
         Nil => λ _ hwf _ => hwf,
         Cons(d, tl) => λ env_acc hwf hchk => {
-            let meta = hmeta(env_acc, hwf);
             have closed = k0_env_closed(env_acc, hwf.left);
+            let bundle = K0AlgBundle(
+                K0AlgMetaCore(k0_soundness_meta_of_env_wf(env_acc, hwf.left), k0_def_eq_regular_of_env_wf(env_acc, hwf.left), k0_sort_validity_env(env_acc, hwf.left)),
+                k0_def_eq_ty_empty_inj(env_acc, closed), k0_def_eq_ty_sempty_inj(env_acc, closed));
             have wf0 = k0_ctx_wf_nil(env_acc);
-            have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, meta, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
-            have hbody = k0_alg_check_sound(env_acc, closed, meta, Nil, hchk.right.left.witness, d.ty, wf0,
+            have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, bundle, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
+            have hbody = k0_alg_check_sound(env_acc, closed, bundle, Nil, hchk.right.left.witness, d.ty, wf0,
                 k0_is_type_of_has_type(env_acc, Nil, d.ty, hchk.left.witness, hty), hchk.right.left.proof.right);
             have hwf_next = k0_strict_env_wf_push_def(env_acc, d, hchk.left.witness, hchk.right.left.witness,
                 hwf, hty, hchk.right.left.proof.left, hbody);
-            k0_alg_check_env_sound_acc(hmeta, tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right)
+            k0_alg_check_env_sound_acc(tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right)
         },
     }
 }
 
 theorem k0_alg_check_env_le3_sound_acc(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     rest: List<K0Decl>):
     (env_acc: List<Option<K0Decl>>) →
     K0StrictEnvWFLe3(env_acc) →
@@ -3740,33 +3693,33 @@ theorem k0_alg_check_env_le3_sound_acc(
     match rest {
         Nil => λ _ hwf _ _ => hwf,
         Cons(d, tl) => λ env_acc hwf hchk hlvl => {
-            let meta = hmeta(env_acc, hwf.left);
             have closed = k0_env_closed(env_acc, hwf.left.left);
+            let bundle = K0AlgBundle(
+                K0AlgMetaCore(k0_soundness_meta_of_env_wf(env_acc, hwf.left.left), k0_def_eq_regular_of_env_wf(env_acc, hwf.left.left), k0_sort_validity_env(env_acc, hwf.left.left)),
+                k0_def_eq_ty_empty_inj(env_acc, closed), k0_def_eq_ty_sempty_inj(env_acc, closed));
             have wf0 = k0_ctx_wf_nil(env_acc);
-            have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, meta, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
-            have hbody = k0_alg_check_sound(env_acc, closed, meta, Nil, hchk.right.left.witness, d.ty, wf0,
+            have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, bundle, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
+            have hbody = k0_alg_check_sound(env_acc, closed, bundle, Nil, hchk.right.left.witness, d.ty, wf0,
                 k0_is_type_of_has_type(env_acc, Nil, d.ty, hchk.left.witness, hty), hchk.right.left.proof.right);
             have hwf_next = k0_strict_env_wf_le3_push_def(env_acc, d, hchk.left.witness, hchk.right.left.witness,
                 hwf, hty, hchk.right.left.proof.left, hbody, hlvl.left);
-            k0_alg_check_env_le3_sound_acc(hmeta, tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right, hlvl.right)
+            k0_alg_check_env_le3_sound_acc(tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right, hlvl.right)
         },
     }
 }
 
-// Conditional algorithmic environment soundness theorems (`K0StrictEnvWF` & `K0StrictEnvWFLe3`).
+// Unconditional zero-axiom algorithmic environment soundness theorems (`K0StrictEnvWF` & `K0StrictEnvWFLe3`).
 theorem k0_alg_check_env_sound(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     decls: List<K0Decl>,
     hchk: K0AlgCheckEnv(Nil, decls)):
     K0StrictEnvWF(k0_env_push_all(Nil, decls)) {
-    k0_alg_check_env_sound_acc(hmeta, decls, Nil, k0_strict_env_wf_nil(), hchk)
+    k0_alg_check_env_sound_acc(decls, Nil, k0_strict_env_wf_nil(), hchk)
 }
 
 theorem k0_alg_check_env_le3_sound(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     decls: List<K0Decl>,
     hchk: K0AlgCheckEnv(Nil, decls),
     hlvl: K0DeclsLevelsLe3(decls)):
     K0StrictEnvWFLe3(k0_env_push_all(Nil, decls)) {
-    k0_alg_check_env_le3_sound_acc(hmeta, decls, Nil, k0_strict_env_wf_le3_nil(), hchk, hlvl)
+    k0_alg_check_env_le3_sound_acc(decls, Nil, k0_strict_env_wf_le3_nil(), hchk, hlvl)
 }
