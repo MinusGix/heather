@@ -28,6 +28,16 @@ corpus.
 
 ## 1. Closing the Loop: `M_core` / `M_full`-Guided Selection & Scheduling
 
+Split model-guided codegen cleanly into two tiers:
+- **Tier 1A (always-on, static `M_core` seam):** Make choice-bearing lowerings
+  and passes plan-controlled (`Place` / plan flags instead of hardcoded
+  thresholds) and score 2–4 candidates in the untrusted planner using static
+  arrival-time / port-pressure / branch-vs-`CMOV` rules seeded from
+  `profiles/llvm/*.json`. Microsecond compile cost, zero extra proof work.
+- **Tier 1B (opt-in `--tune` / PGO, trace-driven `M_full`):** Use `M_full(θ)`
+  over representative working sets for dataset-dependent knobs (prefetch
+  lookahead distance, unroll factor, low-entropy vs high-entropy branches).
+
 Today the performance models observe and validate the compiler's output, but the
 untrusted searchers (`bytes_level_search.hthr`, `bytes_level_plan.hthr`,
 `function_ir_lower.hthr`) still make local heuristic decisions (instruction count
@@ -118,7 +128,10 @@ Building directly on the pass vocabulary in
 ## 4. x86-64 ISA & Register-Allocation Frontier
 
 Comparing Heather `.o`s side-by-side against `gcc -O3 -march=znver3` highlights
-four concrete ISA/ABI levers where GCC still has an architectural edge:
+four concrete ISA/ABI levers where GCC still has an architectural edge (see the
+[shared vs. legacy lowering table](optimizer-design.md) — pure word/flag ops go
+once in shared `function_ir_lower.hthr`, memory-operand ALU goes in
+`bytes_level_lower.hthr` only, with zero double work in legacy buffer lowering):
 
 - **`ADC` / `SBB` (carry-flag arithmetic):** Turns `eytzinger`'s 4-instruction
   branchless update (`cmp; mov 0; setb; shl+add/lea`, 4–5 cycles) into **2
@@ -165,10 +178,13 @@ four concrete ISA/ABI levers where GCC still has an architectural edge:
     Eytzinger at large `N`).
   - `SwissTable`: prove first-group hits touch `≤ 1` control cache line + `1`
     key/value line.
-- **Layer 1b — Constant-time leakage observer:** Reuse `perf_trace.hthr`'s
-  `TraceEvent` stream (`Branch(taken)` + `Load(addr)` + `Store(addr)`) to prove
-  secret-independent execution traces for `sha256_compress` and future crypto
-  kernels with zero axioms.
+- **Layer 1b — Constant-time taint & assembly property certifiers:** Reuse
+  `perf_trace.hthr`'s `TraceEvent` stream (`Branch(taken)` + `Load(addr)` +
+  `Store(addr)` + variable-time `UDiv`/`URem`) to build both a proved-sound
+  `bytes_level` public/secret taint checker (`ct_check`) and reusable x86-64
+  emitted-assembly certifiers (`asm_branchless`, `asm_no_var_time`,
+  `asm_ct_taint`) so any kernel can be certified branchless and/or
+  secret-independent by `refl` with zero axioms.
 
 ---
 
@@ -184,6 +200,10 @@ four concrete ISA/ABI levers where GCC still has an architectural edge:
   replay proofs and lower kernel term sizes.
 - **Replay certificate memory headroom:** Today 4-way parallel `./scripts/linked`
   can exceed the 8 GiB virtual-memory rail on `cc_solve` / `cutsat_solve` unless
-  capped with `HEATHER_KERNEL_WORKERS=1`. Trimming replay proof term duplication
-  (or sharing common `BodyLeaves` sub-proofs) restores fast full-parallel
-  regeneration across all 59+ kernels.
+  capped with `HEATHER_KERNEL_WORKERS=1`. Root causes in
+  `crates/cli/src/owned/staged.rs` include quadratic full-suffix `Place`
+  literals (`{p}_pl_{len}` and `{p}_rest_{k}`) and re-evaluating
+  `owned_rules()`, `({plan}).live`, and `({plan}).leaves.drop(pos)` inside every
+  staged `BodyLeaves` theorem. Chaining placement/leaf suffixes and sharing
+  hoisted definitions restores fast full-parallel regeneration across all 78+
+  kernels.
