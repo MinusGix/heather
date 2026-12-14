@@ -94,6 +94,16 @@ record PackedRepr<T>(w: Nat) {
     roundtrip: (x: T) → abs(encode(x), squash(encode_ok(x))) = x,
 }
 
+// The packed representation's functions and round trip as globals, mirroring
+// `WordRepr::word` / `WordRepr::value` / `WordRepr::RoundTrips` for `owned fn`
+// (docs/native/storage-representation-design.md §2.3, Stage 4).
+fn PackedRepr::word<T>({w: Nat}, self p: PackedRepr<T>(w), x: T) → BitVec(w) { p.encode(x) }
+fn PackedRepr::value<T>({w: Nat}, self p: PackedRepr<T>(w), b: BitVec(w), ok: ∥p.inv(b)∥) → T { p.abs(b, ok) }
+fn PackedRepr::RoundTrips<T>({w: Nat}, self p: PackedRepr<T>(w)) → Type {
+    (x: T) → p.value(p.word(x), squash(p.encode_ok(x))) = x
+}
+theorem PackedRepr::round_trips<T>({w: Nat}, self p: PackedRepr<T>(w)): p.RoundTrips() { p.roundtrip }
+
 // A representation whose every word is a value is one whose invariant
 // always holds.
 fn WordRepr::to_packed<T>({w: Nat}, self r: WordRepr<T>(w)) → PackedRepr<T>(w) {
