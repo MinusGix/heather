@@ -162,10 +162,13 @@ struct PrefixState {
     /// True once `assumption()` has recorded an assumption-domain hash in `prefix`;
     /// such worlds are never published to `Shared::worlds`.
     has_assumptions: bool,
-    /// The interface hash computed for the item currently at the gate, and the
-    /// index it will land at. Lets `sync` reuse it instead of re-rendering the
-    /// binding a third time.
-    pending: Option<(usize, Option<Hash>)>,
+    /// The interface hash computed for the item currently at the gate, with
+    /// the binding it describes and the index it will land at. Lets `sync`
+    /// reuse it instead of re-rendering the binding a third time, but only
+    /// when the binding that actually landed matches (`==`), so a failed
+    /// attempt that rolls back and lands a different body never inherits a
+    /// stale interface hash.
+    pending: Option<(usize, heather_kernel::term::GlobalBinding, Option<Hash>)>,
     /// The interface hash [`KernelGate::admits_statement`] computed, with the
     /// binding it describes and the index it was asked at. Image replay asks
     /// before it pushes the binding, so `sync` would otherwise render every
@@ -203,6 +206,11 @@ struct OpenQuestion {
     name: String,
     opaque: bool,
     lands_in_psi: bool,
+    layer: heather_kernel::layer::Layer,
+    level: heather_kernel::level::Level,
+    ctx: heather_kernel::term::LocalCtx,
+    ty: heather_kernel::term::Type,
+    body: heather_kernel::term::Term,
     answer: Option<(Hash, Hash)>,
 }
 
@@ -471,7 +479,7 @@ impl PrefixState {
                 // docs), and a binding past the signature is poison to
                 // whatever does name it.
                 _ if i >= psi.consts() => PrefixSlot::Poison,
-                (Some((idx, h)), _) if idx == i => PrefixSlot::from_option(h),
+                (Some((idx, b, h)), _) if idx == i && b == psi.bindings[i] => PrefixSlot::from_option(h),
                 (_, Some((idx, b, h))) if idx == i && b == psi.bindings[i] => PrefixSlot::from_option(h),
                 _ => PrefixSlot::Uncomputed,
             };
@@ -554,7 +562,15 @@ impl PrefixState {
         }
         let at = psi.bindings.len();
         if let Some(q) = self.open.get(&at).and_then(|qs| {
-            qs.iter().find(|q| q.opaque == item.opaque && q.name == item.name)
+            qs.iter().find(|q| {
+                q.opaque == item.opaque
+                    && q.name == item.name
+                    && q.layer == item.layer
+                    && q.level == *item.level
+                    && q.ctx == *item.ctx
+                    && q.ty == *item.ty
+                    && q.body == *item.body
+            })
         }) {
             return (false, q.answer);
         }
@@ -574,7 +590,7 @@ impl PrefixState {
         let (iface, mat1) = merkle::interface_hash_lazy(psi, &mut self.prefix, at, &binding, &mut self.digests);
         self.newly_materialized += mat1;
         if item.lands_in_psi {
-            self.pending = Some((self.prefix.len(), iface));
+            self.pending = Some((self.prefix.len(), binding, iface));
         }
         let mut mat2 = 0;
         let answer = (|| {
@@ -603,6 +619,11 @@ impl PrefixState {
             name: item.name.to_string(),
             opaque: item.opaque,
             lands_in_psi: item.lands_in_psi,
+            layer: item.layer,
+            level: item.level.clone(),
+            ctx: item.ctx.clone(),
+            ty: item.ty.clone(),
+            body: item.body.clone(),
             answer,
         });
         (true, answer)
@@ -613,7 +634,15 @@ impl PrefixState {
     fn close(&mut self, psi: &GlobalCtx, item: &GateItem<'_>) {
         let at = psi.bindings.len();
         if let Some(qs) = self.open.get_mut(&at) {
-            qs.retain(|q| !(q.opaque == item.opaque && q.name == item.name));
+            qs.retain(|q| {
+                !(q.opaque == item.opaque
+                    && q.name == item.name
+                    && q.layer == item.layer
+                    && q.level == *item.level
+                    && q.ctx == *item.ctx
+                    && q.ty == *item.ty
+                    && q.body == *item.body)
+            });
             if qs.is_empty() {
                 self.open.remove(&at);
             }
@@ -722,7 +751,7 @@ impl KernelGate for Cache {
         let mut local = self.local.lock().unwrap();
         let at = psi.bindings.len();
         local.open.split_off(&at);
-        if local.pending.as_ref().is_some_and(|(index, _)| *index >= at) {
+        if local.pending.as_ref().is_some_and(|(index, _, _)| *index >= at) {
             local.pending = None;
         }
     }
@@ -775,7 +804,7 @@ impl KernelGate for Cache {
             local.has_assumptions = true;
             let at = local.prefix.len();
             let (hash, _) = merkle::assumption_interface_hash_lazy(psi, &mut local.prefix, at, binding, &mut local.digests);
-            local.pending = Some((at, hash));
+            local.pending = Some((at, binding.clone(), hash));
         }
         self.shared.lock().unwrap().counts.checked += 1;
     }

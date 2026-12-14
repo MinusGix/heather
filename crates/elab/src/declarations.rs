@@ -3106,8 +3106,12 @@ impl DeclarationsMut<'_> {
         // The statement is checked here, synchronously, whatever the pool is
         // doing: every dependent needs it, and it is the cheap half
         // (`docs/kernel/parallel-kernel-gate-design.md` §2).
-        stats::time_kernel(|| self.kernel_check_type(psi, Layer::Prog, ctx, ty, level))
-            .map_err(|e| Refusals(self).kernel_refusal(name, span, e, psi, Layer::Prog, ctx, None, ty, level))?;
+        stats::time_kernel(|| self.kernel_check_type(psi, Layer::Prog, ctx, ty, level)).map_err(|e| {
+            if let Some(g) = self.policy.gate.as_ref() {
+                g.abandon(psi);
+            }
+            Refusals(self).kernel_refusal(name, span, e, psi, Layer::Prog, ctx, None, ty, level)
+        })?;
         if self.gate_is_inline() {
             // A serial replay may already hold this exact obligation's
             // verdict, earned by a worker of the pass it replaces
@@ -3118,6 +3122,9 @@ impl DeclarationsMut<'_> {
                 None => stats::time_kernel(|| self.kernel_check_term(psi, Layer::Code, ctx, body, ty, level)),
             };
             verdict.map_err(|e| {
+                if let Some(g) = self.policy.gate.as_ref() {
+                    g.abandon(psi);
+                }
                 let refusal = Refusals(self).kernel_refusal(name, span, e, psi, Layer::Code, ctx, Some(body), ty, level);
                 InterfaceDefs(self).withheld_note(refusal, psi, ty, Some(body))
             })?;
@@ -3178,7 +3185,7 @@ impl DeclarationsMut<'_> {
         // constant just past Ψ's.
         let first = world.bindings.len() as u32;
         let mut aux = Vec::new();
-        let mut earlier: HashMap<usize, (usize, LocalCtx)> = HashMap::new();
+        let mut earlier: HashMap<usize, (usize, LocalSubst)> = HashMap::new();
         // Slots kept inline, each with how many were lifted before it: its
         // payload is scoped past those, and shifted past the rest at the end.
         let mut inline: Vec<(usize, u32)> = Vec::new();
@@ -3191,10 +3198,22 @@ impl DeclarationsMut<'_> {
                 slot.ty.shift_global_above(j as u32, base).apply_global(sigma),
                 slot.body.shift_global_above(j as u32, base).apply_global(sigma),
             );
-            let (gamma, ty, body) = into(&zero);
-            if (gamma.clone(), ty.clone(), body.clone()) != into(&one) {
+            let (orig_gamma, orig_ty, orig_body) = into(&zero);
+            if (orig_gamma.clone(), orig_ty.clone(), orig_body.clone()) != into(&one) {
                 return err("internal: a lifted proof mentions a goal", span);
             }
+            // Strengthen the lifted context to only the transitive dependencies
+            // of `ty` and `body`: a tactic call inside a 60-binder theorem only
+            // touches the few variables in its goal, so pruning drops ~55 unused
+            // dependent binders from both the kernel check and K0 export.
+            let (gamma, ty, body, call_subst) =
+                match heather_kernel::subst::prune_local_ctx(&orig_gamma, &orig_ty, &orig_body) {
+                    Some(pruned) => pruned,
+                    None => {
+                        let id = LocalSubst::id(&orig_gamma);
+                        (orig_gamma, orig_ty, orig_body.clone(), id)
+                    }
+                };
             // Its context is checked here too: a declaration's own gate never
             // sees a nonempty one. A context or statement the kernel cannot
             // type on its own (one the body's checking direction supplied, as
@@ -3207,7 +3226,7 @@ impl DeclarationsMut<'_> {
                 if slot.transparent {
                     return err("internal: a named value's context does not check on its own", span);
                 }
-                sigma.entries[slot.slot] = heather_kernel::subst::GlobalEntry::Tm(Rc::new(body));
+                sigma.entries[slot.slot] = heather_kernel::subst::GlobalEntry::Tm(Rc::new(orig_body));
                 originals[slot.slot] = false;
                 inline.push((slot.slot, j as u32));
                 continue;
@@ -3230,10 +3249,10 @@ impl DeclarationsMut<'_> {
             };
             world.commit(binding.clone());
             aux.push((binding, aux_export_proof));
-            earlier.insert(slot.slot, (j, gamma.clone()));
+            earlier.insert(slot.slot, (j, call_subst.clone()));
             sigma.entries[slot.slot] = heather_kernel::subst::GlobalEntry::Tm(Rc::new(Term::GlobalTm {
                 var: GlobalVar::constant(first + j as u32),
-                subst: LocalSubst::id(&gamma),
+                subst: call_subst,
             }));
             originals[slot.slot] = false;
         }
@@ -3276,12 +3295,12 @@ impl DeclarationsMut<'_> {
 /// among the lifted and its context) by a reference to the constant committed
 /// for it at `first + order`, every other by `dummy`. Its caller compares the
 /// results for two dummies, so a term that reaches any other goal is refused.
-fn out_of_goals(base: u32, first: u32, earlier: &HashMap<usize, (usize, LocalCtx)>, dummy: Term) -> GlobalSubst {
+fn out_of_goals(base: u32, first: u32, earlier: &HashMap<usize, (usize, LocalSubst)>, dummy: Term) -> GlobalSubst {
     GlobalSubst {
         entries: (0..base as usize)
             .map(|k| {
                 heather_kernel::subst::GlobalEntry::Tm(Rc::new(match earlier.get(&k) {
-                    Some((i, delta)) => Term::GlobalTm { var: GlobalVar::constant(first + *i as u32), subst: LocalSubst::id(delta) },
+                    Some((i, subst)) => Term::GlobalTm { var: GlobalVar::constant(first + *i as u32), subst: subst.clone() },
                     None => dummy.clone(),
                 }))
             })

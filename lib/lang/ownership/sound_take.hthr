@@ -265,13 +265,13 @@ theorem take_hold_wf(s: CSt, wf0: CStWf(s), l, o: Nat, a: Acc, c: Shape,
         },
         λ ev mv ewr => {
             let ok = wf_mid.view_ok(ev, mv);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+            let par_lt: (ev.par < s.na + s.nd) = Nat::le_trans(ev.par + 1, ev.lvl + 1, s.na + s.nd, ok.right.right.right.left, ok.left);
             let pr = wf_mid.view_write_par(ev, mv, ewr);
             ⟨λ o2 a2 rh => pr.left(o2, a2, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(ev.par, par_lt))), rh)), pr.right⟩
         },
         λ ev mv ewr rp => {
             let ok = wf_mid.view_ok(ev, mv);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+            let par_lt: (ev.par < s.na + s.nd) = Nat::le_trans(ev.par + 1, ev.lvl + 1, s.na + s.nd, ok.right.right.right.left, ok.left);
             wf_mid.view_write_par_not_plain(ev, mv, ewr, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(ev.par, par_lt))), rp))
         },
     )
@@ -466,7 +466,8 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                  }
              {
                  Plain(_) => λ hp ev mv ek0 ewr plive => {
-                     let par_lt: (ev.par < s.na + s.nd) = { let ok = inv0.wf.view_ok(ev, mv); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                     let ok = inv0.wf.view_ok(ev, mv);
+                     let par_lt: (ev.par < s.na + s.nd) = Nat::le_trans(ev.par + 1, ev.lvl + 1, s.na + s.nd, ok.right.right.right.left, ok.left);
                      let plive0: ¬(s_mid.role(ev.par) = KGone) = λ eg => plive(trans(cong_fn(λ (cv: CVar) => cv.role, s1_old(ev.par, par_lt)), eg));
                      trans(cong_fn(λ (cl: Cell(tys)) => Value::refers(tys, cl.v), renv_lvl_push_old(tys, m.env, cl_root, ev.par, j(sym(m_sum), λ q _ => ev.par < q, par_lt))), hp(ev, mv, ek0, ewr, plive0))
                  },
@@ -475,7 +476,8 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                          Exists(hr.left.proof.right.right.witness, ⟨hr.left.proof.right.right.proof.left,
                              trans(hr.left.proof.right.right.proof.right, cong_fn(λ ss => Ref(hr.left.proof.right.right.witness.b, hr.left.proof.right.right.witness.sels ++ ss), sym(ws_reg(hr.left.witness, hr.left.proof.left))))⟩)⟩⟩),
                      λ ev mv ek0 ewr plive => {
-                         let par_lt: (ev.par < s.na + s.nd) = { let ok = inv0.wf.view_ok(ev, mv); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                         let ok = inv0.wf.view_ok(ev, mv);
+                         let par_lt: (ev.par < s.na + s.nd) = Nat::le_trans(ev.par + 1, ev.lvl + 1, s.na + s.nd, ok.right.right.right.left, ok.left);
                          let plive0: ¬(s_mid.role(ev.par) = KGone) = λ eg => plive(trans(cong_fn(λ (cv: CVar) => cv.role, s1_old(ev.par, par_lt)), eg));
                          let pr = hr.right(ev, mv, ek0, ewr, plive0);
                          Exists(pr.witness, ⟨trans(cong_fn(λ (cl: Cell(tys)) => cl.v, renv_lvl_push_old(tys, m.env, cl_root, ev.par, j(sym(m_sum), λ q _ => ev.par < q, par_lt))), pr.proof.left),
@@ -539,7 +541,8 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                         let ag0 = inv_mid.agree_refer(k, r, lt0, λ eg => live(trans(r_eq, eg)), trans(sym(cong_fn(λ (cl: Cell(tys)) => cl.v, c_eq)), ev));
                         let ag0_v = j(trans(cong_fn(λ q => s_mid.role(q), sym(ek2)), (inv_mid.wf.view_ok(ev2, mv2)).right.left),
                             λ rl _ => AgreeAtRole(tys, strs, s_mid, e, k, ag0.witness, rl), ag0.proof.right.right);
-                        let par_lt: (ev2.par < s.na + s.nd) = { let ok = inv_mid.wf.view_ok(ev2, mv2); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                        let ok = inv_mid.wf.view_ok(ev2, mv2);
+                        let par_lt: (ev2.par < s.na + s.nd) = Nat::le_trans(ev2.par + 1, ev2.lvl + 1, s.na + s.nd, ok.right.right.right.left, ok.left);
                         ⟨sym(puts_same_val(tys, strs, sl, (s1.write_children(k)).map(λ c2 => Steps::sels(c2.at, env_ws(tys, e1))), vl)),
                          λ eb plive => {
                              let plive0: ¬(s_mid.role(ev2.par) = KGone) = λ eg => plive(trans(cong_fn(λ (cv: CVar) => cv.role, s1_old(ev2.par, par_lt)), eg));
