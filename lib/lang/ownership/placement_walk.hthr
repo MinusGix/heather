@@ -392,11 +392,11 @@ theorem small_of(b, n: Nat, small: n < Nat::pow(2, b), k: Nat, e: b = k, kp: Nat
 theorem word_round(b, s: Nat, si: SizeIs(b, s), n: Nat, small: n < Nat::pow(2, b)): word_of_bytes(word_bytes_at(s, n)) = BitVec::ofNat(n) {
     let x: BitVec(64) = BitVec::ofNat(n);
     match si {
-        Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low1(x, small_of(b, n, small, 8, p.left, { omega }))),
+        Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low1(x, small_of(b, n, small, 8, p.left, Nat::pow_le_pow_r(2, 8, 64, trivial, trivial)))),
         Inr(q) => match q {
-            Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low2(x, small_of(b, n, small, 16, p.left, { omega }))),
+            Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low2(x, small_of(b, n, small, 16, p.left, Nat::pow_le_pow_r(2, 16, 64, trivial, trivial)))),
             Inr(r) => match r {
-                Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low4(x, small_of(b, n, small, 32, p.left, { omega }))),
+                Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low4(x, small_of(b, n, small, 32, p.left, Nat::pow_le_pow_r(2, 32, 64, trivial, trivial)))),
                 Inr(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low8(x)),
             },
         },

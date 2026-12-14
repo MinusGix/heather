@@ -835,7 +835,8 @@ theorem udiv_patched(x, y: BitVec(64)): (x.udiv(y.bor(zero_bit(y)))).bor(BitVec:
     (match y.eq_bit(BitVec::ofNat(0)) as λ b => y.eq_bit(BitVec::ofNat(0)) = b → (x.udiv(y.bor(zero_bit(y)))).bor(BitVec::ofNat(0, n := 64).sub(zero_bit(y))) = x.udiv(y) {
         True => λ h => {
             let at: ((x.udiv(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))))).bor(BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64)))) = x.udiv(BitVec::ofNat(0, n := 64))) = {
-                let all: (BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::all_ones()) = refl;
+                let all: (BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::all_ones()) =
+                    j(sym(zero_bit_at_zero()), λ v _ => BitVec::ofNat(0, n := 64).sub(v) = BitVec::all_ones(), zero_mask_zero_sub_one(63));
                 let q = x.udiv(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))));
                 trans(cong_fn(λ (m: BitVec(64)) => q.bor(m), all), trans(BitVec::bor_all_ones_r(64, q), sym(BitVec::udiv_zero(64, x))))
             };
@@ -857,8 +858,10 @@ theorem urem_patched(x, y: BitVec(64)): (x.urem(y.bor(zero_bit(y)))).bor(x.band(
     (match y.eq_bit(BitVec::ofNat(0)) as λ b => y.eq_bit(BitVec::ofNat(0)) = b → (x.urem(y.bor(zero_bit(y)))).bor(x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(y)))) = x.urem(y) {
         True => λ h => {
             let at: ((x.urem(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))))).bor(x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))))) = x.urem(BitVec::ofNat(0, n := 64))) = {
-                let all: (BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::all_ones()) = refl;
-                let one: (BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::ofNat(1, n := 64)) = refl;
+                let all: (BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::all_ones()) =
+                    j(sym(zero_bit_at_zero()), λ v _ => BitVec::ofNat(0, n := 64).sub(v) = BitVec::all_ones(), zero_mask_zero_sub_one(63));
+                let one: (BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64))) = BitVec::ofNat(1, n := 64)) =
+                    j(sym(zero_bit_at_zero()), λ v _ => BitVec::ofNat(0, n := 64).bor(v) = BitVec::ofNat(1, n := 64), refl);
                 let r0: (x.urem(BitVec::ofNat(0, n := 64).bor(zero_bit(BitVec::ofNat(0, n := 64)))) = BitVec::zero()) =
                     trans(cong_fn(λ (d: BitVec(64)) => x.urem(d), one), BitVec::urem_of_toNat_one(64, x, BitVec::ofNat(1, n := 64), refl));
                 let kept: (x.band(BitVec::ofNat(0, n := 64).sub(zero_bit(BitVec::ofNat(0, n := 64)))) = x) = trans(cong_fn(λ (m: BitVec(64)) => x.band(m), all), BitVec::band_all_ones_r(64, x));
@@ -897,7 +900,7 @@ theorem divide_runs(blocks: Blocks, c: Config, op: Operation, next, ta, tb: Nat,
     let w1 = Valuation::set(ws, next, n0.value(ws));
     let n1 = Const(64, next + 1, 1);
     let w2 = Valuation::set(w1, next + 1, n1.value(w1));
-    let n2 = Const(64, next + 2, 18446744073709551615);
+    let n2 = Const(64, next + 2, Nat::pow(2, 64) - 1);
     let w3 = Valuation::set(w2, next + 2, n2.value(w2));
     let n3 = function_ir::Sub(64, next + 3, tb, next + 1);
     let w4 = Valuation::set(w3, next + 3, n3.value(w3));
@@ -948,16 +951,16 @@ theorem divide_runs(blocks: Blocks, c: Config, op: Operation, next, ta, tb: Nat,
     let o2: (w2(64, next + 1) = BitVec::ofNat(1, n := 64)) = Valuation::set_here(w1, next + 1, n1.value(w1), 64);
     let o3: (w3(64, next + 1) = BitVec::ofNat(1, n := 64)) = trans(Valuation::set_other(w2, next + 2, n2.value(w2), 64, next + 1, λ h => { omega(h) }), o2);
     let o4: (w4(64, next + 1) = BitVec::ofNat(1, n := 64)) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, next + 1, λ h => { omega(h) }), o3);
-    let a3: (w3(64, next + 2) = BitVec::ofNat(18446744073709551615, n := 64)) = Valuation::set_here(w2, next + 2, n2.value(w2), 64);
-    let a4: (w4(64, next + 2) = BitVec::ofNat(18446744073709551615, n := 64)) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, next + 2, λ h => { omega(h) }), a3);
-    let a5: (w5(64, next + 2) = BitVec::ofNat(18446744073709551615, n := 64)) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, next + 2, λ h => { omega(h) }), a4);
+    let a3: (w3(64, next + 2) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64)) = Valuation::set_here(w2, next + 2, n2.value(w2), 64);
+    let a4: (w4(64, next + 2) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64)) = trans(Valuation::set_other(w3, next + 3, n3.value(w3), 64, next + 2, λ h => { omega(h) }), a3);
+    let a5: (w5(64, next + 2) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64)) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, next + 2, λ h => { omega(h) }), a4);
     let p4: (w4(64, next + 3) = y.sub(BitVec::ofNat(1))) = trans(Valuation::set_here(w3, next + 3, n3.value(w3), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.sub(b), y3, o3));
     let p5: (w5(64, next + 3) = y.sub(BitVec::ofNat(1))) = trans(Valuation::set_other(w4, next + 4, n4.value(w4), 64, next + 3, λ h => { omega(h) }), p4);
     let p6: (w6(64, next + 3) = y.sub(BitVec::ofNat(1))) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, next + 3, λ h => { omega(h) }), p5);
-    let c5: (w5(64, next + 4) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y)) = trans(Valuation::set_here(w4, next + 4, n4.value(w4), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.bxor(b), a4, y4));
-    let c6: (w6(64, next + 4) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y)) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, next + 4, λ h => { omega(h) }), c5);
-    let u6: (w6(64, next + 5) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))) = trans(Valuation::set_here(w5, next + 5, n5.value(w5), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), c5, p5));
-    let u7: (w7(64, next + 5) = BitVec::ofNat(18446744073709551615, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))) = trans(Valuation::set_other(w6, next + 6, n6.value(w6), 64, next + 5, λ h => { omega(h) }), u6);
+    let c5: (w5(64, next + 4) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y)) = trans(Valuation::set_here(w4, next + 4, n4.value(w4), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.bxor(b), a4, y4));
+    let c6: (w6(64, next + 4) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y)) = trans(Valuation::set_other(w5, next + 5, n5.value(w5), 64, next + 4, λ h => { omega(h) }), c5);
+    let u6: (w6(64, next + 5) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))) = trans(Valuation::set_here(w5, next + 5, n5.value(w5), 64), cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), c5, p5));
+    let u7: (w7(64, next + 5) = BitVec::ofNat(Nat::pow(2, 64) - 1, n := 64).bxor(y).band(y.sub(BitVec::ofNat(1)))) = trans(Valuation::set_other(w6, next + 6, n6.value(w6), 64, next + 5, λ h => { omega(h) }), u6);
     let e7: (w7(64, next + 6) = zero_bit(y)) = trans(Valuation::set_here(w6, next + 6, n6.value(w6), 64), cong_fn(λ (a: BitVec(64)) => a.shift_right(63), u6));
     let e8: (w8(64, next + 6) = zero_bit(y)) = trans(Valuation::set_other(w7, next + 7, n7.value(w7), 64, next + 6, λ h => { omega(h) }), e7);
     let e9: (w9(64, next + 6) = zero_bit(y)) = trans(Valuation::set_other(w8, next + 8, n8.value(w8), 64, next + 6, λ h => { omega(h) }), e8);

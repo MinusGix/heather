@@ -371,8 +371,7 @@ theorem encode_rec(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<Sha
 }
 
 theorem ix64_num(n: Nat, small: n < Nat::pow(2, 64)): (ix64(n)).toNat() = n {
-    let r: ((BitVec::ofNat(n): BitVec(64)).toNat() = n) = bv_omega;
-    r
+    BitVec::toNat_ofNat(64, n, small)
 }
 
 theorem List::window_after<A>(xs, ys: List<A>, a, b: Nat): (xs ++ ys).window(xs.len() + a, xs.len() + b) = ys.window(a, b) {

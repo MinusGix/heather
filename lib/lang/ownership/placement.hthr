@@ -449,7 +449,7 @@ fn Prim::node64(self op: Prim, out, a, b: Nat) → Node {
 // wherever `b` is not. Every node is one the lowering takes at 64 bits
 // (a comparison's bit is held as a bit, not as a word).
 fn divide_guard(next, b: Nat) → List<Instr> {
-    [Compute(Const(64, next, 0)), Compute(Const(64, next + 1, 1)), Compute(Const(64, next + 2, 18446744073709551615)),
+    [Compute(Const(64, next, 0)), Compute(Const(64, next + 1, 1)), Compute(Const(64, next + 2, Nat::pow(2, 64) - 1)),
      Compute(Sub(64, next + 3, b, next + 1)), Compute(BitXor(64, next + 4, next + 2, b)), Compute(BitAnd(64, next + 5, next + 4, next + 3)),
      Compute(LogicalShiftRight(64, next + 6, next + 5, 63)), Compute(BitOr(64, next + 7, b, next + 6))]
 }

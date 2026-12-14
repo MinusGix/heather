@@ -2597,49 +2597,49 @@ theorem inv_read_synced(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.st
     (Sel::fit(tys, cx.strs, Steps::sels(p.steps, Env::ixs(tys, e)), Env::get(tys, e, p.root)) = True) ∧
     (s.lvl(p.root) = Some(g.root))
 {
-    let ex1 = opt_and_then_some(s.lvl(p.root), λ l => s.steps(p.steps).and_then(λ xs =>
+    have ex1 = opt_and_then_some(s.lvl(p.root), λ l => s.steps(p.steps).and_then(λ xs =>
         Shape::steps_ok(tys, cx.strs, p.steps, (s.var(l)).code).and_then(λ c =>
             s.atoms_ok(Steps::lvls(xs)).and_then(λ ra =>
                 s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()))))), g, hr);
     let l = ex1.witness;
-    let ex2 = opt_and_then_some(s.steps(p.steps), λ xs =>
+    have ex2 = opt_and_then_some(s.steps(p.steps), λ xs =>
         Shape::steps_ok(tys, cx.strs, p.steps, (s.var(l)).code).and_then(λ c =>
             s.atoms_ok(Steps::lvls(xs)).and_then(λ ra =>
                 s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses())))), g, ex1.proof.right);
     let xs = ex2.witness;
-    let ex3 = opt_and_then_some(Shape::steps_ok(tys, cx.strs, p.steps, (s.var(l)).code), λ c =>
+    have ex3 = opt_and_then_some(Shape::steps_ok(tys, cx.strs, p.steps, (s.var(l)).code), λ c =>
         s.atoms_ok(Steps::lvls(xs)).and_then(λ ra =>
             s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()))), g, ex2.proof.right);
     let c = ex3.witness;
-    let ex4 = opt_and_then_some(s.atoms_ok(Steps::lvls(xs)), λ ra =>
+    have ex4 = opt_and_then_some(s.atoms_ok(Steps::lvls(xs)), λ ra =>
         s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses())), g, ex3.proof.right);
     let ra = ex4.witness;
-    let ex5 = opt_map_some(s.read_at(l, xs), λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()), g, ex4.proof.right);
+    have ex5 = opt_map_some(s.read_at(l, xs), λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()), g, ex4.proof.right);
     let rl = ex5.witness;
-    let eq_c: (c = g.code) = cong_fn(λ (gt: Got) => gt.code, ex5.proof.right);
-    let eq_at: (xs = g.at) = cong_fn(λ (gt: Got) => gt.at, ex5.proof.right);
-    let eq_root: (l = g.root) = cong_fn(λ (gt: Got) => gt.root, ex5.proof.right);
-    let eq_rs: (ra ++ rl ++ p.accesses() = g.rs) = cong_fn(λ (gt: Got) => gt.rs, ex5.proof.right);
-    let iv = cst_lvl_inv(s, p.root, l, ex1.proof.left);
+    have eq_c: (c = g.code) = cong_fn(λ (gt: Got) => gt.code, ex5.proof.right);
+    have eq_at: (xs = g.at) = cong_fn(λ (gt: Got) => gt.at, ex5.proof.right);
+    have eq_root: (l = g.root) = cong_fn(λ (gt: Got) => gt.root, ex5.proof.right);
+    have eq_rs: (ra ++ rl ++ p.accesses() = g.rs) = cong_fn(λ (gt: Got) => gt.rs, ex5.proof.right);
+    have iv = cst_lvl_inv(s, p.root, l, ex1.proof.left);
     let lt = iv.left;
-    let not_gone: ¬(s.role(l) = KGone) = λ eg => absurd(j(eg, λ r _ => (match r { KGone => None, _ => s.license(s.views, Reading, l, s.places(l, xs)) }) = Some(rl), ex5.proof.left));
-    let root_exact = inv_synced_exact(tys, cx.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv, np, l, lt, not_gone);
-    let e_eq = env_lvl_of_var(tys, s, e, inv.e_na, inv.e_nd, p.root, l, ex1.proof.left);
-    let m_eq = renv_lvl_of_var(tys, s, m.env, inv.m_na, inv.m_nd, p.root, l, ex1.proof.left);
-    let root_m: (Value::get(tys, cx.strs, m.heap, (REnv::get(tys, m.env, p.root)).v, Nil) = Some(Env::get(tys, e, p.root))) =
+    have not_gone: ¬(s.role(l) = KGone) = λ eg => absurd(j(eg, λ r _ => (match r { KGone => None, _ => s.license(s.views, Reading, l, s.places(l, xs)) }) = Some(rl), ex5.proof.left));
+    have root_exact = inv_synced_exact(tys, cx.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv, np, l, lt, not_gone);
+    have e_eq = env_lvl_of_var(tys, s, e, inv.e_na, inv.e_nd, p.root, l, ex1.proof.left);
+    have m_eq = renv_lvl_of_var(tys, s, m.env, inv.m_na, inv.m_nd, p.root, l, ex1.proof.left);
+    have root_m: (Value::get(tys, cx.strs, m.heap, (REnv::get(tys, m.env, p.root)).v, Nil) = Some(Env::get(tys, e, p.root))) =
         trans(cong_fn(λ (cl: Cell(tys)) => Value::get(tys, cx.strs, m.heap, cl.v, Nil), sym(m_eq)),
             trans(root_exact, cong_fn(λ d => Some(d), e_eq)));
-    let st_ag = inv_steps_agree(tys, cx.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv, p.steps, xs, ex2.proof.left,
+    have st_ag = inv_steps_agree(tys, cx.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv, p.steps, xs, ex2.proof.left,
         cst_atoms_ok_mem(s, Steps::lvls(xs), ra, ex4.proof.left));
-    let acc_hold: Residual::All(p.accesses(), tys, cx, e, True) =
+    have acc_hold: Residual::All(p.accesses(), tys, cx, e, True) =
         (residual_all_app(tys, rl, p.accesses(), cx, e, True,
             (residual_all_app(tys, ra, rl ++ p.accesses(), cx, e, True,
                 j(sym(eq_rs), λ q _ => Residual::All(q, tys, cx, e, True), hold))).right)).right;
-    let root_code: ((Env::get(tys, e, p.root)).code = (s.var(l)).code) =
+    have root_code: ((Env::get(tys, e, p.root)).code = (s.var(l)).code) =
         trans(cong_fn(λ (d: Dyn(tys)) => d.code, sym(e_eq)), inv.coded(l, lt, not_gone));
-    let fc = inv_steps_fit_and_code(tys, cx, sl, e, p, c, j(sym(root_code), λ k _ => Shape::steps_ok(tys, cx.strs, p.steps, k) = Some(c), ex3.proof.left), acc_hold);
-    let sels_eq: (Steps::sels(p.steps, Mach::ixs(tys, cx.strs, m)) = Steps::sels(p.steps, Env::ixs(tys, e))) = trans(st_ag.left.left, st_ag.left.right);
-    let place_eq: (Mach::place(tys, cx.strs, m, p) = Some(p.val(tys, cx.strs, e))) =
+    have fc = inv_steps_fit_and_code(tys, cx, sl, e, p, c, j(sym(root_code), λ k _ => Shape::steps_ok(tys, cx.strs, p.steps, k) = Some(c), ex3.proof.left), acc_hold);
+    have sels_eq: (Steps::sels(p.steps, Mach::ixs(tys, cx.strs, m)) = Steps::sels(p.steps, Env::ixs(tys, e))) = trans(st_ag.left.left, st_ag.left.right);
+    have place_eq: (Mach::place(tys, cx.strs, m, p) = Some(p.val(tys, cx.strs, e))) =
         trans(cong_fn(λ ss => Value::get(tys, cx.strs, m.heap, (REnv::get(tys, m.env, p.root)).v, ss), sels_eq),
             trans(value_get_more(tys, cx.strs, m.heap, (REnv::get(tys, m.env, p.root)).v, Env::get(tys, e, p.root), Steps::sels(p.steps, Env::ixs(tys, e)), root_m, fc.left),
                 cong_fn(λ d => Some(d), sym(place_val_eq_read_at(tys, cx.strs, e, p)))));
