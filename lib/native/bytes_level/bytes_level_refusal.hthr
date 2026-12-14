@@ -209,7 +209,10 @@ fn frame_moves_refusal(saves, slots: Nat, prog: Prog, file: File, frame: List<Op
             Into(_) => "no frame move refuses",
             Folded => "no frame move refuses",
             Saving(_) => "no frame move refuses",
-            CallSlots(_) => "no frame move refuses",
+            CallSlots(code) => match frame_reg_copy(saves, prog, file, frame, code, rest) {
+                None => "register copy " ++ refusal_number(code) ++ " refused",
+                Some(moved) => frame_moves_refusal(saves, slots, moved.prog, moved.file, moved.frame, rest),
+            },
             Spilling(_) => "no frame move refuses",
             Short(_) => "no frame move refuses",
         },
@@ -297,20 +300,23 @@ fn Body::refusal_in(self b: Body, g: CallGuards, saves, slots: Nat, short: List<
             Some(_) => "a loop ends a loop's pass, where only a turn (again or leave), a branch of them or an exit may",
             None => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => "before a loop, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
-                Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
-                    None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words (it has "
-                        ++ places_shown(moved.placement.take(typed_ids(parameters).len())) ++ ")",
-                    Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
-                        None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(outputs).len()) ++ " outputs (it has "
-                            ++ places_shown(taken.rest.take(typed_ids(outputs).len())) ++ ")",
-                        Some(outs) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                            None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
-                                ++ registers_shown(taken.registers) ++ ")" ++ frame_where(moved.file, moved.frame),
-                            Some(entry) => "in a loop's pass: " ++ inner.refusal_in(g, saves, frame_room(moved.frame, slots), short, bound, spare,
-                                plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
-                                Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))),
+                Some(moved) => {
+                    let ls = loop_saves(saves, moved.placement);
+                    match state_registers(ls.rest, typed_ids(parameters).len()) {
+                        None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words (it has "
+                            ++ places_shown(ls.rest.take(typed_ids(parameters).len())) ++ ")",
+                        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                            None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(outputs).len()) ++ " outputs (it has "
+                                ++ places_shown(taken.rest.take(typed_ids(outputs).len())) ++ ")",
+                            Some(outs) => match moved.file.plain_entry(ls.pass_saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                                None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
+                                    ++ registers_shown(taken.registers) ++ ")" ++ frame_where(moved.file, moved.frame),
+                                Some(entry) => "in a loop's pass: " ++ inner.refusal_in(g, ls.pass_saves, frame_room(moved.frame, slots), short, bound, spare,
+                                    plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
+                                    Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))),
+                            },
                         },
-                    },
+                    }
                 },
             },
         },
@@ -577,8 +583,10 @@ fn Routine::plan_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → 
             Some(file) => {
                 let spare = ids_past(used);
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
+                let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(r.whole(spare)) ++ plan_loop_crossed(r.whole(spare))), reads_from(plan_mul_reads(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil, None);
+                    reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)), reads_from(plan_plain_reads(whole) ++ outs),
+                    reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1), Nil, None);
                 match plan_body(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)) {
                     None => plan_body_refusal(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)),
                     Some(p) => match p.file.move_answers(r.outs(spare), result_registers()) {
@@ -666,8 +674,10 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
             Some(file) => {
                 let spare = ids_past(used);
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
+                let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(r.whole(spare)) ++ plan_loop_crossed(r.whole(spare))), reads_from(plan_mul_reads(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil, None);
+                    reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)), reads_from(plan_plain_reads(whole) ++ outs),
+                    reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1), Nil, None);
                 match plan_top(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)) {
                     None => plan_top_refusal(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)),
                     Some(p) => match r.plan_finish(saves, spare, p) {

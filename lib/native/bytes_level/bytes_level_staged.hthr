@@ -39,6 +39,7 @@ import bytes_level_start;
 import function_ir;
 import function_ir_lower;
 import function_ir_lower_structured;
+import function_ir_lower_reads;
 import function_ir_lower_calls;
 import x86_64;
 import x86_64_asm;
@@ -281,7 +282,7 @@ theorem emit_loop_by_of(pass_of: Prog → File → List<Place> → PassEnds → 
     passed: pass_of(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))
         = Some(pass), out: File, opened: input_file(word_ports(typed_ids(outputs)), outs.registers) = Some(out)):
     emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short)
-        = Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)) {
+        = Some(Emitted(At(pass.prog, names + 3, Block([])), loop_keep_file(file, out, kept_order().drop(saves)), pass.placement, pass.names)) {
     by cs_grind()
 }
 
@@ -290,28 +291,32 @@ theorem emit_loop_by_of(pass_of: Prog → File → List<Place> → PassEnds → 
 theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, g: CallGuards, saves, slots: Nat, short: List<Nat>,
     bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved,
     moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved),
-    ordinary: rotated_loop(saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner, outputs, moved.placement, names, short) = None,
+    ordinary: rotated_loop((loop_saves(saves, moved.placement)).pass_saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner, outputs, (loop_saves(saves, moved.placement)).rest, names, short) = None,
     taken: LoopTaken,
-    took: state_registers(moved.placement, typed_ids(parameters).len()) = Some(taken), outs: LoopTaken,
+    took: state_registers((loop_saves(saves, moved.placement)).rest, typed_ids(parameters).len()) = Some(taken), outs: LoopTaken,
     outed: state_registers(taken.rest, typed_ids(outputs).len()) = Some(outs), entry: PlainEntry,
-    entered: moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) = Some(entry), pass: FEmitted,
-    passed: inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names), entry.head, [],
+    entered: moved.file.plain_entry((loop_saves(saves, moved.placement)).pass_saves, typed_ids(inputs), typed_ids(parameters), taken.registers) = Some(entry), pass: FEmitted,
+    passed: inner.emit_in(g, (loop_saves(saves, moved.placement)).pass_saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names), entry.head, [],
         outs.rest, names + 4, Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))) = Some(pass), out: File,
     opened: input_file(word_ports(typed_ids(outputs)), outs.registers) = Some(out)):
     Body::Loop(inputs, parameters, inner, outputs).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)
-        = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names), moved.frame)) {
-    let target = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names), moved.frame));
-    let loop_of = λ (m: Moved) => framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-        fe_emitted(inner.emit_in(g, saves, frame_room(m.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-        frame_room(m.frame, slots), inner, saves, m.prog, m.file, inputs, parameters, outputs, m.placement, names, short), m.frame);
+        = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), loop_keep_file(moved.file, out, kept_order().drop((loop_saves(saves, moved.placement)).pass_saves)), pass.emitted.placement, pass.emitted.names), moved.frame)) {
+    let ls = loop_saves(saves, moved.placement);
+    let target = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), loop_keep_file(moved.file, out, kept_order().drop(ls.pass_saves)), pass.emitted.placement, pass.emitted.names), moved.frame));
+    let loop_of = λ (m: Moved) => {
+        let mls = loop_saves(saves, m.placement);
+        framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+            fe_emitted(inner.emit_in(g, mls.pass_saves, frame_room(m.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+            frame_room(m.frame, slots), inner, mls.pass_saves, m.prog, m.file, inputs, parameters, outputs, mls.rest, names, short), m.frame)
+    };
     let pass_of = λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e)));
+        fe_emitted(inner.emit_in(g, ls.pass_saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e)));
     let here: (loop_of(moved) = target) = cong_fn(λ (o: Option<Emitted>) => framed_as(o, moved.frame),
         j(sym(ordinary), λ pick _ => (match pick as λ _ => Option<Emitted> {
             Some(r) => Some(r.emitted()),
-            None => emit_loop_by(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
-        }) = Some(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names)),
-            emit_loop_by_of(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short, taken, took, outs, outed,
+            None => emit_loop_by(pass_of, ls.pass_saves, moved.prog, moved.file, inputs, parameters, outputs, ls.rest, names, short),
+        }) = Some(Emitted(At(pass.emitted.prog, names + 3, Block([])), loop_keep_file(moved.file, out, kept_order().drop(ls.pass_saves)), pass.emitted.placement, pass.emitted.names)),
+            emit_loop_by_of(pass_of, ls.pass_saves, moved.prog, moved.file, inputs, parameters, outputs, ls.rest, names, short, taken, took, outs, outed,
                 entry, entered, pass.emitted, cong_fn(fe_emitted, passed), out, opened)));
     j(sym(moves), λ o _ => (match o as λ _ => Option<FEmitted> { None => None, Some(m) => loop_of(m) }) = target, here)
 }
@@ -517,22 +522,25 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                 Some(_) => whole,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => [9],
-                    Some(moved) => match rotated_loop(saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner,
-                        outputs, moved.placement, names, short) {
-                        Some(_) => whole,
-                        None => match state_registers(moved.placement, typed_ids(parameters).len()) {
-                            None => [9],
-                            Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                    Some(moved) => {
+                        let ls = loop_saves(saves, moved.placement);
+                        match rotated_loop(ls.pass_saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner,
+                            outputs, ls.rest, names, short) {
+                            Some(_) => whole,
+                            None => match state_registers(ls.rest, typed_ids(parameters).len()) {
                                 None => [9],
-                                Some(outs) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                                Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
                                     None => [9],
-                                    Some(entry) => Cons(4, inner.staged_in(g, saves, frame_room(moved.frame, slots), short, bound, spare,
-                                        plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
-                                        Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit)
-                                        ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
+                                    Some(outs) => match moved.file.plain_entry(ls.pass_saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                                        None => [9],
+                                        Some(entry) => Cons(4, inner.staged_in(g, ls.pass_saves, frame_room(moved.frame, slots), short, bound, spare,
+                                            plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
+                                            Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit)
+                                            ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
+                                    },
                                 },
                             },
-                        },
+                        }
                     },
                 },
             },

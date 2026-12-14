@@ -874,6 +874,7 @@ struct Gen<'a> {
     /// The guards, saves, slots, short labels, bound and spare id every part
     /// shares, as the statements write them after the receiver.
     g: String,
+    #[allow(dead_code)]
     saves: u64,
     #[allow(dead_code)]
     slots: u64,
@@ -934,8 +935,8 @@ impl Gen<'_> {
         name
     }
 
-    fn common(&self, slots: &str) -> String {
-        format!("{}, {}, {slots}, {}, {}, {}", self.g, self.saves, self.short, self.bound, self.spare)
+    fn common(&self, saves: &str, slots: &str) -> String {
+        format!("{}, {saves}, {slots}, {}, {}, {}", self.g, self.short, self.bound, self.spare)
     }
 
     fn theorem(&mut self, statement: String, proof: String) -> String {
@@ -950,16 +951,16 @@ impl Gen<'_> {
     /// state after (`FEmitted`) and the inputs it leaves. `ends`: where a
     /// loop's pass ends, for a part of the pass that ends it
     /// (`Body::emit_in`).
-    fn framed(&mut self, name: &str, b: &Bd, stage: &Stage, x: &In, slots: &str, leaf: Option<&str>, ends: Option<&str>)
+    fn framed(&mut self, name: &str, b: &Bd, stage: &Stage, x: &In, saves: &str, slots: &str, leaf: Option<&str>, ends: Option<&str>)
         -> Result<(String, String, In), String> {
-        let c = self.common(slots);
+        let c = self.common(saves, slots);
         let args = |x: &In| format!("{}, {}, {}, {}, {}", x.prog, x.file, x.frame, x.placement, x.names);
         let lhs = match ends {
             None => format!("{name}().emit_by({c}, {})", args(x)),
             Some(e) => format!("{name}().emit_in({c}, {}, Some({e}))", args(x)),
         };
         // The moves heading a branch or a loop, named at their own call.
-        let moves = format!("frame_moves({}, {slots}, {}, {}, {}, {})", self.saves, x.prog, x.file, x.frame, x.placement);
+        let moves = format!("frame_moves({saves}, {slots}, {}, {}, {}, {})", x.prog, x.file, x.frame, x.placement);
         let m = format!("{moves}.get(trivial)");
         Ok(match (stage, b) {
             (Stage::Whole(s, f), _) => {
@@ -968,8 +969,8 @@ impl Gen<'_> {
             }
             (Stage::Seq(a, rest), Bd::Seq(ba, brest)) => {
                 let (na, nb) = children(&self.defs, name)?;
-                let (ta, oa, xa) = self.framed(&na, ba, a, x, slots, None, None)?;
-                let (tb, ob, xb) = self.framed(&nb, brest, rest, &xa, slots, None, ends)?;
+                let (ta, oa, xa) = self.framed(&na, ba, a, x, saves, slots, None, None)?;
+                let (tb, ob, xb) = self.framed(&nb, brest, rest, &xa, saves, slots, None, ends)?;
                 let proof = match ends {
                     None => format!("Body::emit_by_seq_of({na}(), {nb}(), {c}, {}, {oa}, {ta}(), Some({ob}), {tb}())", args(x)),
                     Some(e) => format!("Body::emit_in_seq_of({na}(), {nb}(), {c}, {}, Some({e}), {oa}, {ta}(), Some({ob}), {tb}())", args(x)),
@@ -981,15 +982,15 @@ impl Gen<'_> {
                 let list = leaf.map(str::to_string).unwrap_or_else(|| leaf_list(&self.defs, name));
                 let (head, tail) = split_list(&self.defs, &list)?;
                 let mid = format!("FEmitted({}, {f})", self.emitted(s));
-                let here = self.theorem(format!("emit_framed_instrs({}, {slots}, {}, {}, {}, {head}(), {}, {}) = Some({mid})",
-                    self.saves, x.prog, x.file, x.frame, x.placement, x.names), "refl".into());
+                let here = self.theorem(format!("emit_framed_instrs({saves}, {slots}, {}, {}, {}, {head}(), {}, {}) = Some({mid})",
+                    x.prog, x.file, x.frame, x.placement, x.names), "refl".into());
                 let i = self.fresh();
                 let rest_name = format!("{}_k{}_n{i}", self.p, self.k);
                 self.defs.push_str(&format!("fn {rest_name}() → bytes_level::Body {{ bytes_level::Leaf({tail}()) }}\n"));
                 let xm = self.input(s, f);
-                let (tr, out, xo) = self.framed(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, slots, Some(&tail), None)?;
-                let proof = format!("emit_framed_instrs_append_of({}, {slots}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
-                    self.saves, x.prog, x.file, x.frame, x.placement, x.names);
+                let (tr, out, xo) = self.framed(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, saves, slots, Some(&tail), None)?;
+                let proof = format!("emit_framed_instrs_append_of({saves}, {slots}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
+                    x.prog, x.file, x.frame, x.placement, x.names);
                 (self.theorem(format!("{lhs} = Some({out})"), proof), out, xo)
             }
             (Stage::Branch(sy, sn, s, f), Bd::Branch(cond, by, bn)) if ends.is_none() => {
@@ -999,11 +1000,11 @@ impl Gen<'_> {
                 let xy = In { prog: format!("({m}.prog).branched_by({test}.get(trivial).test, {}, shorts({}, {}))", n + 1, self.short, n + 1),
                     file: format!("({m}.file).know(function_ir_lower::Truth({cond}))"), frame: format!("{m}.frame"), placement: format!("{m}.placement"),
                     names: n + 2 };
-                let (ty, left, xl) = self.framed(&ny, by, sy, &xy, slots, None, None)?;
+                let (ty, left, xl) = self.framed(&ny, by, sy, &xy, saves, slots, None, None)?;
                 let xn = In { prog: format!("{}.else_label_by({}, {}, shorts({}, {}))", xl.prog, n + 1, n + 2, self.short, n + 2),
                     file: format!("({m}.file).know(function_ir_lower::Falsity({cond}))"), frame: format!("{m}.frame"), placement: xl.placement.clone(),
                     names: xl.names };
-                let (tn, right, _) = self.framed(&nn, bn, sn, &xn, slots, None, None)?;
+                let (tn, right, _) = self.framed(&nn, bn, sn, &xn, saves, slots, None, None)?;
                 let out = format!("FEmitted({}, {f})", self.emitted(s));
                 let proof = format!("Body::emit_by_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {m}, {moves}.get_some(trivial), refl, {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), {right}, {tn}())",
                     args(x));
@@ -1018,11 +1019,11 @@ impl Gen<'_> {
                     file: format!("({m}.file).know(function_ir_lower::Truth({cond}))"), frame: format!("{m}.frame"), placement: format!("{m}.placement"),
                     names: n + 1 };
                 let inside = format!("({e}).inside()");
-                let (ty, left, xl) = self.framed(&ny, by, sy, &xy, slots, None, Some(&inside))?;
+                let (ty, left, xl) = self.framed(&ny, by, sy, &xy, saves, slots, None, Some(&inside))?;
                 let xn = In { prog: format!("At({}, {}, Block([]))", xl.prog, n + 1),
                     file: format!("({m}.file).know(function_ir_lower::Falsity({cond}))"), frame: format!("{m}.frame"), placement: xl.placement.clone(),
                     names: xl.names };
-                let (tn, right, xo) = self.framed(&nn, bn, sn, &xn, slots, None, Some(e))?;
+                let (tn, right, xo) = self.framed(&nn, bn, sn, &xn, saves, slots, None, Some(e))?;
                 let proof = format!("Body::emit_in_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {e}, {m}, {moves}.get_some(trivial), {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), Some({right}), {tn}())",
                     args(x));
                 (self.theorem(format!("{lhs} = Some({right})"), proof), right, xo)
@@ -1032,17 +1033,19 @@ impl Gen<'_> {
                 let n = x.names;
                 // Each record the loop's code makes on the way, named at
                 // its own call.
-                let taken = format!("state_registers({m}.placement, typed_ids({parameters}).len())");
+                let ls = format!("loop_saves({saves}, {m}.placement)");
+                let pass_saves = format!("({ls}).pass_saves");
+                let taken = format!("state_registers(({ls}).rest, typed_ids({parameters}).len())");
                 let tk = format!("{taken}.get(trivial)");
                 let outs = format!("state_registers(({tk}).rest, typed_ids({outputs}).len())");
                 let os = format!("{outs}.get(trivial)");
-                let entry = format!("({m}.file).plain_entry({}, typed_ids({inputs}), typed_ids({parameters}), ({tk}).registers)", self.saves);
+                let entry = format!("({m}.file).plain_entry({pass_saves}, typed_ids({inputs}), typed_ids({parameters}), ({tk}).registers)");
                 let en = format!("{entry}.get(trivial)");
                 let e = format!("PassEnds(({tk}).registers, ({os}).registers, {}, {}, True)", n + 1, n + 3);
                 let xi = In { prog: format!("plain_head({m}.prog, ({en}).code, {n})"), file: format!("({en}).head"), frame: "[]".into(),
                     placement: format!("({os}).rest"), names: n + 4 };
                 let inner_slots = format!("frame_room({m}.frame, {slots})");
-                let (tp, pass, _) = self.framed(&ni, inner, sp, &xi, &inner_slots, None, Some(&e))?;
+                let (tp, pass, _) = self.framed(&ni, inner, sp, &xi, &pass_saves, &inner_slots, None, Some(&e))?;
                 let opened = format!("input_file(word_ports(typed_ids({outputs})), ({os}).registers)");
                 let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {outputs}, {c}, {}, {m}, {moves}.get_some(trivial), refl, {tk}, \
                     {taken}.get_some(trivial), {os}, {outs}.get_some(trivial), {en}, {entry}.get_some(trivial), {pass}, {tp}(), {opened}.get(trivial), \
@@ -1130,7 +1133,7 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
         frame: "[]".to_string(), placement: format!("placement_body({rest})"), names };
     let printed_len = printed.len();
     staging.defs = printed;
-    let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, &parts.slots.to_string(), None, None)?;
+    let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, &parts.saves.to_string(), &parts.slots.to_string(), None, None)?;
     // Definitions made on the way (a long leaf's rest as a node) come first.
     let mut made = staging.defs.split_off(printed_len);
     // The scope a node at a time where the probe read it (`scope_text`):
