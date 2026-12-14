@@ -1,10 +1,13 @@
 # Order-independent declarations across files
 
-**Status: decided design (2026-12-13).** Promoted from the 2026-09-22 proposal
-after the Stage 0 empirical audit of `lib/` and `crates/elab`. Issue:
-`issues/package-order-independence.md`. Related:
-`issues/lazy-closure-module-loading.md` (subsumed at declaration granularity in
-Stage 2), `issues/theory-modules-after-their-tactics.md`, and
+**Status: decided design (2026-12-13); Stages 0–3 landed.** Promoted from the
+2026-09-22 proposal after the Stage 0 empirical audit of `lib/` and
+`crates/elab`. Issue: `issues/package-order-independence.md`. Follow-up waves
+(unified demand-first cache, `--only` demand cones, daemon lazy umbrella,
+unused-import lint, `common`-closure cycles, scoped registries):
+`docs/language/modules-and-demand-roadmap.md`. Related:
+`issues/lazy-closure-module-loading.md` (closed),
+`issues/theory-modules-after-their-tactics.md`, and
 `docs/language/module-paths-design.md`.
 
 ---

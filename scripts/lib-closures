@@ -139,6 +139,52 @@ def library_files():
     return where
 
 
+def tarjan_sccs(edges, names):
+    """Mirror `crates/cli/src/loader.rs::tarjan_sccs`: strongly connected
+    components in topological order (dependencies before dependents), each
+    SCC's member indices sorted canonically by `(names[i], i)`."""
+    n = len(names)
+    next_index = 0
+    index = [None] * n
+    lowlink = [0] * n
+    on_stack = [False] * n
+    stack = []
+    sccs = []
+
+    def strongconnect(v):
+        nonlocal next_index
+        index[v] = next_index
+        lowlink[v] = next_index
+        next_index += 1
+        stack.append(v)
+        on_stack[v] = True
+
+        for w in edges[v]:
+            if index[w] is None:
+                strongconnect(w)
+                if lowlink[w] < lowlink[v]:
+                    lowlink[v] = lowlink[w]
+            elif on_stack[w]:
+                if index[w] < lowlink[v]:
+                    lowlink[v] = index[w]
+
+        if lowlink[v] == index[v]:
+            scc = []
+            while True:
+                w = stack.pop()
+                on_stack[w] = False
+                scc.append(w)
+                if w == v:
+                    break
+            scc.sort(key=lambda i: (names[i], i))
+            sccs.append(scc)
+
+    for v in range(n):
+        if index[v] is None:
+            strongconnect(v)
+    return sccs
+
+
 class Library:
     def __init__(self):
         self.where = library_files()
@@ -214,23 +260,36 @@ class Library:
         return [n for n in self.walk(roots, self.imports) if n not in skip]
 
     def walk(self, roots, imports):
-        """Post-order DFS, each module's imports in written order."""
+        """Cycle-tolerant DFS followed by Tarjan SCCs in topological order,
+        mirroring `crates/cli/src/loader.rs::load_cyclic_graph`. On an acyclic
+        graph this matches post-order DFS (`load_many`) identically; on a graph
+        with import cycles, SCCs appear dependencies-first with each SCC's
+        members sorted canonically by module name."""
         done = set()
+        on_stack = set()
         out = []
+        dep_names = []
 
-        def visit(name, stack):
-            if name in done:
+        def visit(name):
+            name = canon_mod(name)
+            if name in done or name in on_stack:
                 return
-            if name in stack:
-                raise SystemExit("lib-closures: import cycle: " + " -> ".join(stack[stack.index(name):] + [name]))
-            for dep in imports(name):
-                visit(dep, stack + [name])
+            on_stack.add(name)
+            deps = list(imports(name))
+            for dep in deps:
+                visit(dep)
+            on_stack.remove(name)
             done.add(name)
             out.append(name)
+            dep_names.append(deps)
 
         for r in roots:
-            visit(r, [])
-        return out
+            visit(r)
+
+        at = {name: i for i, name in enumerate(out)}
+        edges = [[at[d] for d in deps] for deps in dep_names]
+        sccs = tarjan_sccs(edges, out)
+        return [out[i] for scc in sccs for i in scc]
 
 
 # The gate this mirrors, and the folder whose modules are roots by design.
@@ -378,6 +437,7 @@ def entries(lib, file, spec, indent):
 
 
 def main():
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 4000))
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--fix", action="store_true", help="rewrite the stale lists in place")
     ap.add_argument("--show", nargs="+", metavar="ROOT", help="print the closure of ROOT… [minus ROOT…]")

@@ -272,104 +272,85 @@ theorem check_val(): use_child() = 1 { refl }
 }
 
 #[test]
-fn member_dot_call_does_not_demand_disjoint_ambient_decl() {
-    // Regression for `bytes_level.hthr`: `Body::run` (recursing via `first.run()`)
-    // and `Routine::call` (calling `r.body.run()`) must not demand a top-level
-    // `fn run(p: Program)` whose subject carrier `Program` is provably disjoint
-    // from `Body`, in either declaration order.
-    ok(r#"
-inductive Body { Done, Seq(a: Body, b: Body) }
-record Routine { body: Body }
-record Program { entry: Routine }
-
-fn Body::run(self b: Body) -> Nat {
-    match b {
-        Done => 1,
-        Seq(x, y) => x.run(),
-    }
+fn semantic_test_base_and_library_handle_cyclic_module_slices() {
+    let base = "fn seed() -> Nat { 5 }\n";
+    let left = r#"
+import cyc_base;
+import cyc_right;
+inductive PairWrap { MkWrap(n: Nat) }
+fn wrap_seed() -> Nat { unwrap_add(MkWrap(seed())) }
+"#;
+    let right = r#"
+import cyc_left;
+fn unwrap_add(w: PairWrap) -> Nat {
+    match w { MkWrap(n) => Succ(n) }
 }
+theorem right_check(): wrap_seed() = 6 { refl }
+"#;
+    let after = r#"
+import cyc_left;
+theorem after_check(): wrap_seed() = 6 { refl }
+"#;
 
-fn Routine::call(self r: Routine) -> Nat {
-    r.body.run()
-}
-
-fn run(p: Program) -> Nat {
-    p.entry.call()
-}
-
-theorem check_fwd(): run(Program(entry := Routine(body := Seq(Done, Done)))) = 1 { refl }
-"#);
-
-    ok(r#"
-theorem check_rev(): run(Program(entry := Routine(body := Seq(Done, Done)))) = 1 { refl }
-
-fn run(p: Program) -> Nat {
-    p.entry.call()
-}
-
-fn Routine::call(self r: Routine) -> Nat {
-    r.body.run()
-}
-
-fn Body::run(self b: Body) -> Nat {
-    match b {
-        Done => 1,
-        Seq(x, y) => x.run(),
-    }
-}
-
-record Program { entry: Routine }
-record Routine { body: Body }
-inductive Body { Done, Seq(a: Body, b: Body) }
-"#);
-}
-
-#[test]
-fn member_dot_call_still_detects_ambiguous_ambient_decl_below() {
-    let msg = bad(r#"
-inductive Body { Done }
-fn Body::run(self b: Body) -> Nat { 1 }
-fn use_body(b: Body) -> Nat { b.run() }
-fn run(b: Body) -> Nat { 2 }
-"#);
-    assert!(
-        msg.contains("Body::run") && msg.contains("`run`"),
-        "expected ambiguity between `Body::run` and ambient `run`, got: {msg}"
-    );
-}
-
-#[test]
-fn out_of_order_record_field_call_demands_receiver_and_record() {
-    ok(r#"
-theorem use_field(n: Nat): make_pair(n).apply(n) = n { refl }
-fn make_pair(n: Nat) -> FnBox { FnBox(apply := λ x => x) }
-record FnBox { apply: Nat -> Nat }
-"#);
-}
-
-#[test]
-fn on_demand_umbrella_resolves_implicit_common_exports() {
-    // Regression for lazy-umbrella `elab_modules_on_demand`: modules outside
-    // `common`'s own closure must resolve bare exports from `common` (such as
-    // `Pair`) without explicitly writing `import pair;`.
-    let pair_src = "record Pair<A, B> { fst: A, snd: B }\n";
-    let common_src = "export pair::{Pair};\n";
-    let leaf_src = "fn leaf_id(n: Nat) -> Nat { n }\n";
-    let umbrella_src = "export leaf::{leaf_id};\n";
-    let user_src = "import umbrella;\nfn first(p: Pair<Nat, Nat>) -> Nat { leaf_id(p.fst) }\n";
-
-    let mut e = Elaborator::with_prelude().expect("prelude");
-    e.elab_modules_on_demand(
-        &[
-            ("pair", pair_src, heather_elab::LintProfile::Default),
-            ("common", common_src, heather_elab::LintProfile::Default),
-            ("leaf", leaf_src, heather_elab::LintProfile::Default),
-            ("umbrella", umbrella_src, heather_elab::LintProfile::Default),
-            ("user", user_src, heather_elab::LintProfile::Default),
-        ],
-        &[4],
-        None,
-        true,
+    // Flat slice with acyclic prefix + cyclic SCC + downstream module works
+    // directly through `support::semantic_test_base` (with `.hmi` prefix +
+    // `elab_cyclic_modules` for the SCC).
+    let modules = &[
+        ("cyc_base", base),
+        ("cyc_right", right),
+        ("cyc_left", left),
+        ("cyc_after", after),
+    ];
+    let mut e1 = crate::support::semantic_test_base(modules);
+    e1.elab_module_source(
+        "cyc_client",
+        "import cyc_left;\nimport cyc_right;\nimport cyc_after;\ntheorem ok(): wrap_seed() = 6 { after_check() }\ntheorem ok2(): wrap_seed() = 6 { right_check() }\n",
     )
-    .unwrap_or_else(|(i, err)| panic!("on-demand umbrella failed at mod {i}: {err}"));
+    .unwrap_or_else(|err| panic!("client of semantic_test_base cyclic slice failed: {err}"));
+
+    // `support::library` handles the same cyclic slice directly too.
+    let mut e2 = crate::support::library(modules);
+    e2.elab_module_source(
+        "cyc_client_lib",
+        "import cyc_left;\nimport cyc_after;\ntheorem ok(): wrap_seed() = 6 { after_check() }\n",
+    )
+    .unwrap_or_else(|err| panic!("client of support::library cyclic slice failed: {err}"));
+}
+
+/// Regression for post-commit `check_recursion_meaning` (`--review` /
+/// `--meaning-check`) and `mutual_rec::callees` when a recursive `fn`'s
+/// parameter shadows a later top-level `fn` that calls it (as in
+/// `lib/std/tactic/tactic.hthr`'s `blocker_among` / `blocker`).
+#[test]
+fn review_recursion_meaning_with_param_shadowing_later_fn() {
+    let src = r#"
+fn step_among(n: Nat, step: Nat -> Nat) -> Nat {
+    match n {
+        Zero => step(0),
+        Succ(k) => step_among(k, step),
+    }
+}
+
+fn step(fuel: Nat) -> Nat {
+    match fuel {
+        Zero => 0,
+        Succ(f) => step_among(f, λ x => step(f)),
+    }
+}
+"#;
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_review_lints(true);
+    let errs = e.check_module_source("shadow_meaning", src);
+    assert!(
+        errs.is_empty(),
+        "review mode with parameter shadowing a later recursive fn must not report a false cycle: {errs:?}"
+    );
+
+    let mut e2 = Elaborator::with_prelude().expect("prelude");
+    e2.set_meaning_check(true);
+    let errs2 = e2.check_module_source("shadow_meaning_strict", src);
+    assert!(
+        errs2.is_empty(),
+        "meaning-check mode must not report a false cycle: {errs2:?}"
+    );
 }

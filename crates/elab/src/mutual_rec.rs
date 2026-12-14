@@ -101,7 +101,22 @@ pub(crate) fn structural_groups(items: &[Item], is_member: &dyn Fn(&str) -> bool
             by_name.entry(d.name.as_str()).or_default().push(a);
         }
     }
-    let edges: Vec<Vec<usize>> = run.iter().map(|d| callees(d, &run, &by_name)).collect();
+    // Map each mutual inductive member name in `items` to its family id so
+    // dot-call edges (`x.size()`) never merge two unrelated families' member
+    // groups (e.g. `Tm::size`/`Args::size` vs `PTm::size`/`PArgs::size` in
+    // `lib/_tests/lang/mutual_member_tests.hthr`).
+    let mut ind_family: HashMap<&str, usize> = HashMap::new();
+    for (fid, grp) in crate::mutual_family::inductive_groups(items).into_iter().enumerate() {
+        for idx in grp {
+            if let Item::Inductive(ind) = &items[idx] {
+                ind_family.insert(ind.name.as_str(), fid);
+            }
+        }
+    }
+    let edges: Vec<Vec<usize>> = run
+        .iter()
+        .map(|d| callees(d, &run, &by_name, &ind_family))
+        .collect();
     if !edges.iter().enumerate().any(|(a, es)| es.iter().any(|&b| b > a)) {
         return Vec::new();
     }
@@ -191,8 +206,16 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
 /// The run positions `d` calls: heads of applications, by name, and the
 /// member declarations a method call's name can reach, including calls
 /// inside the types its body writes.
-fn callees(d: &Decl, run: &[&Decl], by_name: &HashMap<&str, Vec<usize>>) -> Vec<usize> {
+fn callees(
+    d: &Decl,
+    run: &[&Decl],
+    by_name: &HashMap<&str, Vec<usize>>,
+    ind_family: &HashMap<&str, usize>,
+) -> Vec<usize> {
     let mut out = Vec::new();
+    let d_family = crate::names::split_qual(&d.name)
+        .and_then(|(owner, _)| ind_family.get(owner).copied())
+        .or_else(|| recursive_param_type(d).and_then(|(ty, ..)| ind_family.get(ty).copied()));
     let mut push = |out: &mut Vec<usize>, b: usize| {
         if !out.contains(&b) {
             out.push(b);
@@ -202,6 +225,8 @@ fn callees(d: &Decl, run: &[&Decl], by_name: &HashMap<&str, Vec<usize>>) -> Vec<
         walk_with_types(e, &mut |x| match &x.kind {
             ExprKind::App { head, .. } => {
                 if let Some((n, _)) = named_head(head)
+                    && !d.params.iter().any(|p| p.name == n)
+                    && !d.tyvars.iter().any(|t| t.name == n)
                     && let Some(hits) = by_name.get(n)
                 {
                     for &b in hits {
@@ -211,7 +236,14 @@ fn callees(d: &Decl, run: &[&Decl], by_name: &HashMap<&str, Vec<usize>>) -> Vec<
             }
             ExprKind::Dot { name, args: Some(_), .. } => {
                 for (b, o) in run.iter().enumerate() {
-                    if crate::names::split_qual(&o.name).is_some_and(|(_, base)| base == name) {
+                    if let Some((o_owner, base)) = crate::names::split_qual(&o.name)
+                        && base == name
+                    {
+                        if let (Some(df), Some(&of)) = (d_family, ind_family.get(o_owner))
+                            && df != of
+                        {
+                            continue;
+                        }
                         push(&mut out, b);
                     }
                 }

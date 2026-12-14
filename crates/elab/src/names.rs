@@ -321,6 +321,18 @@ pub(crate) struct ImportSpec {
     pub listed: Vec<String>,
     /// Selected public names, including constructors of selected inductives.
     pub exported: Vec<String>,
+    /// `import m hiding instances;`: suppress ambient instances from `m`
+    /// (and from transitive dependencies only reached through hiding edges).
+    pub hide_instances: bool,
+    /// `import m hiding instances::ClassName;` / `instances::{C1, C2}`:
+    /// suppress ambient instances of the listed classes from `m`.
+    pub hide_instance_classes: Vec<String>,
+    /// `import m hiding designations;`: suppress ambient operator designations
+    /// from `m` (and from transitive dependencies only reached through hiding edges).
+    pub hide_designations: bool,
+    /// `import m hiding evidence;`: suppress ambient `evidence theorem` rules
+    /// from `m` (and from transitive dependencies only reached through hiding edges).
+    pub hide_evidence: bool,
 }
 
 impl ImportSpec {
@@ -373,7 +385,16 @@ impl Scope {
         let mut scope = self.clone();
         for m in &self.tactics {
             if !scope.imports_module(m) {
-                scope.imports.push(ImportSpec { module: m.clone(), alias: None, listed: Vec::new(), exported: Vec::new() });
+                scope.imports.push(ImportSpec {
+                    module: m.clone(),
+                    alias: None,
+                    listed: Vec::new(),
+                    exported: Vec::new(),
+                    hide_instances: false,
+                    hide_instance_classes: Vec::new(),
+                    hide_designations: false,
+                    hide_evidence: false,
+                });
             }
         }
         scope.tactics.clear();
@@ -493,6 +514,130 @@ pub(crate) struct Names {
     /// walks the prelude's, for [`closure_reaches`]: kept for the scope
     /// that was current when it was made, and dropped with `common`.
     closure: ClosureCell,
+    /// Cached ambient registry visibility (instances & designations) for the
+    /// last queried scope, respecting `import M hiding ...;`. Invalidated
+    /// whenever any module scope changes.
+    registry_vis: RegistryVisCell,
+}
+
+/// Cached per-scope visible module sets for ambient instances, designations,
+/// and evidence rules, plus per-class instance hiding sets.
+struct RegistryVisibility {
+    visible_instances: std::collections::BTreeSet<String>,
+    /// For each class filter written in a `hiding instances::<Class>` clause
+    /// on any direct import of this scope, the set of modules whose instances
+    /// of that class remain visible.
+    visible_instances_by_class: Vec<(String, std::collections::BTreeSet<String>)>,
+    visible_designations: std::collections::BTreeSet<String>,
+    visible_evidence: std::collections::BTreeSet<String>,
+}
+
+/// Does a class filter written in `hiding instances::<filter>` match `class_key`
+/// (e.g. `"algebra::Monoid"` or `"std/algebra::Monoid"`)?
+pub(crate) fn class_filter_matches(filter: &str, class_key: &str) -> bool {
+    if filter == class_key {
+        return true;
+    }
+    if let Some((fmod, fname)) = filter.rsplit_once("::") {
+        let canon = format!("{}::{fname}", canonical_module_name(fmod));
+        if canon == class_key {
+            return true;
+        }
+        // Also allow matching by leaf module name (`algebra::Monoid` vs `std/algebra::Monoid`).
+        if let Some((cmod, cname)) = class_key.rsplit_once("::")
+            && cname == fname
+            && module_leaf(cmod) == fmod
+        {
+            return true;
+        }
+        false
+    } else {
+        class_key.rsplit("::").next() == Some(filter)
+    }
+}
+
+impl RegistryVisibility {
+    fn compute(names: &Names, scope: &Scope) -> Self {
+        let mut class_filters: Vec<String> = Vec::new();
+        for imp in &scope.imports {
+            for cls in &imp.hide_instance_classes {
+                if !class_filters.contains(cls) {
+                    class_filters.push(cls.clone());
+                }
+            }
+        }
+        let visible_instances_by_class = class_filters
+            .into_iter()
+            .map(|cls| {
+                let set = Self::walk(names, scope, |i| {
+                    i.hide_instances || i.hide_instance_classes.iter().any(|c| c == &cls)
+                });
+                (cls, set)
+            })
+            .collect();
+        RegistryVisibility {
+            visible_instances: Self::walk(names, scope, |i| i.hide_instances),
+            visible_instances_by_class,
+            visible_designations: Self::walk(names, scope, |i| i.hide_designations),
+            visible_evidence: Self::walk(names, scope, |i| i.hide_evidence),
+        }
+    }
+
+    fn walk(
+        names: &Names,
+        scope: &Scope,
+        is_hidden: impl Fn(&ImportSpec) -> bool,
+    ) -> std::collections::BTreeSet<String> {
+        let mut explicitly_hidden: std::collections::BTreeSet<&str> =
+            std::collections::BTreeSet::new();
+        for imp in &scope.imports {
+            if is_hidden(imp) {
+                explicitly_hidden.insert(imp.module.as_str());
+            }
+        }
+        let mut visible: std::collections::BTreeSet<String> =
+            std::collections::BTreeSet::new();
+        visible.insert(PRELUDE_MODULE.to_string());
+        let mut stack: Vec<String> = Vec::new();
+        for imp in &scope.imports {
+            if !is_hidden(imp) && !visible.contains(&imp.module) {
+                stack.push(imp.module.clone());
+            }
+        }
+        for p in &scope.paths {
+            if !explicitly_hidden.contains(p.as_str()) && !visible.contains(p) {
+                stack.push(p.clone());
+            }
+        }
+        while let Some(m) = stack.pop() {
+            if !visible.insert(m.clone()) {
+                continue;
+            }
+            let Some(s) = names.tables.find(SCOPES, m.as_str(), |layer| layer.module_scopes.get(m.as_str())) else {
+                continue;
+            };
+            for imp in &s.imports {
+                if !is_hidden(imp) && !visible.contains(&imp.module) {
+                    stack.push(imp.module.clone());
+                }
+            }
+        }
+        for h in explicitly_hidden {
+            visible.remove(h);
+        }
+        visible
+    }
+}
+
+#[derive(Default)]
+struct RegistryVisCell(std::sync::Mutex<Option<(Scope, Rc<RegistryVisibility>)>>);
+
+impl Clone for RegistryVisCell {
+    fn clone(&self) -> Self {
+        RegistryVisCell(std::sync::Mutex::new(
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        ))
+    }
 }
 
 /// [`Names::closure`]: the last scope [`closure_reaches`] walked, and its
@@ -687,6 +832,7 @@ impl Names {
             tables: Layered::default(),
             common: std::sync::OnceLock::new(),
             closure: ClosureCell::default(),
+            registry_vis: RegistryVisCell::default(),
         }
     }
 
@@ -709,6 +855,83 @@ impl Names {
 
     pub(crate) fn is_pkg_private_module(&self, module: &str) -> bool {
         self.module_scope(module).is_some_and(|s| s.pkg_private)
+    }
+
+    fn registry_visibility_for(&self, scope: &Scope) -> Rc<RegistryVisibility> {
+        let mut cell = self.registry_vis.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_scope, vis)) = cell.as_ref()
+            && cached_scope == scope
+        {
+            return Rc::clone(vis);
+        }
+        let vis = Rc::new(RegistryVisibility::compute(self, scope));
+        *cell = Some((scope.clone(), Rc::clone(&vis)));
+        vis
+    }
+
+    /// Whether an instance declared in `owner` with visibility `vis` is visible
+    /// in `scope` (respecting `priv`/`pkg` and `import M hiding instances;`).
+    pub(crate) fn instance_visible_in(&self, scope: &Scope, owner: &str, vis: Visibility) -> bool {
+        if owner == scope.module {
+            return true;
+        }
+        if !vis_allows(vis, owner, &scope.module) {
+            return false;
+        }
+        self.registry_visibility_for(scope).visible_instances.contains(owner)
+    }
+
+    /// Like [`Self::instance_visible_in`], also respecting per-class hiding
+    /// (`import M hiding instances::<Class>;`).
+    pub(crate) fn instance_visible_in_for_class(
+        &self,
+        scope: &Scope,
+        owner: &str,
+        vis: Visibility,
+        class_key: &str,
+    ) -> bool {
+        if owner == scope.module {
+            return true;
+        }
+        if !vis_allows(vis, owner, &scope.module) {
+            return false;
+        }
+        let rv = self.registry_visibility_for(scope);
+        if !rv.visible_instances.contains(owner) {
+            return false;
+        }
+        for (filter, visible) in &rv.visible_instances_by_class {
+            if class_filter_matches(filter, class_key) && !visible.contains(owner) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether an operator designation declared in `owner` with visibility `vis`
+    /// is visible in `scope` (respecting `priv`/`pkg` and `import M hiding designations;`).
+    pub(crate) fn designation_visible_in(
+        &self,
+        scope: &Scope,
+        owner: &str,
+        vis: Visibility,
+    ) -> bool {
+        if owner == scope.module {
+            return true;
+        }
+        if !vis_allows(vis, owner, &scope.module) {
+            return false;
+        }
+        self.registry_visibility_for(scope).visible_designations.contains(owner)
+    }
+
+    /// Whether an `evidence theorem` declared in `owner` is visible in `scope`
+    /// (respecting `import M hiding evidence;`).
+    pub(crate) fn evidence_visible_in(&self, scope: &Scope, owner: &str) -> bool {
+        if owner == scope.module {
+            return true;
+        }
+        self.registry_visibility_for(scope).visible_evidence.contains(owner)
     }
 
     /// Is `module` this file's own, or in its import closure: imported, or
@@ -781,6 +1004,7 @@ impl Names {
                 .insert(scope.module.clone(), scope.clone());
             self.common = std::sync::OnceLock::new();
             self.closure = ClosureCell::default();
+            self.registry_vis = RegistryVisCell::default();
         }
         // Publish aliases only in the visibility index: global coordinates,
         // nominal tags, signatures and proof provenance stay at their origin.
@@ -812,6 +1036,7 @@ impl Names {
                 .insert(scope.module.clone(), scope.clone());
             self.common = std::sync::OnceLock::new();
             self.closure = ClosureCell::default();
+            self.registry_vis = RegistryVisCell::default();
         }
         for import in &scope.imports {
             for name in &import.exported {
@@ -1819,7 +2044,16 @@ mod layered_tests {
             module: module.to_string(),
             imports: imports
                 .iter()
-                .map(|m| ImportSpec { module: m.to_string(), alias: None, listed: Vec::new(), exported: Vec::new() })
+                .map(|m| ImportSpec {
+                    module: m.to_string(),
+                    alias: None,
+                    listed: Vec::new(),
+                    exported: Vec::new(),
+                    hide_instances: false,
+                    hide_instance_classes: Vec::new(),
+                    hide_designations: false,
+                    hide_evidence: false,
+                })
                 .collect(),
             paths: Vec::new(),
             tactics: Vec::new(),

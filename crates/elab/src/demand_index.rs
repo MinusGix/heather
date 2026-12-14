@@ -57,27 +57,6 @@ pub enum SymbolKind {
     PrefixedRecord,
 }
 
-impl SymbolKind {
-    /// Whether a static symbol of this kind can satisfy a lookup restricted to
-    /// `kinds` (`NameKind`). Conservative for `Datarepr`, `Prefixed`, and
-    /// `PrefixedRecord`, which may synthesize declarations of multiple kinds.
-    pub(crate) fn matches_name_kinds(self, kinds: &[crate::names::NameKind]) -> bool {
-        use crate::names::NameKind;
-        if kinds.is_empty() {
-            return true;
-        }
-        match self {
-            SymbolKind::Fn => kinds.iter().any(|k| matches!(k, NameKind::Global | NameKind::Meta)),
-            SymbolKind::Theorem | SymbolKind::Axiom => kinds.contains(&NameKind::Global),
-            SymbolKind::Inductive | SymbolKind::Class => {
-                kinds.iter().any(|k| matches!(k, NameKind::Inductive | NameKind::Ctor))
-            }
-            SymbolKind::Ctor => kinds.contains(&NameKind::Ctor),
-            SymbolKind::Datarepr | SymbolKind::Prefixed | SymbolKind::PrefixedRecord => true,
-        }
-    }
-}
-
 /// Canonical origin of one declared symbol.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct SymbolOrigin {
@@ -105,24 +84,6 @@ pub enum HeadKey {
     Wildcard,
 }
 
-/// Syntactic outer carrier of a declaration's method-receiver subject
-/// parameter (`self` if marked, otherwise its first explicit non-type
-/// parameter). Recorded purely from AST syntax so `ambient_reading_survives`
-/// can rule out unelaborated declarations whose subject is provably a
-/// distinct `Inductive` or kernel carrier without demanding their bodies.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum SubjectCarrier {
-    /// Built-in kernel carrier (`"Nat"`, `"Fin"`, `"Squash"`).
-    Builtin(&'static str),
-    /// Built-in vector type `[A; n]`.
-    Vector,
-    /// Non-carrier type former (`A → B`, `Type`, `a = b`) that `reduct_excludes`
-    /// always rejects against any `ReceiverCarrier`.
-    NonCarrier,
-    /// Written type name (e.g. `"Program"`, `"List"`, `"m::Program"`).
-    Named(String),
-}
-
 /// One parsed import/re-export edge resolved to canonical module names.
 #[derive(Clone, Debug)]
 pub struct ResolvedImport {
@@ -131,6 +92,9 @@ pub struct ResolvedImport {
     pub reexport: bool,
     pub whole: bool,
     pub tactic: bool,
+    pub hide_instances: bool,
+    pub hide_designations: bool,
+    pub hide_evidence: bool,
     pub alias: Option<String>,
     pub listed: Vec<(String, Span)>,
     pub module_span: Span,
@@ -167,9 +131,6 @@ pub struct ModuleIndex {
     pub exported: BTreeMap<String, SymbolEntry>,
     /// All resolved `import` / `export` items written in this file.
     pub imports: Vec<ResolvedImport>,
-    /// Implicit `common` prelude module index when this module is outside
-    /// `common`'s own closure and does not explicitly import `common`.
-    pub implicit_common: Option<usize>,
     /// Standing disambiguations (`import M::{x}`) in this file:
     /// `name -> (target_module_idx, span)`.
     pub listed_disambigs: BTreeMap<String, (usize, Span)>,
@@ -192,16 +153,29 @@ pub struct ModuleIndex {
     /// module, so `member_head`'s negative guard does not skip unelaborated
     /// forward-declared methods.
     pub member_bases: BTreeSet<String>,
-    /// Field names of `record` / `class` / `laid record` declarations in this
-    /// module, so `resolve_dot`'s `has_record_field` negative guard does not
-    /// skip unelaborated forward-declared or lazily-replayed record fields.
-    pub record_fields: BTreeSet<String>,
     /// Modules transitively reachable via ordinary (non-tactic) imports,
     /// including `self.idx`.
     pub ordinary_closure: BTreeSet<usize>,
     /// Modules reachable via `import … for tactics;` (and their ordinary
     /// closures).
     pub tactic_closure: BTreeSet<usize>,
+    /// Modules whose ambient instances are visible in this module (respecting
+    /// `import M hiding instances;`).
+    pub instance_closure: BTreeSet<usize>,
+    /// Tactic-scope modules whose ambient instances are visible.
+    pub tactic_instance_closure: BTreeSet<usize>,
+    /// Modules whose ambient designations are visible in this module (respecting
+    /// `import M hiding designations;`).
+    pub designation_closure: BTreeSet<usize>,
+    /// Tactic-scope modules whose ambient designations are visible.
+    pub tactic_designation_closure: BTreeSet<usize>,
+    /// Modules whose ambient `evidence theorem` rules are visible in this module
+    /// (respecting `import M hiding evidence;`).
+    pub evidence_closure: BTreeSet<usize>,
+    /// Tactic-scope modules whose ambient `evidence theorem` rules are visible.
+    pub tactic_evidence_closure: BTreeSet<usize>,
+    /// Module-scoped `use instance` declarations in this module, in source order.
+    pub use_instances: Vec<ItemId>,
 }
 
 /// Syntactic head index over all ambient registries in the closure (§5).
@@ -225,6 +199,9 @@ pub struct RegistryHeadIndex {
     pub cimps: BTreeMap<HeadKey, Vec<ItemId>>,
     /// `meta fn … for family.slot` by `(family, slot)`.
     pub meta_slots: BTreeMap<(String, String), Vec<ItemId>>,
+    /// Declared visibility for non-public registry items (`priv`/`pkg`
+    /// instances and designations). Absent entries are `Visibility::Public`.
+    pub item_vis: BTreeMap<ItemId, Visibility>,
 }
 
 /// Complete Stage 1a static index over a (possibly cyclic) multi-file closure.
@@ -233,8 +210,6 @@ pub struct DemandIndex {
     pub modules: Vec<ModuleIndex>,
     pub by_name: BTreeMap<String, usize>,
     pub registries: RegistryHeadIndex,
-    /// Syntactic subject-parameter carrier for static `Item::Decl` entries.
-    pub subject_carriers: BTreeMap<ItemId, SubjectCarrier>,
 }
 
 impl DemandIndex {
@@ -250,11 +225,10 @@ impl DemandIndex {
         let mut local: BTreeMap<String, SymbolEntry> = BTreeMap::new();
         let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
         let mut generators: Vec<ItemId> = Vec::new();
+        let mut use_instances: Vec<ItemId> = Vec::new();
         let mut member_bases: BTreeSet<String> = BTreeSet::new();
-        let mut record_fields: BTreeSet<String> = BTreeSet::new();
         let mut registries = RegistryHeadIndex::default();
         let mut inductive_ctors: BTreeMap<ItemId, Vec<String>> = BTreeMap::new();
-        let mut subject_carriers: BTreeMap<ItemId, SubjectCarrier> = BTreeMap::new();
 
         for (item_idx, item) in file.items.iter().enumerate() {
             let id = ItemId { module_idx: 0, item_idx };
@@ -265,11 +239,10 @@ impl DemandIndex {
                 &mut local,
                 &mut prefix_hooks,
                 &mut generators,
+                &mut use_instances,
                 &mut member_bases,
-                &mut record_fields,
                 &mut registries,
                 &mut inductive_ctors,
-                &mut subject_carriers,
             );
         }
 
@@ -286,7 +259,6 @@ impl DemandIndex {
                 local,
                 exported,
                 imports: Vec::new(),
-                implicit_common: None,
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -295,13 +267,18 @@ impl DemandIndex {
                 prefix_hooks,
                 generators,
                 member_bases,
-                record_fields,
-                ordinary_closure,
+                ordinary_closure: ordinary_closure.clone(),
                 tactic_closure: BTreeSet::new(),
+                instance_closure: ordinary_closure.clone(),
+                tactic_instance_closure: BTreeSet::new(),
+                designation_closure: ordinary_closure.clone(),
+                tactic_designation_closure: BTreeSet::new(),
+                evidence_closure: ordinary_closure,
+                tactic_evidence_closure: BTreeSet::new(),
+                use_instances,
             }],
             by_name,
             registries,
-            subject_carriers,
         }
     }
 
@@ -342,7 +319,6 @@ impl DemandIndex {
         let mut modules: Vec<ModuleIndex> = Vec::with_capacity(n);
         let mut registries = RegistryHeadIndex::default();
         let mut inductive_ctors: BTreeMap<ItemId, Vec<String>> = BTreeMap::new();
-        let mut subject_carriers: BTreeMap<ItemId, SubjectCarrier> = BTreeMap::new();
 
         // Phase 1: scan each file's static declarations, hooks, and registries.
         for (mod_idx, (_, file)) in files.iter().enumerate() {
@@ -350,8 +326,8 @@ impl DemandIndex {
             let mut local: BTreeMap<String, SymbolEntry> = BTreeMap::new();
             let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
             let mut generators: Vec<ItemId> = Vec::new();
+            let mut use_instances: Vec<ItemId> = Vec::new();
             let mut member_bases: BTreeSet<String> = BTreeSet::new();
-            let mut record_fields: BTreeSet<String> = BTreeSet::new();
 
             for (item_idx, item) in file.items.iter().enumerate() {
                 let id = ItemId { module_idx: mod_idx, item_idx };
@@ -362,11 +338,10 @@ impl DemandIndex {
                     &mut local,
                     &mut prefix_hooks,
                     &mut generators,
+                    &mut use_instances,
                     &mut member_bases,
-                    &mut record_fields,
                     &mut registries,
                     &mut inductive_ctors,
-                    &mut subject_carriers,
                 );
             }
 
@@ -377,7 +352,6 @@ impl DemandIndex {
                 local,
                 exported: BTreeMap::new(),
                 imports: Vec::new(),
-                implicit_common: None,
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -386,9 +360,15 @@ impl DemandIndex {
                 prefix_hooks,
                 generators,
                 member_bases,
-                record_fields,
                 ordinary_closure: BTreeSet::new(),
                 tactic_closure: BTreeSet::new(),
+                instance_closure: BTreeSet::new(),
+                tactic_instance_closure: BTreeSet::new(),
+                designation_closure: BTreeSet::new(),
+                tactic_designation_closure: BTreeSet::new(),
+                evidence_closure: BTreeSet::new(),
+                tactic_evidence_closure: BTreeSet::new(),
+                use_instances,
             });
         }
 
@@ -546,6 +526,9 @@ impl DemandIndex {
                     reexport: imp.reexport,
                     whole: imp.whole,
                     tactic: imp.tactic,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                     alias: imp.alias.as_ref().map(|(a, _)| a.clone()),
                     listed: imp.listed.clone(),
                     module_span: imp.module_span,
@@ -561,29 +544,83 @@ impl DemandIndex {
             modules[mod_idx].external_listed = external_listed;
         }
 
-        // Phase 3: compute transitive ordinary and tactic closures.
-        let common_idx = by_name.get(COMMON_MODULE).copied();
-        let common_explicit_closure = common_idx
-            .map(|c_idx| compute_ordinary_closure(c_idx, &modules, &[]))
-            .unwrap_or_default();
+        // Phase 3: compute transitive ordinary, tactic, and scoped-registry closures.
         for mod_idx in 0..n {
-            modules[mod_idx].implicit_common = common_idx.filter(|&c_idx| {
-                c_idx != mod_idx
-                    && !common_explicit_closure.contains(&mod_idx)
-                    && implicit_imports
-                        .get(mod_idx)
-                        .is_some_and(|extras| extras.contains(&c_idx))
-            });
             let ord = compute_ordinary_closure(mod_idx, &modules, implicit_imports);
+            let inst_cl =
+                compute_registry_closure(mod_idx, &modules, implicit_imports, |i| i.hide_instances);
+            let desig_cl = compute_registry_closure(mod_idx, &modules, implicit_imports, |i| {
+                i.hide_designations
+            });
+            let ev_cl = compute_registry_closure(mod_idx, &modules, implicit_imports, |i| {
+                i.hide_evidence
+            });
+            let hidden_inst: BTreeSet<usize> = modules[mod_idx]
+                .imports
+                .iter()
+                .filter(|i| !i.tactic && i.hide_instances)
+                .map(|i| i.target)
+                .collect();
+            let hidden_desig: BTreeSet<usize> = modules[mod_idx]
+                .imports
+                .iter()
+                .filter(|i| !i.tactic && i.hide_designations)
+                .map(|i| i.target)
+                .collect();
+            let hidden_ev: BTreeSet<usize> = modules[mod_idx]
+                .imports
+                .iter()
+                .filter(|i| !i.tactic && i.hide_evidence)
+                .map(|i| i.target)
+                .collect();
             let mut tac = BTreeSet::new();
+            let mut tac_inst = BTreeSet::new();
+            let mut tac_desig = BTreeSet::new();
+            let mut tac_ev = BTreeSet::new();
             for imp in &modules[mod_idx].imports {
                 if imp.tactic {
                     let sub = compute_ordinary_closure(imp.target, &modules, implicit_imports);
                     tac.extend(sub);
+                    for m in compute_registry_closure(
+                        imp.target,
+                        &modules,
+                        implicit_imports,
+                        |i| i.hide_instances,
+                    ) {
+                        if !hidden_inst.contains(&m) {
+                            tac_inst.insert(m);
+                        }
+                    }
+                    for m in compute_registry_closure(
+                        imp.target,
+                        &modules,
+                        implicit_imports,
+                        |i| i.hide_designations,
+                    ) {
+                        if !hidden_desig.contains(&m) {
+                            tac_desig.insert(m);
+                        }
+                    }
+                    for m in compute_registry_closure(
+                        imp.target,
+                        &modules,
+                        implicit_imports,
+                        |i| i.hide_evidence,
+                    ) {
+                        if !hidden_ev.contains(&m) {
+                            tac_ev.insert(m);
+                        }
+                    }
                 }
             }
             modules[mod_idx].ordinary_closure = ord;
             modules[mod_idx].tactic_closure = tac;
+            modules[mod_idx].instance_closure = inst_cl;
+            modules[mod_idx].tactic_instance_closure = tac_inst;
+            modules[mod_idx].designation_closure = desig_cl;
+            modules[mod_idx].tactic_designation_closure = tac_desig;
+            modules[mod_idx].evidence_closure = ev_cl;
+            modules[mod_idx].tactic_evidence_closure = tac_ev;
         }
 
         // Phase 4: monotone least fixpoint for module exports (`export M::{…}`
@@ -776,7 +813,7 @@ impl DemandIndex {
             }
         }
 
-        Ok(DemandIndex { modules, by_name, registries, subject_carriers })
+        Ok(DemandIndex { modules, by_name, registries })
     }
 
     /// Resolve a bare (unqualified) symbol `name` as seen from module `in_mod`,
@@ -845,16 +882,6 @@ impl DemandIndex {
                 if !target.generators.is_empty() {
                     gen_mods.push(imp.target);
                 }
-            }
-        }
-        if let Some(c_idx) = m.implicit_common
-            && seen_targets.insert(c_idx)
-        {
-            let target = &self.modules[c_idx];
-            if let Some(entry) = target.exported.get(name)
-                && vis_allows(entry.vis, &entry.origin.origin_module, &m.name)
-            {
-                found.entry(entry.origin.clone()).or_insert_with(|| entry.clone());
             }
         }
 
@@ -983,6 +1010,42 @@ impl DemandIndex {
             || (include_tactics && self.modules[in_mod].tactic_closure.contains(&target))
     }
 
+    fn instance_visible(&self, in_mod: usize, id: ItemId, include_tactics: bool) -> bool {
+        let in_closure = self.modules[in_mod].instance_closure.contains(&id.module_idx)
+            || (include_tactics
+                && self.modules[in_mod]
+                    .tactic_instance_closure
+                    .contains(&id.module_idx));
+        if !in_closure {
+            return false;
+        }
+        let vis = self
+            .registries
+            .item_vis
+            .get(&id)
+            .copied()
+            .unwrap_or(Visibility::Public);
+        vis_allows(vis, &self.modules[id.module_idx].name, &self.modules[in_mod].name)
+    }
+
+    fn designation_visible(&self, in_mod: usize, id: ItemId, include_tactics: bool) -> bool {
+        let in_closure = self.modules[in_mod].designation_closure.contains(&id.module_idx)
+            || (include_tactics
+                && self.modules[in_mod]
+                    .tactic_designation_closure
+                    .contains(&id.module_idx));
+        if !in_closure {
+            return false;
+        }
+        let vis = self
+            .registries
+            .item_vis
+            .get(&id)
+            .copied()
+            .unwrap_or(Visibility::Public);
+        vis_allows(vis, &self.modules[id.module_idx].name, &self.modules[in_mod].name)
+    }
+
     /// True if any module in `in_mod`'s visibility closure declares a member
     /// (`T::base`) with suffix `base` (or has an unexpanded `generate` item).
     pub fn has_member_base(&self, in_mod: usize, base: &str) -> bool {
@@ -992,14 +1055,6 @@ impl DemandIndex {
     pub fn has_member_base_in_mode(&self, in_mod: usize, base: &str, include_tactics: bool) -> bool {
         let check = |&m: &usize| {
             self.modules[m].member_bases.contains(base) || !self.modules[m].generators.is_empty()
-        };
-        self.modules[in_mod].ordinary_closure.iter().any(check)
-            || (include_tactics && self.modules[in_mod].tactic_closure.iter().any(check))
-    }
-
-    pub fn has_record_field_in_mode(&self, in_mod: usize, field: &str, include_tactics: bool) -> bool {
-        let check = |&m: &usize| {
-            self.modules[m].record_fields.contains(field) || !self.modules[m].generators.is_empty()
         };
         self.modules[in_mod].ordinary_closure.iter().any(check)
             || (include_tactics && self.modules[in_mod].tactic_closure.iter().any(check))
@@ -1026,13 +1081,14 @@ impl DemandIndex {
         include_tactics: bool,
     ) -> Vec<ItemId> {
         let mut out = Vec::new();
+        out.extend(self.modules[in_mod].use_instances.iter().copied());
         if let Some(c) = carrier {
             let key = (class_leaf.to_string(), HeadKey::Named(c.to_string()));
             if let Some(ids) = self.registries.instances.get(&key) {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.instance_visible(in_mod, id, include_tactics)),
                 );
             }
             let wild = (class_leaf.to_string(), HeadKey::Wildcard);
@@ -1040,7 +1096,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.instance_visible(in_mod, id, include_tactics)),
                 );
             }
         } else {
@@ -1049,7 +1105,7 @@ impl DemandIndex {
                     out.extend(
                         ids.iter()
                             .copied()
-                            .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                            .filter(|&id| self.instance_visible(in_mod, id, include_tactics)),
                     );
                 }
             }
@@ -1085,7 +1141,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.designation_visible(in_mod, id, include_tactics)),
                 );
             }
         }
@@ -1122,7 +1178,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.designation_visible(in_mod, id, include_tactics)),
                 );
             }
         }
@@ -1131,7 +1187,7 @@ impl DemandIndex {
             out.extend(
                 ids.iter()
                     .copied()
-                    .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                    .filter(|&id| self.designation_visible(in_mod, id, include_tactics)),
             );
         }
         out.sort();
@@ -1154,14 +1210,14 @@ impl DemandIndex {
                 && sym == symbol
                 && ids
                     .iter()
-                    .any(|id| self.closure_contains(in_mod, id.module_idx, include_tactics))
+                    .any(|&id| self.designation_visible(in_mod, id, include_tactics))
         })
     }
 
     /// Candidate `evidence theorem` items in `in_mod`'s ordinary visibility
     /// closure for conclusion predicate head `pred`.
     pub fn evidence_candidates(&self, in_mod: usize, pred: Option<&str>) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.evidence, pred, false)
+        self.evidence_candidates_in_mode(in_mod, pred, false)
     }
 
     pub fn evidence_candidates_in_mode(
@@ -1170,7 +1226,22 @@ impl DemandIndex {
         pred: Option<&str>,
         include_tactics: bool,
     ) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.evidence, pred, include_tactics)
+        let ev_visible = |m: usize| {
+            self.modules[in_mod].evidence_closure.contains(&m)
+                || (include_tactics && self.modules[in_mod].tactic_evidence_closure.contains(&m))
+        };
+        let mut out = Vec::new();
+        if let Some(h) = pred {
+            if let Some(ids) = self.registries.evidence.get(&HeadKey::Named(h.to_string())) {
+                out.extend(ids.iter().copied().filter(|id| ev_visible(id.module_idx)));
+            }
+        }
+        if let Some(ids) = self.registries.evidence.get(&HeadKey::Wildcard) {
+            out.extend(ids.iter().copied().filter(|id| ev_visible(id.module_idx)));
+        }
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// Candidate `register def` items in `in_mod`'s ordinary visibility
@@ -1285,6 +1356,65 @@ fn compute_ordinary_closure(
                 }
             }
         }
+    }
+    visited
+}
+
+fn compute_registry_closure(
+    start: usize,
+    modules: &[ModuleIndex],
+    implicit_imports: &[Vec<usize>],
+    is_hidden: impl Fn(&ResolvedImport) -> bool,
+) -> BTreeSet<usize> {
+    let is_hidden_in = |u: usize, target: usize| -> bool {
+        modules[u]
+            .imports
+            .iter()
+            .any(|imp| !imp.tactic && imp.target == target && is_hidden(imp))
+    };
+    let explicitly_hidden: BTreeSet<usize> = modules[start]
+        .imports
+        .iter()
+        .filter(|imp| !imp.tactic && is_hidden(imp))
+        .map(|imp| imp.target)
+        .collect();
+    let mut visited = BTreeSet::new();
+    visited.insert(start);
+    let mut stack = Vec::new();
+    for imp in &modules[start].imports {
+        if !imp.tactic && !is_hidden_in(start, imp.target) && !visited.contains(&imp.target) {
+            stack.push(imp.target);
+        }
+    }
+    if let Some(extras) = implicit_imports.get(start) {
+        for &dep in extras {
+            if dep < modules.len()
+                && !explicitly_hidden.contains(&dep)
+                && !visited.contains(&dep)
+            {
+                stack.push(dep);
+            }
+        }
+    }
+    while let Some(u) = stack.pop() {
+        if !visited.insert(u) {
+            continue;
+        }
+        for imp in &modules[u].imports {
+            if !imp.tactic && !is_hidden_in(u, imp.target) && !visited.contains(&imp.target) {
+                stack.push(imp.target);
+            }
+        }
+        if let Some(extras) = implicit_imports.get(u) {
+            for &dep in extras {
+                if dep < modules.len() && !visited.contains(&dep) {
+                    stack.push(dep);
+                }
+            }
+        }
+    }
+    for h in explicitly_hidden {
+        visited.remove(&h);
     }
     visited
 }
@@ -1410,35 +1540,6 @@ fn lookup_public_export(
         })
 }
 
-fn decl_subject_carrier(d: &heather_syntax::ast::Decl) -> Option<SubjectCarrier> {
-    let explicit: Vec<(usize, &heather_syntax::ast::Param)> = d
-        .params
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| !p.implicit && p.solver.is_none() && p.default.is_none())
-        .collect();
-    let &(subj_idx, subj) = explicit
-        .iter()
-        .find(|(_, p)| p.is_self)
-        .or_else(|| explicit.first())?;
-    let mut bound: Vec<&str> = d.tyvars.iter().map(|t| t.name.as_str()).collect();
-    for p in &d.params[..subj_idx] {
-        bound.push(p.name.as_str());
-    }
-    match &subj.ty.kind {
-        TyKind::Nat => Some(SubjectCarrier::Builtin("Nat")),
-        TyKind::Fin(_) => Some(SubjectCarrier::Builtin("Fin")),
-        TyKind::Squash(_) => Some(SubjectCarrier::Builtin("Squash")),
-        TyKind::Vec { .. } => Some(SubjectCarrier::Vector),
-        TyKind::Fn { .. } | TyKind::Univ { .. } | TyKind::Eq(..) => Some(SubjectCarrier::NonCarrier),
-        TyKind::Named { name, .. } if !bound.contains(&name.as_str()) => {
-            Some(SubjectCarrier::Named(name.clone()))
-        }
-        _ => None,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn index_item(
     mod_name: &str,
     id: ItemId,
@@ -1446,11 +1547,10 @@ fn index_item(
     local: &mut BTreeMap<String, SymbolEntry>,
     prefix_hooks: &mut BTreeMap<String, Vec<ItemId>>,
     generators: &mut Vec<ItemId>,
+    use_instances: &mut Vec<ItemId>,
     member_bases: &mut BTreeSet<String>,
-    record_fields: &mut BTreeSet<String>,
     registries: &mut RegistryHeadIndex,
     inductive_ctors: &mut BTreeMap<ItemId, Vec<String>>,
-    subject_carriers: &mut BTreeMap<ItemId, SubjectCarrier>,
 ) {
     let mut add_sym = |name: String, kind: SymbolKind, vis: Visibility| {
         if let Some((_, tail)) = name.rsplit_once("::") {
@@ -1471,9 +1571,6 @@ fn index_item(
                 DeclKind::Axiom => SymbolKind::Axiom,
             };
             add_sym(d.name.clone(), kind, d.visibility);
-            if let Some(subj) = decl_subject_carrier(d) {
-                subject_carriers.insert(id, subj);
-            }
 
             if d.is_evidence {
                 let bound: Vec<&str> = d.tyvars.iter().map(|t| t.name.as_str()).collect();
@@ -1499,13 +1596,6 @@ fn index_item(
             add_sym(ind.name.clone(), SymbolKind::Inductive, ind.visibility);
             let mut ctor_names = Vec::new();
             for ctor in &ind.ctors {
-                if ind.is_record {
-                    for f in &ctor.fields {
-                        if let Some(fname) = &f.name {
-                            record_fields.insert(fname.clone());
-                        }
-                    }
-                }
                 if !ind.is_record || ctor.name != ind.name {
                     add_sym(ctor.name.clone(), SymbolKind::Ctor, ind.visibility);
                     ctor_names.push(ctor.name.clone());
@@ -1519,11 +1609,6 @@ fn index_item(
         }
         Item::Class(c) => {
             add_sym(c.name.clone(), SymbolKind::Class, c.visibility);
-            for f in &c.fields {
-                if let Some(fname) = &f.name {
-                    record_fields.insert(fname.clone());
-                }
-            }
             registries
                 .classes
                 .entry(leaf_segment(&c.name).to_string())
@@ -1531,6 +1616,9 @@ fn index_item(
                 .push(id);
         }
         Item::Instance(inst) => {
+            if inst.visibility != Visibility::Public {
+                registries.item_vis.insert(id, inst.visibility);
+            }
             let class_leaf = leaf_segment(&inst.class.name).to_string();
             let bound: Vec<&str> = inst.tyvars.iter().map(|t| t.name.as_str()).collect();
             let carrier_head = inst
@@ -1546,6 +1634,9 @@ fn index_item(
                 .push(id);
         }
         Item::Designation(des) => {
+            if des.visibility != Visibility::Public {
+                registries.item_vis.insert(id, des.visibility);
+            }
             let bound: Vec<&str> = des.tyvars.iter().map(String::as_str).collect();
             let carrier_head = ty_head(&des.carrier, &bound);
             registries
@@ -1581,16 +1672,12 @@ fn index_item(
         Item::PrefixedRecord(p) => {
             add_sym(p.record.name.clone(), SymbolKind::PrefixedRecord, p.visibility);
             prefix_hooks.entry(p.record.name.clone()).or_default().push(id);
-            for ctor in &p.record.ctors {
-                for f in &ctor.fields {
-                    if let Some(fname) = &f.name {
-                        record_fields.insert(fname.clone());
-                    }
-                }
-            }
         }
         Item::Generate(_) => {
             generators.push(id);
+        }
+        Item::UseInstance(_) => {
+            use_instances.push(id);
         }
         Item::Import(_) => {}
     }

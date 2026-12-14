@@ -191,8 +191,8 @@ impl<'a> Lex<'a> {
     /// `Succ(aᵢ(ȳ)) <= cᵢ ∨ ¬(Succ(aᵢ(ȳ)) <= cᵢ)`, `Nat::le_dec`'s answer.
     fn dec_ty(&self, a: Expr, cbound: Expr) -> Ty {
         let le = self.le(succ(a, self.span), cbound);
-        let not = of_expr(self.app(self.v("Not"), vec![ty_lit(le.clone(), self.span)]));
-        Ty { kind: TyKind::Named { name: "Or".into(), args: vec![le, not] }, span: self.span }
+        let not = of_expr(self.app(self.v("logic::Not"), vec![ty_lit(le.clone(), self.span)]));
+        Ty { kind: TyKind::Named { name: "logic::Or".into(), args: vec![le, not] }, span: self.span }
     }
 
     fn le_dec(&self, a: Expr, cbound: Expr) -> Expr {
@@ -266,7 +266,7 @@ impl<'a> Lex<'a> {
         let r = r.to_string();
         let ty = Ty {
             kind: TyKind::Named {
-                name: "And".into(),
+                name: "logic::And".into(),
                 args: vec![self.le(a[i - 1].clone(), cs[i - 1].clone()), lex_ty(&a[i..], &cs[i..], self.span)],
             },
             span: self.span,
@@ -345,7 +345,7 @@ impl<'a> Lex<'a> {
         if q.len() == 1 {
             return le;
         }
-        Ty { kind: TyKind::Named { name: "And".into(), args: vec![le, self.conj_ty(&q[1..], &cs[1..])] }, span: self.span }
+        Ty { kind: TyKind::Named { name: "logic::And".into(), args: vec![le, self.conj_ty(&q[1..], &cs[1..])] }, span: self.span }
     }
 
     /// `le_refl(q₁) ∧ …`: the components within themselves.
@@ -354,7 +354,7 @@ impl<'a> Lex<'a> {
         if q.len() == 1 {
             return r;
         }
-        self.app(self.v("And"), vec![r, self.refl_conj(&q[1..])])
+        self.app(self.v("logic::And"), vec![r, self.refl_conj(&q[1..])])
     }
 
     /// `f#mono_1(p̄, q̄, c̄, o, h)`: `Lex(p̄, q̄)` and `q̄ <= c̄` give `Lex(p̄, c̄)`
@@ -385,7 +385,7 @@ impl<'a> Lex<'a> {
         } else {
             let hl = self.field(self.v("__dec_hc"), "left");
             let hr = self.field(self.v("__dec_hc"), "right");
-            let yes = self.app(self.v("Inl"), vec![lt_le(self.v("__dec_lt"), hl.clone())]);
+            let yes = self.app(self.v("logic::Inl"), vec![lt_le(self.v("__dec_lt"), hl.clone())]);
             let pl = self.field(self.v("__dec_p"), "left");
             let pr = self.field(self.v("__dec_p"), "right");
             let mut rest_args: Vec<Expr> = pv[1..].to_vec();
@@ -395,8 +395,8 @@ impl<'a> Lex<'a> {
             rest_args.push(hr);
             let rest = self.app(self.cref(&mono_name(&self.decl.name, i + 1)), rest_args);
             let no = self.app(
-                self.v("Inr"),
-                vec![self.app(self.v("And"), vec![self.le_trans(pv[0].clone(), qv[0].clone(), cv[0].clone(), pl, hl), rest])],
+                self.v("logic::Inr"),
+                vec![self.app(self.v("logic::And"), vec![self.le_trans(pv[0].clone(), qv[0].clone(), cv[0].clone(), pl, hl), rest])],
             );
             self.mtch(self.v("__dec_o"), None, vec![self.arm("Inl", &["__dec_lt"], yes), self.arm("Inr", &["__dec_p"], no)])
         };

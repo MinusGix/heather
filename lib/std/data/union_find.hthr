@@ -1140,6 +1140,17 @@ fn UnionFind::connected(self uf: UnionFind, a, b: Nat,
     uf.find(a, inside := ha).same(uf.find(b, inside := hb))
 }
 
+// Total boolean connectivity decision (returns `False` if either index is out of bounds).
+fn UnionFind::connected_total(self uf: UnionFind, a, b: Nat) → Bool {
+    match Nat::le_dec(a + 1, uf.len()) {
+        Inl(ha) => match Nat::le_dec(b + 1, uf.len()) {
+            Inl(hb) => uf.connected(a, b, ha := squash(ha), hb := squash(hb)),
+            Inr(_) => False,
+        },
+        Inr(_) => False,
+    }
+}
+
 // Union-by-rank with full path compression on both operands.
 fn UnionFind::union(self uf: UnionFind, a, b: Nat,
     ha: ∥a < uf.len()∥ := known, hb: ∥b < uf.len()∥ := known) → UnionFind {
@@ -1236,6 +1247,50 @@ theorem UnionFind::connected_reflects(uf: UnionFind, a, b: Nat,
         λ ht => And(h_a, And(h_b, ra.same_sound(rb, ht))),
         λ hf => λ eqv => ra.ne_of_same(rb, hf, eqv.right.right),
     )
+}
+
+theorem UnionFind::connected_total_reflects(uf: UnionFind, a, b: Nat):
+    Reflects(uf.Equiv(a, b), uf.connected_total(a, b)) {
+    match Nat::le_dec(a + 1, uf.len()) {
+        Inl(ha) => match Nat::le_dec(b + 1, uf.len()) {
+            Inl(hb) => UnionFind::connected_reflects(uf, a, b, squash(ha), squash(hb)),
+            Inr(nhb) => And(λ ht => absurd(ht), λ _ eqv => nhb(eqv.right.left)),
+        },
+        Inr(nha) => And(λ ht => absurd(ht), λ _ eqv => nha(eqv.left)),
+    }
+}
+
+theorem UnionFind::connected_total_eq_connected(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.connected_total(a, b) = uf.connected(a, b, ha := ha, hb := hb) {
+    let h_a: (a < uf.len()) = ha.recover_with(Nat::le_dec(a + 1, uf.len()));
+    let h_b: (b < uf.len()) = hb.recover_with(Nat::le_dec(b + 1, uf.len()));
+    match Nat::le_dec(a + 1, uf.len()) {
+        Inl(_) => match Nat::le_dec(b + 1, uf.len()) {
+            Inl(_) => refl,
+            Inr(nhb) => false_elim(nhb(h_b)),
+        },
+        Inr(nha) => false_elim(nha(h_a)),
+    }
+}
+
+theorem UnionFind::connected_total_oob_left(uf: UnionFind, a, b: Nat, h: uf.len() <= a):
+    uf.connected_total(a, b) = False {
+    match Nat::le_dec(a + 1, uf.len()) {
+        Inl(ha) => false_elim({ omega }),
+        Inr(_) => refl,
+    }
+}
+
+theorem UnionFind::connected_total_oob_right(uf: UnionFind, a, b: Nat, h: uf.len() <= b):
+    uf.connected_total(a, b) = False {
+    match Nat::le_dec(a + 1, uf.len()) {
+        Inl(_) => match Nat::le_dec(b + 1, uf.len()) {
+            Inl(hb) => false_elim({ omega }),
+            Inr(_) => refl,
+        },
+        Inr(_) => refl,
+    }
 }
 
 // --- `new` / `empty` specifications ---
@@ -1552,4 +1607,12 @@ register def union_find_push_rules: GrindRule = grind_rule(name_of(UnionFind::pu
     name_of(UnionFind::push_id),
     name_of(UnionFind::push_find_old),
     name_of(UnionFind::push_find_fresh),
+]);
+
+register def union_find_len_rules: GrindRule = grind_rule(name_of(UnionFind::len), Rewrite, [
+    name_of(UnionFind::empty_len),
+    name_of(UnionFind::new_len),
+    name_of(UnionFind::union_len),
+    name_of(UnionFind::find_compress_len),
+    name_of(UnionFind::push_len),
 ]);

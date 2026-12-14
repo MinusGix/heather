@@ -940,6 +940,18 @@ pub struct SemanticSession {
     stale_hits: usize,
     relocated: usize,
     replayed_items: usize,
+    /// Process-local cache of relocated module deltas keyed by source delta
+    /// identity, destination prefix length, and normalized `MoveMap`
+    /// (`issues/warm-replay-relocate-cost.md`, lever 2). Entries hold a
+    /// lightweight placeholder prefix and materialize onto a world via
+    /// `ModuleDelta::over_prefix`.
+    moved_deltas: HashMap<MovedDeltaKey, Arc<ModuleDelta>>,
+    /// World-composition relocations avoided via identity-map `over_prefix` or
+    /// a `moved_deltas` cache hit.
+    moved_delta_hits: usize,
+    /// World-composition relocations that ran `ModuleDelta::relocate` /
+    /// `relocate_lazy_sealed`.
+    composition_relocations: usize,
     /// Whether the caller's elaborator accumulates every module checked, in
     /// the caller's order (the default: a consumer reads the world it
     /// loaded). Without it the caller's elaborator only configures the
@@ -1075,6 +1087,9 @@ impl SemanticSession {
             stale_hits: 0,
             relocated: 0,
             replayed_items: 0,
+            moved_deltas: HashMap::new(),
+            moved_delta_hits: 0,
+            composition_relocations: 0,
             process_world: true,
             retain_hot: false,
             hot_previous: HashMap::new(),
@@ -1550,6 +1565,9 @@ impl SemanticSession {
             if let Some(f) = self.done.get_mut(&m) {
                 f.delta = None;
             }
+            if !self.process_world || self.process.iter().any(|(n, _)| n == &m) {
+                self.moved_deltas.retain(|k, _| k.module != m);
+            }
         }
         for m in drop_all {
             if let Some(f) = self.done.get_mut(&m) {
@@ -1561,6 +1579,7 @@ impl SemanticSession {
                     f.source = None;
                 }
             }
+            self.moved_deltas.retain(|k, _| k.module != m);
         }
     }
 
@@ -1706,6 +1725,9 @@ impl SemanticSession {
             .load_previous(&module.name, &dependencies, psi, self.freshness)
             .ok()??;
         let map = self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str()));
+        if map.is_identity(elab.psi().bindings.len()) {
+            return loaded.delta.over_prefix(elab.psi().clone());
+        }
         loaded
             .delta
             .relocate(RelocationTarget {
@@ -1747,6 +1769,18 @@ impl SemanticSession {
     /// over the session's modules.
     pub fn replayed_items(&self) -> usize {
         self.replayed_items
+    }
+
+    /// World-composition relocations avoided via identity-map `over_prefix` or
+    /// the process-local moved-delta cache.
+    pub fn moved_delta_hits(&self) -> usize {
+        self.moved_delta_hits
+    }
+
+    /// World-composition relocations that ran `ModuleDelta::relocate` /
+    /// `relocate_lazy_sealed`.
+    pub fn composition_relocations(&self) -> usize {
+        self.composition_relocations
     }
 
     /// Tactic-only modules whose checking was skipped via a 192-byte header
@@ -2531,6 +2565,7 @@ impl SemanticSession {
             meaning_check: elab.meaning_check(),
             force_fresh,
             kernel_workers: worker_kernel_workers,
+            theorem_workers: elab.theorem_workers(),
             gate: elab.gate(),
             expectations: self.expectations,
             imports,
@@ -2928,15 +2963,21 @@ impl SemanticSession {
                 };
                 prev_canon.and_then(|(prev, prev_world)| {
                     let to_wide = self.move_map(&canon.order, wide.order.iter().map(String::as_str));
-                    stats::timed(stats::Timer::ImageRelocate, || {
-                        prev.relocate(RelocationTarget {
-                            dependency_psi: tactic_world.psi().clone(),
-                            dependencies: wide_dependencies.clone(),
-                            map: &mut |a| to_wide.at(a),
+                    let moved = if to_wide.is_identity(tactic_world.psi().bindings.len())
+                        && *prev.dependencies() == wide_dependencies
+                    {
+                        prev.over_prefix(tactic_world.psi().clone())
+                    } else {
+                        stats::timed(stats::Timer::ImageRelocate, || {
+                            prev.relocate(RelocationTarget {
+                                dependency_psi: tactic_world.psi().clone(),
+                                dependencies: wide_dependencies.clone(),
+                                map: &mut |a| to_wide.at(a),
+                            })
                         })
-                    })
-                    .ok()
-                    .map(|delta| (delta, prev_world))
+                        .ok()
+                    };
+                    moved.map(|delta| (delta, prev_world))
                 })
             } else {
                 None
@@ -3042,20 +3083,26 @@ impl SemanticSession {
         // Moved onto the module's own world: every binding a declaration
         // cites has its place there, or the module is refused.
         let map = self.move_map(&wide.order, canon.order.iter().map(String::as_str));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            delta.relocate(RelocationTarget {
-                dependency_psi: world.psi().clone(),
-                dependencies: dependencies.clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(world.psi().bindings.len()) && *delta.dependencies() == dependencies {
+            delta
+                .over_prefix(world.psi().clone())
+                .ok_or_else(|| format!("module `{}`'s world has another length", module.name))?
+        } else {
+            stats::timed(stats::Timer::ImageRelocate, || {
+                delta.relocate(RelocationTarget {
+                    dependency_psi: world.psi().clone(),
+                    dependencies: dependencies.clone(),
+                    map: &mut |a| map.at(a),
+                })
             })
-        })
-        .map_err(|e| {
-            format!(
-                "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
-                 declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
-                module.name
-            )
-        })?;
+            .map_err(|e| {
+                format!(
+                    "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                     declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                    module.name
+                )
+            })?
+        };
         stats::timed(stats::Timer::ImageRecheck, || world.replay_module_delta(&moved, &dependencies))
             .map_err(|e| placed(format!("replaying it over its own world: {e}")))?;
         if let Some(attempt) = audited {
@@ -3149,10 +3196,29 @@ impl SemanticSession {
         };
         let to_decode: Vec<(String, ModuleCacheKey, usize, usize)> = canon.order[start..]
             .iter()
-            .filter_map(|m| {
+            .enumerate()
+            .filter_map(|(offset, m)| {
+                let idx = start + offset;
                 let f = &self.done[m];
                 if f.delta.is_some() || f.state.is_some() {
                     return None;
+                }
+                if idx >= canon.spine && f.canon.order[..] != canon.order[..idx] {
+                    let new_base = self.world_len(&canon.order[..idx]);
+                    let map = self.move_map(&f.canon.order, canon.order[..idx].iter().map(String::as_str));
+                    if !map.is_identity(new_base) {
+                        let ck = MovedDeltaKey {
+                            module: m.clone(),
+                            key: f.key,
+                            identity: f.identity,
+                            content: f.content,
+                            new_base,
+                            map: map.normalized(),
+                        };
+                        if self.moved_deltas.contains_key(&ck) {
+                            return None;
+                        }
+                    }
                 }
                 let wlen = self.world_len(&f.canon.order);
                 Some((m.clone(), f.key, wlen, f.source_len))
@@ -3264,11 +3330,11 @@ impl SemanticSession {
         match stats::timed(stats::Timer::ImageDecode, || images.load(f.key, psi, f.source_len, self.freshness)) {
             Ok(Some(loaded)) => {
                 let delta = Arc::new(loaded.delta);
-                if self.retain_hot
-                    && let Some(f) = self.done.get_mut(name)
-                {
-                    f.delta = Some(Arc::clone(&delta));
+                if let Some(f) = self.done.get_mut(name) {
                     f.content = Some(loaded.content);
+                    if self.retain_hot {
+                        f.delta = Some(Arc::clone(&delta));
+                    }
                 }
                 Ok((delta, Some(loaded.content)))
             }
@@ -3314,40 +3380,89 @@ impl SemanticSession {
         Ok((Arc::new(delta), hit.map(|hit| hit.content)))
     }
 
+    const MOVED_DELTA_CACHE_CAP: usize = 256;
+
+    fn cache_moved_delta(&mut self, key: MovedDeltaKey, moved: &ModuleDelta, new_base: usize) {
+        if self.moved_deltas.len() >= Self::MOVED_DELTA_CACHE_CAP {
+            self.moved_deltas.clear();
+        }
+        if let Some(stripped) = moved.over_prefix(placeholder(new_base)) {
+            self.moved_deltas.insert(key, Arc::new(stripped));
+        }
+    }
+
     /// Move `name`'s canonical delta into `world`, whose modules are
     /// `before`, and replay it there (`docs/infrastructure/module-dag-design.md` §4).
     fn load_into(&mut self, world: &mut Elaborator, name: &str, before: &[String]) -> Result<(), String> {
-        let (delta, content) = self.canonical_delta(world, name)?;
-        let f = &self.done[name];
+        let (canon_order, key, identity, cached_content, opened) = {
+            let f = &self.done[name];
+            (Arc::clone(&f.canon.order), f.key, f.identity, f.content, f.opened_deps_count)
+        };
+        let canonical = canon_order[..] == *before;
+        let new_base = world.psi().bindings.len();
+        let map = (!canonical).then(|| self.move_map(&canon_order, before.iter().map(String::as_str)));
+        let identity_move = canonical || map.as_ref().is_some_and(|m| m.is_identity(new_base));
+        let lookup_key = (!identity_move).then(|| MovedDeltaKey {
+            module: name.to_string(),
+            key,
+            identity,
+            content: cached_content,
+            new_base,
+            map: map.as_ref().expect("non-canonical").normalized(),
+        });
+        let (moved, content, expected_deps) = if let Some(ck) = &lookup_key
+            && let Some(cached) = self.moved_deltas.get(ck)
+            && let Some(moved) = cached.over_prefix(world.psi().clone())
+        {
+            self.moved_delta_hits += 1;
+            let deps = cached.dependencies().clone();
+            (moved, cached_content, deps)
+        } else {
+            let (delta, content) = self.canonical_delta(world, name)?;
+            let deps = delta.dependencies().clone();
+            let moved = if identity_move {
+                if !canonical {
+                    self.moved_delta_hits += 1;
+                }
+                delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
+            } else {
+                let map = Arc::new(map.expect("non-canonical"));
+                self.composition_relocations += 1;
+                let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                    let target = RelocationTarget {
+                        dependency_psi: world.psi().clone(),
+                        dependencies: deps.clone(),
+                        map: &mut |a| map.at(a),
+                    };
+                    if map.is_total() {
+                        let lazy = Arc::clone(&map);
+                        delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                    } else {
+                        delta.relocate(target)
+                    }
+                })
+                .map_err(|e| format!("moving `{name}`: {e}"))?;
+                let store_key = MovedDeltaKey {
+                    module: name.to_string(),
+                    key,
+                    identity,
+                    content,
+                    new_base,
+                    map: map.normalized(),
+                };
+                self.cache_moved_delta(store_key, &moved, new_base);
+                moved
+            };
+            (moved, content, deps)
+        };
         // A replay is vouched for whole over its own canonical world, and a
         // moved one over the pair of worlds the move is computed from (§13).
-        let canonical = f.canon.order[..] == *before;
-        let opened = delta.opened_dependencies_count();
         let replay = content.and_then(|c| match canonical {
             true => self.replay_key_for(before, &c, opened),
-            false => self.moved_replay_key_for(&f.canon.order, before.iter().map(String::as_str), &c, opened),
+            false => self.moved_replay_key_for(&canon_order, before.iter().map(String::as_str), &c, opened),
         });
-        let moved = if canonical {
-            delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
-        } else {
-            let map = Arc::new(self.move_map(&f.canon.order, before.iter().map(String::as_str)));
-            stats::timed(stats::Timer::ImageRelocate, || {
-                let target = RelocationTarget {
-                    dependency_psi: world.psi().clone(),
-                    dependencies: delta.dependencies().clone(),
-                    map: &mut |a| map.at(a),
-                };
-                if map.is_total() {
-                    let lazy = Arc::clone(&map);
-                    delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
-                } else {
-                    delta.relocate(target)
-                }
-            })
-            .map_err(|e| format!("moving `{name}`: {e}"))?
-        };
         stats::timed(stats::Timer::ImageRecheck, || {
-            world.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
+            world.replay_module_delta_keyed(&moved, &expected_deps, replay.as_ref())
         })
         .map_err(|e| format!("replaying `{name}`: {e}"))?;
         if self.freshness == ImageFreshness::Exact
@@ -3488,25 +3603,51 @@ impl SemanticSession {
 
     /// Move a canonical delta into the caller's world.
     fn into_process(&mut self, elab: &mut Elaborator, name: &str, delta: &ModuleDelta) -> Result<(), String> {
-        let order = self.done[name].canon.order.clone();
-        let replay = self.done[name]
-            .content
+        let (order, key, identity, content) = {
+            let f = &self.done[name];
+            (Arc::clone(&f.canon.order), f.key, f.identity, f.content)
+        };
+        let replay = content
             .map(|c| self.moved_replay_key(&order, self.process.iter().map(|(n, _)| n.as_str()), &c));
+        let new_base = elab.psi().bindings.len();
         let map = Arc::new(self.move_map(&order, self.process.iter().map(|(n, _)| n.as_str())));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            let target = RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: delta.dependencies().clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(new_base) {
+            self.moved_delta_hits += 1;
+            delta.over_prefix(elab.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
+        } else {
+            let cache_key = MovedDeltaKey {
+                module: name.to_string(),
+                key,
+                identity,
+                content,
+                new_base,
+                map: map.normalized(),
             };
-            if map.is_total() {
-                let lazy = Arc::clone(&map);
-                delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+            if let Some(cached) = self.moved_deltas.get(&cache_key)
+                && let Some(moved) = cached.over_prefix(elab.psi().clone())
+            {
+                self.moved_delta_hits += 1;
+                moved
             } else {
-                delta.relocate(target)
+                self.composition_relocations += 1;
+                let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                    let target = RelocationTarget {
+                        dependency_psi: elab.psi().clone(),
+                        dependencies: delta.dependencies().clone(),
+                        map: &mut |a| map.at(a),
+                    };
+                    if map.is_total() {
+                        let lazy = Arc::clone(&map);
+                        delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                    } else {
+                        delta.relocate(target)
+                    }
+                })
+                .map_err(|e| format!("moving `{name}`: {e}"))?;
+                self.cache_moved_delta(cache_key, &moved, new_base);
+                moved
             }
-        })
-        .map_err(|e| format!("moving `{name}`: {e}"))?;
+        };
         stats::timed(stats::Timer::ImageRecheck, || {
             elab.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
         })
@@ -3558,29 +3699,50 @@ impl SemanticSession {
         let start = elab.psi().bindings.len();
         let replay = self.moved_replay_key(&canon.order, self.process.iter().map(|(n, _)| n.as_str()), &loaded.content);
         let map = Arc::new(self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str())));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            let target = RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: dependencies.clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(start) {
+            self.moved_delta_hits += 1;
+            loaded.delta.over_prefix(elab.psi().clone())?
+        } else {
+            self.composition_relocations += 1;
+            let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                let target = RelocationTarget {
+                    dependency_psi: elab.psi().clone(),
+                    dependencies: dependencies.clone(),
+                    map: &mut |a| map.at(a),
+                };
+                if map.is_total() {
+                    let lazy = Arc::clone(&map);
+                    loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                } else {
+                    loaded.delta.relocate(target)
+                }
+            })
+            .ok()?;
+            let cache_key = MovedDeltaKey {
+                module: module.name.clone(),
+                key,
+                identity: loaded.interface_hash,
+                content: Some(loaded.content),
+                new_base: start,
+                map: map.normalized(),
             };
-            if map.is_total() {
-                let lazy = Arc::clone(&map);
-                loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
-            } else {
-                loaded.delta.relocate(target)
-            }
-        })
-        .ok()?;
+            self.cache_moved_delta(cache_key, &moved, start);
+            moved
+        };
         stats::timed(stats::Timer::ImageRecheck, || elab.replay_module_delta_keyed(&moved, dependencies, Some(&replay)))
             .ok()?;
         self.hits += 1;
         let mut notices = Vec::new();
         self.note_stale(&module.name, loaded.stale, &mut notices);
-        // The canonical delta is not kept: the caller's world holds the moved
-        // copy, and a later elaboration that needs this module's canonical
-        // world decodes it again, or elaborates it again if the store has
-        // lost it by then.
+        // Keep the canonical delta when the session is retaining hot state or
+        // `expect_load` knows a pending module will need it off-spine (so a
+        // later `world_before` does not decode it from disk again); `finished_with`
+        // drops it as soon as those off-spine users finish.
+        let keep_delta = self.retain_hot
+            || self
+                .load
+                .as_ref()
+                .is_some_and(|l| l.off_spine_users.get(&module.name).is_some_and(|&n| n > 0));
         let opened_deps_count = loaded.delta.opened_dependencies_count();
         self.done.insert(
             module.name.clone(),
@@ -3595,7 +3757,7 @@ impl SemanticSession {
                 registry: Some(Arc::new(loaded.delta.registry_part())),
                 digest: OnceLock::new(),
                 hashes: None,
-                delta: None,
+                delta: keep_delta.then(|| Arc::new(loaded.delta)),
                 content: Some(loaded.content),
                 opened_deps_count,
                 verified_in_process: false,
@@ -4970,6 +5132,7 @@ impl Finished {
 }
 
 /// [`SemanticSession::move_map`]'s map: old position to new.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MoveMap {
     base: usize,
     /// Per module of the old world, in order: its old range and its new
@@ -4988,8 +5151,42 @@ impl MoveMap {
     }
 
     fn is_total(&self) -> bool {
-        self.ranges.iter().all(|(_, _, new)| new.is_some())
+        self.ranges.iter().all(|&(start, end, new)| start == end || new.is_some())
     }
+
+    fn old_base(&self) -> usize {
+        self.ranges.last().map_or(self.base, |&(_, end, _)| end)
+    }
+
+    /// True when every binding position below `old_base` maps to itself and the
+    /// target prefix has the same length (`new_base == old_base`), so own
+    /// bindings also keep their positions and `ModuleDelta::over_prefix` is an
+    /// exact, zero-relocation identity.
+    fn is_identity(&self, new_base: usize) -> bool {
+        new_base == self.old_base()
+            && self.ranges.iter().all(|&(start, end, new)| start == end || new == Some(start))
+    }
+
+    /// Drop empty (`start == end`) ranges, which `at` never matches, so moves
+    /// differing only in 0-binding modules share one cache key.
+    fn normalized(&self) -> MoveMap {
+        MoveMap {
+            base: self.base,
+            ranges: self.ranges.iter().copied().filter(|&(s, e, _)| s < e).collect(),
+        }
+    }
+}
+
+/// Key for [`SemanticSession::moved_deltas`]: uniquely identifies a relocated
+/// `ModuleDelta` (up to `dependency_psi`, swapped in via `over_prefix`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct MovedDeltaKey {
+    module: String,
+    key: ModuleCacheKey,
+    identity: [u8; 32],
+    content: Option<[u8; 32]>,
+    new_base: usize,
+    map: MoveMap,
 }
 
 /// A prefix of `len` bindings that are nobody: what an image is decoded
@@ -5032,6 +5229,7 @@ pub struct PreparedModule {
     meaning_check: bool,
     force_fresh: bool,
     kernel_workers: usize,
+    theorem_workers: usize,
     gate: Option<Arc<dyn heather_elab::gate::KernelGate>>,
     expectations: bool,
     imports: Vec<String>,
@@ -5115,6 +5313,14 @@ fn replay_key_for_deps(
 }
 
 impl PreparedModule {
+    /// Override the Stage 3 leaf theorem worker count for this module worker
+    /// (used by module-level schedulers to divide the theorem-worker budget
+    /// across concurrent modules in the current wave).
+    pub fn with_theorem_workers(mut self, workers: usize) -> Self {
+        self.theorem_workers = workers.max(1);
+        self
+    }
+
     /// Elaborate `self.module` either directly in `elab` (`canon`) or over
     /// `self.tactic`'s wider world followed by relocation + replay onto `elab`.
     #[allow(clippy::type_complexity)]
@@ -5148,19 +5354,26 @@ impl PreparedModule {
         tactic_elab.set_review_lints(self.review_lints);
         tactic_elab.set_meaning_check(self.meaning_check);
         tactic_elab.set_kernel_workers(self.kernel_workers);
+        tactic_elab.set_theorem_workers(self.theorem_workers);
         tactic_elab.set_lint_profile(self.lint_profile);
         if let Some(g) = &self.gate {
             tactic_elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
         }
         let prev_in_wide = previous.and_then(|prev| {
-            stats::timed(stats::Timer::ImageRelocate, || {
-                prev.relocate(RelocationTarget {
-                    dependency_psi: tactic_elab.psi().clone(),
-                    dependencies: tactic.wide_dependencies.clone(),
-                    map: &mut |a| tactic.canon_to_wide.at(a),
+            if tactic.canon_to_wide.is_identity(tactic_elab.psi().bindings.len())
+                && *prev.dependencies() == tactic.wide_dependencies
+            {
+                prev.over_prefix(tactic_elab.psi().clone())
+            } else {
+                stats::timed(stats::Timer::ImageRelocate, || {
+                    prev.relocate(RelocationTarget {
+                        dependency_psi: tactic_elab.psi().clone(),
+                        dependencies: tactic.wide_dependencies.clone(),
+                        map: &mut |a| tactic.canon_to_wide.at(a),
+                    })
                 })
-            })
-            .ok()
+                .ok()
+            }
         });
         let checked = match &prev_in_wide {
             Some(prev_delta) => tactic_elab
@@ -5182,26 +5395,40 @@ impl PreparedModule {
             Ok(ok) => ok,
             Err(errors) => return Err((errors, warnings)),
         };
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            delta.relocate(RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: self.dependencies.clone(),
-                map: &mut |a| tactic.wide_to_canon.at(a),
+        let moved = if tactic.wide_to_canon.is_identity(elab.psi().bindings.len())
+            && *delta.dependencies() == self.dependencies
+        {
+            delta.over_prefix(elab.psi().clone()).ok_or_else(|| {
+                (
+                    vec![ElabError::Elab {
+                        msg: format!("module `{}`'s world has another length", self.module.name),
+                        span: heather_syntax::Span { start: 0, end: 0 },
+                    }],
+                    warnings.clone(),
+                )
+            })?
+        } else {
+            stats::timed(stats::Timer::ImageRelocate, || {
+                delta.relocate(RelocationTarget {
+                    dependency_psi: elab.psi().clone(),
+                    dependencies: self.dependencies.clone(),
+                    map: &mut |a| tactic.wide_to_canon.at(a),
+                })
             })
-        })
-        .map_err(|e| {
-            (
-                vec![ElabError::Elab {
-                    msg: format!(
-                        "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
-                         declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
-                        self.module.name
-                    ),
-                    span: heather_syntax::Span { start: 0, end: 0 },
-                }],
-                warnings.clone(),
-            )
-        })?;
+            .map_err(|e| {
+                (
+                    vec![ElabError::Elab {
+                        msg: format!(
+                            "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                             declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                            self.module.name
+                        ),
+                        span: heather_syntax::Span { start: 0, end: 0 },
+                    }],
+                    warnings.clone(),
+                )
+            })?
+        };
         stats::timed(stats::Timer::ImageRecheck, || {
             elab.replay_module_delta(&moved, &self.dependencies)
         })
@@ -5233,6 +5460,7 @@ impl PreparedModule {
             elab.set_review_lints(self.review_lints);
             elab.set_meaning_check(self.meaning_check);
             elab.set_kernel_workers(self.kernel_workers);
+            elab.set_theorem_workers(self.theorem_workers);
             elab.set_lint_profile(self.lint_profile);
             if let Some(g) = &self.gate {
                 elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
@@ -6391,17 +6619,57 @@ impl BuildPlan {
     }
 }
 
-/// Header-only `.hmi` probe over an acyclic closure (`modules` in topological
-/// order, dependencies before importers): returns each module's verified clean
-/// interface hash (zero refusals, matching `freshness`), or `None` if it or any
-/// dependency lacks such an image (`issues/lazy-closure-module-loading.md`).
-pub fn probe_clean_closure(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CleanSource {
+    Hmi([u8; 32]),
+    DeclCache([u8; 32]),
+}
+
+impl CleanSource {
+    fn hash(self) -> [u8; 32] {
+        match self {
+            CleanSource::Hmi(h) | CleanSource::DeclCache(h) => h,
+        }
+    }
+}
+
+struct CleanProbeEntry {
+    clean: Option<CleanSource>,
+    /// True when a `.hmi` file exists at the exact `ModuleCacheKey` path even
+    /// though `peek_clean_interface` rejected it (corrupt, refused, or stale).
+    unclean_hmi_present: bool,
+    /// True when a `.latest` previous-image pointer exists for this module over
+    /// its dependency world.
+    has_previous_hmi: bool,
+    canon_order: Arc<Vec<String>>,
+    wide_order: Option<Arc<Vec<String>>>,
+}
+
+fn latest_hmi_exists(
+    cache_dir: &std::path::Path,
+    module: &str,
+    dependencies: &ModuleDependencyIdentity,
+) -> bool {
+    let mut h = Sha256::new();
+    h.update(b"heather-module-latest-v1\0");
+    h.update(&(module.len() as u64).to_le_bytes());
+    h.update(module.as_bytes());
+    h.update(&(dependencies.ordered_interface_hashes().len() as u64).to_le_bytes());
+    for dependency in dependencies.ordered_interface_hashes() {
+        h.update(dependency);
+    }
+    let name = format!("{}.latest", heather_cache::sha256::hex(&h.finish()));
+    cache_dir.join("modules-v1").join(name).exists()
+}
+
+fn probe_clean_closure_detailed(
     cache_dir: &std::path::Path,
     freshness: ImageFreshness,
     modules: &[Module],
     lint_profiles: &[LintProfile],
-) -> Vec<Option<[u8; 32]>> {
+) -> Vec<CleanProbeEntry> {
     let images = ModuleImageCache::new(cache_dir.to_path_buf());
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
     let at: HashMap<&str, usize> = modules
         .iter()
         .enumerate()
@@ -6410,7 +6678,7 @@ pub fn probe_clean_closure(
     let common_at = at.get(heather_elab::COMMON_MODULE).copied();
     let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
     let mut canon: Vec<Canon> = Vec::with_capacity(modules.len());
-    let mut identity: Vec<Option<Hash32>> = vec![None; modules.len()];
+    let mut entries: Vec<CleanProbeEntry> = Vec::with_capacity(modules.len());
 
     for (i, m) in modules.iter().enumerate() {
         let common_earlier = common_at.is_some_and(|c| c < i);
@@ -6440,18 +6708,599 @@ pub fn probe_clean_closure(
             .order
             .iter()
             .chain(wide_slice.into_iter().flatten())
-            .all(|d| identity[at[d.as_str()]].is_some());
-        if known {
+            .all(|d| entries[at[d.as_str()]].clean.is_some());
+        let (clean, unclean_hmi_present, has_previous_hmi) = if known {
             let keyed = key_dependencies_over(&c.order, wide_slice, &|d| {
-                identity[at[d]].expect("known")
+                entries[at[d]].clean.expect("known").hash()
             });
             let key = ModuleCacheKey::for_source(&m.name, &m.src, &keyed, lint_profiles[i]);
-            identity[i] = images.peek_clean_interface(key, freshness);
-        }
+            let prev_hmi = latest_hmi_exists(cache_dir, &m.name, &keyed);
+            if let Some(h) = images.peek_clean_interface(key, freshness) {
+                (Some(CleanSource::Hmi(h)), false, prev_hmi)
+            } else if images.path(key).exists() {
+                (None, true, prev_hmi)
+            } else if let Some(h) = dcache.peek_clean_module_interface(key, freshness) {
+                (Some(CleanSource::DeclCache(h)), false, prev_hmi)
+            } else {
+                (None, false, prev_hmi)
+            }
+        } else {
+            (None, false, false)
+        };
         imports.push(written);
+        let canon_order = Arc::clone(&c.order);
         canon.push(c);
+        entries.push(CleanProbeEntry {
+            clean,
+            unclean_hmi_present,
+            has_previous_hmi,
+            canon_order,
+            wide_order: wide,
+        });
     }
-    identity
+    entries
+}
+
+/// Header-only probe over an acyclic closure (`modules` in topological order,
+/// dependencies before importers): returns each module's verified clean
+/// interface hash from either `.hmi` or `DeclRecordCache` clean stamps (zero
+/// refusals, matching `freshness`), or `None` if it or any dependency lacks
+/// such a verified artifact.
+pub fn probe_clean_closure(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+) -> Vec<Option<[u8; 32]>> {
+    probe_clean_closure_detailed(cache_dir, freshness, modules, lint_profiles)
+        .into_iter()
+        .map(|e| e.clean.map(CleanSource::hash))
+        .collect()
+}
+
+/// [`heather_elab::gate::KernelGate`] wrapper for `heather check --only` that
+/// forces named declarations (and any `#`-suffixed auxiliary obligations they
+/// generate) through the real kernel on every run, swallows their `accepted`
+/// callback so the verdict store never learns they passed, and counts how many
+/// forced declarations actually hit the kernel gate.
+pub struct CountingExceptGate {
+    inner: Arc<dyn heather_elab::gate::KernelGate>,
+    names: BTreeSet<String>,
+    forced_checks: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CountingExceptGate {
+    pub fn new(
+        inner: Arc<dyn heather_elab::gate::KernelGate>,
+        names: BTreeSet<String>,
+    ) -> (Self, Arc<std::sync::atomic::AtomicUsize>) {
+        let forced_checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        (
+            Self {
+                inner,
+                names,
+                forced_checks: Arc::clone(&forced_checks),
+            },
+            forced_checks,
+        )
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.names.contains(name)
+            || name
+                .split_once('#')
+                .is_some_and(|(stem, _)| self.names.contains(stem))
+    }
+}
+
+impl heather_elab::gate::KernelGate for CountingExceptGate {
+    fn admits(&self, psi: &GlobalCtx, item: &heather_elab::gate::GateItem<'_>) -> bool {
+        if self.matches(item.name) {
+            self.forced_checks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        self.inner.admits(psi, item)
+    }
+
+    fn accepted(
+        &self,
+        psi: &GlobalCtx,
+        item: &heather_elab::gate::GateItem<'_>,
+        unsealed: &[usize],
+        glued: &[usize],
+    ) {
+        if !self.matches(item.name) {
+            self.inner.accepted(psi, item, unsealed, glued);
+        }
+    }
+
+    fn assumption(&self, psi: &GlobalCtx, name: &str, binding: &GlobalBinding) {
+        self.inner.assumption(psi, name, binding);
+    }
+
+    fn abandon(&self, psi: &GlobalCtx) {
+        self.inner.abandon(psi);
+    }
+
+    fn admits_statement(&self, psi: &GlobalCtx, binding: &GlobalBinding) -> bool {
+        self.inner.admits_statement(psi, binding)
+    }
+
+    fn statement_accepted(&self, psi: &GlobalCtx, binding: &GlobalBinding, unsealed: &[usize]) {
+        self.inner.statement_accepted(psi, binding, unsealed);
+    }
+
+    fn fork_for_worker(&self) -> Option<Arc<dyn heather_elab::gate::KernelGate>> {
+        let inner = self.inner.fork_for_worker()?;
+        Some(Arc::new(Self {
+            inner,
+            names: self.names.clone(),
+            forced_checks: Arc::clone(&self.forced_checks),
+        }))
+    }
+}
+
+/// Verified plan for unified demand-first `DeclRecord` replay
+/// (`docs/language/modules-and-demand-roadmap.md` Wave B1).
+pub struct DemandReplayPlan {
+    pub exact_key: heather_cache::decl_cache::SccCacheKey,
+    review: bool,
+    meaning_check: bool,
+    tactic_only_upstream: Vec<usize>,
+    probe_identities: Vec<Option<[u8; 32]>>,
+    probe_is_hmi: Vec<bool>,
+    canon_orders: Vec<Arc<Vec<String>>>,
+    wide_orders: Vec<Option<Arc<Vec<String>>>>,
+}
+
+/// Verified plan for `heather check --only` demand-cone checking.
+pub struct DemandOnlyPlan {
+    pub required_items: Vec<(usize, usize)>,
+}
+
+/// Result of a demand-driven check (unified demand-first replay or
+/// demand-cone `--only`).
+pub enum DemandCheckOutcome {
+    Ok {
+        warnings: Vec<Vec<Warning>>,
+        modules_replayed: usize,
+        replayed_items: usize,
+        deferred_tactic_modules: usize,
+    },
+    Err {
+        fail_pos: usize,
+        error: ElabError,
+    },
+}
+
+/// Probe whether unified demand-first `DeclRecord` replay applies to `modules`:
+/// all upstream modules already have verified clean `.hmi` headers or
+/// `DeclRecordCache` clean stamps, no target has a corrupt/unclean `.hmi` on
+/// disk, and the target is not already a warm whole-closure `.hmi` hit.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_demand_replay(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    tactic_only: &[bool],
+    target_indices: &[usize],
+    review: bool,
+    meaning_check: bool,
+) -> Option<DemandReplayPlan> {
+    if target_indices.is_empty() {
+        return None;
+    }
+    let upstream_indices: Vec<usize> = (0..modules.len())
+        .filter(|i| !target_indices.contains(i))
+        .collect();
+    let probe = probe_clean_closure_detailed(cache_dir, freshness, modules, lint_profiles);
+    let all_upstream_clean = upstream_indices.iter().all(|&i| probe[i].clean.is_some());
+    if !all_upstream_clean {
+        return None;
+    }
+    // Preserve `SemanticSession` diagnostics for corrupt/stale/refused `.hmi`
+    // files at an exact target key.
+    if target_indices.iter().any(|&i| probe[i].unclean_hmi_present) {
+        return None;
+    }
+    // Keep warm whole-closure `.hmi` hits on `SemanticSession` / daemon
+    // `HotCache` untouched.
+    let all_hmi_clean =
+        !review && probe.iter().all(|e| matches!(e.clean, Some(CleanSource::Hmi(_))));
+    if all_hmi_clean {
+        return None;
+    }
+
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let any_decl_clean = probe
+        .iter()
+        .any(|e| matches!(e.clean, Some(CleanSource::DeclCache(_))));
+    let any_target_has_records = target_indices
+        .iter()
+        .any(|&i| dcache.has_module_records(&modules[i].name, freshness));
+    let any_target_new_over_upstream = !upstream_indices.is_empty()
+        && target_indices.iter().any(|&i| !probe[i].has_previous_hmi);
+    let has_ordinary_umbrella = upstream_indices.iter().any(|&i| {
+        !tactic_only[i]
+            && modules[i].name != heather_elab::COMMON_MODULE
+            && heather_syntax::leading_imports(&modules[i].src)
+                .iter()
+                .any(|imp| imp.reexport)
+    });
+    if !any_decl_clean
+        && !any_target_has_records
+        && !any_target_new_over_upstream
+        && !has_ordinary_umbrella
+    {
+        return None;
+    }
+
+    let mut up_hasher = Sha256::new();
+    up_hasher.update(b"heather/lazy-umbrella-upstream/1\0");
+    up_hasher.update(&(upstream_indices.len() as u64).to_le_bytes());
+    for &i in &upstream_indices {
+        let name = &modules[i].name;
+        up_hasher.update(&(name.len() as u64).to_le_bytes());
+        up_hasher.update(name.as_bytes());
+        up_hasher.update(&probe[i].clean.expect("checked clean").hash());
+    }
+    let upstream_digest = up_hasher.finish();
+    let target_specs: Vec<(&str, &str, LintProfile)> = target_indices
+        .iter()
+        .map(|&i| (modules[i].name.as_str(), modules[i].src.as_str(), lint_profiles[i]))
+        .collect();
+    let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+        &target_specs,
+        &upstream_digest,
+        review,
+        meaning_check,
+    );
+    let tactic_only_upstream = upstream_indices
+        .iter()
+        .copied()
+        .filter(|&i| tactic_only[i])
+        .collect();
+    let probe_identities = probe
+        .iter()
+        .map(|e| e.clean.map(CleanSource::hash))
+        .collect();
+    let probe_is_hmi = probe
+        .iter()
+        .map(|e| matches!(e.clean, Some(CleanSource::Hmi(_))))
+        .collect();
+    let canon_orders = probe.iter().map(|e| Arc::clone(&e.canon_order)).collect();
+    let wide_orders = probe.iter().map(|e| e.wide_order.clone()).collect();
+    Some(DemandReplayPlan {
+        exact_key,
+        review,
+        meaning_check,
+        tactic_only_upstream,
+        probe_identities,
+        probe_is_hmi,
+        canon_orders,
+        wide_orders,
+    })
+}
+
+/// Execute unified demand-first `DeclRecord` replay using `DeclRecordCache`
+/// and [`Elaborator::elab_modules_on_demand`].
+pub fn run_demand_replay(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    target_indices: &[usize],
+    plan: &DemandReplayPlan,
+) -> DemandCheckOutcome {
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    if let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
+        && let Ok(warnings) =
+            heather_cache::decl_cache::replay_exact_scc(elab, &bundle, &mut psi_index)
+    {
+        let demanded_mods: BTreeSet<&str> =
+            bundle.records.iter().map(|r| r.module.as_str()).collect();
+        let deferred_tactic_modules = plan
+            .tactic_only_upstream
+            .iter()
+            .filter(|&&i| !demanded_mods.contains(modules[i].name.as_str()))
+            .count();
+        return DemandCheckOutcome::Ok {
+            warnings,
+            modules_replayed: target_indices.len(),
+            replayed_items: 0,
+            deferred_tactic_modules,
+        };
+    }
+
+    // Under `--review` or `--meaning-check`, elaborate target declarations
+    // fresh so review-only lints and meaning checks always run on targets,
+    // while still replaying upstream dependencies from `DeclRecordCache`.
+    let skip_target_records = plan.review || plan.meaning_check;
+    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !(skip_target_records && target_indices.contains(i)))
+        .filter_map(|(_, m)| dcache.load_module_records(&m.name, freshness))
+        .collect();
+    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
+        loaded_bundles.iter().collect();
+    let all_specs: Vec<(&str, &str, LintProfile)> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
+        .collect();
+    elab.reset_value_metrics();
+    let res = if bundle_refs.is_empty() {
+        elab.elab_modules_on_demand(&all_specs, target_indices, None, true)
+    } else {
+        let mut prov =
+            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
+                bundle_refs,
+                &mut psi_index,
+            );
+        elab.elab_modules_on_demand(&all_specs, target_indices, Some(&mut prov), true)
+    };
+    match res {
+        Ok(outcome) => {
+            elab.take_omega_reports();
+            let target_names: Vec<&str> = target_indices
+                .iter()
+                .map(|&i| modules[i].name.as_str())
+                .collect();
+            let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
+            // Publish chained clean-module stamps for verified targets so
+            // subsequent `--only` probes and downstream importers immediately
+            // see them as verified clean without falling back to `.hmi`.
+            let at: HashMap<&str, usize> = modules
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.name.as_str(), i))
+                .collect();
+            let mut identities = plan.probe_identities.clone();
+            let mut sorted_targets: Vec<usize> = target_indices.to_vec();
+            sorted_targets.sort_unstable();
+            sorted_targets.dedup();
+            for i in sorted_targets {
+                if plan.probe_is_hmi[i] {
+                    continue;
+                }
+                let wide_slice = plan.wide_orders[i].as_deref().map(Vec::as_slice);
+                let deps_known = plan.canon_orders[i]
+                    .iter()
+                    .chain(wide_slice.into_iter().flatten())
+                    .all(|d| identities[at[d.as_str()]].is_some());
+                if deps_known {
+                    let keyed = key_dependencies_over(&plan.canon_orders[i], wide_slice, &|d| {
+                        identities[at[d]].expect("deps known")
+                    });
+                    let key = ModuleCacheKey::for_source(
+                        &modules[i].name,
+                        &modules[i].src,
+                        &keyed,
+                        lint_profiles[i],
+                    );
+                    let iface =
+                        heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(key);
+                    let _ = dcache.save_clean_module_stamp(key, iface);
+                    identities[i] = Some(iface);
+                }
+            }
+            let demanded_mods: BTreeSet<&str> =
+                outcome.records.iter().map(|r| r.module.as_str()).collect();
+            let deferred_tactic_modules = plan
+                .tactic_only_upstream
+                .iter()
+                .filter(|&&i| !demanded_mods.contains(modules[i].name.as_str()))
+                .count();
+            DemandCheckOutcome::Ok {
+                warnings: outcome.warnings,
+                modules_replayed: 0,
+                replayed_items: outcome.replayed_items,
+                deferred_tactic_modules,
+            }
+        }
+        Err((fail_pos, error)) => {
+            elab.take_omega_reports();
+            elab.take_warnings();
+            DemandCheckOutcome::Err { fail_pos, error }
+        }
+    }
+}
+
+fn static_item_name(item: &heather_syntax::Item) -> Option<&str> {
+    match item {
+        heather_syntax::Item::Decl(d) => Some(d.name.as_str()),
+        heather_syntax::Item::Inductive(i) => Some(i.name.as_str()),
+        heather_syntax::Item::Prefixed(p) => Some(p.decl.name.as_str()),
+        _ => None,
+    }
+}
+
+/// Probe whether `heather check --only` demand-cone checking applies: every
+/// module in the closure already has a clean `.hmi` header on disk, every
+/// requested `--only` module is one of `target_indices`, and every requested
+/// `--only` declaration resolves cleanly to a top-level static AST item.
+pub fn plan_demand_only(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    target_indices: &[usize],
+    only: &BTreeMap<String, BTreeSet<String>>,
+) -> Option<DemandOnlyPlan> {
+    if only.is_empty() || target_indices.is_empty() {
+        return None;
+    }
+    // Only engage when every `--only` target module is a root target file so
+    // upstream-module `--only` probes keep `SemanticSession` slice-replay counts.
+    let mut only_mod_indices: Vec<(usize, &BTreeSet<String>)> = Vec::with_capacity(only.len());
+    for (mod_name, decl_names) in only {
+        let &mod_idx = target_indices
+            .iter()
+            .find(|&&i| modules[i].name == *mod_name)?;
+        only_mod_indices.push((mod_idx, decl_names));
+    }
+    // Every module in the closure (upstream + targets) must already have a
+    // clean `.hmi` header on disk; edited or unbuilt modules fall back to
+    // `SemanticSession` so `check/only-no-image`, `--only-fallback`, and
+    // broken-sibling detection stay exact (`docs/infrastructure/check-only-design.md`).
+    let probe = probe_clean_closure(cache_dir, freshness, modules, lint_profiles);
+    if !probe.iter().all(Option::is_some) {
+        return None;
+    }
+    let mut required_items: Vec<(usize, usize)> = Vec::new();
+    for (mod_idx, decl_names) in only_mod_indices {
+        let file = heather_syntax::parse_file(&modules[mod_idx].src).ok()?;
+        for decl_name in decl_names {
+            let item_idx = file
+                .items
+                .iter()
+                .position(|it| static_item_name(it) == Some(decl_name.as_str()))?;
+            required_items.push((mod_idx, item_idx));
+        }
+    }
+    required_items.sort_unstable();
+    required_items.dedup();
+    if required_items.is_empty() {
+        return None;
+    }
+    Some(DemandOnlyPlan { required_items })
+}
+
+/// Execute `heather check --only` demand-cone checking via
+/// [`Elaborator::elab_items_on_demand`] and `DeclRecordCache`.
+///
+/// The named `--only` declarations are always skipped by the replay provider
+/// so they elaborate fresh and face the kernel gate (`CountingExceptGate`),
+/// while all other demanded dependencies replay from `DeclRecordCache` when
+/// cached.
+pub fn run_demand_only(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    only: &BTreeMap<String, BTreeSet<String>>,
+    plan: &DemandOnlyPlan,
+) -> DemandCheckOutcome {
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
+        .iter()
+        .filter_map(|m| dcache.load_module_records(&m.name, freshness))
+        .collect();
+    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
+        loaded_bundles.iter().collect();
+    let all_specs: Vec<(&str, &str, LintProfile)> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
+        .collect();
+    elab.reset_value_metrics();
+    let res = if bundle_refs.is_empty() {
+        elab.elab_items_on_demand(&all_specs, &plan.required_items, None, true)
+    } else {
+        let mut prov =
+            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
+                bundle_refs,
+                &mut psi_index,
+            )
+            .with_skip_names(only.clone());
+        elab.elab_items_on_demand(&all_specs, &plan.required_items, Some(&mut prov), true)
+    };
+    match res {
+        Ok(outcome) => {
+            elab.take_omega_reports();
+            // Merge into per-module DeclRecord stores (`replace_modules = &[]`)
+            // so records from other declarations in the same file stay cached.
+            let _ = dcache.save_module_records(&outcome, &[], elab, &mut psi_index);
+            DemandCheckOutcome::Ok {
+                warnings: outcome.warnings,
+                modules_replayed: 0,
+                replayed_items: outcome.replayed_items,
+                deferred_tactic_modules: 0,
+            }
+        }
+        Err((fail_pos, error)) => {
+            elab.take_omega_reports();
+            elab.take_warnings();
+            DemandCheckOutcome::Err { fail_pos, error }
+        }
+    }
+}
+
+/// Build the per-declaration `(module::name, status)` list for a demand-cone
+/// `--only` verdict.
+pub fn demand_only_decls(
+    only: &BTreeMap<String, BTreeSet<String>>,
+    modules: &[Module],
+    outcome: &DemandCheckOutcome,
+) -> Vec<(String, &'static str)> {
+    match outcome {
+        DemandCheckOutcome::Ok { .. } => only
+            .iter()
+            .flat_map(|(m, names)| {
+                names
+                    .iter()
+                    .map(move |n| (format!("{m}::{n}"), OnlyStatus::Ok.as_str()))
+            })
+            .collect(),
+        DemandCheckOutcome::Err { fail_pos, error } => {
+            let fail_mod = modules.get(*fail_pos);
+            let err_name = fail_mod.and_then(|m| {
+                let items: Vec<(heather_syntax::Span, String)> =
+                    heather_syntax::parse_file(&m.src)
+                        .map(|f| {
+                            f.items
+                                .iter()
+                                .filter_map(|it| {
+                                    Some((item_span_of(it), static_item_name(it)?.to_string()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                error_decl(error, &items)
+            });
+            let fail_mod_name = fail_mod.map(|m| m.name.as_str());
+            let err_name_ref = err_name.as_deref();
+            only.iter()
+                .flat_map(|(m, names)| {
+                    names.iter().map(move |n| {
+                        let st = if Some(m.as_str()) == fail_mod_name
+                            && err_name_ref == Some(n.as_str())
+                        {
+                            OnlyStatus::Failed
+                        } else {
+                            OnlyStatus::NotChecked
+                        };
+                        (format!("{m}::{n}"), st.as_str())
+                    })
+                })
+                .collect()
+        }
+    }
+}
+
+fn item_span_of(item: &heather_syntax::Item) -> heather_syntax::Span {
+    match item {
+        heather_syntax::Item::Decl(d) => d.span,
+        heather_syntax::Item::Inductive(i) => i.span,
+        heather_syntax::Item::Class(c) => c.span,
+        heather_syntax::Item::Instance(i) => i.span,
+        heather_syntax::Item::Designation(d) => d.span,
+        heather_syntax::Item::Datarepr(d) => d.span,
+        heather_syntax::Item::Impl(i) => i.span,
+        heather_syntax::Item::Import(i) => i.span,
+        heather_syntax::Item::UseInstance(u) => u.span,
+        heather_syntax::Item::Prefixed(p) => p.span,
+        heather_syntax::Item::PrefixedRecord(p) => p.span,
+        heather_syntax::Item::Generate(g) => g.span,
+    }
 }
 
 #[cfg(test)]

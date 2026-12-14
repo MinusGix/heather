@@ -374,3 +374,63 @@ theorem iv_grind_at_set_same<V>(t: IntervalTree<V>, iv: Interval, v: V,
     t.set(iv, v)[iv].val(holds := h) = v {
     by cs_grind()
 }
+
+// ---------------------------------------------------------------------------
+// 9. `get` / `has` standardization tests
+
+theorem sample_get_5_5(): sample_tree().get(iv_5_5) = Some(55) { refl }
+theorem sample_get_5_25(): sample_tree().get(iv_5_25) = Some(52) { refl }
+theorem sample_get_miss(): sample_tree().get(Interval::mk(5, 11)) = None { refl }
+theorem sample_has_5_25(): sample_tree().has(iv_5_25) = True { refl }
+theorem sample_has_miss(): sample_tree().has(Interval::mk(5, 11)) = False { refl }
+theorem empty_get_eval(): IntervalTree::empty<Nat>().get(iv_5_5) = None { refl }
+theorem empty_has_eval(): IntervalTree::empty<Nat>().has(iv_5_5) = False { refl }
+
+theorem iv_sym_get_eq_lookup<V>(t: IntervalTree<V>, iv: Interval):
+    t.get(iv) = t.lookup(iv) {
+    IntervalTree::get_eq_lookup(t, iv)
+}
+
+theorem iv_sym_has_eq_contains<V>(t: IntervalTree<V>, iv: Interval):
+    t.has(iv) = t.contains(iv) {
+    IntervalTree::has_eq_contains(t, iv)
+}
+
+theorem iv_sym_has_reflects<V>(t: IntervalTree<V>, iv: Interval):
+    t.has(iv) = True ↔ t.Has(iv) {
+    reflects_true_iff(IntervalTree::has_reflects(t, iv))
+}
+
+theorem iv_sym_not_has_empty<V>(iv: Interval): ¬IntervalTree::empty<V>().Has(iv) {
+    IntervalTree::not_has_empty<V>(iv)
+}
+
+theorem iv_grind_get_empty<V>(iv: Interval):
+    IntervalTree::empty<V>().get(iv) = None {
+    by cs_grind()
+}
+
+theorem iv_grind_has_empty<V>(iv: Interval):
+    IntervalTree::empty<V>().has(iv) = False {
+    by cs_grind()
+}
+
+theorem iv_grind_get_set_same<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    t.set(iv, v).get(iv) = Some(v) {
+    by cs_grind()
+}
+
+theorem iv_grind_get_set_other<V>(t: IntervalTree<V>, iv1, iv2: Interval, v1, v2: V, ne: iv1 ≠ iv2):
+    t.set(iv1, v1).set(iv2, v2).get(iv1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem iv_grind_get_remove_same<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    t.set(iv, v).remove(iv).get(iv) = None {
+    by cs_grind()
+}
+
+theorem iv_grind_get_clear<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    t.set(iv, v).clear().get(iv) = None {
+    by cs_grind()
+}

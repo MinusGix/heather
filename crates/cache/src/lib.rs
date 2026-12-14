@@ -621,6 +621,16 @@ impl PrefixState {
     }
 }
 
+/// Separate domain for withheld checks that unfolded zero withheld bodies
+/// (`glued.is_empty()`), so `admits` can distinguish zero-glued verdicts from
+/// glued ones without changing the on-disk verdict store format.
+fn withheld_noglue_key(key: &Hash) -> Hash {
+    let mut h = crate::sha256::Sha256::new();
+    h.update(b"heather-withheld-check-noglue\0");
+    h.update(key);
+    h.finish()
+}
+
 impl KernelGate for Cache {
     fn admits(&self, psi: &GlobalCtx, item: &GateItem<'_>) -> bool {
         let mut local = self.local.lock().unwrap();
@@ -633,6 +643,28 @@ impl KernelGate for Cache {
             shared.counts.checked += 1;
             return false;
         };
+        if let Some(withheld) = psi.withheld.as_deref() {
+            let noglue_key = withheld_noglue_key(&key);
+            if shared.store.contains(&noglue_key) {
+                shared.counts.hits += 1;
+                drop(shared);
+                local.close(psi, item);
+                return true;
+            }
+            if shared.store.contains(&key) {
+                shared.counts.hits += 1;
+                drop(shared);
+                local.close(psi, item);
+                // The cached verdict glued at least one withheld definition:
+                // report the withheld boundary to any active recording so
+                // early cutoff never treats this declaration as body-free.
+                let positions: Vec<usize> = withheld.entries().map(|(at, _)| at).collect();
+                heather_kernel::withheld::observe(&positions);
+                return true;
+            }
+            shared.counts.checked += 1;
+            return false;
+        }
         if shared.store.contains(&key) {
             shared.counts.hits += 1;
             drop(shared);
@@ -645,7 +677,7 @@ impl KernelGate for Cache {
         }
     }
 
-    fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize]) {
+    fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize], glued: &[usize]) {
         let mut local = self.local.lock().unwrap();
         if unsealed.is_empty() {
             let (hashed, answer) = local.identify(psi, item, &self.shared);
@@ -666,7 +698,12 @@ impl KernelGate for Cache {
                 shared.counts.hashed += 1;
             }
             if let Some((iface, key)) = answer {
-                shared.store.insert(key, iface, item.name);
+                let store_key = if psi.withheld.is_some() && glued.is_empty() {
+                    withheld_noglue_key(&key)
+                } else {
+                    key
+                };
+                shared.store.insert(store_key, iface, item.name);
                 if let Some((statement, iface)) = stmt_key {
                     shared.store.insert(statement, iface, STATEMENT_ENTRY);
                 }

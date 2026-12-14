@@ -101,6 +101,12 @@ pub(crate) trait StatementElab {
         false
     }
 
+    /// Validate that `ty` is a registered class dictionary type for
+    /// `let instance` (`issues/scoped-instance-installation.md`).
+    fn validate_scoped_instance_type(&self, _cx: &Cx, _ty: &Type, _span: Span) -> R<()> {
+        Ok(())
+    }
+
     fn record_for_destructuring(
         &self,
         cx: &Cx,
@@ -218,6 +224,10 @@ pub(crate) fn elaborate<'s>(
             // `let`, where a `mut self` call is refused at the dot call.
             Stmt::Let { name, ty: Some(ty), expr, .. } if let Some((call, _)) = method_on_mutable(expr) => {
                 values.extend(elaborate_let(elab, &mut cx, name, Some(ty), call)?);
+            }
+            Stmt::Let { name, ty, expr, span, .. } if heather_syntax::unwrap_let_instance(expr).is_some() => {
+                let inner = heather_syntax::unwrap_let_instance(expr).expect("checked");
+                values.push(elaborate_let_instance(elab, &mut cx, name, ty.as_ref(), inner, *span)?);
             }
             Stmt::Let { name, ty, expr, .. } if elab.binds_lets() && binds_as_redex(&cx, name, ty.is_some(), expr) => {
                 let (term, ty, level, skeleton) = let_value(elab, &cx, ty.as_ref(), expr)?;
@@ -1005,6 +1015,35 @@ fn elaborate_let(
     let (term, ty, level, skeleton) = let_value(elab, cx, annotation, expression)?;
     let dictionary = annotation.and_then(|annotation| elab.dictionary_alias(name, annotation));
     Ok(Some(push_let_alias(cx, name, term, ty, level, skeleton, dictionary)))
+}
+
+/// Elaborate a block-scoped `let instance [name] [: Ty] = expr;` statement
+/// (`issues/scoped-instance-installation.md`): validates that the value has a
+/// registered class dictionary type and pushes it onto `cx.scoped_instances`
+/// (and `cx.aliases` when user-named).
+fn elaborate_let_instance(
+    elab: &impl StatementElab,
+    cx: &mut Cx,
+    name: &str,
+    annotation: Option<&Ty>,
+    expression: &Expr,
+    span: Span,
+) -> R<LetValue> {
+    let (term, ty, level, skeleton) = let_value(elab, cx, annotation, expression)?;
+    elab.validate_scoped_instance_type(cx, &ty, span)?;
+    let dictionary = annotation.and_then(|annotation| elab.dictionary_alias(name, annotation));
+    if let Some(dictionary) = dictionary {
+        cx.dicts.push(Rc::new(dictionary));
+    }
+    let value = LetValue::new(Rc::new(term), ty, level);
+    let alias = Rc::new(value.alias(name.to_string(), cx.names.len(), skeleton));
+    cx.scoped_instances.push(Rc::clone(&alias));
+    // User-named `let instance m = ...;` is also reachable as a regular local
+    // alias `m` inside the block; anonymous `#let_inst...` stays out of bare names.
+    if !name.starts_with('#') {
+        cx.aliases.push(alias);
+    }
+    Ok(value)
 }
 
 /// Bind `name` to an elaborated value as an alias in `cx`, its dictionary

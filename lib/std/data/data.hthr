@@ -1,0 +1,36 @@
+// Curated data structures facade (`import data;`, issues/std-prelude-facade.md).
+//
+// Lives inside `lib/std/data/` (like `algebra/algebra.hthr`, `num/numbers.hthr`,
+// and `tactic/tactics.hthr`) rather than as `lib/std/data.hthr` so `lib/std/data/`
+// stays an organizational folder and flat-stem imports (`import list;`,
+// `import vector;`, …) remain valid (`docs/language/module-paths-design.md` §2.1).
+//
+// Each line selects the public carrier type (with its constructors and
+// type-owned members, `docs/language/modules-design.md` §3.4, §3.7) or
+// everyday helper operations for built-in types (`[A; n]`, `Fin(n)`), with
+// zero bare-name collisions. Specialized / heavy structures (`wbtree`,
+// `robin_hood`, `interval_tree`, `byte_trie`, `indexed_heap`, `seg_tree`,
+// `fenwick`, `skew_list`, `trail_array`, `slot_map`) and native-backed modules
+// (`swiss_table`, `sparse_set`, `eytzinger`, which depend on `lib/native/`)
+// stay explicit imports so `import data;` remains pure `lib/std/` and fast to
+// build cold.
+
+export list::{List};
+export vector::{snoc, reverse, vector_entries, List::vector_of, List::vector_at, vector_index, vector_update, vector_get};
+export deque::{Deque};
+export fin::{Fin::succ, Fin::pred_or, Fin::all, Fin::to_nat, Fin::val, Fin::of_nat, Fin::Le};
+export fintype::{Fintype};
+export bitset::{BitSet};
+export min_heap::{MinHeap};
+export union_find::{UnionFind};
+export assoc::{AssocMap};
+export nat_map::{NatMap, Array};
+export sorted_vec::{SortedVec};
+export ring_buffer::{RingBuffer};
+export patricia_map::{PatriciaMap};
+export tree::{Tree};
+export bounded_list::{BoundedList};
+export perm::{Picks, Perm};
+export sorting::{List::Sorted, List::insertion_sort};
+export dec_set::{DecSet};
+export span_set::{Span, SpanSet};

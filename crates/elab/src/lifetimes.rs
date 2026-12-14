@@ -151,6 +151,10 @@ pub(crate) struct ModulePass {
     /// leaf theorem worker checking against a shared end-of-Phase-A
     /// `CommittedWorld` snapshot (`None` everywhere else).
     pub(crate) psi_limit: Option<u32>,
+    /// Semantic import contributions observed during this module pass
+    /// (`crates/elab/src/import_usage.rs`): read backwards by
+    /// `Lint::UnusedImport` and forwards by `explain-import`.
+    pub(crate) import_usage: RefCell<crate::import_usage::ImportUsage>,
 }
 
 impl ModulePass {
@@ -175,6 +179,7 @@ impl ModulePass {
             export_proofs: None,
             demand: None,
             psi_limit: None,
+            import_usage: RefCell::new(crate::import_usage::ImportUsage::default()),
         }
     }
 
@@ -219,6 +224,7 @@ impl ModulePass {
             // Kept live across rollbacks: the demand driver owns its lifetime.
             demand: _,
             psi_limit,
+            import_usage,
         } = snapshot;
         let live = self.module_journal.take();
         self.module_journal = module_journal;
@@ -236,6 +242,7 @@ impl ModulePass {
         self.decl_visibility = decl_visibility;
         self.export_proofs = export_proofs;
         self.psi_limit = psi_limit;
+        self.import_usage = import_usage;
     }
 }
 
@@ -248,6 +255,7 @@ pub(crate) struct PassMark {
     omega_failure_reports: usize,
     pending_derived: usize,
     journal: Option<(usize, usize)>,
+    import_usage: usize,
 }
 
 impl ModulePass {
@@ -286,6 +294,7 @@ impl ModulePass {
             demand: _,
             // Set once on a worker elaborator.
             psi_limit: _,
+            import_usage,
         } = self;
         PassMark {
             warnings: warnings.borrow().len(),
@@ -294,6 +303,7 @@ impl ModulePass {
             omega_failure_reports: omega_failure_reports.borrow().len(),
             pending_derived: pending_derived.borrow().len(),
             journal: module_journal.borrow().as_ref().map(|j| (j.events.len(), j.items.len())),
+            import_usage: import_usage.borrow().len(),
         }
     }
 
@@ -307,6 +317,7 @@ impl ModulePass {
         self.omega_reports.borrow_mut().truncate(mark.omega_reports);
         self.omega_failure_reports.borrow_mut().truncate(mark.omega_failure_reports);
         self.pending_derived.borrow_mut().truncate(mark.pending_derived);
+        self.import_usage.borrow_mut().truncate(mark.import_usage);
         if let (Some((events, items)), Some(journal)) = (mark.journal, self.module_journal.borrow_mut().as_mut()) {
             journal.events.truncate(events);
             journal.items.truncate(items);
@@ -326,7 +337,10 @@ impl Clone for ModulePass {
             // driver that wants a clone to run wide says so with
             // `set_kernel_workers` (`Elaborator::fork` does).
             kernel_pool: pool::KernelPool::inline(),
-            theorem_workers: 1,
+            // Plain width configuration (no threads spawned until Phase B has
+            // >= 2 queued leaf theorems), so cloned drivers (`SemanticSession`,
+            // `PreparedModule`) keep their configured parallel theorem width.
+            theorem_workers: self.theorem_workers,
             // Never inherited: the verdicts belong to the pass replaying them.
             kernel_replay: pool::ReplaySlot::default(),
             // Only the journal's lengths, which are what a rollback to this
@@ -347,6 +361,7 @@ impl Clone for ModulePass {
             export_proofs: self.export_proofs.clone(),
             demand: self.demand.clone(),
             psi_limit: self.psi_limit,
+            import_usage: self.import_usage.clone(),
         }
     }
 }

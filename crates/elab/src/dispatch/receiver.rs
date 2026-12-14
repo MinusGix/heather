@@ -130,7 +130,7 @@ impl Receivers<'_> {
         }
         let unsolved = vec![crate::Sol::Unsolved; m as usize];
         let mut goals: Vec<Type> = Vec::new();
-        for (g, _, _) in self.traits.candidates(key, None) {
+        for (_, g, _, _) in self.visible_candidates(key, None) {
             let Some(goal) = AppUnify(self).conclusion_against_partial(cx, &g, &partial, m, &unsolved, span) else {
                 continue;
             };

@@ -310,6 +310,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "eval" => eval::run(rest),
         Some((cmd, rest)) if cmd == "fmt" => fmt::run(rest),
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
+        Some((cmd, rest)) if cmd == "explain-import" => explain_import_cmd(rest),
         Some((cmd, rest)) if cmd == "explain" => explain(rest),
         Some((cmd, rest)) if cmd == "env" => env_cmd::run(rest),
         Some((cmd, rest)) if cmd == "show" => show::run(rest),
@@ -1461,9 +1462,21 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 map
             });
         let only_modules: std::collections::HashSet<String> = only.keys().cloned().collect();
+        let mut forced_kernel_checks: Option<Arc<std::sync::atomic::AtomicUsize>> = None;
+        if opts.only.is_some()
+            && let Some(c) = &cache
+        {
+            let store = Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>;
+            let except_names: std::collections::BTreeSet<String> =
+                only.values().flatten().cloned().collect();
+            let (gate, counter) =
+                heather_cli::semantic::CountingExceptGate::new(store, except_names);
+            elab.set_gate(Arc::new(gate));
+            forced_kernel_checks = Some(counter);
+        }
         let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
             .with_freshness(opts.images)
-            .with_only(only)
+            .with_only(only.clone())
             .with_only_fallback(opts.only_fallback)
             .with_force_fresh(
                 opts.review
@@ -1539,240 +1552,258 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 || only_modules.contains(&m.name)
                 || (opts.review && i + 1 == modules.len())
         });
-        // Lazy ordinary umbrella replay (`issues/lazy-closure-module-loading.md`,
-        // `docs/language/package-order-independence-design.md` §8): when every
-        // upstream module in an umbrella closure already has a clean `.hmi`
-        // header on disk and the target missed `.hmi` (e.g. an edited or fresh
-        // client of `words`, `parser`, `tactics`, or a user facade), elaborate
-        // ONLY the target and replay ONLY the upstream declarations it demands
-        // via `DeclRecordCache` + `elab_modules_on_demand`, leaving unused
-        // modules and unused declarations out of Ψ.
+        let target_indices: Vec<usize> = modules
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                target_paths.contains(&canonical)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        // Unified demand-first `DeclRecord` replay
+        // (`docs/language/modules-and-demand-roadmap.md` Wave B1): when every
+        // upstream module already has a verified clean `.hmi` or
+        // `DeclRecordCache` clean stamp and the target missed `.hmi` (new
+        // consumer, edited target with cached `DeclRecord`s, or umbrella
+        // client), elaborate ONLY the target and replay ONLY the upstream
+        // declarations it demands via `DeclRecordCache` +
+        // `elab_modules_on_demand`, leaving unused modules and unused
+        // declarations out of Ψ.
         if opts.cache
             && !opts.expectations
             && opts.only.is_none()
             && !opts.deny_axioms
+            && !opts.build_only
+            && opts.build_jobs.is_none()
             && !opts.all_warnings
             && !report_metrics
+            && let Some(plan) = heather_cli::semantic::plan_demand_replay(
+                &opts.cache_dir,
+                opts.images,
+                &modules,
+                &lint_profiles,
+                &tactic_only,
+                &target_indices,
+                opts.review,
+                opts.meaning_check,
+            )
         {
-            let target_indices: Vec<usize> = modules
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| {
-                    let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
-                    target_paths.contains(&canonical)
-                })
-                .map(|(i, _)| i)
-                .collect();
-            let upstream_indices: Vec<usize> = (0..modules.len())
-                .filter(|i| !target_indices.contains(i))
-                .collect();
-            let has_ordinary_umbrella = upstream_indices.iter().any(|&i| {
-                !tactic_only[i]
-                    && modules[i].name != heather_elab::COMMON_MODULE
-                    && heather_syntax::leading_imports(&modules[i].src)
-                        .iter()
-                        .any(|imp| imp.reexport)
-            });
-            if !target_indices.is_empty() && has_ordinary_umbrella {
-                let probe = heather_cli::semantic::probe_clean_closure(
+            let mut emit_target = |m: &loader::Module,
+                                   errors: Vec<heather_elab::ElabError>,
+                                   mut warns: Vec<heather_elab::Warning>| {
+                let n = expect::count(&m.src);
+                let hint = (n > 0 && !errors.is_empty()).then_some(n);
+                if !opts.review {
+                    warns.retain(|w| !w.lint.is_review_only());
+                }
+                if opts.fix && errors.is_empty() {
+                    let fixes: Vec<heather_elab::LintFix> =
+                        warns.iter().filter_map(|w| w.fix.clone()).collect();
+                    if !fixes.is_empty() {
+                        pending_fixes
+                            .entry(m.path.clone())
+                            .or_insert_with(|| (m.src.clone(), Vec::new()))
+                            .1
+                            .extend(fixes);
+                    }
+                }
+                report.module(
+                    &shown_path(opts, &m.path, path),
+                    &m.src,
+                    &errors,
+                    &warns,
+                    false,
+                    hint,
+                );
+                !errors.is_empty()
+            };
+            let (modules_replayed, replayed_items, deferred_tactic_modules) =
+                match heather_cli::semantic::run_demand_replay(
+                    &mut elab,
                     &opts.cache_dir,
                     opts.images,
                     &modules,
                     &lint_profiles,
-                );
-                let all_upstream_clean = upstream_indices.iter().all(|&i| probe[i].is_some());
-                let any_target_missed =
-                    opts.review || target_indices.iter().any(|&i| probe[i].is_none());
-                if all_upstream_clean && any_target_missed {
-                    let mut up_hasher = heather_cache::sha256::Sha256::new();
-                    up_hasher.update(b"heather/lazy-umbrella-upstream/1\0");
-                    up_hasher.update(&(upstream_indices.len() as u64).to_le_bytes());
-                    for &i in &upstream_indices {
-                        let name = &modules[i].name;
-                        up_hasher.update(&(name.len() as u64).to_le_bytes());
-                        up_hasher.update(name.as_bytes());
-                        up_hasher.update(&probe[i].expect("checked clean"));
-                    }
-                    let upstream_digest = up_hasher.finish();
-                    let target_specs: Vec<(&str, &str, heather_elab::LintProfile)> = target_indices
-                        .iter()
-                        .map(|&i| (modules[i].name.as_str(), modules[i].src.as_str(), lint_profiles[i]))
-                        .collect();
-                    let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
-                        &target_specs,
-                        &upstream_digest,
-                        opts.review,
-                        opts.meaning_check,
-                    );
-                    let dcache = heather_cache::decl_cache::DeclRecordCache::new(&opts.cache_dir);
-                    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
-                    let mut modules_replayed = 0usize;
-                    let mut replayed_items = 0usize;
-
-                    let mut emit_target = |m: &loader::Module,
-                                           errors: Vec<heather_elab::ElabError>,
-                                           mut warns: Vec<heather_elab::Warning>| {
-                        let n = expect::count(&m.src);
-                        let hint = (n > 0 && !errors.is_empty()).then_some(n);
-                        if !opts.review {
-                            warns.retain(|w| !w.lint.is_review_only());
-                        }
-                        if opts.fix && errors.is_empty() {
-                            let fixes: Vec<heather_elab::LintFix> =
-                                warns.iter().filter_map(|w| w.fix.clone()).collect();
-                            if !fixes.is_empty() {
-                                pending_fixes
-                                    .entry(m.path.clone())
-                                    .or_insert_with(|| (m.src.clone(), Vec::new()))
-                                    .1
-                                    .extend(fixes);
-                            }
-                        }
-                        report.module(
-                            &shown_path(opts, &m.path, path),
-                            &m.src,
-                            &errors,
-                            &warns,
-                            false,
-                            hint,
-                        );
-                        !errors.is_empty()
-                    };
-
-                    let mut handled_exact = false;
-                    if let Some(bundle) = dcache.load_exact(exact_key, opts.images)
-                        && let Ok(per_mod_warns) = heather_cache::decl_cache::replay_exact_scc(
-                            &mut elab,
-                            &bundle,
-                            &mut psi_index,
-                        )
-                    {
-                        modules_replayed = target_indices.len();
+                    &target_indices,
+                    &plan,
+                ) {
+                    heather_cli::semantic::DemandCheckOutcome::Ok {
+                        warnings,
+                        modules_replayed,
+                        replayed_items,
+                        deferred_tactic_modules,
+                    } => {
                         for &i in &target_indices {
                             let m = &modules[i];
-                            let warns = per_mod_warns.get(i).cloned().unwrap_or_default();
+                            let warns = warnings.get(i).cloned().unwrap_or_default();
                             if emit_target(m, Vec::new(), warns) {
                                 root_ok = false;
                                 failed = true;
                             }
                         }
-                        handled_exact = true;
+                        (modules_replayed, replayed_items, deferred_tactic_modules)
                     }
-
-                    if !handled_exact {
-                        let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> =
-                            modules
-                                .iter()
-                                .filter_map(|m| dcache.load_module_records(&m.name, opts.images))
-                                .collect();
-                        let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
-                            loaded_bundles.iter().collect();
-                        let all_specs: Vec<(&str, &str, heather_elab::LintProfile)> = modules
-                            .iter()
-                            .enumerate()
-                            .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
-                            .collect();
-                        elab.reset_value_metrics();
-                        let res = if bundle_refs.is_empty() {
-                            elab.elab_modules_on_demand(&all_specs, &target_indices, None, true)
+                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                        let m = &modules[fail_pos];
+                        if target_indices.contains(&fail_pos) {
+                            emit_target(m, vec![error], Vec::new());
                         } else {
-                            let mut prov =
-                                heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
-                                    bundle_refs,
-                                    &mut psi_index,
-                                );
-                            elab.elab_modules_on_demand(
-                                &all_specs,
-                                &target_indices,
-                                Some(&mut prov),
+                            report.module(
+                                &shown_path(opts, &m.path, path),
+                                &m.src,
+                                &[error],
+                                &[],
                                 true,
-                            )
-                        };
-                        match res {
-                            Ok(outcome) => {
-                                elab.take_omega_reports();
-                                replayed_items = outcome.replayed_items;
-                                let target_names: Vec<&str> = target_indices
-                                    .iter()
-                                    .map(|&i| modules[i].name.as_str())
-                                    .collect();
-                                let _ = dcache.save_exact(
-                                    exact_key,
-                                    &outcome,
-                                    &elab,
-                                    &mut psi_index,
-                                );
-                                let _ = dcache.save_module_records(
-                                    &outcome,
-                                    &target_names,
-                                    &elab,
-                                    &mut psi_index,
-                                );
-                                for &i in &target_indices {
-                                    let m = &modules[i];
-                                    let warns = outcome.warnings.get(i).cloned().unwrap_or_default();
-                                    if emit_target(m, Vec::new(), warns) {
-                                        root_ok = false;
-                                        failed = true;
-                                    }
-                                }
-                            }
-                            Err((fail_pos, err)) => {
-                                elab.take_omega_reports();
-                                elab.take_warnings();
-                                let m = &modules[fail_pos];
-                                let is_target = target_indices.contains(&fail_pos);
-                                if is_target {
-                                    emit_target(m, vec![err], Vec::new());
-                                } else {
-                                    report.module(
-                                        &shown_path(opts, &m.path, path),
-                                        &m.src,
-                                        &[err],
-                                        &[],
-                                        true,
-                                        None,
-                                    );
-                                }
-                                root_ok = false;
-                                failed = true;
-                            }
+                                None,
+                            );
                         }
+                        root_ok = false;
+                        failed = true;
+                        (0, 0, 0)
                     }
-
-                    let cache_counts = match (&cache, before) {
-                        (Some(c), Some(before)) => {
-                            let n = c.counts().since(&before);
-                            Some(report::CacheCounts {
-                                kernel_checked: n.checked,
-                                from_cache: n.hits,
-                                modules_replayed,
-                                relocated: 0,
-                                vouched_whole: n.replay_hits,
-                                resident: 0,
-                                deferred_tactic_modules: 0,
-                            })
-                        }
-                        _ => None,
-                    };
-                    let shown_root = match &opts.scratch {
-                        Some(s) if s.file == *path => s.shown,
-                        _ => path.as_str(),
-                    };
-                    report.verdict(&report::Verdict {
-                        path: shown_root,
-                        ok: root_ok,
-                        only: false,
-                        forced_items: 0,
-                        replayed_items,
-                        expected_refusals: 0,
-                        cache: cache_counts,
-                        stale_images: opts.images == ImageFreshness::AcceptStale,
-                        decls: Vec::new(),
-                    });
-                    continue;
+                };
+            let cache_counts = match (&cache, before) {
+                (Some(c), Some(before)) => {
+                    let n = c.counts().since(&before);
+                    Some(report::CacheCounts {
+                        kernel_checked: n.checked,
+                        from_cache: n.hits,
+                        modules_replayed,
+                        relocated: 0,
+                        vouched_whole: n.replay_hits,
+                        resident: 0,
+                        deferred_tactic_modules,
+                    })
                 }
-            }
+                _ => None,
+            };
+            let shown_root = match &opts.scratch {
+                Some(s) if s.file == *path => s.shown,
+                _ => path.as_str(),
+            };
+            report.verdict(&report::Verdict {
+                path: shown_root,
+                ok: root_ok,
+                only: false,
+                forced_items: 0,
+                replayed_items,
+                expected_refusals: 0,
+                cache: cache_counts,
+                stale_images: opts.images == ImageFreshness::AcceptStale,
+                decls: Vec::new(),
+            });
+            continue;
+        }
+        // Demand-cone `--only` checking: when the closure already has clean
+        // `.hmi` headers on disk and every `--only` target resolves to a
+        // static AST item in the checked target file(s), materialize ONLY
+        // the transitive demand cone of the requested declaration(s), replaying
+        // dependencies from `DeclRecordCache` while always elaborating and
+        // kernel-checking the `--only` target(s) fresh.
+        if opts.cache
+            && opts.only.is_some()
+            && !opts.expectations
+            && !opts.deny_axioms
+            && !opts.build_only
+            && opts.build_jobs.is_none()
+            && !opts.all_warnings
+            && !opts.fix
+            && !opts.meaning_check
+            && !report_metrics
+            && let Some(plan) = heather_cli::semantic::plan_demand_only(
+                &opts.cache_dir,
+                opts.images,
+                &modules,
+                &lint_profiles,
+                &target_indices,
+                &only,
+            )
+        {
+            let outcome = heather_cli::semantic::run_demand_only(
+                &mut elab,
+                &opts.cache_dir,
+                opts.images,
+                &modules,
+                &lint_profiles,
+                &only,
+                &plan,
+            );
+            let decls = heather_cli::semantic::demand_only_decls(&only, &modules, &outcome);
+            let forced_count = plan.required_items.len();
+            let replayed_items = match outcome {
+                heather_cli::semantic::DemandCheckOutcome::Ok {
+                    warnings,
+                    replayed_items,
+                    ..
+                } => {
+                    for &i in &target_indices {
+                        let m = &modules[i];
+                        let mut warns = warnings.get(i).cloned().unwrap_or_default();
+                        if !opts.review {
+                            warns.retain(|w| !w.lint.is_review_only());
+                        }
+                        report.module(
+                            &shown_path(opts, &m.path, path),
+                            &m.src,
+                            &[],
+                            &warns,
+                            false,
+                            None,
+                        );
+                    }
+                    replayed_items
+                }
+                heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                    let m = &modules[fail_pos];
+                    let is_target = target_indices.contains(&fail_pos);
+                    report.module(
+                        &shown_path(opts, &m.path, path),
+                        &m.src,
+                        &[error],
+                        &[],
+                        !is_target,
+                        None,
+                    );
+                    root_ok = false;
+                    failed = true;
+                    0
+                }
+            };
+            let extra_checked = forced_kernel_checks
+                .as_ref()
+                .map_or(0, |a| a.load(std::sync::atomic::Ordering::Relaxed));
+            let cache_counts = match (&cache, before) {
+                (Some(c), Some(before)) => {
+                    let n = c.counts().since(&before);
+                    Some(report::CacheCounts {
+                        kernel_checked: n.checked + extra_checked,
+                        from_cache: n.hits,
+                        modules_replayed: 0,
+                        relocated: 0,
+                        vouched_whole: n.replay_hits,
+                        resident: 0,
+                        deferred_tactic_modules: 0,
+                    })
+                }
+                _ => None,
+            };
+            let shown_root = match &opts.scratch {
+                Some(s) if s.file == *path => s.shown,
+                _ => path.as_str(),
+            };
+            report.verdict(&report::Verdict {
+                path: shown_root,
+                ok: root_ok,
+                only: true,
+                forced_items: forced_count,
+                replayed_items,
+                expected_refusals: 0,
+                cache: cache_counts,
+                stale_images: opts.images == ImageFreshness::AcceptStale,
+                decls,
+            });
+            continue;
         }
         let position: std::collections::HashMap<&str, usize> =
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
@@ -1863,6 +1894,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         if max_module_workers > 1 {
             let n = modules.len();
             let total_budget = elab.kernel_workers().max(1);
+            let total_thm_budget = elab.theorem_workers().max(1);
             let mut remaining_deps = vec![0usize; n];
             let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
             for i in 0..n {
@@ -1954,6 +1986,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         }
                         let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
                         let worker_kw = (total_budget / wave).max(1);
+                        let worker_tw = (total_thm_budget / wave).max(1);
                         match semantic.prepare_parallel(
                             &mut elab,
                             i,
@@ -2001,6 +2034,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                 }
                             }
                             heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
+                                let prepared = prepared.with_theorem_workers(worker_tw);
                                 let tx = tx.clone();
                                 std::thread::Builder::new()
                                     .name("module-worker".into())
@@ -2131,11 +2165,14 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 }
             }
         }
+        let extra_checked = forced_kernel_checks
+            .as_ref()
+            .map_or(0, |a| a.load(std::sync::atomic::Ordering::Relaxed));
         let cache_counts = match (&cache, before) {
             (Some(c), Some(before)) => {
                 let n = c.counts().since(&before);
                 Some(report::CacheCounts {
-                    kernel_checked: n.checked,
+                    kernel_checked: n.checked + extra_checked,
                     from_cache: n.hits,
                     modules_replayed: semantic.hits(),
                     relocated: semantic.relocated(),
@@ -2189,6 +2226,51 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
 
 /// `heather explain [<code>]` (`heather_cli::explain`): a code's page, or
 /// every code; on stdout, as help is.
+fn explain_import_cmd(args: &[String]) -> ExitCode {
+    let stderr_color = color::stderr_enabled();
+    let mut search: Vec<PathBuf> = Vec::new();
+    let mut json = false;
+    let mut positionals: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-L" => {
+                i += 1;
+                if i < args.len() {
+                    search.push(PathBuf::from(&args[i]));
+                }
+            }
+            "--json" => json = true,
+            other => positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+    let Some(file_arg) = positionals.first() else {
+        return usage();
+    };
+    if search.is_empty() {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let workspace = heather_cli::config::workspace(&cwd);
+        search = heather_cli::config::default_search(&cwd, workspace.as_ref());
+    }
+    let file_path = Path::new(file_arg);
+    let effective_search = search_for_path(file_path, &search);
+    let opts = heather_cli::explain_import::ExplainImportOptions {
+        target_import: positionals.get(1).cloned(),
+        json,
+    };
+    match heather_cli::explain_import::run_explain_import(file_path, &effective_search, &opts) {
+        Ok(out) => {
+            print!("{out}");
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("{}: {msg}", color::error_label(stderr_color));
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn explain(args: &[String]) -> ExitCode {
     match args.first() {
         None => {

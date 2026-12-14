@@ -2370,7 +2370,7 @@ fn try_fi_cands_mode(cands: List<FiCand>, generalize: Bool, frames: List<FrameRu
 }
 
 // `a`, or, where it fails, `b`; both failures reported.
-fn first_of_two(a, b: Tac<Expr>) → Tac<Expr> {
+fn first_of2(a, b: Tac<Expr>) → Tac<Expr> {
     attempt(a).bind(λ oa => match oa {
         Done(p) => pure(p),
         Failed(msg_a, notes_a) => attempt(b).bind(λ ob => match ob {
@@ -2391,8 +2391,8 @@ fn try_fi_cand_smart(c: FiCand, frames: List<FrameRule>, rules: List<GrindRule>,
                 match has_extra {
                     False => m1,
                     True => match pref_gen {
-                        True => first_of_two(m2, m1),
-                        False => first_of_two(m1, m2),
+                        True => first_of2(m2, m1),
+                        False => first_of2(m1, m2),
                     },
                 }
             }))))
@@ -2472,7 +2472,7 @@ fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameR
                                     try_induct_cands(cands, lemmas, hints, leaf, [])));
                             match fcands {
                                 Nil => structural,
-                                Cons(_, _) => first_of_two(try_fi_cands(fcands, frames, rules, lemmas, hints, leaf, []), structural),
+                                Cons(_, _) => first_of2(try_fi_cands(fcands, frames, rules, lemmas, hints, leaf, []), structural),
                             }
                         }))))));
             match rs {

@@ -1,10 +1,10 @@
 ---
 title: "Lint imports that contribute nothing to a module"
-status: open
+status: closed
 labels: [tooling,lint,frontend,modules,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-09-16
+updated: 2026-12-13
 ---
 
 Report an import only when removing it would leave the module's elaboration
@@ -48,3 +48,4 @@ service from `m` is used; removing the whole import is not.
   a module-finalization lint phase while providing a high-confidence cleanup.
 - 2026-09-16: The `pair`/`int`/`omega` imports of `docs/showcase/calc_parser.hthr` are the sharp case for this lint's semantic definition: nothing in the file names them, but each is required by the mutual `decreases` machinery, so a textual scan would wrongly flag all three. [[feature-implicit-module-dependencies]] proposes to remove the requirement; if it lands, the same three lines become genuinely unused and this lint should start flagging them.
 - 2026-09-16: The inverse reading of the same module-finalization table — "what did this import contribute" rather than "did anything" — is [[explain-why-an-import-is-needed]]; if this issue lands, that one should be a presentation layer over it and not separate machinery.
+- 2026-12-13: Closed — implemented the shared semantic `ImportUsage` tracker (`crates/elab/src/import_usage.rs`, `ModulePass::import_usage`), `Lint::UnusedImport` (`"unused-import"`, conservative default, zero false positives, mechanical `LintFix`es distinguishing whole unused imports vs unused selected members of `import m::{a, b}`, diamond-safe transitive closure, Stage 3 parallel theorem merging, zero findings on failed modules), and 12 acceptance tests in `crates/elab/tests/import_lint.rs`. Forward presentation layer landed in `heather explain-import` ([[explain-why-an-import-is-needed]]).

@@ -102,6 +102,124 @@ pub fn semantic_test_base_at(
     semantic_test_base_in(modules, dir, |_| {})
 }
 
+/// Partition an in-memory `modules: &[(&str, &str)]` slice into Tarjan SCCs
+/// (dependencies before dependents) over the import edges among modules in the
+/// slice, plus the maximal acyclic prefix (`is_acyclic[i]` is true iff module
+/// `i` is in a non-self-cyclic singleton SCC whose transitive dependencies
+/// within the slice are all acyclic).
+fn module_slice_sccs(modules: &[(&str, &str)]) -> (Vec<Vec<usize>>, Vec<bool>, Vec<Vec<usize>>) {
+    use std::collections::HashMap;
+    let canon_names: Vec<String> = modules
+        .iter()
+        .map(|&(name, _)| heather_elab::canonical_module_name(name))
+        .collect();
+    let by_name: HashMap<&str, usize> = canon_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
+
+    let mut edges: Vec<Vec<usize>> = Vec::with_capacity(modules.len());
+    for (i, &(_, src)) in modules.iter().enumerate() {
+        let cur = &canon_names[i];
+        let mut deps: Vec<usize> = Vec::new();
+        let mut bound_quals: Vec<String> = Vec::new();
+        for imp in heather_syntax::leading_imports(src) {
+            let Ok(dep) = heather_elab::resolve_relative_module_name(cur, &imp.module) else {
+                continue;
+            };
+            if !imp.tactic {
+                let short = imp
+                    .alias
+                    .as_ref()
+                    .map(|(a, _)| a.as_str())
+                    .unwrap_or_else(|| heather_elab::module_leaf(&dep));
+                if !bound_quals.iter().any(|q| q == short) {
+                    bound_quals.push(short.to_string());
+                }
+            }
+            if dep == heather_elab::PRELUDE_MODULE {
+                continue;
+            }
+            if let Some(&j) = by_name.get(dep.as_str())
+                && !deps.contains(&j)
+            {
+                deps.push(j);
+            }
+        }
+        for written in heather_syntax::written_paths(src) {
+            let mut candidate: &str = &written;
+            loop {
+                if let Some(canon_mod) = heather_elab::resolve_relative_prefix(cur, candidate) {
+                    if canon_mod == *cur
+                        || canon_mod == heather_elab::PRELUDE_MODULE
+                        || (!candidate.contains("::")
+                            && candidate != "self"
+                            && candidate != "super"
+                            && bound_quals.iter().any(|q| q == &canon_mod))
+                    {
+                        break;
+                    }
+                    if let Some(&j) = by_name.get(canon_mod.as_str()) {
+                        if !deps.contains(&j) {
+                            deps.push(j);
+                        }
+                        break;
+                    }
+                }
+                match candidate.rsplit_once("::") {
+                    Some((shorter, _)) => candidate = shorter,
+                    None => break,
+                }
+            }
+        }
+        edges.push(deps);
+    }
+
+    let name_refs: Vec<&str> = canon_names.iter().map(String::as_str).collect();
+    let sccs = heather_cli::loader::tarjan_sccs(modules.len(), &edges, &name_refs);
+    let mut is_acyclic = vec![false; modules.len()];
+    for scc in &sccs {
+        if scc.len() == 1 {
+            let i = scc[0];
+            if !edges[i].contains(&i) && edges[i].iter().all(|&d| is_acyclic[d]) {
+                is_acyclic[i] = true;
+            }
+        }
+    }
+    (sccs, is_acyclic, edges)
+}
+
+fn check_module_in_session(
+    session: &mut heather_cli::semantic::SemanticSession,
+    elab: &mut heather_elab::Elaborator,
+    name: &str,
+    src: &str,
+) {
+    let module = heather_cli::loader::Module {
+        name: name.into(),
+        path: std::path::PathBuf::from(format!("{name}.hthr")),
+        src: src.into(),
+    };
+    let outcome = session.check(
+        elab,
+        &module,
+        heather_elab::LintProfile::Default,
+    );
+    for notice in &outcome.notices {
+        eprintln!("semantic-test-images: {notice}");
+    }
+    if !outcome.errors.is_empty() {
+        let rendered = outcome
+            .errors
+            .iter()
+            .map(|error| error.render(src))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        panic!("{name} did not check:\n{rendered}");
+    }
+}
+
 fn semantic_test_base_in(
     modules: &[(&str, &str)],
     dir: std::path::PathBuf,
@@ -133,28 +251,37 @@ fn semantic_test_base_in(
     }
     let cache = Arc::new(cache);
     elab.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-    for &(name, src) in modules {
-        let module = heather_cli::loader::Module {
-            name: name.into(),
-            path: std::path::PathBuf::from(format!("{name}.hthr")),
-            src: src.into(),
-        };
-        let outcome = session.check(
-            &mut elab,
-            &module,
-            heather_elab::LintProfile::Default,
-        );
-        for notice in &outcome.notices {
-            eprintln!("semantic-test-images: {notice}");
+    let (sccs, is_acyclic, edges) = module_slice_sccs(modules);
+    if is_acyclic.iter().all(|&a| a) {
+        for &(name, src) in modules {
+            check_module_in_session(&mut session, &mut elab, name, src);
         }
-        if !outcome.errors.is_empty() {
-            let rendered = outcome
-                .errors
-                .iter()
-                .map(|error| error.render(src))
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            panic!("{name} did not check:\n{rendered}");
+    } else {
+        // Keep the `.hmi` fast path for the maximal acyclic prefix.
+        for scc in &sccs {
+            if scc.len() == 1 && is_acyclic[scc[0]] {
+                let (name, src) = modules[scc[0]];
+                check_module_in_session(&mut session, &mut elab, name, src);
+            }
+        }
+        // Elaborate cyclic SCCs via `elab_cyclic_modules` and singleton
+        // downstream modules via `elab_module_source`.
+        for scc in &sccs {
+            if scc.len() == 1 && is_acyclic[scc[0]] {
+                continue;
+            }
+            if scc.len() == 1 && !edges[scc[0]].contains(&scc[0]) {
+                let (name, src) = modules[scc[0]];
+                if let Err(err) = elab.elab_module_source(name, src) {
+                    panic!("{name} did not check:\n{}", err.render(src));
+                }
+            } else {
+                let specs: Vec<(&str, &str)> = scc.iter().map(|&i| modules[i]).collect();
+                if let Err((fail_pos, err)) = elab.elab_cyclic_modules(&specs) {
+                    let (name, src) = specs[fail_pos];
+                    panic!("{name} did not check:\n{}", err.render(src));
+                }
+            }
         }
     }
     elab.set_gate(Arc::new(heather_elab::gate::NoGate));
@@ -389,10 +516,28 @@ pub fn library(modules: &[(&str, &str)]) -> heather_elab::Elaborator {
     if let Some((_, image)) = built.iter().find(|(k, _)| *k == key) {
         return image.elaborator();
     }
+    let (sccs, is_acyclic, edges) = module_slice_sccs(modules);
     let mut e = heather_elab::Elaborator::with_prelude().expect("prelude");
-    for (name, src) in modules {
-        if let Err(err) = e.elab_module_source(name, src) {
-            panic!("{name} did not check:\n{}", err.render(src));
+    if is_acyclic.iter().all(|&a| a) {
+        for (name, src) in modules {
+            if let Err(err) = e.elab_module_source(name, src) {
+                panic!("{name} did not check:\n{}", err.render(src));
+            }
+        }
+    } else {
+        for scc in &sccs {
+            if scc.len() == 1 && !edges[scc[0]].contains(&scc[0]) {
+                let (name, src) = modules[scc[0]];
+                if let Err(err) = e.elab_module_source(name, src) {
+                    panic!("{name} did not check:\n{}", err.render(src));
+                }
+            } else {
+                let specs: Vec<(&str, &str)> = scc.iter().map(|&i| modules[i]).collect();
+                if let Err((fail_pos, err)) = e.elab_cyclic_modules(&specs) {
+                    let (name, src) = specs[fail_pos];
+                    panic!("{name} did not check:\n{}", err.render(src));
+                }
+            }
         }
     }
     let image = e.semantic_image();

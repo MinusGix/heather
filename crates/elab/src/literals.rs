@@ -391,6 +391,46 @@ impl Literals<'_> {
         output
     }
 
+    /// Is the expected type `bitvec::BitVec(8)` (`u8`)? Used to tell a missing
+    /// character-literal instance at a byte that `import byte;` supplies
+    /// `CharLiteral<BitVec(8)>`, rather than misleadingly asking for
+    /// `import char;` (issues/literal-classes-need-importing.md).
+    fn expected_is_byte(&self, cx: &Cx, expected: &Type, span: Span) -> bool {
+        let Some(byte_key) = self.closure_key(BITVEC_TYPE) else {
+            return false;
+        };
+        if !Carriers(self)
+            .carrier_of_ty(cx, expected, span)
+            .is_some_and(|carrier| carrier.key == byte_key)
+        {
+            return false;
+        }
+        let Ok((byte, lvl)) = self.read_in_module(key_module(&byte_key), |s| {
+            s.elab_ty(cx, &Self::byte_ty(&byte_key, span))
+        }) else {
+            return false;
+        };
+        self.conv_types(cx, expected, &byte, &lvl)
+    }
+
+    fn char_literal_missing_instance(&self, cx: &Cx, expected: &Type, span: Span) -> ElabError {
+        let shown = self.display_type(cx, expected);
+        if self.expected_is_byte(cx, expected, span) {
+            return ElabError::Elab {
+                msg: format!(
+                    "a character literal at `{shown}` needs a `CharLiteral<{shown}>` instance in scope: add `import byte;`"
+                ),
+                span,
+            };
+        }
+        ElabError::Elab {
+            msg: format!(
+                "a character literal at `{shown}` needs a `CharLiteral<{shown}>` instance in scope (or `import char;` for a `Char`)"
+            ),
+            span,
+        }
+    }
+
     /// A character literal in checking position.
     pub(crate) fn elab_char_check(
         &self,
@@ -422,7 +462,20 @@ impl Literals<'_> {
         if let Some(result) =
             self.literal_class(cx, CHAR_LITERAL, "ofChar", e, expected, lvl, e.span)
         {
-            return result;
+            return match result {
+                Err(ElabError::Resolution { .. }) if self.expected_is_byte(cx, expected, e.span) => {
+                    Err(self.char_literal_missing_instance(cx, expected, e.span))
+                }
+                other => other,
+            };
+        }
+        if self.expected_is_byte(cx, expected, e.span) {
+            return Err(self.char_literal_missing_instance(cx, expected, e.span));
+        }
+        if self.char_intro(c, e.span).is_none()
+            && Carriers(self).carrier_of_ty(cx, expected, e.span).is_some()
+        {
+            return Err(self.char_literal_missing_instance(cx, expected, e.span));
         }
         let (term, ty, _) = self.elab_char_infer(cx, c, e)?;
         MismatchNotes(self).note_check_mismatch(cx, &ty, expected, &Level::Zero, e.span);

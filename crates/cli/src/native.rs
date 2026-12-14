@@ -473,6 +473,7 @@ fn parallel_warm_modules(
                 let (m, profile, _) = &modules[i];
                 let wave = (in_flight + ready.len() + 1).min(max_workers);
                 let worker_kw = (total_budget / wave).max(1);
+                let worker_tw = (elab.theorem_workers().max(1) / wave).max(1);
                 match session.prepare_parallel(&mut elab, i, m, *profile, Some(&imports_of[i]), worker_kw) {
                     heather_cli::semantic::ParallelPlan::Done(outcome) => {
                         if !outcome.errors.is_empty() {
@@ -500,7 +501,7 @@ fn parallel_warm_modules(
                         }
                     }
                     heather_cli::semantic::ParallelPlan::Spawn(prep) => {
-                        if spawn_one(*prep, tx.clone()) {
+                        if spawn_one(prep.with_theorem_workers(worker_tw), tx.clone()) {
                             in_flight += 1;
                         } else {
                             aborted = true;

@@ -1746,6 +1746,7 @@ impl Parser {
                             span: g.span,
                         })
                     }
+                    Item::UseInstance(u) => return refuse("a `use instance`", u.span),
                     Item::Prefixed(PrefixedItem { span, .. }) | Item::PrefixedRecord(PrefixedRecordItem { span, .. }) => {
                         return Err(ParseError {
                             msg: "a prefixed declaration cannot be in a section yet: its \
@@ -2012,6 +2013,10 @@ impl Parser {
                 msg: "a `generate` cannot yet inherit an `assuming` telescope".into(),
                 span: g.span,
             }),
+            Item::UseInstance(u) => Err(ParseError {
+                msg: "a `use instance` cannot inherit an `assuming` telescope".into(),
+                span: u.span,
+            }),
             Item::Prefixed(PrefixedItem { span, .. }) | Item::PrefixedRecord(PrefixedRecordItem { span, .. }) => Err(ParseError {
                 msg: "a prefixed declaration cannot yet inherit an `assuming` telescope".into(),
                 span,
@@ -2060,6 +2065,22 @@ impl Parser {
             let generator = self.postfix()?;
             let end = self.expect(&TokKind::Semi, "`;` to end the `generate`")?;
             return Ok(Item::Generate(GenerateItem { generator, span: start.join(end) }));
+        }
+        // `use instance nat_mul_monoid;` — module-scoped instance installation
+        // (issues/scoped-instance-installation.md). Contextual: only when
+        // `use` is immediately followed by `instance`.
+        if matches!(self.peek(), TokKind::Ident(w) if w == "use")
+            && matches!(self.nth(1), TokKind::Ident(w) if w == "instance")
+        {
+            let start = self.bump().span; // `use`
+            self.bump(); // `instance`
+            let (target, tspan) = self.qual_ident("instance name after `use instance`")?;
+            let end = self.expect(&TokKind::Semi, "`;` to end `use instance`")?;
+            return Ok(Item::UseInstance(UseInstanceItem {
+                target,
+                target_span: tspan,
+                span: start.join(end),
+            }));
         }
         // `given` section variables and `context` constraint bundles are the
         // two other ways round 2 sketched of writing a constraint ONCE for many
@@ -2459,7 +2480,7 @@ impl Parser {
         )?;
         let op = self.expr()?;
         let span = start.join(op.span);
-        Ok(DesignationDecl { tyvars, fixity, symbol, carrier, op, span })
+        Ok(DesignationDecl { visibility: Visibility::Public, tyvars, fixity, symbol, carrier, op, span })
     }
 
     /// `datarepr N for S { R := …, mk Cons := …, … }` and
@@ -2647,7 +2668,7 @@ impl Parser {
         };
         let end = self.expect(&TokKind::RBrace, "`}` to close the instance body")?;
         let _ = open;
-        Ok(InstanceDecl { tyvars, valparams, class, requires, body, span: start.join(end) })
+        Ok(InstanceDecl { visibility: Visibility::Public, tyvars, valparams, class, requires, body, span: start.join(end) })
     }
 
     /// `requires ma: Monoid<A>, Monoid<B>`, or nothing — the class
@@ -2989,8 +3010,176 @@ impl Parser {
             self.bump();
             self.bump();
         }
+        // `import m hiding instances;`, `import m hiding instances::Monoid;`,
+        // `import m hiding instances::{Monoid, Ord};`, `import m hiding designations;`,
+        // `import m hiding evidence;`, `import m hiding (instances::Monoid, designations, evidence);`
+        let mut hidden_registries = HiddenRegistries::default();
+        if matches!(self.peek(), TokKind::Ident(w) if w == "hiding") {
+            let hspan = self.bump().span;
+            if reexport {
+                return Err(ParseError {
+                    msg: "an `export` cannot take a `hiding` clause: `hiding` suppresses ambient \
+                          registries locally on an ordinary `import`"
+                        .into(),
+                    span: hspan,
+                });
+            }
+            if tactic {
+                return Err(ParseError {
+                    msg: "a tactic-only import cannot take a `hiding` clause: `hiding` applies to \
+                          ordinary imports only"
+                        .into(),
+                    span: hspan,
+                });
+            }
+            let parse_kind = |p: &mut Parser, hidden: &mut HiddenRegistries| -> R<()> {
+                let (word, wspan) = p.qual_ident(
+                    "registry kind (`instances`, `instances::<Class>`, `designations`, or `evidence`) after `hiding`",
+                )?;
+                if let Some(cls) = word.strip_prefix("instances::") {
+                    if hidden.instances {
+                        return Err(ParseError {
+                            msg: "cannot combine `instances` with `instances::<Class>` on the same import".into(),
+                            span: wspan,
+                        });
+                    }
+                    if cls.is_empty() {
+                        return Err(ParseError {
+                            msg: "expected class name after `instances::` in `hiding`".into(),
+                            span: wspan,
+                        });
+                    }
+                    let cls = cls.to_string();
+                    if hidden.hidden_classes.contains(&cls) {
+                        return Err(ParseError {
+                            msg: format!("class `{cls}` is listed twice in `hiding`"),
+                            span: wspan,
+                        });
+                    }
+                    hidden.hidden_classes.push(cls);
+                    return Ok(());
+                }
+                match word.as_str() {
+                    "instances" => {
+                        if matches!(p.peek(), TokKind::ColonColon) {
+                            if hidden.instances {
+                                return Err(ParseError {
+                                    msg: "cannot combine `instances` with `instances::<Class>` on the same import".into(),
+                                    span: wspan,
+                                });
+                            }
+                            p.bump(); // `::`
+                            if matches!(p.peek(), TokKind::LBrace) {
+                                p.bump(); // `{`
+                                if matches!(p.peek(), TokKind::RBrace) {
+                                    return p.err(
+                                        "`hiding instances::{}` cannot be empty: name at least one class",
+                                    );
+                                }
+                                loop {
+                                    let (cls, cspan) = p.qual_ident("class name in `hiding instances::{...}`")?;
+                                    if hidden.hidden_classes.contains(&cls) {
+                                        return Err(ParseError {
+                                            msg: format!("class `{cls}` is listed twice in `hiding instances::{{...}}`"),
+                                            span: cspan,
+                                        });
+                                    }
+                                    hidden.hidden_classes.push(cls);
+                                    if !matches!(p.peek(), TokKind::Comma) {
+                                        break;
+                                    }
+                                    p.bump();
+                                    if matches!(p.peek(), TokKind::RBrace) {
+                                        break;
+                                    }
+                                }
+                                p.expect(&TokKind::RBrace, "`}` to close `hiding instances::{...}`")?;
+                            } else {
+                                let (cls, cspan) = p.qual_ident("class name after `instances::` in `hiding`")?;
+                                if hidden.hidden_classes.contains(&cls) {
+                                    return Err(ParseError {
+                                        msg: format!("class `{cls}` is listed twice in `hiding`"),
+                                        span: cspan,
+                                    });
+                                }
+                                hidden.hidden_classes.push(cls);
+                            }
+                            Ok(())
+                        } else {
+                            if hidden.instances {
+                                return Err(ParseError {
+                                    msg: "`instances` is listed twice in `hiding`".into(),
+                                    span: wspan,
+                                });
+                            }
+                            if !hidden.hidden_classes.is_empty() {
+                                return Err(ParseError {
+                                    msg: "cannot combine `instances` with `instances::<Class>` on the same import".into(),
+                                    span: wspan,
+                                });
+                            }
+                            hidden.instances = true;
+                            Ok(())
+                        }
+                    }
+                    "designations" => {
+                        if hidden.designations {
+                            return Err(ParseError {
+                                msg: "`designations` is listed twice in `hiding`".into(),
+                                span: wspan,
+                            });
+                        }
+                        hidden.designations = true;
+                        Ok(())
+                    }
+                    "evidence" => {
+                        if hidden.evidence {
+                            return Err(ParseError {
+                                msg: "`evidence` is listed twice in `hiding`".into(),
+                                span: wspan,
+                            });
+                        }
+                        hidden.evidence = true;
+                        Ok(())
+                    }
+                    other => Err(ParseError {
+                        msg: format!(
+                            "unknown registry `{other}` in `hiding`: expected `instances`, `designations`, or `evidence`"
+                        ),
+                        span: wspan,
+                    }),
+                }
+            };
+            if matches!(self.peek(), TokKind::LParen) {
+                self.bump();
+                if matches!(self.peek(), TokKind::RParen) {
+                    return self.err(
+                        "`hiding (...)` cannot be empty: list `instances`, `designations`, or `evidence`",
+                    );
+                }
+                loop {
+                    parse_kind(self, &mut hidden_registries)?;
+                    if !matches!(self.peek(), TokKind::Comma) {
+                        break;
+                    }
+                    self.bump();
+                    if matches!(self.peek(), TokKind::RParen) {
+                        break;
+                    }
+                }
+                self.expect(&TokKind::RParen, "`)` to close `hiding (...)`")?;
+            } else {
+                parse_kind(self, &mut hidden_registries)?;
+            }
+            if self.at_kw("for") && matches!(self.nth(1), TokKind::Ident(w) if w == "tactics") {
+                return self.err(
+                    "a tactic-only import cannot take a `hiding` clause: `hiding` applies to \
+                     ordinary imports only",
+                );
+            }
+        }
         let end = self.expect(&TokKind::Semi, "`;` to end the import")?;
-        Ok(ImportItem { reexport, whole, module, module_span, alias, listed, tactic, span: start.join(end) })
+        Ok(ImportItem { reexport, whole, module, module_span, alias, listed, tactic, hidden_registries, span: start.join(end) })
     }
 
     /// A field written `x: Pos<A>`, expanded: `x: A`, then `x_pos: 0 < x`,
@@ -5438,6 +5627,81 @@ impl Parser {
                     .collect()
             };
             return Ok(Stmt::LetRecord { fields, expr, span: start.join(end) });
+        }
+        // `let instance ...;` — block-scoped instance installation
+        // (issues/scoped-instance-installation.md, traits-layer2-design.md §10):
+        //   - `let instance m = expr;` / `let instance m: C<T> = expr;`
+        //   - `let instance _ = expr;` / `let instance _: C<T> = expr;`
+        //   - `let instance C<T> = expr;` (anonymous typed)
+        //   - `let instance expr;` (anonymous shorthand, e.g. `let instance nat_mul_monoid;`)
+        // Contextual like `let mut` / `let code`: `let instance = e;` and
+        // `let instance: T = e;` still bind a plain local named `instance`
+        // (e.g. `lib/native/runtime/runtime.hthr`).
+        if self.at_kw("instance")
+            && !matches!(self.nth(1), TokKind::Colon | TokKind::Eq | TokKind::LArrow)
+        {
+            let inst_span = self.bump().span; // `instance`
+            let wrap = |inner: Expr| {
+                let s = inst_span.join(inner.span);
+                Expr {
+                    kind: ExprKind::App {
+                        head: Box::new(Expr { kind: ExprKind::Var(LET_INSTANCE.into()), span: inst_span }),
+                        args: vec![inner],
+                        named: Vec::new(),
+                        explicit: false,
+                        goal_oriented: false,
+                    },
+                    span: s,
+                }
+            };
+            // Named (or `_`) form: `let instance x = e;` or `let instance x: T = e;`
+            if matches!(self.peek(), TokKind::Ident(_))
+                && matches!(self.nth(1), TokKind::Eq | TokKind::Colon)
+            {
+                let (raw_name, _) = self.binder_ident("`let instance` binding name")?;
+                let name = if raw_name == "_" { self.hygienic("let_inst") } else { raw_name };
+                let ty = if matches!(self.peek(), TokKind::Colon) {
+                    self.bump();
+                    Some(self.annotation()?)
+                } else {
+                    None
+                };
+                self.expect_eq("`let instance` binding")?;
+                let expr = self.expr()?;
+                let end = self.expect(&TokKind::Semi, "`;` to end `let instance`")?;
+                return Ok(Stmt::Let {
+                    name,
+                    ty,
+                    expr: wrap(expr),
+                    span: start.join(end),
+                    opaque: false,
+                });
+            }
+            // Anonymous typed form: `let instance C<T> = e;` (or `C<T>(op) = e;`)
+            let name = self.hygienic("let_inst");
+            if matches!(self.peek(), TokKind::Ident(_)) && matches!(self.nth(1), TokKind::Lt) {
+                let ty = self.annotation()?;
+                self.expect_eq("`let instance` binding")?;
+                let expr = self.expr()?;
+                let end = self.expect(&TokKind::Semi, "`;` to end `let instance`")?;
+                return Ok(Stmt::Let {
+                    name,
+                    ty: Some(ty),
+                    expr: wrap(expr),
+                    span: start.join(end),
+                    opaque: false,
+                });
+            }
+            // Anonymous shorthand: `let instance nat_mul_monoid;` / `let instance m::inst;`
+            let expr = self.expr()?;
+            let end = self.expect(&TokKind::Semi, "`;` to end `let instance`")?;
+            return Ok(Stmt::Let {
+                name,
+                ty: None,
+                expr: wrap(expr),
+                span: start.join(end),
+                opaque: false,
+            });
         }
         // `let code x = e;` — the surface letbox (surface-v0 §4). Unambiguous
         // against `let code = …`: two names in a row were never a parse.
@@ -12269,13 +12533,29 @@ mod tests {
         // Leading `pkg fn` (not `pkg module;`) does not confuse `leading_imports`.
         assert!(leading_imports("pkg fn f() -> Nat { 0 }\n").is_empty());
 
+        // Scoped `priv` / `pkg` instances and designations parse cleanly.
+        let scoped = parse_file(
+            "pkg instance Foo<Nat> { }\n\
+             priv instance Bar<Nat> { }\n\
+             priv designation + at Nat := add\n\
+             pkg designation * at Nat := mul\n",
+        )
+        .expect("parse scoped instances and designations");
+        assert_eq!(
+            scoped.items.iter().map(|i| i.visibility()).collect::<Vec<_>>(),
+            vec![
+                Visibility::Package,
+                Visibility::Private,
+                Visibility::Private,
+                Visibility::Package,
+            ]
+        );
+
         // Refused placements.
         for bad in [
             "priv module;\nfn f() -> Nat { 0 }",
             "import a;\npkg module;\nfn f() -> Nat { 0 }",
             "priv import a;\n",
-            "pkg instance Foo<Nat> { }",
-            "priv designation + at Nat := add",
         ] {
             assert!(parse_file(bad).is_err(), "expected parse error for: {bad}");
         }
@@ -12346,6 +12626,16 @@ fn apply_visibility(item: Item, vis: Visibility, kw: &str, vspan: Span, widen_sp
             c.span = join(c.span);
             Ok(Item::Class(c))
         }
+        Item::Instance(mut i) => {
+            i.visibility = pick(i.visibility);
+            i.span = join(i.span);
+            Ok(Item::Instance(i))
+        }
+        Item::Designation(mut d) => {
+            d.visibility = pick(d.visibility);
+            d.span = join(d.span);
+            Ok(Item::Designation(d))
+        }
         Item::Prefixed(mut p) => {
             let v = pick(p.visibility);
             p.visibility = v;
@@ -12363,7 +12653,7 @@ fn apply_visibility(item: Item, vis: Visibility, kw: &str, vspan: Span, widen_sp
         other => Err(ParseError {
             msg: format!(
                 "`{kw}` applies to declarations (`fn`, `theorem`, `def`, `axiom`, `inductive`, \
-                 `codata`, `record`, `class`, `section`) — not to this item"
+                 `codata`, `record`, `class`, `instance`, `designation`, `section`) — not to this item"
             ),
             span: vspan.join(other.span()),
         }),

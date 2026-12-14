@@ -193,6 +193,10 @@ impl DeclarationsMut<'_> {
                     break;
                 }
             };
+            // Gate inline: branch equations are speculative best-effort
+            // companions whose kernel refusal must roll back this attempt
+            // rather than fail the module's deferred pool join.
+            let width = self.pass.kernel_pool.swap_width(1);
             let built = self.session_transaction(|me| {
                 for eq in &equations {
                     // A function that does not recur had its equations built
@@ -208,6 +212,7 @@ impl DeclarationsMut<'_> {
                 }
                 Ok(())
             });
+            self.pass.kernel_pool.swap_width(width);
             self.pass.warnings.borrow_mut().truncate(warn_mark);
             let read_results = equations.iter().any(|eq| eq.path.iter().any(|s| matches!(s.test, branch_equations::PathTest::Result { .. })));
             match built {
@@ -547,6 +552,10 @@ impl DeclarationsMut<'_> {
             }
         };
         let warn_mark = self.pass.warnings.borrow().len();
+        // Gate inline: a generated induction principle is best-effort and its
+        // kernel refusal must stay inside this transaction rather than abort
+        // the module's deferred pool.
+        let width = self.pass.kernel_pool.swap_width(1);
         let built = self.session_transaction(|me| {
             let r = if recursion == branch_equations::Recursion::Measure {
                 DeclarationsMut(me).elab_measure_decl_as(&principle, false)
@@ -559,6 +568,7 @@ impl DeclarationsMut<'_> {
             };
             r.map_err(|e| ElabError::Elab { msg: format!("the generated `{designed}` was refused ({e})"), span: principle.span })
         });
+        self.pass.kernel_pool.swap_width(width);
         self.pass.warnings.borrow_mut().truncate(warn_mark);
         self.designate_equations(&equations);
         match built {
@@ -803,6 +813,7 @@ impl DeclarationsMut<'_> {
         // definitions, its gate included (docs/language/interface-definitions-design.md §4).
         if !decl.unfolding.is_empty() {
             let keys = InterfaceDefs(self).unfolding_keys(decl)?;
+            InterfaceDefs(self).observe_unfolded(&keys);
             let mut inner = decl.clone();
             inner.unfolding.clear();
             self.scope.unfolded.extend(keys.iter().cloned());
@@ -1365,7 +1376,9 @@ impl DeclarationsMut<'_> {
         // bound as a fact (`xs.at(i)`).
         let run = |me: &mut Self, ranges: loops::Ranges| {
             let saved_methods = me.scope.loop_methods.as_ref().map(Vec::len);
+            let width = me.pass.kernel_pool.swap_width(1);
             let res = me.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, ranges));
+            me.pass.kernel_pool.swap_width(width);
             if res.is_err()
                 && let (Some(methods), Some(len)) = (me.scope.loop_methods.as_mut(), saved_methods)
             {
@@ -1413,10 +1426,12 @@ impl DeclarationsMut<'_> {
         let free = self.scope.loop_methods.is_none();
         let family = loops::lower(decl, self.0, ranges, free, self.scope.let_redexes)?;
         // A `while` is spelled with the library's loop combinator, which
-        // the module has to import (`Pass` alone would be refused as a
-        // name that takes no type arguments, which says nothing).
+        // the module reaches through `loop::Loop` / `loop::Pass` (qualified so
+        // `loop` only needs to be in the import closure and a client's own
+        // `Pass` cannot shadow or fool the check).
         if let Some((span, _)) = family.decreases.first()
-            && !matches!(NameLookup(self).resolve_declared("Pass"), NameRes::Found(_))
+            && !(matches!(NameLookup(self).resolve_declared("loop::Loop"), NameRes::Found(_))
+                && matches!(NameLookup(self).resolve_declared("loop::Pass"), NameRes::Found(_)))
         {
             return Err(ElabError::Elab {
                 msg: "a `while` is a loop of the library's combinator (`Loop`, `Pass`): this module needs `import loop;`".into(),
@@ -1552,6 +1567,13 @@ impl DeclarationsMut<'_> {
                 measure.span,
             );
         }
+        self.record_import_feature(
+            "nat",
+            &format!(
+                "`decreases` on `{}`: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`",
+                decl.name
+            ),
+        );
         // `omega`'s certificates name `omega::` and `int::` lemmas, so the
         // default closer is available only where both modules are imported;
         // otherwise every obligation is an ordinary unsolved goal, reported
@@ -1559,6 +1581,22 @@ impl DeclarationsMut<'_> {
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
             .iter()
             .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
+        if omega_available {
+            self.record_import_feature(
+                "omega",
+                &format!(
+                    "`decreases` on `{}`: default measure obligations are stated over `omega`",
+                    decl.name
+                ),
+            );
+            self.record_import_feature(
+                "int",
+                &format!(
+                    "`decreases` on `{}`: default `omega` measure obligations require `int`",
+                    decl.name
+                ),
+            );
+        }
         self.check_measure_is_nat(decl, &measure)?;
         // A member recurses under its **base** name, as `SelfRef` does.
         let self_name = decl.name.rsplit("::").next().unwrap_or(&decl.name).to_string();
@@ -1626,21 +1664,17 @@ impl DeclarationsMut<'_> {
             }
             family
         };
-        // Lifted obligations are speculative (falling back to non-lifted
-        // `family.decls` below, which still demands genuine forward refs),
-        // so a local refusal here must not fire later `generate` hooks.
-        let lifted = self.with_paused_demand(|me| {
-            for part in &family.obligations {
-                if let Err(why) = me.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                    me.pass.unfold_refusals.borrow_mut().insert(
-                        measure::unfold_name(&decl.name),
-                        format!("the lifted `{}` was refused ({why})", part.decl.name),
-                    );
-                    return false;
-                }
+        let mut lifted = true;
+        for part in &family.obligations {
+            if let Err(why) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
+                self.pass.unfold_refusals.borrow_mut().insert(
+                    measure::unfold_name(&decl.name),
+                    format!("the lifted `{}` was refused ({why})", part.decl.name),
+                );
+                lifted = false;
+                break;
             }
-            true
-        });
+        }
         if !lifted {
             let tys = crate::measure_context::CachedMeasureContext::new(self.0);
             family = measure::lower(decl, &self_name, &measure, omega_available, &tys, false, &measure::AutoEqs::Off)?;
@@ -1660,57 +1694,51 @@ impl DeclarationsMut<'_> {
         // reason quotes the checker, so the case stays diagnosable.
         let unfold = measure::unfold_name(&decl.name);
         if lifted && companions {
-            // Companions (`f_unfold`, `f::step`/`f::done`, `f::induct`, branch
-            // equations) are best-effort after `decl` itself has succeeded, so
-            // any refusal inside them must not poison `demand` or prematurely
-            // fire later `generate` items.
-            self.with_paused_demand(|me| {
-                let comp_res = {
-                    let tys = crate::measure_context::CachedMeasureContext::new(me);
-                    measure::companions(decl, &self_name, &measure, omega_available, &tys, &auto, &family.obligations)
-                };
-                match comp_res {
-                    Err(why) => {
-                        me.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
-                    }
-                    Ok(parts) => {
-                        let mut built = true;
-                        for part in parts {
-                            if let Err(e) = me.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                                me.pass.unfold_refusals
-                                    .borrow_mut()
-                                    .insert(unfold.clone(), format!("the generated `{}` was refused ({e})", part.decl.name));
-                                built = false;
-                                break;
-                            }
+            let comp_res = {
+                let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+                measure::companions(decl, &self_name, &measure, omega_available, &tys, &auto, &family.obligations)
+            };
+            match comp_res {
+                Err(why) => {
+                    self.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
+                }
+                Ok(parts) => {
+                    let mut built = true;
+                    for part in parts {
+                        if let Err(e) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
+                            self.pass.unfold_refusals
+                                .borrow_mut()
+                                .insert(unfold.clone(), format!("the generated `{}` was refused ({e})", part.decl.name));
+                            built = false;
+                            break;
                         }
-                        // `f::ext` (the step's extensionality in its recursion)
-                        // and `f::irrel` (the recursor's bound irrelevance) are
-                        // what a `runtime fn`'s measured loop is proved from
-                        // (docs/native/runtime-fn-setups-design.md §16.10).
-                        if built {
-                            me.designate_access(&format!("{}::ext", decl.name), &measure::ext_name(&decl.name));
-                            me.designate_access(&format!("{}::irrel", decl.name), &measure::irrel_name(&decl.name));
-                            // `f::step` and `f::done`: `f_unfold` at the arm its
-                            // test picks (issues/loop-invariant-rules.md). Built
-                            // where the body is one test, and, like the
-                            // companions, skipped with the reason recorded where
-                            // the checker refuses one.
-                            DeclarationsMut(me).elab_step_equations(decl, &self_name);
-                            // `f::True`, `f::False`, … and `f::induct`: the
-                            // equations at every leaf, and induction along the
-                            // recursion (`function_induction`). Built with the
-                            // loop, so a module that imports it can do induction
-                            // along it; a structural recursion's are built on
-                            // demand (`demand_principles`).
-                            if decl.kind == DeclKind::Fn {
-                                me.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
-                                DeclarationsMut(me).elab_recursion_equations(decl, branch_equations::Recursion::Measure);
-                            }
+                    }
+                    // `f::ext` (the step's extensionality in its recursion)
+                    // and `f::irrel` (the recursor's bound irrelevance) are
+                    // what a `runtime fn`'s measured loop is proved from
+                    // (docs/native/runtime-fn-setups-design.md §16.10).
+                    if built {
+                        self.designate_access(&format!("{}::ext", decl.name), &measure::ext_name(&decl.name));
+                        self.designate_access(&format!("{}::irrel", decl.name), &measure::irrel_name(&decl.name));
+                        // `f::step` and `f::done`: `f_unfold` at the arm its
+                        // test picks (issues/loop-invariant-rules.md). Built
+                        // where the body is one test, and, like the
+                        // companions, skipped with the reason recorded where
+                        // the checker refuses one.
+                        self.elab_step_equations(decl, &self_name);
+                        // `f::True`, `f::False`, … and `f::induct`: the
+                        // equations at every leaf, and induction along the
+                        // recursion (`function_induction`). Built with the
+                        // loop, so a module that imports it can do induction
+                        // along it; a structural recursion's are built on
+                        // demand (`demand_principles`).
+                        if decl.kind == DeclKind::Fn {
+                            self.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
+                            self.elab_recursion_equations(decl, branch_equations::Recursion::Measure);
                         }
                     }
                 }
-            });
+            }
         }
         // Without `f_unfold` there are no branch equations and no
         // `f::induct` either, since both are proved from it: a reference to
@@ -1897,9 +1925,20 @@ impl DeclarationsMut<'_> {
                 span,
             );
         }
-        // §3: the group's motive is a nested `Pair`, and its members are
+        let group_names: String = members
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.record_import_feature(
+            "nat",
+            &format!(
+                "mutual `decreases` group {{{group_names}}}: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`"
+            ),
+        );
+        // §3: the group's motive is a nested `pair::Pair`, and its members are
         // reached by `.fst`/`.snd`.
-        if self.lookup_inductive("Pair").is_none() {
+        if self.lookup_inductive("pair::Pair").is_none() {
             return err(
                 "a mutual `decreases` group shares one recursion whose motive is the \
                  product of its members' (docs/language/recursion/mutual-recursion-design.md §3): \
@@ -1907,28 +1946,135 @@ impl DeclarationsMut<'_> {
                 span,
             );
         }
+        self.record_import_feature(
+            "pair",
+            &format!(
+                "mutual `decreases` group {{{group_names}}}: shared recursion motive is a nested `pair::Pair`"
+            ),
+        );
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
             .iter()
             .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
-        let family = measure::lower_group(&gm, omega_available, self.0)?;
+        if omega_available {
+            self.record_import_feature(
+                "omega",
+                &format!(
+                    "mutual `decreases` group {{{group_names}}}: flattened-measure obligations are stated over `omega`"
+                ),
+            );
+            self.record_import_feature(
+                "int",
+                &format!(
+                    "mutual `decreases` group {{{group_names}}}: flattened-measure `omega` obligations require `int`"
+                ),
+            );
+        }
+        let family = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::lower_group(&gm, omega_available, &tys)?
+        };
         for part in &family.obligations {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
         }
         for part in &family.decls {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
         }
-        // §6: the unfolding companions do not extend to a group this round.
-        // Each member records the refusal on its own `f_unfold`, so a citation
-        // reports the reason rather than an unknown name.
-        for d in members {
-            self.pass.unfold_refusals.borrow_mut().insert(
-                measure::unfold_name(&d.name),
-                format!(
-                    "`{}` is a member of a mutual `decreases` group, whose unfolding \
-                     equations are deferred (docs/language/recursion/mutual-recursion-design.md §6)",
-                    base_name(&d.name)
-                ),
-            );
+        // §6: attempt the group's unfolding companions (`g_i#ext`,
+        // `f#grp_rec#irrel`, `g_i_unfold`). Best-effort and untrusted like
+        // singleton companions: a walk decline or kernel refusal rolls back
+        // only the companion attempt and records a clear reason on each
+        // member's `g_i_unfold`, leaving the checked group intact.
+        let record_refusal = |this: &mut Self, d: &Decl, why: String| {
+            let unfold = measure::unfold_name(&d.name);
+            let mut refusals = this.pass.unfold_refusals.borrow_mut();
+            refusals.insert(unfold.clone(), why.clone());
+            if d.kind == DeclKind::Fn {
+                let branch_why = format!("its unfolding `{unfold}` was not built: {why}");
+                for name in branch_equations::head_names(d) {
+                    refusals.entry(name).or_insert_with(|| branch_why.clone());
+                }
+            }
+        };
+        let comp_res = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::companions_group(&gm, omega_available, &tys, &family.obligations)
+        };
+        match comp_res {
+            Err(refusal) => {
+                for (i, d) in members.iter().enumerate() {
+                    let why = match refusal.member {
+                        Some(offender) if offender != i => format!(
+                            "sibling `{}` in the mutual group has no unfolding companion: {}",
+                            base_name(&members[offender].name),
+                            refusal.reason
+                        ),
+                        _ => refusal.reason.clone(),
+                    };
+                    record_refusal(self, d, why);
+                }
+            }
+            Ok(parts) => {
+                let warn_mark = self.pass.warnings.borrow().len();
+                let saved_demand = self.pass.demand.take();
+                // Gate inline: group unfolding companions are speculative
+                // best-effort theorems whose kernel refusal must stay inside
+                // this transaction rather than abort the module's deferred
+                // pool join.
+                let width = self.pass.kernel_pool.swap_width(1);
+                let built = self.session_transaction(|me| {
+                    for part in &parts {
+                        me.elab_decl_one(&part.decl, Some(&part.obligations)).map_err(|e| {
+                            ElabError::Elab {
+                                msg: format!("the generated `{}` was refused ({e})", part.decl.name),
+                                span: part.decl.span,
+                            }
+                        })?;
+                    }
+                    Ok(())
+                });
+                self.pass.kernel_pool.swap_width(width);
+                self.pass.demand = saved_demand;
+                match built {
+                    Err(e) => {
+                        self.pass.warnings.borrow_mut().truncate(warn_mark);
+                        let why = e.to_string();
+                        for d in members {
+                            record_refusal(self, d, why.clone());
+                        }
+                    }
+                    Ok(()) => {
+                        let qual_vars: Vec<(String, heather_syntax::Expr)> = gm
+                            .iter()
+                            .filter(|m| m.decl.name != m.self_name)
+                            .map(|m| (m.self_name.clone(), measure::var(&m.decl.name, span)))
+                            .collect();
+                        let qual_map: Vec<(&str, &heather_syntax::Expr)> = qual_vars
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), v))
+                            .collect();
+                        for d in members {
+                            self.designate_access(&format!("{}::ext", d.name), &measure::ext_name(&d.name));
+                            if d.kind == DeclKind::Fn {
+                                let mut branch_decl = (*d).clone();
+                                let body_expr = heather_syntax::Expr {
+                                    kind: heather_syntax::ExprKind::Block(Box::new(branch_decl.body.clone())),
+                                    span: branch_decl.body.span,
+                                };
+                                let stripped = measure::strip_decreasing_labels(&body_expr);
+                                let qualified = if qual_map.is_empty() {
+                                    stripped
+                                } else {
+                                    measure::subst(&stripped, &qual_map, &mut Vec::new())
+                                };
+                                if let heather_syntax::ExprKind::Block(b) = qualified.kind {
+                                    branch_decl.body = *b;
+                                }
+                                self.elab_branch_equations(&branch_decl, branch_equations::Recursion::Measure, true);
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -2956,6 +3102,7 @@ impl DeclarationsMut<'_> {
         // Whatever sealed proofs the statement or the body open are part of
         // what the verdict is about (`KernelGate::accepted`).
         let recording = heather_kernel::unseal::Recording::start();
+        let glued_recording = heather_kernel::withheld::Recording::start();
         // The statement is checked here, synchronously, whatever the pool is
         // doing: every dependent needs it, and it is the cheap half
         // (`docs/kernel/parallel-kernel-gate-design.md` §2).
@@ -2975,8 +3122,9 @@ impl DeclarationsMut<'_> {
                 InterfaceDefs(self).withheld_note(refusal, psi, ty, Some(body))
             })?;
             let unsealed = recording.finish();
+            let glued = glued_recording.finish();
             if let Some(g) = self.policy.gate.as_ref() {
-                g.accepted(psi, &item, &unsealed);
+                g.accepted(psi, &item, &unsealed, &glued);
             }
         } else {
             // Queued against the Ψ the binding is about to extend;
@@ -2996,6 +3144,7 @@ impl DeclarationsMut<'_> {
                 lands_in_psi: true,
                 fuel: self.0.policy.fuel,
                 unsealed: recording.finish(),
+                glued: glued_recording.finish(),
                 unseal_target: self.0.psi.bindings.len(),
                 row: stats::current_item(),
             });

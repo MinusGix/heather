@@ -58,12 +58,6 @@ section<K: OrderedField(≈, <, <=, +, *)> {
 // The image of `D` under `f`, as a set: `y` is a value `f` takes on `D`.
 fn ImageOn(D: K → Type, f: K → K, y: K) → Type { ∃ x: K, D(x) ∧ f(x) ≈ y }
 
-// `n·(δ/2)` at `n = 0` is no length at all.
-theorem OrderedField::of_nat_zero_mul(x: K): K.of_nat(Zero) * x ≈ K.unit {
-    let z0: (K.of_nat(Zero) ≈ K.unit) = K.of_nat_zero;
-    ring(z0)
-}
-
 // The step `x + s` from a point of `[a, b]` at least `s` short of `b` is in
 // `[a, b]`, with one step fewer left to `b`.
 theorem Within::step(a, b, x, s: K, m: Nat, dx: Within(<=, a, x, b), ps: K.unit < s, far: s < b + K.inv(x),

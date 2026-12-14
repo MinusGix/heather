@@ -140,20 +140,20 @@ theorem using_another_fact<A>(xs, ys: List<A>, P: Nat → Type, h: P(ys.len() + 
 // ---------------------------------------------------------------------------
 // A designated relation: laws along `≈`, under constructors and calls.
 
-theorem smart_constructors(a, b: Regex): Regex::alt(Regex::seq(a, b), b) ≈ Alt(Seq(a, b), b) {
+theorem smart_constructors(a, b: Regex): Regex::alt(Regex::seq(a, b), b) ≈ Alt(Regex::Seq(a, b), b) {
     simp_only(Regex::alt_same, Regex::seq_same)
 }
 
-theorem laws_with_arguments(a, b: Regex): Regex::seq(a.simplify(), b.simplify()) ≈ Seq(a, b) {
+theorem laws_with_arguments(a, b: Regex): Regex::seq(a.simplify(), b.simplify()) ≈ Regex::Seq(a, b) {
     simp_only(Regex::seq_same, Regex::simplify_same)
 }
 
 // A hypothesis along the relation, at two fields of constructor values.
-theorem under_constructors(a, a2, b: Regex, h: a ≈ a2): Alt(Seq(a, b), a) ≈ Alt(Seq(a2, b), a2) { simp_only(h) }
+theorem under_constructors(a, a2, b: Regex, h: a ≈ a2): Alt(Regex::Seq(a, b), a) ≈ Alt(Regex::Seq(a2, b), a2) { simp_only(h) }
 
 // A call at a constructor computes before the laws are matched, its
 // recursive calls kept as calls: no equation of `simp` is listed.
-theorem computes_first(a, b: Regex, ha: a.simplify() ≈ a, hb: b.simplify() ≈ b): Seq(a, Star(b)).simplify() ≈ Seq(a, Star(b)) {
+theorem computes_first(a, b: Regex, ha: a.simplify() ≈ a, hb: b.simplify() ≈ b): Regex::Seq(a, Star(b)).simplify() ≈ Regex::Seq(a, Star(b)) {
     simp_only(Regex::seq_same, ha, hb)
 }
 
@@ -282,7 +282,7 @@ theorem vector_default<A>(n: Nat, v: [A; n], a, b: A): vector_entries(snoc(vecto
 theorem bitvec_default(x: BitVec(64), y: Nat, h: y < Nat::pow(2, 64)): BitVec::ofNat(x.toNat()) = x ∧ BitVec::ofNat(y, n := 64).toNat() = y { by simp() }
 
 // `Regex`'s default is along `≈`.
-theorem regex_default(a, b: Regex, c: Nat): Regex::seq(a.deriv_simp(c), b.simplify()) ≈ Seq(a.deriv(c), b) { by simp() }
+theorem regex_default(a, b: Regex, c: Nat): Regex::seq(a.deriv_simp(c), b.simplify()) ≈ Regex::Seq(a.deriv(c), b) { by simp() }
 
 // The call's own laws, a hypothesis among them.
 theorem with_a_hypothesis(a, b: Nat, f: Nat → Nat, h: f(a) = b): f(0 + a) + 0 = b { by simp(extra := [h]) }

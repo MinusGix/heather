@@ -1956,8 +1956,8 @@ impl Lift<'_> {
             let (go, next) = over_turn.clone().expect("a span loop");
             call(var("loop::Pass::of_turn", at), vec![m, var(s, at), go, next], at)
         };
-        *again.result = call(var("Pass::Again", end), vec![lower], end);
-        let done = || call(var("Pass::Done", span), vec![var(s, span)], span);
+        *again.result = call(var("loop::Again", end), vec![lower], end);
+        let done = || call(var("loop::Done", span), vec![var(s, span)], span);
         let tested = match &over_turn {
             None => self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span),
             Some(_) => of_turn(measure_fn(span), span),
@@ -2333,19 +2333,25 @@ impl Lift<'_> {
             // for again.
             let mut reads = Vec::new();
             if let ExprKind::App { head, .. } = &mut test.kind
-                && let ExprKind::TyApp { args: tys, .. } = &mut head.kind
-                && let [Ty { kind: TyKind::OfExpr(prop), .. }] = tys.as_mut_slice()
+                && let ExprKind::TyApp { head: bit, args: tys } = &mut head.kind
             {
-                crate::alpha::walk_expr_mut(prop, &mut |x| {
-                    if !matches!(x.kind, ExprKind::Index { .. }) {
-                        return false;
-                    }
-                    self.next_if += 1;
-                    let name = format!("__while_read{}", self.next_if);
-                    let read = std::mem::replace(x, var(&name, x.span));
-                    reads.push(Stmt::Let { name, ty: None, expr: read, span, opaque: false });
-                    true
-                });
+                if let ExprKind::Var(n) = &mut bit.kind
+                    && n == "decide_bit"
+                {
+                    *n = "bool::decide_bit".into();
+                }
+                if let [Ty { kind: TyKind::OfExpr(prop), .. }] = tys.as_mut_slice() {
+                    crate::alpha::walk_expr_mut(prop, &mut |x| {
+                        if !matches!(x.kind, ExprKind::Index { .. }) {
+                            return false;
+                        }
+                        self.next_if += 1;
+                        let name = format!("__while_read{}", self.next_if);
+                        let read = std::mem::replace(x, var(&name, x.span));
+                        reads.push(Stmt::Let { name, ty: None, expr: read, span, opaque: false });
+                        true
+                    });
+                }
             }
             self.next_if += 1;
             out = Expr {
@@ -2750,7 +2756,7 @@ impl Lift<'_> {
             let i = var(&counter, span);
             let test = op("<", vec![i.clone(), hi.clone()], span);
             let bit = call(
-                Expr { kind: ExprKind::TyApp { head: Box::new(var("decide_bit", span)), args: vec![Ty { kind: TyKind::OfExpr(Box::new(test)), span }] }, span },
+                Expr { kind: ExprKind::TyApp { head: Box::new(var("bool::decide_bit", span)), args: vec![Ty { kind: TyKind::OfExpr(Box::new(test)), span }] }, span },
                 vec![],
                 span,
             );
@@ -2908,7 +2914,7 @@ impl Lift<'_> {
         let bit = Expr {
             kind: ExprKind::App {
                 head: Box::new(Expr {
-                    kind: ExprKind::TyApp { head: Box::new(var("decide_bit", span)), args: vec![proposition] },
+                    kind: ExprKind::TyApp { head: Box::new(var("bool::decide_bit", span)), args: vec![proposition] },
                     span,
                 }),
                 args: vec![],
@@ -3014,7 +3020,7 @@ fn tests_of(cond: &Expr) -> Vec<Expr> {
     if let ExprKind::App { head, args, .. } = &cond.kind
         && args.is_empty()
         && let ExprKind::TyApp { head: bit, args: tys } = &head.kind
-        && matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit")
+        && matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit" || n == "bool::decide_bit")
         && let [t] = tys.as_slice()
     {
         // `a && b` (a `Bool`, its relations already decided): each operand
@@ -3070,7 +3076,7 @@ fn tested_props(scrut: &Expr) -> Vec<Ty> {
         .iter()
         .filter_map(|t| match &t.kind {
             ExprKind::App { head, args, .. } if args.is_empty() => match &head.kind {
-                ExprKind::TyApp { head: bit, args: tys } if matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit") && tys.len() == 1 => {
+                ExprKind::TyApp { head: bit, args: tys } if matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit" || n == "bool::decide_bit") && tys.len() == 1 => {
                     Some(tys[0].clone())
                 }
                 _ => None,

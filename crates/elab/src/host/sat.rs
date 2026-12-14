@@ -215,45 +215,12 @@ enum Stage {
     Done { f: Term, steps: Term },
 }
 
-const LRAT_SYMBOLS: &[&str] = &[
-    "lrat::reaches_refutes",
-    "lrat::cert_nat_nil",
-    "lrat::cert_nat_cons",
-    "lrat::cert_clause_nil",
-    "lrat::cert_clause_cons",
-    "lrat::cert_step",
-    "lrat::cert_step_nil",
-    "lrat::cert_step_cons",
-    "lrat::cert_map_empty",
-    "lrat::cert_map_node",
-    "lrat::cert_none",
-    "lrat::cert_some",
-    "lrat::cert_chunks_nil",
-    "lrat::cert_chunks_cons",
-    "lrat::reaches_build",
-    "lrat::reaches_drop",
-    "lrat::reaches_piece",
-    "lrat::reaches_same_clauses",
-    "lrat::reaches_add",
-    "lrat::reaches_keep",
-    "lrat::reaches_add_at",
-    "lrat::reaches_done",
-    "lrat::reaches_true",
-    "lrat::reaches_same",
-];
-
 impl Host<'_> {
     /// `lrat::name` as a closed global term and its type.
     fn lrat_global(&self, name: &str) -> Result<(Term, Type, Level), Fault> {
         let key = format!("lrat::{name}");
-        if self.demand_with(|d, active, tac| {
-            d.check_static_name(active, &key, &[crate::names::NameKind::Global], tac)
-        }) {
-            return Err(Fault::Ill(format!("`{key}` is not in scope: a SAT refutation needs `lrat` in the import closure")));
-        }
         self.names
             .global(&key)
-            .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
             .and_then(|info| self.raw_global_at(info.abs as usize))
             .ok_or_else(|| Fault::Ill(format!("`{key}` is not in scope: a SAT refutation needs `lrat` in the import closure")))
     }
@@ -269,11 +236,6 @@ impl Host<'_> {
     /// `Sat(cs, vars)`.
     pub(super) fn sat_request(&self, run: &mut Run, cs: &RExpr, vars: u64) -> Result<SatView, Fault> {
         let at = run.scope_of(cs)?;
-        if self.demand_with(|d, active, tac| {
-            d.check_static_names(active, LRAT_SYMBOLS, &[crate::names::NameKind::Global], tac)
-        }) {
-            return Err(Fault::Ill("`lrat::reaches_refutes` is not in scope: a SAT refutation needs `lrat` in the import closure".into()));
-        }
         let (refutes, refutes_ty, _) = self.lrat_global("reaches_refutes")?;
         let Type::Pi { dom_level, dom, .. } = &refutes_ty else {
             return Err(Fault::Ill("`lrat::reaches_refutes` is not a function".into()));

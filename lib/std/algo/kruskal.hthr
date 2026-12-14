@@ -1,0 +1,1293 @@
+// Verified Kruskal's Minimum Spanning Forest Algorithm.
+//
+// Composes `UnionFind` (`lib/std/data/union_find.hthr`) with generic stable
+// `List::insertion_sort` (`lib/std/data/sorting.hthr`) and proves end-to-end,
+// with zero axioms:
+//   1. `kruskal_sublist`    — every chosen edge comes from the input graph;
+//   2. `kruskal_is_forest`  — the output is acyclic (`IsForest`);
+//   3. `kruskal_spans`      — exact spanning connectivity (`Spans`) plus
+//                             `kruskal_edge_count`: `chosen.len() + uf.components() = n`;
+//   4. `kruskal_optimal`    — minimum total weight over EVERY spanning forest
+//                             of the input graph (constructive matroid /
+//                             cut-exchange proof via `SubBag` and `Picks`).
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import relation_props;
+import order;
+import perm;
+import sorting;
+import transition;
+import union_find;
+
+// ===========================================================================
+// 1. Undirected weighted edges, validity, weight, and weight order
+
+record UEdge {
+    u: Nat,
+    v: Nat,
+    weight: Nat,
+}
+
+fn UEdge::Valid(n: Nat, self e: UEdge) → Type {
+    e.u < n ∧ e.v < n
+}
+
+fn EdgesValid(n: Nat, es: List<UEdge>) → Type {
+    (e: UEdge) → Mem(e, es) → UEdge::Valid(n, e)
+}
+
+fn UEdge::Le(a, b: UEdge) → Type {
+    a.weight <= b.weight
+}
+
+instance DecidableRel<UEdge>(UEdge::Le) {
+    rel_dec := λ a b => Nat::le_dec(a.weight, b.weight),
+}
+
+instance Total<UEdge>(UEdge::Le) {
+    rel_total := λ a b => Nat::le_total(a.weight, b.weight),
+}
+
+instance Preorder<UEdge>(UEdge::Le) {
+    rel_refl := λ a => a.weight.le_refl(),
+    rel_trans := λ a b c h1 h2 => a.weight.le_trans(b.weight, c.weight, h1, h2),
+}
+
+fn edges_weight(es: List<UEdge>) → Nat {
+    match es {
+        Nil => 0,
+        Cons(e, rest) => e.weight + edges_weight(rest),
+    }
+}
+
+theorem edges_weight_picks(e: UEdge, ys: List<UEdge>):
+    (rest: List<UEdge>) → Picks(e, ys, rest) → edges_weight(ys) = e.weight + edges_weight(rest) {
+    match ys {
+        Nil => λ rest h => false_elim(h),
+        Cons(y, t) => λ rest => match rest {
+            Nil => λ h => match h {
+                Inl(hd) => subst(hd.left, subst(hd.right, refl)),
+                Inr(no) => false_elim(no),
+            },
+            Cons(r, rs) => λ h => match h {
+                Inl(hd) => subst(hd.left, subst(hd.right, refl)),
+                Inr(later) => {
+                    let ih = edges_weight_picks(e, t, rs, later.right);
+                    let w_eq: (y.weight = r.weight) = cong_fn(λ (x: UEdge) => x.weight, later.left);
+                    omega
+                },
+            },
+        },
+    }
+}
+
+theorem edges_weight_perm(xs: List<UEdge>):
+    (ys: List<UEdge>) → Perm(xs, ys) → edges_weight(xs) = edges_weight(ys) {
+    match xs {
+        Nil => λ ys => match ys {
+            Nil => λ _ => refl,
+            Cons(_, _) => λ p => false_elim(p),
+        },
+        Cons(e, t) => λ ys p => match p {
+            Exists(rest, hr) => {
+                let ih = edges_weight_perm(t, rest, hr.right);
+                let pk = edges_weight_picks(e, ys, rest, hr.left);
+                omega
+            },
+        },
+    }
+}
+
+// ===========================================================================
+// 2. Undirected graph reachability (`UStep`, `UReach`)
+
+fn UStep(F: List<UEdge>, a, b: Nat) → Type {
+    ∃ e: UEdge, Mem(e, F) ∧ ((e.u = a ∧ e.v = b) ∨ (e.v = a ∧ e.u = b))
+}
+
+fn UReach(F: List<UEdge>, a, b: Nat) → Type {
+    Star(UStep(F), a, b)
+}
+
+// Canonical introduction forms matching the inductive view of undirected paths.
+theorem URefl(F: List<UEdge>, a: Nat): UReach(F, a, a) {
+    Star::refl(UStep(F), a)
+}
+
+theorem UStepFwd(F: List<UEdge>, e: UEdge, b: Nat, m: Mem(e, F), rest: UReach(F, e.v, b)):
+    UReach(F, e.u, b) {
+    Star::cons(UStep(F), e.u, e.v, b, Exists(e, And(m, Inl(And(refl, refl)))), rest)
+}
+
+theorem UStepBwd(F: List<UEdge>, e: UEdge, b: Nat, m: Mem(e, F), rest: UReach(F, e.u, b)):
+    UReach(F, e.v, b) {
+    Star::cons(UStep(F), e.v, e.u, b, Exists(e, And(m, Inr(And(refl, refl)))), rest)
+}
+
+theorem ureach_refl(F: List<UEdge>, a: Nat): UReach(F, a, a) {
+    URefl(F, a)
+}
+
+theorem ureach_edge_fwd(F: List<UEdge>, e: UEdge, m: Mem(e, F)): UReach(F, e.u, e.v) {
+    UStepFwd(F, e, e.v, m, URefl(F, e.v))
+}
+
+theorem ureach_edge_bwd(F: List<UEdge>, e: UEdge, m: Mem(e, F)): UReach(F, e.v, e.u) {
+    UStepBwd(F, e, e.u, m, URefl(F, e.u))
+}
+
+theorem ustep_sym(F: List<UEdge>, a, b: Nat, s: UStep(F, a, b)): UStep(F, b, a) {
+    match s {
+        Exists(e, h) => Exists(e, And(h.left, match h.right {
+            Inl(p) => Inr(And(p.right, p.left)),
+            Inr(p) => Inl(And(p.right, p.left)),
+        })),
+    }
+}
+
+theorem ureach_n_sym(F: List<UEdge>, k: Nat):
+    (a, b: Nat) → StarN(UStep(F), k, a, b) → StarN(UStep(F), k, b, a) {
+    match k {
+        Zero => λ a b eq => sym(eq),
+        Succ(m) => λ a b run => match run {
+            Exists(mid, h) => StarN::snoc(UStep(F), m, b, mid, a,
+                ureach_n_sym(F, m, mid, b, h.right),
+                ustep_sym(F, a, mid, h.left)),
+        },
+    }
+}
+
+theorem ureach_sym(F: List<UEdge>, a, b: Nat, r: UReach(F, a, b)): UReach(F, b, a) {
+    Exists(r.witness, ureach_n_sym(F, r.witness, a, b, r.proof))
+}
+
+theorem ureach_trans(F: List<UEdge>, a, b, c: Nat,
+    r1: UReach(F, a, b), r2: UReach(F, b, c)): UReach(F, a, c) {
+    Star::trans(UStep(F), a, b, c, r1, r2)
+}
+
+theorem ustep_mono(F1, F2: List<UEdge>, sub: (e: UEdge) → Mem(e, F1) → Mem(e, F2),
+    a, b: Nat, s: UStep(F1, a, b)): UStep(F2, a, b) {
+    match s {
+        Exists(e, h) => Exists(e, And(sub(e, h.left), h.right)),
+    }
+}
+
+theorem ureach_mono(F1, F2: List<UEdge>, sub: (e: UEdge) → Mem(e, F1) → Mem(e, F2),
+    a, b: Nat, r: UReach(F1, a, b)): UReach(F2, a, b) {
+    Exists(r.witness, StarN::monotone(UStep(F1), UStep(F2),
+        λ x y s => ustep_mono(F1, F2, sub, x, y, s), r.witness, a, b, r.proof))
+}
+
+theorem ureach_perm(F1, F2: List<UEdge>, p: Perm(F1, F2), a, b: Nat):
+    UReach(F1, a, b) ↔ UReach(F2, a, b) {
+    Iff(
+        mp := λ r => ureach_mono(F1, F2, λ e m => F1.perm_mem(e, F2, p, m), a, b, r),
+        mpr := λ r => ureach_mono(F2, F1, λ e m => F2.perm_mem(e, F1, F1.perm_sym(F2, p), m), a, b, r),
+    )
+}
+
+theorem ureach_nil_iff(a, b: Nat): UReach(Nil<UEdge>, a, b) ↔ a = b {
+    Iff(
+        mp := λ r => match r {
+            Exists(k, run) => match k as λ n => StarN(UStep(Nil<UEdge>), n, a, b) → a = b {
+                Zero => λ eq => eq,
+                Succ(_) => λ s => match s {
+                    Exists(_, h) => match h.left {
+                        Exists(_, em) => false_elim(em.left),
+                    },
+                },
+            }(run),
+        },
+        mpr := λ eq => j(eq, λ x _ => UReach(Nil<UEdge>, a, x), URefl(Nil<UEdge>, a)),
+    )
+}
+
+// Key algebraic decomposition of adding a single edge `e` to `F`.
+theorem ureach_cons_mp_n(e: UEdge, F: List<UEdge>, k: Nat):
+    (a, b: Nat) → StarN(UStep(Cons(e, F)), k, a, b) →
+    UReach(F, a, b)
+    ∨ (UReach(F, a, e.u) ∧ UReach(F, e.v, b))
+    ∨ (UReach(F, a, e.v) ∧ UReach(F, e.u, b)) {
+    match k {
+        Zero => λ a b eq => Inl(j(eq, λ x _ => UReach(F, a, x), URefl(F, a))),
+        Succ(m) => λ a b run => match run {
+            Exists(mid, h) => {
+                let ih = ureach_cons_mp_n(e, F, m, mid, b, h.right);
+                match h.left {
+                    Exists(e1, em) => match em.left {
+                        Inl(e1_eq) => {
+                            // First step traverses `e` itself.
+                            let endpoints: ((e.u = a ∧ e.v = mid) ∨ (e.v = a ∧ e.u = mid)) =
+                                j(e1_eq, λ x _ => (x.u = a ∧ x.v = mid) ∨ (x.v = a ∧ x.u = mid), em.right);
+                            match endpoints {
+                                Inl(fwd) => {
+                                    // `a = e.u`, `mid = e.v`
+                                    let r_eu: UReach(F, a, e.u) = j(fwd.left, λ x _ => UReach(F, x, e.u), URefl(F, e.u));
+                                    match ih {
+                                        Inl(rmb) => Inr(Inl(And(r_eu, j(sym(fwd.right), λ x _ => UReach(F, x, b), rmb)))),
+                                        Inr(d) => match d {
+                                            Inl(p) => Inr(Inl(And(r_eu, p.right))),
+                                            Inr(p) => Inl(ureach_trans(F, a, e.u, b, r_eu, p.right)),
+                                        },
+                                    }
+                                },
+                                Inr(bwd) => {
+                                    // `a = e.v`, `mid = e.u`
+                                    let r_ev: UReach(F, a, e.v) = j(bwd.left, λ x _ => UReach(F, x, e.v), URefl(F, e.v));
+                                    match ih {
+                                        Inl(rmb) => Inr(Inr(And(r_ev, j(sym(bwd.right), λ x _ => UReach(F, x, b), rmb)))),
+                                        Inr(d) => match d {
+                                            Inl(p) => Inl(ureach_trans(F, a, e.v, b, r_ev, p.right)),
+                                            Inr(p) => Inr(Inr(And(r_ev, p.right))),
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                        Inr(in_F) => {
+                            // First step traverses an edge already in `F`.
+                            let step_F: UStep(F, a, mid) = Exists(e1, And(in_F, em.right));
+                            match ih {
+                                Inl(rmb) => Inl(Star::cons(UStep(F), a, mid, b, step_F, rmb)),
+                                Inr(d) => match d {
+                                    Inl(p) => Inr(Inl(And(Star::cons(UStep(F), a, mid, e.u, step_F, p.left), p.right))),
+                                    Inr(p) => Inr(Inr(And(Star::cons(UStep(F), a, mid, e.v, step_F, p.left), p.right))),
+                                },
+                            }
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem ureach_cons_iff(e: UEdge, F: List<UEdge>, a, b: Nat):
+    UReach(Cons(e, F), a, b) ↔
+        UReach(F, a, b)
+        ∨ (UReach(F, a, e.u) ∧ UReach(F, e.v, b))
+        ∨ (UReach(F, a, e.v) ∧ UReach(F, e.u, b)) {
+    let lift: ((x, y: Nat) → UReach(F, x, y) → UReach(Cons(e, F), x, y)) =
+        λ x y r => ureach_mono(F, Cons(e, F), λ z m => Inr(m), x, y, r);
+    Iff(
+        mp := λ r => ureach_cons_mp_n(e, F, r.witness, a, b, r.proof),
+        mpr := λ d => match d {
+            Inl(r) => lift(a, b, r),
+            Inr(d2) => match d2 {
+                Inl(p) => ureach_trans(Cons(e, F), a, e.u, b, lift(a, e.u, p.left),
+                    ureach_trans(Cons(e, F), e.u, e.v, b,
+                        ureach_edge_fwd(Cons(e, F), e, Inl(refl)),
+                        lift(e.v, b, p.right))),
+                Inr(p) => ureach_trans(Cons(e, F), a, e.v, b, lift(a, e.v, p.left),
+                    ureach_trans(Cons(e, F), e.v, e.u, b,
+                        ureach_edge_bwd(Cons(e, F), e, Inl(refl)),
+                        lift(e.u, b, p.right))),
+            },
+        },
+    )
+}
+
+// Replace a head edge by any connecting path in a larger edge set.
+theorem ureach_replace_head(e: UEdge, F1, F2: List<UEdge>,
+    sub: (x: UEdge) → Mem(x, F1) → Mem(x, F2),
+    bridge: UReach(F2, e.u, e.v),
+    a, b: Nat, r: UReach(Cons(e, F1), a, b)):
+    UReach(F2, a, b) {
+    match (ureach_cons_iff(e, F1, a, b)).mp(r) {
+        Inl(r0) => ureach_mono(F1, F2, sub, a, b, r0),
+        Inr(d) => match d {
+            Inl(p) => ureach_trans(F2, a, e.u, b,
+                ureach_mono(F1, F2, sub, a, e.u, p.left),
+                ureach_trans(F2, e.u, e.v, b, bridge, ureach_mono(F1, F2, sub, e.v, b, p.right))),
+            Inr(p) => ureach_trans(F2, a, e.v, b,
+                ureach_mono(F1, F2, sub, a, e.v, p.left),
+                ureach_trans(F2, e.v, e.u, b, ureach_sym(F2, e.u, e.v, bridge),
+                    ureach_mono(F1, F2, sub, e.u, b, p.right))),
+        },
+    }
+}
+
+// If every edge of `E` has its endpoints connected in `F`, then `E`-reachability implies `F`-reachability.
+theorem ureach_of_edges_n(E, F: List<UEdge>,
+    conn: (e: UEdge) → Mem(e, E) → UReach(F, e.u, e.v),
+    k: Nat):
+    (a, b: Nat) → StarN(UStep(E), k, a, b) → UReach(F, a, b) {
+    match k {
+        Zero => λ a b eq => j(eq, λ x _ => UReach(F, a, x), URefl(F, a)),
+        Succ(m) => λ a b run => match run {
+            Exists(mid, h) => {
+                let first: UReach(F, a, mid) = match h.left {
+                    Exists(e, em) => {
+                        let r_uv = conn(e, em.left);
+                        match em.right {
+                            Inl(fwd) => j(fwd.right, λ y _ => UReach(F, a, y),
+                                j(fwd.left, λ x _ => UReach(F, x, e.v), r_uv)),
+                            Inr(bwd) => j(bwd.right, λ y _ => UReach(F, a, y),
+                                j(bwd.left, λ x _ => UReach(F, x, e.u), ureach_sym(F, e.u, e.v, r_uv))),
+                        }
+                    },
+                };
+                ureach_trans(F, a, mid, b, first, ureach_of_edges_n(E, F, conn, m, mid, b, h.right))
+            },
+        },
+    }
+}
+
+theorem ureach_of_edges(E, F: List<UEdge>,
+    conn: (e: UEdge) → Mem(e, E) → UReach(F, e.u, e.v),
+    a, b: Nat, r: UReach(E, a, b)): UReach(F, a, b) {
+    ureach_of_edges_n(E, F, conn, r.witness, a, b, r.proof)
+}
+
+// ===========================================================================
+// 3. Forests (`IsForest`), permutation invariance, spanning, and tree-edge swap
+
+fn IsForest(F: List<UEdge>) → Type {
+    match F {
+        Nil => True,
+        Cons(e, rest) => ¬UReach(rest, e.u, e.v) ∧ IsForest(rest),
+    }
+}
+
+fn Spans(E, F: List<UEdge>) → Type {
+    ((e: UEdge) → Mem(e, F) → Mem(e, E))
+    ∧ ((a, b: Nat) → (UReach(E, a, b) ↔ UReach(F, a, b)))
+}
+
+theorem is_forest_swap(e1, e2: UEdge, R: List<UEdge>,
+    hf: IsForest(Cons(e1, Cons(e2, R)))):
+    IsForest(Cons(e2, Cons(e1, R))) {
+    let h1: ¬UReach(Cons(e2, R), e1.u, e1.v) = hf.left;
+    let h2: ¬UReach(R, e2.u, e2.v) = hf.right.left;
+    let hr: IsForest(R) = hf.right.right;
+    let no1: ¬UReach(R, e1.u, e1.v) = λ r => h1(ureach_mono(R, Cons(e2, R), λ x m => Inr(m), e1.u, e1.v, r));
+    let no2: ¬UReach(Cons(e1, R), e2.u, e2.v) = λ r =>
+        match (ureach_cons_iff(e1, R, e2.u, e2.v)).mp(r) {
+            Inl(r0) => h2(r0),
+            Inr(d) => match d {
+                Inl(p) => h1((ureach_cons_iff(e2, R, e1.u, e1.v)).mpr(
+                    Inr(Inl(And(ureach_sym(R, e2.u, e1.u, p.left), ureach_sym(R, e1.v, e2.v, p.right)))))),
+                Inr(p) => h1((ureach_cons_iff(e2, R, e1.u, e1.v)).mpr(
+                    Inr(Inr(And(p.right, p.left))))),
+            },
+        };
+    And(no2, And(no1, hr))
+}
+
+// Removing any edge from a forest leaves a forest whose endpoints are disconnected.
+theorem is_forest_picks(e: UEdge, F: List<UEdge>):
+    (rest: List<UEdge>) → Picks(e, F, rest) → (IsForest(F) ↔ (¬UReach(rest, e.u, e.v) ∧ IsForest(rest))) {
+    match F {
+        Nil => λ rest pk => false_elim(pk),
+        Cons(y, t) => λ rest => match rest {
+            Nil => λ pk => match pk {
+                Inl(hd) => subst(hd.left, subst(hd.right, iff_refl())),
+                Inr(no) => false_elim(no),
+            },
+            Cons(r, rs) => λ pk => match pk {
+                Inl(hd) => subst(hd.left, subst(hd.right, iff_refl())),
+                Inr(later) => {
+                    let ih = is_forest_picks(e, t, rs, later.right);
+                    let p_et: Perm(Cons(e, rs), t) = t.perm_of_picks(e, rs, later.right);
+                    let reach_eq = ureach_perm(Cons(e, rs), t, p_et, y.u, y.v);
+                    Iff(
+                        mp := λ hf => {
+                            let step1: IsForest(Cons(y, Cons(e, rs))) =
+                                And(λ r0 => hf.left(reach_eq.mp(r0)), ih.mp(hf.right));
+                            let step2: IsForest(Cons(e, Cons(y, rs))) = is_forest_swap(y, e, rs, step1);
+                            rewrite(sym(later.left), step2)
+                        },
+                        mpr := λ hf => {
+                            let step1: IsForest(Cons(e, Cons(y, rs))) = rewrite(later.left, hf);
+                            let step2: IsForest(Cons(y, Cons(e, rs))) = is_forest_swap(e, y, rs, step1);
+                            And(λ r0 => step2.left(reach_eq.mpr(r0)), ih.mpr(step2.right))
+                        },
+                    )
+                },
+            },
+        },
+    }
+}
+
+theorem is_forest_perm(F1: List<UEdge>):
+    (F2: List<UEdge>) → Perm(F1, F2) → IsForest(F1) → IsForest(F2) {
+    match F1 {
+        Nil => λ F2 => match F2 {
+            Nil => λ _ _ => trivial,
+            Cons(_, _) => λ p _ => false_elim(p),
+        },
+        Cons(e, t) => λ F2 p hf => match p {
+            Exists(rest, hr) => {
+                let ih = is_forest_perm(t, rest, hr.right, hf.right);
+                let reach_eq = ureach_perm(t, rest, hr.right, e.u, e.v);
+                let no_e: ¬UReach(rest, e.u, e.v) = λ r => hf.left(reach_eq.mpr(r));
+                (is_forest_picks(e, F2, rest, hr.left)).mpr(And(no_e, ih))
+            },
+        },
+    }
+}
+
+// Matroid / tree-edge swap: replacing `e'` in forest `T` with `e` preserves
+// BOTH acyclicity and all connectivity whenever `Cons(e, T0)` reconnects `e'`.
+theorem tree_edge_swap_forest(e, e2: UEdge, T, T0: List<UEdge>,
+    hf: IsForest(T), pk: Picks(e2, T, T0), reconn: UReach(Cons(e, T0), e2.u, e2.v)):
+    IsForest(Cons(e, T0)) {
+    let parts = (is_forest_picks(e2, T, T0, pk)).mp(hf);
+    let no_e: ¬UReach(T0, e.u, e.v) = λ r_e =>
+        parts.left(ureach_replace_head(e, T0, T0, λ _ m => m, r_e, e2.u, e2.v, reconn));
+    And(no_e, parts.right)
+}
+
+theorem tree_edge_swap_reach(e, e2: UEdge, T, T0: List<UEdge>,
+    pk: Picks(e2, T, T0), reconn: UReach(Cons(e, T0), e2.u, e2.v),
+    a, b: Nat, r: UReach(T, a, b)):
+    UReach(Cons(e, T0), a, b) {
+    let r2: UReach(Cons(e2, T0), a, b) = (ureach_perm(Cons(e2, T0), T, T.perm_of_picks(e2, T0, pk), a, b)).mpr(r);
+    ureach_replace_head(e2, T0, Cons(e, T0), λ _ m => Inr(m), reconn, a, b, r2)
+}
+
+// ===========================================================================
+// 4. Constructive Cut-Exchange Lemma on Forests (`forest_cut_exchange`)
+
+record CutExchangeRes(C: Nat → Bool, T: List<UEdge>, a, b: Nat) {
+    edge: UEdge,
+    rest: List<UEdge>,
+    picks: Picks(edge, T, rest),
+    crosses: C(edge.u) ≠ C(edge.v),
+    reconnects: UReach(Cons(UEdge(a, b, 0), rest), edge.u, edge.v),
+}
+
+// Helper: if `e*` was removed from forest `R` to get `R0` and virtual edge `(x, y)`
+// reconnects `e*`, then both endpoints of `e*` lie in `x`'s component in `R`
+// whenever `UReach(R, x, y)` holds.
+theorem cut_edge_in_component(e_star: UEdge, R, R0: List<UEdge>, x, y: Nat,
+    hf_R: IsForest(R), pk: Picks(e_star, R, R0),
+    r_xy: UReach(R, x, y),
+    reconn: UReach(Cons(UEdge(x, y, 0), R0), e_star.u, e_star.v)):
+    UReach(R, y, e_star.u) ∧ UReach(R, y, e_star.v) {
+    let disc: ¬UReach(R0, e_star.u, e_star.v) = ((is_forest_picks(e_star, R, R0, pk)).mp(hf_R)).left;
+    let lift: ((p, q: Nat) → UReach(R0, p, q) → UReach(R, p, q)) =
+        λ p q r => ureach_mono(R0, R, λ z m => R.picks_mem_rest(e_star, z, R0, pk, m), p, q, r);
+    match (ureach_cons_iff(UEdge(x, y, 0), R0, e_star.u, e_star.v)).mp(reconn) {
+        Inl(r0) => false_elim(disc(r0)),
+        Inr(d) => match d {
+            Inl(p) => And(
+                ureach_trans(R, y, x, e_star.u, ureach_sym(R, x, y, r_xy), ureach_sym(R, e_star.u, x, lift(e_star.u, x, p.left))),
+                lift(y, e_star.v, p.right),
+            ),
+            Inr(p) => And(
+                ureach_sym(R, e_star.u, y, lift(e_star.u, y, p.left)),
+                ureach_trans(R, y, x, e_star.v, ureach_sym(R, x, y, r_xy), lift(x, e_star.v, p.right)),
+            ),
+        },
+    }
+}
+
+// Helper: an edge `e*` in `x`'s component of `R` cannot disrupt any path in a disjoint component `z -> w`.
+theorem path_avoids_other_component(e_star: UEdge, R, R0: List<UEdge>, y, z, w: Nat,
+    pk: Picks(e_star, R, R0),
+    disjoint: ¬UReach(R, y, z),
+    in_y_u: UReach(R, y, e_star.u),
+    in_y_v: UReach(R, y, e_star.v),
+    r_zw: UReach(R, z, w)):
+    UReach(R0, z, w) {
+    let r_c: UReach(Cons(e_star, R0), z, w) =
+        (ureach_perm(Cons(e_star, R0), R, R.perm_of_picks(e_star, R0, pk), z, w)).mpr(r_zw);
+    let lift: ((p, q: Nat) → UReach(R0, p, q) → UReach(R, p, q)) =
+        λ p q r => ureach_mono(R0, R, λ u m => R.picks_mem_rest(e_star, u, R0, pk, m), p, q, r);
+    match (ureach_cons_iff(e_star, R0, z, w)).mp(r_c) {
+        Inl(r0) => r0,
+        Inr(d) => match d {
+            Inl(p) => false_elim(disjoint(ureach_trans(R, y, e_star.u, z, in_y_u, ureach_sym(R, z, e_star.u, lift(z, e_star.u, p.left))))),
+            Inr(p) => false_elim(disjoint(ureach_trans(R, y, e_star.v, z, in_y_v, ureach_sym(R, z, e_star.v, lift(z, e_star.v, p.left))))),
+        },
+    }
+}
+
+// Unified oriented case for `T = Cons(h, R)` when `a -> x` and `y -> b` in `R` and `h` joins `{x, y}`.
+theorem forest_cut_exchange_oriented(C: Nat → Bool, h: UEdge, R: List<UEdge>,
+    a, b, x, y: Nat,
+    hf_R: IsForest(R),
+    disc_xy: ¬UReach(R, x, y),
+    h_is_xy: (h.u = x ∧ h.v = y) ∨ (h.v = x ∧ h.u = y),
+    ca: C(a) = True, cb: C(b) = False,
+    r_ax: UReach(R, a, x), r_yb: UReach(R, y, b),
+    ih: (p, q: Nat) → C(p) = True → C(q) = False → UReach(R, p, q) → CutExchangeRes(C, R, p, q)):
+    CutExchangeRes(C, Cons(h, R), a, b) {
+    let h_reach: ((F: List<UEdge>) → UReach(Cons(h, F), x, y)) = λ F => match h_is_xy {
+        Inl(p) => j(p.right, λ v _ => UReach(Cons(h, F), x, v),
+            j(p.left, λ u _ => UReach(Cons(h, F), u, h.v), ureach_edge_fwd(Cons(h, F), h, Inl(refl)))),
+        Inr(p) => j(p.right, λ v _ => UReach(Cons(h, F), x, v),
+            j(p.left, λ u _ => UReach(Cons(h, F), u, h.u), ureach_edge_bwd(Cons(h, F), h, Inl(refl)))),
+    };
+    match cx: C(x) {
+        False => {
+            // Cut edge lies inside `R` on the `a -> x` side.
+            let sub = ih(a, x, ca, cx, r_ax);
+            let comp = cut_edge_in_component(sub.edge, R, sub.rest, a, x, hf_R, sub.picks, r_ax, sub.reconnects);
+            let r_yb0: UReach(sub.rest, y, b) =
+                path_avoids_other_component(sub.edge, R, sub.rest, x, y, b, sub.picks, disc_xy, comp.left, comp.right, r_yb);
+            let F2 = Cons(UEdge(a, b, 0), Cons(h, sub.rest));
+            let lift0: ((p, q: Nat) → UReach(sub.rest, p, q) → UReach(F2, p, q)) =
+                λ p q r => ureach_mono(sub.rest, F2, λ z m => Inr(Inr(m)), p, q, r);
+            let ab_step: UReach(F2, a, b) = ureach_edge_fwd(F2, UEdge(a, b, 0), Inl(refl));
+            let yx_step: UReach(F2, y, x) = ureach_sym(F2, x, y,
+                ureach_mono(Cons(h, sub.rest), F2, λ z m => Inr(m), x, y, h_reach(sub.rest)));
+            let bridge: UReach(F2, a, x) =
+                ureach_trans(F2, a, b, x, ab_step,
+                    ureach_trans(F2, b, y, x, ureach_sym(F2, y, b, lift0(y, b, r_yb0)), yx_step));
+            let reconn: UReach(F2, sub.edge.u, sub.edge.v) =
+                ureach_replace_head(UEdge(a, x, 0), sub.rest, F2, λ z m => Inr(Inr(m)),
+                    bridge, sub.edge.u, sub.edge.v, sub.reconnects);
+            CutExchangeRes(
+                edge := sub.edge,
+                rest := Cons(h, sub.rest),
+                picks := R.picks_later(sub.edge, h, sub.rest, sub.picks),
+                crosses := sub.crosses,
+                reconnects := reconn,
+            )
+        },
+        True => match cy: C(y) {
+            False => {
+                // `h` itself crosses the cut!
+                let crosses_h: (C(h.u) ≠ C(h.v)) = λ eq => match h_is_xy {
+                    Inl(p) => {
+                        let c1: (C(x) = C(y)) = j(p.right, λ v _ => C(x) = C(v), j(p.left, λ u _ => C(u) = C(h.v), eq));
+                        absurd(trans(sym(cx), trans(c1, cy)))
+                    },
+                    Inr(p) => {
+                        let c1: (C(x) = C(y)) = j(p.right, λ u _ => C(x) = C(u), j(p.left, λ v _ => C(v) = C(h.u), sym(eq)));
+                        absurd(trans(sym(cx), trans(c1, cy)))
+                    },
+                };
+                let F2 = Cons(UEdge(a, b, 0), R);
+                let liftR: ((p, q: Nat) → UReach(R, p, q) → UReach(F2, p, q)) =
+                    λ p q r => ureach_mono(R, F2, λ z m => Inr(m), p, q, r);
+                let r_xy_F2: UReach(F2, x, y) =
+                    ureach_trans(F2, x, a, y, ureach_sym(F2, a, x, liftR(a, x, r_ax)),
+                        ureach_trans(F2, a, b, y, ureach_edge_fwd(F2, UEdge(a, b, 0), Inl(refl)),
+                            ureach_sym(F2, y, b, liftR(y, b, r_yb))));
+                let reconn_h: UReach(F2, h.u, h.v) = match h_is_xy {
+                    Inl(p) => j(sym(p.right), λ v _ => UReach(F2, h.u, v), j(sym(p.left), λ u _ => UReach(F2, u, y), r_xy_F2)),
+                    Inr(p) => j(sym(p.right), λ u _ => UReach(F2, u, h.v), j(sym(p.left), λ v _ => UReach(F2, y, v), ureach_sym(F2, x, y, r_xy_F2))),
+                };
+                CutExchangeRes(
+                    edge := h,
+                    rest := R,
+                    picks := R.picks_head(h),
+                    crosses := crosses_h,
+                    reconnects := reconn_h,
+                )
+            },
+            True => {
+                // Cut edge lies inside `R` on the `y -> b` side.
+                let sub = ih(y, b, cy, cb, r_yb);
+                let r_by: UReach(R, b, y) = ureach_sym(R, y, b, r_yb);
+                let reconn_swapped: UReach(Cons(UEdge(b, y, 0), sub.rest), sub.edge.u, sub.edge.v) =
+                    ureach_replace_head(UEdge(y, b, 0), sub.rest, Cons(UEdge(b, y, 0), sub.rest),
+                        λ z m => Inr(m),
+                        ureach_edge_bwd(Cons(UEdge(b, y, 0), sub.rest), UEdge(b, y, 0), Inl(refl)),
+                        sub.edge.u, sub.edge.v, sub.reconnects);
+                let comp = cut_edge_in_component(sub.edge, R, sub.rest, b, y, hf_R, sub.picks, r_by, reconn_swapped);
+                let disc_yx: ¬UReach(R, y, x) = λ r => disc_xy(ureach_sym(R, y, x, r));
+                let r_xa0: UReach(sub.rest, x, a) =
+                    path_avoids_other_component(sub.edge, R, sub.rest, y, x, a, sub.picks, disc_yx, comp.left, comp.right,
+                        ureach_sym(R, a, x, r_ax));
+                let F2 = Cons(UEdge(a, b, 0), Cons(h, sub.rest));
+                let lift0: ((p, q: Nat) → UReach(sub.rest, p, q) → UReach(F2, p, q)) =
+                    λ p q r => ureach_mono(sub.rest, F2, λ z m => Inr(Inr(m)), p, q, r);
+                let yx_step: UReach(F2, y, x) = ureach_sym(F2, x, y,
+                    ureach_mono(Cons(h, sub.rest), F2, λ z m => Inr(m), x, y, h_reach(sub.rest)));
+                let ab_step: UReach(F2, a, b) = ureach_edge_fwd(F2, UEdge(a, b, 0), Inl(refl));
+                let bridge: UReach(F2, y, b) =
+                    ureach_trans(F2, y, x, b, yx_step,
+                        ureach_trans(F2, x, a, b, lift0(x, a, r_xa0), ab_step));
+                let reconn: UReach(F2, sub.edge.u, sub.edge.v) =
+                    ureach_replace_head(UEdge(y, b, 0), sub.rest, F2, λ z m => Inr(Inr(m)),
+                        bridge, sub.edge.u, sub.edge.v, sub.reconnects);
+                CutExchangeRes(
+                    edge := sub.edge,
+                    rest := Cons(h, sub.rest),
+                    picks := R.picks_later(sub.edge, h, sub.rest, sub.picks),
+                    crosses := sub.crosses,
+                    reconnects := reconn,
+                )
+            },
+        },
+    }
+}
+
+// Main constructive cut-exchange theorem: any path in a forest `T` from a True vertex
+// `a` to a False vertex `b` yields an edge `e'` of `T` crossing the cut whose removal
+// is reconnected by `(a, b)`.
+theorem forest_cut_exchange(C: Nat → Bool, T: List<UEdge>):
+    IsForest(T) → (a, b: Nat) → C(a) = True → C(b) = False → UReach(T, a, b) →
+    CutExchangeRes(C, T, a, b) {
+    match T {
+        Nil => λ _ a b ca cb r => {
+            let eq: (a = b) = (ureach_nil_iff(a, b)).mp(r);
+            absurd(trans(sym(ca), trans(cong_fn(C, eq), cb)))
+        },
+        Cons(h, R) => λ hf a b ca cb r => {
+            let ih = forest_cut_exchange(C, R, hf.right);
+            match (ureach_cons_iff(h, R, a, b)).mp(r) {
+                Inl(r_R) => {
+                    let sub = ih(a, b, ca, cb, r_R);
+                    let F2 = Cons(UEdge(a, b, 0), Cons(h, sub.rest));
+                    CutExchangeRes(
+                        edge := sub.edge,
+                        rest := Cons(h, sub.rest),
+                        picks := R.picks_later(sub.edge, h, sub.rest, sub.picks),
+                        crosses := sub.crosses,
+                        reconnects := ureach_mono(Cons(UEdge(a, b, 0), sub.rest), F2,
+                            λ z m => match m { Inl(e) => Inl(e), Inr(m0) => Inr(Inr(m0)) },
+                            sub.edge.u, sub.edge.v, sub.reconnects),
+                    )
+                },
+                Inr(d) => match d {
+                    Inl(p) => forest_cut_exchange_oriented(C, h, R, a, b, h.u, h.v,
+                        hf.right, hf.left, Inl(And(refl, refl)), ca, cb, p.left, p.right, ih),
+                    Inr(p) => forest_cut_exchange_oriented(C, h, R, a, b, h.v, h.u,
+                        hf.right, λ r0 => hf.left(ureach_sym(R, h.v, h.u, r0)),
+                        Inr(And(refl, refl)), ca, cb, p.left, p.right, ih),
+                },
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 5. Multiset inclusion (`SubBag`) for the Kruskal optimality invariant
+
+fn SubBag<A>(xs, ys: List<A>) → Type {
+    match xs {
+        Nil => True,
+        Cons(x, rest) => ∃ ys0: List<A>, Picks(x, ys, ys0) ∧ SubBag(rest, ys0),
+    }
+}
+
+theorem subbag_weight_le(xs: List<UEdge>):
+    (ys: List<UEdge>) → SubBag(xs, ys) → edges_weight(xs) <= edges_weight(ys) {
+    match xs {
+        Nil => λ ys _ => Nat::nonneg(edges_weight(ys)),
+        Cons(e, rest) => λ ys sb => match sb {
+            Exists(ys0, h) => {
+                let ih = subbag_weight_le(rest, ys0, h.right);
+                let w_eq = edges_weight_picks(e, ys, ys0, h.left);
+                omega
+            },
+        },
+    }
+}
+
+// Removing two distinct elements from the same list commutes.
+theorem picks_commute<A>(x, y: A, ne: y ≠ x, ys: List<A>):
+    (r1, r2: List<A>) → Picks(x, ys, r1) → Picks(y, ys, r2) →
+    ∃ w: List<A>, Picks(x, r2, w) ∧ Picks(y, r1, w) {
+    match ys {
+        Nil => λ _ _ p1 _ => false_elim(p1),
+        Cons(h, t) => λ r1 r2 => match r1 {
+            Nil => match r2 {
+                Nil => λ p1 p2 => match p1 {
+                    Inl(hd1) => match p2 {
+                        Inl(hd2) => false_elim(ne(trans(hd2.left, sym(hd1.left)))),
+                        Inr(no) => false_elim(no),
+                    },
+                    Inr(no) => false_elim(no),
+                },
+                Cons(_, rs2) => λ p1 p2 => match p1 {
+                    Inl(hd1) => match p2 {
+                        Inl(hd2) => false_elim(ne(trans(hd2.left, sym(hd1.left)))),
+                        Inr(lat2) => Exists(rs2, And(
+                            Inl(And(trans(hd1.left, lat2.left), refl)),
+                            rewrite(sym(hd1.right), lat2.right))),
+                    },
+                    Inr(no) => false_elim(no),
+                },
+            },
+            Cons(_, rs1) => match r2 {
+                Nil => λ p1 p2 => match p1 {
+                    Inl(hd1) => match p2 {
+                        Inl(hd2) => false_elim(ne(trans(hd2.left, sym(hd1.left)))),
+                        Inr(no) => false_elim(no),
+                    },
+                    Inr(lat1) => match p2 {
+                        Inl(hd2) => Exists(rs1, And(
+                            rewrite(sym(hd2.right), lat1.right),
+                            Inl(And(trans(hd2.left, lat1.left), refl)))),
+                        Inr(no) => false_elim(no),
+                    },
+                },
+                Cons(_, rs2) => λ p1 p2 => match p1 {
+                    Inl(hd1) => match p2 {
+                        Inl(hd2) => false_elim(ne(trans(hd2.left, sym(hd1.left)))),
+                        Inr(lat2) => Exists(rs2, And(
+                            Inl(And(trans(hd1.left, lat2.left), refl)),
+                            rewrite(sym(hd1.right), lat2.right))),
+                    },
+                    Inr(lat1) => match p2 {
+                        Inl(hd2) => Exists(rs1, And(
+                            rewrite(sym(hd2.right), lat1.right),
+                            Inl(And(trans(hd2.left, lat1.left), refl)))),
+                        Inr(lat2) => match picks_commute(x, y, ne, t, rs1, rs2, lat1.right, lat2.right) {
+                            Exists(w0, hw) => Exists(Cons(h, w0), And(
+                                Inr(And(sym(lat2.left), hw.left)),
+                                Inr(And(sym(lat1.left), hw.right)))),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem subbag_pick_disjoint<A>(xs: List<A>, e: A):
+    (ys, ys0: List<A>) → SubBag(xs, ys) → Picks(e, ys, ys0) → ¬Mem(e, xs) → SubBag(xs, ys0) {
+    match xs {
+        Nil => λ _ _ _ _ _ => trivial,
+        Cons(x, rest) => λ ys ys0 sb pk not_in => match sb {
+            Exists(ys1, h) => {
+                let ne: (e ≠ x) = λ eq => not_in(Inl(eq));
+                let not_rest: ¬Mem(e, rest) = λ m => not_in(Inr(m));
+                match picks_commute(x, e, ne, ys, ys1, ys0, h.left, pk) {
+                    Exists(w, hw) => Exists(w, And(hw.left,
+                        subbag_pick_disjoint(rest, e, ys1, w, h.right, hw.right, not_rest))),
+                }
+            },
+        },
+    }
+}
+
+// ===========================================================================
+// 6. Authentic Kruskal Algorithm (`UnionFind` + `List::insertion_sort`)
+
+fn kruskal_step(e: UEdge, uf: UnionFind, chosen: List<UEdge>) → Pair<List<UEdge>, UnionFind> {
+    match Nat::le_dec(e.u + 1, uf.len()) {
+        Inr(_) => Pair(chosen, uf),
+        Inl(hu) => match Nat::le_dec(e.v + 1, uf.len()) {
+            Inr(_) => Pair(chosen, uf),
+            Inl(hv) => match uf.connected(e.u, e.v, ha := squash(hu), hb := squash(hv)) {
+                True => Pair(chosen, uf),
+                False => Pair(Cons(e, chosen), uf.union(e.u, e.v, ha := squash(hu), hb := squash(hv))),
+            },
+        },
+    }
+}
+
+fn kruskal_scan(remaining: List<UEdge>, uf: UnionFind, chosen: List<UEdge>) → Pair<List<UEdge>, UnionFind> {
+    match remaining {
+        Nil => Pair(chosen, uf),
+        Cons(e, rest) => {
+            let next = kruskal_step(e, uf, chosen);
+            kruskal_scan(rest, next.snd, next.fst)
+        },
+    }
+}
+
+fn kruskal_with_uf(n: Nat, edges: List<UEdge>) → Pair<List<UEdge>, UnionFind> {
+    kruskal_scan(edges.insertion_sort(UEdge::Le), UnionFind::new(n), Nil)
+}
+
+fn kruskal(n: Nat, edges: List<UEdge>) → List<UEdge> {
+    kruskal_with_uf(n, edges).fst
+}
+
+// ===========================================================================
+// 7. Scan Invariant & Theorems 1–3 (Sublist, Forest, Spanning, Component Count)
+
+record ScanInv(n: Nat, all_edges, processed: List<UEdge>, uf: UnionFind, chosen: List<UEdge>) {
+    uf_len: uf.len() = n,
+    sub: (e: UEdge) → Mem(e, chosen) → Mem(e, all_edges),
+    chosen_valid: EdgesValid(n, chosen),
+    forest: IsForest(chosen),
+    bridge: (a, b: Nat) → a < n → b < n → (uf.Equiv(a, b) ↔ UReach(chosen, a, b)),
+    processed_conn: (e: UEdge) → Mem(e, processed) → UEdge::Valid(n, e) → UReach(chosen, e.u, e.v),
+    comp_eq: chosen.len() + uf.components() = n,
+}
+
+theorem scan_inv_init(n: Nat, all_edges: List<UEdge>):
+    ScanInv(n, all_edges, Nil, UnionFind::new(n), Nil) {
+    ScanInv(
+        uf_len := refl,
+        sub := λ _ m => false_elim(m),
+        chosen_valid := λ _ m => false_elim(m),
+        forest := trivial,
+        bridge := λ a b ha hb => iff_trans(UnionFind::new_equiv_iff(n, a, b, ha, hb), iff_sym(ureach_nil_iff(a, b))),
+        processed_conn := λ _ m _ => false_elim(m),
+        comp_eq := n.add_left_zero(),
+    )
+}
+
+theorem kruskal_step_inv(n: Nat, all_edges, processed: List<UEdge>, e: UEdge,
+    in_all: Mem(e, all_edges), uf: UnionFind, chosen: List<UEdge>,
+    inv: ScanInv(n, all_edges, processed, uf, chosen)):
+    ScanInv(n, all_edges, Cons(e, processed), kruskal_step(e, uf, chosen).snd, kruskal_step(e, uf, chosen).fst) {
+    match du: Nat::le_dec(e.u + 1, uf.len()) {
+        Inr(no_u) => ScanInv(
+            uf_len := inv.uf_len,
+            sub := inv.sub,
+            chosen_valid := inv.chosen_valid,
+            forest := inv.forest,
+            bridge := inv.bridge,
+            processed_conn := λ x m vx => match m {
+                Inl(eq) => false_elim(no_u(j(sym(inv.uf_len), λ l _ => e.u < l, j(eq, λ z _ => z.u < n, vx.left)))),
+                Inr(mp) => inv.processed_conn(x, mp, vx),
+            },
+            comp_eq := inv.comp_eq,
+        ),
+        Inl(hu) => match dv: Nat::le_dec(e.v + 1, uf.len()) {
+            Inr(no_v) => ScanInv(
+                uf_len := inv.uf_len,
+                sub := inv.sub,
+                chosen_valid := inv.chosen_valid,
+                forest := inv.forest,
+                bridge := inv.bridge,
+                processed_conn := λ x m vx => match m {
+                    Inl(eq) => false_elim(no_v(j(sym(inv.uf_len), λ l _ => e.v < l, j(eq, λ z _ => z.v < n, vx.right)))),
+                    Inr(mp) => inv.processed_conn(x, mp, vx),
+                },
+                comp_eq := inv.comp_eq,
+            ),
+            Inl(hv) => {
+                let eu_lt_n: (e.u < n) = j(inv.uf_len, λ l _ => e.u < l, hu);
+                let ev_lt_n: (e.v < n) = j(inv.uf_len, λ l _ => e.v < l, hv);
+                let refl_conn = UnionFind::connected_reflects(uf, e.u, e.v, squash(hu), squash(hv));
+                match hc: uf.connected(e.u, e.v, ha := squash(hu), hb := squash(hv)) {
+                    True => {
+                        let r_e: UReach(chosen, e.u, e.v) = (inv.bridge(e.u, e.v, eu_lt_n, ev_lt_n)).mp(refl_conn.left(hc));
+                        ScanInv(
+                            uf_len := inv.uf_len,
+                            sub := inv.sub,
+                            chosen_valid := inv.chosen_valid,
+                            forest := inv.forest,
+                            bridge := inv.bridge,
+                            processed_conn := λ x m vx => match m {
+                                Inl(eq) => j(sym(eq), λ z _ => UReach(chosen, z.u, z.v), r_e),
+                                Inr(mp) => inv.processed_conn(x, mp, vx),
+                            },
+                            comp_eq := inv.comp_eq,
+                        )
+                    },
+                    False => {
+                        let not_eqv: ¬uf.Equiv(e.u, e.v) = refl_conn.right(hc);
+                        let not_reach: ¬UReach(chosen, e.u, e.v) =
+                            λ r => not_eqv((inv.bridge(e.u, e.v, eu_lt_n, ev_lt_n)).mpr(r));
+                        let uf2 = uf.union(e.u, e.v, ha := squash(hu), hb := squash(hv));
+                        let c_drop: (uf2.components() + 1 = uf.components()) =
+                            UnionFind::union_components_diff(uf, e.u, e.v, squash(hu), squash(hv), not_eqv);
+                        let bridge2: ((a, b: Nat) → a < n → b < n → (uf2.Equiv(a, b) ↔ UReach(Cons(e, chosen), a, b))) =
+                            λ a b ha hb => {
+                                let u_iff = UnionFind::union_equiv_iff(uf, e.u, e.v, squash(hu), squash(hv), a, b);
+                                let r_iff = ureach_cons_iff(e, chosen, a, b);
+                                let b_ab = inv.bridge(a, b, ha, hb);
+                                let b_au = inv.bridge(a, e.u, ha, eu_lt_n);
+                                let b_av = inv.bridge(a, e.v, ha, ev_lt_n);
+                                let b_bu = inv.bridge(b, e.u, hb, eu_lt_n);
+                                let b_bv = inv.bridge(b, e.v, hb, ev_lt_n);
+                                Iff(
+                                    mp := λ eqv2 => r_iff.mpr(match u_iff.mp(eqv2) {
+                                        Inl(h0) => Inl(b_ab.mp(h0)),
+                                        Inr(d) => match d {
+                                            Inl(p) => Inr(Inl(And(b_au.mp(p.left), ureach_sym(chosen, b, e.v, b_bv.mp(p.right))))),
+                                            Inr(p) => Inr(Inr(And(b_av.mp(p.left), ureach_sym(chosen, b, e.u, b_bu.mp(p.right))))),
+                                        },
+                                    }),
+                                    mpr := λ r2 => u_iff.mpr(match r_iff.mp(r2) {
+                                        Inl(r0) => Inl(b_ab.mpr(r0)),
+                                        Inr(d) => match d {
+                                            Inl(p) => Inr(Inl(And(b_au.mpr(p.left), b_bv.mpr(ureach_sym(chosen, e.v, b, p.right))))),
+                                            Inr(p) => Inr(Inr(And(b_av.mpr(p.left), b_bu.mpr(ureach_sym(chosen, e.u, b, p.right))))),
+                                        },
+                                    }),
+                                )
+                            };
+                        let _ce = inv.comp_eq;
+                        let comp_eq2: ((chosen.len() + 1) + uf2.components() = n) = { omega };
+                        ScanInv(
+                            uf_len := inv.uf_len,
+                            sub := λ x m => match m { Inl(eq) => j(sym(eq), λ z _ => Mem(z, all_edges), in_all), Inr(mc) => inv.sub(x, mc) },
+                            chosen_valid := λ x m => match m { Inl(eq) => j(sym(eq), λ z _ => UEdge::Valid(n, z), And(eu_lt_n, ev_lt_n)), Inr(mc) => inv.chosen_valid(x, mc) },
+                            forest := And(not_reach, inv.forest),
+                            bridge := bridge2,
+                            processed_conn := λ x m vx => match m {
+                                Inl(eq) => j(sym(eq), λ z _ => UReach(Cons(e, chosen), z.u, z.v), ureach_edge_fwd(Cons(e, chosen), e, Inl(refl))),
+                                Inr(mp) => ureach_mono(chosen, Cons(e, chosen), λ z mz => Inr(mz), x.u, x.v, inv.processed_conn(x, mp, vx)),
+                            },
+                            comp_eq := comp_eq2,
+                        )
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem kruskal_scan_inv(n: Nat, all_edges, remaining: List<UEdge>):
+    (processed: List<UEdge>) → (uf: UnionFind) → (chosen: List<UEdge>) →
+    ((e: UEdge) → Mem(e, remaining) → Mem(e, all_edges)) →
+    ScanInv(n, all_edges, processed, uf, chosen) →
+    ∃ all_proc: List<UEdge>,
+        ((e: UEdge) → (Mem(e, processed) ∨ Mem(e, remaining)) → Mem(e, all_proc))
+        ∧ ScanInv(n, all_edges, all_proc, kruskal_scan(remaining, uf, chosen).snd, kruskal_scan(remaining, uf, chosen).fst) {
+    match remaining {
+        Nil => λ processed uf chosen _ inv => Exists(processed, And(
+            λ e d => match d { Inl(mp) => mp, Inr(m0) => false_elim(m0) },
+            inv)),
+        Cons(e, rest) => λ processed uf chosen rem_sub inv => {
+            let next = kruskal_step(e, uf, chosen);
+            let inv1 = kruskal_step_inv(n, all_edges, processed, e, rem_sub(e, Inl(refl)), uf, chosen, inv);
+            let sub = kruskal_scan_inv(n, all_edges, rest, Cons(e, processed), next.snd, next.fst,
+                λ x mx => rem_sub(x, Inr(mx)), inv1);
+            match sub {
+                Exists(all_proc, hp) => Exists(all_proc, And(
+                    λ x d => hp.left(x, match d {
+                        Inl(mp) => Inl(Inr(mp)),
+                        Inr(mr) => match mr { Inl(eq) => Inl(Inl(eq)), Inr(mt) => Inr(mt) },
+                    }),
+                    hp.right)),
+            }
+        },
+    }
+}
+
+theorem kruskal_final_inv(n: Nat, edges: List<UEdge>):
+    ∃ all_proc: List<UEdge>,
+        ((e: UEdge) → Mem(e, edges) → Mem(e, all_proc))
+        ∧ ScanInv(n, edges, all_proc, kruskal_with_uf(n, edges).snd, kruskal(n, edges)) {
+    let sorted = edges.insertion_sort(UEdge::Le);
+    let perm_es: Perm(edges, sorted) = edges.insertion_sort_perm(UEdge::Le);
+    let perm_se: Perm(sorted, edges) = edges.perm_sym(sorted, perm_es);
+    let res = kruskal_scan_inv(n, edges, sorted, Nil, UnionFind::new(n), Nil,
+        λ e m => sorted.perm_mem(e, edges, perm_se, m),
+        scan_inv_init(n, edges));
+    match res {
+        Exists(all_proc, h) => Exists(all_proc, And(
+            λ e m => h.left(e, Inr(edges.perm_mem(e, sorted, perm_es, m))),
+            h.right)),
+    }
+}
+
+// Final `UnionFind` preserves vertex count `n`.
+theorem kruskal_uf_len(n: Nat, edges: List<UEdge>):
+    kruskal_with_uf(n, edges).snd.len() = n {
+    match kruskal_final_inv(n, edges) {
+        Exists(_, h) => h.right.uf_len,
+    }
+}
+
+// Bridge Lemma: final `UnionFind` equivalence matches undirected reachability in `kruskal(n, edges)`.
+theorem kruskal_bridge(n: Nat, edges: List<UEdge>, a, b: Nat, ha: a < n, hb: b < n):
+    kruskal_with_uf(n, edges).snd.Equiv(a, b) ↔ UReach(kruskal(n, edges), a, b) {
+    match kruskal_final_inv(n, edges) {
+        Exists(_, h) => h.right.bridge(a, b, ha, hb),
+    }
+}
+
+// Theorem 1: Every edge in `kruskal(n, edges)` belongs to `edges`.
+theorem kruskal_sublist(n: Nat, edges: List<UEdge>, e: UEdge, m: Mem(e, kruskal(n, edges))):
+    Mem(e, edges) {
+    match kruskal_final_inv(n, edges) {
+        Exists(_, h) => h.right.sub(e, m),
+    }
+}
+
+// Theorem 2: `kruskal(n, edges)` is acyclic (`IsForest`).
+theorem kruskal_is_forest(n: Nat, edges: List<UEdge>): IsForest(kruskal(n, edges)) {
+    match kruskal_final_inv(n, edges) {
+        Exists(_, h) => h.right.forest,
+    }
+}
+
+// Theorem 3a: Exact forest edge-count / component-count identity.
+theorem kruskal_edge_count(n: Nat, edges: List<UEdge>):
+    kruskal(n, edges).len() + kruskal_with_uf(n, edges).snd.components() = n {
+    match kruskal_final_inv(n, edges) {
+        Exists(_, h) => h.right.comp_eq,
+    }
+}
+
+// Theorem 3b: Exact spanning connectivity (`Spans`) for valid graphs.
+theorem kruskal_spans(n: Nat, edges: List<UEdge>, valid: EdgesValid(n, edges)):
+    Spans(edges, kruskal(n, edges)) {
+    match kruskal_final_inv(n, edges) {
+        Exists(_, h) => {
+            let inv = h.right;
+            let conn: ((e: UEdge) → Mem(e, edges) → UReach(kruskal(n, edges), e.u, e.v)) =
+                λ e m => inv.processed_conn(e, h.left(e, m), valid(e, m));
+            And(inv.sub, λ a b => Iff(
+                mp := λ r => ureach_of_edges(edges, kruskal(n, edges), conn, a, b, r),
+                mpr := λ r => ureach_mono(kruskal(n, edges), edges, inv.sub, a, b, r),
+            ))
+        },
+    }
+}
+
+// ===========================================================================
+// 8. Theorem 4: Minimum Spanning Forest Optimality (`kruskal_optimal`)
+
+record SpanningForestOf(all_edges, T: List<UEdge>) {
+    sub: (e: UEdge) → Mem(e, T) → Mem(e, all_edges),
+    forest: IsForest(T),
+    spans: (a, b: Nat) → UReach(all_edges, a, b) → UReach(T, a, b),
+}
+
+// Boolean cut indicator for `uf.Equiv(src, x)` with total fallback `False` out of bounds.
+fn uf_cut(uf: UnionFind, src: Nat, hsrc: src < uf.len(), x: Nat) → Bool {
+    match Nat::le_dec(x + 1, uf.len()) {
+        Inl(hx) => uf.connected(src, x, ha := squash(hsrc), hb := squash(hx)),
+        Inr(_) => False,
+    }
+}
+
+theorem uf_cut_true_iff(uf: UnionFind, src: Nat, hsrc: src < uf.len(), x: Nat, hx: x < uf.len()):
+    uf_cut(uf, src, hsrc, x) = True ↔ uf.Equiv(src, x) {
+    match d: Nat::le_dec(x + 1, uf.len()) {
+        Inl(hx2) => reflects_true_iff(UnionFind::connected_reflects(uf, src, x, squash(hsrc), squash(hx2))),
+        Inr(no) => false_elim(no(hx)),
+    }
+}
+
+theorem uf_cut_false_of_not_equiv(uf: UnionFind, src: Nat, hsrc: src < uf.len(),
+    x: Nat, hx: x < uf.len(), neqv: ¬uf.Equiv(src, x)):
+    uf_cut(uf, src, hsrc, x) = False {
+    match b: uf_cut(uf, src, hsrc, x) {
+        False => refl,
+        True => false_elim(neqv((uf_cut_true_iff(uf, src, hsrc, x, hx)).mp(b))),
+    }
+}
+
+theorem bool_eq_of_true_iff(b1, b2: Bool, h: b1 = True ↔ b2 = True): b1 = b2 {
+    match b1 {
+        True => sym(h.mp(refl)),
+        False => match b2 {
+            True => h.mpr(refl),
+            False => refl,
+        },
+    }
+}
+
+theorem kruskal_step_fst_skip(e: UEdge, uf: UnionFind, chosen: List<UEdge>,
+    skip: ¬(e.u < uf.len()) ∨ ¬(e.v < uf.len()) ∨ uf.Equiv(e.u, e.v)):
+    kruskal_step(e, uf, chosen).fst = chosen {
+    match Nat::le_dec(e.u + 1, uf.len()) {
+        Inr(_) => refl,
+        Inl(hu) => match Nat::le_dec(e.v + 1, uf.len()) {
+            Inr(_) => refl,
+            Inl(hv) => match b: uf.connected(e.u, e.v, ha := squash(hu), hb := squash(hv)) {
+                True => refl,
+                False => {
+                    let neqv = (UnionFind::connected_reflects(uf, e.u, e.v, squash(hu), squash(hv))).right(b);
+                    false_elim(match skip {
+                        Inl(nu) => nu(hu),
+                        Inr(d) => match d { Inl(nv) => nv(hv), Inr(eqv) => neqv(eqv) },
+                    })
+                },
+            },
+        },
+    }
+}
+
+theorem kruskal_step_fst_take(e: UEdge, uf: UnionFind, chosen: List<UEdge>,
+    hu: e.u < uf.len(), hv: e.v < uf.len(),
+    neqv: ¬uf.Equiv(e.u, e.v)):
+    kruskal_step(e, uf, chosen).fst = Cons(e, chosen) {
+    match Nat::le_dec(e.u + 1, uf.len()) {
+        Inr(no_u) => false_elim(no_u(hu)),
+        Inl(hu2) => match Nat::le_dec(e.v + 1, uf.len()) {
+            Inr(no_v) => false_elim(no_v(hv)),
+            Inl(hv2) => match b: uf.connected(e.u, e.v, ha := squash(hu2), hb := squash(hv2)) {
+                True => false_elim(neqv((UnionFind::connected_reflects(uf, e.u, e.v, squash(hu2), squash(hv2))).left(b))),
+                False => refl,
+            },
+        },
+    }
+}
+
+// One step of the optimality invariant: if `chosen` extends to some spanning forest `T*`
+// of weight `<= W`, then after `kruskal_step(e, uf, chosen)` the new `chosen'` still extends
+// to a spanning forest `T'` of weight `<= W`.
+theorem kruskal_step_opt(n: Nat, all_edges, processed, rest: List<UEdge>, e: UEdge,
+    valid: EdgesValid(n, all_edges),
+    rem_sorted: Cons(e, rest).Sorted(UEdge::Le),
+    in_all: Mem(e, all_edges),
+    all_covered: (x: UEdge) → Mem(x, all_edges) → Mem(x, processed) ∨ Mem(x, Cons(e, rest)),
+    uf: UnionFind, chosen: List<UEdge>,
+    inv: ScanInv(n, all_edges, processed, uf, chosen),
+    W: Nat,
+    Tstar: List<UEdge>,
+    sf: SpanningForestOf(all_edges, Tstar),
+    sb: SubBag(chosen, Tstar),
+    w_le: edges_weight(Tstar) <= W):
+    ∃ Tnext: List<UEdge>,
+        SpanningForestOf(all_edges, Tnext)
+        ∧ SubBag(kruskal_step(e, uf, chosen).fst, Tnext)
+        ∧ edges_weight(Tnext) <= W {
+    match Nat::le_dec(e.u + 1, uf.len()) {
+        Inr(nu) => {
+            let eq = kruskal_step_fst_skip(e, uf, chosen, Inl(nu));
+            Exists(Tstar, And(sf, And(j(sym(eq), λ cs _ => SubBag(cs, Tstar), sb), w_le)))
+        },
+        Inl(hu) => match Nat::le_dec(e.v + 1, uf.len()) {
+            Inr(nv) => {
+                let eq = kruskal_step_fst_skip(e, uf, chosen, Inr(Inl(nv)));
+                Exists(Tstar, And(sf, And(j(sym(eq), λ cs _ => SubBag(cs, Tstar), sb), w_le)))
+            },
+            Inl(hv) => {
+                let refl_conn = UnionFind::connected_reflects(uf, e.u, e.v, squash(hu), squash(hv));
+                match hc: uf.connected(e.u, e.v, ha := squash(hu), hb := squash(hv)) {
+                    True => {
+                        let eq = kruskal_step_fst_skip(e, uf, chosen, Inr(Inr(refl_conn.left(hc))));
+                        Exists(Tstar, And(sf, And(j(sym(eq), λ cs _ => SubBag(cs, Tstar), sb), w_le)))
+                    },
+                    False => {
+                        let not_eqv: ¬uf.Equiv(e.u, e.v) = refl_conn.right(hc);
+                        let C: Nat → Bool = λ x => uf_cut(uf, e.u, hu, x);
+                        let c_u: (C(e.u) = True) =
+                            (uf_cut_true_iff(uf, e.u, hu, e.u, hu)).mpr(UnionFind::equiv_refl(uf, e.u, hu));
+                        let c_v: (C(e.v) = False) = uf_cut_false_of_not_equiv(uf, e.u, hu, e.v, hv, not_eqv);
+                        let reach_tstar: UReach(Tstar, e.u, e.v) =
+                            sf.spans(e.u, e.v, ureach_edge_fwd(all_edges, e, in_all));
+                        let ex = forest_cut_exchange(C, Tstar, sf.forest, e.u, e.v, c_u, c_v, reach_tstar);
+                        let e2 = ex.edge;
+                        let T0 = ex.rest;
+                        let pk = ex.picks;
+                        let e2_in_all: Mem(e2, all_edges) = sf.sub(e2, Tstar.picks_mem(e2, T0, pk));
+                        let e2_val: UEdge::Valid(n, e2) = valid(e2, e2_in_all);
+                        let e2_u_uf: (e2.u < uf.len()) = j(sym(inv.uf_len), λ l _ => e2.u < l, e2_val.left);
+                        let e2_v_uf: (e2.v < uf.len()) = j(sym(inv.uf_len), λ l _ => e2.v < l, e2_val.right);
+                        // Because `e2` crosses `C`, its endpoints are NOT yet connected in `chosen`.
+                        let not_reach_e2: ¬UReach(chosen, e2.u, e2.v) = λ r => {
+                            let eqv_e2: uf.Equiv(e2.u, e2.v) = (inv.bridge(e2.u, e2.v, e2_val.left, e2_val.right)).mpr(r);
+                            let iff_c: (C(e2.u) = True ↔ C(e2.v) = True) = iff_trans(
+                                uf_cut_true_iff(uf, e.u, hu, e2.u, e2_u_uf),
+                                iff_trans(
+                                    Iff(
+                                        mp := λ h => UnionFind::equiv_trans(uf, e.u, e2.u, e2.v, h, eqv_e2),
+                                        mpr := λ h => UnionFind::equiv_trans(uf, e.u, e2.v, e2.u, h, UnionFind::equiv_sym(uf, e2.u, e2.v, eqv_e2)),
+                                    ),
+                                    iff_sym(uf_cut_true_iff(uf, e.u, hu, e2.v, e2_v_uf)),
+                                ),
+                            );
+                            ex.crosses(bool_eq_of_true_iff(C(e2.u), C(e2.v), iff_c))
+                        };
+                        let not_in_chosen: ¬Mem(e2, chosen) = λ m => not_reach_e2(ureach_edge_fwd(chosen, e2, m));
+                        let not_in_proc: ¬Mem(e2, processed) = λ m => not_reach_e2(inv.processed_conn(e2, m, e2_val));
+                        // Therefore `e2` lies in the remaining sorted suffix `Cons(e, rest)`, so `e.weight <= e2.weight`.
+                        let e2_in_rem: Mem(e2, Cons(e, rest)) = match all_covered(e2, e2_in_all) {
+                            Inl(mp) => false_elim(not_in_proc(mp)),
+                            Inr(mr) => mr,
+                        };
+                        let wt_le: (e.weight <= e2.weight) = match e2_in_rem {
+                            Inl(eq) => j(sym(eq), λ z _ => e.weight <= z.weight, e.weight.le_refl()),
+                            Inr(m_rest) => rest.sorted_le_mem(UEdge::Le, e, rem_sorted, e2, m_rest),
+                        };
+                        // Lift reconnection from `UEdge(e.u, e.v, 0)` to `e` (same endpoints).
+                        let reconn_e: UReach(Cons(e, T0), e2.u, e2.v) =
+                            ureach_replace_head(UEdge(e.u, e.v, 0), T0, Cons(e, T0), λ _ m => Inr(m),
+                                ureach_edge_fwd(Cons(e, T0), e, Inl(refl)), e2.u, e2.v, ex.reconnects);
+                        let Tnext = Cons(e, T0);
+                        let sf_next: SpanningForestOf(all_edges, Tnext) = SpanningForestOf(
+                            sub := λ x mx => match mx {
+                                Inl(eq) => j(sym(eq), λ z _ => Mem(z, all_edges), in_all),
+                                Inr(m0) => sf.sub(x, Tstar.picks_mem_rest(e2, x, T0, pk, m0)),
+                            },
+                            forest := tree_edge_swap_forest(e, e2, Tstar, T0, sf.forest, pk, reconn_e),
+                            spans := λ a b r => tree_edge_swap_reach(e, e2, Tstar, T0, pk, reconn_e, a, b, sf.spans(a, b, r)),
+                        );
+                        let sb_next: SubBag(Cons(e, chosen), Tnext) =
+                            Exists(T0, And(T0.picks_head(e), subbag_pick_disjoint(chosen, e2, Tstar, T0, sb, pk, not_in_chosen)));
+                        let step_fst: (kruskal_step(e, uf, chosen).fst = Cons(e, chosen)) =
+                            kruskal_step_fst_take(e, uf, chosen, hu, hv, not_eqv);
+                        let sb_step: SubBag(kruskal_step(e, uf, chosen).fst, Tnext) =
+                            j(sym(step_fst), λ cs _ => SubBag(cs, Tnext), sb_next);
+                        let w_tstar: (edges_weight(Tstar) = e2.weight + edges_weight(T0)) =
+                            edges_weight_picks(e2, Tstar, T0, pk);
+                        let w_next: (edges_weight(Tnext) <= W) = { omega };
+                        Exists(Tnext, And(sf_next, And(sb_step, w_next)))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem kruskal_scan_opt(n: Nat, all_edges, remaining: List<UEdge>,
+    valid: EdgesValid(n, all_edges), W: Nat):
+    (processed: List<UEdge>) → (uf: UnionFind) → (chosen: List<UEdge>) →
+    remaining.Sorted(UEdge::Le) →
+    ((e: UEdge) → Mem(e, remaining) → Mem(e, all_edges)) →
+    ((e: UEdge) → Mem(e, all_edges) → Mem(e, processed) ∨ Mem(e, remaining)) →
+    ScanInv(n, all_edges, processed, uf, chosen) →
+    (∃ Tstar: List<UEdge>, SpanningForestOf(all_edges, Tstar) ∧ SubBag(chosen, Tstar) ∧ edges_weight(Tstar) <= W) →
+    ∃ Tfinal: List<UEdge>,
+        SpanningForestOf(all_edges, Tfinal)
+        ∧ SubBag(kruskal_scan(remaining, uf, chosen).fst, Tfinal)
+        ∧ edges_weight(Tfinal) <= W {
+    match remaining {
+        Nil => λ _ _ _ _ _ _ _ opt => opt,
+        Cons(e, rest) => λ processed uf chosen rem_s rem_sub covered inv opt => match opt {
+            Exists(Tstar, ht) => {
+                let next = kruskal_step(e, uf, chosen);
+                let inv1 = kruskal_step_inv(n, all_edges, processed, e, rem_sub(e, Inl(refl)), uf, chosen, inv);
+                let opt1 = kruskal_step_opt(n, all_edges, processed, rest, e, valid, rem_s,
+                    rem_sub(e, Inl(refl)), covered, uf, chosen, inv, W, Tstar, ht.left, ht.right.left, ht.right.right);
+                let covered1: ((x: UEdge) → Mem(x, all_edges) → Mem(x, Cons(e, processed)) ∨ Mem(x, rest)) =
+                    λ x mx => match covered(x, mx) {
+                        Inl(mp) => Inl(Inr(mp)),
+                        Inr(mr) => match mr {
+                            Inl(eq) => Inl(Inl(eq)),
+                            Inr(mt) => Inr(mt),
+                        },
+                    };
+                kruskal_scan_opt(n, all_edges, rest, valid, W, Cons(e, processed), next.snd, next.fst,
+                    rem_s.right, λ x mx => rem_sub(x, Inr(mx)), covered1, inv1, opt1)
+            },
+        },
+    }
+}
+
+// Theorem 4: Minimum Spanning Forest Weight Optimality!
+// For EVERY valid edge list `edges` and EVERY spanning forest `T` of `edges`,
+// `edges_weight(kruskal(n, edges)) <= edges_weight(T)`.
+theorem kruskal_optimal(n: Nat, edges, T: List<UEdge>,
+    valid: EdgesValid(n, edges),
+    t_sub: (e: UEdge) → Mem(e, T) → Mem(e, edges),
+    t_forest: IsForest(T),
+    t_spans: (a, b: Nat) → UReach(edges, a, b) → UReach(T, a, b)):
+    edges_weight(kruskal(n, edges)) <= edges_weight(T) {
+    let sorted = edges.insertion_sort(UEdge::Le);
+    let s_sorted: sorted.Sorted(UEdge::Le) = edges.insertion_sort_sorted(UEdge::Le);
+    let perm_es: Perm(edges, sorted) = edges.insertion_sort_perm(UEdge::Le);
+    let perm_se: Perm(sorted, edges) = edges.perm_sym(sorted, perm_es);
+    let sf_T = SpanningForestOf(sub := t_sub, forest := t_forest, spans := t_spans);
+    let res = kruskal_scan_opt(n, edges, sorted, valid, edges_weight(T), Nil, UnionFind::new(n), Nil,
+        s_sorted,
+        λ e m => sorted.perm_mem(e, edges, perm_se, m),
+        λ e m => Inr(edges.perm_mem(e, sorted, perm_es, m)),
+        scan_inv_init(n, edges),
+        Exists(T, And(sf_T, And(trivial, edges_weight(T).le_refl()))));
+    match res {
+        Exists(Tfinal, h) => {
+            let w1: (edges_weight(kruskal(n, edges)) <= edges_weight(Tfinal)) =
+                subbag_weight_le(kruskal(n, edges), Tfinal, h.right.left);
+            let w2: (edges_weight(Tfinal) <= edges_weight(T)) = h.right.right;
+            omega
+        },
+    }
+}
+
+// Convenience corollary phrased directly in terms of `Spans(edges, T)`.
+theorem kruskal_optimal_spans(n: Nat, edges, T: List<UEdge>,
+    valid: EdgesValid(n, edges),
+    spans: Spans(edges, T),
+    t_forest: IsForest(T)):
+    edges_weight(kruskal(n, edges)) <= edges_weight(T) {
+    kruskal_optimal(n, edges, T, valid, spans.left, t_forest, λ a b r => (spans.right(a, b)).mp(r))
+}

@@ -172,7 +172,7 @@ impl KernelGate for Trusted {
         false
     }
 
-    fn accepted(&self, _psi: &GlobalCtx, _item: &GateItem<'_>, _unsealed: &[usize]) {}
+    fn accepted(&self, _psi: &GlobalCtx, _item: &GateItem<'_>, _unsealed: &[usize], _glued: &[usize]) {}
 
     fn admits_replay(&self, _key: &[u8; 32]) -> bool {
         true

@@ -109,6 +109,20 @@ pub enum Item {
     /// builds in this module, every one of them or none
     /// (docs/metaprogramming/host-elaboration-interface-design.md §19).
     Generate(GenerateItem),
+    /// `use instance nat_mul_monoid;` — locally install a named instance value
+    /// at module scope (non-transitive; shadows ambient registry instances for
+    /// its class/carrier within this module,
+    /// `issues/scoped-instance-installation.md`).
+    UseInstance(UseInstanceItem),
+}
+
+/// `use instance path;` ([`Item::UseInstance`]).
+#[derive(Debug, Clone)]
+pub struct UseInstanceItem {
+    /// Declared name or qualified path of the instance value to install.
+    pub target: String,
+    pub target_span: Span,
+    pub span: Span,
 }
 
 /// `P fn f(…) …`, `P(args) theorem t(…) …`, `P def x = e;`
@@ -159,6 +173,7 @@ pub struct GenerateItem {
 /// instance's literal field is.
 #[derive(Debug, Clone)]
 pub struct DesignationDecl {
+    pub visibility: Visibility,
     /// `designation<A> …` — bound only so that `List<A>` parses. The key is
     /// the carrier's head, so these never reach it.
     pub tyvars: Vec<String>,
@@ -197,6 +212,30 @@ impl OpFixity {
     }
 }
 
+/// Which ambient registries an `import` explicitly hides locally
+/// (`import M hiding instances;`, `import M hiding instances::Monoid;`,
+/// `import M hiding designations;`, `import M hiding evidence;`,
+/// `import M hiding (instances::Monoid, designations, evidence);`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct HiddenRegistries {
+    pub instances: bool,
+    /// Specific classes whose ambient instances are hidden from this import
+    /// (`import M hiding instances::Monoid;` or `instances::{Monoid, Ord}`).
+    pub hidden_classes: Vec<String>,
+    pub designations: bool,
+    pub evidence: bool,
+}
+
+impl HiddenRegistries {
+    pub fn any(&self) -> bool {
+        self.instances || !self.hidden_classes.is_empty() || self.designations || self.evidence
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.any()
+    }
+}
+
 /// One `import` item. The listed names are a *standing disambiguation*, not a
 /// different mode: `import m::{…}` imports all of `m` exactly as `import m;`
 /// does, and additionally says which `m` the listed names mean when something
@@ -223,6 +262,10 @@ pub struct ImportItem {
     /// importing module's closure, and its importers never see it. Never with
     /// `reexport` or a list.
     pub tactic: bool,
+    /// Opt-in ambient registry suppression (`import m hiding instances;`,
+    /// `import m hiding designations;`, `import m hiding (instances, designations);`).
+    /// Never with `reexport` or `tactic`.
+    pub hidden_registries: HiddenRegistries,
     pub span: Span,
 }
 
@@ -239,6 +282,7 @@ impl Item {
             Item::Impl(x) => x.span,
             Item::Import(x) => x.span,
             Item::Generate(x) => x.span,
+            Item::UseInstance(x) => x.span,
             Item::Prefixed(x) => x.span,
             Item::PrefixedRecord(x) => x.span,
         }
@@ -251,14 +295,15 @@ impl Item {
             Item::Decl(x) => x.visibility,
             Item::Inductive(x) => x.visibility,
             Item::Class(x) => x.visibility,
+            Item::Instance(x) => x.visibility,
+            Item::Designation(x) => x.visibility,
             Item::Prefixed(x) => x.visibility,
             Item::PrefixedRecord(x) => x.visibility,
-            Item::Instance(_)
-            | Item::Designation(_)
-            | Item::Datarepr(_)
+            Item::Datarepr(_)
             | Item::Impl(_)
             | Item::Import(_)
-            | Item::Generate(_) => Visibility::Public,
+            | Item::Generate(_)
+            | Item::UseInstance(_) => Visibility::Public,
         }
     }
 
@@ -283,6 +328,7 @@ impl Item {
                 panic!("expected a declaration, found `impl {}`", i.op)
             }
             Item::Generate(_) => panic!("expected a declaration, found `generate`"),
+            Item::UseInstance(u) => panic!("expected a declaration, found `use instance {}`", u.target),
             Item::Prefixed(p) => panic!("expected a declaration, found a prefixed `{}`", p.decl.name),
             Item::PrefixedRecord(p) => panic!("expected a declaration, found a prefixed `record {}`", p.record.name),
         }
@@ -414,6 +460,7 @@ pub struct ClassRef {
 /// (docs/language/classes/traits-layer1-design.md §4).
 #[derive(Debug, Clone)]
 pub struct InstanceDecl {
+    pub visibility: Visibility,
     /// `instance<A, B> …` — the generic instance's type parameters. They
     /// become leading implicit parameters of every member and of the assembled
     /// value, exactly as a `fn`'s do.
@@ -1259,6 +1306,27 @@ pub fn invert_of_head(head: &str) -> Option<(Vec<String>, Vec<String>)> {
 /// and `<rest>`. Named `suffices h: P by justify; <rest>` lowers directly
 /// to `{ have h: P = <rest>; justify }`.
 pub const SUFFICES: &str = "\0suffices";
+
+/// Parser-generated head wrapping the RHS of a block-scoped `let instance`
+/// statement (`issues/scoped-instance-installation.md`). Unwrapped by
+/// `statements.rs` to validate that the value has a class type and mark its
+/// local alias as a scoped instance installation.
+pub const LET_INSTANCE: &str = "\0let_instance";
+
+/// Unwrap a [`LET_INSTANCE`] marker wrapping a `let instance` RHS expression.
+pub fn unwrap_let_instance(e: &Expr) -> Option<&Expr> {
+    let ExprKind::App { head, args, named, .. } = &e.kind else {
+        return None;
+    };
+    if named.is_empty()
+        && args.len() == 1
+        && matches!(&head.kind, ExprKind::Var(n) if n == LET_INSTANCE)
+    {
+        Some(&args[0])
+    } else {
+        None
+    }
+}
 
 /// Parser-generated head for `require [h:] P;` inside `within W for x { … }`
 /// (issues/proof-worlds-native-inside.md). Lowered by `within::lower_pointwise`

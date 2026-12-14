@@ -46,6 +46,12 @@ impl NameLookup<'_> {
             && matches!(module, "omega" | "nat" | "int" | "logic" | "list" | "ring" | "linarith")
             && self.names.declares(module, base)
         {
+            let detail = if self.scope.omega_depth.get() > 0 {
+                "used by `omega` certificate"
+            } else {
+                "used by `ring`/`linarith` certificate"
+            };
+            self.record_import_feature(module, detail);
             return NameRes::Found(module.to_string());
         }
         // An evidence rule the search proposes is cited by its key on the
@@ -59,6 +65,7 @@ impl NameLookup<'_> {
             && self.names.declares(module, base)
             && self.names.reaches(module)
         {
+            self.record_import_reached_name(module, base, name);
             return NameRes::Found(module.to_string());
         }
         // A registered value is cited by its key on the caller's behalf by
@@ -69,6 +76,7 @@ impl NameLookup<'_> {
             && self.names.declares(module, base)
             && self.names.reaches(module)
         {
+            self.record_import_reached_name(module, base, name);
             return NameRes::Found(module.to_string());
         }
         if self.demand_with(|d, active, tac| d.check_static_name(active, name, kinds, tac)) {
@@ -81,7 +89,19 @@ impl NameLookup<'_> {
                     .is_some_and(|i| i.ctors.iter().any(|c| c.name == ctor))
             });
         match res {
-            NameRes::Ambiguous(modules) => self.same_generated(name, &modules).map_or(NameRes::Ambiguous(modules), NameRes::Found),
+            NameRes::Ambiguous(modules) => match self.same_generated(name, &modules) {
+                Some(m) => {
+                    let active = scopes.last().map_or(self.names.scope(), Rc::as_ref);
+                    if active.module == self.names.module() {
+                        let in_tactic = scopes.last().is_some()
+                            && active.tactics.is_empty()
+                            && !self.names.scope().tactics.is_empty();
+                        self.record_import_name_resolution(active, name, &m, in_tactic);
+                    }
+                    NameRes::Found(m)
+                }
+                None => NameRes::Ambiguous(modules),
+            },
             // A cited *class*'s bare name, where nothing in scope is called
             // that: the class a tactic's generated instance cites
             // (`host::publish_instance_member`) is then spelled as a written
@@ -93,6 +113,7 @@ impl NameLookup<'_> {
                 let class = cited.as_deref().filter(|key| self.traits.class(key).is_some());
                 match class.and_then(split_qual) {
                     Some((module, base)) if base == name && self.names.declares(module, base) && self.names.reaches(module) => {
+                        self.record_import_reached_name(module, base, name);
                         NameRes::Found(module.to_string())
                     }
                     _ => {
@@ -139,7 +160,11 @@ impl NameLookup<'_> {
             }
             NameRes::Found(module) => {
                 if let Some(limit) = self.pass.psi_limit {
-                    let base = self.names.resolved_base(&module, name);
+                    let base = if self.names.declares(&module, name) {
+                        name
+                    } else {
+                        Self::base_name(name)
+                    };
                     let origin = self.names.origin(&module, base).unwrap_or(module.as_str());
                     if self
                         .names
@@ -148,6 +173,13 @@ impl NameLookup<'_> {
                     {
                         return NameRes::NotFound;
                     }
+                }
+                let active = scopes.last().map_or(self.names.scope(), Rc::as_ref);
+                if active.module == self.names.module() {
+                    let in_tactic = scopes.last().is_some()
+                        && active.tactics.is_empty()
+                        && !self.names.scope().tactics.is_empty();
+                    self.record_import_name_resolution(active, name, &module, in_tactic);
                 }
                 NameRes::Found(module)
             }
@@ -211,7 +243,6 @@ impl NameLookup<'_> {
         if selfref.name == selfref.written_name || written != selfref.name {
             return None;
         }
-        let _pause = self.pause_demand();
         let key = self.key_of(self.instance_alias(written))?;
         if key == selfref.written_name || key.ends_with(&format!("::{}", selfref.written_name)) {
             return None;
@@ -254,6 +285,9 @@ impl NameLookup<'_> {
                 .global(name)
                 .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
         {
+            if let Some((module, base)) = split_qual(name) {
+                self.record_import_reached_name(module, base, name);
+            }
             return Some(name.to_string());
         }
         if let Some(k) = self.key_of_declared_kinds(name, kinds) {
@@ -274,7 +308,7 @@ impl NameLookup<'_> {
                         .names
                         .global(&own)
                         .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit)))
-                .then_some(own)
+                    .then_some(own)
             });
         }
         // `f::unfold`, the unfolding equation's designed spelling, is the

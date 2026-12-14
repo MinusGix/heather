@@ -191,8 +191,11 @@ impl Dictionaries<'_> {
         if let Some(found) = read(self) {
             return Some(found);
         }
-        let (module, _) = crate::names::split_qual(callee)?;
-        self.with_module_scope(module, read).ok().flatten()
+        let module = self
+            .key_of(callee)
+            .and_then(|k| crate::names::split_qual(&k).map(|(m, _)| m.to_string()))
+            .or_else(|| crate::names::split_qual(callee).map(|(m, _)| m.to_string()))?;
+        self.with_module_scope(&module, read).ok().flatten()
     }
 
     pub(crate) fn fill_index_from_scope(
@@ -339,8 +342,8 @@ impl Dictionaries<'_> {
             }
         }
         // 2. The registry: the instances whose conclusion the inputs select.
-        let mut found: Option<(Type, Vec<Sol>)> = None;
-        for (g, _, _) in self.traits.candidates(&key, None) {
+        let mut found: Option<(String, Type, Vec<Sol>)> = None;
+        for (_, g, _, _) in self.visible_candidates(&key, None) {
             let Some(answer) = AppUnify(self).conclusion_against_partial(cx, &g, dom, n, sols, span) else {
                 continue;
             };
@@ -348,13 +351,14 @@ impl Dictionaries<'_> {
                 continue;
             };
             match &found {
-                None => found = Some((answer, trial)),
-                Some((prev, _)) if self.conv_types(cx, prev, &answer, dom_level) => {}
+                None => found = Some((g, answer, trial)),
+                Some((_, prev, _)) if self.conv_types(cx, prev, &answer, dom_level) => {}
                 Some(_) => return false,
             }
         }
         match found {
-            Some((_, trial)) if changed(&trial, sols) => {
+            Some((g, _, trial)) if changed(&trial, sols) => {
+                self.record_import_instance(&g, &key);
                 sols.clone_from_slice(&trial);
                 true
             }
@@ -727,7 +731,9 @@ impl Dictionaries<'_> {
         let hkey = head.map(|h| h.key.clone());
         let listed: Vec<String> = self
             .traits
-            .instances_answering(&ckey, hkey.as_deref())
+            .instances_answering_visible(&ckey, hkey.as_deref(), |owner, vis| {
+                self.instance_visible_in_active_scope(owner, vis)
+            })
             .into_iter()
             .map(|written| format!("`{written}`"))
             .collect();

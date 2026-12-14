@@ -414,3 +414,24 @@ theorem symbolic_range_split_three<A: Monoid(op)>(op: A → A → A, t: SegTree<
         t.query_split(a, c, d, { omega }, hcd),
     )
 }
+
+// Standardized `.get(...)` API + `cs_grind` rules
+theorem seg_get_eq_lookup_test<A>({op: A → A → A}, t: SegTree<A>(op), i: Nat):
+    t.get(i) = t.lookup(i) {
+    t.get_eq_lookup(i)
+}
+
+theorem seg_get_from_list_test<A>(op: A → A → A, xs: List<A>, i: Nat):
+    SegTree::from_list(op, xs).get(i) = xs.nth(i) {
+    by cs_grind()
+}
+
+theorem seg_grind_get_update_same<A>({op: A → A → A}, t: SegTree<A>(op), i: Nat, v: A, lt: i < t.len()):
+    t.update(i, v).get(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem seg_grind_get_update_other<A>({op: A → A → A}, t: SegTree<A>(op), i, j: Nat, v: A, ne: j ≠ i):
+    t.update(i, v).get(j) = t.get(j) {
+    by cs_grind()
+}

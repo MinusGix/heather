@@ -19,6 +19,19 @@ use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, sur
 use crate::resolve::ResolutionMut;
 use crate::traits::ClassesMut;
 
+/// Which items [`ModulePassMut::elab_cyclic_modules_pass`] drives as roots.
+#[derive(Clone, Copy)]
+pub(crate) enum DemandTargets<'a> {
+    /// Every item of every module in the slice.
+    All,
+    /// Every item of the listed module indices.
+    Modules(&'a [usize]),
+    /// Only the listed `(mod_idx, orig_item_idx)` targets (and their transitive
+    /// demand cones), where `orig_item_idx` indexes the parsed source file
+    /// before return-tuple expansion.
+    Items(&'a [(usize, usize)]),
+}
+
 /// A module pass's part of the elaborator: entering a module and elaborating its items in order.
 pub(crate) struct ModulePassMut<'e>(pub(crate) &'e mut Elaborator);
 
@@ -161,10 +174,101 @@ impl ModulePassMut<'_> {
             Item::Generate(g) => HostMut(self).elab_generate(g),
             Item::Prefixed(p) => HostMut(self).elab_prefixed(p),
             Item::PrefixedRecord(p) => HostMut(self).elab_prefixed_record(p),
+            Item::UseInstance(u) => self.elab_use_instance(u),
             Item::Import(_) => Ok(()),
         };
         self.pass.decl_visibility.set(prev_vis);
         res
+    }
+
+    /// Elaborate a module-scoped `use instance path;` declaration
+    /// (`issues/scoped-instance-installation.md`): resolves `path` to a
+    /// global declaration, checks that its conclusion is a registered class
+    /// dictionary type, and records it for this module only (non-transitively).
+    fn elab_use_instance(&mut self, item: &heather_syntax::UseInstanceItem) -> R<()> {
+        let Some(key) = NameLookup(self).key_of_kinds(&item.target, &[NameKind::Global]) else {
+            return err(
+                format!(
+                    "unknown declaration `{}` in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let Some(info) = self.names.global(&key) else {
+            return err(
+                format!(
+                    "`{}` is not a value or function declaration in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let abs = info.abs as usize;
+        let Some(heather_kernel::term::GlobalBinding::Tm { ty, .. }) = self.psi.bindings.get(abs) else {
+            return err(
+                format!(
+                    "`{}` is not a term declaration in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let mut cur: &heather_kernel::term::Type = ty;
+        let mut binders = 0usize;
+        loop {
+            match cur {
+                heather_kernel::term::Type::UPi { body, .. }
+                | heather_kernel::term::Type::TyPi { body, .. }
+                | heather_kernel::term::Type::CtxPi { body, .. } => {
+                    binders += 1;
+                    cur = body;
+                }
+                heather_kernel::term::Type::Pi { cod, .. } => {
+                    binders += 1;
+                    cur = cod;
+                }
+                _ => break,
+            }
+        }
+        let delta = self.psi.bindings.len().saturating_sub(abs) as u32;
+        let conclusion_here = cur.shift_global(delta);
+        let unspelled = self.unspell_here(&conclusion_here);
+        let target = unspelled.as_ref().unwrap_or(&conclusion_here);
+        let ind = self.tag_of(target).or_else(|| {
+            if binders == 0 {
+                self.whnf(&crate::context::Cx::empty(), target, item.target_span).ok().and_then(|w| {
+                    let u = self.unspell_here(&w);
+                    self.tag_of(u.as_ref().unwrap_or(&w))
+                })
+            } else {
+                None
+            }
+        });
+        let Some(ind) = ind else {
+            return err(
+                format!(
+                    "`use instance {}` requires a declaration returning a class dictionary \
+                     (issues/scoped-instance-installation.md)",
+                    item.target
+                ),
+                item.span,
+            );
+        };
+        let class_key = crate::names::qkey(&ind.scope.module, &ind.name);
+        if !self.traits.has_class(&class_key) {
+            return err(
+                format!(
+                    "`use instance {}` returns `{}`, which is not a registered class \
+                     (issues/scoped-instance-installation.md)",
+                    item.target, ind.name
+                ),
+                item.span,
+            );
+        }
+        let module = self.names.module().to_string();
+        DeltasMut(self).semantic_commit_use_instance(module, class_key, key);
+        Ok(())
     }
 
     /// Run `f` with the kernel gate inline, restoring the configured width
@@ -341,6 +445,7 @@ impl ModulePassMut<'_> {
                     let forced = DeltasMut(self).slice_forced(&slice_names(file, idx, plan));
                     let slice_mark = Deltas(self).slice_begin();
                     let unsealing = heather_kernel::unseal::Recording::start();
+                    let gluing = heather_kernel::withheld::Recording::start();
                     if !forced
                         && DeltasMut(self).try_replay_slice(
                             idx,
@@ -356,6 +461,7 @@ impl ModulePassMut<'_> {
                                 span.start,
                                 true,
                                 unsealing.finish(),
+                                gluing.finish(),
                             );
                         }
                     } else if let Some(mark) = slice_mark {
@@ -366,6 +472,7 @@ impl ModulePassMut<'_> {
                             span.start,
                             false,
                             unsealing.finish(),
+                            gluing.finish(),
                         );
                     }
                 }
@@ -395,6 +502,7 @@ impl ModulePassMut<'_> {
         if !*out_of_order && !forced {
             let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             if DeltasMut(self).try_replay_slice(
                 rep,
                 &slice_source,
@@ -408,6 +516,7 @@ impl ModulePassMut<'_> {
                         slice_start,
                         true,
                         unsealing.finish(),
+                        gluing.finish(),
                     );
                 }
                 demand_ctx.mark_committed(&members);
@@ -434,7 +543,6 @@ impl ModulePassMut<'_> {
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
             demand_ctx.take_pending();
-            demand_ctx.clear_pending_generators();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -458,6 +566,7 @@ impl ModulePassMut<'_> {
             // Every sealed proof the item opens, here or in its kernel
             // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             let warn_mark = self.pass.warnings.borrow().len();
             let omega_mark = self.pass.omega_reports.borrow().len();
             let mut deferred_outcome = None;
@@ -486,6 +595,7 @@ impl ModulePassMut<'_> {
                         }
                         drop(_item_scope);
                         let unsealed_phase_a = unsealing.finish();
+                        let glued_phase_a = gluing.finish();
                         if let Some(mark) = slice_mark {
                             DeltasMut(self).slice_elaborated();
                             DeltasMut(self).slice_end(
@@ -494,6 +604,7 @@ impl ModulePassMut<'_> {
                                 slice_start,
                                 false,
                                 unsealed_phase_a,
+                                glued_phase_a,
                             );
                             job.slice_idx = self
                                 .pass
@@ -530,7 +641,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending_or_generators(r.is_err()) {
+            if let Some(need) = demand_ctx.take_pending() {
                 // Drain any in-flight deferred kernel proofs before rolling
                 // back the suspended attempt.
                 if !self.pass.kernel_pool.is_inline()
@@ -611,6 +722,7 @@ impl ModulePassMut<'_> {
                     slice_start,
                     false,
                     unsealing.finish(),
+                    gluing.finish(),
                 );
             }
             demand_ctx.pop_active(&members, ItemStatus::Committed);
@@ -627,7 +739,7 @@ impl ModulePassMut<'_> {
     pub(crate) fn elab_cyclic_modules_pass(
         &mut self,
         modules: &[(&str, &str, LintProfile)],
-        required_modules: Option<&[usize]>,
+        targets: DemandTargets<'_>,
         mut provider: Option<&mut dyn crate::decl_record::DeclReplayProvider>,
         capture_records: bool,
         deferred_failed: &mut bool,
@@ -651,11 +763,29 @@ impl ModulePassMut<'_> {
         // Phase 1: parse all SCC files and expand return tuples.
         let mut canon_names: Vec<String> = Vec::with_capacity(k);
         let mut files: Vec<heather_syntax::File> = Vec::with_capacity(k);
+        let mut orig_to_expanded: Vec<Vec<usize>> = Vec::with_capacity(k);
         let mut scc_by_name: BTreeMap<String, usize> = BTreeMap::new();
         for (mod_idx, &(raw_name, src, _)) in modules.iter().enumerate() {
             let mut file = stats::timed(stats::Timer::Parse, || parse_file(src))
                 .map_err(|e| (mod_idx, ElabError::from(e)))?;
+            let orig_len = file.items.len();
             crate::return_tuples::expand(&mut file.items).map_err(|e| (mod_idx, e))?;
+            let mapping = if file.items.len() == orig_len {
+                (0..orig_len).collect()
+            } else {
+                file.items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, it)| {
+                        if matches!(it, Item::Inductive(d) if d.name.contains("#ret")) {
+                            None
+                        } else {
+                            Some(i)
+                        }
+                    })
+                    .collect()
+            };
+            orig_to_expanded.push(mapping);
             let canon = canonical_module_name(raw_name);
             scc_by_name.insert(canon.clone(), mod_idx);
             canon_names.push(canon);
@@ -927,44 +1057,55 @@ impl ModulePassMut<'_> {
         let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
         let mut loop_res: Result<(), (usize, ElabError)> = Ok(());
 
-        let all_indices: Vec<usize>;
-        let drive_mods: &[usize] = match required_modules {
-            Some(req) => req,
-            None => {
-                all_indices = (0..k).collect();
-                &all_indices
-            }
+        let drive_items: Vec<ItemId> = match targets {
+            DemandTargets::All => (0..k)
+                .flat_map(|mod_idx| {
+                    (0..files[mod_idx].items.len())
+                        .map(move |item_idx| ItemId { module_idx: mod_idx, item_idx })
+                })
+                .collect(),
+            DemandTargets::Modules(req) => req
+                .iter()
+                .flat_map(|&mod_idx| {
+                    (0..files[mod_idx].items.len())
+                        .map(move |item_idx| ItemId { module_idx: mod_idx, item_idx })
+                })
+                .collect(),
+            DemandTargets::Items(req_items) => req_items
+                .iter()
+                .filter_map(|&(mod_idx, orig_idx)| {
+                    let expanded = *orig_to_expanded.get(mod_idx)?.get(orig_idx)?;
+                    Some(ItemId { module_idx: mod_idx, item_idx: expanded })
+                })
+                .collect(),
         };
 
-        'outer: for &mod_idx in drive_mods {
-            for item_idx in 0..files[mod_idx].items.len() {
-                let id = ItemId { module_idx: mod_idx, item_idx };
-                if let Err(e) = self.elab_item_demand_multi(
-                    id,
-                    &canon_names,
-                    &files,
-                    modules,
-                    &scopes,
-                    &plans,
-                    &container_decls_per_mod,
-                    &lint_sources,
-                    &reexporters_of,
-                    &demand_ctx,
-                    &mut provider,
-                    capture_records,
-                    &mut recorded_decls,
-                    &mut replayed_items,
-                    &mut elaborated_items,
-                    &mut per_mod_warnings,
-                    &mut deferred_leaves,
-                    deferred_failed,
-                ) {
-                    loop_res = Err(e);
-                    break 'outer;
-                }
-                if self.pass.kernel_pool.poll_failed() {
-                    break 'outer;
-                }
+        for id in drive_items {
+            if let Err(e) = self.elab_item_demand_multi(
+                id,
+                &canon_names,
+                &files,
+                modules,
+                &scopes,
+                &plans,
+                &container_decls_per_mod,
+                &lint_sources,
+                &reexporters_of,
+                &demand_ctx,
+                &mut provider,
+                capture_records,
+                &mut recorded_decls,
+                &mut replayed_items,
+                &mut elaborated_items,
+                &mut per_mod_warnings,
+                &mut deferred_leaves,
+                deferred_failed,
+            ) {
+                loop_res = Err(e);
+                break;
+            }
+            if self.pass.kernel_pool.poll_failed() {
+                break;
             }
         }
 
@@ -1095,6 +1236,33 @@ impl ModulePassMut<'_> {
                                 &rec.extension,
                                 &rec.sealed,
                                 &rec.opened_deps,
+                                &rec.glued_deps,
+                                &rec.events,
+                            );
+                        }
+                    }
+                }
+                for (queued_at, glued) in journal.deferred_glued {
+                    if let Some(rec) = recorded_decls.iter_mut().find(|r| {
+                        queued_at >= r.base_psi_len
+                            && queued_at < r.base_psi_len + r.extension.len()
+                    }) {
+                        let mut changed = false;
+                        for pos in glued {
+                            if pos < rec.base_psi_len && !rec.glued_deps.contains(&pos) {
+                                rec.glued_deps.push(pos);
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            rec.glued_deps.sort_unstable();
+                            rec.glued_deps.dedup();
+                            rec.dep_positions = crate::module_relocate::collect_decl_dep_positions(
+                                rec.base_psi_len,
+                                &rec.extension,
+                                &rec.sealed,
+                                &rec.opened_deps,
+                                &rec.glued_deps,
                                 &rec.events,
                             );
                         }
@@ -1387,12 +1555,24 @@ impl ModulePassMut<'_> {
                     }
                     existing.listed.extend(listed);
                     existing.exported.extend(exported);
+                    existing.hide_instances |= imp.hidden_registries.instances;
+                    for cls in &imp.hidden_registries.hidden_classes {
+                        if !existing.hide_instance_classes.contains(cls) {
+                            existing.hide_instance_classes.push(cls.clone());
+                        }
+                    }
+                    existing.hide_designations |= imp.hidden_registries.designations;
+                    existing.hide_evidence |= imp.hidden_registries.evidence;
                 }
                 None => scope.imports.push(ImportSpec {
                     module: imp_module,
                     alias,
                     listed,
                     exported,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_instance_classes: imp.hidden_registries.hidden_classes.clone(),
+                    hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                 }),
             }
         }
@@ -1406,6 +1586,10 @@ impl ModulePassMut<'_> {
                 alias: None,
                 listed: Vec::new(),
                 exported: Vec::new(),
+                hide_instances: false,
+                hide_instance_classes: Vec::new(),
+                hide_designations: false,
+                hide_evidence: false,
             });
         }
         scope.paths.extend(written_paths.iter().cloned());
@@ -1591,6 +1775,11 @@ impl ModulePassMut<'_> {
                                 Some((new_a, heather_kernel::rc::Rc::clone(proof)))
                             })
                             .collect();
+                        let glued_deps: Vec<_> = cached
+                            .glued_deps
+                            .iter()
+                            .filter_map(|old_a| dep_map.get(old_a).copied())
+                            .collect();
                         let events = self
                             .pass
                             .module_journal
@@ -1609,6 +1798,7 @@ impl ModulePassMut<'_> {
                             extension,
                             sealed,
                             opened_deps,
+                            glued_deps,
                             events,
                             static_fp,
                             replayed_warns,
@@ -1637,7 +1827,6 @@ impl ModulePassMut<'_> {
             }
 
             demand_ctx.take_pending();
-            demand_ctx.clear_pending_generators();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -1663,6 +1852,7 @@ impl ModulePassMut<'_> {
                 .as_ref()
                 .map_or(0, |j| j.events.len());
             let unsealing = capture_records.then(heather_kernel::unseal::Recording::start);
+            let gluing = capture_records.then(heather_kernel::withheld::Recording::start);
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -1693,6 +1883,7 @@ impl ModulePassMut<'_> {
                         *elaborated_items += 1;
                         if capture_records {
                             let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                            let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
                             let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                                 .map(|p| self.psi.bindings[p].clone())
                                 .collect();
@@ -1732,12 +1923,18 @@ impl ModulePassMut<'_> {
                                 extension,
                                 sealed,
                                 opened_deps,
+                                glued_deps,
                                 events,
                                 static_fp,
                                 Vec::new(),
                             ));
-                        } else if let Some(u) = unsealing {
-                            let _ = u.finish();
+                        } else {
+                            if let Some(u) = unsealing {
+                                let _ = u.finish();
+                            }
+                            if let Some(g) = gluing {
+                                let _ = g.finish();
+                            }
                         }
                         for &member_id in &members {
                             if let Some(reexps) = reexporters_of.get(&member_id) {
@@ -1776,7 +1973,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending_or_generators(r.is_err()) {
+            if let Some(need) = demand_ctx.take_pending() {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -1856,6 +2053,7 @@ impl ModulePassMut<'_> {
 
             if capture_records {
                 let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
                 let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
                             .collect();
@@ -1893,6 +2091,7 @@ impl ModulePassMut<'_> {
                     extension,
                     sealed,
                     opened_deps,
+                    glued_deps,
                     events,
                     static_fp,
                     new_warns,
@@ -2145,12 +2344,24 @@ impl ModulePassMut<'_> {
                     }
                     existing.listed.extend(listed);
                     existing.exported.extend(exported);
+                    existing.hide_instances |= imp.hidden_registries.instances;
+                    for cls in &imp.hidden_registries.hidden_classes {
+                        if !existing.hide_instance_classes.contains(cls) {
+                            existing.hide_instance_classes.push(cls.clone());
+                        }
+                    }
+                    existing.hide_designations |= imp.hidden_registries.designations;
+                    existing.hide_evidence |= imp.hidden_registries.evidence;
                 }
                 None => scope.imports.push(ImportSpec {
                     module: imp_module,
                     alias,
                     listed,
                     exported,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_instance_classes: imp.hidden_registries.hidden_classes.clone(),
+                    hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                 }),
             }
         }
@@ -2167,6 +2378,10 @@ impl ModulePassMut<'_> {
                 alias: None,
                 listed: Vec::new(),
                 exported: Vec::new(),
+                hide_instances: false,
+                hide_instance_classes: Vec::new(),
+                hide_designations: false,
+                hide_evidence: false,
             });
         }
         // The modules its paths name (`fs::read`, `regex::dfa::accepts`) without
@@ -2394,6 +2609,7 @@ impl ModulePassMut<'_> {
                     let forced = DeltasMut(self).slice_forced(&slice_names(file, idx, plan));
                     let slice_mark = Deltas(self).slice_begin();
                     let unsealing = heather_kernel::unseal::Recording::start();
+                    let gluing = heather_kernel::withheld::Recording::start();
                     if !forced
                         && DeltasMut(self).try_replay_slice(
                             idx,
@@ -2409,6 +2625,7 @@ impl ModulePassMut<'_> {
                                 span.start,
                                 true,
                                 unsealing.finish(),
+                                gluing.finish(),
                             );
                         }
                     } else if let Some(mark) = slice_mark {
@@ -2419,6 +2636,7 @@ impl ModulePassMut<'_> {
                             span.start,
                             false,
                             unsealing.finish(),
+                            gluing.finish(),
                         );
                     }
                 }
@@ -2458,6 +2676,7 @@ impl ModulePassMut<'_> {
         if !*out_of_order && !forced {
             let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             if DeltasMut(self).try_replay_slice(
                 rep,
                 &slice_source,
@@ -2471,6 +2690,7 @@ impl ModulePassMut<'_> {
                         slice_start,
                         true,
                         unsealing.finish(),
+                        gluing.finish(),
                     );
                 }
                 *order_seq += 1;
@@ -2492,7 +2712,6 @@ impl ModulePassMut<'_> {
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
             demand_ctx.take_pending();
-            demand_ctx.clear_pending_generators();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -2511,6 +2730,7 @@ impl ModulePassMut<'_> {
             }
             let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -2539,6 +2759,7 @@ impl ModulePassMut<'_> {
                         }
                         drop(item_scope);
                         let unsealed_phase_a = unsealing.finish();
+                        let glued_phase_a = gluing.finish();
                         if let Some(mark) = slice_mark {
                             DeltasMut(self).slice_elaborated();
                             DeltasMut(self).slice_end(
@@ -2547,6 +2768,7 @@ impl ModulePassMut<'_> {
                                 slice_start,
                                 false,
                                 unsealed_phase_a,
+                                glued_phase_a,
                             );
                             job.slice_idx = self
                                 .pass
@@ -2578,7 +2800,7 @@ impl ModulePassMut<'_> {
             }
             drop(item_scope);
 
-            if let Some(need) = demand_ctx.take_pending_or_generators(r.is_err()) {
+            if let Some(need) = demand_ctx.take_pending() {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2662,6 +2884,7 @@ impl ModulePassMut<'_> {
                     slice_start,
                     false,
                     unsealing.finish(),
+                    gluing.finish(),
                 );
             }
             *order_seq += 1;
@@ -2788,13 +3011,14 @@ impl Elaborator {
         let slice_start = lint::item_span(item).start;
         let slice_mark = Deltas(self).slice_begin();
         let unsealing = heather_kernel::unseal::Recording::start();
+        let gluing = heather_kernel::withheld::Recording::start();
 
         if allow_replay
             && let Some(src_slice) = slice_src.as_deref()
             && DeltasMut(self).try_replay_slice(idx, src_slice, slice_start, item_is_inert(item, idx, &pm.plan))
         {
             if let Some(mark) = slice_mark {
-                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish());
+                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish(), gluing.finish());
             }
             return (Ok(()), std::time::Duration::ZERO, true);
         }
@@ -2815,7 +3039,7 @@ impl Elaborator {
             ResolutionMut(self).mint_pending();
             if let (Some(mark), Some(src_slice)) = (slice_mark, slice_src) {
                 DeltasMut(self).slice_elaborated();
-                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish());
+                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish(), gluing.finish());
             }
         }
         (r, elapsed, false)

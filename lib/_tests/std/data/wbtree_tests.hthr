@@ -280,3 +280,42 @@ theorem wb_grind_remove_other(m: WBMap<Int, Nat>, k1, k2: Int, v1: Nat, ne: k1 �
     m.set(k1, v1).remove(k2).lookup(k1) = Some(v1) {
     by cs_grind()
 }
+
+// ---------------------------------------------------------------------------
+// 8. Standardized `.get(...)` & `.has(...)` API + `cs_grind` rules
+
+theorem wb_get_eq_lookup_test(m: WBMap<Nat, Nat>, k: Nat):
+    m.get(k) = m.lookup(k) {
+    WBMap::get_eq_lookup(m, k)
+}
+
+theorem wb_get_empty_test(k: Nat): WBMap::empty<Nat, Nat>().get(k) = None {
+    WBMap::get_empty(k)
+}
+
+theorem wb_get_has_spot():
+    WBMap::empty<Nat, Nat>().set(7, 70).get(7) = Some(70) ∧
+    WBMap::empty<Nat, Nat>().set(7, 70).has(7) = True ∧
+    WBMap::empty<Nat, Nat>().set(7, 70).has(8) = False {
+    And(refl, And(refl, refl))
+}
+
+theorem wb_grind_get_set_same(m: WBMap<Nat, Nat>, k, v: Nat):
+    m.set(k, v).get(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem wb_grind_get_set_other(m: WBMap<Nat, Nat>, k1, k2, v1, v2: Nat, ne: k1 ≠ k2):
+    m.set(k1, v1).set(k2, v2).get(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem wb_grind_get_remove_same(m: WBMap<Nat, Nat>, k, v: Nat):
+    m.set(k, v).remove(k).get(k) = None {
+    by cs_grind()
+}
+
+theorem wb_grind_get_remove_other(m: WBMap<Int, Nat>, k1, k2: Int, v1: Nat, ne: k1 ≠ k2):
+    m.set(k1, v1).remove(k2).get(k1) = Some(v1) {
+    by cs_grind()
+}

@@ -425,3 +425,33 @@ theorem sl_update_map_lookup<V, W>(s: SkewList<V>, f: V → W, i: Nat, v: V, lt:
         cong_fn<Option<V>, Option<W>>(λ o => o.map(f), SkewList::lookup_update_same(s, i, v, lt)),
     )
 }
+
+// Standardized `.get(...)` API + `cs_grind` rules
+theorem sl_get_eq_lookup_test<V>(s: SkewList<V>, i: Nat): s.get(i) = s.lookup(i) {
+    SkewList::get_eq_lookup(s, i)
+}
+
+theorem sl_get_empty_test<V>(i: Nat): SkewList::empty<V>().get(i) = None {
+    SkewList::get_empty(i)
+}
+
+theorem sl_get_spot():
+    SkewList::from_list<Nat>([10, 20, 30]).get(1) = Some(20) ∧
+    SkewList::from_list<Nat>([10, 20, 30]).get(5) = None {
+    And(refl, refl)
+}
+
+theorem sl_grind_get_cons<V>(v: V, s: SkewList<V>, i: Nat):
+    s.cons(v).get(0) = Some(v) ∧ s.cons(v).get(i + 1) = s.get(i) {
+    And({ by cs_grind() }, { by cs_grind() })
+}
+
+theorem sl_grind_get_update_same<V>(s: SkewList<V>, i: Nat, v: V, lt: i < s.len()):
+    s.update(i, v).get(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem sl_grind_get_update_other<V>(s: SkewList<V>, i, j: Nat, v: V, ne: j ≠ i):
+    s.update(i, v).get(j) = s.get(j) {
+    by cs_grind()
+}

@@ -3117,16 +3117,23 @@ impl Host<'_> {
     /// would rival the client's own members.
     pub(crate) fn protocol_abs(&self, name: &str) -> Option<usize> {
         let key = format!("tactic::{name}");
-        self.global_abs(&key).or_else(|| {
+        // Under demand-first checking (`elab_modules_on_demand`), `tactic`
+        // may be reachable through an imported tactic library without having
+        // elaborated `tactic::{name}` yet.
+        if self.demand_with(|d, active, tac| {
+            d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
+        }) {
+            return None;
+        }
+        let abs = self.global_abs(&key).or_else(|| {
             (self.names.reaches("tactic") && self.names.declares("tactic", name))
-                .then(|| {
-                    self.names
-                        .global(&key)
-                        .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
-                        .map(|info| info.abs as usize)
-                })
+                .then(|| self.names.global(&key).map(|info| info.abs as usize))
                 .flatten()
-        })
+        });
+        if abs.is_some() {
+            self.record_import_feature("tactic", "tactic protocol (`by` / `generate`)");
+        }
+        abs
     }
 
     /// `by t` at `goal`: elaborate `t` as a `tactic::Tac<tactic::Expr>`, or
@@ -3203,17 +3210,13 @@ impl Host<'_> {
     pub(crate) fn run_cutsat_bv_omega(&self, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
         let cutsat_abs = self.global_abs("cutsat::cutsat").or_else(|| {
             (self.names.reaches("cutsat") && self.names.declares("cutsat", "cutsat"))
-                .then(|| {
-                    self.names
-                        .global("cutsat::cutsat")
-                        .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
-                        .map(|info| info.abs as usize)
-                })
+                .then(|| self.names.global("cutsat::cutsat").map(|info| info.abs as usize))
                 .flatten()
         });
         let Some(abs) = cutsat_abs else {
             return err("`bv_omega` requires `cutsat`; add `import bitvec_omega;`", span);
         };
+        self.record_import_feature("cutsat", "`bv_omega` uses `cutsat::cutsat`");
         let world = self.goal_psi();
         let Some(var) = world.reference(abs) else {
             return err("`bv_omega` could not locate `cutsat::cutsat` in the goal world", span);
@@ -5286,9 +5289,12 @@ impl Host<'_> {
             let reached = self
                 .names
                 .split_reached_key(name, |_, _| false)
-                .and_then(|(module, base)| self.names.global(&crate::names::qkey(&module, base)))
-                .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
-                .and_then(|info| self.raw_global_at(info.abs as usize));
+                .and_then(|(module, base)| {
+                    let info = self.names.global(&crate::names::qkey(&module, base))?;
+                    let res = self.raw_global_at(info.abs as usize)?;
+                    self.record_import_reached_name(&module, base, name);
+                    Some(res)
+                });
             if let Some((term, ty, level)) = reached.or_else(|| self.raw_global(name)) {
                 let n = root.gamma.len() as u32;
                 return Ok(run.issue(0, Held::Term(term.shift_local(n), ty.shift_local(n), level)));
@@ -5326,13 +5332,11 @@ impl Host<'_> {
         {
             let full = crate::names::qkey(&module, base);
             if let Some(ind) = self.types.inductive(&full) {
+                self.record_import_reached_name(&module, base, name);
                 return Ok(run.global_ref(GlobalKey::Type(ind.tag)));
             }
-            if let Some(info) = self
-                .names
-                .global(&full)
-                .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
-            {
+            if let Some(info) = self.names.global(&full) {
+                self.record_import_reached_name(&module, base, name);
                 return Ok(run.global_ref(GlobalKey::At(info.abs as usize)));
             }
         }
@@ -7170,14 +7174,19 @@ impl HostMut<'_> {
                 let word_ranges = matches!(prefix.as_str(), "owned" | "runtime");
                 let elaborated = me.scoped(|s| &mut s.prefer_word_ranges, word_ranges, |me| match prefix == "owned" {
                     false => me.elab_decl(d),
-                    true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
-                        Ok(()) => Ok(()),
-                        Err(e) => {
-                            if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
-                                eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                    true => {
+                        let width = me.pass.kernel_pool.swap_width(1);
+                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d)));
+                        me.pass.kernel_pool.swap_width(width);
+                        match tried {
+                            Ok(()) => Ok(()),
+                            Err(e) => {
+                                if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
+                                    eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                                }
+                                me.scope.loop_methods = Some(Vec::new());
+                                me.elab_decl(d)
                             }
-                            me.scope.loop_methods = Some(Vec::new());
-                            me.elab_decl(d)
                         }
                     },
                 });
@@ -7618,6 +7627,7 @@ impl HostMut<'_> {
             }
         }
         let decl = InstanceDecl {
+            visibility: heather_syntax::Visibility::Public,
             tyvars: Vec::new(),
             valparams,
             class: ClassRef {

@@ -86,6 +86,9 @@ pub enum Lint {
     /// directly as a plain `match` (or `match h: e` for `refl`) without an
     /// explicit motive. Review-mode only (`heather check --review`).
     RedundantMatchConvoy,
+    /// An `import` (or selected name in `import m::{…}`) that makes no semantic
+    /// contribution to the module (`issues/lint-unused-imports.md`).
+    UnusedImport,
 }
 
 impl Lint {
@@ -111,6 +114,7 @@ impl Lint {
         Self::RedundantCongFn,
         Self::RedundantEqCombinator,
         Self::RedundantMatchConvoy,
+        Self::UnusedImport,
     ];
 
     /// Stable kebab-case name for diagnostics, tests, and future allow/deny
@@ -136,6 +140,7 @@ impl Lint {
             Self::RedundantCongFn => "redundant-cong-fn",
             Self::RedundantEqCombinator => "redundant-eq-combinator",
             Self::RedundantMatchConvoy => "redundant-match-convoy",
+            Self::UnusedImport => "unused-import",
         }
     }
 
@@ -844,7 +849,7 @@ pub(crate) fn check_item(item: &Item, source: &Source<'_>) -> Vec<Finding> {
             expr(&p.generator, source, &mut out);
             inductive(&p.record, source, &mut out);
         }
-        Item::Import(_) => {}
+        Item::Import(_) | Item::UseInstance(_) => {}
     }
     out
 }
@@ -898,6 +903,7 @@ fn block(b: &Block, source: &Source<'_>, out: &mut Vec<Finding>) {
                 if let Some(t) = ann {
                     ty(t, source, out);
                 }
+                let value = heather_syntax::unwrap_let_instance(value).unwrap_or(value);
                 expr(value, source, out);
             }
             Stmt::LetRecord { expr: value, .. } | Stmt::LetCode { expr: value, .. } => {
@@ -2446,7 +2452,7 @@ fn find_expr_in_item_any<'a>(item: &'a Item, pred: impl Fn(&Expr) -> bool + Copy
         }
         Item::PrefixedRecord(p) => find_expr(&p.generator, pred)
             .or_else(|| find_expr_in_inductive(&p.record, pred)),
-        Item::Import(_) => None,
+        Item::Import(_) | Item::UseInstance(_) => None,
     }
 }
 

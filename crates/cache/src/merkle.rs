@@ -134,6 +134,7 @@ pub type Hash = [u8; 32];
 /// reference is a tagged constant's referent or a tagged bound variable's
 /// index, where it was an untagged referent either way.
 const DOMAIN_IFACE: &[u8] = b"heather/iface/6\0";
+const DOMAIN_INTERFACE_OPAQUE: &[u8] = b"heather/interface-opaque/1\0";
 const DOMAIN_AXIOM_IFACE: &[u8] = b"heather/axiom-iface/5\0";
 const DOMAIN_CHECK: &[u8] = b"heather/check/6\0";
 const DOMAIN_STATEMENT: &[u8] = b"heather/statement/5\0";
@@ -1939,6 +1940,25 @@ impl<'a> Walk<'a> {
             }
         }
     }
+
+    /// One `interface fn` binding as observed across a withheld boundary
+    /// (`issues/interface-body-early-cutoff.md`): its context, layer, type,
+    /// and level without its body. Always paired with
+    /// [`DOMAIN_INTERFACE_OPAQUE`] so it never collides with theorems or
+    /// transparent `fn`s.
+    fn binding_opaque(&mut self, b: &GlobalBinding) {
+        match b {
+            GlobalBinding::Tm { ctx, layer, ty, level, .. } => {
+                self.tag(tag::B_TM);
+                self.ctx(ctx);
+                self.layer(*layer);
+                self.ty(ty);
+                self.level(level);
+                self.tag(tag::BODY_NONE);
+            }
+            other => self.binding(other),
+        }
+    }
 }
 
 /// The interface hash of the binding that will sit at absolute index
@@ -2110,6 +2130,73 @@ pub fn materialize_slots(
         let domain = if is_assumption(idx) { DOMAIN_AXIOM_IFACE } else { DOMAIN_IFACE };
         let mut w = Walk::new_lazy(domain, slots, idx as u32, Some(memo), true);
         w.binding(&psi.bindings[idx]);
+        match w.finish_lazy() {
+            Ok(h) => {
+                slots[idx] = PrefixSlot::from_option(h);
+                computed += 1;
+            }
+            Err(mut deps) => {
+                deps.sort_unstable();
+                deps.dedup();
+                stack.push(idx);
+                for dep in deps.into_iter().rev() {
+                    if dep < idx && slots[dep] == PrefixSlot::Uncomputed {
+                        stack.push(dep);
+                    }
+                }
+            }
+        }
+    }
+    computed
+}
+
+/// Like [`materialize_slots`], but hashes every binding where
+/// `is_interface(idx)` holds under [`DOMAIN_INTERFACE_OPAQUE`] without its
+/// body (`issues/interface-body-early-cutoff.md`). Other bindings hash
+/// normally while reading earlier references from `slots`, so an upstream
+/// theorem whose statement mentions an `interface fn` keeps the same opaque
+/// hash across edits to that `interface fn`'s body.
+pub fn materialize_opaque_slots(
+    psi: &GlobalCtx,
+    slots: &mut [PrefixSlot],
+    mut seeds: Vec<usize>,
+    memo: &mut DigestMemo,
+    is_assumption: &impl Fn(usize) -> bool,
+    is_interface: &impl Fn(usize) -> bool,
+) -> usize {
+    let mut computed = 0usize;
+    seeds.sort_unstable();
+    seeds.dedup();
+    let mut stack: Vec<usize> = Vec::with_capacity(seeds.len());
+    for idx in seeds.into_iter().rev() {
+        if idx < slots.len() && slots[idx] == PrefixSlot::Uncomputed {
+            stack.push(idx);
+        }
+    }
+    let consts = psi.consts();
+    while let Some(idx) = stack.pop() {
+        if slots[idx] != PrefixSlot::Uncomputed {
+            continue;
+        }
+        if idx >= consts {
+            slots[idx] = PrefixSlot::Poison;
+            computed += 1;
+            continue;
+        }
+        let iface_opaque = is_interface(idx);
+        let domain = if iface_opaque {
+            DOMAIN_INTERFACE_OPAQUE
+        } else if is_assumption(idx) {
+            DOMAIN_AXIOM_IFACE
+        } else {
+            DOMAIN_IFACE
+        };
+        let mut w = Walk::new_lazy(domain, slots, idx as u32, Some(memo), true);
+        if iface_opaque {
+            w.binding_opaque(&psi.bindings[idx]);
+        } else {
+            w.binding(&psi.bindings[idx]);
+        }
         match w.finish_lazy() {
             Ok(h) => {
                 slots[idx] = PrefixSlot::from_option(h);

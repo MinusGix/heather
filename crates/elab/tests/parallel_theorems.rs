@@ -618,3 +618,200 @@ theorem tac_t6(n: Nat): add(n, 0) = add(0, n) {
     );
     assert_eq!(e4.psi(), e1.psi());
 }
+
+/// `Elaborator::clone()` preserves `theorem_workers` so cloned drivers
+/// (`SemanticSession`, `PreparedModule`, tactic worlds) keep Stage 3 parallel
+/// leaf theorem elaboration active instead of silently dropping to width 1.
+#[test]
+fn clone_preserves_theorem_workers() {
+    let e4 = elab_with(4);
+    assert_eq!(e4.theorem_workers(), 4);
+    let cloned = e4.clone();
+    assert_eq!(cloned.theorem_workers(), 4);
+
+    let e1 = elab_with(1);
+    assert_eq!(e1.theorem_workers(), 1);
+    assert_eq!(e1.clone().theorem_workers(), 1);
+}
+
+/// Speculative best-effort branch equations (`elab_branch_equations`) must gate
+/// inline so a kernel refusal on a generated companion equation rolls back
+/// locally instead of failing the module's parallel kernel pool and forcing
+/// a full serial replay that also disables Stage 3 parallel theorems.
+#[test]
+fn speculative_branch_equation_refusal_preserves_parallel_theorems() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::thread::ThreadId;
+    use std::time::{Duration, Instant};
+
+    use heather_elab::host::{Answer, NativeTactic, RExpr, Request, Step};
+
+    static SEEN_THREADS_BE: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    struct AssumeRecorder;
+    impl NativeTactic for AssumeRecorder {
+        fn start(&mut self) -> Result<Step, String> {
+            let set = SEEN_THREADS_BE.get_or_init(|| Mutex::new(HashSet::new()));
+            let tid = std::thread::current().id();
+            set.lock().unwrap().insert(tid);
+            let deadline = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < deadline {
+                if set.lock().unwrap().len() >= 2 {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            Ok(Step::Ask(Request::Goal))
+        }
+
+        fn resume(&mut self, answer: Answer) -> Result<Step, String> {
+            match answer {
+                Answer::Goal(g) => {
+                    let h = g
+                        .locals
+                        .iter()
+                        .find(|l| l.name == "h")
+                        .ok_or("no local hypothesis `h`")?
+                        .id;
+                    Ok(Step::Done(RExpr::Local(h)))
+                }
+                other => Err(format!("unexpected answer: {other:?}")),
+            }
+        }
+    }
+
+    let logic_src = include_str!("../../../lib/std/core/logic.hthr");
+    let bool_src = include_str!("../../../lib/std/core/bool.hthr");
+    let target_src = "\
+import logic;
+import bool;
+
+fn probe_fn(b: Bool) -> b.IsTrue() ∨ ¬(b.IsTrue()) {
+    match b.is_true_dec() {
+        Inl(h) => Inl(h),
+        Inr(no) => Inr(λ t => no(t)),
+    }
+}
+
+theorem par_1(n: Nat, h: n = n): n = n { by assume_be }
+theorem par_2(n: Nat, h: n = n): n = n { by assume_be }
+theorem par_3(n: Nat, h: n = n): n = n { by assume_be }
+theorem par_4(n: Nat, h: n = n): n = n { by assume_be }
+";
+
+    SEEN_THREADS_BE
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_kernel_workers(4);
+    e.set_theorem_workers(4);
+    e.register_native_tactic("assume_be", || Box::new(AssumeRecorder));
+    e.elab_module_source("logic", logic_src).expect("logic");
+    e.elab_module_source("bool", bool_src).expect("bool");
+    let errs = e.check_module_source("be_par_test", target_src);
+    assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+    let threads = SEEN_THREADS_BE.get().unwrap().lock().unwrap().len();
+    assert!(
+        threads >= 2,
+        "expected >= 2 worker threads (no serial replay from branch equation), saw {threads}"
+    );
+}
+
+/// Stage 3 workers snapshot `traits` / `representations` / `meta_programs` /
+/// `interfaces` at `world_before` (`job.abs`) via O(1) `Shared` clones so
+/// later `instance` / `designation` declarations in the same file cannot leak
+/// into earlier deferred leaf theorems and cause false ambiguity or fallback.
+#[test]
+fn registry_snapshots_prevent_future_instance_and_designation_leakage() {
+    let src = "\
+class Tag<A> {
+    tag_val: A -> Nat,
+}
+
+instance Tag<Nat> {
+    tag_val := λ n => n,
+}
+
+fn tag_of<A: Tag>(x: A) -> Nat { A.tag_val(x) }
+
+theorem early_1(n: Nat): tag_of(n) = n { refl }
+theorem early_2(n: Nat): tag_of(Succ(n)) = Succ(n) { refl }
+theorem early_3(): tag_of(0) = 0 { refl }
+theorem early_4(): tag_of(2) = 2 { refl }
+
+inductive BoxNat { MkBox(v: Nat) }
+
+instance Tag<BoxNat> {
+    tag_val := λ b => match b { MkBox(v) => v },
+}
+
+theorem late_1(n: Nat): tag_of(MkBox(n)) = n { refl }
+theorem late_2(): tag_of(MkBox(3)) = 3 { refl }
+";
+
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("reg_iso", src).expect("serial");
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("reg_iso", src).expect("parallel");
+
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(psi_hash(e4.psi()), psi_hash(e1.psi()));
+}
+
+/// LPT (longest-body-first) scheduling and early abort on non-Ok outcomes
+/// preserve exact canonical Ψ, warnings, and error ordering vs serial width 1.
+#[test]
+fn lpt_schedule_and_early_abort_match_serial_canonically() {
+    let ok_src = format!(
+        "{NAT_SUITE}\n\
+         theorem tiny_1(): add(0, 1) = 1 {{ refl }}\n\
+         theorem tiny_2(): add(0, 2) = 2 {{ refl }}\n\
+         theorem large_end_1(a, b, c: Nat): add(add(a, b), add(c, 0)) = add(a, add(b, c)) {{\n\
+             let step1 = add_assoc(a, b, add(c, 0));\n\
+             let step2 = @Nat::cong_succ(add(c, 0), c, add_zero(c));\n\
+             let unused_end = step2;\n\
+             trans(step1, j(add_zero(c), λ z _ => add(a, add(b, add(c, 0))) = add(a, add(b, z)), refl))\n\
+         }}\n\
+         theorem large_end_2(a, b: Nat): add(add(a, 0), add(b, 0)) = add(a, b) {{\n\
+             j(add_zero(a), λ x _ => add(add(a, 0), add(b, 0)) = add(x, b),\n\
+                 j(add_zero(b), λ y _ => add(add(a, 0), add(b, 0)) = add(add(a, 0), y), refl))\n\
+         }}\n"
+    );
+
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("lpt_ok", &ok_src).expect("serial");
+    let w1 = warnings_summary(&mut e1);
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("lpt_ok", &ok_src).expect("parallel");
+    let w4 = warnings_summary(&mut e4);
+
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(w4, w1);
+
+    let bad_src = "\
+theorem ok_1(): 0 = 0 { refl }
+theorem bad_first(): 0 = 1 { refl }
+theorem ok_2(): 1 = 1 { refl }
+theorem bad_second(): 2 = 3 { refl }
+";
+    let mut c1 = elab_with(1);
+    let errs1: Vec<_> = c1
+        .check_module_source("lpt_bad", bad_src)
+        .into_iter()
+        .map(|e| e.to_string())
+        .collect();
+    let mut c4 = elab_with(4);
+    let errs4: Vec<_> = c4
+        .check_module_source("lpt_bad", bad_src)
+        .into_iter()
+        .map(|e| e.to_string())
+        .collect();
+    assert_eq!(errs4, errs1);
+    assert_eq!(errs1.len(), 2);
+}

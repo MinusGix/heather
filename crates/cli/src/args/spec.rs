@@ -652,6 +652,27 @@ pub static AXIOMS: Command = Command {
     notes: &[],
 };
 
+pub static EXPLAIN_IMPORT: Command = Command {
+    name: "explain-import",
+    section: Section::Check,
+    about: "explain what each direct import of a module contributes",
+    positionals: &[
+        Positional { name: "<file>", help: "the module file to inspect" },
+        Positional { name: "[module]", help: "optional direct import name, alias, or leaf to filter by" },
+    ],
+    min: 1,
+    max: Some(2),
+    min_unless: &[],
+    flags: &[&SEARCH, &JSON],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather explain-import lib/std/data/list.hthr",
+        "heather explain-import docs/showcase/calc_parser.hthr omega",
+    ],
+    notes: &["Reads the forward view of the same semantic table that drives `lint/unused-import`."],
+};
+
 pub static INTERVAL_MS: Flag = Flag {
     name: "--interval-ms",
     aliases: &[],
@@ -2085,7 +2106,7 @@ pub static SHOW: Command = Command {
 };
 
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
+    &CHECK, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN_IMPORT, &EXPLAIN, &SHOW, &ENV_COMMAND,
     &BUILD, &RUN, &NATIVE,
     &OBJ,
     &EXPORT,

@@ -231,8 +231,10 @@ mod tested;
 mod lgg;
 mod solution_check;
 mod lint;
+pub mod import_usage;
 mod lifetimes;
 mod literals;
+pub use import_usage::{ImportEntryExplanation, ImportExplanation, ImportUseReason};
 pub use lint::{Lint, LintProfile};
 mod matching;
 mod measure;
@@ -335,6 +337,7 @@ use crate::host::Host;
 use crate::indexed::IndexedFamilies;
 use crate::iwf_family::IwfFamily;
 use crate::quote::Quotation;
+use crate::application::Callables;
 use crate::constructor::Constructors;
 use crate::defaults::Defaults;
 use crate::dispatch::Dictionaries;
@@ -1218,6 +1221,33 @@ impl statements::StatementElab for Elaborator {
         )
     }
 
+    fn validate_scoped_instance_type(&self, cx: &Cx, ty: &Type, span: Span) -> R<()> {
+        let ind = {
+            let unspelled = self.unspell_here(ty);
+            let target = unspelled.as_ref().unwrap_or(ty);
+            self.tag_of(target).or_else(|| {
+                self.whnf(cx, target, span).ok().and_then(|w| {
+                    let u = self.unspell_here(&w);
+                    self.tag_of(u.as_ref().unwrap_or(&w))
+                })
+            })
+        };
+        let is_class = ind.is_some_and(|ind| {
+            self.traits.has_class(&crate::names::qkey(&ind.scope.module, &ind.name))
+        });
+        if !is_class {
+            let shown = self.display_type(cx, ty);
+            return err(
+                format!(
+                    "`let instance` requires a class dictionary, got `{shown}` \
+                     (issues/scoped-instance-installation.md)"
+                ),
+                span,
+            );
+        }
+        Ok(())
+    }
+
     fn record_for_destructuring(
         &self,
         cx: &Cx,
@@ -1490,11 +1520,8 @@ impl recursion::SelfCallElab for Elaborator {
                 .is_ok()
     }
 
-    fn self_call_application_params(&self, _name: &str) -> Rc<Vec<ParamMeta>> {
-        // The enclosing declaration is not committed yet, so looking up `name`
-        // as a global can only hit an unrelated declaration sharing a member's
-        // base name (and spuriously demand it under order-independent checking).
-        Rc::new(Vec::new())
+    fn self_call_application_params(&self, name: &str) -> Rc<Vec<ParamMeta>> {
+        Callables(self).params_of(name)
     }
 
     fn misplaced_recursion(&self, name: &str) -> Option<(usize, String)> {
@@ -1945,6 +1972,18 @@ impl application::ImplicitApplicationElab for Elaborator {
             .map(|written| traits::render_goal_symbols(written, params))
             .unwrap_or_else(|| ("a solver parameter".to_string(), false));
         if symbolic {
+            if name == "MonoidRel::range" || name.ends_with("::MonoidRel::range") {
+                return ElabError::Elab {
+                    msg: format!(
+                        "cannot resolve `{goal}` for this `∑`/`∏` big operator (`{name}`): \
+                         no `≈` designation or `{goal}` instance is in scope for the summand's \
+                         carrier (for `Nat`/`Int`, `import semiring;` supplies `designation ≈` \
+                         and `CommSemiring`/`MonoidRel`). Otherwise bring a `{goal}` constraint \
+                         into scope or pass the indices explicitly with `@{name}(…)`"
+                    ),
+                    span,
+                };
+            }
             return ElabError::Elab {
                 msg: format!(
                     "cannot infer the implicit arguments needed for `{goal}` in `{name}` \
@@ -2089,6 +2128,7 @@ fn item_timing_name(item: &Item) -> String {
             format!("impl {} for {}", implementation.op, implementation.repr)
         }
         Item::Import(import) => format!("import {}", import.module),
+        Item::UseInstance(use_inst) => format!("use instance {}", use_inst.target),
         Item::Generate(g) => format!("generate {}", host::tactic_name(&g.generator)),
         Item::Prefixed(p) => p.decl.name.clone(),
         Item::PrefixedRecord(p) => format!("record {}", p.record.name),
@@ -2438,6 +2478,7 @@ impl Elaborator {
                         lands_in_psi: item.lands_in_psi,
                     },
                     &outcome.unsealed,
+                    &outcome.glued,
                 );
             }
         }
@@ -2445,13 +2486,16 @@ impl Elaborator {
         None
     }
 
-    /// Charge the sealed proofs the pool's checks opened to the items that
-    /// queued them, once the module's slices are built
-    /// (`ModuleJournal::deferred_unseals`).
+    /// Charge the sealed proofs opened and withheld interface definitions glued
+    /// by the pool's checks to the items that queued them, once the module's
+    /// slices are built (`ModuleJournal::deferred_unseals` / `deferred_glued`).
     fn charge_deferred_unseals(&self, outcomes: &[pool::Outcome]) {
         if let Some(journal) = self.pass.module_journal.borrow_mut().as_mut() {
             for outcome in outcomes.iter().filter(|o| !o.unsealed.is_empty()) {
                 journal.deferred_unseals.push((outcome.item.unseal_target, outcome.unsealed.clone()));
+            }
+            for outcome in outcomes.iter().filter(|o| !o.glued.is_empty()) {
+                journal.deferred_glued.push((outcome.item.unseal_target, outcome.glued.clone()));
             }
         }
     }
@@ -2459,6 +2503,7 @@ impl Elaborator {
     /// Queue one proof obligation, or run it here when the pool is inline.
     /// The statement has already been checked and the binding is about to be
     /// (or has just been) committed.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn defer_kernel_term(
         &mut self,
         name: &str,
@@ -2471,6 +2516,7 @@ impl Elaborator {
         layer: Layer,
         lands_in_psi: bool,
         unsealed: Vec<usize>,
+        glued: Vec<usize>,
     ) {
         stats::count(stats::Counter::DeclsGated);
         self.pass.kernel_pool.submit(pool::Deferred {
@@ -2486,6 +2532,7 @@ impl Elaborator {
             lands_in_psi,
             fuel: self.policy.fuel,
             unsealed,
+            glued,
             unseal_target: self.psi.bindings.len(),
             row: stats::current_item(),
         });
@@ -2778,17 +2825,48 @@ impl Elaborator {
     /// the same declaration, with the same notes, over the same Ψ.
     pub fn elab_module_source(&mut self, module: &str, src: &str) -> R<()> {
         let mut deferred_failed = false;
+        self.pass.import_usage.borrow_mut().reset();
         if self.gate_is_inline() && self.theorem_workers() <= 1 {
-            return ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
+            let res = ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
+            if res.is_ok() {
+                crate::import_usage::finalize_module_imports(self, module, src);
+            }
+            return res;
         }
         self.pass.kernel_replay.clear();
         let mark = self.module_pass_checkpoint();
         let parallel = ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
         if !deferred_failed {
+            if parallel.is_ok() {
+                crate::import_usage::finalize_module_imports(self, module, src);
+            }
             return parallel;
         }
         self.restore_module_pass(mark);
-        ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false))
+        self.pass.import_usage.borrow_mut().reset();
+        let res = ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false));
+        if res.is_ok() {
+            crate::import_usage::finalize_module_imports(self, module, src);
+        }
+        res
+    }
+
+    /// Elaborate `src` as `module` and return the forward reading of its
+    /// semantic import-contribution table (`issues/explain-why-an-import-is-needed.md`).
+    pub fn explain_module_imports(
+        &mut self,
+        module: &str,
+        src: &str,
+    ) -> R<ImportExplanation> {
+        self.elab_module_source(module, src)?;
+        Ok(crate::import_usage::explain_module_imports(self, module, src))
+    }
+
+    /// Read the semantic import-contribution table captured by the most recent
+    /// successful [`Self::elab_module_source`] or [`Self::check_module_source`]
+    /// pass without re-elaborating.
+    pub fn last_import_explanation(&self, module: &str, src: &str) -> ImportExplanation {
+        crate::import_usage::explain_module_imports(self, module, src)
     }
 
     /// Elaborate a mutually-importing SCC of `(module_name, src)` modules
@@ -2833,7 +2911,12 @@ impl Elaborator {
         provider: Option<&mut dyn decl_record::DeclReplayProvider>,
         capture_records: bool,
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
-        self.elab_modules_on_demand_inner(modules, None, provider, capture_records)
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::All,
+            provider,
+            capture_records,
+        )
     }
 
     /// Elaborate `required_modules` (indices into `modules`) on demand over
@@ -2850,7 +2933,25 @@ impl Elaborator {
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
         self.elab_modules_on_demand_inner(
             modules,
-            Some(required_modules),
+            module_pass::DemandTargets::Modules(required_modules),
+            provider,
+            capture_records,
+        )
+    }
+
+    /// Elaborate only the listed `(mod_idx, item_idx)` items (and their
+    /// transitive demand cones) over `modules`, replaying cached dependencies
+    /// via `provider` (`heather check --only` demand-cone checking).
+    pub fn elab_items_on_demand(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        required_items: &[(usize, usize)],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::Items(required_items),
             provider,
             capture_records,
         )
@@ -2859,7 +2960,7 @@ impl Elaborator {
     fn elab_modules_on_demand_inner(
         &mut self,
         modules: &[(&str, &str, LintProfile)],
-        required_modules: Option<&[usize]>,
+        targets: module_pass::DemandTargets<'_>,
         mut provider: Option<&mut dyn decl_record::DeclReplayProvider>,
         capture_records: bool,
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
@@ -2867,7 +2968,7 @@ impl Elaborator {
         if self.gate_is_inline() && self.theorem_workers() <= 1 {
             return ModulePassMut(self).elab_cyclic_modules_pass(
                 modules,
-                required_modules,
+                targets,
                 provider,
                 capture_records,
                 &mut deferred_failed,
@@ -2881,7 +2982,7 @@ impl Elaborator {
                 .map(|p| &mut **p as &mut dyn decl_record::DeclReplayProvider);
             ModulePassMut(self).elab_cyclic_modules_pass(
                 modules,
-                required_modules,
+                targets,
                 p_ref,
                 capture_records,
                 &mut deferred_failed,
@@ -2897,7 +2998,7 @@ impl Elaborator {
         ModulePassMut(self).serially(|me| {
             me.elab_cyclic_modules_pass(
                 modules,
-                required_modules,
+                targets,
                 p_ref,
                 capture_records,
                 &mut false,
@@ -3063,17 +3164,6 @@ impl Elaborator {
     }
 
     pub(crate) fn lookup_ctor(&self, name: &str) -> Option<(Rc<Inductive>, usize)> {
-        // When no committed module declares a constructor of this name and the
-        // demand index statically resolves it to a pending `Fn`/`Theorem`/`Axiom`,
-        // it cannot be a constructor — skip `key_of` so speculative constructor
-        // checks (e.g. `ctor_here` before the `selfref` arm in `inference.rs`)
-        // never demand an unrelated later declaration of the same base name.
-        let base = name.rsplit_once("::").map(|(_, b)| b).unwrap_or(name);
-        if !self.names.declares_any_as(base, &[NameKind::Ctor])
-            && self.demand_with(|d, active, tac| d.static_non_ctor_pending(active, name, tac))
-        {
-            return None;
-        }
         // `Option::None` resolves through the *type*, so the key is the
         // constructor's own name in the type's module.
         let key = self.key_of(name)?;
@@ -3168,7 +3258,12 @@ impl Elaborator {
     /// broken reports that and checks nothing: there is no recovery point
     /// before the scope exists.
     pub fn check_module_source(&mut self, module: &str, src: &str) -> Vec<ElabError> {
-        ModulePassMut(self).check_module_source_inner(module, src)
+        self.pass.import_usage.borrow_mut().reset();
+        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        if errs.is_empty() {
+            crate::import_usage::finalize_module_imports(self, module, src);
+        }
+        errs
     }
 
     /// The canonical derived instances minted so far, in mint order
@@ -3264,6 +3359,21 @@ impl Elaborator {
     pub(crate) fn global_name_at(&self, abs: usize) -> Option<String> {
         let key = self.names.global_name_at(abs as u32)?;
         Some(key.rsplit("::").next().unwrap_or(key).to_string())
+    }
+
+    /// If the binding at absolute Ψ position `abs` is a registered
+    /// `interface fn`, return the canonical name of the module that declared
+    /// it (`issues/interface-body-early-cutoff.md`).
+    pub fn interface_module_at(&self, abs: usize) -> Option<&str> {
+        let key = self.names.global_name_at(abs as u32)?;
+        self.interfaces.get(key).map(|info| info.module.as_str())
+    }
+
+    /// The canonical module name that declared the binding at absolute Ψ
+    /// position `abs`, if named.
+    pub fn global_module_at(&self, abs: usize) -> Option<&str> {
+        let key = self.names.global_name_at(abs as u32)?;
+        key.split_once("::").map(|(m, _)| m)
     }
 
     /// A name as the current module resolves it, qualified: what a producer
@@ -3601,14 +3711,6 @@ impl Elaborator {
         self.pass.demand.as_deref().map(|d| d.pause())
     }
 
-    /// Run `f` with `&mut self` while demand recording is paused (for best-effort
-    /// speculative elaboration such as lifted measure obligations and companions).
-    pub(crate) fn with_paused_demand<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let demand = self.pass.demand.clone();
-        let _pause = demand.as_deref().map(|d| d.pause());
-        f(self)
-    }
-
     fn elab_ty(&self, cx: &Cx, ty: &Ty) -> R<(Type, Level)> {
         // A class over a type constructor, `Bind<Option>`, is its record
         // applied to the constructor (issues/higher-kinded-classes.md).
@@ -3688,15 +3790,12 @@ impl Elaborator {
     fn shadowed(&self, cx: &Cx, name: &str) -> bool {
         cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
+            || self.lookup_global(name).is_some()
             // The declaration's own name. It is not in `globals` until it is
             // checked, so without this a `fn map` could not recurse: its
             // self-call took the built-in vector-`map` path instead
             // (found writing docs/language/surface-polymorphism.md §9's headline test).
-            // Checked before `lookup_global` so a recursive member (`fn Body::run`
-            // calling `first.run(...)`) never demands an unrelated top-level
-            // declaration of the same base name (`fn run`).
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
-            || self.lookup_global(name).is_some()
     }
 
     /// Whether a written `refl` is a binding rather than the built-in form:
@@ -3708,8 +3807,8 @@ impl Elaborator {
     fn refl_shadowed(&self, cx: &Cx) -> bool {
         cx.names.iter_inner().any(|n| n == "refl")
             || cx.aliases.iter_inner().any(|a| a.name == "refl")
-            || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
             || self.lookup_global("refl").is_some()
+            || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
     }
 
     /// Whether `name` resolves to `prelude::sym` (not shadowed by a local,
@@ -3828,8 +3927,12 @@ impl Elaborator {
         }
         let resolved_global = self
             .key_of(NameLookup(self).instance_alias(name))
-            .and_then(|key| self.names.global(&key).map(|info| (key, info)))
-            .filter(|(_, info)| self.pass.psi_limit.is_none_or(|limit| info.abs < limit));
+            .and_then(|key| {
+                self.names
+                    .global(&key)
+                    .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+                    .map(|info| (key, info))
+            });
         match resolved_global {
             Some((key, GlobalInfo { abs, .. })) => {
                 // A committed binding is a constant: the same reference

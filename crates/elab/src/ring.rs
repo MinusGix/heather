@@ -2672,43 +2672,28 @@ fn reconstruct(
             return unfolded_reading(elab, cx, &shown, goal_eq, hyps, &spell, span).map_err(|_| error);
         }
     }
-    let res = match unfolded {
-        Some(goal_eq) => unfolded_reading(elab, cx, &shown, goal_eq, hyps, &spell, span),
-        None => Err(format!(
+    let Some(goal_eq) = unfolded else {
+        // Before reporting missing `CommRingOfInt`, demand any unvisited
+        // ring/subtraction instances at the goal's relation carrier so
+        // out-of-order lemmas (e.g. `creal.hthr`) retry after the instance commits.
+        let rel_carrier_ty = match goal {
+            Type::Id { ty, .. } => Some(Rc::clone(ty)),
+            _ => Relation::of_type(elab, cx, goal, span).map(|r| r.carrier),
+        };
+        if let Some(carrier_ty) = rel_carrier_ty
+            && let Some(carrier) = Carriers(elab).carrier_of_ty(cx, &carrier_ty, span)
+        {
+            let leaf = carrier.key.rsplit("::").next().unwrap_or(&carrier.key);
+            elab.demand_with(|d, active, tac| {
+                d.check_instances(active, "CommRingOfInt", Some(leaf), tac)
+            });
+        }
+        return Err(format!(
             "`ring` proves an equation at `Int` or `Nat`, or a `≈` goal at a carrier with a \
              `CommRingOfInt` instance; the goal is `{shown}`"
-        )),
+        ));
     };
-    if res.is_err() {
-        demand_comm_ring_of_int(elab, cx, goal, span);
-    }
-    res
-}
-
-/// Only after `ring` fails on both the current ring reading and the unfolded
-/// `Int`/`Nat` fallback, demand a deferred `CommRingOfInt` instance for the
-/// goal's carrier (so proving prerequisites of `CommRingOfInt<Rat>` via the
-/// unfolded `Int` fallback never cycles on the later `instance CommRingOfInt<Rat>`).
-fn demand_comm_ring_of_int(elab: &Elaborator, cx: &Cx, goal: &Type, span: Span) {
-    let Some(class) = elab.key_of("semiring::CommRingOfInt") else {
-        return;
-    };
-    let carrier_ty = match goal {
-        Type::Id { ty, .. } => Some((**ty).clone()),
-        _ => Relation::of_type(elab, cx, goal, span).map(|rel| (*rel.carrier).clone()),
-    };
-    let Some(carrier_ty) = carrier_ty else {
-        return;
-    };
-    let Some(carrier) = Carriers(elab).carrier_of_ty(cx, &carrier_ty, span) else {
-        return;
-    };
-    if elab.traits.instances_answering(&class, Some(&carrier.key)).is_empty() {
-        let carrier_leaf = carrier.key.rsplit("::").next().unwrap_or(&carrier.key);
-        elab.demand_with(|d, active, tac| {
-            d.check_instances(active, "CommRingOfInt", Some(carrier_leaf), tac)
-        });
-    }
+    unfolded_reading(elab, cx, &shown, goal_eq, hyps, &spell, span)
 }
 
 /// The goal as an equation at `Int` or `Nat` (a defined proposition
