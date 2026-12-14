@@ -1,5 +1,6 @@
 //! Live x86-64 execution tests for polymorphic typeclass-driven `owned fn`
-//! kernels compiled and linked from `lib/native/data/poly_data_native.hthr`:
+//! kernels compiled and linked from `lib/native/data/poly_data_native.hthr`
+//! and `lib/native/data/poly_containers_native.hthr`:
 //! - Generic `Monoid<T>(op)` segment tree (`segtree_poly_{set,query}`):
 //!   * `poly_segtree_sum_{set,query}` (`&mut [u64]` / `&[u64]`, wrapping sum)
 //!   * `poly_segtree_min_{set,query}` (`&mut [u64]` / `&[u64]`, unsigned min)
@@ -8,9 +9,19 @@
 //!   * `poly_eytz_lb_u64` (`&[u64], u64 -> u64`)
 //!   * `poly_eytz_lb_u32` (`&[u32], u32 -> u64`)
 //!   * `poly_eytz_lb_i64` (`&[i64], i64 -> u64`, signed two's-complement order)
+//! - Generic polymorphic `record` containers & `PackedRepr` instantiations:
+//!   * `poly_slot_read_u8_u64` (`&PolyPairSlot<u8, u64>`, packed 9-byte struct)
+//!   * `poly_slot_add_i64` (`&mut PolyPairSlot<u64, SInt(64)>`, typed `{u64, i64}`)
+//!   * `poly_ring_push_u64` / `poly_ring_push_i64` (`&mut PolyRingCursor`, `&mut [u64]` / `&mut [i64]`)
+//!   * `poly_opt_first_nz64` (`&[u64], Option<NonZeroU64> -> Option<u64>`, niche-packed `PackedRepr`)
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
-use heather_linked::owned;
+use core::num::NonZeroU64;
+
+use heather_linked::owned::{
+    self, poly_ring_push_i64_cur, poly_ring_push_u64_cur, poly_slot_add_i64_s,
+    poly_slot_read_u8_u64_s,
+};
 
 fn build_eytzinger<T: Copy + Default>(sorted: &[T]) -> Vec<T> {
     fn go<T: Copy>(sorted: &[T], out: &mut [T], i: usize, k: usize) -> usize {
@@ -251,4 +262,78 @@ fn poly_eytz_lb_i64_executes_with_signed_order() {
             }
         }
     }
+}
+
+#[test]
+fn poly_slot_packed_u8_u64_read_executes() {
+    assert_eq!(core::mem::size_of::<poly_slot_read_u8_u64_s>(), 9);
+    assert_eq!(core::mem::align_of::<poly_slot_read_u8_u64_s>(), 1);
+
+    let s1 = poly_slot_read_u8_u64_s { f0: 7, f1: 1_000_000_000_000 };
+    assert_eq!(owned::poly_slot_read_u8_u64(&s1), 1_000_000_000_007);
+
+    let s2 = poly_slot_read_u8_u64_s { f0: 0xff, f1: u64::MAX - 5 };
+    assert_eq!(owned::poly_slot_read_u8_u64(&s2), 0xffu64.wrapping_add(u64::MAX - 5));
+}
+
+#[test]
+fn poly_slot_mut_i64_add_executes() {
+    assert_eq!(core::mem::size_of::<poly_slot_add_i64_s>(), 16);
+    assert_eq!(core::mem::align_of::<poly_slot_add_i64_s>(), 8);
+
+    let mut s = poly_slot_add_i64_s { f0: 42, f1: -10 };
+    assert_eq!(owned::poly_slot_add_i64(&mut s, -5), -15);
+    assert_eq!(s, poly_slot_add_i64_s { f0: 42, f1: -15 });
+
+    assert_eq!(owned::poly_slot_add_i64(&mut s, 25), 10);
+    assert_eq!(s, poly_slot_add_i64_s { f0: 42, f1: 10 });
+
+    // Wrapping boundary check, key field untouched.
+    let mut edge = poly_slot_add_i64_s { f0: 0xdead_beef, f1: i64::MAX };
+    assert_eq!(owned::poly_slot_add_i64(&mut edge, 1), i64::MIN);
+    assert_eq!(edge, poly_slot_add_i64_s { f0: 0xdead_beef, f1: i64::MIN });
+}
+
+#[test]
+fn poly_ring_push_u64_and_i64_execute() {
+    assert_eq!(core::mem::size_of::<poly_ring_push_u64_cur>(), 24);
+    assert_eq!(core::mem::size_of::<poly_ring_push_i64_cur>(), 24);
+
+    // u64 instantiation wrapping around head = 2.
+    let mut cur_u = poly_ring_push_u64_cur { f0: 2, f1: 0, f2: 4 };
+    let mut buf_u = [0u64; 4];
+    assert_eq!(owned::poly_ring_push_u64(&mut cur_u, &mut buf_u, 11), 1);
+    assert_eq!(owned::poly_ring_push_u64(&mut cur_u, &mut buf_u, 22), 1);
+    assert_eq!(owned::poly_ring_push_u64(&mut cur_u, &mut buf_u, 33), 1);
+    assert_eq!(owned::poly_ring_push_u64(&mut cur_u, &mut buf_u, 44), 1);
+    assert_eq!(cur_u, poly_ring_push_u64_cur { f0: 2, f1: 4, f2: 4 });
+    assert_eq!(buf_u, [33, 44, 11, 22]);
+    // Full ring refuses push.
+    assert_eq!(owned::poly_ring_push_u64(&mut cur_u, &mut buf_u, 55), 0);
+    assert_eq!(buf_u, [33, 44, 11, 22]);
+
+    // i64 instantiation with negative values wrapping around head = 3.
+    let mut cur_i = poly_ring_push_i64_cur { f0: 3, f1: 0, f2: 4 };
+    let mut buf_i = [0i64; 4];
+    assert_eq!(owned::poly_ring_push_i64(&mut cur_i, &mut buf_i, -100), 1);
+    assert_eq!(owned::poly_ring_push_i64(&mut cur_i, &mut buf_i, i64::MIN), 1);
+    assert_eq!(owned::poly_ring_push_i64(&mut cur_i, &mut buf_i, 77), 1);
+    assert_eq!(cur_i, poly_ring_push_i64_cur { f0: 3, f1: 3, f2: 4 });
+    assert_eq!(buf_i, [i64::MIN, 77, 0, -100]);
+
+    // Invalid (non-pow2 or zero) capacity rejected safely.
+    let mut bad = poly_ring_push_i64_cur { f0: 0, f1: 0, f2: 3 };
+    assert_eq!(owned::poly_ring_push_i64(&mut bad, &mut buf_i, -1), 0);
+}
+
+#[test]
+fn poly_opt_first_nz64_packed_repr_executes() {
+    let fb = NonZeroU64::new(999);
+    assert_eq!(owned::poly_opt_first_nz64(&[], None), None);
+    assert_eq!(owned::poly_opt_first_nz64(&[], fb), Some(999));
+    assert_eq!(owned::poly_opt_first_nz64(&[0, 0, 0], None), None);
+    assert_eq!(owned::poly_opt_first_nz64(&[0, 0, 0], fb), Some(999));
+    assert_eq!(owned::poly_opt_first_nz64(&[0, 0, 42, 99], None), Some(42));
+    assert_eq!(owned::poly_opt_first_nz64(&[7, 0, 42], fb), Some(7));
+    assert_eq!(owned::poly_opt_first_nz64(&[0, u64::MAX, 1], None), Some(u64::MAX));
 }

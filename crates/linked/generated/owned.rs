@@ -80,6 +80,11 @@ linked!("poly_segtree_i64_query.s");
 linked!("poly_eytz_lb_u64.s");
 linked!("poly_eytz_lb_u32.s");
 linked!("poly_eytz_lb_i64.s");
+linked!("poly_slot_read_u8_u64.s");
+linked!("poly_slot_add_i64.s");
+linked!("poly_ring_push_u64.s");
+linked!("poly_ring_push_i64.s");
+linked!("poly_opt_first_nz64.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -269,6 +274,21 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn poly_eytz_lb_i64(a: *const u64, a_len: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slot_read_u8_u64(s: *const u8) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slot_add_i64(s: *mut u8, delta: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_ring_push_u64(cur: *mut u8, buf: *mut u64, buf_len: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_ring_push_i64(cur: *mut u8, buf: *mut u64, buf_len: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_opt_first_nz64(xs: *const u64, xs_len: u64, fallback: u64) -> u64;
     }
 }
 
@@ -1637,4 +1657,168 @@ pub fn poly_eytz_lb_i64(a: &[i64], x: i64) -> u64 {
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     unsafe { raw::poly_eytz_lb_i64(a.as_ptr() as *const u64, a.len() as u64, x as u64) }
+}
+
+/// Packed record argument `s` of `poly_slot_read_u8_u64` (`placement`'s tightly-packed `LRecord` layout).
+#[allow(non_camel_case_types)]
+#[repr(C, packed)]
+#[derive(Clone, Copy, Default)]
+pub struct poly_slot_read_u8_u64_s {
+    pub f0: u8,
+    pub f1: u64,
+}
+
+/// `owned fn poly_slot_read_u8_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 104 bytes.
+pub fn poly_slot_read_u8_u64(s: &poly_slot_read_u8_u64_s) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each record (`s`) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_slot_read_u8_u64((s as *const poly_slot_read_u8_u64_s).cast::<u8>()) }
+}
+
+/// Packed record argument `s` of `poly_slot_add_i64` (`placement`'s tightly-packed `LRecord` layout).
+#[allow(non_camel_case_types)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct poly_slot_add_i64_s {
+    pub f0: u64,
+    pub f1: i64,
+}
+
+/// `owned fn poly_slot_add_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 104 bytes.
+pub fn poly_slot_add_i64(s: &mut poly_slot_add_i64_s, delta: i64) -> i64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each record (`s`) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `s` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    (unsafe { raw::poly_slot_add_i64((s as *mut poly_slot_add_i64_s).cast::<u8>(), delta as u64) }) as i64
+}
+
+/// Packed record argument `cur` of `poly_ring_push_u64` (`placement`'s tightly-packed `LRecord` layout).
+#[allow(non_camel_case_types)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct poly_ring_push_u64_cur {
+    pub f0: u64,
+    pub f1: u64,
+    pub f2: u64,
+}
+
+/// `owned fn poly_ring_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 880 bytes.
+pub fn poly_ring_push_u64(cur: &mut poly_ring_push_u64_cur, buf: &mut [u64], val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - each record (`cur`) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `cur`, `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_ring_push_u64((cur as *mut poly_ring_push_u64_cur).cast::<u8>(), buf.as_mut_ptr(), buf.len() as u64, val) }
+}
+
+/// Packed record argument `cur` of `poly_ring_push_i64` (`placement`'s tightly-packed `LRecord` layout).
+#[allow(non_camel_case_types)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct poly_ring_push_i64_cur {
+    pub f0: u64,
+    pub f1: u64,
+    pub f2: u64,
+}
+
+/// `owned fn poly_ring_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 880 bytes.
+pub fn poly_ring_push_i64(cur: &mut poly_ring_push_i64_cur, buf: &mut [i64], val: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - each record (`cur`) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `cur`, `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_ring_push_i64((cur as *mut poly_ring_push_i64_cur).cast::<u8>(), buf.as_mut_ptr() as *mut u64, buf.len() as u64, val as u64) }
+}
+
+/// `owned fn poly_opt_first_nz64` of `lib/native/data/poly_containers_native.hthr`. STACK: 400 bytes.
+pub fn poly_opt_first_nz64(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    { let raw_v = unsafe { raw::poly_opt_first_nz64(xs.as_ptr(), xs.len() as u64, match fallback { None => 0, Some(v) => v.get() }) }; if raw_v == 0u64 { None } else { Some(raw_v) } }
 }

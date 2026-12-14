@@ -1,0 +1,362 @@
+// Certified polymorphic native x86-64 container kernels combining:
+//   - Polymorphic `record` state passed by `&Record<...>` and `&mut Record<...>`:
+//       * `PolyPairSlot<K, V>`:
+//           - `poly_slot_read_u8_u64` (`&{u8, u64}` packed 9-byte struct -> `u64`)
+//           - `poly_slot_add_i64` (`&mut {u64, i64}`, `i64` -> `i64`, typed signed field)
+//       * `PolyCursor<N>` (`PolyRingCursor = PolyCursor<u64>`) + `&mut List<T>`:
+//           - `poly_ring_push_u64` (`&mut {u64, u64, u64}`, `&mut [u64]`, `u64` -> `u64`)
+//           - `poly_ring_push_i64` (`&mut {u64, u64, u64}`, `&mut [i64]`, `i64` -> `u64`)
+//   - Polymorphic `owned fn`s instantiated at a `PackedRepr` type
+//     (`Option<PolyNonZero64>`, niche `None` at `0`):
+//       * `poly_opt_first_nz64` (`&[u64]`, `Option<NonZeroU64>` -> `Option<u64>`)
+//
+// Each concrete export carries a zero-axiom `SpecTotal` precondition theorem
+// (`*_pres_total`) so `heather compile-owned` and `crates/linked` emit safe
+// Rust wrappers over typed structs, slices, and `Option<NonZeroU64>`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import algebra;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import sint;
+import word_repr;
+import shape;
+import body;
+import verdict;
+import placement_seam;
+import owned;
+import owned_spec;
+import spec_world;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// ---------------------------------------------------------------------------
+// 1. Generic polymorphic `record` containers
+
+record PolyPairSlot<K, V> { key: K, val: V }
+
+record PolyCursor<N> { head: N, len: N, cap: N }
+
+def PolyRingCursor: Type = PolyCursor<u64>;
+
+owned fn poly_slot_key<K, V>(s: PolyPairSlot<K, V>) → K {
+    s.key
+}
+
+owned fn poly_slot_val<K, V>(s: PolyPairSlot<K, V>) → V {
+    s.val
+}
+
+owned fn poly_slot_add<K, V: Monoid(op)>(op: V → V → V, s: &mut PolyPairSlot<K, V>, delta: V) → V {
+    let next: V = op(s.val, delta);
+    s.val := next;
+    next
+}
+
+// Generic power-of-two ring-buffer push over `&mut PolyRingCursor` and `&mut List<T>`.
+owned fn poly_ring_push<T>(cur: &mut PolyRingCursor, buf: &mut List<T>, val: T) → u64 {
+    let cap: u64 = cur.cap;
+    let len: u64 = cur.len;
+    let head: u64 = cur.head;
+    let n: u64 = buf.len_u64();
+    if cap == 0 {
+        0
+    } else if (cap & (cap - 1)) != 0 {
+        0
+    } else if n < cap {
+        0
+    } else if !(len < cap) {
+        0
+    } else {
+        let slot: u64 = (head + len) & (cap - 1);
+        if !(slot < n) {
+            0
+        } else {
+            buf[slot.toNat()] := val;
+            cur.len := len + 1;
+            1
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Niche-packed `Option<PolyNonZero64>` (`PackedRepr`) + generic `poly_find_some<T>`
+
+record PolyNonZero64 { val: u64, nz: ∥val ≠ 0∥ }
+
+fn PolyNonZero64::repr() → PackedRepr<PolyNonZero64>(64) {
+    PackedRepr(λ (b: u64) => ∥b ≠ 0∥, λ (b: u64) ok => PolyNonZero64(b, squash_join(ok)), λ (x: PolyNonZero64) => x.val, λ x => x.nz, λ _ => refl)
+}
+
+theorem PolyNonZero64::zero_outside(): ¬(PolyNonZero64::repr().inv(0)) {
+    λ (q: ∥(0: u64) ≠ 0∥) => unsquash_empty(squash_map(q, λ (n: (0: u64) ≠ 0) => n(refl)))
+}
+
+fn PolyNonZero64::option_repr() → PackedRepr<Option<PolyNonZero64>>(64) {
+    PolyNonZero64::repr().option_niche(0, PolyNonZero64::zero_outside())
+}
+
+register def poly_nz64_packed_repr: PackedReprEntry =
+    PackedReprEntry::of(PolyNonZero64::repr(), name_of(PolyNonZero64), name_of(PolyNonZero64::repr));
+register def poly_opt_nz64_packed_repr: PackedReprEntry =
+    PackedReprEntry::of(PolyNonZero64::option_repr(), name_of(Option), name_of(PolyNonZero64::option_repr));
+
+// Returns the first `Some(v)` in `xs`, or `fallback` if none is present.
+owned fn poly_find_some<T>(xs: List<Option<T>>, fallback: Option<T>) → Option<T> {
+    let n: u64 = xs.len_u64();
+    let mut i: u64 = 0;
+    let mut found: Option<T> = fallback;
+    let mut hit: u64 = 0;
+    while i < n decreases n.toNat() - i.toNat() {
+        let cur: Option<T> = xs.nth(i.toNat()).unwrap_or(None);
+        if hit == 0 {
+            match cur {
+                None => {},
+                Some(v) => {
+                    found := Some(v);
+                    hit := 1;
+                },
+            }
+        }
+        i := i + 1;
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// 3. Concrete exported `owned fn` instantiations
+
+owned fn poly_slot_read_u8_u64(s: PolyPairSlot<u8, u64>) → u64 {
+    poly_slot_key(s).as_u64() + poly_slot_val(s)
+}
+
+owned fn poly_slot_add_i64(s: &mut PolyPairSlot<u64, SInt(64)>, delta: SInt(64)) → SInt(64) {
+    poly_slot_add(SInt::add, &mut s, delta)
+}
+
+owned fn poly_ring_push_u64(cur: &mut PolyRingCursor, buf: &mut List<u64>, val: u64) → u64 {
+    poly_ring_push(&mut cur, &mut buf, val)
+}
+
+owned fn poly_ring_push_i64(cur: &mut PolyRingCursor, buf: &mut List<SInt(64)>, val: SInt(64)) → u64 {
+    poly_ring_push(&mut cur, &mut buf, val)
+}
+
+owned fn poly_opt_first_nz64(xs: List<Option<PolyNonZero64>>, fallback: Option<PolyNonZero64>) → Option<PolyNonZero64> {
+    poly_find_some(xs, fallback)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Generic correctness theorems proved ONCE at the polymorphic level
+
+theorem poly_slot_add_preserves_key<K, V: Monoid(op)>(op: V → V → V, s: PolyPairSlot<K, V>, delta: V):
+    (poly_slot_add(op, s, delta)).after.key = s.key
+{
+    refl
+}
+
+theorem poly_slot_add_unit_val<K, V: Monoid(op)>(op: V → V → V, s: PolyPairSlot<K, V>):
+    (poly_slot_add(op, s, V.unit)).value = s.val
+{
+    V.unit_r(s.val)
+}
+
+theorem poly_slot_add_unit_after<K, V: Monoid(op)>(op: V → V → V, s: PolyPairSlot<K, V>):
+    (poly_slot_add(op, s, V.unit)).after = s
+{
+    match s {
+        PolyPairSlot(k, v) => cong(V.unit_r(v), f := λ v2 => PolyPairSlot(k, v2)),
+    }
+}
+
+theorem poly_ring_push_zero_cap<T>(head, len: u64, buf: List<T>, val: T):
+    (poly_ring_push(PolyCursor(head, len, 0), buf, val)).value = 0
+{
+    refl
+}
+
+theorem poly_find_some_nil<T>(fb: Option<T>):
+    poly_find_some(Nil, fb) = fb
+{
+    refl
+}
+
+theorem poly_find_some_single_none<T>(fb: Option<T>):
+    poly_find_some([None], fb) = fb
+{
+    refl
+}
+
+theorem poly_find_some_single_some<T>(v: T, fb: Option<T>):
+    poly_find_some([Some(v)], fb) = Some(v)
+{
+    refl
+}
+
+theorem poly_find_some_none_then_some<T>(v: T, fb: Option<T>):
+    poly_find_some([None, Some(v)], fb) = Some(v)
+{
+    refl
+}
+
+theorem poly_find_some_first_wins<T>(a, b: T, fb: Option<T>):
+    poly_find_some([Some(a), Some(b)], fb) = Some(a)
+{
+    refl
+}
+
+// Concrete corollaries inherited directly from the polymorphic theorems.
+theorem poly_slot_add_i64_zero(s: PolyPairSlot<u64, SInt(64)>):
+    (poly_slot_add_i64(s, 0)).after = s
+{
+    poly_slot_add_unit_after(SInt::add, s)
+}
+
+theorem poly_ring_push_u64_zero_cap(head, len: u64, buf: List<u64>, val: u64):
+    (poly_ring_push_u64(PolyCursor(head, len, 0), buf, val)).value = 0
+{
+    poly_ring_push_zero_cap(head, len, buf, val)
+}
+
+theorem poly_ring_push_i64_zero_cap(head, len: u64, buf: List<SInt(64)>, val: SInt(64)):
+    (poly_ring_push_i64(PolyCursor(head, len, 0), buf, val)).value = 0
+{
+    poly_ring_push_zero_cap(head, len, buf, val)
+}
+
+theorem poly_opt_first_nz64_nil(fb: Option<PolyNonZero64>):
+    poly_opt_first_nz64(Nil, fb) = fb
+{
+    poly_find_some_nil(fb)
+}
+
+theorem poly_opt_first_nz64_first_wins(a, b: PolyNonZero64, fb: Option<PolyNonZero64>):
+    poly_opt_first_nz64([Some(a), Some(b)], fb) = Some(a)
+{
+    poly_find_some_first_wins(a, b, fb)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Zero-axiom `SpecTotal` preconditions for safe Rust wrappers
+
+theorem poly_slot_read_u8_u64_pres_total():
+    SpecTotal(spec_tys(poly_slot_read_u8_u64::schema), spec_strs(poly_slot_read_u8_u64::schema), owned::program_fns([poly_slot_read_u8_u64::ir]), spec_dflt(poly_slot_read_u8_u64::schema))
+{
+    let ds = poly_slot_read_u8_u64::schema;
+    let fs = owned::program_fns([poly_slot_read_u8_u64::ir]);
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let fns = placement_seam::funcs_at(fs);
+    let df = spec_dflt(ds);
+    λ g a inv => match g {
+        Succ(_) => Exists(1, ⟨inv.left, ⟨refl, trivial⟩⟩),
+        Zero => match a as λ xs => Dyn::coded(tys, xs, [Param(SNamed(0), ByRead)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, xs) {
+            Nil => λ no => absurd(no),
+            Cons(d0, r0) => match r0 as λ xs => Dyn::coded(tys, Cons(d0, xs), [Param(SNamed(0), ByRead)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, Cons(d0, xs)) {
+                Cons(_, _) => λ h => absurd(sc_r(h)),
+                Nil => λ h => sc_dyn_at(tys, SNamed(0), λ x => spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, [x]),
+                    λ _ => Exists(1, ⟨refl, ⟨refl, trivial⟩⟩), d0, sc_l(h)),
+            },
+        }(inv.left),
+    }
+}
+
+theorem poly_slot_add_i64_pres_total():
+    SpecTotal(spec_tys(poly_slot_add_i64::schema), spec_strs(poly_slot_add_i64::schema), owned::program_fns([poly_slot_add_i64::ir]), spec_dflt(poly_slot_add_i64::schema))
+{
+    let ds = poly_slot_add_i64::schema;
+    let fs = owned::program_fns([poly_slot_add_i64::ir]);
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let fns = placement_seam::funcs_at(fs);
+    let df = spec_dflt(ds);
+    λ g a inv => match g {
+        Succ(_) => Exists(1, ⟨inv.left, ⟨refl, trivial⟩⟩),
+        Zero => match a as λ xs => Dyn::coded(tys, xs, [Param(SNamed(0), ByWrite), Param(SWord(WBits(64)), ByTake)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, xs) {
+            Nil => λ no => absurd(no),
+            Cons(d0, r0) => match r0 as λ xs => Dyn::coded(tys, Cons(d0, xs), [Param(SNamed(0), ByWrite), Param(SWord(WBits(64)), ByTake)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, Cons(d0, xs)) {
+                Nil => λ h => absurd(sc_r(h)),
+                Cons(d1, r1) => match r1 as λ xs => Dyn::coded(tys, Cons(d0, Cons(d1, xs)), [Param(SNamed(0), ByWrite), Param(SWord(WBits(64)), ByTake)]) = True → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, Cons(d0, Cons(d1, xs))) {
+                    Cons(_, _) => λ h => absurd(sc_r(sc_r(h))),
+                    Nil => λ h => sc_dyn_at(tys, SNamed(0), λ x => spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, [x, d1]),
+                        λ v0 => sc_dyn_at(tys, SWord(WBits(64)), λ y => spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, [Dyn(SNamed(0), v0), y]),
+                            λ _ => Exists(1, ⟨refl, ⟨refl, trivial⟩⟩), d1, sc_l(sc_r(h))), d0, sc_l(h)),
+                },
+            },
+        }(inv.left),
+    }
+}
+
+theorem pc_and_true({a, b: Bool}, ha: a = True, hb: b = True): (a && b) = True { sw_and_i(a, b, ha, hb) }
+
+fn pc_and_i<A, B>(a: A, b: B) → A ∧ B { ⟨a, b⟩ }
+
+theorem pc_one_lt_bound(): 1 < spec_bound() {
+    let sb: (spec_bound() = Nat::pow(2, 128)) = refl;
+    let p: (1 <= Nat::pow(2, 127)) = Nat::one_le_pow(2, 127, { omega });
+    let e: (Nat::pow(2, 128) = 2 * Nat::pow(2, 127)) = refl;
+    omega(sb, p, e)
+}
+
+theorem poly_ring_push_u64_pres_total():
+    SpecTotal(spec_tys(poly_ring_push_u64::schema), spec_strs(poly_ring_push_u64::schema), owned::program_fns([poly_ring_push_u64::ir]), spec_dflt(poly_ring_push_u64::schema))
+{
+    let ds = poly_ring_push_u64::schema;
+    let fs = owned::program_fns([poly_ring_push_u64::ir]);
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let fns = placement_seam::funcs_at(fs);
+    let df = spec_dflt(ds);
+    λ g a inv => match g {
+        Succ(_) => Exists(1, ⟨inv.left, ⟨refl, trivial⟩⟩),
+        Zero => sc_vals3(tys, SNamed(0), SNamed(1), SWord(WBits(64)),
+            λ xs => Small(tys, strs, xs) → spec_pres(tys, strs, fns, df, spec_quiet(fs), 0, xs),
+            λ cur buf val sm => {
+                let blen: (buf.len() < Nat::pow(2, 64)) = sm.right.left;
+                let head = cur.left;
+                let len = cur.right.left;
+                let cap = cur.right.right.left;
+                let blv: u64 = BitVec::ofNat(buf.len());
+                let slot = (head + len) & (cap - 1);
+                let args: List<Dyn(tys)> = [Dyn(SNamed(0), cur), Dyn(SNamed(1), buf), Dyn(SWord(WBits(64)), val)];
+                let c1 = cap.eq_bit(0);
+                let c2 = (cap & (cap - 1)).eq_bit(0);
+                let c3 = Width::lt(WBits(64), blv, cap);
+                let c4 = Width::lt(WBits(64), len, cap);
+                let c5 = Width::lt(WBits(64), slot, blv);
+                let rps = Shape::params((fns(0)).sig.ret_codes());
+                have coded_ok: (Dyn::coded(tys, (fns(0)).denote(tys, strs, spec_iter(tys, strs, fns, df, 0), 0, args), rps) = True) = refl;
+                have walk_ok: ((fns(0)).body.walk(tys, strs, spec_iter(tys, strs, fns, df, 0), 0, Env::start(tys, args), spec_ends(tys, strs, fns, df, 0), λ _ => True) = True) = refl;
+                have ends: (spec_ends(tys, strs, fns, df, 1, 0, args) = True) = pc_and_true(coded_ok, walk_ok);
+                let p5: Type = Cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True) ∧ True;
+                let p4: Type = Cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True) ∧ True;
+                let p3: Type = Cases(c3, True, p4) ∧ True;
+                let p2: Type = Cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True) ∧ True;
+                have hp5: p5 = pc_and_i(sc_cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True,
+                    λ hb => pc_and_i(squash(j(BitVec::toNat_ofNat(64, buf.len(), blen), λ m _ => slot.toNat() < m, decide_bit_true<slot.unsigned_lt(blv)>(hb))), trivial),
+                    λ _ => trivial), trivial);
+                have hp4: p4 = pc_and_i(sc_cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True, λ _ => pc_and_i(blen, hp5), λ _ => trivial), trivial);
+                have hp3: p3 = pc_and_i(sc_cases(c3, True, p4, λ _ => trivial, λ _ => hp4), trivial);
+                have hp2: p2 = pc_and_i(sc_cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True, λ _ => pc_and_i(blen, hp3), λ _ => trivial), trivial);
+                have due: (spec_vd(tys, strs, fns, True, 0)).Due(tys, spec_cx(tys, strs, fns, df, True, spec_safe(tys, strs, fns, df, True, 0), 0, args), fns(0)) =
+                    pc_and_i(sc_cases(c1, True, p2, λ _ => trivial, λ _ => hp2), trivial);
+                have need_ok: (spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, 0, args), 0, args) = True) =
+                    (spec_find_least(tys, λ k => spec_ends(tys, strs, fns, df, k), 0, args, 1, ends, spec_bound(), 0, { omega }, pc_one_lt_bound())).right;
+                Exists(1, ⟨refl, ⟨need_ok, due⟩⟩)
+            }, a, [ByWrite, ByWrite, ByTake], inv.left, inv.right),
+    }
+}
+
+theorem poly_ring_push_i64_pres_total():
+    SpecTotal(spec_tys(poly_ring_push_i64::schema), spec_strs(poly_ring_push_i64::schema), owned::program_fns([poly_ring_push_i64::ir]), spec_dflt(poly_ring_push_i64::schema))
+{
+    poly_ring_push_u64_pres_total()
+}
+
+generate prove_spec_total("poly_opt_first_nz64", poly_opt_first_nz64::program);
