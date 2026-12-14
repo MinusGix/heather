@@ -316,6 +316,14 @@ theorem step_push_plain(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt, ok:
 }
 
 theorem ss_le_lt_absurd2(a, b, o: Nat, h1: a <= b, h2: o = b, h3: o < a): False { omega(h1, h2, h3) }
+theorem ss_le_add1(a, b: Nat, h: a <= b): a <= b + 1 { omega(h) }
+theorem ss_lt_add1(a, b: Nat, h: a < b): a < b + 1 { omega(h) }
+theorem ss_lt_of_lt_eq_succ(x, y, z: Nat, h1: x < y, h2: z = Succ(y)): x < z { omega(h1, h2) }
+theorem ss_lt_of_lt_succ_ne(x, y, z: Nat, h1: x < z, h2: z = Succ(y), h3: ¬(x = y)): x < y { omega(h1, h2, h3) }
+theorem ss_false_of_eq_eq_lt(a, b, c: Nat, h1: a = b, h2: b = c, h3: c < a): False { omega(h1, h2, h3) }
+theorem ss_false_of_eq_eq_lt2(a, b, c: Nat, h1: a = c, h2: b = c, h3: b < a): False { omega(h1, h2, h3) }
+theorem ss_lt_succ_of_eq(a, b: Nat, h: a = b): b < a + 1 { omega(h) }
+theorem ss_lt_of_le_lt(a, b, c: Nat, h1: a <= b, h2: b < c): a < c { omega(h1, h2) }
 
 theorem cst_wf_push_fresh(s: CSt, wf: CStWf(s), c: Shape): CStWf(s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj()) {
     let s1 = s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj();
@@ -325,22 +333,22 @@ theorem cst_wf_push_fresh(s: CSt, wf: CStWf(s), c: Shape): CStWf(s.push(CVar(c, 
     CStWf(
         wf.len_a,
         trans(cong_fn(λ k => Succ(k), wf.len_d), nat_succ_eq_add1(s.nd)),
-        { let h = wf.na_nobj; omega(h) },
+        ss_le_add1(s.na, s.nobj, wf.na_nobj),
         λ ev mem => {
             let ok = wf.view_ok(ev, mem);
-            ⟨{ let h = ok.left; omega(h, eq_sum) },
+            ⟨ss_lt_of_lt_eq_succ(ev.lvl, s.na + s.nd, s1.na + s1.nd, ok.left, eq_sum),
              ⟨trans(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(ev.lvl, ok.left)), ok.right.left),
-              ⟨{ let h = ok.right.right.left; omega(h) },
+              ⟨ss_lt_add1(ev.obj, s.nobj, ok.right.right.left),
                ⟨ok.right.right.right.left,
                 ⟨λ a ma => {
                     let ao = ok.right.right.right.right.left(a, ma);
-                    ⟨{ let h = ao.left; omega(h, eq_sum) }, trans(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(a, ao.left)), ao.right)⟩
+                    ⟨ss_lt_of_lt_eq_succ(a, s.na + s.nd, s1.na + s1.nd, ao.left, eq_sum), trans(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(a, ao.left)), ao.right)⟩
                 }, ok.right.right.right.right.right⟩⟩⟩⟩⟩
         },
         λ l lt1 rv => match Nat::dec(l, s.na + s.nd) {
             Inl(eq) => false_elim(absurd(trans(sym(trans(cong_fn(λ k => s1.role(k), eq), cong_fn(λ (cv: CVar) => cv.role, s1_var_new))), rv))),
             Inr(ne) => {
-                let lt0: (l < s.na + s.nd) = { omega(lt1, eq_sum, ne) };
+                let lt0: (l < s.na + s.nd) = ss_lt_of_lt_succ_ne(l, s.na + s.nd, s1.na + s1.nd, lt1, eq_sum, ne);
                 wf.view_has(l, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l, lt0))), rv))
             },
         },
@@ -350,23 +358,23 @@ theorem cst_wf_push_fresh(s: CSt, wf: CStWf(s), c: Shape): CStWf(s.push(CVar(c, 
                 match Nat::dec(l2, s.na + s.nd) {
                     Inl(e2q) => trans(e1q, sym(e2q)),
                     Inr(ne2) => {
-                        let l2_0: (l2 < s.na + s.nd) = { omega(lt2, eq_sum, ne2) };
+                        let l2_0: (l2 < s.na + s.nd) = ss_lt_of_lt_succ_ne(l2, s.na + s.nd, s1.na + s1.nd, lt2, eq_sum, ne2);
                         let bnd2 = wf.hold_bound(l2, o2, a2, l2_0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l2, l2_0))), r2));
-                        false_elim({ omega(eo1, eo, bnd2) })
+                        false_elim(ss_false_of_eq_eq_lt(s.nobj, o1, o2, eo1, eo, bnd2))
                     },
                 }
             },
             Inr(ne1) => {
-                let l1_0: (l1 < s.na + s.nd) = { omega(lt1, eq_sum, ne1) };
+                let l1_0: (l1 < s.na + s.nd) = ss_lt_of_lt_succ_ne(l1, s.na + s.nd, s1.na + s1.nd, lt1, eq_sum, ne1);
                 let r1_0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l1, l1_0))), r1);
                 match Nat::dec(l2, s.na + s.nd) {
                     Inl(e2q) => {
                         let eo2: (s.nobj = o2) = cong_fn(λ rl => match rl { KHold(o, _) => o, _ => 0 }, trans(sym(trans(cong_fn(λ k => s1.role(k), e2q), cong_fn(λ (cv: CVar) => cv.role, s1_var_new))), r2));
                         let bnd1 = wf.hold_bound(l1, o1, a1, l1_0, r1_0);
-                        false_elim({ omega(eo2, eo, bnd1) })
+                        false_elim(ss_false_of_eq_eq_lt2(s.nobj, o1, o2, eo2, eo, bnd1))
                     },
                     Inr(ne2) => {
-                        let l2_0: (l2 < s.na + s.nd) = { omega(lt2, eq_sum, ne2) };
+                        let l2_0: (l2 < s.na + s.nd) = ss_lt_of_lt_succ_ne(l2, s.na + s.nd, s1.na + s1.nd, lt2, eq_sum, ne2);
                         wf.hold_uniq(l1, l2, o1, o2, a1, a2, l1_0, l2_0, r1_0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l2, l2_0))), r2), eo)
                     },
                 }
@@ -375,23 +383,23 @@ theorem cst_wf_push_fresh(s: CSt, wf: CStWf(s), c: Shape): CStWf(s.push(CVar(c, 
         λ l o a lt1 rh => match Nat::dec(l, s.na + s.nd) {
             Inl(eq) => {
                 let eo: (s.nobj = o) = cong_fn(λ rl => match rl { KHold(o0, _) => o0, _ => 0 }, trans(sym(trans(cong_fn(λ k => s1.role(k), eq), cong_fn(λ (cv: CVar) => cv.role, s1_var_new))), rh));
-                { omega(eo) }
+                ss_lt_succ_of_eq(s.nobj, o, eo)
             },
             Inr(ne) => {
-                let lt0: (l < s.na + s.nd) = { omega(lt1, eq_sum, ne) };
+                let lt0: (l < s.na + s.nd) = ss_lt_of_lt_succ_ne(l, s.na + s.nd, s1.na + s1.nd, lt1, eq_sum, ne);
                 let bnd = wf.hold_bound(l, o, a, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l, lt0))), rh));
-                { omega(bnd) }
+                ss_lt_add1(o, s.nobj, bnd)
             },
         },
         λ ev mem ewr => {
             let ok = wf.view_ok(ev, mem);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
+            let par_lt: (ev.par < s.na + s.nd) = ss_lt_of_le_lt(ev.par, ev.lvl, s.na + s.nd, ok.right.right.right.left, ok.left);
             let pr = wf.view_write_par(ev, mem, ewr);
             ⟨λ o a rh => pr.left(o, a, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(ev.par, par_lt))), rh)), pr.right⟩
         },
         λ ev mem ewr rp => {
             let ok = wf.view_ok(ev, mem);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
+            let par_lt: (ev.par < s.na + s.nd) = ss_lt_of_le_lt(ev.par, ev.lvl, s.na + s.nd, ok.right.right.right.left, ok.left);
             wf.view_write_par_not_plain(ev, mem, ewr, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(ev.par, par_lt))), rp))
         },
     )
@@ -978,7 +986,7 @@ theorem cst_wf_drop_view(s: CSt, wf: CStWf(s), l: Nat, lt: l < s.na + s.nd, ek: 
         λ ev m1 ewr => {
             let p1 = mem_vs1_elim(ev, m1);
             let ok = wf.view_ok(ev, p1.left);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
+            let par_lt: (ev.par < s.na + s.nd) = ss_lt_of_le_lt(ev.par, ev.lvl, s.na + s.nd, ok.right.right.right.left, ok.left);
             let pr = wf.view_write_par(ev, p1.left, ewr);
             ⟨λ o a rh => {
                 let ne_p = live_ne(ev.par, λ g => absurd(trans(sym(g), rh)));
@@ -988,7 +996,7 @@ theorem cst_wf_drop_view(s: CSt, wf: CStWf(s), l: Nat, lt: l < s.na + s.nd, ek: 
         λ ev m1 ewr rp => {
             let p1 = mem_vs1_elim(ev, m1);
             let ok = wf.view_ok(ev, p1.left);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
+            let par_lt: (ev.par < s.na + s.nd) = ss_lt_of_le_lt(ev.par, ev.lvl, s.na + s.nd, ok.right.right.right.left, ok.left);
             let ne_p = live_ne(ev.par, λ g => absurd(trans(sym(g), rp)));
             wf.view_write_par_not_plain(ev, p1.left, ewr, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(ev.par, par_lt, ne_p))), rp))
         },

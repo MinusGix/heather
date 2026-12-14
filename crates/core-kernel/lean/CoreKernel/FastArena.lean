@@ -927,59 +927,129 @@ theorem pushNode_spec {a : Arena} (hwf : a.WF) {n : FastNode} {a' : Arena} {id :
 
 -- ---- DAG-aware structural equality with cache ----
 
-/-- Cached structural equality over `a`. Inserts `(id1, id2)` into `cache` ONLY
-    after verifying equality, so soundness holds by induction on `id1.toNat`. -/
-def sameNodeAux (a : Arena) (id1 id2 : NodeId)
-    (cache : Std.HashMap (UInt32 × UInt32) Unit) :
-    Bool × Std.HashMap (UInt32 × UInt32) Unit :=
-  if id1 == id2 then (true, cache)
-  else if a.hashAt id1.toNat != a.hashAt id2.toNat then (false, cache)
-  else if cache.contains (id1, id2) then (true, cache)
+/-- Pack two `NodeId`s injectively into a single unboxed `UInt64` cache key. -/
+@[inline] def packNodePair (id1 id2 : NodeId) : UInt64 :=
+  id1.toUInt64 * (4294967296 : UInt64) + id2.toUInt64
+
+private theorem packNodePair_toNat (id1 id2 : NodeId) :
+    (packNodePair id1 id2).toNat = id1.toNat * 4294967296 + id2.toNat := by
+  unfold packNodePair
+  have h1 : id1.toNat < 4294967296 := id1.toNat_lt
+  have h2 : id2.toNat < 4294967296 := id2.toNat_lt
+  have h4 : (4294967296 : UInt64).toNat = 4294967296 := rfl
+  have hmul : (id1.toUInt64 * (4294967296 : UInt64)).toNat = id1.toNat * 4294967296 := by
+    rw [UInt64.toNat_mul, UInt32.toNat_toUInt64, h4]
+    exact Nat.mod_eq_of_lt (by omega)
+  rw [UInt64.toNat_add, hmul, UInt32.toNat_toUInt64]
+  exact Nat.mod_eq_of_lt (by omega)
+
+private theorem packNodePair_inj {a1 b1 a2 b2 : NodeId}
+    (h : packNodePair a1 b1 = packNodePair a2 b2) : a1 = a2 ∧ b1 = b2 := by
+  have hnat : (packNodePair a1 b1).toNat = (packNodePair a2 b2).toNat := congrArg UInt64.toNat h
+  rw [packNodePair_toNat, packNodePair_toNat] at hnat
+  have hb1 : b1.toNat < 4294967296 := b1.toNat_lt
+  have hb2 : b2.toNat < 4294967296 := b2.toNat_lt
+  exact ⟨UInt32.toNat_inj.mp (by omega), UInt32.toNat_inj.mp (by omega)⟩
+
+/-- Zero-allocation bounded structural equality for small subtrees (`≤ 16` nodes).
+    Returns `(rem, some b)` if decided within `fuel` node visits, or `(0, none)` to
+    fall back to DAG-cached `sameNodeAux`. -/
+def sameNodeSmall (fuel : Nat) (a : Arena) (id1 id2 : NodeId) : Nat × Option Bool :=
+  if id1 == id2 then (fuel, some true)
+  else if a.hashAt id1.toNat != a.hashAt id2.toNat then (fuel, some false)
   else
-    let n1 := a.nodeAt id1.toNat
-    let n2 := a.nodeAt id2.toNat
-    if n1.tag != n2.tag || n1.aux != n2.aux then (false, cache)
-    else
-      let ar := tagArity n1.tag
-      if ar == 0 then
-        (true, cache.insert (id1, id2) ())
+    match fuel with
+    | 0 => (0, none)
+    | fuel' + 1 =>
+      let n1 := a.nodeAt id1.toNat
+      let n2 := a.nodeAt id2.toNat
+      if n1.tag != n2.tag || n1.aux != n2.aux then (fuel', some false)
       else
-        if _ : n1.c0.toNat < id1.toNat then
-          let (ok0, c0) := sameNodeAux a n1.c0 n2.c0 cache
-          if !ok0 then (false, c0)
-          else if ar == 1 then (true, c0.insert (id1, id2) ())
-          else if _ : n1.c1.toNat < id1.toNat then
-            let (ok1, c1) := sameNodeAux a n1.c1 n2.c1 c0
-            if !ok1 then (false, c1)
-            else if ar == 2 then (true, c1.insert (id1, id2) ())
-            else if _ : n1.c2.toNat < id1.toNat then
-              let (ok2, c2) := sameNodeAux a n1.c2 n2.c2 c1
-              if !ok2 then (false, c2)
-              else if ar == 3 then (true, c2.insert (id1, id2) ())
-              else if _ : n1.c3.toNat < id1.toNat then
-                let (ok3, c3) := sameNodeAux a n1.c3 n2.c3 c2
-                if !ok3 then (false, c3)
-                else (true, c3.insert (id1, id2) ())
-              else (false, c2)
-            else (false, c1)
-          else (false, c0)
-        else (false, cache)
+        let ar := tagArity n1.tag
+        if ar == 0 then (fuel', some true)
+        else if _ : n1.c0.toNat < id1.toNat then
+          match sameNodeSmall fuel' a n1.c0 n2.c0 with
+          | (f0, some false) => (f0, some false)
+          | (_, none) => (0, none)
+          | (f0, some true) =>
+            if ar == 1 then (f0, some true)
+            else if _ : n1.c1.toNat < id1.toNat then
+              match sameNodeSmall f0 a n1.c1 n2.c1 with
+              | (f1, some false) => (f1, some false)
+              | (_, none) => (0, none)
+              | (f1, some true) =>
+                if ar == 2 then (f1, some true)
+                else if _ : n1.c2.toNat < id1.toNat then
+                  match sameNodeSmall f1 a n1.c2 n2.c2 with
+                  | (f2, some false) => (f2, some false)
+                  | (_, none) => (0, none)
+                  | (f2, some true) =>
+                    if ar == 3 then (f2, some true)
+                    else if _ : n1.c3.toNat < id1.toNat then
+                      sameNodeSmall f2 a n1.c3 n2.c3
+                    else (f2, some false)
+                else (f1, some false)
+            else (f0, some false)
+        else (fuel', some false)
 termination_by id1.toNat
 
-def EqCacheInv (a : Arena) (cache : Std.HashMap (UInt32 × UInt32) Unit) : Prop :=
-  ∀ p, cache.contains p = true → a.decode p.1.toNat = a.decode p.2.toNat
+/-- Cached structural equality over `a` with unboxed `UInt64`-packed keys. Inserts
+    `packNodePair id1 id2` into `cache` ONLY after verifying equality, so soundness
+    holds by induction on `id1.toNat`. -/
+def sameNodeAux (a : Arena) (id1 id2 : NodeId)
+    (cache : Std.HashMap UInt64 Unit) :
+    Bool × Std.HashMap UInt64 Unit :=
+  if id1 == id2 then (true, cache)
+  else if a.hashAt id1.toNat != a.hashAt id2.toNat then (false, cache)
+  else
+    let key := packNodePair id1 id2
+    if cache.contains key then (true, cache)
+    else
+      let n1 := a.nodeAt id1.toNat
+      let n2 := a.nodeAt id2.toNat
+      if n1.tag != n2.tag || n1.aux != n2.aux then (false, cache)
+      else
+        let ar := tagArity n1.tag
+        if ar == 0 then
+          (true, cache.insert key ())
+        else
+          if _ : n1.c0.toNat < id1.toNat then
+            let (ok0, c0) := sameNodeAux a n1.c0 n2.c0 cache
+            if !ok0 then (false, c0)
+            else if ar == 1 then (true, c0.insert key ())
+            else if _ : n1.c1.toNat < id1.toNat then
+              let (ok1, c1) := sameNodeAux a n1.c1 n2.c1 c0
+              if !ok1 then (false, c1)
+              else if ar == 2 then (true, c1.insert key ())
+              else if _ : n1.c2.toNat < id1.toNat then
+                let (ok2, c2) := sameNodeAux a n1.c2 n2.c2 c1
+                if !ok2 then (false, c2)
+                else if ar == 3 then (true, c2.insert key ())
+                else if _ : n1.c3.toNat < id1.toNat then
+                  let (ok3, c3) := sameNodeAux a n1.c3 n2.c3 c2
+                  if !ok3 then (false, c3)
+                  else (true, c3.insert key ())
+                else (false, c2)
+              else (false, c1)
+            else (false, c0)
+          else (false, cache)
+termination_by id1.toNat
 
-private theorem eqCacheInv_insert {a : Arena} {cache : Std.HashMap (UInt32 × UInt32) Unit}
+def EqCacheInv (a : Arena) (cache : Std.HashMap UInt64 Unit) : Prop :=
+  ∀ id1 id2 : NodeId, cache.contains (packNodePair id1 id2) = true →
+    a.decode id1.toNat = a.decode id2.toNat
+
+private theorem eqCacheInv_insert {a : Arena} {cache : Std.HashMap UInt64 Unit}
     (hinv : EqCacheInv a cache) {id1 id2 : NodeId}
     (heq : a.decode id1.toNat = a.decode id2.toNat) :
-    EqCacheInv a (cache.insert (id1, id2) ()) := by
-  intro p hp
+    EqCacheInv a (cache.insert (packNodePair id1 id2) ()) := by
+  intro x1 x2 hp
   rw [Std.HashMap.contains_insert] at hp
-  by_cases hbeq : ((id1, id2) == p) = true
-  · have hpeq : (id1, id2) = p := beq_iff_eq.mp hbeq
-    subst hpeq; exact heq
+  by_cases hbeq : (packNodePair id1 id2 == packNodePair x1 x2) = true
+  · have ⟨h1, h2⟩ := packNodePair_inj (beq_iff_eq.mp hbeq)
+    subst h1; subst h2; exact heq
   · simp only [hbeq, Bool.false_or] at hp
-    exact hinv p hp
+    exact hinv x1 x2 hp
 
 set_option maxHeartbeats 800000 in
 private theorem decode_eq_of_parts (a : Arena) (hwf : a.WF)
@@ -1024,8 +1094,125 @@ private theorem decode_eq_of_parts (a : Arena) (hwf : a.WF)
          hc0 (by simp [tagArity, htn]), hc1 (by simp [tagArity, htn]),
          hc2 (by simp [tagArity, htn]), hc3 (by simp [tagArity, htn])]; done))
 
+private theorem sameNodeSmall_sound (a : Arena) (hwf : a.WF) :
+    ∀ (id1 id2 : NodeId) (fuel : Nat),
+      id1.toNat < a.size → id2.toNat < a.size →
+      (sameNodeSmall fuel a id1 id2).2 = some true →
+      a.decode id1.toNat = a.decode id2.toNat := by
+  intro id1
+  induction hnat : id1.toNat using Nat.strongRecOn generalizing id1 with
+  | ind k ih =>
+    intro id2 fuel h1 h2 hok
+    subst hnat
+    unfold sameNodeSmall at hok
+    by_cases heq : (id1 == id2) = true
+    · have : id1 = id2 := beq_iff_eq.mp heq
+      subst this; rfl
+    · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hok
+      by_cases hh : (a.hashAt id1.toNat != a.hashAt id2.toNat) = true
+      · simp [hh] at hok
+      · simp only [hh, Bool.false_eq_true, ↓reduceIte] at hok
+        cases fuel with
+        | zero => simp at hok
+        | succ fuel' =>
+          dsimp only at hok
+          by_cases hta : ((a.nodeAt id1.toNat).tag != (a.nodeAt id2.toNat).tag ||
+                          (a.nodeAt id1.toNat).aux != (a.nodeAt id2.toNat).aux) = true
+          · simp [hta] at hok
+          · simp only [hta, Bool.false_eq_true, ↓reduceIte] at hok
+            simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Classical.not_not] at hta
+            rcases hta with ⟨htag, haux⟩
+            have ha1 := hwf.acyclic id1.toNat h1
+            have ha2 := hwf.acyclic id2.toNat h2
+            unfold NodeAcyclic at ha1 ha2
+            rw [← htag] at ha2
+            by_cases har0 : (tagArity (a.nodeAt id1.toNat).tag == 0) = true
+            · have harEq : tagArity (a.nodeAt id1.toNat).tag = 0 := beq_iff_eq.mp har0
+              exact decode_eq_of_parts a hwf h1 h2 htag haux
+                (by omega) (by omega) (by omega) (by omega)
+            · simp only [har0, Bool.false_eq_true, ↓reduceIte] at hok
+              have harPos0 : tagArity (a.nodeAt id1.toNat).tag > 0 := by
+                have : tagArity (a.nodeAt id1.toNat).tag ≠ 0 := fun hc => by rw [hc] at har0; simp at har0
+                omega
+              have h0lt : (a.nodeAt id1.toNat).c0.toNat < id1.toNat := ha1.1 harPos0
+              have h0lt2 : (a.nodeAt id2.toNat).c0.toNat < id2.toNat := ha2.1 harPos0
+              simp only [h0lt, ↓reduceDIte] at hok
+              cases hres0 : sameNodeSmall fuel' a (a.nodeAt id1.toNat).c0 (a.nodeAt id2.toNat).c0 with
+              | mk f0 b0 =>
+                rw [hres0] at hok
+                cases b0 with
+                | none => cases hok
+                | some b0 =>
+                  cases b0 with
+                  | false => cases hok
+                  | true =>
+                    dsimp only at hok
+                    have hd0 := ih _ h0lt _ rfl (a.nodeAt id2.toNat).c0 fuel'
+                      (Nat.lt_trans h0lt h1) (Nat.lt_trans h0lt2 h2) (by rw [hres0])
+                    by_cases har1 : (tagArity (a.nodeAt id1.toNat).tag == 1) = true
+                    · have harEq : tagArity (a.nodeAt id1.toNat).tag = 1 := beq_iff_eq.mp har1
+                      exact decode_eq_of_parts a hwf h1 h2 htag haux
+                        (fun _ => hd0) (by omega) (by omega) (by omega)
+                    · simp only [har1, Bool.false_eq_true, ↓reduceIte] at hok
+                      have harPos1 : tagArity (a.nodeAt id1.toNat).tag > 1 := by
+                        have : tagArity (a.nodeAt id1.toNat).tag ≠ 1 := fun hc => by rw [hc] at har1; simp at har1
+                        omega
+                      have h1lt : (a.nodeAt id1.toNat).c1.toNat < id1.toNat := ha1.2.1 harPos1
+                      have h1lt2 : (a.nodeAt id2.toNat).c1.toNat < id2.toNat := ha2.2.1 harPos1
+                      simp only [h1lt, ↓reduceDIte] at hok
+                      cases hres1 : sameNodeSmall f0 a (a.nodeAt id1.toNat).c1 (a.nodeAt id2.toNat).c1 with
+                      | mk f1 b1 =>
+                        rw [hres1] at hok
+                        cases b1 with
+                        | none => cases hok
+                        | some b1 =>
+                          cases b1 with
+                          | false => cases hok
+                          | true =>
+                            dsimp only at hok
+                            have hd1 := ih _ h1lt _ rfl (a.nodeAt id2.toNat).c1 f0
+                              (Nat.lt_trans h1lt h1) (Nat.lt_trans h1lt2 h2) (by rw [hres1])
+                            by_cases har2 : (tagArity (a.nodeAt id1.toNat).tag == 2) = true
+                            · have harEq : tagArity (a.nodeAt id1.toNat).tag = 2 := beq_iff_eq.mp har2
+                              exact decode_eq_of_parts a hwf h1 h2 htag haux
+                                (fun _ => hd0) (fun _ => hd1) (by omega) (by omega)
+                            · simp only [har2, Bool.false_eq_true, ↓reduceIte] at hok
+                              have harPos2 : tagArity (a.nodeAt id1.toNat).tag > 2 := by
+                                have : tagArity (a.nodeAt id1.toNat).tag ≠ 2 := fun hc => by rw [hc] at har2; simp at har2
+                                omega
+                              have h2lt : (a.nodeAt id1.toNat).c2.toNat < id1.toNat := ha1.2.2.1 harPos2
+                              have h2lt2 : (a.nodeAt id2.toNat).c2.toNat < id2.toNat := ha2.2.2.1 harPos2
+                              simp only [h2lt, ↓reduceDIte] at hok
+                              cases hres2 : sameNodeSmall f1 a (a.nodeAt id1.toNat).c2 (a.nodeAt id2.toNat).c2 with
+                              | mk f2 b2 =>
+                                rw [hres2] at hok
+                                cases b2 with
+                                | none => cases hok
+                                | some b2 =>
+                                  cases b2 with
+                                  | false => cases hok
+                                  | true =>
+                                    dsimp only at hok
+                                    have hd2 := ih _ h2lt _ rfl (a.nodeAt id2.toNat).c2 f1
+                                      (Nat.lt_trans h2lt h1) (Nat.lt_trans h2lt2 h2) (by rw [hres2])
+                                    by_cases har3 : (tagArity (a.nodeAt id1.toNat).tag == 3) = true
+                                    · have harEq : tagArity (a.nodeAt id1.toNat).tag = 3 := beq_iff_eq.mp har3
+                                      exact decode_eq_of_parts a hwf h1 h2 htag haux
+                                        (fun _ => hd0) (fun _ => hd1) (fun _ => hd2) (by omega)
+                                    · simp only [har3, Bool.false_eq_true, ↓reduceIte] at hok
+                                      have harPos3 : tagArity (a.nodeAt id1.toNat).tag > 3 := by
+                                        have : tagArity (a.nodeAt id1.toNat).tag ≠ 3 := fun hc => by rw [hc] at har3; simp at har3
+                                        omega
+                                      have h3lt : (a.nodeAt id1.toNat).c3.toNat < id1.toNat := ha1.2.2.2 harPos3
+                                      have h3lt2 : (a.nodeAt id2.toNat).c3.toNat < id2.toNat := ha2.2.2.2 harPos3
+                                      simp only [h3lt, ↓reduceDIte] at hok
+                                      have hd3 := ih _ h3lt _ rfl (a.nodeAt id2.toNat).c3 f2
+                                        (Nat.lt_trans h3lt h1) (Nat.lt_trans h3lt2 h2) hok
+                                      exact decode_eq_of_parts a hwf h1 h2 htag haux
+                                        (fun _ => hd0) (fun _ => hd1) (fun _ => hd2) (fun _ => hd3)
+
 theorem sameNodeAux_sound (a : Arena) (hwf : a.WF) :
-    ∀ (id1 id2 : NodeId) (cache : Std.HashMap (UInt32 × UInt32) Unit),
+    ∀ (id1 id2 : NodeId) (cache : Std.HashMap UInt64 Unit),
       id1.toNat < a.size → id2.toNat < a.size → EqCacheInv a cache →
       let (ok, cache') := sameNodeAux a id1 id2 cache
       EqCacheInv a cache' ∧ (ok = true → a.decode id1.toNat = a.decode id2.toNat) := by
@@ -1043,9 +1230,9 @@ theorem sameNodeAux_sound (a : Arena) (hwf : a.WF) :
       by_cases hh : (a.hashAt id1.toNat != a.hashAt id2.toNat) = true
       · simp [hh, hinv]
       · simp only [hh, Bool.false_eq_true, ↓reduceIte]
-        by_cases hc : cache.contains (id1, id2) = true
+        by_cases hc : cache.contains (packNodePair id1 id2) = true
         · simp only [hc, ↓reduceIte]
-          exact ⟨hinv, fun _ => hinv (id1, id2) hc⟩
+          exact ⟨hinv, fun _ => hinv id1 id2 hc⟩
         · simp only [hc, Bool.false_eq_true, ↓reduceIte]
           by_cases hta : ((a.nodeAt id1.toNat).tag != (a.nodeAt id2.toNat).tag ||
                           (a.nodeAt id1.toNat).aux != (a.nodeAt id2.toNat).aux) = true
@@ -1153,11 +1340,14 @@ theorem sameNodeAux_sound (a : Arena) (hwf : a.WF) :
                               (fun _ => hd0) (fun _ => hd1) (fun _ => hd2) (fun _ => hd3)
                             exact ⟨eqCacheInv_insert r3.1 hdec, fun _ => hdec⟩
 
-/-- Fast cached DAG structural equality. -/
+/-- Fast cached DAG structural equality (zero-alloc for small subtrees ≤ 16 nodes). -/
 @[inline] def sameNode (a : Arena) (id1 id2 : NodeId) : Bool :=
   if id1 == id2 then true
   else if a.hashAt id1.toNat != a.hashAt id2.toNat then false
-  else (sameNodeAux a id1 id2 {}).1
+  else
+    match (sameNodeSmall 16 a id1 id2).2 with
+    | some b => b
+    | none => (sameNodeAux a id1 id2 {}).1
 
 theorem sameNode_sound (a : Arena) (hwf : a.WF) {id1 id2 : NodeId}
     (h1 : id1.toNat < a.size) (h2 : id2.toNat < a.size)
@@ -1171,8 +1361,16 @@ theorem sameNode_sound (a : Arena) (hwf : a.WF) {id1 id2 : NodeId}
     by_cases hh : (a.hashAt id1.toNat != a.hashAt id2.toNat) = true
     · simp [hh] at h
     · simp only [hh, Bool.false_eq_true, ↓reduceIte] at h
-      have hs := sameNodeAux_sound a hwf id1 id2 {} h1 h2 (by intro p hp; simp at hp)
-      exact hs.2 h
+      cases hsm : (sameNodeSmall 16 a id1 id2).2 with
+      | some b =>
+        rw [hsm] at h
+        cases b with
+        | false => cases h
+        | true => exact sameNodeSmall_sound a hwf id1 id2 16 h1 h2 hsm
+      | none =>
+        rw [hsm] at h
+        have hs := sameNodeAux_sound a hwf id1 id2 {} h1 h2 (by intro x1 x2 hp; simp at hp)
+        exact hs.2 h
 
 -- ---- DAG-aware `collectConstsFast` and `exprLevelsWithinFast` ----
 

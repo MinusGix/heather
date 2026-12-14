@@ -4,10 +4,9 @@
 //! The outer loop is iterative so long tail-reduction chains
 //! run in constant stack space.
 
-use std::collections::HashMap;
-
 use crate::check::Error;
 use crate::expr::{Env, Expr, Node, lam, mk_fin, mk_nth, rc, var};
+use crate::hash::FastMap;
 use crate::subst::{lift_b, subst_b, subst_many_b, subst2_b, subst3_b};
 
 /// Default maximum recursion depth across `whnf`, `conv`, and `check`.
@@ -35,7 +34,7 @@ pub struct Budget {
     /// Structural equality also finds independently lifted copies of the same
     /// term. Expr hashes are cached and collisions are checked by exact equality.
     /// WHNF is independent of the local context, but not of the global revision.
-    whnf_memo: HashMap<(Expr, bool), Expr>,
+    whnf_memo: FastMap<(Expr, bool), Expr>,
     memo_start: u64,
 }
 
@@ -51,7 +50,7 @@ impl Budget {
             depth: 0,
             max_depth,
             revision: None,
-            whnf_memo: HashMap::new(),
+            whnf_memo: FastMap::default(),
             memo_start: 0,
         }
     }
@@ -164,7 +163,20 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                 return Ok(cur);
             }
 
-            Node::App(_, _) => {
+            Node::App(f0, a0) => {
+                // Zero-allocation fast path for single-argument applications.
+                if !matches!(&**f0, Node::App(_, _)) {
+                    let f = whnf(env, f0, unfold_delta, budget)?;
+                    if let Node::Lam(_, body) = &*f {
+                        cur = subst_b(body, a0, budget)?;
+                        continue;
+                    }
+                    return Ok(if Expr::ptr_eq(&f, f0) {
+                        cur
+                    } else {
+                        rc(Node::App(f, a0.clone()))
+                    });
+                }
                 // Unroll application spine and batch multi-arg β-redexes via `subst_many_b`.
                 let mut args_rev: Vec<Expr> = Vec::new();
                 let mut head = cur.clone();

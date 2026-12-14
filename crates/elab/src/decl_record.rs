@@ -45,6 +45,13 @@ pub struct DeclRecord {
     pub extension: Vec<GlobalBinding>,
     /// Sealed proofs of `extension` (by relative index into `extension`, ascending).
     pub sealed: Vec<(usize, Rc<SealedProof>)>,
+    /// Proposition-only theorem proofs retained when `keep_proofs_for_export`
+    /// was enabled during elaboration, indexed by relative index into `extension`.
+    /// Empty for normal `heather check` runs (zero overhead).
+    pub export_proofs: Vec<(usize, Rc<SealedProof>)>,
+    /// Whether `keep_proofs_for_export` was enabled when this record was captured.
+    /// Prevents a check-mode record from being replayed into an export-mode session.
+    pub export_proofs_captured: bool,
     /// Dependency sealed proofs opened during this item's elaboration (by
     /// absolute Ψ position `< base_psi_len`, ascending).
     pub opened_deps: Vec<(usize, Rc<SealedProof>)>,
@@ -115,6 +122,8 @@ impl DeclRecord {
         base_psi_len: usize,
         extension: Vec<GlobalBinding>,
         sealed: Vec<(usize, Rc<SealedProof>)>,
+        export_proofs: Vec<(usize, Rc<SealedProof>)>,
+        export_proofs_captured: bool,
         opened_deps: Vec<(usize, Rc<SealedProof>)>,
         mut glued_deps: Vec<usize>,
         events: Vec<DeltaEvent>,
@@ -128,6 +137,7 @@ impl DeclRecord {
             base_psi_len,
             &extension,
             &sealed,
+            &export_proofs,
             &opened_deps,
             &glued_deps,
             &events,
@@ -141,6 +151,8 @@ impl DeclRecord {
             dep_positions,
             extension,
             sealed,
+            export_proofs,
+            export_proofs_captured,
             opened_deps,
             glued_deps,
             events,
@@ -151,6 +163,28 @@ impl DeclRecord {
 }
 
 impl Elaborator {
+    /// Collect proposition-only theorem proofs committed at Ψ positions
+    /// `>= base_psi` when `keep_proofs_for_export` is active, paired with a
+    /// flag recording whether export-proof capture was enabled.
+    pub(crate) fn collect_export_proofs_since(
+        &self,
+        base_psi: usize,
+    ) -> (Vec<(usize, Rc<SealedProof>)>, bool) {
+        let Some(map) = &self.pass.export_proofs else {
+            return (Vec::new(), false);
+        };
+        let proofs = map
+            .range(base_psi..)
+            .filter_map(|(i, (stmt, proof))| match self.psi.bindings.get(*i) {
+                Some(GlobalBinding::Tm { ty, body: None, .. }) if ty == stmt => {
+                    Some((i - base_psi, Rc::clone(proof)))
+                }
+                _ => None,
+            })
+            .collect();
+        (proofs, true)
+    }
+
     /// Deterministic fingerprint of the static name/registry environment seen
     /// by an item `source_slice` in `module` during demand-driven elaboration:
     /// covers `module`'s entry `Scope`, how every identifier in `source_slice`
@@ -267,6 +301,12 @@ impl Elaborator {
         new_span_start: usize,
         dep_map: &mut dyn FnMut(usize) -> Option<usize>,
     ) -> Result<Vec<Warning>, ModuleReplayError> {
+        if self.pass.export_proofs.is_some() && !record.export_proofs_captured {
+            return Err(ModuleReplayError::MetadataConflict(
+                "decl record captured without export proofs",
+            ));
+        }
+
         let new_base = self.psi.bindings.len();
         let relocated = module_relocate::relocate_decl_record_parts(record, new_base, dep_map)
             .map_err(|_| ModuleReplayError::DependencyIdentity)?;
@@ -303,6 +343,13 @@ impl Elaborator {
         )?;
 
         extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
+        if let Some(kept) = &mut self.pass.export_proofs {
+            for (k, proof) in &relocated.export_proofs {
+                if let Some(GlobalBinding::Tm { ty, body: None, .. }) = relocated.extension.get(*k) {
+                    kept.insert(new_base + *k, (Rc::clone(ty), Rc::clone(proof)));
+                }
+            }
+        }
         for event in events {
             DeltasMut(self).apply_module_event(event);
         }
@@ -420,6 +467,12 @@ impl Elaborator {
         let mut relocated_records: Vec<DeclRecord> = Vec::with_capacity(outcome.records.len());
 
         for record in &outcome.records {
+            if self.pass.export_proofs.is_some() && !record.export_proofs_captured {
+                self.restore_module_pass(checkpoint);
+                return Err(ModuleReplayError::MetadataConflict(
+                    "declaration record lacks export proofs",
+                ));
+            }
             let Some(&mod_idx) = by_mod.get(record.module.as_str()) else {
                 self.restore_module_pass(checkpoint);
                 return Err(ModuleReplayError::MetadataConflict("record module not in SCC"));
@@ -473,6 +526,15 @@ impl Elaborator {
             }
 
             extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
+            if let Some(kept) = &mut self.pass.export_proofs {
+                for (k, proof) in &relocated.export_proofs {
+                    if let Some(GlobalBinding::Tm { ty, body: None, .. }) =
+                        relocated.extension.get(*k)
+                    {
+                        kept.insert(new_base + *k, (Rc::clone(ty), Rc::clone(proof)));
+                    }
+                }
+            }
             for event in &relocated.events {
                 DeltasMut(self).apply_module_event(event.clone());
             }
@@ -503,6 +565,8 @@ impl Elaborator {
                 new_base,
                 relocated.extension,
                 relocated.sealed,
+                relocated.export_proofs,
+                record.export_proofs_captured,
                 relocated.opened_deps,
                 glued_deps,
                 relocated.events,

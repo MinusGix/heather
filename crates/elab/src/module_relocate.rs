@@ -692,6 +692,7 @@ impl NameWorld {
 pub(crate) struct RelocatedDeclParts {
     pub(crate) extension: Vec<GlobalBinding>,
     pub(crate) sealed: Vec<(usize, Rc<SealedProof>)>,
+    pub(crate) export_proofs: Vec<(usize, Rc<SealedProof>)>,
     pub(crate) opened_deps: Vec<(usize, Rc<SealedProof>)>,
     pub(crate) events: Vec<DeltaEvent>,
 }
@@ -767,6 +768,7 @@ pub(crate) fn collect_decl_dep_positions(
     base_psi_len: usize,
     extension: &[GlobalBinding],
     sealed: &[(usize, Rc<SealedProof>)],
+    export_proofs: &[(usize, Rc<SealedProof>)],
     opened_deps: &[(usize, Rc<SealedProof>)],
     glued_deps: &[usize],
     events: &[DeltaEvent],
@@ -778,7 +780,7 @@ pub(crate) fn collect_decl_dep_positions(
     for (i, b) in extension.iter().enumerate() {
         let _ = col.collect_binding(base_psi_len + i, b);
     }
-    for (i, proof) in sealed {
+    for (i, proof) in sealed.iter().chain(export_proofs) {
         let _ = col.collect_tm_rc(base_psi_len + *i, proof.term());
     }
     for (a, proof) in opened_deps {
@@ -825,6 +827,19 @@ pub(crate) fn relocate_decl_record_parts(
             Ok((*i, moved_proof))
         })
         .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let export_proofs = record
+        .export_proofs
+        .iter()
+        .map(|(i, proof)| {
+            let moved = m.tm_rc(old_base + *i, proof.term())?;
+            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
+                Rc::clone(proof)
+            } else {
+                Rc::new(SealedProof::new(moved))
+            };
+            Ok((*i, moved_proof))
+        })
+        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
     let opened_deps = record
         .opened_deps
         .iter()
@@ -847,6 +862,7 @@ pub(crate) fn relocate_decl_record_parts(
     Ok(RelocatedDeclParts {
         extension,
         sealed,
+        export_proofs,
         opened_deps,
         events,
     })

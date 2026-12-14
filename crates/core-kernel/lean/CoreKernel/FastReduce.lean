@@ -16,7 +16,18 @@ namespace CoreKernel
 
 open Arena
 
-abbrev WhnfMemo := Std.HashMap (UInt64 × Bool) (UInt32 × UInt32)
+/-- Unboxed scalar WHNF cache entry (`orig ↦ res` under mode `ud`). -/
+structure WhnfEntry where
+  orig : UInt32
+  res : UInt32
+  ud : Bool
+  deriving Inhabited
+
+/-- Unboxed `UInt64`-keyed WHNF memo table (zero tuple allocation on lookup). -/
+abbrev WhnfMemo := Std.HashMap UInt64 WhnfEntry
+
+@[inline] def whnfKey (h : UInt64) (ud : Bool) : UInt64 :=
+  if ud then h else h ^^^ (0x9e3779b97f4a7c15 : UInt64)
 
 /-- True for nodes already in weak-head normal form. -/
 @[inline] def isImmediateWhnf (a : Arena) (e : NodeId) (unfoldDelta : Bool) : Bool :=
@@ -70,10 +81,10 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
   if isImmediateWhnf a e unfoldDelta then
     okFuel (a, e, memo) fuel
   else
-    let key : UInt64 × Bool := (a.hashAt e.toNat, unfoldDelta)
+    let key : UInt64 := whnfKey (a.hashAt e.toNat) unfoldDelta
     let hit : Option NodeId :=
       match memo[key]? with
-      | some (orig, w) => if sameNode a orig e then some w else none
+      | some entry => if entry.ud == unfoldDelta && sameNode a entry.orig e then some entry.res else none
       | none => none
     match hit with
     | some w => okFuel (a, w, memo) fuel
@@ -91,10 +102,10 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
               match whnfFast env a memo b unfoldDelta fuel' with
               | .error err => .error err
               | .ok ((a1, w, m1), ⟨r1, h1⟩) =>
-                okFuel (a1, w, m1.insert key (e, w)) r1 (by omega)
-            | none => okFuel (a, e, memo.insert key (e, e)) fuel'
+                okFuel (a1, w, m1.insert key ⟨e, w, unfoldDelta⟩) r1 (by omega)
+            | none => okFuel (a, e, memo.insert key ⟨e, e, unfoldDelta⟩) fuel'
           else
-            okFuel (a, e, memo.insert key (e, e)) fuel'
+            okFuel (a, e, memo.insert key ⟨e, e, unfoldDelta⟩) fuel'
 
         else if t == tagApp then
           let (head, args) := unrollAppSpine a e []
@@ -112,14 +123,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                   match whnfFast env a3 m1 next unfoldDelta r1 with
                   | .error err => .error err
                   | .ok ((a4, w, m4), ⟨r2, h2⟩) =>
-                    okFuel (a4, w, m4.insert key (e, w)) r2 (by omega)
+                    okFuel (a4, w, m4.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if f == head then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match rebuildAppSpine a1 f args with
               | .error err => .error err
               | .ok (a2, rebuilt) =>
-                okFuel (a2, rebuilt, m1.insert key (e, rebuilt)) r1 (by omega)
+                okFuel (a2, rebuilt, m1.insert key ⟨e, rebuilt, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagFst then
           match whnfFast env a memo n.c0 unfoldDelta fuel' with
@@ -130,14 +141,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
               match whnfFast env a1 m1 pn.c2 unfoldDelta r1 with
               | .error err => .error err
               | .ok ((a2, w, m2), ⟨r2, h2⟩) =>
-                okFuel (a2, w, m2.insert key (e, w)) r2 (by omega)
+                okFuel (a2, w, m2.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if pw == n.c0 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkFst pw with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagSnd then
           match whnfFast env a memo n.c0 unfoldDelta fuel' with
@@ -148,14 +159,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
               match whnfFast env a1 m1 pn.c3 unfoldDelta r1 with
               | .error err => .error err
               | .ok ((a2, w, m2), ⟨r2, h2⟩) =>
-                okFuel (a2, w, m2.insert key (e, w)) r2 (by omega)
+                okFuel (a2, w, m2.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if pw == n.c0 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkSnd pw with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagElimNat then
           match whnfFast env a memo n.c3 unfoldDelta fuel' with
@@ -166,13 +177,13 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
               match whnfFast env a1 m1 n.c1 unfoldDelta r1 with
               | .error err => .error err
               | .ok ((a2, w, m2), ⟨r2, h2⟩) =>
-                okFuel (a2, w, m2.insert key (e, w)) r2 (by omega)
+                okFuel (a2, w, m2.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if sn.tag == tagNatLit then
               if sn.aux == 0 then
                 match whnfFast env a1 m1 n.c1 unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a2, w, m2), ⟨r2, h2⟩) =>
-                  okFuel (a2, w, m2.insert key (e, w)) r2 (by omega)
+                  okFuel (a2, w, m2.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
               else
                 let build : Except Error (Arena × NodeId) := do
                   let (a2, k) ← if sn.aux == 1 then a1.mkZero else a1.mkNatLit (sn.aux - 1)
@@ -184,7 +195,7 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                   match whnfFast env a4 m1 next unfoldDelta r1 with
                   | .error err => .error err
                   | .ok ((a5, w, m5), ⟨r2, h2⟩) =>
-                    okFuel (a5, w, m5.insert key (e, w)) r2 (by omega)
+                    okFuel (a5, w, m5.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if sn.tag == tagSucc then
               let build : Except Error (Arena × NodeId) := do
                 let (a2, ih) ← a1.mkElimNat n.c0 n.c1 n.c2 sn.c0
@@ -195,14 +206,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                 match whnfFast env a3 m1 next unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a4, w, m4), ⟨r2, h2⟩) =>
-                  okFuel (a4, w, m4.insert key (e, w)) r2 (by omega)
+                  okFuel (a4, w, m4.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c3 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkElimNat n.c0 n.c1 n.c2 s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagCase then
           match whnfFast env a memo n.c3 unfoldDelta fuel' with
@@ -216,7 +227,7 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                 match whnfFast env a2 m1 next unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a3, w, m3), ⟨r2, h2⟩) =>
-                  okFuel (a3, w, m3.insert key (e, w)) r2 (by omega)
+                  okFuel (a3, w, m3.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if sn.tag == tagInr then
               match substFast a1 n.c2 sn.c2 with
               | .error err => .error err
@@ -224,14 +235,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                 match whnfFast env a2 m1 next unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a3, w, m3), ⟨r2, h2⟩) =>
-                  okFuel (a3, w, m3.insert key (e, w)) r2 (by omega)
+                  okFuel (a3, w, m3.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c3 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkCase n.c0 n.c1 n.c2 s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagJ then
           match whnfFast env a memo n.c2 unfoldDelta fuel' with
@@ -242,14 +253,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
               match whnfFast env a1 m1 n.c1 unfoldDelta r1 with
               | .error err => .error err
               | .ok ((a2, w, m2), ⟨r2, h2⟩) =>
-                okFuel (a2, w, m2.insert key (e, w)) r2 (by omega)
+                okFuel (a2, w, m2.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c2 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkJ n.c0 n.c1 s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagElimSquash then
           match whnfFast env a memo n.c2 unfoldDelta fuel' with
@@ -263,14 +274,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                 match whnfFast env a2 m1 next unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a3, w, m3), ⟨r2, h2⟩) =>
-                  okFuel (a3, w, m3.insert key (e, w)) r2 (by omega)
+                  okFuel (a3, w, m3.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c2 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkElimSquash n.c0 n.c1 s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagUnsquashEmpty then
           match whnfFast env a memo n.c0 unfoldDelta fuel' with
@@ -281,14 +292,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
               match whnfFast env a1 m1 sn.c1 unfoldDelta r1 with
               | .error err => .error err
               | .ok ((a2, w, m2), ⟨r2, h2⟩) =>
-                okFuel (a2, w, m2.insert key (e, w)) r2 (by omega)
+                okFuel (a2, w, m2.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c0 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkUnsquashEmpty s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagElimW then
           match whnfFast env a memo n.c2 unfoldDelta fuel' with
@@ -312,14 +323,14 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                 match whnfFast env a10 m1 next unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a11, w, m11), ⟨r2, h2⟩) =>
-                  okFuel (a11, w, m11.insert key (e, w)) r2 (by omega)
+                  okFuel (a11, w, m11.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c2 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkElimW n.c0 n.c1 s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else if t == tagElimWf then
           match whnfFast env a memo n.c2 unfoldDelta fuel' with
@@ -348,17 +359,17 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
                 match whnfFast env a14 m1 next unfoldDelta r1 with
                 | .error err => .error err
                 | .ok ((a15, w, m15), ⟨r2, h2⟩) =>
-                  okFuel (a15, w, m15.insert key (e, w)) r2 (by omega)
+                  okFuel (a15, w, m15.insert key ⟨e, w, unfoldDelta⟩) r2 (by omega)
             else if s == n.c2 then
-              okFuel (a1, e, m1.insert key (e, e)) r1 (by omega)
+              okFuel (a1, e, m1.insert key ⟨e, e, unfoldDelta⟩) r1 (by omega)
             else
               match a1.mkElimWf n.c0 n.c1 s with
               | .error err => .error err
               | .ok (a2, res) =>
-                okFuel (a2, res, m1.insert key (e, res)) r1 (by omega)
+                okFuel (a2, res, m1.insert key ⟨e, res, unfoldDelta⟩) r1 (by omega)
 
         else
-          okFuel (a, e, memo.insert key (e, e)) fuel'
+          okFuel (a, e, memo.insert key ⟨e, e, unfoldDelta⟩) fuel'
 termination_by fuel
 
 /-- If `e` is a spine headed by a defined `const id`, return `some id`. -/

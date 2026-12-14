@@ -457,10 +457,8 @@ pub fn run(args: &[String]) -> ExitCode {
                 }
             }
 
-            // `DeclRecordCache` does not store `export_proofs` (proposition-only
-            // theorem bodies needed by `.k0` export), so only replay SCC bundles
-            // when `--emit-k0-5` does not need theorem proofs.
-            let decl_cache = (opts.cache && only_emit_elf)
+            let decl_cache = opts
+                .cache
                 .then(|| heather_cache::decl_cache::DeclRecordCache::new(&image_dir));
             let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
             let freshness = heather_cache::module_image::ImageFreshness::Exact;

@@ -795,6 +795,7 @@ pub struct ParallelWorldFork {
     tactics_on_kernel: bool,
     native_tactics: HashMap<String, fn() -> Box<dyn host::NativeTactic>>,
     gate: Option<Arc<dyn gate::KernelGate>>,
+    keep_export_proofs: bool,
 }
 
 impl ParallelWorldFork {
@@ -828,6 +829,9 @@ impl ParallelWorldFork {
         };
         elab.set_kernel_workers(kernel_workers);
         elab.set_theorem_workers(theorem_workers);
+        if self.keep_export_proofs {
+            elab.pass.export_proofs.get_or_insert_with(Default::default);
+        }
         elab
     }
 }
@@ -2355,6 +2359,7 @@ impl Elaborator {
                 .gate
                 .as_ref()
                 .map(|g| g.fork_for_worker().unwrap_or_else(|| Arc::clone(g))),
+            keep_export_proofs: self.pass.export_proofs.is_some(),
         }
     }
 

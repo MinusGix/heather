@@ -3,10 +3,9 @@
 //! One uniform recursive traversal per operation. Global constants (`Const`)
 //! are always closed and addressed by absolute position, so they are untouched.
 
-use std::collections::HashMap;
-
 use crate::check::Error;
 use crate::expr::{Expr, Node, rc};
+use crate::hash::{FastBuildHasher, FastMap};
 use crate::reduce::Budget;
 
 /// Visit every child of `node` with `f(child, added_binders)`.
@@ -320,7 +319,7 @@ fn try_map_children_opt(
 /// larger DAGs so shared open sub-DAGs are traversed once and stay shared.
 struct SubstMemo {
     steps: u32,
-    map: Option<HashMap<(usize, u32), Expr>>,
+    map: Option<FastMap<(usize, u32), Expr>>,
 }
 
 impl SubstMemo {
@@ -339,7 +338,7 @@ impl SubstMemo {
         self.steps = self.steps.saturating_add(1);
         if self.steps > 8 {
             self.map
-                .get_or_insert_with(|| HashMap::with_capacity(64))
+                .get_or_insert_with(|| FastMap::with_capacity_and_hasher(64, FastBuildHasher::default()))
                 .insert((id, d), res.clone());
         }
     }
@@ -401,7 +400,7 @@ fn subst_at_opt(
     depth: u32,
     budget: &mut Budget,
     memo: &mut SubstMemo,
-    lifted_val: &mut Option<HashMap<u32, Expr>>,
+    lifted_val: &mut Option<FastMap<u32, Expr>>,
 ) -> Option<Expr> {
     if e.loose_bvars() <= depth {
         return Some(e.clone());
@@ -424,7 +423,7 @@ fn subst_at_opt(
                     let mut lift_memo = SubstMemo::new();
                     let l = lift_opt(val, depth, 0, budget, &mut lift_memo)?;
                     lifted_val
-                        .get_or_insert_with(HashMap::new)
+                        .get_or_insert_with(FastMap::default)
                         .insert(depth, l.clone());
                     l
                 }
@@ -492,7 +491,7 @@ fn subst_many_opt(
     depth: u32,
     budget: &mut Budget,
     memo: &mut SubstMemo,
-    lifted_vals: &mut HashMap<(u32, u32), Expr>,
+    lifted_vals: &mut Option<FastMap<(u32, u32), Expr>>,
 ) -> Option<Expr> {
     let k = vals.len() as u32;
     if k == 0 || e.loose_bvars() <= depth {
@@ -513,12 +512,16 @@ fn subst_many_opt(
                     let val = &vals[(k - 1 - rel) as usize];
                     if depth == 0 || val.loose_bvars() == 0 {
                         val.clone()
-                    } else if let Some(cached) = lifted_vals.get(&(rel, depth)) {
+                    } else if let Some(cached) =
+                        lifted_vals.as_ref().and_then(|m| m.get(&(rel, depth)))
+                    {
                         cached.clone()
                     } else {
                         let mut lift_memo = SubstMemo::new();
                         let l = lift_opt(val, depth, 0, budget, &mut lift_memo)?;
-                        lifted_vals.insert((rel, depth), l.clone());
+                        lifted_vals
+                            .get_or_insert_with(FastMap::default)
+                            .insert((rel, depth), l.clone());
                         l
                     }
                 } else {
@@ -561,7 +564,7 @@ pub fn subst_many_b(e: &Expr, vals: &[Expr], budget: &mut Budget) -> Result<Expr
         return subst_b(e, &vals[0], budget);
     }
     let mut memo = SubstMemo::new();
-    let mut lifted_vals = HashMap::new();
+    let mut lifted_vals = None;
     subst_many_opt(e, vals, 0, budget, &mut memo, &mut lifted_vals).ok_or(Error::OutOfFuel)
 }
 

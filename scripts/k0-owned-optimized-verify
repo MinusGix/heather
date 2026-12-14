@@ -41,7 +41,7 @@ sha256sum "$cert"
 ulimit -v 12582912
 ulimit -s 131072
 echo "Replaying $(grep -c '^d ' "$cert") declarations with Rust and Lean" >&2
-scripts/k0-crosscheck --max-level 3 --rust-fuel 15000000 --rust-subst-limit 64000000 \
+scripts/k0-crosscheck --max-level 3 --rust-fuel 15000000 --rust-subst-limit 32000000 \
   --rust-parallel --rust-jobs "${LEAN_NUM_THREADS}" --rust-progress --rust-print-slow 15 \
   --rust-print-roots 7 \
   --lean-parallel --lean-jobs "${LEAN_NUM_THREADS}" --lean-progress --lean-print-slow 15 \

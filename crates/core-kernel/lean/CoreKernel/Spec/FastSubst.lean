@@ -835,6 +835,227 @@ theorem liftFastAux_spec :
                                   (Nat.lt_of_lt_of_le hid hext05.sizeLe) hr5lt
                                   (by rw [decode_extends hext05 _ hid]; exact hGoal), hGoal⟩
 
+private theorem liftFastSmall_spec :
+    ∀ (id : NodeId) (a : Arena) (by_ cutoff budget : Nat)
+      (a' : Arena) (rem : Nat) (resOpt : Option NodeId),
+      a.WF → id.toNat < a.size →
+      liftFastSmall a id by_ cutoff budget = .ok (a', rem, resOpt) →
+      a'.WF ∧ a.Extends a' ∧
+      ∀ res, resOpt = some res → res.toNat < a'.size ∧ a'.decode res.toNat = lift (a.decode id.toNat) by_ cutoff := by
+  intro id
+  induction hnat : id.toNat using Nat.strongRecOn generalizing id with
+  | ind k ih =>
+    intro a by_ cutoff budget a' rem resOpt hwf hid h
+    subst hnat
+    unfold liftFastSmall at h
+    by_cases h0 : (by_ == 0) = true
+    · simp only [h0, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl, rfl⟩
+      have hb0 : by_ = 0 := beq_iff_eq.mp h0; subst hb0
+      exact ⟨hwf, Extends.refl a, fun res hr => by cases hr; exact ⟨hid, (lift_zero _ _).symm⟩⟩
+    · simp only [h0, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hsc : (a.looseAt id.toNat != looseUnknown && decide ((a.looseAt id.toNat).toNat ≤ cutoff)) = true
+      · simp only [hsc, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, rfl⟩
+        simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hsc
+        exact ⟨hwf, Extends.refl a, fun res hr => by
+          cases hr
+          exact ⟨hid, (lift_noop _ by_ cutoff (Nat.le_trans (hwf.looseValid id.toNat hid hsc.1) hsc.2)).symm⟩⟩
+      · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases hbz : (budget == 0) = true
+        · simp only [hbz, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl, rfl⟩
+          exact ⟨hwf, Extends.refl a, fun _ hr => by cases hr⟩
+        · simp only [hbz, Bool.false_eq_true, ↓reduceIte] at h
+          by_cases htv : ((a.nodeAt id.toNat).tag == tagVar) = true
+          · simp only [htv, ↓reduceIte] at h
+            have htag : (a.nodeAt id.toNat).tag = tagVar := beq_iff_eq.mp htv
+            have hdecId : a.decode id.toNat = .var (a.nodeAt id.toNat).aux.toNat := by
+              rw [decode_of_nodeAt hwf hid, htag]; rfl
+            by_cases hge : (a.nodeAt id.toNat).aux.toNat ≥ cutoff
+            · simp only [hge, ↓reduceIte] at h
+              cases hmv : a.mkVar ((a.nodeAt id.toNat).aux.toNat + by_) with
+              | error e => rw [hmv] at h; cases h
+              | ok p =>
+                rcases p with ⟨a1, r1⟩
+                rw [hmv] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl, rfl⟩
+                obtain ⟨hwf1, hext1, hr1, hdec1⟩ := mkVar_spec hwf hmv
+                exact ⟨hwf1, hext1, fun res hr => by
+                  cases hr
+                  exact ⟨hr1, by rw [hdec1, hdecId, lift_var]; simp only [hge, ↓reduceIte]⟩⟩
+            · simp only [hge, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl, rfl⟩
+              exact ⟨hwf, Extends.refl a, fun res hr => by
+                cases hr
+                exact ⟨hid, by rw [hdecId, lift_var]; simp only [hge, ↓reduceIte]⟩⟩
+          · simp only [htv, Bool.false_eq_true, ↓reduceIte] at h
+            have hneVar : (a.nodeAt id.toNat).tag ≠ tagVar := fun hc => by rw [hc] at htv; simp at htv
+            have ha := hwf.acyclic id.toNat hid
+            unfold NodeAcyclic at ha
+            by_cases har0 : (tagArity (a.nodeAt id.toNat).tag == 0) = true
+            · simp only [har0, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl, rfl⟩
+              have harEq : tagArity (a.nodeAt id.toNat).tag = 0 := beq_iff_eq.mp har0
+              exact ⟨hwf, Extends.refl a, fun res hr => by
+                cases hr
+                exact ⟨hid, decode_rebuild_map (mapChildrenEq_lift by_) hwf hwf hid hid hneVar
+                  rfl (by omega) (by omega) (by omega) (by omega)⟩⟩
+            · simp only [har0, Bool.false_eq_true, ↓reduceIte] at h
+              have harPos0 : tagArity (a.nodeAt id.toNat).tag > 0 := by
+                have : tagArity (a.nodeAt id.toNat).tag ≠ 0 := fun hc => by rw [hc] at har0; simp at har0
+                omega
+              have h0lt : (a.nodeAt id.toNat).c0.toNat < id.toNat := ha.1 harPos0
+              simp only [h0lt, ↓reduceDIte] at h
+              cases hr0 : liftFastSmall a (a.nodeAt id.toNat).c0 by_ (cutoff + (tagBinders (a.nodeAt id.toNat).tag).1) (budget - 1) with
+              | error e => rw [hr0] at h; cases h
+              | ok p0 =>
+                rcases p0 with ⟨a1, r1, opt0⟩
+                rw [hr0] at h
+                obtain ⟨hwf1, hext1, hopt0⟩ := ih _ h0lt _ rfl a by_ _ _ a1 r1 opt0 hwf (Nat.lt_trans h0lt hid) hr0
+                cases opt0 with
+                | none =>
+                  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                  rcases h with ⟨rfl, rfl, rfl⟩
+                  exact ⟨hwf1, hext1, fun _ hr => by cases hr⟩
+                | some c0' =>
+                  dsimp only at h
+                  obtain ⟨hc0lt, hd0⟩ := hopt0 c0' rfl
+                  by_cases har1 : (tagArity (a.nodeAt id.toNat).tag == 1) = true
+                  · simp only [har1, ↓reduceIte] at h
+                    have harEq : tagArity (a.nodeAt id.toNat).tag = 1 := beq_iff_eq.mp har1
+                    cases hrb : rebuildIfChanged a1 id (a.nodeAt id.toNat) c0' (a.nodeAt id.toNat).c1
+                        (a.nodeAt id.toNat).c2 (a.nodeAt id.toNat).c3 with
+                    | error e => rw [hrb] at h; cases h
+                    | ok pr =>
+                      rcases pr with ⟨a2, res2⟩
+                      rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                      rcases h with ⟨rfl, rfl, rfl⟩
+                      obtain ⟨hwf2, hext2, hres2lt, hnode2⟩ := rebuild_node_eq hwf1 hext1 hid hrb
+                      exact ⟨hwf2, hext1.trans hext2, fun res hr => by
+                        cases hr
+                        exact ⟨hres2lt, decode_rebuild_map (mapChildrenEq_lift by_) hwf hwf2 hid hres2lt hneVar hnode2
+                          (fun _ => by rw [decode_extends hext2 _ hc0lt]; exact hd0)
+                          (by omega) (by omega) (by omega)⟩⟩
+                  · simp only [har1, Bool.false_eq_true, ↓reduceIte] at h
+                    have harPos1 : tagArity (a.nodeAt id.toNat).tag > 1 := by
+                      have : tagArity (a.nodeAt id.toNat).tag ≠ 1 := fun hc => by rw [hc] at har1; simp at har1
+                      omega
+                    have h1lt : (a.nodeAt id.toNat).c1.toNat < id.toNat := ha.2.1 harPos1
+                    simp only [h1lt, ↓reduceDIte] at h
+                    cases hr1 : liftFastSmall a1 (a.nodeAt id.toNat).c1 by_ (cutoff + (tagBinders (a.nodeAt id.toNat).tag).2.1) r1 with
+                    | error e => rw [hr1] at h; cases h
+                    | ok p1 =>
+                      rcases p1 with ⟨a2, r2, opt1⟩
+                      rw [hr1] at h
+                      obtain ⟨hwf2, hext2, hopt1⟩ := ih _ h1lt _ rfl a1 by_ _ _ a2 r2 opt1
+                        hwf1 (Nat.lt_of_lt_of_le (Nat.lt_trans h1lt hid) hext1.sizeLe) hr1
+                      have hext02 := hext1.trans hext2
+                      cases opt1 with
+                      | none =>
+                        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                        rcases h with ⟨rfl, rfl, rfl⟩
+                        exact ⟨hwf2, hext02, fun _ hr => by cases hr⟩
+                      | some c1' =>
+                        dsimp only at h
+                        obtain ⟨hc1lt, hd1⟩ := hopt1 c1' rfl
+                        rw [decode_extends hext1 _ (Nat.lt_trans h1lt hid)] at hd1
+                        by_cases har2 : (tagArity (a.nodeAt id.toNat).tag == 2) = true
+                        · simp only [har2, ↓reduceIte] at h
+                          have harEq : tagArity (a.nodeAt id.toNat).tag = 2 := beq_iff_eq.mp har2
+                          cases hrb : rebuildIfChanged a2 id (a.nodeAt id.toNat) c0' c1'
+                              (a.nodeAt id.toNat).c2 (a.nodeAt id.toNat).c3 with
+                          | error e => rw [hrb] at h; cases h
+                          | ok pr =>
+                            rcases pr with ⟨a3, res3⟩
+                            rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                            rcases h with ⟨rfl, rfl, rfl⟩
+                            obtain ⟨hwf3, hext3, hres3lt, hnode3⟩ := rebuild_node_eq hwf2 hext02 hid hrb
+                            exact ⟨hwf3, hext02.trans hext3, fun res hr => by
+                              cases hr
+                              exact ⟨hres3lt, decode_rebuild_map (mapChildrenEq_lift by_) hwf hwf3 hid hres3lt hneVar hnode3
+                                (fun _ => by rw [decode_extends (hext2.trans hext3) _ hc0lt]; exact hd0)
+                                (fun _ => by rw [decode_extends hext3 _ hc1lt]; exact hd1)
+                                (by omega) (by omega)⟩⟩
+                        · simp only [har2, Bool.false_eq_true, ↓reduceIte] at h
+                          have harPos2 : tagArity (a.nodeAt id.toNat).tag > 2 := by
+                            have : tagArity (a.nodeAt id.toNat).tag ≠ 2 := fun hc => by rw [hc] at har2; simp at har2
+                            omega
+                          have h2lt : (a.nodeAt id.toNat).c2.toNat < id.toNat := ha.2.2.1 harPos2
+                          simp only [h2lt, ↓reduceDIte] at h
+                          cases hr2 : liftFastSmall a2 (a.nodeAt id.toNat).c2 by_ (cutoff + (tagBinders (a.nodeAt id.toNat).tag).2.2.1) r2 with
+                          | error e => rw [hr2] at h; cases h
+                          | ok p2 =>
+                            rcases p2 with ⟨a3, r3, opt2⟩
+                            rw [hr2] at h
+                            obtain ⟨hwf3, hext3, hopt2⟩ := ih _ h2lt _ rfl a2 by_ _ _ a3 r3 opt2
+                              hwf2 (Nat.lt_of_lt_of_le (Nat.lt_trans h2lt hid) hext02.sizeLe) hr2
+                            have hext03 := hext02.trans hext3
+                            cases opt2 with
+                            | none =>
+                              simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                              rcases h with ⟨rfl, rfl, rfl⟩
+                              exact ⟨hwf3, hext03, fun _ hr => by cases hr⟩
+                            | some c2' =>
+                              dsimp only at h
+                              obtain ⟨hc2lt, hd2⟩ := hopt2 c2' rfl
+                              rw [decode_extends hext02 _ (Nat.lt_trans h2lt hid)] at hd2
+                              by_cases har3 : (tagArity (a.nodeAt id.toNat).tag == 3) = true
+                              · simp only [har3, ↓reduceIte] at h
+                                have harEq : tagArity (a.nodeAt id.toNat).tag = 3 := beq_iff_eq.mp har3
+                                cases hrb : rebuildIfChanged a3 id (a.nodeAt id.toNat) c0' c1' c2'
+                                    (a.nodeAt id.toNat).c3 with
+                                | error e => rw [hrb] at h; cases h
+                                | ok pr =>
+                                  rcases pr with ⟨a4, res4⟩
+                                  rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                  rcases h with ⟨rfl, rfl, rfl⟩
+                                  obtain ⟨hwf4, hext4, hres4lt, hnode4⟩ := rebuild_node_eq hwf3 hext03 hid hrb
+                                  exact ⟨hwf4, hext03.trans hext4, fun res hr => by
+                                    cases hr
+                                    exact ⟨hres4lt, decode_rebuild_map (mapChildrenEq_lift by_) hwf hwf4 hid hres4lt hneVar hnode4
+                                      (fun _ => by rw [decode_extends (hext2.trans (hext3.trans hext4)) _ hc0lt]; exact hd0)
+                                      (fun _ => by rw [decode_extends (hext3.trans hext4) _ hc1lt]; exact hd1)
+                                      (fun _ => by rw [decode_extends hext4 _ hc2lt]; exact hd2)
+                                      (by omega)⟩⟩
+                              · simp only [har3, Bool.false_eq_true, ↓reduceIte] at h
+                                have harPos3 : tagArity (a.nodeAt id.toNat).tag > 3 := by
+                                  have : tagArity (a.nodeAt id.toNat).tag ≠ 3 := fun hc => by rw [hc] at har3; simp at har3
+                                  omega
+                                have h3lt : (a.nodeAt id.toNat).c3.toNat < id.toNat := ha.2.2.2 harPos3
+                                simp only [h3lt, ↓reduceDIte] at h
+                                cases hr3 : liftFastSmall a3 (a.nodeAt id.toNat).c3 by_ (cutoff + (tagBinders (a.nodeAt id.toNat).tag).2.2.2) r3 with
+                                | error e => rw [hr3] at h; cases h
+                                | ok p3 =>
+                                  rcases p3 with ⟨a4, r4, opt3⟩
+                                  rw [hr3] at h
+                                  obtain ⟨hwf4, hext4, hopt3⟩ := ih _ h3lt _ rfl a3 by_ _ _ a4 r4 opt3
+                                    hwf3 (Nat.lt_of_lt_of_le (Nat.lt_trans h3lt hid) hext03.sizeLe) hr3
+                                  have hext04 := hext03.trans hext4
+                                  cases opt3 with
+                                  | none =>
+                                    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                    rcases h with ⟨rfl, rfl, rfl⟩
+                                    exact ⟨hwf4, hext04, fun _ hr => by cases hr⟩
+                                  | some c3' =>
+                                    dsimp only at h
+                                    obtain ⟨hc3lt, hd3⟩ := hopt3 c3' rfl
+                                    rw [decode_extends hext03 _ (Nat.lt_trans h3lt hid)] at hd3
+                                    cases hrb : rebuildIfChanged a4 id (a.nodeAt id.toNat) c0' c1' c2' c3' with
+                                    | error e => rw [hrb] at h; cases h
+                                    | ok pr =>
+                                      rcases pr with ⟨a5, res5⟩
+                                      rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                      rcases h with ⟨rfl, rfl, rfl⟩
+                                      obtain ⟨hwf5, hext5, hres5lt, hnode5⟩ := rebuild_node_eq hwf4 hext04 hid hrb
+                                      exact ⟨hwf5, hext04.trans hext5, fun res hr => by
+                                        cases hr
+                                        exact ⟨hres5lt, decode_rebuild_map (mapChildrenEq_lift by_) hwf hwf5 hid hres5lt hneVar hnode5
+                                          (fun _ => by rw [decode_extends (hext2.trans (hext3.trans (hext4.trans hext5))) _ hc0lt]; exact hd0)
+                                          (fun _ => by rw [decode_extends (hext3.trans (hext4.trans hext5)) _ hc1lt]; exact hd1)
+                                          (fun _ => by rw [decode_extends (hext4.trans hext5) _ hc2lt]; exact hd2)
+                                          (fun _ => by rw [decode_extends hext5 _ hc3lt]; exact hd3)⟩⟩
+
 theorem liftFast_spec {a a' : Arena} {id res : NodeId} {by_ cutoff : Nat}
     (hwf : a.WF) (hid : id.toNat < a.size) (h : liftFast a id by_ cutoff = .ok (a', res)) :
     a'.WF ∧ a.Extends a' ∧ res.toNat < a'.size ∧
@@ -853,15 +1074,41 @@ theorem liftFast_spec {a a' : Arena} {id res : NodeId} {by_ cutoff : Nat}
       exact ⟨hwf, Extends.refl a, hid,
         (lift_noop _ by_ cutoff (Nat.le_trans (hwf.looseValid id.toNat hid hsc.1) hsc.2)).symm⟩
     · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at h
-      cases haux : liftFastAux a id by_ cutoff {} with
-      | error e => rw [haux] at h; cases h
-      | ok p =>
-        rcases p with ⟨a1, r1, m1⟩
-        rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        rcases h with ⟨rfl, rfl⟩
-        obtain ⟨hwf1, hext1, hr1, _, hdec1⟩ :=
-          liftFastAux_spec id a by_ cutoff {} a1 r1 m1 hwf hid (by intro _ _ hm; simp at hm) haux
-        exact ⟨hwf1, hext1, hr1, hdec1⟩
+      split at h
+      · cases hsm : liftFastSmall a id by_ cutoff 16 with
+        | error e => rw [hsm] at h; cases h
+        | ok ps =>
+          rcases ps with ⟨a1, rem, opt⟩
+          rw [hsm] at h
+          obtain ⟨hwf1, hext1, hopt⟩ := liftFastSmall_spec id a by_ cutoff 16 a1 rem opt hwf hid hsm
+          cases opt with
+          | some r1 =>
+            simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨rfl, rfl⟩
+            obtain ⟨hr1, hdec1⟩ := hopt r1 rfl
+            exact ⟨hwf1, hext1, hr1, hdec1⟩
+          | none =>
+            dsimp only at h
+            cases haux : liftFastAux a1 id by_ cutoff {} with
+            | error e => rw [haux] at h; cases h
+            | ok p =>
+              rcases p with ⟨a2, r2, m2⟩
+              rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl⟩
+              obtain ⟨hwf2, hext2, hr2, _, hdec2⟩ :=
+                liftFastAux_spec id a1 by_ cutoff {} a2 r2 m2 hwf1
+                  (Nat.lt_of_lt_of_le hid hext1.sizeLe) (by intro _ _ hm; simp at hm) haux
+              rw [decode_extends hext1 _ hid] at hdec2
+              exact ⟨hwf2, hext1.trans hext2, hr2, hdec2⟩
+      · cases haux : liftFastAux a id by_ cutoff {} with
+        | error e => rw [haux] at h; cases h
+        | ok p =>
+          rcases p with ⟨a2, r2, m2⟩
+          rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl⟩
+          obtain ⟨hwf2, hext2, hr2, _, hdec2⟩ :=
+            liftFastAux_spec id a by_ cutoff {} a2 r2 m2 hwf hid (by intro _ _ hm; simp at hm) haux
+          exact ⟨hwf2, hext2, hr2, hdec2⟩
 
 -- ============================================================================
 -- Section 4: `substAtFast`, `substFast`, `subst2Fast`, `subst3Fast`
@@ -961,29 +1208,46 @@ theorem substAtFastAux_spec :
             rw [decode_of_nodeAt hwf hid, htag]; rfl
           by_cases heqd : ((a.nodeAt id.toNat).aux.toNat == depth) = true
           · simp only [heqd, ↓reduceIte] at h
-            cases hl : lifted[depth]? with
-            | some lv =>
-              rw [hl] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            by_cases hfast : ((depth == 0) || a.isClosed val) = true
+            · simp only [hfast, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
               rcases h with ⟨rfl, rfl, rfl, rfl⟩
-              obtain ⟨hlv, hdlv⟩ := hinv.hlifted depth lv hl
-              have hGoal : a.decode lv.toNat = substAt (a.decode id.toNat) (a.decode val.toNat) depth := by
-                rw [hdecId, substAt]; simp only [heqd, ↓reduceIte]; exact hdlv
-              exact ⟨hwf, Extends.refl a, hlv, substMemoInv_insert hinv hid hlv hGoal, hGoal⟩
-            | none =>
-              rw [hl] at h; dsimp only at h
-              cases hlf : liftFast a val depth 0 with
-              | error e => rw [hlf] at h; cases h
-              | ok pl =>
-                rcases pl with ⟨a1, lv⟩
-                rw [hlf] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              have hliftEq : a.decode val.toNat = lift (a.decode val.toNat) depth 0 := by
+                rcases Bool.or_eq_true _ _ |>.mp hfast with hd0 | hcl
+                · have hd0' : depth = 0 := beq_iff_eq.mp hd0
+                  subst hd0'; exact (lift_zero _ _).symm
+                · unfold isClosed at hcl
+                  have hlz : a.looseAt val.toNat = 0 := beq_iff_eq.mp hcl
+                  have hne : a.looseAt val.toNat ≠ looseUnknown := by rw [hlz]; decide
+                  have hlb := hwf.looseValid val.toNat hval hne
+                  rw [hlz] at hlb
+                  exact (lift_noop _ depth 0 (by simpa using hlb)).symm
+              have hGoal : a.decode val.toNat = substAt (a.decode id.toNat) (a.decode val.toNat) depth := by
+                rw [hdecId, substAt]; simp only [heqd, ↓reduceIte]; exact hliftEq
+              exact ⟨hwf, Extends.refl a, hval, substMemoInv_insert hinv hid hval hGoal, hGoal⟩
+            · simp only [hfast, Bool.false_eq_true, ↓reduceIte] at h
+              cases hl : lifted[depth]? with
+              | some lv =>
+                rw [hl] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
                 rcases h with ⟨rfl, rfl, rfl, rfl⟩
-                obtain ⟨hwf1, hext1, hlv, hdlv⟩ := liftFast_spec hwf hval hlf
-                have hGoal : a1.decode lv.toNat = substAt (a.decode id.toNat) (a.decode val.toNat) depth := by
+                obtain ⟨hlv, hdlv⟩ := hinv.hlifted depth lv hl
+                have hGoal : a.decode lv.toNat = substAt (a.decode id.toNat) (a.decode val.toNat) depth := by
                   rw [hdecId, substAt]; simp only [heqd, ↓reduceIte]; exact hdlv
-                exact ⟨hwf1, hext1, hlv,
-                  substMemoInv_insertBoth (substMemoInv_extends hext1 hinv)
-                    (Nat.lt_of_lt_of_le hid hext1.sizeLe) hlv
-                    (by rw [decode_extends hext1 _ hid]; exact hGoal) hdlv, hGoal⟩
+                exact ⟨hwf, Extends.refl a, hlv, substMemoInv_insert hinv hid hlv hGoal, hGoal⟩
+              | none =>
+                rw [hl] at h; dsimp only at h
+                cases hlf : liftFast a val depth 0 with
+                | error e => rw [hlf] at h; cases h
+                | ok pl =>
+                  rcases pl with ⟨a1, lv⟩
+                  rw [hlf] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                  rcases h with ⟨rfl, rfl, rfl, rfl⟩
+                  obtain ⟨hwf1, hext1, hlv, hdlv⟩ := liftFast_spec hwf hval hlf
+                  have hGoal : a1.decode lv.toNat = substAt (a.decode id.toNat) (a.decode val.toNat) depth := by
+                    rw [hdecId, substAt]; simp only [heqd, ↓reduceIte]; exact hdlv
+                  exact ⟨hwf1, hext1, hlv,
+                    substMemoInv_insertBoth (substMemoInv_extends hext1 hinv)
+                      (Nat.lt_of_lt_of_le hid hext1.sizeLe) hlv
+                      (by rw [decode_extends hext1 _ hid]; exact hGoal) hdlv, hGoal⟩
           · simp only [heqd, Bool.false_eq_true, ↓reduceIte] at h
             by_cases hgt : (a.nodeAt id.toNat).aux.toNat > depth
             · simp only [hgt, ↓reduceIte] at h
@@ -1169,6 +1433,246 @@ theorem substAtFastAux_spec :
                                 (Nat.lt_of_lt_of_le hid hext05.sizeLe) hr5lt
                                 (by rw [decode_extends hext05 _ hid]; exact hGoal), hGoal⟩
 
+private theorem substAtFastSmall_spec :
+    ∀ (id : NodeId) (a : Arena) (val : NodeId) (depth budget : Nat)
+      (a' : Arena) (rem : Nat) (resOpt : Option NodeId),
+      a.WF → id.toNat < a.size → val.toNat < a.size →
+      substAtFastSmall a id val depth budget = .ok (a', rem, resOpt) →
+      a'.WF ∧ a.Extends a' ∧
+      ∀ res, resOpt = some res → res.toNat < a'.size ∧ a'.decode res.toNat = substAt (a.decode id.toNat) (a.decode val.toNat) depth := by
+  intro id
+  induction hnat : id.toNat using Nat.strongRecOn generalizing id with
+  | ind k ih =>
+    intro a val depth budget a' rem resOpt hwf hid hval h
+    subst hnat
+    unfold substAtFastSmall at h
+    by_cases hsc : (a.looseAt id.toNat != looseUnknown && decide ((a.looseAt id.toNat).toNat ≤ depth)) = true
+    · simp only [hsc, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl, rfl⟩
+      simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hsc
+      exact ⟨hwf, Extends.refl a, fun res hr => by
+        cases hr
+        exact ⟨hid, (substAt_noop _ _ depth (Nat.le_trans (hwf.looseValid id.toNat hid hsc.1) hsc.2)).symm⟩⟩
+    · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hbz : (budget == 0) = true
+      · simp only [hbz, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, rfl⟩
+        exact ⟨hwf, Extends.refl a, fun _ hr => by cases hr⟩
+      · simp only [hbz, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases htv : ((a.nodeAt id.toNat).tag == tagVar) = true
+        · simp only [htv, ↓reduceIte] at h
+          have htag : (a.nodeAt id.toNat).tag = tagVar := beq_iff_eq.mp htv
+          have hdecId : a.decode id.toNat = .var (a.nodeAt id.toNat).aux.toNat := by
+            rw [decode_of_nodeAt hwf hid, htag]; rfl
+          by_cases heqd : ((a.nodeAt id.toNat).aux.toNat == depth) = true
+          · simp only [heqd, ↓reduceIte] at h
+            by_cases hfast : ((depth == 0) || a.isClosed val) = true
+            · simp only [hfast, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl, rfl⟩
+              have hliftEq : a.decode val.toNat = lift (a.decode val.toNat) depth 0 := by
+                rcases Bool.or_eq_true _ _ |>.mp hfast with hd0 | hcl
+                · have hd0' : depth = 0 := beq_iff_eq.mp hd0; subst hd0'; exact (lift_zero _ _).symm
+                · unfold isClosed at hcl
+                  have hlz : a.looseAt val.toNat = 0 := beq_iff_eq.mp hcl
+                  have hne : a.looseAt val.toNat ≠ looseUnknown := by rw [hlz]; decide
+                  have hlb := hwf.looseValid val.toNat hval hne
+                  rw [hlz] at hlb
+                  exact (lift_noop _ depth 0 (by simpa using hlb)).symm
+              exact ⟨hwf, Extends.refl a, fun res hr => by
+                cases hr; exact ⟨hval, by rw [hdecId, substAt]; simp only [heqd, ↓reduceIte]; exact hliftEq⟩⟩
+            · simp only [hfast, Bool.false_eq_true, ↓reduceIte] at h
+              cases hlf : liftFast a val depth 0 with
+              | error e => rw [hlf] at h; cases h
+              | ok pl =>
+                rcases pl with ⟨a1, lv⟩
+                rw [hlf] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl, rfl⟩
+                obtain ⟨hwf1, hext1, hlv, hdlv⟩ := liftFast_spec hwf hval hlf
+                exact ⟨hwf1, hext1, fun res hr => by
+                  cases hr; exact ⟨hlv, by rw [hdecId, substAt]; simp only [heqd, ↓reduceIte]; exact hdlv⟩⟩
+          · simp only [heqd, Bool.false_eq_true, ↓reduceIte] at h
+            by_cases hgt : (a.nodeAt id.toNat).aux.toNat > depth
+            · simp only [hgt, ↓reduceIte] at h
+              cases hmv : a.mkVar ((a.nodeAt id.toNat).aux.toNat - 1) with
+              | error e => rw [hmv] at h; cases h
+              | ok pv =>
+                rcases pv with ⟨a1, r1⟩
+                rw [hmv] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl, rfl⟩
+                obtain ⟨hwf1, hext1, hr1, hd1⟩ := mkVar_spec hwf hmv
+                exact ⟨hwf1, hext1, fun res hr => by
+                  cases hr; exact ⟨hr1, by rw [hd1, hdecId, substAt]; simp only [heqd, Bool.false_eq_true, ↓reduceIte, hgt]⟩⟩
+            · simp only [hgt, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl, rfl⟩
+              exact ⟨hwf, Extends.refl a, fun res hr => by
+                cases hr; exact ⟨hid, by rw [hdecId, substAt]; simp only [heqd, Bool.false_eq_true, ↓reduceIte, hgt]⟩⟩
+        · simp only [htv, Bool.false_eq_true, ↓reduceIte] at h
+          have hneVar : (a.nodeAt id.toNat).tag ≠ tagVar := fun hc => by rw [hc] at htv; simp at htv
+          have ha := hwf.acyclic id.toNat hid
+          unfold NodeAcyclic at ha
+          by_cases har0 : (tagArity (a.nodeAt id.toNat).tag == 0) = true
+          · simp only [har0, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨rfl, rfl, rfl⟩
+            have harEq : tagArity (a.nodeAt id.toNat).tag = 0 := beq_iff_eq.mp har0
+            exact ⟨hwf, Extends.refl a, fun res hr => by
+              cases hr
+              exact ⟨hid, decode_rebuild_map (mapChildrenEq_substAt (a.decode val.toNat)) hwf hwf hid hid hneVar
+                rfl (by omega) (by omega) (by omega) (by omega) (d := depth)⟩⟩
+          · simp only [har0, Bool.false_eq_true, ↓reduceIte] at h
+            have harPos0 : tagArity (a.nodeAt id.toNat).tag > 0 := by
+              have : tagArity (a.nodeAt id.toNat).tag ≠ 0 := fun hc => by rw [hc] at har0; simp at har0
+              omega
+            have h0lt : (a.nodeAt id.toNat).c0.toNat < id.toNat := ha.1 harPos0
+            simp only [h0lt, ↓reduceDIte] at h
+            cases hr0 : substAtFastSmall a (a.nodeAt id.toNat).c0 val (depth + (tagBinders (a.nodeAt id.toNat).tag).1) (budget - 1) with
+            | error e => rw [hr0] at h; cases h
+            | ok p0 =>
+              rcases p0 with ⟨a1, r1, opt0⟩
+              rw [hr0] at h
+              obtain ⟨hwf1, hext1, hopt0⟩ := ih _ h0lt _ rfl a val _ _ a1 r1 opt0 hwf (Nat.lt_trans h0lt hid) hval hr0
+              cases opt0 with
+              | none =>
+                simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl, rfl⟩
+                exact ⟨hwf1, hext1, fun _ hr => by cases hr⟩
+              | some c0' =>
+                dsimp only at h
+                obtain ⟨hc0lt, hd0⟩ := hopt0 c0' rfl
+                by_cases har1 : (tagArity (a.nodeAt id.toNat).tag == 1) = true
+                · simp only [har1, ↓reduceIte] at h
+                  have harEq : tagArity (a.nodeAt id.toNat).tag = 1 := beq_iff_eq.mp har1
+                  cases hrb : rebuildIfChanged a1 id (a.nodeAt id.toNat) c0' (a.nodeAt id.toNat).c1
+                      (a.nodeAt id.toNat).c2 (a.nodeAt id.toNat).c3 with
+                  | error e => rw [hrb] at h; cases h
+                  | ok pr =>
+                    rcases pr with ⟨a2, res2⟩
+                    rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                    rcases h with ⟨rfl, rfl, rfl⟩
+                    obtain ⟨hwf2, hext2, hres2lt, hnode2⟩ := rebuild_node_eq hwf1 hext1 hid hrb
+                    exact ⟨hwf2, hext1.trans hext2, fun res hr => by
+                      cases hr
+                      exact ⟨hres2lt, decode_rebuild_map (mapChildrenEq_substAt (a.decode val.toNat)) hwf hwf2 hid hres2lt hneVar hnode2
+                        (fun _ => by rw [decode_extends hext2 _ hc0lt]; exact hd0)
+                        (by omega) (by omega) (by omega) (d := depth)⟩⟩
+                · simp only [har1, Bool.false_eq_true, ↓reduceIte] at h
+                  have harPos1 : tagArity (a.nodeAt id.toNat).tag > 1 := by
+                    have : tagArity (a.nodeAt id.toNat).tag ≠ 1 := fun hc => by rw [hc] at har1; simp at har1
+                    omega
+                  have h1lt : (a.nodeAt id.toNat).c1.toNat < id.toNat := ha.2.1 harPos1
+                  simp only [h1lt, ↓reduceDIte] at h
+                  cases hr1 : substAtFastSmall a1 (a.nodeAt id.toNat).c1 val (depth + (tagBinders (a.nodeAt id.toNat).tag).2.1) r1 with
+                  | error e => rw [hr1] at h; cases h
+                  | ok p1 =>
+                    rcases p1 with ⟨a2, r2, opt1⟩
+                    rw [hr1] at h
+                    obtain ⟨hwf2, hext2, hopt1⟩ := ih _ h1lt _ rfl a1 val _ _ a2 r2 opt1
+                      hwf1 (Nat.lt_of_lt_of_le (Nat.lt_trans h1lt hid) hext1.sizeLe) (Nat.lt_of_lt_of_le hval hext1.sizeLe) hr1
+                    have hext02 := hext1.trans hext2
+                    cases opt1 with
+                    | none =>
+                      simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                      rcases h with ⟨rfl, rfl, rfl⟩
+                      exact ⟨hwf2, hext02, fun _ hr => by cases hr⟩
+                    | some c1' =>
+                      dsimp only at h
+                      obtain ⟨hc1lt, hd1⟩ := hopt1 c1' rfl
+                      rw [decode_extends hext1 _ (Nat.lt_trans h1lt hid), decode_extends hext1 _ hval] at hd1
+                      by_cases har2 : (tagArity (a.nodeAt id.toNat).tag == 2) = true
+                      · simp only [har2, ↓reduceIte] at h
+                        have harEq : tagArity (a.nodeAt id.toNat).tag = 2 := beq_iff_eq.mp har2
+                        cases hrb : rebuildIfChanged a2 id (a.nodeAt id.toNat) c0' c1'
+                            (a.nodeAt id.toNat).c2 (a.nodeAt id.toNat).c3 with
+                        | error e => rw [hrb] at h; cases h
+                        | ok pr =>
+                          rcases pr with ⟨a3, res3⟩
+                          rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                          rcases h with ⟨rfl, rfl, rfl⟩
+                          obtain ⟨hwf3, hext3, hres3lt, hnode3⟩ := rebuild_node_eq hwf2 hext02 hid hrb
+                          exact ⟨hwf3, hext02.trans hext3, fun res hr => by
+                            cases hr
+                            exact ⟨hres3lt, decode_rebuild_map (mapChildrenEq_substAt (a.decode val.toNat)) hwf hwf3 hid hres3lt hneVar hnode3
+                              (fun _ => by rw [decode_extends (hext2.trans hext3) _ hc0lt]; exact hd0)
+                              (fun _ => by rw [decode_extends hext3 _ hc1lt]; exact hd1)
+                              (by omega) (by omega) (d := depth)⟩⟩
+                      · simp only [har2, Bool.false_eq_true, ↓reduceIte] at h
+                        have harPos2 : tagArity (a.nodeAt id.toNat).tag > 2 := by
+                          have : tagArity (a.nodeAt id.toNat).tag ≠ 2 := fun hc => by rw [hc] at har2; simp at har2
+                          omega
+                        have h2lt : (a.nodeAt id.toNat).c2.toNat < id.toNat := ha.2.2.1 harPos2
+                        simp only [h2lt, ↓reduceDIte] at h
+                        cases hr2 : substAtFastSmall a2 (a.nodeAt id.toNat).c2 val (depth + (tagBinders (a.nodeAt id.toNat).tag).2.2.1) r2 with
+                        | error e => rw [hr2] at h; cases h
+                        | ok p2 =>
+                          rcases p2 with ⟨a3, r3, opt2⟩
+                          rw [hr2] at h
+                          obtain ⟨hwf3, hext3, hopt2⟩ := ih _ h2lt _ rfl a2 val _ _ a3 r3 opt2
+                            hwf2 (Nat.lt_of_lt_of_le (Nat.lt_trans h2lt hid) hext02.sizeLe) (Nat.lt_of_lt_of_le hval hext02.sizeLe) hr2
+                          have hext03 := hext02.trans hext3
+                          cases opt2 with
+                          | none =>
+                            simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                            rcases h with ⟨rfl, rfl, rfl⟩
+                            exact ⟨hwf3, hext03, fun _ hr => by cases hr⟩
+                          | some c2' =>
+                            dsimp only at h
+                            obtain ⟨hc2lt, hd2⟩ := hopt2 c2' rfl
+                            rw [decode_extends hext02 _ (Nat.lt_trans h2lt hid), decode_extends hext02 _ hval] at hd2
+                            by_cases har3 : (tagArity (a.nodeAt id.toNat).tag == 3) = true
+                            · simp only [har3, ↓reduceIte] at h
+                              have harEq : tagArity (a.nodeAt id.toNat).tag = 3 := beq_iff_eq.mp har3
+                              cases hrb : rebuildIfChanged a3 id (a.nodeAt id.toNat) c0' c1' c2'
+                                  (a.nodeAt id.toNat).c3 with
+                              | error e => rw [hrb] at h; cases h
+                              | ok pr =>
+                                rcases pr with ⟨a4, res4⟩
+                                rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                rcases h with ⟨rfl, rfl, rfl⟩
+                                obtain ⟨hwf4, hext4, hres4lt, hnode4⟩ := rebuild_node_eq hwf3 hext03 hid hrb
+                                exact ⟨hwf4, hext03.trans hext4, fun res hr => by
+                                  cases hr
+                                  exact ⟨hres4lt, decode_rebuild_map (mapChildrenEq_substAt (a.decode val.toNat)) hwf hwf4 hid hres4lt hneVar hnode4
+                                    (fun _ => by rw [decode_extends (hext2.trans (hext3.trans hext4)) _ hc0lt]; exact hd0)
+                                    (fun _ => by rw [decode_extends (hext3.trans hext4) _ hc1lt]; exact hd1)
+                                    (fun _ => by rw [decode_extends hext4 _ hc2lt]; exact hd2)
+                                    (by omega) (d := depth)⟩⟩
+                            · simp only [har3, Bool.false_eq_true, ↓reduceIte] at h
+                              have harPos3 : tagArity (a.nodeAt id.toNat).tag > 3 := by
+                                have : tagArity (a.nodeAt id.toNat).tag ≠ 3 := fun hc => by rw [hc] at har3; simp at har3
+                                omega
+                              have h3lt : (a.nodeAt id.toNat).c3.toNat < id.toNat := ha.2.2.2 harPos3
+                              simp only [h3lt, ↓reduceDIte] at h
+                              cases hr3 : substAtFastSmall a3 (a.nodeAt id.toNat).c3 val (depth + (tagBinders (a.nodeAt id.toNat).tag).2.2.2) r3 with
+                              | error e => rw [hr3] at h; cases h
+                              | ok p3 =>
+                                rcases p3 with ⟨a4, r4, opt3⟩
+                                rw [hr3] at h
+                                obtain ⟨hwf4, hext4, hopt3⟩ := ih _ h3lt _ rfl a3 val _ _ a4 r4 opt3
+                                  hwf3 (Nat.lt_of_lt_of_le (Nat.lt_trans h3lt hid) hext03.sizeLe) (Nat.lt_of_lt_of_le hval hext03.sizeLe) hr3
+                                have hext04 := hext03.trans hext4
+                                cases opt3 with
+                                | none =>
+                                  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                  rcases h with ⟨rfl, rfl, rfl⟩
+                                  exact ⟨hwf4, hext04, fun _ hr => by cases hr⟩
+                                | some c3' =>
+                                  dsimp only at h
+                                  obtain ⟨hc3lt, hd3⟩ := hopt3 c3' rfl
+                                  rw [decode_extends hext03 _ (Nat.lt_trans h3lt hid), decode_extends hext03 _ hval] at hd3
+                                  cases hrb : rebuildIfChanged a4 id (a.nodeAt id.toNat) c0' c1' c2' c3' with
+                                  | error e => rw [hrb] at h; cases h
+                                  | ok pr =>
+                                    rcases pr with ⟨a5, res5⟩
+                                    rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                    rcases h with ⟨rfl, rfl, rfl⟩
+                                    obtain ⟨hwf5, hext5, hres5lt, hnode5⟩ := rebuild_node_eq hwf4 hext04 hid hrb
+                                    exact ⟨hwf5, hext04.trans hext5, fun res hr => by
+                                      cases hr
+                                      exact ⟨hres5lt, decode_rebuild_map (mapChildrenEq_substAt (a.decode val.toNat)) hwf hwf5 hid hres5lt hneVar hnode5
+                                        (fun _ => by rw [decode_extends (hext2.trans (hext3.trans (hext4.trans hext5))) _ hc0lt]; exact hd0)
+                                        (fun _ => by rw [decode_extends (hext3.trans (hext4.trans hext5)) _ hc1lt]; exact hd1)
+                                        (fun _ => by rw [decode_extends (hext4.trans hext5) _ hc2lt]; exact hd2)
+                                        (fun _ => by rw [decode_extends hext5 _ hc3lt]; exact hd3) (d := depth)⟩⟩
+
 theorem substAtFast_spec {a a' : Arena} {id val res : NodeId} {depth : Nat}
     (hwf : a.WF) (hid : id.toNat < a.size) (hval : val.toNat < a.size)
     (h : substAtFast a id val depth = .ok (a', res)) :
@@ -1182,16 +1686,43 @@ theorem substAtFast_spec {a a' : Arena} {id val res : NodeId} {depth : Nat}
     exact ⟨hwf, Extends.refl a, hid,
       (substAt_noop _ _ depth (Nat.le_trans (hwf.looseValid id.toNat hid hsc.1) hsc.2)).symm⟩
   · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at h
-    cases haux : substAtFastAux a id val depth {} {} with
-    | error e => rw [haux] at h; cases h
-    | ok p =>
-      rcases p with ⟨a1, r1, m1, l1⟩
-      rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      rcases h with ⟨rfl, rfl⟩
-      obtain ⟨hwf1, hext1, hr1, _, hdec1⟩ :=
-        substAtFastAux_spec id a val depth {} {} a1 r1 m1 l1 hwf hid hval
-          ⟨fun _ _ hm => by simp at hm, fun _ _ hl => by simp at hl⟩ haux
-      exact ⟨hwf1, hext1, hr1, hdec1⟩
+    split at h
+    · cases hsm : substAtFastSmall a id val depth 16 with
+      | error e => rw [hsm] at h; cases h
+      | ok ps =>
+        rcases ps with ⟨a1, rem, opt⟩
+        rw [hsm] at h
+        obtain ⟨hwf1, hext1, hopt⟩ := substAtFastSmall_spec id a val depth 16 a1 rem opt hwf hid hval hsm
+        cases opt with
+        | some r1 =>
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl⟩
+          obtain ⟨hr1, hdec1⟩ := hopt r1 rfl
+          exact ⟨hwf1, hext1, hr1, hdec1⟩
+        | none =>
+          dsimp only at h
+          cases haux : substAtFastAux a1 id val depth {} {} with
+          | error e => rw [haux] at h; cases h
+          | ok p =>
+            rcases p with ⟨a2, r2, m2, l2⟩
+            rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨rfl, rfl⟩
+            obtain ⟨hwf2, hext2, hr2, _, hdec2⟩ :=
+              substAtFastAux_spec id a1 val depth {} {} a2 r2 m2 l2 hwf1
+                (Nat.lt_of_lt_of_le hid hext1.sizeLe) (Nat.lt_of_lt_of_le hval hext1.sizeLe)
+                ⟨fun _ _ hm => by simp at hm, fun _ _ hl => by simp at hl⟩ haux
+            rw [decode_extends hext1 _ hid, decode_extends hext1 _ hval] at hdec2
+            exact ⟨hwf2, hext1.trans hext2, hr2, hdec2⟩
+    · cases haux : substAtFastAux a id val depth {} {} with
+      | error e => rw [haux] at h; cases h
+      | ok p =>
+        rcases p with ⟨a2, r2, m2, l2⟩
+        rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        obtain ⟨hwf2, hext2, hr2, _, hdec2⟩ :=
+          substAtFastAux_spec id a val depth {} {} a2 r2 m2 l2 hwf hid hval
+            ⟨fun _ _ hm => by simp at hm, fun _ _ hl => by simp at hl⟩ haux
+        exact ⟨hwf2, hext2, hr2, hdec2⟩
 
 theorem substFast_spec {a a' : Arena} {id val res : NodeId}
     (hwf : a.WF) (hid : id.toNat < a.size) (hval : val.toNat < a.size)
@@ -1199,49 +1730,6 @@ theorem substFast_spec {a a' : Arena} {id val res : NodeId}
     a'.WF ∧ a.Extends a' ∧ res.toNat < a'.size ∧
     a'.decode res.toNat = subst (a.decode id.toNat) (a.decode val.toNat) :=
   substAtFast_spec hwf hid hval h
-
-theorem subst2Fast_spec {a a' : Arena} {id v1 v0 res : NodeId}
-    (hwf : a.WF) (hid : id.toNat < a.size) (hv1 : v1.toNat < a.size) (hv0 : v0.toNat < a.size)
-    (h : subst2Fast a id v1 v0 = .ok (a', res)) :
-    a'.WF ∧ a.Extends a' ∧ res.toNat < a'.size ∧
-    a'.decode res.toNat = subst2 (a.decode id.toNat) (a.decode v1.toNat) (a.decode v0.toNat) := by
-  unfold subst2Fast at h
-  cases h1 : substAtFast a id v1 1 with
-  | error e => rw [h1] at h; simp [bind, Except.bind] at h
-  | ok p1 =>
-    rcases p1 with ⟨a1, e1⟩
-    rw [h1] at h
-    change substFast a1 e1 v0 = .ok (a', res) at h
-    obtain ⟨hwf1, hext1, he1, hd1⟩ := substAtFast_spec hwf hid hv1 h1
-    obtain ⟨hwf2, hext2, hr2, hd2⟩ := substFast_spec hwf1 he1 (Nat.lt_of_lt_of_le hv0 hext1.sizeLe) h
-    refine ⟨hwf2, hext1.trans hext2, hr2, ?_⟩
-    rw [hd2, hd1, decode_extends hext1 _ hv0]; rfl
-
-theorem subst3Fast_spec {a a' : Arena} {id v2 v1 v0 res : NodeId}
-    (hwf : a.WF) (hid : id.toNat < a.size) (hv2 : v2.toNat < a.size)
-    (hv1 : v1.toNat < a.size) (hv0 : v0.toNat < a.size)
-    (h : subst3Fast a id v2 v1 v0 = .ok (a', res)) :
-    a'.WF ∧ a.Extends a' ∧ res.toNat < a'.size ∧
-    a'.decode res.toNat = subst3 (a.decode id.toNat) (a.decode v2.toNat) (a.decode v1.toNat) (a.decode v0.toNat) := by
-  unfold subst3Fast at h
-  cases h1 : substAtFast a id v2 2 with
-  | error e => rw [h1] at h; simp [bind, Except.bind] at h
-  | ok p1 =>
-    rcases p1 with ⟨a1, e1⟩
-    rw [h1] at h
-    change (do let (a2, e2) ← substAtFast a1 e1 v1 1; substFast a2 e2 v0) = .ok (a', res) at h
-    obtain ⟨hwf1, hext1, he1, hd1⟩ := substAtFast_spec hwf hid hv2 h1
-    cases h2 : substAtFast a1 e1 v1 1 with
-    | error e => rw [h2] at h; simp [bind, Except.bind] at h
-    | ok p2 =>
-      rcases p2 with ⟨a2, e2⟩
-      rw [h2] at h
-      change substFast a2 e2 v0 = .ok (a', res) at h
-      obtain ⟨hwf2, hext2, he2, hd2⟩ := substAtFast_spec hwf1 he1 (Nat.lt_of_lt_of_le hv1 hext1.sizeLe) h2
-      have hext12 := hext1.trans hext2
-      obtain ⟨hwf3, hext3, hr3, hd3⟩ := substFast_spec hwf2 he2 (Nat.lt_of_lt_of_le hv0 hext12.sizeLe) h
-      refine ⟨hwf3, hext12.trans hext3, hr3, ?_⟩
-      rw [hd3, hd2, hd1, decode_extends hext1 _ hv1, decode_extends hext12 _ hv0]; rfl
 
 -- ============================================================================
 -- Section 5: `substManyExpr` and `substManyFast`
@@ -1523,35 +2011,55 @@ theorem substManyFastAux_spec :
                 let vi := vals.size - 1 - ((a.nodeAt id.toNat).aux.toNat - depth)
                 have hvi : vi < vals.size := by omega
                 have hviM : vi < (vals.map (fun v => a.decode v.toNat)).size := by simp; exact hvi
-                cases hl : lifted[(vi, depth)]? with
-                | some lv =>
-                  rw [hl] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                split at h
+                · rename_i hfast
+                  simp only [Except.ok.injEq, Prod.mk.injEq] at h
                   rcases h with ⟨rfl, rfl, rfl, rfl⟩
-                  obtain ⟨_, hlv, hdlv⟩ := hinv.hlifted (vi, depth) lv hl
-                  have hGoal : a.decode lv.toNat = substManyExpr (a.decode id.toNat) (vals.map (fun v => a.decode v.toNat)) depth := by
+                  have hvlt := hvals vi hvi
+                  have hliftEq : a.decode (vals[vi]'hvi).toNat = lift (vals.map (fun v => a.decode v.toNat))[vi] depth 0 := by
+                    simp only [Array.getElem_map]
+                    rcases Bool.or_eq_true _ _ |>.mp hfast with hd0 | hcl
+                    · have hd0' : depth = 0 := beq_iff_eq.mp hd0; subst hd0'; exact (lift_zero _ _).symm
+                    · unfold isClosed at hcl
+                      have hlz : a.looseAt (vals[vi]'hvi).toNat = 0 := beq_iff_eq.mp hcl
+                      have hne : a.looseAt (vals[vi]'hvi).toNat ≠ looseUnknown := by rw [hlz]; decide
+                      have hlb := hwf.looseValid (vals[vi]'hvi).toNat hvlt hne
+                      rw [hlz] at hlb
+                      exact (lift_noop _ depth 0 (by simpa using hlb)).symm
+                  have hGoal : a.decode (vals[vi]'hvi).toNat = substManyExpr (a.decode id.toNat) (vals.map (fun v => a.decode v.toNat)) depth := by
                     rw [hdecId]; unfold substManyExpr
                     simp only [Array.size_map, hm0, Bool.false_eq_true, ↓reduceIte, hltD, hltM, ↓reduceDIte]
-                    exact hdlv
-                  exact ⟨hwf, Extends.refl a, hlv, substManyMemoInv_insert hinv hid hlv hGoal, hGoal⟩
-                | none =>
-                  rw [hl] at h; dsimp only at h
-                  cases hlf : liftFast a (vals[vi]'hvi) depth 0 with
-                  | error e => rw [hlf] at h; cases h
-                  | ok pl =>
-                    rcases pl with ⟨a1, lv⟩
-                    rw [hlf] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                    exact hliftEq
+                  exact ⟨hwf, Extends.refl a, hvlt, substManyMemoInv_insert hinv hid hvlt hGoal, hGoal⟩
+                · cases hl : lifted[(vi, depth)]? with
+                  | some lv =>
+                    rw [hl] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
                     rcases h with ⟨rfl, rfl, rfl, rfl⟩
-                    obtain ⟨hwf1, hext1, hlv, hdlv⟩ := liftFast_spec hwf (hvals vi hvi) hlf
-                    have hdlv' : a1.decode lv.toNat = lift (vals.map (fun v => a.decode v.toNat))[vi] depth 0 := by
-                      simpa [Array.getElem_map] using hdlv
-                    have hGoal : a1.decode lv.toNat = substManyExpr (a.decode id.toNat) (vals.map (fun v => a.decode v.toNat)) depth := by
+                    obtain ⟨_, hlv, hdlv⟩ := hinv.hlifted (vi, depth) lv hl
+                    have hGoal : a.decode lv.toNat = substManyExpr (a.decode id.toNat) (vals.map (fun v => a.decode v.toNat)) depth := by
                       rw [hdecId]; unfold substManyExpr
                       simp only [Array.size_map, hm0, Bool.false_eq_true, ↓reduceIte, hltD, hltM, ↓reduceDIte]
-                      exact hdlv'
-                    exact ⟨hwf1, hext1, hlv,
-                      substManyMemoInv_insertBoth (substManyMemoInv_extends hext1 hinv) hviM
-                        (Nat.lt_of_lt_of_le hid hext1.sizeLe) hlv
-                        (by rw [decode_extends hext1 _ hid]; exact hGoal) hdlv', hGoal⟩
+                      exact hdlv
+                    exact ⟨hwf, Extends.refl a, hlv, substManyMemoInv_insert hinv hid hlv hGoal, hGoal⟩
+                  | none =>
+                    rw [hl] at h; dsimp only at h
+                    cases hlf : liftFast a (vals[vi]'hvi) depth 0 with
+                    | error e => rw [hlf] at h; cases h
+                    | ok pl =>
+                      rcases pl with ⟨a1, lv⟩
+                      rw [hlf] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                      rcases h with ⟨rfl, rfl, rfl, rfl⟩
+                      obtain ⟨hwf1, hext1, hlv, hdlv⟩ := liftFast_spec hwf (hvals vi hvi) hlf
+                      have hdlv' : a1.decode lv.toNat = lift (vals.map (fun v => a.decode v.toNat))[vi] depth 0 := by
+                        simpa [Array.getElem_map] using hdlv
+                      have hGoal : a1.decode lv.toNat = substManyExpr (a.decode id.toNat) (vals.map (fun v => a.decode v.toNat)) depth := by
+                        rw [hdecId]; unfold substManyExpr
+                        simp only [Array.size_map, hm0, Bool.false_eq_true, ↓reduceIte, hltD, hltM, ↓reduceDIte]
+                        exact hdlv'
+                      exact ⟨hwf1, hext1, hlv,
+                        substManyMemoInv_insertBoth (substManyMemoInv_extends hext1 hinv) hviM
+                          (Nat.lt_of_lt_of_le hid hext1.sizeLe) hlv
+                          (by rw [decode_extends hext1 _ hid]; exact hGoal) hdlv', hGoal⟩
               · simp only [hltM, ↓reduceDIte] at h
                 cases hmv : a.mkVar ((a.nodeAt id.toNat).aux.toNat - vals.size) with
                 | error e => rw [hmv] at h; cases h
@@ -1731,6 +2239,289 @@ theorem substManyFastAux_spec :
                                   (Nat.lt_of_lt_of_le hid hext05.sizeLe) hr5lt
                                   (by rw [decode_extends hext05 _ hid]; exact hGoal), hGoal⟩
 
+private theorem substManyFastSmall_spec :
+    ∀ (id : NodeId) (a : Arena) (vals : Array NodeId) (depth budget : Nat)
+      (a' : Arena) (rem : Nat) (resOpt : Option NodeId),
+      a.WF → id.toNat < a.size →
+      (∀ (j : Nat) (hj : j < vals.size), vals[j].toNat < a.size) →
+      substManyFastSmall a id vals depth budget = .ok (a', rem, resOpt) →
+      a'.WF ∧ a.Extends a' ∧
+      ∀ res, resOpt = some res → res.toNat < a'.size ∧
+        a'.decode res.toNat = substManyExpr (a.decode id.toNat) (vals.map (fun v => a.decode v.toNat)) depth := by
+  intro id
+  induction hnat : id.toNat using Nat.strongRecOn generalizing id with
+  | ind k ih =>
+    intro a vals depth budget a' rem resOpt hwf hid hvals h
+    subst hnat
+    unfold substManyFastSmall at h
+    by_cases hm0 : (vals.size == 0) = true
+    · simp only [hm0, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl, rfl⟩
+      have hsz : vals.size = 0 := beq_iff_eq.mp hm0
+      exact ⟨hwf, Extends.refl a, fun res hr => by
+        cases hr; exact ⟨hid, by unfold substManyExpr; simp [hsz]⟩⟩
+    · simp only [hm0, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hsc : (a.looseAt id.toNat != looseUnknown && decide ((a.looseAt id.toNat).toNat ≤ depth)) = true
+      · simp only [hsc, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, rfl⟩
+        simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hsc
+        exact ⟨hwf, Extends.refl a, fun res hr => by
+          cases hr
+          exact ⟨hid, (substManyExpr_noop _ _ depth (Nat.le_trans (hwf.looseValid id.toNat hid hsc.1) hsc.2)).symm⟩⟩
+      · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases hbz : (budget == 0) = true
+        · simp only [hbz, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl, rfl⟩
+          exact ⟨hwf, Extends.refl a, fun _ hr => by cases hr⟩
+        · simp only [hbz, Bool.false_eq_true, ↓reduceIte] at h
+          by_cases htv : ((a.nodeAt id.toNat).tag == tagVar) = true
+          · simp only [htv, ↓reduceIte] at h
+            have htag : (a.nodeAt id.toNat).tag = tagVar := beq_iff_eq.mp htv
+            have hdecId : a.decode id.toNat = .var (a.nodeAt id.toNat).aux.toNat := by
+              rw [decode_of_nodeAt hwf hid, htag]; rfl
+            by_cases hltD : (a.nodeAt id.toNat).aux.toNat < depth
+            · simp only [hltD, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl, rfl⟩
+              exact ⟨hwf, Extends.refl a, fun res hr => by
+                cases hr; exact ⟨hid, by rw [hdecId]; unfold substManyExpr; simp [hm0, hltD]⟩⟩
+            · simp only [hltD, ↓reduceIte] at h
+              by_cases hltM : (a.nodeAt id.toNat).aux.toNat - depth < vals.size
+              · simp only [hltM, ↓reduceDIte] at h
+                let vi := vals.size - 1 - ((a.nodeAt id.toNat).aux.toNat - depth)
+                have hvi : vi < vals.size := by omega
+                have hviM : vi < (vals.map (fun v => a.decode v.toNat)).size := by simp; exact hvi
+                split at h
+                · rename_i hfast
+                  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                  rcases h with ⟨rfl, rfl, rfl⟩
+                  have hvlt := hvals vi hvi
+                  have hliftEq : a.decode (vals[vi]'hvi).toNat = lift (vals.map (fun v => a.decode v.toNat))[vi] depth 0 := by
+                    simp only [Array.getElem_map]
+                    rcases Bool.or_eq_true _ _ |>.mp hfast with hd0 | hcl
+                    · have hd0' : depth = 0 := beq_iff_eq.mp hd0; subst hd0'; exact (lift_zero _ _).symm
+                    · unfold isClosed at hcl
+                      have hlz : a.looseAt (vals[vi]'hvi).toNat = 0 := beq_iff_eq.mp hcl
+                      have hne : a.looseAt (vals[vi]'hvi).toNat ≠ looseUnknown := by rw [hlz]; decide
+                      have hlb := hwf.looseValid (vals[vi]'hvi).toNat hvlt hne
+                      rw [hlz] at hlb
+                      exact (lift_noop _ depth 0 (by simpa using hlb)).symm
+                  exact ⟨hwf, Extends.refl a, fun res hr => by
+                    cases hr
+                    refine ⟨hvlt, ?_⟩
+                    rw [hdecId]; unfold substManyExpr
+                    simp only [Array.size_map, hm0, Bool.false_eq_true, ↓reduceIte, hltD, hltM, ↓reduceDIte]
+                    exact hliftEq⟩
+                · cases hlf : liftFast a (vals[vi]'hvi) depth 0 with
+                  | error e => rw [hlf] at h; cases h
+                  | ok pl =>
+                    rcases pl with ⟨a1, lv⟩
+                    rw [hlf] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                    rcases h with ⟨rfl, rfl, rfl⟩
+                    obtain ⟨hwf1, hext1, hlv, hdlv⟩ := liftFast_spec hwf (hvals vi hvi) hlf
+                    have hdlv' : a1.decode lv.toNat = lift (vals.map (fun v => a.decode v.toNat))[vi] depth 0 := by
+                      simpa [Array.getElem_map] using hdlv
+                    exact ⟨hwf1, hext1, fun res hr => by
+                      cases hr
+                      refine ⟨hlv, ?_⟩
+                      rw [hdecId]; unfold substManyExpr
+                      simp only [Array.size_map, hm0, Bool.false_eq_true, ↓reduceIte, hltD, hltM, ↓reduceDIte]
+                      exact hdlv'⟩
+              · simp only [hltM, ↓reduceDIte] at h
+                cases hmv : a.mkVar ((a.nodeAt id.toNat).aux.toNat - vals.size) with
+                | error e => rw [hmv] at h; cases h
+                | ok pv =>
+                  rcases pv with ⟨a1, r1⟩
+                  rw [hmv] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                  rcases h with ⟨rfl, rfl, rfl⟩
+                  obtain ⟨hwf1, hext1, hr1, hd1⟩ := mkVar_spec hwf hmv
+                  exact ⟨hwf1, hext1, fun res hr => by
+                    cases hr
+                    exact ⟨hr1, by rw [hd1, hdecId]; unfold substManyExpr; simp [Array.size_map, hm0, hltD, hltM]⟩⟩
+          · simp only [htv, Bool.false_eq_true, ↓reduceIte] at h
+            have hneVar : (a.nodeAt id.toNat).tag ≠ tagVar := fun hc => by rw [hc] at htv; simp at htv
+            have ha := hwf.acyclic id.toNat hid
+            unfold NodeAcyclic at ha
+            by_cases har0 : (tagArity (a.nodeAt id.toNat).tag == 0) = true
+            · simp only [har0, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl, rfl⟩
+              have harEq : tagArity (a.nodeAt id.toNat).tag = 0 := beq_iff_eq.mp har0
+              exact ⟨hwf, Extends.refl a, fun res hr => by
+                cases hr
+                exact ⟨hid, decode_rebuild_map (mapChildrenEq_substMany (vals.map (fun v => a.decode v.toNat))) hwf hwf hid hid hneVar
+                  rfl (by omega) (by omega) (by omega) (by omega) (d := depth)⟩⟩
+            · simp only [har0, Bool.false_eq_true, ↓reduceIte] at h
+              have harPos0 : tagArity (a.nodeAt id.toNat).tag > 0 := by
+                have : tagArity (a.nodeAt id.toNat).tag ≠ 0 := fun hc => by rw [hc] at har0; simp at har0
+                omega
+              have h0lt : (a.nodeAt id.toNat).c0.toNat < id.toNat := ha.1 harPos0
+              simp only [h0lt, ↓reduceDIte] at h
+              cases hr0 : substManyFastSmall a (a.nodeAt id.toNat).c0 vals (depth + (tagBinders (a.nodeAt id.toNat).tag).1) (budget - 1) with
+              | error e => rw [hr0] at h; cases h
+              | ok p0 =>
+                rcases p0 with ⟨a1, r1, opt0⟩
+                rw [hr0] at h
+                obtain ⟨hwf1, hext1, hopt0⟩ := ih _ h0lt _ rfl a vals _ _ a1 r1 opt0 hwf (Nat.lt_trans h0lt hid) hvals hr0
+                cases opt0 with
+                | none =>
+                  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                  rcases h with ⟨rfl, rfl, rfl⟩
+                  exact ⟨hwf1, hext1, fun _ hr => by cases hr⟩
+                | some c0' =>
+                  dsimp only at h
+                  obtain ⟨hc0lt, hd0⟩ := hopt0 c0' rfl
+                  by_cases har1 : (tagArity (a.nodeAt id.toNat).tag == 1) = true
+                  · simp only [har1, ↓reduceIte] at h
+                    have harEq : tagArity (a.nodeAt id.toNat).tag = 1 := beq_iff_eq.mp har1
+                    cases hrb : rebuildIfChanged a1 id (a.nodeAt id.toNat) c0' (a.nodeAt id.toNat).c1
+                        (a.nodeAt id.toNat).c2 (a.nodeAt id.toNat).c3 with
+                    | error e => rw [hrb] at h; cases h
+                    | ok pr =>
+                      rcases pr with ⟨a2, res2⟩
+                      rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                      rcases h with ⟨rfl, rfl, rfl⟩
+                      obtain ⟨hwf2, hext2, hres2lt, hnode2⟩ := rebuild_node_eq hwf1 hext1 hid hrb
+                      exact ⟨hwf2, hext1.trans hext2, fun res hr => by
+                        cases hr
+                        exact ⟨hres2lt, decode_rebuild_map (mapChildrenEq_substMany (vals.map (fun v => a.decode v.toNat))) hwf hwf2 hid hres2lt hneVar hnode2
+                          (fun _ => by rw [decode_extends hext2 _ hc0lt]; exact hd0)
+                          (by omega) (by omega) (by omega) (d := depth)⟩⟩
+                  · simp only [har1, Bool.false_eq_true, ↓reduceIte] at h
+                    have harPos1 : tagArity (a.nodeAt id.toNat).tag > 1 := by
+                      have : tagArity (a.nodeAt id.toNat).tag ≠ 1 := fun hc => by rw [hc] at har1; simp at har1
+                      omega
+                    have h1lt : (a.nodeAt id.toNat).c1.toNat < id.toNat := ha.2.1 harPos1
+                    simp only [h1lt, ↓reduceDIte] at h
+                    have hvals1 : ∀ (j : Nat) (hj : j < vals.size), vals[j].toNat < a1.size :=
+                      fun j hj => Nat.lt_of_lt_of_le (hvals j hj) hext1.sizeLe
+                    have hmap1 : vals.map (fun v => a1.decode v.toNat) = vals.map (fun v => a.decode v.toNat) := by
+                      apply Array.ext; · simp
+                      · intro j hj1 hj2; simp only [Array.getElem_map]
+                        exact decode_extends hext1 _ (hvals j (by simpa using hj1))
+                    cases hr1 : substManyFastSmall a1 (a.nodeAt id.toNat).c1 vals (depth + (tagBinders (a.nodeAt id.toNat).tag).2.1) r1 with
+                    | error e => rw [hr1] at h; cases h
+                    | ok p1 =>
+                      rcases p1 with ⟨a2, r2, opt1⟩
+                      rw [hr1] at h
+                      obtain ⟨hwf2, hext2, hopt1⟩ := ih _ h1lt _ rfl a1 vals _ _ a2 r2 opt1
+                        hwf1 (Nat.lt_of_lt_of_le (Nat.lt_trans h1lt hid) hext1.sizeLe) hvals1 hr1
+                      have hext02 := hext1.trans hext2
+                      cases opt1 with
+                      | none =>
+                        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                        rcases h with ⟨rfl, rfl, rfl⟩
+                        exact ⟨hwf2, hext02, fun _ hr => by cases hr⟩
+                      | some c1' =>
+                        dsimp only at h
+                        obtain ⟨hc1lt, hd1⟩ := hopt1 c1' rfl
+                        rw [decode_extends hext1 _ (Nat.lt_trans h1lt hid), hmap1] at hd1
+                        by_cases har2 : (tagArity (a.nodeAt id.toNat).tag == 2) = true
+                        · simp only [har2, ↓reduceIte] at h
+                          have harEq : tagArity (a.nodeAt id.toNat).tag = 2 := beq_iff_eq.mp har2
+                          cases hrb : rebuildIfChanged a2 id (a.nodeAt id.toNat) c0' c1'
+                              (a.nodeAt id.toNat).c2 (a.nodeAt id.toNat).c3 with
+                          | error e => rw [hrb] at h; cases h
+                          | ok pr =>
+                            rcases pr with ⟨a3, res3⟩
+                            rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                            rcases h with ⟨rfl, rfl, rfl⟩
+                            obtain ⟨hwf3, hext3, hres3lt, hnode3⟩ := rebuild_node_eq hwf2 hext02 hid hrb
+                            exact ⟨hwf3, hext02.trans hext3, fun res hr => by
+                              cases hr
+                              exact ⟨hres3lt, decode_rebuild_map (mapChildrenEq_substMany (vals.map (fun v => a.decode v.toNat))) hwf hwf3 hid hres3lt hneVar hnode3
+                                (fun _ => by rw [decode_extends (hext2.trans hext3) _ hc0lt]; exact hd0)
+                                (fun _ => by rw [decode_extends hext3 _ hc1lt]; exact hd1)
+                                (by omega) (by omega) (d := depth)⟩⟩
+                        · simp only [har2, Bool.false_eq_true, ↓reduceIte] at h
+                          have harPos2 : tagArity (a.nodeAt id.toNat).tag > 2 := by
+                            have : tagArity (a.nodeAt id.toNat).tag ≠ 2 := fun hc => by rw [hc] at har2; simp at har2
+                            omega
+                          have h2lt : (a.nodeAt id.toNat).c2.toNat < id.toNat := ha.2.2.1 harPos2
+                          simp only [h2lt, ↓reduceDIte] at h
+                          have hvals2 : ∀ (j : Nat) (hj : j < vals.size), vals[j].toNat < a2.size :=
+                            fun j hj => Nat.lt_of_lt_of_le (hvals j hj) hext02.sizeLe
+                          have hmap2 : vals.map (fun v => a2.decode v.toNat) = vals.map (fun v => a.decode v.toNat) := by
+                            apply Array.ext; · simp
+                            · intro j hj1 hj2; simp only [Array.getElem_map]
+                              exact decode_extends hext02 _ (hvals j (by simpa using hj1))
+                          cases hr2 : substManyFastSmall a2 (a.nodeAt id.toNat).c2 vals (depth + (tagBinders (a.nodeAt id.toNat).tag).2.2.1) r2 with
+                          | error e => rw [hr2] at h; cases h
+                          | ok p2 =>
+                            rcases p2 with ⟨a3, r3, opt2⟩
+                            rw [hr2] at h
+                            obtain ⟨hwf3, hext3, hopt2⟩ := ih _ h2lt _ rfl a2 vals _ _ a3 r3 opt2
+                              hwf2 (Nat.lt_of_lt_of_le (Nat.lt_trans h2lt hid) hext02.sizeLe) hvals2 hr2
+                            have hext03 := hext02.trans hext3
+                            cases opt2 with
+                            | none =>
+                              simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                              rcases h with ⟨rfl, rfl, rfl⟩
+                              exact ⟨hwf3, hext03, fun _ hr => by cases hr⟩
+                            | some c2' =>
+                              dsimp only at h
+                              obtain ⟨hc2lt, hd2⟩ := hopt2 c2' rfl
+                              rw [decode_extends hext02 _ (Nat.lt_trans h2lt hid), hmap2] at hd2
+                              by_cases har3 : (tagArity (a.nodeAt id.toNat).tag == 3) = true
+                              · simp only [har3, ↓reduceIte] at h
+                                have harEq : tagArity (a.nodeAt id.toNat).tag = 3 := beq_iff_eq.mp har3
+                                cases hrb : rebuildIfChanged a3 id (a.nodeAt id.toNat) c0' c1' c2'
+                                    (a.nodeAt id.toNat).c3 with
+                                | error e => rw [hrb] at h; cases h
+                                | ok pr =>
+                                  rcases pr with ⟨a4, res4⟩
+                                  rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                  rcases h with ⟨rfl, rfl, rfl⟩
+                                  obtain ⟨hwf4, hext4, hres4lt, hnode4⟩ := rebuild_node_eq hwf3 hext03 hid hrb
+                                  exact ⟨hwf4, hext03.trans hext4, fun res hr => by
+                                    cases hr
+                                    exact ⟨hres4lt, decode_rebuild_map (mapChildrenEq_substMany (vals.map (fun v => a.decode v.toNat))) hwf hwf4 hid hres4lt hneVar hnode4
+                                      (fun _ => by rw [decode_extends (hext2.trans (hext3.trans hext4)) _ hc0lt]; exact hd0)
+                                      (fun _ => by rw [decode_extends (hext3.trans hext4) _ hc1lt]; exact hd1)
+                                      (fun _ => by rw [decode_extends hext4 _ hc2lt]; exact hd2)
+                                      (by omega) (d := depth)⟩⟩
+                              · simp only [har3, Bool.false_eq_true, ↓reduceIte] at h
+                                have harPos3 : tagArity (a.nodeAt id.toNat).tag > 3 := by
+                                  have : tagArity (a.nodeAt id.toNat).tag ≠ 3 := fun hc => by rw [hc] at har3; simp at har3
+                                  omega
+                                have h3lt : (a.nodeAt id.toNat).c3.toNat < id.toNat := ha.2.2.2 harPos3
+                                simp only [h3lt, ↓reduceDIte] at h
+                                have hvals3 : ∀ (j : Nat) (hj : j < vals.size), vals[j].toNat < a3.size :=
+                                  fun j hj => Nat.lt_of_lt_of_le (hvals j hj) hext03.sizeLe
+                                have hmap3 : vals.map (fun v => a3.decode v.toNat) = vals.map (fun v => a.decode v.toNat) := by
+                                  apply Array.ext; · simp
+                                  · intro j hj1 hj2; simp only [Array.getElem_map]
+                                    exact decode_extends hext03 _ (hvals j (by simpa using hj1))
+                                cases hr3 : substManyFastSmall a3 (a.nodeAt id.toNat).c3 vals (depth + (tagBinders (a.nodeAt id.toNat).tag).2.2.2) r3 with
+                                | error e => rw [hr3] at h; cases h
+                                | ok p3 =>
+                                  rcases p3 with ⟨a4, r4, opt3⟩
+                                  rw [hr3] at h
+                                  obtain ⟨hwf4, hext4, hopt3⟩ := ih _ h3lt _ rfl a3 vals _ _ a4 r4 opt3
+                                    hwf3 (Nat.lt_of_lt_of_le (Nat.lt_trans h3lt hid) hext03.sizeLe) hvals3 hr3
+                                  have hext04 := hext03.trans hext4
+                                  cases opt3 with
+                                  | none =>
+                                    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                    rcases h with ⟨rfl, rfl, rfl⟩
+                                    exact ⟨hwf4, hext04, fun _ hr => by cases hr⟩
+                                  | some c3' =>
+                                    dsimp only at h
+                                    obtain ⟨hc3lt, hd3⟩ := hopt3 c3' rfl
+                                    rw [decode_extends hext03 _ (Nat.lt_trans h3lt hid), hmap3] at hd3
+                                    cases hrb : rebuildIfChanged a4 id (a.nodeAt id.toNat) c0' c1' c2' c3' with
+                                    | error e => rw [hrb] at h; cases h
+                                    | ok pr =>
+                                      rcases pr with ⟨a5, res5⟩
+                                      rw [hrb] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                                      rcases h with ⟨rfl, rfl, rfl⟩
+                                      obtain ⟨hwf5, hext5, hres5lt, hnode5⟩ := rebuild_node_eq hwf4 hext04 hid hrb
+                                      exact ⟨hwf5, hext04.trans hext5, fun res hr => by
+                                        cases hr
+                                        exact ⟨hres5lt, decode_rebuild_map (mapChildrenEq_substMany (vals.map (fun v => a.decode v.toNat))) hwf hwf5 hid hres5lt hneVar hnode5
+                                          (fun _ => by rw [decode_extends (hext2.trans (hext3.trans (hext4.trans hext5))) _ hc0lt]; exact hd0)
+                                          (fun _ => by rw [decode_extends (hext3.trans (hext4.trans hext5)) _ hc1lt]; exact hd1)
+                                          (fun _ => by rw [decode_extends (hext4.trans hext5) _ hc2lt]; exact hd2)
+                                          (fun _ => by rw [decode_extends hext5 _ hc3lt]; exact hd3) (d := depth)⟩⟩
+
 theorem substManyFast_spec {a a' : Arena} {id res : NodeId} {vals : Array NodeId}
     (hwf : a.WF) (hid : id.toNat < a.size)
     (hvals : ∀ (j : Nat) (hj : j < vals.size), vals[j].toNat < a.size)
@@ -1766,16 +2557,104 @@ theorem substManyFast_spec {a a' : Arena} {id res : NodeId} {vals : Array NodeId
         rw [hcl.2] at hlb
         exact ⟨hwf, Extends.refl a, hid, (substManyExpr_noop _ _ 0 hlb).symm⟩
       · simp only [hcl, Bool.false_eq_true, ↓reduceIte] at h
-        cases haux : substManyFastAux a id vals 0 {} {} with
-        | error e => rw [haux] at h; cases h
-        | ok p =>
-          rcases p with ⟨a1, r1, m1, l1⟩
-          rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          rcases h with ⟨rfl, rfl⟩
-          obtain ⟨hwf1, hext1, hr1, _, hd1⟩ :=
-            substManyFastAux_spec id a vals 0 {} {} a1 r1 m1 l1 hwf hid hvals
-              ⟨fun _ _ hm => by simp at hm, fun _ _ hl => by simp at hl⟩ haux
-          exact ⟨hwf1, hext1, hr1, hd1⟩
+        split at h
+        · cases hsm : substManyFastSmall a id vals 0 16 with
+          | error e => rw [hsm] at h; cases h
+          | ok ps =>
+            rcases ps with ⟨a1, rem, opt⟩
+            rw [hsm] at h
+            obtain ⟨hwf1, hext1, hopt⟩ := substManyFastSmall_spec id a vals 0 16 a1 rem opt hwf hid hvals hsm
+            cases opt with
+            | some r1 =>
+              simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              rcases h with ⟨rfl, rfl⟩
+              obtain ⟨hr1, hd1⟩ := hopt r1 rfl
+              exact ⟨hwf1, hext1, hr1, hd1⟩
+            | none =>
+              dsimp only at h
+              have hvals1 : ∀ (j : Nat) (hj : j < vals.size), vals[j].toNat < a1.size :=
+                fun j hj => Nat.lt_of_lt_of_le (hvals j hj) hext1.sizeLe
+              have hmap1 : vals.map (fun v => a1.decode v.toNat) = vals.map (fun v => a.decode v.toNat) := by
+                apply Array.ext; · simp
+                · intro j hj1 hj2; simp only [Array.getElem_map]
+                  exact decode_extends hext1 _ (hvals j (by simpa using hj1))
+              cases haux : substManyFastAux a1 id vals 0 {} {} with
+              | error e => rw [haux] at h; cases h
+              | ok p =>
+                rcases p with ⟨a2, r2, m2, l2⟩
+                rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl⟩
+                obtain ⟨hwf2, hext2, hr2, _, hd2⟩ :=
+                  substManyFastAux_spec id a1 vals 0 {} {} a2 r2 m2 l2 hwf1
+                    (Nat.lt_of_lt_of_le hid hext1.sizeLe) hvals1
+                    ⟨fun _ _ hm => by simp at hm, fun _ _ hl => by simp at hl⟩ haux
+                rw [decode_extends hext1 _ hid, hmap1] at hd2
+                exact ⟨hwf2, hext1.trans hext2, hr2, hd2⟩
+        · cases haux : substManyFastAux a id vals 0 {} {} with
+          | error e => rw [haux] at h; cases h
+          | ok p =>
+            rcases p with ⟨a2, r2, m2, l2⟩
+            rw [haux] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨rfl, rfl⟩
+            obtain ⟨hwf2, hext2, hr2, _, hd2⟩ :=
+              substManyFastAux_spec id a vals 0 {} {} a2 r2 m2 l2 hwf hid hvals
+                ⟨fun _ _ hm => by simp at hm, fun _ _ hl => by simp at hl⟩ haux
+            exact ⟨hwf2, hext2, hr2, hd2⟩
+
+theorem subst2Fast_spec {a a' : Arena} {id v1 v0 res : NodeId}
+    (hwf : a.WF) (hid : id.toNat < a.size) (hv1 : v1.toNat < a.size) (hv0 : v0.toNat < a.size)
+    (h : subst2Fast a id v1 v0 = .ok (a', res)) :
+    a'.WF ∧ a.Extends a' ∧ res.toNat < a'.size ∧
+    a'.decode res.toNat = subst2 (a.decode id.toNat) (a.decode v1.toNat) (a.decode v0.toNat) := by
+  unfold subst2Fast at h
+  have hvals : ∀ (j : Nat) (hj : j < (#[v1, v0] : Array NodeId).size), (#[v1, v0] : Array NodeId)[j].toNat < a.size := by
+    intro j hj
+    match j with
+    | 0 => exact hv1
+    | 1 => exact hv0
+    | _ + 2 => simp at hj; omega
+  obtain ⟨hwf', hext', hr', hd'⟩ := substManyFast_spec hwf hid hvals h
+  refine ⟨hwf', hext', hr', ?_⟩
+  have hmap : (#[v1, v0] : Array NodeId).map (fun v => a.decode v.toNat) =
+      (((#[] : Array Expr).push (a.decode v1.toNat)).push (a.decode v0.toNat)) := by
+    apply Array.ext
+    · simp
+    · intro j hj1 hj2
+      match j with
+      | 0 => simp
+      | 1 => simp
+      | _ + 2 => simp at hj1; omega
+  rw [hmap, substManyExpr_push, substManyExpr_push, substManyExpr_empty] at hd'
+  exact hd'
+
+theorem subst3Fast_spec {a a' : Arena} {id v2 v1 v0 res : NodeId}
+    (hwf : a.WF) (hid : id.toNat < a.size) (hv2 : v2.toNat < a.size)
+    (hv1 : v1.toNat < a.size) (hv0 : v0.toNat < a.size)
+    (h : subst3Fast a id v2 v1 v0 = .ok (a', res)) :
+    a'.WF ∧ a.Extends a' ∧ res.toNat < a'.size ∧
+    a'.decode res.toNat = subst3 (a.decode id.toNat) (a.decode v2.toNat) (a.decode v1.toNat) (a.decode v0.toNat) := by
+  unfold subst3Fast at h
+  have hvals : ∀ (j : Nat) (hj : j < (#[v2, v1, v0] : Array NodeId).size), (#[v2, v1, v0] : Array NodeId)[j].toNat < a.size := by
+    intro j hj
+    match j with
+    | 0 => exact hv2
+    | 1 => exact hv1
+    | 2 => exact hv0
+    | _ + 3 => simp at hj; omega
+  obtain ⟨hwf', hext', hr', hd'⟩ := substManyFast_spec hwf hid hvals h
+  refine ⟨hwf', hext', hr', ?_⟩
+  have hmap : (#[v2, v1, v0] : Array NodeId).map (fun v => a.decode v.toNat) =
+      ((((#[] : Array Expr).push (a.decode v2.toNat)).push (a.decode v1.toNat)).push (a.decode v0.toNat)) := by
+    apply Array.ext
+    · simp
+    · intro j hj1 hj2
+      match j with
+      | 0 => simp
+      | 1 => simp
+      | 2 => simp
+      | _ + 3 => simp at hj1; omega
+  rw [hmap, substManyExpr_push, substManyExpr_push, substManyExpr_push, substManyExpr_empty] at hd'
+  exact hd'
 
 -- ============================================================================
 -- Section 6: Derived `mkFinFast`, `mkVecFast`, `mkNthFast` specs

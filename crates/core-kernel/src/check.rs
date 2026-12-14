@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::conv::{is_def_eq_ty, same_expr};
 use crate::expr::{Decl, Env, Expr, Level, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, sort, var};
+use crate::hash::{FastMap, FastSet};
 use crate::reduce::{Budget, whnf};
 use crate::subst::{for_each_child, lift, lift_b, subst_b, subst_many_b, subst2_b};
 use crate::wire::WireProgram;
@@ -28,11 +29,13 @@ use crate::wire::WireProgram;
 pub struct Ctx {
     entries: Vec<Expr>,
     id_stack: Vec<u64>,
+    saved_empty_ids: Vec<u64>,
     next_id: u64,
     revision: Option<std::rc::Rc<()>>,
-    infer_memo: HashMap<(u64, usize), (Expr, Expr)>,
-    lookup_memo: HashMap<(u64, u32), Expr>,
-    conv_ty_memo: HashMap<(u64, usize, usize), (Expr, Expr)>,
+    closed_infer_memo: FastMap<u64, (Expr, Expr)>,
+    open_infer_memo: FastMap<(u64, usize), (Expr, Expr)>,
+    lookup_memo: FastMap<(u64, u32), Expr>,
+    conv_ty_memo: FastMap<(u64, u64, u64), (Expr, Expr)>,
 }
 
 impl Default for Ctx {
@@ -46,11 +49,13 @@ impl Ctx {
         Self {
             entries: Vec::new(),
             id_stack: vec![1],
+            saved_empty_ids: vec![1],
             next_id: 2,
             revision: None,
-            infer_memo: HashMap::new(),
-            lookup_memo: HashMap::new(),
-            conv_ty_memo: HashMap::new(),
+            closed_infer_memo: FastMap::default(),
+            open_infer_memo: FastMap::default(),
+            lookup_memo: FastMap::default(),
+            conv_ty_memo: FastMap::default(),
         }
     }
 
@@ -59,7 +64,8 @@ impl Ctx {
     #[inline]
     pub(crate) fn enter_env(&mut self, env: &Env) {
         if env.sync_revision(&mut self.revision) {
-            self.infer_memo.clear();
+            self.closed_infer_memo.clear();
+            self.open_infer_memo.clear();
             self.conv_ty_memo.clear();
         }
     }
@@ -71,14 +77,14 @@ impl Ctx {
         } else {
             self.id()
         };
-        let (pa, pb) = (a.ptr_id(), b.ptr_id());
-        let (key, e1, e2) = if pa <= pb {
-            ((scope, pa, pb), a, b)
+        let (ha, hb) = (a.hash_u64(), b.hash_u64());
+        let (key, e1, e2) = if ha <= hb {
+            ((scope, ha, hb), a, b)
         } else {
-            ((scope, pb, pa), b, a)
+            ((scope, hb, ha), b, a)
         };
         if let Some((oa, ob)) = self.conv_ty_memo.get(&key) {
-            Expr::ptr_eq(oa, e1) && Expr::ptr_eq(ob, e2)
+            same_expr(oa, e1) && same_expr(ob, e2)
         } else {
             false
         }
@@ -92,13 +98,13 @@ impl Ctx {
             } else {
                 self.id()
             };
-            let (pa, pb) = (a.ptr_id(), b.ptr_id());
-            if pa <= pb {
+            let (ha, hb) = (a.hash_u64(), b.hash_u64());
+            if ha <= hb {
                 self.conv_ty_memo
-                    .insert((scope, pa, pb), (a.clone(), b.clone()));
+                    .insert((scope, ha, hb), (a.clone(), b.clone()));
             } else {
                 self.conv_ty_memo
-                    .insert((scope, pb, pa), (b.clone(), a.clone()));
+                    .insert((scope, hb, ha), (b.clone(), a.clone()));
             }
         }
     }
@@ -205,38 +211,55 @@ pub fn check(
 /// Synthesize the unique type of `e` in `(env, ctx)`.
 pub fn infer(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
     ctx.enter_env(env);
-    let closed = e.loose_bvars() == 0;
-    let memo_key = if closed {
-        (0u64, e.ptr_id())
-    } else {
-        (ctx.id(), e.ptr_id())
-    };
-    if let Some((orig, ty)) = ctx.infer_memo.get(&memo_key) {
+    if e.loose_bvars() == 0 {
+        let h = e.hash_u64();
+        if let Some((orig, ty)) = ctx.closed_infer_memo.get(&h) {
+            if same_expr(orig, e) {
+                return Ok(ty.clone());
+            }
+        }
+        let ty = if !ctx.entries.is_empty() {
+            // Temporarily switch to the empty context so the inferred type is
+            // valid in `[]` (and hence in every well-formed context by weakening),
+            // while reusing the same `closed_infer_memo` table!
+            let saved_entries = std::mem::take(&mut ctx.entries);
+            let mut empty_ids = std::mem::take(&mut ctx.saved_empty_ids);
+            if empty_ids.is_empty() {
+                empty_ids.push(1);
+            }
+            let saved_ids = std::mem::replace(&mut ctx.id_stack, empty_ids);
+            let res = budget.with_depth(|budget| infer_inner(env, ctx, e, budget));
+            ctx.entries = saved_entries;
+            let used_empty_ids = std::mem::replace(&mut ctx.id_stack, saved_ids);
+            ctx.saved_empty_ids = used_empty_ids;
+            res?
+        } else {
+            budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?
+        };
+        if !is_atomic_leaf(e) && ty.loose_bvars() == 0 {
+            if ctx.closed_infer_memo.len() >= 65_536 {
+                ctx.closed_infer_memo.clear();
+            }
+            ctx.closed_infer_memo.insert(h, (e.clone(), ty.clone()));
+        }
+        return Ok(ty);
+    }
+
+    let memo_key = (ctx.id(), e.ptr_id());
+    if let Some((orig, ty)) = ctx.open_infer_memo.get(&memo_key) {
         if Expr::ptr_eq(orig, e) {
             return Ok(ty.clone());
         }
     }
-    let ty = if closed && !ctx.entries.is_empty() {
-        // Temporarily switch to the empty context so the inferred type is
-        // valid in `[]` (and hence in every well-formed context by weakening),
-        // while reusing the same `infer_memo` table!
-        let saved_entries = std::mem::take(&mut ctx.entries);
-        let saved_ids = std::mem::replace(&mut ctx.id_stack, vec![1]);
-        let res = budget.with_depth(|budget| infer_inner(env, ctx, e, budget));
-        ctx.entries = saved_entries;
-        ctx.id_stack = saved_ids;
-        res?
-    } else {
-        budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?
-    };
-    // On long proofs, release stale scopes and cache the current subterm.
-    if ctx.infer_memo.len() >= 8_192 {
-        ctx.infer_memo.clear();
+    let ty = budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?;
+    // On long proofs, release stale open scopes while preserving closed terms.
+    if ctx.open_infer_memo.len() >= 8_192 {
+        ctx.open_infer_memo.clear();
         ctx.lookup_memo.clear();
         ctx.conv_ty_memo.clear();
     }
     if !is_atomic_leaf(e) {
-        ctx.infer_memo.insert(memo_key, (e.clone(), ty.clone()));
+        ctx.open_infer_memo.insert(memo_key, (e.clone(), ty.clone()));
     }
     Ok(ty)
 }
@@ -270,7 +293,22 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             Ok(pi(dom.clone(), cod?))
         }
 
-        Node::App(_, _) => {
+        Node::App(f0, a0) => {
+            // Zero-allocation fast path for single-argument applications.
+            if !matches!(&**f0, Node::App(_, _)) {
+                let mut cur_ty = infer(env, ctx, f0, budget)?;
+                if !matches!(&*cur_ty, Node::Pi(_, _)) {
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Pi(dom, cod) = &*cur_ty else {
+                    return Err(Error::ExpectedFormer {
+                        expected: "Pi",
+                        got: format!("{cur_ty:?}"),
+                    });
+                };
+                check(env, ctx, a0, dom, budget)?;
+                return subst_b(cod, a0, budget);
+            }
             // Unroll the application spine `head a_0 a_1 ... a_{m-1}` and
             // batch Pi-codomain substitutions via `subst_many_b` ($O(m)$ instead
             // of $O(m^2)$ on multi-argument constructors and recursors).
@@ -986,7 +1024,7 @@ impl CheckReport {
 }
 
 /// Collect every `Const(id)` reachable in `e` (DAG-aware via pointer set).
-fn collect_consts(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<u32>) {
+fn collect_consts(e: &Expr, seen: &mut FastSet<usize>, out: &mut Vec<u32>) {
     if !seen.insert(e.ptr_id()) {
         return;
     }
@@ -1032,7 +1070,7 @@ fn check_one_decl(
     subst_limit: u64,
 ) -> (Option<Decl>, DeclStatus, u64, u64, u64) {
     let mut refs = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     collect_consts(&decl.ty, &mut seen, &mut refs);
     if let Some(body) = &decl.body {
         collect_consts(body, &mut seen, &mut refs);
