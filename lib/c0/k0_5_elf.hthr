@@ -42,8 +42,6 @@
 // 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
 // `k0_lean`, zero axioms).
 
-import c0;
-import c0_ir;
 import c0_func;
 import k0_5_arena;
 import k0_5_core;

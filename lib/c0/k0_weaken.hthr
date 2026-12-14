@@ -9,7 +9,6 @@ import option;
 import k0_spec;
 import k0_scope;
 import k0_exec;
-import k0_batch;
 import k0_lift;
 
 fn k0_insert(x: K0Expr, cut: Nat) → List<K0Expr> → List<K0Expr> {

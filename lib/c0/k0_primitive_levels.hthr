@@ -1,6 +1,5 @@
 // Primitive universe levels are words, even though K0Expr uses Nat.
 // These regressions need no regularity, uniqueness or environment premise.
-import bool;
 import list;
 import logic;
 import nat;

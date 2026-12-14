@@ -5,7 +5,6 @@
 // opaque helpers for low K0 verification fuel. Zero axioms, zero `Classical`,
 // zero `funext`, strictly `--max-level 3`.
 
-import bool;
 import list;
 import logic;
 import nat;
@@ -17,16 +16,13 @@ import k0_batch;
 import k0_subst;
 import k0_weaken;
 import k0_substitution;
-import k0_regularity;
 import k0_inversion;
-import k0_subst_cong;
 import k0_w_step;
 import k0_exec;
 import k0_domain_tok;
 import k0_domain_proj;
 import k0_domain_eval_base;
 import k0_domain_eval_ht;
-import k0_domain_eval;
 import k0_lr_subst;
 import k0_lr_rel;
 import k0_lr_inv;

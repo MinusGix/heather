@@ -3,12 +3,10 @@
 // Proves `EnvSat`, all projector-projection inversion lemmas, and
 // `eval_sound_ht_step` for all 39 declarative typing rules of K0.
 
-import bool;
 import list;
 import logic;
 import nat;
 import option;
-import omega for tactics;
 import k0_spec;
 import k0_scope;
 import k0_domain_tok;

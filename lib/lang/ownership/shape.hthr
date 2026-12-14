@@ -40,7 +40,6 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import list;
 import bitvec;

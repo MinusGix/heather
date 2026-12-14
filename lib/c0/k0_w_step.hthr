@@ -5,13 +5,11 @@
 //   - `k0_elim_w_step_wf`, `k0_elim_wf_step_wf` (from `K0EnvClosed` alone)
 //   - `k0_elim_w_step_conv`, `k0_elim_wf_step_conv` (from `K0EnvClosed`, `K0DefEqRegular`, `K0TypeUniqueness`)
 
-import bool;
 import list;
 import logic;
 import nat;
 import option;
 import k0_spec;
-import k0_exec;
 import k0_batch;
 import k0_lift;
 import k0_scope;

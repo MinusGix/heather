@@ -16,7 +16,6 @@
 // Lean 4 `k0_lean --max-level 3`, and bare-metal `./k0_5`.
 
 import c0;
-import c0_ir;
 import c0_func;
 import c0_high;
 import c0_high_hoare;
@@ -27,10 +26,7 @@ import k0_5_arena;
 import x86_64;
 import x86_64_fetch;
 import x86_64_data_read;
-import x86_64_store;
 import x86_64_stack;
-import x86_64_stack_runs;
-import x86_64_asm;
 import x86_64_asm_runs;
 import bitvec;
 import bitvec_nat;

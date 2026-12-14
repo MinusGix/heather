@@ -18,7 +18,6 @@ import option;
 import k0_spec;
 import k0_domain_tok;
 import k0_domain_proj;
-import omega for tactics;
 
 // ============================================================================
 // 1. Environment Algebra & Domain Congruence Helpers

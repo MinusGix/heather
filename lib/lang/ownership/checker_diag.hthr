@@ -19,14 +19,10 @@ import option;
 import list;
 import char;
 import string;
-import bitvec;
-import span_set;
-import store;
 import atom;
 import steps;
 import shape;
 import body;
-import level2;
 import verdict;
 import checker;
 

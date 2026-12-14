@@ -4,12 +4,9 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import list;
 import bitvec;
-import span_set;
-import store;
 import atom;
 import steps;
 import shape;
@@ -22,10 +19,8 @@ import checker;
 import sound_lens;
 import sound_inv;
 import sound_stmt;
-import sound_take;
 import sound_view;
 import sound_write;
-import sound_back;
 import sound_call_prep;
 
 // ---------------------------------------------------------------------------

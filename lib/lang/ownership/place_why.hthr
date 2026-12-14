@@ -41,8 +41,7 @@ import nat;
 import option;
 import list;
 import shape;
-import body::{Var, Place, Mode, Prim, Stmt, Test, Body, PMode, Origin, Result, Sig, Func, Param};
-import checker;
+import body::{Var, Place, Mode, Prim, Stmt, Body, Result, Sig, Func, Param};
 import placement;
 import placement_seam;
 

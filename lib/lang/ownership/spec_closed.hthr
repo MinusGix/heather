@@ -38,7 +38,6 @@ import steps;
 import shape;
 import body;
 import verdict;
-import checker;
 import placement_seam::{funcs_at};
 import spec_world;
 

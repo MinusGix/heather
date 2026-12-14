@@ -7,7 +7,6 @@
 
 import logic;
 import nat;
-import omega for tactics;
 
 // ---------------------------------------------------------------------------
 // 1. Finite Tag Enums and 12-Constructor Plain Tier-1 Wf Inductive `Tok`

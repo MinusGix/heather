@@ -9,7 +9,6 @@
 import k0_domain_tok;
 import logic;
 import nat;
-import omega for tactics;
 
 // ============================================================================
 // 1. Step Functionals and Kleene Fixpoint Projectors

@@ -13,24 +13,18 @@
 // 100% constructive, zero axioms, zero `Classical`, zero `funext`, `--max-level 3`.
 // ============================================================================
 
-import bool;
 import list;
 import logic;
 import nat;
 import option;
-import omega for tactics;
 import k0_spec;
 import k0_scope;
 import k0_exec;
 import k0_batch;
-import k0_lift;
-import k0_subst;
 import k0_weaken;
 import k0_inversion;
 import k0_substitution;
-import k0_transport;
 import k0_subst_cong;
-import k0_regularity;
 import k0_w_step;
 import k0_domain_tok;
 import k0_domain_proj;

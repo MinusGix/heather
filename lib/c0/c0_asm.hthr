@@ -23,7 +23,6 @@ import bool;
 import list;
 import logic;
 import nat;
-import omega;
 
 // ---------------------------------------------------------------------------
 // 1. Bitvector helper: `TEST r, r` zero flag equals `is_zero_bits(n, x)`

@@ -14,9 +14,6 @@ import list;
 import list_window;
 import pair;
 import bitvec;
-import bitvec_nat;
-import span_set;
-import store;
 import atom;
 import steps;
 import shape;
@@ -31,10 +28,8 @@ import bytes_memory;
 import bytes_level;
 import function_ir;
 import function_ir_eval;
-import function_ir_state;
 
 import x86_64;
-import x86_64_store;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 

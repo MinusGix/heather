@@ -16,8 +16,6 @@ import nat;
 import option;
 import list;
 import bitvec;
-import span_set;
-import store;
 import atom;
 import steps;
 import shape;

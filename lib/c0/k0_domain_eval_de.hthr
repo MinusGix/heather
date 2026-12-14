@@ -1,6 +1,5 @@
 // Token-Set D_∞ domain model: DefEqTy and DefEqRule (Equiv/BetaNat/Iota/Eta) soundness (Phase 1C).
 
-import bool;
 import list;
 import logic;
 import nat;

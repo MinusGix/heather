@@ -4,7 +4,6 @@
 // `empty_inj`, `sempty_inj`, `sort_inj`, `unit_inj`, `wf_level_inj` with zero axioms,
 // strictly at `--max-level 3`.
 
-import bool;
 import list;
 import logic;
 import nat;

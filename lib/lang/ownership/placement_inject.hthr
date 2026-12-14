@@ -28,8 +28,6 @@ import list;
 import list_window;
 import pair;
 import bitvec;
-import span_set;
-import store;
 import atom;
 import steps;
 import shape;
@@ -43,7 +41,6 @@ import bytes_level;
 import x86_64_memory_contract;
 import x86_64_store;
 import omega;
-import bitvec_omega;
 
 // ---------------------------------------------------------------------------
 // Lists: a middle read and written
