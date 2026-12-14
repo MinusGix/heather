@@ -3,16 +3,61 @@
 //! `lib/std/analysis/analysis.hthr`, `lib/std/locale/locale.hthr`, and
 //! `lib/_tests/std/facades_tests.hthr`; `issues/std-prelude-facade.md`).
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Once;
+use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use heather_cli::showcase;
+use heather_cache::module_image::ImageFreshness;
+use heather_cli::{loader, semantic, showcase};
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
+static WARM_COMMON: Once = Once::new();
 static WARM_STD: Once = Once::new();
 static WARM_DATA: Once = Once::new();
+static WARM_ALL_FACADES: Once = Once::new();
+
+type FlightCell = Arc<(Mutex<Option<Result<(), String>>>, Condvar)>;
+
+fn unit_flight() -> &'static Mutex<HashMap<PathBuf, FlightCell>> {
+    static MAP: OnceLock<Mutex<HashMap<PathBuf, FlightCell>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn warm_concurrency() -> (usize, usize) {
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+    let workers = (cpus / 4).clamp(2, 4);
+    let theorem_workers = (cpus / workers).clamp(1, 4);
+    (workers, theorem_workers)
+}
+
+struct WarmSlot;
+
+fn warm_semaphore() -> &'static (Mutex<usize>, Condvar) {
+    static SEM: OnceLock<(Mutex<usize>, Condvar)> = OnceLock::new();
+    SEM.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+fn acquire_warm_slot() -> WarmSlot {
+    let (limit, _) = warm_concurrency();
+    let (lock, cvar) = warm_semaphore();
+    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while *active >= limit {
+        active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+    }
+    *active += 1;
+    WarmSlot
+}
+
+impl Drop for WarmSlot {
+    fn drop(&mut self) {
+        let (lock, cvar) = warm_semaphore();
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        cvar.notify_all();
+    }
+}
 
 fn repo_root() -> PathBuf {
     showcase::repo_root()
@@ -20,6 +65,45 @@ fn repo_root() -> PathBuf {
 
 fn shared_cache_dir() -> PathBuf {
     showcase::cli_check_images()
+}
+
+fn active_freshness() -> ImageFreshness {
+    if std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale") {
+        ImageFreshness::AcceptStale
+    } else {
+        ImageFreshness::Exact
+    }
+}
+
+fn load_and_probe(
+    target: &str,
+) -> Option<(loader::CyclicGraph, Vec<Option<[u8; 32]>>)> {
+    let root = repo_root();
+    let path = root.join(target);
+    let search = vec![root.join("lib/std")];
+    let cyclic = loader::load_cyclic_graph(&[path.as_path()], &search).ok()?;
+    let stdlib_dir = root.join(loader::STDLIB_DIR).canonicalize().ok();
+    let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
+        .graph
+        .modules
+        .iter()
+        .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
+        .collect();
+    let identities = semantic::probe_cyclic_clean_closure(
+        &shared_cache_dir(),
+        active_freshness(),
+        &cyclic,
+        &lint_profiles,
+    );
+    Some((cyclic, identities))
+}
+
+/// Fast in-process probe matching `heather check`'s `plan_cyclic_demand_replay`
+/// check: returns `true` when every module in `target`'s transitive closure
+/// already holds a valid `.hmi` or `clean-*.hsc` stamp in `shared_cache_dir()`.
+fn closure_is_warm(target: &str) -> bool {
+    load_and_probe(target)
+        .is_some_and(|(_, identities)| identities.iter().all(Option::is_some))
 }
 
 fn scratch_dir(tag: &str) -> (PathBuf, u64) {
@@ -45,13 +129,13 @@ fn apply_common_cache_args(cmd: &mut Command, cache_dir: &Path) {
     }
 }
 
-fn run_repo_check(extra: &[&str], target: &str) -> Output {
+fn run_repo_check(extra: &[&str], targets: &[&str]) -> Output {
     let root = repo_root();
     let cache = shared_cache_dir();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
     cmd.current_dir(&root).args(["check", "--no-daemon"]);
     apply_common_cache_args(&mut cmd, &cache);
-    cmd.args(extra).arg(target);
+    cmd.args(extra).args(targets);
     cmd.output().expect("run heather check")
 }
 
@@ -114,69 +198,429 @@ fn find_verdict_json(stdout: &str) -> serde_json::Value {
     serde_json::from_str(line).expect("parse verdict json")
 }
 
-fn assert_clean_review(target: &str) {
-    let out = run_repo_check(&["--review", "--format", "json"], target);
+fn assert_clean_reviews(targets: &[&str]) {
+    let out = run_repo_check(&["--review", "--format", "json"], targets);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
         out.status.code(),
         Some(0),
-        "{target} failed under --review:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        "{targets:?} failed under --review:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    let verdict = find_verdict_json(&stdout);
-    assert_eq!(verdict["status"], "ok", "{target} verdict: {verdict}");
-    assert_eq!(verdict["errors"], 0, "{target} errors: {verdict}");
+    let verdicts: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter(|l| l.contains("\"event\":\"verdict\""))
+        .map(|l| serde_json::from_str(l).expect("parse verdict json"))
+        .collect();
     assert_eq!(
-        verdict["warnings"], 0,
-        "{target} must produce zero warnings under --review:\n{stdout}"
+        verdicts.len(),
+        targets.len(),
+        "expected {} verdict events for {targets:?}, got {}:\n{stdout}",
+        targets.len(),
+        verdicts.len(),
     );
+    for (target, verdict) in targets.iter().zip(&verdicts) {
+        assert_eq!(verdict["status"], "ok", "{target} verdict: {verdict}");
+        assert_eq!(verdict["errors"], 0, "{target} errors: {verdict}");
+        assert_eq!(
+            verdict["warnings"], 0,
+            "{target} must produce zero warnings under --review:\n{stdout}"
+        );
+    }
+}
+
+fn run_warm_check(target: &Path) -> Result<(), String> {
+    let root = repo_root();
+    let cache = shared_cache_dir();
+    let (_, theorem_workers) = warm_concurrency();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+    // Pass `--all-warnings` during warmup so every warmed module uses the
+    // topological `.hmi` + `DeclRecordCache` path (writing `latest-<scc_id>`,
+    // `mod-<name>`, and `clean-<key>` in one pass without failing-and-retrying
+    // modules that depend on topological class/branch-equation registration).
+    // All test checks (`assert_clean_reviews` and client checks) still run
+    // without `--all-warnings` on the demand-first path.
+    cmd.current_dir(&root).args(["check", "--no-daemon", "--all-warnings"]);
+    apply_common_cache_args(&mut cmd, &cache);
+    cmd.env("HEATHER_THEOREM_WORKERS", theorem_workers.to_string());
+    cmd.arg(target);
+    let out = cmd.output().expect("run heather check for warmup");
+    if out.status.code() == Some(0) {
+        Ok(())
+    } else {
+        Err(format!(
+            "warm {} failed (exit {:?}):\nstdout:\n{}\nstderr:\n{}",
+            target.display(),
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        ))
+    }
+}
+
+/// Process-wide single-flight execution for a warmup work unit (`target`),
+/// bounded by `warm_semaphore()` so concurrent test threads share warmed units
+/// without duplicate elaboration or oversubscription.
+fn run_warm_single_flight(target: &Path) -> Result<(), String> {
+    let key = target.to_path_buf();
+    let (cell, is_owner) = {
+        let mut map = unit_flight().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(&key) {
+            (Arc::clone(existing), false)
+        } else {
+            let fresh: FlightCell = Arc::new((Mutex::new(None), Condvar::new()));
+            map.insert(key, Arc::clone(&fresh));
+            (fresh, true)
+        }
+    };
+    if is_owner {
+        let res = {
+            let _slot = acquire_warm_slot();
+            run_warm_check(target)
+        };
+        let (lock, cvar) = &*cell;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(res.clone());
+        cvar.notify_all();
+        res
+    } else {
+        let (lock, cvar) = &*cell;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(res) = guard.as_ref() {
+                return res.clone();
+            }
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+fn ensure_common_warm() {
+    WARM_COMMON.call_once(|| {
+        if closure_is_warm("lib/std/core/common.hthr") {
+            return;
+        }
+        run_warm_single_flight(Path::new("lib/std/core/common.hthr"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    });
+}
+
+fn lca_dir(paths: &[PathBuf]) -> Option<PathBuf> {
+    let first = paths.first()?.parent()?.to_path_buf();
+    let mut cur = first;
+    for p in paths.iter().skip(1) {
+        while !p.starts_with(&cur) {
+            cur = cur.parent()?.to_path_buf();
+        }
+    }
+    Some(cur)
+}
+
+/// Warm every unbuilt SCC in `target`'s transitive closure across parallel
+/// `heather check` workers scheduled in critical-path order.
+///
+/// Each singleton SCC runs once all of its upstream SCCs already hold `.hmi` or
+/// `clean-*.hsc` stamps, so `heather check` engages `plan_cyclic_demand_replay`
+/// directly on that module alone (avoiding repeated topological sweeps and
+/// `world_digest` exact-cache misses). Multi-module SCCs (such as `frame <->
+/// nucleus` in `lib/std/locale` and `real_fn <-> closed_interval <-> sequence
+/// <-> supremum` in `lib/std/analysis`) are grouped by their common stdlib
+/// subdirectory so all SCC members enter `target_indices` together and still
+/// engage demand-first replay over their upstream closure.
+fn warm_closure_parallel(target: &str) {
+    let Some((mut cyclic, mut identities)) = load_and_probe(target) else {
+        run_warm_single_flight(Path::new(target)).unwrap_or_else(|e| panic!("{e}"));
+        return;
+    };
+    if identities.iter().all(Option::is_some) {
+        return;
+    }
+
+    // Warm `common.hthr` (the 19-module acyclic base + `ordered_field <->
+    // linarith` 2-module cycle + `common`) once up front so every remaining
+    // module fans out cleanly on top of a stamped base.
+    let needs_common = cyclic
+        .graph
+        .modules
+        .iter()
+        .enumerate()
+        .any(|(i, m)| m.name == heather_elab::COMMON_MODULE && identities[i].is_none());
+    if needs_common {
+        ensure_common_warm();
+        if let Some((c2, id2)) = load_and_probe(target) {
+            cyclic = c2;
+            identities = id2;
+            if identities.iter().all(Option::is_some) {
+                return;
+            }
+        }
+    }
+
+    let root = repo_root();
+    let stdlib_root = root.join(loader::STDLIB_DIR).canonicalize().ok();
+    let canon_paths: Vec<PathBuf> = cyclic
+        .graph
+        .modules
+        .iter()
+        .map(|m| m.path.canonicalize().unwrap_or_else(|_| m.path.clone()))
+        .collect();
+
+    // Collect coalesced directory targets for unbuilt multi-module SCCs.
+    let mut dir_groups: Vec<PathBuf> = Vec::new();
+    if let Some(stdlib) = stdlib_root.as_deref() {
+        for scc in &cyclic.sccs {
+            if scc.len() <= 1 || scc.iter().all(|&i| identities[i].is_some()) {
+                continue;
+            }
+            let member_paths: Vec<PathBuf> = scc.iter().map(|&i| canon_paths[i].clone()).collect();
+            if let Some(dir) = lca_dir(&member_paths)
+                && dir != stdlib
+                && dir.starts_with(stdlib)
+                && !dir_groups.contains(&dir)
+            {
+                dir_groups.push(dir);
+            }
+        }
+        // Prefer deepest directory if nested.
+        dir_groups.sort_by(|a, b| b.components().count().cmp(&a.components().count()));
+    }
+
+    struct WorkUnit {
+        cli_path: PathBuf,
+        own_bytes: usize,
+        is_dir_group: bool,
+    }
+
+    let mut units: Vec<WorkUnit> = Vec::new();
+    let mut unit_by_path: HashMap<PathBuf, usize> = HashMap::new();
+    let mut mod_to_unit: Vec<Option<usize>> = vec![None; cyclic.graph.modules.len()];
+
+    for scc in &cyclic.sccs {
+        if scc.iter().all(|&i| identities[i].is_some()) {
+            continue;
+        }
+        let first_canon = &canon_paths[scc[0]];
+        let matched_dir = dir_groups
+            .iter()
+            .find(|dir| scc.iter().all(|&i| canon_paths[i].starts_with(dir)))
+            .cloned();
+        let is_dir_group = matched_dir.is_some();
+        let raw_target = matched_dir.unwrap_or_else(|| first_canon.clone());
+        let rel_target = raw_target
+            .strip_prefix(&root)
+            .unwrap_or(&raw_target)
+            .to_path_buf();
+        let uid = *unit_by_path.entry(rel_target.clone()).or_insert_with(|| {
+            let id = units.len();
+            units.push(WorkUnit {
+                cli_path: rel_target,
+                own_bytes: 0,
+                is_dir_group,
+            });
+            id
+        });
+        for &i in scc {
+            if identities[i].is_none() {
+                mod_to_unit[i] = Some(uid);
+                units[uid].own_bytes += cyclic.graph.modules[i].src.len();
+            }
+        }
+    }
+
+    let n_units = units.len();
+    if n_units == 0 {
+        return;
+    }
+
+    let mut dep_sets: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_units];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n_units];
+    for (i, &opt_u) in mod_to_unit.iter().enumerate() {
+        let Some(u) = opt_u else { continue };
+        for &d in &cyclic.graph.imports[i] {
+            if let Some(v) = mod_to_unit[d]
+                && v != u
+                && dep_sets[u].insert(v)
+            {
+                dependents[v].push(u);
+            }
+        }
+    }
+
+    // Verify acyclicity.
+    let mut topo_in_deg: Vec<usize> = dep_sets.iter().map(BTreeSet::len).collect();
+    let mut topo: Vec<usize> = Vec::with_capacity(n_units);
+    let mut stack: Vec<usize> = (0..n_units).filter(|&u| topo_in_deg[u] == 0).collect();
+    while let Some(u) = stack.pop() {
+        topo.push(u);
+        for &w in &dependents[u] {
+            topo_in_deg[w] -= 1;
+            if topo_in_deg[w] == 0 {
+                stack.push(w);
+            }
+        }
+    }
+    if topo.len() != n_units {
+        // Directory coalescing introduced a cycle; fall back cleanly to target.
+        run_warm_single_flight(Path::new(target)).unwrap_or_else(|e| panic!("{e}"));
+        return;
+    }
+
+    // Only spawn dedicated parallel workers for heavy units (`>= 24 KiB` of
+    // source or multi-module cyclic directories). Small intermediate modules
+    // are elaborated inline by their heavy consumers, and small leaf modules
+    // are swept up in one final `target` check — avoiding ~90 separate process
+    // startups and repeated topological replays of upstream `DeclRecordCache`
+    // bundles.
+    const HEAVY_UNIT_BYTES: usize = 24_000;
+    let is_heavy: Vec<bool> = units
+        .iter()
+        .map(|u| u.is_dir_group || u.own_bytes >= HEAVY_UNIT_BYTES)
+        .collect();
+    let heavy_ids: Vec<usize> = topo.iter().copied().filter(|&u| is_heavy[u]).collect();
+    if !heavy_ids.is_empty() {
+        let mut heavy_idx_of: Vec<Option<usize>> = vec![None; n_units];
+        for (hi, &u) in heavy_ids.iter().enumerate() {
+            heavy_idx_of[u] = Some(hi);
+        }
+        // Propagate nearest heavy ancestors through skipped small units.
+        let mut heavy_anc: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_units];
+        for &u in &topo {
+            let mut acc = BTreeSet::new();
+            for &v in &dep_sets[u] {
+                if let Some(hv) = heavy_idx_of[v] {
+                    acc.insert(hv);
+                } else {
+                    acc.extend(heavy_anc[v].iter().copied());
+                }
+            }
+            heavy_anc[u] = acc;
+        }
+
+        let nh = heavy_ids.len();
+        let mut h_in_deg: Vec<usize> = vec![0; nh];
+        let mut h_dependents: Vec<Vec<usize>> = vec![Vec::new(); nh];
+        for (hu, &u) in heavy_ids.iter().enumerate() {
+            h_in_deg[hu] = heavy_anc[u].len();
+            for &hv in &heavy_anc[u] {
+                h_dependents[hv].push(hu);
+            }
+        }
+
+        let mut h_priority: Vec<usize> = heavy_ids.iter().map(|&u| units[u].own_bytes).collect();
+        for hu in (0..nh).rev() {
+            let child_max = h_dependents[hu]
+                .iter()
+                .map(|&hw| h_priority[hw])
+                .max()
+                .unwrap_or(0);
+            h_priority[hu] = units[heavy_ids[hu]].own_bytes.saturating_add(child_max);
+        }
+
+        struct SchedState {
+            in_deg: Vec<usize>,
+            ready: Vec<usize>,
+            remaining: usize,
+            error: Option<String>,
+        }
+
+        let initial_ready: Vec<usize> = (0..nh).filter(|&hu| h_in_deg[hu] == 0).collect();
+        let sched = Mutex::new(SchedState {
+            in_deg: h_in_deg,
+            ready: initial_ready,
+            remaining: nh,
+            error: None,
+        });
+        let wake = Condvar::new();
+        let (workers, _) = warm_concurrency();
+        let thread_count = workers.min(nh);
+
+        std::thread::scope(|s| {
+            for _ in 0..thread_count {
+                s.spawn(|| loop {
+                    let next = {
+                        let mut st = sched.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if st.error.is_some() || st.remaining == 0 {
+                                return;
+                            }
+                            if !st.ready.is_empty() {
+                                let best_idx = st
+                                    .ready
+                                    .iter()
+                                    .enumerate()
+                                    .max_by_key(|&(_, &hu)| h_priority[hu])
+                                    .map(|(idx, _)| idx)
+                                    .unwrap();
+                                break st.ready.swap_remove(best_idx);
+                            }
+                            st = wake.wait(st).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+
+                    let res = run_warm_single_flight(&units[heavy_ids[next]].cli_path);
+                    let mut st = sched.lock().unwrap_or_else(|e| e.into_inner());
+                    match res {
+                        Ok(()) => {
+                            st.remaining -= 1;
+                            for &hw in &h_dependents[next] {
+                                st.in_deg[hw] -= 1;
+                                if st.in_deg[hw] == 0 {
+                                    st.ready.push(hw);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if st.error.is_none() {
+                                st.error = Some(e);
+                            }
+                        }
+                    }
+                    wake.notify_all();
+                });
+            }
+        });
+
+        if let Some(err) = sched.into_inner().unwrap_or_else(|e| e.into_inner()).error {
+            panic!("{err}");
+        }
+    }
+
+    // Sweep any remaining small leaf modules (and `target` itself) in one pass.
+    if !closure_is_warm(target) {
+        run_warm_single_flight(Path::new(target)).unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 fn ensure_std_warm() {
     WARM_STD.call_once(|| {
-        // Warm `std.hthr` (and its upstream `tactic.hthr` `.hmi`) before
-        // running `--review` so cold `--review` does not hit the pre-existing
-        // `tactic.hthr` `blocker_among`/`blocker` dep-graph false cycle.
-        let warm = run_repo_check(&[], "lib/std/std.hthr");
-        assert_eq!(
-            warm.status.code(),
-            Some(0),
-            "warm std.hthr failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&warm.stdout),
-            String::from_utf8_lossy(&warm.stderr),
-        );
-        assert_clean_review("lib/std/std.hthr");
+        warm_closure_parallel("lib/std/std.hthr");
     });
 }
 
 fn ensure_data_warm() {
-    ensure_std_warm();
     WARM_DATA.call_once(|| {
-        let warm = run_repo_check(&[], "lib/std/data/data.hthr");
-        assert_eq!(
-            warm.status.code(),
-            Some(0),
-            "warm data.hthr failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&warm.stdout),
-            String::from_utf8_lossy(&warm.stderr),
-        );
-        assert_clean_review("lib/std/data/data.hthr");
+        warm_closure_parallel("lib/std/data/data.hthr");
+    });
+}
+
+fn ensure_all_facades_warm() {
+    WARM_ALL_FACADES.call_once(|| {
+        warm_closure_parallel("lib/_tests/std/facades_tests.hthr");
     });
 }
 
 #[test]
 fn facades_and_probe_check_clean_with_zero_warnings_under_review() {
-    // Check `std.hthr` first (acyclic) so `tactic.hthr` is warm before cyclic
-    // SCC facades (`locale`, `analysis`) run with `--review`.
-    ensure_std_warm();
-    assert_clean_review("lib/std/locale/locale.hthr");
-    assert_clean_review("lib/std/analysis/analysis.hthr");
-    ensure_data_warm();
-    assert_clean_review("lib/_tests/std/facades_tests.hthr");
-
-    // Warm re-check of the two cyclic SCC facades stays clean with 0 warnings.
-    assert_clean_review("lib/std/locale/locale.hthr");
-    assert_clean_review("lib/std/analysis/analysis.hthr");
+    ensure_all_facades_warm();
+    assert_clean_reviews(&[
+        "lib/std/std.hthr",
+        "lib/std/data/data.hthr",
+        "lib/std/locale/locale.hthr",
+        "lib/std/analysis/analysis.hthr",
+        "lib/_tests/std/facades_tests.hthr",
+        // Warm re-check of the two cyclic SCC facades stays clean with 0 warnings.
+        "lib/std/locale/locale.hthr",
+        "lib/std/analysis/analysis.hthr",
+    ]);
 }
 
 #[test]

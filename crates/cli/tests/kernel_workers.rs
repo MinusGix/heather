@@ -6,6 +6,8 @@
 
 use std::process::{Command, Output};
 
+use heather_cli::showcase;
+
 fn fixtures() -> std::path::PathBuf {
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
 }
@@ -83,11 +85,29 @@ fn a_zero_width_is_a_usage_error() {
 /// user's shell would.
 #[test]
 fn a_deep_refusal_is_a_verdict_at_every_width() {
-    let std_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std");
+    let root = showcase::repo_root();
+    let std_dir = root.join("lib/std");
+    let target = fixtures().join("deep_refusal.hthr");
+    let cache = showcase::cli_check_images();
     for width in ["1", "8"] {
-        let result = Command::new(env!("CARGO_BIN_EXE_heather"))
-            .current_dir(fixtures())
-            .args(["check", "-L", std_dir, "--kernel-workers", width, "deep_refusal.hthr"])
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+        cmd.current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache.to_str().unwrap(),
+                "-L",
+                std_dir.to_str().unwrap(),
+                "--kernel-workers",
+                width,
+            ]);
+        if std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale") {
+            cmd.arg("--accept-stale-images");
+        }
+        let result = cmd
+            .arg(&target)
             .env_remove("HEATHER_KERNEL_WORKERS")
             .env_remove("RUST_MIN_STACK")
             .output()
