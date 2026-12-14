@@ -81,12 +81,18 @@ impl DemandContext {
         self.paused.get() > 0
     }
 
-    /// Construct a demand context for a single module file (`Stage 1b`).
-    pub(crate) fn for_file(module: &str, file: &File) -> Rc<Self> {
-        let index = Arc::new(DemandIndex::build_for_file(module, file));
+    /// Construct a demand context for a single module file (`Stage 1b`),
+    /// seeded with already-committed external class inheritance edges.
+    pub(crate) fn for_file_with_extends(
+        module: &str,
+        file: &File,
+        external_extends: &[(String, String)],
+    ) -> Rc<Self> {
+        let mut index = DemandIndex::build_for_file(module, file);
+        index.seed_external_class_extends(external_extends);
         let statuses = vec![vec![ItemStatus::Unvisited; file.items.len()]];
         Rc::new(Self {
-            index,
+            index: Arc::new(index),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
@@ -583,27 +589,35 @@ impl DemandContext {
         }
         // Fallback: transitive subclass instances (e.g. `instance CommSemiring<Nat>`
         // synthesizing `MonoidRel<Nat>`). Never demand a subclass of any `instance`
-        // currently on the active demand stack, so parent-instance elaboration never
-        // inverts into its own subclasses.
-        let active_classes: Vec<String> = {
+        // currently on the active demand stack, and never defer an active `instance`
+        // to a same-module sibling subclass declared at or after it (e.g.
+        // `CommMonoid<Int>` at line 1553 must not defer to `Group<Int>` at line 1569).
+        let active_instances: Vec<(ItemId, String)> = {
             let stack = self.stack.borrow();
             stack
                 .iter()
                 .flat_map(|(ids, _, _)| ids.iter())
-                .filter_map(|id| self.index.registries.instance_class.get(id).cloned())
+                .filter_map(|&id| {
+                    self.index
+                        .registries
+                        .instance_class
+                        .get(&id)
+                        .map(|cls| (id, cls.clone()))
+                })
                 .collect()
         };
         let sub_ids: Vec<ItemId> = self
             .index
             .subclass_instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics)
             .into_iter()
-            .filter(|id| {
-                let Some(cand_class) = self.index.registries.instance_class.get(id) else {
+            .filter(|&id| {
+                let Some(cand_class) = self.index.registries.instance_class.get(&id) else {
                     return true;
                 };
-                !active_classes
-                    .iter()
-                    .any(|act| self.index.is_same_or_subclass(cand_class, act))
+                !active_instances.iter().any(|(act_id, act_class)| {
+                    self.index.is_same_or_subclass(cand_class, act_class)
+                        || (id.module_idx == act_id.module_idx && id.item_idx >= act_id.item_idx)
+                })
             })
             .collect();
         self.require_unvisited(sub_ids)

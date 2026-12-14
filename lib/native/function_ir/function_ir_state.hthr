@@ -21,7 +21,6 @@
 // only and refuses the byte nodes; the native compiler, which keeps every
 // buffer in memory, compiles them (`native_compile`).
 import function_ir;
-import function_ir_operation;
 import function_ir_eval;
 import nat_map;
 import bitvec;
@@ -29,7 +28,6 @@ import bitvec_bytes;
 import bool;
 import list;
 import list_window;
-import omega;
 import logic;
 import nat;
 import option;

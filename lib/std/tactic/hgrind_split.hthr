@@ -15,7 +15,6 @@ import list;
 import string;
 import tactic;
 import reflect_kit;
-import cutsat_cert;
 import cutsat_diag;
 import cutsat;
 import solver_laws;

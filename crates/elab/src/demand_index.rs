@@ -1149,6 +1149,23 @@ impl DemandIndex {
         out
     }
 
+    /// Seed class inheritance edges from already-committed upstream modules
+    /// (outside this [`DemandIndex`]) and recompute `class_subclasses`.
+    pub fn seed_external_class_extends(&mut self, edges: &[(String, String)]) {
+        if edges.is_empty() {
+            return;
+        }
+        for (child, parent) in edges {
+            self.registries
+                .class_extends
+                .entry(child.clone())
+                .or_default()
+                .insert(parent.clone());
+        }
+        self.registries.class_subclasses.clear();
+        finalize_class_subclasses(&mut self.registries);
+    }
+
     /// True if `candidate` is `ancestor` or a transitive subclass of `ancestor`.
     pub fn is_same_or_subclass(&self, candidate: &str, ancestor: &str) -> bool {
         candidate == ancestor

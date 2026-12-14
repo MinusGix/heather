@@ -523,3 +523,76 @@ fn run_imp(x: Nat, b: Body) -> Nat { b.run_imp(x) }
     e.elab_module_source("rec_method_imported", imp_mod)
         .unwrap_or_else(|err| panic!("imported recursive method with same-named fn failed: {err}"));
 }
+
+/// Regression for `lib/std/text/string.hthr`:
+/// resolving a class goal at a `record` carrier (`MyDec<MyChar>`) must extract
+/// the carrier head from the record's type code (`TmSigma` tag) rather than
+/// falling back to `carrier = None` and spuriously demanding `instance MyDec<MyStr>`
+/// while `str_dec` is on the demand stack.
+#[test]
+fn record_carrier_instance_demand_does_not_cycle_with_same_module_instance() {
+    let modules = &[
+        (
+            "rc_char",
+            r#"
+class MyDec<A> { tag_num: A -> Nat }
+record MyChar { code: Nat }
+instance MyDec<MyChar> { tag_num := λ c => c.code }
+fn run_dec<A: MyDec>(x: A) -> Nat { A.tag_num(x) }
+"#,
+        ),
+        (
+            "rc_str",
+            r#"
+import rc_char;
+record MyStr { ch: MyChar }
+fn str_dec(s: MyStr) -> Nat { run_dec(s.ch) }
+instance MyDec<MyStr> { tag_num := str_dec }
+"#,
+        ),
+    ];
+    let mut e = crate::support::library(modules);
+    e.elab_module_source(
+        "rc_probe",
+        "import rc_char;\nimport rc_str;\ntheorem ok(): run_dec(MyStr(ch := MyChar(code := 5))) = 5 { refl }\n",
+    )
+    .unwrap_or_else(|err| panic!("record carrier instance demand failed: {err}"));
+}
+
+/// Regression for `lib/std/num/int.hthr` (`CommMonoid<Int>` / `Group<Int>`) and
+/// `lib/std/algebra/ordered_field.hthr`:
+/// (1) single-file `DemandIndex` must seed external committed class hierarchies
+///     so demanding `SibB<Nat>` finds earlier sibling `SibA<Nat>` synthesizing
+///     their shared `Base<Nat>` ancestor;
+/// (2) `SibA<Nat>` elaborating first must NOT invert into later same-module
+///     sibling `SibB<Nat>`.
+#[test]
+fn sibling_subclass_instances_seed_external_hierarchy_without_inverting() {
+    let ext_alg = r#"
+class Base<A> { base_v: A }
+class SibA<A> extends Base<A> { a_v: A }
+class SibB<A> extends Base<A> { b_v: A }
+fn read_sib_b<A: SibB>() -> A { A.base_v }
+"#;
+    // Case 1: SibB demanded first (by theorem above both instances) must demand
+    // earlier SibA (synthesizing Base), which in turn must NOT invert into SibB.
+    let client1 = r#"
+import ext_alg;
+theorem use_b(): read_sib_b<Nat>() = 1 { refl }
+instance SibA<Nat> { base_v := 1, a_v := 2 }
+instance SibB<Nat> { b_v := 3 }
+"#;
+    // Case 2: normal top-to-bottom order (SibA runs first, must not invert into SibB).
+    let client2 = r#"
+import ext_alg;
+instance SibA<Nat> { base_v := 1, a_v := 2 }
+instance SibB<Nat> { b_v := 3 }
+theorem use_b2(): read_sib_b<Nat>() = 1 { refl }
+"#;
+    let mut e = crate::support::library(&[("ext_alg", ext_alg)]);
+    e.elab_module_source("sib_client1", client1)
+        .unwrap_or_else(|err| panic!("sibling subclass client1 failed: {err}"));
+    let mut e2 = crate::support::library(&[("ext_alg", ext_alg)]);
+    e2.elab_module_source("sib_client2", client2)
+        .unwrap_or_else(|err| panic!("sibling subclass client2 failed: {err}"));
+}

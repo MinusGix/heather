@@ -236,7 +236,10 @@ impl Elaborator {
     /// guard restores the caller's scope on every return path.
     pub(crate) fn use_scope<'a>(&'a self, scope: &Rc<crate::names::Scope>) -> ResolutionScope<'a> {
         self.scope.resolution_scopes.borrow_mut().push(Rc::clone(scope));
-        ResolutionScope { stack: &self.scope.resolution_scopes }
+        ResolutionScope {
+            stack: Some(&self.scope.resolution_scopes),
+            ambient: None,
+        }
     }
 }
 

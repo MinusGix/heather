@@ -20,7 +20,6 @@
 //   `program_effects_quiet`). So what is proved of a program through
 //   `eval` and `Computes` is a statement of this relation.
 import function_ir;
-import function_ir_eval;
 import function_ir_state;
 import bitvec;
 import bool;

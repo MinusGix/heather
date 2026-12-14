@@ -25,13 +25,10 @@
 // back by the addition laws (argument reduction, below).
 
 import logic;
-import bool;
 import nat;
 import int;
 import relation_props;
 import algebra;
-import algebra_rel;
-import order;
 import ordered_field;
 import semiring;
 import rat;
@@ -44,8 +41,6 @@ import series;
 import elementary;
 import exp_law;
 import trig_law;
-import omega;
-import tactic;
 import linarith;
 import ring;
 

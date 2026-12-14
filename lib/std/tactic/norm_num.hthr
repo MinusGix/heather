@@ -42,7 +42,6 @@ import option;
 import char;
 import string;
 import tactic;
-import rat;
 
 // The verdicts the evaluation is compared against, and their proofs, as
 // globals a tactic can name. A closer takes `norm_num_true()` where its

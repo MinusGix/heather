@@ -373,7 +373,9 @@ impl ModulePassMut<'_> {
             .then(|| RetryRollbackState::capture(self));
         let mut old_item_psi: Option<HashMap<(usize, usize), (usize, usize)>> =
             retry_cp.as_ref().map(|_| HashMap::new());
-        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
+        let ext_extends = self.traits.class_extends_edges();
+        let demand_ctx =
+            crate::demand::DemandContext::for_file_with_extends(module, &file, &ext_extends);
         let prev_demand = self.pass.demand.replace(heather_kernel::rc::Rc::clone(&demand_ctx));
         let mut out_of_order = false;
         let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
@@ -481,7 +483,11 @@ impl ModulePassMut<'_> {
                 self.pass.theorem_workers = 1;
                 let prev_kw = self.pass.kernel_pool.swap_width(1);
                 self.pass.kernel_replay.arm();
-                let retry_demand = crate::demand::DemandContext::for_file(module, &file);
+                let retry_demand = crate::demand::DemandContext::for_file_with_extends(
+                    module,
+                    &file,
+                    &ext_extends,
+                );
                 let retry_prev_demand = self
                     .pass
                     .demand
@@ -1215,6 +1221,8 @@ impl ModulePassMut<'_> {
             }
         }
 
+        let mut demand_index = demand_index;
+        demand_index.seed_external_class_extends(&self.traits.class_extends_edges());
         let item_counts: Vec<usize> = files.iter().map(|f| f.items.len()).collect();
         let demand_ctx = DemandContext::for_modules(demand_index, &item_counts);
         for (mod_idx, file) in files.iter().enumerate() {
@@ -2884,7 +2892,9 @@ impl ModulePassMut<'_> {
             .then(|| RetryRollbackState::capture(self));
         let mut old_item_psi: Option<HashMap<(usize, usize), (usize, usize)>> =
             retry_cp.as_ref().map(|_| HashMap::new());
-        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
+        let ext_extends = self.traits.class_extends_edges();
+        let demand_ctx =
+            crate::demand::DemandContext::for_file_with_extends(module, &file, &ext_extends);
         let prev_demand = self
             .pass
             .demand
@@ -2991,7 +3001,11 @@ impl ModulePassMut<'_> {
                 self.pass.theorem_workers = 1;
                 let prev_kw = self.pass.kernel_pool.swap_width(1);
                 self.pass.kernel_replay.arm();
-                let retry_demand = crate::demand::DemandContext::for_file(module, &file);
+                let retry_demand = crate::demand::DemandContext::for_file_with_extends(
+                    module,
+                    &file,
+                    &ext_extends,
+                );
                 let retry_prev_demand = self
                     .pass
                     .demand

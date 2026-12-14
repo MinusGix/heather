@@ -42,9 +42,7 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import list;
-import relation;
 import relation_props;
 import algebra_rel;
 import rat;

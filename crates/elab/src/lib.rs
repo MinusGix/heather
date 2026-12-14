@@ -680,15 +680,24 @@ struct PendingDecl {
 /// Restores the temporary name-resolution environment after re-lowering
 /// stored surface syntax.
 pub(crate) struct ResolutionScope<'a> {
-    stack: &'a RefCell<Vec<Rc<names::Scope>>>,
+    stack: Option<&'a RefCell<Vec<Rc<names::Scope>>>>,
+    ambient: Option<&'a RefCell<Vec<Rc<names::Scope>>>>,
 }
 
 impl Drop for ResolutionScope<'_> {
     fn drop(&mut self) {
-        self.stack
-            .borrow_mut()
-            .pop()
-            .expect("a resolution scope was installed");
+        if let Some(stack) = self.stack {
+            stack
+                .borrow_mut()
+                .pop()
+                .expect("a resolution scope was installed");
+        }
+        if let Some(ambient) = self.ambient {
+            ambient
+                .borrow_mut()
+                .pop()
+                .expect("an ambient scope was installed");
+        }
     }
 }
 
@@ -3094,8 +3103,13 @@ impl Elaborator {
     ) -> Result<T, String> {
         let scope = self.names.module_scope(module)
             .ok_or_else(|| format!("unknown checked module `{module}`"))?;
-        self.scope.resolution_scopes.borrow_mut().push(Rc::new(scope.clone()));
-        let _guard = ResolutionScope { stack: &self.scope.resolution_scopes };
+        let rc = Rc::new(scope.clone());
+        self.scope.resolution_scopes.borrow_mut().push(Rc::clone(&rc));
+        self.scope.ambient_scopes.borrow_mut().push(rc);
+        let _guard = ResolutionScope {
+            stack: Some(&self.scope.resolution_scopes),
+            ambient: Some(&self.scope.ambient_scopes),
+        };
         Ok(read(self))
     }
 
@@ -3104,12 +3118,26 @@ impl Elaborator {
     /// (issues/tactic-only-imports.md), restored when the guard drops.
     /// `None` where the scope has none.
     pub(crate) fn tactic_scope(&self) -> Option<ResolutionScope<'_>> {
-        let scope = {
+        let lex_scope = {
             let scopes = self.scope.resolution_scopes.borrow();
-            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()?
+            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()
         };
-        self.scope.resolution_scopes.borrow_mut().push(Rc::new(scope));
-        Some(ResolutionScope { stack: &self.scope.resolution_scopes })
+        let amb_scope = {
+            let scopes = self.scope.ambient_scopes.borrow();
+            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()
+        };
+        if lex_scope.is_none() && amb_scope.is_none() {
+            return None;
+        }
+        let stack = lex_scope.map(|s| {
+            self.scope.resolution_scopes.borrow_mut().push(Rc::new(s));
+            &self.scope.resolution_scopes
+        });
+        let ambient = amb_scope.map(|s| {
+            self.scope.ambient_scopes.borrow_mut().push(Rc::new(s));
+            &self.scope.ambient_scopes
+        });
+        Some(ResolutionScope { stack, ambient })
     }
 
     /// Install the declaration scope for one read of stored inductive syntax.
@@ -3119,7 +3147,8 @@ impl Elaborator {
             .borrow_mut()
             .push(Rc::clone(&ind.scope));
         ResolutionScope {
-            stack: &self.scope.resolution_scopes,
+            stack: Some(&self.scope.resolution_scopes),
+            ambient: None,
         }
     }
 
@@ -3695,6 +3724,35 @@ impl Elaborator {
             return false;
         }
         let scopes = self.scope.resolution_scopes.borrow();
+        let (active, in_tactic_scope) = match scopes.last() {
+            Some(s) => {
+                let is_tactic = s.tactics.is_empty()
+                    && self
+                        .names
+                        .module_scope(&s.module)
+                        .is_some_and(|ms| !ms.tactics.is_empty());
+                (s.module.as_str(), is_tactic)
+            }
+            None => (self.names.module(), false),
+        };
+        f(d, active, in_tactic_scope)
+    }
+
+    /// Like [`Self::demand_with`], using the active **ambient** registry scope
+    /// (`ambient_scopes`, falling back to `self.names.module()`) rather than a
+    /// lexical-hygiene overlay from a stored default.
+    #[inline]
+    pub(crate) fn demand_with_ambient(
+        &self,
+        f: impl FnOnce(&crate::demand::DemandContext, &str, bool) -> bool,
+    ) -> bool {
+        let Some(d) = &self.pass.demand else {
+            return false;
+        };
+        if d.is_paused() {
+            return false;
+        }
+        let scopes = self.scope.ambient_scopes.borrow();
         let (active, in_tactic_scope) = match scopes.last() {
             Some(s) => {
                 let is_tactic = s.tactics.is_empty()
