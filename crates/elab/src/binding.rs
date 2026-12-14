@@ -239,7 +239,7 @@ impl Bindings<'_> {
             return None;
         }
         let cond = crate::surface::lowered_condition(scrut)?;
-        if cond.head != "decide_bit" {
+        if !cond.is_decide_bit() {
             return None;
         }
         // Only fall back when the condition is actually a valid proposition

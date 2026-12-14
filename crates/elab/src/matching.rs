@@ -271,7 +271,7 @@ pub(crate) fn if_resolution_error(
     let ExprKind::TyApp { head, args } = &head.kind else {
         return error;
     };
-    if !matches!(&head.kind, ExprKind::Var(name) if name == "decide" || name == "decide_bit") {
+    if !matches!(&head.kind, ExprKind::Var(name) if matches!(name.strip_prefix("bool::").unwrap_or(name.as_str()), "decide" | "decide_bit")) {
         return error;
     }
     let [condition] = args.as_slice() else {

@@ -6865,14 +6865,14 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
     // bit's equation is read back from it. A written `match h: b` keeps `h`.
     let decided = match &scrut.kind {
         ExprKind::App { head, args, named, .. } if args.is_empty() && named.is_empty() => match &head.kind {
-            ExprKind::TyApp { head, args } if args.len() == 1 && matches!(&head.kind, ExprKind::Var(v) if v == "decide_bit") => Some(args[0].clone()),
+            ExprKind::TyApp { head, args } if args.len() == 1 && matches!(&head.kind, ExprKind::Var(v) if v == "decide_bit" || v == "bool::decide_bit") => Some(args[0].clone()),
             _ => None,
         },
         _ => None,
     };
     let is_evidence = |e: &Expr| match &e.kind {
         ExprKind::App { head, .. } => matches!(&head.kind, ExprKind::TyApp { head, .. }
-            if matches!(&head.kind, ExprKind::Var(v) if v == "decide_true" || v == "decide_false")),
+            if matches!(&head.kind, ExprKind::Var(v) if matches!(v.strip_prefix("bool::").unwrap_or(v.as_str()), "decide_true" | "decide_false"))),
         _ => false,
     };
     let reads_lets = bound.iter().any(|x| match &decided {

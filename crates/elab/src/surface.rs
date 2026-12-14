@@ -193,6 +193,11 @@ pub(crate) struct Condition {
 }
 
 impl Condition {
+    /// Whether this lowered condition is `decide_bit` (bare or `bool::decide_bit`).
+    pub(crate) fn is_decide_bit(&self) -> bool {
+        self.head == "decide_bit" || self.head == "bool::decide_bit"
+    }
+
     /// The same lowered call at another reading of its condition.
     pub(crate) fn call(&self, proposition: Ty, span: Span) -> Expr {
         let mut call = decide_call(proposition, false, span);
@@ -213,7 +218,8 @@ pub(crate) fn lowered_condition(e: &Expr) -> Option<Condition> {
     }
     let ExprKind::TyApp { head: callee, args: tyargs } = &head.kind else { return None };
     let ExprKind::Var(name) = &callee.kind else { return None };
-    let (evidence, arity) = match name.as_str() {
+    let bare = name.strip_prefix("bool::").unwrap_or(name.as_str());
+    let (evidence, arity) = match bare {
         "decide_bit" => (false, 0),
         "decide" => (true, 0),
         "decide_true" | "decide_false" => (true, 1),
