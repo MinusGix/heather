@@ -2780,11 +2780,14 @@ impl Checking<'_> {
     }
 
     pub(crate) fn elab_omega(&self, cx: &Cx, name: &str, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
-        if self.scope.omega_depth.get() == 0 && self.key_of("omega::nat_le_of_not_not_le").is_none() {
-            return err(
-                "`omega` requires its certificate library; add `import omega;`",
-                span,
-            );
+        if self.scope.omega_depth.get() == 0 {
+            if self.key_of("omega::nat_le_of_not_not_le").is_none() {
+                return err(
+                    "`omega` requires its certificate library; add `import omega;`",
+                    span,
+                );
+            }
+            self.record_import_feature("omega", "built-in `omega` tactic");
         }
         let outer_depth = self.scope.omega_depth.get();
         if self.policy.halted() {

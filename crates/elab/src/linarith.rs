@@ -1583,6 +1583,7 @@ impl Linarith<'_> {
         if self.key_of("linarith::lin_finish_le").is_none() {
             return Err(err(format!("`{tactic}` requires its certificate library; add `import linarith;`")));
         }
+        self.record_import_feature("linarith", &format!("built-in `{tactic}` tactic"));
         // A conjunction goal, or a definition that unfolds to one
         // (`AbsLe(z, e)`), is proved side by side, each side by the same
         // call (docs/tactics/linarith-design.md §9).

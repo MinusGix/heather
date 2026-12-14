@@ -2968,6 +2968,7 @@ impl Ring<'_> {
         if self.key_of("ring::RingExpr::sound").is_none() {
             return Err(err("`ring` requires its certificate library; add `import ring;`".into()));
         }
+        self.record_import_feature("ring", "built-in `ring` tactic");
         // The hypotheses are the user's expressions, elaborated where they
         // were written; the certificate names them through aliases.
         let mut written = Vec::new();

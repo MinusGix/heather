@@ -589,3 +589,29 @@ fn check_it(x: MyNum) -> MyNum { go(x) }
         .expect("op_des entry");
     assert!(des_entry.required, "op_des should be required: {des_entry:?}");
 }
+
+#[test]
+fn builtin_omega_tactic_keeps_omega_import_required_without_common() {
+    let mut e = OMEGA_BASE
+        .get_or_init(|| support::semantic_test_base(OMEGA_PREFIX).semantic_image())
+        .elaborator();
+    let src = "import omega;\ntheorem zero_eq_zero(): 0 = 0 { omega }\n";
+    let exp = e
+        .explain_module_imports("omega_trivial_client", src)
+        .expect("trivial omega module should elaborate");
+    let ws = unused_import_warnings(&mut e);
+    assert!(
+        ws.is_empty(),
+        "direct `import omega;` required by `omega` must not be flagged unused: {ws:?}"
+    );
+    assert_eq!(exp.imports.len(), 1);
+    assert!(exp.imports[0].required);
+    assert!(
+        exp.imports[0].reasons.iter().any(|r| matches!(
+            r,
+            ImportUseReason::Feature { detail, .. } if detail.contains("`omega` tactic")
+        )),
+        "expected omega tactic feature reason, got {:?}",
+        exp.imports[0].reasons
+    );
+}
