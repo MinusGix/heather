@@ -419,6 +419,7 @@ fn Known::spelled(self known: Known) → List<Nat> {
         Scaled(id, source, scale) => [5, id, source, scale.shift()],
         Falsity(id) => [3, id],
         Offset(id, base, value) => [4, id, base, value],
+        UnderBound(id, bound) => [7, id, bound],
     }
 }
 

@@ -7176,7 +7176,10 @@ impl HostMut<'_> {
                     false => me.elab_decl(d),
                     true => {
                         let width = me.pass.kernel_pool.swap_width(1);
-                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d)));
+                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| {
+                            let _spec = crate::counterexample::Speculation::enter();
+                            me.session_transaction(|me| me.elab_decl(d))
+                        });
                         me.pass.kernel_pool.swap_width(width);
                         match tried {
                             Ok(()) => Ok(()),

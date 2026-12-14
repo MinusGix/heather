@@ -411,7 +411,7 @@ impl Walk<'_> {
         let span = t.scrut.span;
         let arm = if truth { t.yes } else { t.no };
         if let Some(cond) = lowered_condition(t.scrut)
-            && cond.head == "decide_bit"
+            && (cond.head == "decide_bit" || cond.head == "bool::decide_bit")
         {
             // A test is read as a `Bool` under the `Bool` reading, and under
             // the proposition reading where its condition is one (`if

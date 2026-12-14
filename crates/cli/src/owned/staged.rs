@@ -346,6 +346,7 @@ fn file(r: &mut Reader<'_>) -> Result<String, String> {
             }
             6 => format!("function_ir_lower::SumOf({}, {}, {})", r.next()?, r.next()?, r.next()?),
             4 => format!("function_ir_lower::Offset({}, {}, {})", r.next()?, r.next()?, r.next()?),
+            7 => format!("function_ir_lower::UnderBound({}, {})", r.next()?, r.next()?),
             _ => return Err(bad("file")),
         });
     }

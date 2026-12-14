@@ -167,6 +167,7 @@ theorem test_cc_reads(test: Test, neg: Bool):
         test.instruction().defines(DefinedFlags::none())) = True {
     match test {
         Nonzero(_) => match neg { False => refl, True => refl },
+        IsZero(_) => match neg { False => refl, True => refl },
         Compare(cc, _, right) => match right {
             RightRegister(_) => match neg { False => match cc { _ => refl }, True => match cc { _ => refl } },
             RightImm8(_) => match neg { False => match cc { _ => refl }, True => match cc { _ => refl } },
@@ -179,6 +180,7 @@ theorem test_instruction_admitted(test: Test):
     test.instruction().admitted(DefinedFlags::none()) = True {
     match test {
         Nonzero(_) => refl,
+        IsZero(_) => refl,
         Compare(_, _, right) => match right { RightRegister(_) => refl, RightImm8(_) => refl, RightImm32(_) => refl },
     }
 }

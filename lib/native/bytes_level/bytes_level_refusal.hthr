@@ -78,6 +78,7 @@ fn Known::shown(self known: Known) → String {
         Scaled(id, source, scale) => refusal_number(id) ++ " is " ++ refusal_number(source) ++ " shifted left by " ++ refusal_number(scale.shift()),
         Falsity(id) => refusal_number(id) ++ " is clear",
         Offset(id, base, value) => refusal_number(id) ++ " is " ++ refusal_number(base) ++ " plus " ++ refusal_number(value),
+        UnderBound(id, bound) => refusal_number(id) ++ " is below " ++ refusal_number(bound),
     }
 }
 
@@ -577,7 +578,7 @@ fn Routine::plan_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → 
                 let spare = ids_past(used);
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(r.whole(spare)) ++ plan_loop_crossed(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil, None);
+                    reads_from(plan_hard(r.whole(spare)) ++ plan_loop_crossed(r.whole(spare))), reads_from(plan_mul_reads(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil, None);
                 match plan_body(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)) {
                     None => plan_body_refusal(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)),
                     Some(p) => match p.file.move_answers(r.outs(spare), result_registers()) {
@@ -666,7 +667,7 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
                 let spare = ids_past(used);
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(r.whole(spare)) ++ plan_loop_crossed(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil, None);
+                    reads_from(plan_hard(r.whole(spare)) ++ plan_loop_crossed(r.whole(spare))), reads_from(plan_mul_reads(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil, None);
                 match plan_top(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)) {
                     None => plan_top_refusal(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)),
                     Some(p) => match r.plan_finish(saves, spare, p) {

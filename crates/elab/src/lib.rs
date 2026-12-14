@@ -1521,6 +1521,7 @@ impl recursion::SelfCallElab for Elaborator {
     }
 
     fn self_call_application_params(&self, name: &str) -> Rc<Vec<ParamMeta>> {
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         Callables(self).params_of(name)
     }
 
@@ -3178,7 +3179,7 @@ impl Elaborator {
     /// gets overridden when ambiguity is the real reason.
     fn name_miss(&self, name: &str, fallback: impl Into<String>, span: Span) -> ElabError {
         let res = self.resolve_name(name);
-        if matches!(res, NameRes::NotFound) {
+        if matches!(res, NameRes::NotFound) && !crate::counterexample::Speculation::is_active() {
             self.demand_with(|d, active, tac| d.check_generators(active, name, tac));
         }
         let mut msg = miss_msg(&res, name, fallback.into())

@@ -115,6 +115,8 @@ import bytes_level_routines;
 import bytes_level_alloc;
 import function_ir;
 import function_ir_eval;
+import function_ir_operation;
+import function_ir_operation_x86;
 import function_ir_lower;
 import function_ir_lower_structured;
 import function_ir_lower_reads;
@@ -219,7 +221,40 @@ fn node_hard(node: Node) → List<Nat> {
         UnsignedLessThan(width, _, left, right) => wide_or(width, [left], [left, right]),
         SignedLessThan(_, _, left, _) => [left],
         Equal(width, _, left, right) => wide_or(width, [left], [left, right]),
+        Apply(op, width, _, left, right) => match op {
+            Mul => wide_or(width, Nil, [left, right]),
+            ShlBy => wide_or(width, Nil, [left, right]),
+            ShrBy => wide_or(width, Nil, [left, right]),
+            _ => function_ir_eval::Node::reads(node),
+        },
         _ => function_ir_eval::Node::reads(node),
+    }
+}
+
+fn node_mul_reads(node: Node) → List<Nat> {
+    match node {
+        Apply(op, width, _, left, right) => match op {
+            Mul => wide_or(width, [left, right], Nil),
+            _ => Nil,
+        },
+        _ => Nil,
+    }
+}
+
+fn instrs_mul_reads(is: List<Instr>) → List<Nat> {
+    match is {
+        Nil => Nil,
+        Cons(i, rest) => (match i { Compute(node) => node_mul_reads(node), _ => Nil }) ++ instrs_mul_reads(rest),
+    }
+}
+
+fn plan_mul_reads(b: Body) → List<Nat> {
+    match b {
+        Leaf(is) => instrs_mul_reads(is),
+        Seq(first, rest) => plan_mul_reads(first) ++ plan_mul_reads(rest),
+        Branch(_, yes, no) => plan_mul_reads(yes) ++ plan_mul_reads(no),
+        Loop(_, _, inner, _) => plan_mul_reads(inner),
+        _ => Nil,
     }
 }
 
@@ -353,7 +388,7 @@ fn cross_before(cross, k: Reads(), rest: Body, sys: Bool) → Reads() {
 record PlanCx {
     hints: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, bound: Nat, spare: Nat, saves: Nat,
     calls: Reads(), sys: Reads(), escape: Reads(), sure: Bool, fold: Bool,
-    hard: Reads(), plain: Reads(), pinned: List<Nat>, turns: Option<Turns>,
+    hard: Reads(), mul_reads: Reads(), plain: Reads(), pinned: List<Nat>, turns: Option<Turns>,
 }
 
 // Inside a loop's pass, at its end: the state's registers a leaf going on
@@ -361,25 +396,25 @@ record PlanCx {
 record Turns { state: List<Gpr>, outs: List<Gpr> }
 
 fn PlanCx::pin(self cx: PlanCx, ids: List<Nat>) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, ids ++ cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, ids ++ cx.pinned, cx.turns)
 }
 
 fn PlanCx::hinted(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>) → PlanCx {
-    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
+    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.pinned, cx.turns)
 }
 
 fn PlanCx::crossing(self cx: PlanCx, calls, sys: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.pinned, cx.turns)
 }
 
 // Inside a branch arm, `k` read after the branch.
 fn PlanCx::arm(self cx: PlanCx, k: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.plain, cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.pinned, cx.turns)
 }
 
 // Before a pass's end: no leaf.
 fn PlanCx::plain_part(self cx: PlanCx) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned, None)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.pinned, None)
 }
 
 // Inside a loop's pass: its own hints and registers to avoid, nothing
@@ -387,7 +422,7 @@ fn PlanCx::plain_part(self cx: PlanCx) → PlanCx {
 // and words its end reads (`pinned`) never stored to a slot, and where its
 // leaves move their words.
 fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, pinned: List<Nat>, turns: Turns) → PlanCx {
-    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.plain, pinned, Some(turns))
+    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, pinned, Some(turns))
 }
 
 // Words moved one after another into `rs` (`File::move_outputs`: a loop's
@@ -505,7 +540,9 @@ fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → 
     cx.fold && (!reads_has(cx.escape, id) && match i {
         Compute(node) => match node {
             Const(width, _, value) => !reads_has(after, id) ||
-                (width.same(64) && !reads_has(cx.hard, id) && cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some()),
+                (width.same(64) && !reads_has(cx.hard, id) &&
+                    (!reads_has(cx.mul_reads, id) || mul_const_foldable(value)) &&
+                    cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some()),
             UnsignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             SignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             Equal(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
@@ -537,6 +574,7 @@ fn coalesce_source(i: Instr) → Option<Nat> {
             BitXor(width, _, left, _) => width.same(64).then(Some(left)),
             ShiftLeft(width, _, value, _) => width.same(64).then(Some(value)),
             LogicalShiftRight(width, _, value, _) => width.same(64).then(Some(value)),
+            Apply(op, width, _, left, _) => match op { Mul => width.same(64).then(Some(left)), _ => None },
             _ => None,
         },
         Offset(_, place, _) => Some(place),
@@ -567,8 +605,8 @@ fn plan_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: B
     }
 }
 
-// Fold only a single-use shift feeding the very next address. The
-// simulated lowering checks both the encoding and source availability.
+// Fold only a single-use shift or mul-by-2/4/8 feeding the very next address
+// or add. The simulated lowering checks both the encoding and source availability.
 fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
     match rest {
         Nil => None,
@@ -578,6 +616,14 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
                 True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
                     None => None,
                     Some(out) => out.file.sum_address(base, index).map(λ _ => Plan([Folded], out.file)),
+                },
+            },
+            Compute(Add(width, _, left, right)) => match cx.fold && width.same(64) && (left.same(id) || right.same(id)) &&
+                !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
+                False => None,
+                True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                    None => None,
+                    Some(out) => out.file.sum_address_either(left, right).map(λ _ => Plan([Folded], out.file)),
                 },
             },
             _ => None,
@@ -607,6 +653,10 @@ fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k:
 fn plan_next(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), rest: List<Instr>, k: Reads()) → Option<Plan> {
     let folded: Option<Plan> = match i {
         Compute(ShiftLeft(_, _, _, _)) => plan_scale(cx, file, i, id, rest, k),
+        Compute(Apply(op, width, _, _, _)) => match op {
+            Mul => match width.same(64) { True => plan_scale(cx, file, i, id, rest, k), False => None },
+            _ => None,
+        },
         Offset(_, _, _) => plan_indexed(cx, file, i, id, rest, k),
         _ => None,
     };
@@ -1139,8 +1189,32 @@ fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, ke
 }
 
 // The registers a node's row writes besides its destination
-// (`Node::row_writes`): a divide's.
-fn instr_row_writes(i: Instr) → List<Gpr> { match i { Compute(node) => node.row_writes(), _ => Nil } }
+// (`Node::row_writes`): a divide's, or RCX for a variable shift that
+// actually clobbers RCX.
+fn instr_row_writes_in(file: File, i: Instr) → List<Gpr> {
+    match i {
+        Compute(node) => match node {
+            Apply(op, width, _, _, right) => match width.same(64) {
+                False => node.row_writes(),
+                True => match op {
+                    ShlBy => match known_value(file.known, right).is_some() ||
+                        (known_below64(file.known, right) && file.found_at(Held(right, Word), Rcx).is_some()) {
+                        True => Nil,
+                        False => node.row_writes(),
+                    },
+                    ShrBy => match known_value(file.known, right).is_some() ||
+                        (known_below64(file.known, right) && file.found_at(Held(right, Word), Rcx).is_some()) {
+                        True => Nil,
+                        False => node.row_writes(),
+                    },
+                    _ => node.row_writes(),
+                },
+            },
+            _ => node.row_writes(),
+        },
+        _ => Nil,
+    }
+}
 
 // Before a call: each word read after it in a register the call writes,
 // which no other register or slot holds, stored.
@@ -1204,7 +1278,7 @@ fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → O
                     // A row that writes registers besides its destination (a
                     // divide's RAX and RDX): the words read after it there,
                     // which no other register or slot holds, stored first.
-                    Some(ready) => match ready.save_clobbered(cx.saves, instr_row_writes(i), after) {
+                    Some(ready) => match ready.save_clobbered(cx.saves, instr_row_writes_in(ready.file, i), after) {
                         None => None,
                         Some(saved) => match saved.indexed_pair(cx, i, rest, later) {
                             Some(pair) => match rest { Nil => None, Cons(_, tail) => top_instrs(cx, pair, tail, later.drop(1)) },
@@ -1571,7 +1645,7 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil, None);
+                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_mul_reads(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil, None);
                 let walked: Option<Top> = match spill {
                     False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
                     True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),

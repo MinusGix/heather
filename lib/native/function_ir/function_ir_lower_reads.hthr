@@ -278,6 +278,7 @@ fn known_bounded(all, known: List<Known>, index, length: Nat) → Bool {
             Compared(_, _, _, _) => known_bounded(all, rest, index, length),
             Truth(id) => truth_bounds(all, id, index, length) || known_bounded(all, rest, index, length),
             Falsity(_) => known_bounded(all, rest, index, length),
+            UnderBound(_, _) => known_bounded(all, rest, index, length),
         },
     }
 }
@@ -299,6 +300,7 @@ theorem known_bounded_sound(values: Valuation(), all: List<Known>, index, length
                     Inr(later) => known_bounded_sound(values, all, index, length, holds, rest, later, part.right),
                 },
             Falsity(_) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
+            UnderBound(_, _) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
         },
     }
 }
@@ -378,6 +380,7 @@ fn known_span(all, known: List<Known>, index, length, k: Nat) → Bool {
             SumOf(_, _, _) => known_span(all, rest, index, length, k),
             Scaled(_, _, _) => known_span(all, rest, index, length, k),
             Falsity(_) => known_span(all, rest, index, length, k),
+            UnderBound(_, _) => known_span(all, rest, index, length, k),
         },
     }
 }
@@ -417,6 +420,7 @@ theorem known_span_sound(values: Valuation(), all: List<Known>, index, length, k
             SumOf(_, _, _) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
             Scaled(_, _, _) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
             Falsity(_) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
+            UnderBound(_, _) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
         },
     }
 }
@@ -503,6 +507,7 @@ fn known_at_most(all, known: List<Known>, low, high: Nat) → Bool {
             Compared(_, _, _, _) => known_at_most(all, rest, low, high),
             Truth(_) => known_at_most(all, rest, low, high),
             Falsity(id) => falsity_at_most(all, id, low, high) || known_at_most(all, rest, low, high),
+            UnderBound(_, _) => known_at_most(all, rest, low, high),
         },
     }
 }
@@ -523,6 +528,7 @@ theorem known_at_most_sound(values: Valuation(), all: List<Known>, low, high: Na
                     Inl(now) => falsity_at_most_sound(values, all, id, low, high, now, holds, part.left),
                     Inr(later) => known_at_most_sound(values, all, low, high, holds, rest, later, part.right),
                 },
+            UnderBound(_, _) => λ ok part => known_at_most_sound(values, all, low, high, holds, rest, ok, part.right),
         },
     }
 }

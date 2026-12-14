@@ -856,18 +856,19 @@ fn Prog::join_label(self no_end: Prog, join_name: Nat) → Prog { At(no_end, joi
 // TESTed, the first arm taken where it is nonzero; a comparison is CMPed,
 // the second arm taken where it fails, its right operand a register or an
 // immediate the processor sign-extends (`CmpRight`).
-inductive Test { Nonzero(register: Gpr), Compare(cc: ConditionCode, left: Gpr, right: CmpRight) }
+inductive Test { Nonzero(register: Gpr), IsZero(register: Gpr), Compare(cc: ConditionCode, left: Gpr, right: CmpRight) }
 
 fn Test::instruction(self test: Test) → Instruction {
-    match test { Nonzero(register) => TestRR(register, register), Compare(_, left, right) => right.compare(left) }
+    match test { Nonzero(register) => TestRR(register, register), IsZero(register) => TestRR(register, register), Compare(_, left, right) => right.compare(left) }
 }
 
-fn Test::cc(self test: Test) → ConditionCode { match test { Nonzero(_) => E, Compare(cc, _, _) => cc } }
+fn Test::cc(self test: Test) → ConditionCode { match test { Nonzero(_) => E, IsZero(_) => NE, Compare(cc, _, _) => cc } }
 
 // Whether the JCC is taken, read off the registers before the test.
 fn Test::taken(self test: Test, gprs: Gprs) → Bool {
     match test {
         Nonzero(register) => register.tests_zero(gprs),
+        IsZero(register) => !register.tests_zero(gprs),
         Compare(cc, left, right) => condition_holds(cc, sub_flags(read_gpr(left, gprs), right.read(gprs))),
     }
 }
@@ -877,6 +878,7 @@ theorem Test::steps<M>(self test: Test, s: MachineState<M>):
     condition_holds(test.cc(), execute_block_normal([test.instruction()], s).flags) = test.taken(s.gprs) {
     match test {
         Nonzero(_) => ⟨refl, refl⟩,
+        IsZero(_) => ⟨refl, refl⟩,
         Compare(_, _, right) => match right { RightRegister(_) => ⟨refl, refl⟩, RightImm8(_) => ⟨refl, refl⟩, RightImm32(_) => ⟨refl, refl⟩ },
     }
 }
@@ -885,6 +887,7 @@ theorem Test::steps<M>(self test: Test, s: MachineState<M>):
 theorem Test::reads<M>(self test: Test, s: MachineState<M>): block_reads([test.instruction()], s.flags.defined) = True {
     match test {
         Nonzero(_) => refl,
+        IsZero(_) => refl,
         Compare(_, _, right) => match right { RightRegister(_) => refl, RightImm8(_) => refl, RightImm32(_) => refl },
     }
 }
@@ -893,6 +896,7 @@ theorem Test::jcc_reads<M>(self test: Test, s: MachineState<M>):
     condition_defined(test.cc(), execute_block_normal([test.instruction()], s).flags.defined) = True {
     match test {
         Nonzero(_) => refl,
+        IsZero(_) => refl,
         Compare(cc, _, right) => match right {
             RightRegister(_) => condition_defined_all(cc),
             RightImm8(_) => condition_defined_all(cc),
@@ -921,19 +925,15 @@ theorem ConditionCode::negate_holds(self cc: ConditionCode, f: Flags): condition
 }
 
 // A test whose JCC is taken exactly where `test`'s is not: a comparison's
-// condition negated, and a bit's TEST as a comparison with zero (`Test` has
-// no TEST taken where the bit is set).
+// condition negated, or `Nonzero`/`IsZero` swapped (`TEST r, r` with JE/JNE).
 fn Test::negated(self test: Test) → Test {
-    match test { Nonzero(register) => Compare(NE, register, RightImm8(BitVec::zero(n := 8))), Compare(cc, left, right) => Compare(cc.negate(), left, right) }
+    match test { Nonzero(register) => IsZero(register), IsZero(register) => Nonzero(register), Compare(cc, left, right) => Compare(cc.negate(), left, right) }
 }
 
 theorem Test::negated_taken(self test: Test, gprs: Gprs): test.negated().taken(gprs) = !test.taken(gprs) {
     match test {
-        Nonzero(register) => {
-            let x = read_gpr(register, gprs);
-            let same: (x.sub(BitVec::zero(n := 8).sign_extend(56)) = x.band(x)) = trans(BitVec::sub_zero(64, x), sym(BitVec::band_self(64, x)));
-            cong_fn<BitVec(64), Bool>(λ y => !is_zero_bits(64, y), same)
-        },
+        Nonzero(_) => refl,
+        IsZero(register) => sym(Bool::not_not(register.tests_zero(gprs))),
         Compare(cc, left, right) => cc.negate_holds(sub_flags(read_gpr(left, gprs), right.read(gprs))),
     }
 }

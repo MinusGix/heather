@@ -51,13 +51,330 @@ fn Row::Computes<M>(self row: Row, op: Operation) → Type {
 }
 
 // ---------------------------------------------------------------------------
-// Multiply: `IMUL d, r`, the low word of the product in place.
+// Multiply: `IMUL d, r`, the low word of the product in place, or
+// strength-reduced shift / LEA sequences for known constant multipliers
+// `0` and `(1 | 3 | 5 | 9) * 2^s` (`s < 64`).
 
 theorem mul_row_computes<M>(destination, source: Gpr):
     Row([ImulRR(destination, source)], destination, InRegister(source), destination).Computes<M>(Mul)
 {
     λ s _ => ⟨no_divides_safe<M>([ImulRR(destination, source)], refl, s),
         read_gpr_self(destination, read_gpr(destination, s.gprs).mul(read_gpr(source, s.gprs)), s.gprs)⟩
+}
+
+fn gpr_lea_base(r: Gpr) → Option<SibBase> {
+    match r { Rsp => None, _ => r.sib_base() }
+}
+
+theorem gpr_lea_base_value(r: Gpr, sb: SibBase, scale: Scale, gprs: Gprs, h: gpr_lea_base(r) = Some(sb)):
+    lea_value(SibPlain(sb, r, scale), gprs) = read_gpr(r, gprs).add(read_gpr(r, gprs).shift_left(scale.shift()))
+{
+    match r as λ reg => (gpr_lea_base(reg) = Some(sb)) →
+        lea_value(SibPlain(sb, reg, scale), gprs) = read_gpr(reg, gprs).add(read_gpr(reg, gprs).shift_left(scale.shift())) {
+        Rax => λ eq => j(Option::some_inj(BRax, sb, eq), λ b _ => lea_value(SibPlain(b, Rax, scale), gprs) = read_gpr(Rax, gprs).add(read_gpr(Rax, gprs).shift_left(scale.shift())), refl),
+        Rcx => λ eq => j(Option::some_inj(BRcx, sb, eq), λ b _ => lea_value(SibPlain(b, Rcx, scale), gprs) = read_gpr(Rcx, gprs).add(read_gpr(Rcx, gprs).shift_left(scale.shift())), refl),
+        Rdx => λ eq => j(Option::some_inj(BRdx, sb, eq), λ b _ => lea_value(SibPlain(b, Rdx, scale), gprs) = read_gpr(Rdx, gprs).add(read_gpr(Rdx, gprs).shift_left(scale.shift())), refl),
+        Rbx => λ eq => j(Option::some_inj(BRbx, sb, eq), λ b _ => lea_value(SibPlain(b, Rbx, scale), gprs) = read_gpr(Rbx, gprs).add(read_gpr(Rbx, gprs).shift_left(scale.shift())), refl),
+        Rsp => λ no => absurd(no),
+        Rbp => λ no => absurd(no),
+        Rsi => λ eq => j(Option::some_inj(BRsi, sb, eq), λ b _ => lea_value(SibPlain(b, Rsi, scale), gprs) = read_gpr(Rsi, gprs).add(read_gpr(Rsi, gprs).shift_left(scale.shift())), refl),
+        Rdi => λ eq => j(Option::some_inj(BRdi, sb, eq), λ b _ => lea_value(SibPlain(b, Rdi, scale), gprs) = read_gpr(Rdi, gprs).add(read_gpr(Rdi, gprs).shift_left(scale.shift())), refl),
+        R8 => λ eq => j(Option::some_inj(BR8, sb, eq), λ b _ => lea_value(SibPlain(b, R8, scale), gprs) = read_gpr(R8, gprs).add(read_gpr(R8, gprs).shift_left(scale.shift())), refl),
+        R9 => λ eq => j(Option::some_inj(BR9, sb, eq), λ b _ => lea_value(SibPlain(b, R9, scale), gprs) = read_gpr(R9, gprs).add(read_gpr(R9, gprs).shift_left(scale.shift())), refl),
+        R10 => λ eq => j(Option::some_inj(BR10, sb, eq), λ b _ => lea_value(SibPlain(b, R10, scale), gprs) = read_gpr(R10, gprs).add(read_gpr(R10, gprs).shift_left(scale.shift())), refl),
+        R11 => λ eq => j(Option::some_inj(BR11, sb, eq), λ b _ => lea_value(SibPlain(b, R11, scale), gprs) = read_gpr(R11, gprs).add(read_gpr(R11, gprs).shift_left(scale.shift())), refl),
+        R12 => λ eq => j(Option::some_inj(BR12, sb, eq), λ b _ => lea_value(SibPlain(b, R12, scale), gprs) = read_gpr(R12, gprs).add(read_gpr(R12, gprs).shift_left(scale.shift())), refl),
+        R13 => λ no => absurd(no),
+        R14 => λ eq => j(Option::some_inj(BR14, sb, eq), λ b _ => lea_value(SibPlain(b, R14, scale), gprs) = read_gpr(R14, gprs).add(read_gpr(R14, gprs).shift_left(scale.shift())), refl),
+        R15 => λ eq => j(Option::some_inj(BR15, sb, eq), λ b _ => lea_value(SibPlain(b, R15, scale), gprs) = read_gpr(R15, gprs).add(read_gpr(R15, gprs).shift_left(scale.shift())), refl),
+    }(h)
+}
+
+theorem shift_count_ofNat_lt(s: Nat, lt: s < 64): shift_count(BitVec::ofNat(s)) = s {
+    let lt256: (s < Nat::pow(2, 8)) = { omega };
+    trans(cong_fn(λ (k: Nat) => k.mod(64), BitVec::toNat_ofNat(8, s, lt256)), Nat::mod_of_lt(s, 64, lt))
+}
+
+theorem mul_ofNat_eq(x: BitVec(64), c: Nat): x.mul(BitVec::ofNat(c)) = BitVec::ofNat(x.toNat() * c) {
+    trans(cong_fn(λ (a: BitVec(64)) => a.mul(BitVec::ofNat(c)), sym(BitVec::ofNat_toNat(64, x))),
+        BitVec::ofNat_mul(64, x.toNat(), c))
+}
+
+theorem shift_left_eq_mul_pow2(x: BitVec(64), s: Nat):
+    x.shift_left(s) = x.mul(BitVec::ofNat(Nat::pow(2, s))) {
+    trans(BitVec::shift_left_eq_ofNat(64, x, s), sym(mul_ofNat_eq(x, Nat::pow(2, s))))
+}
+
+theorem add_shift_left_eq_mul(x: BitVec(64), k: Nat):
+    x.add(x.shift_left(k)) = x.mul(BitVec::ofNat(1 + Nat::pow(2, k))) {
+    let lhs: (x.add(x.shift_left(k)) = BitVec::ofNat(x.toNat() + x.toNat() * Nat::pow(2, k))) =
+        BitVec::ofNat_add_of(64, sym(BitVec::ofNat_toNat(64, x)), BitVec::shift_left_eq_ofNat(64, x, k));
+    let x1: (x.toNat() * 1 = x.toNat()) = trans(x.toNat().mul_comm(1), x.toNat().mul_left_one());
+    let nat_eq: (x.toNat() + x.toNat() * Nat::pow(2, k) = x.toNat() * (1 + Nat::pow(2, k))) =
+        trans(cong_fn(λ (t: Nat) => t + x.toNat() * Nat::pow(2, k), sym(x1)),
+            sym(x.toNat().mul_add_distr(1, Nat::pow(2, k))));
+    trans(lhs, trans(BitVec::ofNat_cong(64, nat_eq), sym(mul_ofNat_eq(x, 1 + Nat::pow(2, k)))))
+}
+
+theorem mul_then_shift_left(x: BitVec(64), odd, s: Nat):
+    x.mul(BitVec::ofNat(odd)).shift_left(s) = x.mul(BitVec::ofNat(odd * Nat::pow(2, s))) {
+    trans(shift_left_eq_mul_pow2(x.mul(BitVec::ofNat(odd)), s),
+        trans(BitVec::mul_assoc(64, x, BitVec::ofNat(odd), BitVec::ofNat(Nat::pow(2, s))),
+            cong_fn(λ (m: BitVec(64)) => x.mul(m), BitVec::ofNat_mul(64, odd, Nat::pow(2, s)))))
+}
+
+fn shift_imm_instrs(op: ShiftOp, destination: Gpr, k: Nat) → List<Instruction> {
+    match k {
+        Zero => [],
+        Succ(m) => match m { Zero => [ShiftOne(op, destination)], Succ(_) => [ShiftImm(op, destination, BitVec::ofNat(k))] },
+    }
+}
+
+theorem shift_imm_instrs_calm(op: ShiftOp, destination: Gpr, k: Nat): no_divides(shift_imm_instrs(op, destination, k)) = True {
+    match k { Zero => refl, Succ(m) => match m { Zero => refl, Succ(_) => refl } }
+}
+
+theorem shift_imm_instrs_reads<M>(op: ShiftOp, destination: Gpr, k: Nat, lt: k < 64, s: MachineState<M>):
+    read_gpr(destination, execute_block_normal(shift_imm_instrs(op, destination, k), s).gprs) =
+        op.by(read_gpr(destination, s.gprs), k)
+{
+    match k as λ n => (n < 64) → read_gpr(destination, execute_block_normal(shift_imm_instrs(op, destination, n), s).gprs) = op.by(read_gpr(destination, s.gprs), n) {
+        Zero => λ _ => match op { OpShl => refl, OpShr => refl, OpSar => refl },
+        Succ(m) => match m as λ n => (Succ(n) < 64) → read_gpr(destination, execute_block_normal(shift_imm_instrs(op, destination, Succ(n)), s).gprs) = op.by(read_gpr(destination, s.gprs), Succ(n)) {
+            Zero => λ _ => read_gpr_self(destination, op.by(read_gpr(destination, s.gprs), 1), s.gprs),
+            Succ(r) => λ h => trans(read_gpr_self(destination, op.by(read_gpr(destination, s.gprs), shift_count(BitVec::ofNat(Succ(Succ(r))))), s.gprs),
+                cong_fn(λ (c: Nat) => op.by(read_gpr(destination, s.gprs), c), shift_count_ofNat_lt(Succ(Succ(r)), h))),
+        },
+    }(lt)
+}
+
+record MulSplit { odd: Nat, shift: Nat }
+
+fn mul_split_go(c, fuel: Nat) → MulSplit {
+    match fuel {
+        Zero => MulSplit(c, 0),
+        Succ(more) => match c.mod(2).same(0) {
+            False => MulSplit(c, 0),
+            True => {
+                let sub = mul_split_go(c.div(2), more);
+                MulSplit(sub.odd, Succ(sub.shift))
+            },
+        },
+    }
+}
+
+fn mul_split(c: Nat) → MulSplit { mul_split_go(c, 64) }
+
+fn mul_odd_scale(odd: Nat) → Option<Scale> {
+    match odd.same(3) {
+        True => Some(Times2),
+        False => match odd.same(5) {
+            True => Some(Times4),
+            False => match odd.same(9) { True => Some(Times8), False => None },
+        },
+    }
+}
+
+theorem mul_odd_scale_val(odd: Nat, sc: Scale, h: mul_odd_scale(odd) = Some(sc)): 1 + Nat::pow(2, sc.shift()) = odd {
+    match h3: odd.same(3) {
+        True => {
+            let eq3: (odd = 3) = odd.same_sound(3, h3);
+            let hsc: (Some(Times2) = Some(sc)) = j(h3, λ b _ => (match b {
+                True => Some(Times2),
+                False => match odd.same(5) { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } },
+            }) = Some(sc), h);
+            trans(cong_fn(λ (s0: Scale) => 1 + Nat::pow(2, s0.shift()), sym(Option::some_inj(Times2, sc, hsc))), sym(eq3))
+        },
+        False => match h5: odd.same(5) {
+            True => {
+                let eq5: (odd = 5) = odd.same_sound(5, h5);
+                let hsc: (Some(Times4) = Some(sc)) = j(h5, λ b5 _ => (match b5 { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } }) = Some(sc),
+                    j(h3, λ b3 _ => (match b3 { True => Some(Times2), False => match odd.same(5) { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } } }) = Some(sc), h));
+                trans(cong_fn(λ (s0: Scale) => 1 + Nat::pow(2, s0.shift()), sym(Option::some_inj(Times4, sc, hsc))), sym(eq5))
+            },
+            False => match h9: odd.same(9) {
+                True => {
+                    let eq9: (odd = 9) = odd.same_sound(9, h9);
+                    let hsc: (Some(Times8) = Some(sc)) = j(h9, λ b9 _ => (match b9 { True => Some(Times8), False => None }) = Some(sc),
+                        j(h5, λ b5 _ => (match b5 { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } }) = Some(sc),
+                            j(h3, λ b3 _ => (match b3 { True => Some(Times2), False => match odd.same(5) { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } } }) = Some(sc), h)));
+                    trans(cong_fn(λ (s0: Scale) => 1 + Nat::pow(2, s0.shift()), sym(Option::some_inj(Times8, sc, hsc))), sym(eq9))
+                },
+                False => absurd(j(h9, λ b9 _ => (match b9 { True => Some(Times8), False => None }) = Some(sc),
+                    j(h5, λ b5 _ => (match b5 { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } }) = Some(sc),
+                        j(h3, λ b3 _ => (match b3 { True => Some(Times2), False => match odd.same(5) { True => Some(Times4), False => match odd.same(9) { True => Some(Times8), False => None } } }) = Some(sc), h)))),
+            },
+        },
+    }
+}
+
+fn mul_const_foldable(c: Nat) → Bool {
+    match c.same(0) {
+        True => True,
+        False => {
+            let sp = mul_split(c);
+            (sp.shift + 1).leb(64) && ((sp.odd * Nat::pow(2, sp.shift)).same(c) && (sp.odd.same(1) || mul_odd_scale(sp.odd).is_some()))
+        },
+    }
+}
+
+record LeaPick { src: Gpr, base: SibBase }
+
+fn lea_source_pick(destination: Gpr, left: Option<Gpr>) → Option<LeaPick> {
+    match left {
+        Some(src) => match gpr_lea_base(src) {
+            Some(sb) => Some(LeaPick(src, sb)),
+            None => gpr_lea_base(destination).map(λ sb => LeaPick(destination, sb)),
+        },
+        None => gpr_lea_base(destination).map(λ sb => LeaPick(destination, sb)),
+    }
+}
+
+fn mul_const_row(destination: Gpr, left: Option<Gpr>, c: Nat) → Option<Row> {
+    match c.same(0) {
+        True => Some(Row([XorRR(destination, destination)], destination, Immediate(BitVec::ofNat(c)), destination)),
+        False => {
+            let sp = mul_split(c);
+            match (sp.shift + 1).leb(64) && (sp.odd * Nat::pow(2, sp.shift)).same(c) {
+                False => None,
+                True => match sp.odd.same(1) {
+                    True => Some(Row(shift_imm_instrs(OpShl, destination, sp.shift), destination, Immediate(BitVec::ofNat(c)), destination)),
+                    False => match mul_odd_scale(sp.odd) {
+                        None => None,
+                        Some(sc) => match lea_source_pick(destination, left) {
+                            None => None,
+                            Some(p) => Some(Row(Cons(Lea(destination, SibPlain(p.base, p.src, sc)), shift_imm_instrs(OpShl, destination, sp.shift)),
+                                p.src, Immediate(BitVec::ofNat(c)), destination)),
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem lea_source_pick_ok(destination: Gpr, left: Option<Gpr>, p: LeaPick, h: lea_source_pick(destination, left) = Some(p)):
+    gpr_lea_base(p.src) = Some(p.base)
+{
+    match left as λ o => (lea_source_pick(destination, o) = Some(p)) → gpr_lea_base(p.src) = Some(p.base) {
+        Some(src) => match hb: gpr_lea_base(src) as λ ob => (match ob { Some(sb) => Some(LeaPick(src, sb)), None => gpr_lea_base(destination).map(λ sb => LeaPick(destination, sb)) }) = Some(p) → gpr_lea_base(p.src) = Some(p.base) {
+            Some(sb) => λ eq => j(Option::some_inj(LeaPick(src, sb), p, eq), λ q _ => gpr_lea_base(q.src) = Some(q.base), hb),
+            None => match hd: gpr_lea_base(destination) as λ od => od.map(λ sb => LeaPick(destination, sb)) = Some(p) → gpr_lea_base(p.src) = Some(p.base) {
+                Some(sb) => λ eq => j(Option::some_inj(LeaPick(destination, sb), p, eq), λ q _ => gpr_lea_base(q.src) = Some(q.base), hd),
+                None => λ no => absurd(no),
+            },
+        },
+        None => match hd: gpr_lea_base(destination) as λ od => od.map(λ sb => LeaPick(destination, sb)) = Some(p) → gpr_lea_base(p.src) = Some(p.base) {
+            Some(sb) => λ eq => j(Option::some_inj(LeaPick(destination, sb), p, eq), λ q _ => gpr_lea_base(q.src) = Some(q.base), hd),
+            None => λ no => absurd(no),
+        },
+    }(h)
+}
+
+theorem mul_const_row_computes<M>(destination: Gpr, left: Option<Gpr>, c: Nat):
+    Row::Offered<M>(mul_const_row(destination, left, c), Mul)
+{
+    match hc0: c.same(0) {
+        True => λ s _ => {
+            let eq0: (c = 0) = c.same_sound(0, hc0);
+            let x = read_gpr(destination, s.gprs);
+            ⟨no_divides_safe<M>([XorRR(destination, destination)], refl, s),
+                trans(read_gpr_self(destination, x.bxor(x), s.gprs),
+                    trans(BitVec::xor_self(64, x),
+                        sym(trans(cong_fn(λ (n: Nat) => x.mul(BitVec::ofNat(n)), eq0), BitVec::mul_zero(64, x)))))⟩
+        },
+        False => {
+            let sp = mul_split(c);
+            match hfit: (sp.shift + 1).leb(64) && (sp.odd * Nat::pow(2, sp.shift)).same(c) {
+                False => trivial,
+                True => {
+                    let parts = Bool::and_true_parts((sp.shift + 1).leb(64), (sp.odd * Nat::pow(2, sp.shift)).same(c), hfit);
+                    let slt: (sp.shift < 64) = (sp.shift + 1).le_of_leb(64, parts.left);
+                    let ceq: (sp.odd * Nat::pow(2, sp.shift) = c) = (sp.odd * Nat::pow(2, sp.shift)).same_sound(c, parts.right);
+                    match h1: sp.odd.same(1) {
+                        True => λ s _ => {
+                            let eq1: (sp.odd = 1) = sp.odd.same_sound(1, h1);
+                            let p2eq: (Nat::pow(2, sp.shift) = c) = trans(sym(Nat::pow(2, sp.shift).mul_left_one()),
+                                trans(cong_fn(λ (o: Nat) => o * Nat::pow(2, sp.shift), sym(eq1)), ceq));
+                            ⟨no_divides_safe<M>(shift_imm_instrs(OpShl, destination, sp.shift), shift_imm_instrs_calm(OpShl, destination, sp.shift), s),
+                                trans(shift_imm_instrs_reads<M>(OpShl, destination, sp.shift, slt, s),
+                                    trans(shift_left_eq_mul_pow2(read_gpr(destination, s.gprs), sp.shift),
+                                        cong_fn(λ (n: Nat) => read_gpr(destination, s.gprs).mul(BitVec::ofNat(n)), p2eq)))⟩
+                        },
+                        False => match hsc: mul_odd_scale(sp.odd) {
+                            None => trivial,
+                            Some(sc) => match hp: lea_source_pick(destination, left) {
+                                None => trivial,
+                                Some(p) => λ s _ => {
+                                    let s1 = execute_normal(decoded_canonical(Lea(destination, SibPlain(p.base, p.src, sc))), s);
+                                    let x = read_gpr(p.src, s.gprs);
+                                    let lea_eq: (read_gpr(destination, s1.gprs) = x.mul(BitVec::ofNat(sp.odd))) =
+                                        trans(read_gpr_self(destination, lea_value(SibPlain(p.base, p.src, sc), s.gprs), s.gprs),
+                                            trans(gpr_lea_base_value(p.src, p.base, sc, s.gprs, lea_source_pick_ok(destination, left, p, hp)),
+                                                trans(add_shift_left_eq_mul(x, sc.shift()),
+                                                    cong_fn(λ (o: Nat) => x.mul(BitVec::ofNat(o)), mul_odd_scale_val(sp.odd, sc, hsc)))));
+                                    ⟨no_divides_safe<M>(Cons(Lea(destination, SibPlain(p.base, p.src, sc)), shift_imm_instrs(OpShl, destination, sp.shift)),
+                                        shift_imm_instrs_calm(OpShl, destination, sp.shift), s),
+                                        trans(shift_imm_instrs_reads<M>(OpShl, destination, sp.shift, slt, s1),
+                                            trans(cong_fn(λ (w: BitVec(64)) => w.shift_left(sp.shift), lea_eq),
+                                                trans(mul_then_shift_left(x, sp.odd, sp.shift),
+                                                    cong_fn(λ (n: Nat) => x.mul(BitVec::ofNat(n)), ceq))))⟩
+                                },
+                            },
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn shift_const_row_at(op: ShiftOp, destination: Gpr, kv: BitVec(64), k64: Nat) → Option<Row> {
+    match k64.leb(63) {
+        True => Some(Row(shift_imm_instrs(op, destination, k64), destination, Immediate(kv), destination)),
+        False => Some(Row([XorRR(destination, destination)], destination, Immediate(kv), destination)),
+    }
+}
+
+fn shift_const_row(op: ShiftOp, destination: Gpr, k: Nat) → Option<Row> {
+    let kv: BitVec(64) = BitVec::ofNat(k);
+    shift_const_row_at(op, destination, kv, kv.toNat())
+}
+
+theorem shift_const_row_at_computes<M>(op: Operation, sop: ShiftOp, destination: Gpr, kv: BitVec(64), k64: Nat,
+    eq_k: kv.toNat() = k64,
+    op_eq: (x, y: BitVec(64)) → op.run(x, y) = sop.by(x, y.toNat()),
+    past: (x: BitVec(64)) → (m: Nat) → sop.by(x, m + 64) = BitVec::zero()):
+    Row::Offered<M>(shift_const_row_at(sop, destination, kv, k64), op)
+{
+    match hlt: k64.leb(63) {
+        True => λ s _ => {
+            let lt: (k64 < 64) = Nat::le_succ_succ(k64, 63, k64.le_of_leb(63, hlt));
+            let x = read_gpr(destination, s.gprs);
+            ⟨no_divides_safe<M>(shift_imm_instrs(sop, destination, k64), shift_imm_instrs_calm(sop, destination, k64), s),
+                trans(shift_imm_instrs_reads<M>(sop, destination, k64, lt, s),
+                    trans(cong_fn(λ (n: Nat) => sop.by(x, n), sym(eq_k)), sym(op_eq(x, kv))))⟩
+        },
+        False => λ s _ => {
+            let x = read_gpr(destination, s.gprs);
+            let x_zero: (read_gpr(destination, execute_block_normal([XorRR(destination, destination)], s).gprs) = BitVec::zero()) =
+                trans(read_gpr_self(destination, x.bxor(x), s.gprs), BitVec::xor_self(64, x));
+            let ge: (64 <= k64) = Nat::lt_of_not_le(63, k64, k64.not_le_of_leb(63, hlt));
+            let parts: ((k64 - 64) + 64 = kv.toNat()) = trans(Nat::sub_add_cancel(64, k64, ge), sym(eq_k));
+            ⟨no_divides_safe<M>([XorRR(destination, destination)], refl, s),
+                trans(x_zero, sym(trans(op_eq(x, kv),
+                    j(parts, λ c _ => sop.by(x, c) = BitVec::zero(), past(x, k64 - 64)))))⟩
+        },
+    }
+}
+
+theorem shift_const_row_computes<M>(op: Operation, sop: ShiftOp, destination: Gpr, k: Nat,
+    op_eq: (x, y: BitVec(64)) → op.run(x, y) = sop.by(x, y.toNat()),
+    past: (x: BitVec(64)) → (m: Nat) → sop.by(x, m + 64) = BitVec::zero()):
+    Row::Offered<M>(shift_const_row(sop, destination, k), op)
+{
+    let kv: BitVec(64) = BitVec::ofNat(k);
+    shift_const_row_at_computes<M>(op, sop, destination, kv, kv.toNat(), refl, op_eq, past)
 }
 
 // ---------------------------------------------------------------------------
@@ -572,17 +889,44 @@ fn Operation::writes_fixed(self op: Operation) → List<Gpr> {
 // be, if any.
 fn Operation::row(self op: Operation, destination: Gpr, left, right: Option<Gpr>, known: Option<Nat>) → Option<Row> {
     match op {
-        Mul => match right {
-            None => None,
-            Some(source) => Some(Row([ImulRR(destination, source)], destination, InRegister(source), destination)),
+        Mul => match known {
+            Some(c) => match mul_const_row(destination, left, c) {
+                Some(row) => Some(row),
+                None => match right {
+                    None => None,
+                    Some(source) => Some(Row([ImulRR(destination, source)], destination, InRegister(source), destination)),
+                },
+            },
+            None => match right {
+                None => None,
+                Some(source) => Some(Row([ImulRR(destination, source)], destination, InRegister(source), destination)),
+            },
         },
-        ShlBy => match destination.same(Rcx) {
-            True => None,
-            False => Some(Row(shift_row_code(OpShl, destination), destination, InRegister(Rcx), destination)),
+        ShlBy => match known {
+            Some(k) => match shift_const_row(OpShl, destination, k) {
+                Some(row) => Some(row),
+                None => match destination.same(Rcx) {
+                    True => None,
+                    False => Some(Row(shift_row_code(OpShl, destination), destination, InRegister(Rcx), destination)),
+                },
+            },
+            None => match destination.same(Rcx) {
+                True => None,
+                False => Some(Row(shift_row_code(OpShl, destination), destination, InRegister(Rcx), destination)),
+            },
         },
-        ShrBy => match destination.same(Rcx) {
-            True => None,
-            False => Some(Row(shift_row_code(OpShr, destination), destination, InRegister(Rcx), destination)),
+        ShrBy => match known {
+            Some(k) => match shift_const_row(OpShr, destination, k) {
+                Some(row) => Some(row),
+                None => match destination.same(Rcx) {
+                    True => None,
+                    False => Some(Row(shift_row_code(OpShr, destination), destination, InRegister(Rcx), destination)),
+                },
+            },
+            None => match destination.same(Rcx) {
+                True => None,
+                False => Some(Row(shift_row_code(OpShr, destination), destination, InRegister(Rcx), destination)),
+            },
         },
         UDiv => match known {
             None => word_divide_row(divisor_register(right, destination), Rax),
@@ -624,27 +968,61 @@ theorem divide_row_computes<M>(op: Operation, d: Nat, source: Gpr, code: Recipro
     }
 }
 
+theorem row_or_computes<M>(op: Operation, first, second: Option<Row>,
+    h1: Row::Offered<M>(first, op), h2: Row::Offered<M>(second, op)):
+    Row::Offered<M>(match first { Some(row) => Some(row), None => second }, op)
+{
+    match first as λ o => Row::Offered<M>(o, op) → Row::Offered<M>(match o { Some(row) => Some(row), None => second }, op) {
+        Some(_) => λ h => h,
+        None => λ _ => h2,
+    }(h1)
+}
+
 theorem Operation::row_computes<M>(self op: Operation, destination: Gpr, left, right: Option<Gpr>, known: Option<Nat>):
     Row::Offered<M>(op.row(destination, left, right, known), op)
 {
     match op {
-        Mul => match right {
-            None => trivial,
-            Some(source) => mul_row_computes<M>(destination, source),
+        Mul => {
+            let fallback: Row::Offered<M>(match right { None => None, Some(source) => Some(Row([ImulRR(destination, source)], destination, InRegister(source), destination)) }, Mul) =
+                match right { None => trivial, Some(source) => mul_row_computes<M>(destination, source) };
+            match known {
+                Some(c) => row_or_computes<M>(Mul, mul_const_row(destination, left, c),
+                    match right { None => None, Some(source) => Some(Row([ImulRR(destination, source)], destination, InRegister(source), destination)) },
+                    mul_const_row_computes<M>(destination, left, c), fallback),
+                None => fallback,
+            }
         },
-        ShlBy => match apart: destination.same(Rcx) {
-            True => trivial,
-            False => λ s _ => ⟨no_divides_safe<M>(shift_row_code(OpShl, destination), refl, s),
-                trans(shift_row_reads<M>(OpShl, destination, apart, s),
-                    shift_masked(OpShl, read_gpr(destination, s.gprs), read_gpr(Rcx, s.gprs),
-                        λ m => BitVec::shift_left_past(read_gpr(destination, s.gprs), m)))⟩,
+        ShlBy => {
+            let fallback: Row::Offered<M>(match destination.same(Rcx) { True => None, False => Some(Row(shift_row_code(OpShl, destination), destination, InRegister(Rcx), destination)) }, ShlBy) =
+                match apart: destination.same(Rcx) {
+                    True => trivial,
+                    False => λ s _ => ⟨no_divides_safe<M>(shift_row_code(OpShl, destination), refl, s),
+                        trans(shift_row_reads<M>(OpShl, destination, apart, s),
+                            shift_masked(OpShl, read_gpr(destination, s.gprs), read_gpr(Rcx, s.gprs),
+                                λ m => BitVec::shift_left_past(read_gpr(destination, s.gprs), m)))⟩,
+                };
+            match known {
+                Some(k) => row_or_computes<M>(ShlBy, shift_const_row(OpShl, destination, k),
+                    match destination.same(Rcx) { True => None, False => Some(Row(shift_row_code(OpShl, destination), destination, InRegister(Rcx), destination)) },
+                    shift_const_row_computes<M>(ShlBy, OpShl, destination, k, λ _ _ => refl, λ x m => BitVec::shift_left_past(x, m)), fallback),
+                None => fallback,
+            }
         },
-        ShrBy => match apart: destination.same(Rcx) {
-            True => trivial,
-            False => λ s _ => ⟨no_divides_safe<M>(shift_row_code(OpShr, destination), refl, s),
-                trans(shift_row_reads<M>(OpShr, destination, apart, s),
-                    shift_masked(OpShr, read_gpr(destination, s.gprs), read_gpr(Rcx, s.gprs),
-                        λ m => BitVec::shift_right_past(read_gpr(destination, s.gprs), m)))⟩,
+        ShrBy => {
+            let fallback: Row::Offered<M>(match destination.same(Rcx) { True => None, False => Some(Row(shift_row_code(OpShr, destination), destination, InRegister(Rcx), destination)) }, ShrBy) =
+                match apart: destination.same(Rcx) {
+                    True => trivial,
+                    False => λ s _ => ⟨no_divides_safe<M>(shift_row_code(OpShr, destination), refl, s),
+                        trans(shift_row_reads<M>(OpShr, destination, apart, s),
+                            shift_masked(OpShr, read_gpr(destination, s.gprs), read_gpr(Rcx, s.gprs),
+                                λ m => BitVec::shift_right_past(read_gpr(destination, s.gprs), m)))⟩,
+                };
+            match known {
+                Some(k) => row_or_computes<M>(ShrBy, shift_const_row(OpShr, destination, k),
+                    match destination.same(Rcx) { True => None, False => Some(Row(shift_row_code(OpShr, destination), destination, InRegister(Rcx), destination)) },
+                    shift_const_row_computes<M>(ShrBy, OpShr, destination, k, λ _ _ => refl, λ x m => BitVec::shift_right_past(x, m)), fallback),
+                None => fallback,
+            }
         },
         UDiv => match known {
             None => match apart: Rdx.same(divisor_register(right, destination)) {

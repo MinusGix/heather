@@ -510,6 +510,8 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
+        let is_selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(&qualified));
+        if !is_selfref {
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
@@ -522,7 +524,7 @@ impl Members<'_> {
                     && {
                         let _pause = self.pass.demand.as_ref().map(|d| d.pause());
                         matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
-                            || self.ambient_reading_survives(cx, name, &carrier, span)
+                            || self.ambient_reading_survives(cx, name, Some(&qualified), &carrier, span)
                     } =>
             {
                 return Ok(name.to_string());
@@ -547,6 +549,7 @@ impl Members<'_> {
                 return Ok(name.to_string());
             }
         }
+        }
         // `Vec` is spelled by two owners: the vector type `[A; n]`
         // (`VECTOR_NAMESPACE`) and a type a file declares under that name. A
         // member of one is not the other's, so a member whose subject provably
@@ -555,7 +558,7 @@ impl Members<'_> {
         if owner == VECTOR_NAMESPACE && self.global_subject_excludes(&qualified, &carrier, span) {
             return Ok(name.to_string());
         }
-        if self.ambient_reading_survives(cx, name, &carrier, span) {
+        if self.ambient_reading_survives(cx, name, Some(&qualified), &carrier, span) {
             // A receiver owned by its head reached this point only because
             // inference gave up, and before this route the call went to the
             // ambient reading from there. It still does: §0 keeps every
@@ -701,14 +704,17 @@ impl Members<'_> {
         &self,
         cx: &Cx,
         name: &str,
+        qualified: Option<&str>,
         carrier: &ReceiverCarrier,
         span: Span,
     ) -> bool {
         if let Some(takes) = self.local_reading_takes(cx, name, carrier, span) {
             return takes;
         }
-        let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
-            && !self.selfref_subject_excludes(cx, name, carrier, span);
+        let selfref = cx.selfref.as_ref().is_some_and(|s| {
+            s.matches(name) && qualified.is_none_or(|q| !s.matches(q))
+        }) && !self.selfref_subject_excludes(cx, name, carrier, span);
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);
         selfref || global
@@ -742,7 +748,7 @@ impl Members<'_> {
     /// cannot take a receiver of type `rty`? An unknown carrier answers no.
     pub(crate) fn ambient_cannot_take(&self, cx: &Cx, name: &str, rty: &Type, span: Span) -> bool {
         self.receiver_carrier(cx, rty, span)
-            .is_some_and(|carrier| !self.ambient_reading_survives(cx, name, &carrier, span))
+            .is_some_and(|carrier| !self.ambient_reading_survives(cx, name, None, &carrier, span))
     }
 
     /// Whether the local or `let` alias `name` resolves to could take the
