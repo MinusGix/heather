@@ -815,3 +815,568 @@ theorem bad_second(): 2 = 3 { refl }
     assert_eq!(errs4, errs1);
     assert_eq!(errs1.len(), 2);
 }
+
+/// Helper native tactic that counts how many times it ran, records OS thread
+/// IDs (briefly yielding so sibling workers overlap), and discharges the goal
+/// with the local hypothesis `h`.
+fn make_counting_assume_tactic(
+    runs: &'static std::sync::atomic::AtomicUsize,
+    threads: &'static std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<std::thread::ThreadId>>>,
+    wait_for_threads: usize,
+) -> Box<dyn heather_elab::host::NativeTactic> {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use heather_elab::host::{Answer, NativeTactic, RExpr, Request, Step};
+
+    struct CountingAssume {
+        runs: &'static std::sync::atomic::AtomicUsize,
+        threads: &'static std::sync::OnceLock<Mutex<HashSet<std::thread::ThreadId>>>,
+        wait_for_threads: usize,
+    }
+
+    impl NativeTactic for CountingAssume {
+        fn start(&mut self) -> Result<Step, String> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            let set = self.threads.get_or_init(|| Mutex::new(HashSet::new()));
+            set.lock().unwrap().insert(std::thread::current().id());
+            if self.wait_for_threads >= 2 {
+                let deadline = Instant::now() + Duration::from_millis(200);
+                while Instant::now() < deadline {
+                    if set.lock().unwrap().len() >= self.wait_for_threads {
+                        break;
+                    }
+                    std::thread::yield_now();
+                }
+            }
+            Ok(Step::Ask(Request::Goal))
+        }
+
+        fn resume(&mut self, answer: Answer) -> Result<Step, String> {
+            match answer {
+                Answer::Goal(g) => {
+                    let h = g
+                        .locals
+                        .iter()
+                        .find(|l| l.name == "h")
+                        .ok_or("no local hypothesis `h`")?
+                        .id;
+                    Ok(Step::Done(RExpr::Local(h)))
+                }
+                other => Err(format!("unexpected answer: {other:?}")),
+            }
+        }
+    }
+
+    Box::new(CountingAssume {
+        runs,
+        threads,
+        wait_for_threads,
+    })
+}
+
+/// When the FIRST leaf theorem triggers `NeedsSerialFallback` (by queueing a
+/// `PendingDerived` class derivation), Phase B does NOT abort sibling workers,
+/// only that fallback leaf is retried serially, all following parallel leaves
+/// are reused without re-running their proofs, and Ψ / `ModuleDelta` /
+/// `ItemSlice` / warnings / `ImportUsage` match width 1 identically.
+#[test]
+fn serial_retry_fallback_first_reuses_parallel_leaves_and_matches_serial() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread::ThreadId;
+
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    static THREADS: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    let dep_src = "\
+inductive Wrap<A> { MkWrap(v: A) }
+class Base<A> { base_v: A -> Nat }
+class Derived<A> { der_v: A -> Nat }
+instance Base<Nat> { base_v := λ n => n }
+instance<A> Derived<Wrap<A>> requires Base<A> {
+    der_v := λ w => match w { MkWrap(v) => A.base_v(v) },
+}
+fn read_der<A: Derived>(x: A) -> Nat { A.der_v(x) }
+";
+
+    let mod_src = "\
+import dep;
+theorem fb_first(): 0 = 0 {
+    let unused_fb = read_der(MkWrap(0));
+    refl
+}
+fn mid_fn(n: Nat) -> Nat { Succ(n) }
+theorem par_1(n: Nat, h: mid_fn(n) = Succ(n)): mid_fn(n) = Succ(n) {
+    let unused_1 = n;
+    by count_first
+}
+theorem par_2(n: Nat, h: n = n): n = n { by count_first }
+theorem par_3(n: Nat, h: Succ(n) = Succ(n)): Succ(n) = Succ(n) { by count_first }
+theorem par_4(h: 0 = 0): 0 = 0 {
+    let _cite = fb_first();
+    by count_first
+}
+";
+
+    let mut e1 = elab_with(1);
+    e1.register_native_tactic("count_first", || {
+        make_counting_assume_tactic(&RUNS, &THREADS, 1)
+    });
+    e1.elab_module_source("dep", dep_src).expect("dep serial");
+    let psi_before_mod = e1.psi().bindings.len();
+    RUNS.store(0, Ordering::SeqCst);
+    let delta1 = e1
+        .check_module_delta("m", mod_src, ModuleDependencyIdentity::default())
+        .expect("serial delta");
+    let w1 = warnings_summary(&mut e1);
+    let imp1 = e1.last_import_explanation("m", mod_src);
+    assert_eq!(RUNS.load(Ordering::SeqCst), 4);
+    // Confirm `fb_first` genuinely minted a `#derived` binding (1 for `fb_first`
+    // + 1 for `#derived0` + 1 for `mid_fn` + 4 for `par_1..4` = 7 bindings).
+    assert_eq!(
+        e1.psi().bindings.len() - psi_before_mod,
+        7,
+        "expected fb_first to mint one #derived binding"
+    );
+
+    // Test both `check_module_delta` (`check_module_pass`) and `elab_module_source`
+    // (`elab_module_pass`) at width 4.
+    RUNS.store(0, Ordering::SeqCst);
+    THREADS.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap().clear();
+    let mut e4_delta = elab_with(4);
+    e4_delta.register_native_tactic("count_first", || {
+        make_counting_assume_tactic(&RUNS, &THREADS, 2)
+    });
+    e4_delta.elab_module_source("dep", dep_src).expect("dep parallel");
+    let delta4 = e4_delta
+        .check_module_delta("m", mod_src, ModuleDependencyIdentity::default())
+        .expect("parallel delta");
+    let w4_delta = warnings_summary(&mut e4_delta);
+    let imp4_delta = e4_delta.last_import_explanation("m", mod_src);
+
+    assert_eq!(
+        RUNS.load(Ordering::SeqCst),
+        4,
+        "each parallel leaf theorem must run exactly once (reused after fb_first serial retry)"
+    );
+    assert!(
+        THREADS.get().unwrap().lock().unwrap().len() >= 2,
+        "parallel leaves must still run concurrently across >= 2 OS threads"
+    );
+    assert_eq!(e4_delta.psi(), e1.psi());
+    assert_eq!(psi_hash(e4_delta.psi()), psi_hash(e1.psi()));
+    assert_eq!(delta4.to_image_bytes(), delta1.to_image_bytes());
+    assert_eq!(delta4.items(), delta1.items());
+    assert_eq!(w4_delta, w1);
+    assert_eq!(format!("{imp4_delta:?}"), format!("{imp1:?}"));
+
+    RUNS.store(0, Ordering::SeqCst);
+    THREADS.get().unwrap().lock().unwrap().clear();
+    let mut e4_elab = elab_with(4);
+    e4_elab.register_native_tactic("count_first", || {
+        make_counting_assume_tactic(&RUNS, &THREADS, 2)
+    });
+    e4_elab.elab_module_source("dep", dep_src).expect("dep parallel elab");
+    e4_elab.elab_module_source("m", mod_src).expect("parallel elab");
+    let w4_elab = warnings_summary(&mut e4_elab);
+    let imp4_elab = e4_elab.last_import_explanation("m", mod_src);
+    assert_eq!(RUNS.load(Ordering::SeqCst), 4);
+    assert!(THREADS.get().unwrap().lock().unwrap().len() >= 2);
+    assert_eq!(e4_elab.psi(), e1.psi());
+    assert_eq!(w4_elab, w1);
+    assert_eq!(format!("{imp4_elab:?}"), format!("{imp1:?}"));
+}
+
+/// When a fallback leaf sits in the MIDDLE between parallel leaves, and a later
+/// leaf shares the SAME `DerivedInst` (plus an interleaved `fn` also uses that
+/// `DerivedInst`), both the surrounding parallel leaves AND the second shared-
+/// derivation leaf reuse their Phase B proofs, while any leaf depending on the
+/// changed interleaved `fn` gracefully falls back to serial — yielding exact
+/// parity with width 1 across Ψ, `ModuleDelta`, `ItemSlice`, and slice replay.
+#[test]
+fn serial_retry_fallback_middle_and_shared_derived_inst() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread::ThreadId;
+
+    static PAR_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static PAR_THREADS: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+    static SHARED_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static SHARED_THREADS: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    let src = "\
+inductive Wrap<A> { MkWrap(v: A) }
+class Base<A> { base_v: A -> Nat }
+class Derived<A> { der_v: A -> Nat }
+instance Base<Nat> { base_v := λ n => n }
+instance<A> Derived<Wrap<A>> requires Base<A> {
+    der_v := λ w => match w { MkWrap(v) => A.base_v(v) },
+}
+fn read_der<A: Derived>(x: A) -> Nat { A.der_v(x) }
+
+theorem par_before_1(n: Nat, h: n = n): n = n { by count_mid }
+theorem par_before_2(h: 0 = 0): 0 = 0 {
+    let unused_b2 = 0;
+    by count_mid
+}
+theorem fb_mid_1(): 1 = 1 {
+    let _d = read_der(MkWrap(1));
+    refl
+}
+fn uses_der_fn(n: Nat) -> Nat { read_der(MkWrap(n)) }
+theorem cites_changed_fn(): uses_der_fn(0) = 0 { refl }
+theorem fb_mid_2(h: 2 = 2): 2 = 2 {
+    let _d2 = read_der(MkWrap(2));
+    by count_shared
+}
+theorem par_after_1(h: 1 = 1): 1 = 1 {
+    let _c = fb_mid_1();
+    by count_mid
+}
+theorem par_after_2(n: Nat, h: Succ(n) = Succ(n)): Succ(n) = Succ(n) {
+    let unused_a2 = n;
+    by count_mid
+}
+";
+
+    let mut e1 = elab_with(1);
+    e1.register_native_tactic("count_mid", || {
+        make_counting_assume_tactic(&PAR_RUNS, &PAR_THREADS, 1)
+    });
+    e1.register_native_tactic("count_shared", || {
+        make_counting_assume_tactic(&SHARED_RUNS, &SHARED_THREADS, 1)
+    });
+    let delta1 = e1
+        .check_module_delta("mid_mod", src, ModuleDependencyIdentity::default())
+        .expect("serial");
+    let w1 = warnings_summary(&mut e1);
+
+    PAR_RUNS.store(0, Ordering::SeqCst);
+    SHARED_RUNS.store(0, Ordering::SeqCst);
+    PAR_THREADS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+    SHARED_THREADS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+
+    let mut e4 = elab_with(4);
+    e4.register_native_tactic("count_mid", || {
+        make_counting_assume_tactic(&PAR_RUNS, &PAR_THREADS, 2)
+    });
+    e4.register_native_tactic("count_shared", || {
+        make_counting_assume_tactic(&SHARED_RUNS, &SHARED_THREADS, 1)
+    });
+    let delta4 = e4
+        .check_module_delta("mid_mod", src, ModuleDependencyIdentity::default())
+        .expect("parallel");
+    let w4 = warnings_summary(&mut e4);
+
+    assert_eq!(
+        PAR_RUNS.load(Ordering::SeqCst),
+        4,
+        "all 4 surrounding parallel leaves must run once without serial re-elaboration"
+    );
+    assert_eq!(
+        SHARED_RUNS.load(Ordering::SeqCst),
+        1,
+        "second leaf sharing #derived0 must reuse its verified Phase B proof once fb_mid_1 mints #derived0"
+    );
+    assert!(PAR_THREADS.get().unwrap().lock().unwrap().len() >= 2);
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(delta4.to_image_bytes(), delta1.to_image_bytes());
+    assert_eq!(delta4.items(), delta1.items());
+    assert_eq!(w4, w1);
+
+    // Incremental slice replay after editing `par_after_2` still replays every
+    // earlier slice cleanly at width 4.
+    let edited = src.replace("let unused_a2 = n;", "let unused_a2_edited = n;");
+    let mut inc4 = elab_with(4);
+    inc4.register_native_tactic("count_mid", || {
+        make_counting_assume_tactic(&PAR_RUNS, &PAR_THREADS, 1)
+    });
+    inc4.register_native_tactic("count_shared", || {
+        make_counting_assume_tactic(&SHARED_RUNS, &SHARED_THREADS, 1)
+    });
+    let (inc_delta, report) = inc4
+        .check_module_delta_from("mid_mod", &edited, ModuleDependencyIdentity::default(), &delta4)
+        .expect("incremental replay");
+    assert_eq!(report.elaborated, 1);
+    assert_eq!(report.replayed, delta4.items().len() - 1);
+
+    let mut fresh1 = elab_with(1);
+    fresh1.register_native_tactic("count_mid", || {
+        make_counting_assume_tactic(&PAR_RUNS, &PAR_THREADS, 1)
+    });
+    fresh1.register_native_tactic("count_shared", || {
+        make_counting_assume_tactic(&SHARED_RUNS, &SHARED_THREADS, 1)
+    });
+    let fresh_delta = fresh1
+        .check_module_delta("mid_mod", &edited, ModuleDependencyIdentity::default())
+        .expect("fresh serial");
+    assert_eq!(inc_delta.to_image_bytes(), fresh_delta.to_image_bytes());
+    assert_eq!(inc_delta.items(), fresh_delta.items());
+}
+
+/// A leaf theorem that triggers `NeedsSerialFallback(None)` via recursion-at-top
+/// (`refused_self_call`) is retried serially while sibling parallel leaves reuse
+/// their verified Phase B proofs and produce identical Ψ and `ModuleDelta`.
+#[test]
+fn serial_retry_recursion_at_top_fallback_reuses_parallel_leaves() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread::ThreadId;
+
+    static REC_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static REC_THREADS: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    let src = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem par_r1(n: Nat, h: n = n): n = n { by count_rec }
+theorem par_r2(h: 0 = 0): 0 = 0 { by count_rec }
+theorem rec_at_top_fb(n: Nat, m: Nat): add(n, m) = add(n, m) {
+    match n {
+        Zero => refl,
+        Succ(k) => {
+            let _ih = rec_at_top_fb(k, Succ(m));
+            refl
+        }
+    }
+}
+theorem par_r3(n: Nat, h: Succ(n) = Succ(n)): Succ(n) = Succ(n) { by count_rec }
+theorem par_r4(n: Nat, h: add(0, n) = n): add(0, n) = n { by count_rec }
+";
+
+    let mut e1 = elab_with(1);
+    e1.register_native_tactic("count_rec", || {
+        make_counting_assume_tactic(&REC_RUNS, &REC_THREADS, 1)
+    });
+    let delta1 = e1
+        .check_module_delta("rec_mod", src, ModuleDependencyIdentity::default())
+        .expect("serial");
+
+    REC_RUNS.store(0, Ordering::SeqCst);
+    REC_THREADS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+    let mut e4 = elab_with(4);
+    e4.register_native_tactic("count_rec", || {
+        make_counting_assume_tactic(&REC_RUNS, &REC_THREADS, 2)
+    });
+    let delta4 = e4
+        .check_module_delta("rec_mod", src, ModuleDependencyIdentity::default())
+        .expect("parallel");
+
+    assert_eq!(REC_RUNS.load(Ordering::SeqCst), 4);
+    assert!(REC_THREADS.get().unwrap().lock().unwrap().len() >= 2);
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(delta4.to_image_bytes(), delta1.to_image_bytes());
+    assert_eq!(delta4.items(), delta1.items());
+}
+
+/// Error ordering matches serial width 1 identically when a fallback leaf fails
+/// versus an earlier or later parallel leaf failing (in both fail-fast
+/// `elab_module_source` and error-collecting `check_module_source`).
+#[test]
+fn serial_retry_error_ordering_with_fallback_and_parallel_failures() {
+    let header = "\
+inductive Wrap<A> { MkWrap(v: A) }
+class Base<A> { base_v: A -> Nat }
+class Derived<A> { der_v: A -> Nat }
+instance Base<Nat> { base_v := λ n => n }
+instance<A> Derived<Wrap<A>> requires Base<A> {
+    der_v := λ w => match w { MkWrap(v) => A.base_v(v) },
+}
+fn read_der<A: Derived>(x: A) -> Nat { A.der_v(x) }
+";
+
+    // (a) Earlier parallel leaf fails + later fallback leaf succeeds.
+    let earlier_par_fails = format!(
+        "{header}\n\
+         theorem good_1(): 0 = 0 {{ refl }}\n\
+         theorem bad_par(): 0 = 1 {{ refl }}\n\
+         theorem fb_ok(): 1 = 1 {{ let _d = read_der(MkWrap(1)); refl }}\n\
+         theorem good_2(): 2 = 2 {{ refl }}\n"
+    );
+    // (b) Earlier fallback leaf succeeds + later parallel leaf fails.
+    let later_par_fails = format!(
+        "{header}\n\
+         theorem good_1(): 0 = 0 {{ refl }}\n\
+         theorem fb_ok(): 1 = 1 {{ let _d = read_der(MkWrap(1)); refl }}\n\
+         theorem bad_par(): 2 = 3 {{ refl }}\n\
+         theorem good_2(): 4 = 4 {{ refl }}\n"
+    );
+    // (c) Earlier fallback leaf FAILS when retried serially (non-decreasing self-call)
+    //     + later parallel leaf fails.
+    let earlier_fb_fails = format!(
+        "{header}\n\
+         theorem good_1(): 0 = 0 {{ refl }}\n\
+         theorem bad_fb(n: Nat): n = n {{ bad_fb(n) }}\n\
+         theorem bad_later(): 1 = 2 {{ refl }}\n\
+         theorem good_2(): 3 = 3 {{ refl }}\n"
+    );
+    // (d) Only the fallback leaf fails; surrounding parallel leaves succeed.
+    let only_fb_fails = format!(
+        "{header}\n\
+         theorem good_1(): 0 = 0 {{ refl }}\n\
+         theorem bad_fb(n: Nat): n = n {{ bad_fb(n) }}\n\
+         theorem good_2(): 1 = 1 {{ refl }}\n\
+         theorem good_3(): 2 = 2 {{ refl }}\n"
+    );
+
+    for (label, src) in [
+        ("earlier_par_fails", earlier_par_fails),
+        ("later_par_fails", later_par_fails),
+        ("earlier_fb_fails", earlier_fb_fails),
+        ("only_fb_fails", only_fb_fails),
+    ] {
+        let mut e1 = elab_with(1);
+        let err1 = e1
+            .elab_module_source("err_m", &src)
+            .unwrap_err()
+            .render(&src);
+        let mut e4 = elab_with(4);
+        let err4 = e4
+            .elab_module_source("err_m", &src)
+            .unwrap_err()
+            .render(&src);
+        assert_eq!(err4, err1, "{label}: elab_module_source error must match serial");
+
+        let mut c1 = elab_with(1);
+        let errs1: Vec<String> = c1
+            .check_module_source("err_m", &src)
+            .into_iter()
+            .map(|e| e.render(&src))
+            .collect();
+        let mut c4 = elab_with(4);
+        let errs4: Vec<String> = c4
+            .check_module_source("err_m", &src)
+            .into_iter()
+            .map(|e| e.render(&src))
+            .collect();
+        assert_eq!(errs4, errs1, "{label}: check_module_source errors must match serial");
+        assert_eq!(c4.psi(), c1.psi(), "{label}: surviving Ψ must match serial");
+    }
+}
+
+/// Cyclic SCC (`elab_cyclic_modules_cached` + `replay_scc_records`) with a
+/// `NeedsSerialFallback` leaf theorem in module A retries only that fallback
+/// leaf serially, reuses all sibling parallel leaves across modules A and B,
+/// and produces identical Ψ, warnings, and relocatable `DeclRecord`s as width 1.
+#[test]
+fn serial_retry_cyclic_scc_reuses_parallel_leaves_and_replays_decl_records() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread::ThreadId;
+
+    static SCC_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static SCC_THREADS: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    let mod_a = "\
+import b;
+inductive Wrap<A> { MkWrap(v: A) }
+class Base<A> { base_v: A -> Nat }
+class Derived<A> { der_v: A -> Nat }
+instance Base<Nat> { base_v := λ n => n }
+instance<A> Derived<Wrap<A>> requires Base<A> {
+    der_v := λ w => match w { MkWrap(v) => A.base_v(v) },
+}
+fn read_der<A: Derived>(x: A) -> Nat { A.der_v(x) }
+theorem a_par_1(n: Nat, h: n = n): n = n { by count_scc }
+theorem a_fb(): 0 = 0 {
+    let _d = read_der(MkWrap(0));
+    refl
+}
+theorem a_par_2(h: b_id(1) = 1): b_id(1) = 1 {
+    let unused_a2 = 1;
+    by count_scc
+}
+";
+    let mod_b = "\
+import a;
+fn b_id(n: Nat) -> Nat { n }
+theorem b_par_1(n: Nat, h: b_id(n) = n): b_id(n) = n { by count_scc }
+theorem b_par_2(h: 0 = 0): 0 = 0 {
+    let _cite = a_fb();
+    by count_scc
+}
+";
+    let specs = [
+        ("a", mod_a, LintProfile::Default),
+        ("b", mod_b, LintProfile::Default),
+    ];
+
+    let mut e1 = elab_with(1);
+    e1.register_native_tactic("count_scc", || {
+        make_counting_assume_tactic(&SCC_RUNS, &SCC_THREADS, 1)
+    });
+    let out1 = e1
+        .elab_cyclic_modules_cached(&specs, None, true)
+        .expect("serial cyclic SCC");
+
+    SCC_RUNS.store(0, Ordering::SeqCst);
+    SCC_THREADS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+    let mut e4 = elab_with(4);
+    e4.register_native_tactic("count_scc", || {
+        make_counting_assume_tactic(&SCC_RUNS, &SCC_THREADS, 2)
+    });
+    let out4 = e4
+        .elab_cyclic_modules_cached(&specs, None, true)
+        .expect("parallel cyclic SCC");
+
+    assert_eq!(
+        SCC_RUNS.load(Ordering::SeqCst),
+        4,
+        "all 4 parallel SCC leaf theorems must run once without serial re-elaboration"
+    );
+    assert!(SCC_THREADS.get().unwrap().lock().unwrap().len() >= 2);
+    assert_eq!(e4.psi(), e1.psi());
+    let w1: Vec<_> = out1.warnings.iter().map(|ws| warnings_of(ws)).collect();
+    let w4: Vec<_> = out4.warnings.iter().map(|ws| warnings_of(ws)).collect();
+    assert_eq!(w4, w1);
+    assert_eq!(out4.records.len(), out1.records.len());
+    assert_eq!(out4.elaborated_items, out1.elaborated_items);
+
+    let mut replayed = elab_with(1);
+    let mut old_to_new: BTreeMap<usize, usize> = BTreeMap::new();
+    let base_len = replayed.psi().bindings.len();
+    for p in 0..base_len {
+        old_to_new.insert(p, p);
+    }
+    for rec in &out4.records {
+        for offset in 0..rec.extension.len() {
+            let abs = rec.base_psi_len + offset;
+            old_to_new.insert(abs, abs);
+        }
+    }
+    let replayed_warns = replayed
+        .replay_scc_records(
+            &out4.scopes,
+            &out4.records,
+            &out4.reexport_aliases,
+            |_rec_idx, old_abs, _| old_to_new.get(&old_abs).copied(),
+        )
+        .expect("replayed SCC records after serial retry must succeed");
+    let rw: Vec<_> = replayed_warns.iter().map(|ws| warnings_of(ws)).collect();
+    assert_eq!(rw, w1);
+    assert_eq!(replayed.psi(), e1.psi());
+}

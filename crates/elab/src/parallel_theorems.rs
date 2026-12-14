@@ -27,13 +27,16 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::rc::Rc;
-use heather_kernel::term::{GlobalBinding, LocalCtx, LocalVar, Term, Type};
+use heather_kernel::subst::{GlobalPositionCollector, GlobalReindexer, ReindexConstMiss};
+use heather_kernel::term::{
+    GlobalBinding, GlobalCtx, GlobalRef, LocalCtx, LocalVar, Term, Type, Withheld,
+};
 use heather_syntax::{Decl, DeclKind, Expr, ExprKind, Item, Span, Visibility};
 
 use crate::application::{ParamMeta, has_implicit_mark, skel_of_ty};
@@ -131,6 +134,8 @@ pub(crate) struct DeferredLeafTheorem {
     pub(crate) representations: Shared<crate::Representations>,
     pub(crate) meta_programs: Shared<crate::MetaPrograms>,
     pub(crate) interfaces: Shared<crate::interfaces::Interfaces>,
+    /// O(1) snapshot of active withheld `interface fn` boundary at `world_before`.
+    pub(crate) withheld: Option<Rc<Withheld>>,
 }
 
 /// Read-only policy & environment snapshot shared across all Phase B workers.
@@ -189,23 +194,41 @@ pub(crate) enum StmtDeferOutcome {
     Failed(ElabError),
 }
 
+/// Verified side-channel outputs produced by a Phase B worker checking one
+/// deferred leaf theorem.
+pub(crate) struct LeafTheoremOk {
+    pub(crate) direct_dependencies: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
+    pub(crate) omega_reports: Vec<OmegaReport>,
+    pub(crate) info: Vec<InfoItem>,
+    pub(crate) emission_findings: Vec<EmissionFinding>,
+    pub(crate) unsealed: Vec<usize>,
+    pub(crate) glued: Vec<usize>,
+    pub(crate) import_usage: crate::import_usage::ImportUsage,
+    /// Sorted unique Ψ positions `< job.abs` referenced by the gated proof and
+    /// statement (`None` if an out-of-scope reference occurred, conservatively
+    /// disabling reuse across Ψ shifts).
+    pub(crate) proof_deps: Option<Vec<usize>>,
+}
+
+/// Verified parallel proof payload for a theorem whose only reason for
+/// `NeedsSerialFallback` was queueing `pending_derived` entries. If an earlier
+/// retried theorem mints all of those derived instances before the retry pass
+/// reaches this theorem, its already-verified proof can be reused directly.
+pub(crate) struct PendingDerivedReuse {
+    pub(crate) ok: LeafTheoremOk,
+    pub(crate) pending_derived: Vec<crate::lifetimes::PendingDerived>,
+}
+
 /// Outcome of one Phase B worker checking one deferred leaf theorem.
 pub(crate) enum LeafTheoremStatus {
-    Ok {
-        direct_dependencies: Vec<String>,
-        warnings: Vec<Warning>,
-        omega_reports: Vec<OmegaReport>,
-        info: Vec<InfoItem>,
-        emission_findings: Vec<EmissionFinding>,
-        unsealed: Vec<usize>,
-        glued: Vec<usize>,
-        import_usage: crate::import_usage::ImportUsage,
-    },
+    Ok(LeafTheoremOk),
     Failed(ElabError),
     /// The proof body hit an unfulfilled forward demand, wanted to mint a new
     /// derived instance, or lowered to extra Ψ bindings (e.g. recursion-at-top
-    /// or measure inference) — fall back to serial elaboration for exact parity.
-    NeedsSerialFallback,
+    /// or measure inference) — retry serially without discarding sibling
+    /// parallel leaf theorems.
+    NeedsSerialFallback(Option<Box<PendingDerivedReuse>>),
     /// Worker panicked while checking this theorem.
     Panicked,
 }
@@ -413,6 +436,7 @@ impl ParallelTheoremsMut<'_> {
         let representations = self.representations.clone();
         let meta_programs = self.meta_programs.clone();
         let interfaces = self.interfaces.clone();
+        let withheld = self.delta_psi.withheld.clone();
         let expected_binding = pending.binding.clone();
         let event_idx = self
             .pass
@@ -454,6 +478,7 @@ impl ParallelTheoremsMut<'_> {
             representations,
             meta_programs,
             interfaces,
+            withheld,
         })
     }
 
@@ -980,6 +1005,107 @@ fn check_worker_leaf_decl(worker: &mut Elaborator, decl: &Decl) -> R<PendingDecl
     })
 }
 
+/// Worker-local `KernelGate` wrapper that records every Ψ position `< psi_limit`
+/// referenced by any gated statement or proof body (including lifted aux lemmas)
+/// while delegating all gate calls transparently to `inner`.
+struct DepRecordingGate {
+    inner: Option<Arc<dyn gate::KernelGate>>,
+    psi_limit: usize,
+    deps: Mutex<Option<Vec<usize>>>,
+}
+
+impl DepRecordingGate {
+    fn new(inner: Option<Arc<dyn gate::KernelGate>>, psi_limit: usize) -> Self {
+        Self {
+            inner,
+            psi_limit,
+            deps: Mutex::new(Some(Vec::new())),
+        }
+    }
+
+    fn take_deps(&self) -> Option<Vec<usize>> {
+        let mut guard = self.deps.lock().unwrap();
+        let mut out = guard.take()?;
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+}
+
+impl gate::KernelGate for DepRecordingGate {
+    fn admits(&self, psi: &GlobalCtx, item: &gate::GateItem<'_>) -> bool {
+        if item.lands_in_psi {
+            let scope = psi.bindings.len();
+            let ctx_binding = (item.ctx.len() > 0
+                || !matches!(item.ctx.base, heather_kernel::term::CtxBase::Nil))
+                .then(|| GlobalBinding::Ty {
+                    ctx: item.ctx.clone(),
+                    layer: item.layer,
+                    level: item.level.clone(),
+                });
+            let mut collector = GlobalPositionCollector::new();
+            let mut ok = collector.collect_ty(scope, item.ty).is_ok()
+                && collector.collect_tm(scope, item.body).is_ok();
+            if ok && let Some(ctx_b) = ctx_binding.as_ref() {
+                ok = collector.collect_binding(scope, ctx_b).is_ok();
+            }
+            let mut guard = self.deps.lock().unwrap();
+            if ok {
+                if let Some(deps) = guard.as_mut() {
+                    deps.extend(collector.into_positions_below(self.psi_limit));
+                }
+            } else {
+                *guard = None;
+            }
+        }
+        self.inner.as_ref().is_some_and(|g| g.admits(psi, item))
+    }
+
+    fn accepted(
+        &self,
+        psi: &GlobalCtx,
+        item: &gate::GateItem<'_>,
+        unsealed: &[usize],
+        glued: &[usize],
+    ) {
+        if let Some(g) = self.inner.as_ref() {
+            g.accepted(psi, item, unsealed, glued);
+        }
+    }
+
+    fn assumption(&self, psi: &GlobalCtx, name: &str, binding: &GlobalBinding) {
+        if let Some(g) = self.inner.as_ref() {
+            g.assumption(psi, name, binding);
+        }
+    }
+
+    fn abandon(&self, psi: &GlobalCtx) {
+        if let Some(g) = self.inner.as_ref() {
+            g.abandon(psi);
+        }
+    }
+
+    fn admits_replay(&self, key: &[u8; 32]) -> bool {
+        self.inner.as_ref().is_some_and(|g| g.admits_replay(key))
+    }
+
+    fn replay_accepted(&self, key: &[u8; 32]) {
+        if let Some(g) = self.inner.as_ref() {
+            g.replay_accepted(key);
+        }
+    }
+
+    fn admits_statement(&self, psi: &GlobalCtx, binding: &GlobalBinding) -> bool {
+        self.inner.as_ref().is_some_and(|g| g.admits_statement(psi, binding))
+    }
+
+    fn statement_accepted(&self, psi: &GlobalCtx, binding: &GlobalBinding, unsealed: &[usize]) {
+        if let Some(g) = self.inner.as_ref() {
+            g.statement_accepted(psi, binding, unsealed);
+        }
+    }
+}
+
 /// Elaborate, kernel-check, and lint one deferred leaf theorem on a worker.
 fn run_one_leaf_theorem(
     frozen_world: &Rc<CommittedWorld>,
@@ -991,7 +1117,7 @@ fn run_one_leaf_theorem(
 ) -> LeafTheoremOutcome {
     let Item::Decl(decl) = item else {
         return LeafTheoremOutcome {
-            status: LeafTheoremStatus::NeedsSerialFallback,
+            status: LeafTheoremStatus::NeedsSerialFallback(None),
             omega_failure_reports: Vec::new(),
             name_lookups: None,
             thread_stats: None,
@@ -999,7 +1125,9 @@ fn run_one_leaf_theorem(
     };
 
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut worker = build_worker_elaborator(frozen_world, job, cfg, worker_gate);
+        let dep_gate = Arc::new(DepRecordingGate::new(worker_gate, job.abs as usize));
+        let gate_handle: Arc<dyn gate::KernelGate> = Arc::clone(&dep_gate) as Arc<dyn gate::KernelGate>;
+        let mut worker = build_worker_elaborator(frozen_world, job, cfg, Some(gate_handle));
         if cfg.record_name_lookups {
             names::record_name_lookups();
         }
@@ -1027,15 +1155,15 @@ fn run_one_leaf_theorem(
             std::mem::take(&mut *worker.pass.omega_failure_reports.borrow_mut());
 
         let status = if hit_demand {
-            LeafTheoremStatus::NeedsSerialFallback
+            LeafTheoremStatus::NeedsSerialFallback(None)
         } else {
             match res {
                 Ok(pending) => {
                     let same_binding = pending.aux.is_empty()
                         && pending.sealed.is_none()
                         && pending.binding == job.expected_binding;
-                    if has_pending_derived || !same_binding {
-                        LeafTheoremStatus::NeedsSerialFallback
+                    if !same_binding {
+                        LeafTheoremStatus::NeedsSerialFallback(None)
                     } else {
                         stats::timed(stats::Timer::Lint, || {
                             NameLookup(&worker).run_source_lints(item, lint_source, 0)
@@ -1068,7 +1196,7 @@ fn run_one_leaf_theorem(
                         glued.dedup();
                         let import_usage =
                             std::mem::take(&mut *worker.pass.import_usage.borrow_mut());
-                        LeafTheoremStatus::Ok {
+                        let ok = LeafTheoremOk {
                             direct_dependencies,
                             warnings,
                             omega_reports,
@@ -1077,6 +1205,19 @@ fn run_one_leaf_theorem(
                             unsealed,
                             glued,
                             import_usage,
+                            proof_deps: dep_gate.take_deps(),
+                        };
+                        if has_pending_derived {
+                            let pending_derived =
+                                std::mem::take(&mut *worker.pass.pending_derived.borrow_mut());
+                            LeafTheoremStatus::NeedsSerialFallback(Some(Box::new(
+                                PendingDerivedReuse {
+                                    ok,
+                                    pending_derived,
+                                },
+                            )))
+                        } else {
+                            LeafTheoremStatus::Ok(ok)
                         }
                     }
                 }
@@ -1093,7 +1234,7 @@ fn run_one_leaf_theorem(
                             ))
                     );
                     if refused_self_call {
-                        LeafTheoremStatus::NeedsSerialFallback
+                        LeafTheoremStatus::NeedsSerialFallback(None)
                     } else {
                         LeafTheoremStatus::Failed(e)
                     }
@@ -1179,9 +1320,9 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
     });
     let schedule_ref: &[usize] = &schedule;
     let next_idx = AtomicUsize::new(0);
-    // Any non-Ok outcome triggers a serial replay in the caller; stop claiming
-    // remaining queued jobs immediately so workers do not waste CPU on work
-    // that will be discarded.
+    // Only genuine errors/panics trigger a full serial rollback in the caller;
+    // `NeedsSerialFallback` is retried per theorem in Phase C while reusing
+    // every sibling worker's verified parallel proof.
     let abort = AtomicBool::new(false);
     let mut all_chunks: Vec<Vec<(usize, LeafTheoremOutcome)>> = Vec::with_capacity(pool_size);
 
@@ -1215,7 +1356,10 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
                         cfg,
                         worker_gate.clone(),
                     );
-                    if !matches!(outcome.status, LeafTheoremStatus::Ok { .. }) {
+                    if matches!(
+                        outcome.status,
+                        LeafTheoremStatus::Failed(_) | LeafTheoremStatus::Panicked
+                    ) {
                         abort_ref.store(true, Ordering::Relaxed);
                     }
                     local.push((i, outcome));
@@ -1249,7 +1393,10 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
                 cfg,
                 main_gate.clone(),
             );
-            if !matches!(outcome.status, LeafTheoremStatus::Ok { .. }) {
+            if matches!(
+                outcome.status,
+                LeafTheoremStatus::Failed(_) | LeafTheoremStatus::Panicked
+            ) {
                 abort.store(true, Ordering::Relaxed);
             }
             main_local.push((i, outcome));
@@ -1275,7 +1422,7 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
         .map(|o| {
             o.unwrap_or_else(|| LeafTheoremOutcome {
                 status: if aborted {
-                    LeafTheoremStatus::NeedsSerialFallback
+                    LeafTheoremStatus::NeedsSerialFallback(None)
                 } else {
                     LeafTheoremStatus::Panicked
                 },
@@ -1365,7 +1512,7 @@ pub(crate) fn commit_single_file_outcomes(
             stats::merge_worker(ts);
         }
         omega_fail_ins.push((job.omega_failure_slot, outcome.omega_failure_reports));
-        if let LeafTheoremStatus::Ok {
+        if let LeafTheoremStatus::Ok(LeafTheoremOk {
             direct_dependencies,
             warnings,
             omega_reports,
@@ -1374,7 +1521,8 @@ pub(crate) fn commit_single_file_outcomes(
             unsealed,
             glued,
             import_usage,
-        } = outcome.status
+            proof_deps: _,
+        }) = outcome.status
         {
             elab.pass.import_usage.borrow_mut().merge(&import_usage);
             prov_updates.insert(job.abs, direct_dependencies.clone());
@@ -1496,7 +1644,7 @@ pub(crate) fn commit_cyclic_outcomes(
             stats::merge_worker(ts);
         }
         omega_fail_ins.push((job.omega_failure_slot, outcome.omega_failure_reports));
-        if let LeafTheoremStatus::Ok {
+        if let LeafTheoremStatus::Ok(LeafTheoremOk {
             direct_dependencies,
             warnings,
             omega_reports,
@@ -1505,7 +1653,8 @@ pub(crate) fn commit_cyclic_outcomes(
             unsealed,
             glued,
             import_usage: _,
-        } = outcome.status
+            proof_deps: _,
+        }) = outcome.status
         {
             prov_updates.insert(job.abs, direct_dependencies.clone());
             if let Some(ev_idx) = job.event_idx {
@@ -1594,5 +1743,488 @@ pub(crate) fn commit_cyclic_outcomes(
                 );
             }
         }
+    }
+}
+
+/// One Phase B leaf theorem result that may be reused during a per-theorem
+/// serial retry pass without re-elaborating or re-checking its proof body.
+pub(crate) struct PreprovedLeaf {
+    pub(crate) job: DeferredLeafTheorem,
+    pub(crate) ok: LeafTheoremOk,
+    /// Non-empty only when the worker returned `NeedsSerialFallback(Some(_))`
+    /// (proof succeeded with identical binding, only queued `pending_derived`).
+    /// Reuse is permitted iff every entry here is already present in
+    /// `elab.traits.derived()` after reindexing through `old_to_new`.
+    pub(crate) pending_derived: Vec<crate::lifetimes::PendingDerived>,
+    pub(crate) omega_failure_reports: Vec<OmegaReport>,
+    pub(crate) name_lookups: Option<BTreeSet<String>>,
+    pub(crate) thread_stats: Option<stats::ThreadStats>,
+}
+
+/// Per-theorem serial retry coordinator used when one or more Phase B leaf
+/// theorems returned `NeedsSerialFallback` (and none failed/panicked).
+///
+/// Tracks a binding- and sealed-proof-preserving injection `old_to_new` from
+/// Phase A's `old_world.psi` into the retry pass's `self.psi`. Whenever a
+/// pre-proved Phase B leaf theorem is reached and all of its dependencies,
+/// scope/demand status, and elaborated statement match through `old_to_new`,
+/// its already-verified parallel proof is committed in O(1) without re-running
+/// the proof body. Any leaf whose dependencies or statement changed (or that
+/// actually needed serial fallback) falls through seamlessly to serial
+/// elaboration.
+pub(crate) struct RetryPlan {
+    old_world: Rc<CommittedWorld>,
+    old_item_psi: HashMap<(usize, usize), (usize, usize)>,
+    old_to_new: Vec<Option<usize>>,
+    preproved: HashMap<(usize, usize), PreprovedLeaf>,
+}
+
+impl RetryPlan {
+    pub(crate) fn new(
+        old_world: Rc<CommittedWorld>,
+        old_item_psi: HashMap<(usize, usize), (usize, usize)>,
+        base_psi_len: usize,
+        jobs: Vec<DeferredLeafTheorem>,
+        outcomes: Vec<LeafTheoremOutcome>,
+    ) -> Self {
+        let old_psi_len = old_world.psi.bindings.len();
+        let old_to_new: Vec<Option<usize>> = (0..old_psi_len)
+            .map(|p| (p < base_psi_len).then_some(p))
+            .collect();
+        let mut preproved = HashMap::new();
+        for (job, outcome) in jobs.into_iter().zip(outcomes) {
+            let key = (job.mod_idx, job.item_idx);
+            match outcome.status {
+                LeafTheoremStatus::Ok(ok) => {
+                    preproved.insert(
+                        key,
+                        PreprovedLeaf {
+                            job,
+                            ok,
+                            pending_derived: Vec::new(),
+                            omega_failure_reports: outcome.omega_failure_reports,
+                            name_lookups: outcome.name_lookups,
+                            thread_stats: outcome.thread_stats,
+                        },
+                    );
+                }
+                LeafTheoremStatus::NeedsSerialFallback(Some(reuse)) => {
+                    preproved.insert(
+                        key,
+                        PreprovedLeaf {
+                            job,
+                            ok: reuse.ok,
+                            pending_derived: reuse.pending_derived,
+                            omega_failure_reports: outcome.omega_failure_reports,
+                            name_lookups: outcome.name_lookups,
+                            thread_stats: outcome.thread_stats,
+                        },
+                    );
+                }
+                LeafTheoremStatus::NeedsSerialFallback(None)
+                | LeafTheoremStatus::Failed(_)
+                | LeafTheoremStatus::Panicked => {}
+            }
+        }
+        Self {
+            old_world,
+            old_item_psi,
+            old_to_new,
+            preproved,
+        }
+    }
+
+    pub(crate) fn has_preproved(&self, mod_idx: usize, rep: usize) -> bool {
+        self.preproved.contains_key(&(mod_idx, rep))
+    }
+
+    fn reindex_binding(
+        &self,
+        old_scope: usize,
+        new_scope: usize,
+        b: &GlobalBinding,
+    ) -> Option<GlobalBinding> {
+        let mut reindexer = GlobalReindexer::new();
+        let old_to_new = &self.old_to_new;
+        let map_const = |a: u32| -> Option<u32> {
+            let new_p = (*old_to_new.get(a as usize)?)?;
+            u32::try_from(new_p).ok()
+        };
+        match reindexer.try_reindex_binding(b, &mut |a| map_const(a)) {
+            Ok(out) => Some(out),
+            Err(ReindexConstMiss::NoCounterpart) => None,
+            Err(ReindexConstMiss::FreeVar) => b.reindex_global(&mut |r| match r {
+                GlobalRef::Var(i) => {
+                    let old_a = old_scope.checked_sub(1)?.checked_sub(i as usize)?;
+                    let new_a = (*old_to_new.get(old_a)?)?;
+                    u32::try_from(new_scope.checked_sub(1)?.checked_sub(new_a)?)
+                        .ok()
+                        .map(GlobalRef::Var)
+                }
+                GlobalRef::Const(a) => map_const(a).map(GlobalRef::Const),
+            }),
+        }
+    }
+
+    fn reindex_ty(&self, old_scope: usize, new_scope: usize, t: &Type) -> Option<Type> {
+        let mut reindexer = GlobalReindexer::new();
+        let old_to_new = &self.old_to_new;
+        let map_const = |a: u32| -> Option<u32> {
+            let new_p = (*old_to_new.get(a as usize)?)?;
+            u32::try_from(new_p).ok()
+        };
+        match reindexer.try_reindex_ty(t, &mut |a| map_const(a)) {
+            Ok(out) => Some(out),
+            Err(ReindexConstMiss::NoCounterpart) => None,
+            Err(ReindexConstMiss::FreeVar) => t.reindex_global(&mut |r| match r {
+                GlobalRef::Var(i) => {
+                    let old_a = old_scope.checked_sub(1)?.checked_sub(i as usize)?;
+                    let new_a = (*old_to_new.get(old_a)?)?;
+                    u32::try_from(new_scope.checked_sub(1)?.checked_sub(new_a)?)
+                        .ok()
+                        .map(GlobalRef::Var)
+                }
+                GlobalRef::Const(a) => map_const(a).map(GlobalRef::Const),
+            }),
+        }
+    }
+
+    fn reindex_tm_rc(
+        &self,
+        old_scope: usize,
+        new_scope: usize,
+        t: &Rc<Term>,
+    ) -> Option<Rc<Term>> {
+        let mut reindexer = GlobalReindexer::new();
+        let old_to_new = &self.old_to_new;
+        let map_const = |a: u32| -> Option<u32> {
+            let new_p = (*old_to_new.get(a as usize)?)?;
+            u32::try_from(new_p).ok()
+        };
+        match reindexer.try_reindex_tm_rc(t, &mut |a| map_const(a)) {
+            Ok(out) => Some(out),
+            Err(ReindexConstMiss::NoCounterpart) => None,
+            Err(ReindexConstMiss::FreeVar) => t
+                .reindex_global(&mut |r| match r {
+                    GlobalRef::Var(i) => {
+                        let old_a = old_scope.checked_sub(1)?.checked_sub(i as usize)?;
+                        let new_a = (*old_to_new.get(old_a)?)?;
+                        u32::try_from(new_scope.checked_sub(1)?.checked_sub(new_a)?)
+                            .ok()
+                            .map(GlobalRef::Var)
+                    }
+                    GlobalRef::Const(a) => map_const(a).map(GlobalRef::Const),
+                })
+                .map(Rc::new),
+        }
+    }
+
+    fn bindings_match(&self, elab: &Elaborator, old_p: usize, new_p: usize) -> bool {
+        let Some(old_b) = self.old_world.psi.bindings.get(old_p) else {
+            return false;
+        };
+        let Some(new_b) = elab.psi.bindings.get(new_p) else {
+            return false;
+        };
+        let Some(moved_b) = self.reindex_binding(old_p, new_p, old_b) else {
+            return false;
+        };
+        if moved_b != *new_b {
+            return false;
+        }
+        match (
+            self.old_world.psi.sealed_kept(old_p),
+            elab.psi.sealed_kept(new_p),
+        ) {
+            (None, None) => true,
+            (Some(old_s), Some(new_s)) => self
+                .reindex_tm_rc(old_p, new_p, old_s.term())
+                .is_some_and(|moved| moved == *new_s.term()),
+            _ => false,
+        }
+    }
+
+    fn record_range_match(
+        &mut self,
+        elab: &Elaborator,
+        old_start: usize,
+        old_end: usize,
+        new_start: usize,
+        new_end: usize,
+    ) {
+        let old_len = old_end.saturating_sub(old_start);
+        let new_len = new_end.saturating_sub(new_start);
+        if old_len == 0 {
+            return;
+        }
+        if new_len < old_len {
+            // An interleaved item may emit fewer bindings in the retry pass
+            // when a `#derived` instance it minted in Phase A was already
+            // minted earlier by a retried fallback theorem. Match any leading
+            // bindings in place and redirect trailing anonymous `#derived`
+            // bindings to their already-minted counterpart in `elab.traits`.
+            for k in 0..new_len {
+                let old_p = old_start + k;
+                let new_p = new_start + k;
+                if self.bindings_match(elab, old_p, new_p) {
+                    self.old_to_new[old_p] = Some(new_p);
+                }
+            }
+            for old_p in (old_start + new_len)..old_end {
+                if self.old_world.names.global_name_at(old_p as u32).is_none() {
+                    if let Some(d) = elab
+                        .traits
+                        .derived()
+                        .iter()
+                        .find(|d| self.bindings_match(elab, old_p, d.abs as usize))
+                    {
+                        self.old_to_new[old_p] = Some(d.abs as usize);
+                    }
+                }
+            }
+            return;
+        }
+        if old_len == 1 && new_len > 1 {
+            // Common fallback case: a leaf theorem committed its exact binding
+            // at `new_start` followed by `#derived` bindings, OR committed aux
+            // helpers before itself. Match by binding identity (and name when
+            // scanning past `new_start`).
+            if self.bindings_match(elab, old_start, new_start) {
+                self.old_to_new[old_start] = Some(new_start);
+                return;
+            }
+            let old_name = self.old_world.names.global_name_at(old_start as u32);
+            if let Some(old_name) = old_name {
+                for new_p in (new_start + 1)..new_end {
+                    if elab.names.global_name_at(new_p as u32) == Some(old_name)
+                        && self.bindings_match(elab, old_start, new_p)
+                    {
+                        self.old_to_new[old_start] = Some(new_p);
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+        for k in 0..old_len {
+            let old_p = old_start + k;
+            let new_p = new_start + k;
+            if self.bindings_match(elab, old_p, new_p) {
+                self.old_to_new[old_p] = Some(new_p);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Record the Ψ range `[new_start, new_end)` just committed by item
+    /// `(mod_idx, rep)` during the retry pass, updating `old_to_new` for every
+    /// binding whose reindexed Phase A counterpart matches identically.
+    pub(crate) fn record_item_committed(
+        &mut self,
+        elab: &Elaborator,
+        mod_idx: usize,
+        rep: usize,
+        new_start: usize,
+        new_end: usize,
+    ) {
+        let Some(&(old_start, old_end)) = self.old_item_psi.get(&(mod_idx, rep)) else {
+            return;
+        };
+        self.record_range_match(elab, old_start, old_end, new_start, new_end);
+    }
+
+    /// Attempt to commit a pre-proved Phase B leaf theorem at `(mod_idx, rep)`
+    /// in O(1) without re-elaborating or re-checking its proof body.
+    ///
+    /// Returns `Some((warnings, mapped_unsealed, mapped_glued))` on reuse, or
+    /// `None` if any precondition fails (caller falls through to serial
+    /// elaboration for exact parity).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_commit_preproved_leaf(
+        &mut self,
+        elab: &mut Elaborator,
+        mod_idx: usize,
+        rep: usize,
+        item: &Item,
+        decl: &Decl,
+        demand_ctx: &DemandContext,
+    ) -> Option<(Vec<Warning>, Vec<usize>, Vec<usize>)> {
+        // Keep the entry in `self.preproved` if `scope` or `demand_statuses` do
+        // not match yet: an item whose statement triggers a forward demand will
+        // suspend, elaborate its dependencies, and retry this loop with the
+        // exact matching `demand_statuses`!
+        let job_abs = {
+            let preproved = self.preproved.get(&(mod_idx, rep))?;
+            if elab.names.scope() != &preproved.job.scope {
+                return None;
+            }
+            if demand_ctx.statuses_snapshot() != preproved.job.demand_statuses {
+                return None;
+            }
+            if preproved.ok.proof_deps.is_none() {
+                return None;
+            }
+            if !preproved.pending_derived.is_empty()
+                && (!preproved.ok.unsealed.is_empty() || !preproved.ok.glued.is_empty())
+            {
+                return None;
+            }
+            preproved.job.abs as usize
+        };
+
+        // Materialize any on-demand induction principles (`f::induct`) that
+        // landed before `job.abs` in Phase A, and map them into `old_to_new`.
+        let psi_before_principles = elab.psi.bindings.len();
+        DeclarationsMut(elab).demand_principles(decl);
+        let psi_after_principles = elab.psi.bindings.len();
+        if psi_after_principles > psi_before_principles
+            && let Some(&(old_start, _)) = self.old_item_psi.get(&(mod_idx, rep))
+        {
+            self.record_range_match(
+                elab,
+                old_start,
+                job_abs,
+                psi_before_principles,
+                psi_after_principles,
+            );
+        }
+
+        let preproved = self.preproved.remove(&(mod_idx, rep))?;
+        let proof_deps = preproved.ok.proof_deps.as_ref()?;
+
+        // Soundness check: every Ψ position referenced by the verified proof
+        // (and every opened/glued dependency) must have an identical reindexed
+        // counterpart in `elab.psi` with the same withheld interface arity.
+        let check_pos = |p: usize| -> Option<usize> {
+            let new_p = (*self.old_to_new.get(p)?)?;
+            let old_arity = preproved.job.withheld.as_ref().and_then(|w| w.arity(p));
+            let new_arity = elab.delta_psi.withheld.as_ref().and_then(|w| w.arity(new_p));
+            if old_arity != new_arity {
+                return None;
+            }
+            Some(new_p)
+        };
+        for &p in proof_deps {
+            check_pos(p)?;
+        }
+        let mut mapped_unsealed = Vec::with_capacity(preproved.ok.unsealed.len());
+        for &p in &preproved.ok.unsealed {
+            mapped_unsealed.push(check_pos(p)?);
+        }
+        let mut mapped_glued = Vec::with_capacity(preproved.ok.glued.len());
+        for &p in &preproved.ok.glued {
+            mapped_glued.push(check_pos(p)?);
+        }
+
+        let cur_abs = elab.psi.bindings.len();
+        if !preproved.pending_derived.is_empty() {
+            for (goal, _lvl, prefer, _open) in &preproved.pending_derived {
+                let moved_goal = self.reindex_ty(preproved.job.abs as usize, cur_abs, goal)?;
+                let already_minted = elab
+                    .traits
+                    .derived()
+                    .iter()
+                    .any(|d| d.head.as_deref() == prefer.as_deref() && d.ty == moved_goal);
+                if !already_minted {
+                    return None;
+                }
+            }
+        }
+
+        // Re-check only the cheap statement in the current world to confirm
+        // that `pending.binding` equals the reindexed Phase A statement
+        // identically (catching any case where a newly minted `#derived` would
+        // change the statement's syntactic spelling).
+        let prev_vis = elab.pass.decl_visibility.replace(item.visibility());
+        let owner = decl.name.rsplit_once("::").map(|(o, _)| o.to_string());
+        let stmt_warn_mark = elab.pass.warnings.borrow().len();
+        let stmt_j_mark = elab.pass.j_rewrite_plans.borrow().len();
+        let stmt_omega_mark = elab.pass.omega_reports.borrow().len();
+        let stmt_omega_fail_mark = elab.pass.omega_failure_reports.borrow().len();
+        let stmt_import_mark = elab.pass.import_usage.borrow().len();
+
+        let stmt_res = elab.scoped(
+            |s| &mut s.member_owner,
+            owner,
+            |me| ParallelTheoremsMut(me).check_leaf_theorem_stmt(decl),
+        );
+
+        elab.pass.warnings.borrow_mut().truncate(stmt_warn_mark);
+        elab.pass.j_rewrite_plans.borrow_mut().truncate(stmt_j_mark);
+        elab.pass.omega_reports.borrow_mut().truncate(stmt_omega_mark);
+        elab.pass
+            .omega_failure_reports
+            .borrow_mut()
+            .truncate(stmt_omega_fail_mark);
+        elab.pass.pending_derived.borrow_mut().clear();
+        elab.pass.import_usage.borrow_mut().truncate(stmt_import_mark);
+        elab.pass.decl_visibility.set(prev_vis);
+
+        let (mut pending, stmt_unsealed, stmt_glued) = match stmt_res {
+            Ok(Some(triple)) => triple,
+            Ok(None) => return None,
+            Err(_) => {
+                let _ = demand_ctx.take_pending();
+                return None;
+            }
+        };
+
+        let new_abs = elab.psi.bindings.len();
+        let expected_moved = self.reindex_binding(
+            preproved.job.abs as usize,
+            new_abs,
+            &preproved.job.expected_binding,
+        )?;
+        if pending.binding != expected_moved {
+            return None;
+        }
+
+        // Commit the reused leaf theorem at its canonical Ψ position and merge
+        // all side-channel outputs in exact canonical order.
+        let LeafTheoremOk {
+            direct_dependencies,
+            warnings,
+            omega_reports,
+            info,
+            emission_findings,
+            unsealed: _,
+            glued: _,
+            import_usage,
+            proof_deps: _,
+        } = preproved.ok;
+        pending.direct_dependencies = direct_dependencies;
+        DeclarationsMut(elab).commit_decl(pending);
+        if let Some(slot) = self.old_to_new.get_mut(preproved.job.abs as usize) {
+            *slot = Some(new_abs);
+        }
+
+        if let Some(lookups) = preproved.name_lookups.as_ref() {
+            names::merge_name_lookups(lookups);
+        }
+        if let Some(ts) = preproved.thread_stats {
+            stats::merge_worker(ts);
+        }
+        elab.pass.import_usage.borrow_mut().merge(&import_usage);
+        elab.pass.omega_reports.borrow_mut().extend(omega_reports);
+        elab.pass
+            .omega_failure_reports
+            .borrow_mut()
+            .extend(preproved.omega_failure_reports);
+        if let Some(info_sink) = elab.policy.info.as_ref() {
+            info_sink.borrow_mut().extend(info);
+        }
+        if let Some(em_sink) = elab.policy.emission_findings.as_ref() {
+            em_sink.borrow_mut().extend(emission_findings);
+        }
+
+        mapped_unsealed.extend(stmt_unsealed);
+        mapped_unsealed.sort_unstable();
+        mapped_unsealed.dedup();
+        mapped_glued.extend(stmt_glued);
+        mapped_glued.sort_unstable();
+        mapped_glued.dedup();
+
+        Some((warnings, mapped_unsealed, mapped_glued))
     }
 }
