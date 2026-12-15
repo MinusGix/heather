@@ -1,8 +1,8 @@
 // Generic reflected `SpecTotal` automation (spec_closed.hthr, owned_spec.hthr):
 // proves `SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds))` for any
 // measured `owned fn` program whose loops decrease a `u64` counter (`RDown`,
-// `RUp`, `RUpLen`), whose call graph is a DAG, and whose sequence accesses are
-// guarded by `idx < seq.len_u64()`.
+// `RUp`, `RUpLen`), whose calls to other functions form a DAG, and
+// whose sequence accesses are guarded by `idx < seq.len_u64()`.
 //
 // Soundness is proved once here by structural induction on `(Body, Owes)`
 // against `spec_tys(ds)` / `spec_strs(ds)` / `spec_dflt(ds)`; each program
@@ -1019,8 +1019,18 @@ fn step_write(ae: AEnv, p: Place, v: Var) → Option<AEnv> {
     }
 }
 
-// Compute the abstract state after statement `s` (and verify call/shape preconditions).
-fn step_stmt(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, my_rk: RankKind, ae: AEnv, s: Stmt) → Option<AEnv> {
+// A recursive call consumes the same measure as a tail jump. Calls
+// to other functions must still cross a strict tier boundary.
+fn call_decreases(ae: AEnv, ranks: List<RankKind>, me, g: Nat, args: List<Var>) → Bool {
+    let rk = sa_rank_at(ranks, me);
+    match g.same(me) {
+        True => check_jump_dec(ae, rk, args),
+        False => Succ((sa_rank_at(ranks, g)).tier()).leb(rk.tier()),
+    }
+}
+
+// Compute the abstract state after statement `s` and verify call and shape preconditions.
+fn step_stmt(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, me: Nat, ae: AEnv, s: Stmt) → Option<AEnv> {
     match s {
         Op(op, a, b) => match aenv_shape(ae, a) {
             None => None,
@@ -1098,7 +1108,7 @@ fn step_stmt(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, my_rk: R
                 let callee = funcs_at(fs, g);
                 let rc = callee.sig.ret_codes();
                 match vars_match_shapes(ae, args, param_shapes(callee.sig.params)) &&
-                    Succ((sa_rank_at(ranks, g)).tier()).leb(my_rk.tier()) &&
+                    call_decreases(ae, ranks, me, g, args) &&
                     n.leb(rc.len()) {
                     False => None,
                     True => Some(aenv_push_shapes(ae, rc.take(n))),
@@ -1123,16 +1133,16 @@ fn Body::yields(self b: Body) → Bool {
 
 // Walk a body to infer the shape list of its first reachable `Yield` leaf
 // (if any). Used as an untrusted hint for `check_body` at `Join` nodes.
-fn infer_yield_shapes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, my_rk: RankKind, ae: AEnv, b: Body) → Option<List<Shape>> {
+fn infer_yield_shapes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, me: Nat, ae: AEnv, b: Body) → Option<List<Shape>> {
     match b {
         Ret(_) => None,
         Jump(_) => None,
         Yield(os) => vars_shapes(ae, os),
-        Do(s, rest) => step_stmt(ds, fs, ranks, my_rk, ae, s).and_then(λ ae2 => infer_yield_shapes(ds, fs, ranks, my_rk, ae2, rest)),
-        Join(_, yes, no, rest) => match infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) {
-            Some(ysh) => infer_yield_shapes(ds, fs, ranks, my_rk, aenv_push_shapes(ae, ysh), rest),
-            None => match infer_yield_shapes(ds, fs, ranks, my_rk, ae, no) {
-                Some(nsh) => infer_yield_shapes(ds, fs, ranks, my_rk, aenv_push_shapes(ae, nsh), rest),
+        Do(s, rest) => step_stmt(ds, fs, ranks, me, ae, s).and_then(λ ae2 => infer_yield_shapes(ds, fs, ranks, me, ae2, rest)),
+        Join(_, yes, no, rest) => match infer_yield_shapes(ds, fs, ranks, me, ae, yes) {
+            Some(ysh) => infer_yield_shapes(ds, fs, ranks, me, aenv_push_shapes(ae, ysh), rest),
+            None => match infer_yield_shapes(ds, fs, ranks, me, ae, no) {
+                Some(nsh) => infer_yield_shapes(ds, fs, ranks, me, aenv_push_shapes(ae, nsh), rest),
                 None => None,
             },
         },
@@ -1155,7 +1165,7 @@ fn check_body(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, me: Nat
             ODo(here, dr) => {
                 let ct: Option<Pair<Nat, List<Var>>> = match s { Call(g, args, _) => Some(Pair(g, args)), _ => None };
                 check_residuals(fs, ranks, me, my_rk, ae, ct, here) &&
-                match step_stmt(ds, fs, ranks, my_rk, ae, s) {
+                match step_stmt(ds, fs, ranks, me, ae, s) {
                     None => False,
                     Some(ae2) => check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae2, rest, dr),
                 }
@@ -1167,7 +1177,7 @@ fn check_body(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, me: Nat
                 let fy = aenv_test_fact(ae, t, True);
                 let fn0 = aenv_test_fact(ae, t, False);
                 match yes.exits() || no.exits() {
-                    False => match infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) {
+                    False => match infer_yield_shapes(ds, fs, ranks, me, ae, yes) {
                         None => False,
                         Some(ysh) =>
                             check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
@@ -1180,9 +1190,9 @@ fn check_body(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, me: Nat
                         let yy = yes.yields();
                         let ny = no.yields();
                         let ysh: List<Shape> = match yy {
-                            True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
+                            True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
                             False => match ny {
-                                True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil),
+                                True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil),
                                 False => Nil,
                             },
                         };
@@ -1344,35 +1354,44 @@ fn infer_loop_rk_go(ae: AEnv, tier: Nat, b: Body) → Option<RankKind> {
     }
 }
 
-fn sa_has_jump(b: Body) → Bool {
+fn sa_recurs(me: Nat, b: Body) → Bool {
     match b {
         Ret(_) => False,
         Yield(_) => False,
         Jump(_) => True,
-        Do(_, rest) => sa_has_jump(rest),
-        Join(_, y, n, r) => sa_has_jump(y) || sa_has_jump(n) || sa_has_jump(r),
+        Do(s, rest) => match s { Call(g, _, _) => g.same(me) || sa_recurs(me, rest), _ => sa_recurs(me, rest) },
+        Join(_, y, n, r) => sa_recurs(me, y) || sa_recurs(me, n) || sa_recurs(me, r),
     }
 }
 
-fn infer_ranks_from(fs: List<Func>, tiers: List<Nat>) → List<RankKind> {
+// Self calls affect the local measure but do not raise the tier of the
+// function in every round of the call graph iteration.
+fn other_calls(fs: List<Func>, me: Nat) → List<List<Nat>> {
+    match fs {
+        Nil => Nil,
+        Cons(f, rest) => Cons(body_calls(f.body).filter(λ g => !g.same(me)), other_calls(rest, me + 1)),
+    }
+}
+
+fn infer_ranks_from(fs: List<Func>, tiers: List<Nat>, me: Nat) → List<RankKind> {
     match fs {
         Nil => Nil,
         Cons(f, rest) => {
             let t = tiers.nth(0).unwrap_or(0);
-            let rk: RankKind = match sa_has_jump(f.body) {
+            let rk: RankKind = match sa_recurs(me, f.body) {
                 False => RConst(t),
                 True => (infer_loop_rk_go(aenv_start(f.sig.params), t, f.body)).unwrap_or(RConst(t)),
             };
-            Cons(rk, infer_ranks_from(rest, tiers.drop(1)))
+            Cons(rk, infer_ranks_from(rest, tiers.drop(1), me + 1))
         },
     }
 }
 
 fn auto_infer_ranks(fs: List<Func>) → List<RankKind> {
-    let calls = fs.map(λ (f: Func) => body_calls(f.body));
+    let calls = other_calls(fs, 0);
     let init = fs.map(λ (_: Func) => 0);
     let tiers = tiers_rounds(fs.len(), calls, init);
-    infer_ranks_from(fs, tiers)
+    infer_ranks_from(fs, tiers, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -2713,15 +2732,15 @@ theorem dyn_words_bv64(tys: Nat → Type, x, y: BitVec(64), op: Prim):
     refl
 }
 
-theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, my_rk: RankKind,
+theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, me: Nat,
     w: Callees(spec_tys(ds)), good: Good(spec_tys(ds), spec_strs(ds), funcs_at(fs), w),
     ae: AEnv, e: Env(spec_tys(ds)), orig: List<Dyn(spec_tys(ds))>, uo: Bool,
-    ok: EnvOk(ds, ae, e, orig, uo), s: Stmt, ae2: AEnv, hs: step_stmt(ds, fs, ranks, my_rk, ae, s) = Some(ae2)):
+    ok: EnvOk(ds, ae, e, orig, uo), s: Stmt, ae2: AEnv, hs: step_stmt(ds, fs, ranks, me, ae, s) = Some(ae2)):
     EnvOk(ds, ae2, s.eval(Env(spec_tys(ds)), spec_tys(ds), spec_strs(ds), w, e, λ x => x), orig, uo)
 {
     let tys = spec_tys(ds);
     let strs = spec_strs(ds);
-    match s as λ s2 => step_stmt(ds, fs, ranks, my_rk, ae, s2) = Some(ae2) →
+    match s as λ s2 => step_stmt(ds, fs, ranks, me, ae, s2) = Some(ae2) →
         EnvOk(ds, ae2, s2.eval(Env(tys), tys, strs, w, e, λ x => x), orig, uo) {
         Op(op, a, b) => λ h => {
             let res = Dyn::words<Dyn(tys)>(tys, Env::get(tys, e, a), Env::get(tys, e, b), λ wd x y => Dyn(SWord(wd), Width::op(wd, op, x, y)));
@@ -3234,7 +3253,7 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
                 True => {
                     let callee = funcs_at(fs, g);
                     let rc = callee.sig.ret_codes();
-                    match vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && Succ((sa_rank_at(ranks, g)).tier()).leb(my_rk.tier()) && n.leb(rc.len()) {
+                    match vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && call_decreases(ae, ranks, me, g, args) && n.leb(rc.len()) {
                         False => None,
                         True => Some(aenv_push_shapes(ae, rc.take(n))),
                     }
@@ -3244,7 +3263,7 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
             True => λ h1 => {
                 let callee = funcs_at(fs, g);
                 let rc = callee.sig.ret_codes();
-                match hchk: (vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && Succ((sa_rank_at(ranks, g)).tier()).leb(my_rk.tier()) && n.leb(rc.len())) as λ bc =>
+                match hchk: (vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && call_decreases(ae, ranks, me, g, args) && n.leb(rc.len())) as λ bc =>
                     (match bc { False => None, True => Some(aenv_push_shapes(ae, rc.take(n))) }) = Some(ae2) →
                     EnvOk(ds, ae2, Env::push_all(tys, e, Dyn::take_n(tys, w(g, args.map(λ x => Env::get(tys, e, x))), n)), orig, uo) {
                     False => λ no => absurd(no),
@@ -3945,13 +3964,13 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
         Do(s, rest) => λ ow yld_sh ae e ok hsh hcb R Q ret yld hret hyld => match ow as λ o2 =>
             check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae, Do(s, rest), o2) = True →
             Q(s.eval(R, tys, strs, w, e, λ e2 => rest.mean(R, tys, strs, w, me, e2, ret, yld))) {
-            ODo(_, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, my_rk, ae, s) as λ ost =>
+            ODo(_, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, me, ae, s) as λ ost =>
                 (match ost { None => False, Some(ae2) => check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae2, rest, dr) }) = True →
                 Q(s.eval(R, tys, strs, w, e, λ e2 => rest.mean(R, tys, strs, w, me, e2, ret, yld))) {
                 None => λ no => absurd(no),
                 Some(ae2) => λ h2 => {
                     let e2 = s.eval(Env(tys), tys, strs, w, e, λ x => x);
-                    have ok2 = step_stmt_ok(ds, fs, ranks, my_rk, w, good, ae, e, orig, False, ok, s, ae2, hst);
+                    have ok2 = step_stmt_ok(ds, fs, ranks, me, w, good, ae, e, orig, False, ok, s, ae2, hst);
                     have ih = check_body_mean(ds, fs, ranks, me, w, good, orig, rest, dr, yld_sh, ae2, e2, ok2, sc_r(hsh), h2, R, Q, ret, yld, hret, hyld);
                     j(sym(s.eval_is(R, tys, strs, w, e, λ x => rest.mean(R, tys, strs, w, me, x, ret, yld))), λ x _ => Q(x), ih)
                 },
@@ -3976,7 +3995,7 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                         j(sym(or_true_r(yes.exits())), λ b _ => (b || rest.exits()) = True, refl));
                 match hex: (yes.exits() || no.exits()) as λ ex =>
                     (match ex {
-                        False => match infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) {
+                        False => match infer_yield_shapes(ds, fs, ranks, me, ae, yes) {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
                                 check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fn0), no, dn) &&
@@ -3987,8 +4006,8 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                             let ae_n = aenv_add_both_facts(ae, fn0);
                             let yy = yes.yields();
                             let ny = no.yields();
-                            let ysh: List<Shape> = match yy { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
-                                False => match ny { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil), False => Nil } };
+                            let ysh: List<Shape> = match yy { True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
+                                False => match ny { True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil), False => Nil } };
                             let ok_y = check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_y, yes, dy);
                             let ok_n = check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_n, no, dn);
                             let ok_r: Bool = match yy {
@@ -4005,7 +4024,7 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                         True => convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, ret, λ xs => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, xs), ret, yld)),
                             no.mean(R, tys, strs, w, me, e, ret, λ xs => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, xs), ret, yld))),
                     }) {
-                    False => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
+                    False => match hinf: infer_yield_shapes(ds, fs, ranks, me, ae, yes) as λ oinf =>
                         (match oinf {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
@@ -4042,8 +4061,8 @@ theorem check_body_mean(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                     True => λ h2 => {
                         let ae_y = aenv_add_both_facts(ae, fy);
                         let ae_n = aenv_add_both_facts(ae, fn0);
-                        let ysh: List<Shape> = match yes.yields() { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
-                            False => match no.yields() { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil), False => Nil } };
+                        let ysh: List<Shape> = match yes.yields() { True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
+                            False => match no.yields() { True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil), False => Nil } };
                         have hc_y: (check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_y, yes, dy) = True) = sc_l(h2);
                         have hc_n: (check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_n, no, dn) = True) = sc_l(sc_r(h2));
                         have hc_r = sc_r(sc_r(h2));
@@ -4123,20 +4142,20 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
     hok: (g2: Nat) → (a2: List<Dyn(spec_tys(ds))>) → Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), g2, a2) →
         sa_rank(spec_tys(ds), spec_strs(ds), ranks, g2, a2) < sa_rank(spec_tys(ds), spec_strs(ds), ranks, me, orig) → ok_fn(g2, a2) = True,
     ae: AEnv, e: Env(spec_tys(ds)), ok: EnvOk(ds, ae, e, orig, False), s: Stmt, ae2: AEnv,
-    hs: step_stmt(ds, fs, ranks, sa_rank_at(ranks, me), ae, s) = Some(ae2)):
+    hs: step_stmt(ds, fs, ranks, me, ae, s) = Some(ae2)):
     s.calls_ok(spec_tys(ds), e, ok_fn) = True
 {
     let tys = spec_tys(ds);
     let strs = spec_strs(ds);
     let my_rk = sa_rank_at(ranks, me);
-    match s as λ s2 => step_stmt(ds, fs, ranks, my_rk, ae, s2) = Some(ae2) → s2.calls_ok(tys, e, ok_fn) = True {
+    match s as λ s2 => step_stmt(ds, fs, ranks, me, ae, s2) = Some(ae2) → s2.calls_ok(tys, e, ok_fn) = True {
         Call(g, args, n) => match hg: Succ(g).leb(fs.len()) as λ bg =>
             (match bg {
                 False => None,
                 True => {
                     let callee = funcs_at(fs, g);
                     let rc = callee.sig.ret_codes();
-                    match vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && Succ((sa_rank_at(ranks, g)).tier()).leb(my_rk.tier()) && n.leb(rc.len()) {
+                    match vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && call_decreases(ae, ranks, me, g, args) && n.leb(rc.len()) {
                         False => None,
                         True => Some(aenv_push_shapes(ae, rc.take(n))),
                     }
@@ -4146,7 +4165,7 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
             True => λ h1 => {
                 let callee = funcs_at(fs, g);
                 let rc = callee.sig.ret_codes();
-                match hchk: (vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && Succ((sa_rank_at(ranks, g)).tier()).leb(my_rk.tier()) && n.leb(rc.len())) as λ bc =>
+                match hchk: (vars_match_shapes(ae, args, param_shapes(callee.sig.params)) && call_decreases(ae, ranks, me, g, args) && n.leb(rc.len())) as λ bc =>
                     (match bc { False => None, True => Some(aenv_push_shapes(ae, rc.take(n))) }) = Some(ae2) →
                     ok_fn(g, args.map(λ x => Env::get(tys, e, x))) = True {
                     False => λ no => absurd(no),
@@ -4156,8 +4175,17 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
                             trans(coded_params_eq(tys, avs, callee.sig.params),
                                 vars_match_shapes_sound(ds, ae, e, orig, False, ok, args, param_shapes(callee.sig.params), sc_l(sc_l(hchk))));
                         have hsm: Small(tys, strs, avs) = sm_map_get(tys, strs, e, ok.small, args);
-                        have htier: ((sa_rank_at(ranks, g)).tier() < my_rk.tier()) = { have hb = sc_r(sc_l(hchk)); omega(hb) };
-                        have hlt = sa_rank_lt_tier(tys, strs, ranks, me, g, orig, avs, hsm_orig, hsm, htier);
+                        have hlt: (sa_rank(tys, strs, ranks, g, avs) < sa_rank(tys, strs, ranks, me, orig)) =
+                            (match eq: g.same(me) as λ b =>
+                                (match b {
+                                    True => check_jump_dec(ae, my_rk, args),
+                                    False => Succ((sa_rank_at(ranks, g)).tier()).leb(my_rk.tier()),
+                                }) = True → sa_rank(tys, strs, ranks, g, avs) < sa_rank(tys, strs, ranks, me, orig) {
+                                True => λ jump =>
+                                    rewrite(g.same_sound(me, eq), check_jump_dec_sound(ds, ae, e, orig, False, ok, my_rk, args, jump)),
+                                False => λ hb => sa_rank_lt_tier(tys, strs, ranks, me, g, orig, avs, hsm_orig, hsm,
+                                    Succ((sa_rank_at(ranks, g)).tier()).leb_sound(my_rk.tier(), Bool::is_true_of_eq(hb))),
+                            })(sc_r(sc_l(hchk)));
                         hok(g, avs, ⟨hcod, hsm⟩, hlt)
                     },
                 }(h1)
@@ -4216,13 +4244,13 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
         Do(s, rest) => λ ow yld_sh ae e ok hsh hcb yk hyk => match ow as λ o2 =>
             check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae, Do(s, rest), o2) = True →
             (s.calls_ok(tys, e, ok_fn) && rest.walk(tys, strs, w, me, s.eval(Env(tys), tys, strs, w, e, λ x => x), ok_fn, yk)) = True {
-            ODo(_, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, my_rk, ae, s) as λ ost =>
+            ODo(_, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, me, ae, s) as λ ost =>
                 (match ost { None => False, Some(ae2) => check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae2, rest, dr) }) = True →
                 (s.calls_ok(tys, e, ok_fn) && rest.walk(tys, strs, w, me, s.eval(Env(tys), tys, strs, w, e, λ x => x), ok_fn, yk)) = True {
                 None => λ no => absurd(no),
                 Some(ae2) => λ h2 => {
                     let e2 = s.eval(Env(tys), tys, strs, w, e, λ x => x);
-                    have ok2 = step_stmt_ok(ds, fs, ranks, my_rk, w, good, ae, e, orig, False, ok, s, ae2, hst);
+                    have ok2 = step_stmt_ok(ds, fs, ranks, me, w, good, ae, e, orig, False, ok, s, ae2, hst);
                     have hc = step_stmt_calls_ok(ds, fs, ranks, me, orig, hsm_orig, ok_fn, hok, ae, e, ok, s, ae2, hst);
                     sw_and_i(s.calls_ok(tys, e, ok_fn), rest.walk(tys, strs, w, me, e2, ok_fn, yk), hc,
                         check_body_walk(ds, fs, ranks, me, w, good, orig, hsm_orig, ok_fn, hok, rest, dr, yld_sh, ae2, e2, ok2, sc_r(hsh), h2, yk, hyk))
@@ -4241,7 +4269,7 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                 let fn0 = aenv_test_fact(ae, t, False);
                 match hex: (yes.exits() || no.exits()) as λ ex =>
                     (match ex {
-                        False => match infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) {
+                        False => match infer_yield_shapes(ds, fs, ranks, me, ae, yes) {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
                                 check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fn0), no, dn) &&
@@ -4252,8 +4280,8 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                             let ae_n = aenv_add_both_facts(ae, fn0);
                             let yy = yes.yields();
                             let ny = no.yields();
-                            let ysh: List<Shape> = match yy { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
-                                False => match ny { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil), False => Nil } };
+                            let ysh: List<Shape> = match yy { True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
+                                False => match ny { True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil), False => Nil } };
                             let ok_y = check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_y, yes, dy);
                             let ok_n = check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_n, no, dn);
                             let ok_r: Bool = match yy {
@@ -4271,7 +4299,7 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                         True => convoy(t.bit(tys, e), yes.walk(tys, strs, w, me, e, ok_fn, λ xs => rest.walk(tys, strs, w, me, Env::push_all(tys, e, xs), ok_fn, yk)),
                             no.walk(tys, strs, w, me, e, ok_fn, λ xs => rest.walk(tys, strs, w, me, Env::push_all(tys, e, xs), ok_fn, yk))),
                     }) = True {
-                    False => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
+                    False => match hinf: infer_yield_shapes(ds, fs, ranks, me, ae, yes) as λ oinf =>
                         (match oinf {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
@@ -4313,8 +4341,8 @@ theorem check_body_walk(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                     True => λ h2 => {
                         let ae_y = aenv_add_both_facts(ae, fy);
                         let ae_n = aenv_add_both_facts(ae, fn0);
-                        let ysh: List<Shape> = match yes.yields() { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
-                            False => match no.yields() { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil), False => Nil } };
+                        let ysh: List<Shape> = match yes.yields() { True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
+                            False => match no.yields() { True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil), False => Nil } };
                         have hc_y = sc_l(h2);
                         have hc_n = sc_l(sc_r(h2));
                         have hc_r = sc_r(sc_r(h2));
@@ -4424,13 +4452,13 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
         Do(s, rest) => λ ow yld_sh ae e ok hsh hcb yk after hw ha => match ow as λ o2 =>
             check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae, Do(s, rest), o2) = True →
             o2.Holds(tys, cx, Do(s, rest), e, after) {
-            ODo(here, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, my_rk, ae, s) as λ ost =>
+            ODo(here, dr) => λ h1 => match hst: step_stmt(ds, fs, ranks, me, ae, s) as λ ost =>
                 (match ost { None => False, Some(ae2) => check_body(ds, fs, ranks, me, my_rk, ret_sh, yld_sh, ae2, rest, dr) }) = True →
                 Residual::All(here, tys, cx, e, dr.Holds(tys, cx, rest, s.eval(Env(tys), tys, strs, w, e, λ x => x), after)) {
                 None => λ no => absurd(no),
                 Some(ae2) => λ h2 => {
                     let e2 = s.eval(Env(tys), tys, strs, w, e, λ x => x);
-                    have ok2 = step_stmt_ok(ds, fs, ranks, my_rk, w, good, ae, e, orig, True, ok, s, ae2, hst);
+                    have ok2 = step_stmt_ok(ds, fs, ranks, me, w, good, ae, e, orig, True, ok, s, ae2, hst);
                     let ct: Option<Pair<Nat, List<Var>>> = match s { Call(g, args, _) => Some(Pair(g, args)), _ => None };
                     have hct: (match ct as λ _ => Type { None => True, Some(p) => sc_below(need(p.fst, p.snd.map(λ x => Env::get(tys, e, x))), need(me, orig)) = True }) =
                         match s as λ s2 => s2.calls_ok(tys, e, below) = True →
@@ -4460,7 +4488,7 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                 let fn0 = aenv_test_fact(ae, t, False);
                 match hex: (yes.exits() || no.exits()) as λ ex =>
                     (match ex {
-                        False => match infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) {
+                        False => match infer_yield_shapes(ds, fs, ranks, me, ae, yes) {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
                                 check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fn0), no, dn) &&
@@ -4471,8 +4499,8 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                             let ae_n = aenv_add_both_facts(ae, fn0);
                             let yy = yes.yields();
                             let ny = no.yields();
-                            let ysh: List<Shape> = match yy { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
-                                False => match ny { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil), False => Nil } };
+                            let ysh: List<Shape> = match yy { True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
+                                False => match ny { True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil), False => Nil } };
                             let ok_y = check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_y, yes, dy);
                             let ok_n = check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), ae_n, no, dn);
                             let ok_r: Bool = match yy {
@@ -4497,7 +4525,7 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                         True => Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, λ xs => dr.Holds(tys, cx, rest, Env::push_all(tys, e, xs), after)),
                             dn.Holds(tys, cx, no, e, λ xs => dr.Holds(tys, cx, rest, Env::push_all(tys, e, xs), after))),
                     } {
-                    False => λ h2 hw2 => match hinf: infer_yield_shapes(ds, fs, ranks, my_rk, ae, yes) as λ oinf =>
+                    False => λ h2 hw2 => match hinf: infer_yield_shapes(ds, fs, ranks, me, ae, yes) as λ oinf =>
                         (match oinf {
                             None => False,
                             Some(ysh) => check_body(ds, fs, ranks, me, my_rk, ret_sh, Some(ysh), aenv_add_ofact(ae, fy), yes, dy) &&
@@ -4549,8 +4577,8 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                     True => λ h2 hw2 => {
                         let ae_y = aenv_add_both_facts(ae, fy);
                         let ae_n = aenv_add_both_facts(ae, fn0);
-                        let ysh: List<Shape> = match yes.yields() { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_y, yes)).unwrap_or(Nil),
-                            False => match no.yields() { True => (infer_yield_shapes(ds, fs, ranks, my_rk, ae_n, no)).unwrap_or(Nil), False => Nil } };
+                        let ysh: List<Shape> = match yes.yields() { True => (infer_yield_shapes(ds, fs, ranks, me, ae_y, yes)).unwrap_or(Nil),
+                            False => match no.yields() { True => (infer_yield_shapes(ds, fs, ranks, me, ae_n, no)).unwrap_or(Nil), False => Nil } };
                         have hc_y = sc_l(h2);
                         have hc_n = sc_l(sc_r(h2));
                         have hc_r = sc_r(sc_r(h2));
