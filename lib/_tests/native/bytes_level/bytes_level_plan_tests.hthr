@@ -794,9 +794,11 @@ theorem planned_loop(r: Routine, ps: List<Place>, unguarded: Program([r]).guards
             False => r.plan_registers(1, 6),
         }) = Some(RoutinePlan([], ps))),
             j(sym(planned), λ tried _ => ((match tried as λ _ => Option<RoutinePlan> { Some(rp) => Some(rp), None => r.plan_registers(1, 6) }) = Some(RoutinePlan([], ps))), refl));
+    let at_zero = j(sym(guards_at_none(program_guards([r]), unguarded, 0)),
+        λ row _ => r.plan_policy(1, 6, MCorePolicy::zen3(), guarded := row) = Some(RoutinePlan([], ps)), picked);
     j(sym(unguarded), λ guard _ =>
         plan_routines([r], 1, match guard { True => 5, False => 6 }).map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps),
-        j(sym(picked), λ choice _ => ((match choice as λ _ => Option<List<RoutinePlan>> { None => None, Some(rp) => Some([rp]) }).map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps)), cong_fn(λ (xs: List<Place>) => Some(xs), ps.append_nil())))
+        j(sym(at_zero), λ choice _ => ((match choice as λ _ => Planning { None => PlanFailed(0), Some(rp) => PlansFound([rp]) }).parts().map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps)), cong_fn(λ (xs: List<Place>) => Some(xs), ps.append_nil())))
 }
 
 // Both the folded attempt (using `test r, r` for the folded `0` in `Equal`)

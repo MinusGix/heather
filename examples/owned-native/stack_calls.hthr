@@ -21,7 +21,7 @@ owned fn combine_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r
 }
 
 owned fn relay_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u: u64) → u64 {
-    // The planner needs every distinct argument in a register at once.
+    // Ordinary call staging keeps each distinct argument in a register.
     // Exercise all fifteen stack stores by repeating s. The alternating
     // signs in the helper cancel six pairs and leave one copy of s.
     let sum = f + g + h + i + j + k + l + m + n + o + p + q + r;

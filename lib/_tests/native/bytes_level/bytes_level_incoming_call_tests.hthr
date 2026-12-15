@@ -138,3 +138,41 @@ theorem relay_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: Lis
         lower_program_tracks<M>(relay(21), relay_plan(), relay_code(), refl, fetch, data, last, origin, stack, top, spans, blocks),
         sysv_adapter<M>([], [], refl, refl), refl, refl)
 }
+
+// Reusing the private slots and setting up a fresh argument area are
+// different choices. A guarded edge cannot choose the former.
+fn forwarding_cycle() → Program {
+    let params = List::range(21).map(λ (i: Nat) => word_id(i));
+    let caller = Routine(params, Call(1, params, [word_id(21)]), [word_id(21)]);
+    Program([project(1), caller])
+}
+
+theorem guarded_forward_refused(): forwarding_cycle().plan() = None { refl }
+theorem guarded_forward_index(): forwarding_cycle().plan_fail() = [1] { refl }
+
+// The second call needs to preserve RAX. Compaction puts the spill in
+// slot zero and shifts the first call's prospective outgoing area.
+fn shifted() → Program {
+    let params = List::range(21).map(λ (i: Nat) => word_id(i));
+    let caller = Routine(params, Seq(Call(1, params, [word_id(21)]), Call(2, [], [])), [word_id(21)]);
+    let callee = Routine(params, Leaf([]), [word_id(20)]);
+    Program([caller, callee, Routine([], Leaf([]), [])])
+}
+
+theorem compacted_forward_refused(): shifted().plan() = None { refl }
+
+// An unrelated cycle reserves RBP but leaves the forwarding edge
+// unguarded. Only the callee's membership in this caller's row matters.
+fn separate_cycle() → Program { Program(relay(21).routines ++ [forward_to(2)]) }
+
+theorem other_cycle_lowers(): separate_cycle().lower_planned().is_some() = True { refl }
+theorem other_cycle_value(): wide_run(separate_cycle(), 248, List::range(21)) = Returned(20, [], 4096) { refl }
+
+// Register staging remains available on a guarded call when several
+// stack words can share the same source.
+fn repeated_cycle() → Program {
+    let params = List::range(21).map(λ (i: Nat) => word_id(i));
+    Program([Routine(params, Call(0, List::replicate(word_id(0), 21), [word_id(21)]), [word_id(21)])])
+}
+
+theorem repeated_guarded(): halt_stopped(wide_run(repeated_cycle(), 128, List::range(21))) = Some(139) { refl }

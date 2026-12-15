@@ -3018,9 +3018,36 @@ fn Routine::plan_finish(self r: Routine, saves, spare: Nat, p: Top) → Option<R
     }
 }
 
+// Only sites large enough to use frame forwarding need a replay. A
+// speculative forwarding plan is made before compaction and before
+// choosing the guarded edges, so its actual frame can still disqualify it.
+fn Body::may_forward(self b: Body) → Bool {
+    match b {
+        Call(_, arguments, _) => (16).leb(arguments.len()),
+        Seq(first, rest) => first.may_forward() || rest.may_forward(),
+        Branch(_, yes, no) => yes.may_forward() || no.may_forward(),
+        Loop(_, _, inner, _) => inner.may_forward(),
+        _ => False,
+    }
+}
+
+// Replay through the emitter rather than duplicating its slot, guard
+// and call-save decisions. Guard targets and room values affect the
+// final encoding, but only guard membership affects forwarding.
+fn Routine::call_plan_fits(self r: Routine, bound, spare: Nat, file: File, guarded: List<Nat>, rp: RoutinePlan) → Bool {
+    match r.body.may_forward() {
+        False => True,
+        True => {
+            let ps = rp.placed([]);
+            let g = CallGuards(guarded, λ (_: Nat) => 0, bound + 1, Some(ArenaCode::planning()));
+            r.emit_body_by(g, r.asked(ps), placement_saves(ps), [], Start, 0, bound, spare, file, placement_body(ps), bound + 1).is_some()
+        },
+    }
+}
+
 // The routine's places at `saves` callee-saved registers, folding or not,
 // spilling to frame slots or not, under an explicit Tier 1A `MCorePolicy`.
-fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bool, policy: MCorePolicy) → Option<RoutinePlan> {
+fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bool, policy: MCorePolicy, guarded: List<Nat> := []) → Option<RoutinePlan> {
     match r.scope() {
         None => None,
         Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
@@ -3051,7 +3078,9 @@ fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bo
                         True => plan_top(cx, Top(Nil, file, Nil), whole, live),
                     },
                 };
-                match walked { None => None, Some(p) => r.plan_finish(saves, spare, p) }
+                let p <- walked;
+                let rp <- r.plan_finish(saves, spare, p);
+                match r.call_plan_fits(bound, spare, file, guarded, rp) { True => Some(rp), False => None }
             },
         },
     }
@@ -3065,14 +3094,18 @@ fn Routine::plan_at(self r: Routine, bound, saves: Nat, fold: Bool) → Option<R
 
 // The ladder: the first of `tries` (callee-saved registers, folding) that
 // plans, spilling or not.
-fn plan_ladder_policy(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool, policy: MCorePolicy) → Option<RoutinePlan> {
+fn plan_guarded_ladder(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool, policy: MCorePolicy, guarded: List<Nat>) → Option<RoutinePlan> {
     match tries {
         Nil => None,
-        Cons(t, rest) => match r.plan_with_policy(bound, t.fst, t.snd, spill, policy) {
+        Cons(t, rest) => match r.plan_with_policy(bound, t.fst, t.snd, spill, policy, guarded := guarded) {
             Some(rp) => Some(rp),
-            None => plan_ladder_policy(r, bound, rest, spill, policy),
+            None => plan_guarded_ladder(r, bound, rest, spill, policy, guarded),
         },
     }
+}
+
+fn plan_ladder_policy(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool, policy: MCorePolicy, guarded: List<Nat> := []) → Option<RoutinePlan> {
+    plan_guarded_ladder(r, bound, tries, spill, policy, guarded)
 }
 
 fn plan_ladder(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool) → Option<RoutinePlan> {
@@ -3103,13 +3136,13 @@ fn Body::loops(self body: Body) → Bool {
 // spilling rungs first: values live across the loop are stored before it,
 // which the register-only rungs rarely manage, and trying them first costs
 // a checker (refl) the whole failed walk.
-fn Routine::plan_registers_policy(self r: Routine, bound, most: Nat, policy: MCorePolicy) → Option<RoutinePlan> {
+fn Routine::plan_registers_policy(self r: Routine, bound, most: Nat, policy: MCorePolicy, guarded: List<Nat> := []) → Option<RoutinePlan> {
     match (match r.body.calls() {
-        True => plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False), Pair(0, True), Pair(0, False)], False, policy),
-        False => plan_ladder_policy(r, bound, [Pair(0, True), Pair(0, False), Pair(most, True), Pair(most, False)], False, policy),
+        True => plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False), Pair(0, True), Pair(0, False)], False, policy, guarded := guarded),
+        False => plan_ladder_policy(r, bound, [Pair(0, True), Pair(0, False), Pair(most, True), Pair(most, False)], False, policy, guarded := guarded),
     }) {
         Some(rp) => Some(rp),
-        None => plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy),
+        None => plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy, guarded := guarded),
     }
 }
 
@@ -3117,13 +3150,13 @@ fn Routine::plan_registers(self r: Routine, bound, most: Nat) → Option<Routine
     r.plan_registers_policy(bound, most, MCorePolicy::zen3())
 }
 
-fn Routine::plan_policy(self r: Routine, bound, most: Nat, policy: MCorePolicy) → Option<RoutinePlan> {
+fn Routine::plan_policy(self r: Routine, bound, most: Nat, policy: MCorePolicy, guarded: List<Nat> := []) → Option<RoutinePlan> {
     match r.body.loops() {
-        True => match plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy) {
+        True => match plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy, guarded := guarded) {
             Some(rp) => Some(rp),
-            None => r.plan_registers_policy(bound, most, policy),
+            None => r.plan_registers_policy(bound, most, policy, guarded := guarded),
         },
-        False => r.plan_registers_policy(bound, most, policy),
+        False => r.plan_registers_policy(bound, most, policy, guarded := guarded),
     }
 }
 
@@ -3131,14 +3164,32 @@ fn Routine::plan(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
     r.plan_policy(bound, most, MCorePolicy::zen3())
 }
 
-fn plan_routines_policy(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy) → Option<List<RoutinePlan>> {
+// Keep the index of a refused routine. Diagnostics must see precisely
+// the same guarded edges and compacted placements as the planner.
+inductive Planning {
+    PlanFailed(index: Nat),
+    PlansFound(parts: List<RoutinePlan>),
+}
+
+fn plan_from(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy, guards: List<List<Nat>>, k: Nat) → Planning {
     match rs {
-        Nil => Some(Nil),
-        Cons(r, rest) => match r.plan_policy(bound, most, policy) {
-            None => None,
-            Some(rp) => plan_routines_policy(rest, bound, most, policy).map(λ (qs: List<RoutinePlan>) => Cons(rp, qs)),
+        Nil => PlansFound([]),
+        Cons(r, rest) => match r.plan_policy(bound, most, policy, guarded := guards_at(guards, k)) {
+            None => PlanFailed(k),
+            Some(rp) => match plan_from(rest, bound, most, policy, guards, k + 1) {
+                PlanFailed(i) => PlanFailed(i),
+                PlansFound(parts) => PlansFound(Cons(rp, parts)),
+            },
         },
     }
+}
+
+fn Planning::parts(self result: Planning) → Option<List<RoutinePlan>> {
+    match result { PlanFailed(_) => None, PlansFound(parts) => Some(parts) }
+}
+
+fn plan_routines_policy(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy) → Option<List<RoutinePlan>> {
+    plan_from(rs, bound, most, policy, program_guards(rs), 0).parts()
 }
 
 fn plan_routines(rs: List<Routine>, bound, most: Nat) → Option<List<RoutinePlan>> {
@@ -3147,8 +3198,17 @@ fn plan_routines(rs: List<Routine>, bound, most: Nat) → Option<List<RoutinePla
 
 fn Program::guards(self p: Program) → Bool { any_guard(program_guards(p.routines)) }
 
+fn Program::planning(self p: Program, policy: MCorePolicy) → Planning {
+    let guards = program_guards(p.routines);
+    plan_from(p.routines, p.routines.len(), match any_guard(guards) { True => 5, False => 6 }, policy, guards, 0)
+}
+
+fn Program::plan_fail(self p: Program) → List<Nat> {
+    match p.planning(MCorePolicy::zen3()) { PlanFailed(k) => [k], PlansFound(_) => [] }
+}
+
 fn Program::plan_parts_with(self p: Program, policy: MCorePolicy) → Option<List<RoutinePlan>> {
-    plan_routines_policy(p.routines, p.routines.len(), match p.guards() { True => 5, False => 6 }, policy)
+    p.planning(policy).parts()
 }
 
 fn Program::plan_parts(self p: Program) → Option<List<RoutinePlan>> {

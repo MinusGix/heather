@@ -677,7 +677,7 @@ fn plan_top_refusal(cx: PlanCx, st: Top, b: Body, k: Reads()) → String {
 
 // Why the spilling rung finds no plan for routine `r` at `saves`
 // callee-saved registers, folding or not.
-fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → String {
+fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool, guarded: List<Nat> := []) → String {
     match r.scope() {
         None => "its scope binds an id twice",
         Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
@@ -701,7 +701,10 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
                         Some(walked) => match (match r.wide() { True => walked.reload_all(cx, outs, outs, live, []), False => Some(walked) }) {
                             None => "its answer cannot be reloaded from the frame",
                             Some(p) => match r.plan_finish(saves, spare, p) {
-                                Some(_) => "nothing: the routine is planned",
+                                Some(rp) => match r.call_plan_fits(bound, spare, file, guarded, rp) {
+                                    True => "nothing: the routine is planned",
+                                    False => "its wide call cannot use the compacted frame: forwarding needs an unguarded call and ordered stack words at RSP with no overlapping saves",
+                                },
                                 None => {
                                     let need = match r.wide() {
                                         False => frame_need(shift_slots(p.places, places_spills_used(p.places))),
@@ -725,23 +728,19 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
     }
 }
 
-fn plan_refusals(rs: List<Routine>, bound, most, k: Nat) → String {
-    match rs {
-        Nil => "nothing: every routine is planned",
-        Cons(r, rest) => match r.plan(bound, most) {
-            Some(_) => plan_refusals(rest, bound, most, k + 1),
-            None => "routine " ++ refusal_number(k) ++ ", with " ++ refusal_number(most) ++ " callee-saved registers, folding, spilling: "
-                ++ r.plan_spill_refusal_at(bound, most, True),
-        },
-    }
-}
-
 // Why `Program::plan` finds none: the first routine no rung of the ladder
 // plans, explained at its widest rung (every callee-saved register the
 // program allows, folding, spilling to frame slots). `Body::shown` writes the routine's body to
 // read the report against.
 fn Program::plan_refusal(self p: Program) → String {
-    plan_refusals(p.routines, p.routines.len(), match p.guards() { True => 5, False => 6 }, 0)
+    match p.planning(MCorePolicy::zen3()) {
+        PlansFound(_) => "nothing: every routine is planned",
+        PlanFailed(k) => {
+            let most = match p.guards() { True => 5, False => 6 };
+            "routine " ++ refusal_number(k) ++ ", with " ++ refusal_number(most) ++ " callee-saved registers, folding, spilling: "
+                ++ p.routines.nth(k).unwrap_or(Routine([], Leaf([]), [])).plan_spill_refusal_at(p.routines.len(), most, True, guarded := guards_at(program_guards(p.routines), k))
+        },
+    }
 }
 
 // Why `Program::lower_planned` gives nothing: the planner's refusal where
