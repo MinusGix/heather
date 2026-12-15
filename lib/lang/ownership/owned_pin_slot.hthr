@@ -1,0 +1,79 @@
+// Checked guarded reads and writes for the flat generational slot map.
+// Every branch is checked even if the caller supplies invalid metadata.
+import owned_pin_access;
+import bitvec;
+import body;
+import bool;
+import list;
+import list_words;
+import nat;
+
+fn slot_flag(a, b, d: Bool) → u64 { convoy(a, 1, convoy(b, 1, convoy(d, 1, 0))) }
+
+theorem slot_flag_ok(a, b, d: Bool): slot_flag(a, b, d).eq_bit(1) = (a || b || d) {
+    match a {
+        True => refl,
+        False => match b { True => refl, False => match d { True => refl, False => refl } },
+    }
+}
+
+fn slot_invalid(xs: List<u64>, c: u64) → Paired<Bool> {
+    let upper: u64 = 0x10000000;
+    let a = c.eq_bit(0);
+    let b = upper.unsigned_lt_bit(c);
+    let d = xs.len_u64().unsigned_lt_bit(c + c + 2);
+    Paired(slot_flag(a, b, d).eq_bit(1), a || b || d, slot_flag_ok(a, b, d))
+}
+
+fn slot_get(xs: List<u64>, c, h, d: u64, fits: xs.len() < Nat::pow(2, 64)) → Returned<u64>(word_return) {
+    let b = initial(xs, fits);
+    let slot = h & 0xFFFFFFFF;
+    let gen = h >> 32;
+    let meta = b.load(fixed(slot), 0);
+    let ok = through<u64, Bool>(meta, λ m => m.eq_bit((gen << 1) | 1));
+    let value = b.load(fixed(c + slot), d);
+    let miss = returned<u64>(word_return, fixed(d));
+    let hit = branching<u64>(word_return, ok, returned<u64>(word_return, value), miss);
+    let found = branching<u64>(word_return, fixed(slot.unsigned_lt_bit(c)), hit, miss, negated := True);
+    branching<u64>(word_return, slot_invalid(xs, c), miss, found)
+}
+
+fn slot_remove(xs: List<u64>, c, h: u64, fits: xs.len() < Nat::pow(2, 64)) → MutAnswer() {
+    let b = initial(xs, fits);
+    let slot = h & 0xFFFFFFFF;
+    let gen = h >> 32;
+    let meta = b.load(fixed(slot), 0);
+    let ok = through<u64, Bool>(meta, λ m => m.eq_bit((gen << 1) | 1));
+    let next_gen = (gen + 1) & 0x7FFFFFFF;
+    let changed = b.store(fixed(slot), fixed(next_gen << 1));
+    let head = fixed<u64>(c + c + 1);
+    let linked = changed.store(fixed(c + slot), changed.load(head, c));
+    let removed = linked.store(head, fixed(slot)).answer(fixed(1));
+    let miss = b.answer(fixed(0));
+    let found = mut_branch(fixed(slot.unsigned_lt_bit(c)), mut_branch(ok, removed, miss, negated := True), miss, negated := True);
+    mut_branch(slot_invalid(xs, c), miss, found)
+}
+
+// Bump and free-list allocation share the metadata and payload writes.
+fn install(b: BufferPair, c, v: u64, slot: Paired<u64>) → MutAnswer() {
+    let gen = through<u64, u64>(b.load(slot, 0), λ m => m >> 1);
+    let meta = through<u64, u64>(gen, λ g => (g << 1) | 1);
+    let index = through<u64, u64>(slot, λ i => c + i);
+    let key = together<u64, u64, u64>(gen, slot, λ g i => (g << 32) | i);
+    b.store(slot, meta).store(index, fixed(v)).answer(key)
+}
+
+fn slot_insert(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)) → MutAnswer() {
+    let b = initial(xs, fits);
+    let head = fixed<u64>(c + c + 1);
+    let free = b.load(head, c);
+    let next = b.load(through<u64, u64>(free, λ i => c + i), c);
+    let recycled = install(b.store(head, next), c, v, free);
+    let at = fixed<u64>(c + c);
+    let bump = b.load(at, c);
+    let fresh = install(b.store(at, through<u64, u64>(bump, λ i => i + 1)), c, v, bump);
+    let miss = b.answer(fixed(0xFFFFFFFFFFFFFFFF));
+    let alloc = mut_branch(through<u64, Bool>(bump, λ i => i.unsigned_lt_bit(c)), fresh, miss);
+    let inserted = mut_branch(through<u64, Bool>(free, λ i => i.unsigned_lt_bit(c)), recycled, alloc);
+    mut_branch(slot_invalid(xs, c), miss, inserted)
+}

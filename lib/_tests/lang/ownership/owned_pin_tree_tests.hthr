@@ -1,0 +1,58 @@
+// Expand the generated record interface used by the public certificate
+// into ordinary source arguments and direct source projections.
+import bit_tree_native;
+import owned;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_tree;
+import owned_pin_auto;
+import owned_pin_loop;
+import shape;
+import body;
+import list;
+import nat;
+import bool;
+import bitvec;
+
+theorem insert_result(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(bittree_insert::schema, owned::program_fns([bittree_insert::ir]), 0, [write_result(xs), read_word(x)]) =
+        [read_word(bittree_insert(xs, x).value), write_result(bittree_insert(xs, x).after)] {
+    bittree_insert::pin(bittree_insert_PinInput(xs, x, fits))
+}
+
+theorem remove_result(a: bittree_remove::PinInput):
+    leaf_world(bittree_remove::schema, owned::program_fns([bittree_remove::ir]), 0, [write_result(a.xs), read_word(a.x)]) =
+        [read_word(bittree_remove(a.xs, a.x).value), write_result(bittree_remove(a.xs, a.x).after)] {
+    bittree_remove::pin(a)
+}
+
+theorem successor_result(a: bittree_next_ge::PinInput):
+    leaf_world(bittree_next_ge::schema, owned::program_fns([bittree_next_ge::ir]), 0, [write_result(a.xs), read_word(a.x)]) =
+        [read_word(bittree_next_ge(a.xs, a.x))] {
+    bittree_next_ge::pin(a)
+}
+
+theorem predecessor_result(a: bittree_prev_le::PinInput):
+    leaf_world(bittree_prev_le::schema, owned::program_fns([bittree_prev_le::ir]), 0, [write_result(a.xs), read_word(a.x)]) =
+        [read_word(bittree_prev_le(a.xs, a.x))] {
+    bittree_prev_le::pin(a)
+}
+
+// The count is correct, but replacing the summary word must be refused.
+fn lost_summary(xs: List<u64>, x: u64) → Mutated<List<u64>, u64> {
+    let r = bittree_insert(xs, x);
+    Mutated(r.after.update(0, λ _ => 0), r.value)
+}
+def lost_summary::schema: List<TypeDesc> = bittree_insert::schema;
+def lost_summary::ir: Func = bittree_insert::ir;
+theorem lost_summary_pres_total(): FoldTotal(owned::program_fns([lost_summary::ir])) { bittree_insert_pres_total() }
+// expect-error: the kernel rejected `lost_summary::pin` (NotConvertible)
+generate pin_auto("lost_summary", [lost_summary::ir]);
+
+// A predecessor call paired with the successor body has the right type.
+fn wrong_direction(xs: List<u64>, x: u64) → u64 { bittree_prev_le(xs, x) }
+def wrong_direction::schema: List<TypeDesc> = bittree_next_ge::schema;
+def wrong_direction::ir: Func = bittree_next_ge::ir;
+theorem wrong_direction_pres_total(): FoldTotal(owned::program_fns([wrong_direction::ir])) { bittree_next_ge_pres_total() }
+// expect-error: the kernel rejected `wrong_direction::pin` (NotConvertible)
+generate pin_auto("wrong_direction", [wrong_direction::ir]);

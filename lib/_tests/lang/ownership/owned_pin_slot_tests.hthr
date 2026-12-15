@@ -1,0 +1,60 @@
+// The linked entries, at the inputs and outputs used in their native
+// certificates. No validity assumptions on a slot or its metadata.
+import slot_map_native;
+import owned;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_slot;
+import owned_pin_auto;
+import owned_pin_loop;
+import body;
+import shape;
+import bitvec;
+import list;
+import nat;
+
+theorem lookup_result(xs: List<u64>, c, h, d: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(slotmap_get_or::schema, owned::program_fns([slotmap_get_or::ir]), 0, peek_args(xs, c, h, d)) =
+        [read_word(slotmap_get_or(xs, c, h, d))] {
+    slotmap_get_or::pin(slotmap_get_or_PinInput(xs, c, h, d, fits))
+}
+
+theorem remove_result(xs: List<u64>, c, h: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(slotmap_remove::schema, owned::program_fns([slotmap_remove::ir]), 0, read_args(xs, c, h)) =
+        [read_word(slotmap_remove(xs, c, h).value), write_result(slotmap_remove(xs, c, h).after)] {
+    slotmap_remove::pin(slotmap_remove_PinInput(xs, c, h, fits))
+}
+
+theorem insert_result(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(slotmap_insert::schema, owned::program_fns([slotmap_insert::ir]), 0, read_args(xs, c, v)) =
+        [read_word(slotmap_insert(xs, c, v).value), write_result(slotmap_insert(xs, c, v).after)] {
+    slotmap_insert::pin(slotmap_insert_PinInput(xs, c, v, fits))
+}
+
+// The probe sees the same live value. A different stale-handle fallback
+// still fails the universal statement.
+fn stale(xs: List<u64>, c, h, d: u64) → u64 { slotmap_get_or(xs, c, h, d + 1) }
+def stale::schema: List<TypeDesc> = slotmap_get_or::schema;
+def stale::ir: Func = slotmap_get_or::ir;
+theorem stale_pres_total(): FoldTotal(owned::program_fns([stale::ir])) { slotmap_get_or_pres_total() }
+// expect-error: the kernel rejected `stale::pin` (NotConvertible)
+generate pin_auto("stale", [stale::ir]);
+
+// Clearing the generation after removal changes only the buffer.
+fn clear_gen(xs: List<u64>, c, h: u64) → Mutated<List<u64>, u64> {
+    let r = slotmap_remove(xs, c, h);
+    Mutated(r.after.update((h & 0xFFFFFFFF).toNat(), λ _ => 0), r.value)
+}
+def clear_gen::schema: List<TypeDesc> = slotmap_remove::schema;
+def clear_gen::ir: Func = slotmap_remove::ir;
+theorem clear_gen_pres_total(): FoldTotal(owned::program_fns([clear_gen::ir])) { slotmap_remove_pres_total() }
+// expect-error: the kernel rejected `clear_gen::pin` (NotConvertible)
+generate pin_auto("clear_gen", [clear_gen::ir]);
+
+// Dropping all writes leaves the handle word unchanged.
+fn lost_insert(xs: List<u64>, c, v: u64) → Mutated<List<u64>, u64> { Mutated(xs, slotmap_insert(xs, c, v).value) }
+def lost_insert::schema: List<TypeDesc> = slotmap_insert::schema;
+def lost_insert::ir: Func = slotmap_insert::ir;
+theorem lost_insert_pres_total(): FoldTotal(owned::program_fns([lost_insert::ir])) { slotmap_insert_pres_total() }
+// expect-error: the kernel rejected `lost_insert::pin` (NotConvertible)
+generate pin_auto("lost_insert", [lost_insert::ir]);

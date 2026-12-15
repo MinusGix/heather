@@ -1,0 +1,132 @@
+// Source agreement for a two-level 64-ary bit tree. The source uses
+// complement, which reflection lowers to xor with an all-ones word.
+import owned_pin_inputs;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_access;
+import owned_spec;
+import shape;
+import placement_seam;
+import spec_closed;
+import body;
+import bitvec;
+import bitvec_count;
+import bool;
+import list;
+import list_words;
+import nat;
+import tactic;
+import string;
+
+fn tree_flag(short, inside: Bool) → u64 { convoy(short, 1, convoy(inside, 0, 1)) }
+
+theorem tree_flag_ok(short, inside: Bool): tree_flag(short, inside).eq_bit(1) = (short || !inside) {
+    match short { True => refl, False => match inside { True => refl, False => refl } }
+}
+
+fn tree_invalid(xs: List<u64>, x: u64) → Paired<Bool> {
+    let short = xs.len_u64().unsigned_lt_bit(65);
+    let inside = x.unsigned_lt_bit(4096);
+    Paired(tree_flag(short, inside).eq_bit(1), short || !inside, tree_flag_ok(short, inside))
+}
+
+fn inverted(x: u64) → Paired<u64> {
+    Paired(x.bxor(0xFFFFFFFFFFFFFFFF), x.complement(), BitVec::bxor_all_ones(64, x))
+}
+
+fn change(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64), add: Bool) → MutAnswer() {
+    let b = initial(xs, fits);
+    let w = x >> 6;
+    let bit = (1: u64) << (x & 63).toNat();
+    let index = fixed<u64>(w + 1);
+    let old = b.load(index, 0);
+    let mask = (1: u64) << w.toNat();
+    let z = fixed<u64>(0);
+    let one = fixed<u64>(1);
+    let same = b.answer(z);
+    let work: MutAnswer() = match add {
+        True => {
+            let new = through<u64, u64>(old, λ v => v | bit);
+            let after = b.store(index, new);
+            let summary = through<u64, u64>(after.load(z, 0), λ v => v | mask);
+            let exists = together<u64, u64, Bool>(new, old, λ a b => a.eq_bit(b));
+            mut_branch(exists, same, after.store(z, summary).answer(one))
+        },
+        False => {
+            let absent = through<u64, Bool>(old, λ v => (v & bit).eq_bit(0));
+            let new = together<u64, u64, u64>(old, inverted(bit), λ a b => a & b);
+            let after = b.store(index, new);
+            let summary = together<u64, u64, u64>(after.load(z, 0), inverted(mask), λ a b => a & b);
+            let empty = through<u64, Bool>(new, λ v => v.eq_bit(0));
+            mut_branch(absent, same, mut_branch(empty, after.store(z, summary).answer(one), after.answer(one)))
+        },
+    };
+    mut_branch(tree_invalid(xs, x), same, work)
+}
+
+// Search the current leaf, then use the summary word to select a second
+// leaf. A stale summary bit may point at an empty leaf.
+fn tree_scan(forward: Bool, bits: u64) → u64 {
+    match forward { True => bits.ctz(), False => 63 - bits.clz() }
+}
+
+fn tree_mask(forward: Bool, index, bits: u64) → u64 {
+    let all: u64 = 0xFFFFFFFFFFFFFFFF;
+    match forward {
+        True => bits & (all << (index & 63).toNat()),
+        False => bits & (all >> (63 - (index & 63)).toNat()),
+    }
+}
+
+fn tree_rest(forward: Bool, w, bits: u64) → u64 {
+    let all: u64 = 0xFFFFFFFFFFFFFFFF;
+    match forward { True => bits & (all << (w + 1).toNat()), False => bits & (all >> (64 - w).toNat()) }
+}
+
+fn query(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64), forward: Bool) → Returned<u64>(word_return) {
+    let b = initial(xs, fits);
+    let invalid: Paired<Bool> = match forward { True => tree_invalid(xs, x), False => fixed(xs.len_u64().unsigned_lt_bit(65)) };
+    let key: Paired<u64> = match forward {
+        True => fixed(x),
+        False => chosen<u64>(fixed(x.unsigned_lt_bit(4096)), fixed(x), fixed(4095)),
+    };
+    let w = through<u64, u64>(key, λ i => i >> 6);
+    let leaf = λ (i: Paired<u64>) => b.load(through<u64, u64>(i, λ a => a + 1), 0);
+    let empty = λ (v: Paired<u64>) => through<u64, Bool>(v, λ a => a.eq_bit(0));
+    let found = λ (index: Paired<u64>) (bits: Paired<u64>) =>
+        returned<u64>(word_return, together<u64, u64, u64>(index, bits, λ i v => (i << 6) + tree_scan(forward, v)));
+    let miss = returned<u64>(word_return, fixed(4096));
+    let masked = together<u64, u64, u64>(key, leaf(w), tree_mask(forward));
+    let rest = together<u64, u64, u64>(w, b.load(fixed(0), 0), tree_rest(forward));
+    let next = through<u64, u64>(rest, tree_scan(forward));
+    let second = leaf(next);
+    let result = branching<u64>(word_return, empty(second), miss, found(next, second));
+    let scan = branching<u64>(word_return, empty(rest), miss, result);
+    let edge: u64 = match forward { True => 63, False => 0 };
+    let other = branching<u64>(word_return, through<u64, Bool>(w, λ i => i.eq_bit(edge)), miss, scan);
+    let find = branching<u64>(word_return, empty(masked), other, found(w, masked), negated := True);
+    branching<u64>(word_return, invalid, miss, find)
+}
+
+fn tree_args(xs: List<u64>, x: u64) → List<Dyn(read_tys())> { [write_result(xs), read_word(x)] }
+
+theorem tree_pin<A>(fs: List<Func>, total: FoldTotal(fs), xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64),
+    source: A, encode: A → List<Dyn(read_tys())>, trace: Returned<A>(encode), src: source = trace.src,
+    coded: Dyn::Coded(read_tys(), tree_args(xs, x), (funcs_at(fs, 0)).sig.params),
+    body_eq: (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 0, tree_args(xs, x)) = trace.ir):
+    leaf_world(read_schema(), fs, 0, tree_args(xs, x)) = encode(source) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let args = tree_args(xs, x);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, args) = ⟨coded, ⟨fits, ⟨pos, trivial⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, args, inv);
+    trans(start, trans(body_eq, trans(trace.same, cong_fn(encode, sym(src)))))
+}
+
+fn pin_tree(name: String, mutates, forward: Bool) → Tac<List<Decl>> {
+    let f = "owned::program_fns([" ++ name ++ "::ir])";
+    let kind: String = match mutates { True => "mut_result, owned_pin_tree::change", False => "word_return, owned_pin_tree::query" };
+    let how: String = match forward { True => "True", False => "False" };
+    let proof = "owned_pin_tree::tree_pin(" ++ f ++ ", " ++ name ++ "_pres_total(), a.xs, a.x, a.fits, " ++ name ++
+        "(a.xs, a.x), owned_pin_access::" ++ kind ++ "(a.xs, a.x, a.fits, " ++ how ++ "), refl, refl, refl)";
+    typed_pin(name, BufferIndex, mutates, proof)
+}

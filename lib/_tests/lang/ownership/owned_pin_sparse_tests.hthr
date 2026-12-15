@@ -1,0 +1,52 @@
+// The source result expands to the status or count and both written
+// buffers, in declared parameter order. No sparse-set invariant is needed.
+import sparse_native;
+import owned_pin_sparse;
+import owned_pin_auto;
+import owned;
+import owned_pin;
+import owned_pin_loop;
+import shape;
+import body;
+import bitvec;
+import list;
+import nat;
+
+theorem member_result(d, s: List<u64>, n, x: u64, small: d.len() < Nat::pow(2, 64), fits: s.len() < Nat::pow(2, 64)):
+    leaf_world(sparse_has::schema, owned::program_fns([sparse_has::ir]), 0, sparse_args(d, s, n, x)) =
+        [read_word(sparse_has(d, s, n, x))] {
+    sparse_has::pin(sparse_has_PinInput(d, s, n, x, small, fits))
+}
+
+theorem insert_result(d, s: List<u64>, n, x: u64, small: d.len() < Nat::pow(2, 64), fits: s.len() < Nat::pow(2, 64)):
+    leaf_world(sparse_insert::schema, owned::program_fns([sparse_insert::ir]), 0, sparse_args(d, s, n, x)) =
+        [read_word(sparse_insert(d, s, n, x).value), write_result(sparse_insert(d, s, n, x).dense), write_result(sparse_insert(d, s, n, x).sparse)] {
+    sparse_insert::pin(sparse_insert_PinInput(d, s, n, x, small, fits))
+}
+
+theorem remove_result(d, s: List<u64>, n, x: u64, small: d.len() < Nat::pow(2, 64), fits: s.len() < Nat::pow(2, 64)):
+    leaf_world(sparse_remove::schema, owned::program_fns([sparse_remove::ir]), 0, sparse_args(d, s, n, x)) =
+        [read_word(sparse_remove(d, s, n, x).value), write_result(sparse_remove(d, s, n, x).dense), write_result(sparse_remove(d, s, n, x).sparse)] {
+    sparse_remove::pin(sparse_remove_PinInput(d, s, n, x, small, fits))
+}
+
+// Keep the right count and one write, but discard the other.
+fn lost_sparse(d, s: List<u64>, n, x: u64) → (dense: List<u64>, sparse: List<u64>, value: u64) {
+    let r = sparse_insert(d, s, n, x);
+    (r.dense, s, r.value)
+}
+def lost_sparse::schema: List<TypeDesc> = sparse_insert::schema;
+def lost_sparse::ir: Func = sparse_insert::ir;
+theorem lost_sparse_pres_total(): FoldTotal(owned::program_fns([lost_sparse::ir])) { sparse_insert_pres_total() }
+// expect-error: the kernel rejected `lost_sparse::pin` (NotConvertible)
+generate pin_auto("lost_sparse", [lost_sparse::ir]);
+
+fn lost_dense(d, s: List<u64>, n, x: u64) → (dense: List<u64>, sparse: List<u64>, value: u64) {
+    let r = sparse_remove(d, s, n, x);
+    (d, r.sparse, r.value)
+}
+def lost_dense::schema: List<TypeDesc> = sparse_remove::schema;
+def lost_dense::ir: Func = sparse_remove::ir;
+theorem lost_dense_pres_total(): FoldTotal(owned::program_fns([lost_dense::ir])) { sparse_remove_pres_total() }
+// expect-error: the kernel rejected `lost_dense::pin` (NotConvertible)
+generate pin_auto("lost_dense", [lost_dense::ir]);

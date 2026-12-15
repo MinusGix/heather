@@ -1,0 +1,144 @@
+// A guarded buffer access in the reflected body and a total List
+// operation in the source. Carry each pair with its agreement so a
+// chain of reads and writes needs a single description.
+import tactic;
+import owned_pin_inputs;
+import string;
+import owned_spec;
+import owned_pin_loop;
+import placement_seam;
+import spec_closed;
+import body;
+import shape;
+import owned_pin;
+import bitvec;
+import option;
+import list;
+import nat;
+import bool;
+
+record Paired<A> { ir: A, src: A, same: ir = src }
+
+fn fixed<A>(x: A) → Paired<A> { Paired(x, x, refl) }
+
+fn through<A, B>(x: Paired<A>, f: A → B) → Paired<B> {
+    Paired(f(x.ir), f(x.src), cong_fn(f, x.same))
+}
+
+fn together<A, B, C>(x: Paired<A>, y: Paired<B>, f: A → B → C) → Paired<C> {
+    let a = cong_fn(λ (v: A) => f(v, y.ir), x.same);
+    let b = cong_fn(λ (v: B) => f(x.src, v), y.same);
+    Paired(f(x.ir, y.ir), f(x.src, y.src), trans(a, b))
+}
+
+record BufferPair { value: Paired<List<u64>>, fits: value.src.len() < Nat::pow(2, 64) }
+
+fn initial(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)) → BufferPair { BufferPair(fixed(xs), fits) }
+
+fn BufferPair::load(self b: BufferPair, i: Paired<u64>, d: u64) → Paired<u64> {
+    let a = cong_fn(λ (xs: List<u64>) => guarded(xs, i.ir, d), b.value.same);
+    let z = cong_fn(λ (k: u64) => guarded(b.value.src, k, d), i.same);
+    Paired(guarded(b.value.ir, i.ir, d), b.value.src.nth(i.src.toNat()).unwrap_or(d),
+        trans(a, trans(z, guarded_agrees(b.value.src, i.src, d, b.fits))))
+}
+
+fn BufferPair::store(self b: BufferPair, i, v: Paired<u64>) → BufferPair {
+    let a = cong_fn(λ (xs: List<u64>) => guarded_store(xs, i.ir, v.ir), b.value.same);
+    let z = cong_fn(λ (k: u64) => guarded_store(b.value.src, k, v.ir), i.same);
+    let val = cong_fn(λ (x: u64) => guarded_store(b.value.src, i.src, x), v.same);
+    let ir = guarded_store(b.value.ir, i.ir, v.ir);
+    let src = b.value.src.update(i.src.toNat(), λ _ => v.src);
+    let eq = trans(a, trans(z, trans(val, guarded_store_agrees(b.value.src, i.src, v.src, b.fits))));
+    BufferPair(Paired(ir, src, eq), rewrite(b.value.src.len_update(i.src.toNat(), λ _ => v.src), b.fits))
+}
+
+// A local conditional is a value in both worlds. A return conditional
+// instead encodes the entire result in each branch.
+fn chosen<A>(p: Paired<Bool>, yes, no: Paired<A>) → Paired<A> {
+    let ir = convoy(p.ir, yes.ir, no.ir);
+    let src = if p.src { yes.src } else { no.src };
+    let agree: ((b: Bool) → convoy(b, yes.ir, no.ir) = if b { yes.src } else { no.src }) =
+        λ b => match b { True => yes.same, False => no.same };
+    Paired(ir, src, trans(cong_fn(λ (b: Bool) => convoy(b, yes.ir, no.ir), p.same), agree(p.src)))
+}
+
+record Returned<A>(encode: A → List<Dyn(read_tys())>) {
+    ir: List<Dyn(read_tys())>,
+    src: A,
+    same: ir = encode(src),
+}
+
+fn returned<A>(encode: A → List<Dyn(read_tys())>, v: Paired<A>) → Returned<A>(encode) {
+    Returned(encode(v.ir), v.src, cong_fn(encode, v.same))
+}
+
+fn branching<A>(encode: A → List<Dyn(read_tys())>, p: Paired<Bool>, yes, no: Returned<A>(encode),
+    negated: Bool := False) → Returned<A>(encode) {
+    let src: (Bool → A) = λ b => match negated { True => if !b { no.src } else { yes.src }, False => if b { yes.src } else { no.src } };
+    let agree: ((b: Bool) → convoy(b, yes.ir, no.ir) = encode(src(b))) = λ b => match b {
+        True => match negated { True => yes.same, False => yes.same },
+        False => match negated { True => no.same, False => no.same },
+    };
+    Returned(convoy(p.ir, yes.ir, no.ir), src(p.src),
+        trans(cong_fn(λ (fl: Bool) => convoy(fl, yes.ir, no.ir), p.same), agree(p.src)))
+}
+
+fn word_return(w: u64) → List<Dyn(read_tys())> { [read_word(w)] }
+
+fn mut_result(m: Mutated<List<u64>, u64>) → List<Dyn(read_tys())> { [read_word(m.value), write_result(m.after)] }
+
+fn MutAnswer() → Type { Returned<Mutated<List<u64>, u64>>(mut_result) }
+
+fn BufferPair::answer(self b: BufferPair, v: Paired<u64>) → MutAnswer() {
+    returned<Mutated<List<u64>, u64>>(mut_result, together<List<u64>, u64, Mutated<List<u64>, u64>>(b.value, v, λ ys x => Mutated(ys, x)))
+}
+
+fn mut_branch(p: Paired<Bool>, yes, no: MutAnswer(), negated: Bool := False) → MutAnswer() {
+    branching<Mutated<List<u64>, u64>>(mut_result, p, yes, no, negated := negated)
+}
+
+// Termination follows from the declaration's existing specification
+// totality theorem. The two equations check the complete source call
+// and the complete reflected body against the paired trace.
+theorem buffer_mut_pin(fs: List<Func>, total: FoldTotal(fs), xs: List<u64>, c, v: u64,
+    fits: xs.len() < Nat::pow(2, 64), source: Mutated<List<u64>, u64>, trace: MutAnswer(),
+    src: source = trace.src,
+    coded: Dyn::Coded(read_tys(), read_args(xs, c, v), (funcs_at(fs, 0)).sig.params),
+    body_eq: (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 0, read_args(xs, c, v)) = trace.ir):
+    leaf_world(read_schema(), fs, 0, read_args(xs, c, v)) = mut_result(source) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, read_args(xs, c, v)) = ⟨coded, ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, read_args(xs, c, v), inv);
+    trans(start, trans(body_eq, trans(trace.same, cong_fn(mut_result, sym(src)))))
+}
+
+fn peek_args(xs: List<u64>, c, i, d: u64) → List<Dyn(read_tys())> {
+    [write_result(xs), read_word(c), read_word(i), read_word(d)]
+}
+
+theorem buffer_get_pin(fs: List<Func>, total: FoldTotal(fs), xs: List<u64>, c, i, d: u64,
+    fits: xs.len() < Nat::pow(2, 64), source: u64, trace: Returned<u64>(word_return), src: source = trace.src,
+    coded: Dyn::Coded(read_tys(), peek_args(xs, c, i, d), (funcs_at(fs, 0)).sig.params),
+    body_eq: (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 0, peek_args(xs, c, i, d)) = trace.ir):
+    leaf_world(read_schema(), fs, 0, peek_args(xs, c, i, d)) = [read_word(source)] {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, peek_args(xs, c, i, d)) = ⟨coded, ⟨fits, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, peek_args(xs, c, i, d), inv);
+    trans(start, trans(body_eq, trans(trace.same, cong_fn(word_return, sym(src)))))
+}
+
+fn pin_buffer_mut(name, trace: String) → Tac<List<Decl>> {
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let args = "a.xs, a.cap, a.value";
+    let proof = "owned_pin_access::buffer_mut_pin(" ++ fs ++ ", " ++ name ++ "_pres_total(), " ++ args ++ ", a.fits, " ++ name ++
+        "(" ++ args ++ "), " ++ trace ++ "(" ++ args ++ ", a.fits), refl, refl, refl)";
+    typed_pin(name, BufferUpdate, True, proof)
+}
+
+fn pin_buffer_get(name, trace: String) → Tac<List<Decl>> {
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let args = "a.xs, a.cap, a.index, a.fallback";
+    let proof = "owned_pin_access::buffer_get_pin(" ++ fs ++ ", " ++ name ++ "_pres_total(), " ++ args ++ ", a.fits, " ++ name ++
+        "(" ++ args ++ "), " ++ trace ++ "(" ++ args ++ ", a.fits), refl, refl, refl)";
+    typed_pin(name, BufferLookup, False, proof)
+}

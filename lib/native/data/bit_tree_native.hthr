@@ -10,16 +10,18 @@
 // Functional equivalence with the verified `lib/std/data/bit_tree.hthr`
 // kernels is proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
 
-import logic;
 import bool;
 import nat;
 import option;
 import list;
 import bitvec;
-import bitvec_omega;
-import loop;
 import owned;
 import owned_spec;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_tree;
+import owned_pin_auto;
+import shape;
 import spec_closed;
 import spec_auto;
 import list_words;
@@ -174,3 +176,8 @@ theorem bittree_prev_le_pres_total():
     let rs = auto_infer_ranks(fs);
     auto_spec_total(bittree_prev_le::schema, fs, rs, refl, refl, refl)
 }
+
+generate pin_auto("bittree_insert", [bittree_insert::ir]);
+generate pin_auto("bittree_remove", [bittree_remove::ir]);
+generate pin_auto("bittree_next_ge", [bittree_next_ge::ir]);
+generate pin_auto("bittree_prev_le", [bittree_prev_le::ir]);

@@ -1,0 +1,92 @@
+// A sparse set uses two independently checked buffers. The operation
+// determines whether the count is accompanied by both write-backs.
+import owned_pin;
+import owned_pin_inputs;
+import owned_pin_access;
+import owned_pin_loop;
+import owned_spec;
+import shape;
+import placement_seam;
+import spec_closed;
+import body;
+import bitvec;
+import bool;
+import list;
+import list_words;
+import option;
+import nat;
+import string;
+import tactic;
+
+inductive SparseOp { Has, Insert, Remove }
+
+fn sparse_args(dense, sparse: List<u64>, n, x: u64) → List<Dyn(read_tys())> {
+    [write_result(dense), write_result(sparse), read_word(n), read_word(x)]
+}
+
+// Each access is under an explicit bounds test. As in reflection, the
+// selected branch reads or writes the list without a second guard.
+fn sparse_trace<A>(pack: List<u64> → List<u64> → u64 → A, encode: A → List<Dyn(read_tys())>, op: SparseOp,
+    dense, sparse: List<u64>, n, x: u64) → Returned<A>(encode) {
+    let d = dense;
+    let s = sparse;
+    let idx = s.nth(x.toNat()).unwrap_or(0);
+    let valid = fixed<Bool>(x.unsigned_lt_bit(s.len_u64()));
+    let live = fixed<Bool>(idx.unsigned_lt_bit(n));
+    let inside = fixed<Bool>(idx.unsigned_lt_bit(d.len_u64()));
+    let same = fixed<Bool>(d.nth(idx.toNat()).unwrap_or(0).eq_bit(x));
+    let out = λ (ys: List<u64>) (zs: List<u64>) (k: u64) => returned<A>(encode, fixed(pack(ys, zs, k)));
+    let branch = λ (p: Paired<Bool>) (yes: Returned<A>(encode)) (no: Returned<A>(encode)) => branching<A>(encode, p, yes, no);
+    let guarded = λ (hit: Returned<A>(encode)) (miss: Returned<A>(encode)) =>
+        branch(valid, branch(live, branch(inside, branch(same, hit, miss), miss), miss), miss);
+    let before = out(d, s, n);
+    match op {
+        Has => guarded(out(d, s, 1), out(d, s, 0)),
+        Insert => {
+            let z = fixed<u64>(0);
+            let flag = chosen<u64>(live, chosen<u64>(inside, chosen<u64>(same, fixed(1), z), z), z);
+            let present = through<u64, Bool>(flag, λ w => w.eq_bit(1));
+            let inserted = out(d.update(n.toNat(), λ _ => x), s.update(x.toNat(), λ _ => n), n + 1);
+            let append = branch(fixed(n.unsigned_lt_bit(dense.len_u64())), inserted, before);
+            branch(valid, branch(present, before, append), before)
+        },
+        Remove => {
+            let end = n - 1;
+            let last = d.nth(end.toNat()).unwrap_or(0);
+            let moved = d.update(idx.toNat(), λ _ => last);
+            let live_last = fixed<Bool>(last.unsigned_lt_bit(sparse.len_u64()));
+            let removed = branch(live_last, out(moved, s.update(last.toNat(), λ _ => idx), end), out(moved, s, end));
+            guarded(branch(fixed(end.unsigned_lt_bit(dense.len_u64())), removed, before), before)
+        },
+    }
+}
+
+theorem sparse_pin<A>(fs: List<Func>, total: FoldTotal(fs), dense, sparse: List<u64>, n, x: u64,
+    small: dense.len() < Nat::pow(2, 64), fits: sparse.len() < Nat::pow(2, 64), op: SparseOp, source: A,
+    pack: List<u64> → List<u64> → u64 → A, encode: A → List<Dyn(read_tys())>,
+    src: source = sparse_trace<A>(pack, encode, op, dense, sparse, n, x).src,
+    coded: Dyn::Coded(read_tys(), sparse_args(dense, sparse, n, x), (funcs_at(fs, 0)).sig.params),
+    body_eq: (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 0, sparse_args(dense, sparse, n, x)) =
+        sparse_trace<A>(pack, encode, op, dense, sparse, n, x).ir):
+    leaf_world(read_schema(), fs, 0, sparse_args(dense, sparse, n, x)) = encode(source) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let args = sparse_args(dense, sparse, n, x);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, args) = ⟨coded, ⟨small, ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, args, inv);
+    let trace = sparse_trace<A>(pack, encode, op, dense, sparse, n, x);
+    trans(start, trans(body_eq, trans(trace.same, cong_fn(encode, sym(src)))))
+}
+
+fn pin_sparse(name: String, op: SparseOp) → Tac<List<Decl>> {
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let mode: String = match op { Has => "Has", Insert => "Insert", Remove => "Remove" };
+    let mutates: Bool = match op { Has => False, _ => True };
+    let pack: String = match mutates { False => "λ _ _ v => v", True => "λ a b c => (a, b, c)" };
+    let out: String = match mutates {
+        False => "[owned_pin::read_word(r)]",
+        True => "[owned_pin::read_word(r.value), owned_pin::write_result(r.dense), owned_pin::write_result(r.sparse)]",
+    };
+    let proof = "owned_pin_sparse::sparse_pin(" ++ fs ++ ", " ++ name ++ "_pres_total(), a.dense, a.sparse, a.n, a.x, a.small, a.fits, " ++
+        "owned_pin_sparse::" ++ mode ++ ", " ++ name ++ "(a.dense, a.sparse, a.n, a.x), " ++ pack ++ ", λ r => " ++ out ++ ", refl, refl, refl)";
+    typed_pin(name, SparseIndex, mutates, proof)
+}

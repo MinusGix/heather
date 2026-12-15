@@ -4,16 +4,17 @@
 // Identical in body to `lib/std/data/sparse_set.hthr` (bridged by `refl`
 // equivalence theorems in `lib/_tests/native/data_native_equiv_tests.hthr`).
 
-import logic;
 import bool;
 import nat;
 import option;
 import list;
 import bitvec;
-import bitvec_omega;
-import loop;
 import owned;
 import owned_spec;
+import owned_pin;
+import shape;
+import owned_pin_sparse;
+import owned_pin_auto;
 import spec_closed;
 import spec_auto;
 import list_words;
@@ -122,3 +123,7 @@ theorem sparse_remove_pres_total():
     let rs = auto_infer_ranks(fs);
     auto_spec_total(sparse_remove::schema, fs, rs, refl, refl, refl)
 }
+
+generate pin_auto("sparse_has", [sparse_has::ir]);
+generate pin_auto("sparse_insert", [sparse_insert::ir]);
+generate pin_auto("sparse_remove", [sparse_remove::ir]);

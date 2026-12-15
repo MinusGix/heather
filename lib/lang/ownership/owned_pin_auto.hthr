@@ -19,7 +19,9 @@ import owned_pin;
 import owned_pin_loop;
 import owned_pin_mut_loop;
 import owned_pin_stats;
-import owned_pin_ring;
+import owned_pin_access;
+import owned_pin_sparse;
+import owned_pin_tree;
 
 // Project the accumulator passed to the loop. A missing or ill-coded
 // candidate must still satisfy the same universal equations.
@@ -47,19 +49,70 @@ fn infer_change(fs: List<Func>, _key, old: u64) → u64 {
     Dyn::back(read_tys(), SNamed(0), ys.nth(0).unwrap_or(write_result([])), []).nth(0).unwrap_or(0)
 }
 
-// A valid two-slot ring with one element. Pushing returns success,
-// popping returns the old head. This only chooses a candidate. The
-// generated proof checks the return and both writes at arbitrary inputs.
-fn infer_ring(name: String, fs: List<Func>) → Tac<List<Decl>> {
-    let args = read_args([7, 0, 0, 1], 2, 42);
-    let ans = (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), probe_acc(), 0, args);
-    let first = probe_word(ans);
+// Select a buffer trace from concrete observations. The first buffer
+// is a two-slot ring with one item, too short for a two-slot map.
+// The second has a live generation-zero slot and an empty ring.
+fn probe_result(fs: List<Func>, args: List<Dyn(read_tys())>) → u64 {
+    probe_word((funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), probe_acc(), 0, args))
+}
+
+fn infer_mutation(name: String, fs: List<Func>) → Tac<List<Decl>> {
+    let first = probe_result(fs, read_args([7, 0, 0, 1], 2, 42));
     if first.eq_bit(1) {
-        pin_ring_mut(name, "push")
+        pin_buffer_mut(name, "owned_pin_ring::ring_push_trace")
     } else if first.eq_bit(7) {
-        pin_ring_mut(name, "pop")
+        pin_buffer_mut(name, "owned_pin_ring::ring_pop_trace")
+    } else if first.eq_bit(0xFFFFFFFFFFFFFFFF) && probe_result(fs, read_args([0, 0, 0, 0, 0, 2], 2, 42)).eq_bit(0) {
+        pin_buffer_mut(name, "owned_pin_slot::slot_insert")
+    } else if first.eq_bit(0) && probe_result(fs, read_args([1, 0, 31, 0, 0, 2], 2, 0)).eq_bit(1) {
+        pin_buffer_mut(name, "owned_pin_slot::slot_remove")
     } else {
         fail("pin_auto: unrecognized mutable word result", [])
+    }
+}
+
+fn infer_lookup(name: String, fs: List<Func>) → Tac<List<Decl>> {
+    let first = probe_result(fs, peek_args([1, 0, 31, 0, 0, 2], 2, 0, 42));
+    if first.eq_bit(31) {
+        pin_buffer_get(name, "owned_pin_slot::slot_get")
+    } else if first.eq_bit(42) {
+        pin_buffer_get(name, "owned_pin_ring::ring_peek_trace")
+    } else {
+        fail("pin_auto: unrecognized buffer lookup", [])
+    }
+}
+
+// With one live element, key 0 is absent and key 1 is present.
+// The two counts distinguish insertion, removal and membership.
+fn infer_sparse(name: String, fs: List<Func>, writes: Nat) → Tac<List<Decl>> {
+    let missing = probe_result(fs, sparse_args([1, 0], [0, 0], 1, 0));
+    let hit = probe_result(fs, sparse_args([1, 0], [0, 0], 1, 1));
+    if writes.same(0) && missing.eq_bit(0) && hit.eq_bit(1) {
+        pin_sparse(name, Has)
+    } else if writes.same(2) && missing.eq_bit(2) && hit.eq_bit(1) {
+        pin_sparse(name, Insert)
+    } else if writes.same(2) && missing.eq_bit(1) && hit.eq_bit(0) {
+        pin_sparse(name, Remove)
+    } else {
+        fail("pin_auto: unrecognized two-buffer operation", [])
+    }
+}
+
+// Only key 1 is present. At key 0 the status returned by a mutation
+// and the successor/predecessor result identify a candidate.
+fn infer_tree(name: String, fs: List<Func>, writes: Nat) → Tac<List<Decl>> {
+    let xs: List<u64> = Cons(1, Cons(2, List::replicate<u64>(0, 63)));
+    let at = probe_result(fs, tree_args(xs, 0));
+    if writes.same(1) && at.eq_bit(1) {
+        pin_tree(name, True, True)
+    } else if writes.same(1) && at.eq_bit(0) {
+        pin_tree(name, True, False)
+    } else if writes.same(0) && at.eq_bit(1) {
+        pin_tree(name, False, True)
+    } else if writes.same(0) && at.eq_bit(4096) {
+        pin_tree(name, False, False)
+    } else {
+        fail("pin_auto: unrecognized indexed buffer operation", [])
     }
 }
 
@@ -73,12 +126,18 @@ fn pin_auto(name: String, prog: List<Func>) → Tac<List<Decl>> {
         pin_stats(name)
     } else if fs.len().same(2) && sig.params.len().same(2) && sig.results.len().same(0) {
         pin_updates(name, "owned_pin_auto::infer_change(" ++ args ++ ")")
+    } else if fs.len().same(1) && Dyn::coded(read_tys(), tree_args([], 0), sig.params) &&
+        Dyn::coded(read_tys(), [read_word(0)], sig.res_params()) {
+        infer_tree(name, fs, sig.written().len())
     } else if fs.len().same(1) && Dyn::coded(read_tys(), read_args([], 0, 0), sig.params) &&
         Dyn::coded(read_tys(), [read_word(0)], sig.res_params()) {
-        if sig.written().len().same(0) { pin_read(name) } else { infer_ring(name, fs) }
+        if sig.written().len().same(0) { pin_read(name) } else { infer_mutation(name, fs) }
     } else if fs.len().same(1) && Dyn::coded(read_tys(), peek_args([], 0, 0, 0), sig.params) &&
         Dyn::coded(read_tys(), [read_word(0)], sig.res_params()) && sig.written().len().same(0) {
-        pin_ring_peek(name)
+        infer_lookup(name, fs)
+    } else if fs.len().same(1) && Dyn::coded(read_tys(), sparse_args([], [], 0, 0), sig.params) &&
+        Dyn::coded(read_tys(), [read_word(0)], sig.res_params()) {
+        infer_sparse(name, fs, sig.written().len())
     } else if fs.len().same(1) && sig.params.len().same(3) && sig.results.len().same(0) {
         pin_write(name)
     } else {
