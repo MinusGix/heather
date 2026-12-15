@@ -1,0 +1,70 @@
+// A source pin with one private scratch sequence. The entry words name
+// only the public arguments. The pin's encoders also describe the initial
+// scratch sequence and its write-back, as the reflected signature does.
+// HeapInjects requires defined bytes for a live source sequence, so the
+// initial value is quantified by the pin, never fixed by this adapter.
+// The protected return span can use an empty block in the initial byte
+// heap, below the allocation frontier required by RoomPast.
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import shape;
+import body;
+import verdict;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_sysv_array;
+import bytes_level_sysv_array_frame;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv;
+import owned_pin_entry;
+import owned_pin_framed;
+
+fn PinnedArrayEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, args, elem, count: Nat, bytes: List<u8>) → Type {
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (xs: List<x86_64_call_contract::Value>) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    (i, b, c: Nat) → ArrayLoan<M>(site, stack, top, spans, hb, i, b, c, elem * count) →
+    s.gprs.rsp = stack.at(i + 8 + array_reserve(elem * count)) →
+    lower_values(spans, xs) = array_inputs(args, sysv_normalize(regs, s.gprs)) →
+    Injected<M>(site.data, spans, hb, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 8 + array_reserve(elem * count))) = Some(ret) →
+    PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, array_args(xs, b, count), hb, io, i,
+        λ m a esc => site.Tracked(stack, spans, s, i + 8 + array_reserve(elem * count), ret, io, m, x86_64_call_contract::Done(a), esc))
+}
+
+theorem pinned_array_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, args, elem, count: Nat, bytes: List<u8>,
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_array_ready(placed, site.program, regs, args) = True,
+    valid: sysv_array_valid(regs, elem, count) = True, encoded: sysv_array(regs, args, elem, count) = bytes):
+    PinnedArrayEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, args, elem, count, bytes)
+{
+    rewrite sym(encoded);
+    let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
+        λ g xs hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, xs, hb, io, s, i, ret);
+    have private: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(), clause) = rewrite(sym(unguarded), pin);
+    λ loan allowed xs hb io s base resident i b c frame rsp words inj ret saved => {
+        let start = site.array_admit(stack, spans, top, placed, blocks, clause, private, regs, args, elem, count, ready, valid,
+            loan, allowed, xs, hb, io, s, base, resident, i, b, c, frame, rsp, words, inj);
+        let front = start.witness;
+        pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, array_args(xs, b, count), hb, io, front.state, i, front.back,
+            start.proof(refl), λ m a esc => site.Tracked(stack, spans, s, i + 8 + array_reserve(elem * count), ret, io, m,
+                x86_64_call_contract::Done(a), esc),
+            λ m _ _ _ a _ _ esc claim => site.array_tracked(stack, spans, top, s, i, regs, args, elem, count, ret, loan, hb,
+                b, c, frame, saved, valid, front, io, m, x86_64_call_contract::Done(a), esc, claim))
+    }
+}
