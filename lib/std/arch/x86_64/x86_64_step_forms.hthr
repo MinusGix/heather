@@ -79,7 +79,13 @@ fn decode_rr_form(opcode: BitVec(8), rm, reg: Gpr) → Option<StepForm> {
                                 Inl(_) => emitted_form(CmpRR(rm, reg)),
                                 Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x85)) {
                                     Inl(_) => emitted_form(TestRR(rm, reg)),
-                                    Inr(_) => None,
+                                    Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x11)) {
+                                        Inl(_) => emitted_form(AdcRR(rm, reg)),
+                                        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x19)) {
+                                            Inl(_) => emitted_form(SbbRR(rm, reg)),
+                                            Inr(_) => None,
+                                        },
+                                    },
                                 },
                             },
                         },
@@ -118,7 +124,10 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
             Nil => None,
             Cons(b0, _) => match reg.same(Rdi) {
                 True => emitted_form(CmpRI8(rm, b0)),
-                False => match logic_digit(reg) { Some(op) => emitted_form(LogicRI8(op, rm, b0)), None => emitted_form(AddRI8(rm, b0)) },
+                False => match reg.same(Rdx) {
+                    True => emitted_form(AdcRI8(rm, b0)),
+                    False => match logic_digit(reg) { Some(op) => emitted_form(LogicRI8(op, rm, b0)), None => emitted_form(AddRI8(rm, b0)) },
+                },
             },
         },
         Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x81)) {
@@ -304,6 +313,36 @@ fn decode_word_load_form(rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Optio
     }
 }
 
+fn word_cmp_form(reg_left: Bool, reg, base: Gpr) → Option<StepForm> {
+    Some(FormEmitted(EmitWordCmp(WordCmp(reg_left := reg_left, reg := reg, base := base))))
+}
+
+fn word_cmp_with_sib(reg_left: Bool, reg, rm, base, index: Gpr, scaled: Bool) → Option<StepForm> {
+    match index.sib_index() {
+        None => word_cmp_form(reg_left, reg, rm),
+        Some(i) => match scaled {
+            False => None,
+            True => match base.sib_base() {
+                None => None,
+                Some(b) => Some(FormEmitted(EmitIndexedWordCmp(IndexedWordCmp(reg_left := reg_left, reg := reg, base := b, index := i)))),
+            },
+        },
+    }
+}
+
+// 64-bit memory-operand CMP (REX.W 39 /r or REX.W 3B /r) against [base] or
+// [base + index*8].
+fn decode_word_cmp_form(reg_left: Bool, rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
+    match sib_follows(modrm) {
+        False => word_cmp_form(reg_left, reg_of(rex, modrm), rm_of(rex, modrm)),
+        True => match rest {
+            Nil => word_cmp_form(reg_left, reg_of(rex, modrm), rm_of(rex, modrm)),
+            Cons(sib, _) => word_cmp_with_sib(reg_left, reg_of(rex, modrm), rm_of(rex, modrm), sib_base_of(rex, sib), sib_index_of(rex, sib),
+                byte_bit6(sib) && byte_bit7(sib)),
+        },
+    }
+}
+
 fn dword_load_form(destination, base: Gpr) → Option<StepForm> { Some(FormEmitted(EmitDwordLoad(DwordLoad(destination := destination, base := base)))) }
 
 // The doubleword load (8B /r without REX.W) from [base]: a SIB byte, when
@@ -375,7 +414,19 @@ fn decode_modrm_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<S
                                 // CMP byte [m] (38, 80 /7) is a memory form (x86_64_memory_operand).
                                 Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x09)) {
                                     Inl(_) => decode_indexed_or(rex, modrm, tail),
-                                    Inr(_) => None,
+                                    Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x39)) {
+                                        Inl(_) => match byte_bit3(rex) {
+                                            True => decode_word_cmp_form(False, rex, modrm, tail),
+                                            False => None,
+                                        },
+                                        Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x3b)) {
+                                            Inl(_) => match byte_bit3(rex) {
+                                                True => decode_word_cmp_form(True, rex, modrm, tail),
+                                                False => None,
+                                            },
+                                            Inr(_) => None,
+                                        },
+                                    },
                                 },
                             },
                         },
@@ -842,6 +893,8 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
                 cong_fn(λ (v: BitVec(64)) => emitted_form(MovRI(destination, v)), immediate_bytes_roundtrip(immediate))),
         AddRR(a, b) => rr_form_back(λ x y => AddRR(x, y), a, b),
         SubRR(a, b) => rr_form_back(λ x y => SubRR(x, y), a, b),
+        AdcRR(a, b) => rr_form_back(λ x y => AdcRR(x, y), a, b),
+        SbbRR(a, b) => rr_form_back(λ x y => SbbRR(x, y), a, b),
         AndRR(a, b) => rr_form_back(λ x y => AndRR(x, y), a, b),
         OrRR(a, b) => rr_form_back(λ x y => OrRR(x, y), a, b),
         XorRR(a, b) => rr_form_back(λ x y => XorRR(x, y), a, b),
@@ -862,6 +915,8 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
             trans(cong_fn(λ (d: Gpr) => emitted_form(AddRI32(d, imm32_from_bytes(imm32_byte0(immediate), imm32_byte1(immediate),
                     imm32_byte2(immediate), imm32_byte3(immediate)))), rm_of_fields(destination, Rax, True, True)),
                 cong_fn(λ (v: BitVec(32)) => emitted_form(AddRI32(destination, v)), imm32_bytes_roundtrip(immediate))),
+        AdcRI8(destination, immediate) =>
+            cong_fn(λ (d: Gpr) => emitted_form(AdcRI8(d, immediate)), rm_of_fields(destination, Rdx, True, True)),
         ShiftOne(op, destination) => match op {
             OpShl => cong_fn(λ (d: Gpr) => emitted_form(ShiftOne(OpShl, d)), rm_of_fields(destination, Rsp, True, True)),
             OpShr => cong_fn(λ (d: Gpr) => emitted_form(ShiftOne(OpShr, d)), rm_of_fields(destination, Rbp, True, True)),
@@ -1045,6 +1100,77 @@ theorem indexed_word_load_form_complete(load: IndexedWordLoad, rest: List<BitVec
     decode_step_form(indexed_word_load_bytes(load) ++ rest) = Some(FormEmitted(EmitIndexedWordLoad(load))) {
     emitted_step_complete(indexed_word_load_bytes(load) ++ rest, FormEmitted(EmitIndexedWordLoad(load)),
         indexed_word_load_emitted(load, rest))
+}
+
+theorem word_cmp_reg_back(reg_left: Bool, base, reg: Gpr):
+    word_cmp_form(reg_left, reg_of(rex_w_rr(base, reg), byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base),
+        gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), byte_load_displaced(base), False)), base) =
+        word_cmp_form(reg_left, reg, base) {
+    cong_fn(λ (r: Gpr) => word_cmp_form(reg_left, r, base), reg_of_fields(base, reg, byte_load_displaced(base), False))
+}
+
+theorem word_cmp_form_at(reg_left: Bool, reg, base: Gpr, rest: List<BitVec(8)>):
+    decode_step_form(word_cmp_bytes(WordCmp(reg_left := reg_left, reg := reg, base := base)) ++ rest) = word_cmp_form(reg_left, reg, base) {
+    match reg_left {
+        False => match base {
+            Rax => word_cmp_reg_back(False, Rax, reg), Rcx => word_cmp_reg_back(False, Rcx, reg),
+            Rdx => word_cmp_reg_back(False, Rdx, reg), Rbx => word_cmp_reg_back(False, Rbx, reg),
+            Rsp => word_cmp_reg_back(False, Rsp, reg), Rbp => word_cmp_reg_back(False, Rbp, reg),
+            Rsi => word_cmp_reg_back(False, Rsi, reg), Rdi => word_cmp_reg_back(False, Rdi, reg),
+            R8 => word_cmp_reg_back(False, R8, reg), R9 => word_cmp_reg_back(False, R9, reg),
+            R10 => word_cmp_reg_back(False, R10, reg), R11 => word_cmp_reg_back(False, R11, reg),
+            R12 => word_cmp_reg_back(False, R12, reg), R13 => word_cmp_reg_back(False, R13, reg),
+            R14 => word_cmp_reg_back(False, R14, reg), R15 => word_cmp_reg_back(False, R15, reg),
+        },
+        True => match base {
+            Rax => word_cmp_reg_back(True, Rax, reg), Rcx => word_cmp_reg_back(True, Rcx, reg),
+            Rdx => word_cmp_reg_back(True, Rdx, reg), Rbx => word_cmp_reg_back(True, Rbx, reg),
+            Rsp => word_cmp_reg_back(True, Rsp, reg), Rbp => word_cmp_reg_back(True, Rbp, reg),
+            Rsi => word_cmp_reg_back(True, Rsi, reg), Rdi => word_cmp_reg_back(True, Rdi, reg),
+            R8 => word_cmp_reg_back(True, R8, reg), R9 => word_cmp_reg_back(True, R9, reg),
+            R10 => word_cmp_reg_back(True, R10, reg), R11 => word_cmp_reg_back(True, R11, reg),
+            R12 => word_cmp_reg_back(True, R12, reg), R13 => word_cmp_reg_back(True, R13, reg),
+            R14 => word_cmp_reg_back(True, R14, reg), R15 => word_cmp_reg_back(True, R15, reg),
+        },
+    }
+}
+
+theorem word_cmp_form_complete(cmp: WordCmp, rest: List<BitVec(8)>):
+    decode_step_form(word_cmp_bytes(cmp) ++ rest) = Some(FormEmitted(EmitWordCmp(cmp))) {
+    word_cmp_form_at(cmp.reg_left, cmp.reg, cmp.base, rest)
+}
+
+theorem indexed_word_cmp_emitted_dir(reg_left: Bool, reg: Gpr, base_s: SibBase, index_s: SibIndex, rest: List<BitVec(8)>):
+    decode_emitted_step_form(indexed_word_cmp_bytes(IndexedWordCmp(reg_left, reg, base_s, index_s)) ++ rest) =
+        Some(FormEmitted(EmitIndexedWordCmp(IndexedWordCmp(reg_left, reg, base_s, index_s)))) {
+    let base = base_s.gpr();
+    let index = index_s.gpr();
+    let rm = gpr_from_fields(False, False, True, gpr_extended(base));
+    let raw = λ (r: Gpr) => gpr_from_fields(gpr_bit0(r), gpr_bit1(r), gpr_bit2(r), gpr_extended(r));
+    let step = λ (rl: Bool) => {
+        let named = λ (x: Gpr) (b: Gpr) (i: Gpr) => word_cmp_with_sib(rl, x, rm, b, i, True);
+        trans(cong_fn(λ (x: Gpr) => named(x, raw(base), raw(index)), gpr_fields_roundtrip(reg)),
+        trans(cong_fn(λ (b: Gpr) => named(reg, b, raw(index)), gpr_fields_roundtrip(base)),
+        trans(cong_fn(λ (i: Gpr) => named(reg, base, i), gpr_fields_roundtrip(index)),
+            j(sym(index_s.back()), λ found _ => (match found {
+                None => word_cmp_form(rl, reg, rm),
+                Some(i) => match base.sib_base() {
+                    None => None,
+                    Some(b) => Some(FormEmitted(EmitIndexedWordCmp(IndexedWordCmp(reg_left := rl, reg := reg, base := b, index := i)))),
+                },
+            }) = Some(FormEmitted(EmitIndexedWordCmp(IndexedWordCmp(rl, reg, base_s, index_s)))),
+            j(sym(base_s.back()), λ found _ => (match found {
+                    None => None,
+                    Some(b) => Some(FormEmitted(EmitIndexedWordCmp(IndexedWordCmp(reg_left := rl, reg := reg, base := b, index := index_s)))),
+                }) = Some(FormEmitted(EmitIndexedWordCmp(IndexedWordCmp(rl, reg, base_s, index_s)))), refl)))))
+    };
+    match reg_left { False => step(False), True => step(True) }
+}
+
+theorem indexed_word_cmp_form_complete(cmp: IndexedWordCmp, rest: List<BitVec(8)>):
+    decode_step_form(indexed_word_cmp_bytes(cmp) ++ rest) = Some(FormEmitted(EmitIndexedWordCmp(cmp))) {
+    emitted_step_complete(indexed_word_cmp_bytes(cmp) ++ rest, FormEmitted(EmitIndexedWordCmp(cmp)),
+        indexed_word_cmp_emitted_dir(cmp.reg_left, cmp.reg, cmp.base, cmp.index, rest))
 }
 
 theorem prefetch_t0_emitted(pf: PrefetchT0, rest: List<BitVec(8)>):
@@ -1732,6 +1858,8 @@ theorem step_form_complete(form: StepForm, rest: List<BitVec(8)>):
             EmitWordLoad(load) => word_load_form_complete(load, rest),
             EmitLeaRip(lea) => lea_rip_form_complete(lea, rest),
             EmitIndexedWordLoad(load) => indexed_word_load_form_complete(load, rest),
+            EmitWordCmp(cmp) => word_cmp_form_complete(cmp, rest),
+            EmitIndexedWordCmp(cmp) => indexed_word_cmp_form_complete(cmp, rest),
             EmitPrefetchT0(pf) => prefetch_t0_form_complete(pf, rest),
             EmitIndexedByteLoad(load) => indexed_byte_load_form_complete(load, rest),
             EmitDwordLoad(load) => dword_load_form_complete(load, rest),

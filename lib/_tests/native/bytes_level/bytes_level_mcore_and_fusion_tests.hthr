@@ -1,0 +1,342 @@
+// Focused zero-axiom tests for:
+// 1. Carry-flag lowering (`ADC`) in shared `function_ir_lower` + `bytes_level_lower` / `bytes_level_plan`
+// 2. 64-bit memory-operand `CMP` + `ADC` fusion (both direct and `Move`-aliased `.nth().unwrap_or(0)`)
+// 3. Tier 1A `M_core` cost seam in `bytes_level_plan`:
+//    - Arrival-time-aware `LEA` vs `SHL+ADD` (`MCorePolicy::arrival_lea`)
+//    - Plan-controlled `CMOV` vs `Branch` (`MCorePolicy::cmov_mode` + `Spilling(0)` gate)
+//    - Cold-vs-hot & store-base-aware `spill_victim` selection
+import bytes_level;
+import bytes_level_plan;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import x86_64;
+import x86_64_step_forms;
+import x86_64_asm;
+import nat_map;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+// ---------------------------------------------------------------------------
+// Helpers to inspect lowered `Prog` items
+
+fn inst_is_adc_rr(i: Instruction) → Bool { match i { AdcRR(_, _) => True, _ => False } }
+fn inst_is_adc_ri8(i: Instruction) → Bool { match i { AdcRI8(_, _) => True, _ => False } }
+fn scale_is_multi(s: Scale) → Bool { match s { Times1 => False, _ => True } }
+
+fn inst_is_scaled_lea(i: Instruction) → Bool {
+    match i {
+        Lea(_, SibPlain(_, _, s)) => scale_is_multi(s),
+        Lea(_, SibDisp8(_, _, s, _)) => scale_is_multi(s),
+        Lea(_, SibDisp32(_, _, s, _)) => scale_is_multi(s),
+        _ => False,
+    }
+}
+fn inst_is_cmov(i: Instruction) → Bool { match i { Cmov(_, _, _) => True, _ => False } }
+fn inst_is_shl(i: Instruction) → Bool { match i { ShiftImm(OpShl, _, _) => True, _ => False } }
+
+fn decode_prefix_len(bs: List<BitVec(8)>, lens: List<Nat>) → Option<Pair<Nat, Instruction>> {
+    match lens {
+        Nil => None,
+        Cons(k, rest) => match k.leb(bs.len()) {
+            False => decode_prefix_len(bs, rest),
+            True => match decode_instruction(bs.take(k)) {
+                Some(d) => Some(Pair(k, d.instruction)),
+                None => decode_prefix_len(bs, rest),
+            },
+        },
+    }
+}
+
+fn bytes_match_inst_go(fuel: Nat, bs: List<BitVec(8)>, pred: Instruction → Bool) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(more) => match bs {
+            Nil => False,
+            Cons(_, _) => match decode_prefix_len(bs, [3, 4, 2, 5, 6, 7, 10]) {
+                None => False,
+                Some(p) => pred(p.snd) || bytes_match_inst_go(more, bs.drop(p.fst), pred),
+            },
+        },
+    }
+}
+
+fn bytes_match_inst(bs: List<BitVec(8)>, pred: Instruction → Bool) → Bool {
+    bytes_match_inst_go(8, bs, pred)
+}
+
+fn bytes_is_indexed_word_cmp(bs: List<BitVec(8)>) → Bool {
+    match decode_step_form(bs) {
+        Some(FormEmitted(EmitIndexedWordCmp(_))) => True,
+        _ => False,
+    }
+}
+
+fn bytes_is_word_cmp(bs: List<BitVec(8)>) → Bool {
+    match decode_step_form(bs) {
+        Some(FormEmitted(EmitWordCmp(_))) => True,
+        _ => False,
+    }
+}
+
+fn prog_any(p: Prog, pred: Asm → Bool) → Bool {
+    match p {
+        Start => False,
+        At(before, _, item) => pred(item) || prog_any(before, pred),
+    }
+}
+
+fn asm_has_inst(item: Asm, pred: Instruction → Bool) → Bool {
+    match item {
+        Block(is) => is.any_bit(pred),
+        Piece(bs, _, _) => bytes_match_inst(bs, pred),
+        _ => False,
+    }
+}
+
+fn asm_is_jcc(item: Asm) → Bool {
+    match item { Jcc(_, _) => True, JccShort(_, _) => True, _ => False }
+}
+
+fn asm_is_indexed_word_cmp(item: Asm) → Bool {
+    match item { Piece(bs, _, _) => bytes_is_indexed_word_cmp(bs), _ => False }
+}
+
+fn asm_is_word_cmp(item: Asm) → Bool {
+    match item { Piece(bs, _, _) => bytes_is_word_cmp(bs), _ => False }
+}
+
+fn prog_has(o: Option<Prog>, pred: Asm → Bool) → Bool {
+    match o { None => False, Some(p) => prog_any(p, pred) }
+}
+
+fn places_has_cmov_gate(ps: Option<List<Place>>) → Bool {
+    match ps {
+        None => False,
+        Some(xs) => xs.any_bit(λ (p: Place) => match p { Spilling(m) => m.same(0), _ => False }),
+    }
+}
+
+fn word_p(id: Nat) → Typed { Typed(id, WordKind) }
+fn ref_p(id: Nat) → Typed { Typed(id, RefKind) }
+
+// ---------------------------------------------------------------------------
+// 1. Pure register carry-add lowering (`cmp; adc`)
+
+// `f(a, b, i) = (i << 1) + (if a < b { 1 } else { 0 })`
+fn reg_carry_double_prog() → Program {
+    Program([Routine([word_p(0), word_p(1), word_p(2)],
+        Leaf([
+            Compute(UnsignedLessThan(64, 3, 0, 1)),
+            Compute(Resize(1, 64, 4, 3)),
+            Compute(ShiftLeft(64, 5, 2, 1)),
+            Compute(Add(64, 6, 5, 4)),
+        ]),
+        [word_p(6)])])
+}
+
+// Under Zen 3 policy (`fuse_carry = True`), emits `adc dst, dst` (no `lea`).
+theorem reg_carry_double_emits_adc():
+    prog_has(reg_carry_double_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_adc_rr)) = True { refl }
+
+// Under `fuse_carry = False`, does not emit `adc`.
+theorem reg_carry_double_control_no_adc():
+    prog_has(reg_carry_double_prog().lower_planned_with(MCorePolicy(True, CmovGated, False, False)),
+        λ (a: Asm) => asm_has_inst(a, inst_is_adc_rr)) = False { refl }
+
+// `g(a, b, acc) = acc + (if a < b { 1 } else { 0 })`
+fn reg_carry_word_prog() → Program {
+    Program([Routine([word_p(0), word_p(1), word_p(2)],
+        Leaf([
+            Compute(UnsignedLessThan(64, 3, 0, 1)),
+            Compute(Resize(1, 64, 4, 3)),
+            Compute(Add(64, 5, 2, 4)),
+        ]),
+        [word_p(5)])])
+}
+
+// Emits `cmp; adc dst, 0` (`AdcRI8`).
+theorem reg_carry_word_emits_adc_ri8():
+    prog_has(reg_carry_word_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_adc_ri8)) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 2. 64-bit memory-operand `CMP` + `ADC` fusion (direct and `Move`-aliased)
+
+// Exact `eytzinger_lower_bound` inner-loop step shape (with `Move` from `unwrap_or`):
+// `v = a[i]; v2 = v; c = v2 < x; step = resize(c); dbl = i << 1; out = dbl + step`
+fn eytzinger_step_prog() → Program {
+    Program([Routine([ref_p(0), word_p(1), word_p(2)],
+        Leaf([
+            Compute(ShiftLeft(64, 3, 1, 3)),
+            Offset(4, 0, 3),
+            Load(8, 64, 5, 4),
+            Compute(Move(64, 6, 5)),
+            Compute(UnsignedLessThan(64, 7, 6, 2)),
+            Compute(Resize(1, 64, 8, 7)),
+            Compute(ShiftLeft(64, 9, 1, 1)),
+            Compute(Add(64, 10, 9, 8)),
+        ]),
+        [word_p(10)])])
+}
+
+theorem eytzinger_step_fuses_indexed_cmp():
+    prog_has(eytzinger_step_prog().lower_planned_with(MCorePolicy::zen3()), asm_is_indexed_word_cmp) = True { refl }
+
+theorem eytzinger_step_fuses_adc_rr():
+    prog_has(eytzinger_step_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_adc_rr)) = True { refl }
+
+// Control: disabling `fuse_mem_cmp` prevents `IndexedWordCmp` while still allowing `AdcRR`.
+theorem eytzinger_step_no_mem_cmp_control():
+    prog_has(eytzinger_step_prog().lower_planned_with(MCorePolicy(True, CmovGated, True, False)), asm_is_indexed_word_cmp) = False { refl }
+
+// Exact `stree_lower_bound` lane shape (with `Move` from `unwrap_or`):
+// `v = buf[idx]; v2 = v; c = v2 < x; step = resize(c); j_next = j + step`
+fn stree_lane_prog() → Program {
+    Program([Routine([ref_p(0), word_p(1), word_p(2), word_p(3)],
+        Leaf([
+            Compute(ShiftLeft(64, 4, 1, 3)),
+            Offset(5, 0, 4),
+            Load(8, 64, 6, 5),
+            Compute(Move(64, 7, 6)),
+            Compute(UnsignedLessThan(64, 8, 7, 2)),
+            Compute(Resize(1, 64, 9, 8)),
+            Compute(Add(64, 10, 3, 9)),
+        ]),
+        [word_p(10)])])
+}
+
+theorem stree_lane_fuses_indexed_cmp():
+    prog_has(stree_lane_prog().lower_planned_with(MCorePolicy::zen3()), asm_is_indexed_word_cmp) = True { refl }
+
+theorem stree_lane_fuses_adc_ri8():
+    prog_has(stree_lane_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_adc_ri8)) = True { refl }
+
+// Plain-base `[Load(8, 64, v, ptr), Equal(64, c, v, x), Resize(1, 64, out, c)]` fuses `WordCmp`.
+fn plain_word_cmp_prog() → Program {
+    Program([Routine([ref_p(0), word_p(1)],
+        Leaf([
+            Load(8, 64, 2, 0),
+            Compute(Equal(64, 3, 2, 1)),
+            Compute(Resize(1, 64, 4, 3)),
+        ]),
+        [word_p(4)])])
+}
+
+theorem plain_word_cmp_fuses():
+    prog_has(plain_word_cmp_prog().lower_planned_with(MCorePolicy::zen3()), asm_is_word_cmp) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Tier 1A M_core seam: arrival-time-aware `LEA` vs `SHL+ADD`
+
+// Load-dependent `base` (`v = *ptr`) added to ready `idx << 2`:
+// - `arrival_lea = True` (Zen 3): declines 2-cycle slow LEA, emitting `shl + add`.
+// - `arrival_lea = False`: folds `ShiftLeft` into `lea dst, [base + idx*4]`.
+fn late_base_lea_prog() → Program {
+    Program([Routine([ref_p(0), word_p(1)],
+        Leaf([
+            Load(8, 64, 2, 0),
+            Compute(ShiftLeft(64, 3, 1, 2)),
+            Compute(Add(64, 4, 3, 2)),
+        ]),
+        [word_p(4)])])
+}
+
+theorem arrival_lea_true_avoids_slow_lea():
+    prog_has(late_base_lea_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_scaled_lea)) = False { refl }
+
+theorem arrival_lea_true_emits_shl():
+    prog_has(late_base_lea_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_shl)) = True { refl }
+
+theorem arrival_lea_false_uses_lea():
+    prog_has(late_base_lea_prog().lower_planned_with(MCorePolicy(False, CmovGated, True, True)),
+        λ (a: Asm) => asm_has_inst(a, inst_is_scaled_lea)) = True { refl }
+
+// Ready `base` and ready `idx`: `arrival_lea = True` still folds into `lea`.
+fn ready_base_lea_prog() → Program {
+    Program([Routine([word_p(0), word_p(1)],
+        Leaf([
+            Compute(ShiftLeft(64, 2, 1, 1)),
+            Compute(Add(64, 3, 2, 0)),
+        ]),
+        [word_p(3)])])
+}
+
+theorem arrival_lea_keeps_ready_lea():
+    prog_has(ready_base_lea_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_scaled_lea)) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Tier 1A M_core seam: plan-controlled `CMOV` vs `Branch`
+
+// Two register arms (`min(a, b)`): data-compare select.
+fn min_select_prog() → Program {
+    Program([Routine([word_p(0), word_p(1)],
+        Seq(Leaf([Compute(UnsignedLessThan(64, 2, 0, 1))]),
+            Branch(2, Leaf([Compute(Move(64, 3, 0))]), Leaf([Compute(Move(64, 3, 1))]))),
+        [word_p(3)])])
+}
+
+theorem cmov_gated_selects_cmov_for_data_select():
+    places_has_cmov_gate(min_select_prog().plan_with(MCorePolicy::zen3())) = True { refl }
+
+theorem cmov_gated_emits_cmov_for_data_select():
+    prog_has(min_select_prog().lower_planned_with(MCorePolicy::zen3()), λ (a: Asm) => asm_has_inst(a, inst_is_cmov)) = True { refl }
+
+theorem cmov_never_forces_branch():
+    prog_has(min_select_prog().lower_planned_with(MCorePolicy(True, CmovNever, True, True)), asm_is_jcc) = True { refl }
+
+theorem cmov_never_omits_cmov():
+    prog_has(min_select_prog().lower_planned_with(MCorePolicy(True, CmovNever, True, True)),
+        λ (a: Asm) => asm_has_inst(a, inst_is_cmov)) = False { refl }
+
+// Non-load-dependent guard selecting a constant sentinel (`if a < b { 0 } else { a }`):
+// `CmovGated` keeps it as a branch, while `CmovAlways` lowers it to `CMOV`.
+fn const_guard_prog() → Program {
+    Program([Routine([word_p(0), word_p(1)],
+        Seq(Leaf([Compute(UnsignedLessThan(64, 2, 0, 1))]),
+            Branch(2, Leaf([Compute(Const(64, 3, 0))]), Leaf([Compute(Move(64, 3, 0))]))),
+        [word_p(3)])])
+}
+
+theorem cmov_gated_keeps_const_guard_branch():
+    prog_has(const_guard_prog().lower_planned_with(MCorePolicy::zen3()), asm_is_jcc) = True { refl }
+
+theorem cmov_always_forces_const_guard_cmov():
+    prog_has(const_guard_prog().lower_planned_with(MCorePolicy(True, CmovAlways, True, True)),
+        λ (a: Asm) => asm_has_inst(a, inst_is_cmov)) = True { refl }
+
+// Load-dependent comparison selecting a constant (`v = *ptr; if v < x { 1 } else { 0 }`):
+// `CmovGated` uses `CMOV` because the condition is load-dependent.
+fn load_dep_const_select_prog() → Program {
+    Program([Routine([ref_p(0), word_p(1)],
+        Seq(Leaf([Load(8, 64, 2, 0), Compute(UnsignedLessThan(64, 3, 2, 1))]),
+            Branch(3, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 0))]))),
+        [word_p(4)])])
+}
+
+theorem cmov_gated_uses_cmov_for_load_dep_select():
+    prog_has(load_dep_const_select_prog().lower_planned_with(MCorePolicy::zen3()),
+        λ (a: Asm) => asm_has_inst(a, inst_is_cmov)) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 5. Smarter `spill_victim` heuristic: cold outside-loop > non-store-base > farthest next use
+
+fn victim_file() → File {
+    File::empty().write(Rcx, Some(Held(10, Word))).write(Rdx, Some(Held(20, Word)))
+}
+
+// `10` (in Rcx) is hot (inside a loop) and read far ahead; `20` (in Rdx) is cold (outside loop)
+// and read sooner (`rest = [Compute(Add(64, 30, 20, 20))]`). `spill_victim` must still pick Rdx (cold).
+theorem spill_victim_prefers_cold_over_hot():
+    spill_victim(victim_file(), Nil, Nil, reads_from([10, 20]), reads_from([10]), NatMap::empty(),
+        [Compute(Add(64, 30, 20, 20))], [Rcx, Rdx], None) = Some(Rdx) { refl }
+
+// When both `10` (store base) and `20` (non-store base) are hot, `spill_victim` preserves `10` (Rcx)
+// and spills `20` (Rdx).
+theorem spill_victim_preserves_store_base():
+    spill_victim(victim_file(), Nil, Nil, reads_from([10, 20]), reads_from([10, 20]), reads_from([10]),
+        [Compute(Add(64, 30, 20, 20))], [Rcx, Rdx], None) = Some(Rdx) { refl }

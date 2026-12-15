@@ -930,6 +930,45 @@ fn assert_edit_refused(tag: &str, original: &str, edited: &str, reason: &str) {
 }
 
 #[test]
+fn unused_imports_follow_replayed_proofs_and_the_last_use_across_edits() {
+    for width in ["1", "4"] {
+        let root = scratch_dir("import-usage");
+        let cache = root.join("cache");
+        std::fs::write(root.join("base.hthr"), "import peer;\ntheorem one(): 1 = 1 { refl }\n").unwrap();
+        std::fs::write(root.join("peer.hthr"), "import base;\nfn copy() -> Nat { 1 }\n").unwrap();
+        assert!(run_check(&root, &cache, &[], "base.hthr").status.success());
+        let check = |proof: &str, n: usize, exact: bool| {
+            // The only use of the alias occurs inside a deferrable theorem body.
+            let src = format!("import base as b;\ntheorem ok(): 1 = 1 {{ {proof} }}\n\
+                fn other() -> Nat {{ {n} }}\nfn unchanged() -> Nat {{ 3 }}\n");
+            std::fs::write(root.join("client.hthr"), src).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+                .current_dir(&root)
+                .env("HEATHER_THEOREM_WORKERS", width)
+                .args(["check", "--no-daemon", "--cache", "--cache-dir", "cache", "client.hthr"])
+                .output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if exact {
+                assert!(stdout.contains("1 semantic module replayed"), "{out:?}");
+            } else if n != 1 {
+                assert!(stdout.contains("declarations replayed"), "{out:?}");
+            }
+            assert_eq!(String::from_utf8_lossy(&out.stderr).contains("lint/unused-import"),
+                proof == "refl", "width {width}, {proof}, {n}: {out:?}");
+        };
+        check("b::one()", 1, false);
+        check("b::one()", 2, false);
+        check("refl", 2, false);
+        check("refl", 3, false);
+        check("b::one()", 3, false);
+        check("refl", 2, true);
+        check("b::one()", 2, true);
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[test]
 fn patched_helper_and_theorem_replay_together_but_cannot_hide_a_broken_edit() {
     let root = scratch_dir("dense-patch");
     let cache = root.join("cache");
@@ -957,6 +996,7 @@ fn patched_helper_and_theorem_replay_together_but_cannot_hide_a_broken_edit() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("31 declarations replayed"), "{out:?}");
         }
         assert!(String::from_utf8_lossy(&out.stderr).contains("warning[lint/"), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unused import `base`"), "{out:?}");
         diagnostics.insert((value, other), out.stderr);
     }
     assert!(std::fs::read_dir(cache.join("decl-records")).unwrap()

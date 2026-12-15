@@ -1306,20 +1306,58 @@ theorem Instr::emit_grows(self instr: Instr, saves: Nat, prog: Prog, file: File,
     }
 }
 
+theorem fused_step_grows(saves: Nat, prog: Prog, file: File, instr: Instr, rest: List<Instr>, placement: List<Place>, names: Nat):
+    StepGrows(prog, fused_step(saves, prog, file, instr, rest, placement, names)) {
+    match fused_arity(instr, placement) {
+        Arity1 => step_of_grows(prog, 0, instr.emit(saves, prog, file, placement, names), instr.emit_grows(saves, prog, file, placement, names)),
+        Arity2 => match rest {
+            Nil => trivial,
+            Cons(i2, _) => step_of_grows(prog, 1, emit_fused2(saves, prog, file, instr, i2, placement, names),
+                emit_fused2_grows(saves, prog, file, instr, i2, placement, names)),
+        },
+        Arity3 => match rest {
+            Cons(i2, Cons(i3, _)) => step_of_grows(prog, 2, emit_fused3(saves, prog, file, instr, i2, i3, placement, names),
+                emit_fused3_grows(saves, prog, file, instr, i2, i3, placement, names)),
+            _ => trivial,
+        },
+        Arity4 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, _))) => step_of_grows(prog, 3, emit_fused4(saves, prog, file, instr, i2, i3, i4, placement, names),
+                emit_fused4_grows(saves, prog, file, instr, i2, i3, i4, placement, names)),
+            _ => trivial,
+        },
+        Arity5 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, _)))) => step_of_grows(prog, 4, emit_fused5(saves, prog, file, instr, i2, i3, i4, i5, placement, names),
+                emit_fused5_grows(saves, prog, file, instr, i2, i3, i4, i5, placement, names)),
+            _ => trivial,
+        },
+        Arity6 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, Cons(i6, _))))) => step_of_grows(prog, 5, emit_fused6(saves, prog, file, instr, i2, i3, i4, i5, i6, placement, names),
+                emit_fused6_grows(saves, prog, file, instr, i2, i3, i4, i5, i6, placement, names)),
+            _ => trivial,
+        },
+    }
+}
+
+theorem emit_instrs_go_grows(saves: Nat, instrs: List<Instr>): (skip: Nat) → (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
+    Grows(prog, emit_instrs_go(saves, skip, prog, file, instrs, placement, names)) {
+    match instrs {
+        Nil => λ skip prog file placement names => match skip { Zero => prog.within_self(), Succ(_) => trivial },
+        Cons(instr, rest) => λ skip prog file placement names => match skip {
+            Succ(k) => emit_instrs_go_grows(saves, rest, k, prog, file, placement, names),
+            Zero => (match fused_step(saves, prog, file, instr, rest, placement, names) as λ o => StepGrows(prog, o) →
+                Grows(prog, match o { None => None, Some(st) => emit_instrs_go(saves, st.skip, st.emitted.prog, st.emitted.file, rest, st.emitted.placement, st.emitted.names) }) {
+                None => λ _ => trivial,
+                Some(st) => λ grown => grows_trans(prog, st.emitted, grown,
+                    emit_instrs_go(saves, st.skip, st.emitted.prog, st.emitted.file, rest, st.emitted.placement, st.emitted.names),
+                    emit_instrs_go_grows(saves, rest, st.skip, st.emitted.prog, st.emitted.file, st.emitted.placement, st.emitted.names)),
+            })(fused_step_grows(saves, prog, file, instr, rest, placement, names)),
+        },
+    }
+}
+
 theorem emit_instrs_grows(saves: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
     Grows(prog, emit_instrs(saves, prog, file, instrs, placement, names)) {
-    match instrs {
-        Nil => λ prog file placement names => prog.within_self(),
-        Cons(instr, rest) => λ prog file placement names =>
-            (match instr.emit(saves, prog, file, placement, names) as λ e => Grows(prog, e) → Grows(prog, match e {
-                None => None,
-                Some(first) => emit_instrs(saves, first.prog, first.file, rest, first.placement, first.names),
-            }) {
-                None => λ _ => trivial,
-                Some(first) => λ grown => grows_trans(prog, first, grown, emit_instrs(saves, first.prog, first.file, rest, first.placement, first.names),
-                    emit_instrs_grows(saves, rest, first.prog, first.file, first.placement, first.names)),
-            })(instr.emit_grows(saves, prog, file, placement, names)),
-    }
+    emit_instrs_go_grows(saves, instrs, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -1409,30 +1447,37 @@ theorem frame_moves_grows(saves, slots: Nat, placement: List<Place>): (prog: Pro
     }
 }
 
-theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
-    (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)) {
+theorem emit_framed_go_grows(saves, slots: Nat, instrs: List<Instr>): (skip: Nat) → (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_go(saves, slots, skip, prog, file, frame, instrs, placement, names)) {
     match instrs {
-        Nil => λ prog file frame placement names => prog.within_self(),
-        Cons(instr, rest) => λ prog file frame placement names =>
-            (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
+        Nil => λ skip prog file frame placement names => match skip { Zero => prog.within_self(), Succ(_) => trivial },
+        Cons(instr, rest) => λ skip prog file frame placement names => match skip {
+            Succ(k) => emit_framed_go_grows(saves, slots, rest, k, prog, file, frame, placement, names),
+            Zero => (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
                 None => None,
-                Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+                Some(moved) => match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
                     None => None,
-                    Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                    Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
                 },
             }) {
                 None => λ _ => trivial,
-                Some(moved) => λ w => (match instr.emit(saves, moved.prog, moved.file, moved.placement, names) as λ o => Grows(moved.prog, o) →
-                    FramedGrows(prog, match o { None => None, Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names) }) {
+                Some(moved) => λ w => (match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) as λ o => StepGrows(moved.prog, o) →
+                    FramedGrows(prog, match o { None => None, Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names) }) {
                     None => λ _ => trivial,
-                    Some(e) => λ w2 => (match emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names) as λ o =>
-                        FramedGrows(e.prog, o) → FramedGrows(prog, o) {
+                    Some(st) => λ w2 => (match emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names) as λ o =>
+                        FramedGrows(st.emitted.prog, o) → FramedGrows(prog, o) {
                         None => λ _ => trivial,
                         Some(_) => λ w3 => Prog::within_trans(Prog::within_trans(w, w2), w3),
-                    })(emit_framed_instrs_grows(saves, slots, rest, e.prog, e.file, moved.frame, e.placement, e.names)),
-                })(instr.emit_grows(saves, moved.prog, moved.file, moved.placement, names)),
+                    })(emit_framed_go_grows(saves, slots, rest, st.skip, st.emitted.prog, st.emitted.file, moved.frame, st.emitted.placement, st.emitted.names)),
+                })(fused_step_grows(saves, moved.prog, moved.file, instr, rest, moved.placement, names)),
             })(frame_moves_grows(saves, slots, placement, prog, file, frame)),
+        },
     }
+}
+
+theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)) {
+    emit_framed_go_grows(saves, slots, instrs, 0)
 }
 
 theorem framed_as_grows(prog: Prog, out: Option<Emitted>, frame: List<Option<Nat>>, grown: Grows(prog, out)): FramedGrows(prog, framed_as(out, frame)) {
@@ -1626,29 +1671,163 @@ theorem emit_exit_grows(prog: Prog, file: File, status: Nat, placement: List<Pla
     }
 }
 
+theorem shared_exit_grows({saves: Nat}, {file: File}, {condition: Nat}, {yes, no: Body},
+    d: SharedExitData(saves, file, condition, yes, no), prog: Prog, names: Nat, short: List<Nat>):
+    Grows(prog, d.emit_by(prog, names, short)) {
+    let else_name = names + 1;
+    let join_name = names + 2;
+    let test1 = match d.outer_yes_exit { True => d.t1.test.negated(), False => d.t1.test };
+    let sh1 = shorts(short, else_name);
+    let file1 = file.know(match d.outer_yes_exit { True => Falsity(condition), False => Truth(condition) });
+    let p1 = prog.branched_by(test1, else_name, sh1);
+    let to_p1: prog.Within(p1) = Exists(2, refl);
+    (match emit_instrs(saves, p1, file1, d.a_is, d.rest_pl, names + 2) as λ oa => Grows(p1, oa) →
+        Grows(prog, match oa {
+            None => None,
+            Some(ea) => match exit_src_holds(ea.file, d.arm, d.src_reg) {
+                False => None,
+                True => match ea.file.branch_test(d.c2) {
+                    None => None,
+                    Some(t2) => {
+                        let test2 = match d.inner_yes_exit { True => t2.test.negated(), False => t2.test };
+                        let file2 = ea.file.know(match d.inner_yes_exit { True => Falsity(d.c2), False => Truth(d.c2) });
+                        let p2 = ea.prog.branched_by(test2, else_name, sh1);
+                        match emit_instrs(saves, p2, file2, d.b_is, ea.placement, ea.names) {
+                            None => None,
+                            Some(eb) => {
+                                let p_else = eb.prog.else_label_by(else_name, join_name, shorts(short, join_name));
+                                let exit_code = exit_arm_code(d.arm, d.src_reg, d.dst);
+                                let p_done = At(At(p_else, 0, Block(exit_code)), join_name, Block([]));
+                                let exit_base = file.meet(ea.file, file.known);
+                                let exit_file = exit_base.write(d.dst, Some(Held(d.arm.out(), Word)));
+                                let out_file = eb.file.meet(exit_file, file.known);
+                                Some(Emitted(p_done, out_file, eb.placement, eb.names))
+                            },
+                        }
+                    },
+                },
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(ea) => λ ga => match exit_src_holds(ea.file, d.arm, d.src_reg) as λ bs =>
+            Grows(prog, match bs {
+                False => None,
+                True => match ea.file.branch_test(d.c2) {
+                    None => None,
+                    Some(t2) => {
+                        let test2 = match d.inner_yes_exit { True => t2.test.negated(), False => t2.test };
+                        let file2 = ea.file.know(match d.inner_yes_exit { True => Falsity(d.c2), False => Truth(d.c2) });
+                        let p2 = ea.prog.branched_by(test2, else_name, sh1);
+                        match emit_instrs(saves, p2, file2, d.b_is, ea.placement, ea.names) {
+                            None => None,
+                            Some(eb) => {
+                                let p_else = eb.prog.else_label_by(else_name, join_name, shorts(short, join_name));
+                                let exit_code = exit_arm_code(d.arm, d.src_reg, d.dst);
+                                let p_done = At(At(p_else, 0, Block(exit_code)), join_name, Block([]));
+                                let exit_base = file.meet(ea.file, file.known);
+                                let exit_file = exit_base.write(d.dst, Some(Held(d.arm.out(), Word)));
+                                let out_file = eb.file.meet(exit_file, file.known);
+                                Some(Emitted(p_done, out_file, eb.placement, eb.names))
+                            },
+                        }
+                    },
+                },
+            }) {
+            False => trivial,
+            True => match ea.file.branch_test(d.c2) as λ ot2 =>
+                Grows(prog, match ot2 {
+                    None => None,
+                    Some(t2) => {
+                        let test2 = match d.inner_yes_exit { True => t2.test.negated(), False => t2.test };
+                        let file2 = ea.file.know(match d.inner_yes_exit { True => Falsity(d.c2), False => Truth(d.c2) });
+                        let p2 = ea.prog.branched_by(test2, else_name, sh1);
+                        match emit_instrs(saves, p2, file2, d.b_is, ea.placement, ea.names) {
+                            None => None,
+                            Some(eb) => {
+                                let p_else = eb.prog.else_label_by(else_name, join_name, shorts(short, join_name));
+                                let exit_code = exit_arm_code(d.arm, d.src_reg, d.dst);
+                                let p_done = At(At(p_else, 0, Block(exit_code)), join_name, Block([]));
+                                let exit_base = file.meet(ea.file, file.known);
+                                let exit_file = exit_base.write(d.dst, Some(Held(d.arm.out(), Word)));
+                                let out_file = eb.file.meet(exit_file, file.known);
+                                Some(Emitted(p_done, out_file, eb.placement, eb.names))
+                            },
+                        }
+                    },
+                }) {
+                None => trivial,
+                Some(t2) => {
+                    let test2 = match d.inner_yes_exit { True => t2.test.negated(), False => t2.test };
+                    let file2 = ea.file.know(match d.inner_yes_exit { True => Falsity(d.c2), False => Truth(d.c2) });
+                    let p2 = ea.prog.branched_by(test2, else_name, sh1);
+                    let to_p2: ea.prog.Within(p2) = Exists(2, refl);
+                    (match emit_instrs(saves, p2, file2, d.b_is, ea.placement, ea.names) as λ ob => Grows(p2, ob) →
+                        Grows(prog, match ob {
+                            None => None,
+                            Some(eb) => {
+                                let p_else = eb.prog.else_label_by(else_name, join_name, shorts(short, join_name));
+                                let exit_code = exit_arm_code(d.arm, d.src_reg, d.dst);
+                                let p_done = At(At(p_else, 0, Block(exit_code)), join_name, Block([]));
+                                let exit_base = file.meet(ea.file, file.known);
+                                let exit_file = exit_base.write(d.dst, Some(Held(d.arm.out(), Word)));
+                                let out_file = eb.file.meet(exit_file, file.known);
+                                Some(Emitted(p_done, out_file, eb.placement, eb.names))
+                            },
+                        }) {
+                        None => λ _ => trivial,
+                        Some(eb) => λ gb => {
+                            let to_done: eb.prog.Within(At(At(eb.prog.else_label_by(else_name, join_name, shorts(short, join_name)),
+                                0, Block(exit_arm_code(d.arm, d.src_reg, d.dst))), join_name, Block([]))) = Exists(4, refl);
+                            Prog::within_trans(to_p1, Prog::within_trans(ga, Prog::within_trans(to_p2, Prog::within_trans(gb, to_done))))
+                        },
+                    })(emit_instrs_grows(saves, d.b_is, p2, file2, ea.placement, ea.names))
+                },
+            },
+        },
+    })(emit_instrs_grows(saves, d.a_is, p1, file1, d.rest_pl, names + 2))
+}
+
 theorem choose_branch_grows(yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>,
     yes_grows: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → FramedGrows(p, yes_of(p, f, pl, nm)),
     no_grows: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → FramedGrows(p, no_of(p, f, pl, nm)),
     saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
     placement: List<Place>, names: Nat, short: List<Nat>):
     FramedGrows(prog, choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short)) {
-    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
-        FramedGrows(prog, match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
+    match cmov_branch_gated(saves, file, condition, yes, no, placement) as λ pick =>
+        FramedGrows(prog, match pick { Some(m) => m.emit_by(prog, names, short).map(λ (e: Emitted) => FEmitted(e, frame)),
                                        None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) }) {
-        Some(m) => prog.within_then(0, Block(m.code)),
+        Some(m) => match m as λ cm => FramedGrows(prog, cm.emit_by(prog, names, short).map(λ (e: Emitted) => FEmitted(e, frame))) {
+            CmovCode(d) => prog.within_then(0, Block(d.code)),
+            SharedExit(d) => (match d.emit_by(prog, names, short) as λ o => Grows(prog, o) →
+                FramedGrows(prog, o.map(λ (e: Emitted) => FEmitted(e, frame))) {
+                None => λ _ => trivial,
+                Some(_) => λ g => g,
+            })(shared_exit_grows(d, prog, names, short)),
+        },
         None => emit_branch_by_grows(yes_of, no_of, yes_grows, no_grows, prog, file, condition, placement, names, short),
     }
 }
 
-// A leaf: its instructions, or the arena's bump after the moves.
-theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
-    placement: List<Place>, names: Nat): FramedGrows(prog, emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names)) {
-    match leaf_alloc(instrs) as λ o => FramedGrows(prog, emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names)) {
-        None => match selected_update(instrs, file, placement) as λ pick =>
-            FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, pick)) {
+theorem emit_plain_leaf_grows(saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat): FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names,
+        selected_update(instrs, file, placement))) {
+    match selected_update(instrs, file, placement) as λ pick =>
+        FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, pick)) {
             None => match selected_prefetch(saves, instrs, file, placement) as λ ppick =>
                 FramedGrows(prog, emit_plain_leaf_after(saves, slots, prog, file, frame, instrs, placement, names, ppick)) {
-                None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+                None => match selected_prefetch_only(saves, instrs, file, placement) as λ opick =>
+                    FramedGrows(prog, emit_plain_leaf_only(saves, slots, prog, file, frame, instrs, placement, names, opick)) {
+                    None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+                    Some(m) => {
+                        let next = m.prog(prog);
+                        let grows: prog.Within(next) = Exists(2, refl);
+                        (match emit_framed_instrs(saves, slots, next, file, frame, instrs, placement, names) as λ o =>
+                            FramedGrows(next, o) → FramedGrows(prog, o) {
+                            None => λ _ => trivial,
+                            Some(_) => λ w => Prog::within_trans(grows, w),
+                        })(emit_framed_instrs_grows(saves, slots, instrs, next, file, frame, placement, names))
+                    },
+                },
                 Some(m) => {
                     let next = m.prog(prog);
                     let grows: prog.Within(next) = Exists(3, refl);
@@ -1667,6 +1846,19 @@ theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, p
                     Some(_) => λ w => Prog::within_trans(prog.within_then(0, asm_indexed_or(m.op)), w),
                 })(emit_framed_instrs_grows(saves, slots, m.tail, next, file, frame, placement.drop(8), names))
             },
+    }
+}
+
+// A leaf: its instructions, or the arena's bump after the moves.
+theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat): FramedGrows(prog, emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names)) {
+    match leaf_alloc(instrs) as λ o => FramedGrows(prog, emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names)) {
+        None => match is_double_folded(placement) as λ b => FramedGrows(prog, match b {
+            True => emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, selected_update(instrs, file, placement)),
+            False => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        }) {
+            True => emit_plain_leaf_grows(saves, slots, instrs, prog, file, frame, placement, names),
+            False => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
         },
         Some(a) => after_moves_grows(saves, slots, prog, file, frame, placement,
             λ (moved: Moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
@@ -1753,20 +1945,297 @@ theorem Body::falling_grows(self body: Body, saves, slots: Nat, short: List<Nat>
         body.latch_grows(saves, slots, short, prog, file, [], placement, names, ends)))
 }
 
+theorem framed_grows_trans(a, b: Prog, o: Option<FEmitted>, h1: a.Within(b), h2: FramedGrows(b, o)): FramedGrows(a, o) {
+    (match o as λ x => FramedGrows(b, x) → FramedGrows(a, x) {
+        None => λ _ => trivial,
+        Some(fe) => λ g => Prog::within_trans(h1, g),
+    })(h2)
+}
+
+theorem emit_shared_branch_nil_grows(saves, slots: Nat, short: List<Nat>, prog: Prog, file: File,
+    condition: Nat, yes, no: Body, placement: List<Place>, names: Nat, e: PassEnds, tails: List<SharedTail>,
+    tested: Tested(file, condition),
+    yes_of: Prog → File → List<Place> → Nat → PassEnds → List<SharedTail> → Option<FEmitted>,
+    no_of: Prog → File → List<Place> → Nat → PassEnds → List<SharedTail> → Option<FEmitted>,
+    yes_ok: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → (ee: PassEnds) → (ts: List<SharedTail>) →
+        FramedGrows(p, yes_of(p, f, pl, nm, ee, ts)),
+    no_ok: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → (ee: PassEnds) → (ts: List<SharedTail>) →
+        FramedGrows(p, no_of(p, f, pl, nm, ee, ts))):
+    FramedGrows(prog, emit_shared_branch_nil(saves, slots, short, prog, file, condition, yes, no, placement, names, e, tails, tested, yes_of, no_of)) {
+    match find_shared_tail(tails, no, file) as λ fo => FramedGrows(prog, match fo {
+            Some(t) => yes_of(prog.branched_by(tested.test, t.label, shorts(short, t.label)),
+                file.know(Truth(condition)), placement, names, e.inside(), tails),
+            None => match find_shared_tail(tails, yes, file) {
+                Some(t) => no_of(prog.branched_by(tested.test.negated(), t.label, shorts(short, t.label)),
+                    file.know(Falsity(condition)), placement, names, e, tails),
+                None => match body_shares_tail(yes, no) {
+                    True => {
+                        let req = file_restrict(file, body_reads_list(no));
+                        let t = SharedTail(no, names + 1, req);
+                        match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                            file.know(Truth(condition)), placement, names + 1, e.inside(), Cons(t, tails)) {
+                            None => None,
+                            Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                                req, left.emitted.placement, left.emitted.names, e, tails),
+                        }
+                    },
+                    False => match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                        file.know(Truth(condition)), placement, names + 1, e.inside(), tails) {
+                        None => None,
+                        Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                            file.know(Falsity(condition)), left.emitted.placement, left.emitted.names, e, tails),
+                    },
+                },
+            },
+        }) {
+        Some(t) => {
+            let yp = prog.branched_by(tested.test, t.label, shorts(short, t.label));
+            framed_grows_trans(prog, yp, yes_of(yp, file.know(Truth(condition)), placement, names, e.inside(), tails),
+                Exists(2, refl), yes_ok(yp, file.know(Truth(condition)), placement, names, e.inside(), tails))
+        },
+        None => match find_shared_tail(tails, yes, file) as λ fy => FramedGrows(prog, match fy {
+                Some(t) => no_of(prog.branched_by(tested.test.negated(), t.label, shorts(short, t.label)),
+                    file.know(Falsity(condition)), placement, names, e, tails),
+                None => match body_shares_tail(yes, no) {
+                    True => {
+                        let req = file_restrict(file, body_reads_list(no));
+                        let t = SharedTail(no, names + 1, req);
+                        match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                            file.know(Truth(condition)), placement, names + 1, e.inside(), Cons(t, tails)) {
+                            None => None,
+                            Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                                req, left.emitted.placement, left.emitted.names, e, tails),
+                        }
+                    },
+                    False => match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                        file.know(Truth(condition)), placement, names + 1, e.inside(), tails) {
+                        None => None,
+                        Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                            file.know(Falsity(condition)), left.emitted.placement, left.emitted.names, e, tails),
+                    },
+                },
+            }) {
+            Some(t) => {
+                let np = prog.branched_by(tested.test.negated(), t.label, shorts(short, t.label));
+                framed_grows_trans(prog, np, no_of(np, file.know(Falsity(condition)), placement, names, e, tails),
+                    Exists(2, refl), no_ok(np, file.know(Falsity(condition)), placement, names, e, tails))
+            },
+            None => match body_shares_tail(yes, no) as λ sh => FramedGrows(prog, match sh {
+                    True => {
+                        let req = file_restrict(file, body_reads_list(no));
+                        let t = SharedTail(no, names + 1, req);
+                        match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                            file.know(Truth(condition)), placement, names + 1, e.inside(), Cons(t, tails)) {
+                            None => None,
+                            Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                                req, left.emitted.placement, left.emitted.names, e, tails),
+                        }
+                    },
+                    False => match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                        file.know(Truth(condition)), placement, names + 1, e.inside(), tails) {
+                        None => None,
+                        Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                            file.know(Falsity(condition)), left.emitted.placement, left.emitted.names, e, tails),
+                    },
+                }) {
+                True => {
+                    let req = file_restrict(file, body_reads_list(no));
+                    let t = SharedTail(no, names + 1, req);
+                    let yp = prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
+                    let to_yp: prog.Within(yp) = Exists(2, refl);
+                    (match yes_of(yp, file.know(Truth(condition)), placement, names + 1, e.inside(), Cons(t, tails)) as λ o =>
+                        FramedGrows(yp, o) → FramedGrows(prog, match o {
+                            None => None,
+                            Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                                req, left.emitted.placement, left.emitted.names, e, tails),
+                        }) {
+                        None => λ _ => trivial,
+                        Some(left) => λ ygr => {
+                            let to_np: left.emitted.prog.Within(At(left.emitted.prog, names + 1, Block([]))) = Exists(1, refl);
+                            framed_grows_trans(prog, At(left.emitted.prog, names + 1, Block([])),
+                                no_of(At(left.emitted.prog, names + 1, Block([])), req, left.emitted.placement, left.emitted.names, e, tails),
+                                Prog::within_trans(to_yp, Prog::within_trans(ygr, to_np)),
+                                no_ok(At(left.emitted.prog, names + 1, Block([])), req, left.emitted.placement, left.emitted.names, e, tails))
+                        },
+                    })(yes_ok(yp, file.know(Truth(condition)), placement, names + 1, e.inside(), Cons(t, tails)))
+                },
+                False => {
+                    let yp = prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
+                    let to_yp: prog.Within(yp) = Exists(2, refl);
+                    (match yes_of(yp, file.know(Truth(condition)), placement, names + 1, e.inside(), tails) as λ o =>
+                        FramedGrows(yp, o) → FramedGrows(prog, match o {
+                            None => None,
+                            Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                                file.know(Falsity(condition)), left.emitted.placement, left.emitted.names, e, tails),
+                        }) {
+                        None => λ _ => trivial,
+                        Some(left) => λ ygr => {
+                            let to_np: left.emitted.prog.Within(At(left.emitted.prog, names + 1, Block([]))) = Exists(1, refl);
+                            framed_grows_trans(prog, At(left.emitted.prog, names + 1, Block([])),
+                                no_of(At(left.emitted.prog, names + 1, Block([])), file.know(Falsity(condition)), left.emitted.placement, left.emitted.names, e, tails),
+                                Prog::within_trans(to_yp, Prog::within_trans(ygr, to_np)),
+                                no_ok(At(left.emitted.prog, names + 1, Block([])), file.know(Falsity(condition)), left.emitted.placement, left.emitted.names, e, tails))
+                        },
+                    })(yes_ok(yp, file.know(Truth(condition)), placement, names + 1, e.inside(), tails))
+                },
+            },
+        },
+    }
+}
+
+theorem emit_shared_branch_grows(saves, slots: Nat, short: List<Nat>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    condition: Nat, yes, no: Body, placement: List<Place>, names: Nat, e: PassEnds, tails: List<SharedTail>,
+    yes_of: Prog → File → List<Option<Nat>> → List<Place> → Nat → PassEnds → List<SharedTail> → Option<FEmitted>,
+    no_of: Prog → File → List<Option<Nat>> → List<Place> → Nat → PassEnds → List<SharedTail> → Option<FEmitted>,
+    yes_ok: (p: Prog) → (f: File) → (fr: List<Option<Nat>>) → (pl: List<Place>) → (nm: Nat) → (ee: PassEnds) → (ts: List<SharedTail>) →
+        FramedGrows(p, yes_of(p, f, fr, pl, nm, ee, ts)),
+    no_ok: (p: Prog) → (f: File) → (fr: List<Option<Nat>>) → (pl: List<Place>) → (nm: Nat) → (ee: PassEnds) → (ts: List<SharedTail>) →
+        FramedGrows(p, no_of(p, f, fr, pl, nm, ee, ts))):
+    FramedGrows(prog, emit_shared_branch(saves, slots, short, prog, file, frame, condition, yes, no, placement, names, e, tails, yes_of, no_of)) {
+    match file.branch_test(condition) as λ ot => FramedGrows(prog, match ot {
+        None => None,
+        Some(tested) => match frame {
+            Nil => emit_shared_branch_nil(saves, slots, short, prog, file, condition, yes, no, placement, names, e, tails, tested,
+                λ p f pl nm ee ts => yes_of(p, f, [], pl, nm, ee, ts),
+                λ p f pl nm ee ts => no_of(p, f, [], pl, nm, ee, ts)),
+            Cons(s, sr) => match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                file.know(Truth(condition)), Cons(s, sr), placement, names + 1, e.inside(), tails) {
+                None => None,
+                Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                    file.know(Falsity(condition)), Cons(s, sr), left.emitted.placement, left.emitted.names, e, tails),
+            },
+        },
+    }) {
+        None => trivial,
+        Some(tested) => match frame as λ fr => FramedGrows(prog, match fr {
+            Nil => emit_shared_branch_nil(saves, slots, short, prog, file, condition, yes, no, placement, names, e, tails, tested,
+                λ p f pl nm ee ts => yes_of(p, f, [], pl, nm, ee, ts),
+                λ p f pl nm ee ts => no_of(p, f, [], pl, nm, ee, ts)),
+            Cons(s, sr) => match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                file.know(Truth(condition)), Cons(s, sr), placement, names + 1, e.inside(), tails) {
+                None => None,
+                Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                    file.know(Falsity(condition)), Cons(s, sr), left.emitted.placement, left.emitted.names, e, tails),
+            },
+        }) {
+            Nil => emit_shared_branch_nil_grows(saves, slots, short, prog, file, condition, yes, no, placement, names, e, tails, tested,
+                λ p f pl nm ee ts => yes_of(p, f, [], pl, nm, ee, ts),
+                λ p f pl nm ee ts => no_of(p, f, [], pl, nm, ee, ts),
+                λ p f pl nm ee ts => yes_ok(p, f, [], pl, nm, ee, ts),
+                λ p f pl nm ee ts => no_ok(p, f, [], pl, nm, ee, ts)),
+            Cons(s, sr) => {
+                let fr = Cons(s, sr);
+                let yp = prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
+                let to_yp: prog.Within(yp) = Exists(2, refl);
+                (match yes_of(yp, file.know(Truth(condition)), fr, placement, names + 1, e.inside(), tails) as λ o =>
+                    FramedGrows(yp, o) → FramedGrows(prog, match o {
+                        None => None,
+                        Some(left) => no_of(At(left.emitted.prog, names + 1, Block([])),
+                            file.know(Falsity(condition)), fr, left.emitted.placement, left.emitted.names, e, tails),
+                    }) {
+                    None => λ _ => trivial,
+                    Some(left) => λ ygr => {
+                        let to_np: left.emitted.prog.Within(At(left.emitted.prog, names + 1, Block([]))) = Exists(1, refl);
+                        framed_grows_trans(prog, At(left.emitted.prog, names + 1, Block([])),
+                            no_of(At(left.emitted.prog, names + 1, Block([])), file.know(Falsity(condition)), fr, left.emitted.placement, left.emitted.names, e, tails),
+                            Prog::within_trans(to_yp, Prog::within_trans(ygr, to_np)),
+                            no_ok(At(left.emitted.prog, names + 1, Block([])), file.know(Falsity(condition)), fr, left.emitted.placement, left.emitted.names, e, tails))
+                    },
+                })(yes_ok(yp, file.know(Truth(condition)), fr, placement, names + 1, e.inside(), tails))
+            },
+        },
+    }
+}
+
+theorem Body::shared_grows(self body: Body, saves, slots: Nat, short: List<Nat>):
+    (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (e: PassEnds) → (tails: List<SharedTail>) →
+    FramedGrows(prog, body.emit_shared(saves, slots, short, prog, file, frame, placement, names, e, tails)) {
+    match body {
+        Seq(first, rest) => λ prog file frame placement names e tails =>
+            (match first.emit_latch(saves, slots, short, prog, file, frame, placement, names, None) as λ o => FramedGrows(prog, o) →
+                FramedGrows(prog, match o {
+                    None => None,
+                    Some(done) => rest.emit_shared(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame,
+                        done.emitted.placement, done.emitted.names, e, tails),
+                }) {
+                None => λ _ => trivial,
+                Some(done) => λ grew => framed_grows_trans(prog, done.emitted.prog,
+                    rest.emit_shared(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame,
+                        done.emitted.placement, done.emitted.names, e, tails), grew,
+                    rest.shared_grows(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame,
+                        done.emitted.placement, done.emitted.names, e, tails)),
+            })(first.latch_grows(saves, slots, short, prog, file, frame, placement, names, None)),
+        Branch(condition, yes, no) => λ prog file frame placement names e tails =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => emit_shared_branch(saves, slots, short, moved.prog, moved.file, moved.frame, condition, yes, no,
+                    moved.placement, names, e, tails,
+                    λ p f fr pl nm ee ts => yes.emit_shared(saves, slots, short, p, f, fr, pl, nm, ee, ts),
+                    λ p f fr pl nm ee ts => no.emit_shared(saves, slots, short, p, f, fr, pl, nm, ee, ts)),
+                λ moved => emit_shared_branch_grows(saves, slots, short, moved.prog, moved.file, moved.frame, condition, yes, no,
+                    moved.placement, names, e, tails,
+                    λ p f fr pl nm ee ts => yes.emit_shared(saves, slots, short, p, f, fr, pl, nm, ee, ts),
+                    λ p f fr pl nm ee ts => no.emit_shared(saves, slots, short, p, f, fr, pl, nm, ee, ts),
+                    λ p f fr pl nm ee ts => yes.shared_grows(saves, slots, short, p, f, fr, pl, nm, ee, ts),
+                    λ p f fr pl nm ee ts => no.shared_grows(saves, slots, short, p, f, fr, pl, nm, ee, ts))),
+        Again(next) => λ prog file frame placement names e tails =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => match leaf_marked(moved.placement) {
+                    None => None,
+                    Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short), moved.frame),
+                },
+                λ moved => match leaf_marked(moved.placement) as λ o => FramedGrows(moved.prog, match o {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short), moved.frame),
+                    }) {
+                    None => trivial,
+                    Some(rest) => framed_as_grows(moved.prog, emit_turn_by(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short),
+                        moved.frame, emit_turn_by_grows(saves, moved.prog, moved.file, next, e.state, e.head, False, rest, names, short)),
+                }),
+        Leave(done) => λ prog file frame placement names e tails =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => match leaf_marked(moved.placement) {
+                    None => None,
+                    Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                },
+                λ moved => match leaf_marked(moved.placement) as λ o => FramedGrows(moved.prog, match o {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                    }) {
+                    None => trivial,
+                    Some(rest) => framed_as_grows(moved.prog, emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short),
+                        moved.frame, emit_turn_by_grows(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short)),
+                }),
+        _ => λ _ _ _ _ _ _ _ => trivial,
+    }
+}
+
 theorem Rotation::grows({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
     {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)):
     prog.Within(r.emitted().prog) {
-    let setup = At(prog, 0, Block(r.entry.code));
-    let start = latch_entry(setup, names, short);
-    let file0 = r.entry.head.know(r.guard.known());
-    let test = latch_test(r.work.prog, names, r.tested.test, short);
-    let yes = r.guard.work.falling_grows(saves, slots, short, start, file0.know(Truth(r.guard.bit)), r.places, names + 4, r.state,
-        names + 1, r.work, r.ran);
-    let no = Body::Again(r.guard.done).falling_grows(saves, slots, short, test, file0.know(Falsity(r.guard.bit)), r.work.placement,
-        r.work.names, r.outs, names + 3, r.exit, r.left);
-    let prefix: prog.Within(start) = Exists(3, refl);
-    let cmp: r.work.prog.Within(test) = Exists(4, refl);
-    prog.within_step(r.exit.prog, names + 3, Block([]), Prog::within_trans(prefix, Prog::within_trans(yes, Prog::within_trans(cmp, no))))
+    match r {
+        Rotated(rd) => {
+            let setup = At(prog, 0, Block(rd.entry.code));
+            let start = latch_entry(setup, names, short);
+            let file0 = rd.entry.head.know(rd.guard.known());
+            let test = latch_test(rd.work.prog, names, rd.tested.test, short);
+            let yes = rd.guard.work.falling_grows(saves, slots, short, start, file0.know(Truth(rd.guard.bit)), rd.places, names + 4, rd.state,
+                names + 1, rd.work, rd.ran);
+            let no = Body::Again(rd.guard.done).falling_grows(saves, slots, short, test, file0.know(Falsity(rd.guard.bit)), rd.work.placement,
+                rd.work.names, rd.outs, names + 3, rd.exit, rd.left);
+            let prefix: prog.Within(start) = Exists(3, refl);
+            let cmp: rd.work.prog.Within(test) = Exists(4, refl);
+            prog.within_step(rd.exit.prog, names + 3, Block([]), Prog::within_trans(prefix, Prog::within_trans(yes, Prog::within_trans(cmp, no))))
+        },
+        ThreadedPass(td) => {
+            let head = plain_head(prog, td.entry.code, names);
+            let prefix: prog.Within(head) = Exists(2, refl);
+            let body_gr: head.Within(td.pass.emitted.prog) =
+                j(td.passed, λ o _ => FramedGrows(head, o),
+                    inner.shared_grows(saves, slots, short, head, td.entry.head, [], td.places, names + 4,
+                        PassEnds(td.state, td.outs, names + 1, names + 3, True), Nil));
+            prog.within_step(td.pass.emitted.prog, names + 3, Block([]), Prog::within_trans(prefix, body_gr))
+        },
+    }
 }
 
 theorem choose_loop_ext(pass_a, pass_b: Prog → File → List<Place> → PassEnds → Option<Emitted>, slots: Nat, inner: Body,

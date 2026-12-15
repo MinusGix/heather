@@ -28,6 +28,7 @@ import bool;
 import nat;
 import option;
 import list;
+import bitvec;
 import char;
 import string;
 import atom;
@@ -90,6 +91,16 @@ fn schema_strs(ds: List<TypeDesc>) → Strs(schema_tys()) {
 fn nat_s() → Shape { SWord(WNat) }
 
 fn u64_s() → Shape { SWord(WBits(64)) }
+
+// Emit a literal statement, using `WordLit` (backed by a `BitVec(64)`) for
+// bit-vector immediates `>= 32768` so reflected IR and K0 replay never
+// materialize unary `Nat` terms above 2^15 - 1.
+fn stmt_lit(w: Width, n: Nat) → Stmt {
+    match w {
+        WBits(b) => match n.leb(32767) || !b.leb(64) { True => Stmt::Lit(w, n), False => Stmt::WordLit(w, BitVec::ofNat(n)) },
+        WNat => Stmt::Lit(w, n),
+    }
+}
 
 fn check_ok_with(ds: List<TypeDesc>, callees: List<Sig>, f: Func) → Bool {
     let strs = schema_strs(ds);
@@ -3915,6 +3926,7 @@ fn stmt_inlinable(st: Stmt) → Bool {
     match st {
         Op(_, _, _) => True,
         Lit(_, _) => True,
+        WordLit(_, _) => True,
         Read(_) => True,
         Write(_, _) => True,
         Len(_, _) => True,
@@ -3980,6 +3992,7 @@ fn last_literal(items: List<Item>, args: List<Var>, v: Var) → Option<Nat> {
         Arg(i) => match args.nth(i) {
             Some(Loc(Zero)) => match items {
                 Cons(IStmt(Lit(_, n)), _) => Some(n),
+                Cons(IStmt(WordLit(_, word)), _) => Some(word.toNat()),
                 _ => None,
             },
             _ => None,
@@ -4108,6 +4121,7 @@ fn inline_stmt(caller_na, callee_na: Nat, arg_vars: List<Var>, d: Nat, st: Stmt)
     match st {
         Op(op, a, b) => Stmt::Op(op, inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
         Lit(w, n) => Stmt::Lit(w, n),
+        WordLit(w, word) => Stmt::WordLit(w, word),
         Read(p) => Stmt::Read(inline_place(caller_na, callee_na, arg_vars, d, p)),
         Write(p, v) => Stmt::Write(inline_place(caller_na, callee_na, arg_vars, d, p), inline_var(arg_vars, d, v)),
         Len(p, w) => Stmt::Len(inline_place(caller_na, callee_na, arg_vars, d, p), w),
@@ -4150,6 +4164,7 @@ fn inline_stmt_shape(tbl: List<TypeEntry>, caller_args: List<BLocal>, locs: List
     match st {
         Op(_, a, _) => Some(vshape(a)),
         Lit(w, _) => Some(SWord(w)),
+        WordLit(w, _) => Some(SWord(w)),
         Read(p) => Some(steps_shape_in(tbl, vshape(p.root), p.steps)),
         Write(_, _) => None,
         Len(_, w) => Some(SWord(w)),
@@ -5333,7 +5348,7 @@ fn reflect_guard_index(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ih: H
     let ih1 <- unwrap_to_nat(ih);
     let on <- nat_of_handle(80, ih1);
     match on {
-        Some(n) => pure(GuardIx(e.emit(Stmt::Lit(WBits(64), n), u64_s()), Loc(0), WBits(64))),
+        Some(n) => pure(GuardIx(e.emit(stmt_lit(WBits(64), n), u64_s()), Loc(0), WBits(64))),
         None => {
             let ri <- go(e, ih1);
             match ri.shape {
@@ -5391,7 +5406,7 @@ fn packed_count(e: REnv, x: Var, pk: Packed, w: Width) → REnv {
     match pow2_log(pk.stride) {
         Some(k) => e1.emit(Stmt::Op(PShr(k), Loc(0), Loc(0)), SWord(w)),
         None => {
-            let e2 = e1.emit(Stmt::Lit(w, pk.stride), SWord(w));
+            let e2 = e1.emit(stmt_lit(w, pk.stride), SWord(w));
             e2.emit(Stmt::Op(PUDiv, Loc(1), Loc(0)), SWord(w))
         },
     }
@@ -5412,7 +5427,7 @@ record AtVar { env: REnv, at: AVar }
 
 // `stride * i` at width `w`, bound next.
 fn packed_base(e: REnv, i: Var, w: Width, pk: Packed) → AtVar {
-    let e1 = e.emit(Stmt::Lit(w, pk.stride), SWord(w));
+    let e1 = e.emit(stmt_lit(w, pk.stride), SWord(w));
     let e2 = e1.emit(Stmt::Op(PMul, i.shift(1), Loc(0)), SWord(w));
     AtVar(e2, avar_of(Loc(0), e2.locs.len()))
 }
@@ -5422,7 +5437,7 @@ fn packed_ix(e: REnv, base: AVar, w: Width, f: Nat) → AtVar {
     match f {
         Zero => AtVar(e, base),
         Succ(_) => {
-            let e1 = e.emit(Stmt::Lit(w, f), SWord(w));
+            let e1 = e.emit(stmt_lit(w, f), SWord(w));
             let e2 = e1.emit(Stmt::Op(PAdd, base.var(e1.locs.len()), Loc(0)), SWord(w));
             AtVar(e2, avar_of(Loc(0), e2.locs.len()))
         },
@@ -5876,7 +5891,7 @@ fn reflect_table_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                             WBits(b) => match Nat::pow(2, b).leb(n) {
                                 True => pure(rv_plain(gi.env.emit(Stmt::Table(gi.var, bits, es), u64_s()), Loc(0), u64_s())),
                                 False => {
-                                    let g = gi.env.emit(Stmt::Lit(gi.w, n), SWord(gi.w));
+                                    let g = gi.env.emit(stmt_lit(gi.w, n), SWord(gi.w));
                                     let vi = gi.var.shift(1);
                                     let ye = g.with_items(Nil).emit(Stmt::Table(vi, bits, es), u64_s());
                                     let rd <- go(g.with_items(Nil), dh);
@@ -6149,7 +6164,7 @@ fn reflect_nat_side(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handl
     let h0 <- norm_to_nat(8, h);
     let on <- nat_of_handle(80, h0);
     match on {
-        Some(n) => pure(rv_plain(e.emit(Stmt::Lit(w, n), SWord(w)), Loc(0), SWord(w))),
+        Some(n) => pure(rv_plain(e.emit(stmt_lit(w, n), SWord(w)), Loc(0), SWord(w))),
         None => {
             let v <- view(h0);
             match v {
@@ -7288,7 +7303,7 @@ fn bound_var(e: REnv, b: Bound, done: List<AVar>, sh: Shape) → BoundVar {
     match b {
         BArg(i) => BoundVar(e, Arg(i)),
         BComp(c) => BoundVar(e, (done.nth(c).unwrap_or(AArg(0))).var(e.locs.len())),
-        BLit(n) => match sh { SWord(w) => BoundVar(e.emit(Stmt::Lit(w, n), sh), Loc(0)), SNamed(_) => BoundVar(e.emit(Stmt::Lit(WNat, n), sh), Loc(0)) },
+        BLit(n) => match sh { SWord(w) => BoundVar(e.emit(stmt_lit(w, n), sh), Loc(0)), SNamed(_) => BoundVar(e.emit(Stmt::Lit(WNat, n), sh), Loc(0)) },
     }
 }
 
@@ -7700,6 +7715,7 @@ fn exit_stmt(e: REnv, cs: List<Unit>, tbl: List<TypeEntry>, slots: List<ExitSlot
         Back(_, _) => slots,
         Death(_) => slots,
         Lit(w, _) => Cons(EWord(w), slots),
+        WordLit(w, _) => Cons(EWord(w), slots),
         Len(_, w) => Cons(EWord(w), slots),
         Cast(_, w) => Cons(EWord(w), slots),
         Table(_, _, _) => Cons(EWord(WBits(64)), slots),
@@ -7877,7 +7893,7 @@ record Branched { rb: ReflectedBody, spine: Option<REnv> }
 // The test `scrutinee == n`, the scrutinee's `w`-bit word bound at `av`: the
 // literal bound next.
 fn tag_test(e: REnv, av: AVar, w: Width, n: Nat) → ReflectedTest {
-    let e1 = e.emit(Stmt::Lit(w, n), SWord(w));
+    let e1 = e.emit(stmt_lit(w, n), SWord(w));
     ReflectedTest(e1, TEq(av.var(e1.locs.len()), Loc(0)), None)
 }
 
@@ -8049,6 +8065,7 @@ fn stmt_pure_cond(cs: List<Unit>, st: Stmt) → Bool {
     match st {
         Op(_, _, _) => True,
         Lit(_, _) => True,
+        WordLit(_, _) => True,
         Read(_) => True,
         Len(_, _) => True,
         Cast(_, _) => True,
@@ -9737,6 +9754,7 @@ fn erase_stmt(sigs: Nat → Sig, isw: Shape → Bool, e: WEnv, st: Stmt) → WSt
     match st {
         Op(op, a, b) => WStmt([Op(op, e.var(a), e.var(b))], e.push(False)),
         Lit(_, _) => WStmt([st], e.push(False)),
+        WordLit(_, _) => WStmt([st], e.push(False)),
         Read(p) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([Read(e.place(p))], e.push(False)) },
         Write(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Write(e.place(p), e.var(v))], e) },
         Back(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Back(e.place(p), e.var(v))], e) },
@@ -9899,6 +9917,7 @@ fn stmt_has_arg(st: Stmt, i: Nat) → Bool {
     match st {
         Op(_, a, b) => var_is_arg(a, i) || var_is_arg(b, i),
         Lit(_, _) => False,
+        WordLit(_, _) => False,
         Read(p) => place_has_arg(p, i),
         Write(p, v) => place_has_arg(p, i) || var_is_arg(v, i),
         Back(p, v) => place_has_arg(p, i) || var_is_arg(v, i),
@@ -10359,7 +10378,7 @@ fn reflect_ctor(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, c
         Accepted(th) => {
             let ot <- match cargs { Nil => enum_tag(th, cn), Cons(_, _) => pure(None) };
             match ot {
-                Some(n) => pure(rv_plain(e.emit(Stmt::Lit(WBits(64), n), u64_s()), Loc(0), u64_s())),
+                Some(n) => pure(rv_plain(e.emit(stmt_lit(WBits(64), n), u64_s()), Loc(0), u64_s())),
                 None => {
                     let op <- record_parts(go, e, th, cargs);
                     match op { Some(rv) => pure(rv), None => reflect_record_update(go, e, h, cn, cargs) }
@@ -10888,7 +10907,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                 True => pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, 1), it.shape), Loc(0), it.shape)),
                                                 False => match str_same(bn, "all_ones") {
                                                     True => match wd {
-                                                        WBits(n) => pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, Nat::pow(2, n) - 1), it.shape), Loc(0), it.shape)),
+                                                        WBits(n) => pure(rv_plain(e.with_tbl(it.tbl).emit(stmt_lit(wd, Nat::pow(2, n) - 1), it.shape), Loc(0), it.shape)),
                                                         WNat => fail("`owned`: `BitVec::all_ones` on a natural", []),
                                                     },
                                                     False => match str_same(bn, "low_mask") {
@@ -10897,7 +10916,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                 Some(k) => match wd {
                                                                     WBits(n) => {
                                                                         let m = match k.leb(n) { True => k, False => n };
-                                                                        pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, Nat::pow(2, m) - 1), it.shape), Loc(0), it.shape))
+                                                                        pure(rv_plain(e.with_tbl(it.tbl).emit(stmt_lit(wd, Nat::pow(2, m) - 1), it.shape), Loc(0), it.shape))
                                                                     },
                                                                     WNat => fail("`owned`: `BitVec::low_mask` on a natural", []),
                                                                 },
@@ -10907,7 +10926,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                         },
                                                         False => match args {
                                                             Cons(nh, _) => nat_of_handle(80, nh).bind(λ on => match on {
-                                                                Some(n) => pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, n), it.shape), Loc(0), it.shape)),
+                                                                Some(n) => pure(rv_plain(e.with_tbl(it.tbl).emit(stmt_lit(wd, n), it.shape), Loc(0), it.shape)),
                                                                 None => fail("`owned`: non-constant `BitVec::ofNat` literal", []),
                                                             }),
                                                             Nil => fail("`owned`: `BitVec::ofNat` missing argument", []),
@@ -10959,7 +10978,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                             match ra.shape {
                                                 SWord(wd) => match wd {
                                                     WBits(n) => {
-                                                        let e1 = ra.env.emit(Stmt::Lit(wd, Nat::pow(2, n) - 1), ra.shape);
+                                                        let e1 = ra.env.emit(stmt_lit(wd, Nat::pow(2, n) - 1), ra.shape);
                                                         pure(rv_plain(e1.emit(Stmt::Op(PXor, ra.var.shift(1), Loc(0)), ra.shape), Loc(0), ra.shape))
                                                     },
                                                     WNat => fail("`owned`: `complement` on a natural", []),
@@ -11255,6 +11274,17 @@ fn qk_prim(code, k: Nat) → Prim {
 }
 fn qk_op(op: Prim, a, b: Var) → Stmt { Stmt::Op(op, a, b) }
 fn qk_lit(w: Width, n: Nat) → Stmt { Stmt::Lit(w, n) }
+fn qk_word8(w: Width, b0, b1, b2, b3, b4, b5, b6, b7: Nat) → Stmt {
+    let v0: BitVec(8) = BitVec::ofNat(b0);
+    let v1: BitVec(8) = BitVec::ofNat(b1);
+    let v2: BitVec(8) = BitVec::ofNat(b2);
+    let v3: BitVec(8) = BitVec::ofNat(b3);
+    let v4: BitVec(8) = BitVec::ofNat(b4);
+    let v5: BitVec(8) = BitVec::ofNat(b5);
+    let v6: BitVec(8) = BitVec::ofNat(b6);
+    let v7: BitVec(8) = BitVec::ofNat(b7);
+    Stmt::WordLit(w, v0.concat(v1.concat(v2.concat(v3.concat(v4.concat(v5.concat(v6.concat(v7))))))))
+}
 fn qk_read(p: Place) → Stmt { Stmt::Read(p) }
 fn qk_write(p: Place, v: Var) → Stmt { Stmt::Write(p, v) }
 fn qk_back(p: Place, v: Var) → Stmt { Stmt::Back(p, v) }
@@ -11376,6 +11406,7 @@ record QRefs {
     sys_exit: GlobalRef,
     scast: GlobalRef,
     stable: GlobalRef,
+    sword_lit: GlobalRef,
 }
 
 fn need_ref(name: String) → Tac<GlobalRef> {
@@ -11474,6 +11505,7 @@ fn load_qrefs() → Tac<QRefs> {
     let sys_exit <- need_ref("owned::qk_sys_exit");
     let scast <- need_ref("owned::qk_cast");
     let stable <- need_ref("owned::qk_table");
+    let sword_lit <- need_ref("owned::qk_word8");
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
         sfield, selem, swin, place, mread, mwrite, pprim, sop, slit, sread, swrite, sback, slen,
@@ -11482,7 +11514,7 @@ fn load_qrefs() → Tac<QRefs> {
         schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl,
         bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r, check_prog_ok_of_r, prog_refusal_cons_r,
         place_prog_ok_of_r, place_all_some_cons_r, schema_tys_r, schema_strs_r, prog_sigs_r, qk_place_cx_r,
-        sys_read, sys_write, sys_exit, scast, stable))
+        sys_read, sys_write, sys_exit, scast, stable, sword_lit))
 }
 
 fn ap1(f: Expr, a: Expr) → Expr { Expr::App(f, a) }
@@ -11563,6 +11595,23 @@ fn q_stmt(q: QRefs, s: Stmt) → Expr {
     match s {
         Stmt::Op(op, a, b) => ap3(Global(q.sop), q_prim(q, op), q_var(q, a), q_var(q, b)),
         Stmt::Lit(w, n) => ap2(Global(q.slit), q_width(q, w), NatLit(n)),
+        Stmt::WordLit(w, word) => {
+            let b0 = word.take_low(8, 56).toNat();
+            let r1 = word.drop_low(8, 56);
+            let b1 = r1.take_low(8, 48).toNat();
+            let r2 = r1.drop_low(8, 48);
+            let b2 = r2.take_low(8, 40).toNat();
+            let r3 = r2.drop_low(8, 40);
+            let b3 = r3.take_low(8, 32).toNat();
+            let r4 = r3.drop_low(8, 32);
+            let b4 = r4.take_low(8, 24).toNat();
+            let r5 = r4.drop_low(8, 24);
+            let b5 = r5.take_low(8, 16).toNat();
+            let r6 = r5.drop_low(8, 16);
+            let b6 = r6.take_low(8, 8).toNat();
+            let b7 = r6.drop_low(8, 8).toNat();
+            ap4(ap4(ap1(Global(q.sword_lit), q_width(q, w)), NatLit(b0), NatLit(b1), NatLit(b2), NatLit(b3)), NatLit(b4), NatLit(b5), NatLit(b6), NatLit(b7))
+        },
         Stmt::Read(p) => ap1(Global(q.sread), q_place(q, p)),
         Stmt::Write(p, v) => ap2(Global(q.swrite), q_place(q, p), q_var(q, v)),
         Stmt::Back(p, v) => ap2(Global(q.sback), q_place(q, p), q_var(q, v)),

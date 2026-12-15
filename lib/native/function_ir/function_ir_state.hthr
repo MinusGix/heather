@@ -272,6 +272,7 @@ theorem Node::run_pure(self node: Node, values: Valuation(), buffers: Buffers(),
     node.run(values, buffers) = State(node.step(values), buffers) {
     match node as λ n => n.pure().IsTrue() → n.run(values, buffers) = State(n.step(values), buffers) {
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Move(_, _, _) => λ _ => refl,
         Add(_, _, _, _) => λ _ => refl,
         Sub(_, _, _, _) => λ _ => refl,
@@ -301,6 +302,7 @@ theorem Node::run_pure(self node: Node, values: Valuation(), buffers: Buffers(),
 theorem Node::run_empty(self node: Node, values: Valuation()): node.run(values, Nil) = State(node.step(values), Nil) {
     match node {
         Const(_, _, _) => refl,
+        ConstWord(_, _, _) => refl,
         Move(_, _, _) => refl,
         Add(_, _, _, _) => refl,
         Sub(_, _, _, _) => refl,

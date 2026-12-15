@@ -3822,5 +3822,6 @@ theorem stmt_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
         Call(g, xs, n) => λ c u w v => call_sound(tys, p, sl, pc, h0, act, vs0, ds0, s, e, m, me, fuel, callees, g, xs, n, inv, pending_false_of_wb(s.pending(), w), c, u, nx, v, hold),
         Death(pl) => λ _ _ _ v => death_sound(tys, p, sl, h0, act, vs0, ds0, s, e, m, me, fuel, call, pl, inv, nx, v),
         Sys(op) => λ _ u _ _ => sys_sound(tys, p, h0, act, vs0, ds0, nx.st, Sys(op).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m, me, fuel, call, op, u),
+        WordLit(wd, word) => λ _ _ _ v => word_sound(tys, p, h0, act, vs0, ds0, s, e, m, me, fuel, call, wd, word, inv, nx, v),
     }(cok, um, wb, hv)
 }

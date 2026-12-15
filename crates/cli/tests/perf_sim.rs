@@ -48,7 +48,7 @@ fn perf_sim_runs_heather_kernels_and_reports_counters() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("perf-sim: eytzinger_lower_bound"), "stdout:\n{stdout}");
     assert!(stdout.contains("top dynamic PC hotspots:"), "stdout:\n{stdout}");
-    assert!(stdout.contains("setcc"), "expected branchless setcc hotspot:\n{stdout}");
+    assert!(stdout.contains("adc"), "expected branchless carry-flag adc hotspot:\n{stdout}");
 
     // 2. `sparse_has.s` with `--profile-file profiles/llvm/alderlake.json --json`.
     let sparse_o = dir.join("sparse.o");
@@ -439,6 +439,236 @@ scan_push_pref:
     let s_ins = parse_json_f64(&s_json, "insns_per_call");
     assert!(s_cyc > u_cyc, "shimmed leaf kernel ({s_cyc}) must cost more than unshimmed ({u_cyc})");
     assert!(s_ins / s_cyc < 2.5, "shimmed IPC should be realistic (< 2.5), got {:.2}", s_ins / s_cyc);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn perf_sim_separates_sw_prefetch_fills_from_demand_l1d_misses() {
+    let dir = scratch("prefetch-vs-demand");
+
+    // 1. Verified Heather `eytzinger_lower_bound.s` (`prefetcht0`) on L3 tree (`eytzinger:65535`):
+    //    software prefetches bring lines into L1 before demand loads arrive, so
+    //    `l1d_prefetch_fills > 0`, `l1d_total_fills == l1d_demand_misses + l1d_prefetch_fills`,
+    //    and software-prefetch fills represent a large share of total L1D fills.
+    let eytz_o = dir.join("eytz.o");
+    assemble(&root().join("crates/linked/generated/eytzinger_lower_bound.s"), &eytz_o);
+    let out_json = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", eytz_o.to_str().unwrap(), "eytzinger_lower_bound",
+            "--workload", "eytzinger:65535",
+            "--queries", "128",
+            "--cpu", "zen3",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_json.status.success(), "stderr: {}", String::from_utf8_lossy(&out_json.stderr));
+    let json = String::from_utf8_lossy(&out_json.stdout);
+    let dem = parse_json_u64(&json, "l1d_demand_misses");
+    let swpf = parse_json_u64(&json, "l1d_prefetch_fills");
+    let tot = parse_json_u64(&json, "l1d_total_fills");
+    assert_eq!(tot, dem + swpf, "total fills must equal demand + sw_prefetch:\n{json}");
+    assert!(swpf > 100, "expected substantial software-prefetch L1D fills on L3 eytzinger, got swpf={swpf}:\n{json}");
+    assert!(swpf > dem, "expected prefetcht0 fills ({swpf}) to exceed demand misses ({dem}) on eytzinger:\n{json}");
+    let dem_pc = parse_json_f64(&json, "l1d_demand_misses_per_call");
+    let swpf_pc = parse_json_f64(&json, "l1d_prefetch_fills_per_call");
+    let tot_pc = parse_json_f64(&json, "l1d_total_fills_per_call");
+    assert!(((dem_pc + swpf_pc) - tot_pc).abs() < 0.01, "per-call sum mismatch:\n{json}");
+
+    // Human table surfaces demand, sw-prefetch, total fills, and splits.
+    let out_txt = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", eytz_o.to_str().unwrap(), "eytzinger_lower_bound",
+            "--workload", "eytzinger:65535",
+            "--queries", "64",
+            "--cpu", "zen3",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_txt.status.success());
+    let txt = String::from_utf8_lossy(&out_txt.stdout);
+    assert!(txt.contains("L1_dem="), "stdout:\n{txt}");
+    assert!(txt.contains("L1_swpf="), "stdout:\n{txt}");
+    assert!(txt.contains("L1_fill="), "stdout:\n{txt}");
+    assert!(txt.contains("splits=0"), "aligned eytzinger must have 0 splits:\n{txt}");
+
+    // 2. Unprefetched cold-L1 scan (64 KiB > 32 KiB L1D) with HW prefetcher off:
+    //    `l1d_prefetch_fills == 0` and `l1d_demand_misses == l1d_total_fills > 0`.
+    let no_pref_s = dir.join("scan_nopref.s");
+    let no_pref_o = dir.join("scan_nopref.o");
+    std::fs::write(&no_pref_s, r#"
+	.intel_syntax noprefix
+	.text
+	.globl scan_nopref
+	.type scan_nopref, @function
+scan_nopref:
+	xor rax, rax
+	xor r8, r8
+.Lloop:
+	cmp r8, rsi
+	jae .Ldone
+	movzx rcx, byte ptr [rdi + r8*1]
+	add rax, rcx
+	add r8, 64
+	jmp .Lloop
+.Ldone:
+	ret
+	.size scan_nopref, .-scan_nopref
+	.att_syntax prefix
+"#).unwrap();
+    assemble(&no_pref_s, &no_pref_o);
+    let prof_no_hwpf = dir.join("no_hwpf.json");
+    std::fs::write(&prof_no_hwpf, r#"{"name": "zen3-nohwpf", "prefetch_depth": 0}"#).unwrap();
+    let out_np = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", no_pref_o.to_str().unwrap(), "scan_nopref",
+            "--workload", "scan:65536",
+            "--queries", "4",
+            "--profile-file", prof_no_hwpf.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_np.status.success(), "stderr: {}", String::from_utf8_lossy(&out_np.stderr));
+    let np_json = String::from_utf8_lossy(&out_np.stdout);
+    let np_dem = parse_json_u64(&np_json, "l1d_demand_misses");
+    let np_pf = parse_json_u64(&np_json, "l1d_prefetch_fills");
+    let np_tot = parse_json_u64(&np_json, "l1d_total_fills");
+    assert_eq!(np_pf, 0, "unprefetched kernel must have 0 sw prefetch fills:\n{np_json}");
+    assert!(np_dem > 0, "64 KiB scan must incur L1D demand misses:\n{np_json}");
+    assert_eq!(np_tot, np_dem, "total fills must equal demand misses without sw prefetch:\n{np_json}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn perf_sim_models_64b_split_loads_and_stores() {
+    let dir = scratch("split-64b");
+
+    // Two kernels with identical instruction counts & dependency chains over a 4 KiB L1-resident buffer:
+    //   - `scan_aligned_rw`: 8-byte load + store at offset `r8` (0 mod 64 -> 0 splits)
+    //   - `scan_split_rw`:   8-byte load + store at offset `r8 + 60` (60 + 8 = 68 > 64 -> every load & store splits!)
+    let aligned_s = dir.join("aligned_rw.s");
+    let aligned_o = dir.join("aligned_rw.o");
+    std::fs::write(&aligned_s, r#"
+	.intel_syntax noprefix
+	.text
+	.globl scan_aligned_rw
+	.type scan_aligned_rw, @function
+scan_aligned_rw:
+	xor rax, rax
+	xor r8, r8
+	sub rsi, 128
+.Lloop:
+	cmp r8, rsi
+	jae .Ldone
+	mov rcx, qword ptr [rdi + r8*1]
+	add rax, rcx
+	mov qword ptr [rdi + r8*1], rcx
+	add r8, 64
+	jmp .Lloop
+.Ldone:
+	ret
+	.size scan_aligned_rw, .-scan_aligned_rw
+	.att_syntax prefix
+"#).unwrap();
+    let split_s = dir.join("split_rw.s");
+    let split_o = dir.join("split_rw.o");
+    std::fs::write(&split_s, r#"
+	.intel_syntax noprefix
+	.text
+	.globl scan_split_rw
+	.type scan_split_rw, @function
+scan_split_rw:
+	xor rax, rax
+	xor r8, r8
+	sub rsi, 128
+.Lloop:
+	cmp r8, rsi
+	jae .Ldone
+	mov rcx, qword ptr [rdi + r8*1 + 60]
+	add rax, rcx
+	mov qword ptr [rdi + r8*1 + 60], rcx
+	add r8, 64
+	jmp .Lloop
+.Ldone:
+	ret
+	.size scan_split_rw, .-scan_split_rw
+	.att_syntax prefix
+"#).unwrap();
+    assemble(&aligned_s, &aligned_o);
+    assemble(&split_s, &split_o);
+
+    let out_al = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", aligned_o.to_str().unwrap(), "scan_aligned_rw",
+            "--workload", "scan:4096",
+            "--queries", "4",
+            "--cpu", "zen3",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let out_sp = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", split_o.to_str().unwrap(), "scan_split_rw",
+            "--workload", "scan:4096",
+            "--queries", "4",
+            "--cpu", "zen3",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_al.status.success(), "stderr: {}", String::from_utf8_lossy(&out_al.stderr));
+    assert!(out_sp.status.success(), "stderr: {}", String::from_utf8_lossy(&out_sp.stderr));
+
+    let al_json = String::from_utf8_lossy(&out_al.stdout);
+    let sp_json = String::from_utf8_lossy(&out_sp.stdout);
+    assert_eq!(parse_json_u64(&al_json, "line_splits"), 0, "aligned accesses must have 0 splits:\n{al_json}");
+    // (4096 - 128) / 64 = 62 iterations * 2 accesses (load + store) * 4 calls = 496 splits!
+    assert_eq!(parse_json_u64(&sp_json, "line_splits"), 496, "expected 496 64B splits:\n{sp_json}");
+    let al_cyc = parse_json_f64(&al_json, "cycles_per_call");
+    let sp_cyc = parse_json_f64(&sp_json, "cycles_per_call");
+    assert!(sp_cyc > al_cyc, "64B split accesses ({sp_cyc}) must cost more cycles than aligned ({al_cyc})");
+
+    // Verify CPU-profile parameterization (`split_access_lat`): 10-cycle penalty > 1-cycle penalty.
+    let prof_lo = dir.join("split_lo.json");
+    let prof_hi = dir.join("split_hi.json");
+    std::fs::write(&prof_lo, r#"{"name": "zen3-sp1", "split_access_lat": 1}"#).unwrap();
+    std::fs::write(&prof_hi, r#"{"name": "zen3-sp10", "split_access_lat": 10}"#).unwrap();
+    let out_lo = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", split_o.to_str().unwrap(), "scan_split_rw",
+            "--workload", "scan:4096",
+            "--queries", "4",
+            "--profile-file", prof_lo.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let out_hi = Command::new(heather())
+        .current_dir(root())
+        .args([
+            "obj", "sim", split_o.to_str().unwrap(), "scan_split_rw",
+            "--workload", "scan:4096",
+            "--queries", "4",
+            "--profile-file", prof_hi.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_lo.status.success());
+    assert!(out_hi.status.success());
+    let cyc_lo = parse_json_f64(&String::from_utf8_lossy(&out_lo.stdout), "cycles_per_call");
+    let cyc_hi = parse_json_f64(&String::from_utf8_lossy(&out_hi.stdout), "cycles_per_call");
+    assert!(cyc_hi > cyc_lo, "higher split_access_lat ({cyc_hi}) must increase simulated cycles over lower ({cyc_lo})");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

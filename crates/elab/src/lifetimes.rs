@@ -43,6 +43,11 @@ use super::*;
 /// captured in.
 pub(crate) type PendingDerived = (Type, Level, Option<String>, Option<Term>);
 
+/// Forward-reference hints are immutable for the whole file. Demand retries
+/// switch files before every lookup, including cache hits. Share the names
+/// with checkpoints and deferred theorem jobs so N lookups avoid N² copies.
+pub(crate) type ContainerDecls = std::sync::Arc<[(String, bool, usize)]>;
+
 /// State one *module pass* owns: what the deferred kernel gate has in flight,
 /// the item loop's position, and the diagnostics and reports the pass has
 /// accumulated (`docs/kernel/parallel-kernel-gate-design.md` §5).
@@ -82,7 +87,7 @@ pub(crate) struct ModulePass {
     /// a member `V::get` further down does not make a bare `get` "declared
     /// below", since a member's base name is never ambient
     /// (docs/language/classes/receiver-member-resolution-design.md §3).
-    pub(crate) container_decls: RefCell<Vec<(String, bool, usize)>>,
+    pub(crate) container_decls: RefCell<ContainerDecls>,
     /// How far the container's item loop has got — only a declaration still
     /// *ahead* of it is the forward reference §8 explains.
     pub(crate) container_at: Cell<usize>,
@@ -165,7 +170,7 @@ impl ModulePass {
             kernel_replay: pool::ReplaySlot::default(),
             module_journal: module_delta::JournalSlot::new(),
             slice_plan: None,
-            container_decls: RefCell::new(Vec::new()),
+            container_decls: RefCell::default(),
             container_at: Cell::new(0),
             warnings: RefCell::new(Vec::new()),
             j_rewrite_plans: RefCell::new(Vec::new()),

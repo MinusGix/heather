@@ -240,17 +240,17 @@ theorem abi_ring_push_pres_total():
                     abi_convoy_true(c1, refl, hw2, x := True, y := w2);
                 have ends: (spec_ends(tys, strs, fns, df, 1, 0, args) = True) = abi_and_true(coded_ok, walk_ok);
                 let p5: Type = Cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True);
-                let p4: Type = Cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True);
+                let p4: Type = Cases(c4, p5, True);
                 let p3: Type = Cases(c3, True, p4);
-                let p2: Type = Cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True);
+                let p2: Type = Cases(c2, p3, True);
                 have hp5: p5 = sc_cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True,
                     λ hb => abi_and_i(squash(j(BitVec::toNat_ofNat(64, buf.len(), blen), λ m _ => slot.toNat() < m, decide_bit_true<slot.unsigned_lt(blv)>(hb))), trivial),
                     λ _ => trivial);
-                have hp4: p4 = sc_cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True, λ _ => abi_and_i(blen, hp5), λ _ => trivial);
+                have hp4: p4 = sc_cases(c4, p5, True, λ _ => hp5, λ _ => trivial);
                 have hp3: p3 = sc_cases(c3, True, p4, λ _ => trivial, λ _ => hp4);
-                have hp2: p2 = sc_cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True, λ _ => abi_and_i(blen, hp3), λ _ => trivial);
+                have hp2: p2 = sc_cases(c2, p3, True, λ _ => hp3, λ _ => trivial);
                 have due: (spec_vd(tys, strs, fns, True, 0)).Due(tys, spec_cx(tys, strs, fns, df, True, spec_safe(tys, strs, fns, df, True, 0), 0, args), fns(0)) =
-                    sc_cases(c1, True, p2, λ _ => trivial, λ _ => hp2);
+                    abi_and_i(blen, sc_cases(c1, True, p2, λ _ => trivial, λ _ => hp2));
                 have need_ok: (spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, 0, args), 0, args) = True) =
                     (spec_find_least(tys, λ k => spec_ends(tys, strs, fns, df, k), 0, args, 1, ends, spec_bound(), 0, { omega }, abi_one_lt_bound())).right;
                 Exists(1, ⟨refl, ⟨need_ok, due⟩⟩)

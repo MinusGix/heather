@@ -82,6 +82,7 @@ fn port_ids(ports: Ports) → List<Nat> { ports.entries.map(λ (p: Port) => p.id
 fn node_reads(node: Node) → List<Nat> {
     match node {
         Const(_, _, _) => [],
+        ConstWord(_, _, _) => [],
         Move(_, _, source) => [source],
         Add(_, _, left, right) => [left, right],
         Sub(_, _, left, right) => [left, right],
@@ -473,6 +474,7 @@ fn shift_ports(ports: Ports, d: Nat) → Ports { Ports(ports.entries.map(λ (p: 
 fn shift_node(node: Node, d: Nat) → Node {
     match node {
         Const(w, o, v) => Const(w, o + d, v),
+        ConstWord(w, o, word) => ConstWord(w, o + d, word),
         Move(w, o, x) => Move(w, o + d, x + d),
         Add(w, o, a, b) => Add(w, o + d, a + d, b + d),
         Sub(w, o, a, b) => Sub(w, o + d, a + d, b + d),

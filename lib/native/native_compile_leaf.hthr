@@ -610,6 +610,7 @@ theorem Target::goes_leaf_into(self t: Target, live, out: List<Nat>, env: Env, p
 theorem Node::read_ids(self node: Node): node.read_ports().map(λ (port: Port) => port.id) = function_ir_eval::Node::reads(node) {
     match node {
         Const(_, _, _) => refl,
+        ConstWord(_, _, _) => refl,
         Move(_, _, _) => refl,
         Add(_, _, _, _) => refl,
         Sub(_, _, _, _) => refl,

@@ -358,6 +358,7 @@ theorem renumber_stmt_no_calls(m: Nat → Nat, st: Stmt, h: stmt_calls_in(Nil, s
         Fresh(_, _, _) => λ _ => refl,
         Death(_) => λ _ => refl,
         Sys(_) => λ _ => refl,
+        WordLit(_, _) => λ _ => refl,
     }(h)
 }
 
@@ -498,6 +499,7 @@ theorem stmt_code_ok_renumber(
         Fresh(_, _, _) => λ _ => refl,
         Death(_) => λ _ => refl,
         Sys(_) => λ _ => refl,
+        WordLit(_, _) => λ _ => refl,
     }(hb)
 }
 
@@ -519,6 +521,7 @@ theorem stmt_writes_back_renumber(m: Nat → Nat, st: Stmt, s: CSt):
         Fresh(_, _, _) => refl,
         Death(_) => refl,
         Sys(_) => refl,
+        WordLit(_, _) => refl,
     }
 }
 
@@ -540,6 +543,7 @@ theorem stmt_unmeasured_no_meas(st: Stmt, me: Nat):
         Take(_) => refl,
         Fresh(_, _, _) => refl,
         Death(_) => refl,
+        WordLit(_, _) => refl,
     }
 }
 
@@ -569,6 +573,7 @@ theorem stmt_verdict_renumber(
         Fresh(_, _, _) => λ _ h => Exists(nx1, And(h, refl)),
         Death(_) => λ _ h => Exists(nx1, And(h, refl)),
         Sys(_) => λ _ h => Exists(nx1, And(h, refl)),
+        WordLit(_, _) => λ _ h => Exists(nx1, And(h, refl)),
     }(hb, hv)
 }
 
@@ -1298,6 +1303,7 @@ theorem stmt_place_renumber(
         Fresh(_, _, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
         Death(_) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
         Sys(_) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        WordLit(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
     }(hb, hp)
 }
 

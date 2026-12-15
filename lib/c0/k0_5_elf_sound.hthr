@@ -191,7 +191,7 @@ theorem compile_k0_5_core_next_ge(start: Prog, lo: Nat):
     let r6 = compile_c0_fn(r5.prog, LBL_MK_FIN(), r5.next_lbl, 7, mk_fin_fcmd());
     let r7 = compile_c0_fn(r6.prog, LBL_MK_NTH(), r6.next_lbl, 18, mk_nth_fcmd());
     let r8 = compile_c0_fn(r7.prog, LBL_WHNF_W(), r7.next_lbl, 16, whnf_w_step_fcmd());
-    let r9 = compile_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 14, whnf_full_fcmd());
+    let r9 = compile_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 15, whnf_full_fcmd());
     let e0 = ext_c0_fn(start, LBL_LOAD_ARENA(), lo, 4, load_arena_fcmd());
     let e1 = ext_c0_fn(r0.prog, LBL_ALLOC_NODE(), r0.next_lbl, 12, alloc_node_fcmd());
     let e2 = ext_c0_fn(r1.prog, LBL_SUBST_LIFT(), r1.next_lbl, 16, subst_lift_fcmd());
@@ -201,7 +201,7 @@ theorem compile_k0_5_core_next_ge(start: Prog, lo: Nat):
     let e6 = ext_c0_fn(r5.prog, LBL_MK_FIN(), r5.next_lbl, 7, mk_fin_fcmd());
     let e7 = ext_c0_fn(r6.prog, LBL_MK_NTH(), r6.next_lbl, 18, mk_nth_fcmd());
     let e8 = ext_c0_fn(r7.prog, LBL_WHNF_W(), r7.next_lbl, 16, whnf_w_step_fcmd());
-    let e9 = ext_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 14, whnf_full_fcmd());
+    let e9 = ext_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 15, whnf_full_fcmd());
     let e10 = ext_c0_fn(r9.prog, LBL_LCTX_LOOKUP(), r9.next_lbl, 6, lctx_lookup_fcmd());
     Nat::le_trans(lo, r0.next_lbl, (compile_k0_5_core(start, lo)).next_lbl, e0.next_ge,
     Nat::le_trans(r0.next_lbl, r1.next_lbl, (compile_k0_5_core(start, lo)).next_lbl, e1.next_ge,
@@ -218,7 +218,7 @@ theorem compile_k0_5_core_next_ge(start: Prog, lo: Nat):
 
 theorem compile_k0_5_conv_ext(start: Prog, lo: Nat):
     ProgExt(start, compile_k0_5_conv(start, lo).prog, lo, compile_k0_5_conv(start, lo).next_lbl, 21, 30) {
-    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 6, same_leaf_fcmd());
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 11, same_leaf_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, delta_head_fcmd());
     let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 10, unfold_once_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 11, reduce_eq_fcmd());
@@ -226,7 +226,7 @@ theorem compile_k0_5_conv_ext(start: Prog, lo: Nat):
     let r5 = compile_c0_fn(r4.prog, LBL_IS_DEF_EQ(), r4.next_lbl, 12, is_def_eq_fcmd());
     let r6 = compile_c0_fn(r5.prog, LBL_EQ_NEUTRAL(), r5.next_lbl, 12, eq_neutral_fcmd());
     let r7 = compile_c0_fn(r6.prog, LBL_EQ_NEUTRAL_HI(), r6.next_lbl, 16, eq_neutral_hi_fcmd());
-    let c0 = ext_c0_fn(start, LBL_SAME_LEAF(), lo, 6, same_leaf_fcmd());
+    let c0 = ext_c0_fn(start, LBL_SAME_LEAF(), lo, 11, same_leaf_fcmd());
     let c1 = ext_chain(start, r0.prog, r1.prog, lo, r0.next_lbl, r1.next_lbl, 21, 22, 22, 23, 21, 30,
         c0, ext_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, delta_head_fcmd()), trivial, trivial, trivial, trivial);
     let c2 = ext_chain(start, r1.prog, r2.prog, lo, r1.next_lbl, r2.next_lbl, 21, 30, 23, 24, 21, 30,
@@ -247,7 +247,7 @@ theorem compile_k0_5_check_ext(start: Prog, lo: Nat):
     ProgExt(start, compile_k0_5_check(start, lo).prog, lo, compile_k0_5_check(start, lo).next_lbl, 30, 36) {
     let r0 = compile_c0_fn(start, LBL_INFER_SORT(), lo, 4, infer_sort_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_CHECK(), r0.next_lbl, 5, check_fcmd());
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_fcmd());
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 12, infer_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, infer_hi_fcmd());
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 9, check_deps_fcmd());
     let r5 = compile_c0_fn(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 12, check_env_fcmd());
@@ -255,7 +255,7 @@ theorem compile_k0_5_check_ext(start: Prog, lo: Nat):
     let c1 = ext_chain(start, r0.prog, r1.prog, lo, r0.next_lbl, r1.next_lbl, 30, 31, 31, 32, 30, 36,
         c0, ext_c0_fn(r0.prog, LBL_CHECK(), r0.next_lbl, 5, check_fcmd()), trivial, trivial, trivial, trivial);
     let c2 = ext_chain(start, r1.prog, r2.prog, lo, r1.next_lbl, r2.next_lbl, 30, 36, 32, 33, 30, 36,
-        c1, ext_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_fcmd()), trivial, trivial, trivial, trivial);
+        c1, ext_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 12, infer_fcmd()), trivial, trivial, trivial, trivial);
     let c3 = ext_chain(start, r2.prog, r3.prog, lo, r2.next_lbl, r3.next_lbl, 30, 36, 33, 34, 30, 36,
         c2, ext_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, infer_hi_fcmd()), trivial, trivial, trivial, trivial);
     let c4 = ext_chain(start, r3.prog, r4.prog, lo, r3.next_lbl, r4.next_lbl, 30, 36, 34, 35, 30, 36,
@@ -365,39 +365,39 @@ theorem k0_5_elf_pa_core():
 }
 
 // ---------------------------------------------------------------------------
-// 2. Concrete 512 MiB ELF64 BSS Layout (`k0_5_elf_bss_layout`)
+// 2. Concrete 2 GiB ELF64 BSS Layout (`k0_5_elf_bss_layout`)
 //
 // Exact addresses from `lib/c0/k0_5_elf.hthr` expressed algebraically via
 // `p12 = 2^12` (4 KiB) and `p20 = 2^20 = 256 * p12` (1 MiB) so every
 // `in_user` and pairwise `SpanDisjoint` proof discharges in O(log N) K0 fuel:
-//   arena       = 5 * 2^20 + 40        = 0x00500028  (cap 6,900,000 nodes = 441.6 MB)
-//   ctx         = 496 * 2^20           = 0x1F000000  (cap 32 qwords = 256 B)
-//   summary     = 496 * 2^20 + 256     = 0x1F000100  (cap 5 qwords = 40 B)
-//   lctx        = 496 * 2^20 + 2^12    = 0x1F001000  (cap 8,192 qwords = 64 KiB)
-//   decl_bodies = 496 * 2^20 + 32*2^12 = 0x1F020000  (cap 65,536 qwords = 512 KiB)
-//   decl_tys    = 496 * 2^20 + 160*2^12= 0x1F0A0000  (cap 65,536 qwords = 512 KiB)
-//   decls_in    = 496 * 2^20 + 288*2^12= 0x1F120000  (cap 3*65,536 qwords = 1.5 MiB)
-//   visited     = 499 * 2^20           = 0x1F300000  (cap 750,000 qwords = 6 MB)
-//   work        = 506 * 2^20           = 0x1FA00000  (cap 1,400,000 qwords = 11.2 MB)
-// All 9 buffers lie inside `[0x500000, 0x20500000) = [5*2^20, 517*2^20)`.
+//   arena       = 5 * 2^20 + 40         = 0x00500028  (cap 20,000,000 nodes = 1.28 GB)
+//   ctx         = 1408 * 2^20           = 0x58000000  (cap 32 qwords = 256 B)
+//   summary     = 1408 * 2^20 + 256     = 0x58000100  (cap 5 qwords = 40 B)
+//   lctx        = 1408 * 2^20 + 2^12    = 0x58001000  (cap 15,360 qwords = 120 KiB)
+//   decl_bodies = 1408 * 2^20 + 32*2^12 = 0x58020000  (cap 65,536 qwords = 512 KiB)
+//   decl_tys    = 1408 * 2^20 + 160*2^12= 0x580A0000  (cap 65,536 qwords = 512 KiB)
+//   decls_in    = 1408 * 2^20 + 288*2^12= 0x58120000  (cap 3*65,536 qwords = 1.5 MiB)
+//   visited     = 1411 * 2^20           = 0x58300000  (cap 20,000,000 qwords = 160 MB)
+//   work        = 1572 * 2^20           = 0x62400000  (cap 1,400,000 qwords = 11.2 MB)
+// All 9 buffers lie inside `[0x500000, 0x80500000) = [5*2^20, 2053*2^20)`.
 
 fn bss_p12() → Nat { Nat::pow(2, 12) }
 fn bss_p20() → Nat { Nat::pow(2, 20) }
 
 fn bss_arena_nat() → Nat { 5 * bss_p20() + 40 }
-fn bss_ctx_nat() → Nat { 496 * bss_p20() }
-fn bss_summary_nat() → Nat { 496 * bss_p20() + 256 }
-fn bss_lctx_nat() → Nat { 496 * bss_p20() + bss_p12() }
-fn bss_decl_bodies_nat() → Nat { 496 * bss_p20() + 32 * bss_p12() }
-fn bss_decl_tys_nat() → Nat { 496 * bss_p20() + 160 * bss_p12() }
-fn bss_decls_in_nat() → Nat { 496 * bss_p20() + 288 * bss_p12() }
-fn bss_visited_nat() → Nat { 499 * bss_p20() }
-fn bss_work_nat() → Nat { 506 * bss_p20() }
+fn bss_ctx_nat() → Nat { 1408 * bss_p20() }
+fn bss_summary_nat() → Nat { 1408 * bss_p20() + 256 }
+fn bss_lctx_nat() → Nat { 1408 * bss_p20() + bss_p12() }
+fn bss_decl_bodies_nat() → Nat { 1408 * bss_p20() + 32 * bss_p12() }
+fn bss_decl_tys_nat() → Nat { 1408 * bss_p20() + 160 * bss_p12() }
+fn bss_decls_in_nat() → Nat { 1408 * bss_p20() + 288 * bss_p12() }
+fn bss_visited_nat() → Nat { 1411 * bss_p20() }
+fn bss_work_nat() → Nat { 1572 * bss_p20() }
 
-fn bss_arena_cap() → Nat { (69 * 100) * 1000 }
-fn bss_lctx_cap() → Nat { 2 * bss_p12() }
+fn bss_arena_cap() → Nat { (200 * 100) * 1000 }
+fn bss_lctx_cap() → Nat { 30 * 512 }
 fn bss_decl_cap() → Nat { 16 * bss_p12() }
-fn bss_visited_cap() → Nat { 750 * 1000 }
+fn bss_visited_cap() → Nat { (200 * 100) * 1000 }
 fn bss_work_cap() → Nat { 1400 * 1000 }
 
 theorem bss_p20_eq(): bss_p20() = 256 * bss_p12() {
@@ -413,23 +413,23 @@ theorem bss_p12_ge_256(): 256 <= bss_p12() {
     j(sym(bss_p12_eq()), λ x _ => 256 <= x, trivial)
 }
 
-theorem bss_k_p20_lt_pow47(k: Nat, hk: k <= 1024): k * bss_p20() <= Nat::pow(2, 30) {
-    have hp10: (Nat::pow(2, 10) = 1024) = refl;
-    have h1: k * bss_p20() <= Nat::pow(2, 10) * bss_p20() =
-        Nat::mul_le_mono_r(bss_p20(), k, Nat::pow(2, 10), j(sym(hp10), λ x _ => k <= x, hk));
-    j(sym(Nat::pow_add(2, 10, 20)), λ x _ => k * bss_p20() <= x, h1)
+theorem bss_k_p20_le_pow32(k: Nat, hk: k <= 4096): k * bss_p20() <= Nat::pow(2, 32) {
+    have hp12: (Nat::pow(2, 12) = 4096) = refl;
+    have h1: k * bss_p20() <= Nat::pow(2, 12) * bss_p20() =
+        Nat::mul_le_mono_r(bss_p20(), k, Nat::pow(2, 12), j(sym(hp12), λ x _ => k <= x, hk));
+    j(sym(Nat::pow_add(2, 12, 20)), λ x _ => k * bss_p20() <= x, h1)
 }
 
-theorem bss_le_pow30_lt64(x: Nat, hx: x <= Nat::pow(2, 30)): x < Nat::pow(2, 64) {
-    Nat::le_trans(x + 1, Nat::pow(2, 30) + 1, Nat::pow(2, 64),
-        Nat::add_le_mono_r(1, x, Nat::pow(2, 30), hx),
-        Nat::le_trans(Nat::pow(2, 30) + 1, Nat::pow(2, 30) + Nat::pow(2, 30), Nat::pow(2, 64),
-            Nat::add_le_mono_l(Nat::pow(2, 30), 1, Nat::pow(2, 30), Nat::one_le_pow(2, 30, trivial)),
-            j(Nat::pow_two_succ_add(30), λ y _ => y <= Nat::pow(2, 64), Nat::pow_le_pow_add(2, 31, trivial, 33))))
+theorem bss_le_pow32_lt64(x: Nat, hx: x <= Nat::pow(2, 32)): x < Nat::pow(2, 64) {
+    Nat::le_trans(x + 1, Nat::pow(2, 32) + 1, Nat::pow(2, 64),
+        Nat::add_le_mono_r(1, x, Nat::pow(2, 32), hx),
+        Nat::le_trans(Nat::pow(2, 32) + 1, Nat::pow(2, 32) + Nat::pow(2, 32), Nat::pow(2, 64),
+            Nat::add_le_mono_l(Nat::pow(2, 32), 1, Nat::pow(2, 32), Nat::one_le_pow(2, 32, trivial)),
+            j(Nat::pow_two_succ_add(32), λ y _ => y <= Nat::pow(2, 64), Nat::pow_le_pow_add(2, 33, trivial, 31))))
 }
 
-theorem bss_le_pow30_user(x: Nat, hx: x <= Nat::pow(2, 30)): x <= Nat::pow(2, 47) {
-    Nat::le_trans(x, Nat::pow(2, 30), Nat::pow(2, 47), hx, Nat::pow_le_pow_add(2, 30, trivial, 17))
+theorem bss_le_pow32_user(x: Nat, hx: x <= Nat::pow(2, 32)): x <= Nat::pow(2, 47) {
+    Nat::le_trans(x, Nat::pow(2, 32), Nat::pow(2, 47), hx, Nat::pow_le_pow_add(2, 32, trivial, 15))
 }
 
 theorem bss_1000_le_p10(): 1000 <= Nat::pow(2, 10) {
@@ -448,7 +448,7 @@ theorem bss_mul_add_r(a, b, c: Nat): (a + b) * c = a * c + b * c {
                 cong_fn<Nat, Nat>(λ y => a * c + y, Nat::mul_comm(c, b)))))
 }
 
-// Helper: `(c * 1000) <= q * 2^20` when `c <= q * 1024` (pure O(1) algebra, zero big unary reduction!).
+// Helper: `(a * (b * 1000)) <= q * 2^20` when `a * b <= q * 1024` (pure O(1) algebra, zero big unary reduction!).
 theorem bss_scaled_k_le_meg(a, b, q: Nat, hab: a * b <= q * 1024): (a * (b * 1000)) <= q * bss_p20() {
     have h1: (a * b) * 1000 <= (q * 1024) * 1000 = Nat::mul_le_mono_r(1000, a * b, q * 1024, hab);
     have h2: (q * 1024) * 1000 <= (q * Nat::pow(2, 10)) * Nat::pow(2, 10) = {
@@ -463,70 +463,104 @@ theorem bss_scaled_k_le_meg(a, b, q: Nat, hab: a * b <= q * 1024): (a * (b * 100
         j(h3, λ y _ => (a * b) * 1000 <= y, Nat::le_trans((a * b) * 1000, (q * 1024) * 1000, (q * Nat::pow(2, 10)) * Nat::pow(2, 10), h1, h2)))
 }
 
+// Pure O(1) algebra: `(a * b) * (c * d) = (a * c) * (b * d)`.
+theorem bss_mul4_swap(a, b, c, d: Nat): (a * b) * (c * d) = (a * c) * (b * d) {
+    trans(Nat::mul_assoc(a, b, c * d),
+    trans(cong_fn<Nat, Nat>(λ x => a * x,
+            trans(sym(Nat::mul_assoc(b, c, d)),
+            trans(cong_fn<Nat, Nat>(λ y => y * d, Nat::mul_comm(b, c)),
+                Nat::mul_assoc(c, b, d)))),
+        sym(Nat::mul_assoc(a, c, b * d))))
+}
+
+// Pure O(1) tight bound: `64 * bss_arena_cap() <= 1250 * bss_p20()`.
+theorem bss_arena_bytes_le_1250m(): 64 * bss_arena_cap() <= 1250 * bss_p20() {
+    have h200: (200 = 25 * 8) = refl;
+    have h100: (100 = 25 * 4) = refl;
+    have h64: (64 = 2 * 32) = refl;
+    have h625: (25 * 25 = 625) = refl;
+    have h32: (8 * 4 = 32) = refl;
+    have h1250: (2 * 625 = 1250) = refl;
+    have hp10: (32 * 32 = Nat::pow(2, 10)) = refl;
+    have h_inner: (200 * 100 = 625 * 32) =
+        trans(cong_fn<Nat, Nat>(λ x => x * 100, h200),
+        trans(cong_fn<Nat, Nat>(λ y => (25 * 8) * y, h100),
+        trans(bss_mul4_swap(25, 8, 25, 4),
+        trans(cong_fn<Nat, Nat>(λ x => x * (8 * 4), h625),
+            cong_fn<Nat, Nat>(λ y => 625 * y, h32)))));
+    have h_head: (64 * (200 * 100) = 1250 * Nat::pow(2, 10)) =
+        trans(cong_fn<Nat, Nat>(λ x => x * (200 * 100), h64),
+        trans(cong_fn<Nat, Nat>(λ y => (2 * 32) * y, h_inner),
+        trans(bss_mul4_swap(2, 32, 625, 32),
+        trans(cong_fn<Nat, Nat>(λ x => x * (32 * 32), h1250),
+            cong_fn<Nat, Nat>(λ y => 1250 * y, hp10)))));
+    have h_eq: (64 * bss_arena_cap() = (1250 * Nat::pow(2, 10)) * 1000) =
+        trans(sym(Nat::mul_assoc(64, 200 * 100, 1000)),
+            cong_fn<Nat, Nat>(λ x => x * 1000, h_head));
+    have h_le: (1250 * Nat::pow(2, 10)) * 1000 <= (1250 * Nat::pow(2, 10)) * Nat::pow(2, 10) =
+        Nat::mul_le_mono_l(1250 * Nat::pow(2, 10), 1000, Nat::pow(2, 10), bss_1000_le_p10());
+    have h_rhs: ((1250 * Nat::pow(2, 10)) * Nat::pow(2, 10) = 1250 * bss_p20()) =
+        trans(Nat::mul_assoc(1250, Nat::pow(2, 10), Nat::pow(2, 10)),
+            cong_fn<Nat, Nat>(λ x => 1250 * x, bss_p10_mul_p10()));
+    j(sym(h_eq), λ x _ => x <= 1250 * bss_p20(),
+        j(h_rhs, λ y _ => (1250 * Nat::pow(2, 10)) * 1000 <= y, h_le))
+}
+
 // Ordered chain bounds between adjacent BSS buffers:
-//   arena_end <= ctx < summary_end <= lctx < lctx_end <= decl_bodies < bodies_end <= decl_tys
-//   < tys_end <= decls_in < decls_in_end <= visited < visited_end <= work < work_end <= 517 * 2^20 <= 2^30.
-theorem bss_arena_comb(p, sz: Nat, h40: 40 <= p, hsz: sz <= 448 * p): (5 * p + 40) + sz <= 496 * p {
+//   arena_end <= 1256*2^20 <= stdin(1280) < ctx(1408) < summary_end <= lctx < lctx_end <= decl_bodies
+//   < bodies_end <= decl_tys < tys_end <= decls_in < decls_in_end <= visited(1411)
+//   < visited_end <= work(1572) < work_end <= 2053 * 2^20 <= 2^32.
+theorem bss_arena_comb(p, sz: Nat, h40: 40 <= p, hsz: sz <= 1250 * p): (5 * p + 40) + sz <= 1256 * p {
     have h1p: (p = 1 * p) = sym(Nat::add_comm(0, p));
     have h5a: 5 * p + 40 <= 6 * p =
         j(sym(bss_mul_add_r(5, 1, p)), λ y _ => 5 * p + 40 <= y,
             Nat::add_le_mono_l(5 * p, 40, 1 * p, j(h1p, λ z _ => 40 <= z, h40)));
-    have hsum: (5 * p + 40) + sz <= 6 * p + 448 * p =
-        Nat::add_le_mono(5 * p + 40, 6 * p, sz, 448 * p, h5a, hsz);
-    have h454: (6 * p + 448 * p = 454 * p) = sym(bss_mul_add_r(6, 448, p));
-    Nat::le_trans((5 * p + 40) + sz, 454 * p, 496 * p,
-        j(h454, λ y _ => (5 * p + 40) + sz <= y, hsum),
-        Nat::mul_le_mono_r(p, 454, 496, trivial))
+    have hsum: (5 * p + 40) + sz <= 6 * p + 1250 * p =
+        Nat::add_le_mono(5 * p + 40, 6 * p, sz, 1250 * p, h5a, hsz);
+    j(sym(bss_mul_add_r(6, 1250, p)), λ y _ => (5 * p + 40) + sz <= y, hsum)
+}
+
+theorem bss_arena_le_1256m(): bss_arena_nat() + 64 * bss_arena_cap() <= 1256 * bss_p20() {
+    have h40: 40 <= bss_p20() = Nat::le_trans(40, bss_p12(), bss_p20(),
+        j(sym(bss_p12_eq()), λ x _ => 40 <= x, trivial), Nat::pow_le_pow_add(2, 12, trivial, 8));
+    bss_arena_comb(bss_p20(), 64 * bss_arena_cap(), h40, bss_arena_bytes_le_1250m())
 }
 
 theorem bss_arena_le_ctx(): bss_arena_nat() + 64 * bss_arena_cap() <= bss_ctx_nat() {
-    have hcap: bss_arena_cap() <= 7 * bss_p20() = {
-        have hp10: (Nat::pow(2, 10) = 1024) = refl;
-        have h69: (69 * 100: Nat) <= 7 * Nat::pow(2, 10) =
-            j(sym(hp10), λ t _ => 69 * 100 <= 7 * t, trivial);
-        have h1: bss_arena_cap() <= (7 * Nat::pow(2, 10)) * 1000 =
-            Nat::mul_le_mono_r(1000, 69 * 100, 7 * Nat::pow(2, 10), h69);
-        have h2: (7 * Nat::pow(2, 10)) * 1000 <= (7 * Nat::pow(2, 10)) * Nat::pow(2, 10) =
-            Nat::mul_le_mono_l(7 * Nat::pow(2, 10), 1000, Nat::pow(2, 10), bss_1000_le_p10());
-        have h3: ((7 * Nat::pow(2, 10)) * Nat::pow(2, 10) = 7 * bss_p20()) =
-            trans(Nat::mul_assoc(7, Nat::pow(2, 10), Nat::pow(2, 10)),
-                cong_fn<Nat, Nat>(λ x => 7 * x, bss_p10_mul_p10()));
-        j(h3, λ y _ => bss_arena_cap() <= y,
-            Nat::le_trans(bss_arena_cap(), (7 * Nat::pow(2, 10)) * 1000, (7 * Nat::pow(2, 10)) * Nat::pow(2, 10), h1, h2))
-    };
-    have hsz: 64 * bss_arena_cap() <= 448 * bss_p20() =
-        j(sym(Nat::mul_assoc(64, 7, bss_p20())), λ y _ => 64 * bss_arena_cap() <= y,
-            Nat::mul_le_mono_l(64, bss_arena_cap(), 7 * bss_p20(), hcap));
-    have h40: 40 <= bss_p20() = Nat::le_trans(40, bss_p12(), bss_p20(),
-        j(sym(bss_p12_eq()), λ x _ => 40 <= x, trivial), Nat::pow_le_pow_add(2, 12, trivial, 8));
-    bss_arena_comb(bss_p20(), 64 * bss_arena_cap(), h40, hsz)
+    Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 1256 * bss_p20(), bss_ctx_nat(),
+        bss_arena_le_1256m(), Nat::mul_le_mono_r(bss_p20(), 1256, 1408, trivial))
 }
 
 theorem bss_ctx_le_summary(): bss_ctx_nat() + 8 * 32 <= bss_summary_nat() { Nat::le_refl(bss_summary_nat()) }
 
 theorem bss_summary_le_lctx(): bss_summary_nat() + 8 * 5 <= bss_lctx_nat() {
     have h296: 256 + 40 <= bss_p12() = j(sym(bss_p12_eq()), λ x _ => 256 + 40 <= x, trivial);
-    j(sym(Nat::add_assoc(496 * bss_p20(), 256, 40)), λ x _ => x <= bss_lctx_nat(),
-        Nat::add_le_mono_l(496 * bss_p20(), 256 + 40, bss_p12(), h296))
+    j(sym(Nat::add_assoc(1408 * bss_p20(), 256, 40)), λ x _ => x <= bss_lctx_nat(),
+        Nat::add_le_mono_l(1408 * bss_p20(), 256 + 40, bss_p12(), h296))
 }
 
 theorem bss_lctx_le_bodies(): bss_lctx_nat() + 8 * bss_lctx_cap() <= bss_decl_bodies_nat() {
-    have h16: (8 * bss_lctx_cap() = 16 * bss_p12()) = sym(Nat::mul_assoc(8, 2, bss_p12()));
-    have h17: (bss_p12() + 16 * bss_p12() = 17 * bss_p12()) =
-        trans(cong_fn<Nat, Nat>(λ z => z + 16 * bss_p12(),
+    have h8_512: (8 * 512 = bss_p12()) = sym(bss_p12_eq());
+    have h30: (8 * bss_lctx_cap() = 30 * bss_p12()) =
+        trans(sym(Nat::mul_assoc(8, 30, 512)),
+        trans(cong_fn<Nat, Nat>(λ x => x * 512, Nat::mul_comm(8, 30)),
+        trans(Nat::mul_assoc(30, 8, 512),
+            cong_fn<Nat, Nat>(λ y => 30 * y, h8_512))));
+    have h31: (bss_p12() + 30 * bss_p12() = 31 * bss_p12()) =
+        trans(cong_fn<Nat, Nat>(λ z => z + 30 * bss_p12(),
                 trans(sym(Nat::add_comm(0, bss_p12())), sym(Nat::mul_comm(bss_p12(), 1)))),
-            sym(bss_mul_add_r(1, 16, bss_p12())));
-    j(sym(Nat::add_assoc(496 * bss_p20(), bss_p12(), 8 * bss_lctx_cap())), λ x _ => x <= bss_decl_bodies_nat(),
-        Nat::add_le_mono_l(496 * bss_p20(), bss_p12() + 8 * bss_lctx_cap(), 32 * bss_p12(),
-            j(sym(h16), λ y _ => bss_p12() + y <= 32 * bss_p12(),
-                j(sym(h17), λ z _ => z <= 32 * bss_p12(), Nat::mul_le_mono_r(bss_p12(), 17, 32, trivial)))))
+            sym(bss_mul_add_r(1, 30, bss_p12())));
+    j(sym(Nat::add_assoc(1408 * bss_p20(), bss_p12(), 8 * bss_lctx_cap())), λ x _ => x <= bss_decl_bodies_nat(),
+        Nat::add_le_mono_l(1408 * bss_p20(), bss_p12() + 8 * bss_lctx_cap(), 32 * bss_p12(),
+            j(sym(h30), λ y _ => bss_p12() + y <= 32 * bss_p12(),
+                j(sym(h31), λ z _ => z <= 32 * bss_p12(), Nat::mul_le_mono_r(bss_p12(), 31, 32, trivial)))))
 }
 
 theorem bss_bodies_le_tys(): bss_decl_bodies_nat() + 8 * bss_decl_cap() <= bss_decl_tys_nat() {
     have h128: (8 * bss_decl_cap() = 128 * bss_p12()) = sym(Nat::mul_assoc(8, 16, bss_p12()));
     have h160: (32 * bss_p12() + 128 * bss_p12() = 160 * bss_p12()) = sym(bss_mul_add_r(32, 128, bss_p12()));
-    j(sym(Nat::add_assoc(496 * bss_p20(), 32 * bss_p12(), 8 * bss_decl_cap())), λ x _ => x <= bss_decl_tys_nat(),
-        Nat::add_le_mono_l(496 * bss_p20(), 32 * bss_p12() + 8 * bss_decl_cap(), 160 * bss_p12(),
+    j(sym(Nat::add_assoc(1408 * bss_p20(), 32 * bss_p12(), 8 * bss_decl_cap())), λ x _ => x <= bss_decl_tys_nat(),
+        Nat::add_le_mono_l(1408 * bss_p20(), 32 * bss_p12() + 8 * bss_decl_cap(), 160 * bss_p12(),
             j(sym(h128), λ y _ => 32 * bss_p12() + y <= 160 * bss_p12(),
                 j(sym(h160), λ z _ => z <= 160 * bss_p12(), Nat::le_refl(160 * bss_p12())))))
 }
@@ -534,8 +568,8 @@ theorem bss_bodies_le_tys(): bss_decl_bodies_nat() + 8 * bss_decl_cap() <= bss_d
 theorem bss_tys_le_decls_in(): bss_decl_tys_nat() + 8 * bss_decl_cap() <= bss_decls_in_nat() {
     have h128: (8 * bss_decl_cap() = 128 * bss_p12()) = sym(Nat::mul_assoc(8, 16, bss_p12()));
     have h288: (160 * bss_p12() + 128 * bss_p12() = 288 * bss_p12()) = sym(bss_mul_add_r(160, 128, bss_p12()));
-    j(sym(Nat::add_assoc(496 * bss_p20(), 160 * bss_p12(), 8 * bss_decl_cap())), λ x _ => x <= bss_decls_in_nat(),
-        Nat::add_le_mono_l(496 * bss_p20(), 160 * bss_p12() + 8 * bss_decl_cap(), 288 * bss_p12(),
+    j(sym(Nat::add_assoc(1408 * bss_p20(), 160 * bss_p12(), 8 * bss_decl_cap())), λ x _ => x <= bss_decls_in_nat(),
+        Nat::add_le_mono_l(1408 * bss_p20(), 160 * bss_p12() + 8 * bss_decl_cap(), 288 * bss_p12(),
             j(sym(h128), λ y _ => 160 * bss_p12() + y <= 288 * bss_p12(),
                 j(sym(h288), λ z _ => z <= 288 * bss_p12(), Nat::le_refl(288 * bss_p12())))))
 }
@@ -547,33 +581,58 @@ theorem bss_decls_in_le_visited(): bss_decls_in_nat() + 8 * (3 * bss_decl_cap())
     have h672: (288 * bss_p12() + 384 * bss_p12() = 672 * bss_p12()) = sym(bss_mul_add_r(288, 384, bss_p12()));
     have h3m: (3 * bss_p20() = 768 * bss_p12()) =
         trans(cong_fn<Nat, Nat>(λ x => 3 * x, bss_p20_eq()), sym(Nat::mul_assoc(3, 256, bss_p12())));
-    have h499: (496 * bss_p20() + 3 * bss_p20() = 499 * bss_p20()) = sym(bss_mul_add_r(496, 3, bss_p20()));
-    j(sym(Nat::add_assoc(496 * bss_p20(), 288 * bss_p12(), 8 * (3 * bss_decl_cap()))), λ x _ => x <= bss_visited_nat(),
-        j(h499, λ y _ => 496 * bss_p20() + (288 * bss_p12() + 8 * (3 * bss_decl_cap())) <= y,
-            Nat::add_le_mono_l(496 * bss_p20(), 288 * bss_p12() + 8 * (3 * bss_decl_cap()), 3 * bss_p20(),
+    have h1411: (1408 * bss_p20() + 3 * bss_p20() = 1411 * bss_p20()) = sym(bss_mul_add_r(1408, 3, bss_p20()));
+    j(sym(Nat::add_assoc(1408 * bss_p20(), 288 * bss_p12(), 8 * (3 * bss_decl_cap()))), λ x _ => x <= bss_visited_nat(),
+        j(h1411, λ y _ => 1408 * bss_p20() + (288 * bss_p12() + 8 * (3 * bss_decl_cap())) <= y,
+            Nat::add_le_mono_l(1408 * bss_p20(), 288 * bss_p12() + 8 * (3 * bss_decl_cap()), 3 * bss_p20(),
                 j(sym(h384), λ a _ => 288 * bss_p12() + a <= 3 * bss_p20(),
                     j(sym(h672), λ b _ => b <= 3 * bss_p20(),
                         j(sym(h3m), λ c _ => 672 * bss_p12() <= c, Nat::mul_le_mono_r(bss_p12(), 672, 768, trivial)))))))
 }
 
 theorem bss_visited_le_work(): bss_visited_nat() + 8 * bss_visited_cap() <= bss_work_nat() {
-    have hsz: 8 * bss_visited_cap() <= 6 * bss_p20() = bss_scaled_k_le_meg(8, 750, 6, trivial);
-    have h505: (499 * bss_p20() + 6 * bss_p20() = 505 * bss_p20()) = sym(bss_mul_add_r(499, 6, bss_p20()));
-    Nat::le_trans(bss_visited_nat() + 8 * bss_visited_cap(), 505 * bss_p20(), 506 * bss_p20(),
-        j(h505, λ y _ => bss_visited_nat() + 8 * bss_visited_cap() <= y,
-            Nat::add_le_mono_l(499 * bss_p20(), 8 * bss_visited_cap(), 6 * bss_p20(), hsz)),
-        Nat::mul_le_mono_r(bss_p20(), 505, 506, trivial))
+    have h200: (200 = 20 * 10) = refl;
+    have h160: (8 * 20 = 160) = refl;
+    have h1000: (10 * 100 = 1000) = refl;
+    have h_inner: (8 * (200 * 100) = 160 * 1000) =
+        trans(cong_fn<Nat, Nat>(λ x => 8 * (x * 100), h200),
+        trans(cong_fn<Nat, Nat>(λ y => 8 * y, Nat::mul_assoc(20, 10, 100)),
+        trans(sym(Nat::mul_assoc(8, 20, 10 * 100)),
+        trans(cong_fn<Nat, Nat>(λ x => x * (10 * 100), h160),
+            cong_fn<Nat, Nat>(λ y => 160 * y, h1000)))));
+    have h_eq: (8 * bss_visited_cap() = (160 * 1000) * 1000) =
+        trans(sym(Nat::mul_assoc(8, 200 * 100, 1000)),
+            cong_fn<Nat, Nat>(λ x => x * 1000, h_inner));
+    have h1: (160 * 1000) * 1000 <= (160 * Nat::pow(2, 10)) * 1000 =
+        Nat::mul_le_mono_r(1000, 160 * 1000, 160 * Nat::pow(2, 10),
+            Nat::mul_le_mono_l(160, 1000, Nat::pow(2, 10), bss_1000_le_p10()));
+    have h2: (160 * Nat::pow(2, 10)) * 1000 <= (160 * Nat::pow(2, 10)) * Nat::pow(2, 10) =
+        Nat::mul_le_mono_l(160 * Nat::pow(2, 10), 1000, Nat::pow(2, 10), bss_1000_le_p10());
+    have h_rhs: ((160 * Nat::pow(2, 10)) * Nat::pow(2, 10) = 160 * bss_p20()) =
+        trans(Nat::mul_assoc(160, Nat::pow(2, 10), Nat::pow(2, 10)),
+            cong_fn<Nat, Nat>(λ x => 160 * x, bss_p10_mul_p10()));
+    have hsz: 8 * bss_visited_cap() <= 160 * bss_p20() =
+        j(sym(h_eq), λ x _ => x <= 160 * bss_p20(),
+            j(h_rhs, λ y _ => (160 * 1000) * 1000 <= y,
+                Nat::le_trans((160 * 1000) * 1000, (160 * Nat::pow(2, 10)) * 1000, (160 * Nat::pow(2, 10)) * Nat::pow(2, 10), h1, h2)));
+    have h1571: (1411 * bss_p20() + 160 * bss_p20() = 1571 * bss_p20()) = sym(bss_mul_add_r(1411, 160, bss_p20()));
+    Nat::le_trans(bss_visited_nat() + 8 * bss_visited_cap(), 1571 * bss_p20(), 1572 * bss_p20(),
+        j(h1571, λ y _ => bss_visited_nat() + 8 * bss_visited_cap() <= y,
+            Nat::add_le_mono_l(1411 * bss_p20(), 8 * bss_visited_cap(), 160 * bss_p20(), hsz)),
+        Nat::mul_le_mono_r(bss_p20(), 1571, 1572, trivial))
 }
 
-theorem bss_work_end_le_517(): bss_work_nat() + 8 * bss_work_cap() <= 517 * bss_p20() {
+theorem bss_work_end_le_2053(): bss_work_nat() + 8 * bss_work_cap() <= 2053 * bss_p20() {
     have hsz: 8 * bss_work_cap() <= 11 * bss_p20() = bss_scaled_k_le_meg(8, 1400, 11, trivial);
-    have h517: (506 * bss_p20() + 11 * bss_p20() = 517 * bss_p20()) = sym(bss_mul_add_r(506, 11, bss_p20()));
-    j(h517, λ y _ => bss_work_nat() + 8 * bss_work_cap() <= y,
-        Nat::add_le_mono_l(506 * bss_p20(), 8 * bss_work_cap(), 11 * bss_p20(), hsz))
+    have h1583: (1572 * bss_p20() + 11 * bss_p20() = 1583 * bss_p20()) = sym(bss_mul_add_r(1572, 11, bss_p20()));
+    Nat::le_trans(bss_work_nat() + 8 * bss_work_cap(), 1583 * bss_p20(), 2053 * bss_p20(),
+        j(h1583, λ y _ => bss_work_nat() + 8 * bss_work_cap() <= y,
+            Nat::add_le_mono_l(1572 * bss_p20(), 8 * bss_work_cap(), 11 * bss_p20(), hsz)),
+        Nat::mul_le_mono_r(bss_p20(), 1583, 2053, trivial))
 }
 
-theorem bss_517_le_pow30(): 517 * bss_p20() <= Nat::pow(2, 30) {
-    bss_k_p20_lt_pow47(517, trivial)
+theorem bss_2053_le_pow32(): 2053 * bss_p20() <= Nat::pow(2, 32) {
+    bss_k_p20_le_pow32(2053, trivial)
 }
 
 // Interval transitivity helpers: if `a + sa <= b` and `b <= c`, then `SpanDisjoint(a, sa, c, sc)`.
@@ -588,27 +647,27 @@ theorem bss_sub_disj(lo, len, hi, a, sa, b, sb: Nat, h_lo: lo <= a, h_hi: a + sa
     }
 }
 
-theorem bss_to_n(x: Nat, hx: x <= 517 * bss_p20()): BitVec::ofNat(x, n := 64).toNat() = x {
-    bv64_toNat_ofNat(x, bss_le_pow30_lt64(x, Nat::le_trans(x, 517 * bss_p20(), Nat::pow(2, 30), hx, bss_517_le_pow30())))
+theorem bss_to_n(x: Nat, hx: x <= 2053 * bss_p20()): BitVec::ofNat(x, n := 64).toNat() = x {
+    bv64_toNat_ofNat(x, bss_le_pow32_lt64(x, Nat::le_trans(x, 2053 * bss_p20(), Nat::pow(2, 32), hx, bss_2053_le_pow32())))
 }
 
-theorem bss_eq_hi(): 5 * bss_p20() + 512 * bss_p20() = 517 * bss_p20() {
-    sym(bss_mul_add_r(5, 512, bss_p20()))
+theorem bss_eq_hi(): 5 * bss_p20() + 2048 * bss_p20() = 2053 * bss_p20() {
+    sym(bss_mul_add_r(5, 2048, bss_p20()))
 }
 
 theorem bss_mk_wb<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
-    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program)),
+    h_stk: SpanDisjoint(5 * bss_p20(), 2048 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 2048 * bss_p20(), site.origin.toNat(), prog_len(site.program)),
     a, cap: Nat, ta: BitVec::ofNat(a, n := 64).toNat() = a,
-    hlo: 5 * bss_p20() <= a, hhi: a + 8 * cap <= 517 * bss_p20()):
+    hlo: 5 * bss_p20() <= a, hhi: a + 8 * cap <= 2053 * bss_p20()):
     WordBuf<M>(site, stack, BitVec::ofNat(a, n := 64), cap) {
     WordBuf(
         in_user := j(sym(ta), λ x _ => x + 8 * cap <= Nat::pow(2, 47),
-            bss_le_pow30_user(a + 8 * cap, Nat::le_trans(a + 8 * cap, 517 * bss_p20(), Nat::pow(2, 30), hhi, bss_517_le_pow30()))),
+            bss_le_pow32_user(a + 8 * cap, Nat::le_trans(a + 8 * cap, 2053 * bss_p20(), Nat::pow(2, 32), hhi, bss_2053_le_pow32()))),
         disj_stack := j(sym(ta), λ x _ => SpanDisjoint(x, 8 * cap, stack.low.toNat(), stack.size),
-            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), a, 8 * cap, stack.low.toNat(), stack.size, hlo, hhi, h_stk, bss_eq_hi())),
+            bss_sub_disj(5 * bss_p20(), 2048 * bss_p20(), 2053 * bss_p20(), a, 8 * cap, stack.low.toNat(), stack.size, hlo, hhi, h_stk, bss_eq_hi())),
         disj_code := j(sym(ta), λ x _ => SpanDisjoint(x, 8 * cap, site.origin.toNat(), prog_len(site.program)),
-            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), a, 8 * cap, site.origin.toNat(), prog_len(site.program), hlo, hhi, h_cod, bss_eq_hi())))
+            bss_sub_disj(5 * bss_p20(), 2048 * bss_p20(), 2053 * bss_p20(), a, 8 * cap, site.origin.toNat(), prog_len(site.program), hlo, hhi, h_cod, bss_eq_hi())))
 }
 
 theorem bss_dl(a, sa, b, sb: Nat, ta: BitVec::ofNat(a, n := 64).toNat() = a,
@@ -625,15 +684,21 @@ theorem bss_dr(a, sa, b, sb: Nat, ta: BitVec::ofNat(a, n := 64).toNat() = a,
         j(sym(tb), λ y _ => SpanDisjoint(a, sa, y, sb), bss_disj_r(a, sa, b, sb, h)))
 }
 
-theorem bss_lctx_cap_ge(): 4096 <= bss_lctx_cap() {
-    have h1: bss_p12() <= 2 * bss_p12() =
-        j(Nat::add_comm(0, bss_p12()), λ z _ => z <= 2 * bss_p12(),
-            Nat::mul_le_mono_r(bss_p12(), 1, 2, trivial));
-    j(bss_p12_eq(), λ x _ => x <= bss_lctx_cap(), h1)
+theorem bss_work_cap_ge(): 64 <= bss_work_cap() {
+    Nat::le_trans(64, 1400, 1400 * 1000, trivial,
+        j(Nat::mul_comm(1, 1400), λ x _ => x <= 1400 * 1000,
+            j(Nat::mul_left_one(1400), λ y _ => y <= 1400 * 1000,
+                Nat::mul_le_mono_l(1400, 1, 1000, trivial))))
 }
 
-// Concrete 512 MiB BSS layout constructor for `k0_5_elf_prog()`.
-// Only requires that the caller's stack and code segment lie outside the 512 MiB BSS `[5*2^20, 517*2^20)`.
+theorem bss_lctx_cap_ge(): 14980 <= bss_lctx_cap() { trivial }
+
+theorem bss_core_lctx_cap_ge(): 13828 <= bss_lctx_cap() {
+    Nat::le_trans(13828, 14980, bss_lctx_cap(), trivial, bss_lctx_cap_ge())
+}
+
+// Concrete 2 GiB BSS layout constructor for `k0_5_elf_prog()`.
+// Only requires that the caller's stack and code segment lie outside the 2 GiB BSS `[5*2^20, 2053*2^20)`.
 theorem bss_step(a, sa, b: Nat, h: a + sa <= b): a <= b {
     Nat::le_trans(a, a + sa, b, Nat::le_add_l(a, sa), h)
 }
@@ -646,7 +711,7 @@ theorem bss_l45(): bss_decl_bodies_nat() <= bss_decl_tys_nat() { bss_step(bss_de
 theorem bss_l56(): bss_decl_tys_nat() <= bss_decls_in_nat() { bss_step(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), bss_tys_le_decls_in()) }
 theorem bss_l67(): bss_decls_in_nat() <= bss_visited_nat() { bss_step(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_visited_nat(), bss_decls_in_le_visited()) }
 theorem bss_l78(): bss_visited_nat() <= bss_work_nat() { bss_step(bss_visited_nat(), 8 * bss_visited_cap(), bss_work_nat(), bss_visited_le_work()) }
-theorem bss_l8h(): bss_work_nat() <= 517 * bss_p20() { bss_step(bss_work_nat(), 8 * bss_work_cap(), 517 * bss_p20(), bss_work_end_le_517()) }
+theorem bss_l8h(): bss_work_nat() <= 2053 * bss_p20() { bss_step(bss_work_nat(), 8 * bss_work_cap(), 2053 * bss_p20(), bss_work_end_le_2053()) }
 
 theorem bss_l13(): bss_ctx_nat() <= bss_lctx_nat() { Nat::le_trans(bss_ctx_nat(), bss_summary_nat(), bss_lctx_nat(), bss_l12(), bss_l23()) }
 theorem bss_l14(): bss_ctx_nat() <= bss_decl_bodies_nat() { Nat::le_trans(bss_ctx_nat(), bss_lctx_nat(), bss_decl_bodies_nat(), bss_l13(), bss_l34()) }
@@ -680,54 +745,54 @@ theorem bss_lo6(): 5 * bss_p20() <= bss_decls_in_nat() { Nat::le_trans(5 * bss_p
 theorem bss_lo7(): 5 * bss_p20() <= bss_visited_nat() { Nat::le_trans(5 * bss_p20(), bss_decls_in_nat(), bss_visited_nat(), bss_lo6(), bss_l67()) }
 theorem bss_lo8(): 5 * bss_p20() <= bss_work_nat() { Nat::le_trans(5 * bss_p20(), bss_visited_nat(), bss_work_nat(), bss_lo7(), bss_l78()) }
 
-theorem bss_hi0(): bss_arena_nat() + 64 * bss_arena_cap() <= 517 * bss_p20() {
-    Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), 517 * bss_p20(), bss_arena_le_ctx(), Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l18(), bss_l8h()))
+theorem bss_hi0(): bss_arena_nat() + 64 * bss_arena_cap() <= 2053 * bss_p20() {
+    Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), 2053 * bss_p20(), bss_arena_le_ctx(), Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l18(), bss_l8h()))
 }
-theorem bss_hi1(): bss_ctx_nat() + 8 * 32 <= 517 * bss_p20() {
-    Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), 517 * bss_p20(), bss_ctx_le_summary(), Nat::le_trans(bss_summary_nat(), bss_work_nat(), 517 * bss_p20(), bss_l28(), bss_l8h()))
+theorem bss_hi1(): bss_ctx_nat() + 8 * 32 <= 2053 * bss_p20() {
+    Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), 2053 * bss_p20(), bss_ctx_le_summary(), Nat::le_trans(bss_summary_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l28(), bss_l8h()))
 }
-theorem bss_hi2(): bss_summary_nat() + 8 * 5 <= 517 * bss_p20() {
-    Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), 517 * bss_p20(), bss_summary_le_lctx(), Nat::le_trans(bss_lctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l38(), bss_l8h()))
+theorem bss_hi2(): bss_summary_nat() + 8 * 5 <= 2053 * bss_p20() {
+    Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), 2053 * bss_p20(), bss_summary_le_lctx(), Nat::le_trans(bss_lctx_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l38(), bss_l8h()))
 }
-theorem bss_hi3(): bss_lctx_nat() + 8 * bss_lctx_cap() <= 517 * bss_p20() {
-    Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), 517 * bss_p20(), bss_lctx_le_bodies(), Nat::le_trans(bss_decl_bodies_nat(), bss_work_nat(), 517 * bss_p20(), bss_l48(), bss_l8h()))
+theorem bss_hi3(): bss_lctx_nat() + 8 * bss_lctx_cap() <= 2053 * bss_p20() {
+    Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), 2053 * bss_p20(), bss_lctx_le_bodies(), Nat::le_trans(bss_decl_bodies_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l48(), bss_l8h()))
 }
-theorem bss_hi4(): bss_decl_bodies_nat() + 8 * bss_decl_cap() <= 517 * bss_p20() {
-    Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), 517 * bss_p20(), bss_bodies_le_tys(), Nat::le_trans(bss_decl_tys_nat(), bss_work_nat(), 517 * bss_p20(), bss_l58(), bss_l8h()))
+theorem bss_hi4(): bss_decl_bodies_nat() + 8 * bss_decl_cap() <= 2053 * bss_p20() {
+    Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), 2053 * bss_p20(), bss_bodies_le_tys(), Nat::le_trans(bss_decl_tys_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l58(), bss_l8h()))
 }
-theorem bss_hi5(): bss_decl_tys_nat() + 8 * bss_decl_cap() <= 517 * bss_p20() {
-    Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), 517 * bss_p20(), bss_tys_le_decls_in(), Nat::le_trans(bss_decls_in_nat(), bss_work_nat(), 517 * bss_p20(), bss_l68(), bss_l8h()))
+theorem bss_hi5(): bss_decl_tys_nat() + 8 * bss_decl_cap() <= 2053 * bss_p20() {
+    Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), 2053 * bss_p20(), bss_tys_le_decls_in(), Nat::le_trans(bss_decls_in_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l68(), bss_l8h()))
 }
-theorem bss_hi6(): bss_decls_in_nat() + 8 * (3 * bss_decl_cap()) <= 517 * bss_p20() {
-    Nat::le_trans(bss_decls_in_nat() + 8 * (3 * bss_decl_cap()), bss_visited_nat(), 517 * bss_p20(), bss_decls_in_le_visited(), Nat::le_trans(bss_visited_nat(), bss_work_nat(), 517 * bss_p20(), bss_l78(), bss_l8h()))
+theorem bss_hi6(): bss_decls_in_nat() + 8 * (3 * bss_decl_cap()) <= 2053 * bss_p20() {
+    Nat::le_trans(bss_decls_in_nat() + 8 * (3 * bss_decl_cap()), bss_visited_nat(), 2053 * bss_p20(), bss_decls_in_le_visited(), Nat::le_trans(bss_visited_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l78(), bss_l8h()))
 }
-theorem bss_hi7(): bss_visited_nat() + 8 * bss_visited_cap() <= 517 * bss_p20() {
-    Nat::le_trans(bss_visited_nat() + 8 * bss_visited_cap(), bss_work_nat(), 517 * bss_p20(), bss_visited_le_work(), bss_l8h())
+theorem bss_hi7(): bss_visited_nat() + 8 * bss_visited_cap() <= 2053 * bss_p20() {
+    Nat::le_trans(bss_visited_nat() + 8 * bss_visited_cap(), bss_work_nat(), 2053 * bss_p20(), bss_visited_le_work(), bss_l8h())
 }
 
 theorem bss_t0(): BitVec::ofNat(bss_arena_nat(), n := 64).toNat() = bss_arena_nat() {
-    bss_to_n(bss_arena_nat(), Nat::le_trans(bss_arena_nat(), bss_ctx_nat(), 517 * bss_p20(), bss_l01(), Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l18(), bss_l8h())))
+    bss_to_n(bss_arena_nat(), Nat::le_trans(bss_arena_nat(), bss_ctx_nat(), 2053 * bss_p20(), bss_l01(), Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l18(), bss_l8h())))
 }
 theorem bss_t1(): BitVec::ofNat(bss_ctx_nat(), n := 64).toNat() = bss_ctx_nat() {
-    bss_to_n(bss_ctx_nat(), Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l18(), bss_l8h()))
+    bss_to_n(bss_ctx_nat(), Nat::le_trans(bss_ctx_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l18(), bss_l8h()))
 }
 theorem bss_t2(): BitVec::ofNat(bss_summary_nat(), n := 64).toNat() = bss_summary_nat() {
-    bss_to_n(bss_summary_nat(), Nat::le_trans(bss_summary_nat(), bss_work_nat(), 517 * bss_p20(), bss_l28(), bss_l8h()))
+    bss_to_n(bss_summary_nat(), Nat::le_trans(bss_summary_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l28(), bss_l8h()))
 }
 theorem bss_t3(): BitVec::ofNat(bss_lctx_nat(), n := 64).toNat() = bss_lctx_nat() {
-    bss_to_n(bss_lctx_nat(), Nat::le_trans(bss_lctx_nat(), bss_work_nat(), 517 * bss_p20(), bss_l38(), bss_l8h()))
+    bss_to_n(bss_lctx_nat(), Nat::le_trans(bss_lctx_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l38(), bss_l8h()))
 }
 theorem bss_t4(): BitVec::ofNat(bss_decl_bodies_nat(), n := 64).toNat() = bss_decl_bodies_nat() {
-    bss_to_n(bss_decl_bodies_nat(), Nat::le_trans(bss_decl_bodies_nat(), bss_work_nat(), 517 * bss_p20(), bss_l48(), bss_l8h()))
+    bss_to_n(bss_decl_bodies_nat(), Nat::le_trans(bss_decl_bodies_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l48(), bss_l8h()))
 }
 theorem bss_t5(): BitVec::ofNat(bss_decl_tys_nat(), n := 64).toNat() = bss_decl_tys_nat() {
-    bss_to_n(bss_decl_tys_nat(), Nat::le_trans(bss_decl_tys_nat(), bss_work_nat(), 517 * bss_p20(), bss_l58(), bss_l8h()))
+    bss_to_n(bss_decl_tys_nat(), Nat::le_trans(bss_decl_tys_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l58(), bss_l8h()))
 }
 theorem bss_t6(): BitVec::ofNat(bss_decls_in_nat(), n := 64).toNat() = bss_decls_in_nat() {
-    bss_to_n(bss_decls_in_nat(), Nat::le_trans(bss_decls_in_nat(), bss_work_nat(), 517 * bss_p20(), bss_l68(), bss_l8h()))
+    bss_to_n(bss_decls_in_nat(), Nat::le_trans(bss_decls_in_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l68(), bss_l8h()))
 }
 theorem bss_t7(): BitVec::ofNat(bss_visited_nat(), n := 64).toNat() = bss_visited_nat() {
-    bss_to_n(bss_visited_nat(), Nat::le_trans(bss_visited_nat(), bss_work_nat(), 517 * bss_p20(), bss_l78(), bss_l8h()))
+    bss_to_n(bss_visited_nat(), Nat::le_trans(bss_visited_nat(), bss_work_nat(), 2053 * bss_p20(), bss_l78(), bss_l8h()))
 }
 theorem bss_t8(): BitVec::ofNat(bss_work_nat(), n := 64).toNat() = bss_work_nat() {
     bss_to_n(bss_work_nat(), bss_l8h())
@@ -735,7 +800,7 @@ theorem bss_t8(): BitVec::ofNat(bss_work_nat(), n := 64).toNat() = bss_work_nat(
 
 // Symbolic packer: builds `K05EnvLayout` from abstract pointers/capacities so that
 // record projections (`core.arena_ptr`, `core.arena_cap`, etc.) NEVER trigger unary
-// WHNF reduction of `BitVec::ofNat(500 MiB)` or `64 * 6,900,000` in K0!
+// WHNF reduction of `BitVec::ofNat(2 GiB)` or `64 * 20,000,000` in K0!
 theorem bss_pack_conv_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     p0, p1, p3, p4, p5, p8: BitVec(64),
     cap_a, cap_w, cap_d, cap_l: Nat,
@@ -745,7 +810,9 @@ theorem bss_pack_conv_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.
     wb4: WordBuf<M>(site, stack, p4, cap_d),
     wb5: WordBuf<M>(site, stack, p5, cap_d),
     wb8: WordBuf<M>(site, stack, p8, cap_w),
-    h_lctx_ge: 4096 <= cap_l,
+    h_work_ge: 64 <= cap_w,
+    h_core_lctx_ge: 13828 <= cap_l,
+    h_lctx_ge: 14980 <= cap_l,
     d_10: SpanDisjoint(p1.toNat(), 8 * 32, p0.toNat(), 64 * cap_a),
     d_18: SpanDisjoint(p1.toNat(), 8 * 32, p8.toNat(), 8 * cap_w),
     d_14: SpanDisjoint(p1.toNat(), 8 * 32, p4.toNat(), 8 * cap_d),
@@ -769,6 +836,7 @@ theorem bss_pack_conv_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.
         work_ptr := p8, work_cap := cap_w, work_wb := wb8,
         decl_bodies_ptr := p4, decl_cap := cap_d, decl_bodies_wb := wb4,
         lctx_ptr := p3, lctx_cap := cap_l, lctx_wb := wb3,
+        work_cap_ge := h_work_ge, lctx_cap_ge := h_core_lctx_ge,
         disj_ctx_arena := d_10, disj_ctx_work := d_18, disj_ctx_decl := d_14, disj_ctx_lctx := d_13,
         disj_arena_work := d_08, disj_arena_decl := d_04, disj_arena_lctx := d_03,
         disj_work_decl := d_84, disj_work_lctx := d_83, disj_decl_lctx := d_43);
@@ -790,7 +858,9 @@ theorem bss_pack_env_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
     wb6: WordBuf<M>(site, stack, p6, 3 * cap_d),
     wb7: WordBuf<M>(site, stack, p7, cap_v),
     wb8: WordBuf<M>(site, stack, p8, cap_w),
-    h_lctx_ge: 4096 <= cap_l,
+    h_work_ge: 64 <= cap_w,
+    h_core_lctx_ge: 13828 <= cap_l,
+    h_lctx_ge: 14980 <= cap_l,
     d_10: SpanDisjoint(p1.toNat(), 8 * 32, p0.toNat(), 64 * cap_a),
     d_18: SpanDisjoint(p1.toNat(), 8 * 32, p8.toNat(), 8 * cap_w),
     d_14: SpanDisjoint(p1.toNat(), 8 * 32, p4.toNat(), 8 * cap_d),
@@ -829,7 +899,7 @@ theorem bss_pack_env_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
     d_72: SpanDisjoint(p7.toNat(), 8 * cap_v, p2.toNat(), 8 * 5)):
     K05EnvLayout<M>(site, stack) {
     let conv = bss_pack_conv_layout(site, stack, p0, p1, p3, p4, p5, p8, cap_a, cap_w, cap_d, cap_l,
-        ab0, wb1, wb3, wb4, wb5, wb8, h_lctx_ge,
+        ab0, wb1, wb3, wb4, wb5, wb8, h_work_ge, h_core_lctx_ge, h_lctx_ge,
         d_10, d_18, d_14, d_13, d_08, d_04, d_03, d_84, d_83, d_43, d_15, d_05, d_85, d_45, d_35);
     let ex: K05EnvExtra<M>(site, stack, cap_d) = K05EnvExtra(
         decls_in_ptr := p6, decls_in_wb := wb6,
@@ -844,16 +914,16 @@ theorem bss_pack_env_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
 }
 
 theorem k0_5_elf_bss_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    h_stk_bss: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
-    h_code_bss: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))):
+    h_stk_bss: SpanDisjoint(5 * bss_p20(), 2048 * bss_p20(), stack.low.toNat(), stack.size),
+    h_code_bss: SpanDisjoint(5 * bss_p20(), 2048 * bss_p20(), site.origin.toNat(), prog_len(site.program))):
     K05EnvLayout<M>(site, stack) {
     let ab0: ArenaBuf<M>(site, stack, BitVec::ofNat(bss_arena_nat(), n := 64), bss_arena_cap()) = ArenaBuf(
         in_user := j(sym(bss_t0()), λ x _ => x + 64 * bss_arena_cap() <= Nat::pow(2, 47),
-            bss_le_pow30_user(bss_arena_nat() + 64 * bss_arena_cap(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 517 * bss_p20(), Nat::pow(2, 30), bss_hi0(), bss_517_le_pow30()))),
+            bss_le_pow32_user(bss_arena_nat() + 64 * bss_arena_cap(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 2053 * bss_p20(), Nat::pow(2, 32), bss_hi0(), bss_2053_le_pow32()))),
         disj_stack := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), stack.low.toNat(), stack.size),
-            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), stack.low.toNat(), stack.size, bss_lo0(), bss_hi0(), h_stk_bss, bss_eq_hi())),
+            bss_sub_disj(5 * bss_p20(), 2048 * bss_p20(), 2053 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), stack.low.toNat(), stack.size, bss_lo0(), bss_hi0(), h_stk_bss, bss_eq_hi())),
         disj_code := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program)),
-            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program), bss_lo0(), bss_hi0(), h_code_bss, bss_eq_hi())));
+            bss_sub_disj(5 * bss_p20(), 2048 * bss_p20(), 2053 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program), bss_lo0(), bss_hi0(), h_code_bss, bss_eq_hi())));
     bss_pack_env_layout(site, stack,
         BitVec::ofNat(bss_arena_nat(), n := 64),
         BitVec::ofNat(bss_ctx_nat(), n := 64),
@@ -873,8 +943,8 @@ theorem k0_5_elf_bss_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
         bss_mk_wb(site, stack, h_stk_bss, h_code_bss, bss_decl_tys_nat(), bss_decl_cap(), bss_t5(), bss_lo5(), bss_hi5()),
         bss_mk_wb(site, stack, h_stk_bss, h_code_bss, bss_decls_in_nat(), 3 * bss_decl_cap(), bss_t6(), bss_lo6(), bss_hi6()),
         bss_mk_wb(site, stack, h_stk_bss, h_code_bss, bss_visited_nat(), bss_visited_cap(), bss_t7(), bss_lo7(), bss_hi7()),
-        bss_mk_wb(site, stack, h_stk_bss, h_code_bss, bss_work_nat(), bss_work_cap(), bss_t8(), bss_lo8(), bss_work_end_le_517()),
-        bss_lctx_cap_ge(),
+        bss_mk_wb(site, stack, h_stk_bss, h_code_bss, bss_work_nat(), bss_work_cap(), bss_t8(), bss_lo8(), bss_work_end_le_2053()),
+        bss_work_cap_ge(), bss_core_lctx_cap_ge(), bss_lctx_cap_ge(),
         bss_dr(bss_ctx_nat(), 8 * 32, bss_arena_nat(), 64 * bss_arena_cap(), bss_t1(), bss_t0(), bss_arena_le_ctx()),
         bss_dl(bss_ctx_nat(), 8 * 32, bss_work_nat(), 8 * bss_work_cap(), bss_t1(), bss_t8(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_work_nat(), bss_ctx_le_summary(), bss_l28())),
         bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t4(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_bodies_nat(), bss_ctx_le_summary(), bss_l24())),
@@ -1364,13 +1434,13 @@ theorem k0_5_elf_sound_le3<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
 }
 
 // Complete binary package witness: combines `FillsFit`, 1 MiB RX ELF fit,
-// concrete 512 MiB BSS `K05EnvLayout`, `LBL_CHECK_ENV` machine-code callee,
+// concrete 2 GiB BSS `K05EnvLayout`, `LBL_CHECK_ENV` machine-code callee,
 // and Linux `SYS_exit` contract on the single assembled program `k0_5_elf_prog()`.
 theorem k0_5_elf_binary_complete<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
     stack: Stack<M>(fetch, data), origin: BitVec(64),
     fh: FlatHeap<M>(Site<M>(fetch, data, k0_5_elf_prog(), Nil, origin), stack),
-    h_stk_bss: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
-    h_code_bss: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), origin.toNat(), prog_len(k0_5_elf_prog()))):
+    h_stk_bss: SpanDisjoint(5 * bss_p20(), 2048 * bss_p20(), stack.low.toNat(), stack.size),
+    h_code_bss: SpanDisjoint(5 * bss_p20(), 2048 * bss_p20(), origin.toNat(), prog_len(k0_5_elf_prog()))):
     FillsFit(k0_5_elf_prog(), no_fills()) ∧
     ((232 + prog_len(k0_5_elf_prog()) < Nat::pow(2, 20)) ∧
      (C0Callee<M>(Site<M>(fetch, data, k0_5_elf_prog(), Nil, origin), stack, LBL_CHECK_ENV(),

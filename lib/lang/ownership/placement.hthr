@@ -95,6 +95,7 @@ import nat;
 import option;
 import list;
 import bitvec;
+import bitvec_resize;
 import store;
 import atom;
 import steps;
@@ -1034,6 +1035,10 @@ fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Na
         Stmt::Lit(w, n) => match w.size() {
             None => None,
             Some(_) => Some(SOut(leaf([Compute(Const(64, next, lit_word(w.bits(), n)))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1)),
+        },
+        Stmt::WordLit(w, word) => match w.size() {
+            None => None,
+            Some(_) => Some(SOut(leaf([Compute(ConstWord(64, next, word.resize(w.bits()).resize(64)))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1)),
         },
         Stmt::Read(p) => e.read_place(tys, strs, p, next),
         Stmt::Write(p, v) => match e.get(v) { None => None, Some(sv) => e.write_word(tys, strs, p, sv, next) },

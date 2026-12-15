@@ -1743,6 +1743,77 @@ pub static PERF_SUPEROPT: Command = Command {
     ],
 };
 
+pub static MINE_FN: Flag = Flag {
+    name: "--fn",
+    aliases: &[],
+    arity: Arity::Value(Kind::Name, "<name>"),
+    repeat: true,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "when mining `.hthr` sources, restrict to the named `owned fn` (repeatable)",
+};
+
+pub static MINE_BUDGET: Flag = Flag {
+    name: "--budget",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<n>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Resources,
+    daemon: Daemon::None,
+    help: "maximum hot algebraic/range candidates fed to `superopt` (default `8`)",
+};
+
+pub static MINE_RULES_FILE: Flag = Flag {
+    name: "--rules",
+    aliases: &[],
+    arity: Arity::Value(Kind::File, "<file.hthr>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "existing rule library for subsumption filtering (default: `lib/native/function_ir/function_ir_rules.hthr`)",
+};
+
+pub static MINE_TOP: Flag = Flag {
+    name: "--top",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<n>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "maximum ranked rows printed per diagnostic bucket (default `10`)",
+};
+
+pub static PERF_MINE_RULES: Command = Command {
+    name: "mine-rules",
+    section: Section::Object,
+    about: "corpus-wide `--explain-optimizer=json` -> `superopt` blocker aggregator and zero-axiom rule miner",
+    positionals: &[
+        Positional { name: "<input>...", help: "one or more `--explain-optimizer=json` files (or `-` for stdin) and/or `.hthr` source files" },
+    ],
+    min: 1,
+    max: None,
+    min_unless: &[],
+    flags: &[
+        &MINE_FN, &MINE_BUDGET, &SUPEROPT_MAX_LEN, &SUPEROPT_WIDTH,
+        &PERF_PROFILE, &MINE_RULES_FILE, &SUPEROPT_VERIFY, &CACHE_DIR,
+        &MINE_TOP, &PERF_JSON,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather obj mine-rules explain_a.json explain_b.json --budget 8",
+        "heather obj mine-rules explain.json --budget 4 --verify --json",
+        "heather obj mine-rules lib/native/data/robin_hood_native.hthr --fn rh_get_or",
+    ],
+    notes: &[
+        "Aggregates, alpha-normalizes, and deduplicates `blocked_opportunities` across routines into three buckets: missing algebraic/range rules (synthesized via `superopt` and filtered against `function_ir_rules.hthr`), missing loop-carried invariants, and missing caller preconditions (`Required`).",
+    ],
+};
+
 pub static K0_SEARCH: Flag = Flag {
     name: "-L",
     aliases: &[],
@@ -2258,9 +2329,9 @@ pub static NATIVE: Command = group(
 pub static OBJ: Command = group(
     "obj",
     Section::Object,
-    "lift, audit, model, calibrate, simulate, and superoptimize x86-64 object code",
-    &[&LIFT_OBJ, &AUDIT_OBJ, &PERF_OBJ, &PERF_FIT, &PERF_SIM, &PERF_SUPEROPT],
-    &["heather obj audit sum_bytes.o --tsv", "heather obj perf sparse_has.o sparse_has", "heather obj fit --cpu zen3 --out host_zen3.json", "heather obj sim sparse_has.o --workload sparse:1024", "heather obj superopt --preset mul_pow2_add --verify"],
+    "lift, audit, model, calibrate, simulate, superoptimize, and mine rules from x86-64 object code",
+    &[&LIFT_OBJ, &AUDIT_OBJ, &PERF_OBJ, &PERF_FIT, &PERF_SIM, &PERF_SUPEROPT, &PERF_MINE_RULES],
+    &["heather obj audit sum_bytes.o --tsv", "heather obj perf sparse_has.o sparse_has", "heather obj fit --cpu zen3 --out host_zen3.json", "heather obj sim sparse_has.o --workload sparse:1024", "heather obj superopt --preset mul_pow2_add --verify", "heather obj mine-rules explain.json --budget 8"],
 );
 
 pub static EXPORT: Command = group(
@@ -2318,6 +2389,7 @@ pub static RENAMED: &[(&str, &[&str])] = &[
     ("perf-fit", &["obj", "fit"]),
     ("sim-obj", &["obj", "sim"]),
     ("superopt-obj", &["obj", "superopt"]),
+    ("mine-rules-obj", &["obj", "mine-rules"]),
     ("export-k0", &["export", "k0"]),
     ("web-bundle", &["export", "web"]),
     ("probe", &["dev", "probe"]),

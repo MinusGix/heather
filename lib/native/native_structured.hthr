@@ -66,6 +66,7 @@ fn Node::wide(self node: Node) → Bool {
         ByteSwap(_, _, _) => False,
         RotateRight(_, _, _, _) => False,
         Apply(_, _, _, _, _) => False,
+        ConstWord(_, _, _) => False,
     }
 }
 

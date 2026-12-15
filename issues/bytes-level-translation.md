@@ -5,7 +5,7 @@ labels: [native,function-ir,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-12-02
+updated: 2026-12-15
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5, its last part: every FunctionIR program translated into the bytes level, and the evidence that the new layer can replace the old in one move (stage 3): every row of `crates/linked`'s exports compiled both ways gives the same assembly, or a reviewed difference.
@@ -292,3 +292,18 @@ The translation and its theorem pass the library gate; the comparison runs over 
     - Lemmas this needs on the bytes level's locals: binding leaves other ids alone; a distinct binding then read gives the values back (by position); `bind_values` over an append.
   - Not started this round: entries 2–5 (lends, wide accesses, guarded loads, `also` and reference results).
   - Verification: the touched modules check with `--review`; `scripts/fmt --check` and `scripts/lib-closures` clean. `scripts/test --pr` passed everything this diff can reach; two failures in it are master's and reproduce without it: the library gate's `real_log_tests` ([[real-log-expect-error-out-of-fuel]]) and `native_owned`'s `lex_tokens` run ([[run-lex-tokens-arena-oom]]).
+- 2026-12-15: **item 3's remaining five forms closed (`translated_runs_as_old` + `program_fits`, zero axioms).**
+  - **Shared memory/view/wide/lend infrastructure** (`lib/native/bytes_level/bytes_level_from_function_ir_mem.hthr`, new, zero axioms):
+    - Generalizes `HomesHeld` from whole blocks `[0..len)` to arbitrary sub-views (`ViewMap`, `ViewOf`, `ViewsHold`) carrying `(block, base, len)` with pairwise disjointness (`DisjointViews`), write-permission tracking (`program_writes`, `WritesRespect`), and `slice_put` / `sub_bytes` frame preservation so `Lend` composes directly with `function_owes` / `program_owes`.
+    - Proves little-endian 1/2/4/8-byte read/write agreement (`WideLoad` / `WideStore`, with and without dead-output reload via `skip`), guarded byte load agreement (inside and past-the-end returning 0), `shift_run` extended to `Lend` (`bytes_level_from_function_ir_shift.hthr`), and `function_ir_pass.hthr`'s `Node::value_agree` bugfix for `Resize`.
+  - **All five remaining forms proved in `bytes_level_from_function_ir_sound.hthr` and mirrored in `bytes_level_from_function_ir_fits.hthr` (zero axioms)**:
+    1. **Bounded loops** (`LoopFits` + `loop_owes` + carried homes, for loops with a known nonzero constant bound `< 2^64`, where `runs_once` skips the bound-zero branch still blocked by [[bytes-level-loop-zero-copy-widths]]).
+    2. **Guarded byte loads** (`BufferLoad` with no prior `File::bounded` proof: comparison + branch returning 0 past the end).
+    3. **Wide 1/2/4/8-byte loads and stores** (`WideLoad` / `WideStore`, both reloaded and dead-output skipped stores, with `(lo, skip)` O(1) dead-store-output tracking).
+    4. **Lends** (`LendFits` + `lend_owes` over disjoint sub-views, with callee write-table checking `written || !callee_writes(b)` closing item 5's entry 12).
+    5. **`also` / multi-word results** in both `Call` and `Function` (and `ArgsAgree` updated to carry `buffers` so top-level buffer lengths `< 2^64` are established from `ArgsAgree`).
+  - **Decider scaling (`bytes_level_from_function_ir_fits.hthr`)**: replaced O(N) per-node `uses` scans with O(1) `(lo, skip)` checking, fused `check_nodes`/`check_region` into single-pass `Checked(ok, made, hi)` with a `KnownBelow(hi, s.known)` high-water mark so `node_known_fresh` avoids rescanning `s.known`, and added `program_fits_range` / `program_fits_split` / `program_fits_of_tables` staging helpers.
+  - **`EXPORTS.tsv` coverage (20/20 rows, 17/17 unique programs)**:
+    - **12/17 programs pass `program_fits(prog, program_counts(prog)) = True` by bare 1-line `refl`** at default 1× kernel fuel (zero axioms), checked in `lib/_tests/native/bytes_level/bytes_level_from_function_ir_tests.hthr`: `sha512_t1`, `sha512_t2`, `sha512_next`, `sha256_t1`, `sha256_t2`, `sha256_next`, `count_newlines`, `raise_span`, `List::raise_letters`, `copy_span`, `copy_window`, `Sha256::init` (with `RunsAsOld` instantiated via `translated_runs_as_checked` for each form).
+    - **All 5 remaining large multi-function exports (27–47 routines each)** — `Sha256::compress`, `Sha256::update`, `Sha256::finish`, `scan_token` (covering `scan_step`, `scan_accept`, `scan_begin`), and `List::scan_tokens` — evaluate `program_fits(prog, program_counts(prog)) = True` (`heather eval`); e.g. on `Sha256::compress` 26/27 routines pass at 1× kernel fuel and the 63-branch round-constant table (routine 14) checks within 8× fuel.
+  - **Probes & negative controls** (`lib/_tests/native/bytes_level/bytes_level_from_function_ir_tests.hthr`, zero axioms): all 12 fast export programs + single-form `RunsAsOld` probes (`reads_at`, `stores_at`, `wide_at`, `summing_const`, `calls_also`, `calls_under_branch`) + three `program_fits(...) = False` controls (`loop_unfit` for parameter-bound loops, `lend_readonly_write_unfit` for a translating `Lend` whose callee writes an unwritten view, and `until_unfit` for `Until`).

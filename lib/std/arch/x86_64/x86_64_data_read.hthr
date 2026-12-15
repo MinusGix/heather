@@ -477,3 +477,153 @@ theorem indexed_byte_load_result<M>(load: IndexedByteLoad, byte: BitVec(8), befo
     read_gpr(load.destination, indexed_byte_load_after(load, byte, before).gprs) = byte.zero_extend(56) {
     read_gpr_after_write(load.destination, byte.zero_extend(56), before.gprs)
 }
+
+// ---------------------------------------------------------------------------
+// Normal-path 64-bit memory-operand CMP:
+// - `reg_left = False`: CMP qword [mem], r64 (REX.W 39 /r), flags of word - reg
+// - `reg_left = True`:  CMP r64, qword [mem] (REX.W 3B /r), flags of reg - word
+// Both forms leave every GPR and memory untouched and define all six flags.
+
+fn word_cmp_opcode(reg_left: Bool) → BitVec(8) {
+    match reg_left { False => BitVec::ofNat(0x39), True => BitVec::ofNat(0x3b) }
+}
+
+fn word_cmp_flags(reg_left: Bool, word, reg_val: BitVec(64)) → Flags {
+    sub_flags(match reg_left { False => word, True => reg_val },
+        match reg_left { False => reg_val, True => word })
+}
+
+record WordCmp { reg_left: Bool, reg: Gpr, base: Gpr }
+
+fn word_cmp_bytes(cmp: WordCmp) → List<BitVec(8)> {
+    List::append<BitVec(8)>([rex_w_rr(cmp.base, cmp.reg), word_cmp_opcode(cmp.reg_left),
+        byte_from_fields(gpr_bit0(cmp.base), gpr_bit1(cmp.base), gpr_bit2(cmp.base),
+            gpr_bit0(cmp.reg), gpr_bit1(cmp.reg), gpr_bit2(cmp.reg),
+            byte_load_displaced(cmp.base), False)],
+        List::append<BitVec(8)>(
+            match byte_load_sib(cmp.base) { True => [BitVec::ofNat(0x24)], False => [] },
+            match byte_load_displaced(cmp.base) { True => [BitVec::ofNat(0)], False => [] }))
+}
+
+fn word_cmp_after<M>(cmp: WordCmp, word: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    MachineState(gprs := before.gprs,
+        flags := word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, before.gprs)),
+        rip := next_rip(before.rip, word_cmp_bytes(cmp).len()),
+        memory := before.memory)
+}
+
+record WordCmpStep<M>(access: ByteReadAccess<M>, cmp: WordCmp, word: BitVec(64),
+    before, after: MachineState<M>) {
+    canonical: read_gpr(cmp.base, before.gprs).toNat() + 8 <= Nat::pow(2, 47),
+    present: read_word(access, before.memory, read_gpr(cmp.base, before.gprs)) = Some(word),
+    execution: after = word_cmp_after(cmp, word, before),
+}
+
+theorem word_cmp_same<M>(access: ByteReadAccess<M>, cmp: WordCmp,
+    before, first, second: MachineState<M>, left, right: BitVec(64),
+    left_step: WordCmpStep<M>(access, cmp, left, before, first),
+    right_step: WordCmpStep<M>(access, cmp, right, before, second)):
+    first = second {
+    let word = Option::some_inj(left, right,
+        trans(sym(left_step.present), right_step.present));
+    trans(left_step.execution,
+        trans(cong_fn(λ value => word_cmp_after(cmp, value, before), word),
+            sym(right_step.execution)))
+}
+
+evidence theorem word_cmp_after_respects_defined<M>({cmp: WordCmp}, {word: BitVec(64)}):
+    PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, word_cmp_after<M>(cmp, word)) {
+    same_defined_respects(word_cmp_after<M>(cmp, word), λ state => refl)
+}
+
+theorem word_cmp_respects_defined<M>(access: ByteReadAccess<M>, cmp: WordCmp,
+    before_left, before_right, after_left, after_right: MachineState<M>,
+    left_word, right_word: BitVec(64), before_same: SameDefinedState<M>(before_left, before_right),
+    left: WordCmpStep<M>(access, cmp, left_word, before_left, after_left),
+    right: WordCmpStep<M>(access, cmp, right_word, before_right, after_right)):
+    SameDefinedState<M>(after_left, after_right) {
+    let address = cong_fn(λ (gprs: Gprs) => read_gpr(cmp.base, gprs), SameDefinedState::gprs(before_same));
+    let read_same = trans(
+        cong_fn(λ (memory: M) => read_word(access, memory, read_gpr(cmp.base, before_left.gprs)), SameDefinedState::memory(before_same)),
+        cong_fn(λ (at: BitVec(64)) => read_word(access, before_right.memory, at), address));
+    let word = Option::some_inj(left_word, right_word,
+        trans(sym(left.present), trans(read_same, right.present)));
+    calc {
+        after_left ≈ word_cmp_after(cmp, left_word, before_left) := SameDefinedState::of_equal(left.execution),
+        ≈ word_cmp_after(cmp, left_word, before_right) := rel_cong(before_same),
+        ≈ word_cmp_after(cmp, right_word, before_right) :=
+            SameDefinedState::of_equal(cong_fn(λ value => word_cmp_after(cmp, value, before_right), word)),
+        ≈ after_right := SameDefinedState::of_equal(sym(right.execution)),
+    }
+}
+
+// Indexed 64-bit memory-operand CMP: CMP qword [base + index*8], r64 (39 /r)
+// and CMP r64, qword [base + index*8] (3B /r), mod 00 r/m 100 SIB scale 8.
+record IndexedWordCmp { reg_left: Bool, reg: Gpr, base: SibBase, index: SibIndex }
+
+fn indexed_word_cmp_bytes(cmp: IndexedWordCmp) → List<BitVec(8)> {
+    let base = cmp.base.gpr();
+    let index = cmp.index.gpr();
+    [byte_from_fields(gpr_extended(base), gpr_extended(index), gpr_extended(cmp.reg), True,
+            False, False, True, False),
+        word_cmp_opcode(cmp.reg_left),
+        byte_from_fields(False, False, True,
+            gpr_bit0(cmp.reg), gpr_bit1(cmp.reg), gpr_bit2(cmp.reg), False, False),
+        byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base),
+            gpr_bit0(index), gpr_bit1(index), gpr_bit2(index), True, True)]
+}
+
+theorem indexed_word_cmp_length(cmp: IndexedWordCmp): indexed_word_cmp_bytes(cmp).len() = 4 { refl }
+
+fn indexed_cmp_address(cmp: IndexedWordCmp, gprs: Gprs) → BitVec(64) {
+    read_gpr(cmp.base.gpr(), gprs).add(read_gpr(cmp.index.gpr(), gprs).shift_left(3))
+}
+
+fn indexed_word_cmp_after<M>(cmp: IndexedWordCmp, word: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    MachineState(gprs := before.gprs,
+        flags := word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, before.gprs)),
+        rip := next_rip(before.rip, 4),
+        memory := before.memory)
+}
+
+record IndexedWordCmpStep<M>(access: ByteReadAccess<M>, cmp: IndexedWordCmp, word: BitVec(64),
+    before, after: MachineState<M>) {
+    canonical: indexed_cmp_address(cmp, before.gprs).toNat() + 8 <= Nat::pow(2, 47),
+    present: read_word(access, before.memory, indexed_cmp_address(cmp, before.gprs)) = Some(word),
+    execution: after = indexed_word_cmp_after(cmp, word, before),
+}
+
+theorem indexed_word_cmp_same<M>(access: ByteReadAccess<M>, cmp: IndexedWordCmp,
+    before, first, second: MachineState<M>, left, right: BitVec(64),
+    left_step: IndexedWordCmpStep<M>(access, cmp, left, before, first),
+    right_step: IndexedWordCmpStep<M>(access, cmp, right, before, second)):
+    first = second {
+    let word = Option::some_inj(left, right, trans(sym(left_step.present), right_step.present));
+    trans(left_step.execution,
+        trans(cong_fn(λ value => indexed_word_cmp_after(cmp, value, before), word), sym(right_step.execution)))
+}
+
+evidence theorem indexed_word_cmp_after_respects_defined<M>({cmp: IndexedWordCmp}, {word: BitVec(64)}):
+    PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, indexed_word_cmp_after<M>(cmp, word)) {
+    same_defined_respects(indexed_word_cmp_after<M>(cmp, word), λ state => refl)
+}
+
+theorem indexed_word_cmp_respects_defined<M>(access: ByteReadAccess<M>, cmp: IndexedWordCmp,
+    before_left, before_right, after_left, after_right: MachineState<M>,
+    left_word, right_word: BitVec(64), before_same: SameDefinedState<M>(before_left, before_right),
+    left: IndexedWordCmpStep<M>(access, cmp, left_word, before_left, after_left),
+    right: IndexedWordCmpStep<M>(access, cmp, right_word, before_right, after_right)):
+    SameDefinedState<M>(after_left, after_right) {
+    let address = cong_fn(λ (gprs: Gprs) => indexed_cmp_address(cmp, gprs), SameDefinedState::gprs(before_same));
+    let read_same = trans(
+        cong_fn(λ (memory: M) => read_word(access, memory, indexed_cmp_address(cmp, before_left.gprs)), SameDefinedState::memory(before_same)),
+        cong_fn(λ (at: BitVec(64)) => read_word(access, before_right.memory, at), address));
+    let word = Option::some_inj(left_word, right_word, trans(sym(left.present), trans(read_same, right.present)));
+    calc {
+        after_left ≈ indexed_word_cmp_after(cmp, left_word, before_left) := SameDefinedState::of_equal(left.execution),
+        ≈ indexed_word_cmp_after(cmp, left_word, before_right) := rel_cong(before_same),
+        ≈ indexed_word_cmp_after(cmp, right_word, before_right) :=
+            SameDefinedState::of_equal(cong_fn(λ value => indexed_word_cmp_after(cmp, value, before_right), word)),
+        ≈ after_right := SameDefinedState::of_equal(sym(right.execution)),
+    }
+}

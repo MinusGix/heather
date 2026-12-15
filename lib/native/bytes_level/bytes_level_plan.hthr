@@ -209,6 +209,7 @@ fn wide_or(width: Nat, hard, all: List<Nat>) → List<Nat> { match width.same(64
 fn node_hard(node: Node) → List<Nat> {
     match node {
         Const(_, _, _) => Nil,
+        ConstWord(_, _, _) => Nil,
         Move(_, _, _) => Nil,
         Add(width, _, left, right) => wide_or(width, Nil, [left, right]),
         Sub(width, _, left, right) => wide_or(width, Nil, [left, right]),
@@ -307,6 +308,65 @@ fn plan_store_bases(b: Body) → List<Nat> {
         Branch(_, yes, no) => plan_store_bases(yes) ++ plan_store_bases(no),
         Loop(_, _, inner, _) => plan_store_bases(inner),
         _ => Nil,
+    }
+}
+
+// Ids read inside any loop body (plus loop inputs): prioritized against
+// spilling over cold outside-loop values (`spill_victim_score`).
+fn plan_loop_reads(b: Body) → List<Nat> {
+    match b {
+        Leaf(_) => Nil,
+        Seq(first, rest) => plan_loop_reads(first) ++ plan_loop_reads(rest),
+        Branch(_, yes, no) => plan_loop_reads(yes) ++ plan_loop_reads(no),
+        Loop(inputs, _, inner, _) => typed_ids(inputs) ++ plan_reads(inner),
+        _ => Nil,
+    }
+}
+
+fn reads_any(set: Reads(), ids: List<Nat>) → Bool {
+    ids.any_bit(λ (id: Nat) => reads_has(set, id))
+}
+
+// Static load-dependence set within a routine / loop body: ids produced by a
+// `Load`/`LoadRef` or directly depending on one. Used by Tier 1A `M_core`
+// policies (late-operand `LEA` vs `SHL+ADD`, and data-compare `CMOV` gating).
+fn instrs_load_dep(is: List<Instr>, dep: Reads()) → Reads() {
+    match is {
+        Nil => dep,
+        Cons(i, rest) => {
+            let next_dep: Reads() = match i {
+                Load(_, _, out, _) => nat_map_set(dep, out, 1),
+                LoadRef(out, _) => nat_map_set(dep, out, 1),
+                _ => match i.binds() {
+                    None => dep,
+                    Some(t) => match reads_any(dep, plan_instr_reads(i)) {
+                        True => nat_map_set(dep, t.id, 1),
+                        False => dep,
+                    },
+                },
+            };
+            instrs_load_dep(rest, next_dep)
+        },
+    }
+}
+
+fn plan_load_dep(b: Body, dep: Reads()) → Reads() {
+    match b {
+        Leaf(is) => instrs_load_dep(is, dep),
+        Seq(first, rest) => plan_load_dep(rest, plan_load_dep(first, dep)),
+        Branch(cond, yes, no) => {
+            let d1 = plan_load_dep(yes, dep);
+            let d2 = plan_load_dep(no, d1);
+            match reads_has(dep, cond) {
+                False => d2,
+                True => match select_arm(yes) {
+                    None => d2,
+                    Some(ya) => nat_map_set(d2, ya.out(), 1),
+                },
+            }
+        },
+        Loop(_, _, inner, _) => plan_load_dep(inner, dep),
+        _ => dep,
     }
 }
 
@@ -418,6 +478,38 @@ fn cross_before(cross, k: Reads(), rest: Body, sys: Bool) → Reads() {
 }
 
 // ---------------------------------------------------------------------------
+// Tier 1A M_core cost seam
+
+// Plan-controlled `CMOV` vs branch selection policy.
+inductive CmovPolicy {
+    CmovGated,
+    CmovAlways,
+    CmovNever,
+}
+
+// Explicit microarchitectural choices for the bytes-level planner.
+record MCorePolicy {
+    // Arrival-time-aware `LEA` vs `SHL+ADD`: decline 2-cycle scaled `LEA` when
+    // the base addend is load-dependent and the scaled index is already ready.
+    arrival_lea: Bool,
+    // Plan-controlled `CMOV` vs branch policy.
+    cmov_mode: CmovPolicy,
+    // Carry-flag idiom lowering (`cmp; adc`).
+    fuse_carry: Bool,
+    // 64-bit memory-operand `cmp` fusion (including `cmp [mem], reg; adc`).
+    fuse_mem_cmp: Bool,
+}
+
+fn MCorePolicy::zen3() → MCorePolicy { MCorePolicy(True, CmovGated, True, True) }
+
+fn loop_inner_hot(inner: Body) → Reads() {
+    match inner.loops_in() {
+        True => reads_from(plan_loop_reads(inner)),
+        False => reads_from(plan_reads(inner)),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The walk's context
 
 // Where values are wanted, by id; the routines a call may name; the
@@ -432,6 +524,7 @@ record PlanCx {
     calls: Reads(), sys: Reads(), escape: Reads(), sure: Bool, fold: Bool,
     hard: Reads(), mul_reads: Reads(), plain: Reads(), store_bases: Reads(), park_eager: Bool,
     pinned: List<Nat>, turns: Option<Turns>,
+    policy: MCorePolicy, load_dep: Reads(), hot: Reads(),
 }
 
 // Inside a loop's pass, at its end: the state's registers a leaf going on
@@ -439,37 +532,38 @@ record PlanCx {
 record Turns { state: List<Gpr>, outs: List<Gpr> }
 
 fn PlanCx::with_saves(self cx: PlanCx, saves: Nat) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns, cx.policy, cx.load_dep, cx.hot)
 }
 
 fn PlanCx::pin(self cx: PlanCx, ids: List<Nat>) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, ids ++ cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, ids ++ cx.pinned, cx.turns, cx.policy, cx.load_dep, cx.hot)
 }
 
 fn PlanCx::hinted(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>) → PlanCx {
-    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns)
+    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns, cx.policy, cx.load_dep, cx.hot)
 }
 
 fn PlanCx::crossing(self cx: PlanCx, calls, sys: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns, cx.policy, cx.load_dep, cx.hot)
 }
 
 // Inside a branch arm, `k` read after the branch.
 fn PlanCx::arm(self cx: PlanCx, k: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, cx.turns, cx.policy, cx.load_dep, cx.hot)
 }
 
 // Before a pass's end: no leaf.
 fn PlanCx::plain_part(self cx: PlanCx) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, None)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, cx.pinned, None, cx.policy, cx.load_dep, cx.hot)
 }
 
 // Inside a loop's pass: its own hints and registers to avoid, nothing
 // from outside it read after (a pass sees its parameters only), the bits
 // and words its end reads (`pinned`) never stored to a slot, and where its
 // leaves move their words.
-fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, pinned: List<Nat>, turns: Turns) → PlanCx {
-    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, pinned, Some(turns))
+fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, pinned: List<Nat>, turns: Turns,
+    load_dep, hot: Reads()) → PlanCx {
+    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.mul_reads, cx.plain, cx.store_bases, cx.park_eager, pinned, Some(turns), cx.policy, load_dep, hot)
 }
 
 // Words moved one after another into `rs` (`File::move_outputs`: a loop's
@@ -556,7 +650,7 @@ fn plan_alloc_temp(saves: Nat, file: File, output, length, fill: Nat, after: Rea
 fn plan_at(saves: Nat, file: File, i: Instr, after: Reads(), r: Gpr) → Option<Plan> {
     match i {
         Alloc(output, length, fill) => plan_alloc_temp(saves, file, output, length, fill, after, r, plan_pool()),
-        _ => emit_instrs(saves, Start, file, [i], [Into(r)], 0).map(λ (out: Emitted) => Plan([Into(r)], out.file)),
+        _ => i.emit(saves, Start, file, [Into(r)], 0).map(λ (out: Emitted) => Plan([Into(r)], out.file)),
     }
 }
 
@@ -593,6 +687,7 @@ fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → 
             UnsignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             SignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             Equal(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
+            ConstWord(_, _, _) => False,
             _ => False,
         },
         _ => False,
@@ -602,7 +697,7 @@ fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → 
 fn plan_fold(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool) → Option<Plan> {
     match plan_foldable(cx, i, id, after, last) {
         False => None,
-        True => emit_instrs(cx.saves, Start, file, [i], [Folded], 0).map(λ (out: Emitted) => Plan([Folded], out.file)),
+        True => i.emit(cx.saves, Start, file, [Folded], 0).map(λ (out: Emitted) => Plan([Folded], out.file)),
     }
 }
 
@@ -621,6 +716,7 @@ fn coalesce_source(i: Instr) → Option<Nat> {
             BitXor(width, _, left, _) => width.same(64).then(Some(left)),
             ShiftLeft(width, _, value, _) => width.same(64).then(Some(value)),
             LogicalShiftRight(width, _, value, _) => width.same(64).then(Some(value)),
+            Resize(from, to, _, source) => (from.same(1) && to.same(64)).then(Some(source)),
             Apply(op, width, _, left, _) => match op { Mul => width.same(64).then(Some(left)), _ => None },
             _ => None,
         },
@@ -652,26 +748,58 @@ fn plan_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: B
     }
 }
 
+// The register operand being scaled by a shift or mul-by-constant.
+fn scale_source(i: Instr, file: File) → Option<Nat> {
+    match i {
+        Compute(ShiftLeft(_, _, src, _)) => Some(src),
+        Compute(Apply(op, width, _, a, b)) => match op {
+            Mul => match width.same(64) {
+                False => None,
+                True => match known_value(file.known, b).is_some() {
+                    True => Some(a),
+                    False => match known_value(file.known, a).is_some() {
+                        True => Some(b),
+                        False => None,
+                    },
+                }
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 // Fold only a single-use shift or mul-by-2/4/8 feeding the very next address
 // or add. The simulated lowering checks both the encoding and source availability.
+// Under `cx.policy.arrival_lea`, decline 2-cycle complex `LEA [base + idx*scale]`
+// when `base` is load-dependent and `idx` is already ready, keeping `SHL + ADD`
+// so the shift hides under load latency (`docs/native/performance-modeling-showcase.md`).
 fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
     match rest {
         Nil => None,
         Cons(next, tail) => match next {
             Offset(_, base, index) => match cx.fold && (index.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id)) {
                 False => None,
-                True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                True => match i.emit(cx.saves, Start, file, [Folded], 0) {
                     None => None,
                     Some(out) => out.file.sum_address(base, index).map(λ _ => Plan([Folded], out.file)),
                 },
             },
-            Compute(Add(width, _, left, right)) => match cx.fold && width.same(64) && (left.same(id) || right.same(id)) &&
-                !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
-                False => None,
-                True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
-                    None => None,
-                    Some(out) => out.file.sum_address_either(left, right).map(λ _ => Plan([Folded], out.file)),
-                },
+            Compute(Add(width, _, left, right)) => {
+                let base = match left.same(id) { True => right, False => left };
+                let defer_slow_lea: Bool = cx.policy.arrival_lea &&
+                    (reads_has(cx.load_dep, base) && match scale_source(i, file) {
+                        None => False,
+                        Some(src) => !reads_has(cx.load_dep, src),
+                    });
+                match !defer_slow_lea && (cx.fold && (width.same(64) && ((left.same(id) || right.same(id)) &&
+                    !reads_has(plan_after(k, plan_instrs_reads(tail)), id)))) {
+                    False => None,
+                    True => match i.emit(cx.saves, Start, file, [Folded], 0) {
+                        None => None,
+                        Some(out) => out.file.sum_address_either(left, right).map(λ _ => Plan([Folded], out.file)),
+                    },
+                }
             },
             _ => None,
         },
@@ -685,7 +813,7 @@ fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k:
         Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
             place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
             False => None,
-            True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+            True => match i.emit(cx.saves, Start, file, [Folded], 0) {
                 None => None,
                 Some(out) => match bytes.same(1) {
                     True => out.file.indexed_byte_at(id).map(λ _ => Plan([Folded], out.file)),
@@ -710,20 +838,422 @@ fn plan_next(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), rest: Li
     match folded { Some(p) => Some(p), None => plan_value(cx, file, i, id, after, rest.is_empty()) }
 }
 
-// A leaf's nodes, `k` read after the leaf. A store's place is read but not
-// used.
-fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<Plan> {
-    match is {
-        Nil => Some(Plan(Nil, file)),
-        Cons(i, rest) => {
-            let after = plan_after(k, plan_instrs_reads(rest));
-            let step: Option<Plan> = match i.binds() {
-                None => emit_instrs(cx.saves, Start, file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => Plan([Into(Rax)], out.file)),
-                Some(t) => plan_next(cx, file, i, t.id, after, rest, k),
-            };
-            match step { None => None, Some(p) => plan_then(p, plan_instrs(cx, p.file, rest, k)) }
+// ---------------------------------------------------------------------------
+// Fused carry-add (`ADC`) and 64-bit memory-operand `CMP` planning
+
+fn coalesce_id_regs(cx: PlanCx, file: File, src, out: Nat, free: Reads()) → List<Gpr> {
+    match reads_has(free, src) || reads_has(cx.calls, out) {
+        True => Nil,
+        False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, src) && (avoid_of(cx.avoid, out).spare(r) &&
+            match hint_of(cx.hints, out) { None => True, Some(w) => w.same(r) })),
+    }
+}
+
+fn fused_after(afters: Option<List<Reads()>>, k: Reads(), n: Nat, tail: List<Instr>) → Reads() {
+    match afters {
+        None => plan_after(k, plan_instrs_reads(tail)),
+        Some(as_) => match as_.drop(n - 1) {
+            Nil => k,
+            Cons(a, _) => a,
         },
     }
+}
+
+fn try_fused5_cands(saves: Nat, file: File, i1, i2, i3, i4, i5: Instr, free: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => match plan_writable(file, dst, free, saves) {
+            False => try_fused5_cands(saves, file, i1, i2, i3, i4, i5, free, rest),
+            True => match emit_fused5(saves, Start, file, i1, i2, i3, i4, i5, [Folded, Folded, Folded, Folded, Into(dst)], 0) {
+                Some(out) => Some(Plan([Folded, Folded, Folded, Folded, Into(dst)], out.file)),
+                None => try_fused5_cands(saves, file, i1, i2, i3, i4, i5, free, rest),
+            },
+        },
+    }
+}
+
+fn try_fused4_cands(saves: Nat, file: File, i1, i2, i3, i4: Instr, free: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => match plan_writable(file, dst, free, saves) {
+            False => try_fused4_cands(saves, file, i1, i2, i3, i4, free, rest),
+            True => match emit_fused4(saves, Start, file, i1, i2, i3, i4, [Folded, Folded, Folded, Into(dst)], 0) {
+                Some(out) => Some(Plan([Folded, Folded, Folded, Into(dst)], out.file)),
+                None => try_fused4_cands(saves, file, i1, i2, i3, i4, free, rest),
+            },
+        },
+    }
+}
+
+fn try_fused3_cands(saves: Nat, file: File, i1, i2, i3: Instr, free: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => match plan_writable(file, dst, free, saves) {
+            False => try_fused3_cands(saves, file, i1, i2, i3, free, rest),
+            True => match emit_fused3(saves, Start, file, i1, i2, i3, [Folded, Folded, Into(dst)], 0) {
+                Some(out) => Some(Plan([Folded, Folded, Into(dst)], out.file)),
+                None => try_fused3_cands(saves, file, i1, i2, i3, free, rest),
+            },
+        },
+    }
+}
+
+fn try_fused2_cands(saves: Nat, file: File, i1, i2: Instr, free: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => match plan_writable(file, dst, free, saves) {
+            False => try_fused2_cands(saves, file, i1, i2, free, rest),
+            True => match emit_fused2(saves, Start, file, i1, i2, [Folded, Into(dst)], 0) {
+                Some(out) => Some(Plan([Folded, Into(dst)], out.file)),
+                None => try_fused2_cands(saves, file, i1, i2, free, rest),
+            },
+        },
+    }
+}
+
+fn try_plan_mem5(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && (cx.policy.fuse_mem_cmp && cx.policy.fuse_carry) {
+        False => None,
+        True => match is {
+            Cons(i1, Cons(i2, Cons(i3, Cons(i4, Cons(i5, tail))))) => match i1 {
+                Load(bs, vw, loaded, _) => match bs.same(8) && vw.same(64) {
+                    False => None,
+                    True => match i2 {
+                        Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
+                            False => None,
+                            True => match i3 {
+                                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                                    False => None,
+                                    True => match double_instr_of(i4) {
+                                        None => None,
+                                        Some(dbl) => match i5 {
+                                            Compute(Add(aw, out, _, _)) => match aw.same(64) {
+                                                False => None,
+                                                True => {
+                                                    let after = fused_after(afters, k, 5, tail);
+                                                    match !reads_has(after, loaded) && (!reads_has(after, cmp_id) && (!reads_has(after, step) && !reads_has(after, dbl.doubled))) {
+                                                        False => None,
+                                                        True => {
+                                                            let free = drop_framed(after);
+                                                            let cands = coalesce_id_regs(cx, file, dbl.x, out, free) ++ plan_candidates(cx, out);
+                                                            try_fused5_cands(cx.saves, file, i1, i2, i3, i4, i5, free, cands)
+                                                                .map(λ (p: Plan) => Pair(5, p))
+                                                        },
+                                                    }
+                                                },
+                                            },
+                                            _ => None,
+                                        },
+                                    },
+                                },
+                                _ => None,
+                            },
+                        },
+                        _ => None,
+                    },
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+fn try_plan_mem4(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && (cx.policy.fuse_mem_cmp && cx.policy.fuse_carry) {
+        False => None,
+        True => match is {
+            Cons(i1, Cons(i2, Cons(i3, Cons(i4, tail)))) => match i1 {
+                Load(bs, vw, loaded, _) => match bs.same(8) && vw.same(64) {
+                    False => None,
+                    True => match i2 {
+                        Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
+                            False => None,
+                            True => match i3 {
+                                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                                    False => None,
+                                    True => match i4 {
+                                        Compute(Add(aw, out, al, ar)) => match aw.same(64) {
+                                            False => None,
+                                            True => {
+                                                let after = fused_after(afters, k, 4, tail);
+                                                match !reads_has(after, loaded) && (!reads_has(after, cmp_id) && !reads_has(after, step)) {
+                                                    False => None,
+                                                    True => {
+                                                        let free = drop_framed(after);
+                                                        let acc = match al.same(step) { True => ar, False => al };
+                                                        let coal_src = match known_double(file.known, acc) { Some(x) => x, None => acc };
+                                                        let cands = coalesce_id_regs(cx, file, coal_src, out, free) ++ plan_candidates(cx, out);
+                                                        try_fused4_cands(cx.saves, file, i1, i2, i3, i4, free, cands)
+                                                            .map(λ (p: Plan) => Pair(4, p))
+                                                    },
+                                                }
+                                            },
+                                        },
+                                        _ => None,
+                                    },
+                                },
+                                _ => None,
+                            },
+                        },
+                        _ => None,
+                    },
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+fn try_plan_mem2(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && cx.policy.fuse_mem_cmp {
+        False => None,
+        True => match is {
+            Cons(i1, Cons(i2, tail)) => match i1 {
+                Load(bs, vw, loaded, _) => match bs.same(8) && vw.same(64) {
+                    False => None,
+                    True => match i2 {
+                        Compute(node) => match compare_node_of(node) {
+                            None => None,
+                            Some(cmp) => match reads_has(cx.plain, cmp.output) || !tail.is_empty() {
+                                False => None,
+                                True => {
+                                    let after = fused_after(afters, k, 2, tail);
+                                    match !reads_has(after, loaded) {
+                                        False => None,
+                                        True => {
+                                            let free = drop_framed(after);
+                                            let resize_hint: List<Gpr> = match tail {
+                                                Cons(Compute(Resize(rf, rt, res_out, c2)), _) => match rf.same(1) && (rt.same(64) && c2.same(cmp.output)) {
+                                                    False => Nil,
+                                                    True => match hint_of(cx.hints, res_out) {
+                                                        None => Nil,
+                                                        Some(w) => match !reads_has(cx.calls, cmp.output) && (avoid_of(cx.avoid, cmp.output).spare(w) && full_pool(cx.saves).any_bit(λ (r: Gpr) => r.same(w))) {
+                                                            True => [w],
+                                                            False => Nil,
+                                                        },
+                                                    },
+                                                },
+                                                _ => Nil,
+                                            };
+                                            let cands = resize_hint ++ plan_candidates(cx, cmp.output);
+                                            try_fused2_cands(cx.saves, file, i1, i2, free, cands)
+                                                .map(λ (p: Plan) => Pair(2, p))
+                                        },
+                                    }
+                                },
+                            },
+                        },
+                        _ => None,
+                    },
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+fn try_plan_carry3(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && cx.policy.fuse_carry {
+        False => None,
+        True => match is {
+            Cons(i1, Cons(i2, Cons(i3, tail))) => match i1 {
+                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                    False => None,
+                    True => match double_instr_of(i2) {
+                        None => None,
+                        Some(dbl) => match i3 {
+                            Compute(Add(aw, out, _, _)) => match aw.same(64) {
+                                False => None,
+                                True => {
+                                    let after = fused_after(afters, k, 3, tail);
+                                    match !reads_has(after, step) && !reads_has(after, dbl.doubled) {
+                                        False => None,
+                                        True => {
+                                            let free = drop_framed(after);
+                                            let cands = coalesce_id_regs(cx, file, dbl.x, out, free) ++ plan_candidates(cx, out);
+                                            try_fused3_cands(cx.saves, file, i1, i2, i3, free, cands)
+                                                .map(λ (p: Plan) => Pair(3, p))
+                                        },
+                                    }
+                                },
+                            },
+                            _ => None,
+                        },
+                    },
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+fn try_plan_carry2(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && cx.policy.fuse_carry {
+        False => None,
+        True => match is {
+            Cons(i1, Cons(i2, tail)) => match i1 {
+                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                    False => None,
+                    True => match i2 {
+                        Compute(Add(aw, out, al, ar)) => match aw.same(64) {
+                            False => None,
+                            True => {
+                                let after = fused_after(afters, k, 2, tail);
+                                match !reads_has(after, step) {
+                                    False => None,
+                                    True => {
+                                        let free = drop_framed(after);
+                                        let acc = match al.same(step) { True => ar, False => al };
+                                        let coal_src = match known_double(file.known, acc) { Some(x) => x, None => acc };
+                                        let cands = coalesce_id_regs(cx, file, coal_src, out, free) ++ plan_candidates(cx, out);
+                                        try_fused2_cands(cx.saves, file, i1, i2, free, cands)
+                                            .map(λ (p: Plan) => Pair(2, p))
+                                    },
+                                }
+                            },
+                        },
+                        _ => None,
+                    },
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+fn try_plan_mem_group(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match try_plan_mem5(cx, file, is, afters, k, drop_framed) {
+        Some(p) => Some(p),
+        None => match try_plan_mem4(cx, file, is, afters, k, drop_framed) {
+            Some(p) => Some(p),
+            None => try_plan_mem2(cx, file, is, afters, k, drop_framed),
+        },
+    }
+}
+
+// Match `[Load(8, 64, loaded, place), Move(64, alias, loaded), ...rest]` by
+// delegating to `try_plan_mem_group` on `[Load(8, 64, alias, place), ...rest]`
+// and verifying `loaded` is not read after the fused group.
+fn try_plan_mem_move(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && cx.policy.fuse_mem_cmp {
+        False => None,
+        True => match is {
+            Cons(Load(bs, vw, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
+                match bs.same(8) && (vw.same(64) && (wm.same(64) && src.same(loaded))) {
+                    False => None,
+                    True => {
+                        let shifted = afters.map(λ (as_: List<Reads()>) => as_.drop(1));
+                        match try_plan_mem_group(cx, file, Cons(Load(8, 64, alias, place), rest), shifted, k, drop_framed) {
+                            None => None,
+                            Some(g) => {
+                                let after = fused_after(afters, k, 1 + g.fst, is.drop(1 + g.fst));
+                                match !reads_has(after, loaded) {
+                                    False => None,
+                                    True => Some(Pair(1 + g.fst, Plan(Cons(Folded, g.snd.places), g.snd.file))),
+                                }
+                            },
+                        }
+                    },
+                },
+            _ => None,
+        },
+    }
+}
+
+fn plan_fused_group(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match is {
+        Cons(Load(_, _, _, _), _) => match try_plan_mem_move(cx, file, is, afters, k, drop_framed) {
+            Some(p) => Some(p),
+            None => try_plan_mem_group(cx, file, is, afters, k, drop_framed),
+        },
+        Cons(Compute(Resize(_, _, _, _)), _) => match try_plan_carry3(cx, file, is, afters, k, drop_framed) {
+            Some(p) => Some(p),
+            None => try_plan_carry2(cx, file, is, afters, k, drop_framed),
+        },
+        _ => None,
+    }
+}
+
+// Fold `UnsignedLessThan(64, c, a, b)` directly into a following `Carry3` / `Carry2`
+// (`Resize(1, 64, step, c); [Double]; Add`) when `c` is consumed only by `Resize`.
+fn plan_carry_cmp_fold(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, afters_rest: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
+    match cx.fold && cx.policy.fuse_carry {
+        False => None,
+        True => match i {
+            Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
+                False => None,
+                True => match rest {
+                    Cons(Compute(Resize(rf, rt, _, c2)), tail) => match rf.same(1) && (rt.same(64) && (c2.same(cmp_id) && !reads_has(cx.escape, cmp_id))) {
+                        False => None,
+                        True => {
+                            let after_res = fused_after(afters_rest, k, 1, tail);
+                            match !reads_has(after_res, cmp_id) {
+                                False => None,
+                                True => match i.emit(cx.saves, Start, file, [Folded], 0) {
+                                    None => None,
+                                    Some(out) => match try_plan_carry3(cx, out.file, rest, afters_rest, k, drop_framed) {
+                                        Some(g) => Some(Pair(1 + g.fst, Plan(Cons(Folded, g.snd.places), g.snd.file))),
+                                        None => try_plan_carry2(cx, out.file, rest, afters_rest, k, drop_framed)
+                                            .map(λ (g: Pair<Nat, Plan>) => Pair(1 + g.fst, Plan(Cons(Folded, g.snd.places), g.snd.file))),
+                                    },
+                                },
+                            }
+                        },
+                    },
+                    _ => None,
+                },
+            },
+            _ => None,
+        },
+    }
+}
+
+// A leaf's nodes, `k` read after the leaf. A store's place is read but not
+// used. Uses `skip` so multi-instruction fused groups keep depth-1 recursion.
+fn plan_instrs_go(cx: PlanCx, file: File, is: List<Instr>, k: Reads(), skip: Nat) → Option<Plan> {
+    match is {
+        Nil => Some(Plan(Nil, file)),
+        Cons(i, rest) => match skip {
+            Succ(m) => plan_instrs_go(cx, file, rest, k, m),
+            Zero => {
+                let fused = match i {
+                    Load(_, _, _, _) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
+                    Compute(Resize(_, _, _, _)) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
+                    Compute(UnsignedLessThan(_, _, _, _)) => plan_carry_cmp_fold(cx, file, i, rest, None, k, λ (r: Reads()) => r),
+                    _ => None,
+                };
+                match fused {
+                    Some(g) => plan_then(g.snd, plan_instrs_go(cx, g.snd.file, rest, k, g.fst - 1)),
+                    None => {
+                        let after = plan_after(k, plan_instrs_reads(rest));
+                        let step: Option<Plan> = match i.binds() {
+                            None => i.emit(cx.saves, Start, file, [Into(Rax)], 0).map(λ (out: Emitted) => Plan([Into(Rax)], out.file)),
+                            Some(t) => plan_next(cx, file, i, t.id, after, rest, k),
+                        };
+                        match step { None => None, Some(p) => plan_then(p, plan_instrs_go(cx, p.file, rest, k, 0)) }
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<Plan> {
+    plan_instrs_go(cx, file, is, k, 0)
 }
 
 // The update writes memory only. Keep the incoming file and plan the
@@ -824,7 +1354,7 @@ fn loop_outs(rs, pool: List<Gpr>, outputs: List<Typed>) → Option<List<Gpr>> {
 }
 
 fn PlanCx::passing(self cx: PlanCx, inner: Body, t: Turns) → PlanCx {
-    cx.pass(turn_hints(inner, t), turn_avoid(inner, t), turn_reads(inner), t)
+    cx.pass(turn_hints(inner, t), turn_avoid(inner, t), turn_reads(inner), t, plan_load_dep(inner, NatMap::empty()), loop_inner_hot(inner))
 }
 
 // ---------------------------------------------------------------------------
@@ -875,10 +1405,49 @@ fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed
 fn cmov_arm_coalesce(cx: PlanCx, file: File, arm: SelectArm, out: Nat, after: Reads()) → List<Gpr> {
     match arm {
         ArmConst(_, _) => Nil,
+        ArmAdd(_, _, _) => Nil,
+        ArmShrBy(_, _, _) => Nil,
         ArmMove(_, src) => match reads_has(after, src) || reads_has(cx.calls, out) {
             True => Nil,
             False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, src) && (avoid_of(cx.avoid, out).spare(r) &&
                 match hint_of(cx.hints, out) { None => True, Some(w) => w.same(r) })),
+        },
+    }
+}
+
+fn cmov_tmp_coalesce(cx: PlanCx, file: File, ya, na: SelectArm) → List<Gpr> {
+    match ya {
+        ArmAdd(_, l, _) => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, l)),
+        ArmShrBy(_, a, _) => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, a)),
+        _ => match na {
+            ArmAdd(_, l, _) => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, l)),
+            _ => Nil,
+        },
+    }
+}
+
+// Tier 1A `M_core` CMOV gate: decide whether a value-select branch should
+// lower to `CMOVcc` (leading `Spilling(0)` sentinel) or stay a branch.
+fn mcore_want_cmov(cx: PlanCx, file: File, condition: Nat, ya, na: SelectArm) → Bool {
+    match cx.policy.cmov_mode {
+        CmovNever => False,
+        CmovAlways => True,
+        CmovGated => {
+            let arith_select: Bool = match ya {
+                ArmAdd(_, _, _) => True,
+                ArmShrBy(_, _, _) => True,
+                _ => match na { ArmAdd(_, _, _) => True, ArmShrBy(_, _, _) => True, _ => False },
+            };
+            let both_moves: Bool = match ya {
+                ArmMove(_, _) => match na { ArmMove(_, _) => True, _ => False },
+                _ => False,
+            };
+            let load_cond: Bool = reads_has(cx.load_dep, condition) ||
+                match known_comparison(file.known, condition) {
+                    None => False,
+                    Some(cmp) => reads_has(cx.load_dep, cmp.left) || reads_has(cx.load_dep, cmp.right),
+                };
+            arith_select || (both_moves || load_cond)
         },
     }
 }
@@ -888,24 +1457,24 @@ fn plan_cmov_scratch(saves: Nat, file: File, condition: Nat, yes, no: Body, dst:
         Nil => None,
         Cons(tmp, rest) => match !tmp.same(dst) && plan_writable(file, tmp, after, saves) {
             False => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
-            True => match cmov_branch(saves, file, condition, yes, no, [Into(dst), Into(tmp)]) {
-                Some(m) => Some(Plan([Into(dst), Into(tmp)], m.out_file)),
-                None => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
+            True => match cmov_branch_gated(saves, file, condition, yes, no, [Spilling(0), Into(dst), Into(tmp)]) {
+                Some(CmovCode(d)) => Some(Plan([Spilling(0), Into(dst), Into(tmp)], d.out_file)),
+                _ => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
             },
         },
     }
 }
 
-fn plan_cmov_try(saves: Nat, file: File, condition: Nat, yes, no: Body, after: Reads(), cands: List<Gpr>) → Option<Plan> {
+fn plan_cmov_try(saves: Nat, file: File, condition: Nat, yes, no: Body, after: Reads(), cands, tmp_pref: List<Gpr>) → Option<Plan> {
     match cands {
         Nil => None,
         Cons(dst, rest) => match plan_writable(file, dst, after, saves) {
-            False => plan_cmov_try(saves, file, condition, yes, no, after, rest),
-            True => match cmov_branch(saves, file, condition, yes, no, [Into(dst), Into(dst)]) {
-                Some(m) => Some(Plan([Into(dst), Into(dst)], m.out_file)),
-                None => match plan_cmov_scratch(saves, file, condition, yes, no, dst, after, full_pool(saves)) {
+            False => plan_cmov_try(saves, file, condition, yes, no, after, rest, tmp_pref),
+            True => match cmov_branch_gated(saves, file, condition, yes, no, [Spilling(0), Into(dst), Into(dst)]) {
+                Some(CmovCode(d)) => Some(Plan([Spilling(0), Into(dst), Into(dst)], d.out_file)),
+                _ => match plan_cmov_scratch(saves, file, condition, yes, no, dst, after, tmp_pref ++ full_pool(saves)) {
                     Some(p) => Some(p),
-                    None => plan_cmov_try(saves, file, condition, yes, no, after, rest),
+                    None => plan_cmov_try(saves, file, condition, yes, no, after, rest, tmp_pref),
                 },
             },
         },
@@ -917,15 +1486,111 @@ fn plan_cmov(cx: PlanCx, file: File, condition: Nat, yes, no: Body, after: Reads
         None => None,
         Some(ya) => match select_arm(no) {
             None => None,
-            Some(na) => match ya.out().same(na.out()) {
+            Some(na) => match ya.out().same(na.out()) && mcore_want_cmov(cx, file, condition, ya, na) {
                 False => None,
                 True => {
                     let out = ya.out();
                     let cands = cmov_arm_coalesce(cx, file, na, out, after) ++
                         (cmov_arm_coalesce(cx, file, ya, out, after) ++ plan_candidates(cx, out));
-                    plan_cmov_try(cx.saves, file, condition, yes, no, after, cands)
+                    let tmp_pref = cmov_tmp_coalesce(cx, file, ya, na);
+                    plan_cmov_try(cx.saves, file, condition, yes, no, after, cands, tmp_pref)
                 },
             },
+        },
+    }
+}
+
+fn plan_shared_exit_try_dst(cx: PlanCx, file: File, condition: Nat, yes, no: Body,
+    d_outer_yes: Bool, d_inner_yes: Bool, arm: ExitArm, a_is: List<Instr>, c2: Nat, b_is: List<Instr>,
+    k: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => {
+            let out = arm.out();
+            let file1 = file.know(match d_outer_yes { True => Falsity(condition), False => Truth(condition) });
+            let k_b = plan_after(k, plan_reads(Leaf(b_is)));
+            let k_a0 = plan_after(k_b, [c2]);
+            let k_a = match arm { ExitConst(_, _) => k_a0, ExitMove(_, src) => plan_after(k_a0, [src]) };
+            let acx = cx.arm(k);
+            match plan_instrs(acx, file1, a_is, k_a) {
+                None => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                Some(pa) => {
+                    let file2 = pa.file.know(match d_inner_yes { True => Falsity(c2), False => Truth(c2) });
+                    let bcx = acx.hinted(Cons(Pair(out, dst), acx.hints));
+                    match plan_instrs(bcx, file2, b_is, k) {
+                        None => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                        Some(pb) => {
+                            let places: List<Place> = Cons(Spilling(0), Cons(Saving(0), Cons(Into(dst), pa.places ++ pb.places)));
+                            match cmov_branch_gated(cx.saves, file, condition, yes, no, places) {
+                                Some(SharedExit(d)) => match d.emit_by(Start, 0, []) {
+                                    Some(em) => {
+                                        let exit_base = file.meet(pa.file, file.known);
+                                        let exit_file = exit_base.write(dst, Some(Held(out, Word)));
+                                        let joined = Plan(places, em.file);
+                                        match plan_lossless(pb, Plan([], exit_file), joined, k, full_pool(cx.saves)) {
+                                            True => Some(joined),
+                                            False => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                                        }
+                                    },
+                                    None => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                                },
+                                _ => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn plan_shared_exit_orient(cx: PlanCx, file: File, condition: Nat, yes, no: Body, outer_yes_exit: Bool, k: Reads()) → Option<Plan> {
+    let e1_body = match outer_yes_exit { True => yes, False => no };
+    let mid_body = match outer_yes_exit { True => no, False => yes };
+    match exit_arm_of(e1_body) {
+        None => None,
+        Some(arm) => match split_seq_branch(mid_body) {
+            None => None,
+            Some(SeqBranch(a_is, c2, y2, n2)) => {
+                let out = arm.out();
+                let pref_cands: List<Gpr> = match arm {
+                    ExitConst(_, _) => Nil,
+                    ExitMove(_, src) => match reads_has(k, src) || reads_has(cx.calls, out) {
+                        True => Nil,
+                        False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, src)),
+                    },
+                };
+                let cands = pref_cands ++ plan_candidates(cx, out);
+                match exit_arm_of(n2) {
+                    Some(arm2) => match arm2.same(arm) {
+                        True => match body_flat_leaf(y2) {
+                            Some(b_is) => plan_shared_exit_try_dst(cx, file, condition, yes, no, outer_yes_exit, False, arm, a_is, c2, b_is, k, cands),
+                            None => None,
+                        },
+                        False => None,
+                    },
+                    None => match exit_arm_of(y2) {
+                        Some(arm2) => match arm2.same(arm) {
+                            True => match body_flat_leaf(n2) {
+                                Some(b_is) => plan_shared_exit_try_dst(cx, file, condition, yes, no, outer_yes_exit, True, arm, a_is, c2, b_is, k, cands),
+                                None => None,
+                            },
+                            False => None,
+                        },
+                        None => None,
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn plan_shared_exit(cx: PlanCx, file: File, condition: Nat, yes, no: Body, k: Reads()) → Option<Plan> {
+    match file.branch_test(condition) {
+        None => None,
+        Some(_) => match plan_shared_exit_orient(cx, file, condition, yes, no, True, k) {
+            Some(p) => Some(p),
+            None => plan_shared_exit_orient(cx, file, condition, yes, no, False, k),
         },
     }
 }
@@ -953,21 +1618,24 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                 // then `yes` meeting it.
                 None => match plan_cmov(cx, file, condition, yes, no, k) {
                     Some(p) => Some(p),
-                    None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
-                        match plan_body(acx, file.know(Truth(condition)), yes, k) {
-                            None => Arms(None, False),
-                            Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
+                    None => match plan_shared_exit(cx, file, condition, yes, no, k) {
+                        Some(p) => Some(p),
+                        None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
+                            match plan_body(acx, file.know(Truth(condition)), yes, k) {
                                 None => Arms(None, False),
-                                Some(pn) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                                Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
+                                    None => Arms(None, False),
+                                    Some(pn) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                                },
                             },
-                        },
-                        λ (_: True) => match plan_body(acx, file.know(Falsity(condition)), no, k) {
-                            None => Arms(None, False),
-                            Some(pn) => match plan_body(acx.hinted(hints_from(pn.file, k, full_pool(cx.saves))), file.know(Truth(condition)), yes, k) {
+                            λ (_: True) => match plan_body(acx, file.know(Falsity(condition)), no, k) {
                                 None => Arms(None, False),
-                                Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
-                            },
-                        })),
+                                Some(pn) => match plan_body(acx.hinted(hints_from(pn.file, k, full_pool(cx.saves))), file.know(Truth(condition)), yes, k) {
+                                    None => Arms(None, False),
+                                    Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                                },
+                            })),
+                    },
                 },
             },
         },
@@ -992,7 +1660,7 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                                 Plan(into_all(rs) ++ into_all(os) ++ pass.places, loop_keep_file(file, out, kept_order().drop(cx.saves)))),
                         },
                     },
-                },
+                }
             },
         },
         Sys(call) => match cx.turns {
@@ -1079,11 +1747,20 @@ fn first_read(rest: List<Instr>, id, at: Nat) → Nat {
     match rest { Nil => at, Cons(i, more) => match ids_has(plan_instr_reads(i), id) { True => at, False => first_read(more, id, at + 1) } }
 }
 
+// Priority score for selecting a spill victim (higher = better victim):
+// 1. Prefer cold values NOT read inside a loop (`+10000`) over hot loop values.
+// 2. Prefer non-store-base values (`+100`) so mutable store pointers stay live.
+// 3. Within the same tier, prefer the value with farthest next use (`first_read`).
+fn spill_victim_score(hot, store_bases: Reads(), rest: List<Instr>, id: Nat) → Nat {
+    let cold_bonus: Nat = match reads_has(hot, id) { True => 0, False => 10000 };
+    let sb_bonus: Nat = match reads_has(store_bases, id) { True => 0, False => 100 };
+    cold_bonus + (sb_bonus + first_read(rest, id, 0))
+}
+
 // The register to store: one holding a whole word read later, which `keep`
-// does not read and no slot holds, read again the furthest ahead. (One
-// another register also holds would do, but the walk asks only where no
-// register is free.)
-fn spill_victim(file: File, frame: List<Option<Nat>>, keep: List<Nat>, live: Reads(), rest: List<Instr>, rs: List<Gpr>,
+// does not read and no slot holds, with highest `spill_victim_score`
+// (cold outside-loop values first, then non-store-bases, then farthest next use).
+fn spill_victim(file: File, frame: List<Option<Nat>>, keep: List<Nat>, live, hot, store_bases: Reads(), rest: List<Instr>, rs: List<Gpr>,
     best: Option<Pair<Gpr, Nat>>) → Option<Gpr> {
     match rs {
         Nil => best.map(λ (b: Pair<Gpr, Nat>) => b.fst),
@@ -1093,15 +1770,15 @@ fn spill_victim(file: File, frame: List<Option<Nat>>, keep: List<Nat>, live: Rea
                 Some(held) => match held.kind {
                     Word => match reads_has(live, held.id) && (!ids_has(keep, held.id) && !frame_holds(frame, held.id)) {
                         False => best,
-                        True => shared<Nat, Option<Pair<Gpr, Nat>>>(first_read(rest, held.id, 0), λ (far: Nat) => match best {
-                            None => Some(Pair(r, far)),
-                            Some(b) => match far.leb(b.snd) { True => best, False => Some(Pair(r, far)) },
+                        True => shared<Nat, Option<Pair<Gpr, Nat>>>(spill_victim_score(hot, store_bases, rest, held.id), λ (score: Nat) => match best {
+                            None => Some(Pair(r, score)),
+                            Some(b) => match score.leb(b.snd) { True => best, False => Some(Pair(r, score)) },
                         }),
                     },
                     Bit => best, Narrow(_) => best, Low(_) => best,
                 },
             };
-            spill_victim(file, frame, keep, live, rest, more, next)
+            spill_victim(file, frame, keep, live, hot, store_bases, rest, more, next)
         },
     }
 }
@@ -1126,8 +1803,8 @@ fn Top::reg_copy(self st: Top, saves: Nat, src, dst: Gpr) → Option<Top> {
     st.reg_copy_code(saves, encode_reg_copy(src, dst))
 }
 
-fn Top::spill(self st: Top, saves: Nat, keep: List<Nat>, live: Reads(), rest: List<Instr>) → Option<Top> {
-    match spill_victim(st.file, st.frame, keep, live, rest, full_pool(saves), None) {
+fn Top::spill(self st: Top, saves: Nat, keep: List<Nat>, live, hot, store_bases: Reads(), rest: List<Instr>) → Option<Top> {
+    match spill_victim(st.file, st.frame, keep, live, hot, store_bases, rest, full_pool(saves), None) {
         None => None,
         Some(r) => st.move(saves, frame_free(st.frame, live, 0), r, False),
     }
@@ -1159,7 +1836,7 @@ fn Top::reload(self st: Top, cx: PlanCx, id: Nat, keep: List<Nat>, live: Reads()
         Some(k) => shared<List<Gpr>, Option<Top>>(plan_candidates(cx, id), λ (rs: List<Gpr>) =>
             match st.reload_in(cx.saves, k, keep ++ cx.pinned, unframed(live, st.frame), rs) {
                 Some(done) => Some(done),
-                None => match st.spill(cx.saves, keep ++ cx.pinned, live, rest) {
+                None => match st.spill(cx.saves, keep ++ cx.pinned, live, cx.hot, cx.store_bases, rest) {
                     None => None,
                     Some(spilled) => spilled.reload_in(cx.saves, k, keep ++ cx.pinned, unframed(live, spilled.frame), rs),
                 },
@@ -1189,13 +1866,13 @@ fn Top::place(self st: Top, cx: PlanCx, i: Instr, after: Reads(), cands: List<Gp
     shared<Reads(), Option<Top>>(unframed(after, st.frame), λ (free: Reads()) => match fuel {
         Zero => plan_try(cx.saves, st.file, i, free, cands).map(λ (p: Plan) => st.then(p)),
         Succ(more) => match crowded(st.file, cands, free) {
-            True => match st.spill(cx.saves, keep ++ cx.pinned, after, rest) {
+            True => match st.spill(cx.saves, keep ++ cx.pinned, after, cx.hot, cx.store_bases, rest) {
                 None => plan_try(cx.saves, st.file, i, free, cands).map(λ (p: Plan) => st.then(p)),
                 Some(spilled) => spilled.place(cx, i, after, cands, keep, rest, more),
             },
             False => match plan_try(cx.saves, st.file, i, free, cands) {
                 Some(p) => Some(st.then(p)),
-                None => match st.spill(cx.saves, keep ++ cx.pinned, after, rest) { None => None, Some(spilled) => spilled.place(cx, i, after, cands, keep, rest, more) },
+                None => match st.spill(cx.saves, keep ++ cx.pinned, after, cx.hot, cx.store_bases, rest) { None => None, Some(spilled) => spilled.place(cx, i, after, cands, keep, rest, more) },
             },
         },
     })
@@ -1223,7 +1900,7 @@ fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option
                         },
                         Bit => Some(st), Narrow(_) => Some(st), Low(_) => Some(st),
                     },
-                },
+                }
             },
         },
     }
@@ -1233,7 +1910,7 @@ fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option
 // a dying first operand first, as `plan_value` does).
 fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, keep: List<Nat>, rest: List<Instr>) → Option<Top> {
     match i.binds() {
-        None => emit_instrs(cx.saves, Start, st.file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
+        None => i.emit(cx.saves, Start, st.file, [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
         Some(t) => match plan_fold(cx, st.file, i, t.id, after, last) {
             Some(p) => Some(st.then(p)),
             None => match st.clear_hint(cx, t.id, after) {
@@ -1322,32 +1999,325 @@ fn Top::indexed_pair(self st: Top, cx: PlanCx, i: Instr, rest: List<Instr>, late
     }
 }
 
+// External ids read by a prefix of instructions (excluding ids bound earlier
+// in the prefix itself), for atomic pre-reloading of fused groups in `top_instrs`.
+fn prefix_external_reads(prefix: List<Instr>, defined: List<Nat>) → List<Nat> {
+    match prefix {
+        Nil => Nil,
+        Cons(i, rest) => {
+            let rs = plan_instr_reads(i).filter(λ (id: Nat) => !ids_has(defined, id));
+            let next_def = match i.binds() { None => defined, Some(t) => Cons(t.id, defined) };
+            rs ++ prefix_external_reads(rest, next_def)
+        },
+    }
+}
+
+fn fused_mem5_arity(is: List<Instr>) → Option<Nat> {
+    match is {
+        Cons(Load(bs, vw, loaded, _),
+            Cons(Compute(UnsignedLessThan(cw, cmp_id, cl, cr)),
+                Cons(Compute(Resize(rf, rt, step, c2)),
+                    Cons(i4, Cons(Compute(Add(aw, _, al, ar)), _))))) =>
+            match bs.same(8) && (vw.same(64) && (cw.same(64) && (rf.same(1) && (rt.same(64) && (aw.same(64) &&
+                ((cl.same(loaded) || cr.same(loaded)) && c2.same(cmp_id))))))) {
+                False => None,
+                True => match double_instr_of(i4) {
+                    None => None,
+                    Some(dbl) => match (al.same(dbl.doubled) && ar.same(step)) || (ar.same(dbl.doubled) && al.same(step)) {
+                        True => Some(5),
+                        False => None,
+                    },
+                }
+            },
+        _ => None,
+    }
+}
+
+fn fused_mem4_arity(is: List<Instr>) → Option<Nat> {
+    match is {
+        Cons(Load(bs, vw, loaded, _),
+            Cons(Compute(UnsignedLessThan(cw, cmp_id, cl, cr)),
+                Cons(Compute(Resize(rf, rt, step, c2)),
+                    Cons(Compute(Add(aw, _, al, ar)), _)))) =>
+            match bs.same(8) && (vw.same(64) && (cw.same(64) && (rf.same(1) && (rt.same(64) && (aw.same(64) &&
+                ((cl.same(loaded) || cr.same(loaded)) && (c2.same(cmp_id) && (al.same(step) || ar.same(step))))))))) {
+                True => Some(4),
+                False => None,
+            },
+        _ => None,
+    }
+}
+
+fn fused_mem2_arity(cx: PlanCx, is: List<Instr>) → Option<Nat> {
+    match is {
+        Cons(Load(bs, vw, loaded, _), Cons(Compute(node), tail)) => match bs.same(8) && vw.same(64) {
+            False => None,
+            True => match compare_node_of(node) {
+                None => None,
+                Some(cmp) => match (cmp.left.same(loaded) || cmp.right.same(loaded)) && (reads_has(cx.plain, cmp.output) || !tail.is_empty()) {
+                    True => Some(2),
+                    False => None,
+                },
+            },
+        },
+        _ => None,
+    }
+}
+
+fn fused_mem_prefix_arity_raw(cx: PlanCx, is: List<Instr>) → Option<Nat> {
+    match cx.fold && cx.policy.fuse_mem_cmp {
+        False => None,
+        True => match cx.policy.fuse_carry {
+            True => match fused_mem5_arity(is) {
+                Some(n) => Some(n),
+                None => match fused_mem4_arity(is) {
+                    Some(n) => Some(n),
+                    None => fused_mem2_arity(cx, is),
+                },
+            },
+            False => fused_mem2_arity(cx, is),
+        },
+    }
+}
+
+fn fused_mem_prefix_arity(cx: PlanCx, is: List<Instr>) → Option<Nat> {
+    match is {
+        Cons(Load(bs, vw, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
+            match bs.same(8) && (vw.same(64) && (wm.same(64) && src.same(loaded))) {
+                True => fused_mem_prefix_arity_raw(cx, Cons(Load(8, 64, alias, place), rest)).map(λ (n: Nat) => 1 + n),
+                False => fused_mem_prefix_arity_raw(cx, is),
+            },
+        _ => fused_mem_prefix_arity_raw(cx, is),
+    }
+}
+
+fn fused_carry3_arity(is: List<Instr>) → Option<Nat> {
+    match is {
+        Cons(Compute(Resize(rf, rt, step, _)), Cons(i2, Cons(Compute(Add(aw, _, al, ar)), _))) =>
+            match rf.same(1) && (rt.same(64) && aw.same(64)) {
+                False => None,
+                True => match double_instr_of(i2) {
+                    None => None,
+                    Some(dbl) => match (al.same(dbl.doubled) && ar.same(step)) || (ar.same(dbl.doubled) && al.same(step)) {
+                        True => Some(3),
+                        False => None,
+                    },
+                }
+            },
+        _ => None,
+    }
+}
+
+fn fused_carry2_arity(is: List<Instr>) → Option<Nat> {
+    match is {
+        Cons(Compute(Resize(rf, rt, step, _)), Cons(Compute(Add(aw, _, al, ar)), _)) =>
+            match rf.same(1) && (rt.same(64) && (aw.same(64) && (al.same(step) || ar.same(step)))) { True => Some(2), False => None },
+        _ => None,
+    }
+}
+
+fn fused_carry_prefix_arity(cx: PlanCx, is: List<Instr>) → Option<Nat> {
+    match cx.fold && cx.policy.fuse_carry {
+        False => None,
+        True => match fused_carry3_arity(is) {
+            Some(n) => Some(n),
+            None => fused_carry2_arity(is),
+        },
+    }
+}
+
+fn Top::try_fused(self st: Top, cx: PlanCx, is: List<Instr>, afters: List<Reads()>) → Option<Pair<Nat, Top>> {
+    match cx.fold {
+        False => None,
+        True => match is {
+            Cons(i, rest) => {
+                // Case A: `ShiftLeft(3)` + `Offset` + fused memory-operand CMP/ADC group.
+                let case_a: Option<Pair<Nat, Top>> = match i {
+                    Compute(ShiftLeft(sw, scale, _, amt)) => match sw.same(64) && amt.same(3) {
+                        False => None,
+                        True => match rest {
+                            Cons(off, load_tail) => match off {
+                                Offset(ptr, _, scale2) => match scale2.same(scale) {
+                                    False => None,
+                                    True => match load_tail {
+                                        Cons(load, _) => match load {
+                                            Load(bs, vw, _, ptr2) => match bs.same(8) && (vw.same(64) && ptr2.same(ptr)) {
+                                                False => None,
+                                                True => match fused_mem_prefix_arity(cx, load_tail) {
+                                                    None => None,
+                                                    Some(m) => {
+                                                        let total = 2 + m;
+                                                        let ext = prefix_external_reads(is.take(total), Nil);
+                                                        let after_grp = fused_after(Some(afters), NatMap::empty(), total, is.drop(total));
+                                                        match st.reload_all(cx, ext, ext, plan_after(after_grp, ext), is.drop(total)) {
+                                                            None => None,
+                                                            Some(ready) => {
+                                                                let off_after = fused_after(Some(afters), NatMap::empty(), 2, load_tail);
+                                                                let load_after = fused_after(Some(afters), NatMap::empty(), 3, load_tail.drop(1));
+                                                                match plan_scale(cx, ready.file, i, scale, [off], off_after) {
+                                                                    None => None,
+                                                                    Some(p1) => match plan_indexed(cx, p1.file, off, ptr, [load], load_after) {
+                                                                        None => None,
+                                                                        Some(p2) => plan_fused_group(cx, p2.file, load_tail, Some(afters.drop(2)),
+                                                                                NatMap::empty(), λ (r: Reads()) => unframed(r, ready.frame))
+                                                                            .map(λ (g: Pair<Nat, Plan>) =>
+                                                                                Pair(2 + g.fst, ready.then(Plan([Folded, Folded] ++ g.snd.places, g.snd.file)))),
+                                                                    },
+                                                                }
+                                                            },
+                                                        }
+                                                    },
+                                                },
+                                            },
+                                            _ => None,
+                                        },
+                                        _ => None,
+                                    },
+                                },
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    },
+                    _ => None,
+                };
+                match case_a {
+                    Some(res) => Some(res),
+                    None => {
+                        // Case B: `Offset` + fused memory-operand CMP/ADC group.
+                        let case_b: Option<Pair<Nat, Top>> = match i {
+                            Offset(ptr, _, _) => match rest {
+                                Cons(load, _) => match load {
+                                    Load(bs, vw, _, ptr2) => match bs.same(8) && (vw.same(64) && ptr2.same(ptr)) {
+                                        False => None,
+                                        True => match fused_mem_prefix_arity(cx, rest) {
+                                            None => None,
+                                            Some(m) => {
+                                                let total = 1 + m;
+                                                let ext = prefix_external_reads(is.take(total), Nil);
+                                                let after_grp = fused_after(Some(afters), NatMap::empty(), total, is.drop(total));
+                                                match st.reload_all(cx, ext, ext, plan_after(after_grp, ext), is.drop(total)) {
+                                                    None => None,
+                                                    Some(ready) => {
+                                                        let load_after = fused_after(Some(afters), NatMap::empty(), 2, rest.drop(1));
+                                                        match plan_indexed(cx, ready.file, i, ptr, [load], load_after) {
+                                                            None => None,
+                                                            Some(p1) => plan_fused_group(cx, p1.file, rest, Some(afters.drop(1)),
+                                                                    NatMap::empty(), λ (r: Reads()) => unframed(r, ready.frame))
+                                                                .map(λ (g: Pair<Nat, Plan>) =>
+                                                                    Pair(1 + g.fst, ready.then(Plan(Cons(Folded, g.snd.places), g.snd.file)))),
+                                                        }
+                                                    },
+                                                }
+                                            },
+                                        },
+                                    },
+                                    _ => None,
+                                },
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        match case_b {
+                            Some(res) => Some(res),
+                            None => {
+                                // Case C: `UnsignedLessThan` + `Resize` + (`Double`) + `Add` carry-add group.
+                                let case_c: Option<Pair<Nat, Top>> = match i {
+                                    Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
+                                        False => None,
+                                        True => match rest {
+                                            Cons(Compute(Resize(rf, rt, _, c2)), _) => match rf.same(1) && (rt.same(64) && c2.same(cmp_id)) {
+                                                False => None,
+                                                True => match fused_carry_prefix_arity(cx, rest) {
+                                                    None => None,
+                                                    Some(m) => {
+                                                        let total = 1 + m;
+                                                        let ext = prefix_external_reads(is.take(total), Nil);
+                                                        let after_grp = fused_after(Some(afters), NatMap::empty(), total, is.drop(total));
+                                                        match st.reload_all(cx, ext, ext, plan_after(after_grp, ext), is.drop(total)) {
+                                                            None => None,
+                                                            Some(ready) => plan_carry_cmp_fold(cx, ready.file, i, rest, Some(afters.drop(1)),
+                                                                    NatMap::empty(), λ (r: Reads()) => unframed(r, ready.frame))
+                                                                .map(λ (g: Pair<Nat, Plan>) => Pair(g.fst, ready.then(g.snd))),
+                                                        }
+                                                    },
+                                                },
+                                            },
+                                            _ => None,
+                                        },
+                                    },
+                                    _ => None,
+                                };
+                                match case_c {
+                                    Some(res) => Some(res),
+                                    None => {
+                                        // Case D: direct `MemCarry5`/`MemCarry4`/`MemCmp2`/`Carry3`/`Carry2`.
+                                        let direct_m: Option<Nat> = match fused_mem_prefix_arity(cx, is) {
+                                            Some(m) => Some(m),
+                                            None => fused_carry_prefix_arity(cx, is),
+                                        };
+                                        match direct_m {
+                                            None => None,
+                                            Some(m) => {
+                                                let ext = prefix_external_reads(is.take(m), Nil);
+                                                let after_grp = fused_after(Some(afters), NatMap::empty(), m, is.drop(m));
+                                                match st.reload_all(cx, ext, ext, plan_after(after_grp, ext), is.drop(m)) {
+                                                    None => None,
+                                                    Some(ready) => plan_fused_group(cx, ready.file, is, Some(afters),
+                                                            NatMap::empty(), λ (r: Reads()) => unframed(r, ready.frame))
+                                                        .map(λ (g: Pair<Nat, Plan>) => Pair(g.fst, ready.then(g.snd))),
+                                                }
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+            Nil => None,
+        },
+    }
+}
+
 // A top-level leaf, `afters` read after each node: before each node, what
-// it reads back from the frame.
-fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → Option<Top> {
+// it reads back from the frame. Uses `skip` so fused multi-instruction
+// groups preserve depth-1 structural recursion.
+fn top_instrs_go(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>, skip: Nat) → Option<Top> {
     match is {
         Nil => Some(st),
         Cons(i, rest) => match afters {
             Nil => None,
-            Cons(after, later) => shared<List<Nat>, Option<Top>>(plan_instr_reads(i), λ (reads: List<Nat>) =>
-                match st.reload_all(cx, reads, reads, plan_after(after, reads), rest) {
-                    None => None,
-                    // A row that writes registers besides its destination (a
-                    // divide's RAX and RDX): the words read after it there,
-                    // which no other register or slot holds, stored first.
-                    Some(ready) => match ready.save_clobbered(cx.saves, instr_row_writes_in(ready.file, i), after) {
-                        None => None,
-                        Some(saved) => match saved.indexed_pair(cx, i, rest, later) {
-                            Some(pair) => match rest { Nil => None, Cons(_, tail) => top_instrs(cx, pair, tail, later.drop(1)) },
-                            None => match saved.value(cx, i, after, rest.is_empty(), reads, rest) {
+            Cons(after, later) => match skip {
+                Succ(m) => top_instrs_go(cx, st, rest, later, m),
+                Zero => match st.try_fused(cx, is, afters) {
+                    Some(g) => top_instrs_go(cx, g.snd, rest, later, g.fst - 1),
+                    None => shared<List<Nat>, Option<Top>>(plan_instr_reads(i), λ (reads: List<Nat>) =>
+                        match st.reload_all(cx, reads, reads, plan_after(after, reads), rest) {
+                            None => None,
+                            // A row that writes registers besides its destination (a
+                            // divide's RAX and RDX): the words read after it there,
+                            // which no other register or slot holds, stored first.
+                            Some(ready) => match ready.save_clobbered(cx.saves, instr_row_writes_in(ready.file, i), after) {
                                 None => None,
-                                Some(done) => top_instrs(cx, done, rest, later),
+                                Some(saved) => match saved.indexed_pair(cx, i, rest, later) {
+                                    Some(pair) => top_instrs_go(cx, pair, rest, later, 1),
+                                    None => match saved.value(cx, i, after, rest.is_empty(), reads, rest) {
+                                        None => None,
+                                        Some(done) => top_instrs_go(cx, done, rest, later, 0),
+                                    },
+                                },
                             },
-                        },
-                    },
-                }),
+                        }),
+                },
+            },
         },
     }
+}
+
+fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → Option<Top> {
+    top_instrs_go(cx, st, is, afters, 0)
 }
 
 // The registers a call writes: RAX and its extra answers'.
@@ -1712,6 +2682,68 @@ fn places_saves_used(ps: List<Place>) → Nat {
     }
 }
 
+fn plan_has_shared_tail(tails: List<Pair<Body, File>>, target: Body, file: File) → Bool {
+    match tails {
+        Nil => False,
+        Cons(p, rest) => (alpha_match_tail(target, p.fst, p.snd) && file_covers(file, p.snd)) || plan_has_shared_tail(rest, target, file),
+    }
+}
+
+fn plan_shared_pass(cx: PlanCx, file: File, b: Body, tails: List<Pair<Body, File>>) → Option<Plan> {
+    match b {
+        Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, NatMap::empty(), rest, False),
+                cross_before(cx.sys, NatMap::empty(), rest, True)).plain_part(), file, first, plan_after(NatMap::empty(), plan_reads(rest))) {
+            None => None,
+            Some(p) => plan_then(p, plan_shared_pass(cx, p.file, rest, tails)),
+        },
+        Branch(condition, yes, no) => match file.branch_test(condition) {
+            None => None,
+            Some(_) => match plan_has_shared_tail(tails, no, file) {
+                True => plan_shared_pass(cx.arm(NatMap::empty()), file.know(Truth(condition)), yes, tails),
+                False => match plan_has_shared_tail(tails, yes, file) {
+                    True => plan_shared_pass(cx.arm(NatMap::empty()), file.know(Falsity(condition)), no, tails),
+                    False => match body_shares_tail(yes, no) {
+                        True => {
+                            let req = file_restrict(file, body_reads_list(no));
+                            match plan_shared_pass(cx.arm(NatMap::empty()), file.know(Truth(condition)), yes, Cons(Pair(no, req), tails)) {
+                                None => None,
+                                Some(py) => plan_shared_pass(cx.arm(NatMap::empty()), req, no, tails)
+                                    .map(λ (pn: Plan) => Plan(py.places ++ pn.places, pn.file)),
+                            }
+                        },
+                        False => match plan_shared_pass(cx.arm(NatMap::empty()), file.know(Truth(condition)), yes, tails) {
+                            None => None,
+                            Some(py) => plan_shared_pass(cx.arm(NatMap::empty()), file.know(Falsity(condition)), no, tails)
+                                .map(λ (pn: Plan) => Plan(py.places ++ pn.places, pn.file)),
+                        },
+                    },
+                },
+            },
+        },
+        Again(next) => match cx.turns {
+            None => None,
+            Some(t) => emit_turn_by(cx.saves, Start, file, next, t.state, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan([Folded], out.file)),
+        },
+        Leave(done) => match cx.turns {
+            None => None,
+            Some(t) => emit_turn_by(cx.saves, Start, file, done, t.outs, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan([Folded], out.file)),
+        },
+        _ => None,
+    }
+}
+
+fn plan_loop_pass(cx: PlanCx, head: File, inner: Body, rs, os: List<Gpr>) → Option<List<Place>> {
+    let pcx = cx.passing(inner, Turns(rs, os));
+    let threaded: Option<List<Place>> = match inner.size().leb(96) && (inner.local_pass() && (inner.shared_candidate() && body_has_shared_tail(inner))) {
+        False => None,
+        True => plan_shared_pass(pcx, head, inner, Nil).map(λ (p: Plan) => Cons(Spilling(0), p.places)),
+    };
+    match threaded {
+        Some(ps) => Some(ps),
+        None => plan_body(pcx, head, inner, NatMap::empty()).map(λ (p: Plan) => p.places),
+    }
+}
+
 record LoopPlanned { top: Top, used_saves: Nat }
 
 fn plan_loop_at_used(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
@@ -1737,7 +2769,7 @@ fn plan_loop_at_used(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: To
                             None => None,
                             Some(entry) => {
                                 let body_places: Option<List<Place>> = match spill_inner {
-                                    False => plan_body(lcx.passing(inner, Turns(rs, os)), entry.head, inner, NatMap::empty()).map(λ (p: Plan) => p.places),
+                                    False => plan_loop_pass(lcx, entry.head, inner, rs, os),
                                     True => walk(lcx.passing(inner, Turns(rs, os)), Top(Nil, entry.head, Nil)).map(λ (t: Top) => mark_slots(t.places)),
                                 };
                                 match body_places {
@@ -1770,7 +2802,16 @@ fn top_loop_smart(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inp
                 False => None,
             };
             match try_reg {
-                None => plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, cx.saves, True).map(λ (lp: LoopPlanned) => lp.top),
+                None => match plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, cx.saves, True) {
+                    None => None,
+                    Some(full) => match any_live_in_regs(ready.file, ready.frame, full_pool(cx.saves), live) && !cx.saves.leb(full.used_saves) {
+                        False => Some(full.top),
+                        True => match plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, full.used_saves, True) {
+                            Some(tight) => Some(tight.top),
+                            None => Some(full.top),
+                        },
+                    },
+                },
                 Some(full) => match any_live_in_regs(ready.file, ready.frame, full_pool(cx.saves), live) && !cx.saves.leb(full.used_saves) {
                     False => Some(full.top),
                     True => match plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, full.used_saves, False) {
@@ -1806,6 +2847,13 @@ fn plan_cmov_top(cx: PlanCx, st: Top, condition: Nat, yes, no: Body, k: Reads())
     }
 }
 
+fn plan_shared_exit_top(cx: PlanCx, st: Top, condition: Nat, yes, no: Body, k: Reads()) → Option<Top> {
+    match st.frame {
+        Nil => plan_shared_exit(cx, st.file, condition, yes, no, k).map(λ (p: Plan) => st.then(p)),
+        Cons(_, _) => None,
+    }
+}
+
 // A body's places at the top level, `k` read after it.
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
@@ -1820,13 +2868,16 @@ fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
         },
         Branch(condition, yes, no) => match plan_cmov_top(cx, st, condition, yes, no, k) {
             Some(done) => Some(done),
-            None => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
-                    λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k,
-                    plan_after(k, plan_reads(Branch(condition, yes, no))), (yes.branch_count() + no.branch_count()).leb(3)) {
+            None => match plan_shared_exit_top(cx, st, condition, yes, no, k) {
                 Some(done) => Some(done),
-                None => match (yes.branch_count() + no.branch_count()).leb(6) {
-                    True => top_whole(cx, st, Branch(condition, yes, no), k),
-                    False => None,
+                None => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
+                        λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k,
+                        plan_after(k, plan_reads(Branch(condition, yes, no))), (yes.branch_count() + no.branch_count()).leb(3)) {
+                    Some(done) => Some(done),
+                    None => match (yes.branch_count() + no.branch_count()).leb(6) {
+                        True => top_whole(cx, st, Branch(condition, yes, no), k),
+                        False => None,
+                    },
                 },
             },
         },
@@ -1901,10 +2952,8 @@ fn Routine::plan_finish(self r: Routine, saves, spare: Nat, p: Top) → Option<R
 }
 
 // The routine's places at `saves` callee-saved registers, folding or not,
-// spilling to frame slots or not: its whole body's (its zero answer
-// included), its answers wanted in the result registers; refused where the
-// closing moves would be, or the frame would pass the routine's cap.
-fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) → Option<RoutinePlan> {
+// spilling to frame slots or not, under an explicit Tier 1A `MCorePolicy`.
+fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bool, policy: MCorePolicy) → Option<RoutinePlan> {
     match r.scope() {
         None => None,
         Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
@@ -1915,7 +2964,8 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
                 let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
                     reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)), reads_from(plan_plain_reads(whole) ++ outs),
-                    reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1), Nil, None);
+                    reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1), Nil, None,
+                    policy, plan_load_dep(whole, NatMap::empty()), reads_from(plan_loop_reads(whole)));
                 let walked: Option<Top> = match spill {
                     False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
                     True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),
@@ -1926,15 +2976,26 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
     }
 }
 
+fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) → Option<RoutinePlan> {
+    r.plan_with_policy(bound, saves, fold, spill, MCorePolicy::zen3())
+}
+
 fn Routine::plan_at(self r: Routine, bound, saves: Nat, fold: Bool) → Option<RoutinePlan> { r.plan_with(bound, saves, fold, False) }
 
 // The ladder: the first of `tries` (callee-saved registers, folding) that
 // plans, spilling or not.
-fn plan_ladder(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool) → Option<RoutinePlan> {
+fn plan_ladder_policy(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool, policy: MCorePolicy) → Option<RoutinePlan> {
     match tries {
         Nil => None,
-        Cons(t, rest) => match r.plan_with(bound, t.fst, t.snd, spill) { Some(rp) => Some(rp), None => plan_ladder(r, bound, rest, spill) },
+        Cons(t, rest) => match r.plan_with_policy(bound, t.fst, t.snd, spill, policy) {
+            Some(rp) => Some(rp),
+            None => plan_ladder_policy(r, bound, rest, spill, policy),
+        },
     }
+}
+
+fn plan_ladder(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool) → Option<RoutinePlan> {
+    plan_ladder_policy(r, bound, tries, spill, MCorePolicy::zen3())
 }
 
 // Whether a body holds a loop (an inlined loop function's region).
@@ -1961,40 +3022,56 @@ fn Body::loops(self body: Body) → Bool {
 // spilling rungs first: values live across the loop are stored before it,
 // which the register-only rungs rarely manage, and trying them first costs
 // a checker (refl) the whole failed walk.
-fn Routine::plan_registers(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
+fn Routine::plan_registers_policy(self r: Routine, bound, most: Nat, policy: MCorePolicy) → Option<RoutinePlan> {
     match (match r.body.calls() {
-        True => plan_ladder(r, bound, [Pair(most, True), Pair(most, False), Pair(0, True), Pair(0, False)], False),
-        False => plan_ladder(r, bound, [Pair(0, True), Pair(0, False), Pair(most, True), Pair(most, False)], False),
+        True => plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False), Pair(0, True), Pair(0, False)], False, policy),
+        False => plan_ladder_policy(r, bound, [Pair(0, True), Pair(0, False), Pair(most, True), Pair(most, False)], False, policy),
     }) {
         Some(rp) => Some(rp),
-        None => plan_ladder(r, bound, [Pair(most, True), Pair(most, False)], True),
+        None => plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy),
+    }
+}
+
+fn Routine::plan_registers(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
+    r.plan_registers_policy(bound, most, MCorePolicy::zen3())
+}
+
+fn Routine::plan_policy(self r: Routine, bound, most: Nat, policy: MCorePolicy) → Option<RoutinePlan> {
+    match r.body.loops() {
+        True => match plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy) {
+            Some(rp) => Some(rp),
+            None => r.plan_registers_policy(bound, most, policy),
+        },
+        False => r.plan_registers_policy(bound, most, policy),
     }
 }
 
 fn Routine::plan(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
-    match r.body.loops() {
-        True => match plan_ladder(r, bound, [Pair(most, True), Pair(most, False)], True) {
-            Some(rp) => Some(rp),
-            None => r.plan_registers(bound, most),
+    r.plan_policy(bound, most, MCorePolicy::zen3())
+}
+
+fn plan_routines_policy(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy) → Option<List<RoutinePlan>> {
+    match rs {
+        Nil => Some(Nil),
+        Cons(r, rest) => match r.plan_policy(bound, most, policy) {
+            None => None,
+            Some(rp) => plan_routines_policy(rest, bound, most, policy).map(λ (qs: List<RoutinePlan>) => Cons(rp, qs)),
         },
-        False => r.plan_registers(bound, most),
     }
 }
 
 fn plan_routines(rs: List<Routine>, bound, most: Nat) → Option<List<RoutinePlan>> {
-    match rs {
-        Nil => Some(Nil),
-        Cons(r, rest) => match r.plan(bound, most) {
-            None => None,
-            Some(rp) => plan_routines(rest, bound, most).map(λ (qs: List<RoutinePlan>) => Cons(rp, qs)),
-        },
-    }
+    plan_routines_policy(rs, bound, most, MCorePolicy::zen3())
 }
 
 fn Program::guards(self p: Program) → Bool { any_guard(program_guards(p.routines)) }
 
+fn Program::plan_parts_with(self p: Program, policy: MCorePolicy) → Option<List<RoutinePlan>> {
+    plan_routines_policy(p.routines, p.routines.len(), match p.guards() { True => 5, False => 6 }, policy)
+}
+
 fn Program::plan_parts(self p: Program) → Option<List<RoutinePlan>> {
-    plan_routines(p.routines, p.routines.len(), match p.guards() { True => 5, False => 6 })
+    p.plan_parts_with(MCorePolicy::zen3())
 }
 
 // ---------------------------------------------------------------------------
@@ -2083,9 +3160,17 @@ fn Program::floor(self p: Program) → Nat { match p.guards() { True => p.routin
 
 // The program's places with near jumps, routine after routine, as
 // `Program::lower` reads them.
-fn Program::plan(self p: Program) → Option<List<Place>> { p.plan_parts().map(λ (parts: List<RoutinePlan>) => placed_parts(parts, Nil, 0)) }
+fn Program::plan_with(self p: Program, policy: MCorePolicy) → Option<List<Place>> {
+    p.plan_parts_with(policy).map(λ (parts: List<RoutinePlan>) => placed_parts(parts, Nil, 0))
+}
+
+fn Program::plan(self p: Program) → Option<List<Place>> { p.plan_with(MCorePolicy::zen3()) }
 
 // The program lowered at its own plan.
+fn Program::lower_planned_with(self p: Program, policy: MCorePolicy) → Option<Prog> {
+    p.plan_with(policy).and_then(λ (ps: List<Place>) => p.lower(ps))
+}
+
 fn Program::lower_planned(self p: Program) → Option<Prog> { p.plan().and_then(λ (ps: List<Place>) => p.lower(ps)) }
 
 // The program lowered at its plan with near jumps, then again with each

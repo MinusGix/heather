@@ -386,6 +386,8 @@ fn instr_uop(p: CoreProfile, ins: Instruction) → UopDesc {
             True => UopDesc::zero_idiom(dst, True),
             False => UopDesc::alu(p.alu_lat, [dst, src], [dst], False, True),
         },
+        AdcRR(dst, src) => UopDesc::alu(p.alu_lat, [dst, src], [dst], True, True),
+        SbbRR(dst, src) => UopDesc::alu(p.alu_lat, [dst, src], [dst], True, True),
         AndRR(dst, src) => UopDesc::alu(p.alu_lat, [dst, src], [dst], False, True),
         OrRR(dst, src) => UopDesc::alu(p.alu_lat, [dst, src], [dst], False, True),
         XorRR(dst, src) => match dst.same(src) {
@@ -402,6 +404,7 @@ fn instr_uop(p: CoreProfile, ins: Instruction) → UopDesc {
         LogicRI32(_, dst, _) => UopDesc::alu(p.alu_lat, [dst], [dst], False, True),
         AddRI8(dst, _) => UopDesc::alu(p.alu_lat, [dst], [dst], False, True),
         AddRI32(dst, _) => UopDesc::alu(p.alu_lat, [dst], [dst], False, True),
+        AdcRI8(dst, _) => UopDesc::alu(p.alu_lat, [dst], [dst], True, True),
         ShiftOne(_, dst) => UopDesc::alu(p.shift_lat, [dst], [dst], False, True),
         ShiftImm(_, dst, _) => UopDesc::alu(p.shift_lat, [dst], [dst], False, True),
         Bswap32(dst) => UopDesc::alu(p.alu_lat, [dst], [dst], False, False),

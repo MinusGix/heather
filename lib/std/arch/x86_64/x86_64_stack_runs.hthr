@@ -766,6 +766,73 @@ theorem Site::moves_prefetch_t0<M>(self site: Site<M>, writes: ByteWrites<M>, fi
     }
 }
 
+// 64-bit memory-operand CMP pieces and their machine-step lemmas.
+fn asm_word_cmp(cmp: WordCmp) → Asm { Asm::piece(word_cmp_bytes(cmp), word_cmp_bytes(cmp).len(), refl) }
+fn asm_indexed_word_cmp(cmp: IndexedWordCmp) → Asm { Asm::piece(indexed_word_cmp_bytes(cmp), 4, indexed_word_cmp_length(cmp)) }
+
+// An instruction block emitted as a piece so it may consume flags defined by
+// an immediately preceding piece (such as `asm_word_cmp` / `asm_indexed_word_cmp`)
+// while leaving `Prog::blocks_read_own` satisfied.
+fn asm_flag_block(instructions: List<Instruction>) → Asm {
+    Asm::piece(canonical_block_bytes(instructions), block_length(instructions), block_length_is(instructions))
+}
+
+theorem Site::moves_word_cmp<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, cmp: WordCmp, at: asm_back(site.program, k) = At(before, name, asm_word_cmp(cmp)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(64)>(λ word =>
+        (read_gpr(cmp.base, s.gprs).toNat() + 8 <= Nat::pow(2, 47)) ∧
+        ((read_word(site.data, s.memory, read_gpr(cmp.base, s.gprs)) = Some(word)) ∧ post(word_cmp_after(cmp, word, s))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + word_cmp_bytes(cmp).len(), pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let after = word_cmp_after(cmp, found.witness, s);
+        let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitWordCmp(cmp),
+            ⟨site.item_fetched(fits, s, resident, k, before, name, asm_word_cmp(cmp), at, here),
+             Exists(found.witness, WordCmpStep(canonical := found.proof.left, present := found.proof.right.left, execution := refl))⟩);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+            ⟨site.rip_after(s, prog_len(before), word_cmp_bytes(cmp).len(), here), ⟨resident, found.proof.right.right⟩⟩⟩)
+    }
+}
+
+theorem Site::moves_indexed_word_cmp<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, cmp: IndexedWordCmp, at: asm_back(site.program, k) = At(before, name, asm_indexed_word_cmp(cmp)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(64)>(λ word =>
+        (indexed_cmp_address(cmp, s.gprs).toNat() + 8 <= Nat::pow(2, 47)) ∧
+        ((read_word(site.data, s.memory, indexed_cmp_address(cmp, s.gprs)) = Some(word)) ∧ post(indexed_word_cmp_after(cmp, word, s))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + 4, pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let after = indexed_word_cmp_after(cmp, found.witness, s);
+        let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitIndexedWordCmp(cmp),
+            ⟨site.item_fetched(fits, s, resident, k, before, name, asm_indexed_word_cmp(cmp), at, here),
+             Exists(found.witness, IndexedWordCmpStep(canonical := found.proof.left, present := found.proof.right.left, execution := refl))⟩);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+            ⟨site.rip_after(s, prog_len(before), 4, here), ⟨resident, found.proof.right.right⟩⟩⟩)
+    }
+}
+
+theorem Site::moves_flag_block<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, instructions: List<Instruction>,
+    at: asm_back(site.program, k) = At(before, name, asm_flag_block(instructions)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) →
+        block_reads(instructions, s.flags.defined) = True ∧ post(execute_block_normal(instructions, s))):
+    site.Moves(writes, prog_len(before), prog_len(before) + block_length(instructions), pre, post) {
+    λ s here resident holds => {
+        let got = step(s, holds);
+        let item = site.item_resident(fits, s.memory, resident, k, before, name, asm_flag_block(instructions), at);
+        let ran = block_steps(site.fetch, site.data, instructions, s,
+            j(sym(here), λ address _ => CodeResident(site.fetch, s.memory, canonical_block_bytes(instructions), address), item),
+            got.left);
+        let after = execute_block_normal(instructions, s);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, ran.left),
+            ⟨trans(ran.right.left, site.rip_after(s, prog_len(before), block_length(instructions), here)),
+             ⟨j(sym(ran.right.right), λ mem _ => site.Resident(mem), resident), got.right⟩⟩⟩)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // A constant table read in place
 

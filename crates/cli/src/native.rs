@@ -219,6 +219,10 @@ pub(crate) fn load_prefix_and_modules(
     let width = kernel_workers
         .or_else(heather_elab::kernel_workers_from_env)
         .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS);
+    let thm_width = heather_elab::theorem_workers_from_env()
+        .or(kernel_workers)
+        .or_else(heather_elab::kernel_workers_from_env)
+        .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS);
 
     let make_fresh = |d: Option<&NativeDaemonCtx<'_>>| -> Result<(Elaborator, SemanticSession), String> {
         let mut elab = match d {
@@ -226,6 +230,7 @@ pub(crate) fn load_prefix_and_modules(
             None => Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?,
         };
         elab.set_kernel_workers(width);
+        elab.set_theorem_workers(thm_width);
         elab.set_gate(Arc::clone(&gate));
         let mut session = SemanticSession::new(cache_dir.map(Path::to_path_buf)).with_freshness(freshness);
         if let Some(ctx) = d {
@@ -237,6 +242,7 @@ pub(crate) fn load_prefix_and_modules(
     let restore = |snap: &NativeWorldSnapshot| -> (Elaborator, SemanticSession) {
         let mut elab = snap.image.elaborator();
         elab.set_kernel_workers(width);
+        elab.set_theorem_workers(thm_width);
         elab.set_gate(Arc::clone(&gate));
         let mut session = SemanticSession::from_snapshot(
             &snap.session,
@@ -435,11 +441,16 @@ pub(crate) fn load_cyclic_modules(
     let width = kernel_workers
         .or_else(heather_elab::kernel_workers_from_env)
         .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS);
+    let thm_width = heather_elab::theorem_workers_from_env()
+        .or(kernel_workers)
+        .or_else(heather_elab::kernel_workers_from_env)
+        .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS);
     let mut elab = match daemon {
         Some(ctx) => ctx.prelude_image.elaborator(),
         None => Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?,
     };
     elab.set_kernel_workers(width);
+    elab.set_theorem_workers(thm_width);
     elab.set_gate(Arc::clone(&gate));
 
     check_cyclic_modules(elab, daemon, cache_dir, freshness, cyclic, stdlib_dir, err)
@@ -946,6 +957,12 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
     elab.set_kernel_workers(
         kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
     );
+    elab.set_theorem_workers(
+        heather_elab::theorem_workers_from_env()
+            .or(kernel_workers)
+            .or_else(heather_elab::kernel_workers_from_env)
+            .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+    );
     // Both halves of the cache, as `compile-x86` opens them, so what is
     // written here is what its replay finds and vouches for.
     let dir = cache.unwrap();
@@ -1409,6 +1426,12 @@ fn compile_in(
         let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
         elab.set_kernel_workers(
             kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+        );
+        elab.set_theorem_workers(
+            heather_elab::theorem_workers_from_env()
+                .or(kernel_workers)
+                .or_else(heather_elab::kernel_workers_from_env)
+                .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
         );
         elab.enable_item_timings();
         heather_elab::stats::live_table(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1932,7 +1955,16 @@ pub(crate) fn check_certificate_direct(
 ) -> Result<(), String> {
     let _scope = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Module, &module.name, "");
     elab.set_lint_profile(profile);
+    // Generated certificates are long sequences of small `fn` definitions and
+    // single-step `refl`/lemma theorems; Stage 3 parallel theorem elaboration
+    // (`theorem_workers > 1`) snapshots the full elaborator per wave and
+    // multiplies peak RSS ~5-7x without helping serial `fn` chains. Keep
+    // parallel kernel checking (`kernel_workers`) enabled while running
+    // certificate elaboration inline (`theorem_workers = 1`).
+    let prev_thm_workers = elab.theorem_workers();
+    elab.set_theorem_workers(1);
     let result = elab.elab_module_source(&module.name, &module.src);
+    elab.set_theorem_workers(prev_thm_workers);
     elab.take_omega_reports();
     elab.take_warnings();
     match result {

@@ -28,6 +28,8 @@
 // - Rounds: the views read are computed again over the program the last
 //   round's plan gives, and the edits found again at them, so what a fold
 //   or a forward left unread goes too (`routine_rounds`).
+import bitvec;
+import bitvec_resize;
 import bytes_level::{run, loop_run};
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
@@ -328,11 +330,15 @@ fn BackCopy() → Type { Nat → Nat → Bool }
 fn const_reusable(v: Nat) → Bool { !v.leb(4294967295) && v.leb(18446744071562067967) }
 
 fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, known: Known, back: BackCopy()) → Edit {
-    let recent = Known(known.facts.take(12), None);
+    let recent = Known(known.facts.take(12), None, [], []);
     match instr {
         Compute(node) => {
-            let cheap = match node {
+            let cheap: List<Edit> = match node {
                 Const(w, _, v) => match w.same(64) && const_reusable(v) {
+                    True => Cons(Drop, reuse_edits(recent, node)),
+                    False => [Drop],
+                },
+                ConstWord(w, _, word) => match w.same(64) && (!word.resize(32).sresize(64).eq_bit(word)) {
                     True => Cons(Drop, reuse_edits(recent, node)),
                     False => [Drop],
                 },
@@ -492,23 +498,26 @@ fn decide_order_below(k: Known, node: Node) → Option<Decision> {
 fn Known::decision(self k: Known, choices: Tables, condition: Nat) → Option<Decision> {
     match k.bit(condition) {
         Some(bit) => Some(Decision(bit, [])),
-        None => defining(k.facts, condition).and_then(λ node => {
-            let from_rules: Option<Decision> = match choices.rewriting_at(node) {
-                Nil => None,
-                Cons(m, rest) => match open_comparison(node, k.facts, choices) {
-                    True => None,
-                    False => {
-                        let b = infer_bounds(choices, k.facts);
-                        decided_among(Cons(m, rest), node, b.had).and_then(λ found => found.bit().map(λ bit =>
-                            Decision(bit, supporting_steps(b.reasons, found.needs, [Inference(found.place, found.numbers)]))))
+        None => match k.rel_decides(condition) {
+            Some(bit) => Some(Decision(bit, [])),
+            None => defining(k.facts, condition).and_then(λ node => {
+                let from_rules: Option<Decision> = match choices.rewriting_at(node) {
+                    Nil => None,
+                    Cons(m, rest) => match open_comparison(node, k.facts, choices) {
+                        True => None,
+                        False => {
+                            let b = infer_bounds(choices, k.facts);
+                            decided_among(Cons(m, rest), node, b.had).and_then(λ found => found.bit().map(λ bit =>
+                                Decision(bit, supporting_steps(b.reasons, found.needs, [Inference(found.place, found.numbers)]))))
+                        },
                     },
-                },
-            };
-            match from_rules {
-                Some(d) => Some(d),
-                None => decide_order_below(k, node),
-            }
-        }),
+                };
+                match from_rules {
+                    Some(d) => Some(d),
+                    None => decide_order_below(k, node),
+                }
+            }),
+        },
     }
 }
 

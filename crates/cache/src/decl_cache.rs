@@ -14,6 +14,7 @@
 //! - Per-module store (`mod-<hash>.hscc`): a directory and independent payloads
 //!   for [`DemandDeclProvider`], which decodes only requested source slices.
 
+mod edit_runs;
 mod exact_edit;
 mod module_records;
 use module_records::ModuleRecords;
@@ -469,7 +470,12 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
-        self.publish_exact(exact_key, outcome, elab, psi_index, None).map(|_| ())
+        let _store = stats::guard(Timer::DeclStore);
+        psi_index.sync(elab);
+        let Some(slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
+            return Ok(());
+        };
+        self.publish_exact(exact_key, outcome, &slots, None).map(|_| ())
     }
 
     /// Only a successfully published full bundle can anchor later edits.
@@ -477,19 +483,13 @@ impl DeclRecordCache {
         &self,
         key: SccCacheKey,
         outcome: &CyclicElabOutcome,
-        elab: &Elaborator,
-        psi_index: &mut PsiHashIndex,
+        dep_slots: &[Vec<DepSlot>],
         prior: Option<(&str, &ModuleRecords)>,
     ) -> std::io::Result<Option<exact_edit::Base>> {
-        let _store = stats::guard(Timer::DeclStore);
-        psi_index.sync(elab);
-        let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
-            return Ok(None);
-        };
         std::fs::create_dir_all(&self.dir)?;
         let path = self.exact_path(key);
         if let Some((target, store)) = prior
-            && let Some(bytes) = exact_edit::encode(self, key, target, store, outcome, &dep_slots)
+            && let Some(bytes) = exact_edit::encode(self, key, target, store, outcome, dep_slots)
         {
             write_atomic(&path, &bytes)?;
             return Ok(None);
@@ -500,7 +500,7 @@ impl DeclRecordCache {
             &outcome.reexport_aliases,
             &outcome.warnings,
             &outcome.records,
-            &dep_slots,
+            dep_slots,
             self.limits,
         ) else {
             return Ok(None);
@@ -535,24 +535,41 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
-        self.merge_module_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new(), None)
+        self.publish_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new(), None)
     }
 
-    fn merge_module_records(
+    fn publish_records(
         &self,
         outcome: &CyclicElabOutcome,
         replace_modules: &[&str],
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
         loaded: &BTreeMap<String, Option<ModuleRecords>>,
-        full: Option<exact_edit::Base>,
+        exact: Option<SccCacheKey>,
     ) -> std::io::Result<()> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
+
+        // Both stores describe the same live bindings. Borrow the slots for
+        // exact encoding, then move them into the per-module groups. A missing
+        // hash rules out a bundle but still permits individual valid records.
+        let mut prepared = Vec::new();
+        let mut full = None;
+        if let Some(key) = exact
+            && let Some(slots) = compute_dep_slots(&outcome.records, elab, psi_index)
+        {
+            let prior = match replace_modules {
+                [target] => loaded.get(*target).and_then(Option::as_ref).map(|store| (*target, store)),
+                _ => None,
+            };
+            full = self.publish_exact(key, outcome, &slots, prior).ok().flatten();
+            prepared = slots;
+        }
+        let mut prepared = prepared.into_iter();
         let cur_sem = SemanticsIdentity::current();
         let mut by_mod: BTreeMap<&str, Vec<(&DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
         for rec in &outcome.records {
-            let Some(slots) = compute_dep_slots_one(rec, elab, psi_index) else {
+            let Some(slots) = prepared.next().or_else(|| compute_dep_slots_one(rec, elab, psi_index)) else {
                 continue;
             };
             // An unchanged upstream record is already on disk. If anything
@@ -718,7 +735,7 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         elab: &Elaborator,
         module: &str,
         source_slice: &str,
-    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
         stats::count(Counter::DeclLookups);
         let _validate = stats::guard(Timer::DeclValidate);
         if let Some(names) = self.skip_names.get(module)
@@ -728,7 +745,9 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         }
         let &(b_idx, rec_idx) = self.index.get(&(module, source_slice))?;
         let bundle = self.bundles[b_idx];
-        validate_record(elab, self.psi_index, &bundle.records[rec_idx], &bundle.dep_slots[rec_idx])
+        let rec = &bundle.records[rec_idx];
+        let dep_map = validate_record(elab, self.psi_index, rec, &bundle.dep_slots[rec_idx])?;
+        Some((rec, dep_map))
     }
 }
 
@@ -775,15 +794,8 @@ impl<'a> DemandDeclProvider<'a> {
         replace_modules: &[&str],
         exact: Option<SccCacheKey>,
     ) {
-        let prior = match replace_modules {
-            [target] => self.loaded.get(*target).and_then(Option::as_ref).map(|store| (*target, store)),
-            _ => None,
-        };
-        let full = exact.and_then(|key| {
-            self.cache.publish_exact(key, outcome, elab, &mut self.psi_index, prior).ok().flatten()
-        });
-        let _ = self.cache.merge_module_records(
-            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, full,
+        let _ = self.cache.publish_records(
+            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, exact,
         );
     }
 }
@@ -794,7 +806,7 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         elab: &Elaborator,
         module: &str,
         source_slice: &str,
-    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
         stats::count(Counter::DeclLookups);
         if self.skip_modules.contains(&module)
             || self.skip_names.and_then(|skip| skip.get(module))
@@ -822,7 +834,7 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         if elab.item_static_fingerprint(module, source_slice) != rec.static_fingerprint {
             return None;
         }
-        Some((rec.clone(), dep_map))
+        Some((rec, dep_map))
     }
 }
 
@@ -831,7 +843,7 @@ fn validate_record(
     psi_index: &mut PsiHashIndex,
     rec: &DeclRecord,
     deps: &[DepSlot],
-) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+) -> Option<BTreeMap<usize, usize>> {
     // Shadowing declarations and ambient registry additions invalidate replay.
     if elab.item_static_fingerprint(&rec.module, &rec.source) != rec.static_fingerprint {
         return None;
@@ -841,7 +853,7 @@ fn validate_record(
     for slot in deps {
         dep_map.insert(slot.old_abs, psi_index.find_counterpart(slot)?);
     }
-    Some((rec.clone(), dep_map))
+    Some(dep_map)
 }
 
 fn compute_dep_slots_one(

@@ -434,6 +434,14 @@ theorem lit_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     post_of_some(tys, strs, sg, s, s.push(CVar(SWord(w), KPlain)), Nil, nx, hv, step_push_plain(tys, strs, sg, s, ok, SWord(w)))
 }
 
+theorem word_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, sg: Sig,
+    s: CSt, ok: StaticOk(tys, strs, sg, s), w: Width, word: BitVec(64), nx: checker::Next,
+    hv: body::WordLit(w, word).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    Post(tys, strs, sg, s, nx.st)
+{
+    post_of_some(tys, strs, sg, s, s.push(CVar(SWord(w), KPlain)), Nil, nx, hv, step_push_plain(tys, strs, sg, s, ok, SWord(w)))
+}
+
 theorem read_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, sg: Sig,
     s: CSt, ok: StaticOk(tys, strs, sg, s), p: Place, nx: checker::Next,
     hv: (Read(p)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
@@ -3030,5 +3038,6 @@ theorem stmt_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
         Death(p) => λ _ _ h => death_static(tys, strs, sigs, prim, mo, sg, s, ok, p, nx, h),
         Sys(op) => λ _ _ h => post_at(tys, strs, sg, s, s.push(CVar(SWord(WBits(64)), KPlain)), nx, sym(SysOp::verdict_st(op, tys, strs, sigs, prim, mo, s, nx, h)),
             step_push_plain(tys, strs, sg, s, ok, SWord(WBits(64)))),
+        WordLit(w, word) => λ _ _ h => word_static(tys, strs, sigs, prim, mo, sg, s, ok, w, word, nx, h),
     }(cok, wb, hv)
 }

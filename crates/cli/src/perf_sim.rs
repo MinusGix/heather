@@ -45,6 +45,7 @@ pub(crate) struct FullProfile {
     pub(crate) psf_entries: usize,
     pub(crate) stlf_psf_lat: u64,
     pub(crate) stlf_4k_alias_lat: u64,
+    pub(crate) split_access_lat: u64,
     pub(crate) prefetch_threshold: u8,
     pub(crate) prefetch_depth: usize,
     pub(crate) macro_fusion: bool,
@@ -75,6 +76,7 @@ impl FullProfile {
         let l1_mshrs = if is_skylake { 12 } else if is_intel_big { 16 } else { 22 };
         let psf_entries = if is_skylake { 0 } else { 16 };
         let store_queue_size = if is_skylake { 42 } else if is_intel_big { 72 } else { 64 };
+        let split_access_lat = if lower == "unit" { 1 } else if is_skylake { 4 } else { 3 };
 
         Self {
             core,
@@ -93,6 +95,7 @@ impl FullProfile {
             psf_entries,
             stlf_psf_lat: 4,
             stlf_4k_alias_lat: 14,
+            split_access_lat,
             prefetch_threshold: 2,
             prefetch_depth: 4,
             macro_fusion: true,
@@ -149,6 +152,7 @@ impl FullProfile {
                 "psf_entries" => if let Some(n) = parse_u64() { self.psf_entries = n as usize; },
                 "stlf_psf_lat" => if let Some(n) = parse_u64() { self.stlf_psf_lat = n; },
                 "stlf_4k_alias_lat" => if let Some(n) = parse_u64() { self.stlf_4k_alias_lat = n; },
+                "split_access_lat" => if let Some(n) = parse_u64() { self.split_access_lat = n; },
                 "prefetch_threshold" => if let Some(n) = parse_u64() { self.prefetch_threshold = (n as u8).max(1); },
                 "prefetch_depth" => if let Some(n) = parse_u64() { self.prefetch_depth = n as usize; },
                 "macro_fusion" => if val == "true" { self.macro_fusion = true; } else if val == "false" { self.macro_fusion = false; },
@@ -212,6 +216,7 @@ r#"{{
   "psf_entries": {},
   "stlf_psf_lat": {},
   "stlf_4k_alias_lat": {},
+  "split_access_lat": {},
   "prefetch_threshold": {},
   "prefetch_depth": {},
   "macro_fusion": {},
@@ -228,7 +233,7 @@ r#"{{
             self.l1_sets, self.l1_ways, self.l2_sets, self.l2_ways, self.l3_sets, self.l3_ways,
             self.l1_mshrs, self.dtlb_l1_entries, self.dtlb_l2_entries, self.dtlb_l2_lat, self.dtlb_miss_lat,
             self.store_queue_size, self.psf_entries, self.stlf_psf_lat, self.stlf_4k_alias_lat,
-            self.prefetch_threshold, self.prefetch_depth, self.macro_fusion, self.bp_gshare_bits
+            self.split_access_lat, self.prefetch_threshold, self.prefetch_depth, self.macro_fusion, self.bp_gshare_bits
         )
     }
 }
@@ -1313,7 +1318,10 @@ pub(crate) struct SimStats {
     pub(crate) instructions: u64,
     pub(crate) uops: u64,
     pub(crate) l1_accesses: u64,
-    pub(crate) l1_misses: u64,
+    pub(crate) l1d_demand_misses: u64,
+    pub(crate) l1d_prefetch_fills: u64,
+    pub(crate) l1d_total_fills: u64,
+    pub(crate) line_splits: u64,
     pub(crate) l2_misses: u64,
     pub(crate) l3_misses: u64,
     pub(crate) dtlb_misses: u64,
@@ -1334,6 +1342,18 @@ pub(crate) struct SimStats {
 }
 
 impl SimStats {
+    #[inline(always)]
+    fn record_l1d_demand_miss(&mut self) {
+        self.l1d_demand_misses += 1;
+        self.l1d_total_fills = self.l1d_demand_misses + self.l1d_prefetch_fills;
+    }
+
+    #[inline(always)]
+    fn record_l1d_prefetch_fill(&mut self) {
+        self.l1d_prefetch_fills += 1;
+        self.l1d_total_fills = self.l1d_demand_misses + self.l1d_prefetch_fills;
+    }
+
     fn avg_mlp(&self) -> f64 {
         if self.mshr_samples == 0 { 0.0 }
         else { self.mshr_occupancy_sum as f64 / self.mshr_samples as f64 }
@@ -1582,23 +1602,123 @@ impl OoOMachine {
         self.l1.insert(line, ready, true);
         self.mshrs.push(MshrEntry { line, ready_cyc: ready });
         self.stats.prefetches_issued += 1;
+        if is_sw {
+            self.stats.record_l1d_prefetch_fill();
+        }
+    }
+
+    #[inline(always)]
+    fn lookup_tlb(&mut self, page: u64) -> u64 {
+        if self.tlb_l1.access(page) {
+            0
+        } else if self.tlb_l2.access(page) {
+            self.prof.dtlb_l2_lat
+        } else {
+            self.stats.dtlb_misses += 1;
+            self.prof.dtlb_miss_lat
+        }
+    }
+
+    fn lookup_l1_demand(
+        &mut self,
+        line: u64,
+        issue: &mut u64,
+        agu_extra: u64,
+        alias_pen: u64,
+        tlb_pen: u64,
+    ) -> (u64, bool, bool) {
+        self.mshrs.retain(|m| m.ready_cyc > *issue);
+        if let Some(m) = self.mshrs.iter().find(|m| m.line == line) {
+            // Coalesce with in-flight MSHR (or in-flight prefetch)
+            let ready_cyc = m.ready_cyc;
+            if let Some((_, true)) = self.l1.lookup(line) {
+                self.stats.prefetches_useful += 1;
+            }
+            let done = ready_cyc.max(*issue + self.prof.core.load_l1_lat + agu_extra) + alias_pen + tlb_pen;
+            return (done, false, false);
+        }
+        if let Some((valid_from, was_pref)) = self.l1.lookup(line) {
+            if was_pref { self.stats.prefetches_useful += 1; }
+            let done = valid_from.max(*issue + self.prof.core.load_l1_lat + agu_extra) + alias_pen + tlb_pen;
+            return (done, false, false);
+        }
+        self.stats.record_l1d_demand_miss();
+        // MSHR capacity backpressure
+        while self.mshrs.len() >= self.prof.l1_mshrs {
+            let earliest = self.mshrs.iter().map(|m| m.ready_cyc).min().unwrap_or(*issue + 1);
+            if earliest > *issue {
+                self.stats.stall_mshr_full += earliest - *issue;
+                *issue = earliest;
+            }
+            self.mshrs.retain(|m| m.ready_cyc > *issue);
+        }
+        let mut l3_miss = false;
+        let lat = if self.l2.lookup(line).is_some() {
+            self.prof.core.load_l2_lat
+        } else {
+            self.stats.l2_misses += 1;
+            if self.l3.lookup(line).is_some() {
+                self.l2.insert(line, *issue + self.prof.core.load_l3_lat, false);
+                self.prof.core.load_l3_lat
+            } else {
+                l3_miss = true;
+                self.stats.l3_misses += 1;
+                self.l3.insert(line, *issue + self.prof.core.dram_lat, false);
+                self.l2.insert(line, *issue + self.prof.core.dram_lat, false);
+                self.prof.core.dram_lat
+            }
+        };
+        let fill_done = *issue + lat + agu_extra + alias_pen + tlb_pen;
+        self.l1.insert(line, fill_done, false);
+        self.mshrs.push(MshrEntry { line, ready_cyc: fill_done });
+        self.stats.mshr_occupancy_sum += self.mshrs.len() as u64;
+        self.stats.mshr_samples += 1;
+        (fill_done, true, l3_miss)
+    }
+
+    fn write_allocate_line(&mut self, line: u64, start: u64) {
+        if self.l1.lookup(line).is_none() {
+            let lat = if self.l2.lookup(line).is_some() {
+                self.prof.core.load_l2_lat
+            } else if self.l3.lookup(line).is_some() {
+                self.l2.insert(line, start + self.prof.core.load_l3_lat, false);
+                self.prof.core.load_l3_lat
+            } else {
+                self.l3.insert(line, start + self.prof.core.dram_lat, false);
+                self.l2.insert(line, start + self.prof.core.dram_lat, false);
+                self.prof.core.dram_lat
+            };
+            self.l1.insert(line, start + lat, false);
+        }
     }
 
     fn step_load(&mut self, pc: usize, addr: u64, size: u8, addr_ready: u64, dispatch: u64, complex_agu: bool) -> (u64, bool, bool) {
         self.stats.l1_accesses += 1;
         let agu_extra = if complex_agu { 1 } else { 0 };
+        let is_split = size > 1 && ((addr & 63) + (size as u64) > 64);
+        if is_split {
+            self.stats.line_splits += 1;
+        }
 
         // 1. Check Store Queue for STLF / PSF / 4K aliasing
         let mut sq_match: Option<StoreEntry> = None;
+        let mut sq_overlap_ready: u64 = 0;
         let mut alias_4k = false;
         let sq_len = self.sq.len();
+        let load_end = addr.saturating_add(size as u64);
         for back in 1..=sq_len {
             let idx = (self.sq_head + sq_len - back) % sq_len;
             let st = self.sq[idx];
             if st.pc == usize::MAX || st.retire_cyc <= dispatch { continue; }
-            if st.addr == addr && st.size >= size {
+            if !is_split && st.addr == addr && st.size >= size {
                 sq_match = Some(st);
                 break;
+            }
+            if is_split {
+                let st_end = st.addr.saturating_add(st.size as u64);
+                if st.addr < load_end && addr < st_end {
+                    sq_overlap_ready = sq_overlap_ready.max(st.data_ready);
+                }
             }
             if (st.addr & 0xFFF) == (addr & 0xFFF) && st.addr != addr {
                 alias_4k = true;
@@ -1626,74 +1746,31 @@ impl OoOMachine {
         }
 
         // 2. Reserve Load AGU pipe
-        let mut issue = Self::reserve_pipe(&mut self.load_pipes, addr_ready, &mut self.stats.stall_port_pressure);
+        let effective_ready = addr_ready.max(sq_overlap_ready);
+        let mut issue = Self::reserve_pipe(&mut self.load_pipes, effective_ready, &mut self.stats.stall_port_pressure);
         let alias_pen = if alias_4k {
             self.stats.stlf_4k_aliases += 1;
             self.prof.stlf_4k_alias_lat
         } else { 0 };
 
         // 3. Two-level dTLB lookup (L1 dTLB hit = 0c, L2 dTLB hit = +dtlb_l2_lat, page walk = +dtlb_miss_lat)
-        let page = addr >> 12;
-        let tlb_pen = if self.tlb_l1.access(page) {
-            0
-        } else if self.tlb_l2.access(page) {
-            self.prof.dtlb_l2_lat
+        let page1 = addr >> 12;
+        let tlb_pen1 = self.lookup_tlb(page1);
+
+        // 4-5. Cache hierarchy (MSHR coalescing -> L1D -> L2 -> L3 -> DRAM), including 64B line splits
+        let line1 = addr >> 6;
+        let (done1, m1a, m3a) = self.lookup_l1_demand(line1, &mut issue, agu_extra, alias_pen, tlb_pen1);
+        let (done, l1_miss, l3_miss) = if is_split {
+            self.stats.l1_accesses += 1;
+            let last_addr = addr.saturating_add((size as u64).saturating_sub(1));
+            let line2 = last_addr >> 6;
+            let page2 = last_addr >> 12;
+            let tlb_pen2 = if page2 != page1 { self.lookup_tlb(page2) } else { 0 };
+            let mut issue2 = Self::reserve_pipe(&mut self.load_pipes, issue, &mut self.stats.stall_port_pressure);
+            let (done2, m1b, m3b) = self.lookup_l1_demand(line2, &mut issue2, agu_extra, 0, tlb_pen2);
+            (done1.max(done2) + self.prof.split_access_lat, m1a || m1b, m3a || m3b)
         } else {
-            self.stats.dtlb_misses += 1;
-            self.prof.dtlb_miss_lat
-        };
-
-        // 4. Reclaim completed MSHRs
-        self.mshrs.retain(|m| m.ready_cyc > issue);
-
-        // 5. Cache hierarchy (MSHR coalescing -> L1D -> L2 -> L3 -> DRAM)
-        let line = addr >> 6;
-        let mut l1_miss = false;
-        let mut l3_miss = false;
-
-        let done = if let Some(m) = self.mshrs.iter().find(|m| m.line == line) {
-            // Coalesce with in-flight MSHR (or in-flight prefetch)
-            let ready_cyc = m.ready_cyc;
-            if let Some((_, true)) = self.l1.lookup(line) {
-                self.stats.prefetches_useful += 1;
-            }
-            ready_cyc.max(issue + self.prof.core.load_l1_lat + agu_extra) + alias_pen + tlb_pen
-        } else if let Some((valid_from, was_pref)) = self.l1.lookup(line) {
-            if was_pref { self.stats.prefetches_useful += 1; }
-            valid_from.max(issue + self.prof.core.load_l1_lat + agu_extra) + alias_pen + tlb_pen
-        } else {
-            l1_miss = true;
-            self.stats.l1_misses += 1;
-            // MSHR capacity backpressure
-            while self.mshrs.len() >= self.prof.l1_mshrs {
-                let earliest = self.mshrs.iter().map(|m| m.ready_cyc).min().unwrap_or(issue + 1);
-                if earliest > issue {
-                    self.stats.stall_mshr_full += earliest - issue;
-                    issue = earliest;
-                }
-                self.mshrs.retain(|m| m.ready_cyc > issue);
-            }
-            let lat = if self.l2.lookup(line).is_some() {
-                self.prof.core.load_l2_lat
-            } else {
-                self.stats.l2_misses += 1;
-                if self.l3.lookup(line).is_some() {
-                    self.l2.insert(line, issue + self.prof.core.load_l3_lat, false);
-                    self.prof.core.load_l3_lat
-                } else {
-                    l3_miss = true;
-                    self.stats.l3_misses += 1;
-                    self.l3.insert(line, issue + self.prof.core.dram_lat, false);
-                    self.l2.insert(line, issue + self.prof.core.dram_lat, false);
-                    self.prof.core.dram_lat
-                }
-            };
-            let fill_done = issue + lat + agu_extra + alias_pen + tlb_pen;
-            self.l1.insert(line, fill_done, false);
-            self.mshrs.push(MshrEntry { line, ready_cyc: fill_done });
-            self.stats.mshr_occupancy_sum += self.mshrs.len() as u64;
-            self.stats.mshr_samples += 1;
-            fill_done
+            (done1, m1a, m3a)
         };
 
         // 6. Hardware stride prefetcher (PC-indexed)
@@ -1729,25 +1806,25 @@ impl OoOMachine {
     }
 
     fn step_store(&mut self, pc: usize, addr: u64, size: u8, addr_ready: u64, data_ready: u64, dispatch: u64) -> u64 {
+        let is_split = size > 1 && ((addr & 63) + (size as u64) > 64);
         let sq_len = self.sq.len();
         let oldest = self.sq[self.sq_head].retire_cyc;
         let ready = addr_ready.max(data_ready).max(dispatch).max(oldest);
         let start = Self::reserve_pipe(&mut self.store_pipes, ready, &mut self.stats.stall_port_pressure);
-        let done = start + self.prof.core.store_lat;
-        // Write-allocate line in L1/L2/L3 asynchronously
-        let line = addr >> 6;
-        if self.l1.lookup(line).is_none() {
-            let lat = if self.l2.lookup(line).is_some() {
-                self.prof.core.load_l2_lat
-            } else if self.l3.lookup(line).is_some() {
-                self.l2.insert(line, start + self.prof.core.load_l3_lat, false);
-                self.prof.core.load_l3_lat
-            } else {
-                self.l3.insert(line, start + self.prof.core.dram_lat, false);
-                self.l2.insert(line, start + self.prof.core.dram_lat, false);
-                self.prof.core.dram_lat
-            };
-            self.l1.insert(line, start + lat, false);
+        let split_pen = if is_split {
+            self.stats.line_splits += 1;
+            let _ = Self::reserve_pipe(&mut self.store_pipes, start, &mut self.stats.stall_port_pressure);
+            self.prof.split_access_lat
+        } else {
+            0
+        };
+        let done = start + self.prof.core.store_lat + split_pen;
+        // Write-allocate line(s) in L1/L2/L3 asynchronously
+        let line1 = addr >> 6;
+        self.write_allocate_line(line1, start);
+        if is_split {
+            let line2 = addr.saturating_add((size as u64).saturating_sub(1)) >> 6;
+            self.write_allocate_line(line2, start);
         }
         let retire = self.last_retire.max(done);
         self.sq[self.sq_head] = StoreEntry { pc, addr, size, data_ready: done, retire_cyc: retire };
@@ -3849,7 +3926,7 @@ fn fit_profile_residuals(
                 extra += 0.25 * ((pred_bm - hw.brmiss_per_call) / hw.brmiss_per_call).abs();
             }
             if hw.l1d_miss_per_call > 0.5 {
-                let pred_l1 = sim.stats.l1_misses as f64 / calls;
+                let pred_l1 = sim.stats.l1d_total_fills as f64 / calls;
                 extra += 0.25 * ((pred_l1 - hw.l1d_miss_per_call) / hw.l1d_miss_per_call).abs();
             }
             sum_err += cyc_err + extra;
@@ -3928,7 +4005,9 @@ fn render_sim_report(
     let ins = s.instructions as f64 / q;
     let ipc = if s.cycles > 0 { s.instructions as f64 / s.cycles as f64 } else { 0.0 };
     let brm = s.branch_misses as f64 / q;
-    let l1m = s.l1_misses as f64 / q;
+    let l1_dem = s.l1d_demand_misses as f64 / q;
+    let l1_pf = s.l1d_prefetch_fills as f64 / q;
+    let l1_tot = s.l1d_total_fills as f64 / q;
     let l2m = s.l2_misses as f64 / q;
     let l3m = s.l3_misses as f64 / q;
     let dtlbm = s.dtlb_misses as f64 / q;
@@ -3963,13 +4042,16 @@ fn render_sim_report(
     };
     let _ = writeln!(
         out,
-        "  {}L1_acc={:.1}  {}  {}  {}  {}  pref={}/{} useful",
+        "  {}L1_acc={:.1}  {}  {}  {}  {}  {}  {}  splits={}  pref={}/{} useful",
         color::dim("cache/mem:    ", use_color),
         s.l1_accesses as f64 / q,
-        fmt_miss("L1_miss", l1m),
+        fmt_miss("L1_dem", l1_dem),
+        fmt_miss("L1_swpf", l1_pf),
+        fmt_miss("L1_fill", l1_tot),
         fmt_miss("L2_miss", l2m),
         fmt_miss("L3_miss", l3m),
         fmt_miss("dTLB_miss", dtlbm),
+        s.line_splits,
         s.prefetches_useful,
         s.prefetches_issued,
     );
@@ -4063,11 +4145,19 @@ fn render_sim_report(
             let _ = writeln!(
                 out,
                 "    {} {:>10.2} {:>10.2} {} {}",
-                color::cyan(&format!("{:<16}", "L1D_miss/call"), use_color),
-                l1m,
+                color::cyan(&format!("{:<16}", "L1D_fill/call"), use_color),
+                l1_tot,
                 hw.l1d_miss_per_call,
                 color::dim(&format!("{:>10}", "-"), use_color),
-                color::pct_err_cell(l1m, hw.l1d_miss_per_call, 9, use_color),
+                color::pct_err_cell(l1_tot, hw.l1d_miss_per_call, 9, use_color),
+            );
+            let _ = writeln!(
+                out,
+                "      {}",
+                color::dim(
+                    &format!("(demand={l1_dem:.2}/call, sw_prefetch={l1_pf:.2}/call)"),
+                    use_color,
+                ),
             );
         }
         if hw.llc_miss_per_call >= 0.0 {
@@ -4220,7 +4310,15 @@ fn print_json(
         println!("      \"sim\": {{");
         println!("        \"cycles_per_call\": {:.3},", s.cycles as f64 / q);
         println!("        \"insns_per_call\": {:.3},", s.instructions as f64 / q);
-        println!("        \"l1_misses_per_call\": {:.3},", s.l1_misses as f64 / q);
+        println!("        \"l1_misses_per_call\": {:.3},", s.l1d_demand_misses as f64 / q);
+        println!("        \"l1d_demand_misses\": {},", s.l1d_demand_misses);
+        println!("        \"l1d_prefetch_fills\": {},", s.l1d_prefetch_fills);
+        println!("        \"l1d_total_fills\": {},", s.l1d_total_fills);
+        println!("        \"l1d_demand_misses_per_call\": {:.3},", s.l1d_demand_misses as f64 / q);
+        println!("        \"l1d_prefetch_fills_per_call\": {:.3},", s.l1d_prefetch_fills as f64 / q);
+        println!("        \"l1d_total_fills_per_call\": {:.3},", s.l1d_total_fills as f64 / q);
+        println!("        \"line_splits\": {},", s.line_splits);
+        println!("        \"line_splits_per_call\": {:.3},", s.line_splits as f64 / q);
         println!("        \"l2_misses_per_call\": {:.3},", s.l2_misses as f64 / q);
         println!("        \"l3_misses_per_call\": {:.3},", s.l3_misses as f64 / q);
         println!("        \"dtlb_misses_per_call\": {:.3},", s.dtlb_misses as f64 / q);
@@ -4655,5 +4753,122 @@ mod tests {
             }
             assert_eq!(got, Some(want), "key {key} lookup mismatch");
         }
+    }
+
+    #[test]
+    fn prefetch_vs_demand_l1d_accounting_and_validate_report() {
+        let prof = FullProfile::from_core(CoreProfile::zen3());
+        let mut ooo = super::OoOMachine::new(prof.clone());
+        let line_a: u64 = 0x1000;
+        let line_b: u64 = 0x1002;
+        // Put both lines in L2 (not L1) so fills come from L2.
+        ooo.l2.insert(line_a, 0, false);
+        ooo.l2.insert(line_b, 0, false);
+
+        // Software prefetch fills line_a without counting as a demand L1D miss.
+        ooo.issue_prefetch(line_a, 0, true);
+        assert_eq!(ooo.stats.l1d_demand_misses, 0);
+        assert_eq!(ooo.stats.l1d_prefetch_fills, 1);
+        assert_eq!(ooo.stats.l1d_total_fills, 1);
+
+        // Hardware stride prefetch does NOT increment software-prefetch L1D fill count.
+        let line_hw: u64 = 0x1004;
+        ooo.l2.insert(line_hw, 0, false);
+        ooo.issue_prefetch(line_hw, 0, false);
+        assert_eq!(ooo.stats.l1d_prefetch_fills, 1);
+        assert_eq!(ooo.stats.prefetches_issued, 2);
+
+        // Subsequent demand load to line_a hits the software-prefetched line.
+        let (_done_a, miss_a, _) = ooo.step_load(0x10, line_a << 6, 8, 20, 20, false);
+        assert!(!miss_a);
+        assert_eq!(ooo.stats.l1d_demand_misses, 0);
+        assert_eq!(ooo.stats.prefetches_useful, 1);
+
+        // Demand load to unprefetched line_b incurs 1 demand miss -> total fills = 2.
+        let (_done_b, miss_b, _) = ooo.step_load(0x20, line_b << 6, 8, 30, 30, false);
+        assert!(miss_b);
+        assert_eq!(ooo.stats.l1d_demand_misses, 1);
+        assert_eq!(ooo.stats.l1d_prefetch_fills, 1);
+        assert_eq!(ooo.stats.l1d_total_fills, 2);
+
+        // Verify human report surfaces demand, sw_prefetch, and total fills in hw-validate.
+        ooo.stats.calls = 1;
+        ooo.stats.cycles = 50;
+        ooo.stats.instructions = 20;
+        let sim = SimOutcome {
+            symbol: "pref_probe".into(),
+            workload: "test".into(),
+            checksum: 1,
+            stats: ooo.stats,
+        };
+        let hw = HwCounters {
+            cycles_per_call: 50.0,
+            insns_per_call: 20.0,
+            branches_per_call: 0.0,
+            brmiss_per_call: 0.0,
+            l1d_miss_per_call: 2.0,
+            llc_miss_per_call: 0.0,
+            checksum: 1,
+            counter_ok: true,
+            ..Default::default()
+        };
+        let rep = render_sim_report(&sim, Some(&hw), &prof, false, false);
+        assert!(rep.contains("L1_dem=1.00"), "{rep}");
+        assert!(rep.contains("L1_swpf=1.00"), "{rep}");
+        assert!(rep.contains("L1_fill=2.00"), "{rep}");
+        assert!(rep.contains("L1D_fill/call"), "{rep}");
+        assert!(rep.contains("(demand=1.00/call, sw_prefetch=1.00/call)"), "{rep}");
+    }
+
+    #[test]
+    fn split_load_and_store_64b_boundary_modeling() {
+        let base_prof = FullProfile::from_core(CoreProfile::zen3());
+        assert_eq!(base_prof.split_access_lat, 3);
+        let custom_prof = base_prof.clone().apply_extra_json(r#"{"split_access_lat": 7}"#);
+        assert_eq!(custom_prof.split_access_lat, 7);
+        assert!(custom_prof.to_json().contains("\"split_access_lat\": 7"));
+
+        // 1. Aligned vs split L1-resident loads (Zen 3 split_access_lat = 3).
+        let mut ooo = super::OoOMachine::new(base_prof.clone());
+        let addr_base: u64 = 0x10_0000;
+        ooo.warm_buffer(addr_base, 128);
+        // Offset 56 + width 8 = 64 -> still inside line 0 (NOT split).
+        let (done_aligned, m_al, _) = ooo.step_load(0x10, addr_base + 56, 8, 10, 10, false);
+        assert!(!m_al);
+        assert_eq!(ooo.stats.line_splits, 0);
+        assert_eq!(done_aligned, 10 + base_prof.core.load_l1_lat);
+
+        // Offset 60 + width 8 = 68 > 64 -> crosses into line 1 (SPLIT).
+        let (done_split, m_sp, _) = ooo.step_load(0x20, addr_base + 60, 8, 30, 30, false);
+        assert!(!m_sp);
+        assert_eq!(ooo.stats.line_splits, 1);
+        assert_eq!(ooo.stats.l1d_demand_misses, 0);
+        assert_eq!(done_split, 30 + base_prof.core.load_l1_lat + base_prof.split_access_lat);
+
+        // 2. Split load where line 0 hits L1 but line 1 misses L1 -> L2:
+        //    must charge 1 demand L1D miss and full L2 + split_access_lat latency!
+        let mut ooo2 = super::OoOMachine::new(base_prof.clone());
+        let a2: u64 = 0x20_0000;
+        let line0 = a2 >> 6;
+        let line1 = line0 + 1;
+        ooo2.tlb_l1.access(a2 >> 12);
+        ooo2.l1.insert(line0, 0, false);
+        ooo2.l2.insert(line1, 0, false);
+        let (done_miss2, m_sp2, _) = ooo2.step_load(0x30, a2 + 60, 8, 10, 10, false);
+        assert!(m_sp2);
+        assert_eq!(ooo2.stats.line_splits, 1);
+        assert_eq!(ooo2.stats.l1d_demand_misses, 1);
+        assert_eq!(ooo2.stats.l1d_total_fills, 1);
+        assert_eq!(done_miss2, 10 + base_prof.core.load_l2_lat + base_prof.split_access_lat);
+        assert!(ooo2.l1.contains(line1), "second cache line should be filled into L1");
+
+        // 3. Split store charges split_access_lat, increments line_splits, and allocates both lines.
+        let mut ooo3 = super::OoOMachine::new(base_prof.clone());
+        let a3: u64 = 0x30_0000;
+        let st_done = ooo3.step_store(0x40, a3 + 60, 8, 10, 10, 10);
+        assert_eq!(ooo3.stats.line_splits, 1);
+        assert_eq!(st_done, 10 + base_prof.core.store_lat + base_prof.split_access_lat);
+        assert!(ooo3.l1.contains(a3 >> 6));
+        assert!(ooo3.l1.contains((a3 >> 6) + 1));
     }
 }

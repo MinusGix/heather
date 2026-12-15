@@ -80,8 +80,8 @@ fn k0_5_bss_phdr() → List<BitVec(8)> {
         // p_filesz = 0 (zero-filled BSS)
         elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
         elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_memsz = 0x20000000 (512 MiB demand-paged zero BSS)
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x20),
+        // p_memsz = 0x80000000 (2 GiB demand-paged zero BSS)
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x80),
         elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
         // p_align = 0x1000 (4096)
         elf_byte(0x00), elf_byte(0x10), elf_byte(0x00), elf_byte(0x00),
@@ -136,21 +136,21 @@ fn elf_p12() → Nat { Nat::pow(2, 12) }
 fn elf_p20() → Nat { Nat::pow(2, 20) }
 fn elf_hdr() → Nat { 5 * elf_p20() }
 fn elf_arena() → Nat { 5 * elf_p20() + 40 }
-fn elf_stdin() → Nat { 432 * elf_p20() }
-fn elf_stdin_cap() → Nat { 64 * elf_p20() }
-fn elf_ctx() → Nat { 496 * elf_p20() }
-fn elf_summary() → Nat { 496 * elf_p20() + 256 }
-fn elf_meta() → Nat { 496 * elf_p20() + 384 }
-fn elf_lctx() → Nat { 496 * elf_p20() + elf_p12() }
-fn elf_decl_bodies() → Nat { 496 * elf_p20() + 32 * elf_p12() }
-fn elf_decl_tys() → Nat { 496 * elf_p20() + 160 * elf_p12() }
-fn elf_decls_in() → Nat { 496 * elf_p20() + 288 * elf_p12() }
-fn elf_visited() → Nat { 499 * elf_p20() }
-fn elf_work() → Nat { 506 * elf_p20() }
-fn elf_arena_cap() → Nat { (69 * 100) * 1000 }
+fn elf_stdin() → Nat { 1280 * elf_p20() }
+fn elf_stdin_cap() → Nat { 128 * elf_p20() }
+fn elf_ctx() → Nat { 1408 * elf_p20() }
+fn elf_summary() → Nat { 1408 * elf_p20() + 256 }
+fn elf_meta() → Nat { 1408 * elf_p20() + 384 }
+fn elf_lctx() → Nat { 1408 * elf_p20() + elf_p12() }
+fn elf_decl_bodies() → Nat { 1408 * elf_p20() + 32 * elf_p12() }
+fn elf_decl_tys() → Nat { 1408 * elf_p20() + 160 * elf_p12() }
+fn elf_decls_in() → Nat { 1408 * elf_p20() + 288 * elf_p12() }
+fn elf_visited() → Nat { 1411 * elf_p20() }
+fn elf_work() → Nat { 1572 * elf_p20() }
+fn elf_arena_cap() → Nat { (200 * 100) * 1000 }
 fn elf_decl_cap() → Nat { 16 * elf_p12() }
 fn elf_work_cap() → Nat { 1400 * 1000 }
-fn elf_fuel() → Nat { (20 * 1000) * 1000 }
+fn elf_fuel() → Nat { (200 * 1000) * 1000 }
 
 fn store_imm64_at(p: Prog, addr, val: Nat) → Prog {
     let p1 = then(p, Block([MovRI(R8, BitVec::ofNat(addr)), MovRI(R9, BitVec::ofNat(val))]));

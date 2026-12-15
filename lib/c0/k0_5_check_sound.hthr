@@ -53,14 +53,14 @@ record ProgAfterCheck(full, start: Prog, lo_chk: Nat) {
 
 fn check_r0(start: Prog, lo_chk: Nat) → Compiled { compile_c0_fn(start, LBL_INFER_SORT(), lo_chk, 4, infer_sort_fcmd()) }
 fn check_r1(start: Prog, lo_chk: Nat) → Compiled { let r = check_r0(start, lo_chk); compile_c0_fn(r.prog, LBL_CHECK(), r.next_lbl, 5, check_fcmd()) }
-fn check_r2(start: Prog, lo_chk: Nat) → Compiled { let r = check_r1(start, lo_chk); compile_c0_fn(r.prog, LBL_INFER(), r.next_lbl, 10, infer_fcmd()) }
+fn check_r2(start: Prog, lo_chk: Nat) → Compiled { let r = check_r1(start, lo_chk); compile_c0_fn(r.prog, LBL_INFER(), r.next_lbl, 12, infer_fcmd()) }
 fn check_r3(start: Prog, lo_chk: Nat) → Compiled { let r = check_r2(start, lo_chk); compile_c0_fn(r.prog, LBL_INFER_HI(), r.next_lbl, 15, infer_hi_fcmd()) }
 fn check_r4(start: Prog, lo_chk: Nat) → Compiled { let r = check_r3(start, lo_chk); compile_c0_fn(r.prog, LBL_CHECK_DEPS(), r.next_lbl, 9, check_deps_fcmd()) }
 
 record CheckAllLocs(full, start: Prog, lo_chk: Nat) {
     loc30: CoreFnLoc(full, start, LBL_INFER_SORT(), lo_chk, 4, 2, infer_sort_hbody(), HVar(2)),
     loc31: CoreFnLoc(full, check_r0(start, lo_chk).prog, LBL_CHECK(), check_r0(start, lo_chk).next_lbl, 5, 3, check_hbody(), HVar(3)),
-    loc32: CoreFnLoc(full, check_r1(start, lo_chk).prog, LBL_INFER(), check_r1(start, lo_chk).next_lbl, 10, 2, infer_hbody(), HVar(3)),
+    loc32: CoreFnLoc(full, check_r1(start, lo_chk).prog, LBL_INFER(), check_r1(start, lo_chk).next_lbl, 12, 2, infer_hbody(), HVar(3)),
     loc33: CoreFnLoc(full, check_r2(start, lo_chk).prog, LBL_INFER_HI(), check_r2(start, lo_chk).next_lbl, 15, 3, infer_hi_hbody(), HVar(3)),
     loc34: CoreFnLoc(full, check_r3(start, lo_chk).prog, LBL_CHECK_DEPS(), check_r3(start, lo_chk).next_lbl, 9, 3, check_deps_hbody(), HVar(6)),
     loc35: CoreFnLoc(full, check_r4(start, lo_chk).prog, LBL_CHECK_ENV(), check_r4(start, lo_chk).next_lbl, 12, 3, check_env_hbody(), HVar(11)),
@@ -76,7 +76,7 @@ fn check_all_locs(full, start: Prog, lo_chk: Nat,
     let r4 = check_r4(start, lo_chk);
     have le0: lo_chk <= r0.next_lbl = (compile_fcmd_extends(infer_sort_fcmd(), At(start, LBL_INFER_SORT(), Block(sysv_alloc_block_imm(BitVec::ofNat(32)))), lo_chk)).mono;
     have le1: lo_chk <= r1.next_lbl = Nat::le_trans(lo_chk, r0.next_lbl, r1.next_lbl, le0, (compile_fcmd_extends(check_fcmd(), At(r0.prog, LBL_CHECK(), Block(sysv_alloc_block_imm(BitVec::ofNat(40)))), r0.next_lbl)).mono);
-    have le2: lo_chk <= r2.next_lbl = Nat::le_trans(lo_chk, r1.next_lbl, r2.next_lbl, le1, (compile_fcmd_extends(infer_fcmd(), At(r1.prog, LBL_INFER(), Block(sysv_alloc_block_imm(BitVec::ofNat(80)))), r1.next_lbl)).mono);
+    have le2: lo_chk <= r2.next_lbl = Nat::le_trans(lo_chk, r1.next_lbl, r2.next_lbl, le1, (compile_fcmd_extends(infer_fcmd(), At(r1.prog, LBL_INFER(), Block(sysv_alloc_block_imm(BitVec::ofNat(96)))), r1.next_lbl)).mono);
     have le3: lo_chk <= r3.next_lbl = Nat::le_trans(lo_chk, r2.next_lbl, r3.next_lbl, le2, (compile_fcmd_extends(infer_hi_fcmd(), At(r2.prog, LBL_INFER_HI(), Block(sysv_alloc_block_imm(BitVec::ofNat(120)))), r2.next_lbl)).mono);
     have le4: lo_chk <= r4.next_lbl = Nat::le_trans(lo_chk, r3.next_lbl, r4.next_lbl, le3, (compile_fcmd_extends(check_deps_fcmd(), At(r3.prog, LBL_CHECK_DEPS(), Block(sysv_alloc_block_imm(BitVec::ofNat(72)))), r3.next_lbl)).mono);
     let a5: Nat → Type = λ lbl => (30 <= lbl) ∧ (lbl < 36);
@@ -100,9 +100,9 @@ fn check_all_locs(full, start: Prog, lo_chk: Nat,
     let v2 = host_step_ge(full, r2.prog, LBL_INFER_HI(), 36, lo_chk, r2.next_lbl, 15, infer_hi_fcmd(), a3, b3, trivial, pa.lo_ge36, le2, trivial, v3);
     let a2: Nat → Type = λ lbl => a3(lbl) ∧ (lbl = 33 → logic::False);
     let b2: (lbl: Nat) → a2(lbl) → (1 <= lbl) ∧ (lbl < 36) = λ lbl h => b3(lbl, h.left);
-    let loc32 = host_extract_ge(full, r1.prog, LBL_INFER(), 36, lo_chk, r1.next_lbl, 10, 2, infer_hbody(), HVar(3),
+    let loc32 = host_extract_ge(full, r1.prog, LBL_INFER(), 36, lo_chk, r1.next_lbl, 12, 2, infer_hbody(), HVar(3),
         a2, bound, trivial, pa.lo_ge36, le1, trivial, trivial, ⟨⟨⟨⟨trivial, trivial⟩, nat_ne_of_same_false(32, 35, refl)⟩, nat_ne_of_same_false(32, 34, refl)⟩, nat_ne_of_same_false(32, 33, refl)⟩, v2);
-    let v1 = host_step_ge(full, r1.prog, LBL_INFER(), 36, lo_chk, r1.next_lbl, 10, infer_fcmd(), a2, b2, trivial, pa.lo_ge36, le1, trivial, v2);
+    let v1 = host_step_ge(full, r1.prog, LBL_INFER(), 36, lo_chk, r1.next_lbl, 12, infer_fcmd(), a2, b2, trivial, pa.lo_ge36, le1, trivial, v2);
     let a1: Nat → Type = λ lbl => a2(lbl) ∧ (lbl = 32 → logic::False);
     let b1: (lbl: Nat) → a1(lbl) → (1 <= lbl) ∧ (lbl < 36) = λ lbl h => b2(lbl, h.left);
     let loc31 = host_extract_ge(full, r0.prog, LBL_CHECK(), 36, lo_chk, r0.next_lbl, 5, 3, check_hbody(), HVar(3),
@@ -212,31 +212,31 @@ fn mk_check_callee_infer<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data
     fits: FillsFit(site.program, no_fills()), bound: prog_len(site.program) < Nat::pow(2, 31),
     L: K05ConvLayout<M>(site, stack),
     {p_prev: Prog}, {lo_fn: Nat},
-    loc: CoreFnLoc(site.program, p_prev, LBL_INFER(), lo_fn, 10, 2, infer_hbody(), HVar(3)),
+    loc: CoreFnLoc(site.program, p_prev, LBL_INFER(), lo_fn, 12, 2, infer_hbody(), HVar(3)),
     d0: Nat,
     ih: (target: Nat) → C0Callee<M>(site, stack, target, conv_spec_le<M>(site, stack, L, d0, target))) →
     C0Callee<M>(site, stack, LBL_INFER(), conv_spec_le<M>(site, stack, L, Succ(d0), LBL_INFER())) {
-    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_INFER(), lo_fn, 10, 2, loc.k_fn,
-        infer_hbody(), HVar(3), loc.lo_pos, trivial, far_slots_of_le32(10, trivial),
+    compile_hfn_callee(site, stack, fits, bound, p_prev, LBL_INFER(), lo_fn, 12, 2, loc.k_fn,
+        infer_hbody(), HVar(3), loc.lo_pos, trivial, far_slots_of_le32(12, trivial),
         loc.at_fn, loc.out_body, loc.lbl_eq, loc.entry_bound,
         conv_spec_le<M>(site, stack, L, d0),
         conv_spec_le_weaken<M>(site, stack, L, d0), ih,
         conv_spec_le<M>(site, stack, L, Succ(d0), LBL_INFER()),
         λ d_call env_c m_pushed post d_ge8 d_le hsp_p => {
             let sp = hsp_p.right;
-            let hd = d_sub_ge_conv(d_call, 10, 936, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
-            let d_sub = (d_call - 8) - 80;
-            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 80, d_ge8, hsp_p.left);
-            have hroom: d_sub + 80 <= stack.size = d_sub_room(stack, d_call, 10, d_ge8, d_le, hd.left);
-            have hr16: d_sub + 16 <= stack.size = Nat::le_trans(d_sub + 16, d_sub + 80, stack.size, Nat::add_le_mono_l(d_sub, 16, 80, trivial), hroom);
+            let hd = d_sub_ge_conv(d_call, 12, 920, sp.sn.max_depth - sp.sn.depth, sp.d_ok);
+            let d_sub = (d_call - 8) - 96;
+            have hd_d0: d_sub <= d0 = d_sub_le_pred(d_call, d0, 96, d_ge8, hsp_p.left);
+            have hroom: d_sub + 96 <= stack.size = d_sub_room(stack, d_call, 12, d_ge8, d_le, hd.left);
+            have hr16: d_sub + 16 <= stack.size = Nat::le_trans(d_sub + 16, d_sub + 96, stack.size, Nat::add_le_mono_l(d_sub, 16, 96, trivial), hroom);
             let m_in = h_init_mem(stack, d_sub, 2, env_c, m_pushed);
             have hp_in = heap_pres_h_init_mem2(site, stack, fh, d_sub, hr16, env_c, m_pushed);
-            let rc: HRunCtx<M>(site, stack, d_sub, 10, conv_check_spec<M>(site, stack, L)) =
+            let rc: HRunCtx<M>(site, stack, d_sub, 12, conv_check_spec<M>(site, stack, L)) =
                 HRunCtx(spec_weaken := conv_check_spec_weaken(site, stack, L), fh := fh, room := hroom);
             let f_tot = infer_fuel(sp.sn.fuel);
-            let ret_p = HRetPost<M>(site.data, 10, HVar(3), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
+            let ret_p = HRetPost<M>(site.data, 12, HVar(3), λ rval m1 => (env2: Env()) → (env2(S0) = rval) → StackAboveEq(stack, d_call - 8, m_pushed, m1) → post(env2, m1));
             ⟨hd.left, Exists(f_tot, λ henv0 hargs =>
-                hstep_map_callee_spec(site, stack, d_sub, 10,
+                hstep_map_callee_spec(site, stack, d_sub, 12,
                     conv_check_spec<M>(site, stack, L),
                     conv_spec_le<M>(site, stack, L, d0),
                     rc.spec_weaken, λ _ _ _ _ h => ⟨hd_d0, h⟩, f_tot, infer_hbody(), henv0, m_in, ret_p,

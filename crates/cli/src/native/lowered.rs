@@ -20,6 +20,20 @@ pub(crate) struct Reader<'a> {
 // `Operation`'s constructors in the order `Operation::code` numbers them.
 const OPERATIONS: &[&str] = &["Mul", "ShlBy", "ShrBy", "UDiv", "URem", "Ctz", "Clz", "Popcount"];
 
+pub(crate) fn bv_literal(width: u32, n: u64) -> String {
+    if n < 256 {
+        return format!("@bitvec::BitVec::ofNat({width}, {n})");
+    }
+    if width == 32 || width == 64 {
+        let bits = (0..width)
+            .map(|i| if (n >> i) & 1 != 0 { "True" } else { "False" })
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!("@bitvec::BitVec::from_bits({width}, [{bits}])");
+    }
+    format!("@bitvec::BitVec::ofNat({width}, {n})")
+}
+
 impl Reader<'_> {
     pub fn next(&mut self) -> Result<u64, String> {
         let n = *self.numbers.get(self.at).ok_or("the spelled source ended early")?;
@@ -68,6 +82,12 @@ impl Reader<'_> {
             22 => {
                 let op = *OPERATIONS.get(self.next()? as usize).ok_or_else(|| "operation code".to_string())?;
                 return Ok(format!("Apply({op}, {})", join(&self.take(4)?)));
+            }
+            23 => {
+                let width = self.next()?;
+                let output = self.next()?;
+                let val = self.next()?;
+                return Ok(format!("ConstWord({width}, {output}, {})", bv_literal(64, val)));
             }
             tag => return Err(format!("node tag {tag}")),
         };

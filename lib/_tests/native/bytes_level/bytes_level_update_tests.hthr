@@ -26,7 +26,7 @@ fn update_leaf(base, scale, width: Nat, tail: List<Instr>) → List<Instr> {
 
 fn update_plan(tail: List<Instr>, live: List<Nat>) → Option<Plan> {
     let empty = reads_from([]);
-    let cx = PlanCx([], [], 0, 12, 0, empty, empty, empty, True, True, empty, empty, empty, empty, False, [], None);
+    let cx = PlanCx([], [], 0, 12, 0, empty, empty, empty, True, True, empty, empty, empty, empty, False, [], None, MCorePolicy::zen3(), empty, empty);
     plan_update(cx, update_regs(), update_leaf(0, 3, 8, tail), reads_from(live))
 }
 

@@ -1,32 +1,44 @@
 # Performance Modeling & Verified Optimization: Next Areas
 
-Last updated: **2026-12-14**. Complements (and does not duplicate)
+Last updated: **2026-12-15**. Complements (and does not duplicate)
 [`optimizer-design.md`](optimizer-design.md) (plan-replayer architecture & pass
 interfaces), [`performance-models-design.md`](performance-models-design.md)
-(layered model design & Rung 1–4B history), and
+(layered model design & Rung 1–4C history), and
 [`performance-modeling-showcase.md`](performance-modeling-showcase.md) (Zen 3
 field report & live tooling examples).
 
-Each area below is grounded in concrete signals already surfaced by `M_full(θ)`,
-`--explain-optimizer=all`, `heather obj superopt`, and the 59-kernel linked
-corpus.
+Each area below tracks what landed in the **Waves 1–2 push** (78/78 linked
+kernels certified with zero-axiom `EndToEnd` proofs, `101,498 → 100,661 B` with
+39 of 41 changed kernels shrinking up to `-27.7%` on top of Rung 4A/4B) and the
+remaining frontier grounded in `M_full(θ)`, `--explain-optimizer=all`,
+`heather obj mine-rules`, and `heather obj superopt`.
 
 ---
 
 ## Priority Overview
 
-| Area | Primary Lever | Concrete First Target | Expected Payoff |
-|---|---|---|---|
-| **1. Model-guided codegen (Rung 4C)** | Feed `M_core`/`M_full` back into selection & scheduling | Late-operand-aware `LEA` vs `SHL+ADD` on `eytzinger_lower_bound`; `M_core`-scored `bytes_level_search` | Recovers `-11 cyc` on L3 `eytzinger`, stops heuristic regressions automatically |
-| **2. Close the "blocked by missing proof" loop** | Wrap-around loop invariants + auto-superopt pipeline | `rh_get_or`/`insert`/`remove` 3 hot-loop bounds checks; `swiss_flat_*` termination guard; `--explain-optimizer=json` → `superopt` | ~1.5–2× on `rh_get_or` (mirroring `stree_lower_bound`'s 2.22×); automated rule discovery |
-| **3. Structural loop & CFG passes** | Extend `bytes_level` moves (`optimizer-design.md` §12) | General invariant LICM, shared exit arms / jump threading, fixed-trip unrolling, `InlineWithFacts` | 10–30% further size & branch cuts on `stree`, `sha256`, `levenshtein`, `cutsat_solve` |
-| **4. x86-64 ISA & regalloc parity** | Close remaining GCC `-O3` ISA/spill gaps | `ADC`/`SBB`, memory-operand ALU (`cmp [base+idx*8], r`), 8-word param ABI cap, verified SSE2/AVX2 | Halves `eytzinger` update (`cmp; adc`); 2–4× on 16-way SwissTable & 8-way `StaticBTree` |
-| **5. Model fidelity & Layer 1–2 proofs** | Shrink `M_full` residuals & climb the DS proof ladder | Prefetch-vs-demand `L1D_miss` accounting, multi-CPU validation, `Fenwick`/`RobinHood`/`StaticBTree`/`Swiss` cache proofs, constant-time observer | Sub-5% error across CPUs; universal cache-line & constant-time crypto theorems |
-| **6. Single-IR cutover & cert scale** | Retire legacy `FunctionIR` lowering & trim replay RAM | Finish `translated_runs_as_old` (`sha256_*`, `scan_token*`), single-width `Valuation()`, parallel `./scripts/linked` | One unified optimizer for all 59+ kernels; faster full-corpus certification |
+| Area | Status (2026-12-15) | Remaining Frontier |
+|---|---|---|
+| **1. Model-guided codegen (Rung 4C)** | **Tier 1A landed:** plan-controlled `MCorePolicy::zen3()` seam in `bytes_level_plan.hthr` (arrival-time `LEA` vs `SHL+ADD`, plan-gated `CMOV`, smarter `spill_victim_score`) | **Tier 1B (`--tune` / PGO):** trace-driven `M_full(θ)` tuning for prefetch lookahead, unroll factor, and branch entropy; extend `PREFETCHT0` to `StaticBTree` / hash groups; `M_core`-scored leaf scheduling |
+| **2. Close the "blocked by missing proof" loop** | **Landed:** general inductive `HeaderFact` (`HRel` in `bytes_level_rels.hthr`: `ScaleLe`/`AtMost`, bitmask & conditional wrap-around, monotone steps) + 9 rules (`rh_get_or` `-27.4%`, `336 → 244 B`) + `heather obj mine-rules` (`--explain-optimizer=json` → 3-bucket classifier + `superopt`) | Prove & propagate `empty_count > 0` in `swiss_flat_*` to drop outer `steps < num_groups` guard; expand `mine-rules` corpus sweeps |
+| **3. Structural loop & CFG passes** | **Landed:** `Move<W>` / `Stage` / `RoutineStage` combinators (`bytes_level_move.hthr`), generic `Hoist(expr)` LICM with static `ids_below` proof, verified `Unroll(k)` / `Peel(k)` (`bytes_level_unroll.hthr`), `SharedExit` tail dedup, alpha-shared loop tails (`ThreadedPass`), extended `CMOVcc` (`stree_lower_bound` `-27.7%`, `eytzinger_lower_bound` `-21.5%`, `ring_push` `-21.4%`) | `Carry` loop-induction strength reduction (`M_core`-gated); whole-program `InlineWithFacts` call-site routing (`levenshtein::scan`, hot solver helpers) |
+| **4. x86-64 ISA & regalloc parity** | **Non-SIMD pack landed:** `AdcRR`/`SbbRR`/`AdcRI8` (`x86_64*` + shared `function_ir_lower.hthr` `cmp; adc`), 64-bit mem-op `WordCmp`/`IndexedWordCmp` (`bytes_level_lower.hthr` only) | Lift 8-word `parameter_registers()` ABI cap (`issues/bytes-level-parameter-abi-cap.md`), callee-saved register assignment in multi-slice kernels, **verified SSE2/AVX2 SIMD lane** (16-way SwissTable, 8-way `StaticBTree`) |
+| **5. Model fidelity & Layer 1–2 / 1b proofs** | **Landed:** `M_full` SW-prefetch vs. demand `L1D` miss separation + 64B cache-line split modeling; zero-axiom cache-line/LRU proofs for `StaticBTree`, `FenwickTree`, `RobinHoodMap`, `SwissTable` (`ds_cache_proofs.hthr`); zero-axiom IR + x86-64 CT/branchless certifiers (`bytes_level_ct.hthr`, `x86_64_ct.hthr`) | Multi-CPU `heather obj fit` + `sim --validate` calibration on Zen 4, Intel Golden Cove / Sapphire Rapids; µop-cache / fetch-alignment modeling |
+| **6. Single-IR cutover & cert scale** | **Landed:** O(N) chained cert staging (`crates/cli/src/owned/staged.rs` + per-round `post_chains`: `cc_solve` cert `-3.99×` / RSS `-6.04×` to `1.16 GiB`, `cutsat_solve` cert `-4.20×`); all 5 remaining `translated_runs_as_old` + `program_fits` forms closed (zero axioms, **17/17** `EXPORTS.tsv` fit) | Switch `EXPORTS.tsv` (`compile-x86`) over to `bytes_level` and delete legacy `FunctionIR` buffer lowering; retire `bytes_level`'s multi-width `Valuation()` (`issues/bytes-level-single-width-locals.md`) |
 
 ---
 
 ## 1. Closing the Loop: `M_core` / `M_full`-Guided Selection & Scheduling
+
+Split model-guided codegen cleanly into two tiers:
+- **Tier 1A (always-on, static `M_core` seam):** Make choice-bearing lowerings
+  and passes plan-controlled (`Place` / plan flags instead of hardcoded
+  thresholds) and score 2–4 candidates in the untrusted planner using static
+  arrival-time / port-pressure / branch-vs-`CMOV` rules seeded from
+  `profiles/llvm/*.json`. Microsecond compile cost, zero extra proof work.
+- **Tier 1B (opt-in `--tune` / PGO, trace-driven `M_full`):** Use `M_full(θ)`
+  over representative working sets for dataset-dependent knobs (prefetch
+  lookahead distance, unroll factor, low-entropy vs high-entropy branches).
 
 Today the performance models observe and validate the compiler's output, but the
 untrusted searchers (`bytes_level_search.hthr`, `bytes_level_plan.hthr`,
@@ -118,7 +130,10 @@ Building directly on the pass vocabulary in
 ## 4. x86-64 ISA & Register-Allocation Frontier
 
 Comparing Heather `.o`s side-by-side against `gcc -O3 -march=znver3` highlights
-four concrete ISA/ABI levers where GCC still has an architectural edge:
+four concrete ISA/ABI levers where GCC still has an architectural edge (see the
+[shared vs. legacy lowering table](optimizer-design.md) — pure word/flag ops go
+once in shared `function_ir_lower.hthr`, memory-operand ALU goes in
+`bytes_level_lower.hthr` only, with zero double work in legacy buffer lowering):
 
 - **`ADC` / `SBB` (carry-flag arithmetic):** Turns `eytzinger`'s 4-instruction
   branchless update (`cmp; mov 0; setb; shl+add/lea`, 4–5 cycles) into **2
@@ -165,10 +180,13 @@ four concrete ISA/ABI levers where GCC still has an architectural edge:
     Eytzinger at large `N`).
   - `SwissTable`: prove first-group hits touch `≤ 1` control cache line + `1`
     key/value line.
-- **Layer 1b — Constant-time leakage observer:** Reuse `perf_trace.hthr`'s
-  `TraceEvent` stream (`Branch(taken)` + `Load(addr)` + `Store(addr)`) to prove
-  secret-independent execution traces for `sha256_compress` and future crypto
-  kernels with zero axioms.
+- **Layer 1b — Constant-time taint & assembly property certifiers:** Reuse
+  `perf_trace.hthr`'s `TraceEvent` stream (`Branch(taken)` + `Load(addr)` +
+  `Store(addr)` + variable-time `UDiv`/`URem`) to build both a proved-sound
+  `bytes_level` public/secret taint checker (`ct_check`) and reusable x86-64
+  emitted-assembly certifiers (`asm_branchless`, `asm_no_var_time`,
+  `asm_ct_taint`) so any kernel can be certified branchless and/or
+  secret-independent by `refl` with zero axioms.
 
 ---
 
@@ -184,6 +202,10 @@ four concrete ISA/ABI levers where GCC still has an architectural edge:
   replay proofs and lower kernel term sizes.
 - **Replay certificate memory headroom:** Today 4-way parallel `./scripts/linked`
   can exceed the 8 GiB virtual-memory rail on `cc_solve` / `cutsat_solve` unless
-  capped with `HEATHER_KERNEL_WORKERS=1`. Trimming replay proof term duplication
-  (or sharing common `BodyLeaves` sub-proofs) restores fast full-parallel
-  regeneration across all 59+ kernels.
+  capped with `HEATHER_KERNEL_WORKERS=1`. Root causes in
+  `crates/cli/src/owned/staged.rs` include quadratic full-suffix `Place`
+  literals (`{p}_pl_{len}` and `{p}_rest_{k}`) and re-evaluating
+  `owned_rules()`, `({plan}).live`, and `({plan}).leaves.drop(pos)` inside every
+  staged `BodyLeaves` theorem. Chaining placement/leaf suffixes and sharing
+  hoisted definitions restores fast full-parallel regeneration across all 78+
+  kernels.

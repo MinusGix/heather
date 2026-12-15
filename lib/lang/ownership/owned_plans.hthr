@@ -18,12 +18,16 @@ import bytes_level_polarity;
 import bytes_level_branchless;
 import bytes_level_loop_dead;
 import bytes_level_licm;
+import bytes_level_unroll;
+import bytes_level_move;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import function_ir_rule::{RuleEntry};
 import function_ir_match::{Learner};
 import bool;
 import list;
+import logic;
+import nat;
 import option;
 
 // Registry defaults are read at the call site, in the module importing
@@ -55,8 +59,68 @@ fn replay_core(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPas
     replay_routine(table, prep_words(r, merge, patches := patches), plan)
 }
 
+// Post-replay routine pipeline composed via `bytes_level_move::BelowRoutineStage`.
+fn post_routine_stages() → List<BelowRoutineStage> {
+    [
+        BelowRoutineStage::of_routine(branchless_rstage()),
+        BelowRoutineStage::of_routine(prune_loop_outputs_rstage()),
+        BelowRoutineStage::of_routine(licm_rstage()),
+        unroll_const_eliminate_rstage(),
+    ]
+}
+
+fn post_rstage() → BelowRoutineStage { BelowRoutineStage::pipeline("post", post_routine_stages()) }
+
+fn post_stage() → BelowStage { post_rstage().to_below_stage() }
+
+fn routines_post_opt(rs: List<Routine>) → List<Routine> { map_routines(post_rstage().apply, rs) }
+
+fn post_branchless(r: Routine) → Routine { branchless_rstage().apply(r) }
+
+fn post_prune(r: Routine) → Routine { prune_loop_outputs_rstage().apply(r) }
+
+fn post_hoist(r: Routine) → Routine { licm_rstage().apply(r) }
+
+fn post_hoist_start(r: Routine) → Nat { max_routine_id(r) + 1 }
+
+fn post_hoist_from(r: Routine, start: Nat) → Routine { r.hoist_loop_consts_from(start) }
+
+theorem post_hoist_of(r, out: Routine, start: Nat,
+    hs: post_hoist_start(r) = start,
+    hh: post_hoist_from(r, start) = out):
+    post_hoist(r) = out {
+    r.hoist_loop_consts_of(out, start, hs, hh)
+}
+
+fn post_unroll(r: Routine) → Routine { unroll_const_eliminate_rstage().apply(r) }
+
 fn post_words(r: Routine, merge: Bool) → Routine {
-    match merge { True => r.branchless().prune_loop_outputs().hoist_loop_consts(), False => r }
+    BelowRoutineStage::when(merge, post_rstage()).apply(r)
+}
+
+theorem post_words_of(r, r1, r2, r3, r4: Routine,
+    h1: post_branchless(r) = r1,
+    h2: post_prune(r1) = r2,
+    h3: post_hoist(r2) = r3,
+    h4: post_unroll(r3) = r4):
+    post_words(r, True) = r4 {
+    trans(cong_fn(λ (u: Routine) => post_unroll(post_hoist(post_prune(u))), h1),
+        trans(cong_fn(λ (u: Routine) => post_unroll(post_hoist(u)), h2),
+            trans(cong_fn(post_unroll, h3), h4)))
+}
+
+fn post_words_a(r: Routine) → Routine {
+    post_prune(post_branchless(r))
+}
+
+fn post_words_u(r: Routine) → Routine {
+    post_unroll(r)
+}
+
+theorem post_words_staged(r, pa, pl, out: Routine,
+    ha: post_words_a(r) = pa, hl: pa.hoist_rounds(4) = pl, hu: post_words_u(pl) = out):
+    post_words(r, True) = out {
+    trans(cong_fn(λ (x: Routine) => post_unroll(x.hoist_rounds(4)), ha), trans(cong_fn(post_unroll, hl), hu))
 }
 
 fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),
@@ -77,7 +141,7 @@ fn owned_base(q: Program, merge: Bool, passes: List<LoopPass> := registered(Loop
 fn placed_replayed(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
     o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
     o.and_then(λ (q: Program) => replay(table, owned_base(q, merge, passes := passes, patches := patches), plans)
-        .map(λ (done: Program) => match merge { True => match q.allocates() { True => done, False => done.branchless().prune_loop_outputs().hoist_loop_consts() }, False => done }))
+        .map(BelowStage::when(merge && !q.allocates(), post_stage()).apply))
 }
 
 // Whether a routine's plan edits anything.

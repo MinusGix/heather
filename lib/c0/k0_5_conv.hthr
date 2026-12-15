@@ -19,6 +19,7 @@ import c0;
 import c0_ir;
 import c0_func;
 import c0_high;
+import c0_high_state;
 import k0_5_core;
 import x86_64;
 import x86_64_asm;
@@ -146,24 +147,94 @@ fn hc_set_elim_scrut_field(dst_v, tag_v: Nat) → HCmd {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Label 21: `k0_5_same_leaf_fn` (`n_args=3, locals=6`)
+// 2. Label 21: `k0_5_same_leaf_fn` (`n_args=3, locals=10`)
 //    L0=ctx, L1=a, L2=b -> L3 (0/1)
+//    Bounded iterative structural equality (`same_expr_fuel`, budget=2048 pairs)
+//    using scratch stack `lctx[13828..14851]` (512 × 2-word pairs).
+
+fn hc_se_push(sp_v, x_v, y_v, field: Nat) → HCmd {
+    hc_seq([
+        hc_load_arena(8, HVar(x_v), field),
+        hc_load_arena(9, HVar(y_v), field),
+        HIfNz(hc_eq(HVar(8), HVar(9)),
+            HNop,
+            hc_seq([
+                HSet(7, HBin(Add, hc_ctx_load(12),
+                    HShiftImm(OpShl, HBin(Add, HShiftImm(OpShl, HVar(sp_v), BitVec::ofNat(1)), h_imm(13828)), BitVec::ofNat(3)))),
+                HStore(HVar(7), HVar(8)),
+                HStore(HBin(Add, HVar(7), h_imm(8)), HVar(9)),
+                HSet(sp_v, HBin(Add, HVar(sp_v), h_imm(1))),
+            ])),
+    ])
+}
+
+fn same_leaf_step_h() → HCmd {
+    // L4=sp, L5=budget, L6=x, L7=y/ptr, L8=tx/ax, L9=ty/ay
+    hc_seq([
+        HSet(4, HBin(Sub, HVar(4), h_imm(1))),
+        HSet(5, HBin(Sub, HVar(5), h_imm(1))),
+        HSet(7, HBin(Add, hc_ctx_load(12),
+            HShiftImm(OpShl, HBin(Add, HShiftImm(OpShl, HVar(4), BitVec::ofNat(1)), h_imm(13828)), BitVec::ofNat(3)))),
+        HSet(6, HLoad(HVar(7))),
+        HSet(7, HLoad(HBin(Add, HVar(7), h_imm(8)))),
+        HIfNz(hc_eq(HVar(6), HVar(7)),
+            HNop,
+            hc_seq([
+                hc_load_arena(8, HVar(6), 0),
+                hc_load_arena(9, HVar(7), 0),
+                HIfNz(hc_eq(HVar(8), HVar(9)),
+                    HIfNz(hc_lt(HVar(8), h_imm(10)),
+                        HIfNz(hc_or(hc_eq(HVar(8), h_imm(6)), hc_eq(HVar(8), h_imm(7))),
+                            HNop,
+                            hc_seq([
+                                hc_load_arena(8, HVar(6), 1),
+                                hc_load_arena(9, HVar(7), 1),
+                                HIfNz(hc_eq(HVar(8), HVar(9)), HNop, HSet(3, h_imm(0))),
+                            ])),
+                        hc_seq([
+                            // Compound tag `10..39`: check `aux` for Wf(24)/Supf(37), then push children
+                            HIfNz(hc_or(hc_eq(HVar(8), h_imm(24)), hc_eq(HVar(8), h_imm(37))),
+                                hc_seq([
+                                    hc_load_arena(8, HVar(6), 1),
+                                    hc_load_arena(9, HVar(7), 1),
+                                    HIfNz(hc_eq(HVar(8), HVar(9)), HNop, HSet(3, h_imm(0))),
+                                ]),
+                                HNop),
+                            HIfNz(HVar(3),
+                                HIfNz(hc_lt(HVar(4), h_imm(500)),
+                                    hc_seq([
+                                        // Save `y` in L5? No, reload `y` or keep `x=L6, y=L7`!
+                                        // `hc_se_push` clobbers L7, so save `y` in L9? No, push via L6=x, L5=budget -> save y in L10 (`locals=11`)!
+                                        HSet(10, HVar(7)),
+                                        hc_load_arena(9, HVar(6), 0),
+                                        hc_se_push(4, 6, 10, 2),
+                                        hc_load_arena(9, HVar(6), 0),
+                                        HIfNz(hc_lt(h_imm(14), HVar(9)), hc_se_push(4, 6, 10, 3), HNop),
+                                        hc_load_arena(9, HVar(6), 0),
+                                        HIfNz(hc_lt(h_imm(26), HVar(9)), hc_se_push(4, 6, 10, 4), HNop),
+                                        hc_load_arena(9, HVar(6), 0),
+                                        HIfNz(hc_lt(h_imm(34), HVar(9)), hc_se_push(4, 6, 10, 5), HNop),
+                                    ]),
+                                    HSet(3, h_imm(0))),
+                                HNop),
+                        ])),
+                    HSet(3, h_imm(0))),
+            ])),
+    ])
+}
 
 fn same_leaf_hbody() → HCmd {
     HIfNz(hc_eq(HVar(1), HVar(2)),
         HSet(3, h_imm(1)),
         hc_seq([
-            hc_load_arena(4, HVar(1), 0),
-            hc_load_arena(5, HVar(2), 0),
-            HIfNz(hc_and(hc_eq(HVar(4), HVar(5)), hc_lt(HVar(4), h_imm(10))),
-                HIfNz(hc_or(hc_eq(HVar(4), h_imm(6)), hc_eq(HVar(4), h_imm(7))),
-                    HSet(3, h_imm(1)),
-                    hc_seq([
-                        hc_load_arena(4, HVar(1), 1),
-                        hc_load_arena(5, HVar(2), 1),
-                        HSet(3, hc_eq(HVar(4), HVar(5))),
-                    ])),
-                HSet(3, h_imm(0))),
+            HSet(3, h_imm(1)),
+            HSet(4, h_imm(1)),   // sp = 1
+            HSet(5, h_imm(256)), // budget = 256
+            HSet(7, HBin(Add, hc_ctx_load(12), h_imm(8 * 13828))),
+            HStore(HVar(7), HVar(1)),
+            HStore(HBin(Add, HVar(7), h_imm(8)), HVar(2)),
+            HWhileNz(hc_and(HVar(3), hc_and(HVar(4), HVar(5))), same_leaf_step_h()),
+            HIfNz(HVar(4), HSet(3, h_imm(0)), HNop),
         ]))
 }
 
@@ -281,9 +352,23 @@ fn reduce_eq_one_some_h(unfold_slot, other_slot: Nat) → HCmd {
                 hc_unfold_and_whnf(unfold_slot)),
         ]),
         hc_seq([
-            hc_whnf(unfold_slot, HVar(unfold_slot), 1),
-            HSet(4, h_imm(1)),
-            HSet(5, h_imm(0)),
+            hc_load_arena(10, HVar(other_slot), 0),
+            hc_set_elim_scrut_field(8, 10),
+            HSet(8, HSelectEq(HVar(10), h_imm(0), h_imm(1), HVar(8))),
+            HSet(8, HSelectEq(HVar(10), h_imm(1), h_imm(1), HVar(8))),
+            HSet(8, HSelectEq(HVar(10), h_imm(25), h_imm(1), HVar(8))),
+            HSet(8, HSelectEq(HVar(10), h_imm(26), h_imm(1), HVar(8))),
+            HIfNz(HVar(8),
+                hc_unfold_and_whnf(unfold_slot),
+                hc_seq([
+                    hc_whnf(unfold_slot, HVar(unfold_slot), 1),
+                    HSet(4, h_imm(1)),
+                    hc_if_ok(hc_seq([
+                        hc_same_leaf(10, HVar(1), HVar(2)),
+                        HIfNz(HVar(10), HSet(4, h_imm(0)), HNop),
+                    ])),
+                    HSet(5, h_imm(0)),
+                ])),
         ]))
 }
 
@@ -1451,7 +1536,7 @@ fn eq_neutral_hi_fcmd() → FCmd { compile_hfn_body(4, eq_neutral_hi_hbody(), HV
 // 10. Symbolic O(1) length & compositional upper bounds + `compile_k0_5_conv` (8 functions)
 
 fn compile_k0_5_conv(start: Prog, lo: Nat) → Compiled {
-    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 6, same_leaf_fcmd());
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 11, same_leaf_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, delta_head_fcmd());
     let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 10, unfold_once_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 11, reduce_eq_fcmd());
@@ -1470,7 +1555,7 @@ fn k0_5_conv_size() → Nat {
 
 theorem compile_k0_5_conv_fits(start: Prog, lo: Nat, h: FillsFit(start, no_fills())):
     FillsFit(compile_k0_5_conv(start, lo).prog, no_fills()) {
-    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 6, same_leaf_fcmd());
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 11, same_leaf_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, delta_head_fcmd());
     let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 10, unfold_once_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 11, reduce_eq_fcmd());
@@ -1484,12 +1569,12 @@ theorem compile_k0_5_conv_fits(start: Prog, lo: Nat, h: FillsFit(start, no_fills
     compile_c0_fn_fits(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 11, reduce_eq_fcmd(),
     compile_c0_fn_fits(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 10, unfold_once_fcmd(),
     compile_c0_fn_fits(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, delta_head_fcmd(),
-    compile_c0_fn_fits(start, LBL_SAME_LEAF(), lo, 6, same_leaf_fcmd(), h))))))))
+    compile_c0_fn_fits(start, LBL_SAME_LEAF(), lo, 11, same_leaf_fcmd(), h))))))))
 }
 
 theorem prog_len_compile_k0_5_conv(start: Prog, lo, base: Nat, h_base: prog_len(start) = base):
     prog_len(compile_k0_5_conv(start, lo).prog) = base + k0_5_conv_size() {
-    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 6, same_leaf_fcmd());
+    let r0 = compile_c0_fn(start, LBL_SAME_LEAF(), lo, 11, same_leaf_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, delta_head_fcmd());
     let r2 = compile_c0_fn(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 10, unfold_once_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 11, reduce_eq_fcmd());
@@ -1504,7 +1589,7 @@ theorem prog_len_compile_k0_5_conv(start: Prog, lo, base: Nat, h_base: prog_len(
     let s5 = 27 + fcmd_len(is_def_eq_fcmd());
     let s6 = 27 + fcmd_len(eq_neutral_fcmd());
     let s7 = 27 + fcmd_len(eq_neutral_hi_fcmd());
-    have e0 = prog_len_c0_fn_chain(start, LBL_SAME_LEAF(), lo, 6, base, same_leaf_fcmd(), h_base);
+    have e0 = prog_len_c0_fn_chain(start, LBL_SAME_LEAF(), lo, 11, base, same_leaf_fcmd(), h_base);
     have e1 = trans(prog_len_c0_fn_chain(r0.prog, LBL_DELTA_HEAD(), r0.next_lbl, 7, base + s0, delta_head_fcmd(), e0), Nat::add_assoc(base, s0, s1));
     have e2 = trans(prog_len_c0_fn_chain(r1.prog, LBL_UNFOLD_ONCE(), r1.next_lbl, 10, base + (s0 + s1), unfold_once_fcmd(), e1), Nat::add_assoc(base, s0 + s1, s2));
     have e3 = trans(prog_len_c0_fn_chain(r2.prog, LBL_REDUCE_EQ(), r2.next_lbl, 11, base + ((s0 + s1) + s2), reduce_eq_fcmd(), e2), Nat::add_assoc(base, (s0 + s1) + s2, s3));
@@ -1514,9 +1599,9 @@ theorem prog_len_compile_k0_5_conv(start: Prog, lo, base: Nat, h_base: prog_len(
     trans(prog_len_c0_fn_chain(r6.prog, LBL_EQ_NEUTRAL_HI(), r6.next_lbl, 16, base + ((((((s0 + s1) + s2) + s3) + s4) + s5) + s6), eq_neutral_hi_fcmd(), e6), Nat::add_assoc(base, (((((s0 + s1) + s2) + s3) + s4) + s5) + s6, s7))
 }
 
-theorem len_conv_0_le(): 27 + fcmd_len(same_leaf_fcmd()) <= 2048 { trivial }
-theorem len_conv_1_le(): 27 + fcmd_len(delta_head_fcmd()) <= 3072 { trivial }
-theorem len_conv_2_le(): 27 + fcmd_len(unfold_once_fcmd()) <= 4096 { trivial }
+theorem len_conv_0_le(): 27 + fcmd_len(same_leaf_fcmd()) <= 4096 { trivial }
+theorem len_conv_1_le(): 27 + fcmd_len(delta_head_fcmd()) <= 2048 { trivial }
+theorem len_conv_2_le(): 27 + fcmd_len(unfold_once_fcmd()) <= 3072 { trivial }
 theorem len_conv_3_le(): 27 + fcmd_len(reduce_eq_fcmd()) <= 12288 { trivial }
 theorem len_conv_4_le(): 27 + fcmd_len(is_def_eq_ty_fcmd()) <= 16384 { trivial }
 theorem len_conv_5_le(): 27 + fcmd_len(is_def_eq_fcmd()) <= 32768 { trivial }
@@ -1524,14 +1609,14 @@ theorem len_conv_6_le(): 27 + fcmd_len(eq_neutral_fcmd()) <= 24576 { trivial }
 theorem len_conv_7_le(): 27 + fcmd_len(eq_neutral_hi_fcmd()) <= 32768 { trivial }
 
 theorem k0_5_conv_size_le(): k0_5_conv_size() <= 131072 {
-    have h01 = Nat::add_le_mono(27 + fcmd_len(same_leaf_fcmd()), 2048, 27 + fcmd_len(delta_head_fcmd()), 3072, len_conv_0_le(), len_conv_1_le());
-    have h02 = Nat::add_le_mono((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd())), 2048 + 3072, 27 + fcmd_len(unfold_once_fcmd()), 4096, h01, len_conv_2_le());
-    have h03 = Nat::add_le_mono(((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd())), (2048 + 3072) + 4096, 27 + fcmd_len(reduce_eq_fcmd()), 12288, h02, len_conv_3_le());
-    have h04 = Nat::add_le_mono((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd())), ((2048 + 3072) + 4096) + 12288, 27 + fcmd_len(is_def_eq_ty_fcmd()), 16384, h03, len_conv_4_le());
-    have h05 = Nat::add_le_mono(((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd()))) + (27 + fcmd_len(is_def_eq_ty_fcmd())), (((2048 + 3072) + 4096) + 12288) + 16384, 27 + fcmd_len(is_def_eq_fcmd()), 32768, h04, len_conv_5_le());
-    have h06 = Nat::add_le_mono((((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd()))) + (27 + fcmd_len(is_def_eq_ty_fcmd()))) + (27 + fcmd_len(is_def_eq_fcmd())), ((((2048 + 3072) + 4096) + 12288) + 16384) + 32768, 27 + fcmd_len(eq_neutral_fcmd()), 24576, h05, len_conv_6_le());
-    have h07 = Nat::add_le_mono(((((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd()))) + (27 + fcmd_len(is_def_eq_ty_fcmd()))) + (27 + fcmd_len(is_def_eq_fcmd()))) + (27 + fcmd_len(eq_neutral_fcmd())), (((((2048 + 3072) + 4096) + 12288) + 16384) + 32768) + 24576, 27 + fcmd_len(eq_neutral_hi_fcmd()), 32768, h06, len_conv_7_le());
+    have h01 = Nat::add_le_mono(27 + fcmd_len(same_leaf_fcmd()), 4096, 27 + fcmd_len(delta_head_fcmd()), 2048, len_conv_0_le(), len_conv_1_le());
+    have h02 = Nat::add_le_mono((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd())), 4096 + 2048, 27 + fcmd_len(unfold_once_fcmd()), 3072, h01, len_conv_2_le());
+    have h03 = Nat::add_le_mono(((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd())), (4096 + 2048) + 3072, 27 + fcmd_len(reduce_eq_fcmd()), 12288, h02, len_conv_3_le());
+    have h04 = Nat::add_le_mono((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd())), ((4096 + 2048) + 3072) + 12288, 27 + fcmd_len(is_def_eq_ty_fcmd()), 16384, h03, len_conv_4_le());
+    have h05 = Nat::add_le_mono(((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd()))) + (27 + fcmd_len(is_def_eq_ty_fcmd())), (((4096 + 2048) + 3072) + 12288) + 16384, 27 + fcmd_len(is_def_eq_fcmd()), 32768, h04, len_conv_5_le());
+    have h06 = Nat::add_le_mono((((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd()))) + (27 + fcmd_len(is_def_eq_ty_fcmd()))) + (27 + fcmd_len(is_def_eq_fcmd())), ((((4096 + 2048) + 3072) + 12288) + 16384) + 32768, 27 + fcmd_len(eq_neutral_fcmd()), 24576, h05, len_conv_6_le());
+    have h07 = Nat::add_le_mono(((((((27 + fcmd_len(same_leaf_fcmd())) + (27 + fcmd_len(delta_head_fcmd()))) + (27 + fcmd_len(unfold_once_fcmd()))) + (27 + fcmd_len(reduce_eq_fcmd()))) + (27 + fcmd_len(is_def_eq_ty_fcmd()))) + (27 + fcmd_len(is_def_eq_fcmd()))) + (27 + fcmd_len(eq_neutral_fcmd())), (((((4096 + 2048) + 3072) + 12288) + 16384) + 32768) + 24576, 27 + fcmd_len(eq_neutral_hi_fcmd()), 32768, h06, len_conv_7_le());
     Nat::le_trans(k0_5_conv_size(),
-        ((((((2048 + 3072) + 4096) + 12288) + 16384) + 32768) + 24576) + 32768,
+        ((((((4096 + 2048) + 3072) + 12288) + 16384) + 32768) + 24576) + 32768,
         131072, h07, trivial)
 }

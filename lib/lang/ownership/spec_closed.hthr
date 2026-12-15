@@ -91,7 +91,7 @@ fn sc_steps_shallow(xs: List<Step>) → Bool {
 fn sc_stmt_shallow(s: Stmt) → Bool {
     match s {
         Read(p) => sc_steps_shallow(p.steps), View(p, _) => sc_steps_shallow(p.steps), Take(p) => sc_steps_shallow(p.steps), Fresh(_, _, _) => False,
-        Op(_, _, _) => True, Lit(_, _) => True, Write(_, _) => True, Back(_, _) => True, Len(_, _) => True, Cast(_, _) => True, Table(_, _, _) => True, Call(_, _, _) => True, Death(_) => True, Sys(_) => True,
+        Op(_, _, _) => True, Lit(_, _) => True, Write(_, _) => True, Back(_, _) => True, Len(_, _) => True, Cast(_, _) => True, Table(_, _, _) => True, Call(_, _, _) => True, Death(_) => True, Sys(_) => True, WordLit(_, _) => True,
     }
 }
 
@@ -222,6 +222,7 @@ theorem sm_stmt(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), el:
             sm_take_n(tys, strs, n, w(g, args.map(λ x => Env::get(tys, e, x))), wsm(g, args.map(λ x => Env::get(tys, e, x)), sm_map_get(tys, strs, e, es, args))), e, es),
         Death(_) => λ _ => es,
         Sys(_) => λ _ => ⟨es.left, ⟨sc_zero_small(), es.right⟩⟩,
+        WordLit(_, _) => λ _ => ⟨es.left, ⟨sc_zero_small(), es.right⟩⟩,
     })(hs)
 }
 

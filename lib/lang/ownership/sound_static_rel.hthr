@@ -708,6 +708,7 @@ theorem nw_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
         Call(g, xs, _) => nw_call(s, tys, strs, sigs, prim, mo, g, xs, nx, e),
         Death(p) => nw_death(s, p, nx, e),
         Sys(_) => map_p(NWN(s), e, λ rs _ => ⟨refl, λ l h => h⟩),
+        WordLit(_, _) => some_p(NWN(s), e, ⟨refl, λ l h => h⟩),
     }
 }
 

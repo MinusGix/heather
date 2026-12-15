@@ -16,6 +16,7 @@
 //! retries. On already-ordered files, no `DemandNeed` ever fires (0 restarts).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use heather_kernel::rc::Rc;
@@ -49,6 +50,9 @@ pub(crate) enum DemandNeed {
 /// driver runs over one file (Stage 1b) or a cyclic multi-file SCC (Stage 1c).
 pub(crate) struct DemandContext {
     pub(crate) index: Arc<DemandIndex>,
+    /// Only modules reached by record lookup or capture need an encoding.
+    /// Registered scopes and the demand index stay fixed for this pass.
+    pub(crate) fingerprints: RefCell<HashMap<usize, crate::decl_record::ModuleFingerprint>>,
     statuses: RefCell<Vec<Vec<ItemStatus>>>,
     /// Active demand frames: `(member_items, display_label, span)`.
     stack: RefCell<Vec<(Vec<ItemId>, String, Span)>>,
@@ -102,6 +106,7 @@ impl DemandContext {
         let statuses = vec![vec![ItemStatus::Unvisited; file.items.len()]];
         Rc::new(Self {
             index: Arc::new(index),
+            fingerprints: RefCell::default(),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
@@ -118,6 +123,7 @@ impl DemandContext {
             .collect();
         Rc::new(Self {
             index: Arc::new(index),
+            fingerprints: RefCell::default(),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
@@ -144,6 +150,7 @@ impl DemandContext {
     ) -> Rc<Self> {
         let ctx = Rc::new(Self {
             index,
+            fingerprints: RefCell::default(),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),

@@ -109,12 +109,13 @@ fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) �
     match instruction {
         MovRR(_, _) => defined, MovRI(_, _) => defined,
         AddRR(_, _) => DefinedFlags::all(), SubRR(_, _) => DefinedFlags::all(),
+        AdcRR(_, _) => DefinedFlags::all(), SbbRR(_, _) => DefinedFlags::all(),
         AndRR(_, _) => DefinedFlags::but_af(), OrRR(_, _) => DefinedFlags::but_af(), XorRR(_, _) => DefinedFlags::but_af(),
         CmpRR(_, _) => DefinedFlags::all(),
         SetBelow(_) => defined, SetLess(_) => defined, SetEqual(_) => defined,
         TestRR(_, _) => DefinedFlags::but_af(),
         Not64(_) => defined, LogicRI8(_, _, _) => DefinedFlags::but_af(), LogicRI32(_, _, _) => DefinedFlags::but_af(),
-        AddRI8(_, _) => DefinedFlags::all(), AddRI32(_, _) => DefinedFlags::all(),
+        AddRI8(_, _) => DefinedFlags::all(), AddRI32(_, _) => DefinedFlags::all(), AdcRI8(_, _) => DefinedFlags::all(),
         ShiftOne(_, _) => DefinedFlags::but_af(),
         ShiftImm(_, _, immediate) => shift_imm_defines(shift_count(immediate), defined),
         Bswap32(_) => defined,
@@ -139,11 +140,11 @@ fn Instruction::defines(self instruction: Instruction, defined: DefinedFlags) �
 theorem execute_normal_defines<M>(instruction: Instruction, s: MachineState<M>):
     execute_normal(decoded_canonical(instruction), s).flags.defined = instruction.defines(s.flags.defined) {
     match instruction {
-        MovRR(_, _) => refl, MovRI(_, _) => refl, AddRR(_, _) => refl, SubRR(_, _) => refl,
+        MovRR(_, _) => refl, MovRI(_, _) => refl, AddRR(_, _) => refl, SubRR(_, _) => refl, AdcRR(_, _) => refl, SbbRR(_, _) => refl,
         AndRR(_, _) => refl, OrRR(_, _) => refl, XorRR(_, _) => refl, CmpRR(_, _) => refl,
         SetBelow(_) => refl, SetLess(_) => refl, SetEqual(_) => refl, TestRR(_, _) => refl,
         Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
-        AddRI8(_, _) => refl, AddRI32(_, _) => refl, ShiftOne(_, _) => refl,
+        AddRI8(_, _) => refl, AddRI32(_, _) => refl, AdcRI8(_, _) => refl, ShiftOne(_, _) => refl,
         ShiftImm(op, d, immediate) => shift_imm_flags_defined(op, read_gpr(d, s.gprs), shift_count(immediate), s.flags),
         Bswap32(_) => refl,
         CmpRI8(_, _) => refl, CmpRI32(_, _) => refl, MovRI32(_, _) => refl,
@@ -229,6 +230,9 @@ theorem cc_reads_within(cc: ConditionCode, a, b: DefinedFlags, w: a.within(b) = 
 theorem Instruction::reads_within(self instruction: Instruction, a, b: DefinedFlags, w: a.within(b) = True):
     instruction.reads_defined(a) = True → instruction.reads_defined(b) = True {
     match instruction {
+        AdcRR(_, _) => λ r => implies_true(within_cf(w), r),
+        SbbRR(_, _) => λ r => implies_true(within_cf(w), r),
+        AdcRI8(_, _) => λ r => implies_true(within_cf(w), r),
         SetBelow(_) => λ r => implies_true(within_cf(w), r),
         SetLess(_) => λ r => and_true_intro(implies_true(within_sf(w), and_true_left(r)),
             implies_true(within_of(w), and_true_right(r))),
@@ -269,10 +273,10 @@ theorem Instruction::defines_within(self instruction: Instruction, a, b: Defined
     instruction.defines(a).within(instruction.defines(b)) = True {
     match instruction {
         MovRR(_, _) => w, MovRI(_, _) => w,
-        AddRR(_, _) => refl, SubRR(_, _) => refl, AndRR(_, _) => refl, OrRR(_, _) => refl, XorRR(_, _) => refl,
+        AddRR(_, _) => refl, SubRR(_, _) => refl, AdcRR(_, _) => refl, SbbRR(_, _) => refl, AndRR(_, _) => refl, OrRR(_, _) => refl, XorRR(_, _) => refl,
         CmpRR(_, _) => refl, SetBelow(_) => w, SetLess(_) => w, SetEqual(_) => w, TestRR(_, _) => refl,
         Not64(_) => w, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
-        AddRI8(_, _) => refl, AddRI32(_, _) => refl, ShiftOne(_, _) => refl,
+        AddRI8(_, _) => refl, AddRI32(_, _) => refl, AdcRI8(_, _) => refl, ShiftOne(_, _) => refl,
         ShiftImm(_, _, immediate) => shift_imm_defines_within(shift_count(immediate), a, b, w),
         Bswap32(_) => w,
         CmpRI8(_, _) => refl, CmpRI32(_, _) => refl, MovRI32(_, _) => w,

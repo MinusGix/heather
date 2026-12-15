@@ -36,10 +36,20 @@ prioritized next optimization & modeling frontiers.
 > 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
 >    buffer/lowering half (keeping only its pure word-expression nodes inside
 >    `bytes_level::Compute` and reusing `function_ir_rule` algebraic theorems).
-> 2. Widen `bytes_level` optimizer moves (LICM / induction over ranges, shared
->    exit arms / jump threading).
+> 2. Widen `bytes_level` optimizer moves (combinator-composed `Move<W>`,
+>    generic `Hoist(expr)`, `Unroll(k)`, inductive `HeaderFact`, shared exit
+>    arms / jump threading).
 > 3. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
 >    wart (`issues/bytes-level-single-width-locals.md`).
+>
+> **Quick reference — what is shared vs. legacy between `function_ir_lower*` and `bytes_level_lower`:**
+>
+> | Layer | Modules | Status | Where new work goes |
+> |---|---|---|---|
+> | **Shared word / ALU lowering** | `function_ir_lower.hthr`, `function_ir_operation_x86.hthr`, `function_ir_lower_structured.hthr` | **Permanent single implementation** — `bytes_level::Compute(node)` delegates straight to `lower_nodes`, `File`, `Known`, `Operation::row`, and `File::meet`. | Pure word/flag ISA idioms (`ADC`/`SBB`, `LEA`, shifts, mul/div, `CTZ`/`CLZ`/`POPCNT`). Both paths inherit automatically. |
+> | **Shared generic frame / call / loop theorems** | `EmitsBy<M, State>` section of `function_ir_lower_calls.hthr` | **Shared base** instantiated by `bytes_level_lower.hthr` at `Now`/`Heap` without restating. | Frame/ABI work (`parameter_registers()` cap); will slim down once legacy buffer lowering is shed from `function_ir_lower_calls.hthr`. |
+> | **Active memory & structured lowering (`owned fn`)** | `bytes_level_lower.hthr`, `bytes_level_routines.hthr`, `bytes_level_frame.hthr`, `bytes_level_plan.hthr`, `bytes_level_{cmov,branchless,prefetch,fill}.hthr` | **Active backend** for all `owned fn` kernels (and all `EXPORTS.tsv` rows post-cutover). | Memory-operand ALU (`cmp [mem], reg`), `CMOV`/prefetch/fill, exit-tail dedup, regalloc & cost-model hooks. |
+> | **Legacy FunctionIR buffer / lend / region lowering** | `function_ir_lower_reads.hthr`, `function_ir_lower_views.hthr`, legacy `BufferLoad`/`BufferStore`/`Lend`/`StructuredRegion` half of `function_ir_lower_calls.hthr`, `function_ir_{optimize,replay}.hthr` | **Legacy — retiring** once `translated_runs_as_old` completes (`issues/bytes-level-translation.md`). | **Do not add new optimizations or ISA features here** (zero double work). |
 
 It extends `docs/compilation-vision.md` (principle 3, §2.3,
 §2.4, §6.2) and does not re-derive it. What prompted it is the first

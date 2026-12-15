@@ -828,7 +828,7 @@ theorem shared_shift(): folds(lookup_plan(3, 8, [Offset(5, 0, 2), Store(8, 64, 5
 // arm. The local continuation determines whether this bit needs a GPR.
 fn bit_places(later, escape: List<Nat>) → Option<List<Place>> {
     let empty = reads_from([]);
-    let cx = PlanCx([], [], 0, 3, 0, empty, empty, reads_from(escape), True, True, reads_from([1]), empty, reads_from([1]), empty, False, [], None);
+    let cx = PlanCx([], [], 0, 3, 0, empty, empty, reads_from(escape), True, True, reads_from([1]), empty, reads_from([1]), empty, False, [], None, MCorePolicy::zen3(), empty, empty);
     plan_instrs(cx, File::empty(), [Compute(Const(1, 1, 1))], reads_from(later)).map(λ (p: Plan) => p.places)
 }
 
@@ -852,15 +852,17 @@ fn byte_address_in(base, index: Gpr) → Bool {
         .know(SumOf(2, 0, 1)).indexed_byte_at(2).is_some()
 }
 theorem byte_sum_r12_index(): byte_address_in(Rdi, R12) = True { refl }
-theorem byte_sum_needs_displacement(): byte_address_in(R13, Rcx) = False { refl }
-theorem byte_sum_no_stack_index(): byte_address_in(Rdi, Rsp) = False { refl }
+theorem byte_sum_r13_commutes(): byte_address_in(R13, Rcx) = True { refl }
+theorem byte_sum_needs_displacement(): byte_address_in(R13, Rbp) = False { refl }
+theorem byte_sum_rsp_commutes(): byte_address_in(Rdi, Rsp) = True { refl }
+theorem word_indexed_no_stack_index(): File::empty().write(Rdi, Some(Held(0, Word))).write(Rsp, Some(Held(1, Word))).know(Scaled(2, 1, Times8)).know(SumOf(3, 0, 2)).indexed_at(3).is_none() = True { refl }
 theorem byte_sum_lost_base(): byte_address_in(Rdi, Rdi) = False { refl }
 
 // The spilling walk reloads the index from slot zero before trying
 // the pair. A use after this leaf must still keep the address live.
 fn framed_byte_folds(later: List<Nat>) → Option<Nat> {
     let empty = reads_from([]);
-    let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, empty, empty, False, [], None);
+    let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, empty, empty, False, [], None, MCorePolicy::zen3(), empty, empty);
     let file = File::empty().write(Rdi, Some(Held(0, Word)));
     let body: List<Instr> = [Offset(2, 0, 1), Load(1, 64, 3, 2)];
     top_instrs(cx, Top([], file, [Some(1)]), body, leaf_afters(body, reads_from(later))).map(λ (p: Top) =>

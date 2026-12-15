@@ -418,26 +418,30 @@ misses without building the term tree. A retry can resolve the slots
 again. Successful lookups still check the decoded positions, source,
 module and static fingerprint before the ordinary replay gate.
 
-A full target check with the same record count can publish a single
-`mod-*.patch.hscc` beside the full store. It contains current source
-positions and replacement payloads in declaration order. A slot can
-retain its payload only after successful replay at that same index with
-matching dependency identities and proof capture mode. Each patch
-includes prior replacements, so readers never follow a chain. The patch
-checksum covers the base directory hash, positions and payloads. Readers
-ignore a damaged patch or one from another base generation. Growth,
-shrinkage, or a patch exceeding one quarter of the records or 1 MiB
-causes full publication.
+A full target check can publish one cumulative `mod-*.patch.hscc`
+beside the full store. Both this patch and an exact edit describe the
+current order with runs. Each run copies a range of the original target
+at a signed source offset, or consumes an inline record. Gaps omit old
+records. An insertion can move a whole suffix with one run. The reader
+checks the output count, bounds and increasing, non-overlapping ranges.
+
+A record can inherit its payload only after successful replay with matching
+dependency identities and proof capture mode. Each inherited payload keeps
+its original binding positions for relocation through its own dependency
+slots. A later edit computes shifts relative to the stored bytes, even for
+an earlier inline replacement. Readers ignore a damaged patch or one whose
+directory hash names a different generation. Reordering retained records,
+omitting or inlining more than a quarter of the original count, or exceeding
+the 1 MiB patch limit causes full publication.
 
 **Exact replay and undo.** A full single-target demand check can record
 its exact key and bundle checksum inside the checksummed module directory.
 The two stores must come from the same check. After a small edit, the new
 exact key can refer directly to that full snapshot. Each edit includes
 current scopes and aliases, every upstream record and all replacements
-since the full snapshot. Runs of unchanged target records specify a count
-and a signed span shift relative to their original source positions.
-Only a successful replay at the same target ordinal can inherit a record.
-Records from the mutable module patch are always included as replacements.
+since the full snapshot. Only the full target directory supplies original
+ordinals. Records from the mutable module patch are always included as
+replacements.
 
 This keeps the read path to two files. An exact hit verifies both checksums
 and the base identity, reconstructs declaration order and spans, then uses
@@ -451,11 +455,12 @@ appends them after replaying the item's diagnostics. An edit carries its
 own module diagnostics, so a changed import cannot inherit a warning from
 the base. Older snapshots can only restore the warnings they recorded.
 
-The reader also accepts the original standalone formats. The writer keeps
-full snapshots for small targets (fewer than 16 records), multiple targets,
-record count changes, or more than a quarter of the target count in inline
-records. An edit must use less than half the bytes of its base, and both
-files together must fit the image byte limit. The trade-off is that replay
+The standalone formats are unchanged. Older patches and exact edits miss
+once and rebuild. The writer keeps full snapshots for small bases (fewer
+than 16 target records), multiple targets, or edits over the quarter-module
+budget. Upstream records count toward the inline limit for exact edits.
+An edit must use less than half the bytes of its base, and both files
+together must fit the image byte limit. The trade-off is that replay
 decodes the full base, including the superseded declarations. The module
 benchmark counts both physical decodes.
 

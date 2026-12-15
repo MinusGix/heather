@@ -43,10 +43,6 @@ import x86_64_asm_runs;
 // ---------------------------------------------------------------------------
 // 0. Error-Tolerant `cc_lctx_push_opt_seq` & `cc_if_ok_load2_eq_tm_seq`
 
-theorem bv63_small_lt_pow63(k: Nat, hk: k < 256): k < Nat::pow(2, 63) {
-    Nat::le_trans(k + 1, 256, Nat::pow(2, 63), hk, Nat::pow_le_pow_add(2, 8, trivial, 55))
-}
-
 theorem cc_lctx_push_opt_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
     {d, locals, f2: Nat}, {ty_e: HExpr}, {rest: HCmd},
@@ -57,7 +53,7 @@ theorem cc_lctx_push_opt_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
     harg: sn.err = 0 → Exists<Nat>(λ tid =>
         (tid < sn.nodes.len()) ∧ (K0ArenaDec(sn.nodes, tid, ty) ∧ HExprEval(site.data, locals, henv, m, ty_e, 1, BitVec::ofNat(tid)))),
     h_pushed: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, Cons(ty, lctx), m1, sn)) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) → (sn.err = 0) →
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) → (sn.err = 0) →
         HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), f2, rest, henv, m1, post),
     h_fail: (m1: M) → (out: K05ConvStepOut<M>(site, stack, L, env, lctx, m, sn, m1)) →
         (out.sn1.err ≠ 0) → (out.sn1.nodes = sn.nodes) → (out.sn1.depth = sn.depth) →
@@ -229,7 +225,7 @@ theorem hstep_eq_neut_case_right<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
                         have h2_5: (h_2(5) = BitVec::ofNat(na.c3)) = trans(henv_set_other(henv, 13, 5, BitVec::ofNat(inr_id), refl), h5);
                         have h2_9: (h_2(9) = BitVec::ofNat(na.c0)) = trans(henv_set_other(henv, 13, 9, BitVec::ofNat(inr_id), refl), h9);
                         have h2_13: (h_2(13) = BitVec::ofNat(inr_id)) = henv_set_same(henv, 13, BitVec::ofNat(inr_id));
-                        cc_if_ok_lift_seq(L, rc, 1, 1, m1_, o2.st1, d_ge320, trivial, trivial, h2_0, bv63_small_lt_pow63(1, trivial), trivial,
+                        cc_if_ok_lift_seq(L, rc, 1, 1, m1_, o2.st1, d_ge320, trivial, trivial, h2_0, bv60_small_lt_pow60(1, trivial), trivial,
                             λ _ => Exists(na.c0, ⟨conv_out_id_lt(o2, na.c0, hm1_lt), ⟨conv_out_dec_pres(o2, na.c0, m1_, dm1), λ _ _ => ⟨trivial, ⟨trivial, sym(h2_9)⟩⟩⟩⟩),
                             λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                             λ h_3 m3 o3 hdp3 h3_oth hok3 => {
@@ -382,7 +378,7 @@ theorem hstep_eq_neut_case_left<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
     cc_lctx_push_seq(L, rc, l_id, lTy, out.st1, trivial, h0, hl_lt, dl, ⟨trivial, ⟨trivial, sym(h7)⟩⟩,
         λ m1 st1 hp1 herr1 =>
             cc_if_ok(L, rc, st1, trivial, h0,
-                λ _ => cc_lift_seq(L, rc, l_id, 0, 1, lTy, st1, d_ge320, trivial, trivial, h0, hl_lt, dl, bv63_small_lt_pow63(0, trivial), trivial,
+                λ _ => cc_lift_seq(L, rc, l_id, 0, 1, lTy, st1, d_ge320, trivial, trivial, h0, hl_lt, dl, bv60_small_lt_pow60(0, trivial), trivial,
                     λ _ _ => ⟨trivial, ⟨trivial, sym(h7)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                     λ m2 o2 l1_id l1_lt _ hdp2 dl1 => {
                         let h_2 = henv_set(henv, 10, BitVec::ofNat(l1_id));
@@ -394,7 +390,7 @@ theorem hstep_eq_neut_case_left<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
                         have h2_8: (h_2(8) = BitVec::ofNat(r_id)) = trans(henv_set_other(henv, 10, 8, BitVec::ofNat(l1_id), refl), h8);
                         have h2_9: (h_2(9) = BitVec::ofNat(na.c0)) = trans(henv_set_other(henv, 10, 9, BitVec::ofNat(l1_id), refl), h9);
                         have h2_10: (h_2(10) = BitVec::ofNat(l1_id)) = henv_set_same(henv, 10, BitVec::ofNat(l1_id));
-                        cc_if_ok_lift_seq(L, rc, 0, 1, rTy, o2.st1, d_ge320, trivial, trivial, h2_0, bv63_small_lt_pow63(0, trivial), trivial,
+                        cc_if_ok_lift_seq(L, rc, 0, 1, rTy, o2.st1, d_ge320, trivial, trivial, h2_0, bv60_small_lt_pow60(0, trivial), trivial,
                             λ _ => Exists(r_id, ⟨conv_out_id_lt(o2, r_id, hr_lt), ⟨conv_out_dec_pres(o2, r_id, rTy, dr), λ _ _ => ⟨trivial, ⟨trivial, sym(h2_8)⟩⟩⟩⟩),
                             λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                             λ h_3 m3 o3 hdp3 h3_oth hok3 => {
@@ -445,7 +441,7 @@ theorem hstep_eq_neut_case_left<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
                                                 have h5_8: (h_5(8) = BitVec::ofNat(r_id)) = trans(h5_oth(8, refl), h4_8);
                                                 have h5_9: (h_5(9) = BitVec::ofNat(na.c0)) = trans(h5_oth(9, refl), h4_9);
                                                 have h5_10: (h_5(10) = BitVec::ofNat(l1_id)) = trans(h5_oth(10, refl), h4_10);
-                                                cc_if_ok_lift_seq(L, rc, 1, 1, m1_, o5.st1, d_ge320, trivial, trivial, h5_0, bv63_small_lt_pow63(1, trivial), trivial,
+                                                cc_if_ok_lift_seq(L, rc, 1, 1, m1_, o5.st1, d_ge320, trivial, trivial, h5_0, bv60_small_lt_pow60(1, trivial), trivial,
                                                     λ _ => Exists(na.c0, ⟨conv_out_id_lt(o15, na.c0, hm1_lt), ⟨conv_out_dec_pres(o15, na.c0, m1_, dm1), λ _ _ => ⟨trivial, ⟨trivial, sym(h5_9)⟩⟩⟩⟩),
                                                     λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                     λ h_6 m6 o6 hdp6 h6_oth hok6 => {
@@ -972,7 +968,7 @@ theorem hstep_eq_neut_elimnat_step<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                                             have h4_4: (h_4(4) = BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1, n := 64))) = trans(ho4(4, refl), h3_4);
                                             have h4_5: (h_4(5) = BitVec::ofNat(na.c3)) = trans(ho4(5, refl), h3_5);
                                             have h4_8: (h_4(8) = BitVec::ofNat(na.c0)) = trans(ho4(8, refl), h3_8);
-                                            cc_if_ok_lift_seq(L, rc, 1, 2, m1_, o4.st1, d_ge320, trivial, trivial, h4_0, bv63_small_lt_pow63(1, trivial), trivial,
+                                            cc_if_ok_lift_seq(L, rc, 1, 2, m1_, o4.st1, d_ge320, trivial, trivial, h4_0, bv60_small_lt_pow60(1, trivial), trivial,
                                                 λ _ => Exists(na.c0, ⟨conv_out_id_lt(o34, na.c0, hm1_lt), ⟨conv_out_dec_pres(o34, na.c0, m1_, dm1), λ _ _ => ⟨trivial, ⟨trivial, sym(h4_8)⟩⟩⟩⟩),
                                                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                 λ h_5 m5 o5 hdp5 ho5 hml => {
@@ -1729,7 +1725,7 @@ theorem hstep_eq_neut_j_motive<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     cc_lctx_push_seq(L, rc, aty_id, aTy, out.st1, trivial, h0, haty_lt, daty, ⟨trivial, ⟨trivial, sym(h7)⟩⟩,
         λ m1 st1 hp1 herr1 =>
             cc_if_ok(L, rc, st1, trivial, h0,
-                λ _ => cc_lift_seq(L, rc, aty_id, 0, 1, aTy, st1, d_ge320, trivial, trivial, h0, haty_lt, daty, bv63_small_lt_pow63(0, trivial), trivial,
+                λ _ => cc_lift_seq(L, rc, aty_id, 0, 1, aTy, st1, d_ge320, trivial, trivial, h0, haty_lt, daty, bv60_small_lt_pow60(0, trivial), trivial,
                     λ _ _ => ⟨trivial, ⟨trivial, sym(h7)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                     λ m2 o2 a1_id a1_lt _ hdp2 ha1 => {
                         let h_2 = henv_set(henv, 10, BitVec::ofNat(a1_id));
@@ -1742,7 +1738,7 @@ theorem hstep_eq_neut_j_motive<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                         have h2_8: (h_2(8) = BitVec::ofNat(lhs_id)) = trans(henv_set_other(henv, 10, 8, BitVec::ofNat(a1_id), refl), h8);
                         have h2_9: (h_2(9) = BitVec::ofNat(rhs_id)) = trans(henv_set_other(henv, 10, 9, BitVec::ofNat(a1_id), refl), h9);
                         have h2_10: (h_2(10) = BitVec::ofNat(a1_id)) = henv_set_same(henv, 10, BitVec::ofNat(a1_id));
-                        cc_if_ok_lift_seq(L, rc, 0, 1, lhs, o2.st1, d_ge320, trivial, trivial, h2_0, bv63_small_lt_pow63(0, trivial), trivial,
+                        cc_if_ok_lift_seq(L, rc, 0, 1, lhs, o2.st1, d_ge320, trivial, trivial, h2_0, bv60_small_lt_pow60(0, trivial), trivial,
                             λ _ => Exists(lhs_id, ⟨conv_out_id_lt(o2, lhs_id, hlhs_lt), ⟨conv_out_dec_pres(o2, lhs_id, lhs, dlhs), λ _ _ => ⟨trivial, ⟨trivial, sym(h2_8)⟩⟩⟩⟩),
                             λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                             λ h_3 m3 o3 hdp3 ho3 hl1 => {
@@ -2110,7 +2106,7 @@ theorem hstep_eq_neut_elimw_p3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     {henv: HEnv()}, st: K05ConvState<M>(site, stack, L, env,
         k0_ctx_push(k0_ctx_push(k0_ctx_push(lctx, shape), K0Pi(pos, k0_lift(K0W(shape, pos), 2, 0))),
             K0Pi(k0_lift(pos, 1, 0), k0_subst(k0_lift(m1_, 3, 1), K0App(K0Var(1), K0Var(0))))), m, sn0),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m),
     hd: conv_d_budget(sn0.max_depth - sn0.depth) <= d,
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(a_id), h2: henv(2) = BitVec::ofNat(b_id),
     h7: henv(7) = BitVec::ofNat(sh_id), h8: henv(8) = BitVec::ofNat(pos_id),
@@ -2145,7 +2141,7 @@ theorem hstep_eq_neut_elimw_p3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     have d_ge160: 160 <= d = Nat::le_trans(160, 320, d, trivial, d_ge320);
     let sup_e = K0Sup(k0_lift(shape, 3, 0), k0_lift(pos, 3, 1), K0Var(2), K0Var(1));
     let st_ty = k0_subst(k0_lift(m1_, 3, 1), sup_e);
-    cc_lift_seq(L, rc, sh_id, 0, 3, shape, st, d_ge320, trivial, trivial, h0, hsh_lt, dsh, bv63_small_lt_pow63(0, trivial), trivial,
+    cc_lift_seq(L, rc, sh_id, 0, 3, shape, st, d_ge320, trivial, trivial, h0, hsh_lt, dsh, bv60_small_lt_pow60(0, trivial), trivial,
         λ _ _ => ⟨trivial, ⟨trivial, sym(h7)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
         λ m1 o1 sh3_id sh3_lt _ hdp1 hsh3 => {
             let h_1 = henv_set(henv, 11, BitVec::ofNat(sh3_id));
@@ -2159,7 +2155,7 @@ theorem hstep_eq_neut_elimw_p3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
             have h1_10: (h_1(10) = BitVec::ofNat(v1_id)) = trans(henv_set_other(henv, 11, 10, BitVec::ofNat(sh3_id), refl), h10);
             have h1_11: (h_1(11) = BitVec::ofNat(sh3_id)) = henv_set_same(henv, 11, BitVec::ofNat(sh3_id));
             have h1_12: (h_1(12) = BitVec::ofNat(m1l_id)) = trans(henv_set_other(henv, 11, 12, BitVec::ofNat(sh3_id), refl), h12);
-            cc_if_ok_lift_seq(L, rc, 1, 3, pos, o1.st1, d_ge320, trivial, trivial, h1_0, bv63_small_lt_pow63(1, trivial), trivial,
+            cc_if_ok_lift_seq(L, rc, 1, 3, pos, o1.st1, d_ge320, trivial, trivial, h1_0, bv60_small_lt_pow60(1, trivial), trivial,
                 λ _ => Exists(pos_id, ⟨conv_out_id_lt(o1, pos_id, hpos_lt), ⟨conv_out_dec_pres(o1, pos_id, pos, dpos), λ _ _ => ⟨trivial, ⟨trivial, sym(h1_8)⟩⟩⟩⟩),
                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                 λ h_2 m2 o2 hdp2 ho2 hpos3 => {
@@ -2268,7 +2264,7 @@ theorem hstep_eq_neut_elimw_p2<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     m1_, st1, st2, shape, pos: K0Expr,
     {henv: HEnv()}, st: K05ConvState<M>(site, stack, L, env,
         k0_ctx_push(k0_ctx_push(lctx, shape), K0Pi(pos, k0_lift(K0W(shape, pos), 2, 0))), m, sn0),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m),
     hd: conv_d_budget(sn0.max_depth - sn0.depth) <= d,
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(a_id), h2: henv(2) = BitVec::ofNat(b_id),
     h7: henv(7) = BitVec::ofNat(sh_id), h8: henv(8) = BitVec::ofNat(pos_id), h9: henv(9) = BitVec::ofNat(na.c0),
@@ -2368,7 +2364,7 @@ theorem hstep_eq_neut_elimw_p2<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                             have h3_8: (h_3(8) = BitVec::ofNat(pos_id)) = trans(ho3(8, refl), h2_8);
                             have h3_9: (h_3(9) = BitVec::ofNat(na.c0)) = trans(ho3(9, refl), h2_9);
                             have h3_10: (h_3(10) = BitVec::ofNat(v1_id)) = trans(ho3(10, refl), h2_10);
-                            cc_if_ok_lift_seq(L, rc, 1, 3, m1_, o3.st1, d_ge320, trivial, trivial, h3_0, bv63_small_lt_pow63(1, trivial), trivial,
+                            cc_if_ok_lift_seq(L, rc, 1, 3, m1_, o3.st1, d_ge320, trivial, trivial, h3_0, bv60_small_lt_pow60(1, trivial), trivial,
                                 λ _ => Exists(na.c0, ⟨conv_out_id_lt(o03, na.c0, hm1_lt), ⟨conv_out_dec_pres(o03, na.c0, m1_, dm1), λ _ _ => ⟨trivial, ⟨trivial, sym(h3_9)⟩⟩⟩⟩),
                                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                 λ h_4 m4 o4 hdp4 ho4 hm1l => {
@@ -2402,7 +2398,7 @@ theorem hstep_eq_neut_elimw_p2<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                                             have h5_8: (h_5(8) = BitVec::ofNat(pos_id)) = trans(ho5(8, refl), h4_8);
                                             have h5_9: (h_5(9) = BitVec::ofNat(na.c0)) = trans(ho5(9, refl), h4_9);
                                             have h5_10: (h_5(10) = BitVec::ofNat(v1_id)) = trans(ho5(10, refl), h4_10);
-                                            cc_if_ok_lift_seq(L, rc, 0, 1, pos, o5.st1, d_ge320, trivial, trivial, h5_0, bv63_small_lt_pow63(0, trivial), trivial,
+                                            cc_if_ok_lift_seq(L, rc, 0, 1, pos, o5.st1, d_ge320, trivial, trivial, h5_0, bv60_small_lt_pow60(0, trivial), trivial,
                                                 λ _ => Exists(pos_id, ⟨conv_out_id_lt(o05, pos_id, hpos_lt), ⟨conv_out_dec_pres(o05, pos_id, pos, dpos), λ _ _ => ⟨trivial, ⟨trivial, sym(h5_8)⟩⟩⟩⟩),
                                                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                 λ h_6 m6 o6 hdp6 ho6 hpos1 => {
@@ -2563,7 +2559,7 @@ theorem hstep_eq_neut_elimw_p1<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     cc_lctx_push_seq(L, rc, sh_id, shape, out.st1, trivial, h0, hsh_lt, dsh, ⟨trivial, ⟨trivial, sym(h7)⟩⟩,
         λ m1 st1_ hp1 herr1 =>
             cc_if_ok(L, rc, st1_, trivial, h0,
-                λ _ => cc_lift_seq(L, rc, w_id, 0, 2, K0W(shape, pos), st1_, d_ge320, trivial, trivial, h0, hw_lt, dw, bv63_small_lt_pow63(0, trivial), trivial,
+                λ _ => cc_lift_seq(L, rc, w_id, 0, 2, K0W(shape, pos), st1_, d_ge320, trivial, trivial, h0, hw_lt, dw, bv60_small_lt_pow60(0, trivial), trivial,
                     λ _ _ => ⟨trivial, ⟨trivial, sym(h6)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                     λ m2 o2 w2_id w2_lt _ hdp2 hw2 => {
                         let h_2 = henv_set(henv, 10, BitVec::ofNat(w2_id));
@@ -2809,7 +2805,7 @@ theorem hstep_eq_neut_elimwf_p3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
         k0_ctx_push(k0_ctx_push(k0_ctx_push(lctx, shape), k0_mk_vec(l_val, k0_lift(K0Wf(l_val, shape, arity), 1, 0), arity)),
             K0Pi(k0_mk_fin(k0_lift(arity, 1, 0)),
                 k0_subst(k0_lift(m1_, 3, 1), k0_mk_nth(l_val, k0_lift(K0Wf(l_val, shape, arity), 3, 0), k0_lift(arity, 2, 0), K0Var(1), K0Var(0))))), m, sn0),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m),
     hd: conv_d_budget(sn0.max_depth - sn0.depth) <= d,
     hl64: l_val < Nat::pow(2, 64),
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(a_id), h2: henv(2) = BitVec::ofNat(b_id),
@@ -2848,7 +2844,7 @@ theorem hstep_eq_neut_elimwf_p3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
     have d_ge160: 160 <= d = Nat::le_trans(160, 320, d, trivial, d_ge320);
     let supf_e = K0Supf(l_val, k0_lift(shape, 3, 0), k0_lift(arity, 3, 1), K0Var(2), K0Var(1));
     let st_ty = k0_subst(k0_lift(m1_, 3, 1), supf_e);
-    cc_lift_seq(L, rc, sh_id, 0, 3, shape, st, d_ge320, trivial, trivial, h0, hsh_lt, dsh, bv63_small_lt_pow63(0, trivial), trivial,
+    cc_lift_seq(L, rc, sh_id, 0, 3, shape, st, d_ge320, trivial, trivial, h0, hsh_lt, dsh, bv60_small_lt_pow60(0, trivial), trivial,
         λ _ _ => ⟨trivial, ⟨trivial, sym(h7)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
         λ m1 o1 sh3_id sh3_lt _ hdp1 hsh3 => {
             let h_1 = henv_set(henv, 10, BitVec::ofNat(sh3_id));
@@ -2863,7 +2859,7 @@ theorem hstep_eq_neut_elimwf_p3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
             have h1_11: (h_1(11) = BitVec::ofNat(m1l_id)) = trans(henv_set_other(henv, 10, 11, BitVec::ofNat(sh3_id), refl), h11);
             have h1_12: (h_1(12) = BitVec::ofNat(v1_id)) = trans(henv_set_other(henv, 10, 12, BitVec::ofNat(sh3_id), refl), h12);
             have h1_14: (h_1(14) = BitVec::ofNat(l_val)) = trans(henv_set_other(henv, 10, 14, BitVec::ofNat(sh3_id), refl), h14);
-            cc_if_ok_lift_seq(L, rc, 1, 3, arity, o1.st1, d_ge320, trivial, trivial, h1_0, bv63_small_lt_pow63(1, trivial), trivial,
+            cc_if_ok_lift_seq(L, rc, 1, 3, arity, o1.st1, d_ge320, trivial, trivial, h1_0, bv60_small_lt_pow60(1, trivial), trivial,
                 λ _ => Exists(ar_id, ⟨conv_out_id_lt(o1, ar_id, har_lt), ⟨conv_out_dec_pres(o1, ar_id, arity, dar), λ _ _ => ⟨trivial, ⟨trivial, sym(h1_8)⟩⟩⟩⟩),
                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                 λ h_2 m2 o2 hdp2 ho2 har3 => {
@@ -2977,7 +2973,7 @@ theorem hstep_eq_neut_elimwf_p2_hi<M>({site: Site<M>}, {stack: Stack<M>(site.fet
     h0_env: HEnv(),
     o_pre: K05ConvStepOut<M>(site, stack, L, env,
         k0_ctx_push(k0_ctx_push(lctx, shape), k0_mk_vec(l_val, k0_lift(K0Wf(l_val, shape, arity), 1, 0), arity)), m_s, sn_s, m),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m_s),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m_s),
     hd: conv_d_budget(o_pre.sn1.max_depth - o_pre.sn1.depth) <= d,
     hl64: l_val < Nat::pow(2, 64),
     h0: henv(0) = L.core.ctx_ptr, h0_orig: h0_env(0) = L.core.ctx_ptr,
@@ -3031,7 +3027,7 @@ theorem hstep_eq_neut_elimwf_p2_hi<M>({site: Site<M>}, {stack: Stack<M>(site.fet
     let ih_ty = K0Pi(k0_mk_fin(k0_lift(arity, 1, 0)), k0_subst(k0_lift(m1_, 3, 1), nth_e));
     let P_st = K0AlgEqTm(env, k0_ctx_push(lctx2, ih_ty),
         k0_subst(k0_lift(m1_, 3, 1), K0Supf(l_val, k0_lift(shape, 3, 0), k0_lift(arity, 3, 1), K0Var(2), K0Var(1))), st1, st2);
-    cc_if_ok_lift_seq(L, rc, 1, 3, m1_, o_pre.st1, d_ge320, trivial, trivial, h0, bv63_small_lt_pow63(1, trivial), trivial,
+    cc_if_ok_lift_seq(L, rc, 1, 3, m1_, o_pre.st1, d_ge320, trivial, trivial, h0, bv60_small_lt_pow60(1, trivial), trivial,
         λ _ => Exists(na.c0, ⟨hm1_lt, ⟨dm1, λ _ _ => ⟨trivial, ⟨trivial, sym(h9)⟩⟩⟩⟩),
         λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
         λ h_1 m1 o1 hdp1 ho1 hm1l => {
@@ -3064,7 +3060,7 @@ theorem hstep_eq_neut_elimwf_p2_hi<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                     have h2_8: (h_2(8) = BitVec::ofNat(ar_id)) = trans(ho2(8, refl), h1_8);
                     have h2_9: (h_2(9) = BitVec::ofNat(na.c0)) = trans(ho2(9, refl), h1_9);
                     have h2_14: (h_2(14) = BitVec::ofNat(l_val)) = trans(ho2(14, refl), h1_14);
-                    cc_if_ok_lift_seq(L, rc, 0, 1, arity, o2.st1, d_ge320, trivial, trivial, h2_0, bv63_small_lt_pow63(0, trivial), trivial,
+                    cc_if_ok_lift_seq(L, rc, 0, 1, arity, o2.st1, d_ge320, trivial, trivial, h2_0, bv60_small_lt_pow60(0, trivial), trivial,
                         λ _ => Exists(ar_id, ⟨conv_out_id_lt(o02, ar_id, har_lt), ⟨conv_out_dec_pres(o02, ar_id, arity, dar), λ _ _ => ⟨trivial, ⟨trivial, sym(h2_8)⟩⟩⟩⟩),
                         λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                         λ h_3 m3 o3 hdp3 ho3 har1 => {
@@ -3180,7 +3176,7 @@ theorem hstep_eq_neut_elimwf_p2<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
     m1_, st1, st2, shape, arity: K0Expr,
     {henv: HEnv()}, st: K05ConvState<M>(site, stack, L, env,
         k0_ctx_push(k0_ctx_push(lctx, shape), k0_mk_vec(l_val, k0_lift(K0Wf(l_val, shape, arity), 1, 0), arity)), m, sn0),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m),
     hd: conv_d_budget(sn0.max_depth - sn0.depth) <= d,
     hl64: l_val < Nat::pow(2, 64),
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(a_id), h2: henv(2) = BitVec::ofNat(b_id),
@@ -3229,7 +3225,7 @@ theorem hstep_eq_neut_elimwf_p2<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
     have d_ge576: 576 <= d = Nat::le_trans(576, 1024, d, trivial, Nat::le_trans(1024, conv_d_budget(sn0.max_depth - sn0.depth), d, Nat::le_add_l(1024, 384 * (sn0.max_depth - sn0.depth)), hd));
     have d_ge320: 320 <= d = Nat::le_trans(320, 576, d, trivial, d_ge576);
     have d_ge160: 160 <= d = Nat::le_trans(160, 320, d, trivial, d_ge320);
-    cc_lift_seq(L, rc, wf_id, 0, 3, K0Wf(l_val, shape, arity), st, d_ge320, trivial, trivial, h0, hwf_lt, dwf, bv63_small_lt_pow63(0, trivial), trivial,
+    cc_lift_seq(L, rc, wf_id, 0, 3, K0Wf(l_val, shape, arity), st, d_ge320, trivial, trivial, h0, hwf_lt, dwf, bv60_small_lt_pow60(0, trivial), trivial,
         λ _ _ => ⟨trivial, ⟨trivial, sym(h6)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
         λ m1 o1 wf3_id wf3_lt _ hdp1 hwf3 => {
             let h_1 = henv_set(henv, 10, BitVec::ofNat(wf3_id));
@@ -3243,7 +3239,7 @@ theorem hstep_eq_neut_elimwf_p2<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
             have h1_9: (h_1(9) = BitVec::ofNat(na.c0)) = trans(henv_set_other(henv, 10, 9, BitVec::ofNat(wf3_id), refl), h9);
             have h1_10: (h_1(10) = BitVec::ofNat(wf3_id)) = henv_set_same(henv, 10, BitVec::ofNat(wf3_id));
             have h1_14: (h_1(14) = BitVec::ofNat(l_val)) = trans(henv_set_other(henv, 10, 14, BitVec::ofNat(wf3_id), refl), h14);
-            cc_if_ok_lift_seq(L, rc, 0, 2, arity, o1.st1, d_ge320, trivial, trivial, h1_0, bv63_small_lt_pow63(0, trivial), trivial,
+            cc_if_ok_lift_seq(L, rc, 0, 2, arity, o1.st1, d_ge320, trivial, trivial, h1_0, bv60_small_lt_pow60(0, trivial), trivial,
                 λ _ => Exists(ar_id, ⟨conv_out_id_lt(o1, ar_id, har_lt), ⟨conv_out_dec_pres(o1, ar_id, arity, dar), λ _ _ => ⟨trivial, ⟨trivial, sym(h1_8)⟩⟩⟩⟩),
                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                 λ h_2 m2 o2 hdp2 ho2 har2 => {
@@ -3424,7 +3420,7 @@ theorem hstep_eq_neut_elimwf_p1<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
     cc_lctx_push_seq(L, rc, sh_id, shape, out.st1, trivial, h0, hsh_lt, dsh, ⟨trivial, ⟨trivial, sym(h7)⟩⟩,
         λ m1 st1_ hp1 herr1 =>
             cc_if_ok(L, rc, st1_, trivial, h0,
-                λ _ => cc_lift_seq(L, rc, wf_id, 0, 1, K0Wf(l_val, shape, arity), st1_, d_ge320, trivial, trivial, h0, hwf_lt, dwf, bv63_small_lt_pow63(0, trivial), trivial,
+                λ _ => cc_lift_seq(L, rc, wf_id, 0, 1, K0Wf(l_val, shape, arity), st1_, d_ge320, trivial, trivial, h0, hwf_lt, dwf, bv60_small_lt_pow60(0, trivial), trivial,
                     λ _ _ => ⟨trivial, ⟨trivial, sym(h6)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                     λ m2 o2 wf1_id wf1_lt _ hdp2 hwf1 => {
                         let h_2 = henv_set(henv, 10, BitVec::ofNat(wf1_id));

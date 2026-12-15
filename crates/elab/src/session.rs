@@ -135,7 +135,7 @@ impl Elaborator {
             .truncate(mark.omega_failure_reports);
         self.pass.import_usage.borrow_mut().truncate(mark.import_usage);
         self.pass.pending_derived.borrow_mut().clear();
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
         self.scope.instance_scope.clear();
         crate::stats::truncate_rows(mark.rows);
     }
