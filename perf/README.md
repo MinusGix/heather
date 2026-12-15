@@ -56,7 +56,7 @@ number of client theorems. Read each group in order.
 | `cold` | Build the upstream graph from scratch. |
 | `first` | Check one theorem. Kernel work should stay constant as unused functions grow. |
 | `grow` | Add the remaining theorems. Replay the first and its dependencies. |
-| `edit` | Change the middle theorem. Only that theorem should elaborate and face the kernel. |
+| `edit` | Change the middle theorem without moving later spans. Only that theorem should elaborate and face the kernel. |
 | `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
 | `sparse` | Check a new theorem using only the helper, with the verified client also imported. |
 | `shift` | Edit the first theorem, moving every following span. This reads the result of the middle edit. |

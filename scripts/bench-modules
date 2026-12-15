@@ -80,9 +80,15 @@ def sample(binary, cyclic, size):
             return f"theorem use_{i}(): inc({n}) = {n + 1} {{ refl }}\n"
 
         lines = [theorem(i, i) for i in range(size)]
+        # At size 1024 the middle edit changes 512 to 1024. Pad the
+        # original proof so digit boundaries never move later spans.
+        middle = size // 2
+        edited = theorem(middle, size)
+        padding = " " * (len(edited) - len(lines[middle]))
+        lines[middle] = lines[middle].replace("refl", padding + "refl")
         yield "first", client(lines[:1])
         yield "grow", client(lines)
-        lines[size // 2] = theorem(size // 2, size)
+        lines[middle] = edited
         yield "edit", client(lines)
         yield "exact", check(binary, root, "client.hthr")
 
