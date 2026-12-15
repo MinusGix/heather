@@ -32,7 +32,7 @@ const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x02";
 const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
 const DOMAIN_SCC_ID: &[u8] = b"heather/scc-id/1\0";
-const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/2\0";
+const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/3\0";
 const DOMAIN_MODULE_RECORDS: &[u8] = b"heather/decl-module-records/1\0";
 const DOMAIN_CLEAN_STAMP_INTERFACE: &[u8] = b"heather/decl-clean-stamp-interface/1\0";
 const MAX_CACHED_MODULE_RECORDS: usize = 4096;
@@ -177,6 +177,11 @@ impl PsiHashIndex {
         self.sync(elab);
         let mut h = Sha256::new();
         h.update(DOMAIN_WORLD_DIGEST);
+        for interface in elab.decl_scope_interfaces() {
+            h.update(&(interface.len() as u64).to_le_bytes());
+            h.update(&interface);
+        }
+        h.update(&0u64.to_le_bytes());
         h.update(&(self.slots.len() as u64).to_le_bytes());
         for (pos, &(full, _)) in self.replay_hashes.iter().enumerate() {
             match full {

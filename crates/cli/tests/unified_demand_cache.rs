@@ -1036,3 +1036,69 @@ fn daemon_rejects_a_stale_call_after_a_resident_hit_and_accepts_repair() {
     let repaired = check("client.hthr");
     assert!(repaired.status.success(), "{repaired:?}");
 }
+
+/// The same graph under a fresh store, incremental CLI checks, and a single
+/// resident daemon. Change only the export edges. Both origins stay in the
+/// kernel environment in the same order. A client edit also exercises the
+/// previous-record fallback when the exact bundle misses.
+#[cfg(unix)]
+#[test]
+fn facade_edits_agree_with_cold_checks() {
+    for topology in ["direct", "upstream-cycle", "client-cycle"] {
+        let root = scratch_dir("facade");
+        let sock = root.join("d.sock");
+        let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+        let write = |name: &str, src: &str| std::fs::write(root.join(format!("{name}.hthr")), src).unwrap();
+        let import_peer = "import peer;\n";
+        let edge = |where_| if topology == where_ { import_peer } else { "" };
+        write("base", &format!("{}fn val() -> Nat {{ 7 }}\n", edge("upstream-cycle")));
+        write("other", "fn val() -> Nat { 8 }\n");
+        if topology != "direct" {
+            let back = if topology == "client-cycle" { "client" } else { "base" };
+            write("peer", &format!("import {back};\nfn marker() -> Nat {{ 0 }}\n"));
+        }
+        let good = "import other;\nexport import base;\n";
+        write("facade", good);
+        let client = |extra: &str| write("client", &format!(
+            "{}import facade;\ntheorem verify(): val() = 7 {{ refl }}\n{extra}", edge("client-cycle")));
+        client("");
+        let check = |daemon: bool, file| {
+            if daemon {
+                run_daemon_check(&root, &sock, &root.join("daemon"), &["--kernel-workers", "1"], file)
+            } else {
+                run_check(&root, &root.join("warm"), &["--kernel-workers", "1"], file)
+            }
+        };
+        for daemon in [false, true] {
+            for file in ["facade.hthr", "client.hthr", "client.hthr"] {
+                let out = check(daemon, file);
+                assert!(out.status.success(), "{topology} daemon={daemon} {file}: {out:?}");
+            }
+        }
+        for (step, (facade, reason)) in [
+            ("import other;\nimport base;\n", "resolve/unbound"),
+            ("export import other;\nimport base;\n", "conv/mismatch"),
+            ("export import other;\nexport import base;\n", "resolve/unbound"),
+        ].into_iter().enumerate() {
+            write("facade", facade);
+            let cold = run_check(&root, &root.join(format!("cold-{step}")), &["--kernel-workers", "1"], "client.hthr");
+            let error = format!("error[{reason}]");
+            assert!(cold.status.code() == Some(1) && String::from_utf8_lossy(&cold.stderr).contains(&error),
+                "{topology} {facade:?} cold: {cold:?}");
+            for extra in ["", "fn extra() -> Nat { 3 }\n"] {
+                client(extra);
+                for daemon in [false, true] {
+                    let out = check(daemon, "client.hthr");
+                    assert!(out.status.code() == cold.status.code() && String::from_utf8_lossy(&out.stderr).contains(&error),
+                        "{topology} {facade:?} extra={extra:?} daemon={daemon} expected {error}, got {out:?}");
+                }
+            }
+            write("facade", good);
+            client("");
+            for daemon in [false, true] {
+                let out = check(daemon, "client.hthr");
+                assert!(out.status.success(), "{topology} repair daemon={daemon}: {out:?}");
+            }
+        }
+    }
+}

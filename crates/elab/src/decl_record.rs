@@ -203,6 +203,12 @@ impl Elaborator {
         bytes
     }
 
+    /// A facade can change which declarations are visible without adding
+    /// any bindings to Ψ. Exact SCC hits depend on these interfaces too.
+    pub fn decl_scope_interfaces(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
+        self.names.replay_scopes().map(crate::module_image::encode_interface_scope)
+    }
+
     /// Deterministic fingerprint of the static name/registry environment seen
     /// by an item `source_slice` in `module` during demand-driven elaboration:
     /// covers `module`'s entry `Scope`, how every identifier in `source_slice`
@@ -215,10 +221,17 @@ impl Elaborator {
             buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
             buf.extend_from_slice(s.as_bytes());
         };
-        if let Some(scope) = self.names.module_scope(module) {
+        let scope = self.names.module_scope(module);
+        if let Some(scope) = scope {
             let sb = crate::module_image::encode_interface_scope(scope);
             out.extend_from_slice(&(sb.len() as u32).to_le_bytes());
             out.extend_from_slice(&sb);
+            // Qualified-only paths are local to this module and deliberately
+            // absent from its public interface.
+            out.extend_from_slice(&(scope.paths.len() as u32).to_le_bytes());
+            for path in &scope.paths {
+                put_str(&mut out, path);
+            }
         } else {
             out.extend_from_slice(&0u32.to_le_bytes());
         }
@@ -226,8 +239,19 @@ impl Elaborator {
             && let Some(&in_mod) = demand.index.by_name.get(module)
         {
             let idents = module_relocate::source_identifiers(source_slice);
+            let m = &demand.index.modules[in_mod];
+            let external = scope.filter(|s| !m.external_qualifiers.is_empty()
+                || !s.paths.is_empty() || !s.tactics.is_empty());
             for ident in &idents {
                 put_str(&mut out, ident);
+                let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))
+                    .unwrap_or_default();
+                out.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
+                for (via, origin, kind, vis) in candidates {
+                    put_str(&mut out, via);
+                    put_str(&mut out, origin);
+                    out.extend_from_slice(&[kind, vis]);
+                }
                 for tac in [false, true] {
                     match demand.index.resolve_bare_in_mode(in_mod, ident, tac) {
                         LookupOutcome::Found(e) => {
@@ -255,7 +279,6 @@ impl Elaborator {
                     }
                 }
             }
-            let m = &demand.index.modules[in_mod];
             // Scoped dictionaries override ambient instances, last one wins.
             // Their order can change without changing any registry head or
             // the bindings of the previously selected dictionary.

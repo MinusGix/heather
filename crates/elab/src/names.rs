@@ -849,6 +849,36 @@ impl Names {
         self.tables.find(SCOPES, module, |layer| layer.module_scopes.get(module))
     }
 
+    /// Latest scope per module, independent of layer order and hash seeds.
+    pub(crate) fn replay_scopes(&self) -> impl Iterator<Item = &Scope> {
+        let mut scopes = std::collections::BTreeMap::new();
+        for layer in self.tables.layers() {
+            for (name, scope) in &layer.module_scopes {
+                scopes.entry(name).or_insert(scope);
+            }
+        }
+        scopes.into_values()
+    }
+
+    /// The demand index only resolves names declared inside its own graph.
+    /// Include aliases as well as original entries from already loaded imports.
+    pub(crate) fn external_candidates<'a>(
+        &'a self,
+        name: &'a str,
+        scope: &Scope,
+        index: &crate::demand_index::DemandIndex,
+    ) -> Vec<(&'a str, &'a str, u8, u8)> {
+        let mut candidates: Vec<_> = self.entries(name)
+            .filter(|e| !index.by_name.contains_key(&e.origin)
+                && (scope.imports_module(&e.module) || scope.paths.contains(&e.module)
+                    || scope.tactics.contains(&e.module)))
+            .map(|e| (e.module.as_str(), e.origin.as_str(), e.kind as u8, e.vis as u8))
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+    }
+
     pub(crate) fn has_module(&self, module: &str) -> bool {
         self.module_scope(module).is_some()
     }
