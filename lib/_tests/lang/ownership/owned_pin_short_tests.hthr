@@ -1,0 +1,21 @@
+// The short-circuit paths of (a || b) && !c, first assigning a
+// temporary 0 or 1 word, then routing a return directly.
+import bool;
+import bitvec;
+import body;
+import owned_pin_access;
+import owned_pin_budget;
+import owned_pin_short;
+
+theorem short_word(a, b, c: Bool):
+    convoy(a, convoy(c, 0u64, 1u64), convoy(b, convoy(c, 0u64, 1u64), 0u64)).eq_bit(1) = ((a || b) && !c) {
+    let p = atom_test<u64>(fixed(a)).either(atom_test<u64>(fixed(b))).both(atom_test<u64>(fixed(c)).neg());
+    flag_test(p).same
+}
+
+theorem short_return(a, b, c: Bool, x, y: u64):
+    convoy(a, convoy(c, word_return(y), word_return(x)), convoy(b, convoy(c, word_return(y), word_return(x)), word_return(y))) =
+        word_return(if (a || b) && !c { x } else { y }) {
+    let p = atom_test<BudgetData()>(fixed(a)).either(atom_test<BudgetData()>(fixed(b))).both(atom_test<BudgetData()>(fixed(c)).neg());
+    short_result(word_return, p, returned(word_return, fixed(x)), returned(word_return, fixed(y))).same
+}
