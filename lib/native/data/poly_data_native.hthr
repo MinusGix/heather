@@ -25,6 +25,11 @@ import bitvec_ring;
 import bitvec_omega;
 import sint;
 import owned;
+import owned_pin;
+import owned_pin_cursor;
+import owned_pin_budget;
+import owned_pin_eytzinger;
+import owned_pin_poly_search;
 import owned_spec;
 import spec_closed;
 import spec_auto;
@@ -257,3 +262,7 @@ generate prove_spec_total("poly_segtree_i64_query", poly_segtree_i64_query::prog
 generate prove_spec_total("poly_eytz_lb_u64", poly_eytz_lb_u64::program);
 generate prove_spec_total("poly_eytz_lb_u32", poly_eytz_lb_u32::program);
 generate prove_spec_total("poly_eytz_lb_i64", poly_eytz_lb_i64::program);
+
+generate pin_poly_eytzinger("poly_eytz_lb_u64", "eytzinger_poly_lower_bound", KeyU64);
+generate pin_poly_eytzinger("poly_eytz_lb_u32", "eytzinger_poly_lower_bound", KeyU32);
+generate pin_poly_eytzinger("poly_eytz_lb_i64", "eytzinger_poly_lower_bound", KeyI64);

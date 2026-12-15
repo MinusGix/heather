@@ -11,6 +11,9 @@ import nat;
 import option;
 import bitvec;
 import body;
+import shape;
+import owned;
+import owned_spec;
 import bitvec_count;
 import owned_pin;
 
@@ -31,20 +34,25 @@ theorem ey_next(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64), i: u64)
     rewrite sym(eq(xs.nth(i.toNat()).unwrap_or(0).unsigned_lt_bit(x)));
 }
 
-fn ey_words(i, f: u64) → BudgetData() { [read_word(i), read_word(f)] }
+fn result_word(ds: List<TypeDesc>, x: u64) → Dyn(spec_tys(ds)) { Dyn(SWord(WBits(64)), x) }
 
-theorem position_result(many: Bool, i: u64):
+fn ey_words(ds: List<TypeDesc>, i, f: u64) → PinData(ds) { [result_word(ds, i), result_word(ds, f)] }
+
+// The signed specialization compares against the length of the mapped
+// bit patterns. Give the source and reflected entry guards separately.
+theorem position_result(ds: List<TypeDesc>, many: Bool, i: u64, enters: Bool, same: enters = many):
     { let sh = i.bxor(0xFFFFFFFFFFFFFFFF).ctz() + 1;
-      convoy<BudgetData()>(many, convoy(sh.unsigned_lt_bit(64), [read_word(i >> sh.toNat())], [read_word(0)]), [read_word(0)]) } =
-        [read_word(if !many { 0 } else {
+      convoy<PinData(ds)>(enters, convoy(sh.unsigned_lt_bit(64), [result_word(ds, i >> sh.toNat())], [result_word(ds, 0)]), [result_word(ds, 0)]) } =
+        [result_word(ds, if !many { 0 } else {
             let sh = i.complement().ctz() + 1;
             if sh.unsigned_lt_bit(64) { i >> sh.toNat() } else { 0 }
         })] {
+    rewrite same;
     rewrite BitVec::bxor_all_ones(64, i);
     let sh = i.complement().ctz() + 1;
     let eq: ((b, c: Bool) →
-        convoy<BudgetData()>(b, convoy(c, [read_word(i >> sh.toNat())], [read_word(0)]), [read_word(0)]) =
-            [read_word(if !b { 0 } else if c { i >> sh.toNat() } else { 0 })]) =
+        convoy<PinData(ds)>(b, convoy(c, [result_word(ds, i >> sh.toNat())], [result_word(ds, 0)]), [result_word(ds, 0)]) =
+            [result_word(ds, if !b { 0 } else if c { i >> sh.toNat() } else { 0 })]) =
         λ b c => match b { False => refl, True => match c { True => refl, False => refl } };
     eq(many, sh.unsigned_lt_bit(64))
 }
@@ -88,18 +96,18 @@ inductive SearchResult { Position, Membership }
 fn pin_eytzinger(name: String, kind: SearchResult) → Tac<List<Decl>> {
     let fs = "owned::program_fns(" ++ name ++ "::program)";
     let finish: String = match kind {
-        Position => "owned_pin_eytzinger::position_result(",
-        Membership => "owned_pin_eytzinger::has_result(xs, x, ",
+        Position => "owned_pin_eytzinger::position_result(" ++ name ++ "::schema, (1: u64).unsigned_lt_bit(cap), r.i, (1: u64).unsigned_lt_bit(cap), refl)",
+        Membership => "owned_pin_eytzinger::has_result(xs, x, (1: u64).unsigned_lt_bit(cap), r.i)",
     };
     let proof = "let fs = " ++ fs ++ "; let xs = a.xs; let x = a.x; let cap = xs.len_u64(); " ++
         "let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64); " ++
         "let r = " ++ name ++ "::run(xs, x, cap, (1: u64), (64: u64)); " ++
-        "owned_pin_budget::budget_entry(fs, " ++ name ++ "_pres_total(), owned_pin_eytzinger::ey_args(xs, x), " ++ name ++ "::run(xs, x, cap), " ++
-        "λ i f => (i, f), λ r => owned_pin_eytzinger::ey_words(r.i, r.fuel), λ i => i.unsigned_lt_bit(cap), True, owned_pin_eytzinger::ey_step(xs, x), " ++
+        "owned_pin_budget::budget_entry(" ++ name ++ "::schema, fs, " ++ name ++ "_pres_total(), owned_pin_eytzinger::ey_args(xs, x), " ++ name ++ "::run(xs, x, cap), " ++
+        "λ i f => (i, f), λ r => owned_pin_eytzinger::ey_words(" ++ name ++ "::schema, r.i, r.fuel), λ i => i.unsigned_lt_bit(cap), True, owned_pin_eytzinger::ey_step(xs, x), " ++
         "λ _ _ => ⟨refl, ⟨a.fits, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩, " ++
         "λ i f => " ++ name ++ "::run::unfold(xs, x, cap, i, f), " ++
-        "λ i _ => rewrite(owned_pin_eytzinger::ey_next(xs, x, a.fits, i), refl), 1, 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
-        "⟨refl, ⟨a.fits, ⟨pos, trivial⟩⟩⟩, λ _ => refl, " ++ finish ++ "(1: u64).unsigned_lt_bit(cap), r.i))";
+        "λ i _ _ => rewrite(owned_pin_eytzinger::ey_next(xs, x, a.fits, i), refl), 1, 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
+        "⟨refl, ⟨a.fits, ⟨pos, trivial⟩⟩⟩, λ _ => refl, " ++ finish ++ ")";
     pin_decls(name, fs, "xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)",
         "[owned_pin::write_result(a.xs), owned_pin::read_word(a.x)]", name ++ "(a.xs, a.x)", "[owned_pin::read_word(r)]", proof)
 }

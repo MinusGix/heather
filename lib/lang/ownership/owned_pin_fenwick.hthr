@@ -154,11 +154,11 @@ fn prefix_proof(name: String) → Tac<List<Decl>> {
     let fs = "owned::program_fns(" ++ name ++ "::program)";
     let proof = fenwick_setup(fs) ++ "let idx = a.idx; " ++
         "let i = owned_pin_fenwick::prefix_index(xs, idx); " ++
-        "owned_pin_budget::budget_entry(fs, " ++ name ++ "_pres_total(), owned_pin_fenwick::prefix_args(xs), λ s f => " ++ name ++ "::run(xs, s.i, s.acc, f), " ++
+        "owned_pin_budget::budget_entry(" ++ name ++ "::schema, fs, " ++ name ++ "_pres_total(), owned_pin_fenwick::prefix_args(xs), λ s f => " ++ name ++ "::run(xs, s.i, s.acc, f), " ++
         "λ s f => (s.i, s.acc, f), λ r => owned_pin_fenwick::prefix_words(r.i, r.acc, r.fuel), λ s => s.i.eq_bit(0), False, owned_pin_fenwick::prefix_step(xs), " ++
         "λ _ _ => ⟨refl, ⟨fits, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩, " ++
         "λ s f => " ++ name ++ "::run::unfold(xs, s.i, s.acc, f), " ++
-        "λ s _ => rewrite(owned_pin_fenwick::prefix_next(xs, fits, s), refl), owned_pin_fenwick::PrefixState(i, 0), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
+        "λ s _ _ => rewrite(owned_pin_fenwick::prefix_next(xs, fits, s), refl), owned_pin_fenwick::PrefixState(i, 0), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
         "⟨refl, ⟨fits, ⟨pos, trivial⟩⟩⟩, λ _ => refl, rewrite(owned_pin_fenwick::prefix_index_eq(xs, idx), refl))";
     pin_decls(name, fs, "xs: List<u64>, idx: u64, fits: xs.len() < Nat::pow(2, 64)",
         "owned_pin_fenwick::prefix_inputs(a.xs, a.idx)", name ++ "(a.xs, a.idx)", "[owned_pin::read_word(r)]", proof)
@@ -168,11 +168,11 @@ fn point_proof(name: String) → Tac<List<Decl>> {
     let fs = "owned::program_fns(" ++ name ++ "::program)";
     let proof = fenwick_setup(fs) ++ "let idx = a.idx; let v = a.delta; " ++
         "let cap = xs.len_u64(); " ++
-        "owned_pin_budget::budget_entry(fs, " ++ name ++ "_pres_total(), owned_pin_fenwick::point_args(v, cap), λ s f => " ++ name ++ "::run(v, cap, s.i, f, s.tree), " ++
+        "owned_pin_budget::budget_entry(" ++ name ++ "::schema, fs, " ++ name ++ "_pres_total(), owned_pin_fenwick::point_args(v, cap), λ s f => " ++ name ++ "::run(v, cap, s.i, f, s.tree), " ++
         "λ s f => (s.i, f, s.tree), λ r => owned_pin_fenwick::point_words(r.i, r.fuel, r.tree), λ s => s.i.eq_bit(0), False, owned_pin_fenwick::point_step(v, cap), " ++
         "λ s _ => ⟨refl, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨s.fits, trivial⟩⟩⟩⟩⟩⟩, " ++
         "λ s f => " ++ name ++ "::run::unfold(v, cap, s.i, f, s.tree), " ++
-        "λ s f => rewrite(owned_pin_fenwick::point_next(v, cap, s, f - 1), refl), " ++
+        "λ s f _ => rewrite(owned_pin_fenwick::point_next(v, cap, s, f - 1), refl), " ++
         "owned_pin_fenwick::PointState(idx, xs, fits), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
         "⟨refl, ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, λ _ => refl, " ++
         "owned_pin_fenwick::point_equal(xs, " ++ name ++ "::run(v, cap, idx, 64, xs).tree, idx.eq_bit(0), idx.unsigned_lt_bit(cap)))";
@@ -187,11 +187,11 @@ fn lift_proof(name: String) → Tac<List<Decl>> {
         "let shift: u64 = 63 - (cap - 1).clz(); " ++
         "let step = (1: u64) << shift.toNat(); " ++
         "let r = " ++ name ++ "::run(xs, x, cap, step, 0, 0, shift + 1); " ++
-        "owned_pin_budget::budget_entry(fs, " ++ name ++ "_pres_total(), owned_pin_fenwick::lift_args(xs, x), λ s f => " ++ name ++ "::run(xs, x, cap, s.step, s.pos, s.acc, f), " ++
+        "owned_pin_budget::budget_entry(" ++ name ++ "::schema, fs, " ++ name ++ "_pres_total(), owned_pin_fenwick::lift_args(xs, x), λ s f => " ++ name ++ "::run(xs, x, cap, s.step, s.pos, s.acc, f), " ++
         "λ s f => (s.step, s.pos, s.acc, f), λ r => owned_pin_fenwick::lift_words(r.step, r.pos, r.acc, r.fuel), λ _ => False, False, owned_pin_fenwick::lift_step(xs, x), " ++
         "λ _ _ => ⟨refl, ⟨fits, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩⟩⟩, " ++
         "λ s f => " ++ name ++ "::run::unfold(xs, x, cap, s.step, s.pos, s.acc, f), " ++
-        "λ s f => rewrite(owned_pin_fenwick::lift_next(xs, x, fits, s), refl), owned_pin_fenwick::LiftState(step, 0, 0), shift + 1, " ++
+        "λ s f _ => rewrite(owned_pin_fenwick::lift_next(xs, x, fits, s), refl), owned_pin_fenwick::LiftState(step, 0, 0), shift + 1, " ++
         name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
         "⟨refl, ⟨fits, ⟨pos, trivial⟩⟩⟩, λ _ => refl, " ++
         "owned_pin_fenwick::lift_result(x.eq_bit(0), (1: u64).unsigned_lt_bit(cap), cap, r.pos))";

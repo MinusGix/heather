@@ -53,4 +53,4 @@ theorem wrong_query(xs: List<u64>, x: u64, w: Callees(read_tys())):
     { let fs = owned::program_fns(eytzinger_lower_bound::program);
       let inputs: BudgetData() = [write_result(xs), read_word(x)];
       (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), w, 0, inputs) =
-          budget_bind(fs, inputs, w(1, ey_args(xs, x - 1, 1, 64))) } { refl }
+          budget_bind(read_schema(), fs, inputs, w(1, ey_args(xs, x - 1, 1, 64))) } { refl }

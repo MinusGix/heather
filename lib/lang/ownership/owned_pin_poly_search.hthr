@@ -1,0 +1,104 @@
+// A polymorphic Eytzinger query compares the requested key with the
+// element using Cmp and defaults a failed lookup using Default. These
+// dictionaries are also passed to the generated run equation.
+import owned;
+import owned_pin;
+import body;
+import shape;
+import option;
+import nat;
+import bitvec;
+import list;
+import list_words;
+import algebra;
+import bool;
+import owned_pin_eytzinger;
+import owned_pin_inputs;
+import tactic;
+import string;
+
+fn query_schema(n: Nat) → List<TypeDesc> { [DList(SWord(WBits(n)))] }
+
+fn query_args(n: Nat, xs: List<BitVec(n)>, x: BitVec(n), cap, i, f: u64) → PinData(query_schema(n)) {
+    let ds = query_schema(n);
+    [Dyn(SNamed(0), xs), Dyn(SWord(WBits(n)), x), result_word(ds, cap), result_word(ds, i), result_word(ds, f)]
+}
+
+fn query_inputs(n: Nat, xs: List<BitVec(n)>, x: BitVec(n)) → PinData(query_schema(n)) {
+    [Dyn(SNamed(0), xs), Dyn(SWord(WBits(n)), x)]
+}
+
+fn query_order<T>(C: Cmp<T> := infer) → Cmp<T> { C }
+fn query_default<T>(D: Default<T> := infer) → Default<T> { D }
+
+fn query_step<T>(C: Cmp<T>, D: Default<T>, xs: List<T>, x: T, i: u64) → u64 {
+    let v = xs.nth(i.toNat()).unwrap_or(D.default);
+    (i << 1) + (if C.le_bit(x, v) { 0 } else { 1 })
+}
+
+fn read_at<T>(xs: List<T>, i: u64, d: T) → T {
+    convoy(i.unsigned_lt_bit(xs.len_u64()), xs.nth(i.toNat()).unwrap_or(d), d)
+}
+
+theorem checked_at<T>(xs: List<T>, i: u64, d: T, fits: xs.len() < Nat::pow(2, 64)):
+    read_at(xs, i, d) = xs.nth(i.toNat()).unwrap_or(d) {
+    let len = xs.len_u64_toNat(fits);
+    decide_bit_split<i.unsigned_lt(xs.len_u64())>(
+        λ b => convoy(b, xs.nth(i.toNat()).unwrap_or(d), d) = xs.nth(i.toNat()).unwrap_or(d),
+        λ _ => refl,
+        λ outside => {
+            let ge: ¬(i.toNat() < xs.len_u64().toNat()) = outside;
+            rewrite xs.nth_past_end(i.toNat(), omega(ge, len));
+        })
+}
+
+theorem query_next<T>(C: Cmp<T>, D: Default<T>, xs: List<T>, x: T, i: u64, b: Bool,
+    cmp: b = C.le_bit(x, xs.nth(i.toNat()).unwrap_or(D.default))):
+    query_step(C, D, xs, x, i) = (i << 1) + convoy(b, 0, 1) {
+    let eq: ((c: Bool) → (if c { (0: u64) } else { 1 }) = convoy(c, 0, 1)) =
+        λ c => match c { True => refl, False => refl };
+    rewrite cmp;
+    rewrite sym(eq(C.le_bit(x, xs.nth(i.toNat()).unwrap_or(D.default))));
+}
+
+inductive SearchKey { KeyU32, KeyU64, KeyI64 }
+
+fn pin_poly_eytzinger(name, generic: String, kind: SearchKey) → Tac<List<Decl>> {
+    let ty: String = match kind { KeyU32 => "u32", KeyU64 => "u64", KeyI64 => "SInt(64)" };
+    let width: String = match kind { KeyU32 => "32", _ => "64" };
+    let signed: Bool = match kind { KeyI64 => True, _ => False };
+    let inputs = "owned_pin_poly_search::query_inputs(" ++ width ++ (if signed { ", a.xs.map(λ s => s.bits), a.x.bits)" } else { ", a.xs, a.x)" });
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let run = generic ++ "::run";
+    let projection: String = if signed {
+        "let bits: SInt(64) → u64 = λ s => s.bits; let ys = xs.map(bits); let key = x.bits; " ++
+        "let same: (ys.len_u64() = xs.len_u64()) = cong(xs.len_map(bits)); " ++
+        "let small: (ys.len() < Nat::pow(2, 64)) = rewrite(xs.len_map(bits), a.fits); "
+    } else { "let ys = xs; let key = x; let small = a.fits; " };
+    // Instantiate the concrete comparisons in the generated proof after
+    // the generic owned body has been reflected.
+    let branch: String = if signed {
+        "let b = !owned_pin_poly_search::read_at(ys, i, (0: u64)).signed_lt_bit(x.bits); " ++
+        "let load = trans(owned_pin_poly_search::checked_at(ys, i, (0: u64), small), sym(owned_pin_cursor::lookup_map(xs, bits, i.toNat(), (0: SInt(64))))); "
+    } else {
+        "let b = x.unsigned_le_bit(owned_pin_poly_search::read_at(xs, i, (0: " ++ ty ++ "))); " ++
+        "let load = owned_pin_poly_search::checked_at(xs, i, (0: " ++ ty ++ "), small); "
+    };
+    let enter: String = if signed { "rewrite(sym(same), refl)" } else { "refl" };
+    let check: String = if signed { "rewrite(same, refl)" } else { "refl" };
+    let proof = "let fs = " ++ fs ++ "; let ds = " ++ name ++ "::schema; let xs = a.xs; let x = a.x; " ++
+        "let cap = xs.len_u64(); let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64); " ++ projection ++
+        "let ord = owned_pin_poly_search::query_order<" ++ ty ++ ">(); let deflt = owned_pin_poly_search::query_default<" ++ ty ++ ">(); " ++
+        "let r = " ++ run ++ "(ord, deflt, xs, x, cap, (1: u64), (64: u64)); " ++
+        "owned_pin_budget::budget_entry(ds, fs, " ++ name ++ "_pres_total(), owned_pin_poly_search::query_args(" ++ width ++ ", ys, key, cap), " ++
+        run ++ "(ord, deflt, xs, x, cap), λ i f => (i, f), λ r => owned_pin_eytzinger::ey_words(ds, r.i, r.fuel), " ++
+        "λ i => i.unsigned_lt_bit(cap), True, owned_pin_poly_search::query_step(ord, deflt, xs, x), " ++
+        "λ _ _ => ⟨refl, ⟨small, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩, " ++
+        "λ i f => " ++ run ++ "::unfold(ord, deflt, xs, x, cap, i, f), " ++
+        "λ i _ _ => { " ++ branch ++ "let eq = owned_pin_poly_search::query_next(ord, deflt, xs, x, i, b, rewrite(load, refl)); rewrite(eq, refl) }, " ++
+        "1, 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
+        "⟨refl, ⟨small, ⟨pos, trivial⟩⟩⟩, λ _ => " ++ enter ++ ", " ++
+        "owned_pin_eytzinger::position_result(ds, (1: u64).unsigned_lt_bit(cap), r.i, (1: u64).unsigned_lt_bit(ys.len_u64()), " ++ check ++ "))";
+    pin_decls(name, fs, "xs: List<" ++ ty ++ ">, x: " ++ ty ++ ", fits: xs.len() < Nat::pow(2, 64)", inputs,
+        name ++ "(a.xs, a.x)", "[owned_pin_eytzinger::result_word(" ++ name ++ "::schema, r)]", proof)
+}

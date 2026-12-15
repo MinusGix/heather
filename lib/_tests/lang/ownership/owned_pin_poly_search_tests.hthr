@@ -1,0 +1,70 @@
+// Expand every generated encoder back to the actual element type and
+// the projected source result. Supply a nonempty input for every case.
+import bitvec;
+import sint;
+import nat;
+import list;
+import shape;
+import body;
+import owned;
+import owned_pin;
+import owned_spec;
+import placement_seam;
+import spec_closed;
+import poly_data_native;
+
+theorem u64_entry(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(poly_eytz_lb_u64::schema, owned::program_fns(poly_eytz_lb_u64::program), 0,
+        [Dyn(SNamed(0), xs), Dyn(SWord(WBits(64)), x)]) =
+            [Dyn(SWord(WBits(64)), poly_eytz_lb_u64(xs, x))] {
+    poly_eytz_lb_u64::pin(poly_eytz_lb_u64_PinInput(xs, x, fits))
+}
+
+theorem u64_input(): Inv(spec_tys(poly_eytz_lb_u64::schema), spec_strs(poly_eytz_lb_u64::schema),
+    funcs_at(owned::program_fns(poly_eytz_lb_u64::program)), 0, poly_eytz_lb_u64::pin_args(poly_eytz_lb_u64_PinInput([0, 5, 1, 8], 8, trivial))) {
+    ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩
+}
+
+theorem u64_result(): poly_eytz_lb_u64::pin_result(poly_eytz_lb_u64_PinInput([0, 5, 1, 8], 8, trivial)) =
+    [Dyn(SWord(WBits(64)), 3)] { refl }
+
+theorem u32_entry(xs: List<u32>, x: u32, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(poly_eytz_lb_u32::schema, owned::program_fns(poly_eytz_lb_u32::program), 0,
+        [Dyn(SNamed(0), xs), Dyn(SWord(WBits(32)), x)]) =
+            [Dyn(SWord(WBits(64)), poly_eytz_lb_u32(xs, x))] {
+    poly_eytz_lb_u32::pin(poly_eytz_lb_u32_PinInput(xs, x, fits))
+}
+
+theorem u32_input(): Inv(spec_tys(poly_eytz_lb_u32::schema), spec_strs(poly_eytz_lb_u32::schema),
+    funcs_at(owned::program_fns(poly_eytz_lb_u32::program)), 0, poly_eytz_lb_u32::pin_args(poly_eytz_lb_u32_PinInput([0, 5, 1, 4294967295], 4294967295, trivial))) {
+    ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩
+}
+
+theorem u32_result(): poly_eytz_lb_u32::pin_result(poly_eytz_lb_u32_PinInput([0, 5, 1, 4294967295], 4294967295, trivial)) =
+    [Dyn(SWord(WBits(64)), 3)] { refl }
+
+theorem i64_entry(xs: List<SInt(64)>, x: SInt(64), fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(poly_eytz_lb_i64::schema, owned::program_fns(poly_eytz_lb_i64::program), 0,
+        [Dyn(SNamed(0), xs.map(λ s => s.bits)), Dyn(SWord(WBits(64)), x.bits)]) =
+            [Dyn(SWord(WBits(64)), poly_eytz_lb_i64(xs, x))] {
+    poly_eytz_lb_i64::pin(poly_eytz_lb_i64_PinInput(xs, x, fits))
+}
+
+theorem i64_input(): Inv(spec_tys(poly_eytz_lb_i64::schema), spec_strs(poly_eytz_lb_i64::schema),
+    funcs_at(owned::program_fns(poly_eytz_lb_i64::program)), 0, poly_eytz_lb_i64::pin_args(poly_eytz_lb_i64_PinInput([0, -2, -5, 1], 0, trivial))) {
+    ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩
+}
+
+theorem i64_result(): poly_eytz_lb_i64::pin_result(poly_eytz_lb_i64_PinInput([0, -2, -5, 1], 0, trivial)) =
+    [Dyn(SWord(WBits(64)), 3)] { refl }
+
+// A negative root is below zero. Unsigned ordering would descend left
+// and return slot 2 for this example.
+// expect-error: the kernel rejected `unsigned_order` (NotConvertible)
+theorem unsigned_order(): poly_eytz_lb_i64::pin_result(poly_eytz_lb_i64_PinInput([0, -2, -5, 1], 0, trivial)) =
+    [Dyn(SWord(WBits(64)), 2)] { refl }
+
+// Preserving the value while widening its declared input is also wrong.
+// expect-error: the kernel rejected `wide_query` (NotConvertible)
+theorem wide_query(): poly_eytz_lb_u32::pin_args(poly_eytz_lb_u32_PinInput([0, 5], 5, trivial)) =
+    [Dyn(SNamed(0), [0, 5]), Dyn(SWord(WBits(64)), 5)] { refl }
