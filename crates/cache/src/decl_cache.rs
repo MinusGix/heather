@@ -14,6 +14,7 @@
 //! - Per-module store (`mod-<hash>.hscc`): a directory and independent payloads
 //!   for [`DemandDeclProvider`], which decodes only requested source slices.
 
+mod edit_runs;
 mod exact_edit;
 mod module_records;
 use module_records::ModuleRecords;

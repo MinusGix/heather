@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use super::edit_runs::{self, Runs};
 use super::exact_edit::Base;
 use super::{
     Counter, DeclRecord, DepSlot, Hash, ImageFreshness, LoadedSccBundle, MAX_CACHED_MODULE_RECORDS,
@@ -31,16 +32,18 @@ pub(super) fn is_module(magic: &[u8]) -> bool {
 const HEADER: usize = 8 + 32 + 8;
 const ENTRY: usize = 32 + 8 + 32;
 const CHECKSUM: usize = 32;
-const PATCH_MAGIC: &[u8; 8] = b"HTHPAT\0\x01";
+const PATCH_MAGIC: &[u8; 8] = b"HTHPAT\0\x02";
 const MAX_PATCH_BYTES: usize = 1 << 20;
 
+#[derive(Clone, Copy)]
 struct Entry {
     key: Hash,
     offset: usize,
     length: usize,
     digest: Hash,
-    // Before applying a module patch's span correction. Only populated on demand.
-    base_span: Option<usize>,
+    // Original position in the full directory, absent for inline payloads.
+    ordinal: Option<usize>,
+    shift: i64,
 }
 
 pub(super) struct ModuleRecords {
@@ -50,9 +53,8 @@ pub(super) struct ModuleRecords {
     entries: Vec<Entry>,
     directory_hash: Hash,
     pub base: Option<Base>,
-    base_size: usize,
+    pub base_len: usize,
     patch: HashMap<usize, Vec<u8>>,
-    spans: Vec<usize>,
     index: HashMap<Hash, usize>,
     // A suspended item can be requested again after its dependencies commit.
     pub records: HashMap<String, (DeclRecord, Vec<DepSlot>, usize)>,
@@ -102,7 +104,9 @@ impl ModuleRecords {
             if length == 0 || length > size - offset {
                 return None;
             }
-            entries.push(Entry { key, offset, length, digest, base_span: None });
+            entries.push(Entry {
+                key, offset, length, digest, ordinal: Some(entries.len()), shift: 0,
+            });
             offset += length;
         }
         if offset != size {
@@ -111,18 +115,14 @@ impl ModuleRecords {
         let directory_hash = directory[end..].try_into().ok()?;
         let mut store = Self {
             semantics, file: BufReader::new(file), position, entries, directory_hash, base,
-            base_size: size, index: HashMap::with_capacity(count),
-            records: HashMap::new(), limits, spans: Vec::new(), patch: HashMap::new(),
+            base_len: count, index: HashMap::with_capacity(count),
+            records: HashMap::new(), limits, patch: HashMap::new(),
         };
         // A missing, damaged or superseded patch leaves a usable older
         // snapshot. All ordinary dependency and source checks still apply.
-        if let Some((spans, changes)) = store.read_patch(path) {
-            store.spans = spans;
-            for (i, key, bytes) in changes {
-                store.entries[i].key = key;
-                store.entries[i].digest = sha256(&bytes);
-                store.patch.insert(i, bytes);
-            }
+        if let Some((entries, patch)) = store.read_patch(path) {
+            store.entries = entries;
+            store.patch = patch;
         }
         store.index.extend(store.entries.iter().enumerate().map(|(i, e)| (e.key, i)));
         stats::count(Counter::DeclBundlesDecoded);
@@ -131,7 +131,7 @@ impl ModuleRecords {
 
     // One cumulative patch, never a chain. Bind it to this exact directory
     // (including all payload hashes), and validate fully before applying it.
-    fn read_patch(&self, path: &Path) -> Option<(Vec<usize>, Vec<(usize, Hash, Vec<u8>)>)> {
+    fn read_patch(&self, path: &Path) -> Option<(Vec<Entry>, HashMap<usize, Vec<u8>>)> {
         let file = File::open(path.with_extension("patch.hscc")).ok()?;
         let limit = MAX_PATCH_BYTES.min(self.limits.max_bytes);
         let mut bytes = Vec::new();
@@ -144,106 +144,116 @@ impl ModuleRecords {
         if r.take(8)? != PATCH_MAGIC || r.take(32)? != self.directory_hash {
             return None;
         }
-        let n = self.entries.len();
-        if n > r.0.len() / 8 {
+        let len = edit_runs::output_len(r.size()?, self.base_len, self.limits.max_sequence)?;
+        let runs = r.bytes()?;
+        let mut entries = Vec::with_capacity(len);
+        let mut patch = HashMap::new();
+        let mut remaining = self.payload_budget();
+        edit_runs::read(runs, self.base_len, len, |copy| {
+            let entry = if let Some((ordinal, shift)) = copy {
+                Entry { shift, ..self.entries[ordinal] }
+            } else {
+                let key = r.take(32)?.try_into().ok()?;
+                let shift = i64::from_le_bytes(r.take(8)?.try_into().ok()?);
+                let payload = r.bytes()?;
+                if payload.is_empty() {
+                    return None;
+                }
+                patch.insert(entries.len(), payload.to_vec());
+                Entry {
+                    key, shift, ordinal: None, offset: 0,
+                    length: payload.len(), digest: sha256(payload),
+                }
+            };
+            remaining = remaining.checked_sub(ENTRY + entry.length)?;
+            entries.push(entry);
+            Some(())
+        })?;
+        r.0.is_empty().then_some((entries, patch))
+    }
+
+    // The logical module must fit the same limits as a full publication.
+    fn payload_budget(&self) -> usize {
+        self.limits.max_bytes - HEADER - CHECKSUM - if self.base.is_some() { 64 } else { 0 }
+    }
+
+    // Positions in the current directory can differ from both the original
+    // ordinal and the incoming order. Track the shift from the stored bytes,
+    // including shifts already applied when the current patch was opened.
+    fn retained(&self, record: &DeclRecord, slots: &[DepSlot]) -> Option<(usize, i64)> {
+        if !record.was_replayed() {
             return None;
         }
-        let spans = (0..n).map(|_| r.size()).collect::<Option<Vec<_>>>()?;
-        let mut changes = Vec::new();
-        let mut next = 0;
-        let mut total = 0;
-        while !r.0.is_empty() {
-            let i = r.size()?;
-            if i < next || i >= n || changes.len() >= n / 4 {
-                return None;
-            }
-            next = i + 1;
-            let key = r.take(32)?.try_into().ok()?;
-            let payload = r.bytes()?;
-            if payload.is_empty() {
-                return None;
-            }
-            total += payload.len();
-            changes.push((i, key, payload.to_vec()));
-        }
-        let replaced: usize = changes.iter().map(|(i, _, _)| self.entries[*i].length).sum();
-        if self.base_size - replaced > self.limits.max_bytes.checked_sub(total)? {
-            return None;
-        }
-        Some((spans, changes))
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    fn retained(&self, i: usize, record: &DeclRecord, slots: &[DepSlot]) -> bool {
-        record.was_replayed()
-            && self.records.get(&record.source).is_some_and(|(old, deps, at)| {
-                *at == i && old.static_fingerprint == record.static_fingerprint
-                    && old.export_proofs_captured == record.export_proofs_captured
-                    && super::same_dependencies(deps, slots)
-            })
-    }
-
-    // A replayed replacement belongs to the mutable patch, not the full
-    // exact snapshot. Every exact edit must carry that replacement again.
-    pub fn base_shift(&self, i: usize, record: &DeclRecord, slots: &[DepSlot]) -> Option<i64> {
-        if self.patch.contains_key(&i) || !self.retained(i, record, slots) {
-            return None;
-        }
-        let from = self.entries.get(i)?.base_span?;
-        Some(i64::try_from(record.span_start).ok()? - i64::try_from(from).ok()?)
-    }
-
-    /// A full target with sparse changes can retain its verified payloads
-    /// in place. Position changes are cheap and tracked independently of
-    /// terms. Compact on growth, reorder or a large cumulative edit.
-    pub fn encode_patch(&self, incoming: &[(&DeclRecord, Vec<DepSlot>)]) -> Option<Vec<u8>> {
-        let n = self.entries.len();
-        let limit = MAX_PATCH_BYTES.min(self.limits.max_bytes);
-        if self.semantics != SemanticsIdentity::current() || n < 4 || incoming.len() != n
-            || n > limit / 8 || incoming.iter().filter(|(r, _)| !r.was_replayed()).count() > n / 4
+        let (old, deps, at) = self.records.get(&record.source)?;
+        if old.static_fingerprint != record.static_fingerprint
+            || old.export_proofs_captured != record.export_proofs_captured
+            || !super::same_dependencies(deps, slots)
         {
             return None;
         }
-        let mut out = Vec::new();
-        out.extend_from_slice(PATCH_MAGIC);
-        out.extend_from_slice(&self.directory_hash);
-        for (record, _) in incoming {
-            out.extend_from_slice(&(record.span_start as u64).to_le_bytes());
+        let delta = i64::try_from(record.span_start).ok()? - i64::try_from(old.span_start).ok()?;
+        Some((*at, self.entries[*at].shift.checked_add(delta)?))
+    }
+
+    // Inline payloads never belong to the full exact snapshot.
+    pub fn base_reference(&self, record: &DeclRecord, slots: &[DepSlot]) -> Option<(usize, i64)> {
+        let (at, shift) = self.retained(record, slots)?;
+        Some((self.entries[at].ordinal?, shift))
+    }
+
+    pub fn encode_patch(&self, incoming: &[(&DeclRecord, Vec<DepSlot>)]) -> Option<Vec<u8>> {
+        let n = self.base_len;
+        let limit = MAX_PATCH_BYTES.min(self.limits.max_bytes);
+        if self.semantics != SemanticsIdentity::current() || n < 4
+            || incoming.len().abs_diff(n) > n / 4 || incoming.len() > self.limits.max_sequence
+            || incoming.iter().filter(|(r, _)| !r.was_replayed()).count() > n / 4
+        {
+            return None;
         }
+        let mut runs = Runs::default();
+        let mut inline = Vec::new();
         let mut count = 0;
-        let mut growth = 0;
-        for (i, (record, slots)) in incoming.iter().enumerate() {
-            let retained = self.retained(i, record, slots);
-            if retained && !self.patch.contains_key(&i) {
+        let mut remaining = self.payload_budget();
+        for (record, slots) in incoming {
+            let retained = self.retained(record, slots);
+            if let Some((at, shift)) = retained
+                && let Some(ordinal) = self.entries[at].ordinal
+            {
+                runs.copy(ordinal, shift)?;
+                remaining = remaining.checked_sub(ENTRY + self.entries[at].length)?;
                 continue;
             }
             count += 1;
             if count > n / 4 {
                 return None;
             }
-            out.extend_from_slice(&(i as u64).to_le_bytes());
+            runs.inline();
             let mut encoded = Vec::new();
-            let payload = if retained {
-                out.extend_from_slice(&self.entries[i].key);
-                &self.patch[&i]
+            let (key, shift, payload) = if let Some((at, shift)) = retained {
+                (self.entries[at].key, shift, self.patch.get(&at)?)
             } else {
-                out.extend_from_slice(&sha256(record.source.as_bytes()));
                 encode_record_block(&mut encoded, std::slice::from_ref(*record),
                     std::slice::from_ref(slots), self.limits)?;
-                &encoded
+                (sha256(record.source.as_bytes()), 0, &encoded)
             };
-            put_bytes(&mut out, payload);
-            if out.len() + CHECKSUM > limit {
+            remaining = remaining.checked_sub(ENTRY + payload.len())?;
+            if inline.len() + payload.len() + 48 > limit {
                 return None;
             }
-            growth += payload.len().saturating_sub(self.entries[i].length);
+            inline.extend_from_slice(&key);
+            inline.extend_from_slice(&shift.to_le_bytes());
+            put_bytes(&mut inline, payload);
         }
-        if self.base_size + growth > self.limits.max_bytes || out.len() + CHECKSUM > limit {
+        let runs = runs.finish(n)?;
+        if 8 + 32 + 8 + 8 + runs.len() + inline.len() + CHECKSUM > limit {
             return None;
         }
+        let mut out = Vec::new();
+        out.extend_from_slice(PATCH_MAGIC);
+        out.extend_from_slice(&self.directory_hash);
+        out.extend_from_slice(&(incoming.len() as u64).to_le_bytes());
+        put_bytes(&mut out, &runs);
+        out.extend_from_slice(&inline);
         out.extend_from_slice(&sha256(&out));
         Some(out)
     }
@@ -286,10 +296,8 @@ impl ModuleRecords {
             return None;
         }
         read_warnings(r, std::slice::from_mut(&mut record), self.limits)?;
-        self.entries[i].base_span = Some(record.span_start);
-        if let Some(&span) = self.spans.get(i) {
-            record.move_to_span(span)?;
-        }
+        let shift = isize::try_from(self.entries[i].shift).ok()?;
+        record.move_to_span(record.span_start.checked_add_signed(shift)?)?;
         Some((record, slots))
     }
 

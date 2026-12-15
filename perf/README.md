@@ -80,6 +80,7 @@ number of client theorems. Read each group in order.
 | `history-N` | With `--history`, edit a different theorem on the branch each time through the compaction threshold. |
 | `undo-history` | With `--history`, restore the original branch after compaction. |
 | `redo-history` | With `--history`, restore the first edit from that branch after compaction. |
+| `delete` | Remove a middle theorem from the live store. All remaining declarations should replay. |
 | `seed` | Give all client theorems a shared local function calling the upstream helper. |
 | `fanout` | Replace that function with its equivalent direct implementation. Every caller must elaborate again. |
 | `undo` | Restore the middle edit after the live module store has been replaced. |
@@ -106,6 +107,14 @@ The `exact`, `undo` and `redo` stages count every record decoded from
 that base plus the inline upstream and changed records. Compare their
 load time with `base` to see the cost of reading the additional records.
 All four hits must avoid fresh elaboration, kernel checks and publication.
+
+At 20 theorems and above, both graphs also fit the insertion in the
+quarter-module budget. Its three inline theorems and the demanded helpers
+share the original `grow` snapshot. The `redo-insert` hit therefore decodes
+a few extra records. Branching after undo drops the insertion from the live
+store. The `delete` stage separately removes one theorem without editing any
+other source. The write checks cap small patches independently of the length
+of the unchanged suffix.
 
 The `module_bytes` JSON field measures the per-module stores on disk,
 including patches. The `total scc` column tracks all retained declaration

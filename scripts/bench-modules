@@ -135,10 +135,10 @@ def sample(binary, cyclic, size, *, instructions=False, history=False):
         yield "branch", client(branch)
         yield "redo-insert", client(inserted)
 
+        changes = branch.copy()
         if history:
             # Cross the quarter-module compaction boundary. Keep every
             # version distinct so the last lookup tests the original base.
-            changes = branch.copy()
             for i in range(size // 4 + 1):
                 changes[i] = theorem(i, size + 5 + i)
                 if i == 0:
@@ -146,6 +146,11 @@ def sample(binary, cyclic, size, *, instructions=False, history=False):
                 yield f"history-{i + 1}", client(changes)
             yield "undo-history", client(branch)
             yield "redo-history", client(first_change)
+
+        # Exact hits leave the most recently published directory intact.
+        # Drop a middle theorem without changing any remaining source.
+        del changes[middle]
+        yield "delete", client(changes)
 
         # Keep all theorem sources identical while changing the transparent
         # helper they mention. Both implementations prove the same facts.
@@ -165,11 +170,16 @@ def expected_work(graph, size):
     # that a kernel verdict hit would otherwise hide. The cyclic cold build
     # writes records for both inc and step. A direct leaf writes an image.
     deps = 2 if graph == "cycle" else 1
-    def exact(changed):
+    # The insertion inherits two earlier changes and adds a third.
+    # If it compacts, subsequent edits refer to the larger full snapshot.
+    insert_shares_base = size >= 16 and 3 + deps <= size // 4
+    branch_base = size if insert_shares_base else size + 1
+
+    def exact(changed, base=size, count=size):
         # A compact exact edit reads the full base plus an inline bundle
         # of all upstream records and cumulative replacements.
-        extra = deps + changed if changed and size >= 16 else 0
-        return (0, 0, 0, 1, 0, 1 + bool(extra), size + deps + extra)
+        extra = deps + changed if changed and base >= 16 else 0
+        return (0, 0, 0, 1, 0, 1 + bool(extra), (base if extra else count) + deps + extra)
 
     # One conversion query per unused constant, two per helper and six
     # per new theorem. The first direct inc is vouched for by the cold run.
@@ -190,9 +200,10 @@ def expected_work(graph, size):
         "insert": (1, 1, size + deps, 0, 6, deps + 1, deps + size),
         "undo-insert": exact(2),
         "branch": (1, 1, size - 1 + deps, 0, 6, deps + 1, deps + size - 1),
-        "redo-insert": (0, 0, 0, 1, 0, 1, size + 1 + deps),
-        "undo-history": exact(0),
-        "redo-history": exact(1),
+        "redo-insert": exact(3 if insert_shares_base else 0, count=size + 1),
+        "undo-history": exact(2 if insert_shares_base else 1, branch_base),
+        "redo-history": exact(2, branch_base),
+        "delete": (0, 0, size - 1 + deps, 0, 0, deps + 1, size - 1 + deps),
         "seed":   (size + 1, size + 1, deps, 0, 6 * size + 2, deps + 1, deps),
         # On direct imports the old inc verdicts cover the equivalent
         # local_inc applications. On the cycle inc used a step indirection.
@@ -239,14 +250,18 @@ def main():
                 if args.check:
                     expected = expected_stages["edit" if stage.startswith("history-") else stage]
                     actual = tuple(counts[k] for k in WORK)
-                    small_edit = stage in ("edit", "shift", "history-1", "history-2")
-                    if small_edit and size >= 8:
-                        # One cumulative patch with current spans and up to
-                        # two new payloads. Leave room for codec evolution.
-                        if not 0 < counts["module_written"] <= 4096 + 8 * size:
+                    # The first two edits fit earlier than the insertion.
+                    # For either graph, 20 records leave room for three
+                    # replacements plus both upstream helpers. The patch
+                    # size should be independent of the unchanged suffix.
+                    simple = stage in ("edit", "shift")
+                    structural = stage in ("insert", "branch", "history-1", "history-2")
+                    bounded = (structural and size >= 20) or (stage == "delete" and size >= 32)
+                    if bounded or (simple and size >= 8):
+                        if not 0 < counts["module_written"] <= 4096:
                             failures.append(f"{graph}/{size}/{stage}: unexpected module publication "
                                             f"{counts['module_written']} bytes")
-                    if small_edit and size >= 16:
+                    if bounded or (simple and size >= 16):
                         if not 0 < counts["bundle_written"] <= 6144:
                             failures.append(f"{graph}/{size}/{stage}: unexpected exact publication "
                                             f"{counts['bundle_written']} bytes")

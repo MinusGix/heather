@@ -1,15 +1,16 @@
 //! A demand edit is an independently keyed snapshot over one full exact
 //! bundle. No lookup follows another edit or consults a mutable module file.
-//! Only records replayed from the same target ordinal in the full generation
-//! can be inherited. Scopes, aliases, upstream records and every replacement
-//! (including earlier replacements) belong to the new snapshot.
+//! Retained records refer to ordered ranges of the original target.
+//! Scopes, aliases, upstream records and every replacement (including
+//! earlier replacements) belong to the new snapshot.
 
+use super::edit_runs::{self, Runs};
 use super::{
     CyclicElabOutcome, DeclRecordCache, DepSlot, Hash, LoadedSccBundle, ModuleRecords,
     Reader, SccCacheKey, SemanticsIdentity, decode_bundle, encode_bundle, put_bytes, put_str, sha256,
 };
 
-pub(super) const MAGIC: &[u8; 8] = b"HTHEDT\0\x01";
+pub(super) const MAGIC: &[u8; 8] = b"HTHEDT\0\x02";
 pub(super) const MIN_RECORDS: usize = 16;
 
 #[derive(Clone, Copy)]
@@ -41,10 +42,10 @@ pub(super) fn encode(
     deps: &[Vec<DepSlot>],
 ) -> Option<Vec<u8>> {
     let base = store.base?;
-    let n = store.len();
+    let n = store.base_len;
     let total = outcome.records.len();
     if base.key == key || store.semantics != SemanticsIdentity::current()
-        || n < MIN_RECORDS || total < n || total > n + n / 4
+        || n < MIN_RECORDS || total.abs_diff(n) > n / 4
         || total > cache.limits.max_sequence || outcome.replayed_items < total - n / 4
     {
         return None;
@@ -53,49 +54,23 @@ pub(super) fn encode(
     out.extend_from_slice(MAGIC);
     base.write(&mut out);
     put_str(&mut out, target);
-    // Each zero consumes one inline record. A positive run copies that
-    // many target records at a common signed offset from the full base.
-    // A length-changing edit usually needs only two such runs.
-    let mut runs = Vec::new();
-    let mut pending: Option<(u64, i64)> = None;
+    let mut runs = Runs::default();
     let mut records = Vec::new();
     let mut slots = Vec::new();
-    let mut ordinal = 0;
     for (rec, dep) in outcome.records.iter().zip(deps) {
-        let shift = if rec.module == target {
-            let shift = store.base_shift(ordinal, rec, dep);
-            ordinal += 1;
-            shift
-        } else {
-            None
-        };
-        if let Some((count, offset)) = &mut pending && Some(*offset) == shift {
-            *count += 1;
-            continue;
-        }
-        if let Some((count, offset)) = pending.take() {
-            runs.extend_from_slice(&count.to_le_bytes());
-            runs.extend_from_slice(&offset.to_le_bytes());
-        }
-        if let Some(offset) = shift {
-            pending = Some((1, offset));
+        if rec.module == target && let Some((ordinal, shift)) = store.base_reference(rec, dep) {
+            runs.copy(ordinal, shift)?;
         } else {
             if records.len() >= n / 4 {
                 return None;
             }
             records.push(rec.clone());
             slots.push(dep.clone());
-            runs.extend_from_slice(&0u64.to_le_bytes());
+            runs.inline();
         }
     }
-    if ordinal != n {
-        return None;
-    }
-    if let Some((count, offset)) = pending {
-        runs.extend_from_slice(&count.to_le_bytes());
-        runs.extend_from_slice(&offset.to_le_bytes());
-    }
-    put_bytes(&mut out, &runs);
+    out.extend_from_slice(&(total as u64).to_le_bytes());
+    put_bytes(&mut out, &runs.finish(n)?);
     let inline = encode_bundle(
         store.semantics, &outcome.scopes, &outcome.reexport_aliases, &outcome.warnings,
         &records, &slots, cache.limits,
@@ -125,7 +100,8 @@ pub(super) fn decode(cache: &DeclRecordCache, bytes: &[u8]) -> Option<LoadedSccB
     }
     let base = Base::read(&mut r)?;
     let target = r.string()?;
-    let mut runs = Reader(r.bytes()?);
+    let len = r.size()?;
+    let runs = r.bytes()?;
     let mut edit = decode_bundle(r.0, cache.limits)?;
     let original = super::read_bounded(
         &cache.exact_path(base.key), cache.limits.max_bytes.checked_sub(bytes.len())?,
@@ -138,35 +114,33 @@ pub(super) fn decode(cache: &DeclRecordCache, bytes: &[u8]) -> Option<LoadedSccB
     if edit.semantics != full.semantics {
         return None;
     }
-    let capacity = full.records.len();
+    let n = full.records.iter().filter(|r| r.module == target).count();
+    if n < MIN_RECORDS {
+        return None;
+    }
+    let len = edit_runs::output_len(len, n, cache.limits.max_sequence)?;
     let mut old = full.records.into_iter().zip(full.dep_slots).filter(|(r, _)| r.module == target);
     let mut inline = edit.records.into_iter().zip(edit.dep_slots);
-    let mut records = Vec::with_capacity(capacity);
-    let mut slots = Vec::with_capacity(capacity);
-    while !runs.0.is_empty() {
-        let count = runs.size()?;
-        if count.max(1) > cache.limits.max_sequence.checked_sub(records.len())? {
-            return None;
-        }
-        if count == 0 {
-            let (record, deps) = inline.next()?;
-            if record.module == target {
-                old.next()?;
-            }
-            records.push(record);
-            slots.push(deps);
+    let mut records = Vec::with_capacity(len);
+    let mut slots = Vec::with_capacity(len);
+    let mut next = 0;
+    edit_runs::read(runs, n, len, |copy| {
+        let (record, deps) = if let Some((ordinal, shift)) = copy {
+            // A gap skips deleted or replaced target records. Each record
+            // retains its own dependency positions for relocation on replay.
+            let (mut record, deps) = old.nth(ordinal - next)?;
+            next = ordinal + 1;
+            let start = record.span_start.checked_add_signed(isize::try_from(shift).ok()?)?;
+            record.move_to_span(start)?;
+            (record, deps)
         } else {
-            let offset = i64::from_le_bytes(runs.take(8)?.try_into().ok()?);
-            for _ in 0..count {
-                let (mut record, deps) = old.next()?;
-                let start = record.span_start.checked_add_signed(isize::try_from(offset).ok()?)?;
-                record.move_to_span(start)?;
-                records.push(record);
-                slots.push(deps);
-            }
-        }
-    }
-    if old.next().is_some() || inline.next().is_some() {
+            inline.next()?
+        };
+        records.push(record);
+        slots.push(deps);
+        Some(())
+    })?;
+    if inline.next().is_some() {
         return None;
     }
     edit.records = records;
@@ -283,6 +257,73 @@ mod tests {
     }
 
     #[test]
+    fn structural_edits_relocate_dependencies_and_survive_independent_undo() {
+        let cache = cache("structural");
+        let path = cache.module_path("demo");
+        let patch = path.with_extension("patch.hscc");
+        let check = |src: &str, fresh: usize| {
+            let specs = [("demo", src, LintProfile::Default)];
+            let key = SccCacheKey::compute(&specs, &[0; 32], false, false);
+            let mut elab = Elaborator::with_prelude().unwrap();
+            let mut provider = DemandDeclProvider::new(&cache, ImageFreshness::Exact, &[], None);
+            let outcome = elab.elab_modules_on_demand(&specs, &[0], Some(&mut provider), true).unwrap();
+            assert_eq!(outcome.elaborated_items, fresh);
+            provider.publish(&outcome, &elab, &["demo"], Some(key));
+            let module = cache.load_module_records("demo", ImageFreshness::Exact).unwrap();
+            let exact = cache.load_exact(key, ImageFreshness::Exact).unwrap();
+            for bundle in [&module, &exact] {
+                assert_eq!(bundle.records.len(), outcome.records.len());
+                for (cached, live) in bundle.records.iter().zip(&outcome.records) {
+                    assert_eq!(cached.source, live.source);
+                    assert_eq!(cached.span_start, live.span_start);
+                }
+            }
+            key
+        };
+
+        let mut lines: Vec<_> = (0..32).map(|i| format!("fn f{i}() -> Nat {{ {i} }}\n")).collect();
+        lines[10] = "fn helper() -> Nat { Succ(f5()) }\n".into();
+        lines[30] = "theorem use_helper(): helper() = 6 { refl }\n".into();
+        let base = check(&lines.concat(), 32);
+        let directory = fs::read(&path).unwrap();
+        lines.insert(0, "fn added() -> Nat { 111 }\n".into());
+        lines.insert(9, "fn between() -> Nat { Succ(f5()) }\n".into());
+        let inserted = check(&lines.concat(), 2);
+        // Move both an inline record and a retained dependent again. Leave
+        // gaps at the start, in the middle and at the end of the base.
+        lines.remove(0);
+        lines.remove(0);
+        lines.remove(14);
+        lines.pop();
+        let removed = check(&lines.concat(), 0);
+        assert_eq!(fs::read(&path).unwrap(), directory);
+        assert!(fs::metadata(&patch).unwrap().len() < directory.len() as u64 / 4);
+        for key in [inserted, removed] {
+            let bytes = fs::read(cache.exact_path(key)).unwrap();
+            assert!(bytes.starts_with(MAGIC));
+            assert_eq!(bytes[8..40], base.0);
+        }
+
+        // Reorder two retained items. The writer must compact, and old
+        // snapshots must still work after both mutable files are gone.
+        lines.swap(0, 1);
+        let reordered = check(&lines.concat(), 0);
+        assert!(!patch.exists());
+        assert!(fs::read(cache.exact_path(reordered)).unwrap().starts_with(super::super::MAGIC));
+        fs::remove_file(&path).unwrap();
+        for key in [inserted, removed, base] {
+            let bundle = cache.load_exact(key, ImageFreshness::Exact).unwrap();
+            let mut elab = Elaborator::with_prelude().unwrap();
+            replay_exact_scc(&mut elab, &bundle, &mut PsiHashIndex::new()).unwrap();
+            assert_eq!(elab.has_global("demo::added"), key == inserted);
+            assert_eq!(elab.has_global("demo::between"), key != base);
+            assert_eq!(elab.has_global("demo::f31"), key != removed);
+            elab.elab_module_source("probe", "import demo; theorem ok(): helper() = 6 { refl }").unwrap();
+        }
+        let _ = fs::remove_dir_all(cache.dir);
+    }
+
+    #[test]
     fn edited_snapshots_need_only_their_full_base() {
         let cache = cache("undo");
         let base = publish(&cache, 0);
@@ -328,6 +369,7 @@ mod tests {
         let mut reader = Reader(&bytes[8..]);
         Base::read(&mut reader).unwrap();
         reader.string().unwrap();
+        reader.size().unwrap();
         let first = bytes.len() - reader.0.len() + 8;
         invalid[first..first + 8].copy_from_slice(&u64::MAX.to_le_bytes());
         let end = invalid.len() - 32;
