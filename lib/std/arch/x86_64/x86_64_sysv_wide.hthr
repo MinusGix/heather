@@ -1,6 +1,6 @@
-// System V indirect returns with full-width arguments and three or
-// four result words. Save the destination, shift the first five
-// register arguments and reload the sixth one from the caller.
+// System V indirect returns with three or four result words. Save the
+// destination, shift the first five register arguments and reload
+// word six when present.
 // After the private return, publish the words and return the pointer.
 import bitvec;
 import bool;
@@ -29,42 +29,63 @@ fn wide_fourth(four: Bool) → List<u8> {
     match four { False => sysv_back(), True => canonical_block_bytes(sret_next()) ++ sret_out(Rsi) ++ sysv_back() }
 }
 
-fn wide_begin() → List<u8> { sret_lead() ++ canonical_block_bytes(wide_shift()) ++ wide_sixth().bytes() }
+fn wide_reload(six: Bool) → List<u8> { match six { False => [], True => wide_sixth().bytes() } }
+fn wide_gap(six: Bool) → Nat { match six { False => 0, True => 8 } }
+fn wide_begin(six: Bool) → List<u8> { sret_lead() ++ (canonical_block_bytes(wide_shift()) ++ wide_reload(six)) }
 
-// Shift the other three register arguments and reload word six into
-// R9. The load is two words above RSP, skipping the saved destination
-// and the public return address.
+// Shift all five argument registers unconditionally. The sixth argument
+// is only loaded if present. Its home is two words above the saved pointer.
 fn wide_shifted(g: Gprs) → Gprs {
     write_gpr(R8, g.r9, write_gpr(Rcx, g.r8, write_gpr(Rdx, g.rcx, g)))
 }
 
-fn Stack::wide_six<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d: Nat, x: u64) → MachineState<M> {
+fn wide_registers(six: Bool, g: Gprs, sp, x: u64) → Gprs {
+    let first = write_gpr(Rsi, g.rdx, write_gpr(Rdi, g.rsi, write_gpr(Rsp, sp, g)));
+    write_gpr(R9, match six { False => g.r9, True => x }, wide_shifted(first))
+}
+
+fn Stack::wide_begun<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d: Nat, six: Bool, x: u64) → MachineState<M> {
     let t = stack.sret_begun(s, d);
-    MachineState(write_gpr(R9, x, wide_shifted(t.gprs)), t.flags, next_rip(s.rip, 29), t.memory)
+    MachineState(wide_registers(six, s.gprs, stack.at(d + 8), x), t.flags, next_rip(s.rip, wide_begin(six).len()), t.memory)
 }
 
 theorem Stack::wide_begin_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d: Nat, x: u64, rsp: s.gprs.rsp = stack.at(d + 16), fits: d + 32 <= stack.size,
-    sixth: read_word(data, s.memory, stack.at(d + 24)) = Some(x),
-    code: CodeResident(fetch, s.memory, wide_begin(), s.rip)):
-    MachineSteps(fetch, data, stack.writes, s, stack.wide_six(s, d, x))
+    s: MachineState<M>, d: Nat, x: u64, rsp: s.gprs.rsp = stack.at(d + 16), six: Bool):
+    d + 24 + wide_gap(six) <= stack.size →
+    (six.IsTrue() → read_word(data, s.memory, stack.at(d + 24)) = Some(x)) →
+    CodeResident(fetch, s.memory, wide_begin(six), s.rip) →
+    MachineSteps(fetch, data, stack.writes, s, stack.wide_begun(s, d, six, x))
 {
-    let tail = canonical_block_bytes(wide_shift()) ++ wide_sixth().bytes();
-    let room: (d + 16 <= stack.size) = omega;
-    let lead = stack.sret_begin(s, d, rsp, room, tail, code);
-    let a = stack.sret_begun(s, d);
-    let bytes = stack.keeps_code(s.memory, d + 8, room, s.gprs.rdi, tail, a.rip, lead.right);
-    let pair = resident_split(fetch, a.memory, canonical_block_bytes(wide_shift()), wide_sixth().bytes(), a.rip, bytes);
-    let g = wide_shifted(a.gprs);
-    let b = sysv_advanced(a, wide_shift(), g);
-    let moved = sysv_advance(fetch, data, stack.writes, a, wide_shift(), g, pair.left, refl, refl);
-    let at: (stack_address(g, 16) = stack.at(d + 24)) = stack.slot_address(d + 8, 2, g, refl, trivial);
-    let read = trans(stack.apart(s.memory, d + 8, d + 24, room, fits, Inl({ omega }), s.gprs.rdi), sixth);
-    let t = stack.wide_six(s, d, x);
-    let load = sysv_form(fetch, data, stack.writes, ReloadWord(wide_sixth()), b, t, pair.right,
-        ⟨rewrite(at, stack.canonical(d + 24, fits)), Exists(x, ⟨rewrite(at, read), refl⟩)⟩);
-    machine_steps_trans(fetch, data, stack.writes, s, a, t, lead.left, machine_steps_trans(fetch, data, stack.writes, a, b, t, moved, load))
+    λ fits sixth code => {
+        let tail = canonical_block_bytes(wide_shift()) ++ wide_reload(six);
+        let room: (d + 16 <= stack.size) = omega;
+        let lead = stack.sret_begin(s, d, rsp, room, tail, code);
+        let a = stack.sret_begun(s, d);
+        let bytes = stack.keeps_code(s.memory, d + 8, room, s.gprs.rdi, tail, a.rip, lead.right);
+        let pair = resident_split(fetch, a.memory, canonical_block_bytes(wide_shift()), wide_reload(six), a.rip, bytes);
+        let g = wide_shifted(a.gprs);
+        let b = sysv_advanced(a, wide_shift(), g);
+        let moved = sysv_advance(fetch, data, stack.writes, a, wide_shift(), g, pair.left, refl, refl);
+        let prefix = machine_steps_trans(fetch, data, stack.writes, s, a, b, lead.left, moved);
+        have last: MachineSteps(fetch, data, stack.writes, b, stack.wide_begun(s, d, six, x)) =
+            match six as λ k => d + 24 + wide_gap(k) <= stack.size →
+                (k.IsTrue() → read_word(data, s.memory, stack.at(d + 24)) = Some(x)) →
+                CodeResident(fetch, a.memory, wide_reload(k), b.rip) →
+                MachineSteps(fetch, data, stack.writes, b, stack.wide_begun(s, d, k, x)) {
+                False => λ _ _ _ => j(rip_compose(s.rip, 15, 9), λ pc _ =>
+                    MachineSteps(fetch, data, stack.writes, b, MachineState(g, a.flags, pc, a.memory)),
+                    machine_steps_refl(fetch, data, stack.writes, b)),
+                True => λ bound present loaded => {
+                    let high: (d + 32 <= stack.size) = bound;
+                    let at: (stack_address(g, 16) = stack.at(d + 24)) = stack.slot_address(d + 8, 2, g, refl, trivial);
+                    let read = trans(stack.apart(s.memory, d + 8, d + 24, room, high, Inl({ omega }), s.gprs.rdi), present(trivial));
+                    sysv_form(fetch, data, stack.writes, ReloadWord(wide_sixth()), b, stack.wide_begun(s, d, True, x), loaded,
+                        ⟨rewrite(at, stack.canonical(d + 24, high)), Exists(x, ⟨rewrite(at, read), refl⟩)⟩)
+                },
+            }(fits, sixth, pair.right);
+        machine_steps_trans(fetch, data, stack.writes, s, b, stack.wide_begun(s, d, six, x), prefix, last)
+    }
 }
 
 fn Stack::wide_output<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),

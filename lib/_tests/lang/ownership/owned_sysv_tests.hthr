@@ -39,4 +39,15 @@ theorem unsupported_layout(): narrow_from(schema_strs([]), [Param(SNamed(0), ByR
 owned fn seventh(a, b, c, d, e, f: u64, key: u32) → u32 { key }
 
 theorem framed_key():
-    narrow_params(seventh::schema, [seventh::ir]) = Some([] ++ [SysvNarrow(6, 4)]) { refl }
+    narrow_params(seventh::schema, [seventh::ir]) = Some([] ++ narrow_stack([4], 6)) { refl }
+
+owned fn mixed(a: u8, b, c, d, e: u64, f: u16, g: u8, h: u64, i: u32) → u32 { i }
+
+theorem mixed_widths():
+    narrow_params(mixed::schema, [mixed::ir]) = Some([SysvNarrow(0, 1), SysvNarrow(5, 2)] ++ narrow_stack([1, 8, 4], 6)) { refl }
+
+theorem full_word_keeps_position(): narrow_stack([1, 8, 4], 6) = [SysvNarrow(6, 1), SysvNarrow(8, 4)] { refl }
+
+theorem cannot_skip_stack_key(): ¬(narrow_params(seventh::schema, [seventh::ir]) = Some(narrow_stack([8], 6))) {
+    λ h => absurd(Option::some_inj([SysvNarrow(6, 4)], [], h))
+}

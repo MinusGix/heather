@@ -1,0 +1,18 @@
+// Four result words put a hidden destination in RDI. The first five
+// arguments occupy RSI through R9 and the sixth starts on the stack.
+import bitvec;
+import owned;
+
+owned fn indirect_five(a, b, c, d, e: u64) → (x: u64, y: u64, z: u64, w: u64) {
+    (a + e, b + e, c + e, d + e)
+}
+
+owned fn indirect_nine(a, b, c, d, e, f, g, h, i: u64) → (x: u64, y: u64, z: u64, w: u64) {
+    (a + f, b + g, c + h, d + e + i)
+}
+
+// Widen in a shifted register, in the sixth word loaded into R9,
+// and while copying two later words to the private stack area.
+owned fn indirect_mixed(a: u8, b, c, d, e: u64, f: u16, g: u8, h: u64, i: u32) → (x: u64, y: u64, z: u64, w: u64) {
+    (a.as_u64() + f.as_u64(), b + g.as_u64(), c + h, d + e + i.as_u64())
+}

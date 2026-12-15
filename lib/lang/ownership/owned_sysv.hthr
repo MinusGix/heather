@@ -39,3 +39,16 @@ fn narrow_params(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Option<Lis
         Cons(f, _) => narrow_from(owned::schema_strs(ds), f.sig.params, 0),
     }
 }
+
+// Project the private stack copy widths into the same sparse list.
+// A full-width word still takes a position. For an indirect return the
+// sixth argument has already moved into R9, so both paths start at 6.
+fn narrow_stack(widths: List<Nat>, start: Nat) → List<SysvNarrow> {
+    match widths {
+        Nil => [],
+        Cons(w, rest) => {
+            let later = narrow_stack(rest, start + 1);
+            if w.same(8) { later } else { Cons(SysvNarrow(start, w), later) }
+        },
+    }
+}

@@ -25,6 +25,8 @@ import bytes_level_plan;
 import owned_sysv;
 import poly_containers_native;
 import poly_soa_containers_native;
+import x86_64_sysv;
+import bytes_level_sysv_copy;
 import x86_64_sysv_wide;
 import bytes_level_sysv_wide_frame;
 
@@ -44,8 +46,8 @@ fn slot_bytes() → List<u8> {
         0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc4, 8, 0xc3]
 }
 
-theorem ring_prefix(): sysv_wide_bytes(6, 4) = ring_bytes() { refl }
-theorem slot_prefix(): sysv_wide_bytes(7, 3) = slot_bytes() { refl }
+theorem ring_prefix(): sysv_wide_bytes(6, 4, [], []) = ring_bytes() { refl }
+theorem slot_prefix(): sysv_wide_bytes(7, 3, [], [8]) = slot_bytes() { refl }
 
 // Check the reflected signatures for all six exports, including signed
 // inputs and the scalar state returned by the mutable container arguments.
@@ -63,8 +65,8 @@ fn slot() → Program { place_prog(poly_slotmap_remove_u64::schema, poly_slotmap
 theorem ring_placed(): place_prog(ring_buf_push_u64::schema, ring_buf_push_u64::ir) = Some(ring()) { refl }
 theorem slot_placed(): place_prog(poly_slotmap_remove_u64::schema, poly_slotmap_remove_u64::ir) = Some(slot()) { refl }
 
-theorem ring_eligible(): sysv_wide_ready(ring(), Start, 6, 4) = True { refl }
-theorem slot_eligible(): sysv_wide_ready(slot(), Start, 7, 3) = True { refl }
+theorem ring_eligible(): sysv_wide_ready(ring(), Start, 6, 4, [], []) = True { refl }
+theorem slot_eligible(): sysv_wide_ready(slot(), Start, 7, 3, [], [8]) = True { refl }
 
 // The linked checks stage the complete register plans for these two
 // signatures. Exercise the public proofs inline with the same layouts
@@ -87,43 +89,43 @@ theorem slot_lowered(): slot_echo().lower([]) = Some(slot_code()) { refl }
 
 theorem public_ring<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvWideEntry<M>(ring_echo(), Site<M>(fetch, data, ring_code(), last, origin), stack, top, spans, blocks, 6, 4, ring_bytes())
+    SysvWideEntry<M>(ring_echo(), Site<M>(fetch, data, ring_code(), last, origin), stack, top, spans, blocks, 6, 4, [], [], ring_bytes())
 {
-    sysv_wide_entry<M>(ring_echo(), Site<M>(fetch, data, ring_code(), last, origin), stack, top, spans, blocks, 6, 4, ring_bytes(),
+    sysv_wide_entry<M>(ring_echo(), Site<M>(fetch, data, ring_code(), last, origin), stack, top, spans, blocks, 6, 4, [], [], ring_bytes(),
         lower_program_tracks<M>(ring_echo(), [], ring_code(), ring_lowered(), fetch, data, last, origin, stack, top, spans, blocks),
-        refl, refl, ring_prefix())
+        refl, refl, refl, ring_prefix())
 }
 
 theorem public_slot<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvWideEntry<M>(slot_echo(), Site<M>(fetch, data, slot_code(), last, origin), stack, top, spans, blocks, 7, 3, slot_bytes())
+    SysvWideEntry<M>(slot_echo(), Site<M>(fetch, data, slot_code(), last, origin), stack, top, spans, blocks, 7, 3, [], [8], slot_bytes())
 {
-    sysv_wide_entry<M>(slot_echo(), Site<M>(fetch, data, slot_code(), last, origin), stack, top, spans, blocks, 7, 3, slot_bytes(),
+    sysv_wide_entry<M>(slot_echo(), Site<M>(fetch, data, slot_code(), last, origin), stack, top, spans, blocks, 7, 3, [], [8], slot_bytes(),
         lower_program_tracks<M>(slot_echo(), [], slot_code(), slot_lowered(), fetch, data, last, origin, stack, top, spans, blocks),
-        refl, refl, slot_prefix())
+        refl, refl, refl, slot_prefix())
 }
 
-theorem wrong_stack_arity(): sysv_wide_ready(ring(), Start, 7, 4) = False { refl }
-theorem wrong_return_size(): sysv_wide_ready(slot(), Start, 7, 4) = False { refl }
+theorem wrong_stack_arity(): sysv_wide_ready(ring(), Start, 7, 4, [], [8]) = False { refl }
+theorem wrong_return_size(): sysv_wide_ready(slot(), Start, 7, 4, [], [8]) = False { refl }
 theorem pointer_result(): sret_four([word_id(0), word_id(1), word_id(2), ref_id(3)]) = False { refl }
 theorem alias_refused(): ¬wide_separate(2, [Word(0), Ref(Loc(2, 0))]) { λ h => h.left(refl) }
 
-theorem ring_loan(): wide_top(0, 0) = 32 { refl }
-theorem slot_loan(): wide_top(1, 0) = 56 { refl }
+theorem ring_loan(): wide_top(6, 0, 0) = 32 { refl }
+theorem slot_loan(): wide_top(7, 1, 0) = 56 { refl }
 theorem short_output(): wide_capacity(True).leb(24) = False { refl }
 
-theorem stack_order(x, y: u64): wide_args(Gprs::all(0), x, [y]) = [0, 0, 0, 0, 0, x, y] { refl }
-theorem old_offset_refused(): sysv_wide_bytes(7, 3).nth(37) ≠ Some(24) {
+theorem stack_order(x, y: u64): wide_args(7, [], Gprs::all(0), 0, x, [SysvInput(8, y)]) = [0, 0, 0, 0, 0, x, y] { refl }
+theorem old_offset_refused(): sysv_wide_bytes(7, 3, [], [8]).nth(37) ≠ Some(24) {
     λ h => BitVec::ne_of_eq_bit(8, 40, 24, refl, Option::some_inj<u8>(40, 24, h))
 }
 
 // Omitting the stack release or the fourth result store would also
 // change the CALL displacement over the public epilogue.
-theorem missing_release(): sysv_wide_bytes(7, 3).nth(44) ≠ Some(30) {
+theorem missing_release(): sysv_wide_bytes(7, 3, [], [8]).nth(44) ≠ Some(30) {
     λ h => BitVec::ne_of_eq_bit(8, 34, 30, refl, Option::some_inj<u8>(34, 30, h))
 }
 
-theorem missing_fourth(): sysv_wide_bytes(6, 4).nth(30) ≠ Some(30) {
+theorem missing_fourth(): sysv_wide_bytes(6, 4, [], []).nth(30) ≠ Some(30) {
     λ h => BitVec::ne_of_eq_bit(8, 37, 30, refl, Option::some_inj<u8>(37, 30, h))
 }
 
@@ -157,19 +159,90 @@ fn several_bytes() → List<u8> {
         0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37, 0x48, 0x83, 0xc4, 8, 0xc3]
 }
 
-theorem several_prefix(): sysv_wide_bytes(9, 4) = several_bytes() { refl }
+theorem several_prefix(): sysv_wide_bytes(9, 4, [], [8, 8, 8]) = several_bytes() { refl }
 theorem several_lowered(): several().lower(several_places()) = Some(several_code()) { refl }
 theorem several_public<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvWideEntry<M>(several(), Site<M>(fetch, data, several_code(), last, origin), stack, top, spans, blocks, 9, 4, several_bytes())
+    SysvWideEntry<M>(several(), Site<M>(fetch, data, several_code(), last, origin), stack, top, spans, blocks, 9, 4, [], [8, 8, 8], several_bytes())
 {
-    sysv_wide_entry<M>(several(), Site<M>(fetch, data, several_code(), last, origin), stack, top, spans, blocks, 9, 4, several_bytes(),
+    sysv_wide_entry<M>(several(), Site<M>(fetch, data, several_code(), last, origin), stack, top, spans, blocks, 9, 4, [], [8, 8, 8], several_bytes(),
         lower_program_tracks<M>(several(), several_places(), several_code(), several_lowered(), fetch, data, last, origin, stack, top, spans, blocks),
-        refl, refl, several_prefix())
+        refl, refl, refl, several_prefix())
 }
 
-theorem final_loan(): wide_top(256, 0) = 4128 { refl }
+theorem final_loan(): wide_top(262, 256, 0) = 4128 { refl }
 theorem first_long_jump(): wide_jump(wide_reserve(15), True) = 44 { refl }
-theorem overflow_refused():
-    sysv_wide_ready(Program([Routine(List::replicate(word_id(0), 263), Leaf([]), [word_id(0), word_id(1), word_id(2)])]),
-        Start, 263, 3) = False { refl }
+theorem overflow_refused(): sysv_wide_valid([], List::replicate(8, 257)) = False { refl }
+
+// With up to five words, no caller stack argument may be assumed to
+// exist. The CALL immediately follows the shifts.
+fn five() → Program {
+    Program([Routine(List::range(5).map(λ (n: Nat) => word_id(n)), Leaf([]), [word_id(4), word_id(3), word_id(2), word_id(1)])])
+}
+
+fn five_bytes() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
+        0x48, 0x89, 0xca, 0x4c, 0x89, 0xc1, 0x4d, 0x89, 0xc8,
+        0xe8, 37, 0, 0, 0, 0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83,
+        0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37,
+        0x48, 0x83, 0xc4, 8, 0xc3]
+}
+
+fn five_code() → Prog { five().lower([]).unwrap_or(Start) }
+theorem five_lowered(): five().lower([]) = Some(five_code()) { refl }
+theorem five_public<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvWideEntry<M>(five(), Site<M>(fetch, data, five_code(), last, origin), stack, top, spans, blocks, 5, 4, [], [], five_bytes())
+{
+    sysv_wide_entry<M>(five(), Site<M>(fetch, data, five_code(), last, origin), stack, top, spans, blocks, 5, 4, [], [], five_bytes(),
+        lower_program_tracks<M>(five(), [], five_code(), five_lowered(), fetch, data, last, origin, stack, top, spans, blocks),
+        refl, refl, refl, refl)
+}
+
+theorem no_stack_home(): wide_top(5, 0, 0) = 24 { refl }
+theorem no_arguments(g: Gprs, sp, x: u64): wide_args(0, [], g, sp, x, []) = [] { refl }
+theorem shifted_five(g: Gprs, sp, x: u64): wide_args(5, [], g, sp, x, []) = [g.rsi, g.rdx, g.rcx, g.r8, g.r9] { refl }
+theorem absent_sixth(): sysv_wide_ready(five(), Start, 5, 4, [SysvNarrow(5, 2)], []) = False { refl }
+theorem absent_stack(): sysv_wide_ready(five(), Start, 5, 4, [], [8]) = False { refl }
+theorem register_pointer(): sysv_wide_ready(ring_echo(), Start, 6, 4, [SysvNarrow(3, 4)], []) = False { refl }
+theorem stack_pointer(): sysv_wide_ready(Program([Routine(
+    [word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), ref_id(6)], Leaf([]),
+    [word_id(0), word_id(1), word_id(2)])]), Start, 7, 3, [], [1]) = False { refl }
+
+// The first argument moves out of RSI, the sixth loads into R9 and
+// private stack slots zero and two need different zero-extensions.
+fn mixed_regs() → List<SysvNarrow> { [SysvNarrow(0, 1), SysvNarrow(5, 2)] }
+
+fn mixed_bytes() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
+        0x48, 0x89, 0xca, 0x4c, 0x89, 0xc1, 0x4d, 0x89, 0xc8, 0x4c, 0x8b, 0x4c, 0x24, 0x10,
+        0x40, 0x0f, 0xb6, 0xff, 0x45, 0x0f, 0xb7, 0xc9, 0x48, 0x83, 0xc4, 0xe0,
+        0x48, 0x8b, 0x44, 0x24, 72, 0x89, 0xc0, 0x48, 0x89, 0x44, 0x24, 16,
+        0x48, 0x8b, 0x44, 0x24, 64, 0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8b, 0x44, 0x24, 56, 0x0f, 0xb6, 0xc0, 0x48, 0x89, 0x44, 0x24, 0,
+        0xe8, 41, 0, 0, 0, 0x48, 0x83, 0xc4, 32,
+        0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x17,
+        0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37, 0x48, 0x83, 0xc4, 8, 0xc3]
+}
+
+theorem mixed_public<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvWideEntry<M>(several(), Site<M>(fetch, data, several_code(), last, origin), stack, top, spans, blocks,
+        9, 4, mixed_regs(), [1, 8, 4], mixed_bytes())
+{
+    sysv_wide_entry<M>(several(), Site<M>(fetch, data, several_code(), last, origin), stack, top, spans, blocks,
+        9, 4, mixed_regs(), [1, 8, 4], mixed_bytes(),
+        lower_program_tracks<M>(several(), several_places(), several_code(), several_lowered(), fetch, data, last, origin, stack, top, spans, blocks),
+        refl, refl, refl, refl)
+}
+
+theorem high_bits(): wide_args(9, mixed_regs(), write_gpr(Rsi, 0x1234, Gprs::all(0)), 0, 0xabcdef,
+    [SysvInput(1, 0x1112), SysvInput(8, 0x1234), SysvInput(4, 0x100000005)]) =
+    [0x34, 0, 0, 0, 0, 0xcdef, 0x12, 0x1234, 5] { refl }
+
+theorem missing_sixth_extension(): sysv_wide_bytes(9, 4, [SysvNarrow(0, 1)], [1, 8, 4]) ≠ mixed_bytes() {
+    λ h => {
+        let opcode = cong_fn<List<u8>, Option<u8>>(λ code => code.nth(33), h);
+        BitVec::ne_of_eq_bit(8, 0x48, 0x45, refl, Option::some_inj<u8>(0x48, 0x45, opcode))
+    }
+}
