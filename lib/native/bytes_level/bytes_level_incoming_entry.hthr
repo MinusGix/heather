@@ -1,0 +1,159 @@
+// Entry to a routine with stack arguments. The ordinary prologue loads
+// up to two extra words. Larger signatures instead use the six register
+// parameters and seed a private frame for all the remaining words.
+import bytes_level_incoming_copy;
+import bytes_level_lower;
+import bytes_level_frame;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_data_read;
+import x86_64_fetch;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_store;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn wide_inputs(ids: List<Nat>) → Bool { (9).leb(ids.len()) }
+fn entry_ids(ids: List<Nat>) → List<Nat> { match wide_inputs(ids) { False => ids, True => ids.take(6) } }
+fn seed_ids(ids: List<Nat>) → List<Nat> { match wide_inputs(ids) { False => [], True => ids.drop(6) } }
+
+theorem Stack::passes_prefix<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    words: List<BitVec(64)>): (regs: List<Gpr>) → (base: Nat) → (g: Gprs) → (m: M) → stack.Passes(words, regs, base, g, m) →
+    stack.Passes(words.take(regs.len()), regs, base, g, m)
+{
+    match words {
+        Nil => λ regs base g m h => trivial,
+        Cons(_, ws) => λ regs base g m => match regs {
+            Nil => λ h => trivial,
+            Cons(_, rest) => λ h => ⟨h.left, stack.passes_prefix(ws, rest, base, g, m, h.right)⟩,
+        },
+    }
+}
+
+theorem Stack::passes_entry<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    values: Valuation(), ids: List<Nat>, base: Nat, g: Gprs, m: M, h: stack.Passes(words_of(values, ids), argument_registers(), base, g, m)):
+    stack.Passes(words_of(values, entry_ids(ids)), argument_registers(), base, g, m) ∧
+    stack.Passes(words_of(values, seed_ids(ids)), Nil, base, zero_gprs(), m)
+{
+    let words = words_of(values, ids);
+    let regs = argument_registers();
+    match wide_inputs(ids) as λ b => stack.Passes(words_of(values, match b { False => ids, True => ids.take(6) }), regs, base, g, m) ∧
+        stack.Passes(words_of(values, match b { False => [], True => ids.drop(6) }), Nil, base, zero_gprs(), m) {
+        False => ⟨h, trivial⟩,
+        True => ⟨rewrite(sym(words_of_take(values, ids, 6)), stack.passes_prefix(words, regs, base, g, m, h)),
+            rewrite(sym(words_of_drop(values, ids, 6)), stack.passes_stacked(words, regs, base, g, zero_gprs(), m, h))⟩,
+    }
+}
+
+// Only the entry clause (None) needs the caller's stack arguments.
+// Restrict the loan to the end of the saved return address for the
+// prologue, so stability does not assume any more room from the caller.
+theorem Loan::at_entry<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), base: Nat, below: base <= top):
+    Loan<M>(fetch, data, stack, base, spans)
+{
+    let room = loan.room;
+    Loan(room := { omega }, canonical := loan.canonical,
+        under := λ m k inside w => loan.under(m, k, { omega }, w),
+        writable := loan.writable, stored := loan.stored, apart := loan.apart,
+        keeps := λ m b k written fits bytes small j inside => loan.keeps(m, b, k, written, fits, bytes, small, j, { omega }),
+        keeps_code := loan.keeps_code)
+}
+
+fn Stack::entry_mem<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    spans: Spans, values: Valuation(), ids: List<Nat>, base: Nat, before: Now) → Option<Now> → M → Type {
+    λ (state: Option<Now>) (memory: M) => match state {
+        None => Injected<M>(data, spans, before.heap, memory) ∧ stack.Passes(words_of(values, ids), Nil, base, zero_gprs(), memory),
+        Some(now) => Injected<M>(data, spans, now.heap, memory),
+    }
+}
+
+fn entry_world(before: Now) → Option<Now> → Io → Type {
+    λ (state: Option<Now>) (w: Io) => NowWorld()(state.unwrap_or(before), w)
+}
+
+theorem Loan::entry_stable<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {base: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, base, spans), values: Valuation(), ids: List<Nat>, before: Now):
+    stack.ClauseStable(base, stack.entry_mem(spans, values, ids, base, before))
+{
+    let room = loan.room;
+    λ state => match state {
+        None => λ m k inside word h => ⟨loan.stable_injected(base, base.le_refl(), before.heap, m, k, inside, word, h.left),
+            stack.passes_unchanged(base, m, stack.writes.store(m, stack.at(k), word_bytes(word)),
+                stack.store_below(m, k, base, { omega }, inside, word), words_of(values, ids), Nil, base, zero_gprs(), base.le_refl(), h.right)⟩,
+        Some(now) => loan.stable_injected(base, base.le_refl(), now.heap),
+    }
+}
+
+// Both the prologue and planner count slots from the lowered stack
+// pointer. The private copies occupy the high end of the local slots.
+fn seed_src(n, saves: Nat) → Nat { n + function_saves(saves).len() + 1 }
+fn seed_dst(n: Nat, ids: List<Nat>) → Nat { n - ids.len() }
+fn seeded_prog(prog: Prog, n, saves: Nat, ids: List<Nat>) → Prog {
+    seed_code(prog, seed_src(n, saves), seed_dst(n, ids), ids)
+}
+fn seeded_frame(n: Nat, ids: List<Nat>) → List<Option<Nat>> { seed_frame([], seed_dst(n, ids), ids) }
+
+fn seed_fits(n, saves: Nat, file: File, ids: List<Nat>) → Bool {
+    ids.len().leb(n) && ((seed_src(n, saves) + ids.len()).leb(1024) &&
+        (Rax.apart(body_kept(saves)) && match file.at(Rax) { None => True, Some(_) => False }))
+}
+
+theorem seed_free(file: File, ok: (match file.at(Rax) { None => True, Some(_) => False }).IsTrue()):
+    file.at(Rax) = None
+{
+    match h: file.at(Rax) { None => refl, Some(_) => false_elim(ok) }
+}
+
+fn Stack::entry_pre<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    spans: Spans, values: Valuation(), d, n, saves: Nat, s0: MachineState<M>, file: File, facts: Type, before: Now, ids: List<Nat>) →
+    MachineState<M> → Type {
+    let mem = stack.entry_mem(spans, values, ids, d + frame_size(n, saves) + 8, before);
+    λ (s: MachineState<M>) => (file.Represents(values, s.gprs) ∧ facts) ∧ stack.TrailedBy(saves, spans, mem, d + 8 * n, s0, None, s)
+}
+
+theorem Site::seed_moves<M>(self site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n, saves: Nat, s0: MachineState<M>,
+    rsp: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, facts: Type, before: Now, ids: List<Nat>,
+    ok: seed_fits(n, saves, file, ids).IsTrue(), within: seeded_prog(prog, n, saves, ids).Within(site.program)):
+    site.Moves(stack.writes, prog_len(prog), prog_len(seeded_prog(prog, n, saves, ids)),
+        stack.entry_pre(spans, values, d, n, saves, s0, file, facts, before, ids),
+        FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(before, seeded_frame(n, ids))))
+{
+    let src = seed_src(n, saves);
+    let dst = seed_dst(n, ids);
+    let free = match file.at(Rax) { None => True, Some(_) => False };
+    let scratch = Rax.apart(body_kept(saves));
+    let small = (src + ids.len()).leb(1024);
+    let a = Bool::is_true_and(ids.len().leb(n), small && (scratch && free), ok);
+    let b = Bool::is_true_and(small, scratch && free, a.right);
+    let c = Bool::is_true_and(scratch, free, b.right);
+    let clipped = ids.len().leb_sound(n, a.left);
+    let narrow = (src + ids.len()).leb_sound(1024, b.left);
+    let at_src: (src = n + function_saves(saves).len() + 1) = refl;
+    let at_dst: (dst = n - ids.len()) = refl;
+    let size: (frame_size(n, saves) = 8 * (n + function_saves(saves).len())) = refl;
+    let shifted: (d + 8 * src = d + frame_size(n, saves) + 8) = omega;
+    let p = Seed<M>(site, laid, stack, top, spans, loan, values, d, n, saves, s0, rsp, fits, c.left, file, seed_free(file, c.right), facts, before);
+    site.moves_weaken(stack.writes, prog_len(prog), prog_len(seeded_prog(prog, n, saves, ids)),
+        Seed::held(p, [], src, ids), Seed::held(p, seeded_frame(n, ids), src + ids.len(), Nil),
+        stack.entry_pre(spans, values, d, n, saves, s0, file, facts, before, ids),
+        FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(before, seeded_frame(n, ids))),
+        p.moves(ids, prog, [], src, dst, { omega }, { omega }, far_slots_of_le_pow10(src + ids.len(), narrow), within),
+        λ s h => ⟨⟨h.left, ⟨h.right.left, ⟨h.right.right.left,
+            ⟨h.right.right.right.left, stack.frame_holds_nil(values, d, n, s.memory)⟩⟩⟩⟩,
+            rewrite(shifted, h.right.right.right.right)⟩, λ t h => h.left)
+}

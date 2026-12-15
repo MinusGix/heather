@@ -33,8 +33,9 @@ import bytes_level_scope;
 import bytes_level_frame;
 import bytes_level_prefetch;
 import bytes_level_cmov;
-import bytes_level_fill;
 import bytes_level_routines;
+import bytes_level_incoming_body;
+import bytes_level_incoming_entry;
 import bytes_level_start;
 import bytes_level_agree::{LoopPass};
 import bytes_level_patch::{WordPass};
@@ -140,11 +141,11 @@ theorem routines_valid_cons_of(signatures: Nat → Option<Signature>, r: Routine
 // A routine's body a `Seq` part at a time
 
 // A routine's code from its body's: `Routine::emit_body_by` is the body's
-// emission from the empty frame map, then instruction selection and
-// the routine's close. A split certificate checks the same selection
+// emission from its seeded frame map, then result reloads, instruction
+// selection and the routine's close. A split certificate checks the same selection
 // as a single whole-body reduction.
 fn Routine::close_framed(self r: Routine, asked, saves, spare: Nat, opened: Prog, file: File, body: FEmitted) → Option<Emitted> {
-    match lower_fill(r.whole(spare), spare, file, opened, Some(body.emitted)) {
+    match seed_lower(r.whole(spare), spare, file, opened, r.slots(asked), saves, r.seeds(), Some(body)) {
         None => None,
         Some(b) => r.closing(asked, saves, spare, b),
     }
@@ -152,11 +153,13 @@ fn Routine::close_framed(self r: Routine, asked, saves, spare: Nat, opened: Prog
 
 theorem Routine::emit_body_by_of(self r: Routine, g: CallGuards, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat, file: File,
     placement: List<Place>, names: Nat, body: FEmitted,
-    framed: r.whole(spare).emit_by(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
-        [], placement, names) = Some(body),
+    framed: r.whole(spare).emit_by(g, saves, r.slots(asked), short, bound, spare,
+        seeded_prog(function_opened(prog, k, r.loads(), r.slots(asked), saves), r.slots(asked), saves, r.seeds()), file,
+        seeded_frame(r.slots(asked), r.seeds()), placement, names) = Some(body),
     out: Option<Emitted>, closed: r.close_framed(asked, saves, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file, body) = out):
     r.emit_body_by(g, asked, saves, short, prog, k, bound, spare, file, placement, names) = out {
-    j(sym(framed), λ o _ => (match lower_fill(r.whole(spare), spare, file, function_opened(prog, k, r.loads(), r.slots(asked), saves), fe_emitted(o)) as λ _ => Option<Emitted> {
+    j(sym(framed), λ o _ => (match seed_lower(r.whole(spare), spare, file, function_opened(prog, k, r.loads(), r.slots(asked), saves),
+        r.slots(asked), saves, r.seeds(), o) as λ _ => Option<Emitted> {
         None => None,
         Some(b) => r.closing(asked, saves, spare, b),
     }) = out, closed)
@@ -190,7 +193,7 @@ theorem Option::get_some<A>(self o: Option<A>): (h: o.is_some().IsTrue()) → o 
 // A routine from its body's emission: the scope and the input file it
 // starts with, unguarded (`Routine::emit`) and guarded (`Routine::emit_by`).
 theorem Routine::emit_of(self r: Routine, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat, used: List<Nat>, scoped: r.scope() = Some(used),
-    file: File, opened: input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) = Some(file), out: Option<Emitted>,
+    file: File, opened: input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) = Some(file), out: Option<Emitted>,
     body: r.emit_body(r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), file,
         placement_body(placement), names) = out):
     r.emit(prog, k, bound, placement, names) = out {
@@ -198,7 +201,7 @@ theorem Routine::emit_of(self r: Routine, prog: Prog, k, bound: Nat, placement: 
 }
 
 theorem Routine::emit_by_of(self r: Routine, g: CallGuards, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat, used: List<Nat>,
-    scoped: r.scope() = Some(used), file: File, opened: input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) = Some(file),
+    scoped: r.scope() = Some(used), file: File, opened: input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) = Some(file),
     few: placement_saves(placement).leb(5) = True, out: Option<Emitted>,
     body: r.emit_body_by(g, r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), file,
         placement_body(placement), names) = out):

@@ -1,0 +1,179 @@
+// Discharge the WroteIn premise of reload_after_both on the actual
+// instructions from the nine-word entry through both calls. Every store
+// in the prefix is a local spill or CALL push below the saved RIP.
+import bytes_level_incoming_frame_tests;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_block;
+import x86_64_data_read;
+import x86_64_fetch;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_store;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn spill_prog() → Prog { spill_code().unwrap_or(Start) }
+fn prior(n: Nat) → Prog { asm_back(spill_prog(), n + 1) }
+
+// d is the helper's entry, so the two writable slots are at d+8 and
+// d+16, and the outer return address is at d+24.
+record Prefix<M> {
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    origin: BitVec(64), d: Nat, fits: d + 56 <= stack.size, spans: Spans, memory: M,
+}
+
+fn Prefix::site<M>(self p: Prefix<M>) → Site<M> { Site<M>(p.fetch, p.data, spill_prog(), [], p.origin) }
+
+fn Prefix::holds<M>(self p: Prefix<M>, g: Gprs, m: M) → Type {
+    (read_gpr(Rsp, g) = p.stack.at(p.d + 8)) ∧ p.stack.WroteIn(p.d + 24, p.spans, p.memory, m)
+}
+
+fn Prefix::bounded<M>(self p: Prefix<M>, s: MachineState<M>) → Type { p.holds(s.gprs, s.memory) }
+
+fn Prefix::Moves<M>(self p: Prefix<M>, from, to: Nat) → Type {
+    p.site().Moves(p.stack.writes, from, to, Prefix::bounded(p), Prefix::bounded(p))
+}
+
+theorem Prefix::then<M>(self p: Prefix<M>, a, b, c: Nat, first: p.Moves(a, b), last: p.Moves(b, c)): p.Moves(a, c) {
+    p.site().moves_trans(p.stack.writes, a, b, c, Prefix::bounded(p), Prefix::bounded(p), Prefix::bounded(p), first, last)
+}
+
+theorem Prefix::store<M>(self p: Prefix<M>, n: Nat, r: Gpr, k: Nat, inside: k < 2,
+    found: asm_back(spill_prog(), n) = At(prior(n), 0, slot_spill(r, k))):
+    p.Moves(prog_len(prior(n)), prog_len(At(prior(n), 0, slot_spill(r, k))))
+{
+    let stack = p.stack;
+    let fits = p.fits;
+    let i = p.d + 8 + 8 * k;
+    p.site().moves_slot_spill(stack, spill_prog().laid_out_fits(trivial), n, prior(n), 0, r, p.d + 8, k,
+        far_slots_of_le32(k + 1, { omega }), found, Prefix::bounded(p), Prefix::bounded(p),
+        λ s h => {
+            let w = read_gpr(r, s.gprs);
+            let new = stack.writes.store(s.memory, stack.at(i), word_bytes(w));
+            let changed = stack.wrote_in_word(p.d + 24, p.spans, s.memory, i, { omega }, w);
+            ⟨h.left, ⟨{ omega }, ⟨h.left, stack.wrote_in_trans(p.d + 24, p.spans, p.memory, s.memory, new, h.right, changed)⟩⟩⟩
+        })
+}
+
+theorem Prefix::reload<M>(self p: Prefix<M>, n: Nat, r: Gpr, k: Nat, inside: k < 6,
+    apart: (!r.same(Rsp)).IsTrue(), found: asm_back(spill_prog(), n) = At(prior(n), 0, slot_reload(r, k))):
+    p.Moves(prog_len(prior(n)), prog_len(At(prior(n), 0, slot_reload(r, k))))
+{
+    let fits = p.fits;
+    p.site().moves_slot_reload(p.stack, spill_prog().laid_out_fits(trivial), n, prior(n), 0, r, p.d + 8, k,
+        far_slots_of_le32(k + 1, { omega }), found, Prefix::bounded(p), Prefix::bounded(p),
+        λ s h => {
+            let w = p.stack.readable(s.memory, p.d + 8 + 8 * k, { omega });
+            ⟨h.left, ⟨{ omega }, Exists(w.witness, ⟨w.proof, ⟨trans(write_spares(r, Rsp, w.witness, s.gprs, apart), h.left), h.right⟩⟩)⟩⟩
+        })
+}
+
+theorem Prefix::pure<M>(self p: Prefix<M>, n: Nat, is: List<Instruction>,
+    found: asm_back(spill_prog(), n) = At(prior(n), 0, Block(is)),
+    keeps: (s: MachineState<M>) → read_gpr(Rsp, execute_block_normal(is, s).gprs) = read_gpr(Rsp, s.gprs)):
+    p.Moves(prog_len(prior(n)), prog_len(prior(n)) + block_length(is))
+{
+    p.site().moves_block(p.stack.writes, spill_prog().laid_out_fits(trivial), n, prior(n), 0, is, found,
+        spill_prog().block_reads_at(trivial, n, prior(n), 0, is, found), Prefix::holds(p), Prefix::holds(p),
+        λ s m h => ⟨trans(keeps(s), h.left), h.right⟩)
+}
+
+theorem Prefix::helper_returns<M>(self p: Prefix<M>):
+    p.site().Returns(p.stack, 139, λ _ _ => True, λ _ s t => t.memory = s.memory)
+{
+    let site = p.site();
+    let fits = spill_prog().laid_out_fits(trivial);
+    site.returns_by(p.stack, fits, 139, 0, prior(0), 0, refl, λ _ _ => True, λ _ s t => t.memory = s.memory,
+        λ s0 i ret => λ s here resident h => {
+            let after = λ (g: Gprs) (m: M) => (read_gpr(Rsp, g) = p.stack.at(i)) ∧ (m = s0.memory);
+            let run = site.moves_block(p.stack.writes, fits, 3, prior(3), 0, [Lea(Rax, SibPlain(BRdi, Rdi, Times1))],
+                refl, refl, after, after, λ _ _ held => held);
+            have start: after(s.gprs, s.memory) = rewrite(h.left, ⟨h.right.left, refl⟩);
+            let out = run(s, here, resident, start);
+            let t = out.witness;
+            let held = out.proof.right.right.right;
+            have saved: (read_word(p.data, t.memory, p.stack.at(i)) = Some(ret)) = rewrite(held.right, h.right.right.right.right);
+            Exists(t, ⟨out.proof.left, ⟨out.proof.right.left, ⟨out.proof.right.right.left, ⟨held.left, ⟨saved, held.right⟩⟩⟩⟩⟩)
+        })
+}
+
+theorem Prefix::call<M>(self p: Prefix<M>, n: Nat, found: asm_back(spill_prog(), n) = At(prior(n), 0, CallTo(2)),
+    lands: NearLands(prog_len(prior(n)), asm_jump_of(asm_labels(spill_prog()), prog_len(prior(n)), CallTo(2)), 139)):
+    p.Moves(prog_len(prior(n)), prog_len(prior(n)) + 5)
+{
+    let stack = p.stack;
+    let fits = p.fits;
+    p.site().moves_call(stack, spill_prog().laid_out_fits(trivial), n, prior(n), 0, 2, found, 139, lands,
+        λ _ _ => True, λ _ s t => t.memory = s.memory, p.helper_returns(), Prefix::bounded(p), Prefix::bounded(p),
+        λ _ => p.d, λ s h => ⟨h.left, ⟨{ omega }, trivial⟩⟩, λ s t h rsp same => {
+            let at: (push_address(s.gprs) = stack.at(p.d)) =
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.sub(BitVec::ofNat(8)), h.left), push_at(stack.low, p.d));
+            have wrote: stack.WroteIn(p.d + 24, p.spans, s.memory, t.memory) = {
+                have stored: stack.WroteIn(p.d + 24, p.spans, s.memory,
+                    stack.writes.store(s.memory, push_address(s.gprs), word_bytes(next_rip(s.rip, 5)))) =
+                    rewrite(at, stack.wrote_in_word(p.d + 24, p.spans, s.memory, p.d, { omega }, next_rip(s.rip, 5)));
+                j(sym(same), λ m _ => stack.WroteIn(p.d + 24, p.spans, s.memory, m), stored)
+            };
+            ⟨rsp, stack.wrote_in_trans(p.d + 24, p.spans, p.memory, s.memory, t.memory, h.right, wrote)⟩
+        })
+}
+
+theorem Prefix::through_calls<M>(self p: Prefix<M>): p.Moves(63, 122) {
+    let a = p.then(63, 68, 73, p.reload(28, Rcx, 3, trivial, trivial, refl), p.store(27, Rdi, 0, trivial, refl));
+    let b = p.then(73, 76, 81, p.pure(25, [MovRR(Rdi, Rcx)], refl, λ s => refl), p.call(24, refl, Inl(refl)));
+    let c = p.then(81, 86, 91, p.reload(22, Rdi, 0, trivial, trivial, refl), p.reload(21, Rcx, 4, trivial, trivial, refl));
+    let d = p.then(91, 96, 101, p.store(20, Rax, 1, trivial, refl), p.store(19, Rdi, 0, trivial, refl));
+    let e = p.then(101, 104, 109, p.pure(17, [MovRR(Rdi, Rcx)], refl, λ s => refl), p.call(16, refl, Inl(refl)));
+    let f = p.then(109, 114, 119, p.reload(14, Rdi, 0, trivial, trivial, refl), p.reload(13, Rcx, 1, trivial, trivial, refl));
+    let g = p.pure(12, [AddRR(Rcx, Rax)], refl, λ s => refl);
+    p.then(63, 91, 122, p.then(63, 81, 91, p.then(63, 73, 81, a, b), c),
+        p.then(91, 109, 122, p.then(91, 101, 109, d, e), p.then(109, 119, 122, f, g)))
+}
+
+theorem Prefix::from_entry<M>(self p: Prefix<M>):
+    p.site().Moves(p.stack.writes, 59, 122, λ (s: MachineState<M>) =>
+        (read_gpr(Rsp, s.gprs) = p.stack.at(p.d + 24)) ∧ (s.memory = p.memory), Prefix::bounded(p))
+{
+    let site = p.site();
+    λ s here resident h => {
+        let opening = prologue_moves_words<M>(site, trivial, p.stack, 2, trivial, prior(29), 29, refl, s, p.d + 8, h.left);
+        let out = opening(s, here, resident, ⟨refl, refl⟩);
+        let x = out.witness;
+        let kept = out.proof.right.right.right;
+        have at: (read_gpr(Rsp, x.gprs) = p.stack.at(p.d + 8)) = rewrite(kept.left, refl);
+        have wrote: p.stack.WroteIn(p.d + 24, p.spans, p.memory, x.memory) =
+            rewrite(trans(kept.right, h.right), p.stack.wrote_in_refl(p.d + 24, p.spans, p.memory));
+        site.arrives_after(p.stack.writes, s, x, 122, Prefix::bounded(p), out.proof.left,
+            p.through_calls()(x, out.proof.right.left, out.proof.right.right.left, ⟨at, wrote⟩))
+    }
+}
+
+// From the actual entry at 59, through the nested calls and the reload at
+// 122. No assumptions on the intermediate registers or writes remain.
+theorem from_entry_to_ninth<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), spans: Spans, top, d: Nat, loan: Loan<M>(fetch, data, stack, top, spans),
+    fits: d + 56 <= top, a, b, c, v, e, f, g, h, x, rip: BitVec(64)):
+    Site<M>(fetch, data, spill_prog(), [], origin).Moves(stack.writes, 59, 127,
+        λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(d + 24)) ∧
+            (stack.Passed([a, b, c, v, e, f, g, h, x], d + 24, s) ∧ read_word(data, s.memory, stack.at(d + 24)) = Some(rip)),
+        λ (t: MachineState<M>) => (read_gpr(Rdx, t.gprs) = x) ∧ read_word(data, t.memory, stack.at(d + 24)) = Some(rip))
+{
+    λ s here resident held => {
+        let p = Prefix(fetch, data, stack, origin, d, Nat::le_trans(d + 56, top, stack.size, fits, loan.room), spans, s.memory);
+        let first = p.from_entry()(s, here, resident, ⟨held.left, refl⟩);
+        let last = reload_after_both<M>(fetch, data, origin, stack, spans, top, d + 8, loan, fits, a, b, c, v, e, f, g, h, x, rip, s,
+            held.right.left, held.right.right);
+        p.site().arrives_after(stack.writes, s, first.witness, 127,
+            λ (t: MachineState<M>) => (read_gpr(Rdx, t.gprs) = x) ∧ read_word(data, t.memory, stack.at(d + 24)) = Some(rip), first.proof.left,
+            last(first.witness, first.proof.right.left, first.proof.right.right.left, first.proof.right.right.right))
+    }
+}

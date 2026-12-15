@@ -1,0 +1,66 @@
+// Wide entries on the ordinary Program.plan → Program.lower route.
+// The caller provides only the argument words and saved return address.
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_level_guard_tests;
+import bytes_level_incoming_plan_tests;
+import bytes_level_incoming_frame_tests;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_memory_contract;
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+
+fn ninth() → Program { Program([project(9)]) }
+fn two_calls() → Program { Program([across(), helper()]) }
+
+fn cells(base: Nat, words: List<Nat>) → List<Cell> {
+    match words {
+        Nil => [],
+        Cons(word, rest) => Cons(Cell(base, BitVec::ofNat(word)), cells(base + 8, rest)),
+    }
+}
+
+fn wide_run(p: Program, room: Nat, words: List<Nat>) → Halt {
+    let base = 4096 + room;
+    let program = p.lower_planned().unwrap_or(Start);
+    let items = prog_items(program, []);
+    let entry = write_gpr(Rbp, BitVec::ofNat(4096), write_gpr(Rsp, BitVec::ofNat(base),
+        load_words(argument_registers(), words.take(6).map(λ (w: Nat) => BitVec::ofNat(w)), x86_64::zero_gprs())));
+    mach_go(items, 4096, 200, Mach(entry, clear_flags(), 0, cells(base, Cons(sentinel(), words.drop(6))), [], base))
+}
+
+fn nine_words() → List<Nat> { [1, 2, 3, 4, 5, 6, 13, 17, 29] }
+
+theorem projection_lowers(): ninth().lower_planned().is_some() = True { refl }
+theorem two_calls_lower(): two_calls().lower_planned().is_some() = True { refl }
+theorem direct(): wide_run(ninth(), 24, nine_words()) = Returned(29, [], 4096) { refl }
+theorem survives_calls(): wide_run(two_calls(), 48, nine_words()) = Returned(90, [], 4096) { refl }
+
+theorem short_copy(): ninth().lower([Saving(0), CallSlots(2), Slot(1, Rax, True)]) = None { refl }
+theorem wrong_value(): ninth().lower([Saving(0), CallSlots(3), Slot(1, Rax, True)]) = None { refl }
+theorem read_ret(): ninth().lower([Saving(0), CallSlots(3), Slot(3, Rax, True)]) = None { refl }
+
+theorem one_byte_short(): below_floor(wide_run(two_calls(), 47, nine_words())) = True { refl }
+theorem missing_ninth(): wide_run(ninth(), 24, nine_words().take(8)) = Fault(6, 4) { refl }
+
+// The next routine starts with a call-slot header. The preceding
+// projection must consume its final Slot without stealing that header.
+fn next_calls() → Program {
+    Program([project(9), Routine([word_id(0)], Call(2, [word_id(0)], [word_id(1)]), [word_id(1)]), helper()])
+}
+
+theorem next_header(): next_calls().lower_planned().is_some() = True { refl }
+
+// Thirteen stacked words require both near and far displacements.
+fn nineteenth() → Program {
+    Program([Routine(List::range(19).map(λ (n: Nat) => word_id(n)), Leaf([]), [word_id(18)])])
+}
+
+theorem far_projection(): wide_run(nineteenth(), 104, List::range_from(1, 19)) = Returned(19, [], 4096) { refl }

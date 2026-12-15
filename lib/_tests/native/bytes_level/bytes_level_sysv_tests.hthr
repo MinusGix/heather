@@ -3,6 +3,8 @@
 import bytes_level;
 import bytes_memory;
 import bytes_level_routines;
+import bytes_level_plan;
+import function_ir_lower;
 import bytes_level_sysv;
 import x86_64_fetch;
 import x86_64_data_read;
@@ -96,9 +98,27 @@ theorem narrow_seventh_refused(): sysv_entry_ready(seven(), seven_code(), [SysvN
 
 theorem narrow_eighth_refused(): sysv_entry_ready(eight(), eight_code(), [SysvNarrow(7, 1)]) = False { refl }
 
-theorem ninth_refused():
-    sysv_entry_ready(Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), word_id(6), word_id(7), word_id(8)],
-        Leaf([]), [])]), echo_code(), []) = False { refl }
+fn nine() → Program {
+    Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), word_id(6), word_id(7), word_id(8)],
+        Leaf([]), [word_id(8)])])
+}
+
+fn nine_places() → List<Place> { nine().plan().unwrap_or([]) }
+fn nine_code() → Prog { nine().lower(nine_places()).unwrap_or(Start) }
+
+theorem nine_top(i: Nat): sysv_stack_top(nine(), i) = i + 32 { refl }
+theorem narrow_ninth_refused(): sysv_entry_ready(nine(), nine_code(), [SysvNarrow(8, 4)]) = False { refl }
+theorem too_wide_refused():
+    sysv_entry_ready(Program([Routine(List::replicate(word_id(0), 263), Leaf([]), [])]), echo_code(), []) = False { refl }
+
+theorem nine_direct<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvEntry<M>(nine(), Site<M>(fetch, data, nine_code(), last, origin), stack, top, spans, blocks, [], [])
+{
+    sysv_entry<M>(nine(), Site<M>(fetch, data, nine_code(), last, origin), stack, top, spans, blocks, [], [],
+        lower_program_tracks<M>(nine(), nine_places(), nine_code(), refl, fetch, data, last, origin, stack, top, spans, blocks),
+        sysv_adapter<M>([], [], refl, refl), refl, refl)
+}
 
 theorem offset_refused():
     sysv_entry_ready(echo_word(), At(At(Start, 0, Code([0x90])), 1, Ret), []) = False { refl }

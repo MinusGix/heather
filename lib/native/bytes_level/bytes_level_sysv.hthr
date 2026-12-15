@@ -11,6 +11,7 @@ import option;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
+import function_ir_lower_calls;
 import bytes_level_start;
 import linux_world;
 import x86_64;
@@ -36,12 +37,13 @@ fn sysv_word_positions(ns: List<SysvNarrow>, params: List<Typed>) → Bool {
 
 // The first routine alone has a public adapter. In particular an entry
 // with an sret pointer, a jump or a narrow stack argument cannot reuse
-// this certificate.
+// this certificate. Wide entries need one private frame slot per
+// stacked word. Any additional spill demand is checked by lowering.
 fn sysv_entry_ready(p: Program, program: Prog, ns: List<SysvNarrow>) → Bool {
     asm_labels(program, 1).same(0) && ((1: Nat).leb(p.routines.len()) &&
         match p.routines {
             Nil => False,
-            Cons(r, _) => r.parameters.len().leb(8) && r.results.len().leb(2) && sysv_word_positions(ns, r.parameters),
+            Cons(r, _) => stack_count(r.parameters.len()).leb(frame_slots_most()) && r.results.len().leb(2) && sysv_word_positions(ns, r.parameters),
         })
 }
 
@@ -49,7 +51,7 @@ fn sysv_entry_ready(p: Program, program: Prog, ns: List<SysvNarrow>) → Bool {
 // prologue reads. In the public interface these must all be protected
 // from writes to lent buffers, not just the return address.
 fn sysv_stack_bytes(p: Program) → Nat {
-    match p.routines { Nil => 0, Cons(r, _) => 8 * r.loads() }
+    match p.routines { Nil => 0, Cons(r, _) => 8 * stack_count(r.parameters.len()) }
 }
 
 fn sysv_stack_top(p: Program, i: Nat) → Nat { i + 8 + sysv_stack_bytes(p) }

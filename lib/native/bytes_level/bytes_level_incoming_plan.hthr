@@ -131,33 +131,9 @@ fn Routine::incoming_plan(self r: Routine, bound: Nat) → Option<List<Place>> {
     match incoming_read_only(ps) { True => Some(ps), False => None }
 }
 
-// A slot below 'boundary' belongs to the walk, each slot above it is an
-// incoming home. Moving a borrowed home does not allocate a writable slot.
-fn incoming_locals(ps: List<Place>, boundary: Nat) → Nat {
-    match ps {
-        Nil => 0,
-        Cons(p, rest) => {
-            let later = incoming_locals(rest, boundary);
-            match p {
-                Slot(k, _, _) => match (k + 1).leb(boundary) { True => (k + 1).max(later), False => later },
-                _ => later,
-            }
-        },
-    }
-}
-
 fn compact_incoming(ps: List<Place>, cap: Nat) → IncomingPlan {
-    let boundary = cap + below_need(ps, 1, deepest(ps));
-    let flat = flatten_slots(ps);
-    let saves = places_spills_used(flat);
-    let slots = saves + incoming_locals(flat, boundary);
-    IncomingPlan(slots, flat.map(λ (p: Place) => match p {
-        Slot(k, r, load) => match (k + 1).leb(boundary) {
-            True => Slot(saves + k, r, load),
-            False => Slot(slots + (k - boundary), r, load),
-        },
-        _ => p,
-    }))
+    let plan = compact_slots(ps, cap);
+    IncomingPlan(plan.fst, plan.snd)
 }
 
 fn Routine::incoming_frame_plan(self r: Routine, bound: Nat) → Option<IncomingPlan> {

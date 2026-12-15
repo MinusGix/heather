@@ -38,6 +38,9 @@ import bytes_level_prefetch;
 import bytes_level_cmov;
 import bytes_level_fill;
 import bytes_level_frame;
+import bytes_level_incoming_copy;
+import bytes_level_incoming_entry;
+import bytes_level_incoming_body;
 import bytes_level_alloc;
 import bytes_level_scope;
 import bytes_level_grows;
@@ -105,8 +108,11 @@ fn Routine::outs(self r: Routine, spare: Nat) → List<Port> {
     Cons(Port(id := call_result(r.results, spare), width := 64), word_ports(call_also(r.results)))
 }
 
-// Its parameters past the sixth, loaded from above its return address.
-fn Routine::loads(self r: Routine) → Nat { typed_ids(r.parameters).drop(6).len() }
+// The prologue loads at most two words. Wider routines enter with
+// just the six register arguments and seed their remaining words.
+fn Routine::wide(self r: Routine) → Bool { (9).leb(r.parameters.len()) }
+fn Routine::seeds(self r: Routine) → List<Nat> { seed_ids(typed_ids(r.parameters)) }
+fn Routine::loads(self r: Routine) → Nat { entry_ids(typed_ids(r.parameters)).drop(6).len() }
 
 // How many values a body may bind: its nodes, a call's results, a loop's
 // parameters and outputs, a system call's one. A count, not a check: the
@@ -137,25 +143,25 @@ fn Body::width(self b: Body) → Nat {
 fn Routine::values(self r: Routine) → Nat { r.parameters.len() + r.body.width() }
 
 fn Routine::slot_most(self r: Routine) → Nat {
-    match (24).leb(r.values()) { True => r.values().min(frame_slots_most()), False => 8 }
+    match r.wide() || (24).leb(r.values()) { True => r.values().min(frame_slots_most()), False => 8 }
 }
 
 fn Routine::slot_cap(self r: Routine) → Nat {
-    match r.body.calls() {
+    match r.wide() || r.body.calls() {
         True => r.slot_most(),
         False => match (15).leb(r.values()) { True => r.slot_most(), False => 0 },
     }
 }
 
 theorem Routine::slot_most_few(self r: Routine): r.slot_most() <= frame_slots_most() {
-    match (24).leb(r.values()) as λ b => (match b { True => r.values().min(frame_slots_most()), False => 8 }) <= frame_slots_most() {
+    match r.wide() || (24).leb(r.values()) as λ b => (match b { True => r.values().min(frame_slots_most()), False => 8 }) <= frame_slots_most() {
         True => r.values().min_le_r(frame_slots_most()),
         False => (8).leb_sound(frame_slots_most(), trivial),
     }
 }
 
 theorem Routine::slot_cap_few(self r: Routine): r.slot_cap() <= frame_slots_most() {
-    match r.body.calls() as λ b => (match b {
+    match r.wide() || r.body.calls() as λ b => (match b {
         True => r.slot_most(),
         False => match (15).leb(r.values()) { True => r.slot_most(), False => 0 },
     }) <= frame_slots_most() {
@@ -169,11 +175,12 @@ theorem Routine::slot_cap_few(self r: Routine): r.slot_cap() <= frame_slots_most
 
 fn Routine::slots(self r: Routine, asked: Nat) → Nat { asked.min(r.slot_cap()) }
 
-// The words its placement asks: where it calls, the call slots its header
+// The words its placement asks: where it calls or
+// seeds a wide input frame, the call slots its header
 // says (frame slots among them); where it makes no call, as many as its
 // frame-slot moves reach, so a routine that spills nothing has no frame.
 fn Routine::asked(self r: Routine, placement: List<Place>) → Nat {
-    match r.body.calls() { False => frame_need(placement_body(placement)), True => placement_slots(placement) }
+    match r.wide() || r.body.calls() { False => frame_need(placement_body(placement)), True => placement_slots(placement) }
 }
 
 fn Routine::frame(self r: Routine, asked, saves: Nat) → Nat { frame_size(r.slots(asked), saves) }
@@ -560,7 +567,7 @@ fn Routine::closing(self r: Routine, asked, saves, spare: Nat, body: Emitted) �
 
 fn Routine::emit_body_by(self r: Routine, g: CallGuards, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat, file: File,
     placement: List<Place>, names: Nat) → Option<Emitted> {
-    match r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    match r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) {
         None => None,
         Some(body) => r.closing(asked, saves, spare, body),
@@ -578,7 +585,7 @@ fn Routine::emit_body(self r: Routine, asked, saves: Nat, short: List<Nat>, prog
 // not emission's to check: the theorem holds under every lawful table
 // (`RoomLaw`).
 fn Routine::emit_in(self r: Routine, used: List<Nat>, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
-    match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+    match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
         None => None,
         Some(file) => r.emit_body(r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), file,
             placement_body(placement), names),
@@ -595,7 +602,7 @@ fn Routine::emit(self r: Routine, prog: Prog, k, bound: Nat, placement: List<Pla
 fn Routine::emit_by(self r: Routine, g: CallGuards, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
     match r.scope() {
         None => None,
-        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => None,
             Some(file) => match placement_saves(placement).leb(5) {
                 False => None,
@@ -756,11 +763,11 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     k, bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), grows: AnswersExtend(answers),
     spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), c: Ceiling<M>,
     prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    emitted: r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
     moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
     placed: moves.file.outputs_check(r.outs(spare), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2, shallow: r.body.FitsBy(g.at, g.rooms, bound, avail), deeply: r.body.Fits(deep, bound, deep_avail),
     within: function_closed(body.prog, moves.code, r.slots(asked), saves).Within(site.program),
     values: Valuation(), s0: MachineState<M>, d: Nat, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + r.frame(asked, saves)), room: avail <= d,
@@ -783,23 +790,35 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     let unfold: (r.frame(asked, saves) = 8 * (slots + function_saves(saves).len())) = refl;
     let fits_body: (d + 8 * slots <= stack.size) = { omega };
     let under_slots: ((d + 8 * slots) + 8 <= top) = { omega };
-    function_runs_claim_kept<M, Now, Io>(slots, saves, r.slots_few(asked), site, laid, stack, top, spans, now_in<M>(site.data, spans), NowWorld(),
-        site.ceiling(stack, c), c.count(), 0, loan, now_in_stable<M>(stack, top, spans, loan), k, prog, file, typed_ids(r.parameters),
-        call_result(r.results, spare), call_also(r.results), body, facts ∧ c.Under(after), values, d, before, after, s0,
-        λ x1 rsp_x1 kept1 => r.whole(spare).emit_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
-            λ (e: Emitted) => EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, x1, opened, file, facts, before, after, e), body, emitted,
-            lower_fill_all(r.whole(spare), spare, file, opened,
-                λ (e: Emitted) => EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, x1, opened, file, facts, before, after, e),
-                λ m e => fill_emits(r.whole(spare), spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, answers,
-                    d + 8 * slots, x1, opened, before, after, e),
-                fe_emitted(r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names)),
-            framed_emits_now<M>(saves, site, stack, spans, c, values, d, slots, x1, opened, file, facts, before, after,
-                r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
-                r.whole(spare).emit_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
-                    grows, floored, spends, callees, c, spare, d, x1, ⟨rsp_x1, ⟨room, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
-                    λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s0.gprs, x1.gprs, kept1), floor0(fl))),
-                    guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, opened, file, [], placement, names, before, after)))),
-        moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, under, in_memory, passed, ⟨holds, reach⟩)
+    let base = d + r.frame(asked, saves) + 8;
+    let sub = loan.at_entry(base, under);
+    let args = stack.passes_entry(values, typed_ids(r.parameters), base, s0.gprs, s0.memory, passed);
+    let ids = r.seeds();
+    let frame = seeded_frame(slots, ids);
+    let start = seeded_prog(opened, slots, saves, ids);
+    function_runs_claim_kept<M, Option<Now>, Io>(slots, saves, r.slots_few(asked), site, laid, stack, base, spans,
+        stack.entry_mem(spans, values, ids, base, before), entry_world(before),
+        site.ceiling(stack, c), c.count(), 0, sub, sub.entry_stable(values, ids, before), k, prog, file, entry_ids(typed_ids(r.parameters)),
+        call_result(r.results, spare), call_also(r.results), body, facts ∧ c.Under(after), values, d, None, Some(after), s0,
+        λ x1 rsp_x1 kept1 => {
+            let p = EntryRun<M>(site, laid, stack, top, spans, loan, values, d, slots, saves, x1, rsp_x1, { omega }, opened, file, ids,
+                facts ∧ c.Under(after), before, c, 0);
+            let goal = EntryRun::post(p, after);
+            r.whole(spare).emit_entry(ids, g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
+                EntryRun::Claims(p, goal), body, emitted,
+                p.lower(r.whole(spare), spare, goal,
+                    λ m e => fill_emits(r.whole(spare), spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, answers,
+                        d + 8 * slots, x1, start, before, after, e),
+                    r.whole(spare).emit_by(g, saves, slots, short, bound, spare, start, file, frame, placement, names),
+                    λ (e: FEmitted) => EmitsFramed<M>(saves, site, stack, spans, c, values, d, slots, x1, start, file, facts, Framed(before, frame),
+                        Framed(after, e.frame), e.emitted),
+                    r.whole(spare).emit_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
+                        grows, floored, spends, callees, c, spare, d, x1, ⟨rsp_x1, ⟨room, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
+                        λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s0.gprs, x1.gprs, kept1), floor0(fl))),
+                        guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, start, file, frame, placement, names, before, after),
+                    λ e h => h.left, λ e h => p.returned(after, e, h.right)))
+        },
+        moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, base.le_refl(), ⟨in_memory, args.right⟩, args.left, ⟨holds, reach⟩)
 }
 
 // What the code's close leaves, after the RET: the stack pointer at the
@@ -840,11 +859,11 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), arena_laid: ArenaLaid<M>(site, spans, g.arena, g.stop),
     room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    emitted: r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
     moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
     placed: moves.file.outputs_check(r.outs(spare), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2, within: function_closed(body.prog, moves.code, r.slots(asked), saves).Within(site.program),
     answers: RoutineAnswers(), grows: AnswersExtend(answers),
     answers_deep: (f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(f, args, heap, io, a) →
@@ -941,11 +960,11 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: (cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat,
     body: Emitted,
-    emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+    emitted: r.whole(ids_past(used)).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
     moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
     placed: moves.file.outputs_check(r.outs(ids_past(used)), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2, within: At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret).Within(site.program)):
     RoutineAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog)) {
     let closed = function_closed(body.prog, moves.code, r.slots(asked), saves);
@@ -1036,10 +1055,10 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), arena_laid: ArenaLaid<M>(site, spans, g.arena, g.stop),
     room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    emitted: r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog), moves: Lowered,
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2, within: function_closed(body.prog, moves.code, r.slots(asked), saves).Within(site.program),
     answers: RoutineAnswers(), grows: AnswersExtend(answers),
     answers_deep: (f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(f, args, heap, io, a) →
@@ -1085,17 +1104,27 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
         let above: (i + 8 = (d + size) + 8) = { omega };
         let framed: (size <= room(k, cap)) = deeply.left;
         let floor0: stack.Floored(floored, s.state.gprs) = held.right.right;
-        let body_claims = λ (x1: MachineState<M>) (rsp_x1: read_gpr(Rsp, x1.gprs) = stack.at(d)) (kept1: Kept(callee_kept(), s.state.gprs, x1.gprs)) =>
-            r.whole(spare).emit_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
-                λ (e: Emitted) => StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, x1, opened, file, facts, Now(heap, io), x.least(fuel),
-                    e), body, emitted,
-                lower_fill_all(r.whole(spare), spare, file, opened,
-                    λ (e: Emitted) => StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, x1, opened, file, facts, Now(heap, io), x.least(fuel), e),
+        let base = d + size + 8;
+        let sub = loan.at_entry(base, { omega });
+        let before = Now(heap, io);
+        let ids = r.seeds();
+        let frame = seeded_frame(slots, ids);
+        let start = seeded_prog(opened, slots, saves, ids);
+        let words = stack.passes_entry(values, typed_ids(r.parameters), base, s.state.gprs, s.state.memory,
+            j(passed, λ w _ => stack.Passes(w, argument_registers(), base, s.state.gprs, s.state.memory),
+                j(above, λ n _ => stack.Passes(lower_values(spans, args), argument_registers(), n, s.state.gprs, s.state.memory), pre.left.left)));
+        let body_claims = λ (x1: MachineState<M>) (rsp_x1: read_gpr(Rsp, x1.gprs) = stack.at(d)) (kept1: Kept(callee_kept(), s.state.gprs, x1.gprs)) => {
+            let p = EntryRun<M>(site, laid, stack, top, spans, loan, values, d, slots, saves, x1, rsp_x1, { omega }, opened, file, ids,
+                facts, before, c, x.least(fuel));
+            let goal = λ (_: Emitted) => x.Reached(site, stack);
+            r.whole(spare).emit_entry(ids, g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
+                EntryRun::Claims(p, goal), body, emitted,
+                p.lower(r.whole(spare), spare, goal,
                     λ m e => fill_emits_stop(r.whole(spare), spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, values, answers, goes,
-                        x, esc, fuel, d + 8 * slots, x1, opened, Now(heap, io), e),
-                    fe_emitted(r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names)),
-                framed_stops_heap<M>(x, esc, saves, site, stack, spans, values, d, slots, x1, opened, file, facts, Now(heap, io), x.least(fuel),
-                r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
+                        x, esc, fuel, d + 8 * slots, x1, start, before, e),
+                    r.whole(spare).emit_by(g, saves, slots, short, bound, spare, start, file, frame, placement, names),
+                    λ (e: FEmitted) => StopsFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, x1, start, file, facts,
+                        Framed(before, frame), x.least(fuel), e.emitted),
                 r.whole(spare).emit_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, g.rooms(k) - size,
                     rooms_below(room, cap), room(k, cap) - size, answers, grows, goes, going, floored, spends_at<M>(site, stack, g.arena, rooms_below(room, cap)),
                     callees, least, callees_stop, fuel, covered, spare, d, x1, ⟨rsp_x1, ⟨room_d, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
@@ -1110,15 +1139,16 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
                         ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, same_i, back, framed, fit, low, short2, le))⟩
                     },
                     λ callee below2 fit count few2 t spent => ⟨spent.left, escaping_map(g.arena, ¬(rooms_below(room, cap)(callee) <= (d - 8 * count) - 8), ¬(room(k, cap) <= i0), λ nle le => nle(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, count, same_i, back, framed, fit, few2, le)), spent.right)⟩,
-                    arena_escape_spends<M>(site, stack, spans, g.arena, g.stop, arena_laid, ¬(room(k, cap) <= i0)), short, ⟨roomy.right, trivial⟩, ⟨deeply.right.right, trivial⟩, values, opened, file, [], placement, names, fuel, fuel.le_refl(),
-                    Now(heap, io))))).right(body_in);
-        function_enters_claim_kept<M, Now, Io>(slots, saves, r.slots_few(asked), site, laid, stack, top, spans, now_in<M>(site.data, spans),
-            NowWorld(), site.ceiling(stack, c), c.count(), x.least(fuel), now_in_stable<M>(stack, top, spans, loan), k, prog, file,
-            typed_ids(r.parameters), facts, values, d, Now(heap, io), x.Reached(site, stack), s.state, body_claims, Prog::within_trans(grew, body_in),
-            entered(values), few, trans(rsp, sym(at_back)), fits, under, pre.right.right,
-            j(passed, λ w _ => stack.Passes(w, argument_registers(), (d + size) + 8, s.state.gprs, s.state.memory),
-                j(above, λ n _ => stack.Passes(lower_values(spans, args), argument_registers(), n, s.state.gprs, s.state.memory), pre.left.left)),
-            goes_on)(s, here, resident, ⟨⟨refl, refl⟩, world⟩)
+                    arena_escape_spends<M>(site, stack, spans, g.arena, g.stop, arena_laid, ¬(room(k, cap) <= i0)), short, ⟨roomy.right, trivial⟩, ⟨deeply.right.right, trivial⟩, values, start, file, frame, placement, names, fuel, fuel.le_refl(),
+                    before),
+                    λ e h => h.left, λ e h m moved within2 => h.right(Prog::within_trans(moved.left, within2)))).right(body_in)
+        };
+        function_enters_claim_kept<M, Option<Now>, Io>(slots, saves, r.slots_few(asked), site, laid, stack, base, spans,
+            stack.entry_mem(spans, values, ids, base, before), entry_world(before), site.ceiling(stack, c), c.count(), x.least(fuel),
+            sub.entry_stable(values, ids, before), k, prog, file, entry_ids(typed_ids(r.parameters)), facts, values, d, None,
+            x.Reached(site, stack), s.state, body_claims, Prog::within_trans(grew, body_in),
+            entered(values), few, trans(rsp, sym(at_back)), fits, { have near: (d + size <= base) = omega; near }, ⟨pre.right.right, words.right⟩, words.left, goes_on)
+            (s, here, resident, ⟨⟨refl, refl⟩, world⟩)
     }
 }
 
@@ -1151,10 +1181,10 @@ theorem routine_stops_at<M>(r: Routine, sigs: Nat → Option<Signature>, used: L
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: (cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat,
     body: Emitted,
-    emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+    emitted: r.whole(ids_past(used)).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog), moves: Lowered,
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2, within: At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret).Within(site.program)):
     RoutineStopsAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog)) {
     let closed = function_closed(body.prog, moves.code, r.slots(asked), saves);
@@ -2500,13 +2530,38 @@ theorem Body::emit_grows(self body: Body, saves, slots: Nat, short: List<Nat>, b
 }
 
 // ---------------------------------------------------------------------------
+theorem Body::emit_entry_grows(self body: Body, ids: List<Nat>, g: CallGuards, saves, n: Nat, short: List<Nat>, bound, spare: Nat,
+    prog: Prog, file: File, placement: List<Place>, names: Nat):
+    Grows(prog, body.emit_entry(ids, g, saves, n, short, bound, spare, prog, file, placement, names))
+{
+    let start = seeded_prog(prog, n, saves, ids);
+    let frame = seeded_frame(n, ids);
+    let first = seed_grows(ids, prog, seed_src(n, saves), seed_dst(n, ids));
+    seed_lower_all(body, spare, file, prog, n, saves, ids, body.emit_by(g, saves, n, short, bound, spare, start, file, frame, placement, names),
+        λ (e: Emitted) => prog.Within(e.prog), λ (e: FEmitted) => start.Within(e.emitted.prog),
+        body.emit_by_grows(g, saves, n, short, bound, spare, start, file, frame, placement, names),
+        λ ok m e => Prog::within_trans(first, fill_within(start, m.width)),
+        λ ok e grew => {
+            let b = e.emitted;
+            let last: MovedGrows(b.prog, seed_tail(saves, n, ids, e)) = match ids {
+                Nil => b.prog.within_self(),
+                Cons(_, _) => frame_moves_grows(saves, n, result_slots(b.placement), b.prog, b.file, e.frame),
+            };
+            (match seed_tail(saves, n, ids, e) as λ o => MovedGrows(b.prog, o) →
+                o.All(λ (m: Moved) => prog.Within(seed_output(ids, e, m).prog)) {
+                None => λ _ => trivial,
+                Some(m) => λ right => Prog::within_trans(first, Prog::within_trans(grew, right)),
+            })(last)
+        })
+}
+
 // The theorem for one routine, proved once
 
-theorem Routine::loads_few(self r: Routine, fits: word_ports(typed_ids(r.parameters)).len() <= parameter_registers().len()): r.loads() <= 2 {
-    let ports = word_ports_len(typed_ids(r.parameters));
-    let dropped: (typed_ids(r.parameters).drop(6).len() = typed_ids(r.parameters).len() - 6) = typed_ids(r.parameters).len_drop(6);
+theorem Routine::loads_few(self r: Routine, fits: word_ports(entry_ids(typed_ids(r.parameters))).len() <= parameter_registers().len()): r.loads() <= 2 {
+    let ports = word_ports_len(entry_ids(typed_ids(r.parameters)));
+    let dropped: (entry_ids(typed_ids(r.parameters)).drop(6).len() = entry_ids(typed_ids(r.parameters)).len() - 6) = entry_ids(typed_ids(r.parameters)).len_drop(6);
     let eight: (parameter_registers().len() = 8) = refl;
-    let unfolded: (r.loads() = typed_ids(r.parameters).drop(6).len()) = refl;
+    let unfolded: (r.loads() = entry_ids(typed_ids(r.parameters)).drop(6).len()) = refl;
     { omega }
 }
 
@@ -2528,10 +2583,10 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), arena_laid: ArenaLaid<M>(site, spans, g.arena, g.stop), room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+    emitted: r.whole(ids_past(used)).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog),
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2):
     MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog, r.closing(asked, saves, ids_past(used), body)) {
     let outs = r.outs(ids_past(used));
@@ -2575,20 +2630,20 @@ theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<S
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), arena_laid: ArenaLaid<M>(site, spans, g.arena, g.stop), room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat,
-    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2):
     MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog,
         r.emit_body_by(g, asked, saves, short, prog, k, bound, ids_past(used), file, placement, names)) {
     let spare = ids_past(used);
     let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
-    (match r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) as λ e =>
-        (r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) = e) → Grows(opened, e) →
+    (match r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) as λ e =>
+        (r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) = e) → Grows(opened, e) →
         MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog,
             match e { None => None, Some(body) => r.closing(asked, saves, spare, body) }) {
         None => λ _ _ => trivial,
         Some(body) => λ emitted grown => r.closing_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g,
             floored, few_saves, guarding, stopping, arena_laid, room, over, k, bound, prog, file, placement, names, body, emitted, grown, entered, few),
-    })(refl, r.whole(spare).emit_code_grows(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names))
+    })(refl, r.whole(spare).emit_entry_grows(r.seeds(), g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names))
 }
 
 // With no guard, the emission is the plain one whatever the table and the
@@ -2839,12 +2894,22 @@ theorem Body::emit_code_plain(self body: Body, g: CallGuards, plain: g.at = [], 
         body.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, prog, file, [], placement, names))
 }
 
+theorem Body::emit_entry_plain(self body: Body, ids: List<Nat>, g: CallGuards, plain: g.at = [], quiet: g.arena = None, saves, n: Nat,
+    short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat):
+    body.emit_entry(ids, g, saves, n, short, bound, spare, prog, file, placement, names) =
+        body.emit_entry(ids, CallGuards::none(), saves, n, short, bound, spare, prog, file, placement, names)
+{
+    cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => seed_lower(body, spare, file, prog, n, saves, ids, o),
+        body.emit_by_plain(g, plain, quiet, saves, n, short, bound, spare, seeded_prog(prog, n, saves, ids), file,
+            seeded_frame(n, ids), placement, names))
+}
+
 theorem Routine::emit_body_plain(self r: Routine, g: CallGuards, plain: g.at = [], quiet: g.arena = None, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat,
     file: File, placement: List<Place>, names: Nat):
     r.emit_body_by(g, asked, saves, short, prog, k, bound, spare, file, placement, names) = r.emit_body(asked, saves, short, prog, k, bound, spare, file,
         placement, names) {
     cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o { None => None, Some(body) => r.closing(asked, saves, spare, body) },
-        r.whole(spare).emit_code_plain(g, plain, quiet, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+        r.whole(spare).emit_entry_plain(r.seeds(), g, plain, quiet, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
             placement, names))
 }
 
@@ -2865,7 +2930,7 @@ theorem Routine::emit_returns<M>(self r: Routine, sigs: Nat → Option<Signature
     let saves = placement_saves(placement);
     let asked = r.asked(placement);
     let short = placement_short(placement);
-    let ins = word_ports(typed_ids(r.parameters));
+    let ins = word_ports(entry_ids(typed_ids(r.parameters)));
     match scope: r.scope() {
         None => trivial,
         Some(used) => (match input_file(ins, parameter_registers()) as λ entry =>
@@ -2897,7 +2962,7 @@ theorem Routine::emit_by_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     let saves = placement_saves(placement);
     let asked = r.asked(placement);
     let short = placement_short(placement);
-    let ins = word_ports(typed_ids(r.parameters));
+    let ins = word_ports(entry_ids(typed_ids(r.parameters)));
     match scope: r.scope() {
         None => trivial,
         Some(used) => (match input_file(ins, parameter_registers()) as λ entry =>
@@ -3126,7 +3191,7 @@ theorem Routine::emit_by_scoped(self r: Routine, g: CallGuards, prog: Prog, k, b
     r.emit_by(g, prog, k, bound, placement, names) = Some(out) → Exists<List<Nat>>(λ used => r.scope() = Some(used)) {
     (match r.scope() as λ o => r.scope() = o → (match o as λ _ => Option<Emitted> {
             None => None,
-            Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+            Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
                 None => None,
                 Some(file) => match placement_saves(placement).leb(5) {
                     False => None,

@@ -112,6 +112,7 @@ import bytes_level_cmov;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
+import bytes_level_incoming_entry;
 import bytes_level_alloc;
 import function_ir;
 import function_ir_eval;
@@ -2937,6 +2938,48 @@ fn plan_header(r: Routine, body: List<Place>) → List<Place> {
     saving ++ slots
 }
 
+// The top-level walk puts incoming homes above a virtual area of
+// 'cap' local slots. Flatten the inner loops below those locals, keep
+// only the locals actually used, and shift all slots past call saves.
+// The result counts the words preceding the incoming homes.
+fn incoming_locals(ps: List<Place>, boundary: Nat) → Nat {
+    match ps {
+        Nil => 0,
+        Cons(p, rest) => {
+            let later = incoming_locals(rest, boundary);
+            match p {
+                Slot(k, _, _) => match (k + 1).leb(boundary) { True => (k + 1).max(later), False => later },
+                _ => later,
+            }
+        },
+    }
+}
+
+fn compact_slots(ps: List<Place>, cap: Nat) → Pair<Nat, List<Place>> {
+    let boundary = cap + below_need(ps, 1, deepest(ps));
+    let flat = flatten_slots(ps);
+    let saves = places_spills_used(flat);
+    let slots = saves + incoming_locals(flat, boundary);
+    Pair(slots, flat.map(λ (p: Place) => match p {
+        Slot(k, r, load) => match (k + 1).leb(boundary) {
+            True => Slot(saves + k, r, load),
+            False => Slot(slots + (k - boundary), r, load),
+        },
+        _ => p,
+    }))
+}
+
+fn Routine::plan_seeded(self r: Routine, ps: List<Place>) → Option<RoutinePlan> {
+    let cap = r.slot_cap();
+    let count = r.seeds().len();
+    let plan = compact_slots(ps, cap - count);
+    let slots = plan.fst + count;
+    match slots.leb(cap) && frame_need(plan.snd).leb(slots) {
+        False => None,
+        True => Some(RoutinePlan([Saving(places_saves_used(plan.snd)), CallSlots(slots)], plan.snd)),
+    }
+}
+
 // A walk's end: the answers moved to the result registers, the
 // callee-saved registers the rung does not save left alone, the slots
 // shifted past the call saves', and the frame within the routine's cap.
@@ -2945,8 +2988,11 @@ fn Routine::plan_finish(self r: Routine, saves, spare: Nat, p: Top) → Option<R
         None => None,
         Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves)) {
             False => None,
-            True => shared<List<Place>, Option<RoutinePlan>>(shift_slots(flatten_slots(p.places), places_spills_used(p.places)), λ (body: List<Place>) =>
-                match frame_need(body).leb(r.slot_cap()) { False => None, True => Some(RoutinePlan(plan_header(r, body), body)) }),
+            True => match r.wide() {
+                True => r.plan_seeded(p.places),
+                False => shared<List<Place>, Option<RoutinePlan>>(shift_slots(flatten_slots(p.places), places_spills_used(p.places)), λ (body: List<Place>) =>
+                    match frame_need(body).leb(r.slot_cap()) { False => None, True => Some(RoutinePlan(plan_header(r, body), body)) }),
+            },
         },
     }
 }
@@ -2956,7 +3002,7 @@ fn Routine::plan_finish(self r: Routine, saves, spare: Nat, p: Top) → Option<R
 fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bool, policy: MCorePolicy) → Option<RoutinePlan> {
     match r.scope() {
         None => None,
-        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => None,
             Some(file) => {
                 let spare = ids_past(used);
@@ -2966,9 +3012,23 @@ fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bo
                     reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)), reads_from(plan_plain_reads(whole) ++ outs),
                     reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1), Nil, None,
                     policy, plan_load_dep(whole, NatMap::empty()), reads_from(plan_loop_reads(whole)));
-                let walked: Option<Top> = match spill {
-                    False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
-                    True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),
+                let live = plan_after(NatMap::empty(), outs);
+                let walked: Option<Top> = match r.wide() {
+                    True => {
+                        let ids = r.seeds();
+                        let cap = r.slot_cap();
+                        match ids.len().leb(cap) {
+                            False => None,
+                            True => {
+                                let p <- plan_top(cx, Top(Nil, file, seeded_frame(cap, ids)), whole, live);
+                                p.reload_all(cx, outs, outs, live, [])
+                            },
+                        }
+                    },
+                    False => match spill {
+                        False => plan_body(cx, file, whole, live).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
+                        True => plan_top(cx, Top(Nil, file, Nil), whole, live),
+                    },
                 };
                 match walked { None => None, Some(p) => r.plan_finish(saves, spare, p) }
             },
