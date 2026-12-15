@@ -23,7 +23,7 @@ pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect, Levels }
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
 pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<Backend, String> {
-    if (program.lent.is_some() && program.sret.is_none()) || program.optimize || !program.entries.is_empty() {
+    if (program.lent.is_some() && program.sret.is_none()) || program.optimize {
         return Ok(Backend::Legacy);
     }
     if program.leveled {
@@ -115,6 +115,31 @@ theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code())
 ")
 }
 
+// Each exported label uses the checked prefix ending at its own row.
+// Its caller and the remaining routines need not be evaluated.
+fn completion(p: &str, f: usize, words: &str, counted: bool, dag: &str) -> (String, String) {
+    let rows = f + 1;
+    if counted {
+        (format!("guard_fuel({rows})"),
+            format!("guarded_word(counted_policy(), counted_policy_sound(), {p}_translated(), {f}, {words}, io, {p}_guarded_{rows}(), refl)"))
+    } else {
+        (rows.to_string(), format!("word_dag_complete({p}_translated(), {f}, {words}, io, {dag}, refl)"))
+    }
+}
+
+fn word_proof(p: &str, f: usize, words: &str, call: &str, agrees: &str, fuel: &str, complete: &str) -> String {
+    format!("    placed_word_computes<M>({p}_program(), {p}_translated(), {p}_translation(), {p}_fits(), trivial,
+        {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, {fuel}, {f}, trivial, trivial, refl,
+        {words}, {call}, {agrees}, λ io => {complete})")
+}
+
+pub(super) fn entry_proof(p: &str, entry: &super::Entry, args: &str, counted: bool) -> String {
+    let words = format!("[{args}]");
+    let (fuel, complete) = completion(p, entry.index, &words, counted, "refl");
+    word_proof(p, entry.index, &words, &format!("{}({args})", entry.source),
+        &format!("{}_native_agrees({args})", entry.symbol), &fuel, &complete)
+}
+
 pub(super) fn returns(p: &str, program: &Shape, room: u64, counted: bool) -> String {
     let params = arguments(program.params);
     let args = params.join(", ");
@@ -123,15 +148,13 @@ pub(super) fn returns(p: &str, program: &Shape, room: u64, counted: bool) -> Str
     let comma = if params.is_empty() { "" } else { ", " };
     let f = program.root;
     let call = &program.answer;
-    let rows = f + 1;
-    let (fuel, check, complete) = if counted {
-        (format!("guard_fuel({rows})"), String::new(),
-            format!("guarded_word(counted_policy(), counted_policy_sound(), {p}_translated(), {f}, {words}, io, {p}_guarded_{rows}(), refl)"))
-    } else {
-        (rows.to_string(), format!("
+    let (fuel, complete) = completion(p, f, &words, counted, &format!("{p}_dag()"));
+    let proof = word_proof(p, f, &words, call, &format!("{p}_agrees({args})"), &fuel, &format!("{p}_completes({args}{comma}io)"));
+    let check = if counted { String::new() } else {
+        format!("
 // All paths use total word operations and call only earlier routines.
 theorem {p}_dag(): word_dag({p}_translated()) = True {{ refl }}
-"), format!("word_dag_complete({p}_translated(), {f}, {words}, io, {p}_dag(), refl)"))
+")
     };
     format!("{check}
 // Termination, one returned word and an unchanged heap and I/O world.
@@ -142,9 +165,7 @@ theorem {p}_completes({typed}{comma}io: Io): WordComplete({p}_translated(), {fue
 // The assembled program returns the source result and preserves the
 // callee-saved registers and all memory above its own frame.
 theorem {p}_returns<M>(machine: Machine<M>{comma}{typed}): {p}_code().Computes(machine, {f}, {room}, {words}, {call}) {{
-    placed_word_computes<M>({p}_program(), {p}_translated(), {p}_translation(), {p}_fits(), trivial,
-        {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, {fuel}, {f}, trivial, trivial, refl,
-        {words}, {call}, {p}_agrees({args}), λ io => {p}_completes({args}{comma}io))
+{proof}
 }}
 ")
 }

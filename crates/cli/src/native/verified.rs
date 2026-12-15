@@ -830,7 +830,9 @@ fn {prefix}_taken() → List<Nat> {{ {source}::arities }}\n");
                 function of words (issues/linked-program-entries-limits.md)", if spans == 1 { "" } else { "s" }));
         }
         let arity = taken[shape.functions - 1 - index] as usize;
-        if arity > 8 { return Err(format!("`{named}` takes {arity} words: compile-x86 passes at most eight, six in registers and two on the stack")); }
+        if arity > heather_cli::owned_image::MAX_WORDS {
+            return Err(format!("`{named}` takes {arity} words, exceeding the private frame limit of {}", heather_cli::owned_image::MAX_WORDS));
+        }
         let parameters = arguments(arity);
         let list = parameters.join(", ");
         // A program lent nothing is evaluated at no file, which is
@@ -1613,8 +1615,11 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     let backend = if spans { shared::Backend::Spans } else { shared::select(&mut fork, &probe, prefix, program)? };
     let shared = backend != shared::Backend::Legacy;
     let counted = backend == shared::Backend::Counted;
-    if !shared && program.arity > 8 {
-        return Err(format!("the selected FunctionIR lowering takes at most eight words, got {}", program.arity));
+    if !shared {
+        let widest = program.entries.iter().map(|entry| entry.arity).fold(program.arity, usize::max);
+        if widest > 8 {
+            return Err(format!("the selected FunctionIR lowering takes at most eight words, got {widest}"));
+        }
     }
     let staged = spans;
     let mut rooms_extra = String::new();
@@ -2226,7 +2231,9 @@ theorem {prefix}_implements<M>(machine: Machine<M>): {prefix}_code().Implements(
         let list = format!("[{}]", parameters.join(", "));
         let comma = if parameters.is_empty() { "" } else { ", " };
         let arguments = parameters.join(", ");
-        let proved = if shared {
+        let proved = if shared && !lent {
+            shared::entry_proof(prefix, entry, &arguments, counted)
+        } else if shared {
             let agrees = spans::read_agreement(prefix, &stem, g, "[]", &arguments, &format!("{call}({arguments})"),
                 format!("{symbol}_native_agrees({arguments})"));
             format!("    let agrees = {agrees};

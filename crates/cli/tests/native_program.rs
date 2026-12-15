@@ -216,10 +216,12 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
             let dir = &dir;
             scope.spawn(move || {
                 let assembly = dir.join(format!("{file}.s"));
+                // Export the measured loop itself beside its caller.
+                let extra = if file == "loop_measure" { &["--entry", "loop_measure::count_down"][..] } else { &[] };
                 let result = {
                     let _slot = heather_cli::showcase::bounded_compile_slot();
                     Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
-                        .args(["compile-x86", &format!("examples/x86-native/{file}.hthr"), symbol, "-o"]).arg(&assembly)
+                        .args(["compile-x86", &format!("examples/x86-native/{file}.hthr"), symbol]).args(extra).arg("-o").arg(&assembly)
                         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
                         .output().unwrap()
                 };
@@ -238,6 +240,11 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
                 for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "_sysv_entry<M>(", computes].iter().chain(claims) {
                     assert!(certificate.contains(claim), "{file}: missing {claim}");
                 }
+                let check = if extra.is_empty() { "" } else {
+                    assert!(certificate.contains("count_down_native_sysv_entry<M>("));
+                    assert_eq!(certificate.matches("guarded_word(").count(), 2);
+                    "extern uint64_t count_down(uint64_t, uint64_t); if (count_down(1024, 1) != 524801) return 3;"
+                };
                 let driver = dir.join(format!("{file}.c"));
                 std::fs::write(&driver, format!(r#"
 #include <stdint.h>
@@ -245,6 +252,7 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
 extern uint64_t {symbol}(uint64_t, uint64_t);
 {reference}
 int main(void) {{
+    {check}
     uint64_t edges[] = {{0, 1, 2, 9, 10, (UINT64_C(1) << 32) - 1, UINT64_C(1) << 32, UINT64_C(1) << 63, UINT64_MAX}};
     for (unsigned i = 0; i < 9; ++i) for (unsigned j = 0; j < 9; ++j)
         if ({symbol}(edges[i], edges[j]) != reference(edges[i], edges[j])) return 1;
@@ -899,15 +907,16 @@ fn wide_word_calls_use_the_shared_planner() {
     std::fs::create_dir_all(&dir).unwrap();
     for (symbol, arity) in [("nine", 9), ("nineteen", 19), ("branch_nine", 9), ("paired_nine", 9)] {
         let assembly = dir.join(format!("{symbol}.s"));
+        let pair = symbol == "paired_nine";
+        let extra = if pair { &["--entry", "wide_words::mix_nine"][..] } else { &[] };
         let _slot = heather_cli::showcase::bounded_compile_slot();
         let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-            .args(["compile-x86", "examples/x86-native/wide_words.hthr", symbol, "-o"]).arg(&assembly)
+            .args(["compile-x86", "examples/x86-native/wide_words.hthr", symbol]).args(extra).arg("-o").arg(&assembly)
             .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
             .output().unwrap();
         assert!(result.status.success(), "{symbol}: {}", String::from_utf8_lossy(&result.stderr));
         let signature = Signature::read(&std::fs::read_to_string(&assembly).unwrap(), symbol).unwrap();
         assert_eq!(signature.kinds, vec![Kind::Word; arity]);
-        let pair = symbol == "paired_nine";
         assert_eq!(signature.results, if pair { 2 } else { 1 });
         let certificate = std::fs::read_to_string(dir.join(format!("{symbol}.certificate.hthr"))).unwrap();
         let (entry, returns) = if pair { ("SysvPair<M>(", "placed_registers<M>(") }
@@ -916,7 +925,13 @@ fn wide_word_calls_use_the_shared_planner() {
             returns, "_bytes()", "_entry_at()", "_sysv_entry<M>("] {
             assert!(certificate.contains(claim), "{symbol}: missing {claim}");
         }
-        if pair { assert!(certificate.contains("::agrees_also(")); }
+        if pair {
+            assert!(certificate.contains("::agrees_also(") && certificate.contains("mix_nine_native_sysv_entry<M>("));
+            assert!(certificate.contains("placed_word_computes<M>(") && certificate.contains("mix_nine_native_agrees("));
+            let helper = Signature::read(&std::fs::read_to_string(&assembly).unwrap(), "mix_nine").unwrap();
+            assert_eq!(helper.kinds, vec![Kind::Word; 9]);
+            assert_eq!(helper.results, 1);
+        }
         else { assert!(certificate.contains("word_dag_complete(") && certificate.contains("_completes(")); }
         let args = (0..arity).map(|i| format!("a{i}")).collect::<Vec<_>>().join(", ");
         let contract = format!(", {}, [{args}], wide_words::{symbol}({args})", signature.stack);
@@ -932,6 +947,7 @@ fn wide_word_calls_use_the_shared_planner() {
 extern uint64_t branch_nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 typedef struct { uint64_t value, last; } Mixed;
 extern Mixed paired_nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t mix_nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t nineteen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -948,6 +964,7 @@ int main(void) {
         uint64_t a = nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]);
         Mixed pair = paired_nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]);
         if (pair.value != ((expect - x[8]) ^ x[7]) || pair.last != x[8]) return 4;
+        if (mix_nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]) != ((expect - x[7]) ^ x[8])) return 5;
         if (a != ((expect - x[8]) ^ x[7]) + x[8]) { printf("nine failed at %u\n", t); return 1; }
         uint64_t picked = x[7] < x[8] ? x[8] : x[7];
         uint64_t c = branch_nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]);
