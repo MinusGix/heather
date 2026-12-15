@@ -1,0 +1,106 @@
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir_complete;
+import function_ir;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_writer;
+import bytes_level_writer_step;
+import bytes_level_writer_loop;
+import bytes_level_writer_runs;
+
+// When the loop counter reaches its limit the worker uses a residual
+// iteration. Its two byte guards must still be checked independently.
+fn SpanOp::tail_run(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, l: Locals, r: Ran<Ended>) → Ran<Config> {
+    r.then(λ (end: Ended) => Ran::of(bind_values(op.outputs(), end.state, l), end.io).then(λ (out: Locals) => Done(Config(out, end.memory, end.io))))
+        .then(λ (c: Config) => op.tail_test().run(blocks, calls, fuel, c))
+        .then(λ (c: Config) => Branch(op.tail_ids().n + 2, op.final_body(), op.result_body()).run(blocks, calls, fuel, c))
+}
+
+fn SpanOp::last_start(self op: SpanOp, l: Locals, d, s: ByteView, count, i, flag: u64) → Locals {
+    bind_values(op.outputs(), op.state(d, s, count, i, flag), l).unwrap_or(Locals::empty())
+        .executed(Const(64, op.dec() + 8, 1)).executed(Equal(64, op.tail_ids().n + 2, op.dec() + 7, op.dec() + 8))
+}
+
+theorem SpanOp::tail_ready(self op: SpanOp, l: Locals, d, s: ByteView, now: Buffers(), count, i, flag: u64):
+    op.tail_ids().Ready(op.tail_ids().compared_at(op.last_start(l, d, s, count, i, flag)), now, op.views(d, s), i) {
+    match op {
+        CopyByte => ⟨⟨refl, ⟨refl, refl⟩⟩, λ inside _ => match inside { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ }⟩,
+        RaiseLetter => ⟨⟨refl, ⟨refl, refl⟩⟩, λ inside lower => match inside {
+            True => match lower { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+            False => match lower { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+        }⟩,
+    }
+}
+
+record WriterDone(io: Io, r: Ran<Config>) {
+    out: Locals,
+    after: Buffers(),
+    done: r = Done(Config(out, Heap::of(after), io)),
+}
+
+theorem SpanOp::tail_done(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, l: Locals, now: Buffers(), io: Io, d, s: ByteView,
+    count, i, flag: u64, safe: op.views(d, s).Fits(blocks, now)):
+    WriterDone(io, op.tail_run(blocks, calls, fuel, l, Done(Ended(op.state(d, s, count, i, flag), Heap::of(now), io)))) {
+    let x = op.tail_ids();
+    let start = op.last_start(l, d, s, count, i, flag);
+    let c = Config(start, Heap::of(now), io);
+    let entry: (op.tail_run(blocks, calls, fuel, l, Done(Ended(op.state(d, s, count, i, flag), Heap::of(now), io))) =
+        Branch(x.n + 2, op.final_body(), op.result_body()).run(blocks, calls, fuel, c)) = match op { CopyByte => refl, RaiseLetter => refl };
+    match last: start.words(1, x.n + 2).head_bit() {
+        False => {
+            let no = branch_forward(x.n + 2, op.final_body(), op.result_body(), blocks, calls, fuel, c, False, last);
+            WriterDone(start.executed(Move(64, op.out_id(), x.n)), now, trans(entry, no))
+        },
+        True => {
+            let yes = branch_forward(x.n + 2, op.final_body(), op.result_body(), blocks, calls, fuel, c, True, last);
+            let checked = x.compared_at(start);
+            let finish = Move(64, op.out_id(), x.n + 3);
+            let move = λ (r: Ran<Config>) => r.then(λ (m: Config) => Leaf([Compute(finish)]).run(blocks, calls, fuel, m));
+            let mid = Config(checked, Heap::of(now), io);
+            match test: checked.words(1, x.n + 6).head_bit() {
+                False => {
+                    let br = branch_forward(x.n + 6, x.more(), x.stop_now(), blocks, calls, fuel, mid, False, test);
+                    let out = checked.executed(Move(64, x.n + 3, x.n + 1)).executed(Move(64, x.n + 4, x.n + 1)).executed(Const(64, x.n + 5, 1));
+                    WriterDone(out.executed(finish), now, trans(entry, trans(yes, cong_fn(move, br))))
+                },
+                True => {
+                    let br = branch_forward(x.n + 6, x.more(), x.stop_now(), blocks, calls, fuel, mid, True, test);
+                    let v = op.views(d, s);
+                    let step = x.more_done(blocks, calls, fuel, checked, now, v, i, io, safe, op.tail_ready(l, d, s, now, count, i, flag));
+                    let out = x.out(checked, now, v, i, step.inside, step.lower, step.stored);
+                    WriterDone(out.executed(finish), step.after, trans(entry, trans(yes, cong_fn(move, trans(br, step.done)))))
+                },
+            }
+        },
+    }
+}
+
+fn SpanOp::worker_start(self op: SpanOp, d, s: ByteView, count, i: u64) → Locals {
+    bind_values(op.arguments(), op.args(d, s, count, i), Locals::empty()).unwrap_or(Locals::empty())
+        .executed(Const(64, op.cap(), 18446744073709551615))
+}
+
+theorem SpanOp::worker_done(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, d, s: ByteView, count, i: u64, now: Buffers(),
+    io: Io, safe: op.views(d, s).Fits(blocks, now), bound: count.toNat() <= i.toNat() + fuel):
+    Exists<u64>(λ w => Exists<Buffers()>(λ after => op.worker().call(blocks, calls, fuel, op.args(d, s, count, i), Heap::of(now), io) =
+        Done(Answer([Word(w)], Heap::of(after), io)))) {
+    let cap: u64 = 18446744073709551615;
+    let l = op.worker_start(d, s, count, i);
+    let looped = op.loop_done(blocks, calls, io, d, s, count, fuel, now, safe, i, cap, bound);
+    let rest = op.tail_done(blocks, calls, fuel, l, looped.now, io, d, s, looped.count, looped.i, looped.flag, looped.safe);
+    let ran = trans(cong_fn(λ (r: Ran<Ended>) => op.tail_run(blocks, calls, fuel, l, r), looped.done), rest.done);
+    let begin: (op.worker().call(blocks, calls, fuel, op.args(d, s, count, i), Heap::of(now), io) =
+        replied([word_id(op.out_id())], op.tail_run(blocks, calls, fuel, l,
+            loop_run(op.one(blocks, calls), op.params(), op.turn(), fuel, op.state(d, s, count, i, cap), Heap::of(now), io)))) =
+        match op { CopyByte => refl, RaiseLetter => refl };
+    let done = cong_fn(λ (r: Ran<Config>) => replied([word_id(op.out_id())], r), ran);
+    Exists(rest.out.word(op.out_id()), Exists(rest.after, trans(begin, done)))
+}

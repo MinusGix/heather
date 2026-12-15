@@ -1,0 +1,197 @@
+// Both optimized byte loops use a synthetic bound, a pass counter
+// and one residual iteration. A back edge strictly advances the index.
+// If the synthetic bound ends first the residual iteration is still
+// safe under the same two guards.
+import bytes_level::{Loop};
+import bytes_level_from_function_ir_complete;
+import function_ir;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_writer;
+import bytes_level_writer_step;
+
+inductive SpanOp { CopyByte, RaiseLetter }
+
+fn SpanOp::views(self op: SpanOp, d, s: ByteView) → Views {
+    Views(d, match op { CopyByte => s, RaiseLetter => d })
+}
+
+fn SpanOp::body_ids(self op: SpanOp) → WriterIds {
+    match op {
+        CopyByte => WriterIds(68, 70, 72, 93, 103, 82, None),
+        RaiseLetter => WriterIds(84, 84, 86, 141, 171, 100, Some(130)),
+    }
+}
+
+fn SpanOp::tail_ids(self op: SpanOp) → WriterIds {
+    match op {
+        CopyByte => WriterIds(28, 30, 32, 129, 139, 42, None),
+        RaiseLetter => WriterIds(28, 28, 30, 197, 227, 44, Some(59)),
+    }
+}
+
+fn SpanOp::dec(self op: SpanOp) → Nat { match op { CopyByte => 52, RaiseLetter => 70 } }
+
+fn SpanOp::prefix(self op: SpanOp, b: Nat) → List<Typed> {
+    match op {
+        CopyByte => [ref_id(b), word_id(b + 1), ref_id(b + 2), word_id(b + 3)],
+        RaiseLetter => [ref_id(b), word_id(b + 1)],
+    }
+}
+
+fn SpanOp::cap(self op: SpanOp) → Nat { match op { CopyByte => 6, RaiseLetter => 4 } }
+
+fn SpanOp::arguments(self op: SpanOp) → List<Typed> {
+    op.prefix(0) ++ [word_id(op.cap() - 2), word_id(op.cap() - 1)]
+}
+
+fn SpanOp::ids(self op: SpanOp, x: WriterIds, n, cap: Nat) → List<Typed> {
+    op.prefix(x.dst) ++ [word_id(n), word_id(n + 1), word_id(cap)]
+}
+
+fn SpanOp::params(self op: SpanOp) → List<Typed> { op.ids(op.body_ids(), op.body_ids().n, op.body_ids().n + 2) }
+
+fn SpanOp::outputs(self op: SpanOp) → List<Typed> { op.ids(op.tail_ids(), op.tail_ids().n, op.dec() + 7) }
+
+fn SpanOp::fields(self op: SpanOp, last: Nat) → List<Typed> { op.ids(op.body_ids(), op.body_ids().n + 3, last) }
+
+fn WriterIds::stop_now(self x: WriterIds) → Body {
+    Leaf([Compute(Move(64, x.n + 3, x.n + 1)), Compute(Move(64, x.n + 4, x.n + 1)), Compute(Const(64, x.n + 5, 1))])
+}
+
+fn WriterIds::choose(self x: WriterIds) → Body {
+    Seq(Leaf([Compute(UnsignedLessThan(64, x.n + 6, x.n + 1, x.n))]), Branch(x.n + 6, x.more(), x.stop_now()))
+}
+
+fn SpanOp::finish_at(self op: SpanOp, n: Nat) → Body {
+    Seq(Leaf([Compute(Const(64, op.dec() + 1, n))]), Leave(op.fields(op.dec() + 1)))
+}
+
+fn SpanOp::residual_at(self op: SpanOp) → Body {
+    Seq(Leaf([Compute(Const(64, op.dec() + 5, 1))]), Leave(op.fields(op.dec() + 5)))
+}
+
+fn SpanOp::decrement(self op: SpanOp) → Body {
+    let a = op.dec();
+    Seq(Leaf([Compute(Const(64, a + 3, 18446744073709551615)), Compute(Add(64, a + 2, op.body_ids().n + 2, a + 3)),
+        Compute(Const(64, a + 4, 0)), Compute(Equal(64, a, a + 2, a + 4))]),
+        Branch(a, op.residual_at(), Again(op.fields(a + 2))))
+}
+
+fn SpanOp::tag(self op: SpanOp) → Body {
+    let x = op.body_ids();
+    Leaf([Compute(Const(64, x.test + 5, 1)), Compute(Equal(64, x.test + 6, x.n + 5, x.test + 5))])
+}
+
+fn SpanOp::pass(self op: SpanOp) → Body {
+    let x = op.body_ids();
+    Seq(Seq(x.choose(), op.tag()), Branch(x.test + 6, op.finish_at(0), op.decrement()))
+}
+
+fn SpanOp::out_id(self op: SpanOp) → Nat { op.tail_ids().test + 5 }
+
+fn SpanOp::final_body(self op: SpanOp) → Body {
+    Seq(op.tail_ids().choose(), Leaf([Compute(Move(64, op.out_id(), op.tail_ids().n + 3))]))
+}
+
+fn SpanOp::result_body(self op: SpanOp) → Body {
+    Leaf([Compute(Move(64, op.out_id(), op.tail_ids().n))])
+}
+
+fn SpanOp::tail_test(self op: SpanOp) → Body {
+    Leaf([Compute(Const(64, op.dec() + 8, 1)), Compute(Equal(64, op.tail_ids().n + 2, op.dec() + 7, op.dec() + 8))])
+}
+
+fn SpanOp::worker(self op: SpanOp) → Routine {
+    let loop_body = Loop(op.arguments() ++ [word_id(op.cap())], op.params(), op.pass(), op.outputs());
+    let body = Seq(Leaf([Compute(Const(64, op.cap(), 18446744073709551615))]),
+        Seq(Seq(loop_body, op.tail_test()), Branch(op.tail_ids().n + 2, op.final_body(), op.result_body())));
+    Routine(op.arguments(), body, [word_id(op.out_id())])
+}
+
+fn copy_program() → Program { Program([CopyByte.worker()]) }
+
+fn raise_program() → Program {
+    Program([Routine([word_id(0)], Leaf([Compute(Const(64, 1, 0))]), [word_id(1)]), RaiseLetter.worker()])
+}
+
+// State at the head and the exit of a pass. The final field holds
+// the remaining bound at the head and a residual flag on exit.
+fn SpanOp::args(self op: SpanOp, d, s: ByteView, count, i: u64) → List<Value> {
+    match op {
+        CopyByte => [Ref(d.base), Word(d.size), Ref(s.base), Word(s.size), Word(count), Word(i)],
+        RaiseLetter => [Ref(d.base), Word(d.size), Word(count), Word(i)],
+    }
+}
+
+fn SpanOp::state(self op: SpanOp, d, s: ByteView, count, i, cap: u64) → List<Value> {
+    op.args(d, s, count, i) ++ [Word(cap)]
+}
+
+fn SpanOp::pass_start(self op: SpanOp, d, s: ByteView, count, i, cap: u64) → Locals {
+    pass_locals(op.params(), op.state(d, s, count, i, cap)).unwrap_or(Locals::empty())
+}
+
+fn WriterIds::compared_at(self x: WriterIds, l: Locals) → Locals {
+    l.executed(UnsignedLessThan(64, x.n + 6, x.n + 1, x.n))
+}
+
+fn SpanOp::begun(self op: SpanOp, d, s: ByteView, count, i, cap: u64) → Locals {
+    op.body_ids().compared_at(op.pass_start(d, s, count, i, cap))
+}
+
+fn SpanOp::tagged(self op: SpanOp, l: Locals) → Locals {
+    let x = op.body_ids();
+    l.executed(Const(64, x.test + 5, 1)).executed(Equal(64, x.test + 6, x.n + 5, x.test + 5))
+}
+
+fn SpanOp::reduced(self op: SpanOp, l: Locals) → Locals {
+    let a = op.dec();
+    op.tagged(l).executed(Const(64, a + 3, 18446744073709551615)).executed(Add(64, a + 2, op.body_ids().n + 2, a + 3))
+        .executed(Const(64, a + 4, 0)).executed(Equal(64, a, a + 2, a + 4))
+}
+
+fn SpanOp::marked_last(self op: SpanOp, l: Locals) → Locals { op.reduced(l).executed(Const(64, op.dec() + 5, 1)) }
+
+fn SpanOp::Progress(self op: SpanOp, l: Locals, d, s: ByteView, count, i: u64) → Type {
+    let a = op.dec();
+    (op.tagged(l).words(1, op.body_ids().test + 6).head_bit() = False) ∧
+        ((read_values(op.fields(a + 2), op.reduced(l)) = Some(op.state(d, s, count, i + 1, op.reduced(l).word(a + 2)))) ∧
+        (read_values(op.fields(a + 5), op.marked_last(l)) = Some(op.state(d, s, count, i + 1, 1))))
+}
+
+theorem SpanOp::ready(self op: SpanOp, d, s: ByteView, now: Buffers(), count, i, cap: u64):
+    op.body_ids().Ready(op.begun(d, s, count, i, cap), now, op.views(d, s), i) {
+    match op {
+        CopyByte => ⟨⟨refl, ⟨refl, refl⟩⟩, λ inside _ => match inside { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ }⟩,
+        RaiseLetter => ⟨⟨refl, ⟨refl, refl⟩⟩, λ inside lower => match inside {
+            True => match lower { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+            False => match lower { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+        }⟩,
+    }
+}
+
+theorem SpanOp::progress(self op: SpanOp, d, s: ByteView, now: Buffers(), count, i, cap: u64, inside, lower, stored: Bool):
+    op.Progress(op.body_ids().out(op.begun(d, s, count, i, cap), now, op.views(d, s), i, inside, lower, stored), d, s, count, i) {
+    match op {
+        CopyByte => match inside {
+            True => match stored { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+            False => match stored { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+        },
+        RaiseLetter => match inside {
+            True => match lower {
+                True => match stored { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+                False => match stored { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+            },
+            False => match lower {
+                True => match stored { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+                False => match stored { True => ⟨refl, ⟨refl, refl⟩⟩, False => ⟨refl, ⟨refl, refl⟩⟩ },
+            },
+        },
+    }
+}

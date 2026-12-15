@@ -1,0 +1,145 @@
+// The optimized copy_window wrapper checks both lengths and the order
+// of the endpoints before lending two offset views to copy_span.
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir_write;
+import bytes_level_from_function_ir_complete;
+import bytes_level_writer;
+import bytes_level_writer_step;
+import bytes_level_writer_loop;
+import bytes_level_writer_tail;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower_calls;
+import function_ir_writes;
+import linux_world;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import logic;
+import nat;
+
+fn window_views() → Body {
+    Seq(Leaf([Offset(16, 0, 4), Compute(Sub(64, 17, 5, 4)), Offset(18, 2, 4), Compute(Sub(64, 19, 5, 4))]),
+        Call(0, [ref_id(16), word_id(17), ref_id(18), word_id(19), word_id(12), word_id(13)], [word_id(20)]))
+}
+
+fn window_call() → Body {
+    let lent = Seq(Leaf([]), window_views());
+    Seq(Leaf([Compute(Sub(64, 12, 5, 4))]), Seq(Leaf([Compute(Const(64, 13, 0))]), lent))
+}
+
+fn window_stop(id, dst: Nat) → Body {
+    Leaf([Compute(Const(64, id + 1, 0)), Compute(Move(64, dst, id + 1))])
+}
+
+fn window_guard(id, a, b, dst, src: Nat, inner: Body) → Body {
+    Seq(Leaf([Compute(UnsignedLessThan(64, id, a, b))]),
+        Branch(id, window_stop(id, dst), Seq(inner, Leaf([Compute(Move(64, dst, src))]))))
+}
+
+fn window_body() → Body {
+    window_guard(6, 1, 5, 24, 23, window_guard(8, 3, 5, 23, 22, window_guard(10, 5, 4, 22, 20, window_call())))
+}
+
+fn window_program() → Program {
+    Program([CopyByte.worker(), Routine(CopyByte.arguments(), window_body(), [word_id(24)])])
+}
+
+theorem window_guard_done(id, a, b, dst, src: Nat, inner: Body, blocks: Blocks, calls: Calls(), fuel: Nat, now: Buffers(), io: Io, l: Locals,
+    next: l.executed(UnsignedLessThan(64, id, a, b)).words(1, id).head_bit() = False →
+        WriterDone(io, inner.run(blocks, calls, fuel, Config(l.executed(UnsignedLessThan(64, id, a, b)), Heap::of(now), io)))):
+    WriterDone(io, window_guard(id, a, b, dst, src, inner).run(blocks, calls, fuel, Config(l, Heap::of(now), io))) {
+    let checked = l.executed(UnsignedLessThan(64, id, a, b));
+    let c = Config(checked, Heap::of(now), io);
+    let stop = window_stop(id, dst);
+    let move = Leaf([Compute(Move(64, dst, src))]);
+    let more = Seq(inner, move);
+    match test: checked.words(1, id).head_bit() {
+        True => {
+            let br = branch_forward(id, stop, more, blocks, calls, fuel, c, True, test);
+            let out = checked.executed(Const(64, id + 1, 0)).executed(Move(64, dst, id + 1));
+            WriterDone(out, now, br)
+        },
+        False => {
+            let br = branch_forward(id, stop, more, blocks, calls, fuel, c, False, test);
+            let ran = next(test);
+            let moved = seq_forward(inner, move, blocks, calls, fuel, c, Config(ran.out, Heap::of(ran.after), io), ran.done);
+            WriterDone(ran.out.executed(Move(64, dst, src)), ran.after, trans(br, moved))
+        },
+    }
+}
+
+fn window_view(b: Nat, from, end: u64) → ByteView {
+    ByteView(Loc(b, 0 + from.toNat()), end.sub(from))
+}
+
+theorem window_fits(now: Buffers(), b: Nat, n, from, end: u64, size: n.toNat() = Heap::of(now).bytes(b).len(),
+    in_range: n.unsigned_lt_bit(end) = False, ordered: end.unsigned_lt_bit(from) = False):
+    window_view(b, from, end).Fits(now) {
+    let fits: ¬(n.toNat() < end.toNat()) = decide_bit_false<n.unsigned_lt(end)>(in_range);
+    let sorted: ¬(end.toNat() < from.toNat()) = decide_bit_false<end.unsigned_lt(from)>(ordered);
+    let le: (from.toNat() <= end.toNat()) = omega(sorted);
+    let width = toNat_sub(64, end, from, le);
+    let valid: (0 + from.toNat() + end.sub(from).toNat() <= Heap::of(now).bytes(b).len()) = omega(width, fits, le, size);
+    valid
+}
+
+fn window_start(len, size, from, end: u64) → Locals {
+    let args = CopyByte.args(ByteView(Loc(0, 0), len), ByteView(Loc(1, 0), size), from, end);
+    bind_values(CopyByte.arguments(), args, Locals::empty()).unwrap_or(Locals::empty())
+}
+
+fn window_checked(len, size, from, end: u64) → Locals {
+    window_start(len, size, from, end).executed(UnsignedLessThan(64, 6, 1, 5))
+        .executed(UnsignedLessThan(64, 8, 3, 5)).executed(UnsignedLessThan(64, 10, 5, 4))
+}
+
+fn window_bound(len, size, from, end: u64) → Locals {
+    window_checked(len, size, from, end).executed(Sub(64, 12, 5, 4)).executed(Const(64, 13, 0))
+        .set_ref(16, window_view(0, from, end).base).executed(Sub(64, 17, 5, 4))
+        .set_ref(18, window_view(1, from, end).base).executed(Sub(64, 19, 5, 4))
+}
+
+theorem window_call_done(now: Buffers(), len, size, from, end: u64, io: Io, blocks: Blocks, writable: blocks.written(0) = True,
+    length: len.toNat() = Heap::of(now).bytes(0).len(), source: size.toNat() = Heap::of(now).bytes(1).len(),
+    dst_ok: len.unsigned_lt_bit(end) = False, src_ok: size.unsigned_lt_bit(end) = False, ordered: end.unsigned_lt_bit(from) = False):
+    WriterDone(io, window_call().run(blocks, program_calls(window_program().routines, blocks, end.sub(from).toNat() + 1),
+        end.sub(from).toNat() + 1, Config(window_checked(len, size, from, end), Heap::of(now), io))) {
+    let d = window_view(0, from, end);
+    let s = window_view(1, from, end);
+    let count = end.sub(from);
+    let fuel = count.toNat();
+    let calls = program_calls(window_program().routines, blocks, fuel);
+    let safe: CopyByte.views(d, s).Fits(blocks, now) =
+        ⟨writable, ⟨window_fits(now, 0, len, from, end, length, dst_ok, ordered), window_fits(now, 1, size, from, end, source, src_ok, ordered)⟩⟩;
+    let worker = CopyByte.worker_done(blocks, calls, fuel, d, s, count, 0, now, io, safe, omega());
+    let l = window_bound(len, size, from, end);
+    let done = cong_fn(λ (r: Ran<Answer>) => r.then(λ (a: Answer) =>
+        Ran::of(bind_values([word_id(20)], a.words, l), a.io).then(λ (out: Locals) => Done(Config(out, a.heap, a.io)))), worker.proof.proof);
+    WriterDone(l.set_word(20, word_value(worker.witness)), worker.proof.witness, done)
+}
+
+theorem window_complete(now: Buffers(), base, len, src, size, from, end: u64, io: Io):
+    WriteComplete(window_program(), 1, 2, [True, False], now, [base, len, src, size, from, end], io) {
+    λ args => {
+        let blocks = Blocks(λ b => marked([True, False], b));
+        let fuel = end.sub(from).toNat() + 1;
+        let calls = program_calls(window_program().routines, blocks, fuel);
+        let l = window_start(len, size, from, end);
+        let l1 = l.executed(UnsignedLessThan(64, 6, 1, 5));
+        let l2 = l1.executed(UnsignedLessThan(64, 8, 3, 5));
+        let third = window_guard(10, 5, 4, 22, 20, window_call());
+        let second = window_guard(8, 3, 5, 23, 22, third);
+        let ran = window_guard_done(6, 1, 5, 24, 23, second, blocks, calls, fuel, now, io, l, λ dst_ok =>
+            window_guard_done(8, 3, 5, 23, 22, third, blocks, calls, fuel, now, io, l1, λ src_ok =>
+                window_guard_done(10, 5, 4, 22, 20, window_call(), blocks, calls, fuel, now, io, l2, λ ordered =>
+                    window_call_done(now, len, size, from, end, io, blocks, refl, args.right.right.left,
+                        args.right.right.right.right.right.left, dst_ok, src_ok, ordered))));
+        let returned = cong_fn(λ (r: Ran<Config>) => replied([word_id(24)], r), ran.done);
+        Exists(fuel + 1, Exists(ran.out.word(24), Exists(ran.after, returned)))
+    }
+}

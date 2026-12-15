@@ -97,8 +97,6 @@ fn newline_program() → bytes_level::Program {
     bytes_level::Program([Routine(arguments(), worker, [word_id(50)]), Routine([ref_id(0), word_id(1), word_id(2)], entry, [word_id(6)])])
 }
 // A pure prefix, and the two branch points within an iteration.
-fn Locals::executed(self l: Locals, node: Node) → Locals { Locals(node.step(l.words), l.refs) }
-
 fn compared(b: Nat, l: Locals) → Locals { l.executed(UnsignedLessThan(64, b + 10, b + 3, b + 2)) }
 
 fn advanced(b: Nat, l: Locals) → Locals {
@@ -232,14 +230,6 @@ fn scan_step(calls: Calls()) → Nat → Config → Ran<Config> {
 }
 
 fn scan_turn(w: Valuation()) → Option<Turn> { pass().turn(w) }
-
-fn Later() → Type { List<Value> → Heap → Io → Ran<Ended> }
-
-fn carried(later: Later(), c: Config, turn: Option<Turn>) → Ran<Ended> {
-    Ran::of(turn, c.io).then(λ (t: Turn) =>
-        Ran::of(read_values(t.ids, c.locals), c.io).then(λ (more: List<Value>) =>
-            match t.again { True => later(more, c.memory, c.io), False => Done(Ended(more, c.memory, c.io)) }))
-}
 
 fn turned(later: Later(), r: Ran<Config>) → Ran<Ended> {
     r.then(λ (c: Config) => carried(later, c, scan_turn(c.locals.words)))
@@ -397,11 +387,6 @@ theorem tail_done(calls: Calls(), fuel: Nat, l: Locals, now: Buffers(), io: Io, 
 fn worker_start(len, count: u64) → Locals {
     bind_values(arguments(), [Ref(Loc(0, 0)), Word(len), Word(count), Word(0), Word(0)], Locals::empty())
         .unwrap_or(Locals::empty()).executed(Const(64, 5, 18446744073709551615))
-}
-
-fn replied(results: List<Typed>, r: Ran<Config>) → Ran<Answer> {
-    r.then(λ (after: Config) => Ran::of(read_values(results, after.locals), after.io).then(λ (words: List<Value>) =>
-        Done(Answer(words, after.memory, after.io))))
 }
 
 theorem worker_done(now: Buffers(), len, count: u64, io: Io, length: len.toNat() = Heap::of(now).bytes(0).len()):

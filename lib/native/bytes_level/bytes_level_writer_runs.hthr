@@ -1,0 +1,173 @@
+// Termination of the two translated byte loops. The proof uses the
+// induction bound count <= i + fuel and the preserved view sizes.
+// The exact bytes and return value come from translation agreement.
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir_complete;
+import function_ir;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64_call_contract;
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_writer;
+import bytes_level_writer_step;
+import bytes_level_writer_loop;
+
+fn SpanOp::one(self op: SpanOp, blocks: Blocks, calls: Calls()) → Nat → Config → Ran<Config> {
+    λ fuel c => op.pass().run(blocks, calls, fuel, c)
+}
+
+fn SpanOp::turn(self op: SpanOp) → Valuation() → Option<Turn> { λ w => op.pass().turn(w) }
+
+fn SpanOp::turned(self op: SpanOp, later: Later(), r: Ran<Config>) → Ran<Ended> {
+    r.then(λ (c: Config) => carried(later, c, op.turn()(c.locals.words)))
+}
+
+fn SpanOp::after_choice(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, later: Later(), r: Ran<Config>) → Ran<Ended> {
+    op.turned(later, r.then(λ (c: Config) => op.tag().run(blocks, calls, fuel, c)).then(λ (c: Config) =>
+        Branch(op.body_ids().test + 6, op.finish_at(0), op.decrement()).run(blocks, calls, fuel, c)))
+}
+
+theorem SpanOp::first_choice(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, later: Later(), now: Buffers(), io: Io, d, s: ByteView, count, i, cap: u64):
+    loop_pass(op.one(blocks, calls), op.params(), op.turn(), fuel, later, op.state(d, s, count, i, cap), Heap::of(now), io) =
+        op.after_choice(blocks, calls, fuel, later, (match i.unsigned_lt_bit(count) { True => op.body_ids().more(), False => op.body_ids().stop_now() }).run(
+            blocks, calls, fuel, Config(op.begun(d, s, count, i, cap), Heap::of(now), io))) {
+    let x = op.body_ids();
+    let c = Config(op.begun(d, s, count, i, cap), Heap::of(now), io);
+    let ready: (c.locals.words(1, x.n + 6).head_bit() = i.unsigned_lt_bit(count)) = match op { CopyByte => refl, RaiseLetter => refl };
+    let ahead = branch_forward(x.n + 6, x.more(), x.stop_now(), blocks, calls, fuel, c, i.unsigned_lt_bit(count), ready);
+    let change = cong_fn(λ (r: Ran<Config>) => op.after_choice(blocks, calls, fuel, later, r), ahead);
+    let first: (loop_pass(op.one(blocks, calls), op.params(), op.turn(), fuel, later, op.state(d, s, count, i, cap), Heap::of(now), io) =
+        op.after_choice(blocks, calls, fuel, later, Branch(x.n + 6, x.more(), x.stop_now()).run(blocks, calls, fuel, c))) =
+        match op { CopyByte => refl, RaiseLetter => refl };
+    trans(first, change)
+}
+
+theorem SpanOp::end_pass(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, later: Later(), now: Buffers(), io: Io, d, s: ByteView, count, i, cap: u64,
+    end: i.unsigned_lt_bit(count) = False):
+    loop_pass(op.one(blocks, calls), op.params(), op.turn(), fuel, later, op.state(d, s, count, i, cap), Heap::of(now), io)
+        = Done(Ended(op.state(d, s, i, i, 0), Heap::of(now), io)) {
+    let h = op.first_choice(blocks, calls, fuel, later, now, io, d, s, count, i, cap);
+    let last: (op.after_choice(blocks, calls, fuel, later, op.body_ids().stop_now().run(blocks, calls, fuel, Config(op.begun(d, s, count, i, cap), Heap::of(now), io))) =
+        Done(Ended(op.state(d, s, i, i, 0), Heap::of(now), io))) = match op { CopyByte => refl, RaiseLetter => refl };
+    trans(rewrite(end, in := h), last)
+}
+
+record LoopDone(op: SpanOp, blocks: Blocks, d: ByteView, s: ByteView, io: Io, r: Ran<Ended>) {
+    count: u64,
+    i: u64,
+    flag: u64,
+    now: Buffers(),
+    safe: op.views(d, s).Fits(blocks, now),
+    done: r = Done(Ended(op.state(d, s, count, i, flag), Heap::of(now), io)),
+}
+
+theorem LoopDone::before(op: SpanOp, blocks: Blocks, d, s: ByteView, io: Io, r, next: Ran<Ended>, same: r = next,
+    finished: LoopDone(op, blocks, d, s, io, next)): LoopDone(op, blocks, d, s, io, r) {
+    LoopDone(finished.count, finished.i, finished.flag, finished.now, finished.safe, trans(same, finished.done))
+}
+
+fn SpanOp::Rest(self op: SpanOp, blocks: Blocks, d, s: ByteView, io: Io, later: Later(), count, i: u64) → Type {
+    (now: Buffers()) → op.views(d, s).Fits(blocks, now) → (cap: u64) →
+        LoopDone(op, blocks, d, s, io, later(op.state(d, s, count, i + 1, cap), Heap::of(now), io))
+}
+
+// The exit tag is false after an advancing step. In the two resulting
+// branches the decrement and residual ids are disjoint from the tag.
+theorem SpanOp::keeps_tag(self op: SpanOp, l: Locals, stop: op.tagged(l).words(1, op.body_ids().test + 6).head_bit() = False):
+    (op.reduced(l).words(1, op.body_ids().test + 6).head_bit() = False) ∧
+        ((op.marked_last(l).words(1, op.body_ids().test + 6).head_bit() = False) ∧
+        (op.marked_last(l).words(1, op.dec()).head_bit() = op.reduced(l).words(1, op.dec()).head_bit())) {
+    match op {
+        CopyByte => ⟨stop, ⟨stop, refl⟩⟩,
+        RaiseLetter => ⟨stop, ⟨stop, refl⟩⟩,
+    }
+}
+
+theorem SpanOp::advance_turn(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, later: Later(), now: Buffers(), io: Io,
+    d, s: ByteView, count, i: u64, l: Locals, safe: op.views(d, s).Fits(blocks, now), more: op.Progress(l, d, s, count, i),
+    rest: op.Rest(blocks, d, s, io, later, count, i)):
+    LoopDone(op, blocks, d, s, io, op.after_choice(blocks, calls, fuel, later, Done(Config(l, Heap::of(now), io)))) {
+    let h = Heap::of(now);
+    let a = op.dec();
+    let carry = λ (r: Ran<Config>) => op.turned(later, r);
+    let tag = cong_fn(carry, branch_forward(op.body_ids().test + 6, op.finish_at(0), op.decrement(), blocks, calls, fuel,
+        Config(op.tagged(l), h, io), False, more.left));
+    let c = Config(op.reduced(l), h, io);
+    let kept = op.keeps_tag(l, more.left);
+    let pick = λ (last: Bool) => match last { True => Some(Turn(False, op.fields(a + 5))), False => Some(Turn(True, op.fields(a + 2))) };
+    let select = λ (bit: Bool) (end: Bool) => match end { True => Some(Turn(False, op.fields(a + 1))), False => pick(bit) };
+    match exhausted: op.reduced(l).words(1, op.dec()).head_bit() {
+        True => {
+            let br = cong_fn(carry, branch_forward(a, op.residual_at(), Again(op.fields(a + 2)), blocks, calls, fuel, c, True, exhausted));
+            let final = Config(op.marked_last(l), h, io);
+            let who: (op.turn()(final.locals.words) = Some(Turn(False, op.fields(a + 5)))) =
+                trans(cong_fn(select(final.locals.words(1, a).head_bit()), kept.right.left), cong_fn(pick, trans(kept.right.right, exhausted)));
+            let selected = cong_fn(λ (o: Option<Turn>) => carried(later, final, o), who);
+            let read = cong_fn(λ (o: Option<List<Value>>) => Ran::of(o, io).then(λ (values: List<Value>) => Done(Ended(values, h, io))), more.right.right);
+            LoopDone(count, i + 1, 1, now, safe, trans(tag, trans(br, trans(selected, read))))
+        },
+        False => {
+            let br = cong_fn(carry, branch_forward(a, op.residual_at(), Again(op.fields(a + 2)), blocks, calls, fuel, c, False, exhausted));
+            let who: (op.turn()(c.locals.words) = Some(Turn(True, op.fields(a + 2)))) =
+                trans(cong_fn(select(c.locals.words(1, a).head_bit()), kept.left), cong_fn(pick, exhausted));
+            let selected = cong_fn(λ (o: Option<Turn>) => carried(later, c, o), who);
+            let read = cong_fn(λ (o: Option<List<Value>>) => Ran::of(o, io).then(λ (values: List<Value>) => later(values, h, io)), more.right.left);
+            let cap = op.reduced(l).word(a + 2);
+            LoopDone::before(op, blocks, d, s, io, op.after_choice(blocks, calls, fuel, later, Done(Config(l, h, io))),
+                later(op.state(d, s, count, i + 1, cap), h, io), trans(tag, trans(br, trans(selected, read))), rest(now, safe, cap))
+        },
+    }
+}
+
+theorem SpanOp::pass_more(self op: SpanOp, blocks: Blocks, calls: Calls(), fuel: Nat, later: Later(), now: Buffers(), io: Io,
+    d, s: ByteView, count, i, cap: u64, next: i.unsigned_lt_bit(count) = True,
+    safe: op.views(d, s).Fits(blocks, now), rest: op.Rest(blocks, d, s, io, later, count, i)):
+    LoopDone(op, blocks, d, s, io,
+        loop_pass(op.one(blocks, calls), op.params(), op.turn(), fuel, later, op.state(d, s, count, i, cap), Heap::of(now), io)) {
+    let start = op.first_choice(blocks, calls, fuel, later, now, io, d, s, count, i, cap);
+    let x = op.body_ids();
+    let l = op.begun(d, s, count, i, cap);
+    let v = op.views(d, s);
+    let step = x.more_done(blocks, calls, fuel, l, now, v, i, io, safe, op.ready(d, s, now, count, i, cap));
+    let prog = op.progress(d, s, now, count, i, cap, step.inside, step.lower, step.stored);
+    let out = x.out(l, now, v, i, step.inside, step.lower, step.stored);
+    let end = op.advance_turn(blocks, calls, fuel, later, step.after, io, d, s, count, i, out, step.safe, prog, rest);
+    let forward = cong_fn(λ (r: Ran<Config>) => op.after_choice(blocks, calls, fuel, later, r), step.done);
+    LoopDone(end.count, end.i, end.flag, end.now, end.safe, trans(rewrite(next, in := start), trans(forward, end.done)))
+}
+
+theorem SpanOp::loop_done(self op: SpanOp, blocks: Blocks, calls: Calls(), io: Io, d, s: ByteView, count: u64, fuel: Nat):
+    (now: Buffers()) → op.views(d, s).Fits(blocks, now) → (i, cap: u64) → count.toNat() <= i.toNat() + fuel →
+    LoopDone(op, blocks, d, s, io,
+        loop_run(op.one(blocks, calls), op.params(), op.turn(), fuel, op.state(d, s, count, i, cap), Heap::of(now), io)) {
+    match fuel {
+        Zero => λ now safe i cap bound => {
+            let end: ¬(i.toNat() < count.toNat()) = λ inside => { omega(inside, bound) };
+            let last = decide_bit_of_not<i.unsigned_lt(count)>(end);
+            let later = loop_later(op.one(blocks, calls), op.params(), op.turn(), 0);
+            let done = op.end_pass(blocks, calls, 0, later, now, io, d, s, count, i, cap, last);
+            LoopDone(i, i, 0, now, safe, done)
+        },
+        Succ(k) => λ now safe i cap bound => {
+            let later = loop_later(op.one(blocks, calls), op.params(), op.turn(), k + 1);
+            match test: i.unsigned_lt_bit(count) {
+                False => LoopDone(i, i, 0, now, safe, op.end_pass(blocks, calls, k + 1, later, now, io, d, s, count, i, cap, test)),
+                True => {
+                    let less: (i.toNat() < count.toNat()) = decide_bit_true<i.unsigned_lt(count)>(test);
+                    let fits = BitVec::toNat_lt_pow(64, count);
+                    let inc: ((i + 1).toNat() = i.toNat() + 1) = toNat_add(64, i, 1, omega(less, fits));
+                    let rest: op.Rest(blocks, d, s, io, later, count, i) =
+                        λ after valid c => op.loop_done(blocks, calls, io, d, s, count, k, after, valid, i + 1, c, omega(inc, bound));
+                    op.pass_more(blocks, calls, k + 1, later, now, io, d, s, count, i, cap, test, safe, rest)
+                },
+            }
+        },
+    }
+}

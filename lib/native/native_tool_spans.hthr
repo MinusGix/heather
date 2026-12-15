@@ -52,6 +52,10 @@ import native_tool_words_program;
 import bytes_level::{Program};
 import bytes_level_count_newlines::{newline_program, count_newlines_complete};
 import bytes_level_from_function_ir_read::{ReadComplete};
+import bytes_level_from_function_ir_write::{WriteComplete};
+import bytes_level_writer_loop::{copy_program, raise_program};
+import bytes_level_writer_complete::{copy_complete, raise_complete};
+import bytes_level_writer_window::{window_program, window_complete};
 import linux_world::{Io};
 
 // The newlines among the span's bytes from `i` to below `count`, added to
@@ -229,6 +233,37 @@ theorem copy_window_runs(out: List<BitVec(8)>, rest: Buffers(), place, length, a
     program_run(copy_window_program(), Cons(out, rest), copy_window_entry(), [place, length, at, size, from, end])
         = FTm::end_of(rest, copy_window(out, length, rest.span(0), size, from, end)) {
     copy_window::runs_over(out, rest, place, length, at, size, from, end)
+}
+
+// The optimized bodies terminate on all valid borrowed inputs, including
+// windows at nonzero offsets. Translation agreement determines the returned
+// word and the bytes after each call. Both letter raisers use the same loop.
+fn raise_span::write_program() → Program { raise_program() }
+
+theorem raise_span::write_complete(now: Buffers(), base, len, count, i: u64, io: Io):
+    WriteComplete(raise_span::write_program(), 1, 1, [True], now, [base, len, count, i], io) {
+    raise_complete(now, base, len, count, i, io)
+}
+
+fn List::raise_letters_write_program() → Program { raise_program() }
+
+theorem List::raise_letters_write_complete(now: Buffers(), base, len, count, i: u64, io: Io):
+    WriteComplete(List::raise_letters_write_program(), 1, 1, [True], now, [base, len, count, i], io) {
+    raise_complete(now, base, len, count, i, io)
+}
+
+fn copy_span::write_program() → Program { copy_program() }
+
+theorem copy_span::write_complete(now: Buffers(), base, len, src, size, count, i: u64, io: Io):
+    WriteComplete(copy_span::write_program(), 0, 2, [True, False], now, [base, len, src, size, count, i], io) {
+    copy_complete(now, base, len, src, size, count, i, io)
+}
+
+fn copy_window::write_program() → Program { window_program() }
+
+theorem copy_window::write_complete(now: Buffers(), base, len, src, size, from, end: u64, io: Io):
+    WriteComplete(copy_window::write_program(), 1, 2, [True, False], now, [base, len, src, size, from, end], io) {
+    window_complete(now, base, len, src, size, from, end, io)
 }
 
 // ---------------------------------------------------------------------------

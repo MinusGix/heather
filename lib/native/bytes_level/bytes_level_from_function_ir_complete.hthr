@@ -55,3 +55,20 @@ theorem span_byte(now: Buffers(), k, i: Nat, inside: i < Heap::of(now).bytes(k).
         cong_fn(λ (p: Option<Piece>) => match p { Some(piece) => piece.plain_bytes(), None => None }, take);
     cong_fn(λ (bs: Option<List<u8>>) => match bs { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }, read)
 }
+
+// The writer and reader proofs both sequence pure nodes, loop turns
+// and routine returns at the configurations established above.
+fn Locals::executed(self l: Locals, node: Node) → Locals { Locals(node.step(l.words), l.refs) }
+
+fn Later() → Type { List<Value> → Heap → Io → Ran<Ended> }
+
+fn carried(later: Later(), c: Config, turn: Option<Turn>) → Ran<Ended> {
+    Ran::of(turn, c.io).then(λ (t: Turn) =>
+        Ran::of(read_values(t.ids, c.locals), c.io).then(λ (more: List<Value>) =>
+            match t.again { True => later(more, c.memory, c.io), False => Done(Ended(more, c.memory, c.io)) }))
+}
+
+fn replied(results: List<Typed>, r: Ran<Config>) → Ran<Answer> {
+    r.then(λ (after: Config) => Ran::of(read_values(results, after.locals), after.io).then(λ (words: List<Value>) =>
+        Done(Answer(words, after.memory, after.io))))
+}
