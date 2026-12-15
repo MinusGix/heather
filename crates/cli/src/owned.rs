@@ -1978,78 +1978,10 @@ fn oc_emits_of(es: List<function_ir_lower_structured::Emitted>) → List<Nat> {
         },
     }
 }
-record OcFresh { after: List<Nat>, out: List<Nat> }
-
-// Single-pass bottom-up scope trace: O(N) instead of re-walking `b.fresh` at every node.
-fn oc_fresh_res(b: bytes_level::Body, used: List<Nat>) → Option<OcFresh> {
-    match b {
-        bytes_level::Seq(first, rest) => match oc_fresh_res(first, used) {
-            None => None,
-            Some(f1) => match oc_fresh_res(rest, f1.after) {
-                None => None,
-                Some(f2) => Some(OcFresh(f2.after, Cons(f2.after.len(), f2.after) ++ (f1.out ++ f2.out))),
-            },
-        },
-        bytes_level::Branch(_, yes, no) => match oc_fresh_res(yes, used) {
-            None => None,
-            Some(fy) => match oc_fresh_res(no, used) {
-                None => None,
-                Some(fn0) => shared(join_ids(fy.after, fn0.after, used), λ after =>
-                    Some(OcFresh(after, Cons(after.len(), after) ++ (fy.out ++ fn0.out)))),
-            },
-        },
-        bytes_level::Loop(_, ps, inner, outputs) => match fresh_ids([], typed_ids(ps)) {
-            None => None,
-            Some(start) => match oc_fresh_res(inner, start) {
-                None => None,
-                Some(fi) => match fresh_ids(fi.after ++ used, typed_ids(outputs)) {
-                    None => None,
-                    Some(after) => Some(OcFresh(after, Cons(after.len(), after) ++ (Cons(start.len(), start) ++ fi.out))),
-                },
-            },
-        },
-        _ => match b.fresh(used) {
-            None => None,
-            Some(after) => Some(OcFresh(after, Cons(after.len(), after))),
-        },
-    }
-}
-fn oc_scope_res(r: bytes_level::Routine) → Option<OcFresh> {
-    match fresh_ids([], typed_ids(r.parameters)) {
-        None => None,
-        Some(start) => match oc_fresh_res(r.body, start) {
-            None => None,
-            Some(fb) => Some(OcFresh(fb.after, Cons(start.len(), start) ++ fb.out)),
-        },
-    }
-}
 fn oc_guard(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, k: Nat) → CallGuards {
     match cyclic {
         False => CallGuards::none(),
         True => CallGuards(guards_at(guards, k), rooms, nr + 1, None),
-    }
-}
-fn oc_part(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
-    match oc_scope_res(r) {
-        None => [0],
-        Some(sc) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
-            None => [0],
-            Some(file) => {
-                let saves = placement_saves(placement);
-                let slots = r.slots(r.asked(placement));
-                let short = placement_short(placement);
-                let spare = ids_past(sc.after);
-                let whole = r.whole(spare);
-                match whole.size().leb(PART_LIMIT) {
-                    True => [0],
-                    False => [1, saves, slots, spare, short.len()] ++ (short ++ (whole.spelled() ++ (whole.staged(oc_guard(nr, cyclic, guards, rooms, k), saves, slots,
-                        short, nr, spare, seeded_prog(function_opened(Start, k, r.loads(), slots, saves), slots, saves, r.seeds()),
-                        file, seeded_frame(slots, r.seeds()),
-                        placement_body(placement), names, PART_LIMIT) ++ sc.out))),
-                }
-            },
-        },
     }
 }
 fn oc_parts_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>,
@@ -2059,7 +1991,7 @@ fn oc_parts_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → 
         Cons(r, rest) => match es {
             Nil => Nil,
             Cons(e, erest) => {
-                let p = oc_part(nr, cyclic, guards, rooms, r, k, placement, names);
+                let p = r.staged_parts(oc_guard(nr, cyclic, guards, rooms, k), nr, k, placement, names, PART_LIMIT);
                 Cons(p.len(), p ++ oc_parts_from(nr, cyclic, guards, rooms, rest, erest, k + 1, e.placement, e.names))
             },
         },

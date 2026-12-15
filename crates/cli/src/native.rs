@@ -19,6 +19,7 @@ pub(crate) mod emission;
 pub(crate) mod labels;
 pub(crate) mod lowered;
 mod parts;
+pub(crate) mod routine;
 mod support;
 pub(crate) mod verified;
 
@@ -1599,9 +1600,9 @@ fn compile_in(
     // within a module. The kernel checks every hook at the actual program.
     let operation = if shape.marks.is_some() { "write" } else { "read" };
     let sep = if function.contains("::") { "_" } else { "::" };
-    let hooks = format!("{source_name}{sep}{operation}_");
-    let span_proof = (shape.optimize && shape.lent.is_some() && shape.entries.is_empty()
-        && elab.qualified_global(&format!("{hooks}program")).is_some()).then_some(hooks.as_str());
+    let variant = if shape.optimize { "" } else { "plain_" };
+    let hooks = format!("{source_name}{sep}{operation}_{variant}");
+    let span_proof = (shape.lent.is_some() && elab.qualified_global(&format!("{hooks}complete")).is_some()).then_some(hooks.as_str());
     let compiled = verified::compile(&elab, &answers, &prefix, &certificate_module, &shape, span_proof, explain, &mut explain_buf);
     if !explain_buf.is_empty() {
         let _ = out.write_all(&explain_buf);

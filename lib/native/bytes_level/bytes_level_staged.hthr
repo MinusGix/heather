@@ -800,3 +800,77 @@ fn StagedWordPasses() → Type { List<WordPass> }
 fn staged_word_passes(patches: List<WordPass> := registered(WordPass)) → List<WordPass> { patches }
 
 fn staged_loop_passes(passes: List<LoopPass> := registered(LoopPass)) → List<LoopPass> { passes }
+
+record ScopeTrace { after: List<Nat>, out: List<Nat> }
+
+// Single-pass bottom-up scope trace: O(N) instead of re-walking `b.fresh` at every node.
+fn stage_fresh(b: Body, used: List<Nat>) → Option<ScopeTrace> {
+    match b {
+        Seq(first, rest) => match stage_fresh(first, used) {
+            None => None,
+            Some(f1) => match stage_fresh(rest, f1.after) {
+                None => None,
+                Some(f2) => Some(ScopeTrace(f2.after, Cons(f2.after.len(), f2.after) ++ (f1.out ++ f2.out))),
+            },
+        },
+        Branch(_, yes, no) => match stage_fresh(yes, used) {
+            None => None,
+            Some(fy) => match stage_fresh(no, used) {
+                None => None,
+                Some(fn0) => {
+                    let after = join_ids(fy.after, fn0.after, used);
+                    Some(ScopeTrace(after, Cons(after.len(), after) ++ (fy.out ++ fn0.out)))
+                },
+            },
+        },
+        Loop(_, ps, inner, outputs) => match fresh_ids([], typed_ids(ps)) {
+            None => None,
+            Some(start) => match stage_fresh(inner, start) {
+                None => None,
+                Some(fi) => match fresh_ids(fi.after ++ used, typed_ids(outputs)) {
+                    None => None,
+                    Some(after) => Some(ScopeTrace(after, Cons(after.len(), after) ++ (Cons(start.len(), start) ++ fi.out))),
+                },
+            },
+        },
+        _ => match b.fresh(used) {
+            None => None,
+            Some(after) => Some(ScopeTrace(after, Cons(after.len(), after))),
+        },
+    }
+}
+fn stage_scope(r: Routine) → Option<ScopeTrace> {
+    match fresh_ids([], typed_ids(r.parameters)) {
+        None => None,
+        Some(start) => match stage_fresh(r.body, start) {
+            None => None,
+            Some(fb) => Some(ScopeTrace(fb.after, Cons(start.len(), start) ++ fb.out)),
+        },
+    }
+}
+
+// Both native drivers read this proposal for a long routine. Its cuts
+// divide the emission into bounded checks. No trace is trusted by the
+// proof, including the register file, scope or placement at a cut.
+fn Routine::staged_parts(self r: Routine, g: CallGuards, nr, k: Nat, placement: List<Place>, names, limit: Nat) → List<Nat> {
+    match stage_scope(r) {
+        None => [0],
+        Some(sc) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
+            None => [0],
+            Some(file) => {
+                let saves = placement_saves(placement);
+                let slots = r.slots(r.asked(placement));
+                let short = placement_short(placement);
+                let spare = ids_past(sc.after);
+                let whole = r.whole(spare);
+                match whole.size().leb(limit) {
+                    True => [0],
+                    False => [1, saves, slots, spare, short.len()] ++ (short ++ (whole.spelled() ++ (whole.staged(g, saves, slots,
+                        short, nr, spare, seeded_prog(function_opened(Start, k, r.loads(), slots, saves), slots, saves, r.seeds()),
+                        file, seeded_frame(slots, r.seeds()),
+                        placement_body(placement), names, limit) ++ sc.out))),
+                }
+            },
+        },
+    }
+}

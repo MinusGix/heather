@@ -41,6 +41,23 @@ impl Reader<'_> {
         Ok(n)
     }
 
+    /// A counted list of typed ids (`bytes_level_staged::typed_spelled`).
+    /// Both front ends check these literals against the actual routine.
+    pub fn typed_ids(&mut self) -> Result<String, String> {
+        let count = self.next()?;
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let id = self.next()?;
+            let kind = match self.next()? {
+                0 => "WordKind",
+                1 => "RefKind",
+                _ => return Err("unknown kind in a routine signature".into()),
+            };
+            out.push(format!("Typed({id}, {kind})"));
+        }
+        Ok(format!("[{}]", out.join(", ")))
+    }
+
     fn take(&mut self, count: usize) -> Result<Vec<u64>, String> { (0..count).map(|_| self.next()).collect() }
 
     fn ports(&mut self) -> Result<String, String> {

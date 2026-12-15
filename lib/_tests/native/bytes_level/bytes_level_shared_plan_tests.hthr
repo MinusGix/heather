@@ -1,6 +1,8 @@
 import bytes_level_shared_plan;
 import bytes_level;
 import bytes_level_routines;
+import bytes_level_staged;
+import bytes_level_lower;
 import function_ir_lower;
 import x86_64;
 import list;
@@ -17,3 +19,7 @@ theorem separate_frames():
 
 theorem explicit_frame():
     leaf_row().asked([Saving(2), CallSlots(1), Slot(0, R11, False), Saving(1), CallSlots(8), Slot(7, R11, False)]) = 1 { refl }
+
+// The same probe is used for both source languages. A short routine
+// needs no intermediate files.
+theorem short_row(): leaf_row().staged_parts(CallGuards::none(), 1, 0, [Into(Rax)], 1, 16) = [0] { refl }
