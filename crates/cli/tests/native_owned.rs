@@ -1237,7 +1237,7 @@ fn owned_range_evidence() {
 
 // A separate Heather client consumes the emitted certificates, including
 // optimizer replay, and states the public results in terms of the source.
-// Cover both a guarded read and a loop lifted to a second function.
+// Cover a guarded read and two lifted loops, including caller write-back.
 #[test]
 fn owned_public_read_and_fold_agree_with_source() {
     let dir = scratch("public");
@@ -1251,6 +1251,7 @@ import logic;
 import owned;
 import owned_pin;
 import owned_pin_loop;
+import owned_pin_mut_loop;
 import spec_auto;
 
 owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
@@ -1265,16 +1266,32 @@ owned fn checksum(xs: List<u64>) → u64 {
 }
 generate prove_spec_total("checksum", checksum::program);
 generate pin_foldl("checksum", "BitVec::add", 0);
+
+owned fn histogram(keys: List<u64>, counts: &mut List<u64>) {
+    for k in keys {
+        let old = counts.nth(k.toNat()).unwrap_or(0);
+        counts[k.toNat()] := old + 1;
+    }
+}
+
+generate prove_spec_total("histogram", histogram::program);
+
+fn count_key(_k, old: u64) → u64 { old + 1 }
+generate pin_updates("histogram", "count_key");
 "#).unwrap();
     compiled_in(source.to_str().unwrap(), "fetch", &["--asm", asm.to_str().unwrap()]);
     let sum = dir.join("sum.s");
     compiled_in(source.to_str().unwrap(), "checksum", &["--asm", sum.to_str().unwrap()]);
+    let histogram = dir.join("histogram.s");
+    compiled_in(source.to_str().unwrap(), "histogram", &["--asm", histogram.to_str().unwrap()]);
     let client = dir.join("client.hthr");
     std::fs::write(&client, r#"import abi_read;
 import read_certificate;
 import sum_certificate;
+import histogram_certificate;
 import owned_pin;
 import owned_pin_loop;
+import owned_pin_mut_loop;
 import owned_pin_entry;
 import owned_pin_sysv;
 import owned_spec;
@@ -1322,6 +1339,23 @@ theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
     pinned_sysv_entry<M>(read_tys(), p, abi_read_checksum_q(), site, stack, top, spans, blocks,
         fold_args(xs), [owned_pin::read_word(checksum(xs))], [], [],
         pinned, abi_read_checksum_sysv_adapter<M>(), abi_read_checksum_acyclic(), refl)
+}
+
+theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::pow(2, 64), fits: counts.len() < Nat::pow(2, 64),
+    access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True),
+        abi_read_histogram_q(), Site<M>(access, data, abi_read_histogram_started().program, last, origin), stack, top, spans, blocks,
+        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], []) {
+    let p = spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True);
+    let site = Site<M>(access, data, abi_read_histogram_started().program, last, origin);
+    let pinned = pinned_entry<M>(read_tys(), p, abi_read_histogram_q(), site, stack, top, spans, blocks,
+        update_args(keys, counts), [write_result(histogram(keys, counts).after)],
+        abi_read_histogram_end_to_end<M>(access, data, last, origin, stack, top, spans, blocks),
+        histogram::pin(keys, counts, small, fits));
+    pinned_sysv_entry<M>(read_tys(), p, abi_read_histogram_q(), site, stack, top, spans, blocks,
+        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], [],
+        pinned, abi_read_histogram_sysv_adapter<M>(), abi_read_histogram_acyclic(), refl)
 }
 "#).unwrap();
     let _slot = heather_cli::showcase::bounded_compile_slot();
