@@ -842,6 +842,8 @@ fn instr_ct_taint(rt: RegTaint, ins: Instruction) → Option<RegTaint> {
         MovRI(d, _) => Some(rt.set(d, Public)),
         AddRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
         SubRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
+        AdcRR(d, s) => { let t = rt.get(d).join(rt.get(s)).join(rt.flags); Some(rt.set(d, t).set_flags(t)) },
+        SbbRR(d, s) => { let t = rt.get(d).join(rt.get(s)).join(rt.flags); Some(rt.set(d, t).set_flags(t)) },
         AndRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
         OrRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
         XorRR(d, s) => match d.same(s) {
@@ -858,6 +860,7 @@ fn instr_ct_taint(rt: RegTaint, ins: Instruction) → Option<RegTaint> {
         LogicRI32(_, d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
         AddRI8(d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
         AddRI32(d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
+        AdcRI8(d, _) => { let t = rt.get(d).join(rt.flags); Some(rt.set(d, t).set_flags(t)) },
         ShiftOne(_, d) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
         ShiftImm(_, d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d).join(rt.flags))),
         Bswap32(d) => Some(rt.set(d, rt.get(d))),
@@ -1465,6 +1468,60 @@ theorem instr_ct_taint_sound<M>(ins: Instruction, rt, rt_out: RegTaint, s1, s2: 
                     λ p => eq2(BitVec::sub, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
                 λ p => eq2(sub_flags, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p))))))
         },
+        AdcRR(d, s) => {
+            let tds = rt.get(d).join(rt.get(s));
+            let t = tds.join(rt.flags);
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d,
+                    read_gpr(d, g1).add_bits(read_gpr(s, g1), f1.cf),
+                    read_gpr(d, g2).add_bits(read_gpr(s, g2), f2.cf), t,
+                    λ p => {
+                        let pds = taint_join_pub_left(tds, rt.flags, p);
+                        let pf = taint_join_pub_right(tds, rt.flags, p);
+                        let ed = hg(d, taint_join_pub_left(rt.get(d), rt.get(s), pds));
+                        let es = hg(s, taint_join_pub_right(rt.get(d), rt.get(s), pds));
+                        let ec = cong_fn<Flags, Bool>(λ fl => fl.cf, hf(pf));
+                        trans(eq2(λ a b => a.add_bits(b, f1.cf), ed, es),
+                            cong_fn<Bool, BitVec(64)>(λ c => read_gpr(d, g2).add_bits(read_gpr(s, g2), c), ec))
+                    }),
+                λ p => {
+                    let pds = taint_join_pub_left(tds, rt.flags, p);
+                    let pf = taint_join_pub_right(tds, rt.flags, p);
+                    let ed = hg(d, taint_join_pub_left(rt.get(d), rt.get(s), pds));
+                    let es = hg(s, taint_join_pub_right(rt.get(d), rt.get(s), pds));
+                    let ec = cong_fn<Flags, Bool>(λ fl => fl.cf, hf(pf));
+                    trans(eq2(λ a b => adc_flags(a, b, f1.cf), ed, es),
+                        cong_fn<Bool, Flags>(λ c => adc_flags(read_gpr(d, g2), read_gpr(s, g2), c), ec))
+                })))
+        },
+        SbbRR(d, s) => {
+            let tds = rt.get(d).join(rt.get(s));
+            let t = tds.join(rt.flags);
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d,
+                    read_gpr(d, g1).sub_bits(read_gpr(s, g1), f1.cf),
+                    read_gpr(d, g2).sub_bits(read_gpr(s, g2), f2.cf), t,
+                    λ p => {
+                        let pds = taint_join_pub_left(tds, rt.flags, p);
+                        let pf = taint_join_pub_right(tds, rt.flags, p);
+                        let ed = hg(d, taint_join_pub_left(rt.get(d), rt.get(s), pds));
+                        let es = hg(s, taint_join_pub_right(rt.get(d), rt.get(s), pds));
+                        let ec = cong_fn<Flags, Bool>(λ fl => fl.cf, hf(pf));
+                        trans(eq2(λ a b => a.sub_bits(b, f1.cf), ed, es),
+                            cong_fn<Bool, BitVec(64)>(λ c => read_gpr(d, g2).sub_bits(read_gpr(s, g2), c), ec))
+                    }),
+                λ p => {
+                    let pds = taint_join_pub_left(tds, rt.flags, p);
+                    let pf = taint_join_pub_right(tds, rt.flags, p);
+                    let ed = hg(d, taint_join_pub_left(rt.get(d), rt.get(s), pds));
+                    let es = hg(s, taint_join_pub_right(rt.get(d), rt.get(s), pds));
+                    let ec = cong_fn<Flags, Bool>(λ fl => fl.cf, hf(pf));
+                    trans(eq2(λ a b => sbb_flags(a, b, f1.cf), ed, es),
+                        cong_fn<Bool, Flags>(λ c => sbb_flags(read_gpr(d, g2), read_gpr(s, g2), c), ec))
+                })))
+        },
         AndRR(d, s) => {
             let t = rt.get(d).join(rt.get(s));
             let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
@@ -1587,6 +1644,21 @@ theorem instr_ct_taint_sound<M>(ins: Instruction, rt, rt_out: RegTaint, s1, s2: 
                 gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).add(imm64), read_gpr(d, g2).add(imm64), rt.get(d),
                     λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(imm64), hg(d, p))),
                 λ p => cong_fn<BitVec(64), Flags>(λ v => add_flags(v, imm64), hg(d, p)))))
+        },
+        AdcRI8(d, imm) => {
+            let t = rt.get(d).join(rt.flags);
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            let imm64 = imm.sign_extend(56);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d,
+                    read_gpr(d, g1).add_bits(imm64, f1.cf),
+                    read_gpr(d, g2).add_bits(imm64, f2.cf), t,
+                    λ p => eq2(λ v c => v.add_bits(imm64, c),
+                        hg(d, taint_join_pub_left(rt.get(d), rt.flags, p)),
+                        cong_fn<Flags, Bool>(λ fl => fl.cf, hf(taint_join_pub_right(rt.get(d), rt.flags, p))))),
+                λ p => eq2(λ v c => adc_flags(v, imm64, c),
+                    hg(d, taint_join_pub_left(rt.get(d), rt.flags, p)),
+                    cong_fn<Flags, Bool>(λ fl => fl.cf, hf(taint_join_pub_right(rt.get(d), rt.flags, p)))))))
         },
         ShiftOne(op, d) => {
             let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d)), rt_out, hchk);
