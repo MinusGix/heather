@@ -1,0 +1,73 @@
+// Use the reflected CSV parser's header, plan and successful run.
+import bitvec;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level;
+import bytes_memory;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_level_sysv_view;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv_view;
+import linux_world;
+import owned;
+import function_ir_lower::{Place};
+import owned_multifn_tuples_tests;
+
+fn field_prefix() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xca, 0x4c, 0x89,
+        0xc1, 0x4d, 0x89, 0xc8, 0xe8, 47, 0, 0, 0, 0x49, 0x89, 0xfa, 0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89,
+        0xf8, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc7, 8, 0x48,
+        0x89, 0x37, 0x48, 0x83, 0xc7, 8, 0x4c, 0x89, 0x17, 0x48, 0x83, 0xc4, 8, 0xc3]
+}
+
+fn field_body() → Program { owned::place_program(field::schema, field::program).unwrap_or(Program([])) }
+fn field_places() → List<Place> { field_body().plan().unwrap_or([]) }
+fn field_code() → Prog { field_body().lower(field_places()).unwrap_or(Start) }
+theorem field_lowered(): field_body().lower(field_places()) = Some(field_code()) { refl }
+
+theorem field_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvViewEntry<M>(field_body(), Site<M>(fetch, data, field_code(), last, origin), stack, top, spans, blocks, field_prefix())
+{
+    sysv_view_entry<M>(field_body(), Site<M>(fetch, data, field_code(), last, origin), stack, top, spans, blocks, field_prefix(),
+        lower_program_tracks<M>(field_body(), field_places(), field_code(), field_lowered(), fetch, data, last, origin,
+            stack, top, spans, blocks), refl, refl, refl)
+}
+
+theorem no_hidden_length(): view_results([word_id(0), word_id(1), ref_id(2), word_id(3)]) = False { refl }
+theorem scalar_is_not_reference(): view_results([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4)]) = False { refl }
+
+// REX.B is needed to copy RDI into R10 before restoring the sret pointer.
+theorem clobbered_length(): sysv_view_bytes().nth(29) ≠ Some(0x48) {
+    λ h => BitVec::ne_of_eq_bit(8, 0x49, 0x48, refl, Option::some_inj<u8>(0x49, 0x48, h))
+}
+
+// The specific successful return recorded by field_runs, with the
+// held bytes in block 0. Even the last three bytes remain readable.
+theorem field_window<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
+    i, b: Nat, ret: u64, a: x86_64_call_contract::Answer, r: Running<M, Io>,
+    ok: ViewReturned<M>(site, stack, spans, s, i, b, ret, a, r),
+    ran: runs(field::schema, field::program, λ _ => False, 64, [block(0), word(6), word(6), word(3)], [csv()]) = Some(a),
+    top: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: i + 16 <= top,
+    held: spans.written(0) = False, fits: 6 <= spans.size(0), reads: Readable(site.data, s.memory, spans.at(0), csv())):
+    ViewStored(site.data, r.state.memory, s.gprs.rdi, 3, 6, 3, spans.byte(0, 3), 3) ∧
+        Readable(site.data, r.state.memory, spans.byte(0, 3), [99, 100, 101])
+{
+    let lower = cong_fn<Option<x86_64_call_contract::Answer>, Option<List<x86_64_call_contract::Value>>>(
+        λ o => o.map(λ v => v.words), ran);
+    let words = Option::some_inj(a.words, [word(3), word(6), word(3), x86_64_call_contract::Ref(Loc(0, 3)), word(3)],
+        trans(sym(lower), field_runs()));
+    let result = ok.window(top, loan, room, 0, held, csv(), fits, reads, 3, 6, 3, words, trivial, trivial, refl);
+    ⟨result.left, result.right.right⟩
+}
