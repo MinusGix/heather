@@ -303,23 +303,8 @@ fn compile_in(
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     if explaining { imports.push("owned_explain"); }
-    let loaded_acyclic = match daemon {
-        Some(d) => {
-            let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&o.source, &o.search, &imports, Some(&mut scan))
-        }
-        None => loader::load_extra_then_cached(&o.source, &o.search, &imports, None),
-    };
-    let (sources, source_hashes, base_len, cyclic_graph) = match loaded_acyclic {
-        Ok((s, h, b)) => (s, h, b, None),
-        Err(e) if e.code() == "load/import-cycle" => {
-            let (cg, h) = loader::load_extra_then_cyclic(&o.source, &o.search, &imports)
-                .map_err(|e2| e2.msg)?;
-            let s = cg.graph.modules.clone();
-            (s, h, 0, Some(cg))
-        }
-        Err(e) => return Err(e.msg),
-    };
+    let (sources, source_hashes, base_len, cyclic_graph) =
+        crate::native::load_with_support(daemon, &o.source, &o.search, &imports)?;
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 
