@@ -1,6 +1,6 @@
-// The same sift-up is lifted twice when both continuations of the
-// duplicate-key guard insert. Check both routes and their call numbers.
-// At an exit carry the state predicate needed for the caller's writes.
+// Both sift directions stop on an edge or an ordered priority. Keep the
+// exit predicate for the caller’s writes. Insertion lifts the same sift-up
+// twice, once on each continuation of the duplicate-key guard.
 import owned_pin_gates;
 import list_words;
 import owned_pin_access;
@@ -48,22 +48,22 @@ theorem sift_choice<A>(encode: A → BudgetData(), valid: A → Type, reverse, t
 }
 
 fn SiftBody<S, A>(fs: List<Func>, g: Nat, args: S → u64 → BudgetData(), stop: S → u64 → A,
-    encode: A → BudgetData(), root, test: S → Bool, reverse: Bool, next: S → S) → Type {
+    encode: A → BudgetData(), edge, test: S → Bool, reverse_edge, reverse: Bool, next: S → S) → Type {
     (s: S) → (f: u64) → (w: Callees(read_tys())) →
     (funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), w, g, args(s, f)) =
         convoy((0: u64).unsigned_lt_bit(f),
-            convoy(root(s), encode(stop(s, f)), budget_choice(read_schema(), reverse, test(s), encode(stop(s, f)), w(g, args(next(s), f - 1)))),
+            budget_choice(read_schema(), reverse_edge, edge(s), encode(stop(s, f)), budget_choice(read_schema(), reverse, test(s), encode(stop(s, f)), w(g, args(next(s), f - 1)))),
             encode(stop(s, f)))
 }
 
 theorem sift_run<S, A>(fs: List<Func>, total: FoldTotal(fs), g: Nat, args: S → u64 → BudgetData(), run, stop: S → u64 → A,
-    encode: A → BudgetData(), valid: A → Type, root, test: S → Bool, reverse: Bool, next: S → S,
+    encode: A → BudgetData(), valid: A → Type, edge, test: S → Bool, reverse_edge, reverse: Bool, next: S → S,
     inv: SiftInv<S>(fs, g, args), ready: (s: S) → (f: u64) → valid(stop(s, f)),
     unfold: (s: S) → (f: u64) → run(s, f) =
         (if _h: (0: u64).unsigned_lt_bit(f) {
-            if root(s) { stop(s, f) } else { budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)) }
+            budget_test<A>(reverse_edge, edge(s), stop(s, f), budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)))
         } else { stop(s, f) }),
-    body: SiftBody<S, A>(fs, g, args, stop, encode, root, test, reverse, next), init: S):
+    body: SiftBody<S, A>(fs, g, args, stop, encode, edge, test, reverse_edge, reverse, next), init: S):
     Answered<A>(encode, valid, leaf_world(read_schema(), fs, g, args(init, 64)), run(init, 64)) {
     let ans: S → u64 → BudgetData() = λ s f => encode(run(s, f));
     let post: S → u64 → Type = λ s f => valid(run(s, f));
@@ -76,10 +76,12 @@ theorem sift_run<S, A>(fs: List<Func>, total: FoldTotal(fs), g: Nat, args: S →
             rewrite go;
             match c: (0: u64).unsigned_lt_bit(f) {
                 False => ⟨refl, yes⟩,
-                True => match root(s) {
-                    True => ⟨refl, yes⟩,
-                    False => sift_choice<A>(encode, valid, reverse, test(s), stop(s, f), run(next(s), f - 1),
-                        leaf_world(read_schema(), fs, g, args(next(s), f - 1)), yes, ih(next(s), c)),
+                True => {
+                    let more = leaf_world(read_schema(), fs, g, args(next(s), f - 1));
+                    let inner = sift_choice<A>(encode, valid, reverse, test(s), stop(s, f), run(next(s), f - 1), more, yes, ih(next(s), c));
+                    sift_choice<A>(encode, valid, reverse_edge, edge(s), stop(s, f),
+                        budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)),
+                        budget_choice(read_schema(), reverse, test(s), encode(stop(s, f)), more), yes, inner)
                 },
             }
         };
@@ -121,14 +123,18 @@ fn choose_buffer(c: Paired<Bool>, y, n: BufferPair) → BufferPair {
     BufferPair(v, ok(c.src))
 }
 
+fn shift(cap: u64, b: BufferPair, i: u64, id, prio: Paired<u64>) → BufferPair {
+    let moved = b.store(fixed(i), id).store(fixed<u64>(cap + i), prio);
+    let placed = moved.store(through<u64, u64>(id, λ k => cap + cap + k), fixed(i));
+    choose_buffer(through<u64, Bool>(id, λ k => k.unsigned_lt_bit(cap)), placed, moved)
+}
+
 fn move_flat(cap: u64, s: FlatHeap) → BufferPair {
     let b = initial(s.xs, s.fits);
-    let par = flat_parent(s);
-    let id = b.load(fixed(par), cap);
-    let prio = b.load(fixed<u64>(cap + par), 0);
-    let moved = b.store(fixed(s.idx), id).store(fixed<u64>(cap + s.idx), prio);
-    let placed = moved.store(through<u64, u64>(id, λ k => cap + cap + k), fixed(s.idx));
-    choose_buffer(through<u64, Bool>(id, λ k => k.unsigned_lt_bit(cap)), placed, moved)
+    let p = flat_parent(s);
+    let id = b.load(fixed(p), cap);
+    let prio = b.load(fixed<u64>(cap + p), 0);
+    shift(cap, b, s.idx, id, prio)
 }
 
 fn up_flat(cap: u64, s: FlatHeap) → FlatHeap {
@@ -223,7 +229,7 @@ fn flat_step_decls(name: String) → List<Decl> {
 
 fn flat_sift(name, g: String) → String {
     "owned_pin_sift::sift_run(fs,total," ++ g ++ ",args,run,λ s f => (s.idx,f,s.xs),raw,λ z => z.buf.len() < Nat::pow(2,64), " ++
-    "λ s => s.idx.eq_bit(0), owned_pin_sift::can_rise(cap,v),True,owned_pin_sift::up_flat(cap), " ++
+    "λ s => s.idx.eq_bit(0), owned_pin_sift::can_rise(cap,v),False,True,owned_pin_sift::up_flat(cap), " ++
     "λ s _ => ⟨refl,⟨pos,⟨pos,⟨pos,⟨pos,⟨pos,⟨s.fits,trivial⟩⟩⟩⟩⟩⟩⟩, λ s _ => s.fits, " ++ name ++ "::pin_step(cap,v), " ++
     "λ s f _ => rewrite(owned_pin_sift::flat_move(cap,v,s,f-1),owned_pin_sift::rise_eq(cap,v,s),refl), start)"
 }

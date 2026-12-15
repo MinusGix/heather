@@ -50,6 +50,8 @@ import owned_pin_probe;
 import owned_pin_split_slot;
 import owned_pin_sift;
 import owned_pin_split_sift;
+import owned_pin_heap_choice;
+import owned_pin_split_pop;
 
 // ---------------------------------------------------------------------------
 // 1. `PolyRobinHood<K, V>`: tombstone-free Robin Hood hash map (SoA)
@@ -831,3 +833,7 @@ generate pin_split_sift("poly_iheap_insert_u64", "PolyIHeap", "poly_iheap_insert
 generate pin_split_sift("poly_iheap_decrease_key_u64", "PolyIHeap", "poly_iheap_decrease_key", False);
 generate pin_split_sift("poly_iheap_insert_i64", "PolyIHeap", "poly_iheap_insert", True, signed := True);
 generate pin_split_sift("poly_iheap_decrease_key_i64", "PolyIHeap", "poly_iheap_decrease_key", False, signed := True);
+
+generate pin_pop_equation("poly_iheap_pop_min", "PolyIHeap");
+generate pin_split_pop("poly_iheap_pop_min_u64", "PolyIHeap", "poly_iheap_pop_min");
+generate pin_split_pop("poly_iheap_pop_min_i64", "PolyIHeap", "poly_iheap_pop_min", signed := True);

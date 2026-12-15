@@ -1,5 +1,6 @@
 // Project the nominal source record once, preserving its constructor.
 import bool;
+import owned_pin_heap_choice;
 import nat;
 import logic;
 import bitvec;
@@ -74,16 +75,17 @@ fn priority<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, v: T, s: HeapState<T, H
     Paired(ir, a.le(x, v), trans(cong_fn(λ (w: u64) => a.order(w, a.e.word(v)), old.same), a.agrees(x, v)))
 }
 
-fn lift_heap<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, s: HeapState<T, H>(l)) → Returned<H>(encode_heap(l, a.e)) {
+// Both directions move the chosen ID and priority into the current
+// hole, repair its back-index if valid, and continue at that ID's slot.
+fn transfer_heap<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, s: HeapState<T, H>(l), item: Child<T>(a.e)) → Returned<H>(encode_heap(l, a.e)) {
     let x = l.get(s.h);
     let i = s.idx;
-    let p = parent(i);
     let ids = initial(x.heap, s.fits.left);
     let pos = initial(x.pos, s.fits.right.left);
-    let id = ids.load(fixed(p), cap);
+    let id = ids.load(child_idx(a.e, item), cap);
     let moved = ids.store(fixed(i), id);
-    let prev = mapped_read(a.e, x.keys, p, a.fallback, s.fits.right.right);
-    let v = x.keys.nth(p.toNat()).unwrap_or(a.fallback);
+    let prev = child_val(a.e, item);
+    let v = item.src.value;
     let keys = x.keys.update(i.toNat(), λ _ => v);
     let words = guarded_store(a.e.words(x.keys), i, prev.ir);
     let same = trans(cong_fn(guarded_store(a.e.words(x.keys), i), prev.same), sym(store_agrees(a.e, x.keys, s.fits.right.right, i, v)));
@@ -98,23 +100,38 @@ theorem fields_fit<T, H>(l: HeapLayout<T, H>, x: HeapFields<T>, ids, pos: Buffer
     ⟨ids.fits, ⟨pos.fits, rewrite(x.keys.len_update(i.toNat(), λ _ => v), fits)⟩⟩
 }
 
-fn up_heap<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, s: HeapState<T, H>(l)) → HeapState<T, H>(l) {
+fn follow_heap<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, s: HeapState<T, H>(l), item: Child<T>(a.e)) → HeapState<T, H>(l) {
     let x = l.get(s.h);
     let i = s.idx;
-    let p = parent(i);
     let ids = initial(x.heap, s.fits.left);
     let pos = initial(x.pos, s.fits.right.left);
-    let id = ids.load(fixed(p), cap);
+    let id = ids.load(child_idx(a.e, item), cap);
     let moved = ids.store(fixed(i), id);
     let update = pos.store(id, fixed(i));
-    let v = x.keys.nth(p.toNat()).unwrap_or(a.fallback);
+    let v = item.src.value;
     let mk: BufferPair → H = λ at => l.put(HeapFields(moved.value.src, at.value.src, x.keys.update(i.toNat(), λ _ => v)));
     let both: ((c: Bool) → Bounded(l.get(if c { mk(update) } else { mk(pos) }))) =
         λ c => match c {
             True => fields_fit(l, x, moved, update, i, v, s.fits.right.right),
             False => fields_fit(l, x, moved, pos, i, v, s.fits.right.right),
         };
-    HeapState(p, lift_heap(l, a, cap, s).src, both(id.src.unsigned_lt_bit(cap)))
+    HeapState(item.src.after, transfer_heap(l, a, cap, s, item).src, both(id.src.unsigned_lt_bit(cap)))
+}
+
+fn from_parent<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, s: HeapState<T, H>(l)) → Child<T>(a.e) {
+    let p = parent(s.idx);
+    let xs = l.get(s.h).keys;
+    let x = xs.nth(p.toNat()).unwrap_or(a.fallback);
+    let v = mapped_read(a.e, xs, p, a.fallback, s.fits.right.right);
+    Child(Mutated(p, v.ir), Mutated(p, x), cong_fn(λ (w: u64) => Mutated(p, w), v.same))
+}
+
+fn lift_heap<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, s: HeapState<T, H>(l)) → Returned<H>(encode_heap(l, a.e)) {
+    transfer_heap(l, a, cap, s, from_parent(l, a, s))
+}
+
+fn up_heap<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, s: HeapState<T, H>(l)) → HeapState<T, H>(l) {
+    follow_heap(l, a, cap, s, from_parent(l, a, s))
 }
 
 fn heap_args<T, H>(l: HeapLayout<T, H>, a: Priorities<T>, cap: u64, key: T, s: HeapState<T, H>(l), f: u64) → BudgetData() {
@@ -272,17 +289,24 @@ fn pin_sift_equation(generic, ctor: String) → Tac<List<Decl>> {
 
 fn typed_sift(generic, g: String) → String {
     "owned_pin_sift::sift_run(fs,total," ++ g ++ ",args,run,λ s f => (s.idx,f,s.h),raw,λ z => owned_pin_split_sift::Bounded(l.get(z.h)), " ++
-    "λ s => s.idx.eq_bit(0),owned_pin_split_sift::earlier(l,a,key),False,owned_pin_split_sift::up_heap(l,a,cap), " ++
+    "λ s => s.idx.eq_bit(0),owned_pin_split_sift::earlier(l,a,key),False,False,owned_pin_split_sift::up_heap(l,a,cap), " ++
     "λ s _ => ⟨refl,⟨good,⟨good,⟨good,⟨good,⟨s.fits.left,⟨s.fits.right.left,⟨owned_pin_elements::mapped_fits(a.e,l.get(s.h).keys,s.fits.right.right),trivial⟩⟩⟩⟩⟩⟩⟩⟩, " ++
     "λ s _ => s.fits, λ s f => " ++ generic ++ "::pin_step(cmp,d,key,cap,s.idx,f,s.h), " ++
     "λ s f _ => rewrite(owned_pin_split_sift::heap_move(l,a,cap,key,s,f-1),owned_pin_split_sift::earlier_eq(l,a,key,s),refl),start)"
+}
+
+fn priority_order(ctor, t, ht, e: String, signed: Bool) → String {
+    let ord = if signed { "λ x y => !y.signed_lt_bit(x)" } else { "λ x y => x.unsigned_le_bit(y)" };
+        "let good: (0 < Nat::pow(2,64)) = Nat::pow_pos(a:=2,n:=64); let cmp = owned_pin_split_sift::key_cmp<" ++ t ++ ">(); let d = owned_pin_probe::key_default<" ++ t ++ ">(); " ++
+        "let l: owned_pin_split_sift::HeapLayout<" ++ t ++ "," ++ ht ++ "> = owned_pin_split_sift::HeapLayout(λ y => owned_pin_split_sift::HeapFields(y.heap,y.pos,y.keys),λ x => " ++ ctor ++ "(x.heap,x.pos,x.keys),λ _ => refl); " ++
+        "let a: owned_pin_split_sift::Priorities<" ++ t ++ "> = owned_pin_split_sift::Priorities(" ++ e ++ ",d.default,cmp.le_bit," ++ ord ++ ",λ _ _ => refl); " ++
+        "let ok: owned_pin_split_sift::Bounded(l.get(h)) = ⟨input.ids,⟨input.pos,input.keys⟩⟩; let cap = h.keys.len_u64(); "
 }
 
 fn pin_split_sift(name, ctor, generic: String, insert: Bool, signed: Bool := False) → Tac<List<Decl>> {
     let t = if signed { "SInt(64)" } else { "u64" };
     let ht = ctor ++ "<" ++ t ++ ">";
     let e = if signed { "owned_pin_elements::signed_words()" } else { "owned_pin_elements::unsigned_words()" };
-    let ord = if signed { "λ x y => !y.signed_lt_bit(x)" } else { "λ x y => x.unsigned_le_bit(y)" };
     let fields = "h: " ++ ht ++ ", id: u64, key: " ++ t ++ ", ids: h.heap.len() < Nat::pow(2,64), pos: h.pos.len() < Nat::pow(2,64), keys: h.keys.len() < Nat::pow(2,64)";
     let inputs = "owned_pin_split_sift::heap_inputs(" ++ e ++ ",a.h.heap,a.h.pos,a.h.keys,a.id,a.key)";
     let outputs = "[owned_pin::read_word(r.value),owned_pin::write_result(r.after.heap),owned_pin::write_result(r.after.pos),owned_pin::write_result(" ++ e ++ ".words(r.after.keys))]";
@@ -292,10 +316,7 @@ fn pin_split_sift(name, ctor, generic: String, insert: Bool, signed: Bool := Fal
     let second = if insert { "let second = " ++ typed_sift(generic, "2") ++ "; " } else { "" };
     let other = if insert { "⟨sym(rewrite(eq,in := second.left)),trivial⟩" } else { "trivial" };
     let proof = "let fs = " ++ fs ++ "; let total = " ++ name ++ "_pres_total(); let input = a; let h = a.h; let id = a.id; let key = a.key; " ++
-        "let good: (0 < Nat::pow(2,64)) = Nat::pow_pos(a:=2,n:=64); let cmp = owned_pin_split_sift::key_cmp<" ++ t ++ ">(); let d = owned_pin_probe::key_default<" ++ t ++ ">(); " ++
-        "let l: owned_pin_split_sift::HeapLayout<" ++ t ++ "," ++ ht ++ "> = owned_pin_split_sift::HeapLayout(λ y => owned_pin_split_sift::HeapFields(y.heap,y.pos,y.keys),λ x => " ++ ctor ++ "(x.heap,x.pos,x.keys),λ _ => refl); " ++
-        "let a: owned_pin_split_sift::Priorities<" ++ t ++ "> = owned_pin_split_sift::Priorities(" ++ e ++ ",d.default,cmp.le_bit," ++ ord ++ ",λ _ _ => refl); " ++
-        "let ok: owned_pin_split_sift::Bounded(l.get(h)) = ⟨input.ids,⟨input.pos,input.keys⟩⟩; let cap = h.keys.len_u64(); " ++
+        priority_order(ctor, t, ht, e, signed) ++
         "let start = owned_pin_split_sift::start_slot(l,h,ok,id," ++ mode ++ "); let args = owned_pin_split_sift::heap_args(l,a,cap,key); " ++
         "let run: owned_pin_split_sift::HeapState<" ++ t ++ "," ++ ht ++ ">(l) → u64 → " ++ state ++ " = λ s f => " ++ generic ++ "::run(cmp,d,key,cap,s.idx,f,s.h); " ++
         "let raw: " ++ state ++ " → owned_pin_budget::BudgetData() = λ r => owned_pin_split_sift::heap_words(l,a,r.slot,r.fuel,r.h); " ++

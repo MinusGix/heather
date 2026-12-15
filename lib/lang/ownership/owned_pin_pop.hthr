@@ -1,0 +1,151 @@
+// Flat removal clears the reverse index before entering the loop. The
+// final read of the last ID and priority therefore uses that same buffer.
+import string;
+import tactic;
+import owned_pin_inputs;
+import owned_pin_sift;
+import owned_pin_heap_choice;
+import bool;
+import nat;
+import list;
+import list_words;
+import bitvec;
+import body;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_elements;
+import owned_pin_budget;
+
+fn flat_child(cap, last: u64, s: FlatHeap) → Child<u64>(unsigned_words()) {
+    let b = initial(s.xs, s.fits);
+    let i = left_child(s.idx);
+    let j = i + 1;
+    let x = b.load(fixed<u64>(cap + i), 0);
+    let y = b.load(fixed<u64>(cap + j), 0);
+    let better = together<u64, u64, Bool>(x, y, λ l r => r.unsigned_lt_bit(l));
+    choose_child(unsigned_words(), False, j.unsigned_lt_bit(last), i, j, x.src, y.src, x, y, better, refl, refl)
+}
+
+fn down_test(cap, last, lp: u64, s: FlatHeap) → Paired<Bool> {
+    through<u64, Bool>(child_val(unsigned_words(), flat_child(cap, last, s)), λ p => p.unsigned_lt_bit(lp))
+}
+
+fn sink_test(cap, last, lp: u64, s: FlatHeap) → Bool { down_test(cap, last, lp, s).src }
+theorem sink_eq(cap, last, lp: u64, s: FlatHeap): sink_test(cap, last, lp, s) = down_test(cap, last, lp, s).ir {
+    sym(down_test(cap, last, lp, s).same)
+}
+
+fn sink_buffer(cap, last: u64, s: FlatHeap) → BufferPair {
+    let b = initial(s.xs, s.fits);
+    let c = flat_child(cap, last, s);
+    let id = b.load(child_idx(unsigned_words(), c), cap);
+    shift(cap, b, s.idx, id, child_val(unsigned_words(), c))
+}
+
+fn down_flat(cap, last: u64, s: FlatHeap) → FlatHeap {
+    let r = sink_buffer(cap, last, s);
+    FlatHeap(flat_child(cap, last, s).src.after, r.value.src, r.fits)
+}
+
+fn pop_args(cap, last, lp: u64, s: FlatHeap, f: u64) → BudgetData() {
+    [read_word(cap), read_word(cap + cap), read_word(last), read_word(lp), read_word(s.idx), read_word(f), write_result(s.xs)]
+}
+
+fn flat_next(cap, last, lp: u64, s: FlatHeap, f: u64) → BudgetData() {
+    [read_word(cap), read_word(cap + cap), read_word(last), read_word(lp), read_word(flat_child(cap, last, s).ir.after), read_word(f), write_result(sink_buffer(cap, last, s).value.ir)]
+}
+
+theorem sink_next(cap, last, lp: u64, s: FlatHeap, f: u64):
+    pop_args(cap, last, lp, down_flat(cap, last, s), f) = flat_next(cap, last, lp, s, f) {
+    let x = child_idx(unsigned_words(), flat_child(cap, last, s));
+    let xs = sink_buffer(cap, last, s).value;
+    let enc: u64 → List<u64> → BudgetData() = λ i ys => [read_word(cap), read_word(cap + cap), read_word(last), read_word(lp), read_word(i), read_word(f), write_result(ys)];
+    sym(together<u64, List<u64>, BudgetData()>(x, xs, enc).same)
+}
+
+fn clear_root(b: BufferPair, cap: u64) → BufferPair {
+    let id = b.load(fixed<u64>(0), cap);
+    let erase = b.store(through<u64, u64>(id, λ k => cap + cap + k), fixed(cap));
+    choose_buffer(through<u64, Bool>(id, λ k => k.unsigned_lt_bit(cap)), erase, b)
+}
+
+fn begin(b: BufferPair) → FlatHeap { FlatHeap(0, b.value.src, b.fits) }
+
+fn top_priority(b: BufferPair, cap, last: u64) → Paired<u64> { b.load(fixed<u64>(cap + last), 0) }
+
+fn pop_ir(cap, last: u64, b: BufferPair) → BudgetData() {
+    [read_word(cap), read_word(cap + cap), read_word(last), read_word(top_priority(b, cap, last).ir), read_word(0), read_word(64), write_result(b.value.ir)]
+}
+
+theorem pop_call(cap, last: u64, b: BufferPair):
+    pop_args(cap, last, top_priority(b, cap, last).src, begin(b), 64) = pop_ir(cap, last, b) {
+    let enc: u64 → List<u64> → BudgetData() = λ lp ys => [read_word(cap), read_word(cap + cap), read_word(last), read_word(lp), read_word(0), read_word(64), write_result(ys)];
+    sym(together<u64, List<u64>, BudgetData()>(top_priority(b, cap, last), b.value, enc).same)
+}
+
+fn pop_flag(a, b, c, d, e: Bool) → u64 { convoy(a, 1, convoy(b, 1, convoy(c, 1, convoy(d, 1, convoy(e, 1, 0))))) }
+theorem pop_flag_ok(a, b, c, d, e: Bool): pop_flag(a, b, c, d, e).eq_bit(1) = (a || b || c || d || e) {
+    match a {
+        True => refl,
+        False => match b {
+            True => refl,
+            False => match c { True => refl, False => match d { True => refl, False => match e { True => refl, False => refl } } },
+        },
+    }
+}
+
+fn flat_pop(xs: List<u64>, cap, size: u64, fits: xs.len() < Nat::pow(2, 64), r: FlatHeap) → MutAnswer() {
+    let a = cap.eq_bit(0);
+    let b = (0x10000000: u64).unsigned_lt_bit(cap);
+    let c = xs.len_u64().unsigned_lt_bit(cap + cap + cap);
+    let d = size.eq_bit(0);
+    let e = cap.unsigned_lt_bit(size);
+    let bad = Paired(pop_flag(a, b, c, d, e).eq_bit(1), a || b || c || d || e, pop_flag_ok(a, b, c, d, e));
+    let before = initial(xs, fits);
+    let at = clear_root(before, cap);
+    let last = size - 1;
+    let lp = top_priority(at, cap, last);
+    let lk = at.load(fixed(last), cap);
+    let done = shift(cap, initial(r.xs, r.fits), r.idx, lk, lp);
+    let good = mut_branch(fixed(last.eq_bit(0)), at.answer(fixed<u64>(0)), done.answer(fixed(last)));
+    mut_branch(bad, before.answer(fixed(size)), good)
+}
+
+// Keep the child index and buffer as parameters of the recursive call.
+// This separates the fuel proof from the choices of child and repair of
+// the reverse index. The step then supplies the exact updated pair.
+fn pin_flat_pop(name: String) → Tac<List<Decl>> {
+    let run = name ++ "::run";
+    let back = name ++ "::pin_back";
+    let agree = name ++ "::pin_call";
+    let step = name ++ "::pin_step";
+    let eq = "theorem " ++ back ++ "(cap,two,last,lp,f:u64,{i:u64},{xs:List<u64>},{p:(f-1).toNat() < f.toNat()}): " ++
+        run ++ "::rec(f.toNat(),cap,two,last,lp,i,f-1,xs,p) = " ++ run ++ "(cap,two,last,lp,i,f-1,xs) { " ++
+        "owned_pin_budget::decreased<" ++ name ++ "::State>(f,λ k h => " ++ run ++ "::rec(k,cap,two,last,lp,i,f-1,xs,h),p) }";
+    let tail = "cap,two,last,lp,i,f,xs,Nat::lt_succ_self(f.toNat()))";
+    let call = "theorem " ++ agree ++ "(cap,two,last,lp,i,f:u64,xs:List<u64>,j:u64,ys:List<u64>): " ++
+        run ++ "::body(f.toNat(),λ c t l x _ z _ p => " ++ run ++ "::rec(f.toNat(),c,t,l,x,j,z,ys,p)," ++ tail ++ " = " ++
+        run ++ "::body(f.toNat(),λ c t l x _ z _ _ => " ++ run ++ "(c,t,l,x,j,z,ys)," ++ tail ++
+        " { split_all; all_goals { " ++ back ++ "(cap,two,last,lp,f) } }";
+    let unfold = "theorem " ++ step ++ "(cap,last,lp:u64,s:owned_pin_sift::FlatHeap,f:u64): " ++
+        run ++ "(cap,cap+cap,last,lp,s.idx,f,s.xs) = (if _h:(0:u64).unsigned_lt_bit(f) { " ++
+        "if !owned_pin_heap_choice::left_child(s.idx).unsigned_lt_bit(last) { (s.idx,f,s.xs) } else if !owned_pin_pop::sink_test(cap,last,lp,s) { (s.idx,f,s.xs) } else { " ++
+        "let r = owned_pin_pop::down_flat(cap,last,s); " ++ run ++ "(cap,cap+cap,last,lp,r.idx,f-1,r.xs) } } else { (s.idx,f,s.xs) }) { " ++
+        "let r = owned_pin_pop::down_flat(cap,last,s); " ++ agree ++ "(cap,cap+cap,last,lp,s.idx,f,s.xs,r.idx,r.xs) }";
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let fields = "xs: List<u64>, cap: u64, size: u64, fits: xs.len() < Nat::pow(2,64)";
+    let proof = "let fs = " ++ fs ++ "; let total = " ++ name ++ "_pres_total(); let pos: (0 < Nat::pow(2,64)) = Nat::pow_pos(a:=2,n:=64); " ++
+        "let xs=a.xs; let cap=a.cap; let size=a.size; let fits=a.fits; let last=size-1; " ++
+        "let b=owned_pin_pop::clear_root(owned_pin_access::initial(xs,fits),cap); let lp=owned_pin_pop::top_priority(b,cap,last).src; let start=owned_pin_pop::begin(b); " ++
+        "let run:owned_pin_sift::FlatHeap → u64 → " ++ name ++ "::State = λ s f => " ++ run ++ "(cap,cap+cap,last,lp,s.idx,f,s.xs); " ++
+        "let raw:" ++ name ++ "::State → owned_pin_budget::BudgetData() = λ r => owned_pin_sift::flat_words(r.buf,r.idx,r.fuel); let r = run(start,64); " ++
+        "let first=owned_pin_sift::sift_run(fs,total,1,owned_pin_pop::pop_args(cap,last,lp),run,λ s f => (s.idx,f,s.xs),raw,λ z => z.buf.len() < Nat::pow(2,64), " ++
+        "λ s => owned_pin_heap_choice::left_child(s.idx).unsigned_lt_bit(last),owned_pin_pop::sink_test(cap,last,lp),True,True,owned_pin_pop::down_flat(cap,last), " ++
+        "λ s _ => ⟨refl,⟨pos,⟨pos,⟨pos,⟨pos,⟨pos,⟨pos,⟨s.fits,trivial⟩⟩⟩⟩⟩⟩⟩⟩, λ s _ => s.fits, " ++ step ++ "(cap,last,lp), " ++
+        "λ s f _ => rewrite(owned_pin_pop::sink_next(cap,last,lp,s,f-1),owned_pin_pop::sink_eq(cap,last,lp,s),refl),start); " ++
+        "let main=owned_pin_sift::sift_entry(fs,total," ++ name ++ "::pin_args(a),raw(r),⟨refl,⟨fits,⟨pos,⟨pos,trivial⟩⟩⟩⟩,⟨sym(rewrite(owned_pin_pop::pop_call(cap,last,b),in:=first.left)),trivial⟩); " ++
+        "let result=owned_pin_pop::flat_pop(xs,cap,size,fits,owned_pin_sift::FlatHeap(r.idx,r.buf,first.right)); trans(main,result.same)";
+    let args = "(a.xs,a.cap,a.size)";
+    let pins = pin_decls(name, fs, fields, "owned_pin::read_args" ++ args, name ++ args, "owned_pin_access::mut_result(r)", proof);
+    pins.bind(λ ds => pure([source_decl(back, eq), source_decl(agree, call), source_decl(step, unfold)].append(ds)))
+}

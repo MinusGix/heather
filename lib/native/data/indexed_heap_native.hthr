@@ -29,6 +29,8 @@ import spec_closed;
 import spec_auto;
 import list_words;
 import owned_pin_sift;
+import owned_pin_heap_choice;
+import owned_pin_pop;
 
 // O(log n) insert of fresh `(key, prio)`:
 //   - Returns `size` unchanged if the buffer/capacity guard fails,
@@ -187,3 +189,4 @@ generate prove_spec_total("iheap_pop_min", iheap_pop_min::program);
 
 generate pin_flat_sift("iheap_insert", True);
 generate pin_flat_sift("iheap_decrease_key", False);
+generate pin_flat_pop("iheap_pop_min");
