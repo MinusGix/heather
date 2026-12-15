@@ -189,3 +189,46 @@ theorem CountedPass::runs(self p: CountedPass, blocks: Blocks, calls: Calls(), i
         },
     }
 }
+
+theorem CountedPass::later_positive(self p: CountedPass, blocks: Blocks, calls: Calls(), io: Io, ok: PassInvariant(),
+    total: p.Total(blocks, calls, io, ok), extra, n: Nat, valid: n + 1 < Nat::pow(2, 64),
+    vs: List<Value>, h: Heap, held: ok(vs, h)):
+    CountedDone(ok, io, loop_later(p.one(blocks, calls), p.params, p.turn(), extra + n + 1, with_counter(vs, BitVec::ofNat(n + 1)), h, io))
+{
+    p.runs(blocks, calls, io, ok, total, extra, n, valid, vs, h, held)
+}
+
+// Count zero is also safe. The first decrement wraps to the maximum
+// counter, leaving room for every subsequent pass before exhaustion.
+theorem CountedPass::full(self p: CountedPass, blocks: Blocks, calls: Calls(), io: Io,
+    ok: PassInvariant(), total: p.Total(blocks, calls, io, ok), fuel: Nat, steps: Nat::pow(2, 64) <= fuel,
+    vs: List<Value>, h: Heap, valid: ok(vs, h), cap: u64):
+    CountedDone(ok, io, loop_run(p.one(blocks, calls), p.params, p.turn(), fuel, with_counter(vs, cap), h, io))
+{
+    let run = λ (w: u64) => loop_run(p.one(blocks, calls), p.params, p.turn(), fuel, with_counter(vs, w), h, io);
+    let bound = BitVec::toNat_lt_pow(64, cap);
+    let all = (match cap.toNat() as λ n => n < Nat::pow(2, 64) → CountedDone(ok, io, run(BitVec::ofNat(n))) {
+        Zero => λ _ => {
+            let extra = fuel - 18446744073709551615;
+            let max: (18446744073709551615 + 1 = Nat::pow(2, 64)) = refl;
+            let size: (extra + 18446744073709551614 + 1 = fuel) = omega(steps, max);
+            let n = extra + 18446744073709551614;
+            let later = loop_later(p.one(blocks, calls), p.params, p.turn(), n + 1);
+            let d = total(n + 1, vs, 0, h, valid);
+            let begin = p.begins(blocks, calls, io, ok, n + 1, later, vs, 0, h, d);
+            let back = p.later_positive(blocks, calls, io, ok, total, extra, 18446744073709551614, Nat::le_refl(Nat::pow(2, 64)), d.values, d.heap, d.held);
+            let finish = p.advance(blocks, calls, io, ok, n + 1, later, d.end, 0, d.heap, d.values, d.held, d.ready, λ _ => back);
+            let ended = λ (k: Nat) => loop_run(p.one(blocks, calls), p.params, p.turn(), k, with_counter(vs, 0), h, io);
+            counted_before(ok, io, run(0), p.after(blocks, calls, n + 1, later, Config(d.end, d.heap, io)),
+                trans(cong_fn(ended, sym(size)), begin), finish)
+        },
+        Succ(n) => λ lt => {
+            let extra = fuel - n;
+            let size: (extra + n = fuel) = omega(steps, lt);
+            let ended = λ (k: Nat) => loop_run(p.one(blocks, calls), p.params, p.turn(), k, with_counter(vs, BitVec::ofNat(n + 1)), h, io);
+            counted_before(ok, io, ended(fuel), ended(extra + n), cong_fn(ended, sym(size)),
+                p.runs(blocks, calls, io, ok, total, extra, n, lt, vs, h, valid))
+        },
+    })(bound);
+    counted_before(ok, io, run(cap), run(BitVec::ofNat(cap.toNat())), cong_fn(run, sym(BitVec::ofNat_toNat(64, cap))), all)
+}
