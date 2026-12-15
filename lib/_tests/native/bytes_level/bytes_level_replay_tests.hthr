@@ -596,9 +596,9 @@ section(rules: List<Rule>, ms: Tables, r: Routine, entry: Known) {
 // ---------------------------------------------------------------------------
 // Parallel arguments, call frames and induction
 
-fn before_call() → Known { Known([Const(64, 0, 9), Move(64, 2, 1), Const(64, 3, 4)], Some(Stored(5, 0, 8))) }
+fn before_call() → Known { Known([Const(64, 0, 9), Move(64, 2, 1), Const(64, 3, 4)], Some(Stored(5, 0, 8)), [], []) }
 
-theorem returned_frame(): before_call().returned([ref_id(0), word_id(1), word_id(3)]) = Known([Const(64, 0, 9)], None) { refl }
+theorem returned_frame(): before_call().returned([ref_id(0), word_id(1), word_id(3)]) = Known([Const(64, 0, 9)], None, [], []) { refl }
 theorem no_store_across_call(): before_call().returned([]).stored = None { refl }
 theorem last_word_wins(): source_of([word_id(1), word_id(1)], [word_id(2), word_id(3)], 1, None) = Some(3) { refl }
 
@@ -643,7 +643,7 @@ fn flipped_end() → Body {
 }
 
 theorem overwritten_turn_checked(): Known::none().header([word_id(4), word_id(4)], [word_id(0), word_id(1)], flipped_end()) = Known::none() { refl }
-theorem carried_constant(): before_call().header([word_id(0)], [word_id(6)], Again([word_id(6)])) = Known([Const(64, 6, 9)], None) { refl }
+theorem carried_constant(): before_call().header([word_id(0)], [word_id(6)], Again([word_id(6)])) = Known([Const(64, 6, 9)], None, [], []) { refl }
 theorem changed_constant(): before_call().header([word_id(0)], [word_id(6)], Seq(Leaf([Compute(Const(64, 6, 7))]), Again([word_id(6)]))) =
     Known::none() { refl }
 
@@ -664,7 +664,7 @@ theorem shared_input_pruned(): Known::none().specialize(actual_words(8), compare
 theorem distinct_inputs_refused(): Known::none().specialize(actual_words(9), compare_args(), EqualWords(1, 0)).is_some() = False { refl }
 
 theorem transplanted_plan_refused(): before_call().specialize([word_id(0), word_id(1), word_id(2)], compare_args(), FixedWord(0, 9),
-    propose := λ tables old _ => routine_plan(tables.rules, tables, old, entry := Known([Move(64, 1, 0)], None))).is_some() = False { refl }
+    propose := λ tables old _ => routine_plan(tables.rules, tables, old, entry := Known([Move(64, 1, 0)], None, [], []))).is_some() = False { refl }
 
 // Only a live, true, full-width equality establishes a constant.
 fn limit_test(width: Nat) → Known {
@@ -676,13 +676,16 @@ theorem other_bit(): const_of(limit_test(64).when(7, True).facts, 0) = None { re
 theorem narrow_test(): const_of(limit_test(32).when(9, True).facts, 0) = None { refl }
 theorem literal_clobbered(): const_of(limit_test(64).after(Compute(Const(64, 8, 42))).when(9, True).facts, 0) = None { refl }
 theorem through_copy(): limit_test(64).when(9, True).header([word_id(0)], [word_id(2)],
-    Seq(Leaf([Compute(Move(64, 3, 2))]), Again([word_id(3)]))) = Known([Const(64, 2, 256)], None) { refl }
+    Seq(Leaf([Compute(Move(64, 3, 2))]), Again([word_id(3)]))).facts = [Const(64, 2, 256)] { refl }
+
+theorem through_copy_rel(): limit_test(64).when(9, True).header([word_id(0)], [word_id(2)],
+    Seq(Leaf([Compute(Move(64, 3, 2))]), Again([word_id(3)]))).rels = [ScaleLe(0, 2, 1, 2), AtMost(2, 256)] { refl }
 
 // A literal known by induction need not be materialized again at a
 // back edge. Keep a coalescible copy only if replay can read its source.
 fn copy_edit(next: List<Typed>, live: Live) → Edit {
     let end = bytes_level::Again(next);
-    choose_edit(Compute(Move(64, 2, 0)), table(), Tables::of([], []), live, Known([Const(64, 0, 17)], None),
+    choose_edit(Compute(Move(64, 2, 0)), table(), Tables::of([], []), live, Known([Const(64, 0, 17)], None, [], []),
         λ src out => end.feeds_back([word_id(0), word_id(1)], src, out))
 }
 
@@ -690,3 +693,224 @@ theorem copy_back_kept(): copy_edit([word_id(2), word_id(1)], sum_live()) = Edit
 theorem copy_other_slot_folded(): copy_edit([word_id(0), word_id(2)], sum_live()) = Edit::Fold { refl }
 theorem copy_without_source_folded(): copy_edit([word_id(2), word_id(1)], Live::indexed([View(64, 2)])) = Edit::Fold { refl }
 theorem copy_dead_dropped(): copy_edit([word_id(0), word_id(1)], Live::indexed([View(64, 0)])) = Edit::Drop { refl }
+
+// ---------------------------------------------------------------------------
+// General inductive loop-header relations, short-circuit guards, and scaled bounds
+
+// Short-circuit `||` guard: `bad = if cap == 0 { 1 } else { Resize(1, 64, cap < x) }`.
+// Taking `bad != 1` discharges BOTH `cap > 0` and `x <= cap` out of the join.
+fn short_circuit_guard(flip: Bool) → Program {
+    let entry = Leaf([Compute(Const(64, 2, 0)), Compute(Equal(64, 3, 1, 2))]);
+    let or_join = Branch(3,
+        Leaf([Compute(Const(64, 4, 1))]),
+        Leaf([Compute(UnsignedLessThan(64, 5, 1, 0)), Compute(Resize(1, 64, 4, 5))]));
+    let test_flag = Leaf([Compute(Const(64, 6, 1)), Compute(Equal(64, 7, 4, 6))]);
+    let check_sub = Seq(
+        Leaf([Compute(Sub(64, 8, 1, 6)), Compute(UnsignedLessThan(64, 9, 8, 1))]),
+        Branch(9, Leaf([Compute(Const(64, 10, 1))]), Leaf([Compute(Const(64, 10, 0))])));
+    let use_guard = match flip {
+        False => Branch(7, Leaf([Compute(Const(64, 10, 0))]), check_sub),
+        True => Branch(7, check_sub, Leaf([Compute(Const(64, 10, 0))])),
+    };
+    Program([Routine([word_id(0), word_id(1)], Seq(entry, Seq(or_join, Seq(test_flag, use_guard))), [word_id(10)])])
+}
+
+theorem guard_short_circuit_pruned(): branches(body_of(optimized([], short_circuit_guard(False)))) = 2 { refl }
+theorem guard_short_circuit_control_kept(): branches(body_of(optimized([], short_circuit_guard(True)))) = 3 { refl }
+theorem guard_short_circuit_refused(): replay(table(), short_circuit_guard(True), plan_of(short_circuit_guard(False))) = None { refl }
+
+// Bitmask wrap: `idx = (idx + 1) & mask` where `mask = cap - 1` and `cap > 0`.
+// Proves `idx < cap` inductively across the back-edge and prunes the loop-body bounds check.
+fn bitmask_wrap_loop(guarded: Bool) → Program {
+    let init = Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 0, 2)), Compute(Const(64, 4, 0))]);
+    let check = Seq(
+        Leaf([Compute(UnsignedLessThan(64, 13, 12, 10))]),
+        Branch(13, Leaf([Compute(Move(64, 19, 12))]), Leaf([Compute(Const(64, 19, 99))])));
+    let step_body = Seq(check,
+        Seq(
+            Leaf([Compute(Const(64, 14, 1)), Compute(Add(64, 15, 12, 14)), Compute(BitAnd(64, 16, 15, 11)),
+                Compute(Const(64, 17, 0)), Compute(Equal(64, 18, 16, 17))]),
+            Branch(18, Leave([word_id(19)]), Again([word_id(10), word_id(11), word_id(16)]))));
+    let the_loop = bytes_level::Loop([word_id(0), word_id(3), word_id(4)], [word_id(10), word_id(11), word_id(12)], step_body, [word_id(20)]);
+    let body = match guarded {
+        True => Seq(
+            Leaf([Compute(Const(64, 1, 0)), Compute(Equal(64, 5, 0, 1))]),
+            Branch(5, Leaf([Compute(Const(64, 20, 0))]), Seq(init, the_loop))),
+        False => Seq(init, the_loop),
+    };
+    Program([Routine([word_id(0)], body, [word_id(20)])])
+}
+
+theorem bitmask_wrap_pruned(): branches(body_of(optimized([], bitmask_wrap_loop(True)))) = 2 { refl }
+theorem bitmask_wrap_runs(): answer_word(run(optimized([], bitmask_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(4))], heap0(), io0()), 0) = Some(3) { refl }
+theorem bitmask_wrap_unguarded_kept(): branches(body_of(optimized([], bitmask_wrap_loop(False)))) = 2 { refl }
+
+// Conditional wrap: `if idx + 1 == cap { Again(cap, 0, fuel - 1) } else { Again(cap, idx + 1, fuel - 1) }`.
+// Both `Again` arms preserve `idx < cap` (using `cap > 0` on the wrap arm and `idx < cap && idx + 1 != cap` on the step arm).
+fn cond_wrap_loop(guarded: Bool) → Program {
+    let check = Seq(
+        Leaf([Compute(UnsignedLessThan(64, 16, 11, 10))]),
+        Branch(16, Leaf([Compute(Move(64, 22, 11))]), Leaf([Compute(Const(64, 22, 99))])));
+    let loop_body = Seq(
+        Leaf([Compute(Const(64, 14, 0)), Compute(Equal(64, 15, 12, 14))]),
+        Branch(15,
+            Leave([word_id(11)]),
+            Seq(check,
+                Seq(
+                    Leaf([Compute(Const(64, 17, 1)), Compute(Add(64, 18, 11, 17)), Compute(Sub(64, 19, 12, 17)),
+                        Compute(Equal(64, 20, 18, 10))]),
+                    Branch(20,
+                        Again([word_id(10), word_id(14), word_id(19)]),
+                        Again([word_id(10), word_id(18), word_id(19)]))))));
+    let init = Leaf([Compute(Const(64, 2, 0)), Compute(Const(64, 3, 5))]);
+    let the_loop = bytes_level::Loop([word_id(0), word_id(2), word_id(3)], [word_id(10), word_id(11), word_id(12)], loop_body, [word_id(21)]);
+    let body = match guarded {
+        True => Seq(
+            Leaf([Compute(Const(64, 1, 0)), Compute(Equal(64, 4, 0, 1))]),
+            Branch(4, Leaf([Compute(Const(64, 21, 0))]), Seq(init, the_loop))),
+        False => Seq(init, the_loop),
+    };
+    Program([Routine([word_id(0)], body, [word_id(21)])])
+}
+
+theorem cond_wrap_pruned(): branches(body_of(optimized([], cond_wrap_loop(True)))) = 3 { refl }
+theorem cond_wrap_runs(): answer_word(run(optimized([], cond_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(3))], heap0(), io0()), 0) = Some(2) { refl }
+theorem cond_wrap_unguarded_kept(): branches(body_of(optimized([], cond_wrap_loop(False)))) = 3 { refl }
+
+// Monotone step up (`while i != bound` with `i := i + 1`): proves `i <= bound` inductively,
+// upgrades `i != bound` to `i < bound`, and prunes the inner bounds check.
+fn monotone_up_loop() → Program {
+    let check = Seq(
+        Leaf([Compute(UnsignedLessThan(64, 13, 10, 11))]),
+        Branch(13, Leaf([Compute(Move(64, 17, 10))]), Leaf([Compute(Const(64, 17, 99))])));
+    let loop_body = Seq(
+        Leaf([Compute(Equal(64, 12, 10, 11))]),
+        Branch(12,
+            Leave([word_id(10)]),
+            Seq(check,
+                Seq(Leaf([Compute(Const(64, 14, 1)), Compute(Add(64, 15, 10, 14))]), Again([word_id(15), word_id(11)])))));
+    Program([Routine([word_id(0)], Seq(Leaf([Compute(Const(64, 1, 0))]),
+        bytes_level::Loop([word_id(1), word_id(0)], [word_id(10), word_id(11)], loop_body, [word_id(16)])), [word_id(16)])])
+}
+
+theorem monotone_up_pruned(): branches(body_of(optimized([], monotone_up_loop()))) = 1 { refl }
+theorem monotone_up_runs(): answer_word(run(optimized([], monotone_up_loop()), everywhere(), 16, 0, [Word(BitVec::ofNat(4))], heap0(), io0()), 0) = Some(4) { refl }
+
+// Monotone step down (`while 0 < fuel` with `fuel := fuel - 1` from `bound`):
+// proves `fuel <= bound` inductively and `fuel - 1 < bound` inside the loop body.
+fn monotone_down_loop(guarded: Bool) → Program {
+    let inner = Seq(
+        Leaf([Compute(Const(64, 14, 1)), Compute(Sub(64, 15, 10, 14)), Compute(UnsignedLessThan(64, 16, 15, 11))]),
+        Seq(
+            Branch(16, Leaf([Compute(Move(64, 18, 15))]), Leaf([Compute(Const(64, 18, 99))])),
+            Again([word_id(15), word_id(11)])));
+    let loop_body = match guarded {
+        True => Seq(
+            Leaf([Compute(Const(64, 12, 0)), Compute(UnsignedLessThan(64, 13, 12, 10))]),
+            Branch(13, inner, Leave([word_id(10)]))),
+        False => Seq(
+            Leaf([Compute(Const(64, 12, 99)), Compute(Equal(64, 13, 10, 12))]),
+            Branch(13, Leave([word_id(10)]), inner)),
+    };
+    Program([Routine([word_id(0)], bytes_level::Loop([word_id(0), word_id(0)], [word_id(10), word_id(11)], loop_body, [word_id(17)]), [word_id(17)])])
+}
+
+theorem monotone_down_pruned(): branches(body_of(optimized([], monotone_down_loop(True)))) = 1 { refl }
+theorem monotone_down_runs(): answer_word(run(optimized([], monotone_down_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(4))], heap0(), io0()), 0) = Some(0) { refl }
+theorem monotone_down_unguarded_kept(): branches(body_of(optimized([], monotone_down_loop(False)))) = 2 { refl }
+theorem monotone_down_unguarded_refused(): replay(table(), monotone_down_loop(False), plan_of(monotone_down_loop(True))) = None { refl }
+
+// Scaled / affine invariant carried from loop entry: `cap <= kv_len >> 1` (i.e. `2 * cap <= kv_len`)
+// plus inductive `idx < cap` eliminates BOTH `(idx << 1) < kv_len` AND `((idx << 1) + 1) < kv_len`.
+fn scaled_pair_entry(guarded: Bool) → Known {
+    let k0 = Known::none().through([Compute(Const(64, 2, 0)), Compute(Equal(64, 3, 0, 2))]).when(3, False);
+    let k1 = match guarded {
+        True => k0.through([Compute(LogicalShiftRight(64, 4, 1, 1)), Compute(UnsignedLessThan(64, 5, 4, 0))]).when(5, False),
+        False => k0,
+    };
+    k1.through([Compute(Const(64, 6, 1)), Compute(Sub(64, 7, 0, 6)), Compute(Const(64, 8, 0))])
+}
+
+fn scaled_pair_body() → Body {
+    let check1 = Seq(
+        Leaf([Compute(ShiftLeft(64, 20, 13, 1)), Compute(UnsignedLessThan(64, 21, 20, 11))]),
+        Branch(21, Leaf([Compute(Move(64, 30, 20))]), Leaf([Compute(Const(64, 30, 99))])));
+    let check2 = Seq(
+        Leaf([Compute(Const(64, 22, 1)), Compute(Add(64, 23, 20, 22)), Compute(UnsignedLessThan(64, 24, 23, 11))]),
+        Branch(24, Leaf([Compute(Move(64, 31, 23))]), Leaf([Compute(Const(64, 31, 99))])));
+    Seq(check1, Seq(check2,
+        Seq(
+            Leaf([Compute(Add(64, 25, 13, 22)), Compute(BitAnd(64, 26, 25, 12)),
+                Compute(Const(64, 27, 0)), Compute(Equal(64, 28, 26, 27))]),
+            Branch(28, Leave([word_id(31)]), Again([word_id(10), word_id(11), word_id(12), word_id(26)])))))
+}
+
+fn scaled_pair_header_rels() → List<Rel> { [ScaleLe(0, 10, 1, 10), ScaleLe(2, 10, 0, 11), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)] }
+fn scaled_pair_leaves() → List<List<Edit>> { [[Keep, Keep], [Prune], [Keep], [Keep, Keep, Keep], [Prune], [Keep], [Keep, Keep, Keep, Keep]] }
+
+theorem scaled_pair_header():
+    scaled_pair_entry(True).header([word_id(0), word_id(1), word_id(7), word_id(8)], [word_id(10), word_id(11), word_id(12), word_id(13)], scaled_pair_body()).rels =
+        scaled_pair_header_rels() { refl }
+theorem scaled_pair_search_prunes():
+    scaled_pair_body().planned([], Tables::of([], []), All, Known([], None, [], scaled_pair_header_rels()), True, λ _ _ => False).leaves =
+        scaled_pair_leaves() { refl }
+theorem scaled_pair_both_pruned():
+    replay_body([], All, Known([], None, [], scaled_pair_header_rels()), scaled_pair_body(), scaled_pair_leaves()).map(λ s => branches(s.body)) =
+        Some(1) { refl }
+theorem scaled_pair_unguarded_header_no_scale():
+    scaled_pair_entry(False).header([word_id(0), word_id(1), word_id(7), word_id(8)], [word_id(10), word_id(11), word_id(12), word_id(13)], scaled_pair_body()).rels =
+        [ScaleLe(0, 10, 1, 10), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)] { refl }
+theorem scaled_pair_unguarded_refused():
+    replay_body([], All, Known([], None, [], [ScaleLe(0, 10, 1, 10), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)]), scaled_pair_body(), scaled_pair_leaves()).is_some() =
+        False { refl }
+
+// Swiss group-pair scaled invariant: `ng <= kv_len >> 4` (i.e. `16 * ng <= kv_len`),
+// `g < ng`, and `lane = m & 7` (`AtMost(lane, 7)`) eliminates BOTH
+// `(((g << 3) + lane) << 1) < kv_len` AND `((((g << 3) + lane) << 1) + 1) < kv_len`.
+fn scaled_swiss_entry(guarded: Bool) → Known {
+    let k0 = Known::none().through([Compute(Const(64, 3, 0)), Compute(Equal(64, 4, 0, 3))]).when(4, False);
+    let k1 = match guarded {
+        True => k0.through([Compute(LogicalShiftRight(64, 5, 1, 4)), Compute(UnsignedLessThan(64, 9, 5, 0))]).when(9, False),
+        False => k0,
+    };
+    k1.through([Compute(Const(64, 6, 1)), Compute(Sub(64, 7, 0, 6)), Compute(Const(64, 8, 0))])
+}
+
+fn scaled_swiss_body() → Body {
+    let check1 = Seq(
+        Leaf([
+            Compute(Const(64, 20, 7)), Compute(BitAnd(64, 21, 14, 20)),
+            Compute(ShiftLeft(64, 22, 13, 3)), Compute(Add(64, 23, 22, 21)),
+            Compute(ShiftLeft(64, 24, 23, 1)), Compute(UnsignedLessThan(64, 25, 24, 11)),
+        ]),
+        Branch(25, Leaf([Compute(Move(64, 34, 24))]), Leaf([Compute(Const(64, 34, 99))])));
+    let check2 = Seq(
+        Leaf([Compute(Const(64, 26, 1)), Compute(Add(64, 27, 24, 26)), Compute(UnsignedLessThan(64, 28, 27, 11))]),
+        Branch(28, Leaf([Compute(Move(64, 35, 27))]), Leaf([Compute(Const(64, 35, 99))])));
+    Seq(check1, Seq(check2,
+        Seq(
+            Leaf([Compute(Add(64, 29, 13, 26)), Compute(BitAnd(64, 30, 29, 12)),
+                Compute(Const(64, 31, 0)), Compute(Equal(64, 32, 30, 31))]),
+            Branch(32, Leave([word_id(35)]), Again([word_id(10), word_id(11), word_id(12), word_id(30), word_id(14)])))))
+}
+
+fn scaled_swiss_header_rels() → List<Rel> { [ScaleLe(0, 10, 1, 10), ScaleLe(16, 10, 0, 11), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)] }
+fn scaled_swiss_leaves() → List<List<Edit>> { [[Keep, Keep, Keep, Keep, Keep, Keep], [Prune], [Keep], [Keep, Keep, Keep], [Prune], [Keep], [Keep, Keep, Keep, Keep]] }
+
+theorem scaled_swiss_header():
+    scaled_swiss_entry(True).header([word_id(0), word_id(1), word_id(7), word_id(8), word_id(2)],
+        [word_id(10), word_id(11), word_id(12), word_id(13), word_id(14)], scaled_swiss_body()).rels =
+        scaled_swiss_header_rels() { refl }
+theorem scaled_swiss_search_prunes():
+    scaled_swiss_body().planned([], Tables::of([], []), All, Known([], None, [], scaled_swiss_header_rels()), True, λ _ _ => False).leaves =
+        scaled_swiss_leaves() { refl }
+theorem scaled_swiss_both_pruned():
+    replay_body([], All, Known([], None, [], scaled_swiss_header_rels()), scaled_swiss_body(), scaled_swiss_leaves()).map(λ s => branches(s.body)) =
+        Some(1) { refl }
+theorem scaled_swiss_unguarded_header_no_scale():
+    scaled_swiss_entry(False).header([word_id(0), word_id(1), word_id(7), word_id(8), word_id(2)],
+        [word_id(10), word_id(11), word_id(12), word_id(13), word_id(14)], scaled_swiss_body()).rels =
+        [ScaleLe(0, 10, 1, 10), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)] { refl }
+theorem scaled_swiss_unguarded_refused():
+    replay_body([], All, Known([], None, [], [ScaleLe(0, 10, 1, 10), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)]), scaled_swiss_body(), scaled_swiss_leaves()).is_some() =
+        False { refl }
