@@ -1,0 +1,250 @@
+// The shared-backend scanner rows in the unoptimized translation.
+// Calls to scalar helpers need only their arities and checked totality.
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir_complete;
+import bytes_level_unlent;
+import bytes_level_writer;
+import bytes_level_counted;
+import bytes_level_scalar_call;
+import bytes_level_from_function_ir_export;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn scan_call(f: Nat, args: List<Typed>, dst: Nat) → Body {
+    Seq(Body::Call(f, args, [word_id(dst)]), Leaf([Compute(Move(64, dst + 1, dst))]))
+}
+
+fn scan_args(n: Nat) → List<Typed> { [ref_id(n), word_id(n + 1), word_id(n + 2), word_id(n + 3)] }
+
+fn scan_guard() → Body {
+    Seq(Leaf([Compute(UnsignedLessThan(64, 4, 3, 1))]), Branch(4, byte_fetch(0, 3, 12, 5), Leaf([Compute(Const(8, 6, 0))])))
+}
+
+fn scanner_at() → Routine {
+    Routine(scan_args(0), Seq(scan_guard(), Seq(Leaf([Compute(Resize(8, 64, 7, 6))]),
+        scan_call(28, [word_id(2), word_id(7)], 8))), [word_id(9)])
+}
+
+fn scan_words(n: Nat) → List<Typed> { [word_id(n), word_id(n + 1), word_id(n + 2)] }
+
+fn scan_more(n: Nat) → Body {
+    Seq(scan_call(29, scan_args(n), n + 21),
+        Seq(Leaf([Compute(Const(64, n + 23, 1))]), Seq(Leaf([Compute(Add(64, n + 24, n + 3, n + 23))]),
+            Seq(scan_call(32, scan_words(n + 2), n + 25),
+                Leaf([Compute(Move(64, n + 6, n + 22)), Compute(Move(64, n + 7, n + 24)),
+                    Compute(Move(64, n + 8, n + 26)), Compute(Const(64, n + 9, 0))])))))
+}
+
+fn scan_stop(n: Nat) → Body {
+    Seq(scan_call(35, scan_words(n + 2), n + 27),
+        Leaf([Compute(Move(64, n + 6, n + 28)), Compute(Move(64, n + 7, n + 6)),
+            Compute(Move(64, n + 8, n + 6)), Compute(Const(64, n + 9, 1))]))
+}
+
+fn scan_test(n: Nat) → Body {
+    Seq(Leaf([Compute(UnsignedLessThan(64, n + 10, n + 3, n + 1))]),
+        Seq(Leaf([Compute(Const(64, n + 11, 255))]), Seq(Leaf([Compute(BitAnd(64, n + 12, n + 2, n + 11))]),
+            Seq(Leaf([Compute(Const(64, n + 13, 2))]), Seq(Leaf([Compute(Equal(64, n + 14, n + 12, n + 13))]),
+                Seq(Leaf([Compute(Const(64, n + 15, 0))]), Seq(Leaf([Compute(Equal(64, n + 16, n + 2, n + 15))]),
+                    Seq(Leaf([Compute(BitOr(1, n + 17, n + 14, n + 16))]),
+                        Seq(Leaf([Compute(Const(1, n + 18, 1)), Compute(BitXor(1, n + 19, n + 17, n + 18))]),
+                            Seq(Leaf([Compute(BitAnd(1, n + 20, n + 10, n + 19))]), Branch(n + 20, scan_more(n), scan_stop(n))))))))))))
+}
+
+fn scan_tag() → Body { Leaf([Compute(Const(64, 115, 1)), Compute(Equal(64, 116, 95, 115))]) }
+
+fn scan_pass() → CountedPass {
+    CountedPass(scan_args(86) ++ [word_id(90), word_id(91)], Seq(scan_test(86), scan_tag()),
+        91, 116, 69, [ref_id(86), word_id(87)] ++ scan_words(92))
+}
+
+fn scan_tail() → Body { Seq(scan_test(37), Leaf([Compute(Move(64, 66, 43))])) }
+
+fn scan_final() → Body { Leaf([Compute(Move(64, 66, 39))]) }
+
+fn scanner_worker() → Routine {
+    let args = scan_args(0) ++ [word_id(4)];
+    let loop_body = bytes_level::Loop(args ++ [word_id(5)], scan_pass().params, scan_pass().pass(), scan_args(37) ++ [word_id(41), word_id(78)]);
+    let tag = Leaf([Compute(Const(64, 79, 1)), Compute(Equal(64, 42, 78, 79))]);
+    Routine(args, Seq(Leaf([Compute(Const(64, 5, 18446744073709551615))]),
+        Seq(Seq(loop_body, tag), Branch(42, scan_tail(), scan_final()))), [word_id(66)])
+}
+
+fn scanner_root() → Routine {
+    Routine(scan_args(0), Seq(scan_call(37, [word_id(3)], 4), Seq(Leaf([Compute(Const(64, 6, 1))]),
+        Seq(scan_call(33, [word_id(6), word_id(2)], 7),
+            scan_call(36, [ref_id(0), word_id(1), word_id(5), word_id(2), word_id(8)], 9)))), [word_id(10)])
+}
+
+fn scanner_entries(p: Program, counts: List<Nat>) → Bool {
+    unlent_entry(p, counts, 28, 2) && (unlent_entry(p, counts, 32, 3) && (unlent_entry(p, counts, 35, 3) &&
+        (unlent_entry(p, counts, 37, 1) && unlent_entry(p, counts, 33, 2))))
+}
+
+record ScanRows { helpers: Bool, at: Option<Routine>, worker: Option<Routine>, root: Option<Routine> }
+
+fn scan_rows(p: Program, counts: List<Nat>) → ScanRows {
+    ScanRows(scanner_entries(p, counts), p.routines.nth(29), p.routines.nth(36), p.routines.nth(38))
+}
+
+fn expected_scan_rows() → ScanRows { ScanRows(True, Some(scanner_at()), Some(scanner_worker()), Some(scanner_root())) }
+
+fn scanner_args(v: ByteView, x, i: u64) → List<Value> { [Ref(v.base), Word(v.size), Word(x), Word(i)] }
+
+fn scan_state(v: ByteView, x, i, y: u64) → List<Value> { scanner_args(v, x, i) ++ [Word(y)] }
+
+fn scan_read(f: Nat, calls: Calls(), v: ByteView, h: Heap, io: Io) → Type {
+    (x, i: u64) → OneWord(calls(f, scanner_args(v, x, i), h, io), h, io)
+}
+
+fn scan_return(l: Locals, dst: Nat, w: u64) → Locals {
+    l.set_word(dst, word_value(w)).executed(Move(64, dst + 1, dst))
+}
+
+theorem scan_call_done(blocks: Blocks, calls: Calls(), fuel, f: Nat, ids: List<Typed>, dst: Nat,
+    l: Locals, h: Heap, io: Io, xs: List<Value>, w: u64, args: read_values(ids, l) = Some(xs),
+    ran: calls(f, xs, h, io) = Done(Answer([Word(w)], h, io))):
+    scan_call(f, ids, dst).run(blocks, calls, fuel, Config(l, h, io)) =
+        Done(Config(scan_return(l, dst, w), h, io))
+{
+    let step = word_call_done(blocks, calls, fuel, f, ids, dst, l, h, io, xs, w, h, args, ran);
+    seq_forward(Body::Call(f, ids, [word_id(dst)]), Leaf([Compute(Move(64, dst + 1, dst))]),
+        blocks, calls, fuel, Config(l, h, io), Config(l.set_word(dst, word_value(w)), h, io), step)
+}
+
+fn scan_start(v: ByteView, x, i: u64) → Locals {
+    pass_locals(scan_args(0), scanner_args(v, x, i)).unwrap_or(Locals::empty())
+}
+
+theorem scan_guard_done(blocks: Blocks, calls: Calls(), fuel: Nat, v: ByteView, now: Buffers(), io: Io,
+    fits: v.Fits(now), x, i: u64):
+    Exists<Locals>(λ l => scan_guard().run(blocks, calls, fuel, Config(scan_start(v, x, i), Heap::of(now), io)) =
+        Done(Config(l, Heap::of(now), io)))
+{
+    let l = scan_start(v, x, i).executed(UnsignedLessThan(64, 4, 3, 1));
+    let br = branch_forward(4, byte_fetch(0, 3, 12, 5), Leaf([Compute(Const(8, 6, 0))]), blocks, calls, fuel,
+        Config(l, Heap::of(now), io), i.unsigned_lt_bit(v.size), refl);
+    match test: i.unsigned_lt_bit(v.size) {
+        False => Exists(l.executed(Const(8, 6, 0)), rewrite(test, in := br)),
+        True => Exists(byte_locals(l, now, 12, 5, v.address(i)), trans(rewrite(test, in := br),
+            fetch_done(blocks, calls, fuel, now, io, l, 0, 3, 12, 5, v, i, refl, refl, v.inside(now, i, fits, test)))),
+    }
+}
+
+theorem scanner_at_done(p: Program, blocks: Blocks, fuel: Nat, row: p.routines.nth(29) = Some(scanner_at()),
+    step: OneCall(program_calls(p.routines, blocks, fuel), 28, 2), v: ByteView, now: Buffers(), io: Io, fits: v.Fits(now)):
+    scan_read(29, program_calls(p.routines, blocks, fuel + 1), v, Heap::of(now), io)
+{
+    let calls = program_calls(p.routines, blocks, fuel);
+    let h = Heap::of(now);
+    λ x i => {
+        let begin = selected_call(p, blocks, fuel, 29, scanner_at(), row, scanner_args(v, x, i), h, io);
+        let guard = scan_guard_done(blocks, calls, fuel, v, now, io, fits, x, i);
+        let mid = guard.witness.executed(Resize(8, 64, 7, 6));
+        let ws: List<u64> = [mid.word(2), mid.word(7)];
+        let ran = step(ws, refl, h, io);
+        let ids: List<Typed> = [word_id(2), word_id(7)];
+        let call = scan_call_done(blocks, calls, fuel, 28, ids, 8, mid, h, io, word_args(ws), ran.witness, refl, ran.proof);
+        let body = seq_forward(scan_guard(), Seq(Leaf([Compute(Resize(8, 64, 7, 6))]), scan_call(28, ids, 8)),
+            blocks, calls, fuel, Config(scan_start(v, x, i), h, io), Config(guard.witness, h, io), guard.proof);
+        let finish = λ (r: Ran<Config>) => replied([word_id(9)], r);
+        Exists(scan_return(mid, 8, ran.witness).word(9), trans(begin, cong_fn(finish, trans(body, call))))
+    }
+}
+
+fn scan_tested(n: Nat, l: Locals) → Locals {
+    l.executed(UnsignedLessThan(64, n + 10, n + 3, n + 1))
+        .executed(Const(64, n + 11, 255)).executed(BitAnd(64, n + 12, n + 2, n + 11))
+        .executed(Const(64, n + 13, 2)).executed(Equal(64, n + 14, n + 12, n + 13))
+        .executed(Const(64, n + 15, 0)).executed(Equal(64, n + 16, n + 2, n + 15))
+        .executed(BitOr(1, n + 17, n + 14, n + 16))
+        .executed(Const(1, n + 18, 1)).executed(BitXor(1, n + 19, n + 17, n + 18))
+        .executed(BitAnd(1, n + 20, n + 10, n + 19))
+}
+
+fn scan_increment(n: Nat, l: Locals, w: u64) → Locals {
+    scan_return(l, n + 21, w).executed(Const(64, n + 23, 1)).executed(Add(64, n + 24, n + 3, n + 23))
+}
+
+fn scan_advanced(n: Nat, l: Locals, w, last: u64) → Locals {
+    scan_return(scan_increment(n, l, w), n + 25, last)
+        .executed(Move(64, n + 6, n + 22)).executed(Move(64, n + 7, n + 24))
+        .executed(Move(64, n + 8, n + 26)).executed(Const(64, n + 9, 0))
+}
+
+fn scan_stopped(n: Nat, l: Locals, w: u64) → Locals {
+    scan_return(l, n + 27, w).executed(Move(64, n + 6, n + 28)).executed(Move(64, n + 7, n + 6))
+        .executed(Move(64, n + 8, n + 6)).executed(Const(64, n + 9, 1))
+}
+
+fn scanner_words(l: Locals, n: Nat) → List<u64> { [l.word(n), l.word(n + 1), l.word(n + 2)] }
+
+record ScanCalls(calls: Calls(), v: ByteView, h: Heap, io: Io) {
+    read: scan_read(29, calls, v, h, io),
+    accept: OneCall(calls, 32, 3),
+    end: OneCall(calls, 35, 3),
+}
+
+theorem scan_more_done(blocks: Blocks, calls: Calls(), fuel, n: Nat, l: Locals, v: ByteView, h: Heap, io: Io,
+    ready: ScanCalls(calls, v, h, io), x, i: u64,
+    args: read_values(scan_args(n), l) = Some(scanner_args(v, x, i))):
+    Exists<u64>(λ w => Exists<u64>(λ last => scan_more(n).run(blocks, calls, fuel, Config(l, h, io)) =
+        Done(Config(scan_advanced(n, l, w, last), h, io))))
+{
+    let read = ready.read(x, i);
+    let w = read.witness;
+    let mid = scan_increment(n, l, w);
+    let ws = scanner_words(mid, n + 2);
+    let called = ready.accept(ws, refl, h, io);
+    let old = scan_call_done(blocks, calls, fuel, 29, scan_args(n), n + 21, l, h, io, scanner_args(v, x, i), w, args, read.proof);
+    let next = scan_call_done(blocks, calls, fuel, 32, scan_words(n + 2), n + 25, mid, h, io, word_args(ws), called.witness, refl, called.proof);
+    let finish = Leaf([Compute(Move(64, n + 6, n + 22)), Compute(Move(64, n + 7, n + 24)),
+        Compute(Move(64, n + 8, n + 26)), Compute(Const(64, n + 9, 0))]);
+    let save = scan_call(32, scan_words(n + 2), n + 25);
+    let rest = Seq(Leaf([Compute(Const(64, n + 23, 1))]), Seq(Leaf([Compute(Add(64, n + 24, n + 3, n + 23))]), Seq(save, finish)));
+    let begin = seq_forward(scan_call(29, scan_args(n), n + 21), rest, blocks, calls, fuel, Config(l, h, io),
+        Config(scan_return(l, n + 21, w), h, io), old);
+    let end = seq_forward(save, finish, blocks, calls, fuel, Config(mid, h, io), Config(scan_return(mid, n + 25, called.witness), h, io), next);
+    Exists(w, Exists(called.witness, trans(begin, end)))
+}
+
+theorem scan_test_done(blocks: Blocks, calls: Calls(), fuel, n: Nat, start: Locals, v: ByteView, h: Heap, io: Io,
+    ready: ScanCalls(calls, v, h, io), x, i: u64,
+    args: read_values(scan_args(n), scan_tested(n, start)) = Some(scanner_args(v, x, i)), post: Locals → Type,
+    advance: (w, last: u64) → post(scan_advanced(n, scan_tested(n, start), w, last)),
+    stop: (w: u64) → post(scan_stopped(n, scan_tested(n, start), w))):
+    Exists<Locals>(λ m => (scan_test(n).run(blocks, calls, fuel, Config(start, h, io)) = Done(Config(m, h, io))) ∧ post(m))
+{
+    let l = scan_tested(n, start);
+    let c = Config(l, h, io);
+    match next: l.words(1, n + 20).head_bit() {
+        True => {
+            let branch = branch_forward(n + 20, scan_more(n), scan_stop(n), blocks, calls, fuel, c, True, next);
+            let ran = scan_more_done(blocks, calls, fuel, n, l, v, h, io, ready, x, i, args);
+            let out = scan_advanced(n, l, ran.witness, ran.proof.witness);
+            Exists(out, ⟨trans(branch, ran.proof.proof), advance(ran.witness, ran.proof.witness)⟩)
+        },
+        False => {
+            let branch = branch_forward(n + 20, scan_more(n), scan_stop(n), blocks, calls, fuel, c, False, next);
+            let ws = scanner_words(l, n + 2);
+            let end = ready.end(ws, refl, h, io);
+            let call = scan_call_done(blocks, calls, fuel, 35, scan_words(n + 2), n + 27, l, h, io, word_args(ws), end.witness, refl, end.proof);
+            let finish = Leaf([Compute(Move(64, n + 6, n + 28)), Compute(Move(64, n + 7, n + 6)),
+                Compute(Move(64, n + 8, n + 6)), Compute(Const(64, n + 9, 1))]);
+            let last = seq_forward(scan_call(35, scan_words(n + 2), n + 27), finish, blocks, calls, fuel, c,
+                Config(scan_return(l, n + 27, end.witness), h, io), call);
+            Exists(scan_stopped(n, l, end.witness), ⟨trans(branch, last), stop(end.witness)⟩)
+        },
+    }
+}

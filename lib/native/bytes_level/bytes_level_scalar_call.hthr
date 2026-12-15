@@ -1,0 +1,71 @@
+// One result from a scalar subgraph of a program that can also include
+// borrowers. All scalar helpers preserve both memory and the world.
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir_export;
+import bytes_level_word_complete;
+import bytes_level_unlent;
+import function_ir_eval;
+import linux_world;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn OneWord(r: Ran<Answer>, h: Heap, io: Io) → Type {
+    Exists<u64>(λ w => r = Done(Answer([Word(w)], h, io)))
+}
+
+fn OneCall(calls: Calls(), f, arity: Nat) → Type {
+    (ws: List<u64>) → ws.len() = arity → (h: Heap) → (io: Io) → OneWord(calls(f, word_args(ws), h, io), h, io)
+}
+
+theorem single_word(ws: List<u64>, h: Heap, io: Io): ws.len() = 1 → OneWord(Done(Answer(word_args(ws), h, io)), h, io) {
+    match ws {
+        Nil => λ bad => absurd(bad),
+        Cons(w, tail) => match tail {
+            Nil => λ _ => Exists(w, refl),
+            Cons(_, _) => λ bad => absurd(bad),
+        },
+    }
+}
+
+theorem scalar_call(p: Program, counts: List<Nat>, dag: unlent_dag(p, counts) = True,
+    blocks: Blocks, n, f, arity: Nat, below: f < n, entry: unlent_entry(p, counts, f, arity) = True):
+    OneCall(program_calls(p.routines, blocks, n), f, arity)
+{
+    let parts = Bool::and_true_split(entry);
+    let found = dag_entry_found(p, f, arity, parts.right);
+    λ ws size h io => {
+        let answer = dag_calls(p.routines, scalar_rows(counts), dag, blocks, n, f, below, parts.left, found.witness,
+            found.proof.left, ws, trans(size, found.proof.right.left), h, io);
+        let one = single_word(answer.witness, h, io, trans(answer.proof.left, found.proof.right.right));
+        Exists(one.witness, trans(answer.proof.right, one.proof))
+    }
+}
+
+theorem selected_call(p: Program, blocks: Blocks, fuel, f: Nat, r: Routine, selected: p.routines.nth(f) = Some(r),
+    xs: List<Value>, h: Heap, io: Io):
+    program_calls(p.routines, blocks, fuel + 1, f, xs, h, io) = r.call(blocks, program_calls(p.routines, blocks, fuel), fuel, xs, h, io)
+{
+    cong_fn(λ (o: Option<Routine>) => match o {
+        None => Stuck(io),
+        Some(q) => q.call(blocks, program_calls(p.routines, blocks, fuel), fuel, xs, h, io),
+    }, selected)
+}
+
+theorem word_call_done(blocks: Blocks, calls: Calls(), fuel, f: Nat, ids: List<Typed>, dst: Nat,
+    l: Locals, h: Heap, io: Io, xs: List<Value>, w: u64, heap: Heap,
+    args: read_values(ids, l) = Some(xs), ran: calls(f, xs, h, io) = Done(Answer([Word(w)], heap, io))):
+    Body::Call(f, ids, [word_id(dst)]).run(blocks, calls, fuel, Config(l, h, io)) =
+        Done(Config(l.set_word(dst, word_value(w)), heap, io))
+{
+    let bind = λ (a: Answer) => Ran::of(bind_values([word_id(dst)], a.words, l), a.io).then(λ m => Done(Config(m, a.heap, a.io)));
+    let invoke = λ (vs: List<Value>) => calls(f, vs, h, io).then(bind);
+    trans(cong_fn(λ (o: Option<List<Value>>) => Ran::of(o, io).then(invoke), args),
+        cong_fn(λ (o: Ran<Answer>) => o.then(bind), ran))
+}

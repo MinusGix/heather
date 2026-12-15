@@ -1,3 +1,4 @@
+// native-completion: lexer_span_complete
 // Heather's scanner over a source it is lent: one token, found by compiled
 // code that reads the caller's bytes where they lie
 // (docs/native/native-library-exports-design.md §10, R3; issues/self-lexer-linked.md).
