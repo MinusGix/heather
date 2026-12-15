@@ -255,11 +255,11 @@ theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
             let inside = stack.wrote_in_widen(i, d + 16, { omega }, spans, spans, spans.within_self(), t.memory, v.memory,
                 h.right.right.left.left);
             let stores = stack.wrote_in_trans(d + 16, spans, s.memory, t.memory, v.memory, frame, inside);
-            let code = loan.resident(d + 16, { omega }, wide_back(size, plan), front.back, s.memory, v.memory, stores, front.resident);
+            let code = loan.resident(d + 16, { omega }, wide_back(size, plan.bytes()), front.back, s.memory, v.memory, stores, front.resident);
             let ptr = front.pointer;
             let slot = loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, d + 8, { omega }, { omega });
             let pointer = trans(trans(slot, ptr), cong_fn<u64, Option<u64>>(λ z => Some(z), dst));
-            let reload = stack.wide_unstack(v, i, plan, h.left.right.right, size, omega(wide_sizes(count, few).right),
+            let reload = stack.wide_unstack(v, i, plan.bytes(), h.left.right.right, size, omega(wide_sizes(count, few).right),
                 rewrite(h.left.left, code));
             let q = reload.witness;
             let g = reload.proof.right.left;

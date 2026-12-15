@@ -172,7 +172,7 @@ theorem several_public<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
 }
 
 theorem final_loan(): wide_top(262, 256, 0) = 4128 { refl }
-theorem first_long_jump(): wide_jump(wide_reserve(15), Compact(True)) = 44 { refl }
+theorem first_long_jump(): wide_jump(wide_reserve(15), Compact(True).bytes()) = 44 { refl }
 theorem overflow_refused(): sysv_wide_valid([], List::replicate(8, 257)) = False { refl }
 
 // With up to five words, no caller stack argument may be assumed to

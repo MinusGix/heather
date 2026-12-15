@@ -22,8 +22,8 @@ theorem down_source<M>(tys: Nat → Type, p: verdict::Prog(tys), ds, out: List<D
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks,
     at: PinnedEntry<M>(tys, p, down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks, ds, out)):
     PinnedGuardEntry<M>(tys, p, down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks,
-        ds, out, [SysvNarrow(0, 1)], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame())
+        ds, out, [SysvNarrow(0, 1)], [], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame())
 {
     pinned_guard_entry<M>(tys, p, down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks,
-        ds, out, [SysvNarrow(0, 1)], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame(), at, refl, refl, refl)
+        ds, out, [SysvNarrow(0, 1)], [], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame(), at, refl, refl, refl)
 }

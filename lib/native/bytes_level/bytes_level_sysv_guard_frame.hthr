@@ -1,0 +1,135 @@
+// Save RBP and reserve an even number of slots for stack arguments.
+// Compute the floor after copying so the budget always starts just
+// above the private return address, irrespective of the argument count.
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+import x86_64_sysv_guard;
+import function_ir_lower_calls;
+import bytes_level_sysv_copy;
+import bytes_level_sysv_many_frame;
+import bytes_level_sysv_aligned;
+
+fn guard_frame(widths: List<Nat>, budget: Nat) → List<u8> {
+    let size = wide_reserve(widths.len());
+    let copy = many_copy(widths, wide_slots(widths.len()) + 1, 0);
+    let setup = canonical_block_bytes(guard_floor(budget));
+    guard_head() ++ (canonical_block_bytes(frame_opening(size)) ++ (copy ++ (setup ++ wide_dispatch(size, guard_back()))))
+}
+
+fn sysv_guard(regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat) → List<u8> {
+    sysv_prefix(regs) ++ guard_frame(widths, budget)
+}
+
+record GuardTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, xs: List<SysvInput>) {
+    state: MachineState<M>,
+    back: u64,
+    steps: MachineSteps(fetch, data, stack.writes, s, state),
+    target: state.rip = next_rip(s.rip, guard_frame(many_widths(xs), i + 8).len()),
+    rsp: state.gprs.rsp = stack.at(i),
+    floor: state.gprs.rbp = stack.low,
+    resident: CodeResident(fetch, s.memory, wide_back(wide_reserve(many_widths(xs).len()), guard_back()), back),
+    kept: Kept(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), state.gprs),
+    wrote: stack.Wrote(wide_base(many_widths(xs).len(), i) + 16, s.memory, state.memory),
+    passed: stack.Passed(many_args([], s.gprs, xs), i, state),
+    saved: read_word(data, state.memory, stack.at(i)) = Some(back),
+    old: read_word(data, state.memory, stack.at(wide_base(many_widths(xs).len(), i) + 8)) = Some(s.gprs.rbp),
+}
+
+theorem Stack::guard_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, xs: List<SysvInput>, few: many_widths(xs).len() <= 256,
+    rsp: s.gprs.rsp = stack.at(wide_base(many_widths(xs).len(), i) + 16),
+    raw: stack.Passes(many_raw(xs), [], wide_base(many_widths(xs).len(), i) + 24, zero_gprs(), s.memory),
+    room: wide_base(many_widths(xs).len(), i) + 24 <= stack.size,
+    low: stack.at(i + 8).sub(BitVec::ofNat(i + 8)) = stack.low,
+    resident: CodeResident(fetch, s.memory, guard_frame(many_widths(xs), i + 8), s.rip)):
+    GuardTransfer<M>(fetch, data, stack, s, i, xs)
+{
+    let widths = many_widths(xs);
+    let count = widths.len();
+    let slots = wide_slots(count);
+    let size = 8 * slots;
+    let d = i + size;
+    let bound = wide_sizes(count, few);
+    let full: (d + 24 <= stack.size) = room;
+    let limit: (d + 16 <= stack.size) = omega;
+    let shift: (d + 8 = i + 8 + size) = omega;
+    let open = canonical_block_bytes(frame_opening(size));
+    let copy = many_copy(widths, slots + 1, 0);
+    let floor = guard_floor(i + 8);
+    let setup = canonical_block_bytes(floor);
+    let dispatch = wide_dispatch(size, guard_back());
+    let after = setup ++ dispatch;
+    let head = resident_split(fetch, s.memory, guard_head(), open ++ (copy ++ after), s.rip, resident);
+    let a = stack.guard_begun(s, d);
+    let begin = stack.guard_begin(s, d, head.left, rsp, limit);
+    let pair = resident_split(fetch, s.memory, open, copy ++ after, a.rip, head.right);
+    let start = stack.wide_open_steps(a, i + 8, size, omega(bound.right), rewrite(sym(shift), refl),
+        stack.keeps_code(s.memory, d + 8, limit, s.gprs.rbp, open, a.rip, pair.left));
+    let u = stack.wide_opened(a, i + 8, size);
+    let rest = resident_split(fetch, s.memory, copy, after, u.rip, pair.right);
+    let source: (i + 8 + 8 * (slots + 1 + 1 + 0) = d + 24) = omega;
+    let inputs = stack.passes_unchanged(d + 16, s.memory, u.memory,
+        stack.store_below(s.memory, d + 8, d + 16, limit, Nat::le_refl(d + 16), s.gprs.rbp),
+        many_raw(xs), [], d + 24, zero_gprs(), { omega }, raw);
+    let length: (count = xs.len()) = xs.len_map(λ item => item.width);
+    let body = stack.keeps_code(s.memory, d + 8, limit, s.gprs.rbp, copy, u.rip, rest.left);
+    let copies = stack.many_copies(u, i + 8, slots + 1, slots, omega(bound.right), { omega }, { omega }, refl, xs, 0,
+        omega(length, bound.left), rewrite(source, inputs), body);
+    let q = copies.state;
+    let parts = resident_split(fetch, s.memory, setup, dispatch, q.rip, rewrite(copies.target, rest.right));
+    let prior = stack.wrote_store(d + 16, s.memory, d + 8, Nat::le_refl(d + 16), s.gprs.rbp);
+    let frame = stack.wrote_trans(d + 16, s.memory, u.memory, q.memory, prior,
+        stack.wrote_deeper(i + 8 + size, d + 16, { omega }, u.memory, q.memory, copies.wrote));
+    let ready = stack.wrote_resident(d + 16, limit, setup, q.rip, s.memory, q.memory, frame, parts.left);
+    let gs = write_gpr(Rbp, stack.low, write_gpr(Rax, BitVec::ofNat(i + 8), q.gprs));
+    let v = sysv_advanced(q, floor, gs);
+    have sub: (q.gprs.rsp.sub(BitVec::ofNat(i + 8)) = stack.low) = rewrite(copies.gprs, low);
+    let set = sysv_advance(fetch, data, stack.writes, q, floor, gs, ready, refl,
+        cong_fn<u64, Gprs>(λ ptr => write_gpr(Rbp, ptr, write_gpr(Rax, BitVec::ofNat(i + 8), q.gprs)), sub));
+    let call = CallNear(wide_jump(size, guard_back())).bytes();
+    let branch = resident_split(fetch, s.memory, call, wide_back(size, guard_back()), v.rip, parts.right);
+    let loaded = stack.wrote_resident(d + 16, limit, call, v.rip, s.memory, v.memory, frame, branch.left);
+    let enough: (i + 8 <= stack.size) = omega;
+    let step = stack.wide_call_steps(v, i, size, guard_back(), trivial, rewrite(copies.gprs, refl), enough, loaded);
+    let t = stack.wide_called(v, i, size, guard_back());
+    let finish = machine_steps_trans(fetch, data, stack.writes, q, v, t, set, step);
+    let framed = machine_steps_trans(fetch, data, stack.writes, u, q, t, copies.steps, finish);
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, a, t, begin, machine_steps_trans(fetch, data, stack.writes, a, u, t, start, framed));
+    let landing = trans(sysv_rip_append(a.rip, open, copy ++ after), sysv_rip_append(s.rip, guard_head(), open ++ (copy ++ after)));
+    let tail = trans(sysv_rip_append(u.rip, copy, after), landing);
+    let pc = trans(sysv_rip_append(q.rip, setup, dispatch), trans(cong_fn<u64, u64>(λ at => next_rip(at, after.len()), copies.target), tail));
+    let back = next_rip(v.rip, 5);
+    let wrote = stack.wrote_then(d + 16, s.memory, q.memory, frame, i, { omega }, back);
+    let call_wrote = stack.wrote_then(i + 8 + size, u.memory, q.memory, copies.wrote, i, { omega }, back);
+    let held = stack.wrote_unchanged(i + 8 + size, { omega }, u.memory, t.memory, call_wrote, d + 8, { omega }, limit);
+    let old = trans(held, stack.stored(s.memory, d + 8, limit, s.gprs.rbp));
+    let moved = stack.passes_unchanged(i + 8, q.memory, t.memory,
+        stack.store_below(q.memory, i, i + 8, enough, Nat::le_refl(i + 8), back),
+        many_values(xs), [], i + 8, zero_gprs(), Nat::le_refl(i + 8), copies.held);
+    let last = stack.passes_nil_other(many_values(xs), i + 8, zero_gprs(), t.gprs, t.memory, moved);
+    let changed = λ (g: Gprs) => write_gpr(Rsp, stack.at(i), write_gpr(Rbp, stack.low, write_gpr(Rax, BitVec::ofNat(i + 8), g)));
+    let eq = cong_fn<Gprs, Gprs>(changed, copies.gprs);
+    have passed: stack.Passed(many_args([], s.gprs, xs), i, t) = {
+        have updated: (t.gprs = changed(write_gpr(Rax, q.gprs.rax, u.gprs))) = eq;
+        rewrite updated;
+        ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, rewrite(updated, in := last)⟩⟩⟩⟩⟩⟩
+    };
+    let kept = j(sym(copies.gprs), λ g _ => Kept(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), changed(g)),
+        ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩);
+    GuardTransfer(t, back, steps, pc, refl, refl, branch.right, kept, wrote, passed, stack.stored(q.memory, i, enough, back), old)
+}

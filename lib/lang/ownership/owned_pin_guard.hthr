@@ -12,6 +12,8 @@ import verdict;
 import bytes_memory;
 import bytes_level;
 import bytes_level_sysv_guard;
+import bytes_level_sysv_many_frame;
+import bytes_level_sysv_copy;
 import linux_world;
 import x86_64;
 import x86_64_data_read;
@@ -22,41 +24,50 @@ import x86_64_asm_runs;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import x86_64_sysv;
-import x86_64_sysv_guard;
+import bytes_level_sysv_guard_frame;
 import owned_pin_entry;
 import owned_pin_framed;
 
 fn PinnedGuardEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, budget: Nat, bytes: List<u8>) → Type {
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>) → Type {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (xs: List<SysvInput>) → many_widths(xs) = widths →
     (args: List<x86_64_call_contract::Value>) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
     next_rip(s.rip, bytes.len()) = site.origin →
     CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
-    s.gprs.rsp = stack.at(budget + 8) → budget + 16 <= top →
-    ArgsIn(lower_values(spans, args), argument_registers(), sysv_normalize(regs, s.gprs)) →
+    s.gprs.rsp = stack.at(guard_slot(budget, widths.len())) → guard_top(budget, widths.len()) <= top →
+    stack.Passes(many_raw(xs), [], guard_slot(budget, widths.len()) + 8, zero_gprs(), s.memory) →
+    lower_values(spans, args) = many_args(regs, s.gprs, xs).take(guard_arity(placed)) →
     Injected<M>(site.data, spans, hb, s.memory) →
-    (ret: u64) → read_word(site.data, s.memory, stack.at(budget + 8)) = Some(ret) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(guard_slot(budget, widths.len()))) = Some(ret) →
     PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, budget - 8,
-        λ m b esc => site.Tracked(stack, spans, s, budget + 8, ret, io, m, x86_64_call_contract::Done(b), esc))
+        λ m b esc => site.Tracked(stack, spans, s, guard_slot(budget, widths.len()), ret, io, m, x86_64_call_contract::Done(b), esc))
 }
 
 theorem pinned_guard_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, budget: Nat, bytes: List<u8>,
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>,
     pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
-    ready: sysv_guard_ready(placed, site.program, regs, budget) = True, valid: sysv_valid(regs) = True,
-    encoded: sysv_guard(regs, budget) = bytes):
-    PinnedGuardEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, budget, bytes)
+    ready: sysv_guard_ready(placed, site.program, regs, widths, budget) = True, valid: guard_valid(regs, widths) = True,
+    encoded: sysv_guard(regs, widths, budget) = bytes):
+    PinnedGuardEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, budget, bytes)
 {
     rewrite sym(encoded);
     let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
         λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
-    λ loan allowed args hb io s base resident rsp fits passed inj ret saved => {
-        let start = site.guard_admit(stack, spans, top, placed, blocks, clause, pin, regs, budget, ready, valid, loan, allowed,
-            args, hb, io, s, base, resident, rsp, fits, passed, inj, ret, saved);
-        let a = sysv_after(regs, sysv_prefix(regs), s);
-        let i = budget - 8;
-        pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, stack.guard_called(a, i), i, next_rip(a.rip, 30),
-            start.left(refl), λ m b esc => site.Tracked(stack, spans, s, budget + 8, ret, io, m, x86_64_call_contract::Done(b), esc),
-            λ m _ _ _ b _ _ esc claim => start.right(m, x86_64_call_contract::Done(b), esc, claim))
+    let bounded = Nat::le_of_leb(widths.len(), 256, and_true_left(and_true_right(valid)));
+    λ loan allowed xs same => {
+        let count = many_widths(xs).len();
+        let few: (count <= 256) = rewrite(same, bounded);
+        rewrite sym(same);
+        λ args hb io s base resident rsp fits raw words inj ret saved => {
+            let start = site.guard_admit(stack, spans, top, placed, blocks, clause, pin, regs, widths, budget, ready, and_true_left(valid),
+                loan, allowed, xs, few, args, hb, io, s, base, resident, rsp, fits, raw, words, inj);
+            let front = start.witness;
+            pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, front.state, budget - 8, front.back,
+                start.proof.left(refl), λ m b esc => site.Tracked(stack, spans, s, guard_slot(budget, count), ret, io, m,
+                    x86_64_call_contract::Done(b), esc),
+                λ m _ _ _ b _ _ esc claim => site.guard_tracked(stack, spans, top, s, regs, budget, loan, xs, few, fits, ret, saved,
+                    front, start.proof.right, io, m, x86_64_call_contract::Done(b), esc, claim))
+        }
     }
 }
