@@ -2095,7 +2095,13 @@ impl ModulePassMut<'_> {
             // A UseInstance event stores only names, so its dependency slots
             // cannot tell whether the target still returns a class dictionary.
             // Resolve the directive again on edits, including forward targets.
-            if !matches!(item, Item::UseInstance(_))
+            // Generators can inspect a sibling by name and emit a literal
+            // without retaining any reference to it in the resulting term.
+            // Until those reads are tracked, rerun them on incremental hits.
+            if !matches!(
+                item,
+                Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
+            )
                 && let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
                 && let Some((cached, dep_map)) = prov.lookup(self, &canon_names[mod_idx], src_key)
             {
@@ -2176,12 +2182,6 @@ impl ModulePassMut<'_> {
                                 );
                             }
                         }
-                    }
-                    if matches!(
-                        item,
-                        Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
-                    ) {
-                        self.propagate_scc_reexports(canon_names, &demand_ctx.index);
                     }
                     let psi_after = self.psi.bindings.len();
                     if let Some(map) = old_item_psi.as_mut() {

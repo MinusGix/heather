@@ -405,9 +405,14 @@ the declaring module. Swapping two directives can change which dictionary
 wins. Incremental checks resolve each directive again because its recorded
 event names the dictionary without recording a kernel dependency on its type.
 
-`crates/cli/tests/unified_demand_cache.rs` compares edited and fresh
-refusals. [The small module benchmark](../../perf/README.md#small-module-edits)
-checks the complementary case where replay should keep working.
+A generator can read a sibling by name and emit a literal. The resulting
+kernel term has no reference to the sibling, so dependency hashes alone
+cannot validate the old output. Incremental checks therefore rerun
+`generate` items and prefix generators on declarations and records. Exact
+hits can still replay the whole bundle. The regression in
+`crates/cli/tests/check.rs` warms both the upstream and demand caches,
+changes the sibling, checks that the old theorem fails and verifies the
+repaired theorem.
 
 ---
 

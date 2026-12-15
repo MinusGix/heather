@@ -707,6 +707,10 @@ fn an_edited_module_elaborates_a_renamed_functions_return_record_again() {
              theorem {f}_value(): {f}(1, 2).value = 3 {{}}\n"
         )
     };
+    // The first build verifies the cyclic std closure. The second
+    // populates the demand cache used by the subsequent edit.
+    let cold = check_cached(&sources, &cache, "return_record", &module("first"));
+    assert!(cold.status.success(), "{}", String::from_utf8_lossy(&cold.stderr));
     let first = check_cached(&sources, &cache, "return_record", &module("first"));
     assert_eq!(first.status.code(), Some(0), "{}", String::from_utf8_lossy(&first.stderr));
     // Before: "unknown type `second#ret`", `first#ret`'s slice replayed.
@@ -754,8 +758,18 @@ fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
              theorem user_base(): user_base_value() = {v} {{}}\n"
         )
     };
+    // The first build verifies the cyclic std closure. The second
+    // populates the demand cache used by the subsequent edit.
+    let cold = check_cached(&sources, &cache, "generator_sibling", &module(1));
+    assert!(cold.status.success(), "{}", String::from_utf8_lossy(&cold.stderr));
     let first = check_cached(&sources, &cache, "generator_sibling", &module(1));
     assert_eq!(first.status.code(), Some(0), "{}", String::from_utf8_lossy(&first.stderr));
+    // A generator's output can be a literal with no kernel reference to
+    // the value it read. Keeping the old theorem must now be rejected.
+    let stale = module(2).replace("user_base_value() = 2", "user_base_value() = 1");
+    let rejected = check_cached(&sources, &cache, "generator_sibling", &stale);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("user_base"), "{rejected:?}");
     // Only `base` and the theorem's statement change in the text: `user`'s
     // own text is the same, and its generator must still run again.
     let edited = check_cached(&sources, &cache, "generator_sibling", &module(2));
@@ -1690,7 +1704,7 @@ fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
         "expected cross-file declaration cycle diagnostic, got:\n{stderr}"
     );
 
-    // 4. Persistent DeclRecord caching (`--cache`): cold -> warm exact SCC replay -> incremental single-theorem edit.
+    // 4. Cold SCC build, demand replay, exact hit, then a theorem edit.
     let cache_dir = root.join("cache");
     let run_cached = |file: &str| {
         Command::new(env!("CARGO_BIN_EXE_heather"))
@@ -1711,10 +1725,20 @@ fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
     let warm = run_cached("client.hthr");
     assert_eq!(warm.status.code(), Some(0), "warm stderr: {}", String::from_utf8_lossy(&warm.stderr));
     let warm_out = String::from_utf8_lossy(&warm.stdout);
+    // Once the upstream SCC is clean, checking the client switches to
+    // demand replay. The next unchanged run hits that exact client bundle.
     assert!(
         warm_out.contains("0 declarations kernel-checked")
-            && warm_out.contains("4 semantic modules replayed"),
-        "expected all 4 modules (3 cyclic + client) to replay from DeclRecordCache, got: {warm_out}"
+            && warm_out.contains("4 declarations replayed after an edit"),
+        "expected demand replay over the clean cycle, got: {warm_out}"
+    );
+    let exact = run_cached("client.hthr");
+    assert!(exact.status.success(), "{exact:?}");
+    let exact_out = String::from_utf8_lossy(&exact.stdout);
+    assert!(
+        exact_out.contains("0 declarations kernel-checked")
+            && exact_out.contains("1 semantic module replayed"),
+        "expected an exact client hit, got: {exact_out}"
     );
 
     // Edit one theorem inside `m_nat.hthr`: unchanged declarations replay incrementally from DeclRecords.
@@ -1731,7 +1755,8 @@ fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
     assert_eq!(inc.status.code(), Some(0), "inc stderr: {}", String::from_utf8_lossy(&inc.stderr));
     let inc_out = String::from_utf8_lossy(&inc.stdout);
     assert!(
-        inc_out.contains("declarations replayed after an edit"),
+        inc_out.contains("1 declaration kernel-checked")
+            && inc_out.contains("8 declarations replayed after an edit"),
         "expected incremental DeclRecord replay after editing 1 theorem, got: {inc_out}"
     );
 
