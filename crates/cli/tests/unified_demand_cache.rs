@@ -1044,7 +1044,7 @@ fn daemon_rejects_a_stale_call_after_a_resident_hit_and_accepts_repair() {
 #[cfg(unix)]
 #[test]
 fn facade_edits_agree_with_cold_checks() {
-    for topology in ["direct", "upstream-cycle", "client-cycle"] {
+    for topology in ["direct", "upstream-cycle", "client-cycle", "facade-cycle", "shadowed-path"] {
         let root = scratch_dir("facade");
         let sock = root.join("d.sock");
         let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
@@ -1053,14 +1053,26 @@ fn facade_edits_agree_with_cold_checks() {
         let edge = |where_| if topology == where_ { import_peer } else { "" };
         write("base", &format!("{}fn val() -> Nat {{ 7 }}\n", edge("upstream-cycle")));
         write("other", "fn val() -> Nat { 8 }\n");
-        if topology != "direct" {
+        if matches!(topology, "upstream-cycle" | "client-cycle") {
             let back = if topology == "client-cycle" { "client" } else { "base" };
             write("peer", &format!("import {back};\nfn marker() -> Nat {{ 0 }}\n"));
         }
         let good = "import other;\nexport import base;\n";
-        write("facade", good);
+        // Here the alias is inside the client's SCC, but its definition
+        // comes from a module already committed before this demand pass.
+        let mixed = matches!(topology, "facade-cycle" | "shadowed-path");
+        let write_facade = |src: &str| {
+            let back = if mixed { "import client;\n" } else { "" };
+            write("facade", &format!("{back}{src}"));
+        };
+        write_facade(good);
+        let (local, call) = if topology == "shadowed-path" {
+            ("fn val() -> Nat { 9 }\n", "facade::val")
+        } else {
+            ("", "val")
+        };
         let client = |extra: &str| write("client", &format!(
-            "{}import facade;\ntheorem verify(): val() = 7 {{ refl }}\n{extra}", edge("client-cycle")));
+            "{}import facade;\n{local}theorem verify(): {call}() = 7 {{ refl }}\n{extra}", edge("client-cycle")));
         client("");
         let check = |daemon: bool, file| {
             if daemon {
@@ -1070,7 +1082,12 @@ fn facade_edits_agree_with_cold_checks() {
             }
         };
         for daemon in [false, true] {
-            for file in ["facade.hthr", "client.hthr", "client.hthr"] {
+            let warmup: &[&str] = if mixed {
+                &["base.hthr", "other.hthr", "client.hthr", "client.hthr"]
+            } else {
+                &["facade.hthr", "client.hthr", "client.hthr"]
+            };
+            for &file in warmup {
                 let out = check(daemon, file);
                 assert!(out.status.success(), "{topology} daemon={daemon} {file}: {out:?}");
             }
@@ -1080,7 +1097,7 @@ fn facade_edits_agree_with_cold_checks() {
             ("export import other;\nimport base;\n", "conv/mismatch"),
             ("export import other;\nexport import base;\n", "resolve/unbound"),
         ].into_iter().enumerate() {
-            write("facade", facade);
+            write_facade(facade);
             let cold = run_check(&root, &root.join(format!("cold-{step}")), &["--kernel-workers", "1"], "client.hthr");
             let error = format!("error[{reason}]");
             assert!(cold.status.code() == Some(1) && String::from_utf8_lossy(&cold.stderr).contains(&error),
@@ -1093,7 +1110,7 @@ fn facade_edits_agree_with_cold_checks() {
                         "{topology} {facade:?} extra={extra:?} daemon={daemon} expected {error}, got {out:?}");
                 }
             }
-            write("facade", good);
+            write_facade(good);
             client("");
             for daemon in [false, true] {
                 let out = check(daemon, "client.hthr");

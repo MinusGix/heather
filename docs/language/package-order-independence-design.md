@@ -387,7 +387,9 @@ The digest also covers the visible module scopes in canonical name order.
 A facade can change its reexports without adding a single kernel binding.
 After an exact miss, the declaration fingerprint checks the external origins
 visible through those imports as well as the symbols in the current demand
-index. `facade_edits_agree_with_cold_checks` exercises both paths with a
+index. A facade in the same cycle may expose a declaration from outside
+it, including one whose bare name is shadowed in the client.
+`facade_edits_agree_with_cold_checks` exercises both paths with a
 removed, redirected or ambiguous export, then restores the original facade.
 
 The static fingerprint includes the ordered targets of `use instance` in

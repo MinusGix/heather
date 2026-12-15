@@ -240,7 +240,9 @@ impl Elaborator {
         {
             let idents = module_relocate::source_identifiers(source_slice);
             let m = &demand.index.modules[in_mod];
-            let external = scope.filter(|s| !m.external_qualifiers.is_empty()
+            // An imported facade inside this SCC can pass on aliases from
+            // outside it, even when this module has no external qualifiers.
+            let external = scope.filter(|s| !s.imports.is_empty()
                 || !s.paths.is_empty() || !s.tactics.is_empty());
             for ident in &idents {
                 put_str(&mut out, ident);
