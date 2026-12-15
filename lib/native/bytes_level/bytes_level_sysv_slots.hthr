@@ -1,0 +1,125 @@
+// One copy in the System V stack adapter. RSP is stationary while we
+// read the public slots and write the private slots. Each displacement
+// switches to four bytes at word 16 independently of the other.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_stack_runs;
+import x86_64_sysv_frame;
+import x86_64_sysv_eight;
+
+fn stack_short(k: Nat) → Bool { (k + 1).leb(16) }
+
+fn many_load(near: Bool, k: Nat) → StackForm {
+    match near {
+        True => ReloadWord(StackLoad(Rax, slot_offset(k))),
+        False => ReloadFar(StackLoadFar(Rax, slot_far_offset(k))),
+    }
+}
+
+fn many_store(near: Bool, k: Nat) → StackForm {
+    match near {
+        True => SpillWord(StackStore(Rax, slot_offset(k))),
+        False => SpillFar(StackStoreFar(Rax, slot_far_offset(k))),
+    }
+}
+
+fn many_load_bytes(k: Nat) → List<u8> { many_load(stack_short(k), k).bytes() }
+fn many_store_bytes(k: Nat) → List<u8> { many_store(stack_short(k), k).bytes() }
+
+fn many_loaded<M>(s: MachineState<M>, raw: u64, near: Bool, k: Nat) → MachineState<M> {
+    MachineState(write_gpr(Rax, raw, s.gprs), s.flags, next_rip(s.rip, many_load(near, k).bytes().len()), s.memory)
+}
+
+theorem Stack::many_load_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, k: Nat, raw: u64, rsp: s.gprs.rsp = stack.at(d), far: k < far_slots(),
+    fits: d + 8 * k + 8 <= stack.size, read: read_word(data, s.memory, stack.at(d + 8 * k)) = Some(raw), near: Bool):
+    (near.IsTrue() → k < 16) → CodeResident(fetch, s.memory, many_load(near, k).bytes(), s.rip) →
+    MachineSteps(fetch, data, stack.writes, s, many_loaded(s, raw, near, k))
+{
+    match near {
+        True => λ short code => {
+            let at = stack.slot_address(d, k, s.gprs, rsp, short(trivial));
+            sysv_form(fetch, data, stack.writes, many_load(True, k), s, many_loaded(s, raw, True, k), code,
+                ⟨rewrite(at, stack.canonical(d + 8 * k, fits)), Exists(raw, ⟨rewrite(at, read), refl⟩)⟩)
+        },
+        False => λ _ code => {
+            let at = stack.slot_far_address(d, k, s.gprs, rsp, far);
+            sysv_form(fetch, data, stack.writes, many_load(False, k), s, many_loaded(s, raw, False, k), code,
+                ⟨rewrite(at, stack.canonical(d + 8 * k, fits)), Exists(raw, ⟨rewrite(at, read), refl⟩)⟩)
+        },
+    }
+}
+
+fn Stack::many_stored<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, k: Nat, near: Bool) → MachineState<M> {
+    MachineState(s.gprs, s.flags, next_rip(s.rip, many_store(near, k).bytes().len()),
+        stack.writes.store(s.memory, stack.at(d + 8 * k), word_bytes(s.gprs.rax)))
+}
+
+theorem Stack::many_store_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, k: Nat, rsp: s.gprs.rsp = stack.at(d), far: k < far_slots(), fits: d + 8 * k + 8 <= stack.size, near: Bool):
+    (near.IsTrue() → k < 16) → CodeResident(fetch, s.memory, many_store(near, k).bytes(), s.rip) →
+    MachineSteps(fetch, data, stack.writes, s, stack.many_stored(s, d, k, near))
+{
+    let canonical = stack.canonical(d + 8 * k, fits);
+    let writable = stack.writable(s.memory, d + 8 * k, fits);
+    match near {
+        True => λ short code => {
+            let at = stack.slot_address(d, k, s.gprs, rsp, short(trivial));
+            sysv_form(fetch, data, stack.writes, many_store(True, k), s, stack.many_stored(s, d, k, True), code,
+                ⟨rewrite(at, canonical), ⟨rewrite(at, writable), rewrite(at, refl)⟩⟩)
+        },
+        False => λ _ code => {
+            let at = stack.slot_far_address(d, k, s.gprs, rsp, far);
+            sysv_form(fetch, data, stack.writes, many_store(False, k), s, stack.many_stored(s, d, k, False), code,
+                ⟨rewrite(at, canonical), ⟨rewrite(at, writable), rewrite(at, refl)⟩⟩)
+        },
+    }
+}
+
+fn many_one(src, dst, width: Nat) → List<u8> {
+    many_load_bytes(src) ++ (canonical_block_bytes(eight_norm(width)) ++ many_store_bytes(dst))
+}
+
+fn Stack::many_moved<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, src, dst, width: Nat, raw: u64) → MachineState<M> {
+    let load = many_loaded(s, raw, stack_short(src), src);
+    let g = write_gpr(Rax, eight_clear(width, raw), s.gprs);
+    stack.many_stored(sysv_advanced(load, eight_norm(width), g), d, dst, stack_short(dst))
+}
+
+theorem Stack::many_one_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, src, dst, width: Nat, raw: u64, rsp: s.gprs.rsp = stack.at(d), under: dst < src, far: src < far_slots(),
+    fits: d + 8 * src + 8 <= stack.size, read: read_word(data, s.memory, stack.at(d + 8 * src)) = Some(raw),
+    resident: CodeResident(fetch, s.memory, many_one(src, dst, width), s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.many_moved(s, d, src, dst, width, raw)) ∧
+    (stack.many_moved(s, d, src, dst, width, raw).rip = next_rip(s.rip, many_one(src, dst, width).len()))
+{
+    let a = many_load_bytes(src);
+    let b = canonical_block_bytes(eight_norm(width));
+    let c = many_store_bytes(dst);
+    let head = resident_split(fetch, s.memory, a, b ++ c, s.rip, resident);
+    let first = stack.many_load_steps(s, d, src, raw, rsp, far, fits, read, stack_short(src), λ yes => (src + 1).leb_sound(16, yes), head.left);
+    let v = many_loaded(s, raw, stack_short(src), src);
+    let tail = resident_split(fetch, s.memory, b, c, v.rip, head.right);
+    let g = write_gpr(Rax, eight_clear(width, raw), s.gprs);
+    let u = sysv_advanced(v, eight_norm(width), g);
+    let effect = eight_norm_effect(width, v);
+    let norm = sysv_advance(fetch, data, stack.writes, v, eight_norm(width), g, tail.left, effect.left, effect.right);
+    let last = stack.many_store_steps(u, d, dst, rsp, omega(far, under), omega(fits, under), stack_short(dst),
+        λ yes => (dst + 1).leb_sound(16, yes), tail.right);
+    let t = stack.many_moved(s, d, src, dst, width, raw);
+    ⟨machine_steps_trans(fetch, data, stack.writes, s, v, t, first, machine_steps_trans(fetch, data, stack.writes, v, u, t, norm, last)),
+        trans(eight_rip(v.rip, b, c), eight_rip(s.rip, a, b ++ c))⟩
+}
