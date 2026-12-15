@@ -36,6 +36,9 @@ import verdict;
 import placement_seam;
 import owned;
 import owned_spec;
+import owned_pin;
+import owned_pin_pair;
+import owned_pin_words;
 import spec_world;
 import spec_closed;
 import spec_auto;
@@ -193,6 +196,8 @@ owned fn poly_find_some<T>(xs: List<Option<T>>, fallback: Option<T>) → Option<
 owned fn poly_slot_read_u8_u64(s: PolyPairSlot<u8, u64>) → u64 {
     poly_slot_key(s).as_u64() + poly_slot_val(s)
 }
+
+generate pin_pair("poly_slot_read_u8_u64", "PolyPairSlot");
 
 owned fn poly_slot_add_i64(s: &mut PolyPairSlot<u64, SInt(64)>, delta: SInt(64)) → SInt(64) {
     poly_slot_add(SInt::add, &mut s, delta)

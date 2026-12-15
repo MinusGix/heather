@@ -1,0 +1,51 @@
+// The linked three-word result at the public symbol. On a normal return
+// SretWords describes precisely the three source projections in memory.
+import bool;
+import bitvec;
+import nat;
+import list;
+import option;
+import shape;
+import body;
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_routines;
+import bytes_memory;
+import function_ir_lower::{Place};
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_sysv_sret;
+import spec_world;
+import owned;
+import owned_spec;
+import owned_pin;
+import owned_pin_entry;
+import owned_pin_loop;
+import owned_pin_sret;
+import linked_abi_demo;
+
+fn stats_fs() → List<Func> { owned::program_fns(abi_triple_stats::program) }
+fn stats() → Program { place_program(abi_triple_stats::schema, abi_triple_stats::program).unwrap_or(Program([])) }
+fn stats_plan() → List<Place> { stats().plan().unwrap_or([]) }
+fn stats_code() → Prog { stats().lower(stats_plan()).unwrap_or(Start) }
+
+theorem stats_public<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), access: FetchAccess<M>, data: ByteReadAccess<M>,
+    last: List<u8>, origin: u64, stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedSretEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(abi_triple_stats::schema), stats_fs(), spec_dflt(abi_triple_stats::schema), True),
+        stats(), Site<M>(access, data, stats_code(), last, origin), stack, top, spans, blocks, fold_args(xs),
+        abi_triple_stats(xs).min_v, abi_triple_stats(xs).max_v, abi_triple_stats(xs).sum_v, sysv_sret_bytes()) {
+    let p = spec_prog(read_tys(), spec_strs(abi_triple_stats::schema), stats_fs(), spec_dflt(abi_triple_stats::schema), True);
+    let site = Site<M>(access, data, stats_code(), last, origin);
+    let r = abi_triple_stats(xs);
+    let out: List<Dyn(read_tys())> = [owned_pin::read_word(r.min_v), owned_pin::read_word(r.max_v), owned_pin::read_word(r.sum_v)];
+    let code = owned_end_to_end<M>(abi_triple_stats::schema, stats_fs(), refl, stats(), refl, stats_plan(), stats_code(), refl,
+        access, data, last, origin, stack, top, spans, blocks);
+    let pin = pinned_entry<M>(read_tys(), p, stats(), site, stack, top, spans, blocks, fold_args(xs), out,
+        code, abi_triple_stats::pin(xs, fits));
+    pinned_sret_entry<M>(read_tys(), p, stats(), site, stack, top, spans, blocks, fold_args(xs),
+        r.min_v, r.max_v, r.sum_v, sysv_sret_bytes(), pin, refl, refl, refl, refl, refl)
+}

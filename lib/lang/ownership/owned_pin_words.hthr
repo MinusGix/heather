@@ -1,0 +1,90 @@
+// Read back pinned word results as the actual words of the machine
+// answer. A reference might read a word in a subobject, but a lowering
+// of that reference requires a sequence or record at the selected place.
+import bitvec;
+import bool;
+import list;
+import logic;
+import option;
+import pair;
+import shape;
+import body;
+import level2;
+import verdict;
+import placement_seam;
+import placement_inject;
+import placement_routine;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+
+fn pin_word(tys: Nat → Type, x: u64) → Dyn(tys) { Dyn(SWord(WBits(64)), x) }
+
+theorem pin_refer_nonword(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
+    hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), r: level2::Ref, ws: List<x86_64_call_contract::Value>,
+    low: value_lower(tys, strs, inj, h, Refer(r)) = Some(ws), d: Dyn(tys),
+    rd: Value::read(tys, Refer(r), strs, h, h.len()) = Some(d)): d.code.word_size() = None {
+    let live = Option::and_then_some(level2::Heap::obj(tys, h, r.b), λ (o: Obj(tys)) =>
+        (Sel::locate(tys, strs, o.val, r.sels, 0)).and_then(λ at => lower_at(tys, strs, inj, r.b, at)), ws, low);
+    let o = live.witness;
+    let found = Option::and_then_some(Sel::locate(tys, strs, o.val, r.sels, 0),
+        λ (at: Pair<Nat, Dyn(tys)>) => lower_at(tys, strs, inj, r.b, at), ws, live.proof.right);
+    let bare = read_no_holes(tys, strs, h, h.len(), o, hi.left(r.b, o, live.proof.left).left);
+    let filled: (Obj::read(tys, strs, h, h.len(), o).map(λ dv => Sel::read_at(tys, strs, r.sels, dv)) = Some(d)) =
+        rewrite(live.proof.left, in := rd);
+    let selected = Option::some_inj(Sel::read_at(tys, strs, r.sels, o.val), d, rewrite(bare, in := filled));
+    let eq = trans(locate_reads(tys, strs, r.sels, o.val, 0, found.witness, found.proof.left), selected);
+    rewrite(sym(eq), lowered_no_word(tys, strs, inj, r.b, found.witness, ws, found.proof.right))
+}
+
+theorem pin_value_word(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
+    hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), x: u64, ws: List<x86_64_call_contract::Value>):
+    (v: level2::Value(tys)) → Value::read(tys, v, strs, h, h.len()) = Some(pin_word(tys, x)) →
+    value_lower(tys, strs, inj, h, v) = Some(ws) → ws = [x86_64_call_contract::Word(x)] {
+    λ v => match v {
+        Plain(d) => λ read low => {
+            let eq = Option::some_inj(d, pin_word(tys, x), read);
+            let got = Option::some_inj([x86_64_call_contract::Word(BitVec::ofNat(x.toNat()))], ws, rewrite(eq, in := low));
+            trans(sym(got), rewrite(BitVec::ofNat_toNat(64, x), refl))
+        },
+        Refer(r) => λ read low => absurd(pin_refer_nonword(tys, strs, inj, h, hb, hi, r, ws, low, pin_word(tys, x), read)),
+    }
+}
+
+theorem pin_values_words(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
+    hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), xs: List<u64>):
+    (vs: List<level2::Value(tys)>) → (ws: List<x86_64_call_contract::Value>) →
+    Value::ReadAll(tys, strs, h, h.len(), vs, xs.map(pin_word(tys))) →
+    values_lower(tys, strs, inj, h, vs.take(xs.len())) = Some(ws) →
+    ws = xs.map(x86_64_call_contract::Word) {
+    match xs {
+        Nil => λ vs => match vs {
+            Nil => λ ws _ low => sym(Option::some_inj([], ws, low)),
+            Cons(_, _) => λ _ no _ => false_elim(no),
+        },
+        Cons(x, rest) => λ vs => match vs {
+            Nil => λ _ no _ => false_elim(no),
+            Cons(v, tail) => λ ws read low => {
+                let part = placement_routine::lower_cons(tys, strs, inj, h, v, tail.take(rest.len()), ws, low);
+                let proof = part.proof.proof;
+                let fst = pin_value_word(tys, strs, inj, h, hb, hi, x, part.witness, v, read.left, proof.left);
+                let snd = pin_values_words(tys, strs, inj, h, hb, hi, rest, tail, part.proof.witness, read.right, proof.right.left);
+                trans(sym(proof.right.right), rewrite(fst, snd, refl))
+            },
+        },
+    }
+}
+
+theorem pinned_answer_words(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys),
+    a: level2::Answer(tys), b: x86_64_call_contract::Answer, xs: List<u64>,
+    read: Value::ReadAll(tys, strs, a.heap, a.heap.len(), a.results, xs.map(pin_word(tys))),
+    lowers: AnswerLowers(tys, strs, sig, inj, h, a, b), size: sig.results.len() = xs.len(), quiet: sig.written() = []):
+    b.words = xs.map(x86_64_call_contract::Word) {
+    let returned: (sig.returned(tys, a.results) = a.results.take(xs.len())) = {
+        let rest = λ (ps: List<Nat>) => ps.zip(a.results.drop(sig.results.len())).filter(λ q =>
+            sig.params.nth(q.fst).map(λ p => p.code.word_size().is_some()).unwrap_or(False)).map(λ q => q.snd);
+        let no: (rest(sig.written()) = []) = rewrite(quiet, refl);
+        trans(cong_fn(λ extra => a.results.take(sig.results.len()) ++ extra, no), rewrite(size, a.results.take(xs.len()).append_nil()))
+    };
+    pin_values_words(tys, strs, lowers.witness, a.heap, b.heap, lowers.proof.right.left, xs, a.results, b.words, read,
+        rewrite(sym(returned), lowers.proof.right.right.left))
+}

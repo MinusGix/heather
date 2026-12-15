@@ -1,0 +1,51 @@
+// A read-only record with an 8-bit field and a 64-bit field. Its
+// argument is a pointer to the record. Widening the byte is the body's
+// responsibility, and the proof checks the exact zero extension.
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import string;
+import tactic;
+import owned;
+import owned_spec;
+import owned_pin;
+import owned_pin_words;
+import shape;
+import body;
+import placement_seam;
+
+theorem pair_agrees(ds: List<TypeDesc>, fs: List<Func>, args: List<Dyn(spec_tys(ds))>,
+    op: u64 → u64 → u64, x: u8, y, source: u64, src: source = op(x.as_u64(), y),
+    ends: leaf_ends(ds, fs, args) = True,
+    body_eq: (funcs_at(fs, 0)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), 0, args) =
+        [pin_word(spec_tys(ds), op(BitVec::ofNat(x.toNat()), y))]):
+    leaf_world(ds, fs, 0, args) = [pin_word(spec_tys(ds), source)] {
+    let cast = BitVec::resize_eq_ofNat_toNat(8, 64, x);
+    let eq: (source = op(BitVec::ofNat(x.toNat()), y)) = trans(src, cong(cast));
+    trans(leaf_denotes(ds, fs, args, ends), trans(body_eq, rewrite(eq, refl)))
+}
+
+// Keep the source constructor local to the owning module. Clients only
+// need the byte, the word, and the two projections declared alongside pin.
+fn pin_pair_with(name, ctor, op: String) → Tac<List<Decl>> {
+    let ds = name ++ "::schema";
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let tys = "owned_spec::spec_tys(" ++ ds ++ ")";
+    let args = name ++ "::pin_args";
+    let result = name ++ "::pin_result";
+    let thm = name ++ "::pin";
+    let argv = args ++ "(x, y)";
+    let value = result ++ "(x, y)";
+    pure([
+        source_decl(args, "fn " ++ args ++ "(x: u8, y: u64) → List<shape::Dyn(" ++ tys ++ ")> { [shape::Dyn(shape::SNamed(0), ⟨x, ⟨y, trivial⟩⟩)] }"),
+        source_decl(result, "fn " ++ result ++ "(x: u8, y: u64) → u64 { " ++ name ++ "(" ++ ctor ++ "(x, y)) }"),
+        source_decl(thm, "theorem " ++ thm ++ "(x: u8, y: u64): " ++
+            "owned_pin::leaf_world(" ++ ds ++ ", " ++ fs ++ ", 0, " ++ argv ++ ") = [owned_pin_words::pin_word(" ++ tys ++ ", " ++ value ++ ")] { " ++
+            "owned_pin_pair::pair_agrees(" ++ ds ++ ", " ++ fs ++ ", " ++ argv ++ ", " ++ op ++ ", x, y, " ++ value ++ ", refl, refl, refl) }"),
+    ])
+}
+
+fn pin_pair(name, ctor: String) → Tac<List<Decl>> {
+    pin_pair_with(name, ctor, "BitVec::add")
+}

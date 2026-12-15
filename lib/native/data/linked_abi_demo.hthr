@@ -25,7 +25,9 @@ import owned;
 import owned_spec;
 import owned_pin;
 import owned_pin_loop;
+import owned_pin_pair;
 import owned_pin_stats;
+import owned_pin_words;
 import spec_world;
 import spec_closed;
 import spec_auto;
@@ -69,6 +71,8 @@ record PackedHdr { tag: u8, val: u64 }
 owned fn abi_packed_read(hdr: PackedHdr) → u64 {
     hdr.tag.as_u64() + hdr.val
 }
+
+generate pin_pair("abi_packed_read", "PackedHdr");
 
 // ---------------------------------------------------------------------------
 // 3. 3-word return tuple (`sret` in the System V shim)
