@@ -117,7 +117,17 @@ pub(crate) fn table(p: &str, items: &[(u64, String)], offsets: &[u64]) -> String
     named.sort_unstable();
     let index: Vec<(u64, u64)> = named.iter().map(|&(name, i)| (name, i as u64)).collect();
     let offset: Vec<(u64, u64)> = named.iter().map(|&(name, i)| (name, offsets[i])).collect();
-    let names: Vec<(u64, u64)> = items.iter().enumerate().map(|(i, (name, _))| (i as u64, *name)).collect();
+    // Coalesce consecutive equal-value runs (mostly unnamed `0` items) into a
+    // single upper-bound entry so `tree` matches intervals instead of emitting
+    // one `match i.leb(...)` branch per unnamed item.
+    let mut names: Vec<(u64, u64)> = Vec::new();
+    for (i, &(name, _)) in items.iter().enumerate() {
+        if let Some(last) = names.last_mut() && last.1 == name {
+            last.0 = i as u64;
+        } else {
+            names.push((i as u64, name));
+        }
+    }
     format!("// Where each label is, and each item's name: the table the pass checks.
 fn {p}_index_of(n: Nat) → Nat {{ {} }}
 fn {p}_offset_of(n: Nat) → Nat {{ {} }}
@@ -201,4 +211,29 @@ theorem {p}_bytes(): assemble(no_fills(), {p}_code(), []) = {p}_upto_0() {{
 }}
 "));
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_coalesces_unnamed_runs_in_name_at() {
+        let items: Vec<(u64, String)> = vec![
+            (1, "Block([])".into()),
+            (0, "Block([])".into()),
+            (0, "Block([])".into()),
+            (0, "Block([])".into()),
+            (0, "Block([])".into()),
+            (2, "Block([])".into()),
+            (0, "Block([])".into()),
+            (0, "Block([])".into()),
+        ];
+        let offs = [0, 4, 8, 12, 16, 20, 24, 28, 32];
+        let out = table("p", &items, &offs);
+        let line = out.lines().find(|l| l.starts_with("fn p_name_at(")).unwrap();
+        // 4 runs: (0 -> 1), (1..=4 -> 0), (5 -> 2), (6..=7 -> 0) -> 3 `match` nodes, not 7.
+        assert_eq!(line.matches("match ").count(), 3, "{line}");
+        assert!(line.contains("i.leb(0)") && line.contains("i.leb(4)") && line.contains("i.leb(5)"), "{line}");
+    }
 }

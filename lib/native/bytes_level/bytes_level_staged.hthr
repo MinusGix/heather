@@ -36,7 +36,10 @@ import bytes_level_cmov;
 import bytes_level_fill;
 import bytes_level_routines;
 import bytes_level_start;
+import bytes_level_agree::{LoopPass};
+import bytes_level_patch::{WordPass};
 import function_ir;
+import function_ir_replay::{Rule};
 import function_ir_lower;
 import function_ir_lower_structured;
 import function_ir_lower_reads;
@@ -759,3 +762,14 @@ theorem bytes_nat_finish(code, start: List<BitVec(8)>, ns, res: List<Nat>,
     trans(code.map_append(start, λ (b: BitVec(8)) => b.toNat()),
         j(sym(hs), λ x _ => code.map(λ (b: BitVec(8)) => b.toNat()) ++ x = res, hc))
 }
+
+// Type aliases and call-site registry capture helpers so staged certificates
+// elaborate registered rule/pass tables once instead of at every routine or
+// replay theorem.
+fn StagedRules() → Type { List<Rule> }
+
+fn StagedWordPasses() → Type { List<WordPass> }
+
+fn staged_word_passes(patches: List<WordPass> := registered(WordPass)) → List<WordPass> { patches }
+
+fn staged_loop_passes(passes: List<LoopPass> := registered(LoopPass)) → List<LoopPass> { passes }

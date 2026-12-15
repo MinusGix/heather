@@ -16,8 +16,9 @@ import function_ir;
 import function_ir_eval;
 import function_ir_state;
 import function_ir_pass;
-import function_ir_lower::{Known, known_value, Below, Less, Same};
+import function_ir_lower::{Known, known_value, known_value_holds, KnownHold, Below, Less, Same, File, CompareOp};
 import function_ir_lower_reads;
+import x86_64::{Gprs};
 import bitvec;
 import bool;
 import list;
@@ -25,7 +26,6 @@ import logic;
 import nat;
 import option;
 import nat_map::{shared};
-import omega;
 
 // ---------------------------------------------------------------------------
 // Moved ids
@@ -50,8 +50,8 @@ fn shift_region(region: StructuredRegion, d: Nat) → StructuredRegion {
     }
 }
 
-// The forms `shift_run` covers: every form but a lend and an unbounded
-// loop, which the translation theorem does not cover yet either.
+// The forms `shift_run` covers: every form but an unbounded loop, which
+// the translation theorem does not cover yet either.
 fn shiftable(region: StructuredRegion) → Bool {
     match region {
         Dataflow(_) => True,
@@ -61,7 +61,7 @@ fn shiftable(region: StructuredRegion) → Bool {
         Call(_, _, _, _) => True,
         Loop(_, _, _, _, _, _, _, _, _) => True,
         Until(_, _, _, _, _, _) => False,
-        Lend(_, _, _, _) => False,
+        Lend(_, _, _, _) => True,
     }
 }
 
@@ -137,6 +137,60 @@ theorem shifted_bind(big, small: Valuation(), d: Nat, shifted: Shifted(big, smal
 
 theorem words_of_shift(big, small: Valuation(), d: Nat, shifted: Shifted(big, small, d), ids: List<Nat>): words_of(big, shift_ids(ids, d)) = words_of(small, ids) {
     match ids { Nil => refl, Cons(id, rest) => eq2(λ (x: BitVec(64)) (xs: List<BitVec(64)>) => Cons(x, xs), shifted(64, id), words_of_shift(big, small, d, shifted, rest)) }
+}
+
+theorem shift_ids_append(xs, ys: List<Nat>, d: Nat): shift_ids(xs ++ ys, d) = shift_ids(xs, d) ++ shift_ids(ys, d) {
+    match xs { Nil => refl, Cons(x, rest) => cong_fn<List<Nat>, List<Nat>>(λ zs => Cons(x + d, zs), shift_ids_append(rest, ys, d)) }
+}
+
+theorem shift_views_nodes(views: List<View>, d: Nat): views_nodes(shift_views(views, d)) = shift_nodes(views_nodes(views), d) {
+    match views {
+        Nil => refl,
+        Cons(v, rest) => cong_fn<List<Node>, List<Node>>(λ ns => Cons(Add(64, v.base + d, v.home + d, v.start + d),
+            Cons(Sub(64, v.length + d, v.end + d, v.start + d), ns)), shift_views_nodes(rest, d)),
+    }
+}
+
+theorem shift_views_homes(views: List<View>, d: Nat): views_homes(shift_views(views, d)) = shift_ids(views_homes(views), d) {
+    match views {
+        Nil => refl,
+        Cons(v, rest) => cong_fn<List<Nat>, List<Nat>>(λ ids => Cons(v.base + d, Cons(v.length + d, ids)), shift_views_homes(rest, d)),
+    }
+}
+
+theorem shift_view_bytes(v: View, d: Nat, big, small: Valuation(), shifted: Shifted(big, small, d), held: Buffers()):
+    View(v.buffer, v.home + d, v.start + d, v.end + d, v.written, v.base + d, v.length + d).bytes(big, held) = v.bytes(small, held) {
+    eq2(λ (a: BitVec(64)) (b: BitVec(64)) => buffer_bytes(held, v.buffer).window(a.toNat(), b.toNat()), shifted(64, v.start), shifted(64, v.end))
+}
+
+theorem shift_viewed(views: List<View>, d: Nat, big, small: Valuation(), shifted: Shifted(big, small, d), held: Buffers()):
+    viewed(shift_views(views, d), big, held) = viewed(views, small, held) {
+    match views {
+        Nil => refl,
+        Cons(v, rest) => eq2(λ (bs: List<BitVec(8)>) (more: Buffers()) => Cons(bs, more),
+            shift_view_bytes(v, d, big, small, shifted, held), shift_viewed(rest, d, big, small, shifted, held)),
+    }
+}
+
+theorem shift_view_put(v: View, d: Nat, big, small: Valuation(), shifted: Shifted(big, small, d), bytes: List<BitVec(8)>, held: Buffers()):
+    View(v.buffer, v.home + d, v.start + d, v.end + d, v.written, v.base + d, v.length + d).put(big, bytes, held) = v.put(small, bytes, held) {
+    cong_fn<BitVec(64), Buffers()>(λ s => match v.written {
+        False => held,
+        True => held.update(v.buffer, λ (was: List<BitVec(8)>) => was.put_window(s.toNat(), bytes)),
+    }, shifted(64, v.start))
+}
+
+theorem shift_put_views(views: List<View>, d: Nat, big, small: Valuation(), shifted: Shifted(big, small, d)):
+    (after, held: Buffers()) → put_views(shift_views(views, d), big, after, held) = put_views(views, small, after, held) {
+    match views {
+        Nil => λ after held => refl,
+        Cons(v, rest) => λ after held => {
+            let later: Buffers() = match after { Nil => Nil, Cons(_, tail) => tail };
+            let put_same = shift_view_put(v, d, big, small, shifted, buffer_bytes(after, 0), held);
+            trans(cong_fn<Buffers(), Buffers()>(λ h => put_views(shift_views(rest, d), big, later, h), put_same),
+                shift_put_views(rest, d, big, small, shifted, later, v.put(small, buffer_bytes(after, 0), held)))
+        },
+    }
 }
 
 // What a node's run binds its output to.
@@ -292,7 +346,38 @@ theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): shiftable(r
                     shifted_bind(big, small, d, shifted, outputs, end.end.state), exhausted, bit_value(end.end.exhausted), bit_value(end.end.exhausted), λ w => refl)⟩)
         },
         Until(_, _, _, _, _, _) => λ never => absurd(never),
-        Lend(_, _, _, _) => λ never => absurd(never),
+        Lend(views, callee, arguments, result) => λ _ big small shifted buffers => {
+            let b_big = run_nodes(views_nodes(shift_views(views, d)), big, buffers);
+            let b_small = run_nodes(views_nodes(views), small, buffers);
+            let nodes_ran = shift_nodes_run(d, views_nodes(views), big, small, shifted, buffers);
+            let nodes_same: (b_big = run_nodes(shift_nodes(views_nodes(views), d), big, buffers)) =
+                cong_fn<List<Node>, State>(λ ns => run_nodes(ns, big, buffers), shift_views_nodes(views, d));
+            let bufs_same: (b_big.buffers = b_small.buffers) = trans(cong_fn<State, Buffers()>(λ st => st.buffers, nodes_same), nodes_ran.left);
+            let vals_sh: Shifted(b_big.values, b_small.values, d) =
+                j(sym(nodes_same), λ st _ => Shifted(st.values, b_small.values, d), nodes_ran.right);
+            let viewed_same: (viewed(shift_views(views, d), b_big.values, b_big.buffers) = viewed(views, b_small.values, b_small.buffers)) =
+                trans(cong_fn<Buffers(), Buffers()>(λ h => viewed(shift_views(views, d), b_big.values, h), bufs_same),
+                    shift_viewed(views, d, b_big.values, b_small.values, vals_sh, b_small.buffers));
+            let args_eq: (views_homes(shift_views(views, d)) ++ shift_ids(arguments, d) = shift_ids(views_homes(views) ++ arguments, d)) =
+                trans(cong_fn<List<Nat>, List<Nat>>(λ xs => xs ++ shift_ids(arguments, d), shift_views_homes(views, d)),
+                    sym(shift_ids_append(views_homes(views), arguments, d)));
+            let words_same: (words_of(b_big.values, views_homes(shift_views(views, d)) ++ shift_ids(arguments, d)) =
+                    words_of(b_small.values, views_homes(views) ++ arguments)) =
+                trans(cong_fn<List<Nat>, List<BitVec(64)>>(λ xs => words_of(b_big.values, xs), args_eq),
+                    words_of_shift(b_big.values, b_small.values, d, vals_sh, views_homes(views) ++ arguments));
+            let ans_big = old(viewed(shift_views(views, d), b_big.values, b_big.buffers), callee,
+                words_of(b_big.values, views_homes(shift_views(views, d)) ++ shift_ids(arguments, d)));
+            let ans_small = old(viewed(views, b_small.values, b_small.buffers), callee,
+                words_of(b_small.values, views_homes(views) ++ arguments));
+            let ans_same: (ans_big = ans_small) = eq2(λ (bs: Buffers()) (ws: List<BitVec(64)>) => old(bs, callee, ws), viewed_same, words_same);
+            let put_same: (put_views(shift_views(views, d), b_big.values, ans_big.buffers, b_big.buffers) =
+                    put_views(views, b_small.values, ans_small.buffers, b_small.buffers)) =
+                trans(eq2(λ (ab: Buffers()) (bb: Buffers()) => put_views(shift_views(views, d), b_big.values, ab, bb),
+                        cong_fn<Ending, Buffers()>(λ e => e.buffers, ans_same), bufs_same),
+                    shift_put_views(views, d, b_big.values, b_small.values, vals_sh, ans_small.buffers, b_small.buffers));
+            ⟨put_same, shifted_set(b_big.values, b_small.values, d, vals_sh, result, word_value(ans_big.word), word_value(ans_small.word),
+                λ w => cong_fn<Ending, BitVec(w)>(λ e => word_value(e.word, w), ans_same))⟩
+        },
     }
 }
 
@@ -577,4 +662,306 @@ theorem translate_shift(reads: List<Nat>, at: Nat, lents: List<Nat>, d: Nat, reg
                         [word_id(result + d)])), next, s)),
                 }, sym(shift_views_zero(shift_views(views0, d))), sym(shift_ids_zero_of(shift_ids(arguments, d)))),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Path facts (`KnownHold`)
+
+fn known_mentions(k: Known, id: Nat) → Bool {
+    match k {
+        Constant(x, _) => x.same(id),
+        Compared(x, _, l, r) => x.same(id) || (l.same(id) || r.same(id)),
+        Truth(x) => x.same(id),
+        Falsity(x) => x.same(id),
+        Offset(x, base, _) => x.same(id) || base.same(id),
+        SumOf(x, base, amount) => x.same(id) || (base.same(id) || amount.same(id)),
+        Scaled(x, source, _) => x.same(id) || source.same(id),
+        UnderBound(x, _) => x.same(id),
+    }
+}
+
+fn known_absent(known: List<Known>, id: Nat) → Bool {
+    match known { Nil => True, Cons(k, rest) => known_mentions(k, id).not() && known_absent(rest, id) }
+}
+
+fn all_known_absent(known: List<Known>, ids: List<Nat>) → Bool {
+    match ids { Nil => True, Cons(id, rest) => known_absent(known, id) && all_known_absent(known, rest) }
+}
+
+fn KnownKeeps(newer, older: List<Known>) → Type {
+    (v: Valuation()) → KnownHold(v, newer) → KnownHold(v, older)
+}
+
+theorem known_keeps_refl(known: List<Known>): KnownKeeps(known, known) { λ v h => h }
+
+theorem known_keeps_trans(a, b, c: List<Known>, ab: KnownKeeps(a, b), bc: KnownKeeps(b, c)): KnownKeeps(a, c) {
+    λ v h => bc(v, ab(v, h))
+}
+
+theorem nat_ne_of_same_false(a, b: Nat, h: a.same(b) = False): a ≠ b {
+    λ e => absurd(trans(sym(j(e, λ y _ => a.same(y) = True, a.same_self())), h))
+}
+
+theorem known_not_false(b: Bool, h: b.not() = True): b = False {
+    (match b as λ x => x.not() = True → x = False { True => λ never => absurd(never), False => λ _ => refl })(h)
+}
+
+theorem known_item_set(k: Known, values: Valuation(), holds: k.Holds(values), o: Nat, fresh: known_mentions(k, o) = False,
+    x: (w: Nat) → BitVec(w)): k.Holds(Valuation::set(values, o, x)) {
+    let at = λ (y: Nat) (w: Nat) (f: y.same(o) = False) => Valuation::set_other(values, o, x, w, y, nat_ne_of_same_false(y, o, f));
+    (match k as λ ki => ki.Holds(values) → known_mentions(ki, o) = False → ki.Holds(Valuation::set(values, o, x)) {
+        Constant(y, v) => λ h f => trans(at(y, 64, f), h),
+        Compared(y, op, l, r) => λ h f => {
+            let p1 = Bool::or_false_parts(y.same(o), l.same(o) || r.same(o), f);
+            let p2 = Bool::or_false_parts(l.same(o), r.same(o), p1.right);
+            trans(at(y, 1, p1.left), trans(h, eq2(λ (a: BitVec(64)) (b: BitVec(64)) => BitVec::ofBool(op.apply(a, b)),
+                sym(at(l, 64, p2.left)), sym(at(r, 64, p2.right)))))
+        },
+        Truth(y) => λ h f => trans(cong_fn<BitVec(1), Bool>(λ b => b.head_bit(), at(y, 1, f)), h),
+        Falsity(y) => λ h f => trans(cong_fn<BitVec(1), Bool>(λ b => b.head_bit(), at(y, 1, f)), h),
+        Offset(y, base, v) => λ h f => {
+            let p = Bool::or_false_parts(y.same(o), base.same(o), f);
+            trans(at(y, 64, p.left), trans(h, cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(BitVec::ofNat(v)), sym(at(base, 64, p.right)))))
+        },
+        SumOf(y, base, amount) => λ h f => {
+            let p1 = Bool::or_false_parts(y.same(o), base.same(o) || amount.same(o), f);
+            let p2 = Bool::or_false_parts(base.same(o), amount.same(o), p1.right);
+            trans(at(y, 64, p1.left), trans(h, eq2(λ (a: BitVec(64)) (b: BitVec(64)) => a.add(b),
+                sym(at(base, 64, p2.left)), sym(at(amount, 64, p2.right)))))
+        },
+        Scaled(y, source, sc) => λ h f => {
+            let p = Bool::or_false_parts(y.same(o), source.same(o), f);
+            trans(at(y, 64, p.left), trans(h, cong_fn<BitVec(64), BitVec(64)>(λ a => a.shift_left(sc.shift()), sym(at(source, 64, p.right)))))
+        },
+        UnderBound(y, bnd) => λ h f => j(sym(at(y, 64, f)), λ a _ => a.toNat() < bnd, h),
+    })(holds, fresh)
+}
+
+theorem known_hold_set(known: List<Known>): (values: Valuation()) → KnownHold(values, known) → (o: Nat) → known_absent(known, o) = True →
+    (x: (w: Nat) → BitVec(w)) → KnownHold(Valuation::set(values, o, x), known) {
+    match known {
+        Nil => λ values holds o fresh x => trivial,
+        Cons(k, rest) => λ values holds o fresh x => {
+            let parts = Bool::and_true_parts(known_mentions(k, o).not(), known_absent(rest, o), fresh);
+            ⟨known_item_set(k, values, holds.left, o, known_not_false(known_mentions(k, o), parts.left), x),
+                known_hold_set(rest, values, holds.right, o, parts.right, x)⟩
+        },
+    }
+}
+
+theorem known_hold_bind(known: List<Known>, ids: List<Nat>): all_known_absent(known, ids) = True → (values: Valuation()) →
+    KnownHold(values, known) → (words: List<BitVec(64)>) → KnownHold(Valuation::bind(values, ids, words), known) {
+    match ids {
+        Nil => λ _ values holds words => holds,
+        Cons(id, rest) => λ fresh values holds words => match words {
+            Nil => holds,
+            Cons(w, more) => {
+                let parts = Bool::and_true_parts(known_absent(known, id), all_known_absent(known, rest), fresh);
+                known_hold_set(known, Valuation::bind(values, rest, more),
+                    known_hold_bind(known, rest, parts.right, values, holds, more), id, parts.left, word_value(w))
+            },
+        },
+    }
+}
+
+fn node_known_fresh(known: List<Known>, node: Node) → Bool {
+    known_absent(known, node_output(node).id) && mem_nat(node_output(node).id, node_reads(node)).not()
+}
+
+theorem node_known_keeps(node: Node, known: List<Known>): KnownKeeps(node_known(node, known), known) {
+    match node {
+        Const(width, output, value) => match width.same(64) as λ b => KnownKeeps(match b {
+                True => Cons(Constant(output, value), known),
+                False => match width.same(1) {
+                    False => known,
+                    True => match value { Zero => Cons(Falsity(output), known), Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known } },
+                },
+            }, known) {
+            True => λ v h => h.right,
+            False => match width.same(1) as λ b2 => KnownKeeps(match b2 {
+                    False => known,
+                    True => match value { Zero => Cons(Falsity(output), known), Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known } },
+                }, known) {
+                False => λ v h => h,
+                True => match value as λ x => KnownKeeps(match x {
+                        Zero => Cons(Falsity(output), known),
+                        Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known },
+                    }, known) {
+                    Zero => λ v h => h.right,
+                    Succ(m) => match m as λ y => KnownKeeps(match y { Zero => Cons(Truth(output), known), Succ(_) => known }, known) {
+                        Zero => λ v h => h.right,
+                        Succ(_) => λ v h => h,
+                    },
+                },
+            },
+        },
+        UnsignedLessThan(width, output, left, right) => match width.same(64) as λ b =>
+                KnownKeeps(match b { True => Cons(Compared(output, Below, left, right), known), False => known }, known) {
+            True => λ v h => h.right, False => λ v h => h },
+        SignedLessThan(width, output, left, right) => match width.same(64) as λ b =>
+                KnownKeeps(match b { True => Cons(Compared(output, Less, left, right), known), False => known }, known) {
+            True => λ v h => h.right, False => λ v h => h },
+        Equal(width, output, left, right) => match width.same(64) as λ b =>
+                KnownKeeps(match b { True => Cons(Compared(output, Same, left, right), known), False => known }, known) {
+            True => λ v h => h.right, False => λ v h => h },
+        Add(width, output, base, amount) => match width.same(64) as λ b => KnownKeeps(match b {
+                False => known,
+                True => match known_value(known, amount) { None => known, Some(v) => Cons(Offset(output, base, v), known) },
+            }, known) {
+            False => λ v h => h,
+            True => match known_value(known, amount) as λ o =>
+                    KnownKeeps(match o { None => known, Some(v) => Cons(Offset(output, base, v), known) }, known) {
+                None => λ v h => h, Some(_) => λ v h => h.right },
+        },
+        _ => λ v h => h,
+    }
+}
+
+theorem node_known_holds(node: Node, known: List<Known>, values: Valuation(), buffers: Buffers(),
+    fresh: node_known_fresh(known, node) = True, holds: KnownHold(values, known)):
+    KnownHold(node.run(values, buffers).values, node_known(node, known)) ∧ KnownKeeps(node_known(node, known), known) {
+    let o = node_output(node).id;
+    let parts = Bool::and_true_parts(known_absent(known, o), mem_nat(o, node_reads(node)).not(), fresh);
+    let not_read: (mem_nat(o, node_reads(node)) = False) = known_not_false(mem_nat(o, node_reads(node)), parts.right);
+    let rv = run_value(node, values, buffers);
+    let after = Valuation::set(values, o, rv);
+    let is_after: (node.run(values, buffers).values = after) = cong_fn<State, Valuation()>(λ st => st.values, run_is(node, values, buffers));
+    let kept: KnownHold(after, known) = known_hold_set(known, values, holds, o, parts.left, rv);
+    let added: KnownHold(node.run(values, buffers).values, node_known(node, known)) =
+        j(sym(is_after), λ v _ => KnownHold(v, node_known(node, known)),
+            (match node as λ n => (mem_nat(node_output(n).id, node_reads(n)) = False) →
+                    KnownHold(Valuation::set(values, node_output(n).id, run_value(n, values, buffers)), known) →
+                    KnownHold(Valuation::set(values, node_output(n).id, run_value(n, values, buffers)), node_known(n, known)) {
+                Const(width, output, value) => λ _ k => match width.same(64) as λ b =>
+                        KnownHold(Valuation::set(values, output, λ w => BitVec::ofNat(value)), match b {
+                            True => Cons(Constant(output, value), known),
+                            False => match width.same(1) {
+                                False => known,
+                                True => match value { Zero => Cons(Falsity(output), known), Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known } },
+                            },
+                        }) {
+                    True => ⟨Valuation::set_here(values, output, λ w => BitVec::ofNat(value), 64), k⟩,
+                    False => match width.same(1) as λ b2 => KnownHold(Valuation::set(values, output, λ w => BitVec::ofNat(value)), match b2 {
+                            False => known,
+                            True => match value { Zero => Cons(Falsity(output), known), Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known } },
+                        }) {
+                        False => k,
+                        True => (match value as λ x => KnownHold(Valuation::set(values, output, λ w => BitVec::ofNat(x)), known) →
+                                KnownHold(Valuation::set(values, output, λ w => BitVec::ofNat(x)), match x {
+                                    Zero => Cons(Falsity(output), known),
+                                    Succ(m) => match m { Zero => Cons(Truth(output), known), Succ(_) => known },
+                                }) {
+                            Zero => λ k0 => ⟨cong_fn<BitVec(1), Bool>(λ bv => bv.head_bit(), Valuation::set_here(values, output, λ w => BitVec::ofNat(0), 1)), k0⟩,
+                            Succ(m) => (match m as λ y => KnownHold(Valuation::set(values, output, λ w => BitVec::ofNat(Succ(y))), known) →
+                                    KnownHold(Valuation::set(values, output, λ w => BitVec::ofNat(Succ(y))),
+                                        match y { Zero => Cons(Truth(output), known), Succ(_) => known }) {
+                                Zero => λ k1 => ⟨cong_fn<BitVec(1), Bool>(λ bv => bv.head_bit(), Valuation::set_here(values, output, λ w => BitVec::ofNat(1), 1)), k1⟩,
+                                Succ(_) => λ km => km,
+                            }),
+                        })(k),
+                    },
+                },
+                UnsignedLessThan(width, output, left, right) => λ nr k => (match width.same(64) as λ b => width.same(64) = b →
+                        KnownHold(Valuation::set(values, output, bit_value(values(width, left).unsigned_lt_bit(values(width, right)))),
+                            match b { True => Cons(Compared(output, Below, left, right), known), False => known }) {
+                    False => λ _ => k,
+                    True => λ w64 => {
+                        let p1 = Bool::or_false_parts(left.same(output), right.same(output) || False, nr);
+                        let p2 = Bool::or_false_parts(right.same(output), False, p1.right);
+                        let w_is: (width = 64) = width.same_sound(64, w64);
+                        let bv = bit_value(values(width, left).unsigned_lt_bit(values(width, right)));
+                        let dl: (left ≠ output) = nat_ne_of_same_false(left, output, p1.left);
+                        let dr: (right ≠ output) = nat_ne_of_same_false(right, output, p2.left);
+                        let h_cmp: CompareOp::Holds(Below, Valuation::set(values, output, bv), output, left, right) =
+                            trans(Valuation::set_here(values, output, bv, 1),
+                                trans(bit_value_bit(values(width, left).unsigned_lt_bit(values(width, right))),
+                                    trans(j(sym(w_is), λ n _ => BitVec::ofBool(values(n, left).unsigned_lt_bit(values(n, right))) =
+                                            BitVec::ofBool(values(64, left).unsigned_lt_bit(values(64, right))), refl),
+                                        eq2(λ (a: BitVec(64)) (b: BitVec(64)) => BitVec::ofBool(a.unsigned_lt_bit(b)),
+                                            sym(Valuation::set_other(values, output, bv, 64, left, dl)),
+                                            sym(Valuation::set_other(values, output, bv, 64, right, dr))))));
+                        ⟨h_cmp, k⟩
+                    },
+                })(refl),
+                SignedLessThan(width, output, left, right) => λ nr k => (match width.same(64) as λ b => width.same(64) = b →
+                        KnownHold(Valuation::set(values, output, bit_value(values(width, left).signed_lt_bit(values(width, right)))),
+                            match b { True => Cons(Compared(output, Less, left, right), known), False => known }) {
+                    False => λ _ => k,
+                    True => λ w64 => {
+                        let p1 = Bool::or_false_parts(left.same(output), right.same(output) || False, nr);
+                        let p2 = Bool::or_false_parts(right.same(output), False, p1.right);
+                        let w_is: (width = 64) = width.same_sound(64, w64);
+                        let bv = bit_value(values(width, left).signed_lt_bit(values(width, right)));
+                        let dl: (left ≠ output) = nat_ne_of_same_false(left, output, p1.left);
+                        let dr: (right ≠ output) = nat_ne_of_same_false(right, output, p2.left);
+                        let h_cmp: CompareOp::Holds(Less, Valuation::set(values, output, bv), output, left, right) =
+                            trans(Valuation::set_here(values, output, bv, 1),
+                                trans(bit_value_bit(values(width, left).signed_lt_bit(values(width, right))),
+                                    trans(j(sym(w_is), λ n _ => BitVec::ofBool(values(n, left).signed_lt_bit(values(n, right))) =
+                                            BitVec::ofBool(values(64, left).signed_lt_bit(values(64, right))), refl),
+                                        eq2(λ (a: BitVec(64)) (b: BitVec(64)) => BitVec::ofBool(a.signed_lt_bit(b)),
+                                            sym(Valuation::set_other(values, output, bv, 64, left, dl)),
+                                            sym(Valuation::set_other(values, output, bv, 64, right, dr))))));
+                        ⟨h_cmp, k⟩
+                    },
+                })(refl),
+                Equal(width, output, left, right) => λ nr k => (match width.same(64) as λ b => width.same(64) = b →
+                        KnownHold(Valuation::set(values, output, bit_value(values(width, left).eq_bit(values(width, right)))),
+                            match b { True => Cons(Compared(output, Same, left, right), known), False => known }) {
+                    False => λ _ => k,
+                    True => λ w64 => {
+                        let p1 = Bool::or_false_parts(left.same(output), right.same(output) || False, nr);
+                        let p2 = Bool::or_false_parts(right.same(output), False, p1.right);
+                        let w_is: (width = 64) = width.same_sound(64, w64);
+                        let bv = bit_value(values(width, left).eq_bit(values(width, right)));
+                        let dl: (left ≠ output) = nat_ne_of_same_false(left, output, p1.left);
+                        let dr: (right ≠ output) = nat_ne_of_same_false(right, output, p2.left);
+                        let h_cmp: CompareOp::Holds(Same, Valuation::set(values, output, bv), output, left, right) =
+                            trans(Valuation::set_here(values, output, bv, 1),
+                                trans(bit_value_bit(values(width, left).eq_bit(values(width, right))),
+                                    trans(j(sym(w_is), λ n _ => BitVec::ofBool(values(n, left).eq_bit(values(n, right))) =
+                                            BitVec::ofBool(values(64, left).eq_bit(values(64, right))), refl),
+                                        eq2(λ (a: BitVec(64)) (b: BitVec(64)) => BitVec::ofBool(a.eq_bit(b)),
+                                            sym(Valuation::set_other(values, output, bv, 64, left, dl)),
+                                            sym(Valuation::set_other(values, output, bv, 64, right, dr))))));
+                        ⟨h_cmp, k⟩
+                    },
+                })(refl),
+                Add(width, output, base, amount) => λ nr k => match width.same(64) as λ b =>
+                        KnownHold(Valuation::set(values, output, λ w => values(w, base).add(values(w, amount))), match b {
+                            False => known,
+                            True => match known_value(known, amount) { None => known, Some(v) => Cons(Offset(output, base, v), known) },
+                        }) {
+                    False => k,
+                    True => (match known_value(known, amount) as λ found => known_value(known, amount) = found →
+                            KnownHold(Valuation::set(values, output, λ w => values(w, base).add(values(w, amount))),
+                                match found { None => known, Some(v) => Cons(Offset(output, base, v), known) }) {
+                        None => λ _ => k,
+                        Some(v) => λ found => {
+                            let p1 = Bool::or_false_parts(base.same(output), amount.same(output) || False, nr);
+                            let db: (base ≠ output) = nat_ne_of_same_false(base, output, p1.left);
+                            let av: (w: Nat) → BitVec(w) = λ w => values(w, base).add(values(w, amount));
+                            let h_off: (Valuation::set(values, output, av, 64, output) = Valuation::set(values, output, av, 64, base).add(BitVec::ofNat(v))) =
+                                trans(Valuation::set_here(values, output, av, 64),
+                                    eq2(λ (a: BitVec(64)) (b: BitVec(64)) => a.add(b),
+                                        sym(Valuation::set_other(values, output, av, 64, base, db)),
+                                        known_value_holds(values, amount, v, known, found, holds)));
+                            ⟨h_off, k⟩
+                        },
+                    })(refl),
+                },
+                Move(_, _, _) => λ _ k => k, Sub(_, _, _, _) => λ _ k => k, BitAnd(_, _, _, _) => λ _ k => k,
+                BitOr(_, _, _, _) => λ _ k => k, BitXor(_, _, _, _) => λ _ k => k, ShiftLeft(_, _, _, _) => λ _ k => k,
+                LogicalShiftRight(_, _, _, _) => λ _ k => k, ArithmeticShiftRight(_, _, _, _) => λ _ k => k,
+                BufferLoad(_, _, _) => λ _ k => k, BufferStore(_, _, _, _) => λ _ k => k, Resize(_, _, _, _) => λ _ k => k,
+                SignResize(_, _, _, _) => λ _ k => k, TableRead(_, _, _, _, _) => λ _ k => k, WideLoad(_, _, _, _) => λ _ k => k,
+                WideStore(_, _, _, _, _) => λ _ k => k, ByteSwap(_, _, _) => λ _ k => k, RotateRight(_, _, _, _) => λ _ k => k,
+                Apply(_, _, _, _, _) => λ _ k => k,
+            })(not_read, kept));
+    ⟨added, node_known_keeps(node, known)⟩
+}
+
+theorem scope_file_represents(s: Scope, values: Valuation(), gprs: Gprs, holds: KnownHold(values, s.known)):
+    s.file().Represents(values, gprs) {
+    ⟨File::empty_represents(values, gprs).left, holds⟩
 }
