@@ -650,8 +650,7 @@ theorem translate_shift(reads: List<Nat>, at: Nat, lents: List<Nat>, d: Nat, reg
                 match translate_region(Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []), body,
                     e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
                     None => None,
-                    Some(pass) => Some(Made(bounded_loop(s, inputs, bound0 + d, parameters, count0 + e, pass.body, exit0 + e, later, outputs, exhausted0 + d, next),
-                        pass.next, s.after_loop(inputs, parameters, later, outputs))),
+                    Some(pass) => make_loop(s, inputs, bound0 + d, parameters, count0 + e, pass, exit0 + e, later, outputs, exhausted0 + d, next),
                 }, sym(shift_ids_zero_of(shift_ids(inputs0, d))), sym(shift_ids_zero_of(shift_ids(outputs0, d))))
         },
         Until(_, _, _, _, _, _) => λ s next => refl,

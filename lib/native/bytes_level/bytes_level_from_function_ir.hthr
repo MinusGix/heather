@@ -445,6 +445,39 @@ fn Scope::runs_once(self s: Scope, bound: Nat) → Bool {
     match known_value(s.known, bound) { None => False, Some(v) => match v { Zero => False, Succ(_) => True } }
 }
 
+// The guarded path copies a zero-trip result in list order. An output
+// may reuse its input, but must not overwrite any later input.
+fn copies_safe(inputs, outputs: List<Nat>) → Bool {
+    match inputs {
+        Nil => match outputs { Nil => True, Cons(_, _) => False },
+        Cons(_, rest) => match outputs {
+            Nil => False,
+            Cons(o, more) => !mem_nat(o, rest) && copies_safe(rest, more),
+        },
+    }
+}
+
+// The unguarded loop would execute a pass even for a constant that
+// wraps to zero at 64 bits. Check it before dropping the guard.
+fn runs_once_bounded(known: List<Known>, bnd: Nat) → Bool {
+    match known_value(known, bnd) {
+        None => False,
+        Some(v) => (1).leb(v) && (v + 1).leb(18446744073709551616),
+    }
+}
+
+fn loop_bound_fits(s: Scope, bnd: Nat, inputs, outputs: List<Nat>) → Bool {
+    match s.runs_once(bnd) { True => runs_once_bounded(s.known, bnd), False => copies_safe(inputs, outputs) }
+}
+
+fn loop_path(fl: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, t: Nat, plain, after_b: Body) → Body {
+    match fl {
+        True => Seq(plain, after_b),
+        False => Seq(Leaf([Compute(Const(64, t, 0)), Compute(Equal(64, t + 1, bnd, t))]),
+            Seq(Branch(t + 1, Leaf(copies(s, inputs, outputs, t) ++ [Compute(Const(64, t + 9, 1))]), plain), after_b)),
+    }
+}
+
 fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next, outputs: List<Nat>,
     exhausted, t: Nat) → Body {
     let pass_scope = Scope([], ref_ids_of(s, inputs, parameters) ++ ref_ids_of(s, inputs, next), []);
@@ -452,11 +485,7 @@ fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, 
     let plain = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound)], pass_scope.typed_all(parameters) ++ [word_id(count)],
         seq_bodies(pass, pass_tail(count, exit, pass_scope.typed_all(next), t)), out_scope.typed_all(outputs) ++ [word_id(t + 9)]);
     let after = Leaf([Compute(Const(64, t + 10, 1)), Compute(Equal(64, exhausted, t + 9, t + 10))]);
-    match s.runs_once(bound) {
-        True => Seq(plain, after),
-        False => Seq(Leaf([Compute(Const(64, t, 0)), Compute(Equal(64, t + 1, bound, t))]),
-            Seq(Branch(t + 1, Leaf(copies(s, inputs, outputs, t) ++ [Compute(Const(64, t + 9, 1))]), plain), after)),
-    }
+    loop_path(s.runs_once(bound), s, bound, inputs, outputs, t, plain, after)
 }
 
 // ---------------------------------------------------------------------------
@@ -518,6 +547,14 @@ fn pass_span(parameters: List<Nat>, count: Nat, body: StructuredRegion, exit: Na
 
 fn Scope::after_loop(self s: Scope, inputs, parameters, next, outputs: List<Nat>) → Scope {
     Scope(carried_out(loop_carried(s.homes, inputs, parameters, next), outputs) ++ s.homes, ref_ids_of(s, inputs, outputs) ++ s.refs, s.known)
+}
+
+// Refuse an unsafe copy schedule at translation as well as in the
+// checker. Both paths use the same decision about emitting the guard.
+fn make_loop(s: Scope, inputs: List<Nat>, bnd: Nat, params: List<Nat>, count: Nat, pass: Made, exit: Nat, later, outputs: List<Nat>,
+    exhausted, next: Nat) → Option<Made> {
+    loop_bound_fits(s, bnd, inputs, outputs).then(Some(Made(bounded_loop(s, inputs, bnd, params, count, pass.body, exit, later, outputs, exhausted, next),
+        pass.next, s.after_loop(inputs, params, later, outputs))))
 }
 
 fn view_instrs(views: List<View>) → List<Instr> {
@@ -592,8 +629,7 @@ fn translate_region(s: Scope, region: StructuredRegion, next: Nat, reads: List<N
             let inner = Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []);
             match translate_region(inner, body, e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
                 None => None,
-                Some(pass) => Some(Made(bounded_loop(s, inputs, bound0 + d, parameters, count0 + e, pass.body, exit0 + e, later, outputs, exhausted0 + d, next),
-                    pass.next, s.after_loop(inputs, parameters, later, outputs))),
+                Some(pass) => make_loop(s, inputs, bound0 + d, parameters, count0 + e, pass, exit0 + e, later, outputs, exhausted0 + d, next),
             }
         },
         Until(_, _, _, _, _, _) => None,

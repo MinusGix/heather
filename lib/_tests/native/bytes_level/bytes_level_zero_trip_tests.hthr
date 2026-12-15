@@ -2,6 +2,7 @@
 // does, even when the input's width views do not agree.
 import bytes_level::{run};
 import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
 import function_ir_lower;
 import x86_64;
 import bytes_level_licm::{word_value_resize};
@@ -26,6 +27,8 @@ fn shifted_loop() → List<Function> {
 }
 
 fn translated_shift() → Program { translate_program(shifted_loop()).unwrap_or(Program([])) }
+
+theorem shifted_loop_fits(): program_fits(shifted_loop(), program_counts(shifted_loop())) = True { refl }
 
 theorem old_shift(): program_run(shifted_loop(), [], 0, [0, 256]).word = 16 { refl }
 

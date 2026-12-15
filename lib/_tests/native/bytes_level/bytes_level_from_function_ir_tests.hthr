@@ -434,11 +434,46 @@ theorem calls_under_branch_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 
 // And the run itself: 2 + 3 below the bound, read both ways.
 theorem calls_under_branch_new(): answer_word(run(translated(calls_under_branch()), reading(), 8, 1, [word(2), word(3)], Heap::of([]), io()), 0) = Some(5) { refl }
 
+// Runtime loop bounds use the same checked translation theorem. At zero,
+// the initial state is copied and the exhaustion bit is set.
+theorem summing_fits(): program_fits(summing(), program_counts(summing())) = True { refl }
+theorem exiting_fits(): program_fits(exiting(), program_counts(exiting())) = True { refl }
+
+theorem summing_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 1, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(),
+    io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(summing()), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(summing()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(summing(), buffers, f, words, answer) {
+    translated_runs_as_checked(summing(), translated(summing()), refl, summing_fits(), blocks, fuel, f, below, args, words, heap, buffers, io, answer, agree, heap_is, ran)
+}
+
+fn fixed_loop(n: Nat) → List<Function> {
+    [Function(parameters := [1], body := compose(leaf([Const(64, 0, n)]),
+        Loop([1], 0, [2], 3, leaf([Const(1, 4, 0)]), 4, [2], [5], 6)), result := 5, also := [6])]
+}
+
+theorem zero_bound_fits(): program_fits(fixed_loop(0), program_counts(fixed_loop(0))) = True { refl }
+
+// A reference and its length cross the zero-trip edge together.
+fn dynamic_home() → List<Function> {
+    [Function(parameters := [0, 1, 2], body := Loop([0, 1], 2, [3, 4], 5, leaf([Const(1, 6, 0)]), 6, [3, 4], [7, 8], 9), result := 8, lent := 1)]
+}
+
+theorem dynamic_home_fits(): program_fits(dynamic_home(), program_counts(dynamic_home())) = True { refl }
+
+fn two_words(a, b: Nat) → List<Function> {
+    [Function(parameters := [0, 1, 2], body := Loop([1, 2], 0, [3, 4], 5, leaf([Const(1, 6, 0)]), 6, [3, 4], [a, b], 9), result := b)]
+}
+
+theorem reuse_current_fits(): program_fits(two_words(1, 2), program_counts(two_words(1, 2))) = True { refl }
+theorem reuse_previous_fits(): program_fits(two_words(7, 1), program_counts(two_words(7, 1))) = True { refl }
+
 // Negative controls (`program_fits(...) = False` by `refl`):
-// 1. A loop whose bound is a runtime parameter rather than a known nonzero
-//    constant. The zero-trip copies are tested in bytes_level_zero_trip_tests.
-//    The general translation theorem still requires a known positive bound.
-theorem loop_unfit(): program_fits(summing(), program_counts(summing())) = False { refl }
+// 1. Swapping the two words would overwrite id 2 before its copy.
+// A known bound that wraps to zero also cannot bypass the guard.
+theorem clobber_refused(): refused(two_words(2, 1)) = True { refl }
+theorem wrapped_refused(): refused(fixed_loop(18446744073709551616)) = True { refl }
+theorem clobber_unfit(): program_fits(two_words(2, 1), program_counts(two_words(2, 1))) = False { refl }
+theorem wrapped_unfit(): program_fits(fixed_loop(18446744073709551616), program_counts(fixed_loop(18446744073709551616))) = False { refl }
 
 // 2. A `Lend` passing a read-only (`written := False`) view to a callee that
 //    stores into that buffer: translation succeeds, but `program_fits` refuses
