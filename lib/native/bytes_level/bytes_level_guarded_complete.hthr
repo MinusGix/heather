@@ -1,0 +1,103 @@
+// The initial state of a public span entry. Only the leading pairs
+// represent loans, with consecutive block indices and exact lengths.
+// Every remaining parameter is a scalar.
+import bytes_level;
+import bytes_level_from_function_ir_complete;
+import bytes_level_from_function_ir_read;
+import bytes_level_from_function_ir_write;
+import bytes_level_from_function_ir_sound;
+import bytes_level_from_function_ir_export;
+import bytes_level_guarded;
+import bytes_level_guarded_step;
+import bytes_level_guarded_values;
+import bytes_level_guarded_calls;
+import bytes_level_guarded_program;
+import bytes_memory;
+import function_ir;
+import function_ir_lower_calls;
+import function_ir_writes;
+import linux_world;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn word_roles(n: Nat) → List<GuardRole> {
+    match n { Zero => [], Succ(k) => Cons(AnyWord, word_roles(k)) }
+}
+
+fn guarded_roles(n: Nat) → Nat → Nat → List<GuardRole> {
+    match n {
+        Zero => λ _ arity => word_roles(arity),
+        Succ(k) => λ base arity => Cons(LoanBase(base), Cons(LoanLength(base), guarded_roles(k, base + 1, match arity { Succ(Succ(rest)) => rest, _ => 0 }))),
+    }
+}
+
+fn GuardedEntry(p: Program, entry, n, arity: Nat) → Type {
+    p.routines.nth(entry).map(λ r => r.roles()) = Some(guarded_roles(n, 0, arity))
+}
+
+theorem guarded_words(now: Buffers(), ws: List<u64>): GuardValues(word_roles(ws.len()), now, 0, word_args(ws)) {
+    match ws { Nil => trivial, Cons(_, rest) => ⟨trivial, guarded_words(now, rest)⟩ }
+}
+
+theorem guarded_inputs(now: Buffers(), n: Nat): (base: Nat) → (ws: List<u64>) →
+    ArgsAgree(n, base, now, borrowed_values(n, base, ws), ws) →
+    GuardValues(guarded_roles(n, base, ws.len()), now, 0, borrowed_values(n, base, ws))
+{
+    match n {
+        Zero => λ _ ws _ => guarded_words(now, ws),
+        Succ(k) => λ base ws => match ws {
+            Nil => λ bad => false_elim(bad),
+            Cons(_, more) => match more {
+                Nil => λ bad => false_elim(bad),
+                Cons(_, tail) => λ agree => ⟨refl, ⟨agree.right.right.left, guarded_inputs(now, k, base + 1, tail, agree.right.right.right)⟩⟩,
+            },
+        },
+    }
+}
+
+theorem guarded_answer(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat, blocks: Blocks,
+    now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, blocks, entry + 1) = True,
+    shape: GuardedEntry(p, entry, n, ws.len()), agree: ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws)):
+    GuardAnswer(blocks, now, io, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io))
+{
+    let sizes: GuardHeap(blocks, now, now) = ⟨λ _ => refl, λ _ => refl⟩;
+    let roles: (p.routines.nth(entry).map(λ r => r.roles()) = Some(guarded_roles(n, 0, ws.len()))) = shape;
+    match found: p.routines.nth(entry) {
+        None => absurd(rewrite(found, in := roles)),
+        Some(r) => {
+            let same = Option::some_inj(r.roles(), guarded_roles(n, 0, ws.len()), rewrite(found, in := roles));
+            let call = guarded_calls(policy, sound, p, blocks, now, io, entry + 1, rows);
+            call(entry, Nat::le_refl(entry + 1), r, found, borrowed_values(n, 0, ws), 0,
+                rewrite(same, guarded_inputs(now, n, 0, ws, agree)), now, sizes)
+        },
+    }
+}
+
+theorem guarded_read(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat,
+    now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, Blocks(λ _ => False), entry + 1) = True,
+    shape: GuardedEntry(p, entry, n, ws.len())): ReadComplete(p, entry, n, now, ws, io)
+{
+    let blocks = Blocks(λ _ => False);
+    λ agree => {
+        let done = guarded_answer(policy, sound, p, entry, n, blocks, now, ws, io, rows, shape, agree);
+        let kept = done.proof.proof.right.right(λ _ => refl);
+        let result = trans(done.proof.proof.left, cong_fn(λ (after: Buffers()) => Done(Answer([Word(done.witness)], Heap::of(after), io)), kept));
+        let fuel = guard_fuel(entry + 1);
+        Exists(fuel, completed_word(p, blocks, fuel, entry, borrowed_values(n, 0, ws), Heap::of(now), io, done.witness, result))
+    }
+}
+
+theorem guarded_write(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat, marks: List<Bool>,
+    now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, Blocks(λ b => marked(marks, b)), entry + 1) = True,
+    shape: GuardedEntry(p, entry, n, ws.len())): WriteComplete(p, entry, n, marks, now, ws, io)
+{
+    λ agree => {
+        let done = guarded_answer(policy, sound, p, entry, n, Blocks(λ b => marked(marks, b)), now, ws, io, rows, shape, agree);
+        Exists(guard_fuel(entry + 1), Exists(done.witness, Exists(done.proof.witness, done.proof.proof.left)))
+    }
+}

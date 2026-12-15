@@ -65,3 +65,28 @@ theorem placed_write_computes<M>(functions: List<Function>, p: Program, translat
         Exists(fuel, Exists(final, ⟨trans(ran, cong(same)), ⟨bytes, sizes⟩⟩))
     })
 }
+
+// Keep the staged borrow-count table in the public contract and
+// transport its checked equality once for a large multi-row program.
+theorem placed_write_counts<M>(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
+    checked: program_fits(functions, program_counts(functions)) = True, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+    machine: Machine<M>, top: Nat, addresses: List<u64>, now: Buffers(), marks: List<Bool>,
+    counts: List<Nat>, same: program_counts(functions) = counts,
+    loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::writing(counts, addresses, now, marks).spans()),
+    entry, n: Nat, arity: lent_count(counts, entry) = n, below: entry < functions.len(), present: entry + 1 <= p.routines.len(),
+    ws: List<u64>, result: u64, after: Buffers(), agrees: program_run(functions, now, entry, ws) = Ending(result, after),
+    completed: (io: Io) → WriteComplete(p, entry, n, marks, now, ws, io)):
+    code.ComputesOver(machine, top, Lending::writing(counts, addresses, now, marks), entry, rooms(entry), ws, now, Ending(result, after))
+{
+    let goal: List<Nat> → Type = λ ks => {
+        let loaned = Lending::writing(ks, addresses, now, marks);
+        Loan<M>(machine.fetch, machine.data, machine.stack, top, loaned.spans()) →
+            ((io: Io) → WriteComplete(p, entry, lent_count(ks, entry), marks, now, ws, io)) →
+            code.ComputesOver(machine, top, loaned, entry, rooms(entry), ws, now, Ending(result, after))
+    };
+    let begin: goal(program_counts(functions)) = λ held done =>
+        placed_write_computes<M>(functions, p, translated, checked, ps, code, rooms, placed, machine, top, addresses, now,
+            marks, held, entry, below, present, ws, result, after, agrees, done);
+    let ret = rewrite(same, in := begin);
+    ret(loan, λ io => rewrite(arity, completed(io)))
+}

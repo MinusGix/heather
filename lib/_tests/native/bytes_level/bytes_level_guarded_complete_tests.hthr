@@ -1,0 +1,42 @@
+// The generic policy discharges the same ordinary borrowed signatures
+// as the hand-written byte-loop examples, with no data-dependent fuel.
+import bytes_level_from_function_ir_read;
+import bytes_level_from_function_ir_write;
+import bytes_level_guarded_complete;
+import bytes_level_guarded;
+import option;
+import bytes_level_guarded_program;
+import bytes_level_guarded_counted;
+import bytes_level_count_newlines;
+import bytes_level_writer_loop;
+import function_ir;
+import linux_world;
+import bitvec;
+import list;
+import nat;
+import bool;
+import logic;
+
+theorem read_newlines(now: Buffers(), base, len, count: u64, io: Io):
+    ReadComplete(newline_program(), 1, 1, now, [base, len, count], io)
+{
+    guarded_read(counted_policy(), counted_policy_sound(), newline_program(), 1, 1, now, [base, len, count], io, refl, refl)
+}
+
+theorem copy_bytes(now: Buffers(), base, len, src, size, count, i: u64, io: Io):
+    WriteComplete(copy_program(), 0, 2, [True, False], now, [base, len, src, size, count, i], io)
+{
+    guarded_write(counted_policy(), counted_policy_sound(), copy_program(), 0, 2, [True, False], now, [base, len, src, size, count, i], io, refl, refl)
+}
+
+theorem read_only_copy_rejected(): guarded_program(counted_policy(), copy_program(), Blocks(λ _ => False), 1) = False { refl }
+theorem missing_loop_policy_rejected(): guarded_program(no_loops(), copy_program(), Blocks(λ b => b.same(0)), 1) = False { refl }
+
+// Reinterpreting a source span as two ordinary words would bypass
+// its length premise. The entry check follows the routine's kinds.
+theorem missing_source_loan(): ¬(GuardedEntry(copy_program(), 0, 1, 6)) {
+    λ bad => {
+        let same = cong_fn(λ (rs: Option<List<GuardRole>>) => rs.unwrap_or([]).nth(2).unwrap_or(AnyWord), bad);
+        absurd(same)
+    }
+}
