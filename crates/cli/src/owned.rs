@@ -261,7 +261,9 @@ fn cached_owned_reads(
     let frames = answers.get("oc_frames")?.to_vec();
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
     let staging = staged::Staging { routines, inputs, emits, parts, cyclic, places: places.clone(), callees, frames };
-    let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
+    let pnames = answers.get("oc_pnames").and_then(|s| decode_pnames(s));
+    let eff_names = pnames.or_else(|| names.clone());
+    let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, &eff_names).ok()?;
     let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
     let abi = answers.get("oc_abi").map(|s| s.to_vec()).unwrap_or_default();
     Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi)))
@@ -485,6 +487,8 @@ fn compile_in(
                 let has_stack = names_it("List<Nat>", "::stack");
                 // Its optional rich ABI tags (`SInt` / niche `Option`), published only where used.
                 let has_abi = names_it("List<Nat>", "::abi");
+                // Its optional flattened IR parameter names (`rb_head`, `rb_len`, ...), published when any param was SoA-flattened.
+                let has_pnames = names_it("List<Nat>", "::pnames");
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None,
                     plans: None, optimize: o.optimize, arena: image::arena_code(o.arena), allocates: false, certify: o.certify };
@@ -498,6 +502,9 @@ fn compile_in(
                     answers.record("oc_stack", stack.clone());
                     let abi = if has_abi { reads.numbers(&format!("{f_key}::abi")).map_err(|e| format!("reading `{f}::abi`: {e}"))? } else { Vec::new() };
                     answers.record("oc_abi", abi.clone());
+                    let pnames_raw = if has_pnames { reads.numbers(&format!("{f_key}::pnames")).map_err(|e| format!("reading `{f}::pnames`: {e}"))? } else { Vec::new() };
+                    answers.record("oc_pnames", pnames_raw.clone());
+                    let eff_names = decode_pnames(&pnames_raw).or_else(|| names.clone());
                     let bundle = read(reads, "oc_bundle")?;
                     if bundle.first() != Some(&0) { return Ok(Err(bundle)); }
                     let mut pos = 1usize;
@@ -523,7 +530,7 @@ fn compile_in(
                         // An allocating function is lowered at the arena and
                         // certified whole (`Defs::arena_certificate`), not
                         // staged; `--no-certify` needs no staging witnesses.
-                        let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)?;
+                        let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &eff_names)?;
                         return Ok(Ok((lowered, params, results, places, None, plans, stack, abi, allocates == 1)));
                     }
                     let raw_routines = take(&mut pos, "oc_routines")?;
@@ -549,7 +556,7 @@ fn compile_in(
                         _ => (None, None),
                     };
                     let staging = staged::Staging { routines, inputs, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
-                    let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
+                    let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &eff_names)?;
                     answers.record("has_program", vec![u64::from(has_program)]);
                     answers.record("oc_layout", layout);
                     answers.record("oc_kinds", kinds);
@@ -920,7 +927,13 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
     for p in params {
         let (tag, aux) = take_pair(&mut pos)?;
         let s = match &p.layout {
-            image::Layout::Word(b) => fmt_word(*b, tag, aux),
+            image::Layout::Word(b) => {
+                let w = fmt_word(*b, tag, aux);
+                match p.mode {
+                    image::Mode::Write => format!("&mut {w}"),
+                    _ => w,
+                }
+            }
             image::Layout::Seq(e) => {
                 let elem = fmt_word(*e, tag, aux);
                 match p.mode {
@@ -1836,6 +1849,23 @@ fn plans_literal(codes: &[u64]) -> Result<String, String> {
     Ok(plans.join(", "))
 }
 
+fn decode_pnames(codes: &[u64]) -> Option<Vec<String>> {
+    if codes.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    for &c in codes {
+        if c == 0 {
+            out.push(String::from_utf8(std::mem::take(&mut cur)).ok()?);
+        } else {
+            cur.push(u8::try_from(c).ok()?);
+        }
+    }
+    out.push(String::from_utf8(cur).ok()?);
+    Some(out)
+}
+
 fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
     -> Result<(Lowered, Vec<Param>, Vec<Layout>), String> {
     let defect = |what: &str| format!("the lowering's {what} did not read back (a defect of `compile-owned`)");
@@ -1879,6 +1909,11 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
     }
     if parameters.len() > image::MAX_WORDS {
         return Err(format!("the entry takes {} words: the bytes level passes at most eight", parameters.len()));
+    }
+    let mut_word_count = params.iter().filter(|p| p.mode == Mode::Write && matches!(p.layout, Layout::Word(_))).count();
+    let res_word_count: usize = result_layouts.iter().map(|r| r.kinds().len()).sum();
+    if res_word_count + mut_word_count != results.len() {
+        return Err(format!("the placed entry answers {} words, which are not its source's results and `&mut` words (a defect of `compile-owned` or of placement)", results.len()));
     }
     let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
     let program_len = program_len as usize;
@@ -2110,6 +2145,23 @@ mod tests {
         assert!(places_literal(&[6, 1]).is_err());
         assert!(places_literal(&[0, 16]).is_err());
         assert!(places_literal(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pnames_and_mut_word_abi_format_cleanly() {
+        let codes: Vec<u64> = b"rb_head\0rb_len\0rb_buf\0v".iter().map(|&b| u64::from(b)).collect();
+        assert_eq!(decode_pnames(&codes), Some(vec!["rb_head".into(), "rb_len".into(), "rb_buf".into(), "v".into()]));
+        assert_eq!(decode_pnames(&[]), None);
+        let params = vec![
+            Param { name: "rb_head".into(), layout: Layout::Word(8), mode: Mode::Write },
+            Param { name: "rb_buf".into(), layout: Layout::Seq(8), mode: Mode::Write },
+            Param { name: "v".into(), layout: Layout::Word(8), mode: Mode::Read },
+        ];
+        // Tags: rb_head (u64: 0,0), rb_buf (List<i64>: 1,0), v (i64: 1,0)
+        assert_eq!(
+            format_abi_line(&params, &[], &[0, 0, 1, 0, 1, 0]),
+            Some("(&mut u64, &mut [i64], i64)".to_string())
+        );
     }
 
     #[test]
