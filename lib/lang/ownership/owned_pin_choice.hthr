@@ -1,0 +1,47 @@
+// A returned word is encoded at the level of the entire result list.
+// A short-circuit conditional computes a word flag before branching.
+import owned_pin_model;
+import owned_pin;
+import owned_pin_access;
+import owned;
+import body;
+import bitvec;
+import list;
+import bool;
+
+record Choice(ds: List<TypeDesc>) {
+    ir: PinData(ds), src: u64, same: ir = one_word(ds, src),
+}
+
+fn literal(ds: List<TypeDesc>, x: u64) → Choice(ds) { Choice(one_word(ds, x), x, refl) }
+
+fn choose_word({ds: List<TypeDesc>}, c: Paired<Bool>, yes, no: Choice(ds)) → Choice(ds) {
+    let agree: ((b: Bool) → convoy(b, yes.ir, no.ir) = one_word(ds, if b { yes.src } else { no.src })) =
+        λ b => match b { True => yes.same, False => no.same };
+    Choice(convoy(c.ir, yes.ir, no.ir), if c.src {yes.src} else {no.src},
+        trans(cong_fn(λ b => convoy(b, yes.ir, no.ir), c.same), agree(c.src)))
+}
+fn test({ds: List<TypeDesc>}, c: Bool, yes, no: Choice(ds)) → Choice(ds) { choose_word(fixed(c), yes, no) }
+
+fn and_bit(a, b: Bool) → Paired<Bool> {
+    let f: u64 = convoy(a, convoy(b, 1, 0), 0);
+    Paired(f.eq_bit(1), a && b, match a {False => refl, True => match b {False => refl, True => refl}})
+}
+fn or_three(a, b, c: Bool) → Paired<Bool> {
+    let f: u64 = convoy(a, 1, convoy(b, 1, convoy(c, 1, 0)));
+    Paired(f.eq_bit(1), a || b || c, match a {True => refl, False => match b {True => refl, False => match c {False => refl, True => refl}}})
+}
+
+// Common hexadecimal digit conversion for escape sequences and numeric
+// literals. Each client verifies the source function and its own schema.
+fn digit_value(ds: List<TypeDesc>, b: u64) → Choice(ds) {
+    let lit = literal(ds);
+    test((b - 48).unsigned_lt_bit(10), lit(b - 48),
+        test((b - 65).unsigned_lt_bit(6), lit(b - 55),
+            test((b - 97).unsigned_lt_bit(6), lit(b - 87), lit(16))))
+}
+
+fn or_bit(a, b: Bool) → Paired<Bool> {
+    let f: u64 = convoy(a, 1, convoy(b, 1, 0));
+    Paired(f.eq_bit(1), a || b, match a {True => refl, False => match b {False => refl, True => refl}})
+}

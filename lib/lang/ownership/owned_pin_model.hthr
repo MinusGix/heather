@@ -1,0 +1,40 @@
+// Replace a function's real callees with a model on exactly the calls it
+// makes. Calls made after a mutation see the model's updated buffer. Each
+// equation names the target slot, arguments and full encoded result.
+import bitvec;
+import list;
+import shape;
+import body;
+import owned;
+import owned_spec;
+import placement_seam;
+import spec_closed;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_calls;
+
+theorem model_denotes(ds: List<TypeDesc>, fs: List<Func>,
+    g: Nat, args: PinData(ds), model: Callees(spec_tys(ds)),
+    calls: (funcs_at(fs, g)).body.needs(spec_tys(ds), spec_strs(ds), model, leaf_world(ds, fs), g,
+        Env::start(spec_tys(ds), args), λ _ t => t, True)):
+    (funcs_at(fs, g)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), g, args) = (funcs_at(fs, g)).denote(spec_tys(ds), spec_strs(ds), model, g, args) {
+    let eq = (funcs_at(fs, g)).body.discharge(spec_tys(ds), spec_strs(ds), model, leaf_world(ds, fs), g,
+        PinData(ds), Env::start(spec_tys(ds), args), λ xs => xs, λ _ t => t, λ _ => Nil, λ _ => Nil, True, calls, λ _ _ z => ⟨refl, z⟩);
+    sym(eq.left)
+}
+
+theorem checked_calls(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds)),
+    g: Nat, args: PinData(ds), inv: Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), g, args), model: Callees(spec_tys(ds)),
+    calls: (funcs_at(fs, g)).body.needs(spec_tys(ds), spec_strs(ds), model, leaf_world(ds, fs), g,
+        Env::start(spec_tys(ds), args), λ _ t => t, True)):
+    leaf_world(ds, fs, g, args) = (funcs_at(fs, g)).denote(spec_tys(ds), spec_strs(ds), model, g, args) {
+    let begin = total_denotes(ds, fs, total, g, args, inv);
+    trans(begin, model_denotes(ds, fs, g, args, model, calls))
+}
+
+fn get_word(ds: List<TypeDesc>, args: PinData(ds), i: Nat) → u64 {
+    let tys = spec_tys(ds);
+    Dyn::back(tys, SWord(WBits(64)), Env::get(tys, Env::start(tys, args), Arg(i)), 0)
+}
+fn as_word(ds: List<TypeDesc>, v: u64) → Dyn(spec_tys(ds)) { Dyn(SWord(WBits(64)), v) }
+fn one_word(ds: List<TypeDesc>, v: u64) → PinData(ds) { [as_word(ds, v)] }
