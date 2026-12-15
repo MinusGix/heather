@@ -1,0 +1,151 @@
+// A caller may need its own domain proof (e.g. for a returned window).
+// Its lower-ranked callees can still use the automatic termination proof.
+// Replacing just the caller by an empty function gives a closed table.
+// Below the caller's rank, the walk visits only unchanged functions, so
+// both the iterated worlds and their successful ending depths transfer.
+import logic;
+import bool;
+import nat;
+import list;
+import shape;
+import body;
+import verdict;
+import owned;
+import owned_spec;
+import placement_seam;
+import spec_world;
+import spec_closed;
+import spec_auto;
+
+fn tail_small(tys: Nat → Type, strs: Strs(tys), xs: List<Dyn(tys)>) → Bool {
+    xs.all_bit(λ d => (Dyn::len(tys, strs, d) + 1).leb(Nat::pow(2, 64)))
+}
+
+theorem tail_small_complete(tys: Nat → Type, strs: Strs(tys), xs: List<Dyn(tys)>):
+    Small(tys, strs, xs) → tail_small(tys, strs, xs) = True
+{
+    match xs {
+        Nil => λ _ => refl,
+        Cons(d, rest) => λ h => sw_and_i((Dyn::len(tys, strs, d) + 1).leb(Nat::pow(2, 64)), tail_small(tys, strs, rest),
+            Nat::leb_true(Dyn::len(tys, strs, d) + 1, Nat::pow(2, 64), h.left), tail_small_complete(tys, strs, rest, h.right)),
+    }
+}
+
+theorem tail_small_sound(tys: Nat → Type, strs: Strs(tys), xs: List<Dyn(tys)>):
+    tail_small(tys, strs, xs) = True → Small(tys, strs, xs)
+{
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(d, rest) => λ h => ⟨Nat::le_of_leb(Dyn::len(tys, strs, d) + 1, Nat::pow(2, 64), sc_l(h)),
+            tail_small_sound(tys, strs, rest, sc_r(h))⟩,
+    }
+}
+
+// A walk can carry the entire induction hypothesis in its Boolean
+// callback. The rank comparison is with the current invocation.
+fn tail_visit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, rank: Nat → List<Dyn(tys)> → Nat, limit, g: Nat, a: List<Dyn(tys)>) → Bool {
+    (Dyn::coded(tys, a, (fns(g)).sig.params) && tail_small(tys, strs, a)) && (rank(g, a) + 1).leb(limit)
+}
+
+theorem tail_transfer(tys: Nat → Type, strs: Strs(tys), fns, actual: Nat → Func, df: (k: Nat) → tys(k),
+    rank: Nat → List<Dyn(tys)> → Nat, c: Closed(tys, strs, fns, df, rank), gate: Nat,
+    agree: (g: Nat) → (a: List<Dyn(tys)>) → Inv(tys, strs, fns, g, a) → rank(g, a) < gate → fns(g) = actual(g), k: Nat):
+    (g: Nat) → (a: List<Dyn(tys)>) → Inv(tys, strs, fns, g, a) → rank(g, a) < gate →
+    (spec_iter(tys, strs, fns, df, k, g, a) = spec_iter(tys, strs, actual, df, k, g, a)) ∧
+    (rank(g, a) < k → spec_ends(tys, strs, actual, df, k, g, a) = True)
+{
+    match k {
+        Zero => λ g a inv lt => ⟨cong_fn<Func, List<Dyn(tys)>>(λ f => Dyn::force(tys, df, f.sig.ret_codes(), []),
+            agree(g, a, inv, lt)), λ no => false_elim({ omega(no) })⟩,
+        Succ(m) => λ g a inv lt => {
+            let w = spec_iter(tys, strs, fns, df, m);
+            let u = spec_iter(tys, strs, actual, df, m);
+            let ends = spec_ends(tys, strs, actual, df, m);
+            let good = spec_iter_good(tys, strs, fns, df, rank, c, m);
+            let limit = rank(g, a);
+            let visit = tail_visit(tys, strs, fns, rank, limit);
+            let walked = c.walks(w, good, g, a, inv, visit, λ f xs ii low =>
+                sw_and_i(Dyn::coded(tys, xs, (fns(f)).sig.params) && tail_small(tys, strs, xs), (rank(f, xs) + 1).leb(limit),
+                    sw_and_i(Dyn::coded(tys, xs, (fns(f)).sig.params), tail_small(tys, strs, xs), ii.left, tail_small_complete(tys, strs, xs, ii.right)),
+                    Nat::leb_true(rank(f, xs) + 1, limit, low)));
+            have next: ((f: Nat) → (xs: List<Dyn(tys)>) → visit(f, xs) = True →
+                (w(f, xs) = u(f, xs)) ∧ (limit < m + 1 → ends(f, xs) = True)) =
+                λ f xs hit => {
+                    let bound = Nat::le_of_leb(rank(f, xs) + 1, limit, sc_r(hit));
+                    let ii: Inv(tys, strs, fns, f, xs) = ⟨sc_l(sc_l(hit)), tail_small_sound(tys, strs, xs, sc_r(sc_l(hit)))⟩;
+                    let ih = tail_transfer(tys, strs, fns, actual, df, rank, c, gate, agree, m, f, xs, ii, omega(lt, bound));
+                    ⟨ih.left, λ room => ih.right(omega(bound, room))⟩
+                };
+            let fn_eq = agree(g, a, inv, lt);
+            let e = Env::start(tys, a);
+            let body = (fns(g)).body;
+            let result = body.walk_mean(tys, strs, w, u, g, visit, λ f xs h => (next(f, xs, h)).left,
+                List<Dyn(tys)>, e, λ rs => rs, λ _ => True, λ _ => [], λ _ => [], walked, λ _ _ => refl);
+            let answer = λ (f: Func) => Dyn::force(tys, df, f.sig.ret_codes(), f.denote(tys, strs, u, g, a));
+            let same = trans(cong_fn<List<Dyn(tys)>, List<Dyn(tys)>>(λ rs => Dyn::force(tys, df, (fns(g)).sig.ret_codes(), rs), result),
+                cong_fn(answer, fn_eq));
+            ⟨same, λ room => {
+                let reached = body.walk_move(tys, strs, w, u, g, visit, ends, λ f xs h => {
+                    let call = next(f, xs, h);
+                    ⟨call.left, call.right(room)⟩
+                }, e, λ _ => True, λ _ => True, walked, λ _ _ => refl);
+                let params = Shape::params((fns(g)).sig.ret_codes());
+                let coded = trans(sym(cong_fn<List<Dyn(tys)>, Bool>(λ vs => Dyn::coded(tys, vs, params), result)), c.answers(w, good, g, a, inv));
+                let finished = λ (f: Func) => Dyn::coded(tys, f.denote(tys, strs, u, g, a), Shape::params(f.sig.ret_codes())) &&
+                    f.body.walk(tys, strs, u, g, e, ends, λ _ => True);
+                trans(sym(cong_fn(finished, fn_eq)), sw_and_i(Dyn::coded(tys, (fns(g)).denote(tys, strs, u, g, a), params),
+                    body.walk(tys, strs, u, g, e, ends, λ _ => True), coded, reached))
+            }⟩
+        },
+    }
+}
+
+fn checked_tail(fs: List<Func>) → List<Func> {
+    match fs { Nil => Nil, Cons(_, tail) => Cons(Func(Sig([], []), Ret([])), tail) }
+}
+
+theorem tail_agree(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, f: Nat, xs: List<Dyn(spec_tys(ds))>,
+    small: Small(spec_tys(ds), spec_strs(ds), xs)):
+    sa_rank(spec_tys(ds), spec_strs(ds), ranks, f, xs) < sa_rank_at(ranks, 0).tier() * sa_base() →
+    funcs_at(checked_tail(fs), f) = funcs_at(fs, f)
+{
+    match f {
+        Zero => λ low => {
+            let bound = sa_rank_bounds(spec_tys(ds), spec_strs(ds), sa_rank_at(ranks, 0), xs, small);
+            have rank: (sa_rank(spec_tys(ds), spec_strs(ds), ranks, 0, xs) =
+                sa_rank_at(ranks, 0).val(spec_tys(ds), spec_strs(ds), xs)) = refl;
+            false_elim({ omega(low, bound.left, rank) })
+        },
+        Succ(_) => λ _ => match fs { Nil => refl, Cons(_, _) => refl },
+    }
+}
+
+theorem auto_tail_ends(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, g: Nat, a: List<Dyn(spec_tys(ds))>,
+    inv: Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), g, a),
+    hrlen: ranks.len().leb(checked_tail(fs).len()) = True,
+    checked: auto_check_range(ds, checked_tail(fs), ranks, 0, checked_tail(fs).len()) = True,
+    tier: (sa_rank_at(ranks, g).tier() + 1).leb(sa_rank_at(ranks, 0).tier()) = True,
+    bounded: sa_rank_at(ranks, g).tier().leb(1000000) = True):
+    Exists<Nat>(λ k => (k + 1 < spec_bound()) ∧ spec_ends(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), k, g, a) = True)
+{
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let mask = checked_tail(fs);
+    let rank = sa_rank(tys, strs, ranks);
+    let c = auto_closed(ds, mask, ranks, { omega(hrlen) },
+        λ f lt => auto_check_range_at(ds, mask, ranks, 0, mask.len(), checked, f, { omega }, { omega(lt) }));
+    let gate = sa_rank_at(ranks, 0).tier() * sa_base();
+    let t = sa_rank_at(ranks, g).tier();
+    let range = sa_rank_bounds(tys, strs, sa_rank_at(ranks, g), a, inv.right);
+    have value: (rank(g, a) = sa_rank_at(ranks, g).val(tys, strs, a)) = refl;
+    let upper = sa_mul_le_left(t + 1, sa_rank_at(ranks, 0).tier(), sa_base(), Nat::le_of_leb(t + 1, sa_rank_at(ranks, 0).tier(), tier));
+    let low: (rank(g, a) < gate) = omega(range.right, value, upper);
+    let same = tail_agree(ds, fs, ranks, g, a, inv.right, low);
+    have valid: Inv(tys, strs, funcs_at(mask), g, a) =
+        ⟨j(sym(same), λ f _ => Dyn::Coded(tys, a, f.sig.params), inv.left), inv.right⟩;
+    let k = rank(g, a) + 1;
+    let done = tail_transfer(tys, strs, funcs_at(mask), funcs_at(fs), spec_dflt(ds), rank, c, gate,
+        λ f xs ii => tail_agree(ds, fs, ranks, f, xs, ii.right), k, g, a, valid, low);
+    let high = sa_bound_big(t, Nat::le_of_leb(t, 1000000, bounded));
+    Exists(k, ⟨omega(high, range.right, value), done.right({ omega })⟩)
+}
