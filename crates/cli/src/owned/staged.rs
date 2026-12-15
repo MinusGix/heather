@@ -132,6 +132,7 @@ pub(super) struct Staging {
     pub inputs: Vec<Option<(String, Bd, String)>>,
     pub preps: Vec<Option<(String, Bd, String)>>,
     pub mids: Vec<Option<(String, Bd, String)>>,
+    pub post_chains: Vec<Vec<(String, Bd, String)>>,
     pub replay_steps: Vec<Option<ReplayTree>>,
     pub emits: Vec<Emit>,
     pub parts: Vec<Option<Parts>>,
@@ -283,6 +284,14 @@ pub(super) fn replay_inputs(numbers: &[u64], count: usize) -> Result<Vec<Option<
     })?;
     if inputs.len() != count { return Err(bad("replay inputs")); }
     Ok(inputs)
+}
+
+pub(super) fn post_chains(numbers: &[u64], count: usize) -> Result<Vec<Vec<(String, Bd, String)>>, String> {
+    let chains = read_lists(numbers, "post chains", |ns| {
+        if ns.is_empty() { Ok(Vec::new()) } else { read_lists(ns, "post chain", routine) }
+    })?;
+    if chains.len() != count { return Err(bad("post chains")); }
+    Ok(chains)
 }
 
 fn rel_val(r: &mut Reader<'_>) -> Result<String, String> {
@@ -677,7 +686,26 @@ impl Staging {
                         } else {
                             text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_mid_{k}()) {{ refl }}\n"));
                         }
-                        text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ refl }}\n"));
+                        if !self.post_chains[k].is_empty() {
+                            let m = self.post_chains[k].len() - 1;
+                            text.push_str(&format!("theorem {p}_replay_pa_{k}(): owned_plans::post_words_a({p}_mid_{k}()) = {p}_post_{k}_0() {{ refl }}\n"));
+                            for i in 0..m {
+                                text.push_str(&format!("theorem {p}_replay_hl_{k}_{i}(): {p}_post_{k}_{i}().hoist_once_with(None) = {p}_post_{k}_{}() {{ refl }}\n", i + 1));
+                            }
+                            let mut hl_proof = if m >= 4 {
+                                "refl".to_string()
+                            } else {
+                                text.push_str(&format!("theorem {p}_replay_hfix_{k}(): {p}_post_{k}_{m}().hoist_once_with(None) = {p}_post_{k}_{m}() {{ refl }}\n"));
+                                format!("{p}_post_{k}_{m}().hoist_rounds_fix({}, {p}_replay_hfix_{k}())", 4 - m)
+                            };
+                            for i in (0..m).rev() {
+                                hl_proof = format!("{p}_post_{k}_{i}().hoist_rounds_step({}, {p}_post_{k}_{}(), {p}_post_{k}_{m}(), {p}_replay_hl_{k}_{i}(), {hl_proof})", 3 - i, i + 1);
+                            }
+                            text.push_str(&format!("theorem {p}_replay_pu_{k}(): owned_plans::post_words_u({p}_post_{k}_{m}()) = {p}_r{k}() {{ refl }}\n"));
+                            text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ owned_plans::post_words_staged({p}_mid_{k}(), {p}_post_{k}_0(), {p}_post_{k}_{m}(), {p}_r{k}(), {p}_replay_pa_{k}(), {hl_proof}, {p}_replay_pu_{k}()) }}\n"));
+                        } else {
+                            text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ refl }}\n"));
+                        }
                         text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_r{k}()) {{ replay_words_of({p}_input_{k}(), {p}_merge(), {plan}, {p}_mid_{k}(), {p}_r{k}(), {p}_replay_core_{k}(), {p}_replay_post_{k}(), {opts_replay}) }}\n"));
                     } else {
                         text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_r{k}()) {{ refl }}\n"));
@@ -1170,6 +1198,14 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             t.push_str(&defs);
             t.push_str(&format!("fn {p}_mid_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
             mid_meta[k] = Some((body, defs));
+        }
+    }
+    for (k, chain) in s.post_chains.iter().enumerate() {
+        for (idx, (params, tree, results)) in chain.iter().enumerate() {
+            let pfx = format!("{p}_post_{idx}");
+            let (body, defs) = define_body(&pfx, k, tree, None);
+            t.push_str(&defs);
+            t.push_str(&format!("fn {p}_post_{k}_{idx}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
         }
     }
     for (k, (params, b, results)) in s.routines.iter().enumerate() {

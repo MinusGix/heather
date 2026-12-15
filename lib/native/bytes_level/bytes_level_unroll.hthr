@@ -5840,25 +5840,29 @@ fn Body::has_loop(self b: Body) → Bool {
     }
 }
 
-fn body_has_peel_candidate(policy: ConstEnv → List<Typed> → List<Typed> → Body → List<Typed> → Nat, env: ConstEnv, b: Body) → Bool {
+fn body_has_peel_candidate_go(policy: ConstEnv → List<Typed> → List<Typed> → Body → List<Typed> → Nat, env: ConstEnv, b: Body) → Bool {
     match b {
         Leaf(_) => False,
-        Seq(a, c) => match body_has_peel_candidate(policy, env, a) {
+        Seq(a, c) => match body_has_peel_candidate_go(policy, env, a) {
             True => True,
-            False => match c.has_loop() {
-                False => False,
-                True => {
-                    let env2 = match a { Leaf(xs) => cenv_instrs(env, xs), _ => ConstEnv::empty() };
-                    body_has_peel_candidate(policy, env2, c)
-                },
+            False => {
+                let env2 = match a { Leaf(xs) => cenv_instrs(env, xs), _ => ConstEnv::empty() };
+                body_has_peel_candidate_go(policy, env2, c)
             },
         },
-        Branch(_, y, n) => body_has_peel_candidate(policy, env, y) || body_has_peel_candidate(policy, env, n),
+        Branch(_, y, n) => body_has_peel_candidate_go(policy, env, y) || body_has_peel_candidate_go(policy, env, n),
         Loop(ins, ps, inner, outs) => match policy(env, ins, ps, inner, outs) {
             Succ(_) => True,
-            Zero => body_has_peel_candidate(policy, ConstEnv::empty(), inner),
+            Zero => body_has_peel_candidate_go(policy, ConstEnv::empty(), inner),
         },
         _ => False,
+    }
+}
+
+fn body_has_peel_candidate(policy: ConstEnv → List<Typed> → List<Typed> → Body → List<Typed> → Nat, env: ConstEnv, b: Body) → Bool {
+    match b.has_loop() {
+        False => False,
+        True => body_has_peel_candidate_go(policy, env, b),
     }
 }
 

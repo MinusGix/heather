@@ -457,6 +457,161 @@ fn Body::ids_below(self b: Body, bound: Nat) → Bool {
     }
 }
 
+theorem le_lt_licm(a, b, c: Nat, p: a <= b, q: b < c): a < c { omega(p, q) }
+
+theorem id_below_of_lt(x, bound: Nat, h: x < bound): id_below(x, bound) = True {
+    Succ(x).leb_true(bound, omega(h))
+}
+
+theorem and_true_licm(a, b: Bool, ha: a = True, hb: b = True): (a && b) = True {
+    rewrite(ha, hb, refl)
+}
+
+theorem ids_below_of_max(xs: List<Nat>, bound: Nat, h: max_nat_xs(xs) < bound): ids_below(xs, bound) = True {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => {
+            let m = x.max(max_nat_xs(rest));
+            let hx: (id_below(x, bound) = True) = id_below_of_lt(x, bound, le_lt_licm(x, m, bound, x.le_max_l(max_nat_xs(rest)), h));
+            let hrest: (ids_below(rest, bound) = True) = ids_below_of_max(rest, bound, le_lt_licm(max_nat_xs(rest), m, bound, x.le_max_r(max_nat_xs(rest)), h));
+            and_true_licm(id_below(x, bound), ids_below(rest, bound), hx, hrest)
+        },
+    }
+}
+
+theorem typed_below_of_max(vs: List<Typed>, bound: Nat, h: max_typed_ids(vs) < bound): typed_below(vs, bound) = True {
+    match vs {
+        Nil => refl,
+        Cons(v, rest) => {
+            let m = v.id.max(max_typed_ids(rest));
+            let hrest: (typed_below(rest, bound) = True) = typed_below_of_max(rest, bound, le_lt_licm(max_typed_ids(rest), m, bound, v.id.le_max_r(max_typed_ids(rest)), h));
+            match v.kind {
+                WordKind => {
+                    let hv: (id_below(v.id, bound) = True) = id_below_of_lt(v.id, bound, le_lt_licm(v.id, m, bound, v.id.le_max_l(max_typed_ids(rest)), h));
+                    and_true_licm(id_below(v.id, bound), typed_below(rest, bound), hv, hrest)
+                },
+                RefKind => hrest,
+            }
+        },
+    }
+}
+
+theorem instr_below_of_max(i: Instr, bound: Nat, h: max_instr_id(i) < bound): instr_below(i, bound) = True {
+    match i {
+        Compute(node) => {
+            let rds = max_nat_xs(function_ir_eval::Node::reads(node));
+            ids_below_of_max(function_ir_eval::Node::reads(node), bound, le_lt_licm(rds, node_output(node).id.max(rds), bound, node_output(node).id.le_max_r(rds), h))
+        },
+        Load(_, _, _, _) => refl,
+        Store(_, _, p, value) => id_below_of_lt(value, bound, le_lt_licm(value, p.max(value), bound, p.le_max_r(value), h)),
+        LoadRef(_, _) => refl,
+        StoreRef(_, _) => refl,
+        Offset(o, p, amount) => {
+            let h1 = le_lt_licm(p.max(amount), o.max(p.max(amount)), bound, o.le_max_r(p.max(amount)), h);
+            id_below_of_lt(amount, bound, le_lt_licm(amount, p.max(amount), bound, p.le_max_r(amount), h1))
+        },
+        Copy(t, s, length) => {
+            let h1 = le_lt_licm(s.max(length), t.max(s.max(length)), bound, t.le_max_r(s.max(length)), h);
+            id_below_of_lt(length, bound, le_lt_licm(length, s.max(length), bound, s.le_max_r(length), h1))
+        },
+        Alloc(o, length, fill) => {
+            let h1 = le_lt_licm(length.max(fill), o.max(length.max(fill)), bound, o.le_max_r(length.max(fill)), h);
+            let bl: (id_below(length, bound) = True) = id_below_of_lt(length, bound, le_lt_licm(length, length.max(fill), bound, length.le_max_l(fill), h1));
+            let bf: (id_below(fill, bound) = True) = id_below_of_lt(fill, bound, le_lt_licm(fill, length.max(fill), bound, length.le_max_r(fill), h1));
+            and_true_licm(id_below(length, bound), id_below(fill, bound), bl, bf)
+        },
+    }
+}
+
+theorem instrs_below_of_max(xs: List<Instr>, bound: Nat, h: max_instrs_id(xs) < bound): instrs_below(xs, bound) = True {
+    match xs {
+        Nil => refl,
+        Cons(i, rest) => {
+            let m = max_instr_id(i).max(max_instrs_id(rest));
+            let hi: (instr_below(i, bound) = True) = instr_below_of_max(i, bound, le_lt_licm(max_instr_id(i), m, bound, max_instr_id(i).le_max_l(max_instrs_id(rest)), h));
+            let hrest: (instrs_below(rest, bound) = True) = instrs_below_of_max(rest, bound, le_lt_licm(max_instrs_id(rest), m, bound, max_instr_id(i).le_max_r(max_instrs_id(rest)), h));
+            and_true_licm(instr_below(i, bound), instrs_below(rest, bound), hi, hrest)
+        },
+    }
+}
+
+theorem sys_ids_below_of_max(call: SysCall, bound: Nat, h: max_body_id(Sys(call)) < bound): Sys(call).ids_below(bound) = True {
+    match call {
+        Read(fd, buf, len, out) => {
+            let m3 = len.max(out);
+            let m2 = buf.max(m3);
+            let m1 = fd.max(m2);
+            let hm2 = le_lt_licm(m2, m1, bound, fd.le_max_r(m2), h);
+            let hm3 = le_lt_licm(m3, m2, bound, buf.le_max_r(m3), hm2);
+            let bfd: (id_below(fd, bound) = True) = id_below_of_lt(fd, bound, le_lt_licm(fd, m1, bound, fd.le_max_l(m2), h));
+            let blen: (id_below(len, bound) = True) = id_below_of_lt(len, bound, le_lt_licm(len, m3, bound, len.le_max_l(out), hm3));
+            and_true_licm(id_below(fd, bound), id_below(len, bound), bfd, blen)
+        },
+        Write(fd, buf, len, out) => {
+            let m3 = len.max(out);
+            let m2 = buf.max(m3);
+            let m1 = fd.max(m2);
+            let hm2 = le_lt_licm(m2, m1, bound, fd.le_max_r(m2), h);
+            let hm3 = le_lt_licm(m3, m2, bound, buf.le_max_r(m3), hm2);
+            let bfd: (id_below(fd, bound) = True) = id_below_of_lt(fd, bound, le_lt_licm(fd, m1, bound, fd.le_max_l(m2), h));
+            let blen: (id_below(len, bound) = True) = id_below_of_lt(len, bound, le_lt_licm(len, m3, bound, len.le_max_l(out), hm3));
+            and_true_licm(id_below(fd, bound), id_below(len, bound), bfd, blen)
+        },
+    }
+}
+
+theorem body_ids_below_of_max(b: Body, bound: Nat, h: max_body_id(b) < bound): b.ids_below(bound) = True {
+    match b {
+        Leaf(xs) => instrs_below_of_max(xs, bound, h),
+        Seq(a, c) => {
+            let m = max_body_id(a).max(max_body_id(c));
+            let ha: (a.ids_below(bound) = True) = body_ids_below_of_max(a, bound, le_lt_licm(max_body_id(a), m, bound, max_body_id(a).le_max_l(max_body_id(c)), h));
+            let hc: (c.ids_below(bound) = True) = body_ids_below_of_max(c, bound, le_lt_licm(max_body_id(c), m, bound, max_body_id(a).le_max_r(max_body_id(c)), h));
+            and_true_licm(a.ids_below(bound), c.ids_below(bound), ha, hc)
+        },
+        Branch(c, yes, no) => {
+            let yn = max_body_id(yes).max(max_body_id(no));
+            let hyn = le_lt_licm(yn, c.max(yn), bound, c.le_max_r(yn), h);
+            let bc: (id_below(c, bound) = True) = id_below_of_lt(c, bound, le_lt_licm(c, c.max(yn), bound, c.le_max_l(yn), h));
+            let by: (yes.ids_below(bound) = True) = body_ids_below_of_max(yes, bound, le_lt_licm(max_body_id(yes), yn, bound, max_body_id(yes).le_max_l(max_body_id(no)), hyn));
+            let bn: (no.ids_below(bound) = True) = body_ids_below_of_max(no, bound, le_lt_licm(max_body_id(no), yn, bound, max_body_id(yes).le_max_r(max_body_id(no)), hyn));
+            and_true_licm(id_below(c, bound), yes.ids_below(bound) && no.ids_below(bound), bc, and_true_licm(yes.ids_below(bound), no.ids_below(bound), by, bn))
+        },
+        Call(_, args, outs) => typed_below_of_max(args, bound,
+            le_lt_licm(max_typed_ids(args), max_typed_ids(args).max(max_typed_ids(outs)), bound, max_typed_ids(args).le_max_l(max_typed_ids(outs)), h)),
+        Loop(ins, ps, inner, outs) => {
+            let m3 = max_body_id(inner).max(max_typed_ids(outs));
+            let m2 = max_typed_ids(ps).max(m3);
+            let m1 = max_typed_ids(ins).max(m2);
+            let hm2 = le_lt_licm(m2, m1, bound, max_typed_ids(ins).le_max_r(m2), h);
+            let hm3 = le_lt_licm(m3, m2, bound, max_typed_ids(ps).le_max_r(m3), hm2);
+            let bins: (typed_below(ins, bound) = True) = typed_below_of_max(ins, bound, le_lt_licm(max_typed_ids(ins), m1, bound, max_typed_ids(ins).le_max_l(m2), h));
+            let binner: (inner.ids_below(bound) = True) = body_ids_below_of_max(inner, bound, le_lt_licm(max_body_id(inner), m3, bound, max_body_id(inner).le_max_l(max_typed_ids(outs)), hm3));
+            and_true_licm(typed_below(ins, bound), inner.ids_below(bound), bins, binner)
+        },
+        Sys(call) => sys_ids_below_of_max(call, bound, h),
+        Exit(s) => id_below_of_lt(s, bound, h),
+        Again(next) => typed_below_of_max(next, bound, h),
+        Leave(done) => typed_below_of_max(done, bound, h),
+    }
+}
+
+theorem routine_body_ids_below_max(r: Routine): r.body.ids_below(max_routine_id(r) + 1) = True {
+    let m2 = max_body_id(r.body).max(max_typed_ids(r.results));
+    let m1 = max_typed_ids(r.parameters).max(m2);
+    let h0: (m1 < m1 + 1) = omega();
+    let hm2 = le_lt_licm(m2, m1, m1 + 1, max_typed_ids(r.parameters).le_max_r(m2), h0);
+    body_ids_below_of_max(r.body, m1 + 1, le_lt_licm(max_body_id(r.body), m2, m1 + 1, max_body_id(r.body).le_max_l(max_typed_ids(r.results)), hm2))
+}
+
+theorem routine_results_below_max(r: Routine): typed_below(r.results, max_routine_id(r) + 1) = True {
+    let m2 = max_body_id(r.body).max(max_typed_ids(r.results));
+    let m1 = max_typed_ids(r.parameters).max(m2);
+    let h0: (m1 < m1 + 1) = omega();
+    let hm2 = le_lt_licm(m2, m1, m1 + 1, max_typed_ids(r.parameters).le_max_r(m2), h0);
+    typed_below_of_max(r.results, m1 + 1, le_lt_licm(max_typed_ids(r.results), m2, m1 + 1, max_body_id(r.body).le_max_r(max_typed_ids(r.results)), hm2))
+}
+
 fn typed_avoids_all(xs: List<Typed>, id: Nat) → Bool {
     match xs {
         Nil => True,
@@ -902,27 +1057,6 @@ fn hoist_inner_env(invs: List<Pair<Nat, Nat>>, track_env: Bool, live: Live, p_id
     }
 }
 
-// Count occurrences of a large constant `v` inside a loop pass (for single-use
-// register-pressure gating on large constants).
-fn count_const_instrs(xs: List<Instr>, v: Nat) → Nat {
-    match xs {
-        Nil => 0,
-        Cons(i, rest) => (match i {
-            Compute(Const(w, _, c)) => match w.same(64) && c.same(v) { True => 1, False => 0 },
-            _ => 0,
-        }) + count_const_instrs(rest, v),
-    }
-}
-
-fn count_const_body(b: Body, v: Nat) → Nat {
-    match b {
-        Leaf(xs) => count_const_instrs(xs, v),
-        Seq(a, c) => count_const_body(a, v) + count_const_body(c, v),
-        Branch(_, yes, no) => count_const_body(yes, v) + count_const_body(no, v),
-        _ => 0,
-    }
-}
-
 // Register-pressure detector for non-constant hoisting: loops containing nested
 // loops, calls, syscalls, or `UDiv`/`URem` already have tight GPR budgets where
 // adding extra loop parameters causes stack spills.
@@ -949,52 +1083,75 @@ fn Body::has_loop_pressure(self b: Body) → Bool {
     }
 }
 
-// Fast linear scan for large 64-bit constants (used on high-pressure loops
-// without computing invariant slots or maintaining an expression environment).
-fn find_large_const_instrs(ps: List<Typed>, inner_ref: Body, xs: List<Instr>) → Option<HoistExpr> {
+// Bounded instruction-count budget check: returns remaining budget (`Some`) if
+// `b` has at most `budget` instructions, or `None` as soon as it exceeds it.
+fn instrs_budget(xs: List<Instr>, budget: Nat) → Option<Nat> {
+    match xs {
+        Nil => Some(budget),
+        Cons(_, rest) => match budget { Zero => None, Succ(left) => instrs_budget(rest, left) },
+    }
+}
+
+fn body_budget(b: Body, budget: Nat) → Option<Nat> {
+    match b {
+        Leaf(xs) => instrs_budget(xs, budget),
+        Seq(a, c) => match body_budget(a, budget) {
+            None => None,
+            Some(rem) => body_budget(c, rem),
+        },
+        Branch(_, y, n) => match body_budget(y, budget) {
+            None => None,
+            Some(rem) => body_budget(n, rem),
+        },
+        _ => Some(budget),
+    }
+}
+
+// Fast linear scan for large 64-bit constants (used on high-pressure or large
+// loops without computing invariant slots or maintaining an expression env).
+fn find_large_const_instrs(xs: List<Instr>) → Option<HoistExpr> {
     match xs {
         Nil => None,
         Cons(i, rest) => match i {
-            Compute(Const(w, _, v)) => match w.same(64) && is_large_const(v) &&
-                ((!count_const_body(inner_ref, v).leb(1)) || ps.len().leb(10)) {
+            Compute(Const(w, _, v)) => match w.same(64) && is_large_const(v) {
                 True => Some(HConst(v)),
-                False => find_large_const_instrs(ps, inner_ref, rest),
+                False => find_large_const_instrs(rest),
             },
-            _ => find_large_const_instrs(ps, inner_ref, rest),
+            _ => find_large_const_instrs(rest),
         },
     }
 }
 
-fn find_large_const_body(ps: List<Typed>, inner_ref, b: Body) → Option<HoistExpr> {
+fn find_large_const_body(b: Body) → Option<HoistExpr> {
     match b {
-        Leaf(xs) => find_large_const_instrs(ps, inner_ref, xs),
-        Seq(a, c) => match find_large_const_body(ps, inner_ref, a) {
+        Leaf(xs) => find_large_const_instrs(xs),
+        Seq(a, c) => match find_large_const_body(a) {
             Some(e) => Some(e),
-            None => find_large_const_body(ps, inner_ref, c),
+            None => find_large_const_body(c),
         },
-        Branch(_, yes, no) => match find_large_const_body(ps, inner_ref, yes) {
+        Branch(_, yes, no) => match find_large_const_body(yes) {
             Some(e) => Some(e),
-            None => find_large_const_body(ps, inner_ref, no),
+            None => find_large_const_body(no),
         },
         _ => None,
     }
 }
 
 // Find the first (earliest in execution / dependency order) hoistable
-// expression inside a low-pressure innermost loop pass.
+// expression inside a compact, low-pressure innermost loop pass.
 record FoundCand { cand: Option<HoistExpr>, env: List<Pair<Nat, HoistExpr>> }
 
-fn cand_allowed(ps: List<Typed>, inner_ref: Body, e: HoistExpr) → Bool {
+fn cand_allowed(ps: List<Typed>, e: HoistExpr) → Bool {
     match e.worth_hoisting() && e.slots_unique(ps) {
         False => False,
         True => match e {
-            HConst(v) => (!count_const_body(inner_ref, v).leb(1)) || ps.len().leb(10),
+            HConst(_) => True,
             _ => e.uses_param(),
         },
     }
 }
 
-fn find_cand_instrs(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, inner_ref: Body, env: List<Pair<Nat, HoistExpr>>, xs: List<Instr>) → FoundCand {
+fn find_cand_instrs(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, env: List<Pair<Nat, HoistExpr>>, xs: List<Instr>) → FoundCand {
     match xs {
         Nil => FoundCand(None, env),
         Cons(i, rest) => match i {
@@ -1004,31 +1161,31 @@ fn find_cand_instrs(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, inner_ref: Body
                 let here: Option<HoistExpr> = match node_is_move(node) {
                     True => None,
                     False => match oe {
-                        Some(e) => match cand_allowed(ps, inner_ref, e) { True => Some(e), False => None },
+                        Some(e) => match cand_allowed(ps, e) { True => Some(e), False => None },
                         None => None,
                     },
                 };
                 match here {
                     Some(e) => FoundCand(Some(e), env1),
-                    None => find_cand_instrs(invs, ps, inner_ref, env1, rest),
+                    None => find_cand_instrs(invs, ps, env1, rest),
                 }
             },
-            Load(_, _, out, _) => find_cand_instrs(invs, ps, inner_ref, env_remove(env, out), rest),
-            _ => find_cand_instrs(invs, ps, inner_ref, env, rest),
+            Load(_, _, out, _) => find_cand_instrs(invs, ps, env_remove(env, out), rest),
+            _ => find_cand_instrs(invs, ps, env, rest),
         },
     }
 }
 
-fn find_cand_body(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, inner_ref: Body, env: List<Pair<Nat, HoistExpr>>, b: Body) → FoundCand {
+fn find_cand_body(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, env: List<Pair<Nat, HoistExpr>>, b: Body) → FoundCand {
     match b {
-        Leaf(xs) => find_cand_instrs(invs, ps, inner_ref, env, xs),
-        Seq(a, c) => match find_cand_body(invs, ps, inner_ref, env, a) {
+        Leaf(xs) => find_cand_instrs(invs, ps, env, xs),
+        Seq(a, c) => match find_cand_body(invs, ps, env, a) {
             FoundCand(Some(e), env1) => FoundCand(Some(e), env1),
-            FoundCand(None, env1) => find_cand_body(invs, ps, inner_ref, env1, c),
+            FoundCand(None, env1) => find_cand_body(invs, ps, env1, c),
         },
-        Branch(_, yes, no) => match find_cand_body(invs, ps, inner_ref, env, yes) {
+        Branch(_, yes, no) => match find_cand_body(invs, ps, env, yes) {
             FoundCand(Some(e), _) => FoundCand(Some(e), Nil),
-            FoundCand(None, _) => FoundCand((find_cand_body(invs, ps, inner_ref, env, no)).cand, Nil),
+            FoundCand(None, _) => FoundCand((find_cand_body(invs, ps, env, no)).cand, Nil),
         },
         _ => FoundCand(None, Nil),
     }
@@ -1037,11 +1194,11 @@ fn find_cand_body(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, inner_ref: Body, 
 fn choose_hoist_expr(ins, ps: List<Typed>, inner: Body) → Option<HoistExpr> {
     match ps.len().leb(10) {
         False => None,
-        True => match (!inner.has_loop_pressure()) && ps.len().leb(7) {
-            False => find_large_const_body(ps, inner, inner),
+        True => match (!inner.has_loop_pressure()) && (ps.len().leb(7) && body_budget(inner, 48).is_some()) {
+            False => find_large_const_body(inner),
             True => {
                 let invs = compute_inv_slots(ins, ps, inner);
-                (find_cand_body(invs, ps, inner, Nil, inner)).cand
+                (find_cand_body(invs, ps, Nil, inner)).cand
             },
         },
     }
@@ -3633,12 +3790,9 @@ fn Routine::hoist_once_with(self r: Routine, forced: Option<HoistExpr>) → Rout
             match run_it {
                 False => Routine(ps, body, rs),
                 True => with_nat(max_routine_id(Routine(ps, body, rs)) + 1, λ bound =>
-                    match body.ids_below(bound) && typed_below(rs, bound) {
-                        False => Routine(ps, body, rs),
-                        True => match hoist_body_pass(body, bound, forced) {
-                            Hoisted(_, _, Zero) => Routine(ps, body, rs),
-                            Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs),
-                        },
+                    match hoist_body_pass(body, bound, forced) {
+                        Hoisted(_, _, Zero) => Routine(ps, body, rs),
+                        Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs),
                     }),
             }
         },
@@ -3650,10 +3804,7 @@ fn Routine::hoist_once_count(self r: Routine) → Nat {
         Routine(ps, body, rs) => match body.has_hoist_cand() {
             False => 0,
             True => with_nat(max_routine_id(Routine(ps, body, rs)) + 1, λ bound =>
-                match body.ids_below(bound) && typed_below(rs, bound) {
-                    False => 0,
-                    True => (hoist_body_pass(body, bound, None)).count,
-                }),
+                (hoist_body_pass(body, bound, None)).count),
         },
     }
 }
@@ -3664,12 +3815,9 @@ theorem Routine::hoist_once_with_call(self r: Routine, forced: Option<HoistExpr>
     let run_it: Bool = match forced { Some(_) => True, None => r.body.has_hoist_cand() };
     let bound = max_routine_id(r) + 1;
     let body_fn: Nat → Routine = λ b =>
-        match r.body.ids_below(b) && typed_below(r.results, b) {
-            False => r,
-            True => match hoist_body_pass(r.body, b, forced) {
-                Hoisted(_, _, Zero) => r,
-                Hoisted(body1, _, Succ(_)) => Routine(r.parameters, body1, r.results),
-            },
+        match hoist_body_pass(r.body, b, forced) {
+            Hoisted(_, _, Zero) => r,
+            Hoisted(body1, _, Succ(_)) => Routine(r.parameters, body1, r.results),
         };
     match run_it as λ go =>
         RanRelated<Answer>(answer_same(), r.call(blocks, calls1, fuel, args, heap, io),
@@ -3680,42 +3828,27 @@ theorem Routine::hoist_once_with_call(self r: Routine, forced: Option<HoistExpr>
         False => routine_call_alike(r, blocks, calls1, calls2, called, fuel, args, heap, io),
         True => j(sym(with_nat_eq(bound, body_fn)), λ r2 _ =>
             RanRelated<Answer>(answer_same(), r.call(blocks, calls1, fuel, args, heap, io), r2.call(blocks, calls2, fuel, args, heap, io)),
-            (match hok: r.body.ids_below(bound) && typed_below(r.results, bound) as λ ok =>
-                (r.body.ids_below(bound) && typed_below(r.results, bound) = ok) →
+            match (hoist_body_pass(r.body, bound, forced)).count as λ cnt =>
                 RanRelated<Answer>(answer_same(), r.call(blocks, calls1, fuel, args, heap, io),
-                    (match ok {
-                        False => r,
-                        True => match (hoist_body_pass(r.body, bound, forced)).count {
-                            Zero => r,
-                            Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, bound, forced)).body, r.results),
-                        },
+                    (match cnt {
+                        Zero => r,
+                        Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, bound, forced)).body, r.results),
                     }).call(blocks, calls2, fuel, args, heap, io)) {
-                False => λ _ => routine_call_alike(r, blocks, calls1, calls2, called, fuel, args, heap, io),
-                True => λ ok => {
-                    let p = Bool::and_true_parts(r.body.ids_below(bound), typed_below(r.results, bound), ok);
-                    match (hoist_body_pass(r.body, bound, forced)).count as λ cnt =>
-                        RanRelated<Answer>(answer_same(), r.call(blocks, calls1, fuel, args, heap, io),
-                            (match cnt {
-                                Zero => r,
-                                Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, bound, forced)).body, r.results),
-                            }).call(blocks, calls2, fuel, args, heap, io)) {
-                        Zero => routine_call_alike(r, blocks, calls1, calls2, called, fuel, args, heap, io),
-                        Succ(_) => ran_of_same_then(answer_same(), refl, refl, λ l =>
-                            ran_then(config_below(bound), answer_same(),
-                                hoist_body_pass_run(r.body, bound, blocks, calls1, calls2, called, forced, p.left, bound, omega, fuel,
-                                    Config(l, heap, io), Config(l, heap, io), ConfigBelow::same(bound, Config(l, heap, io))),
-                                λ after1 after2 h => ran_of_same_then(answer_same(),
-                                    read_values_below(bound, r.results, after1.locals, after2.locals, h.locals, p.right), h.io,
-                                    λ _ => rewrite(sym(h.memory), rewrite(sym(h.io), refl))))),
-                    }
-                },
-            })(refl)),
+                Zero => routine_call_alike(r, blocks, calls1, calls2, called, fuel, args, heap, io),
+                Succ(_) => ran_of_same_then(answer_same(), refl, refl, λ l =>
+                    ran_then(config_below(bound), answer_same(),
+                        hoist_body_pass_run(r.body, bound, blocks, calls1, calls2, called, forced, routine_body_ids_below_max(r), bound, omega, fuel,
+                            Config(l, heap, io), Config(l, heap, io), ConfigBelow::same(bound, Config(l, heap, io))),
+                        λ after1 after2 h => ran_of_same_then(answer_same(),
+                            read_values_below(bound, r.results, after1.locals, after2.locals, h.locals, routine_results_below_max(r)), h.io,
+                            λ _ => rewrite(sym(h.memory), rewrite(sym(h.io), refl))))),
+            }),
     }
 }
 
 // Up to `k` dependency-ordered rounds of generic loop-invariant hoisting,
 // stopping immediately on the first round where no hoistable candidate exists
-// (zero `max_routine_id` / `ids_below` / live-view work when nothing qualifies).
+// (zero `max_routine_id` / live-view work when nothing qualifies).
 fn Routine::hoist_rounds(self r: Routine, k: Nat) → Routine {
     match k {
         Zero => r,
@@ -3723,12 +3856,9 @@ fn Routine::hoist_rounds(self r: Routine, k: Nat) → Routine {
             Routine(ps, body, rs) => match body.has_hoist_cand() {
                 False => Routine(ps, body, rs),
                 True => with_nat(max_routine_id(Routine(ps, body, rs)) + 1, λ bound =>
-                    match body.ids_below(bound) && typed_below(rs, bound) {
-                        False => Routine(ps, body, rs),
-                        True => match hoist_body_pass(body, bound, None) {
-                            Hoisted(_, _, Zero) => Routine(ps, body, rs),
-                            Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs).hoist_rounds(rest),
-                        },
+                    match hoist_body_pass(body, bound, None) {
+                        Hoisted(_, _, Zero) => Routine(ps, body, rs),
+                        Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs).hoist_rounds(rest),
                     }),
             },
         },
@@ -3745,12 +3875,9 @@ theorem Routine::hoist_rounds_call(k: Nat): (r: Routine) → (blocks: Blocks) �
             let bound = max_routine_id(r) + 1;
             let ih = Routine::hoist_rounds_call(rest);
             let step_fn: Nat → Routine = λ b =>
-                match r.body.ids_below(b) && typed_below(r.results, b) {
-                    False => r,
-                    True => match hoist_body_pass(r.body, b, None) {
-                        Hoisted(_, _, Zero) => r,
-                        Hoisted(body1, _, Succ(_)) => Routine(r.parameters, body1, r.results).hoist_rounds(rest),
-                    },
+                match hoist_body_pass(r.body, b, None) {
+                    Hoisted(_, _, Zero) => r,
+                    Hoisted(body1, _, Succ(_)) => Routine(r.parameters, body1, r.results).hoist_rounds(rest),
                 };
             match r.body.has_hoist_cand() as λ has =>
                 RanRelated<Answer>(answer_same(), r.call(blocks, c1, fuel, args, heap, io),
@@ -3761,48 +3888,33 @@ theorem Routine::hoist_rounds_call(k: Nat): (r: Routine) → (blocks: Blocks) �
                 False => routine_call_alike(r, blocks, c1, c2, called, fuel, args, heap, io),
                 True => j(sym(with_nat_eq(bound, step_fn)), λ r2 _ =>
                     RanRelated<Answer>(answer_same(), r.call(blocks, c1, fuel, args, heap, io), r2.call(blocks, c2, fuel, args, heap, io)),
-                    (match hok: r.body.ids_below(bound) && typed_below(r.results, bound) as λ ok =>
-                        (r.body.ids_below(bound) && typed_below(r.results, bound) = ok) →
+                    match (hoist_body_pass(r.body, bound, None)).count as λ cnt =>
                         RanRelated<Answer>(answer_same(), r.call(blocks, c1, fuel, args, heap, io),
-                            (match ok {
-                                False => r,
-                                True => match (hoist_body_pass(r.body, bound, None)).count {
-                                    Zero => r,
-                                    Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, bound, None)).body, r.results).hoist_rounds(rest),
-                                },
+                            (match cnt {
+                                Zero => r,
+                                Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, bound, None)).body, r.results).hoist_rounds(rest),
                             }).call(blocks, c2, fuel, args, heap, io)) {
-                        False => λ _ => routine_call_alike(r, blocks, c1, c2, called, fuel, args, heap, io),
-                        True => λ ok => {
-                            let p = Bool::and_true_parts(r.body.ids_below(bound), typed_below(r.results, bound), ok);
-                            match (hoist_body_pass(r.body, bound, None)).count as λ cnt =>
-                                RanRelated<Answer>(answer_same(), r.call(blocks, c1, fuel, args, heap, io),
-                                    (match cnt {
-                                        Zero => r,
-                                        Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, bound, None)).body, r.results).hoist_rounds(rest),
-                                    }).call(blocks, c2, fuel, args, heap, io)) {
-                                Zero => routine_call_alike(r, blocks, c1, c2, called, fuel, args, heap, io),
-                                Succ(_) => {
-                                    let r1 = Routine(r.parameters, (hoist_body_pass(r.body, bound, None)).body, r.results);
-                                    let step1: RanRelated<Answer>(answer_same(),
-                                        r.call(blocks, c1, fuel, args, heap, io),
-                                        r1.call(blocks, c1, fuel, args, heap, io)) =
-                                        ran_of_same_then(answer_same(), refl, refl, λ l =>
-                                            ran_then(config_below(bound), answer_same(),
-                                                hoist_body_pass_run(r.body, bound, blocks, c1, c1, calls_alike_refl(c1), None, p.left, bound, omega, fuel,
-                                                    Config(l, heap, io), Config(l, heap, io), ConfigBelow::same(bound, Config(l, heap, io))),
-                                                λ after1 after2 h => ran_of_same_then(answer_same(),
-                                                    read_values_below(bound, r.results, after1.locals, after2.locals, h.locals, p.right), h.io,
-                                                    λ _ => rewrite(sym(h.memory), rewrite(sym(h.io), refl)))));
-                                    ran_same_trans(
-                                        r.call(blocks, c1, fuel, args, heap, io),
-                                        r1.call(blocks, c1, fuel, args, heap, io),
-                                        r1.hoist_rounds(rest).call(blocks, c2, fuel, args, heap, io),
-                                        step1,
-                                        ih(r1, blocks, c1, c2, called, fuel, args, heap, io))
-                                },
-                            }
+                        Zero => routine_call_alike(r, blocks, c1, c2, called, fuel, args, heap, io),
+                        Succ(_) => {
+                            let r1 = Routine(r.parameters, (hoist_body_pass(r.body, bound, None)).body, r.results);
+                            let step1: RanRelated<Answer>(answer_same(),
+                                r.call(blocks, c1, fuel, args, heap, io),
+                                r1.call(blocks, c1, fuel, args, heap, io)) =
+                                ran_of_same_then(answer_same(), refl, refl, λ l =>
+                                    ran_then(config_below(bound), answer_same(),
+                                        hoist_body_pass_run(r.body, bound, blocks, c1, c1, calls_alike_refl(c1), None, routine_body_ids_below_max(r), bound, omega, fuel,
+                                            Config(l, heap, io), Config(l, heap, io), ConfigBelow::same(bound, Config(l, heap, io))),
+                                        λ after1 after2 h => ran_of_same_then(answer_same(),
+                                            read_values_below(bound, r.results, after1.locals, after2.locals, h.locals, routine_results_below_max(r)), h.io,
+                                            λ _ => rewrite(sym(h.memory), rewrite(sym(h.io), refl)))));
+                            ran_same_trans(
+                                r.call(blocks, c1, fuel, args, heap, io),
+                                r1.call(blocks, c1, fuel, args, heap, io),
+                                r1.hoist_rounds(rest).call(blocks, c2, fuel, args, heap, io),
+                                step1,
+                                ih(r1, blocks, c1, c2, called, fuel, args, heap, io))
                         },
-                    })(refl)),
+                    }),
             }
         },
     }
@@ -3844,6 +3956,108 @@ fn Routine::hoisted_loop_consts_count(self r: Routine) → Nat { r.hoisted_loop_
 fn routines_hoist_loop_consts(rs: List<Routine>) → List<Routine> { map_routines(licm_rstage().apply, rs) }
 fn Program::hoist_loop_consts(self p: Program) → Program { licm_stage().apply(p) }
 
+// ---------------------------------------------------------------------------
+// Per-round staging lemmas for `hoist_rounds` (used by staged certificates on
+// large routines so each `hoist_once_with(None)` round runs in its own `refl`)
+
+theorem hoist_rounds_of_no_cand(ps: List<Typed>, body: Body, rs: List<Typed>, k: Nat,
+    h: body.has_hoist_cand() = False): Routine(ps, body, rs).hoist_rounds(k) = Routine(ps, body, rs) {
+    match k {
+        Zero => refl,
+        Succ(_) => rewrite(h, refl),
+    }
+}
+
+theorem hoist_rounds_of_zero(ps: List<Typed>, body: Body, rs: List<Typed>, k: Nat,
+    hc: body.has_hoist_cand() = True,
+    b1: Body, id1: Nat,
+    hp: hoist_body_pass(body, max_routine_id(Routine(ps, body, rs)) + 1, None) = Hoisted(b1, id1, Zero)):
+    Routine(ps, body, rs).hoist_rounds(k) = Routine(ps, body, rs) {
+    match k {
+        Zero => refl,
+        Succ(rest) => {
+            let r = Routine(ps, body, rs);
+            let b = max_routine_id(r) + 1;
+            let f: Nat → Routine = λ bound =>
+                match hoist_body_pass(body, bound, None) {
+                    Hoisted(_, _, Zero) => r,
+                    Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs).hoist_rounds(rest),
+                };
+            let e1: (r.hoist_rounds(Succ(rest)) = f(b)) = rewrite(hc, sym(with_nat_eq(b, f)));
+            trans(e1, rewrite(hp, refl))
+        },
+    }
+}
+
+theorem hoist_rounds_succ_pass(ps: List<Typed>, body: Body, rs: List<Typed>, k: Nat,
+    hc: body.has_hoist_cand() = True,
+    res: Hoisted,
+    hp: hoist_body_pass(body, max_routine_id(Routine(ps, body, rs)) + 1, None) = res):
+    Routine(ps, body, rs).hoist_rounds(Succ(k)) = Routine(ps, body, rs).hoist_once_with(None).hoist_rounds(k) {
+    let r0 = Routine(ps, body, rs);
+    let b = max_routine_id(r0) + 1;
+    let f_rounds: Nat → Routine = λ bound =>
+        match hoist_body_pass(body, bound, None) {
+            Hoisted(_, _, Zero) => r0,
+            Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs).hoist_rounds(k),
+        };
+    let f_once: Nat → Routine = λ bound =>
+        match hoist_body_pass(body, bound, None) {
+            Hoisted(_, _, Zero) => r0,
+            Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs),
+        };
+    let lhs_eq: (r0.hoist_rounds(Succ(k)) = f_rounds(b)) = rewrite(hc, sym(with_nat_eq(b, f_rounds)));
+    let once_eq: (r0.hoist_once_with(None) = f_once(b)) = rewrite(hc, sym(with_nat_eq(b, f_once)));
+    match res {
+        Hoisted(body1, id1, Zero) => {
+            let e1: (r0.hoist_rounds(Succ(k)) = r0) = trans(lhs_eq, rewrite(hp, refl));
+            let e2: (r0.hoist_once_with(None) = r0) = trans(once_eq, rewrite(hp, refl));
+            let e3: (r0.hoist_rounds(k) = r0) = hoist_rounds_of_zero(ps, body, rs, k, hc, body1, id1, hp);
+            trans(e1, sym(trans(cong_fn(λ (x: Routine) => x.hoist_rounds(k), e2), e3)))
+        },
+        Hoisted(body1, _, Succ(_)) => {
+            let e1: (r0.hoist_rounds(Succ(k)) = Routine(ps, body1, rs).hoist_rounds(k)) = trans(lhs_eq, rewrite(hp, refl));
+            let e2: (r0.hoist_once_with(None) = Routine(ps, body1, rs)) = trans(once_eq, rewrite(hp, refl));
+            trans(e1, sym(cong_fn(λ (x: Routine) => x.hoist_rounds(k), e2)))
+        },
+    }
+}
+
+theorem hoist_rounds_succ_has(ps: List<Typed>, body: Body, rs: List<Typed>, k: Nat,
+    has: Bool, hc: body.has_hoist_cand() = has):
+    Routine(ps, body, rs).hoist_rounds(Succ(k)) = Routine(ps, body, rs).hoist_once_with(None).hoist_rounds(k) {
+    let r0 = Routine(ps, body, rs);
+    let b = max_routine_id(r0) + 1;
+    match has {
+        False => {
+            let e1: (r0.hoist_rounds(Succ(k)) = r0) = hoist_rounds_of_no_cand(ps, body, rs, Succ(k), hc);
+            let e2: (r0.hoist_once_with(None) = r0) = rewrite(hc, refl);
+            let e3: (r0.hoist_rounds(k) = r0) = hoist_rounds_of_no_cand(ps, body, rs, k, hc);
+            trans(e1, sym(trans(cong_fn(λ (x: Routine) => x.hoist_rounds(k), e2), e3)))
+        },
+        True => hoist_rounds_succ_pass(ps, body, rs, k, hc, hoist_body_pass(body, b, None), refl),
+    }
+}
+
+theorem Routine::hoist_rounds_succ(self r: Routine, k: Nat):
+    r.hoist_rounds(Succ(k)) = r.hoist_once_with(None).hoist_rounds(k) {
+    match r {
+        Routine(ps, body, rs) => hoist_rounds_succ_has(ps, body, rs, k, body.has_hoist_cand(), refl),
+    }
+}
+
+theorem Routine::hoist_rounds_fix(self r: Routine, k: Nat, fix: r.hoist_once_with(None) = r): r.hoist_rounds(k) = r {
+    match k {
+        Zero => refl,
+        Succ(m) => trans(r.hoist_rounds_succ(m), trans(cong_fn(λ (x: Routine) => x.hoist_rounds(m), fix), r.hoist_rounds_fix(m, fix))),
+    }
+}
+
+theorem Routine::hoist_rounds_step(self r: Routine, k: Nat, r1, r2: Routine,
+    h1: r.hoist_once_with(None) = r1, h2: r1.hoist_rounds(k) = r2): r.hoist_rounds(Succ(k)) = r2 {
+    trans(r.hoist_rounds_succ(k), trans(cong_fn(λ (x: Routine) => x.hoist_rounds(k), h1), h2))
+}
+
 theorem program_hoist_loop_consts_runs_same(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     run(p.hoist_loop_consts(), blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
     licm_stage().sound(p).left(blocks, fuel, f, args, heap, io)
@@ -3863,14 +4077,7 @@ fn hoist_with_rstage(expr: HoistExpr) → RoutineStage {
 fn hoist_expr_count_routines(rs: List<Routine>, expr: HoistExpr) → Nat {
     match rs {
         Nil => 0,
-        Cons(r, rest) => {
-            let bound = max_routine_id(r) + 1;
-            let here = match r.body.ids_below(bound) && typed_below(r.results, bound) {
-                False => 0,
-                True => (hoist_body_pass(r.body, bound, Some(expr))).count,
-            };
-            here + hoist_expr_count_routines(rest, expr)
-        },
+        Cons(r, rest) => (hoist_body_pass(r.body, max_routine_id(r) + 1, Some(expr))).count + hoist_expr_count_routines(rest, expr),
     }
 }
 

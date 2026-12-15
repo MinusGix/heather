@@ -224,7 +224,7 @@ impl ElfAnswers {
     ) -> Self {
         let Some(cache) = cache else { return Self::disabled() };
         let mut h = Sha256::new();
-        h.update(b"heather compile-owned answers v2\0");
+        h.update(b"heather compile-owned answers v4\0");
         h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
         put(&mut h, function.as_bytes());
         h.update(&budget.to_le_bytes());
