@@ -1,0 +1,251 @@
+// The same sift-up is lifted twice when both continuations of the
+// duplicate-key guard insert. Check both routes and their call numbers.
+// At an exit carry the state predicate needed for the caller's writes.
+import owned_pin_gates;
+import list_words;
+import owned_pin_access;
+import owned_pin_slot;
+import owned_pin_inputs;
+import tactic;
+import string;
+import bool;
+import logic;
+import list;
+import nat;
+import bitvec;
+import body;
+import owned_spec;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_budget;
+import owned_pin_calls;
+import placement_seam;
+import spec_closed;
+
+fn SiftInv<S>(fs: List<Func>, g: Nat, args: S → u64 → BudgetData()) → Type {
+    (s: S) → (f: u64) → Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), g, args(s, f))
+}
+
+fn SiftStep<S>(fs: List<Func>, g: Nat, args, ans: S → u64 → BudgetData(), post: S → u64 → Type) → Type {
+    (s: S) → (f: u64) →
+    ((t: S) → (0: u64).unsigned_lt_bit(f) = True →
+       (leaf_world(read_schema(), fs, g, args(t, f - 1)) = ans(t, f - 1)) ∧ post(t, f - 1)) →
+    ((funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), g, args(s, f)) = ans(s, f)) ∧ post(s, f)
+}
+
+fn Answered<A>(encode: A → BudgetData(), valid: A → Type, xs: BudgetData(), a: A) → Type {
+    (xs = encode(a)) ∧ valid(a)
+}
+
+theorem sift_choice<A>(encode: A → BudgetData(), valid: A → Type, reverse, test: Bool, stop, more: A,
+    xs: BudgetData(), ready: valid(stop), next: Answered<A>(encode, valid, xs, more)):
+    Answered<A>(encode, valid, budget_choice(read_schema(), reverse, test, encode(stop), xs),
+        budget_test<A>(reverse, test, stop, more)) {
+    match reverse {
+        True => match test { True => next, False => ⟨refl, ready⟩ },
+        False => match test { False => next, True => ⟨refl, ready⟩ },
+    }
+}
+
+fn SiftBody<S, A>(fs: List<Func>, g: Nat, args: S → u64 → BudgetData(), stop: S → u64 → A,
+    encode: A → BudgetData(), root, test: S → Bool, reverse: Bool, next: S → S) → Type {
+    (s: S) → (f: u64) → (w: Callees(read_tys())) →
+    (funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), w, g, args(s, f)) =
+        convoy((0: u64).unsigned_lt_bit(f),
+            convoy(root(s), encode(stop(s, f)), budget_choice(read_schema(), reverse, test(s), encode(stop(s, f)), w(g, args(next(s), f - 1)))),
+            encode(stop(s, f)))
+}
+
+theorem sift_run<S, A>(fs: List<Func>, total: FoldTotal(fs), g: Nat, args: S → u64 → BudgetData(), run, stop: S → u64 → A,
+    encode: A → BudgetData(), valid: A → Type, root, test: S → Bool, reverse: Bool, next: S → S,
+    inv: SiftInv<S>(fs, g, args), ready: (s: S) → (f: u64) → valid(stop(s, f)),
+    unfold: (s: S) → (f: u64) → run(s, f) =
+        (if _h: (0: u64).unsigned_lt_bit(f) {
+            if root(s) { stop(s, f) } else { budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)) }
+        } else { stop(s, f) }),
+    body: SiftBody<S, A>(fs, g, args, stop, encode, root, test, reverse, next), init: S):
+    Answered<A>(encode, valid, leaf_world(read_schema(), fs, g, args(init, 64)), run(init, 64)) {
+    let ans: S → u64 → BudgetData() = λ s f => encode(run(s, f));
+    let post: S → u64 → Type = λ s f => valid(run(s, f));
+    let step: SiftStep<S>(fs, g, args, ans, post) = λ s f ih => {
+        let den = body(s, f, leaf_world(read_schema(), fs));
+        let go = unfold(s, f);
+        let yes = ready(s, f);
+        let claim: Answered<A>(encode, valid, (funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), g, args(s, f)), run(s, f)) = {
+            rewrite den;
+            rewrite go;
+            match c: (0: u64).unsigned_lt_bit(f) {
+                False => ⟨refl, yes⟩,
+                True => match root(s) {
+                    True => ⟨refl, yes⟩,
+                    False => sift_choice<A>(encode, valid, reverse, test(s), stop(s, f), run(next(s), f - 1),
+                        leaf_world(read_schema(), fs, g, args(next(s), f - 1)), yes, ih(next(s), c)),
+                },
+            }
+        };
+        claim
+    };
+    bounded_rule<S>(read_schema(), fs, total, g, args, λ s f xs => (xs = ans(s, f)) ∧ post(s, f), inv, step, 64, init, 64, { omega })
+}
+
+theorem sift_entry(fs: List<Func>, total: FoldTotal(fs), inputs, rs: BudgetData(),
+    inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, inputs),
+    calls: (funcs_at(fs, 0)).body.needs(read_tys(), spec_strs(read_schema()), λ _ _ => rs, leaf_world(read_schema(), fs), 0,
+        Env::start(read_tys(), inputs), λ _ t => t, True)):
+    leaf_world(read_schema(), fs, 0, inputs) = budget_bind(read_schema(), fs, inputs, rs) {
+    let start = total_denotes(read_schema(), fs, total, 0, inputs, inv);
+    let eq = (funcs_at(fs, 0)).body.discharge(read_tys(), spec_strs(read_schema()), λ _ _ => rs, leaf_world(read_schema(), fs), 0,
+        BudgetData(), Env::start(read_tys(), inputs), λ ds => ds, λ _ t => t, λ _ => Nil, λ _ => Nil, True, calls, λ _ _ z => ⟨refl, z⟩);
+    trans(start, sym(eq.left))
+}
+
+record FlatHeap { idx: u64, xs: List<u64>, fits: xs.len() < Nat::pow(2, 64) }
+
+fn flat_words(xs: List<u64>, idx, f: u64) → BudgetData() { [read_word(idx), read_word(f), write_result(xs)] }
+
+fn flat_args(cap, v: u64, s: FlatHeap, f: u64) → BudgetData() {
+    [read_word(cap), read_word(v), read_word(cap + cap), read_word(s.idx), read_word(f), write_result(s.xs)]
+}
+
+fn flat_parent(s: FlatHeap) → u64 { (s.idx - 1) >> 1 }
+
+fn up_test(cap, v: u64, s: FlatHeap) → Paired<Bool> {
+    let prio = initial(s.xs, s.fits).load(fixed<u64>(cap + flat_parent(s)), 0);
+    through<u64, Bool>(prio, λ p => v.unsigned_lt_bit(p))
+}
+
+fn choose_buffer(c: Paired<Bool>, y, n: BufferPair) → BufferPair {
+    let v = chosen<List<u64>>(c, y.value, n.value);
+    let ok: ((b: Bool) → (if b { y.value.src } else { n.value.src }).len() < Nat::pow(2, 64)) =
+        λ b => match b { True => y.fits, False => n.fits };
+    BufferPair(v, ok(c.src))
+}
+
+fn move_flat(cap: u64, s: FlatHeap) → BufferPair {
+    let b = initial(s.xs, s.fits);
+    let par = flat_parent(s);
+    let id = b.load(fixed(par), cap);
+    let prio = b.load(fixed<u64>(cap + par), 0);
+    let moved = b.store(fixed(s.idx), id).store(fixed<u64>(cap + s.idx), prio);
+    let placed = moved.store(through<u64, u64>(id, λ k => cap + cap + k), fixed(s.idx));
+    choose_buffer(through<u64, Bool>(id, λ k => k.unsigned_lt_bit(cap)), placed, moved)
+}
+
+fn up_flat(cap: u64, s: FlatHeap) → FlatHeap {
+    let r = move_flat(cap, s);
+    FlatHeap(flat_parent(s), r.value.src, r.fits)
+}
+
+fn flat_ir(cap, v: u64, s: FlatHeap, f: u64) → BudgetData() {
+    [read_word(cap), read_word(v), read_word(cap + cap), read_word(flat_parent(s)), read_word(f), write_result(move_flat(cap, s).value.ir)]
+}
+
+theorem flat_move(cap, v: u64, s: FlatHeap, f: u64): flat_args(cap, v, up_flat(cap, s), f) = flat_ir(cap, v, s, f) {
+    let encode: List<u64> → BudgetData() = λ xs => [read_word(cap), read_word(v), read_word(cap + cap), read_word(flat_parent(s)), read_word(f), write_result(xs)];
+    cong_fn(encode, sym(move_flat(cap, s).value.same))
+}
+
+fn flat_inputs(xs: List<u64>, cap, size, k, v: u64) → BudgetData() {
+    [write_result(xs), read_word(cap), read_word(size), read_word(k), read_word(v)]
+}
+
+fn flat_position(b: BufferPair, cap, k: u64) → Paired<u64> {
+    b.load(fixed<u64>(cap + cap + k), cap)
+}
+
+fn flat_success(cap, k, v, result: u64, r: FlatHeap) → MutAnswer() {
+    let b = initial(r.xs, r.fits);
+    let filled = b.store(fixed(r.idx), fixed(k)).store(fixed<u64>(cap + r.idx), fixed(v));
+    filled.store(fixed<u64>(cap + cap + k), fixed(r.idx)).answer(fixed(result))
+}
+
+fn fits_flat(xs: List<u64>, cap: u64) → Paired<Bool> {
+    let upper: u64 = 0x10000000;
+    let a = cap.eq_bit(0);
+    let b = upper.unsigned_lt_bit(cap);
+    let c = xs.len_u64().unsigned_lt_bit(cap + cap + cap);
+    Paired(slot_flag(a, b, c).eq_bit(1), a || b || c, slot_flag_ok(a, b, c))
+}
+
+fn flat_gate(p: Paired<Bool>) → Gate<Mutated<List<u64>, u64>>(mut_result) {
+    Gate(p.src, λ y n => mut_branch(p, y, n), λ _ _ => refl)
+}
+
+fn finish_flat(insert: Bool, xs: List<u64>, cap, size, k, v: u64, fits: xs.len() < Nat::pow(2, 64), r: FlatHeap) → MutAnswer() {
+    let b = initial(xs, fits);
+    let miss = b.answer(fixed<u64>(if insert { size } else { 0 }));
+    let hit = flat_success(cap, k, v, if insert { size + 1 } else { 1 }, r);
+    let pos = flat_position(b, cap, k);
+    let valid = through<u64, Bool>(pos, λ p => p.unsigned_lt_bit(size));
+    let same = through<u64, Bool>(b.load(pos, cap), λ x => x.eq_bit(k));
+    let invalid = either(mut_result, flat_gate(fits_flat(xs, cap)), invert(mut_result, flat_gate(fixed(k.unsigned_lt_bit(cap)))));
+    if insert {
+        let dup = both(mut_result, flat_gate(valid), flat_gate(same));
+        let fresh = gated(mut_result, dup, miss, hit);
+        let guard = either(mut_result, invalid, invert(mut_result, flat_gate(fixed(size.unsigned_lt_bit(cap)))));
+        gated(mut_result, guard, miss, fresh)
+    } else {
+        let prev = b.load(through<u64, u64>(pos, λ p => cap + p), 0);
+        let smaller = mut_branch(through<u64, Bool>(prev, λ w => v.unsigned_lt_bit(w)), hit, miss, negated := True);
+        let absent = either(mut_result, invert(mut_result, flat_gate(valid)), invert(mut_result, flat_gate(same)));
+        let found = gated(mut_result, absent, miss, smaller);
+        let guard = either(mut_result, invalid, flat_gate(fixed(cap.unsigned_lt_bit(size))));
+        gated(mut_result, guard, miss, found)
+    }
+}
+
+theorem decrease_call_arg(xs: List<u64>, cap, k, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    { let at = flat_position(initial(xs, fits), cap, k);
+      flat_args(cap, v, FlatHeap(at.src, xs, fits), 64) = flat_args(cap, v, FlatHeap(at.ir, xs, fits), 64) } {
+    let at = flat_position(initial(xs, fits), cap, k);
+    cong(sym(at.same))
+}
+
+fn can_rise(cap, v: u64, s: FlatHeap) → Bool { up_test(cap, v, s).src }
+theorem rise_eq(cap, v: u64, s: FlatHeap): can_rise(cap, v, s) = up_test(cap, v, s).ir { sym(up_test(cap, v, s).same) }
+
+fn flat_step_decls(name: String) → List<Decl> {
+    let back = name ++ "::pin_back";
+    let step = name ++ "::pin_step";
+    let run = name ++ "::run";
+    let eq = "theorem " ++ back ++ "(cap,v,f:u64,{i:u64},{xs:List<u64>},{p:(f-1).toNat() < f.toNat()}): " ++
+        run ++ "::rec(f.toNat(),cap,v,cap+cap,i,f-1,xs,p) = " ++ run ++ "(cap,v,cap+cap,i,f-1,xs) { " ++
+        "owned_pin_budget::decreased<" ++ name ++ "::State>(f,λ k h => " ++ run ++ "::rec(k,cap,v,cap+cap,i,f-1,xs,h),p) }";
+    let call = run ++ "(cap,v,cap+cap,s.idx,f,s.xs)";
+    let stop = "(s.idx,f,s.xs)";
+    let unfold = "theorem " ++ step ++ "(cap,v:u64,s:owned_pin_sift::FlatHeap,f:u64): " ++ call ++
+        " = (if _h:(0:u64).unsigned_lt_bit(f) { if s.idx.eq_bit(0) { " ++ stop ++ " } else if !owned_pin_sift::can_rise(cap,v,s) { " ++ stop ++
+        " } else { let t = owned_pin_sift::up_flat(cap,s); " ++ run ++ "(cap,v,cap+cap,t.idx,f-1,t.xs) } } else { " ++ stop ++ " }) { " ++
+        "let align: (" ++ call ++ " = " ++ run ++ "::body(f.toNat(),λ c x t j z ys _ => " ++ run ++ "(c,x,t,j,z,ys), " ++
+        "cap,v,cap+cap,s.idx,f,s.xs,Nat::lt_succ_self(f.toNat()))) = { split_all; all_goals { " ++ back ++ "(cap,v,f) } }; align }";
+    [source_decl(back, eq), source_decl(step, unfold)]
+}
+
+fn flat_sift(name, g: String) → String {
+    "owned_pin_sift::sift_run(fs,total," ++ g ++ ",args,run,λ s f => (s.idx,f,s.xs),raw,λ z => z.buf.len() < Nat::pow(2,64), " ++
+    "λ s => s.idx.eq_bit(0), owned_pin_sift::can_rise(cap,v),True,owned_pin_sift::up_flat(cap), " ++
+    "λ s _ => ⟨refl,⟨pos,⟨pos,⟨pos,⟨pos,⟨pos,⟨s.fits,trivial⟩⟩⟩⟩⟩⟩⟩, λ s _ => s.fits, " ++ name ++ "::pin_step(cap,v), " ++
+    "λ s f _ => rewrite(owned_pin_sift::flat_move(cap,v,s,f-1),owned_pin_sift::rise_eq(cap,v,s),refl), start)"
+}
+
+fn pin_flat_sift(name: String, insert: Bool) → Tac<List<Decl>> {
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let fields = "xs: List<u64>, cap: u64, size: u64, key: u64, priority: u64, fits: xs.len() < Nat::pow(2,64)";
+    let inputs = "a.xs,a.cap,a.size,a.key,a.priority";
+    let init = if insert { "size" } else { "owned_pin_sift::flat_position(owned_pin_access::initial(xs,fits),cap,k).src" };
+    let second = if insert { "let second = " ++ flat_sift(name, "2") ++ "; " } else { "" };
+    let calls = if insert { "⟨sym(first.left),⟨sym(second.left),trivial⟩⟩" } else {
+        "⟨sym(rewrite(owned_pin_sift::decrease_call_arg(xs,cap,k,v,fits),in := first.left)),trivial⟩"
+    };
+    let proof = "let fs = " ++ fs ++ "; let total = " ++ name ++ "_pres_total(); let pos: (0 < Nat::pow(2,64)) = Nat::pow_pos(a := 2, n := 64); " ++
+        "let xs = a.xs; let cap = a.cap; let size = a.size; let k = a.key; let v = a.priority; let fits = a.fits; " ++
+        "let start = owned_pin_sift::FlatHeap(" ++ init ++ ", xs, fits); let args = owned_pin_sift::flat_args(cap,v); " ++
+        "let run: owned_pin_sift::FlatHeap → u64 → " ++ name ++ "::State = λ s f => " ++ name ++ "::run(cap,v,cap+cap,s.idx,f,s.xs); " ++
+        "let raw: " ++ name ++ "::State → owned_pin_budget::BudgetData() = λ r => owned_pin_sift::flat_words(r.buf,r.idx,r.fuel); " ++
+        "let r = run(start,64); let first = " ++ flat_sift(name, "1") ++ "; " ++ second ++
+        "let main = owned_pin_sift::sift_entry(fs,total," ++ name ++ "::pin_args(a),raw(r),⟨refl,⟨fits,⟨pos,⟨pos,⟨pos,⟨pos,trivial⟩⟩⟩⟩⟩⟩," ++ calls ++ "); " ++
+        "let result = owned_pin_sift::finish_flat(" ++ (if insert { "True" } else { "False" }) ++ ",xs,cap,size,k,v,fits,owned_pin_sift::FlatHeap(r.idx,r.buf,first.right)); " ++
+        "trans(main,result.same)";
+    let pins = pin_decls(name, fs, fields, "owned_pin_sift::flat_inputs(" ++ inputs ++ ")", name ++ "(" ++ inputs ++ ")", "owned_pin_access::mut_result(r)", proof);
+    pins.bind(λ ds => pure(flat_step_decls(name).append(ds)))
+}

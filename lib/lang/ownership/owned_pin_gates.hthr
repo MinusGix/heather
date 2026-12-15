@@ -1,0 +1,40 @@
+// The source tests a compound Boolean. Its IR tests each comparison in
+// order and duplicates the corresponding continuations. Retain the
+// original Boolean on the source side, even when it would short-circuit.
+import bool;
+import list;
+import owned_pin;
+import owned_pin_access;
+
+record Gate<A>(encode: A → PinData(read_schema())) {
+    bit: Bool,
+    select: Returned<A>(encode) → Returned<A>(encode) → Returned<A>(encode),
+    rule: (y, n: Returned<A>(encode)) → select(y, n).src = (if bit { y.src } else { n.src }),
+}
+
+fn gated<A>(encode: A → PinData(read_schema()), gate: Gate<A>(encode), y, n: Returned<A>(encode)) → Returned<A>(encode) {
+    let b = gate.select(y, n);
+    Returned(b.ir, if gate.bit { y.src } else { n.src }, trans(b.same, cong_fn(encode, gate.rule(y, n))))
+}
+
+fn either<A>(encode: A → PinData(read_schema()), a, b: Gate<A>(encode)) → Gate<A>(encode) {
+    let choose: Returned<A>(encode) → Returned<A>(encode) → Returned<A>(encode) =
+        λ y n => gated<A>(encode, a, y, gated<A>(encode, b, y, n));
+    let eq: ((c: Bool) → (x, z: A) → (if c { x } else if b.bit { x } else { z }) = (if c || b.bit { x } else { z })) =
+        λ c x z => match c { True => refl, False => refl };
+    Gate(a.bit || b.bit, choose, λ y n => eq(a.bit, y.src, n.src))
+}
+
+fn both<A>(encode: A → PinData(read_schema()), a, b: Gate<A>(encode)) → Gate<A>(encode) {
+    let choose: Returned<A>(encode) → Returned<A>(encode) → Returned<A>(encode) =
+        λ y n => gated<A>(encode, a, gated<A>(encode, b, y, n), n);
+    let eq: ((c: Bool) → (x, z: A) → (if c { if b.bit { x } else { z } } else { z }) = (if c && b.bit { x } else { z })) =
+        λ c x z => match c { True => refl, False => refl };
+    Gate(a.bit && b.bit, choose, λ y n => eq(a.bit, y.src, n.src))
+}
+
+fn invert<A>(encode: A → PinData(read_schema()), a: Gate<A>(encode)) → Gate<A>(encode) {
+    let eq: ((c: Bool) → (x, z: A) → (if c { z } else { x }) = (if !c { x } else { z })) =
+        λ c x z => match c { True => refl, False => refl };
+    Gate(!a.bit, λ y n => gated<A>(encode, a, n, y), λ y n => eq(a.bit, y.src, n.src))
+}

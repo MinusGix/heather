@@ -21,6 +21,38 @@ fn BudgetInv<S>(ds: List<TypeDesc>, fs: List<Func>, args: S → u64 → PinData(
     (s: S) → (fuel: u64) → Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), 1, args(s, fuel))
 }
 
+// The loop index need not be one. A short-circuit guard may duplicate
+// a continuation, assigning the same loop two distinct routine indices.
+// The relation can also retain bounds on the result of a mutation.
+theorem bounded_rule<S>(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds)),
+    g: Nat, args: S → u64 → PinData(ds), holds: S → u64 → PinData(ds) → Type,
+    inv: (s: S) → (f: u64) → Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), g, args(s, f)),
+    step: (s: S) → (f: u64) →
+        ((t: S) → (0: u64).unsigned_lt_bit(f) = True → holds(t, f - 1, leaf_world(ds, fs, g, args(t, f - 1)))) →
+        holds(s, f, (funcs_at(fs, g)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), g, args(s, f))),
+    bound: Nat):
+    (s: S) → (f: u64) → f.toNat() <= bound → holds(s, f, leaf_world(ds, fs, g, args(s, f))) {
+    match bound {
+        Zero => λ s f below => {
+            let start = total_denotes(ds, fs, total, g, args(s, f), inv(s, f));
+            rewrite start;
+            step(s, f, λ _ yes => {
+                let pos: (0 < f.toNat()) = decide_bit_true<(0: u64).unsigned_lt(f)>(yes);
+                false_elim(omega(pos, below))
+            })
+        },
+        Succ(k) => λ s f below => {
+            let start = total_denotes(ds, fs, total, g, args(s, f), inv(s, f));
+            rewrite start;
+            step(s, f, λ t yes => {
+                let pos: (0 < f.toNat()) = decide_bit_true<(0: u64).unsigned_lt(f)>(yes);
+                let sub: ((f - 1).toNat() = f.toNat() - 1) = toNat_sub(64, f, 1, pos);
+                bounded_rule<S>(ds, fs, total, g, args, holds, inv, step, k, t, f - 1, omega(sub, below))
+            })
+        },
+    }
+}
+
 // A lifted early return may leave live state fields which are ignored by
 // its caller. Compare the answers after applying the same continuation
 // at every iteration, including both sides of the recursive equation.
@@ -36,23 +68,7 @@ theorem observe_loop<S>(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(spe
     inv: BudgetInv<S>(ds, fs, args), step: ObservedStep<S>(ds, fs, observe, args, ans), bound: Nat):
     (s: S) → (fuel: u64) → fuel.toNat() <= bound →
     observe(leaf_world(ds, fs, 1, args(s, fuel))) = ans(s, fuel) {
-    match bound {
-        Zero => λ s fuel below => {
-            let enter = total_denotes(ds, fs, total, 1, args(s, fuel), inv(s, fuel));
-            trans(cong_fn(observe, enter), step(s, fuel, λ _ yes => {
-                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
-                false_elim(omega(pos, below))
-            }))
-        },
-        Succ(k) => λ s fuel below => {
-            let enter = total_denotes(ds, fs, total, 1, args(s, fuel), inv(s, fuel));
-            trans(cong_fn(observe, enter), step(s, fuel, λ t yes => {
-                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
-                let sub: ((fuel - 1).toNat() = fuel.toNat() - 1) = toNat_sub(64, fuel, 1, pos);
-                observe_loop<S>(ds, fs, total, observe, args, ans, inv, step, k, t, fuel - 1, omega(sub, below))
-            }))
-        },
-    }
+    bounded_rule<S>(ds, fs, total, 1, args, λ s f xs => observe(xs) = ans(s, f), inv, step, bound)
 }
 
 fn BudgetStep<S>(ds: List<TypeDesc>, fs: List<Func>, args, ans: S → u64 → PinData(ds)) → Type {
@@ -149,4 +165,19 @@ theorem budget_entry<S, A>(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(
     let enter = total_denotes(ds, fs, total, 0, inputs, entry);
     let done = budget_run<S, A>(ds, fs, total, args, run, stop, encode, test, reverse, next, inv, unfold, body, init, fuel);
     trans(enter, trans(call(leaf_world(ds, fs)), trans(cong_fn(budget_bind(ds, fs, inputs), done), source)))
+}
+
+// For a loop without a synthesized unfolding rule, one step of its
+// measured recursor uses exactly the predecessor of the current budget.
+theorem exact_bound<A>(n: Nat, rec: (k: Nat) → n < k → A, k: Nat, same: k = Succ(n)):
+    (p: n < k) → rec(k, p) = rec(Succ(n), Nat::lt_succ_self(n)) {
+    rewrite same;
+    λ p => cong_fn(rec(Succ(n)), Nat::le_unique(n + 1, Succ(n), p, Nat::lt_succ_self(n)))
+}
+
+theorem decreased<A>(f: u64, rec: (k: Nat) → (f - 1).toNat() < k → A, p: (f - 1).toNat() < f.toNat()):
+    rec(f.toNat(), p) = rec(Succ((f - 1).toNat()), Nat::lt_succ_self((f - 1).toNat())) {
+    let pos: (0 < f.toNat()) = { omega(p) };
+    let sub: ((f - 1).toNat() = f.toNat() - 1) = toNat_sub(64, f, 1, pos);
+    exact_bound((f - 1).toNat(), rec, f.toNat(), { omega(pos, sub) }, p)
 }

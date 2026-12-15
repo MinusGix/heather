@@ -8,7 +8,6 @@ import list;
 import list_words;
 import option;
 import bitvec;
-import bitvec_nat;
 import algebra;
 import body;
 import owned;
@@ -292,22 +291,7 @@ fn incoming_min() → Combine<u64> {
     Combine(unsigned_words(), 0, λ a b => b.umin(a), λ a b => smaller(b, a), λ a b => smaller_eq(b, a))
 }
 
-// Direct queries lack a generated run::unfold. For a word countdown,
-// the old measure is exactly the successor of the decremented measure.
-// Any proof of that recursive bound gives the same result.
-theorem exact_bound<A>(n: Nat, rec: (k: Nat) → n < k → A, k: Nat, same: k = Succ(n)):
-    (p: n < k) → rec(k, p) = rec(Succ(n), Nat::lt_succ_self(n)) {
-    rewrite same;
-    λ p => cong_fn(rec(Succ(n)), Nat::le_unique(n + 1, Succ(n), p, Nat::lt_succ_self(n)))
-}
-
-theorem decreased<A>(f: u64, rec: (k: Nat) → (f - 1).toNat() < k → A, p: (f - 1).toNat() < f.toNat()):
-    rec(f.toNat(), p) = rec(Succ((f - 1).toNat()), Nat::lt_succ_self((f - 1).toNat())) {
-    let pos: (0 < f.toNat()) = { omega(p) };
-    let sub: ((f - 1).toNat() = f.toNat() - 1) = toNat_sub(64, f, 1, pos);
-    exact_bound((f - 1).toNat(), rec, f.toNat(), { omega(pos, sub) }, p)
-}
-
+// Direct queries lack a generated run::unfold.
 // Compare run::rec with one call to run::body using run as its
 // continuation. Splitting the identical bodies leaves only recursive
 // calls at the predecessor bound. The final conversion checks the
@@ -318,7 +302,7 @@ fn query_rec(name, impl: String) → List<Decl> {
     let run = name ++ "::run";
     let eq = "theorem " ++ back ++ "(xs: List<u64>, f: u64, {l, r, acc: u64}, {p: (f - 1).toNat() < f.toNat()}): " ++
         run ++ "::rec(f.toNat(), xs, l, r, acc, f - 1, p) = " ++ run ++ "(xs, l, r, acc, f - 1) { " ++
-        "owned_pin_segment::decreased<" ++ name ++ "::State>(f, λ k h => " ++ run ++ "::rec(k, xs, l, r, acc, f - 1, h), p) }";
+        "owned_pin_budget::decreased<" ++ name ++ "::State>(f, λ k h => " ++ run ++ "::rec(k, xs, l, r, acc, f - 1, h), p) }";
     let stop = "(s.lo, s.hi, s.left, f)";
     let unfold = "theorem " ++ step ++ "(xs: List<u64>, s: owned_pin_segment::QueryState<u64>, f: u64): " ++
         run ++ "(xs, s.lo, s.hi, s.left, f) = (if _h: (0: u64).unsigned_lt_bit(f) { " ++
