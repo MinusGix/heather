@@ -2514,10 +2514,10 @@ theorem Routine::loads_few(self r: Routine, fits: word_ports(typed_ids(r.paramet
 // the routine valid, with its room by routine and its room at every depth,
 // it meets its contract at the label, returning and going on.
 fn MayRoutineReturn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, floored: Bool, room: Nat → Nat → Nat,
-    top: Nat, blocks: Blocks, sigs: Nat → Option<Signature>, k, bound: Nat, r: Routine, prog: Prog, out: Option<Emitted>) → Type {
+    top: Nat, blocks: Blocks, sigs: Nat → Option<Signature>, k, bound: Nat, r: Routine, asked, saves: Nat, prog: Prog, out: Option<Emitted>) → Type {
     out.All(λ (emitted: Emitted) => At(prog, k + 1, Block([])).Within(emitted.prog) ∧
-        (emitted.prog.Within(site.program) → r.valid(sigs) = True → r.RoomyBy(g, g.rooms(k), bound, r.slot_cap(), 6) →
-            ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, r.slot_cap(), 6)) →
+        (emitted.prog.Within(site.program) → r.valid(sigs) = True → r.RoomyBy(g, g.rooms(k), bound, asked, saves) →
+            ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves)) →
             RoutineAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog)) ∧
             RoutineStopsAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog))))
 }
@@ -2533,11 +2533,11 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog),
     entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2):
-    MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, r.closing(asked, saves, ids_past(used), body)) {
+    MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog, r.closing(asked, saves, ids_past(used), body)) {
     let outs = r.outs(ids_past(used));
     let grown: At(prog, k + 1, Block([])).Within(body.prog) = Prog::within_trans(label_opened(prog, k, r.loads(), r.slots(asked), saves), grew);
     (match body.file.move_answers(outs, result_registers()) as λ moved => ((values: Valuation()) → MayKeep<M>(values, body.file, True, moved)) →
-        MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, match moved {
+        MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog, match moved {
             None => None,
             Some(moves) => match moves.file.outputs_check(outs, result_registers()) && leaves_all(moves.code, body_kept(saves)) {
                 False => None,
@@ -2548,7 +2548,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
         Some(moves) => λ keeps =>
             (match moves.file.outputs_check(outs, result_registers()) && leaves_all(moves.code, body_kept(saves)) as λ c =>
                 (c.IsTrue() → moves.file.outputs_check(outs, result_registers()).IsTrue() ∧ leaves_all(moves.code, body_kept(saves)).IsTrue()) →
-                MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, match c {
+                MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog, match c {
                     False => None,
                     True => Some(Emitted(At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret), File::empty(), body.placement, body.names)),
                 }) {
@@ -2556,9 +2556,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
                 True => λ parts => {
                     let checked = parts(trivial);
                     ⟨Prog::within_trans(grown, closed_within(body.prog, moves.code, r.slots(asked), saves)),
-                     λ within valid by_routine most => {
-                        let roomy = r.roomy_by_at(g, g.rooms(k), bound, asked, saves, by_routine);
-                        let deeply = λ (cap: Nat) => r.roomy_at(rooms_below(room, cap), room(k, cap), bound, asked, saves, most(cap));
+                     λ within valid roomy deeply => {
                         ⟨routine_returns<M>(r, sigs, used, valid, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored,
                             few_saves, guarding, stopping, arena_laid, room, over, k, bound, roomy, deeply, prog, file, placement, names, body, emitted, moves, keeps,
                             checked.left, checked.right, entered, few, within),
@@ -2579,13 +2577,13 @@ theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<S
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat,
     entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
     few: r.loads() <= 2):
-    MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog,
+    MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog,
         r.emit_body_by(g, asked, saves, short, prog, k, bound, ids_past(used), file, placement, names)) {
     let spare = ids_past(used);
     let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
     (match r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) as λ e =>
         (r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) = e) → Grows(opened, e) →
-        MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog,
+        MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, asked, saves, prog,
             match e { None => None, Some(body) => r.closing(asked, saves, spare, body) }) {
         None => λ _ _ => trivial,
         Some(body) => λ emitted grown => r.closing_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g,
@@ -2863,7 +2861,7 @@ theorem Routine::emit_returns<M>(self r: Routine, sigs: Nat → Option<Signature
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
     lent: blocks.Lent(spans), g: CallGuards, plain: g.at = [], quiet: g.arena = None, room: Nat → Nat → Nat, over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat,
     prog: Prog, placement: List<Place>, names: Nat):
-    MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, prog, r.emit(prog, k, bound, placement, names)) {
+    MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, r.emit(prog, k, bound, placement, names)) {
     let saves = placement_saves(placement);
     let asked = r.asked(placement);
     let short = placement_short(placement);
@@ -2873,13 +2871,13 @@ theorem Routine::emit_returns<M>(self r: Routine, sigs: Nat → Option<Signature
         Some(used) => (match input_file(ins, parameter_registers()) as λ entry =>
             ((values: Valuation()) → (g: Gprs) → PortsAt(values, ins, parameter_registers(), g) → entry.All(λ (file: File) => file.Represents(values, g))) →
             entry.All(λ (_: File) => ins.len() <= parameter_registers().len()) →
-            MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, prog, match entry {
+            MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, match entry {
                 None => None,
                 Some(file) => r.emit_body(asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement), names),
             }) {
             None => λ _ _ => trivial,
             Some(file) => λ entered fits => j(r.emit_body_plain(g, plain, quiet, asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement),
-                    names), λ o _ => MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, prog, o),
+                    names), λ o _ => MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, o),
                 r.emit_body_by_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, False,
                     λ never => false_elim(never), λ callee guarded => false_elim(unguarded_never(g, plain, callee, guarded)),
                     λ callee guarded => false_elim(unguarded_never(g, plain, callee, guarded)), arena_laid_quiet<M>(site, spans, g, quiet), room, over, k, bound, prog, file, placement_body(placement),
@@ -2895,7 +2893,7 @@ theorem Routine::emit_by_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
     lent: blocks.Lent(spans), g: CallGuards, stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), arena_laid: ArenaLaid<M>(site, spans, g.arena, g.stop), room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, placement: List<Place>, names: Nat):
-    MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, prog, r.emit_by(g, prog, k, bound, placement, names)) {
+    MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, r.emit_by(g, prog, k, bound, placement, names)) {
     let saves = placement_saves(placement);
     let asked = r.asked(placement);
     let short = placement_short(placement);
@@ -2905,7 +2903,7 @@ theorem Routine::emit_by_returns<M>(self r: Routine, sigs: Nat → Option<Signat
         Some(used) => (match input_file(ins, parameter_registers()) as λ entry =>
             ((values: Valuation()) → (g: Gprs) → PortsAt(values, ins, parameter_registers(), g) → entry.All(λ (file: File) => file.Represents(values, g))) →
             entry.All(λ (_: File) => ins.len() <= parameter_registers().len()) →
-            MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, prog, match entry {
+            MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, match entry {
                 None => None,
                 Some(file) => match saves.leb(5) {
                     False => None,
@@ -3155,7 +3153,7 @@ theorem emit_routines_returns<M>(site: Site<M>, laid: site.program.laid_out().Is
         Cons(r, rest) => λ prog k placement names => {
             let g = guards_for(guards, rooms, stop, arena, k);
             (match r.emit(prog, k, bound, placement, names) as λ e =>
-                MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, prog, e) →
+                MayRoutineReturn<M>(site, stack, spans, g, False, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, e) →
                 (r.emit(prog, k, bound, placement, names) = e) →
                 MayRoutinesReturn<M>(site, stack, spans, guards, rooms, stop, arena, False, room, top, blocks, sigs, bound, Cons(r, rest), k, prog, match e {
                     None => None,
@@ -3175,7 +3173,9 @@ theorem emit_routines_returns<M>(site: Site<M>, laid: site.program.laid_out().Is
                             let label: (asm_labels(site.program)(k + 1) = prog_len(prog)) = label_target(label_in.witness, site.program, prog, k, Block([]),
                                 site.program.laid_out_unique(laid), label_in.proof);
                             ⟨λ valid by_routine most => j(sym(label), λ e _ => RoutineAt<M>(site, stack, spans, g, False, room, top, blocks, bound, k, r, e) ∧
-                                    RoutineStopsAt<M>(site, stack, spans, g, False, room, top, blocks, bound, k, r, e), one.right(out_in, valid, by_routine, most)),
+                                    RoutineStopsAt<M>(site, stack, spans, g, False, room, top, blocks, bound, k, r, e), one.right(out_in, valid,
+                                        r.roomy_by_at(g, rooms(k), bound, r.asked(placement), placement_saves(placement), by_routine),
+                                        λ cap => r.roomy_at(rooms_below(room, cap), room(k, cap), bound, r.asked(placement), placement_saves(placement), most(cap)))),
                              more.right.right(within)⟩
                          }⟩⟩
                     },
@@ -3200,7 +3200,7 @@ theorem emit_routines_guarded_returns<M>(site: Site<M>, laid: site.program.laid_
         Cons(r, rest) => λ prog k placement names => {
             let g = guards_for(guards, rooms, stop, arena, k);
             (match r.emit_by(g, prog, k, bound, placement, names) as λ e =>
-                MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, prog, e) →
+                MayRoutineReturn<M>(site, stack, spans, g, True, room, top, blocks, sigs, k, bound, r, r.asked(placement), placement_saves(placement), prog, e) →
                 (r.emit_by(g, prog, k, bound, placement, names) = e) →
                 MayRoutinesReturn<M>(site, stack, spans, guards, rooms, stop, arena, True, room, top, blocks, sigs, bound, Cons(r, rest), k, prog, match e {
                     None => None,
@@ -3220,7 +3220,9 @@ theorem emit_routines_guarded_returns<M>(site: Site<M>, laid: site.program.laid_
                             let label: (asm_labels(site.program)(k + 1) = prog_len(prog)) = label_target(label_in.witness, site.program, prog, k, Block([]),
                                 site.program.laid_out_unique(laid), label_in.proof);
                             ⟨λ valid by_routine most => j(sym(label), λ e _ => RoutineAt<M>(site, stack, spans, g, True, room, top, blocks, bound, k, r, e) ∧
-                                    RoutineStopsAt<M>(site, stack, spans, g, True, room, top, blocks, bound, k, r, e), one.right(out_in, valid, by_routine, most)),
+                                    RoutineStopsAt<M>(site, stack, spans, g, True, room, top, blocks, bound, k, r, e), one.right(out_in, valid,
+                                        r.roomy_by_at(g, rooms(k), bound, r.asked(placement), placement_saves(placement), by_routine),
+                                        λ cap => r.roomy_at(rooms_below(room, cap), room(k, cap), bound, r.asked(placement), placement_saves(placement), most(cap)))),
                              more.right.right(within)⟩
                          }⟩⟩
                     },
@@ -3348,11 +3350,12 @@ theorem routines_allocate_nth(routines: List<Routine>, f: Nat, r: Routine):
 // answered at `n`, each entered at a depth below the caller's, so at the
 // room table's depth below; the hypothesis gives their return there, or
 // their escape, which is the caller's (`spends_at` one depth below).
-theorem program_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
+theorem ready_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
     floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, routines: List<Routine>,
-    valid: routines_valid(program_signatures(routines), routines) = True, scoped: Scoped::all(routines), law: RoomLaw(routines, room),
-    by_routine: ByRoutine(routines, guards, rooms, stop, arena),
-    at: RoutinesAt<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, program_signatures(routines), routines.len(), routines, 0),
+    scoped: Scoped::all(routines),
+    ready: (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) →
+        RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, arena, f), floored, room, top, blocks, routines.len(), f, r,
+            asm_labels(site.program)(f + 1)),
     alloc: Bool, subs: routines_allocate(routines) = True → alloc = True, fuel: Nat):
     (cap: Nat) → CalleesReturn<M>(site, stack, spans, rooms, floored, top, routines.len(),
         peak_answers(spans, alloc, program_calls(routines, blocks, fuel), program_peaks(routines, blocks, fuel), cap + 1),
@@ -3365,7 +3368,7 @@ theorem program_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
             let callees = (match cap as λ c => CalleesReturn<M>(site, stack, spans, rooms, floored, top, routines.len(), peak_answers(spans, alloc, calls, peaks, c),
                 spends_at<M>(site, stack, arena, rooms_below(room, c))) {
                 Zero => λ g lower args2 heap2 io2 a2 answered2 => false_elim(Nat::not_succ_le_zero(peaks(g, args2, heap2, io2), answered2.right.left)),
-                Succ(c) => program_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, valid, scoped, law, by_routine, at,
+                Succ(c) => ready_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, scoped, ready,
                     alloc, subs, n, c),
             });
             (match routines.nth(f) as λ o => routines.nth(f) = o →
@@ -3380,13 +3383,30 @@ theorem program_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
                 Some(r) => λ nth ran peaked => {
                     let q = r.peak(blocks, calls, peaks, n, args, heap, io);
                     let within: (q <= cap) = Nat::le_of_succ_succ(q, cap, peaked);
-                    routine_of_program<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, valid, law, by_routine, at, f, r,
-                        nth).left(calls, peaks, n, cap, alloc, λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), callees, program_grows(routines, blocks, scoped, n), program_extends(routines, blocks, scoped, n),
+                    ready(f, r, nth)(calls, peaks, n, cap, alloc, λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), callees, program_grows(routines, blocks, scoped, n), program_extends(routines, blocks, scoped, n),
                         program_grows_heap(routines, blocks, n), args, heap, io, a, ran, within, answered.right.right, i)
                 },
             })(refl, answered.left, answered.right.left)
         },
     }
+}
+
+// The placement-independent instance, using the room that suffices for
+// every allowed frame. A fixed placement can supply the same routine
+// contracts directly at the size of the frame it actually emitted.
+theorem program_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
+    floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, routines: List<Routine>,
+    valid: routines_valid(program_signatures(routines), routines) = True, scoped: Scoped::all(routines), law: RoomLaw(routines, room),
+    by_routine: ByRoutine(routines, guards, rooms, stop, arena),
+    at: RoutinesAt<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, program_signatures(routines), routines.len(), routines, 0),
+    alloc: Bool, subs: routines_allocate(routines) = True → alloc = True, fuel: Nat):
+    (cap: Nat) → CalleesReturn<M>(site, stack, spans, rooms, floored, top, routines.len(),
+        peak_answers(spans, alloc, program_calls(routines, blocks, fuel), program_peaks(routines, blocks, fuel), cap + 1),
+        spends_at<M>(site, stack, arena, λ (h: Nat) => room(h, cap))) {
+    ready_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, scoped,
+        λ f r nth => routine_of_program<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines,
+            valid, law, by_routine, at, f, r, nth).left,
+        alloc, subs, fuel)
 }
 
 theorem pred_sub(n: Nat): n.pred() = n - 1 { match n { Zero => refl, Succ(m) => { omega } } }
