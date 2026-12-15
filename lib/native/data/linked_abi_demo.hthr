@@ -24,6 +24,11 @@ import placement_seam;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_budget;
+import owned_pin_scan;
+import owned_pin_niche;
+import owned_pin_trace;
+import owned_pin_elements;
 import owned_pin_cursor;
 import owned_pin_loop;
 import owned_pin_pair;
@@ -294,3 +299,68 @@ theorem abi_opt_nz_first_pres_total():
 }
 
 generate pin_cursor("abi_ring_push", CursorRecord("RingCursor"));
+
+// A signed fold. The argument order includes the scale captured by the loop.
+record abi_i64_axpy_sum_PinInput { xs: List<SInt(64)>, scale: SInt(64), bias: SInt(64), fits: xs.len() < Nat::pow(2, 64) }
+def abi_i64_axpy_sum::PinInput: Type = abi_i64_axpy_sum_PinInput;
+fn abi_i64_axpy_sum::pin_args(a: abi_i64_axpy_sum::PinInput) → PinData(abi_i64_axpy_sum::schema) {
+    read_args(signed_words().words(a.xs), a.scale.bits, a.bias.bits)
+}
+fn abi_i64_axpy_sum::pin_result(a: abi_i64_axpy_sum::PinInput) → PinData(abi_i64_axpy_sum::schema) {
+    [read_word(abi_i64_axpy_sum(a.xs, a.scale, a.bias).bits)]
+}
+
+theorem abi_i64_axpy_sum::pin(a: abi_i64_axpy_sum::PinInput):
+    leaf_world(abi_i64_axpy_sum::schema, owned::program_fns(abi_i64_axpy_sum::program), 0, abi_i64_axpy_sum::pin_args(a)) = abi_i64_axpy_sum::pin_result(a) {
+    let xs = a.xs;
+    let scale = a.scale;
+    let bias = a.bias;
+    let fits = a.fits;
+    let fs = owned::program_fns(abi_i64_axpy_sum::program);
+    let total = abi_i64_axpy_sum_pres_total();
+    let n = xs.len_u64();
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let small = mapped_fits(signed_words(), xs, fits);
+    let run = abi_i64_axpy_sum::run(xs, scale, n);
+    let pack: abi_i64_axpy_sum::State → BudgetData() = λ r => [read_word(r.acc.bits), read_word(r.i)];
+    let more: Advance<SInt(64), abi_i64_axpy_sum::State>(n, run, axpy_next(xs, scale)) =
+        λ s i go => rewrite(go, in := abi_i64_axpy_sum::run::unfold(xs, scale, n, s, i));
+    let h = scan_loop(fs, total, n, axpy_args(xs, scale), run, λ s i => (s, i), pack, axpy_next(xs, scale),
+        λ _ _ => ⟨refl, ⟨small, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩,
+        more, λ s i stop => rewrite(stop, in := abi_i64_axpy_sum::run::unfold(xs, scale, n, s, i)),
+        λ s i _ => rewrite(axpy_step(xs, scale, s, i, fits), refl), n.toNat(), bias, 0, { omega });
+    let same: (signed_words().words(xs).len_u64() = n) = cong(signed_words().length(xs));
+    let actual: (axpy_args(xs, scale, bias, 0) = [write_result(signed_words().words(xs)), read_word(scale.bits), read_word(signed_words().words(xs).len_u64()), read_word(bias.bits), read_word(0)]) = rewrite(same, refl);
+    checked_caller(fs, total, 0, abi_i64_axpy_sum::pin_args(a), pack(run(bias, 0)), ⟨refl, ⟨small, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, ⟨sym(rewrite(actual, in := h)), trivial⟩)
+}
+
+// Scan backwards, replacing the result at each present element.
+record abi_opt_nz_first_PinInput { xs: List<Option<AbiNonZero64>>, fallback: Option<AbiNonZero64>, fits: xs.len() < Nat::pow(2, 64) }
+def abi_opt_nz_first::PinInput: Type = abi_opt_nz_first_PinInput;
+fn abi_opt_nz_first::pin_args(a: abi_opt_nz_first::PinInput) → PinData(abi_opt_nz_first::schema) {
+    owned_pin_niche::inputs(AbiNonZero64::repr(), a.xs, a.fallback)
+}
+fn abi_opt_nz_first::pin_result(a: abi_opt_nz_first::PinInput) → PinData(abi_opt_nz_first::schema) {
+    [read_word(AbiNonZero64::option_repr().encode(abi_opt_nz_first(a.xs, a.fallback)))]
+}
+
+theorem abi_opt_nz_first::pin(a: abi_opt_nz_first::PinInput):
+    leaf_world(abi_opt_nz_first::schema, owned::program_fns(abi_opt_nz_first::program), 0, abi_opt_nz_first::pin_args(a)) = abi_opt_nz_first::pin_result(a) {
+    let xs = a.xs;
+    let d = a.fallback;
+    let fits = a.fits;
+    let fs = owned::program_fns(abi_opt_nz_first::program);
+    let total = abi_opt_nz_first_pres_total();
+    let n = xs.len_u64();
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let p = AbiNonZero64::repr();
+    let small = fits_cells(p, xs, fits);
+    let run: Option<AbiNonZero64> → u64 → abi_opt_nz_first::State = λ s i => abi_opt_nz_first::run(xs, i, s);
+    let pack: abi_opt_nz_first::State → BudgetData() = λ r => [read_word(r.i), read_word(p.niche_encode(0, r.found))];
+    let h = traced_run(fs, total, 1, reverse_args(p, xs), run, λ s i => (i, s), pack, λ _ => True,
+        reverse_step(p, AbiNonZero64::zero_outside(), xs, fits, pack),
+        λ _ _ => ⟨refl, ⟨small, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, λ _ _ => trivial,
+        λ s i => abi_opt_nz_first::run::unfold(xs, i, s), λ _ _ _ => refl, d, n);
+    let actual: (reverse_args(p, xs, d, n) = [write_result(cells(p, xs)), read_word(cells(p, xs).len_u64()), read_word(p.niche_encode(0, d))]) = rewrite(cell_count(p, xs), refl);
+    checked_caller(fs, total, 0, abi_opt_nz_first::pin_args(a), pack(run(d, n)), ⟨refl, ⟨small, ⟨pos, trivial⟩⟩⟩, ⟨sym(rewrite(actual, in := h.left)), trivial⟩)
+}

@@ -37,6 +37,10 @@ import placement_seam;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_budget;
+import owned_pin_scan;
+import owned_pin_niche;
+import owned_pin_trace;
 import owned_pin_cursor;
 import owned_pin_pair;
 import owned_pin_words;
@@ -508,3 +512,49 @@ generate pin_cursor("ring_buf_get_u64", RingGet("RingBuf"));
 generate pin_cursor("ring_buf_get_i64", RingGet("RingBuf"), signed := True);
 generate pin_cursor("ring_buf_push_u64", RingPush("RingBuf", "ring_buf_push"));
 generate pin_cursor("ring_buf_push_i64", RingPush("RingBuf", "ring_buf_push"), signed := True);
+
+// Scan forwards, preserving the first present element after the hit.
+record poly_opt_first_nz64_PinInput { xs: List<Option<PolyNonZero64>>, fallback: Option<PolyNonZero64>, fits: xs.len() < Nat::pow(2, 64) }
+def poly_opt_first_nz64::PinInput: Type = poly_opt_first_nz64_PinInput;
+fn poly_opt_first_nz64::pin_args(a: poly_opt_first_nz64::PinInput) → PinData(poly_opt_first_nz64::schema) {
+    owned_pin_niche::inputs(PolyNonZero64::repr(), a.xs, a.fallback)
+}
+fn poly_opt_first_nz64::pin_result(a: poly_opt_first_nz64::PinInput) → PinData(poly_opt_first_nz64::schema) {
+    [read_word(PolyNonZero64::option_repr().encode(poly_opt_first_nz64(a.xs, a.fallback)))]
+}
+
+theorem poly_opt_first_nz64::pin(a: poly_opt_first_nz64::PinInput):
+    leaf_world(poly_opt_first_nz64::schema, owned::program_fns(poly_opt_first_nz64::program), 0, poly_opt_first_nz64::pin_args(a)) = poly_opt_first_nz64::pin_result(a) {
+    let xs = a.xs;
+    let d = a.fallback;
+    let fits = a.fits;
+    let fs = owned::program_fns(poly_opt_first_nz64::program);
+    let total = poly_opt_first_nz64_pres_total();
+    let n = xs.len_u64();
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let p = PolyNonZero64::repr();
+    let small = fits_cells(p, xs, fits);
+    let run: Search<PolyNonZero64> → u64 → poly_find_some::State<PolyNonZero64> = λ s i => poly_find_some::run(xs, n, i, s.found, s.hit);
+    let pack: poly_find_some::State<PolyNonZero64> → BudgetData() = λ r => [read_word(r.i), read_word(p.niche_encode(0, r.found)), read_word(r.hit)];
+    let init = Search<PolyNonZero64>(d, 0);
+    let more: Advance<Search<PolyNonZero64>, poly_find_some::State<PolyNonZero64>>(n, run, advance(xs)) =
+        λ s i go => {
+            let h = rewrite(go, in := poly_find_some::run::unfold(xs, n, i, s.found, s.hit));
+            let cur = xs.nth(i.toNat()).unwrap_or(None);
+            let eq: (advance(xs, s, i) = (if s.hit.eq_bit(0) { match cur { None => s, Some(v) => Search(Some(v), 1) } } else { s })) = refl;
+            rewrite eq;
+            match hk: s.hit.eq_bit(0) {
+                False => rewrite(hk, in := h),
+                True => match cho: cur {
+                    None => rewrite(hk, cho, in := h),
+                    Some(_) => rewrite(hk, cho, in := h),
+                },
+            }
+        };
+    let h = scan_loop(fs, total, n, forward_args(p, xs), run, λ s i => (i, s.found, s.hit), pack, advance(xs),
+        λ _ _ => ⟨refl, ⟨small, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩,
+        more, λ s i stop => rewrite(stop, in := poly_find_some::run::unfold(xs, n, i, s.found, s.hit)),
+        λ s i _ => rewrite(forward_step(p, PolyNonZero64::zero_outside(), xs, fits, s, i), refl), n.toNat(), init, 0, { omega });
+    let actual: (forward_args(p, xs, init, 0) = [write_result(cells(p, xs)), read_word(cells(p, xs).len_u64()), read_word(0), read_word(p.niche_encode(0, d)), read_word(0)]) = rewrite(cell_count(p, xs), refl);
+    checked_caller(fs, total, 0, poly_opt_first_nz64::pin_args(a), pack(run(init, 0)), ⟨refl, ⟨small, ⟨pos, trivial⟩⟩⟩, ⟨sym(rewrite(actual, in := h)), trivial⟩)
+}
