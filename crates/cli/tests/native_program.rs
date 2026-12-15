@@ -572,7 +572,7 @@ fn a_record_of_three_words_is_returned_through_memory() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = root.join(format!("target/native-three-words-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for (symbol, words) in [("stats", 3), ("turn", 4)] {
+    for (symbol, words) in [("stats", 3), ("turn", 4), ("crossed", 4)] {
         let assembly = dir.join(format!("{symbol}.s"));
         let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
             .args(["compile-x86", "examples/x86-native/three_words.hthr", symbol, "-o"]).arg(&assembly)
@@ -594,6 +594,8 @@ typedef struct { uint64_t sum, min, max; } Stats;
 typedef struct { uint64_t w, x, y, z; } Four;
 extern Stats stats(uint64_t, uint64_t);
 extern Four turn(uint64_t, uint64_t, uint64_t, uint64_t);
+extern Four crossed(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                    uint64_t, uint64_t, uint64_t, uint64_t);
 int main(void) {
     uint64_t edges[] = {0, 1, 2, (UINT64_C(1) << 32) - 1, UINT64_C(1) << 63, UINT64_MAX - 1, UINT64_MAX};
     for (unsigned i = 0; i < 7; ++i) for (unsigned j = 0; j < 7; ++j) {
@@ -602,6 +604,10 @@ int main(void) {
         if (s.sum != a + b || s.min != (a < b ? a : b) || s.max != (a < b ? b : a)) return 1;
         Four f = turn(a, b, a ^ b, a + 7);
         if (f.w != b || f.x != (a ^ b) || f.y != a + 7 || f.z != a) return 2;
+        // With a hidden destination, f through i arrive on the stack.
+        f = crossed(a, b, a ^ b, a + 7, b + 2, ~b, b >> 1, a - b, b ^ 42);
+        if (f.w != a + ~b || f.x != b - (b >> 1) || f.y != (a ^ b) + (a - b)
+                || f.z != a + 7 - (b + 2) + (b ^ 42)) return 3;
     }
     puts("49 pairs passed");
     return 0;
@@ -609,7 +615,8 @@ int main(void) {
 "#).unwrap();
     let binary = dir.join("three_words");
     let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-        .arg(&driver).arg(dir.join("stats.s")).arg(dir.join("turn.s")).arg("-o").arg(&binary).output().unwrap();
+        .arg(&driver).arg(dir.join("stats.s")).arg(dir.join("turn.s")).arg(dir.join("crossed.s"))
+        .arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let run = Command::new(&binary).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));

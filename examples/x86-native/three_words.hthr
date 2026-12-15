@@ -35,3 +35,9 @@ runtime fn stats(a, b: BitVec(64)) → Stats {
 record Four { w: BitVec(64), x: BitVec(64), y: BitVec(64), z: BitVec(64) }
 
 runtime fn turn(a, b, c, d: BitVec(64)) → Four { Four(b, c, d, a) }
+
+// The result pointer moves the sixth argument to the stack. The last
+// field depends on the tenth incoming word, including that pointer.
+runtime fn crossed(a, b, c, d, e, f, g, h, i: BitVec(64)) → Four {
+    Four(a.add(f), b.sub(g), c.add(h), d.sub(e).add(i))
+}

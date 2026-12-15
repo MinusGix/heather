@@ -666,11 +666,15 @@ fn runtime_shape_of(elab: &Elaborator, prefix: &str, owner: &str, source: &str, 
                 return Err(format!("`{source}` takes or returns a record with two narrow fields side by side: a C structure of them packs both \
                     into one register, where compile-x86 passes a word a field (docs/native/runtime-fn-setups-design.md §16.18)"));
             }
-            if arity > 8 && (also > 1 || leveled || widths.iter().any(|&n| n != 64) || codes.iter().any(|&n| n != 0)) {
-                return Err(format!("`{source}` takes {arity} words: more than eight requires an acyclic function of full-width words"));
+            // Include the hidden System V result pointer in the count
+            // passed to the private entry and in the fallback's cap.
+            let incoming = arity.saturating_add(u64::from(also > 1));
+            if incoming > 8 && (leveled || widths.iter().any(|&n| n != 64) || codes.iter().any(|&n| n != 0)) {
+                return Err(format!("`{source}` takes {incoming} incoming words: more than eight requires an acyclic function of full-width words"));
             }
-            if arity > heather_cli::owned_image::MAX_WORDS as u64 {
-                return Err(format!("`{source}` takes {arity} words, exceeding the private frame limit of {}", heather_cli::owned_image::MAX_WORDS));
+            if incoming > heather_cli::owned_image::MAX_WORDS as u64 {
+                return Err(format!("`{source}` takes {incoming} words{}, exceeding the private frame limit of {}",
+                    if also > 1 { " including the result pointer" } else { "" }, heather_cli::owned_image::MAX_WORDS));
             }
             // A C caller is handed RAX and RDX: a record of more words is
             // returned through memory, by an export of its own (§16.20),
@@ -680,10 +684,6 @@ fn runtime_shape_of(elab: &Elaborator, prefix: &str, owner: &str, source: &str, 
                     function of one word yet (docs/native/runtime-fn-recursion-design.md)", also + 1));
             }
             if also > 1 {
-                if arity > 7 {
-                    return Err(format!("`{source}` takes {arity} words and returns {} through memory: the structure's address is a word too, and \
-                        compile-x86 passes at most eight", also + 1));
-                }
                 if !elab.qualified_global(&format!("{source}::agrees_at")).is_some() {
                     return Err(format!("`{source}` returns {} words: compile-x86 exports a record of three words or more through memory when its \
                         words are stated at every file (`{source}::agrees_at`), which its generator states for a function of plain words \
@@ -1616,7 +1616,8 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     let shared = backend != shared::Backend::Legacy;
     let counted = backend == shared::Backend::Counted;
     if !shared {
-        let widest = program.entries.iter().map(|entry| entry.arity).fold(program.arity, usize::max);
+        let incoming = program.arity + usize::from(program.sret.is_some());
+        let widest = program.entries.iter().map(|entry| entry.arity).fold(incoming, usize::max);
         if widest > 8 {
             return Err(format!("the selected FunctionIR lowering takes at most eight words, got {widest}"));
         }
