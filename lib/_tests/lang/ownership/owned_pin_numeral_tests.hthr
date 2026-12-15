@@ -1,0 +1,37 @@
+import lexer_numeral;
+import list;
+import bitvec;
+import nat;
+import owned;
+import owned_pin;
+import owned_pin_model;
+import owned_spec;
+import shape;
+import body;
+import placement_seam;
+import spec_closed;
+
+theorem numeral_exact(out: List<u64>, xs: List<u8>, ofit: out.len() < Nat::pow(2, 64), xfit: xs.len() < Nat::pow(2, 64)):
+    leaf_world(lex_numeral::schema, owned::program_fns(lex_numeral::program), 0, [Dyn(SNamed(0), out), Dyn(SNamed(1), xs)]) =
+        { let y = lex_numeral(out, xs); [as_word(lex_numeral::schema, y.value), Dyn(SNamed(0), y.after)] } {
+    lex_numeral::pin(lex_numeral_PinInput(out, xs, ofit, xfit))
+}
+
+// 1.2e-3 has an effective exponent of -4 and a mantissa of 12.
+fn decimal() → lex_numeral::PinInput { lex_numeral_PinInput([7, 7, 7, 7], [49, 46, 50, 101, 45, 51], trivial, trivial) }
+theorem legal(): Inv(spec_tys(lex_numeral::schema), spec_strs(lex_numeral::schema), funcs_at(owned::program_fns(lex_numeral::program)), 0,
+    lex_numeral::pin_args(decimal())) { ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩ }
+theorem scaled(): lex_numeral::pin_result(decimal()) = num_pin_updated([6, 10, 0 - 4, 12], 4) { refl }
+
+// 0x1_0000_0000u64 spills a limb. Its suffix starts at byte 13.
+fn hex() → lex_numeral::PinInput { lex_numeral_PinInput([5, 5, 5, 5, 5], [48, 120, 49, 95, 48, 48, 48, 48, 95, 48, 48, 48, 48, 117, 54, 52], trivial, trivial) }
+theorem carried(): lex_numeral::pin_result(hex()) = num_pin_updated([13, 16, 0, 0, 1], 5) { refl }
+
+// 1e2147483648 overflows the exponent. The error points at its first digit.
+theorem rejected(): lex_numeral::pin_result(lex_numeral_PinInput([0, 0, 0, 0], [49, 101, 50, 49, 52, 55, 52, 56, 51, 54, 52, 56], trivial, trivial)) =
+    num_pin_updated([2, 10, 0, 1], 0) { refl }
+
+// expect-error: the kernel rejected `lost_shift` (NotConvertible)
+theorem lost_shift(): lex_numeral::pin_result(decimal()) = num_pin_updated([6, 10, 0 - 3, 12], 4) { refl }
+// expect-error: the kernel rejected `lost_carry` (NotConvertible)
+theorem lost_carry(): lex_numeral::pin_result(hex()) = num_pin_updated([13, 16, 0, 0, 5], 5) { refl }
