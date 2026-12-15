@@ -4162,21 +4162,23 @@ theorem view_args_lengths_lt(count: Nat): (k: Nat) → (buffers: Buffers()) → 
 // The theorem over programs: every `Done` of a translated program, at any
 // fuel, is the old program's run, its words the old words and its heap the
 // buffers the old run left, read back.
-theorem translated_runs_as_old(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
+theorem translated_runs_with_sizes(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
     fits: ProgramFits(functions, program_counts(functions)), blocks: Blocks, fuel, f: Nat, below: f < functions.len(), args: List<Value>,
     words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io, answer: Answer,
     agree: ArgsAgree(lent_count(program_counts(functions), f), 0, buffers, args, words), heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b),
     ran: run(p, blocks, fuel, f, args, heap, io) = Done(answer)):
     (answer.words = Cons(x86_64_call_contract::Word(program_run(functions, buffers, f, words).word),
         program_run(functions, buffers, f, words).rest.map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)))) ∧
-    ((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b)) {
+    (((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b)) ∧
+        ((b: Nat) → buffer_bytes(program_run(functions, buffers, f, words).buffers, b).len() = buffer_bytes(buffers, b).len())) {
     let lents = program_counts(functions);
     let tables = program_writes(functions);
     (match translate_last_first(functions, lents) as λ o => translate_last_first(functions, lents) = o →
             (match o as λ _ => Option<Program> { None => None, Some(routines) => Some(Program(routines)) }) = Some(p) →
             (answer.words = Cons(x86_64_call_contract::Word(program_run(functions, buffers, f, words).word),
                 program_run(functions, buffers, f, words).rest.map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)))) ∧
-            ((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b)) {
+            (((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b)) ∧
+        ((b: Nat) → buffer_bytes(program_run(functions, buffers, f, words).buffers, b).len() = buffer_bytes(buffers, b).len())) {
         None => λ _ never => absurd(never),
         Some(rs) => λ t some => {
             let p_is: (Program(rs) = p) = Option::some_inj(Program(rs), p, some);
@@ -4190,8 +4192,21 @@ theorem translated_runs_as_old(functions: List<Function>, p: Program, translated
             let disj = whole_views_disjoint(cnt, buffers, wr);
             let got = program_calls_agree(blocks, lents, tables, functions, rs, rs, t, fits, λ i _ => refl, fuel, f, below, whole_views(buffers),
                 args, words, heap, buffers, io, answer, agree, vhold, disj, ran_rs);
-            ⟨got.left, λ b => whole_heap_eq(cnt, wr, heap, answer.heap, buffers, program_run(functions, buffers, f, words).buffers,
-                heap_is, got.right.left, got.right.right.left, got.right.right.right, b)⟩
+            ⟨got.left, ⟨λ b => whole_heap_eq(cnt, wr, heap, answer.heap, buffers, program_run(functions, buffers, f, words).buffers,
+                heap_is, got.right.left, got.right.right.left, got.right.right.right, b), got.right.right.right.left⟩⟩
         },
     })(refl, translated)
+}
+
+theorem translated_runs_as_old(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
+    fits: ProgramFits(functions, program_counts(functions)), blocks: Blocks, fuel, f: Nat, below: f < functions.len(), args: List<Value>,
+    words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io, answer: Answer,
+    agree: ArgsAgree(lent_count(program_counts(functions), f), 0, buffers, args, words), heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b),
+    ran: run(p, blocks, fuel, f, args, heap, io) = Done(answer)):
+    (answer.words = Cons(x86_64_call_contract::Word(program_run(functions, buffers, f, words).word),
+        program_run(functions, buffers, f, words).rest.map(λ (w: BitVec(64)) => x86_64_call_contract::Word(w)))) ∧
+    ((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b)) {
+    let done = translated_runs_with_sizes(functions, p, translated, fits, blocks, fuel, f, below, args, words, heap, buffers, io,
+        answer, agree, heap_is, ran);
+    ⟨done.left, done.right.left⟩
 }
