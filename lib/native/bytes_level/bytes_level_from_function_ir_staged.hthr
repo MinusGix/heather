@@ -1,0 +1,276 @@
+// Staging for program_fits. Each certificate concludes the same Boolean
+// equality as a direct refl. A cut only changes the size of an individual
+// kernel reduction. No input to the checker is taken on trust.
+//
+// 1. A large decision tree may itself exceed one reduction. FitJob is
+//    check_region at the outer function's offset and lower bound (both 0).
+//    Compose threads the scope and high-water mark into the second job.
+//    Conditional shares the original scope and advances the temporary id.
+//    FitJob::unfold checks this decomposition against the actual decider.
+import bytes_level;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_mem;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_calls;
+import bool;
+import nat;
+import list;
+import logic;
+import option;
+
+record FitJob {
+    at: Nat, lents: List<Nat>, tables: List<List<Bool>>, r: StructuredRegion,
+    bound: Nat, s: Scope, next: Nat, skip: List<Nat>, reads: List<Nat>, hi: Nat,
+}
+
+fn FitJob::run(self j: FitJob) → Checked {
+    check_region(j.at, j.lents, j.tables, j.r, 0, 0, j.bound, j.s, j.next, j.skip, j.reads, j.hi)
+}
+fn FitJob::child(self j: FitJob, r: StructuredRegion, s: Scope, next, hi: Nat) → FitJob {
+    FitJob(j.at, j.lents, j.tables, r, j.bound, s, next, j.skip, j.reads, hi)
+}
+fn FitJob::left(self j: FitJob) → FitJob {
+    match j.r {
+        Compose(a, _) => j.child(a, j.s, j.next, j.hi),
+        Conditional(_, c, _, _, a, _) => j.child(a, j.s.know(Truth(c)), j.next, max_nat(j.hi, c + 1)),
+        _ => j,
+    }
+}
+
+fn FitJob::next_job(self j: FitJob, m: Made, hi: Nat) → FitJob {
+    match j.r {
+        Compose(_, b) => j.child(b, m.scope, m.next, hi),
+        Conditional(_, c, _, _, _, b) => j.child(b, j.s.know(Falsity(c)), m.next, max_nat(j.hi, c + 1)),
+        _ => j,
+    }
+}
+
+fn FitJob::after(self j: FitJob, p: Checked) → FitJob {
+    match p.made { None => j, Some(m) => j.next_job(m, p.hi) }
+}
+
+fn FitJob::right(self j: FitJob) → FitJob { j.after(j.left().run()) }
+
+fn FitJob::guard(self j: FitJob, p, q: Checked) → Bool {
+    match j.r {
+        Conditional(_, c, _, _, _, _) => word_used_fits(c, 0, j.bound, j.s.refs, j.skip) &&
+            (arm_within(p.made, j.s) && arm_within(q.made, j.s)),
+        _ => True,
+    }
+}
+
+fn FitJob::join(self j: FitJob, ok: Bool, first: Made, q: Checked) → Checked {
+    match j.r {
+        Compose(_, _) => match q {
+            Checked(ok2, m2, hi2) => Checked(ok && ok2, match m2 {
+                None => None,
+                Some(second) => Some(Made(seq_bodies(first.body, second.body), second.next, second.scope)),
+            }, hi2),
+        },
+        Conditional(_, c, _, _, _, _) => match q {
+            Checked(ok2, m2, _) => Checked(word_used_fits(c, 0, j.bound, j.s.refs, j.skip) &&
+                ((ok && subset(first.scope.refs, j.s.refs)) && (ok2 && arm_within(m2, j.s))),
+                match m2 {
+                    None => None,
+                    Some(second) => Some(Made(Branch(c, first.body, second.body), second.next, j.s)),
+                }, j.hi),
+        },
+        _ => q,
+    }
+}
+
+fn FitJob::combine(self j: FitJob, p: Checked) → Checked {
+    match j.r {
+        Compose(_, _) => match p {
+            Checked(ok1, m1, hi1) => match m1 {
+                None => Checked(ok1, None, hi1),
+                Some(first) => j.join(ok1, first, j.next_job(first, hi1).run()),
+            },
+        },
+        Conditional(_, c, _, _, _, _) => match p {
+            Checked(ok1, m1, hi1) => match m1 {
+                None => Checked(word_used_fits(c, 0, j.bound, j.s.refs, j.skip) && ok1, None, j.hi),
+                Some(first) => j.join(ok1, first, j.next_job(first, hi1).run()),
+            },
+        },
+        _ => p,
+    }
+}
+
+theorem FitJob::unfold(self j: FitJob): j.combine(j.left().run()) = j.run() {
+    match j {
+        FitJob(_, _, _, r, _, _, _, _, _, _) => match r {
+            Dataflow(_) => refl, Sequence(_, _) => refl, Compose(_, _) => refl, Conditional(_, _, _, _, _, _) => refl,
+            Call(_, _, _, _) => refl, Lend(_, _, _, _) => refl, Loop(_, _, _, _, _, _, _, _, _) => refl, Until(_, _, _, _, _, _) => refl,
+        },
+    }
+}
+
+theorem fit_and({a, b: Bool}, ha: a = True, hb: b = True): a && b = True { a.and_true_of(b, ha, hb) }
+
+theorem FitJob::join_ok(self j: FitJob, ok: Bool, first: Made, hi: Nat, q: Checked):
+    ok = True → q.ok = True → j.guard(Checked(ok, Some(first), hi), q) = True → j.join(ok, first, q).ok = True {
+    match j {
+        FitJob(_, _, _, r, _, _, _, _, _, _) => match r {
+            Compose(_, _) => match q { Checked(_, _, _) => λ l rr _ => fit_and(l, rr) },
+            Conditional(_, _, _, _, _, _) => match q {
+                Checked(_, _, _) => λ l rr g => {
+                    let parts = Bool::and_true_split(g);
+                    let arms = Bool::and_true_split(parts.right);
+                    fit_and(parts.left, fit_and(fit_and(l, arms.left), fit_and(rr, arms.right)))
+                },
+            },
+            _ => λ _ rr _ => rr,
+        },
+    }
+}
+
+theorem FitJob::combine_ok(self j: FitJob, p: Checked):
+    p.ok = True → j.after(p).run().ok = True → j.guard(p, j.after(p).run()) = True → j.combine(p).ok = True {
+    match j {
+        FitJob(at, ls, ts, r, bound, s, next, skip, reads, hi) => match r {
+            Compose(a, b) => match p { Checked(ok, m, k) => match m {
+                None => λ l _ _ => l,
+                Some(first) => {
+                    let t = FitJob(at, ls, ts, Compose(a, b), bound, s, next, skip, reads, hi);
+                    t.join_ok(ok, first, k, t.next_job(first, k).run())
+                },
+            } },
+            Conditional(i, c, a, o, y, n) => match p { Checked(ok, m, k) => match m {
+                None => λ l _ g => fit_and(Bool::and_true_split(g).left, l),
+                Some(first) => {
+                    let t = FitJob(at, ls, ts, Conditional(i, c, a, o, y, n), bound, s, next, skip, reads, hi);
+                    t.join_ok(ok, first, k, t.next_job(first, k).run())
+                },
+            } },
+            _ => λ l _ _ => l,
+        },
+    }
+}
+
+theorem FitJob::split(self t: FitJob, l: t.left().run().ok = True, r: t.right().run().ok = True, g: t.guard(t.left().run(), t.right().run()) = True):
+    t.run().ok = True {
+    rewrite(sym(t.unfold()), t.combine_ok(t.left().run(), l, r, g))
+}
+
+// 2. Check the function header separately from its body, then prepend
+//    consecutive ranges to an already checked suffix. Functions are stored
+//    last first, so the index of the current function is earlier.len().
+
+fn FitJob::start(f: Function, k: Nat, ls: List<Nat>, ts: List<List<Bool>>) → FitJob {
+    let homes = f.buffer_homes();
+    let bound = f.fresh_from();
+    FitJob(k, ls, ts, f.body, bound, Scope(homes, homes_bases(homes), []), bound, region_skip(f.body, 0, f.reads()), f.reads(), 0)
+}
+
+fn Checked::passed(self c: Checked) → Checked { Checked(True, c.made, c.hi) }
+
+theorem Checked::passed_eq(self c: Checked): c.ok = True → c.passed() = c {
+    match c { Checked(_, _, _) => λ h => { rewrite h; } }
+}
+
+record FitProgram { fs: List<Function>, ls: List<Nat>, ts: List<List<Bool>> }
+
+fn FitProgram::stage(fs: List<Function>) → FitProgram { FitProgram(fs, program_counts(fs), program_writes(fs)) }
+
+fn FitProgram::slice(self p: FitProgram, i, n: Nat) → Bool { program_fits_range(p.fs.drop(i), p.ls, p.ts, n) }
+
+fn FitProgram::rest(self p: FitProgram, i: Nat) → Bool { program_fits_with(p.fs.drop(i), p.ls, p.ts) }
+
+theorem FitProgram::prepend(self p: FitProgram, i, n: Nat, head: p.slice(i, n) = True, tail: p.rest(n + i) = True): p.rest(i) = True {
+    program_fits_split(p.ls, p.ts, n, p.fs.drop(i), head, rewrite(p.fs.drop_drop(i, n), tail))
+}
+
+theorem staged_fits(fs: List<Function>, h: FitProgram::stage(fs).rest(0) = True): program_fits(fs, program_counts(fs)) = True {
+    rewrite(fs.drop_zero(), in := h)
+}
+
+fn FitProgram::first(self p: FitProgram, fs: List<Function>) → FitJob {
+    match fs {
+        Nil => FitJob::start(Function(parameters := [], body := Dataflow(Region(Ports([]), [], Ports([]))), result := 0), 0, p.ls, p.ts),
+        Cons(f, earlier) => FitJob::start(f, earlier.len(), p.ls, p.ts),
+    }
+}
+
+fn FitProgram::job(self p: FitProgram, i: Nat) → FitJob { p.first(p.fs.drop(i)) }
+
+fn FitProgram::header(self p: FitProgram, fs: List<Function>) → Bool {
+    match fs {
+        Nil => False,
+        Cons(f, earlier) => {
+            let job = FitJob::start(f, earlier.len(), p.ls, p.ts);
+            function_fits_result(f, earlier.len(), p.ls, job.s, job.bound, job.skip, job.run().passed())
+        },
+    }
+}
+
+theorem FitProgram::one(self p: FitProgram, fs: List<Function>):
+    p.first(fs).run().ok = True → p.header(fs) = True → program_fits_range(fs, p.ls, p.ts, 1) = True {
+    match fs {
+        Nil => λ _ _ => refl,
+        Cons(f, earlier) => λ body header => {
+            let c = FitJob::start(f, earlier.len(), p.ls, p.ts).run();
+            let pass = rewrite(c.passed_eq(body), in := header);
+            fit_and(pass, refl)
+        },
+    }
+}
+
+theorem FitProgram::single(self p: FitProgram, i: Nat):
+    p.job(i).run().ok = True → p.header(p.fs.drop(i)) = True → p.slice(i, 1) = True {
+    p.one(p.fs.drop(i))
+}
+
+// 3. Many calls can force repeated reductions of program_counts and
+//    program_writes. Check a compact table a few rows at a time. Compute
+//    the new write marks from the already checked earlier routines.
+
+record FitTables { counts: List<Nat>, writes: List<List<Bool>> }
+
+fn tables_of(fs: List<Function>) → FitTables { FitTables(program_counts(fs), program_writes(fs)) }
+
+fn FitTables::push(self t: FitTables, f: Function) → FitTables {
+    FitTables(t.counts ++ [f.lent], t.writes ++ [func_marks_from(f, t.writes, 0, f.lent)])
+}
+
+fn extend_tables(fs: List<Function>, n: Nat, base: FitTables) → FitTables {
+    match n {
+        Zero => base,
+        Succ(k) => match fs {
+            Nil => FitTables([], []),
+            Cons(f, earlier) => extend_tables(earlier, k, base).push(f),
+        },
+    }
+}
+
+theorem extend_tables_eq(n: Nat, fs: List<Function>):
+    extend_tables(fs, n, tables_of(fs.drop(n))) = tables_of(fs) {
+    match n {
+        Zero => cong_fn(tables_of, fs.drop_zero()),
+        Succ(k) => match fs {
+            Nil => refl,
+            Cons(f, earlier) => cong_fn(λ (t: FitTables) => t.push(f), extend_tables_eq(k, earlier)),
+        },
+    }
+}
+
+fn FitProgram::expected(self p: FitProgram, i: Nat) → FitTables {
+    FitTables(p.ls.take(p.ls.len() - i), p.ts.take(p.ts.len() - i))
+}
+
+fn FitProgram::built(self p: FitProgram, i: Nat) → Type { tables_of(p.fs.drop(i)) = p.expected(i) }
+
+theorem FitProgram::more(self p: FitProgram, i, n: Nat,
+    step: extend_tables(p.fs.drop(i), n, p.expected(n + i)) = p.expected(i), tail: p.built(n + i)): p.built(i) {
+    let e = trans(cong_fn(tables_of, p.fs.drop_drop(i, n)), tail);
+    trans(sym(extend_tables_eq(n, p.fs.drop(i))), trans(cong(e), step))
+}
+
+theorem FitProgram::finish(self p: FitProgram, built: p.built(0), same: p.expected(0) = FitTables(p.ls, p.ts), pass: p.rest(0) = True):
+    program_fits(p.fs, program_counts(p.fs)) = True {
+    let e = trans(sym(cong_fn(tables_of, p.fs.drop_zero())), trans(built, same));
+    let f = λ (t: FitTables) => program_fits_with(p.fs.drop(0), t.counts, t.writes) = True;
+    staged_fits(p.fs, j(sym(e), λ t _ => f(t), pass))
+}

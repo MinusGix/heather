@@ -1808,18 +1808,27 @@ theorem no_fixed_sound(f: Function, h: no_fixed(f) = True): f.fixed = None {
     (match f.fixed as λ x => (match x { None => True, Some(_) => False }) = True → x = None { None => λ _ => refl, Some(_) => λ never => absurd(never) })(h)
 }
 
+// Isolate the header check so a large body can be certified separately.
+// Both parts use the same scope, fresh bound and skipped store outputs.
+fn function_fits_result(f: Function, k: Nat, lents: List<Nat>, s: Scope, bound: Nat, skip: List<Nat>, result: Checked) → Bool {
+    let homes = s.homes;
+    let refs = s.refs;
+    match result {
+        Checked(ok_b, m_b, _) => (no_levels(f) && (no_fixed(f) && lent_count(lents, k).same(f.lent))) &&
+            ((distinct(f.parameters) && param_kinds(refs, f.lent, f.parameters)) &&
+                (homes_fit(bound, homes, refs) &&
+                    ((match m_b { None => True, Some(made) => all_words(0, bound, made.scope.refs, skip, Cons(f.result, f.also)) }) && ok_b))),
+    }
+}
+
 fn function_fits(f: Function, k: Nat, lents: List<Nat>, tables: List<List<Bool>>) → Bool {
     let homes = f.buffer_homes();
     let refs = homes_bases(homes);
     let bound = f.fresh_from();
     let reads = f.reads();
     let skip = region_skip(f.body, 0, reads);
-    match check_region(k, lents, tables, f.body, 0, 0, bound, Scope(homes, refs, []), bound, skip, reads, 0) {
-        Checked(ok_b, m_b, _) => (no_levels(f) && (no_fixed(f) && lent_count(lents, k).same(f.lent))) &&
-            ((distinct(f.parameters) && param_kinds(refs, f.lent, f.parameters)) &&
-                (homes_fit(bound, homes, refs) &&
-                    ((match m_b { None => True, Some(made) => all_words(0, bound, made.scope.refs, skip, Cons(f.result, f.also)) }) && ok_b))),
-    }
+    let s = Scope(homes, refs, []);
+    function_fits_result(f, k, lents, s, bound, skip, check_region(k, lents, tables, f.body, 0, 0, bound, s, bound, skip, reads, 0))
 }
 
 theorem function_fits_sound(f: Function, k: Nat, lents: List<Nat>, tables: List<List<Bool>>, h: function_fits(f, k, lents, tables) = True):
