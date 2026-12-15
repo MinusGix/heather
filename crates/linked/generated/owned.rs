@@ -370,7 +370,7 @@ pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     unsafe { raw::cc_solve(buf.as_mut_ptr(), buf.len() as u64, mode) }
 }
 
-/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 5632 bytes.
+/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 5648 bytes.
 pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -849,7 +849,7 @@ pub fn bittree_prev_le(buf: &[u64], x: u64) -> u64 {
     unsafe { raw::bittree_prev_le(buf.as_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn rh_get_or` of `lib/native/data/robin_hood_native.hthr`. STACK: 712 bytes.
+/// `owned fn rh_get_or` of `lib/native/data/robin_hood_native.hthr`. STACK: 664 bytes.
 pub fn rh_get_or(meta: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -871,7 +871,7 @@ pub fn rh_get_or(meta: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     unsafe { raw::rh_get_or(meta.as_ptr(), meta.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
 }
 
-/// `owned fn rh_insert` of `lib/native/data/robin_hood_native.hthr`. STACK: 2112 bytes.
+/// `owned fn rh_insert` of `lib/native/data/robin_hood_native.hthr`. STACK: 2104 bytes.
 pub fn rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -897,7 +897,7 @@ pub fn rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64
     unsafe { raw::rh_insert(meta.as_mut_ptr(), meta.len() as u64, kv.as_mut_ptr(), kv.len() as u64, size, key, val) }
 }
 
-/// `owned fn rh_remove` of `lib/native/data/robin_hood_native.hthr`. STACK: 1432 bytes.
+/// `owned fn rh_remove` of `lib/native/data/robin_hood_native.hthr`. STACK: 1400 bytes.
 pub fn rh_remove(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1237,7 +1237,7 @@ pub fn slotmap_remove(buf: &mut [u64], cap: u64, handle: u64) -> u64 {
     unsafe { raw::slotmap_remove(buf.as_mut_ptr(), buf.len() as u64, cap, handle) }
 }
 
-/// `owned fn ring_push` of `lib/native/data/ring_buffer_native.hthr`. STACK: 600 bytes.
+/// `owned fn ring_push` of `lib/native/data/ring_buffer_native.hthr`. STACK: 504 bytes.
 pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1263,7 +1263,7 @@ pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     unsafe { raw::ring_push(buf.as_mut_ptr(), buf.len() as u64, cap, val) }
 }
 
-/// `owned fn ring_pop_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 680 bytes.
+/// `owned fn ring_pop_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 632 bytes.
 pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1289,7 +1289,7 @@ pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
     unsafe { raw::ring_pop_or(buf.as_mut_ptr(), buf.len() as u64, cap, fallback) }
 }
 
-/// `owned fn ring_peek_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 480 bytes.
+/// `owned fn ring_peek_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 432 bytes.
 pub fn ring_peek_or(buf: &[u64], cap: u64, idx: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1427,7 +1427,7 @@ pub fn abi_i64_axpy_sum(xs: &[i64], scale: i64, bias: i64) -> i64 {
     (unsafe { raw::abi_i64_axpy_sum(xs.as_ptr() as *const u64, xs.len() as u64, scale as u64, bias as u64) }) as i64
 }
 
-/// `owned fn abi_opt_nz_first` of `lib/native/data/linked_abi_demo.hthr`. STACK: 240 bytes.
+/// `owned fn abi_opt_nz_first` of `lib/native/data/linked_abi_demo.hthr`. STACK: 112 bytes.
 pub fn abi_opt_nz_first(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1637,7 +1637,7 @@ pub fn poly_eytz_lb_u32(a: &[u32], x: u32) -> u64 {
     unsafe { raw::poly_eytz_lb_u32(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn poly_eytz_lb_i64` of `lib/native/data/poly_data_native.hthr`. STACK: 408 bytes.
+/// `owned fn poly_eytz_lb_i64` of `lib/native/data/poly_data_native.hthr`. STACK: 440 bytes.
 pub fn poly_eytz_lb_i64(a: &[i64], x: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
