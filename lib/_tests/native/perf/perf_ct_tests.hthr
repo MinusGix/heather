@@ -1,0 +1,509 @@
+// Layer 1b Constant-Time & Assembly-Property Certification Test Suite
+//
+// Zero-axiom `refl` certificates and negative controls for:
+//   - `bytes_level_ct.hthr` (`ct_check`, `ct_check_sound`, `run_leaked_erases`),
+//   - `x86_64_ct.hthr` (`asm_branchless`, `asm_no_var_time`, `asm_ct_taint`,
+//     `block_ct_taint`, `asm_branchless_sound`, `asm_no_var_time_sound`,
+//     `asm_ct_taint_sound`).
+//
+// Positive `refl` certificates:
+//   1. Branchless `CMOV` select (both `bytes_level` IR and x86-64 `Prog` + `List<Instruction>`),
+//   2. Constant-time byte-compare loop (`ct_eq`) (both `bytes_level` IR with automatic
+//      loop-invariant taint demotion and x86-64 `Prog`),
+//   3. SHA-256-style straight-line & public-loop mixing block (both IR and x86-64).
+//
+// Negative controls (`= False` by `refl`):
+//   1. Secret-dependent branch (both IR and x86-64),
+//   2. Secret-indexed table/memory lookup (`arr[secret]` via `Offset`+`Load`,
+//      `TableRead`, and x86-64 `LoadByte`),
+//   3. Secret `UDiv` / `URem` (IR) and secret `DivR` (x86-64 failing both
+//      `asm_no_var_time` and `asm_ct_taint`),
+//   4. Branching x86-64 code failing `asm_branchless`.
+
+import logic;
+import bool;
+import list;
+import pair;
+import bitvec;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_operation;
+import linux_world;
+import bytes_level::{Loop};
+import bytes_level_trace;
+import bytes_level_ct;
+import x86_64;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_asm;
+import x86_64_ct;
+
+// ===========================================================================
+// 1. POSITIVE CERTIFICATES — Branchless `CMOV` Select (IR + x86-64)
+
+// IR branchless select: `select(cond_eq_a, cond_eq_b, x, y)` computes
+//   eq   := (a == b) ? 1 : 0       (word 4)
+//   mask := 0 - eq                 (word 6: all-1s if eq=1, 0 if eq=0)
+//   diff := x ^ y                  (word 7)
+//   sel  := (diff & mask) ^ y      (word 9: x if a==b else y)
+// All 4 parameters are `Secret`! Zero branches, zero variable-time ops.
+fn ir_cmov_select_prog() → Program {
+    let body = Leaf([
+        Compute(Equal(64, 4, 0, 1)),
+        Compute(Const(64, 5, 0)),
+        Compute(Sub(64, 6, 5, 4)),
+        Compute(BitXor(64, 7, 2, 3)),
+        Compute(BitAnd(64, 8, 7, 6)),
+        Compute(BitXor(64, 9, 8, 3)),
+    ]);
+    Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3)], body, [word_id(9)])])
+}
+
+theorem cert_ir_cmov_select_ct():
+    ct_check(ir_cmov_select_prog(), [Secret, Secret, Secret, Secret]) = True
+{
+    refl
+}
+
+// End-to-end non-interference instantiation for `ir_cmov_select_prog`:
+// any two runs with COMPLETELY ARBITRARY secret inputs have identical leakage traces!
+theorem cert_ir_cmov_select_noninterference(
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel: Nat,
+    args1, args2: List<Value>,
+    h1, h2: Heap,
+    io1, io2: Io,
+    ans1, ans2: Answer,
+    tr1, tr2: List<LeakEvent>,
+    hargs: ValuesAgree([Secret, Secret, Secret, Secret], args1, args2),
+    hbl: h1.blocks.len() = h2.blocks.len(),
+    hr1: run_leaked(ir_cmov_select_prog(), layout, blocks, fuel, 0, args1, h1, io1) = Done(Pair(ans1, tr1)),
+    hr2: run_leaked(ir_cmov_select_prog(), layout, blocks, fuel, 0, args2, h2, io2) = Done(Pair(ans2, tr2))
+): tr1 = tr2 {
+    ct_check_sound(ir_cmov_select_prog(), [Secret, Secret, Secret, Secret],
+        layout, blocks, fuel, args1, args2, h1, h2, io1, io2, ans1, ans2, tr1, tr2,
+        cert_ir_cmov_select_ct(), hargs, hbl, hr1, hr2)
+}
+
+// x86-64 branchless `CMOV` select:
+//   cmp rdi, rsi          ; secret condition into flags
+//   mov rax, rcx          ; default = y (secret)
+//   cmove rax, rdx        ; branchless select x (secret) if rdi == rsi
+//   ret                   ; only rsp is public
+fn asm_cmov_select_insns() → List<Instruction> {
+    [CmpRR(Rdi, Rsi), MovRR(Rax, Rcx), Cmov(E, Rax, Rdx)]
+}
+
+fn asm_cmov_select_prog() → Prog {
+    then(then(Start, Block(asm_cmov_select_insns())), Ret)
+}
+
+theorem cert_asm_cmov_select_all_properties():
+    asm_branchless(asm_cmov_select_prog()) = True ∧
+    (asm_no_var_time(asm_cmov_select_prog()) = True ∧
+     (asm_ct_taint(asm_cmov_select_prog(), [Rsp]) = True ∧
+      block_ct_taint(asm_cmov_select_insns(), Nil) = True))
+{
+    And(refl, And(refl, And(refl, refl)))
+}
+
+theorem cert_asm_cmov_select_sound<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    fuel: Nat,
+    s1, s2, sf1, sf2: MachineState<M>,
+    tr1, tr2: List<AsmLeakEvent>,
+    hag: StateAgree(RegTaint::from_public_regs([Rsp]), s1, s2),
+    hr1: run_prog_leaked(data, writes, asm_cmov_select_prog(), fuel, s1) = AsmDone(sf1, tr1),
+    hr2: run_prog_leaked(data, writes, asm_cmov_select_prog(), fuel, s2) = AsmDone(sf2, tr2)
+): asm_trace_branches(tr1) = Nil ∧ (asm_trace_divs(tr1) = Nil ∧ tr1 = tr2) {
+    And(asm_branchless_sound(data, writes, asm_cmov_select_prog(), fuel, s1, sf1, tr1, refl, hr1),
+        And(asm_no_var_time_sound(data, writes, asm_cmov_select_prog(), fuel, s1, sf1, tr1, refl, hr1),
+            asm_ct_taint_sound(data, writes, asm_cmov_select_prog(), [Rsp], fuel, s1, s2, sf1, sf2, tr1, tr2, refl, hag, hr1, hr2)))
+}
+
+// ===========================================================================
+// 2. POSITIVE CERTIFICATES — Constant-Time Byte-Compare Loop (`ct_eq`)
+
+// IR `ct_eq(p1: Ref[Public], p2: Ref[Public], n: Word[Public])`:
+//   Initializes `i = 0` (Public), `acc = 0` (Public).
+//   Loop body:
+//     if i < n:
+//       b1 := *(u8*)(p1 + i)       -- Secret!
+//       b2 := *(u8*)(p2 + i)       -- Secret!
+//       acc' := acc | (b1 ^ b2)    -- Secret! (fixpoint automatically demotes loop-carried `acc`)
+//       i' := i + 1                -- Public!
+//       Again(p1, p2, n, i', acc')
+//     else:
+//       Leave(acc)
+//   Returns `acc == 0` (Secret boolean result; zero secret-dependent control flow or addresses).
+fn ir_ct_eq_prog() → Program {
+    let init = Leaf([
+        Compute(Const(64, 3, 0)), // i = 0
+        Compute(Const(64, 4, 0)), // acc = 0
+    ]);
+    let loop_body = Seq(
+        Leaf([Compute(UnsignedLessThan(64, 15, 13, 12))]), // 15 := i < n (Public)
+        Branch(
+            15,
+            Seq(
+                Leaf([
+                    Offset(16, 10, 13),                // p1 + i (Public)
+                    Load(1, 64, 17, 16),               // b1 (Secret)
+                    Offset(18, 11, 13),                // p2 + i (Public)
+                    Load(1, 64, 19, 18),               // b2 (Secret)
+                    Compute(BitXor(64, 20, 17, 19)),   // b1 ^ b2 (Secret)
+                    Compute(BitOr(64, 21, 14, 20)),    // acc | diff (Secret)
+                    Compute(Const(64, 22, 1)),
+                    Compute(Add(64, 23, 13, 22)),      // i + 1 (Public)
+                ]),
+                Again([ref_id(10), ref_id(11), word_id(12), word_id(23), word_id(21)])
+            ),
+            Leave([word_id(14)])
+        )
+    );
+    let lp = Loop(
+        [ref_id(0), ref_id(1), word_id(2), word_id(3), word_id(4)],
+        [ref_id(10), ref_id(11), word_id(12), word_id(13), word_id(14)],
+        loop_body,
+        [word_id(5)]
+    );
+    let finish = Leaf([
+        Compute(Const(64, 6, 0)),
+        Compute(Equal(64, 7, 5, 6)),
+    ]);
+    let body = Seq(init, Seq(lp, finish));
+    Program([Routine([ref_id(0), ref_id(1), word_id(2)], body, [word_id(7)])])
+}
+
+theorem cert_ir_ct_eq():
+    ct_check(ir_ct_eq_prog(), [Public, Public, Public]) = True
+{
+    refl
+}
+
+theorem cert_ir_ct_eq_noninterference(
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel: Nat,
+    args1, args2: List<Value>,
+    h1, h2: Heap,
+    io1, io2: Io,
+    ans1, ans2: Answer,
+    tr1, tr2: List<LeakEvent>,
+    hargs: ValuesAgree([Public, Public, Public], args1, args2),
+    hbl: h1.blocks.len() = h2.blocks.len(),
+    hr1: run_leaked(ir_ct_eq_prog(), layout, blocks, fuel, 0, args1, h1, io1) = Done(Pair(ans1, tr1)),
+    hr2: run_leaked(ir_ct_eq_prog(), layout, blocks, fuel, 0, args2, h2, io2) = Done(Pair(ans2, tr2))
+): tr1 = tr2 {
+    ct_check_sound(ir_ct_eq_prog(), [Public, Public, Public],
+        layout, blocks, fuel, args1, args2, h1, h2, io1, io2, ans1, ans2, tr1, tr2,
+        cert_ir_ct_eq(), hargs, hbl, hr1, hr2)
+}
+
+// x86-64 `ct_eq(rdi = p1, rsi = p2, rdx = len)` (all pointers & length Public,
+// buffer bytes Secret):
+//   xor rax, rax          ; acc = 0 (Public initially -> CFG fixpoint demotes to Secret!)
+//   xor r8, r8            ; i = 0 (Public across loop back-edge)
+// L1 (label 1):
+//   cmp r8, rdx           ; Public flags
+//   je L2 (label 2)       ; Public branch
+//   movzx r9, byte [rdi]  ; Secret byte
+//   movzx r10, byte [rsi] ; Secret byte
+//   xor r9, r10           ; Secret diff
+//   or rax, r9            ; Secret acc
+//   add rdi, 1            ; Public ptr++
+//   add rsi, 1            ; Public ptr++
+//   add r8, 1             ; Public i++
+//   jmp L1
+// L2 (label 2):
+//   ret
+fn asm_ct_eq_prog() → Prog {
+    let p0 = then(Start, Block([XorRR(Rax, Rax), XorRR(R8, R8)]));
+    let p1 = At(p0, 1, Block([CmpRR(R8, Rdx)]));
+    let p2 = then(p1, Jcc(E, 2));
+    let p3 = then(p2, LoadByte(ByteLoad(R9, Rdi)));
+    let p4 = then(p3, LoadByte(ByteLoad(R10, Rsi)));
+    let p5 = then(p4, Block([
+        XorRR(R9, R10),
+        OrRR(Rax, R9),
+        AddRI8(Rdi, BitVec::ofNat(1)),
+        AddRI8(Rsi, BitVec::ofNat(1)),
+        AddRI8(R8, BitVec::ofNat(1)),
+    ]));
+    let p6 = then(p5, Jmp(1));
+    At(p6, 2, Ret)
+}
+
+theorem cert_asm_ct_eq_properties():
+    asm_no_var_time(asm_ct_eq_prog()) = True ∧
+    (asm_ct_taint(asm_ct_eq_prog(), [Rdi, Rsi, Rdx, Rsp]) = True ∧
+     asm_branchless(asm_ct_eq_prog()) = False)
+{
+    And(refl, And(refl, refl))
+}
+
+theorem cert_asm_ct_eq_sound<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    fuel: Nat,
+    s1, s2, sf1, sf2: MachineState<M>,
+    tr1, tr2: List<AsmLeakEvent>,
+    hag: StateAgree(RegTaint::from_public_regs([Rdi, Rsi, Rdx, Rsp]), s1, s2),
+    hr1: run_prog_leaked(data, writes, asm_ct_eq_prog(), fuel, s1) = AsmDone(sf1, tr1),
+    hr2: run_prog_leaked(data, writes, asm_ct_eq_prog(), fuel, s2) = AsmDone(sf2, tr2)
+): asm_trace_divs(tr1) = Nil ∧ tr1 = tr2 {
+    And(asm_no_var_time_sound(data, writes, asm_ct_eq_prog(), fuel, s1, sf1, tr1, refl, hr1),
+        asm_ct_taint_sound(data, writes, asm_ct_eq_prog(), [Rdi, Rsi, Rdx, Rsp], fuel, s1, s2, sf1, sf2, tr1, tr2, refl, hag, hr1, hr2))
+}
+
+// ===========================================================================
+// 3. POSITIVE CERTIFICATES — SHA-256-Style Mixing Block (IR + x86-64)
+
+// IR SHA-256-style round loop: public `rounds` (word 0), secret state `(a, b, c, d)` (words 1..4).
+// Each round computes `Sigma0(a) = rotr32(a,2) ^ rotr32(a,13) ^ rotr32(a,22)` and
+// `Maj(a,b,c) = (a & b) ^ (a & c) ^ (b & c)` and mixes into `(a', b', c', d')`.
+fn ir_sha256_mix_prog() → Program {
+    let init = Leaf([Compute(Const(64, 5, 0))]); // r = 0 (Public)
+    let round_body = Seq(
+        Leaf([Compute(UnsignedLessThan(64, 20, 15, 10))]), // r < rounds (Public)
+        Branch(
+            20,
+            Seq(
+                Leaf([
+                    // Sigma0(a) where a = word 11
+                    Compute(RotateRight(32, 21, 11, 2)),
+                    Compute(RotateRight(32, 22, 11, 13)),
+                    Compute(RotateRight(32, 23, 11, 22)),
+                    Compute(BitXor(32, 24, 21, 22)),
+                    Compute(BitXor(32, 25, 24, 23)),
+                    // Maj(a, b, c) where b = word 12, c = word 13
+                    Compute(BitAnd(32, 26, 11, 12)),
+                    Compute(BitAnd(32, 27, 11, 13)),
+                    Compute(BitAnd(32, 28, 12, 13)),
+                    Compute(BitXor(32, 29, 26, 27)),
+                    Compute(BitXor(32, 30, 29, 28)),
+                    // a' = d + Sigma0(a) + Maj(a,b,c)
+                    Compute(Add(32, 31, 14, 25)),
+                    Compute(Add(32, 32, 31, 30)),
+                    // r' = r + 1
+                    Compute(Const(64, 33, 1)),
+                    Compute(Add(64, 34, 15, 33)),
+                ]),
+                Again([word_id(10), word_id(32), word_id(11), word_id(12), word_id(13), word_id(34)])
+            ),
+            Leave([word_id(11)])
+        )
+    );
+    let lp = Loop(
+        [word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5)],
+        [word_id(10), word_id(11), word_id(12), word_id(13), word_id(14), word_id(15)],
+        round_body,
+        [word_id(6)]
+    );
+    Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4)], Seq(init, lp), [word_id(6)])])
+}
+
+theorem cert_ir_sha256_mix():
+    ct_check(ir_sha256_mix_prog(), [Public, Secret, Secret, Secret, Secret]) = True
+{
+    refl
+}
+
+// x86-64 straight-line SHA-256 `Sigma0(edi) + Ch(esi, edx, ecx)` mixing block
+// with ALL state inputs (`Rdi`, `Rsi`, `Rdx`, `Rcx`) Secret and only `Rsp` Public!
+fn asm_sha256_mix_insns() → List<Instruction> {
+    [
+        // Sigma0(edi): ror 2 ^ ror 13 ^ ror 22 into rax
+        MovRR(Rax, Rdi),
+        RorRI32(Rax, BitVec::ofNat(2)),
+        MovRR(R8, Rdi),
+        RorRI32(R8, BitVec::ofNat(13)),
+        Alu32Rex(Xor32, Rax, R8),
+        MovRR(R9, Rdi),
+        RorRI32(R9, BitVec::ofNat(22)),
+        Alu32Rex(Xor32, Rax, R9),
+        // Ch(esi, edx, ecx) = (esi & edx) ^ (~esi & ecx) into r10
+        MovRR(R10, Rsi),
+        Alu32Rex(And32, R10, Rdx),
+        MovRR(R11, Rsi),
+        Not64(R11),
+        Alu32Rex(And32, R11, Rcx),
+        Alu32Rex(Xor32, R10, R11),
+        // rax := Sigma0 + Ch (mod 2^32)
+        Alu32Rex(Add32, Rax, R10),
+    ]
+}
+
+fn asm_sha256_mix_prog() → Prog {
+    then(then(Start, Block(asm_sha256_mix_insns())), Ret)
+}
+
+theorem cert_asm_sha256_mix_all_properties():
+    asm_branchless(asm_sha256_mix_prog()) = True ∧
+    (asm_no_var_time(asm_sha256_mix_prog()) = True ∧
+     (asm_ct_taint(asm_sha256_mix_prog(), [Rsp]) = True ∧
+      block_ct_taint(asm_sha256_mix_insns(), Nil) = True))
+{
+    And(refl, And(refl, And(refl, refl)))
+}
+
+theorem cert_asm_sha256_mix_sound<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    fuel: Nat,
+    s1, s2, sf1, sf2: MachineState<M>,
+    tr1, tr2: List<AsmLeakEvent>,
+    hag: StateAgree(RegTaint::from_public_regs([Rsp]), s1, s2),
+    hr1: run_prog_leaked(data, writes, asm_sha256_mix_prog(), fuel, s1) = AsmDone(sf1, tr1),
+    hr2: run_prog_leaked(data, writes, asm_sha256_mix_prog(), fuel, s2) = AsmDone(sf2, tr2)
+): asm_trace_branches(tr1) = Nil ∧ (asm_trace_divs(tr1) = Nil ∧ tr1 = tr2) {
+    And(asm_branchless_sound(data, writes, asm_sha256_mix_prog(), fuel, s1, sf1, tr1, refl, hr1),
+        And(asm_no_var_time_sound(data, writes, asm_sha256_mix_prog(), fuel, s1, sf1, tr1, refl, hr1),
+            asm_ct_taint_sound(data, writes, asm_sha256_mix_prog(), [Rsp], fuel, s1, s2, sf1, sf2, tr1, tr2, refl, hag, hr1, hr2)))
+}
+
+// ===========================================================================
+// 4. NEGATIVE CONTROLS (`= False` by `refl`) — Rejecting Every Leakage Class
+
+// Negative 1a (IR): secret-dependent branch (`if secret then 1 else 0`).
+fn ir_bad_secret_branch() → Program {
+    let body = Branch(
+        0,
+        Leaf([Compute(Const(64, 1, 1))]),
+        Leaf([Compute(Const(64, 1, 0))])
+    );
+    Program([Routine([word_id(0)], body, [word_id(1)])])
+}
+
+theorem neg_ir_secret_branch():
+    ct_check(ir_bad_secret_branch(), [Secret]) = False
+{
+    refl
+}
+
+// Negative 1b (x86-64): secret-dependent conditional jump (`test rdi, rdi; je L1`).
+fn asm_bad_secret_branch() → Prog {
+    let p0 = then(Start, Block([TestRR(Rdi, Rdi)]));
+    let p1 = then(p0, Jcc(E, 1));
+    let p2 = then(p1, Block([MovRI(Rax, BitVec::ofNat(1))]));
+    At(p2, 1, Ret)
+}
+
+theorem neg_asm_secret_branch():
+    asm_ct_taint(asm_bad_secret_branch(), [Rsp]) = False ∧
+    asm_branchless(asm_bad_secret_branch()) = False
+{
+    And(refl, refl)
+}
+
+// Negative 2a (IR memory): secret-indexed array lookup (`arr[secret]`).
+fn ir_bad_secret_array_lookup() → Program {
+    let body = Leaf([
+        Offset(2, 0, 1),     // arr + secret -> REJECTED!
+        Load(1, 64, 3, 2),
+    ]);
+    Program([Routine([ref_id(0), word_id(1)], body, [word_id(3)])])
+}
+
+theorem neg_ir_secret_array_lookup():
+    ct_check(ir_bad_secret_array_lookup(), [Public, Secret]) = False
+{
+    refl
+}
+
+// Negative 2b (IR TableRead): secret-indexed S-box table lookup (`TableRead`).
+fn ir_bad_secret_table_read() → Program {
+    let body = Leaf([
+        Compute(TableRead(8, 1, 8, 0, [0, 1, 2, 3])),
+    ]);
+    Program([Routine([word_id(0)], body, [word_id(1)])])
+}
+
+theorem neg_ir_secret_table_read():
+    ct_check(ir_bad_secret_table_read(), [Secret]) = False
+{
+    refl
+}
+
+// Negative 2c (x86-64 memory): secret-indexed load (`add rdi, rsi; movzx rax, byte [rdi]`).
+fn asm_bad_secret_load() → Prog {
+    let p0 = then(Start, Block([AddRR(Rdi, Rsi)]));
+    let p1 = then(p0, LoadByte(ByteLoad(Rax, Rdi)));
+    then(p1, Ret)
+}
+
+theorem neg_asm_secret_load():
+    asm_ct_taint(asm_bad_secret_load(), [Rdi, Rsp]) = False
+{
+    refl
+}
+
+// Negative 3a (IR): variable-time `UDiv` and `URem` with secret operand.
+fn ir_bad_secret_udiv() → Program {
+    let body = Leaf([Compute(Apply(UDiv, 64, 2, 0, 1))]);
+    Program([Routine([word_id(0), word_id(1)], body, [word_id(2)])])
+}
+
+fn ir_bad_secret_urem() → Program {
+    let body = Leaf([Compute(Apply(URem, 64, 2, 0, 1))]);
+    Program([Routine([word_id(0), word_id(1)], body, [word_id(2)])])
+}
+
+theorem neg_ir_secret_udiv_and_urem():
+    ct_check(ir_bad_secret_udiv(), [Public, Secret]) = False ∧
+    ct_check(ir_bad_secret_urem(), [Secret, Public]) = False
+{
+    And(refl, refl)
+}
+
+// Negative 3b (x86-64): variable-time `DivR` with secret divisor fails BOTH
+// `asm_no_var_time` and `asm_ct_taint` (and `block_ct_taint`).
+fn asm_bad_secret_div_insns() → List<Instruction> {
+    [XorRR(Rdx, Rdx), MovRR(Rax, Rdi), DivR(Rsi)]
+}
+
+fn asm_bad_secret_div() → Prog {
+    then(then(Start, Block(asm_bad_secret_div_insns())), Ret)
+}
+
+theorem neg_asm_secret_div():
+    asm_no_var_time(asm_bad_secret_div()) = False ∧
+    (asm_ct_taint(asm_bad_secret_div(), [Rdi, Rsp]) = False ∧
+     block_ct_taint(asm_bad_secret_div_insns(), [Rdi]) = False)
+{
+    And(refl, And(refl, refl))
+}
+
+// Negative 4 (x86-64): public-conditioned branching code passes `asm_ct_taint`
+// and `asm_no_var_time`, but FAILS `asm_branchless`!
+fn asm_public_branch_prog() → Prog {
+    let p0 = then(Start, Block([CmpRR(Rdi, Rsi)]));
+    let p1 = then(p0, Jcc(B, 1));
+    let p2 = then(p1, Block([MovRI(Rax, BitVec::ofNat(1))]));
+    At(p2, 1, Ret)
+}
+
+theorem neg_asm_branching_fails_branchless():
+    asm_branchless(asm_public_branch_prog()) = False ∧
+    (asm_no_var_time(asm_public_branch_prog()) = True ∧
+     asm_ct_taint(asm_public_branch_prog(), [Rdi, Rsi, Rsp]) = True)
+{
+    And(refl, And(refl, refl))
+}
+
+// Sanity check: functional erasure of `run_leaked` recovers `bytes_level::run`.
+theorem test_bytes_level_ct_erasure(
+    p: Program,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel, f: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+): ran_leak_erase(run_leaked(p, layout, blocks, fuel, f, args, heap, io)) = run(p, blocks, fuel, f, args, heap, io) {
+    run_leaked_erases(p, layout, blocks, fuel, f, args, heap, io)
+}
