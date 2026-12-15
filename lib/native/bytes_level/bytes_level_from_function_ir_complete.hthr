@@ -1,0 +1,57 @@
+// Completion obligations for a borrowed runtime function with one word result.
+// This is the existence half. The checked translation identifies the word
+// afterwards. Neither a stuck run nor an extra result counts as completion.
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir_export;
+import function_ir;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+
+fn Complete(p: Program, blocks: Blocks, fuel, entry: Nat, args: List<Value>, heap: Heap, io: Io) → Type {
+    let r = run(p, blocks, fuel, entry, args, heap, io);
+    r = Done(Answer([Word(word_result(r))], heap, io))
+}
+
+theorem completed_word(p: Program, blocks: Blocks, fuel, entry: Nat, args: List<Value>, heap: Heap, io: Io, w: u64,
+    end: run(p, blocks, fuel, entry, args, heap, io) = Done(Answer([Word(w)], heap, io))):
+    Complete(p, blocks, fuel, entry, args, heap, io) {
+    trans(end, cong(sym(cong_fn(word_result, end))))
+}
+
+// The forward forms of the sequencing and branch rules. The next
+// computation is run at the exact configuration the previous one produced.
+theorem seq_forward(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c, mid: Config,
+    ran: first.run(blocks, calls, fuel, c) = Done(mid)):
+    Seq(first, rest).run(blocks, calls, fuel, c) = rest.run(blocks, calls, fuel, mid) {
+    cong_fn(λ (r: Ran<Config>) => r.then(λ (m: Config) => rest.run(blocks, calls, fuel, m)), ran)
+}
+
+theorem branch_forward(id: Nat, yes, no: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config,
+    b: Bool, test: c.locals.words(1, id).head_bit() = b):
+    Branch(id, yes, no).run(blocks, calls, fuel, c) =
+        (match b { True => yes, False => no }).run(blocks, calls, fuel, c) {
+    let selected = λ (bit: Bool) => match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) };
+    match b { True => cong_fn(selected, test), False => cong_fn(selected, test) }
+}
+
+// The initial heap of the borrowed spans has neither references nor
+// undefined bytes. The bounds test is the only obligation for a byte load.
+theorem span_byte(now: Buffers(), k, i: Nat, inside: i < Heap::of(now).bytes(k).len()):
+    Heap::of(now).load(Loc(k, i), 1) = Some(word_of_bytes(Heap::of(now).piece(Loc(k, i), 1).bytes)) {
+    let h = Heap::of(now);
+    let loc = Loc(k, i);
+    let fitted: (h.fits(loc, 1) = True) = cong_fn(λ (b: Bool) => b && True, Nat::leb_true(i + 1, h.bytes(k).len(), inside));
+    let take: (h.take(loc, 1) = Some(h.piece(loc, 1))) =
+        cong_fn(λ (b: Bool) => match b { True => Some(h.piece(loc, 1)), False => None }, fitted);
+    let read: (h.read_bytes(loc, 1) = Some(h.piece(loc, 1).bytes)) =
+        cong_fn(λ (p: Option<Piece>) => match p { Some(piece) => piece.plain_bytes(), None => None }, take);
+    cong_fn(λ (bs: Option<List<u8>>) => match bs { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }, read)
+}
