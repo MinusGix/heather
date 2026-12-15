@@ -1,0 +1,217 @@
+// Eight public words, with one or both stack arguments narrow. Reserve
+// 24 bytes for two private arguments and padding. The CALL adds another
+// eight, keeping the same alignment at both entries. From the private
+// RSP the return address and both originals are at +32, +40 and +48.
+import bitvec;
+import bitvec_ring;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_kept;
+import x86_64_stack_runs;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+
+fn eight_open() → List<Instruction> { [AddRI8(Rsp, 0xe8)] }
+fn eight_close() → List<Instruction> { [AddRI8(Rsp, 24)] }
+fn eight_back() → List<u8> { canonical_block_bytes(eight_close()) ++ ReturnNear.bytes() }
+fn eight_dispatch() → List<u8> { sysv_save().bytes() ++ (CallNear(5).bytes() ++ eight_back()) }
+fn eight_save() → StackStore { StackStore(Rax, 8) }
+fn eight_load(k: Nat) → StackLoad { StackLoad(Rax, slot_offset(k)) }
+
+fn eight_clear(width: Nat, raw: u64) → u64 {
+    match width.same(8) { True => raw, False => SysvNarrow(0, width).width().clear(raw) }
+}
+
+fn eight_norm(width: Nat) → List<Instruction> {
+    match width.same(8) { True => [], False => [SysvNarrow(0, width).width().via_rax()] }
+}
+
+fn eight_pick(k, width: Nat) → List<u8> { eight_load(k).bytes() ++ canonical_block_bytes(eight_norm(width)) }
+
+fn eight_second(a: Nat) → List<u8> { eight_pick(4, a) ++ eight_dispatch() }
+
+fn eight_body(a, b: Nat) → List<u8> {
+    canonical_block_bytes(eight_open()) ++ (eight_pick(5, b) ++ (eight_save().bytes() ++ eight_second(a)))
+}
+
+fn sysv_eight(regs: List<SysvNarrow>, a, b: Nat) → List<u8> { sysv_prefix(regs) ++ eight_body(a, b) }
+
+theorem eight_rip(pc: u64, xs, ys: List<u8>):
+    next_rip(next_rip(pc, xs.len()), ys.len()) = next_rip(pc, (xs ++ ys).len()) {
+    rewrite(xs.len_append(ys), rip_compose(pc, xs.len(), ys.len()))
+}
+
+theorem eight_down(low: u64, i: Nat): next_rip(low, i + 24).sub(24) = next_rip(low, i) {
+    trans(sym(BitVec::iter_sub_eq_sub(64, next_rip(low, i + 24), 24)),
+        BitVec::iterate_add_sub_cancel(64, 24, next_rip(low, i)))
+}
+
+theorem eight_norm_effect<M>(w: Nat, s: MachineState<M>):
+    (block_reads(eight_norm(w), s.flags.defined) = True) ∧
+    (execute_block_normal(eight_norm(w), s).gprs = write_gpr(Rax, eight_clear(w, s.gprs.rax), s.gprs)) {
+    let code = λ (full: Bool) => match full as λ _ => List<Instruction> { True => [], False => [SysvNarrow(0, w).width().via_rax()] };
+    let clear = λ (full: Bool) => match full { True => s.gprs.rax, False => SysvNarrow(0, w).width().clear(s.gprs.rax) };
+    let ok = λ (full: Bool) => (block_reads(code(full), s.flags.defined) = True) ∧
+        (execute_block_normal(code(full), s).gprs = write_gpr(Rax, clear(full), s.gprs));
+    match w.same(8) as λ b => ok(b) {
+        True => ⟨refl, refl⟩,
+        False => match SysvNarrow(0, w).width() { _ => ⟨refl, refl⟩ },
+    }
+}
+
+fn eight_picked<M>(k, width: Nat, s: MachineState<M>, raw: u64) → MachineState<M> {
+    let t = eight_load(k).after(raw, s);
+    MachineState(write_gpr(Rax, eight_clear(width, raw), s.gprs), execute_block_normal(eight_norm(width), t).flags,
+        next_rip(s.rip, eight_pick(k, width).len()), s.memory)
+}
+
+theorem Stack::eight_pick_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, k, width: Nat, raw: u64, small: k < 16, fits: i + 8 * k + 8 <= stack.size,
+    rsp: s.gprs.rsp = stack.at(i), read: read_word(data, s.memory, stack.at(i + 8 * k)) = Some(raw),
+    code: CodeResident(fetch, s.memory, eight_pick(k, width), s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, eight_picked(k, width, s, raw))
+{
+    let ld = eight_load(k);
+    let norm = eight_norm(width);
+    let pair = resident_split(fetch, s.memory, ld.bytes(), canonical_block_bytes(norm), s.rip, code);
+    let at = stack.slot_address(i, k, s.gprs, rsp, small);
+    let t = ld.after(raw, s);
+    let load = sysv_form(fetch, data, stack.writes, ReloadWord(ld), s, t, pair.left,
+        ⟨rewrite(at, stack.canonical(i + 8 * k, fits)), Exists(raw, ⟨rewrite(at, read), refl⟩)⟩);
+    let g = write_gpr(Rax, eight_clear(width, raw), s.gprs);
+    let effect = eight_norm_effect(width, t);
+    let advance = sysv_advance(fetch, data, stack.writes, t, norm, g, pair.right, effect.left, effect.right);
+    have eq: (sysv_advanced(t, norm, g) = eight_picked(k, width, s, raw)) =
+        cong_fn<u64, MachineState<M>>(λ rip => MachineState(g, execute_block_normal(norm, t).flags, rip, s.memory),
+            eight_rip(s.rip, ld.bytes(), canonical_block_bytes(norm)));
+    machine_steps_trans(fetch, data, stack.writes, s, t, eight_picked(k, width, s, raw), load, rewrite(sym(eq), advance))
+}
+
+fn Stack::eight_saved<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    memory: M, i: Nat, x, y, back: u64) → M {
+    stack.sysv_saved(stack.writes.store(memory, stack.at(i + 16), word_bytes(y)), i, x, back)
+}
+
+record SysvEightTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, a, b: Nat, x, y: u64) {
+    state: MachineState<M>,
+    back: u64,
+    steps: MachineSteps(fetch, data, stack.writes, s, state),
+    target: state.rip = next_rip(s.rip, sysv_eight(regs, a, b).len()),
+    resident: CodeResident(fetch, s.memory, eight_back(), back),
+    gprs: state.gprs = write_gpr(Rsp, stack.at(i), write_gpr(Rax, eight_clear(a, x), sysv_normalize(regs, s.gprs))),
+    kept: Kept(callee_kept(), s.gprs, state.gprs),
+    memory: state.memory = stack.eight_saved(s.memory, i, eight_clear(a, x), eight_clear(b, y), back),
+}
+
+theorem Stack::eight_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, a, b: Nat, x, y: u64,
+    valid: sysv_valid(regs) = True, resident: CodeResident(fetch, s.memory, sysv_eight(regs, a, b), s.rip),
+    rsp: s.gprs.rsp = stack.at(i + 32), fits: i + 56 <= stack.size,
+    seventh: read_word(data, s.memory, stack.at(i + 40)) = Some(x),
+    eighth: read_word(data, s.memory, stack.at(i + 48)) = Some(y)):
+    SysvEightTransfer<M>(fetch, data, stack, s, i, regs, a, b, x, y)
+{
+    let rs = sysv_prefix(regs);
+    let code = resident_split(fetch, s.memory, rs, eight_body(a, b), s.rip, resident);
+    let adapter = sysv_adapter<M>(regs, rs, valid, refl);
+    let prefix = adapter(fetch, data, stack.writes, s, code.left);
+    let t = sysv_after(regs, rs, s);
+    let first = eight_pick(5, b);
+    let spill = eight_save().bytes();
+    let next = eight_second(a);
+    let open = canonical_block_bytes(eight_open());
+    let pair = resident_split(fetch, s.memory, open, first ++ (spill ++ next), t.rip, code.right);
+    let g = write_gpr(Rsp, stack.at(i + 8), t.gprs);
+    let r = sysv_advanced(t, eight_open(), g);
+    let down = trans(sym(BitVec::sub_eq_add_neg(64, t.gprs.rsp, 24)),
+        trans(cong_fn<u64, u64>(λ word => word.sub(24), trans(prefix.right.left, rsp)), eight_down(stack.low, i + 8)));
+    let reserve = sysv_advance(fetch, data, stack.writes, t, eight_open(), g, pair.left, refl,
+        cong_fn<u64, Gprs>(λ word => write_gpr(Rsp, word, t.gprs), down));
+    let p = resident_split(fetch, s.memory, first, spill ++ next, r.rip, pair.right);
+    let v = eight_picked(5, b, r, y);
+    let pick = stack.eight_pick_steps(r, i + 8, 5, b, y, trivial, fits, refl, eighth, p.left);
+    let q = resident_split(fetch, s.memory, spill, next, v.rip, p.right);
+    let at: (stack_address(v.gprs, 8) = stack.at(i + 16)) = stack.slot_address(i + 8, 1, v.gprs, refl, trivial);
+    let val = eight_clear(b, y);
+    let mem = stack.writes.store(s.memory, stack.at(i + 16), word_bytes(val));
+    let w = MachineState(v.gprs, v.flags, next_rip(v.rip, spill.len()), mem);
+    let size: (i + 24 <= stack.size) = omega;
+    have eq: (w = eight_save().after(stack.writes, v)) = rewrite(at, refl);
+    let store = sysv_form(fetch, data, stack.writes, SpillWord(eight_save()), v, w, q.left,
+        ⟨rewrite(at, stack.canonical(i + 16, size)), ⟨rewrite(at, stack.writable(s.memory, i + 16, size)), eq⟩⟩);
+    let pieces = resident_split(fetch, s.memory, eight_pick(4, a), eight_dispatch(), w.rip, q.right);
+    let z = eight_picked(4, a, w, x);
+    let saved = trans(stack.apart(s.memory, i + 16, i + 40, size, { omega }, Inl({ omega }), val), seventh);
+    let last = stack.eight_pick_steps(w, i + 8, 4, a, x, trivial, { omega }, refl, saved,
+        stack.keeps_code(s.memory, i + 16, size, val, eight_pick(4, a), w.rip, pieces.left));
+    let dispatch = stack.sysv_dispatch_steps(z, i, eight_back(),
+        stack.keeps_code(s.memory, i + 16, size, val, eight_dispatch(), z.rip, pieces.right), refl, { omega });
+    let u = stack.sysv_called(z, i);
+    let done = machine_steps_trans(fetch, data, stack.writes, w, z, u, last, dispatch.left);
+    let copy = machine_steps_trans(fetch, data, stack.writes, v, w, u, store, done);
+    let copied = machine_steps_trans(fetch, data, stack.writes, r, v, u, pick, copy);
+    let enter = machine_steps_trans(fetch, data, stack.writes, t, r, u, reserve, copied);
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, t, u, prefix.left, enter);
+    have target: (u.rip = next_rip(s.rip, sysv_eight(regs, a, b).len())) =
+        trans(eight_rip(w.rip, eight_pick(4, a), eight_dispatch()),
+            trans(eight_rip(v.rip, spill, next), trans(eight_rip(r.rip, first, spill ++ next),
+                trans(eight_rip(t.rip, open, first ++ (spill ++ next)), eight_rip(s.rip, rs, eight_body(a, b))))));
+    let tail = resident_split(fetch, s.memory, sysv_save().bytes(), CallNear(5).bytes() ++ eight_back(), z.rip, pieces.right);
+    let epilogue = resident_split(fetch, s.memory, CallNear(5).bytes(), eight_back(), next_rip(z.rip, 5), tail.right);
+    SysvEightTransfer(u, next_rip(z.rip, 10), steps, target, epilogue.right, refl, prefix.right.right, refl)
+}
+
+theorem Stack::eight_saved_reads<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    m: M, i: Nat, x, y, back: u64, fits: i + 24 <= stack.size):
+    (read_word(data, stack.eight_saved(m, i, x, y, back), stack.at(i)) = Some(back)) ∧
+    ((read_word(data, stack.eight_saved(m, i, x, y, back), stack.at(i + 8)) = Some(x)) ∧
+    (read_word(data, stack.eight_saved(m, i, x, y, back), stack.at(i + 16)) = Some(y)))
+{
+    let copy = stack.writes.store(m, stack.at(i + 16), word_bytes(y));
+    let both = stack.writes.store(copy, stack.at(i + 8), word_bytes(x));
+    let prior = stack.sysv_saved_reads(copy, i, x, back, { omega });
+    let held = trans(stack.apart(copy, i + 8, i + 16, { omega }, fits, Inl({ omega }), x), stack.stored(m, i + 16, fits, y));
+    ⟨prior.left, ⟨prior.right, trans(stack.apart(both, i, i + 16, { omega }, fits, Inl({ omega }), back), held)⟩⟩
+}
+
+theorem Stack::eight_saved_wrote<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    spans: Spans, m: M, i: Nat, x, y, back: u64):
+    stack.WroteIn(i + 32, spans, m, stack.eight_saved(m, i, x, y, back))
+{
+    let copy = stack.writes.store(m, stack.at(i + 16), word_bytes(y));
+    let saved = stack.sysv_saved(copy, i, x, back);
+    stack.wrote_in_trans(i + 32, spans, m, copy, saved, stack.wrote_in_word(i + 32, spans, m, i + 16, { omega }, y),
+        stack.wrote_in_widen(i + 16, i + 32, { omega }, spans, spans, spans.within_self(), copy, saved,
+            stack.sysv_saved_wrote(spans, copy, i, x, back)))
+}
+
+theorem Stack::eight_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, ret: u64, resident: CodeResident(fetch, s.memory, eight_back(), s.rip),
+    rsp: s.gprs.rsp = stack.at(i + 8), fits: i + 40 <= stack.size,
+    saved: read_word(data, s.memory, stack.at(i + 32)) = Some(ret)):
+    MachineSteps(fetch, data, stack.writes, s, stack.frame_release(s, i + 32, ret, eight_close()))
+{
+    let code = resident_split(fetch, s.memory, canonical_block_bytes(eight_close()), ReturnNear.bytes(), s.rip, resident);
+    let g = write_gpr(Rsp, stack.at(i + 32), s.gprs);
+    let t = sysv_advanced(s, eight_close(), g);
+    let up = trans(cong_fn<u64, u64>(λ a => a.add(24), rsp), slot_at(stack.low, i + 8, 3, trivial));
+    let close = sysv_advance(fetch, data, stack.writes, s, eight_close(), g, code.left, refl,
+        cong_fn<u64, Gprs>(λ a => write_gpr(Rsp, a, s.gprs), up));
+    let u = stack.frame_release(s, i + 32, ret, eight_close());
+    have eq: (u = return_near_after(ret, t)) = stack.frame_return(s, i + 32, ret, eight_close());
+    let back = sysv_form(fetch, data, stack.writes, ReturnNear, t, u, code.right,
+        ⟨stack.canonical(i + 32, fits), Exists(ret, ⟨saved, eq⟩)⟩);
+    machine_steps_trans(fetch, data, stack.writes, s, t, u, close, back)
+}

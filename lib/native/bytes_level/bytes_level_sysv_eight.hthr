@@ -1,0 +1,130 @@
+// Eight words with narrow stack arguments. The private copy admits
+// either full-width words (including references) or zero-extended
+// scalars. The caller's own words remain untouched above the frame.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_start;
+import bytes_level_sysv;
+import bytes_level_sysv_frame;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+
+import x86_64_sysv_eight;
+
+fn eight_parameter(ps: List<Typed>, k, width: Nat) → Bool {
+    match ps.nth(k) {
+        None => False,
+        Some(p) => match p.kind { WordKind => True, RefKind => width.same(8) },
+    }
+}
+
+fn sysv_eight_ready(p: Program, program: Prog, regs: List<SysvNarrow>, a, b: Nat) → Bool {
+    sysv_entry_ready(p, program, regs) && match p.routines {
+        Nil => False,
+        Cons(r, _) => r.parameters.len().same(8) && eight_parameter(r.parameters, 6, a) && eight_parameter(r.parameters, 7, b),
+    }
+}
+
+fn eight_narrow(width: Nat) → Bool { width.same(1) || width.same(2) || width.same(4) }
+
+fn sysv_eight_valid(regs: List<SysvNarrow>, a, b: Nat) → Bool {
+    sysv_valid(regs) && ((eight_narrow(a) && (eight_narrow(b) || b.same(8))) || (a.same(8) && eight_narrow(b)))
+}
+
+fn sysv_eight_words(regs: List<SysvNarrow>, a, b: Nat, g: Gprs, x, y: u64) → List<u64> {
+    sysv_seven(sysv_normalize(regs, g), eight_clear(a, x)) ++ [eight_clear(b, y)]
+}
+
+fn SysvEightEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    regs: List<SysvNarrow>, a, b: Nat, bytes: List<u8>) → Type
+{
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    (i: Nat) → read_gpr(Rsp, s.gprs) = stack.at(i + 32) → i + 56 <= top →
+    (x, y: u64) → read_word(site.data, s.memory, stack.at(i + 40)) = Some(x) →
+    read_word(site.data, s.memory, stack.at(i + 48)) = Some(y) →
+    lower_values(spans, args) = sysv_eight_words(regs, a, b, s.gprs, x, y) →
+    Injected<M>(site.data, spans, heap, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 32)) = Some(ret) →
+    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    site.Tracked(stack, spans, s, i + 32, ret, io, n, run(p, blocks, n, 0, args, heap, io),
+        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n))
+}
+
+theorem sysv_eight_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    regs: List<SysvNarrow>, a, b: Nat, bytes: List<u8>,
+    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_eight_ready(p, site.program, regs, a, b) = True,
+    valid: sysv_eight_valid(regs, a, b) = True, encoded: sysv_eight(regs, a, b) = bytes):
+    SysvEightEntry<M>(p, site, stack, top, spans, blocks, regs, a, b, bytes)
+{
+    rewrite sym(encoded);
+    let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(and_true_left(ready)));
+    let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
+    let room = stop_rooms(p.routines);
+    let peak = program_peak(p, blocks);
+    let meaning = program_meaning(p, blocks);
+    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
+        room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
+    λ loan allowed args heap io s base resident i rsp fits raw last seventh eighth words inj ret saved enough n answers => {
+        let frame = sysv_eight(regs, a, b);
+        let code = assemble(no_fills(), site.program, site.last);
+        let pair = resident_split(site.fetch, s.memory, frame, code, s.rip, resident);
+        let front = stack.eight_steps(s, i, regs, a, b, raw, last, and_true_left(valid), pair.left, rsp, omega(fits, loan.room), seventh, eighth);
+        let t = front.state;
+        let back = front.back;
+        let x = eight_clear(a, raw);
+        let y = eight_clear(b, last);
+        let at = trans(front.target, base);
+        have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, at);
+        have wrote: stack.WroteIn(i + 32, spans, s.memory, t.memory) =
+            rewrite(front.memory, stack.eight_saved_wrote(spans, s.memory, i, x, y, back));
+        have program: site.Resident(t.memory) = loan.resident(i + 32, { omega }, code, site.origin, s.memory, t.memory, wrote,
+            rewrite(sym(base), pair.right));
+        let size: (i + 24 <= stack.size) = omega(fits, loan.room);
+        let reads = stack.eight_saved_reads(s.memory, i, x, y, back, size);
+        have passed: stack.Passed(lower_values(spans, args), i, t) = {
+            rewrite words;
+            rewrite front.gprs;
+            rewrite front.memory;
+            ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨⟨{ omega }, reads.right.left⟩, ⟨⟨size, reads.right.right⟩, trivial⟩⟩⟩⟩⟩⟩⟩⟩
+        };
+        let first = stack.writes.store(s.memory, stack.at(i + 16), word_bytes(y));
+        let copy = stack.writes.store(first, stack.at(i + 8), word_bytes(x));
+        let held = loan.injected_own(heap, s.memory, inj, i + 16, { omega }, y);
+        let copied = loan.injected_own(heap, first, held, i + 8, { omega }, x);
+        have injected: Injected<M>(site.data, spans, heap, t.memory) =
+            rewrite(front.memory, loan.injected_own(heap, copy, copied, i, { omega }, back));
+        let claim = body(loan, allowed, 0, has_entry, args, heap, io, t, here, program, i, rewrite(front.gprs, refl), { omega },
+            passed, { omega }, injected, back, rewrite(front.memory, reads.left), λ no => false_elim(no), enough, n, answers);
+        let o = meaning(n, 0, args, heap, io);
+        let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
+        let goal = site.Reached(stack, spans, s, i + 32, ret, o);
+        let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
+            site.frame_finish(stack, spans, top, s, t, i, i + 32, ret, back, eight_back(), eight_close(), { omega },
+                λ v => stack.eight_back_steps(v, i, ret), loan, { omega }, saved, front.resident, front.kept, wrote, o),
+            claim.witness, going_least(n, o), Running(t, io), claim.proof);
+        Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
+            claim.witness, going_least(n, o), Running(s, io), t, front.steps, done))
+    }
+}

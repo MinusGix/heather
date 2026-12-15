@@ -132,20 +132,23 @@ fn Stack::sysv_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, sel
         stack.sysv_saved(s.memory, i, s.gprs.rax, next_rip(s.rip, 10)))
 }
 
-theorem Stack::sysv_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, resident: CodeResident(fetch, s.memory, sysv_dispatch(), s.rip),
+// Both checked stack-copy frames use a five-byte epilogue.
+// Keep the instruction steps independent of how much RSP is adjusted.
+theorem Stack::sysv_dispatch_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, epilogue: List<u8>,
+    resident: CodeResident(fetch, s.memory, sysv_save().bytes() ++ (CallNear(5).bytes() ++ epilogue), s.rip),
     rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 8), fits: i + 16 <= stack.size):
     MachineSteps(fetch, data, stack.writes, s, stack.sysv_called(s, i)) ∧
-    CodeResident(fetch, s.memory, sysv_back(), next_rip(s.rip, 10))
+    CodeResident(fetch, s.memory, epilogue, next_rip(s.rip, 10))
 {
-    let code = resident_split(fetch, s.memory, sysv_save().bytes(), CallNear(5).bytes() ++ sysv_back(), s.rip, resident);
+    let code = resident_split(fetch, s.memory, sysv_save().bytes(), CallNear(5).bytes() ++ epilogue, s.rip, resident);
     let at: (stack_address(s.gprs, 0) = stack.at(i + 8)) = stack.slot_address(i + 8, 0, s.gprs, rsp, trivial);
     let mem = stack.writes.store(s.memory, stack.at(i + 8), word_bytes(s.gprs.rax));
     let t = MachineState(s.gprs, s.flags, next_rip(s.rip, 5), mem);
     have same: (t = sysv_save().after(stack.writes, s)) = rewrite(at, refl);
     let save = sysv_form(fetch, data, stack.writes, SpillWord(sysv_save()), s, t, code.left,
         ⟨rewrite(at, stack.canonical(i + 8, fits)), ⟨rewrite(at, stack.writable(s.memory, i + 8, fits)), same⟩⟩);
-    let tail = resident_split(fetch, s.memory, CallNear(5).bytes(), sysv_back(), t.rip, code.right);
+    let tail = resident_split(fetch, s.memory, CallNear(5).bytes(), epilogue, t.rip, code.right);
     let push: (push_address(t.gprs) = stack.at(i)) = trans(cong_fn<u64, u64>(λ a => a.sub(8), rsp), push_at(stack.low, i));
     let lands = near_lands_target(s.rip, 5, 5, 15, Inl(refl));
     let u = stack.sysv_called(s, i);
@@ -157,9 +160,30 @@ theorem Stack::sysv_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     ⟨machine_steps_trans(fetch, data, stack.writes, s, t, u, save, call), tail.right⟩
 }
 
+theorem Stack::sysv_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, resident: CodeResident(fetch, s.memory, sysv_dispatch(), s.rip),
+    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 8), fits: i + 16 <= stack.size):
+    MachineSteps(fetch, data, stack.writes, s, stack.sysv_called(s, i)) ∧
+    CodeResident(fetch, s.memory, sysv_back(), next_rip(s.rip, 10))
+{
+    stack.sysv_dispatch_steps(s, i, sysv_back(), resident, rsp, fits)
+}
+
+fn Stack::frame_release<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d: Nat, ret: u64, close: List<Instruction>) → MachineState<M> {
+    MachineState(write_gpr(Rsp, stack.at(d + 8), s.gprs), execute_block_normal(close, s).flags, ret, s.memory)
+}
+
+theorem Stack::frame_return<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d: Nat, ret: u64, close: List<Instruction>):
+    stack.frame_release(s, d, ret, close) =
+        return_near_after(ret, sysv_advanced(s, close, write_gpr(Rsp, stack.at(d), s.gprs))) {
+    rewrite(pop_at(stack.low, d), refl)
+}
+
 fn Stack::sysv_released<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     s: MachineState<M>, i: Nat, ret: u64) → MachineState<M> {
-    MachineState(write_gpr(Rsp, stack.at(i + 24), s.gprs), execute_block_normal(sysv_close(), s).flags, ret, s.memory)
+    stack.frame_release(s, i + 16, ret, sysv_close())
 }
 
 theorem Stack::sysv_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
@@ -175,7 +199,7 @@ theorem Stack::sysv_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     let close = sysv_advance(fetch, data, stack.writes, s, sysv_close(), g, code.left, refl,
         cong_fn<u64, Gprs>(λ a => write_gpr(Rsp, a, s.gprs), up));
     let u = stack.sysv_released(s, i, ret);
-    have eq: (u = return_near_after(ret, t)) = rewrite(pop_at(stack.low, i + 16), refl);
+    have eq: (u = return_near_after(ret, t)) = stack.frame_return(s, i + 16, ret, sysv_close());
     let back = sysv_form(fetch, data, stack.writes, ReturnNear, t, u, code.right,
         ⟨stack.canonical(i + 16, fits), Exists(ret, ⟨saved, eq⟩)⟩);
     machine_steps_trans(fetch, data, stack.writes, s, t, u, close, back)

@@ -167,7 +167,7 @@ theorem Site::sret_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
             have words: SretWords(site.data, p.memory, s.gprs.rdi, x, y, z) =
                 rewrite(mem, dst, loan.sret_words(v.memory, b, x, y, z, written, fits));
             let out: SretReturned<M>(site, stack, spans, s, i, b, ret, a, Running(u, r.io)) =
-                SretReturned(result, refl, refl, rewrite(regs, sym(dst)), kept, program, all, v.memory,
+                SretReturned(result, refl, refl, trans(cong_fn(λ (g: Gprs) => g.rax, regs), sym(dst)), kept, program, all, v.memory,
                     h.right.right.left.right, mem, words, h.right.right.right);
             Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, p, u, scatter.proof.left, release), out⟩)
         },

@@ -220,7 +220,7 @@ theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
                 rewrite(mem, dst, loan.wide_words(v.memory, b, v.gprs, written, four, fits));
             let result = wide_result(a, spans, v.gprs, four, h.right.left.left, shape);
             let out: WideReturned<M>(site, stack, spans, s, seven, four, i, b, ret, a, Running(u, r.io)) =
-                WideReturned(v.gprs, result, refl, refl, rewrite(regs, sym(dst)), kept, program, all, v.memory,
+                WideReturned(v.gprs, result, refl, refl, trans(cong_fn(λ (g: Gprs) => g.rax, regs), sym(dst)), kept, program, all, v.memory,
                     h.right.right.left.right, mem, words, h.right.right.right);
             let run = machine_steps_trans(site.fetch, site.data, stack.writes, v, q, p, reload.proof.left, scatter.proof.left);
             Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, p, u, run, release), out⟩)

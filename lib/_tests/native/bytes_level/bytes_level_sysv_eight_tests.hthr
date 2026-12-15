@@ -1,0 +1,84 @@
+// Two private argument slots for eight-word calls. Place the eighth
+// word first, so both loads address the unmodified public frame.
+import bytes_level;
+import bytes_memory;
+import bytes_level_routines;
+import bytes_level_sysv_eight;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import x86_64_sysv_eight;
+import bitvec;
+import list;
+import logic;
+import option;
+
+fn pair() → Program {
+    Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), word_id(6), word_id(7)],
+        Leaf([]), [word_id(6), word_id(7)])])
+}
+
+fn pair_code() → Prog { pair().lower([]).unwrap_or(Start) }
+theorem pair_lowered(): pair().lower([]) = Some(pair_code()) { refl }
+
+fn both_bytes() → List<u8> {
+    [0x89, 0xd2, 0x48, 0x83, 0xc4, 0xe8,
+        0x48, 0x8b, 0x44, 0x24, 0x28, 0x0f, 0xb7, 0xc0, 0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8b, 0x44, 0x24, 0x20, 0x0f, 0xb6, 0xc0, 0x48, 0x89, 0x44, 0x24, 0,
+        0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 24, 0xc3]
+}
+
+theorem both_narrow(): sysv_eight([SysvNarrow(2, 4)], 1, 2) = both_bytes() { refl }
+
+theorem narrow_seventh(): sysv_eight([], 4, 8) =
+    [0x48, 0x83, 0xc4, 0xe8, 0x48, 0x8b, 0x44, 0x24, 0x28, 0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8b, 0x44, 0x24, 0x20, 0x89, 0xc0, 0x48, 0x89, 0x44, 0x24, 0,
+        0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 24, 0xc3] { refl }
+
+theorem narrow_eighth(): sysv_eight([], 8, 1) =
+    [0x48, 0x83, 0xc4, 0xe8, 0x48, 0x8b, 0x44, 0x24, 0x28, 0x0f, 0xb6, 0xc0, 0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8b, 0x44, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24, 0,
+        0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 24, 0xc3] { refl }
+
+theorem public_pair<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvEightEntry<M>(pair(), Site<M>(fetch, data, pair_code(), last, origin), stack, top, spans, blocks,
+        [SysvNarrow(2, 4)], 1, 2, both_bytes())
+{
+    sysv_eight_entry<M>(pair(), Site<M>(fetch, data, pair_code(), last, origin), stack, top, spans, blocks,
+        [SysvNarrow(2, 4)], 1, 2, both_bytes(),
+        lower_program_tracks<M>(pair(), [], pair_code(), pair_lowered(), fetch, data, last, origin, stack, top, spans, blocks),
+        refl, refl, refl, both_narrow())
+}
+
+theorem dirty_stack_words(): sysv_eight_words([], 1, 2, Gprs::all(0), 0x12fe, 0x443322) =
+    [0, 0, 0, 0, 0, 0, 0xfe, 0x3322] { refl }
+
+theorem full_word_is_untouched(x: u64): sysv_eight_words([], 8, 4, Gprs::all(0), x, 0xa00000005) =
+    [0, 0, 0, 0, 0, 0, x, 5] { refl }
+
+theorem reject_repeated_stack_position(): sysv_eight_valid([SysvNarrow(7, 1)], 2, 1) = False { refl }
+theorem reject_bad_width(): sysv_eight_valid([], 1, 3) = False { refl }
+theorem direct_is_enough(): sysv_eight_valid([], 8, 8) = False { refl }
+theorem missing_eighth(): sysv_eight_ready(Program([Routine([], Leaf([]), [])]), pair_code(), [], 8, 4) = False { refl }
+
+fn with_pointer() → Program {
+    Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), ref_id(6), word_id(7)],
+        Leaf([]), [word_id(7)])])
+}
+
+theorem pointer_copied(): sysv_eight_ready(with_pointer(), Start, [], 8, 4) = True { refl }
+theorem pointer_truncation_refused(): sysv_eight_ready(with_pointer(), Start, [], 4, 8) = False { refl }
+
+theorem wrong_source(): eight_load(5).offset ≠ eight_load(4).offset { BitVec::ne_of_eq_bit(8, 40, 32, refl) }
+theorem swapped_widths(): sysv_eight([SysvNarrow(2, 4)], 2, 1) ≠ both_bytes() {
+    λ eq => {
+        let opcode = cong_fn<List<u8>, Option<u8>>(λ code => code.nth(12), eq);
+        BitVec::ne_of_eq_bit(8, 0xb6, 0xb7, refl, Option::some_inj<u8>(0xb6, 0xb7, opcode))
+    }
+}
