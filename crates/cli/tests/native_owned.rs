@@ -635,12 +635,26 @@ fn owned_field_returns_a_borrowed_window_through_c() {
     assert!(asm.contains("hidden-result System V entry bytes are certified") && asm.contains("the shim's 16 "), "{asm}");
     let cert = std::fs::read_to_string(dir.join("field_certificate.hthr")).unwrap();
     assert!(cert.contains("SysvViewEntry<M>(") && cert.contains("sysv_view_entry<M>("));
+    assert!(cert.contains("PinnedViewEntry<M>(") && cert.contains("kernels_field_source_sysv_entry<M>("));
+    assert!(cert.contains("4, [False, False, False, True, False], [], []"));
+    let paired = dir.join("paired_windows.s");
+    compiled_in("examples/owned-native/borrowed.hthr", "paired_windows", &["--asm", paired.to_str().unwrap()]);
+    let pair = std::fs::read_to_string(dir.join("paired_windows_certificate.hthr")).unwrap();
+    for claim in ["PinnedViewEntry<M>(", "borrowed_paired_windows_source_sysv_entry<M>(",
+        "7, [False, False, False, True, False, False, True, False, False], [], [1]", "narrow_stack([1], 6)"] {
+        assert!(pair.contains(claim), "{claim}");
+    }
     let driver = dir.join("field.c");
     std::fs::write(&driver, r#"
 #include <stdint.h>
 #include <string.h>
 struct field_answer { uint64_t lo, hi, size, base, len; };
 struct field_answer field(const uint8_t *, uint64_t, uint64_t, uint64_t);
+struct pair_answer { uint64_t lo, hi, x_size, x_addr, x_len, y_size, y_addr, y_len, mark; };
+// Spell out the hidden destination to verify RAX and the two adjacent
+// canaries. Use all 64 bits of the narrow tag's stack slot.
+struct pair_answer *paired_windows(struct pair_answer *, const uint8_t *, uint64_t,
+                                   const uint8_t *, uint64_t, uint64_t, uint64_t, uint64_t);
 int main(void) {
     uint8_t text[39], before[39];
     for (unsigned k = 0; k < sizeof text; ++k) {
@@ -658,12 +672,29 @@ int main(void) {
                 if (r.len && memcmp((void *)(uintptr_t)r.base, before + start, r.len) != 0) return 3;
             }
     }
+    uint8_t right[45], saved[45];
+    for (unsigned i = 0; i < sizeof right; ++i) right[i] = 255 - 3 * i;
+    memcpy(saved, right, sizeof right);
+    for (size_t lo = 0; lo <= sizeof text; ++lo) {
+        for (size_t hi = lo; hi <= sizeof text; ++hi) {
+            uint64_t len = hi - lo;
+            uint64_t tag = UINT64_C(0xfedcba9876543200) | ((lo * 89 + hi) & 255);
+            struct { uint64_t before; struct pair_answer r; uint64_t after; } out;
+            memset(&out, 0xa5, sizeof out);
+            struct pair_answer *r = paired_windows(&out.r, text, sizeof text, right, sizeof right, lo, hi, tag);
+            if (r != &out.r || out.before != UINT64_C(0xa5a5a5a5a5a5a5a5) || out.after != out.before) return 4;
+            if (r->lo != lo || r->hi != hi || r->mark != (uint8_t)tag) return 5;
+            if (r->x_size != len || r->x_len != len || r->x_addr != (uintptr_t)(text + lo)) return 6;
+            if (r->y_size != len || r->y_len != len || r->y_addr != (uintptr_t)(right + lo)) return 7;
+            if (memcmp(text, before, sizeof text) || memcmp(right, saved, sizeof right)) return 8;
+        }
+    }
     return 0;
 }
 "#).unwrap();
     let binary = dir.join("field");
     let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-        .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
+        .arg(&driver).arg(&assembly).arg(&paired).arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     assert_eq!(run(&binary).0, Some(0));
     std::fs::remove_dir_all(dir).unwrap();

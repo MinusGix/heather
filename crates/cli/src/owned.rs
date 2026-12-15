@@ -31,7 +31,7 @@
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
 //! System V certificates cover direct entries, private argument copies,
 //! guarded calls, register-passed stack arrays, three to nine scalar results
-//! and one borrowed view layout. The assembly identifies the adapter checked.
+//! and mixed scalar and borrowed view results. The assembly identifies the adapter checked.
 //! A published source pin can add an assertion at the source signature.
 //! ELF headers, the argument prelude and `--report` remain outside that proof.
 use std::io::Write as _;
@@ -937,7 +937,7 @@ fn compile_in(
                 (Some(cert), true) => {
                     let name = cert.file_name().unwrap_or_default().to_string_lossy();
                     match image::sysv_prefix(&lowered, &arrays, &narrow) {
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Triple | image::SysvFrame::Wide { .. } | image::SysvFrame::View) =>
+                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Triple | image::SysvFrame::Wide { .. }) =>
                             format!("The program and hidden-result System V entry bytes are certified by {name}."),
                         Some(prefix) if matches!(prefix.frame, image::SysvFrame::Stacked) =>
                             format!("The program and framed System V entry bytes are certified by {name}."),
