@@ -74,8 +74,8 @@ theorem picked<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms: Nat â
     placed: pair().Placed(ps, code, rooms), x, y, z: u64):
     code.Computes(machine, 1, rooms(1), [x, y, 1, 2, 3, 4, 5, 6, z], branch_nine(x, y, 1, 2, 3, 4, 5, 6, z))
 {
-    placed_unlent_computes<M>(branch_nine::program, branch_nine::program, pair(), translated_pair(), refl, trivial,
+    placed_unlent_value<M>(branch_nine::program, pair(), translated_pair(), refl, trivial,
         ps, code, rooms, placed, machine, 1, trivial, trivial, [x, y, 1, 2, 3, 4, 5, 6, z], branch_nine(x, y, 1, 2, 3, 4, 5, 6, z),
-        branch_nine::agrees(x, y, 1, 2, 3, 4, 5, 6, z), refl, pair_graph(),
+        branch_nine::agrees(x, y, 1, 2, 3, 4, 5, 6, z), pair_graph(),
         unlent_entry_counts(branch_nine::program, pair(), [0, 0], 1, 9, counts(), refl))
 }

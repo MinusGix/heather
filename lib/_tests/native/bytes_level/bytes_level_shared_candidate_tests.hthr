@@ -1,0 +1,25 @@
+// A speculative true guard can still be read as a bit, but overwriting
+// the comparison destroys the branch fact used in translating a load.
+import bytes_level_shared_candidate;
+import bytes_memory;
+import function_ir;
+import function_ir_initialized;
+import list;
+import bool;
+
+fn guarded(tail: List<Node>) → Function {
+    Function([0, 1], Dataflow(Region(Ports([]), Cons(UnsignedLessThan(64, 2, 0, 1), tail), Ports([]))), 3)
+}
+
+theorem live_comparison(): shared_candidate(guarded([Resize(1, 64, 3, 2)]), [], [0]) = True { refl }
+
+fn overwritten() → Function { guarded([Const(1, 2, 1), Resize(1, 64, 3, 2)]) }
+
+theorem still_initialized(): overwritten().initialized() = True { refl }
+theorem lost_comparison(): shared_candidate(overwritten(), [], [0]) = False { refl }
+
+// The completion selector also checks every optimization hypothesis.
+theorem live_entry():
+    guarded_candidate([guarded([Resize(1, 64, 3, 2)])], 0, Blocks(λ _ => False), False, True) = True { refl }
+
+theorem stale_entry(): guarded_candidate([overwritten()], 0, Blocks(λ _ => False), False, True) = False { refl }

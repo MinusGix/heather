@@ -17,6 +17,26 @@ import list;
 import option;
 import logic;
 
+// A long routine may have its own checked emission tree. Keep the
+// lookup, the equation for that tree and the projection to EmitsAs
+// separate so a conversion never has to evaluate the whole emission.
+theorem staged_emits(p: Program, k: Nat, r: Routine, at_row: p.routines.nth(k) = Some(r),
+    prog: Prog, bound: Nat, ps: List<Place>, names: Nat, code: Prog, rest: List<Place>, last: Nat,
+    emitted: r.emit(prog, k, bound, ps, names) = Some(Emitted(code, File::empty(), rest, last))):
+    EmitsAs((match p.routines.nth(k) {
+        None => None, Some(row) => row.emit(prog, k, bound, ps, names)
+    }), code, rest, last) {
+    rewrite(at_row, cong_fn(λ (out: Option<Emitted>) => out.map(λ (e: Emitted) => e.emission()), emitted))
+}
+
+// Change the symbolic program length and the initial suffix by
+// equality, before PlacedFor can unfold any of the checked emissions.
+theorem placed_start(p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat, bound: Nat,
+    size: p.routines.len() = bound, checked: PlacedFor(rooms, code, bound, p.routines.drop(0), Start, 0, ps, bound)):
+    PlacedFor(rooms, code, p.routines.len(), p.routines, Start, 0, ps, p.routines.len()) {
+    rewrite(size, sym(p.routines.drop_zero()), checked)
+}
+
 theorem placed_step_as(rooms: Nat → Nat, code: Prog, bound: Nat, r: Routine, rest: List<Routine>,
     prog: Prog, k: Nat, ps: List<Place>, names: Nat, next_prog: Prog, next_ps: List<Place>, next_names: Nat,
     emitted: EmitsAs(r.emit(prog, k, bound, ps, names), next_prog, next_ps, next_names),

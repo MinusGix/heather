@@ -1,0 +1,48 @@
+// An untrusted question for the optimizer. A pass can expose a new
+// placement, but it can also introduce reads or alias facts outside the
+// translation's hypotheses. Test it on the same backend as the final
+// certificate before choosing it over a simpler schedule.
+import bytes_level;
+import bytes_level_guarded_program;
+import bytes_level_guarded_counted;
+import bytes_level_unlent;
+import bytes_memory;
+import function_ir_lower_calls;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_mem;
+import bytes_level_plan;
+import bytes_level_routines;
+import function_ir;
+import function_ir_initialized;
+import x86_64_asm;
+import bool;
+import list;
+import option;
+
+fn shared_candidate(f: Function, earlier: List<Function>, counts: List<Nat>) → Bool {
+    let k = earlier.len();
+    match f.initialized() && function_fits(f, k, counts, program_writes(Cons(f, earlier))) {
+        False => False,
+        True => match f.translate(k, counts) {
+            None => False,
+            Some(r) => match r.plan(counts.len(), 6) {
+                None => False,
+                Some(plan) => r.emit(Start, k, counts.len(), plan.placed([]), counts.len()).is_some(),
+            },
+        },
+    }
+}
+
+// A span entry has either its own completion proof (e.g. a borrowed
+// subview) or a closed validation of the translated calls and loops.
+// The checked certificate reconstructs each row and the entry shape.
+fn guarded_candidate(fs: List<Function>, entry: Nat, blocks: Blocks, labels, optimized: Bool) → Bool {
+    match translate_program(fs) {
+        None => False,
+        Some(p) => guarded_program(counted_policy(), p, blocks, entry + 1) &&
+            (!labels || unlent_dag(p, program_counts(fs))) &&
+            (!optimized || program_initialized(fs)) &&
+            program_fits(fs, program_counts(fs)),
+    }
+}

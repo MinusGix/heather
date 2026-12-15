@@ -83,3 +83,27 @@ theorem rewritten_run(source, cut: List<Function>, f: Nat, rewrites: ProgramRewr
     let moved = rewrites(now, ws, old.word, old.rest, old.buffers, ran);
     sym(determined_run(cut, initialized, now, f, ws, old, moved))
 }
+
+// Specializations used by the shared lowering at the source file and
+// arguments, including the case where the source only reads its loans.
+theorem rewritten_file(source, cut: List<Function>, f: Nat, kept: ProgramRewrites(source, cut, f),
+    initialized: program_initialized(cut) = True, checked: program_evaluable(source).IsTrue(), total: program_total(source).IsTrue(),
+    now: Buffers(), args: List<u64>, arity: arity_fits(program_arity(source, f), args.len()).IsTrue(),
+    answer: Ending, agrees: program_run(source, now, f, args) = answer):
+    program_run(cut, now, f, args) = answer {
+    let defined = program_total_run_defined(source, total, now, f, args);
+    trans(sym(rewritten_run(source, cut, f, kept, initialized, checked, now, args, arity, defined)), agrees)
+}
+
+theorem rewritten_read(source, cut: List<Function>, f: Nat, kept: ProgramRewrites(source, cut, f),
+    initialized: program_initialized(cut) = True, checked: program_evaluable(source).IsTrue(), total: program_total(source).IsTrue(),
+    before: program_quiet(source).IsTrue(), after: program_quiet(cut).IsTrue(),
+    now: Buffers(), args: List<u64>, arity: arity_fits(program_arity(source, f), args.len()).IsTrue(),
+    result: u64, agrees: program_eval_over(now, source, f, args) = result):
+    program_eval_over(now, cut, f, args) = result {
+    let old = program_run_quiet(source, before, now, f, args);
+    let changed = rewritten_file(source, cut, f, kept, initialized, checked, total, now, args, arity,
+        Ending::of(program_answers_over(now, source, f, args), now), old);
+    let same = trans(sym(program_run_quiet(cut, after, now, f, args)), changed);
+    trans(cong_fn(λ (e: Ending) => e.word, same), agrees)
+}
