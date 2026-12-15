@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Measure small module builds and edits with a fresh cache per sample."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import statistics
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+Table = runpy.run_path(str(ROOT / "scripts/timings"))["Table"]
+
+
+def check(binary, directory, target):
+    timings = directory / "check.tsv"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HEATHER_")}
+    env.update(HEATHER_RUNS="off", HEATHER_MODULE_WORKERS="1")
+    result = subprocess.run(
+        [binary, "check", "--limits", "dev", "--no-daemon", "--kernel-workers", "1",
+         "--cache", "--cache-dir", "cache", "--format", "json", "--timings", timings, target],
+        cwd=directory, env=env, capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise SystemExit(f"{target} failed ({result.returncode})\n{result.stdout}{result.stderr}")
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    verdict, = [e for e in events if e["event"] == "verdict"]
+    table = Table(timings)
+    run, = table.scoped("run")
+    items = [r for r in table.scoped("item") if r[table.index("module")] != "prelude"]
+    counts = dict(items=len(items), checked=verdict["cache"]["kernel_checked"],
+                  replayed=verdict["replayed_items"], modules=verdict["cache"]["modules_replayed"],
+                  queries=sum(int(table.value(r, "queries")) for r in items))
+    return counts, table.value(run, "total ms")
+
+
+def sample(binary, cyclic, size):
+    with tempfile.TemporaryDirectory(prefix="heather-modules-") as tmp:
+        root = Path(tmp)
+        if cyclic:
+            (root / "peer.hthr").write_text("import leaf;\nfn step(n: Nat) -> Nat { Succ(n) }\n")
+            leaf = "import peer;\nfn inc(n: Nat) -> Nat { step(n) }\n"
+        else:
+            leaf = "fn inc(n: Nat) -> Nat { Succ(n) }\n"
+        leaf += "".join(f"fn unused_{i}() -> Nat {{ {i} }}\n" for i in range(size))
+        (root / "leaf.hthr").write_text(leaf)
+        yield "cold", check(binary, root, "leaf.hthr")
+
+        def client(lines):
+            (root / "client.hthr").write_text("import leaf;\n" + "".join(lines))
+            return check(binary, root, "client.hthr")
+
+        def theorem(i, n):
+            return f"theorem use_{i}(): inc({n}) = {n + 1} {{ refl }}\n"
+
+        lines = [theorem(i, i) for i in range(size)]
+        yield "first", client(lines[:1])
+        yield "grow", client(lines)
+        lines[size // 2] = theorem(size // 2, size)
+        yield "edit", client(lines)
+        yield "exact", check(binary, root, "client.hthr")
+
+
+def expected_work(graph, size):
+    # Bound useful work independently of the host, including elaboration
+    # that a kernel verdict hit would otherwise hide. The cyclic cold build
+    # writes records for both inc and step. A direct leaf writes an image.
+    deps = 2 if graph == "cycle" else 1
+    # One conversion query per unused constant, two per helper and six
+    # per new theorem. The first direct inc is vouched for by the cold run.
+    return {
+        #          fresh items, checked, replayed, modules, queries
+        "cold":  (size + deps, size + deps, 0, 0, size + 2 * deps),
+        "first": (1, 1, 2, 0, 6) if graph == "cycle" else (2, 1, 0, 0, 6),
+        "grow":  (size - 1, size - 1, deps + 1, 0, 6 * (size - 1)),
+        "edit":  (1, 1, size - 1 + deps, 0, 6),
+        "exact": (0, 0, 0, 1, 0),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="verify work counts, independent of time")
+    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--binary", type=Path, help="use an existing CLI and skip the release build")
+    parser.add_argument("--json", action="store_true", help="emit JSON lines with all sample times")
+    args = parser.parse_args()
+    if args.samples < 1:
+        parser.error("--samples must be positive")
+    if args.binary:
+        binary = args.binary.resolve()
+    else:
+        subprocess.run(["cargo", "build", "--release", "-p", "heather-cli", "--bin", "heather"],
+                       cwd=ROOT, check=True)
+        binary = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release/heather"
+
+    if not args.json:
+        print("graph      size  stage   items checked replayed modules queries   median ms    range ms")
+    failures = []
+    for graph in ("direct", "cycle"):
+        for size in (8, 64, 256):
+            samples = [dict(sample(binary, graph == "cycle", size)) for _ in range(args.samples)]
+            for stage, (counts, _) in samples[0].items():
+                if any(s[stage][0] != counts for s in samples):
+                    raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
+                if args.check:
+                    expected = expected_work(graph, size)[stage]
+                    actual = tuple(counts[k] for k in ("items", "checked", "replayed", "modules", "queries"))
+                    if actual != expected:
+                        failures.append(f"{graph}/{size}/{stage}: expected {expected}, got {actual}")
+                times = [s[stage][1] for s in samples]
+                median = statistics.median(times)
+                if args.json:
+                    print(json.dumps(dict(graph=graph, size=size, stage=stage, **counts,
+                                          median_ms=median, samples_ms=times)))
+                else:
+                    print(f"{graph:<8} {size:6}  {stage:<6} {counts['items']:6} {counts['checked']:7}"
+                          f" {counts['replayed']:8} {counts['modules']:7} {counts['queries']:7}"
+                          f" {median:11.2f}   {min(times):.2f}–{max(times):.2f}")
+    if failures:
+        raise SystemExit("Work changed (items, checked, replayed, modules, queries)\n" + "\n".join(failures))
+
+
+if __name__ == "__main__":
+    main()

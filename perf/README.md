@@ -34,6 +34,38 @@ Rules, so the diary keeps meaning something:
   before burn B2 have `reused_callee.hthr` through `build-x86` in that place,
   the per-function certificate; the two rows are different workloads.
 
+## Small module edits
+
+```sh
+scripts/bench-modules --check --samples 1
+scripts/bench-modules --check --json > target/module-samples.jsonl
+```
+
+The first command is a quick regression check. The second records three
+samples per case by default. Use `--binary PATH` to skip the release build.
+Each sample runs the CLI at width one without a daemon in a temporary
+directory with its own cache. No library warmup is needed.
+
+The direct import and two-file cycle each run at sizes 8, 64 and 256.
+The size sets both the number of unused upstream functions and the final
+number of client theorems. Read each group in order.
+
+| Stage | Work to watch |
+| --- | --- |
+| `cold` | Build the upstream graph from scratch. |
+| `first` | Check one theorem. Adding unused functions should leave its work constant. |
+| `grow` | Add the remaining theorems. Replay the first and its dependencies. |
+| `edit` | Change the middle theorem. Only that theorem should elaborate and face the kernel. |
+| `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
+
+`--check` verifies fresh item rows, kernel checks, replayed declarations,
+module hits and conversion queries at each stage. A count change exits nonzero, including an
+improvement that calls for updating the expectation. Item and conversion
+query counts exclude the prelude. The median and range cover the full
+`--timings` run row, including the prelude and cache I/O. They are diagnostic
+only. For example, rising edit time with a flat kernel count points to work
+outside fresh kernel checks, such as decoding and relocating records.
+
 ## One slow thing at a time: `scripts/bench-probes`
 
 `perf/bench/` holds the probe suite (`docs/infrastructure/cloud-benchmarks.md` §3): cases
