@@ -52,8 +52,8 @@ fn round_table(name: String, i: Nat) → Tac<List<Decl>> {
         source_decl(l, "theorem " ++ l ++ "(): " ++ branch ++ ".left().run().ok = True { refl }"),
         source_decl(r, "theorem " ++ r ++ "(): " ++ branch ++ ".right().run().ok = True { refl }"),
         source_decl(step, "theorem " ++ step ++ "(): " ++ name ++ "().slice(" ++ decimal(i) ++ ", 1) = True { " ++
-            name ++ "().single(" ++ decimal(i) ++ ", " ++ job ++ ".split(refl, " ++ job ++ ".right().split(refl, " ++
-            branch ++ ".split(" ++ l ++ "(), " ++ r ++ "(), refl), refl), refl), refl) }"),
+            name ++ "().single(" ++ decimal(i) ++ ", fit_join(2, " ++ job ++ ", refl, " ++
+            branch ++ ".split(" ++ l ++ "(), " ++ r ++ "(), refl)), refl) }"),
     ])
 }
 

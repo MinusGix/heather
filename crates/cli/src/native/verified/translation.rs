@@ -11,28 +11,46 @@ import bytes_level_from_function_ir_staged;
 import bytes_level_indexed_valid;
 ";
 
-// A long loop or a large conditional can consume a declaration's fuel
-// even on its own. Split off the first two prefixes and then the two
-// arms of the continuation. FitJob::split also checks the join. For a
-// shorter spine its children are the original job, so this heuristic
-// does not need to recognize any particular program or region.
-fn fits(text: &mut String, p: &str, stem: &str, i: usize, size: u64) -> String {
-    if size < 96 { return "refl".into(); }
+// Estimate the cost of each left side down the Compose/Conditional
+// spine. Leave the final subtree as a single reduction. The split
+// points affect kernel work only, never the expression being proved.
+fn batches(sizes: &[u64]) -> Vec<usize> {
+    let Some((_, left)) = sizes.split_last() else { return vec![] };
+    if sizes.iter().fold(0_u64, |n, x| n.saturating_add(*x)) < 96 { return vec![]; }
+    let mut out = Vec::new();
+    let mut cost = 0;
+    let mut start = 0;
+    for (i, &size) in left.iter().enumerate() {
+        let n = size.clamp(1, 48);
+        // Keep individual joins small even with many empty regions.
+        if i != start && (cost + n > 48 || i - start == 24) {
+            out.push(i - start);
+            start = i;
+            cost = 0;
+        }
+        cost += n;
+    }
+    if start != left.len() { out.push(left.len() - start); }
+    out
+}
+
+fn fits(text: &mut String, p: &str, stem: &str, i: usize, sizes: &[u64]) -> String {
+    let batches = batches(sizes);
+    if batches.is_empty() { return "refl".into(); }
     let check = format!("{p}_checks()");
     let name = format!("{p}_fit_{i}");
     let job = format!("{check}.job({i})");
+    let mut at: usize = batches.iter().sum();
+    let mut rest = format!("{name}_rest_{at}()");
     text.push_str(&format!("
 theorem {name}_header(): {check}.header({stem}_program().drop({i})) = True {{ refl }}
+theorem {rest}: fit_after({at}, {job}).run().ok = True {{ refl }}
 "));
-    let mut rest = format!("{name}_part_3()");
-    text.push_str(&format!("theorem {rest}: {job}.right().right().right().run().ok = True {{ refl }}\n"));
-    for depth in (0..3).rev() {
-        let here = format!("{job}{}", ".right()".repeat(depth));
-        let part = format!("{name}_part_{depth}()");
-        let tail = format!("{name}_rest_{depth}()");
-        text.push_str(&format!("theorem {part}: {here}.left().run().ok = True {{ refl }}
-theorem {tail}: {here}.run().ok = True {{ {here}.split({part}, {rest}, refl) }}
-"));
+    for len in batches.into_iter().rev() {
+        at -= len;
+        let here = if at == 0 { job.clone() } else { format!("fit_after({at}, {job})") };
+        let tail = format!("{name}_rest_{at}()");
+        text.push_str(&format!("theorem {tail}: {here}.run().ok = True {{ fit_join({len}, {here}, refl, {rest}) }}\n"));
         rest = tail;
     }
     text.push_str(&format!("theorem {name}(): {check}.slice({i}, 1) = True {{ {check}.single({i}, {rest}, {name}_header()) }}\n"));
@@ -47,15 +65,30 @@ pub(super) fn rows(fork: &mut Reading, probe: &str, p: &str, stem: &str, program
 import bytes_level_translation_staged;
 import bytes_level_from_function_ir_mem;
 {translated}
+fn {p}_spine(r: StructuredRegion) → List<Nat> {{
+    match r {{
+        Compose(a, b) => Cons(a.size(), {p}_spine(b)),
+        Conditional(_, _, _, _, a, b) => Cons(a.size() + 1, {p}_spine(b)),
+        _ => [r.size()],
+    }}
+}}
 fn {p}_headers() → List<Nat> {{
-    {stem}_program().map(λ (f: Function) => f.body.size()) ++ translated_headers({p}_translated()) ++ program_writes({stem}_program()).foldr(
+    {stem}_program().foldr(λ (f: Function) (rest: List<Nat>) => {{
+        let sizes = {p}_spine(f.body);
+        Cons(sizes.len(), sizes ++ rest)
+    }}, []) ++ translated_headers({p}_translated()) ++ program_writes({stem}_program()).foldr(
         λ (row: List<Bool>) (rest: List<Nat>) => row.map(λ (b: Bool) => match b {{ True => 1, False => 0 }}) ++ rest, [])
 }}
 "));
     let numbers = fork.read(&format!("{query}::{p}_headers"))?;
     let mut reader = Reader { numbers: &numbers, at: 0 };
     // FitProgram::job indexes the source list, in reverse routine order.
-    let sizes = (0..m).map(|_| reader.next()).collect::<Result<Vec<_>, _>>()?;
+    let mut sizes = Vec::with_capacity(m);
+    for _ in 0..m {
+        let count = reader.next()?;
+        if count == 0 || count > numbers.len() as u64 { return Err("malformed fit partition".into()); }
+        sizes.push((0..count).map(|_| reader.next()).collect::<Result<Vec<_>, _>>()?);
+    }
     let mut all = Vec::with_capacity(m);
     let mut text = String::new();
     let mut earlier = "[]".to_string();
@@ -117,7 +150,7 @@ theorem {p}_tables_{at}(): {p}_checks().built({at}) {{
 }}
 "));
         }
-        let head = fits(&mut text, p, stem, i, sizes[i]);
+        let head = fits(&mut text, p, stem, i, &sizes[i]);
         text.push_str(&format!("
 theorem {p}_fits_{i}(): {p}_checks().rest({i}) = True {{
     {p}_checks().prepend({i}, 1, {head}, {p}_fits_{next}())
@@ -154,4 +187,22 @@ theorem {p}_rows_checked_{k}(): CheckedRows({p}_translated(), {selected}, {k}, {
         tail = format!("{p}_rows_checked_{k}()");
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::batches;
+
+    #[test]
+    fn fit_batches_follow_the_whole_continuation() {
+        assert!(batches(&[7, 8, 9]).is_empty());
+        assert!(batches(&[160]).is_empty());
+        assert_eq!(batches(&[1, 2, 93, 97]), [2, 1]);
+        let mut sizes = vec![1; 19];
+        for _ in 0..8 { sizes.extend([32, 1]); }
+        assert_eq!(batches(&sizes).iter().sum::<usize>(), sizes.len() - 1);
+        let mut empty = vec![0; 100];
+        empty.push(128);
+        assert_eq!(batches(&empty), [24, 24, 24, 24, 4]);
+    }
 }

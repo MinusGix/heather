@@ -155,6 +155,33 @@ theorem FitJob::split(self t: FitJob, l: t.left().run().ok = True, r: t.right().
     rewrite(sym(t.unfold()), t.combine_ok(t.left().run(), l, r, g))
 }
 
+// A long sequence of Compose nodes can exhaust a single reduction even
+// when each individual left branch is small. A prefix checks every
+// left branch and every join, including the permissions on both arms
+// of a Conditional. The caller decides only where to cut.
+fn fit_after(n: Nat, job: FitJob) → FitJob {
+    match n { Zero => job, Succ(k) => fit_after(k, job.right()) }
+}
+
+fn fit_prefix(n: Nat, job: FitJob) → Bool {
+    match n {
+        Zero => True,
+        Succ(k) => job.left().run().ok && (job.guard(job.left().run(), job.right().run()) && fit_prefix(k, job.right())),
+    }
+}
+
+theorem fit_join(n: Nat): (job: FitJob) → fit_prefix(n, job) = True → fit_after(n, job).run().ok = True → job.run().ok = True {
+    match n {
+        Zero => λ _ _ done => done,
+        Succ(k) => λ job head done => {
+            let guard = job.guard(job.left().run(), job.right().run());
+            let parts = Bool::and_true_parts(job.left().run().ok, guard && fit_prefix(k, job.right()), head);
+            let more = Bool::and_true_parts(guard, fit_prefix(k, job.right()), parts.right);
+            job.split(parts.left, fit_join(k, job.right(), more.right, done), more.left)
+        },
+    }
+}
+
 // 2. Check the function header separately from its body, then prepend
 //    consecutive ranges to an already checked suffix. Functions are stored
 //    last first, so the index of the current function is earlier.len().
