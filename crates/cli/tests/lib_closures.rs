@@ -43,10 +43,9 @@ fn hthr_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The loader's closure of `roots`, less the closure of `minus`, without the
-/// common prelude the loader adds to modules outside its own closure unless
-/// `common` (a list marked `as-loaded`).
-fn closure(lib: &Path, files: &[PathBuf], roots: &[&str], minus: &[&str], common: bool) -> Vec<(String, PathBuf)> {
+/// The loader's closure of `roots`, less the closure of `minus`. Embedded
+/// fixtures need the implicit common prelude just as disk manifests do.
+fn closure(lib: &Path, files: &[PathBuf], roots: &[&str], minus: &[&str]) -> Vec<(String, PathBuf)> {
     let path_of = |name: &str| -> PathBuf {
         let want = heather_elab::canonical_module_name(name);
         let hits: Vec<&PathBuf> = files
@@ -80,7 +79,7 @@ fn closure(lib: &Path, files: &[PathBuf], roots: &[&str], minus: &[&str], common
     let skip: Vec<String> = load(minus).into_iter().map(|m| m.name).collect();
     load(roots)
         .into_iter()
-        .filter(|m| (common || m.name != heather_elab::COMMON_MODULE) && !skip.contains(&m.name))
+        .filter(|m| !skip.contains(&m.name))
         .map(|m| (m.name, m.path))
         .collect()
 }
@@ -110,7 +109,7 @@ fn marked_lists_are_the_loaders_closures() {
                 Some(k) => (&words[..k], &words[k + 1..]),
                 None => (&words[..], &[][..]),
             };
-            let want = closure(&lib, &lib_files, roots, minus, as_loaded);
+            let want = closure(&lib, &lib_files, roots, minus);
             // The entries: `("name", "lib/…/name.hthr"),` for `as-loaded`
             // manifests (loaded at run time, no `include_str!`), or
             // `("name", include_str!("rel")),` for embedded test fixtures.
@@ -233,7 +232,7 @@ fn cyclic_closure_matches_lib_closures_script() {
     };
 
     // Full closure of `real_fn` matches `--show real_fn`.
-    let loader_names: Vec<String> = closure(&lib, &lib_files, &["real_fn"], &[], false)
+    let loader_names: Vec<String> = closure(&lib, &lib_files, &["real_fn"], &[])
         .into_iter()
         .map(|(n, _)| n)
         .collect();
@@ -241,10 +240,11 @@ fn cyclic_closure_matches_lib_closures_script() {
         .split_whitespace()
         .map(str::to_string)
         .collect();
+    assert!(script_names.iter().any(|n| n == heather_elab::COMMON_MODULE));
     assert_eq!(loader_names, script_names, "real_fn closure order must match scripts/lib-closures");
 
     // Difference closure (`minus`) also matches.
-    let loader_diff: Vec<String> = closure(&lib, &lib_files, &["real_fn"], &["big_operator"], false)
+    let loader_diff: Vec<String> = closure(&lib, &lib_files, &["real_fn"], &["big_operator"])
         .into_iter()
         .map(|(n, _)| n)
         .collect();
@@ -255,7 +255,7 @@ fn cyclic_closure_matches_lib_closures_script() {
     assert_eq!(loader_diff, script_diff, "real_fn minus big_operator must match scripts/lib-closures");
 
     // `--files` (with common prelude) matches `as-loaded` loader closure.
-    let loader_files: Vec<PathBuf> = closure(&lib, &lib_files, &["real_fn"], &[], true)
+    let loader_files: Vec<PathBuf> = closure(&lib, &lib_files, &["real_fn"], &[])
         .into_iter()
         .map(|(_, p)| p.canonicalize().unwrap())
         .collect();
@@ -266,7 +266,7 @@ fn cyclic_closure_matches_lib_closures_script() {
     assert_eq!(loader_files, script_files, "real_fn --files must match loader as-loaded closure");
 
     // Second cyclic stdlib SCC (`frame` ↔ `nucleus`) also agrees end-to-end.
-    let loader_frame: Vec<String> = closure(&lib, &lib_files, &["frame"], &[], false)
+    let loader_frame: Vec<String> = closure(&lib, &lib_files, &["frame"], &[])
         .into_iter()
         .map(|(n, _)| n)
         .collect();

@@ -7,6 +7,8 @@
 
 #[path = "../support/mod.rs"]
 mod support;
+#[path = "../support/x86_prefix.rs"]
+mod x86_prefix;
 
 #[path = "../x86_64.rs"]
 mod x86_64;

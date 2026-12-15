@@ -287,6 +287,7 @@ theorem Live::only_at_has(self live: Live, id, w, u: Nat, only: live.only_at(id,
 fn node_demands(node: Node, w: Nat) → List<View> {
     match node {
         Const(_, _, _) => [],
+        ConstWord(_, _, _) => [],
         Move(_, _, source) => [View(w, source)],
         Add(_, _, left, right) => [View(w, left), View(w, right)],
         Sub(_, _, left, right) => [View(w, left), View(w, right)],
@@ -324,6 +325,7 @@ theorem Node::value_agrees(self node: Node, live: Live, a, b: Valuation(), w: Na
     node.value(b)(w) = node.value(a)(w) {
     (match node as λ n => n.pure() = True → live.covers(node_demands(n, w)) = True → n.value(b)(w) = n.value(a)(w) {
         Const(_, _, _) => λ _ _ => refl,
+        ConstWord(_, _, _) => λ _ _ => refl,
         Move(_, _, source) => λ _ c => agree(w, source, live.first(c)),
         Add(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
         Sub(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
@@ -361,6 +363,7 @@ theorem Node::defined_agrees(self node: Node, live: Live, a, b: Valuation(),
         Apply(op, width, _, left, right) => λ c => eq2(λ (x: BitVec(width)) (y: BitVec(width)) => Operation::requires_bit(op, x, y),
             agree(width, left, live.first(c)), agree(width, right, live.first(live.rest(c)))),
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Move(_, _, _) => λ _ => refl,
         Add(_, _, _, _) => λ _ => refl,
         Sub(_, _, _, _) => λ _ => refl,

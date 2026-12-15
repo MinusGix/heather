@@ -257,6 +257,10 @@ fn cached_owned_reads(
     let inputs = staged::replay_inputs(answers.get("oc_inputs")?, routines.len()).ok()?;
     let preps = staged::replay_inputs(answers.get("oc_preps")?, routines.len()).ok()?;
     let mids = staged::replay_inputs(answers.get("oc_mids")?, routines.len()).ok()?;
+    let post1s = staged::replay_inputs(answers.get("oc_post1s")?, routines.len()).ok()?;
+    let post2s = staged::replay_inputs(answers.get("oc_post2s")?, routines.len()).ok()?;
+    let post2_starts = answers.get("oc_post2_starts")?.to_vec();
+    if post2_starts.len() != routines.len() { return None; }
     let post_chains = staged::post_chains(answers.get("oc_post_as")?, routines.len()).ok()?;
     let replay_steps = staged::replay_steps(answers.get("oc_replay_steps")?, routines.len()).ok()?;
     let emits = staged::emits(answers.get("oc_emits")?, routines.len()).ok()?;
@@ -276,8 +280,10 @@ fn cached_owned_reads(
     let callees = staged::lists(answers.get("oc_callees")?).ok()?;
     let frames = answers.get("oc_frames")?.to_vec();
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
-    let staging = staged::Staging { routines, inputs, preps, mids, post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames };
-    let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
+    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts, post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames };
+    let pnames = answers.get("oc_pnames").and_then(|s| decode_pnames(s));
+    let eff_names = pnames.or_else(|| names.clone());
+    let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, &eff_names).ok()?;
     let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
     let abi = answers.get("oc_abi").map(|s| s.to_vec()).unwrap_or_default();
     Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi)))
@@ -302,23 +308,8 @@ fn compile_in(
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     if explaining { imports.push("owned_explain"); }
-    let loaded_acyclic = match daemon {
-        Some(d) => {
-            let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&o.source, &o.search, &imports, Some(&mut scan))
-        }
-        None => loader::load_extra_then_cached(&o.source, &o.search, &imports, None),
-    };
-    let (sources, source_hashes, base_len, cyclic_graph) = match loaded_acyclic {
-        Ok((s, h, b)) => (s, h, b, None),
-        Err(e) if e.code() == "load/import-cycle" => {
-            let (cg, h) = loader::load_extra_then_cyclic(&o.source, &o.search, &imports)
-                .map_err(|e2| e2.msg)?;
-            let s = cg.graph.modules.clone();
-            (s, h, 0, Some(cg))
-        }
-        Err(e) => return Err(e.msg),
-    };
+    let (sources, source_hashes, base_len, cyclic_graph) =
+        crate::native::load_with_support(daemon, &o.source, &o.search, &imports)?;
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 
@@ -505,6 +496,8 @@ fn compile_in(
                 let has_stack = names_it("List<Nat>", "::stack");
                 // Its optional rich ABI tags (`SInt` / niche `Option`), published only where used.
                 let has_abi = names_it("List<Nat>", "::abi");
+                // Its optional flattened IR parameter names (`rb_head`, `rb_len`, ...), published when any param was SoA-flattened.
+                let has_pnames = names_it("List<Nat>", "::pnames");
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, arena_staging: None, pres: None,
                     plans: None, optimize: o.optimize, arena: image::arena_code(o.arena), allocates: false, certify: o.certify };
@@ -518,6 +511,9 @@ fn compile_in(
                     answers.record("oc_stack", stack.clone());
                     let abi = if has_abi { reads.numbers(&format!("{f_key}::abi")).map_err(|e| format!("reading `{f}::abi`: {e}"))? } else { Vec::new() };
                     answers.record("oc_abi", abi.clone());
+                    let pnames_raw = if has_pnames { reads.numbers(&format!("{f_key}::pnames")).map_err(|e| format!("reading `{f}::pnames`: {e}"))? } else { Vec::new() };
+                    answers.record("oc_pnames", pnames_raw.clone());
+                    let eff_names = decode_pnames(&pnames_raw).or_else(|| names.clone());
                     let bundle = read(reads, "oc_bundle")?;
                     if bundle.first() != Some(&0) { return Ok(Err(bundle)); }
                     let mut pos = 1usize;
@@ -549,7 +545,7 @@ fn compile_in(
                         } else {
                             None
                         };
-                        let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)?;
+                        let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &eff_names)?;
                         return Ok(Ok((lowered, params, results, places, None, arena_staging, plans, stack, abi, allocates == 1)));
                     }
                     let raw_routines = take(&mut pos, "oc_routines")?;
@@ -560,6 +556,11 @@ fn compile_in(
                     let preps = staged::replay_inputs(&raw_preps, routines.len())?;
                     let raw_mids = take(&mut pos, "oc_mids")?;
                     let mids = staged::replay_inputs(&raw_mids, routines.len())?;
+                    let raw_post1s = take(&mut pos, "oc_post1s")?;
+                    let post1s = staged::replay_inputs(&raw_post1s, routines.len())?;
+                    let raw_post2s = take(&mut pos, "oc_post2s")?;
+                    let post2s = staged::replay_inputs(&raw_post2s, routines.len())?;
+                    let post2_starts = take(&mut pos, "oc_post2_starts")?;
                     let raw_post_as = take(&mut pos, "oc_post_as")?;
                     let post_chains = staged::post_chains(&raw_post_as, routines.len())?;
                     let raw_replay_steps = take(&mut pos, "oc_replay_steps")?;
@@ -582,8 +583,8 @@ fn compile_in(
                         }
                         _ => (None, None),
                     };
-                    let staging = staged::Staging { routines, inputs, preps, mids, post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames: frames.clone() };
-                    let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
+                    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts: post2_starts.clone(), post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames: frames.clone() };
+                    let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &eff_names)?;
                     answers.record("has_program", vec![u64::from(has_program)]);
                     answers.record("oc_layout", layout);
                     answers.record("oc_kinds", kinds);
@@ -594,6 +595,9 @@ fn compile_in(
                     answers.record("oc_inputs", raw_inputs);
                     answers.record("oc_preps", raw_preps);
                     answers.record("oc_mids", raw_mids);
+                    answers.record("oc_post1s", raw_post1s);
+                    answers.record("oc_post2s", raw_post2s);
+                    answers.record("oc_post2_starts", post2_starts);
                     answers.record("oc_post_as", raw_post_as);
                     answers.record("oc_replay_steps", raw_replay_steps);
                     answers.record("oc_emits", raw_emits);
@@ -1045,7 +1049,13 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
     for p in params {
         let (tag, aux) = take_pair(&mut pos)?;
         let s = match &p.layout {
-            image::Layout::Word(b) => fmt_word(*b, tag, aux),
+            image::Layout::Word(b) => {
+                let w = fmt_word(*b, tag, aux);
+                match p.mode {
+                    image::Mode::Write => format!("&mut {w}"),
+                    _ => w,
+                }
+            }
             image::Layout::Seq(e) => {
                 let elem = fmt_word(*e, tag, aux);
                 match p.mode {
@@ -1524,6 +1534,16 @@ fn oc_body_leaves(b: bytes_level::Body) → Nat {
     }
 }
 
+fn oc_body_has_big_leaf(b: bytes_level::Body) → Bool {
+    match b {
+        Leaf(xs) => !xs.len().leb(16),
+        Seq(a, c) => oc_body_has_big_leaf(a) || oc_body_has_big_leaf(c),
+        Branch(_, y, n) => oc_body_has_big_leaf(y) || oc_body_has_big_leaf(n),
+        Loop(_, _, inner, _) => oc_body_has_big_leaf(inner),
+        _ => False,
+    }
+}
+
 fn oc_has_big_loop(b: bytes_level::Body) → Bool {
     match b {
         Seq(a, c) => oc_has_big_loop(a) || oc_has_big_loop(c),
@@ -1543,12 +1563,24 @@ fn oc_has_loop(b: bytes_level::Body) → Bool {
 }
 
 fn oc_needs_stage_with(r: bytes_level::Routine, passes: List<bytes_level_agree::LoopPass>) → Bool {
-    !r.body.size().leb(REPLAY_LIMIT) || oc_has_big_loop(match oc_merge() { True => r.merged_with(passes), False => r }.body)
+    let mb = match oc_merge() { True => r.merged_with(passes), False => r }.body;
+    !r.body.size().leb(REPLAY_LIMIT) || (oc_has_big_loop(mb) || oc_body_has_big_leaf(mb))
 }
 
 record OcReplayRes { tree: List<Nat>, out: bytes_level_replay::Shaped }
 
-record OcReplayPack { inputs: List<Nat>, preps: List<Nat>, mids: List<Nat>, post_as: List<Nat>, steps: List<Nat> }
+record OcChunkRes { count: Nat, spelled: List<Nat>, out_ys: List<bytes_level::Instr>, out_known: bytes_level_replay::Known }
+
+record OcReplayPack {
+    inputs: List<Nat>,
+    preps: List<Nat>,
+    mids: List<Nat>,
+    post1s: List<Nat>,
+    post2s: List<Nat>,
+    post2_starts: List<Nat>,
+    post_as: List<Nat>,
+    steps: List<Nat>,
+}
 
 fn oc_spell_rel(r: bytes_level_replay::Rel) → List<Nat> {
     match r {
@@ -1598,12 +1630,61 @@ fn oc_replay_leaf_res(table: List<function_ir_replay::Rule>, live: bytes_level_a
     }
 }
 
+fn oc_leaf_chunks_go(fuel: Nat, table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
+    xs: List<bytes_level::Instr>, edits: List<bytes_level_replay::Edit>) → Option<OcChunkRes> {
+    match fuel {
+        Zero => match bytes_level_replay::replay_instrs(table, live, known, xs, edits) {
+            None => None,
+            Some(ys) => Some(OcChunkRes(0, bytes_level::Leaf(ys).spelled(), ys, known.through(xs))),
+        },
+        Succ(more) => match !xs.len().leb(16) && (!edits.len().leb(16) && bytes_level_replay::edits_plain(edits.take(16))) {
+            False => match bytes_level_replay::replay_instrs(table, live, known, xs, edits) {
+                None => None,
+                Some(ys) => Some(OcChunkRes(0, bytes_level::Leaf(ys).spelled(), ys, known.through(xs))),
+            },
+            True => {
+                let xs1 = xs.take(16);
+                let e1 = edits.take(16);
+                match bytes_level_replay::replay_instrs(table, live, known, xs1, e1) {
+                    None => None,
+                    Some(y1) => {
+                        let k1 = known.through(xs1);
+                        match oc_leaf_chunks_go(more, table, live, k1, xs.drop(16), edits.drop(16)) {
+                            None => None,
+                            Some(p) => Some(OcChunkRes(Succ(p.count),
+                                bytes_level::Leaf(y1).spelled() ++ (oc_spell_known(k1) ++ p.spelled),
+                                y1 ++ p.out_ys, p.out_known)),
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn oc_replay_leaf_chunked_res(table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
+    xs: List<bytes_level::Instr>, leaves: List<List<bytes_level_replay::Edit>>) → Option<OcReplayRes> {
+    let edits = bytes_level_replay::next_edits(leaves);
+    match !xs.len().leb(16) && (!edits.len().leb(16) && bytes_level_replay::edits_plain(edits.take(16))) {
+        False => oc_replay_leaf_res(table, live, known, bytes_level::Leaf(xs), leaves),
+        True => match oc_leaf_chunks_go(xs.len(), table, live, known, xs, edits) {
+            None => None,
+            Some(p) => {
+                let rest = bytes_level_replay::rest_edits(leaves);
+                Some(OcReplayRes(
+                    Cons(5, Cons(rest.len(), Cons(p.count, p.spelled))),
+                    bytes_level_replay::Shaped(bytes_level::Leaf(p.out_ys), rest, p.out_known)))
+            },
+        },
+    }
+}
+
 // Single-pass staged replay tree + final `Shaped` output: each leaf runs
 // `replay_body` once instead of O(depth) times.
 fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
     body: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → Option<OcReplayRes> {
     match body {
-        Seq(first, rest) => match (oc_body_leaves(first) + oc_body_leaves(rest)).leb(20) && !oc_has_loop(Seq(first, rest)) {
+        Seq(first, rest) => match (oc_body_leaves(first) + oc_body_leaves(rest)).leb(20) && (!oc_has_loop(Seq(first, rest)) && !oc_body_has_big_leaf(Seq(first, rest))) {
             True => oc_replay_leaf_res(table, live, known, Seq(first, rest), leaves),
             False => match oc_replay_tree_res(True, table, live, known, first, leaves) {
                 None => None,
@@ -1615,7 +1696,7 @@ fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live:
                 },
             },
         },
-        Branch(cond, yes, no) => match ((oc_body_leaves(yes) + oc_body_leaves(no)).leb(20) && !oc_has_loop(Branch(cond, yes, no))) || (bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) || !live.has(1, cond)) {
+        Branch(cond, yes, no) => match ((oc_body_leaves(yes) + oc_body_leaves(no)).leb(20) && (!oc_has_loop(Branch(cond, yes, no)) && !oc_body_has_big_leaf(Branch(cond, yes, no)))) || (bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) || !live.has(1, cond)) {
             True => oc_replay_leaf_res(table, live, known, Branch(cond, yes, no), leaves),
             False => match oc_replay_tree_res(shaped, table, live, known.when(cond, True), yes, leaves) {
                 None => None,
@@ -1645,7 +1726,7 @@ fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live:
                 }
             },
         },
-        Leaf(xs) => oc_replay_leaf_res(table, live, known, Leaf(xs), leaves),
+        Leaf(xs) => oc_replay_leaf_chunked_res(table, live, known, xs, leaves),
         Call(f, a, o) => oc_replay_leaf_res(table, live, known, Call(f, a, o), leaves),
         Sys(c) => oc_replay_leaf_res(table, live, known, Sys(c), leaves),
         Exit(s) => oc_replay_leaf_res(table, live, known, Exit(s), leaves),
@@ -1665,54 +1746,69 @@ fn oc_hoist_chain(k: Nat, r: bytes_level::Routine) → List<Nat> {
     }
 }
 
-fn oc_post_chain(mid_r: bytes_level::Routine) → List<Nat> {
-    shared(owned_plans::post_words_a(mid_r), λ pa =>
-    shared(pa.spelled(), λ spa => oc_pack(spa, oc_hoist_chain(4, pa))))
+fn oc_pack_post(ins, prs, mds: List<Nat>, mid_r: bytes_level::Routine, sts_opt: Option<List<Nat>>, tail: OcReplayPack) → OcReplayPack {
+    shared(owned_plans::post_branchless(mid_r), λ p1 =>
+    shared(p1.spelled(), λ sp1 =>
+    shared(owned_plans::post_prune(p1), λ p2 =>
+    shared(p2.spelled(), λ sp2 =>
+    shared(owned_plans::post_hoist_start(p2), λ p2s =>
+    shared(oc_hoist_chain(4, p2), λ pas =>
+    OcReplayPack(
+        oc_pack(ins, tail.inputs),
+        oc_pack(prs, tail.preps),
+        oc_pack(mds, tail.mids),
+        oc_pack(sp1, tail.post1s),
+        oc_pack(sp2, tail.post2s),
+        Cons(p2s, tail.post2_starts),
+        oc_pack(pas, tail.post_as),
+        match sts_opt { None => Cons(0, tail.steps), Some(sts) => oc_pack(sts, tail.steps) })))))))
+}
+
+fn oc_pack_no_mid(ins, prs: List<Nat>, tail: OcReplayPack) → OcReplayPack {
+    OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps))
 }
 
 fn oc_replay_pack_of(passes: List<bytes_level_agree::LoopPass>, patches: bytes_level_staged::StagedWordPasses(), rules: bytes_level_staged::StagedRules(),
     rs: List<bytes_level::Routine>, ps: List<bytes_level_replay::RoutinePlan>) → OcReplayPack {
     match rs {
-        Nil => OcReplayPack(Nil, Nil, Nil, Nil, Nil),
+        Nil => OcReplayPack(Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil),
         Cons(r, rrest) => match ps {
             Nil => {
                 let tail = oc_replay_pack_of(passes, patches, rules, rrest, Nil);
                 match owned_plans::stage_input(r, oc_merge(), oc_needs_stage_with(r, passes), passes := passes, patches := patches) {
-                    None => OcReplayPack(Cons(0, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                    None => OcReplayPack(Cons(0, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
                     Some(input) => shared(input.spelled(), λ ins => match oc_merge() {
-                        False => OcReplayPack(oc_pack(ins, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                        False => OcReplayPack(oc_pack(ins, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
                         True => shared(owned_plans::prep_words(input, True, patches := patches).spelled(), λ prs =>
-                            OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps))),
+                            oc_pack_no_mid(ins, prs, tail)),
                     }),
                 }
             },
             Cons(plan, prest) => {
                 let tail = oc_replay_pack_of(passes, patches, rules, rrest, prest);
                 match owned_plans::stage_input(r, oc_merge(), oc_needs_stage_with(r, passes), passes := passes, patches := patches) {
-                    None => OcReplayPack(Cons(0, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                    None => OcReplayPack(Cons(0, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
                     Some(input) => shared(input.spelled(), λ ins => match oc_merge() {
-                        False => OcReplayPack(oc_pack(ins, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                        False => OcReplayPack(oc_pack(ins, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
                         True => shared(owned_plans::prep_words(input, True, patches := patches), λ prep =>
                             shared(prep.spelled(), λ prs =>
-                            match oc_body_leaves(prep.body).leb(45) && !oc_has_big_loop(prep.body) {
+                            match oc_body_leaves(prep.body).leb(45) && (!oc_has_big_loop(prep.body) && !oc_body_has_big_leaf(prep.body)) {
                                 True => match bytes_level_replay::replay_routine(rules, prep, plan) {
-                                    None => OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                                    None => oc_pack_no_mid(ins, prs, tail),
                                     Some(mid) => shared(mid.spelled(), λ mds =>
-                                        OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), oc_pack(mds, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps))),
+                                        oc_pack_post(ins, prs, mds, mid, None, tail)),
                                 },
                                 False => match plan.live.covers(bytes_level_agree::word_views(prep.results)) {
-                                    False => OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                                    False => oc_pack_no_mid(ins, prs, tail),
                                     True => match oc_replay_tree_res(False, rules, plan.live, bytes_level_replay::Known::none(), prep.body, plan.leaves) {
-                                        None => OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), Cons(0, tail.mids), Cons(0, tail.post_as), Cons(0, tail.steps)),
+                                        None => oc_pack_no_mid(ins, prs, tail),
                                         Some(res) =>
                                             shared(bytes_level::Routine(prep.parameters, res.out.body, prep.results), λ mid_r =>
                                             shared(mid_r.spelled(), λ mds =>
-                                            shared(oc_post_chain(mid_r), λ pas =>
                                             match res.tree {
-                                                Nil => OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), oc_pack(mds, tail.mids), oc_pack(pas, tail.post_as), Cons(0, tail.steps)),
-                                                Cons(h, t) => shared(Cons(plan.leaves.len(), Cons(h, t)), λ sts =>
-                                                    OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), oc_pack(mds, tail.mids), oc_pack(pas, tail.post_as), oc_pack(sts, tail.steps))),
-                                            }))),
+                                                Nil => oc_pack_post(ins, prs, mds, mid_r, None, tail),
+                                                Cons(h, t) => oc_pack_post(ins, prs, mds, mid_r, Some(Cons(plan.leaves.len(), Cons(h, t))), tail),
+                                            })),
                                     },
                                 },
                             })),
@@ -1725,7 +1821,7 @@ fn oc_replay_pack_of(passes: List<bytes_level_agree::LoopPass>, patches: bytes_l
 
 fn oc_replay_pack(placed: Option<bytes_level::Program>, plans: List<bytes_level_replay::RoutinePlan>) → OcReplayPack {
     match placed {
-        None => OcReplayPack(Nil, Nil, Nil, Nil, Nil),
+        None => OcReplayPack(Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil),
         Some(p) => oc_replay_pack_of(bytes_level_staged::staged_loop_passes(), bytes_level_staged::staged_word_passes(), owned_plans::owned_rules(), p.routines, plans),
     }
 }
@@ -1983,7 +2079,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
                                     oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
                     };
                     shared(oc_replay_pack(placed, plans), λ rp =>
-                    oc_pack(routines, oc_pack(rp.inputs, oc_pack(rp.preps, oc_pack(rp.mids, oc_pack(rp.post_as, oc_pack(rp.steps, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail)))))))))))
+                    oc_pack(routines, oc_pack(rp.inputs, oc_pack(rp.preps, oc_pack(rp.mids, oc_pack(rp.post1s, oc_pack(rp.post2s, oc_pack(rp.post2_starts, oc_pack(rp.post_as, oc_pack(rp.steps, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail))))))))))))))
                 },
             };
             Cons(0, Cons(0, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
@@ -2316,9 +2412,36 @@ fn plans_literal(codes: &[u64]) -> Result<Vec<staged::RoutinePlanLit>, String> {
                 format!("Live::Only([{}])", views.join(", "))
             }
             2 => {
+                enum Vt { Empty, Node(Vec<u64>, Box<Vt>, Box<Vt>) }
+                fn put(t: &mut Vt, id: u64, w: u64) {
+                    if let Vt::Empty = t {
+                        *t = Vt::Node(Vec::new(), Box::new(Vt::Empty), Box::new(Vt::Empty));
+                    }
+                    let Vt::Node(widths, odd, even) = t else { unreachable!() };
+                    if id == 0 {
+                        widths.insert(0, w);
+                    } else {
+                        let k = id - 1;
+                        if k & 1 == 0 { put(odd, k >> 1, w); } else { put(even, k >> 1, w); }
+                    }
+                }
+                fn fmt_vt(t: &Vt) -> String {
+                    match t {
+                        Vt::Empty => "ViewTable::Empty".to_string(),
+                        Vt::Node(ws, odd, even) => format!(
+                            "ViewTable::Node([{}], {}, {})",
+                            ws.iter().map(u64::to_string).collect::<Vec<_>>().join(", "),
+                            fmt_vt(odd),
+                            fmt_vt(even),
+                        ),
+                    }
+                }
                 let n = next()?;
-                let views = (0..n).map(|_| Ok(format!("View({}, {})", next()?, next()?))).collect::<Result<Vec<_>, String>>()?;
-                format!("Live::indexed([{}])", views.join(", "))
+                let mut pairs = Vec::with_capacity(n as usize);
+                for _ in 0..n { pairs.push((next()?, next()?)); }
+                let mut vt = Vt::Empty;
+                for &(w, id) in pairs.iter().rev() { put(&mut vt, id, w); }
+                format!("Live::Table({})", fmt_vt(&vt))
             }
             _ => return Err(bad()),
         };
@@ -2354,6 +2477,23 @@ fn plans_literal(codes: &[u64]) -> Result<Vec<staged::RoutinePlanLit>, String> {
         first = next();
     }
     Ok(plans)
+}
+
+fn decode_pnames(codes: &[u64]) -> Option<Vec<String>> {
+    if codes.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    for &c in codes {
+        if c == 0 {
+            out.push(String::from_utf8(std::mem::take(&mut cur)).ok()?);
+        } else {
+            cur.push(u8::try_from(c).ok()?);
+        }
+    }
+    out.push(String::from_utf8(cur).ok()?);
+    Some(out)
 }
 
 fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
@@ -2399,6 +2539,11 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
     }
     if parameters.len() > image::MAX_WORDS {
         return Err(format!("the entry takes {} words: the bytes level passes at most eight", parameters.len()));
+    }
+    let mut_word_count = params.iter().filter(|p| p.mode == Mode::Write && matches!(p.layout, Layout::Word(_))).count();
+    let res_word_count: usize = result_layouts.iter().map(|r| r.kinds().len()).sum();
+    if res_word_count + mut_word_count != results.len() {
+        return Err(format!("the placed entry answers {} words, which are not its source's results and `&mut` words (a defect of `compile-owned` or of placement)", results.len()));
     }
     let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
     let program_len = program_len as usize;
@@ -2630,6 +2775,23 @@ mod tests {
         assert!(places_literal(&[6, 1]).is_err());
         assert!(places_literal(&[0, 16]).is_err());
         assert!(places_literal(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pnames_and_mut_word_abi_format_cleanly() {
+        let codes: Vec<u64> = b"rb_head\0rb_len\0rb_buf\0v".iter().map(|&b| u64::from(b)).collect();
+        assert_eq!(decode_pnames(&codes), Some(vec!["rb_head".into(), "rb_len".into(), "rb_buf".into(), "v".into()]));
+        assert_eq!(decode_pnames(&[]), None);
+        let params = vec![
+            Param { name: "rb_head".into(), layout: Layout::Word(8), mode: Mode::Write },
+            Param { name: "rb_buf".into(), layout: Layout::Seq(8), mode: Mode::Write },
+            Param { name: "v".into(), layout: Layout::Word(8), mode: Mode::Read },
+        ];
+        // Tags: rb_head (u64: 0,0), rb_buf (List<i64>: 1,0), v (i64: 1,0)
+        assert_eq!(
+            format_abi_line(&params, &[], &[0, 0, 1, 0, 1, 0]),
+            Some("(&mut u64, &mut [i64], i64)".to_string())
+        );
     }
 
     #[test]

@@ -4,9 +4,12 @@
 #   2. `kernels::ident_end` (live static Linux x86-64 ELF64, 89 B code + 36 B start)
 #   3. `fresh::echo_fresh` (allocating `Fresh` / bump-arena live static ELF64, 220 B code + 36 B start)
 #   4. `nested::sort_u64` (multi-routine System V `.s`, 3 routines, 235 B code + 36 B start)
-# live-run both ELF binaries, export all four concrete machine-code certificates
-# to `.k0`, and independently replay them in BOTH Rust `k0_check` and Lean 4
-# `k0_lean` (`diff = 0`, `--max-level 3`, 0 axioms, 0 skips, 0 rejections).
+#   5. `swar_table::key_tag` (64-bit large-immediate multiply `0x9e3779b97f4a7c15`, 22 B code + 36 B start)
+#   6. `crc::crc32` (IEEE 802.3 CRC-32 with 32-bit `0xEDB88320`/`0xFFFFFFFF` and stack array, 7 routines, 615 B code + 36 B start)
+# live-run both ELF binaries (plus link+run C reference tests for `key_tag.s`/`crc32.s` when `cc` is present),
+# export all six concrete machine-code certificates to `.k0`, and independently
+# replay them in BOTH Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`,
+# `--max-level 3`, 0 axioms, 0 skips, 0 rejections).
 # Run from any directory. Requires the Rust build toolchain and Lean 4 (lake).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -66,6 +69,39 @@ echo "LIVE ARENA ELF OK: echo_fresh echoed '$echo_out'" >&2
   --stack 16384 --asm "$out/sort_u64.s" \
   examples/owned-native/nested.hthr sort_u64
 
+# 5. 64-bit large-immediate System V `.s`: `examples/owned-native/swar_table.hthr::key_tag`
+"$bin/heather" native owned --no-daemon --kernel-workers "$RUST_JOBS" \
+  --limits dev,memory=16G,cpu=600 --cache --accept-stale-images \
+  --stack 16384 --asm "$out/key_tag.s" \
+  examples/owned-native/swar_table.hthr key_tag
+
+# 6. IEEE 802.3 CRC-32 System V `.s`: `examples/owned-native/crc.hthr::crc32`
+"$bin/heather" native owned --no-daemon --kernel-workers "$RUST_JOBS" \
+  --limits dev,memory=16G,cpu=600 --cache --accept-stale-images \
+  --stack 16384 --asm "$out/crc32.s" \
+  examples/owned-native/crc.hthr crc32
+
+if command -v cc >/dev/null 2>&1; then
+  cat > "$out/test_large.c" << 'EOF'
+#include <stdint.h>
+#include <stdio.h>
+extern uint32_t crc32(uint32_t crc, const uint8_t *s, uint64_t s_len);
+extern uint64_t key_tag(uint64_t x);
+int main(void) {
+    const uint8_t msg[9] = "123456789";
+    uint32_t got = crc32(0, msg, 9);
+    if (got != 0xcbf43926u) { fprintf(stderr, "crc32 mismatch: 0x%08x\n", got); return 1; }
+    uint64_t tag = key_tag(0x123456789abcdef0ULL);
+    uint64_t exp = (0x123456789abcdef0ULL * 0x9e3779b97f4a7c15ULL) >> 57;
+    if (tag != exp) { fprintf(stderr, "key_tag mismatch: %llu != %llu\n", (unsigned long long)tag, (unsigned long long)exp); return 2; }
+    return 0;
+}
+EOF
+  cc -O2 "$out/test_large.c" "$out/crc32.s" "$out/key_tag.s" -o "$out/test_large"
+  "$out/test_large"
+  echo "LIVE C LINK OK: crc32(\"123456789\")=0xcbf43926, key_tag exact match" >&2
+fi
+
 verify_cert() {
   local mod="$1" prefix="$2" cert_src="$3" cert_k0="$4" mid_root="${5:-code_bytes}"
   local roots=(
@@ -101,3 +137,5 @@ verify_cert memchr8_certificate dropin_memchr8 "$out/memchr8_certificate.hthr" "
 verify_cert ident_end_certificate kernels_ident_end "$out/ident_end_certificate.hthr" "$out/ident_end.k0" code_bytes
 verify_cert echo_fresh_certificate fresh_echo_fresh "$out/echo_fresh_certificate.hthr" "$out/echo_fresh.k0" lowered
 verify_cert sort_u64_certificate nested_sort_u64 "$out/sort_u64_certificate.hthr" "$out/sort_u64.k0" code_bytes
+verify_cert key_tag_certificate swar_table_key_tag "$out/key_tag_certificate.hthr" "$out/key_tag.k0" code_bytes
+verify_cert crc32_certificate crc_crc32 "$out/crc32_certificate.hthr" "$out/crc32.k0" code_bytes

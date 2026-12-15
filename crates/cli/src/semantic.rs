@@ -7025,41 +7025,27 @@ pub fn run_demand_replay(
     // fresh so review-only lints and meaning checks always run on targets,
     // while still replaying upstream dependencies from `DeclRecordCache`.
     let skip_target_records = plan.review || plan.meaning_check;
-    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !(skip_target_records && target_indices.contains(i)))
-        .filter_map(|(_, m)| dcache.load_module_records(&m.name, freshness))
-        .collect();
-    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
-        loaded_bundles.iter().collect();
     let all_specs: Vec<(&str, &str, LintProfile)> = modules
         .iter()
         .enumerate()
         .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
         .collect();
     elab.reset_value_metrics();
-    let res = if bundle_refs.is_empty() {
-        elab.elab_modules_on_demand(&all_specs, target_indices, None, true)
-    } else {
-        let mut prov =
-            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
-                bundle_refs,
-                &mut psi_index,
-            );
-        elab.elab_modules_on_demand(&all_specs, target_indices, Some(&mut prov), true)
-    };
+    let target_names: Vec<&str> = target_indices
+        .iter()
+        .map(|&i| all_specs[i].0)
+        .collect();
+    let mut provider = heather_cache::decl_cache::DemandDeclProvider::new(
+        &dcache,
+        freshness,
+        if skip_target_records { &target_names } else { &[] },
+        None,
+    );
+    let res = elab.elab_modules_on_demand(&all_specs, target_indices, Some(&mut provider), true);
     match res {
         Ok(outcome) => {
             elab.take_omega_reports();
-            let target_names: Vec<&str> = target_indices
-                .iter()
-                .map(|&i| modules[i].name.as_str())
-                .collect();
-            if !plan.review {
-                let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
-            }
-            let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
+            provider.publish(&outcome, elab, &target_names, (!plan.review).then_some(plan.exact_key));
             // Publish chained clean-module stamps for verified targets so
             // subsequent `--only` probes and downstream importers immediately
             // see them as verified clean without falling back to `.hmi`.
@@ -7196,36 +7182,21 @@ pub fn run_demand_only(
     plan: &DemandOnlyPlan,
 ) -> DemandCheckOutcome {
     let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
-    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
-    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
-        .iter()
-        .filter_map(|m| dcache.load_module_records(&m.name, freshness))
-        .collect();
-    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
-        loaded_bundles.iter().collect();
     let all_specs: Vec<(&str, &str, LintProfile)> = modules
         .iter()
         .enumerate()
         .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
         .collect();
     elab.reset_value_metrics();
-    let res = if bundle_refs.is_empty() {
-        elab.elab_items_on_demand(&all_specs, &plan.required_items, None, true)
-    } else {
-        let mut prov =
-            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
-                bundle_refs,
-                &mut psi_index,
-            )
-            .with_skip_names(only.clone());
-        elab.elab_items_on_demand(&all_specs, &plan.required_items, Some(&mut prov), true)
-    };
+    let mut provider = heather_cache::decl_cache::DemandDeclProvider::new(
+        &dcache, freshness, &[], Some(only),
+    );
+    let res = elab.elab_items_on_demand(&all_specs, &plan.required_items, Some(&mut provider), true);
     match res {
         Ok(outcome) => {
             elab.take_omega_reports();
-            // Merge into per-module DeclRecord stores (`replace_modules = &[]`)
-            // so records from other declarations in the same file stay cached.
-            let _ = dcache.save_module_records(&outcome, &[], elab, &mut psi_index);
+            // Merge partial checks so other declarations in the same file stay cached.
+            provider.publish(&outcome, elab, &[], None);
             DemandCheckOutcome::Ok {
                 warnings: outcome.warnings,
                 modules_replayed: 0,
@@ -7586,15 +7557,6 @@ pub fn run_cyclic_demand_replay(
     }
 
     let skip_target_records = plan.review || plan.meaning_check;
-    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = plan
-        .ordered_indices
-        .iter()
-        .enumerate()
-        .filter(|(ord, _)| !(skip_target_records && plan.ordered_targets.contains(ord)))
-        .filter_map(|(_, &orig)| dcache.load_module_records(&cyclic.graph.modules[orig].name, freshness))
-        .collect();
-    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
-        loaded_bundles.iter().collect();
     let all_specs: Vec<(&str, &str, LintProfile)> = plan
         .ordered_indices
         .iter()
@@ -7604,27 +7566,21 @@ pub fn run_cyclic_demand_replay(
         })
         .collect();
     elab.reset_value_metrics();
-    let res = if bundle_refs.is_empty() {
-        elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, None, true)
-    } else {
-        let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
-            bundle_refs,
-            &mut psi_index,
-        );
-        elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, Some(&mut prov), true)
-    };
+    let target_names: Vec<&str> = plan.ordered_targets
+        .iter()
+        .map(|&i| all_specs[i].0)
+        .collect();
+    let mut provider = heather_cache::decl_cache::DemandDeclProvider::new(
+        &dcache,
+        freshness,
+        if skip_target_records { &target_names } else { &[] },
+        None,
+    );
+    let res = elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, Some(&mut provider), true);
     match res {
         Ok(outcome) => {
             elab.take_omega_reports();
-            let target_names: Vec<&str> = plan
-                .ordered_targets
-                .iter()
-                .map(|&ord| cyclic.graph.modules[plan.ordered_indices[ord]].name.as_str())
-                .collect();
-            if !plan.review {
-                let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
-            }
-            let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
+            provider.publish(&outcome, elab, &target_names, (!plan.review).then_some(plan.exact_key));
             for (_, key) in &plan.target_scc_keys {
                 let iface =
                     heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(*key);

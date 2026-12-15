@@ -9,6 +9,8 @@
 // the reader writes: a digit made here is a long division, a step for each
 // bit of the number it is of, and a function's spelling is mostly numbers.
 // `spelled_text` is what the reader makes of one.
+import bitvec;
+import bitvec_resize;
 import function_ir;
 import function_ir_operation;
 import bool;
@@ -64,9 +66,37 @@ fn spell_of(name: String, ns: List<Nat>) → List<Nat> → List<Nat> { spell_cal
 
 fn Bool::spelled(self b: Bool) → List<Nat> → List<Nat> { spell_text(match b { True => "True", False => "False" }) }
 
+fn spell_byte(b: Nat) → List<Nat> → List<Nat> {
+    λ after => spell_text("BitVec::ofNat(", spell_number(b, spell_text(", n := 8)", after)))
+}
+
+fn spell_bytes_concat(bytes: List<Nat>) → List<Nat> → List<Nat> {
+    match bytes {
+        Nil => spell_byte(0),
+        Cons(b, rest) => match rest {
+            Nil => spell_byte(b),
+            Cons(_, _) => λ after => spell_byte(b, spell_text(".concat(", spell_bytes_concat(rest)(spell_text(")", after)))),
+        },
+    }
+}
+
+fn spell_word(word: BitVec(64)) → List<Nat> → List<Nat> {
+    spell_bytes_concat([
+        word.resize(8).toNat(),
+        word.shift_right(8).resize(8).toNat(),
+        word.shift_right(16).resize(8).toNat(),
+        word.shift_right(24).resize(8).toNat(),
+        word.shift_right(32).resize(8).toNat(),
+        word.shift_right(40).resize(8).toNat(),
+        word.shift_right(48).resize(8).toNat(),
+        word.shift_right(56).resize(8).toNat(),
+    ])
+}
+
 fn Node::spelled(self node: Node) → List<Nat> → List<Nat> {
     match node {
         Const(w, o, v) => spell_of("Const", [w, o, v]),
+        ConstWord(w, o, word) => spell_call("ConstWord", [spell_number(w), spell_number(o), spell_word(word)]),
         Move(w, o, a) => spell_of("Move", [w, o, a]),
         Add(w, o, a, b) => spell_of("Add", [w, o, a, b]),
         Sub(w, o, a, b) => spell_of("Sub", [w, o, a, b]),

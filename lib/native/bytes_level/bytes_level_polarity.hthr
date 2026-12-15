@@ -7,25 +7,116 @@ import list;
 import logic;
 import option;
 import bitvec;
-import bv_decide;
+import bitvec_resize;
 import bytes_level;
 import bytes_level_patch;
 import function_ir;
-import function_ir_eval;
 
-theorem keep_shift(d, e, x, y: u64):
-    (((d | (e | x)) & y.bxor(0xffffffffffffffff)) << 1).bxor(0xffffffffffffffff) =
-        (((y | ((d | e) | x).bxor(0xffffffffffffffff)) << 1) | 1) { by bv_decide() }
+theorem bool_xor_true(b: Bool): b.xor(True) = !b { match b { True => refl, False => refl } }
+theorem bool_not_not(b: Bool): !(!b) = b { match b { True => refl, False => refl } }
+theorem bool_not_and(a, b: Bool): !(a && b) = (!a || !b) { match a { True => match b { True => refl, False => refl }, False => match b { True => refl, False => refl } } }
+theorem bool_not_or(a, b: Bool): !(a || b) = (!a && !b) { match a { True => match b { True => refl, False => refl }, False => match b { True => refl, False => refl } } }
+theorem bool_or_comm(a, b: Bool): (a || b) = (b || a) { match a { True => match b { True => refl, False => refl }, False => match b { True => refl, False => refl } } }
+theorem bool_or_assoc(a, b, c: Bool): (a || (b || c)) = ((a || b) || c) { match a { True => refl, False => refl } }
+theorem bool_or_false(a: Bool): (a || False) = a { match a { True => refl, False => refl } }
+
+theorem bxor_all_ones(n: Nat): (x: BitVec(n)) → x.bxor(BitVec::all_ones()) = x.complement() {
+    match n {
+        Zero => λ _ => refl,
+        Succ(k, ih) => λ x => BitVec::cons_bit_cong(k, bool_xor_true(x.head_bit()), ih(x.tail_bits())),
+    }
+}
+
+theorem comp_invol(n: Nat): (x: BitVec(n)) → x.complement().complement() = x {
+    match n {
+        Zero => λ x => BitVec::ofNat_toNat(0, x),
+        Succ(k, ih) => λ x => trans(BitVec::cons_bit_cong(k, bool_not_not(x.head_bit()), ih(x.tail_bits())), BitVec::cons_head_tail(k, x)),
+    }
+}
+
+theorem comp_band(n: Nat): (x, y: BitVec(n)) → (x & y).complement() = x.complement() | y.complement() {
+    match n {
+        Zero => λ _ _ => refl,
+        Succ(k, ih) => λ x y => BitVec::cons_bit_cong(k, bool_not_and(x.head_bit(), y.head_bit()), ih(x.tail_bits(), y.tail_bits())),
+    }
+}
+
+theorem comp_bor(n: Nat): (x, y: BitVec(n)) → (x | y).complement() = x.complement() & y.complement() {
+    match n {
+        Zero => λ _ _ => refl,
+        Succ(k, ih) => λ x y => BitVec::cons_bit_cong(k, bool_not_or(x.head_bit(), y.head_bit()), ih(x.tail_bits(), y.tail_bits())),
+    }
+}
+
+theorem bor_comm_bv(n: Nat): (x, y: BitVec(n)) → (x | y) = (y | x) {
+    match n {
+        Zero => λ _ _ => refl,
+        Succ(k, ih) => λ x y => BitVec::cons_bit_cong(k, bool_or_comm(x.head_bit(), y.head_bit()), ih(x.tail_bits(), y.tail_bits())),
+    }
+}
+
+theorem bor_assoc_bv(n: Nat): (a, b, c: BitVec(n)) → (a | (b | c)) = ((a | b) | c) {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(k, ih) => λ a b c => BitVec::cons_bit_cong(k, bool_or_assoc(a.head_bit(), b.head_bit(), c.head_bit()), ih(a.tail_bits(), b.tail_bits(), c.tail_bits())),
+    }
+}
+
+theorem bor_ofNat_zero(n: Nat): (x: BitVec(n)) → (x | BitVec::ofNat(0)) = x {
+    match n {
+        Zero => λ x => BitVec::ofNat_toNat(0, x),
+        Succ(k, ih) => λ x => trans(BitVec::cons_bit_cong(k, bool_or_false(x.head_bit()), ih(x.tail_bits())), BitVec::cons_head_tail(k, x)),
+    }
+}
+
+theorem init_comp(n: Nat): (x: BitVec(n + 1)) → x.init().complement() = x.complement().init() {
+    match n {
+        Zero => λ _ => refl,
+        Succ(k, ih) => λ x => BitVec::cons_bit_cong(k, refl, ih(x.tail_bits())),
+    }
+}
+
+theorem shift_left_1_comp(n: Nat, x: BitVec(n + 1)):
+    (x << 1).complement() = ((x.complement() << 1) | BitVec::ofNat(1)) {
+    let lhs: ((x << 1).complement() = x.init().complement().cons_bit(True)) = refl;
+    let rhs: (((x.complement() << 1) | BitVec::ofNat(1)) = (x.complement().init() | BitVec::ofNat(0)).cons_bit(True)) = refl;
+    trans(lhs, trans(BitVec::cons_bit_cong(n, refl, trans(init_comp(n, x), sym(bor_ofNat_zero(n, x.complement().init())))), sym(rhs)))
+}
+
+fn all_ones64() → u64 { BitVec::all_ones() }
 
 theorem use_keep(v, k: u64):
-    (v.bxor(0xffffffffffffffff) & k) = (v | k.bxor(0xffffffffffffffff)).bxor(0xffffffffffffffff) { by bv_decide() }
+    (v.bxor(all_ones64()) & k) = (v | k.bxor(all_ones64())).bxor(all_ones64()) {
+    let e1: (v.bxor(all_ones64()) & k = v.complement() & k) = cong_fn(λ (w: u64) => w & k, bxor_all_ones(64, v));
+    let e2: ((v | k.bxor(all_ones64())).bxor(all_ones64()) = (v | k.complement()).complement()) =
+        trans(bxor_all_ones(64, v | k.bxor(all_ones64())), cong_fn(λ (w: u64) => (v | w).complement(), bxor_all_ones(64, k)));
+    let e3: ((v | k.complement()).complement() = v.complement() & k) =
+        trans(comp_bor(64, v, k.complement()), cong_fn(λ (w: u64) => v.complement() & w, comp_invol(64, k)));
+    trans(e1, trans(sym(e3), sym(e2)))
+}
 
 // The short form has no shared OR or intervening work. Given
 // ph = ((y | ~t) << 1) | 1, replace ~(v | ph) by ~v & keep.
 // Defer ~keep until the use of the positive mask. It may be dead.
 theorem keep_base(t, y: u64):
-    ((t & y.bxor(0xffffffffffffffff)) << 1).bxor(0xffffffffffffffff) =
-        (((y | t.bxor(0xffffffffffffffff)) << 1) | 1) { by bv_decide() }
+    ((t & y.bxor(all_ones64())) << 1).bxor(all_ones64()) =
+        (((y | t.bxor(all_ones64())) << 1) | 1) {
+    let inner_eq: ((t & y.bxor(all_ones64())).complement() = y | t.bxor(all_ones64())) =
+        trans(cong_fn(λ (w: u64) => (t & w).complement(), bxor_all_ones(64, y)),
+            trans(comp_band(64, t, y.complement()),
+                trans(cong_fn(λ (w: u64) => t.complement() | w, comp_invol(64, y)),
+                    trans(bor_comm_bv(64, t.complement(), y), cong_fn(λ (w: u64) => y | w, sym(bxor_all_ones(64, t)))))));
+    trans(bxor_all_ones(64, (t & y.bxor(all_ones64())) << 1),
+        trans(shift_left_1_comp(63, t & y.bxor(all_ones64())),
+            cong_fn(λ (w: u64) => (w << 1) | 1, inner_eq)))
+}
+
+theorem keep_shift(d, e, x, y: u64):
+    (((d | (e | x)) & y.bxor(all_ones64())) << 1).bxor(all_ones64()) =
+        (((y | ((d | e) | x).bxor(all_ones64())) << 1) | 1) {
+    trans(keep_base(d | (e | x), y),
+        cong_fn(λ (w: u64) => ((y | w.bxor(all_ones64())) << 1) | 1, bor_assoc_bv(64, d, e, x)))
+}
 
 record MaskUse {
     t: Nat,
@@ -43,19 +134,19 @@ record MaskUse {
 }
 
 fn MaskUse::old(self p: MaskUse) → List<Node> {
-    [Const(64, p.ones, 0xffffffffffffffff),
+    [ConstWord(64, p.ones, all_ones64()),
      BitXor(64, p.inverse, p.t, p.ones),
      BitOr(64, p.joined, p.y, p.inverse),
      ShiftLeft(64, p.shifted, p.joined, 1),
      Const(64, p.low, 1),
      BitOr(64, p.plus, p.shifted, p.low),
      BitOr(64, p.union_id, p.v, p.plus),
-     Const(64, p.full, 0xffffffffffffffff),
+     ConstWord(64, p.full, all_ones64()),
      BitXor(64, p.result, p.union_id, p.full)]
 }
 
 fn MaskUse::new(self p: MaskUse) → List<Node> {
-    [Const(64, p.ones, 0xffffffffffffffff),
+    [ConstWord(64, p.ones, all_ones64()),
      BitXor(64, p.inverse, p.y, p.ones),
      BitAnd(64, p.joined, p.t, p.inverse),
      ShiftLeft(64, p.shifted, p.joined, 1),
@@ -67,8 +158,11 @@ fn MaskUse::new(self p: MaskUse) → List<Node> {
 theorem MaskUse::same(self p: MaskUse, a, b: Valuation(), old: NodesHold(a, p.old()), new: NodesHold(b, p.new()),
     inputs: SameWords([p.t, p.y, p.v], a, b)): SameWords([p.plus, p.result], a, b) {
     let ⟨t, y, v, _⟩ = inputs;
-    let ⟨ones, inv, joined, shifted, low, plus, union_eq, full, result, _⟩ = old;
-    let ⟨ones2, inv2, joined2, keep, other, result2, plus2, _⟩ = new;
+    let ⟨ones0, inv, joined, shifted, low, plus, union_eq, full0, result, _⟩ = old;
+    let ⟨ones20, inv2, joined2, keep, other, result2, plus2, _⟩ = new;
+    let ones: (a(64, p.ones) = all_ones64()) = trans(ones0, BitVec::resize_self(64, all_ones64()));
+    let full: (a(64, p.full) = all_ones64()) = trans(full0, BitVec::resize_self(64, all_ones64()));
+    let ones2: (b(64, p.ones) = all_ones64()) = trans(ones20, BitVec::resize_self(64, all_ones64()));
     let pos: (b(64, p.plus) = a(64, p.plus)) = {
         rewrite plus2, keep, joined2, inv2, ones2, t, y, plus, shifted, joined, inv, ones, low;
         keep_base(a(64, p.t), a(64, p.y))
@@ -112,7 +206,7 @@ record Polarity {
 fn Polarity::old(self p: Polarity) → List<Node> {
     [BitOr(64, p.pair, p.d, p.e),
      BitOr(64, p.mask, p.pair, p.x),
-     Const(64, p.ones, 0xffffffffffffffff),
+     ConstWord(64, p.ones, all_ones64()),
      BitXor(64, p.inverse, p.mask, p.ones),
      BitOr(64, p.joined, p.y, p.inverse),
      ShiftLeft(64, p.shifted, p.joined, 1),
@@ -121,7 +215,7 @@ fn Polarity::old(self p: Polarity) → List<Node> {
      BitAnd(64, p.both, p.x, p.pair),
      ShiftLeft(64, p.minus, p.both, 1),
      BitOr(64, p.union_id, p.v, p.plus),
-     Const(64, p.full, 0xffffffffffffffff),
+     ConstWord(64, p.full, all_ones64()),
      BitXor(64, p.result, p.union_id, p.full),
      BitOr(64, p.out, p.minus, p.result)]
 }
@@ -130,7 +224,7 @@ fn Polarity::new(self p: Polarity) → List<Node> {
     [BitOr(64, p.pair, p.d, p.e),
      BitOr(64, p.mask, p.e, p.x),
      BitOr(64, p.ones, p.d, p.mask),
-     Const(64, p.inverse, 0xffffffffffffffff),
+     ConstWord(64, p.inverse, all_ones64()),
      BitXor(64, p.joined, p.y, p.inverse),
      BitAnd(64, p.shifted, p.ones, p.joined),
      ShiftLeft(64, p.low, p.shifted, 1),
@@ -146,8 +240,11 @@ theorem Polarity::same(self p: Polarity, a, b: Valuation(), old: NodesHold(a, p.
     inputs: SameWords([p.d, p.e, p.x, p.y, p.v], a, b)):
     SameWords([p.plus, p.minus, p.result, p.out], a, b) {
     let ⟨d, e, x, y, v, _⟩ = inputs;
-    let ⟨pair, mask, ones, inv, joined, shifted, low, plus, both, minus, union_eq, full, result, end1, _⟩ = old;
-    let ⟨pair2, mask2, combined, ones2, inv2, joined2, keep, both2, minus2, other, result2, end2, plus2, _⟩ = new;
+    let ⟨pair, mask, ones0, inv, joined, shifted, low, plus, both, minus, union_eq, full0, result, end1, _⟩ = old;
+    let ⟨pair2, mask2, combined, ones20, inv2, joined2, keep, both2, minus2, other, result2, end2, plus2, _⟩ = new;
+    let ones: (a(64, p.ones) = all_ones64()) = trans(ones0, BitVec::resize_self(64, all_ones64()));
+    let full: (a(64, p.full) = all_ones64()) = trans(full0, BitVec::resize_self(64, all_ones64()));
+    let ones2: (b(64, p.inverse) = all_ones64()) = trans(ones20, BitVec::resize_self(64, all_ones64()));
     let pos: (b(64, p.plus) = a(64, p.plus)) = {
         rewrite plus2, keep, joined2, combined, mask2, inv2, ones2, d, e, x, y, plus, shifted, joined, inv, ones, mask, pair, low;
         keep_shift(a(64, p.d), a(64, p.e), a(64, p.x), a(64, p.y))
@@ -201,9 +298,13 @@ fn filled_mask(inv: WordHit) → Option<FilledMask> {
 
 record InvertedUnion { union_id: Nat, v: Nat, full: Nat, result: WordHit }
 
+fn WordCursor::all_ones_lit(self c: WordCursor) → Option<WordHit> {
+    c.seek(λ n => match n { ConstWord(w, _, v) => capture_if(w.same(64) && v.eq_bit(all_ones64())), _ => None })
+}
+
 fn WordCursor::inverted_union(self c: WordCursor, plus: Nat) → Option<InvertedUnion> {
     c.with_right(plus).and_then(λ u =>
-    u.next.literal(0xffffffffffffffff).and_then(λ full =>
+    u.next.all_ones_lit().and_then(λ full =>
     full.next.invert(u.id, full.id).map(λ result => InvertedUnion(u.id, u.arg, full.id, result))))
 }
 
@@ -225,7 +326,7 @@ fn WordCursor::overlap(self c: WordCursor, x, pair: Nat) → Option<Overlap> {
 
 fn shared_mask(c: WordCursor, pair, d, e: Nat) → Option<WordPatch> {
     c.seek(λ n => match n { BitOr(_, _, a, x) => capture_if(a.same(pair), arg := x), _ => None }).and_then(λ mask =>
-    mask.next.literal(0xffffffffffffffff).and_then(λ ones =>
+    mask.next.all_ones_lit().and_then(λ ones =>
     ones.next.invert(mask.id, ones.id).and_then(λ inv =>
     filled_mask(inv).and_then(λ m =>
     m.plus.next.overlap(mask.arg, pair).and_then(λ o =>
@@ -239,7 +340,7 @@ fn shared_mask(c: WordCursor, pair, d, e: Nat) → Option<WordPatch> {
 fn choose_polarity(xs: List<Instr>) → Option<WordPatch> {
     match xs {
         Cons(Compute(BitOr(_, pair, d, e)), rest) => shared_mask(WordCursor(rest, word_skip_budget), pair, d, e),
-        Cons(Compute(Const(_, ones, v)), rest) => match v.same(0xffffffffffffffff) {
+        Cons(Compute(ConstWord(w, ones, v)), rest) => match w.same(64) && v.eq_bit(all_ones64()) {
             True => short_mask(WordCursor(rest, word_skip_budget), ones),
             False => None,
         },

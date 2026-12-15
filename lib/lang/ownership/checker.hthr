@@ -342,6 +342,7 @@ fn Stmt::code_ok(self st: Stmt, tys: Nat â†’ Type, strs: Strs(tys), sigs: Nat â†
         Call(g, xs, n) => Shape::same_list(s.codes(xs), sigs(g).param_codes()) && n.same(sigs(g).ret_codes().len()),
         Death(_) => True,
         Sys(op) => op.code_ok(tys, strs, s),
+        WordLit(_, _) => True,
     }
 }
 
@@ -781,6 +782,7 @@ fn Stmt::verdict(self st: Stmt, tys: Nat â†’ Type, strs: Strs(tys), sigs: Nat â†
         Call(g, xs, _) => s.call(tys, strs, sigs, prim, mo, g, xs),
         Death(p) => s.death(p),
         Sys(op) => op.verdict(tys, strs, s).map(Î» rs => Next(s.push(CVar(SWord(WBits(64)), KPlain)), rs)),
+        WordLit(w, _) => Some(Next(s.push(CVar(SWord(w), KPlain)), Nil)),
     }
 }
 

@@ -75,6 +75,7 @@ fn swap_two(left, right, a, b: Nat) → Step { match left.same(a) && right.same(
 fn Node::read_through(self node: Node, copies: Copies) → Step {
     match node {
         Const(_, _, _) => Keep,
+        ConstWord(_, _, _) => Keep,
         Move(w, _, s) => swap_one(s, copies.read(w, s)),
         Add(w, _, l, r) => swap_two(l, r, copies.read(w, l), copies.read(w, r)),
         Sub(w, _, l, r) => swap_two(l, r, copies.read(w, l), copies.read(w, r)),

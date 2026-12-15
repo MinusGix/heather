@@ -109,6 +109,9 @@ inductive Node {
     // An operation of two words named by its row
     // (`function_ir_operation`): `op.meaning(left, right, needs)` at `width`, stated where `op.Requires(left, right)` holds (`Operation::Gives`).
     Apply(op: Operation, width: Nat, output: Nat, left: Nat, right: Nat),
+    // A constant bit-vector word (for large >= 2^15 immediates so K0 replay
+    // never reduces `BitVec::ofNat` on a large unary `Nat`).
+    ConstWord(width: Nat, output: Nat, word: BitVec(64)),
 }
 
 // A node as numbers: its tag, then its fields in order (a table read's
@@ -139,6 +142,7 @@ fn Node::spelled_node(self node: Node) → List<Nat> {
         ByteSwap(width, output, source) => [20, width, output, source],
         RotateRight(width, output, value, amount) => [21, width, output, value, amount],
         Apply(op, width, output, left, right) => [22, op.code(), width, output, left, right],
+        ConstWord(width, output, word) => [23, width, output, word.toNat()],
     }
 }
 
@@ -173,6 +177,7 @@ fn node_output(node: Node) → Port {
         ByteSwap(width, output, _) => Port(output, width),
         RotateRight(width, output, _, _) => Port(output, width),
         Apply(_, width, output, _, _) => Port(output, width),
+        ConstWord(width, output, _) => Port(output, width),
     }
 }
 
@@ -448,6 +453,7 @@ fn NodeIndexedIn(directory: PortDirectory, index: Nat, node: Node) → Type {
             UnaryImmediateNodeIndexed(directory, index, width, output, value),
         Apply(_, width, output, left, right) =>
             BinaryNodeIndexed(directory, index, width, output, left, right),
+        ConstWord(width, output, _) => ProducedAt(directory, index, output, width),
     }
 }
 
@@ -902,6 +908,8 @@ fn NodeHolds(values: Valuation(), node: Node, buffers: Buffers() := Nil) → Typ
             values(width, output) = values(width, value).rotr(amount),
         Apply(op, width, output, left, right) =>
             op.Gives(width, values(width, left), values(width, right), values(width, output)),
+        ConstWord(width, output, word) =>
+            values(width, output) = word.resize(width),
     }
 }
 

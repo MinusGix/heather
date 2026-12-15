@@ -539,6 +539,7 @@ theorem Node::step_pure(self node: Node, values: Valuation(), buffers: Buffers()
     node.step(values, buffers := buffers) = node.step(values) {
     match node as λ n => n.pure().IsTrue() → n.step(values, buffers := buffers) = n.step(values) {
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Move(_, _, _) => λ _ => refl,
         Add(_, _, _, _) => λ _ => refl,
         Sub(_, _, _, _) => λ _ => refl,

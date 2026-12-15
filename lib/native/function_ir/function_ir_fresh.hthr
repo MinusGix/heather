@@ -188,6 +188,7 @@ theorem Node::holds_agree(self node: Node, values, other: Valuation(), buffers: 
     (match node as λ n => ((id: Nat) → Mem(id, n.mentions()) → (w: Nat) → other(w, id) = values(w, id)) →
         NodeHolds(values, n, buffers := buffers) → NodeHolds(other, n, buffers := buffers) {
         Const(width, output, _) => λ agree h => trans(agree(output, Inl(refl), width), h),
+        ConstWord(width, output, _) => λ agree h => trans(agree(output, Inl(refl), width), h),
         Move(width, output, source) => λ agree h => trans(agree(output, Inl(refl), width), trans(h, sym(agree(source, Inr(Inl(refl)), width)))),
         Add(width, output, left, right) => λ agree h => trans(agree(output, Inl(refl), width), trans(h,
             sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.add(y), agree(left, Inr(Inl(refl)), width), agree(right, Inr(Inr(Inl(refl))), width))))),
@@ -238,6 +239,7 @@ theorem Node::runs_agree(self node: Node, values, other: Valuation(), before, af
     (match node as λ n => ((id: Nat) → Mem(id, n.mentions()) → (w: Nat) → other(w, id) = values(w, id)) →
         n.Runs(values, before, after) → n.Runs(other, before, after) {
         Const(width, output, value) => λ agree ran => ⟨Const(width, output, value).holds_agree(values, other, before, agree, ran.left), ran.right⟩,
+        ConstWord(width, output, word) => λ agree ran => ⟨ConstWord(width, output, word).holds_agree(values, other, before, agree, ran.left), ran.right⟩,
         Move(width, output, source) => λ agree ran => ⟨Move(width, output, source).holds_agree(values, other, before, agree, ran.left), ran.right⟩,
         Add(width, output, left, right) => λ agree ran => ⟨Add(width, output, left, right).holds_agree(values, other, before, agree, ran.left), ran.right⟩,
         Sub(width, output, left, right) => λ agree ran => ⟨Sub(width, output, left, right).holds_agree(values, other, before, agree, ran.left), ran.right⟩,

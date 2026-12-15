@@ -985,6 +985,7 @@ fn step_stmt(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, my_rk: R
         },
         Death(_) => Some(ae),
         Sys(_) => None,
+        WordLit(w, _) => Some(aenv_push(ae, SWord(w), None)),
     }
 }
 
@@ -1190,6 +1191,7 @@ fn infer_loop_rk_go(ae: AEnv, tier: Nat, b: Body) → Option<RankKind> {
                 };
                 infer_loop_rk_go(aenv_push(ae, SWord(w), tag), tier, rest)
             },
+            WordLit(w, _) => infer_loop_rk_go(aenv_push(ae, SWord(w), None), tier, rest),
             _ => None,
         },
         Join(t, _, _, _) => match t {
@@ -3140,6 +3142,9 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
         },
         Death(_) => λ h => j(Option::some_inj(ae, ae2, h), λ a0 _ => EnvOk(ds, a0, e, orig, uo), ok),
         Sys(_) => λ no => absurd(no),
+        WordLit(wd, word) => λ h =>
+            j(Option::some_inj(aenv_push(ae, SWord(wd), None), ae2, h), λ a0 _ => EnvOk(ds, a0, Env::push(tys, e, Dyn(SWord(wd), Width::of_word(wd, word))), orig, uo),
+                aenv_push_ok(ds, ae, e, orig, uo, ok, Dyn(SWord(wd), Width::of_word(wd, word)), SWord(wd), None, refl, sc_zero_small(), trivial)),
     }(hs)
 }
 
@@ -4036,7 +4041,7 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
         },
         Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
         Len(_, _) => λ _ => refl, Cast(_, _) => λ _ => refl, Table(_, _, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl,
-        Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
+        Death(_) => λ _ => refl, Sys(_) => λ _ => refl, WordLit(_, _) => λ _ => refl,
     }(hs)
 }
 
@@ -4311,7 +4316,7 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                             Call(_, _, _) => λ hc => hc,
                             Op(_, _, _) => λ _ => trivial, Lit(_, _) => λ _ => trivial, Read(_) => λ _ => trivial, Write(_, _) => λ _ => trivial,
                             Back(_, _) => λ _ => trivial, Len(_, _) => λ _ => trivial, Cast(_, _) => λ _ => trivial, Table(_, _, _) => λ _ => trivial, View(_, _) => λ _ => trivial,
-                            Take(_) => λ _ => trivial, Fresh(_, _, _) => λ _ => trivial, Death(_) => λ _ => trivial, Sys(_) => λ _ => trivial,
+                            Take(_) => λ _ => trivial, Fresh(_, _, _) => λ _ => trivial, Death(_) => λ _ => trivial, Sys(_) => λ _ => trivial, WordLit(_, _) => λ _ => trivial,
                         }(sc_l(hw));
                     check_residuals_sound(ds, fs, ranks, me, w, Pr, need, orig, hsm_orig, hpre, ae, e, ok, ct, hct, here, sc_l(h1),
                         dr.Holds(tys, cx, rest, e2, after),

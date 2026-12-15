@@ -254,6 +254,24 @@ fn module_slice_sccs(modules: &[(&str, &str)]) -> (Vec<Vec<usize>>, Vec<bool>, V
         edges.push(deps);
     }
 
+    // Mirror the loader before partitioning into acyclic and cyclic work.
+    // Otherwise an apparently independent client runs before a cyclic
+    // common prelude and loses its qualified-only dependencies.
+    if let Some(&common) = by_name.get(heather_elab::COMMON_MODULE) {
+        let mut inside = vec![false; modules.len()];
+        let mut todo = vec![common];
+        while let Some(i) = todo.pop() {
+            if !inside[i] {
+                inside[i] = true;
+                todo.extend_from_slice(&edges[i]);
+            }
+        }
+        for (i, deps) in edges.iter_mut().enumerate() {
+            if !inside[i] && !deps.contains(&common) {
+                deps.insert(0, common);
+            }
+        }
+    }
     let name_refs: Vec<&str> = canon_names.iter().map(String::as_str).collect();
     let sccs = heather_cli::loader::tarjan_sccs(modules.len(), &edges, &name_refs);
     let mut is_acyclic = vec![false; modules.len()];

@@ -17,6 +17,7 @@ import bool;
 import nat;
 import option;
 import list;
+import bitvec;
 import char;
 import string;
 import atom;
@@ -165,6 +166,7 @@ fn CSt::binds(self s: CSt, tys: Nat → Type, strs: Strs(tys), ns: Names, ls: Li
             SWrite(fd, buf, n) => "io::write(" ++ vars_str(s, ls, [fd, buf, n]) ++ ")",
             SExit(status) => "io::exit(" ++ s.label(ls, status) ++ ")",
         }],
+        WordLit(_, word) => [nat_str(word.toNat())],
     }
 }
 
@@ -374,6 +376,7 @@ fn CSt::stmt_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             SWrite(fd, buf, n) => s.reads_cause(tys, strs, [fd, buf, n]),
             SExit(status) => s.reads_cause(tys, strs, [status]),
         },
+        WordLit(_, _) => COther,
     }
 }
 

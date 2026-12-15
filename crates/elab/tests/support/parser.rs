@@ -1,10 +1,8 @@
 //! Dependency-ordered parser modules, shared by library and calculator checks.
 use heather_elab::Elaborator;
 
-/// The standard-library prefix the parser library is checked over, in
-/// dependency order. Its first thirteen modules are the omega prefix
-/// (`semantic_omega_warmup`); the rest are grind's closure, which
-/// `parser::diagnostics::commit_chain` is proved by.
+/// The standard-library prefix of the parser and calculator fixtures.
+// lib-closure: grind result
 pub const STD: &[(&str, &str)] = &[
     ("logic", include_str!("../../../../lib/std/core/logic.hthr")),
     ("bool", include_str!("../../../../lib/std/core/bool.hthr")),
@@ -18,14 +16,16 @@ pub const STD: &[(&str, &str)] = &[
     ("algebra", include_str!("../../../../lib/std/algebra/algebra.hthr")),
     ("morphism", include_str!("../../../../lib/std/algebra/morphism.hthr")),
     ("int", include_str!("../../../../lib/std/num/int.hthr")),
-    ("omega", include_str!("../../../../lib/std/tactic/omega.hthr")),
-    ("result", include_str!("../../../../lib/std/core/result.hthr")),
-    ("order", include_str!("../../../../lib/std/algebra/order.hthr")),
     ("semiring", include_str!("../../../../lib/std/algebra/semiring.hthr")),
+    ("omega", include_str!("../../../../lib/std/tactic/omega.hthr")),
+    ("order", include_str!("../../../../lib/std/algebra/order.hthr")),
     ("char", include_str!("../../../../lib/std/text/char.hthr")),
     ("string", include_str!("../../../../lib/std/text/string.hthr")),
     ("mono_laws", include_str!("../../../../lib/std/tactic/mono_laws.hthr")),
+    ("ring", include_str!("../../../../lib/std/tactic/ring.hthr")),
+    ("linarith", include_str!("../../../../lib/std/tactic/linarith.hthr")),
     ("ordered_field", include_str!("../../../../lib/std/algebra/ordered_field.hthr")),
+    ("common", include_str!("../../../../lib/std/core/common.hthr")),
     ("tactic", include_str!("../../../../lib/std/tactic/tactic.hthr")),
     ("solver_laws", include_str!("../../../../lib/std/tactic/solver_laws.hthr")),
     ("reflect_kit", include_str!("../../../../lib/std/tactic/reflect_kit.hthr")),
@@ -47,6 +47,7 @@ pub const STD: &[(&str, &str)] = &[
     ("hgrind_ematch", include_str!("../../../../lib/std/tactic/hgrind_ematch.hthr")),
     ("hgrind_split", include_str!("../../../../lib/std/tactic/hgrind_split.hthr")),
     ("grind", include_str!("../../../../lib/std/tactic/grind.hthr")),
+    ("result", include_str!("../../../../lib/std/core/result.hthr")),
 ];
 
 /// The checked showcase modules, the manifest's `suite` tier

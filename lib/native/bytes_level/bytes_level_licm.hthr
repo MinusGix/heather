@@ -73,6 +73,7 @@ inductive HoistBinOp {
 
 inductive HoistExpr {
     HConst(value: Nat),
+    HConstWord(word: BitVec(64)),
     HParam(slot: Nat),
     HResize(from: Nat, slot: Nat),
     HSignResize(from: Nat, slot: Nat),
@@ -150,6 +151,7 @@ theorem HoistBinOp::same_sound(self a: HoistBinOp, b: HoistBinOp, h: a.same(b) =
 fn HoistExpr::same(self a: HoistExpr, b: HoistExpr) → Bool {
     match a {
         HConst(v1) => match b { HConst(v2) => v1.same(v2), _ => False },
+        HConstWord(w1) => match b { HConstWord(w2) => w1.eq_bit(w2), _ => False },
         HParam(s1) => match b { HParam(s2) => s1.same(s2), _ => False },
         HResize(f1, s1) => match b { HResize(f2, s2) => f1.same(f2) && s1.same(s2), _ => False },
         HSignResize(f1, s1) => match b { HSignResize(f2, s2) => f1.same(f2) && s1.same(s2), _ => False },
@@ -162,6 +164,10 @@ theorem HoistExpr::same_sound(self a: HoistExpr, b: HoistExpr, h: a.same(b) = Tr
     match a {
         HConst(v1) => match b {
             HConst(v2) => cong_fn(HConst, v1.same_sound(v2, h)),
+            _ => absurd(h),
+        },
+        HConstWord(w1) => match b {
+            HConstWord(w2) => cong_fn(HConstWord, BitVec::eq_of_eq_bit(64, w1, w2, h)),
             _ => absurd(h),
         },
         HParam(s1) => match b {
@@ -204,13 +210,50 @@ theorem HoistExpr::same_sound(self a: HoistExpr, b: HoistExpr, h: a.same(b) = Tr
     }
 }
 
+fn bits_all_same(n: Nat, b: Bool, xs: [Bool; n]) → Bool {
+    match n {
+        Zero => True,
+        Succ(k) => match head(xs) {
+            True => match b { True => bits_all_same(k, b, tail(xs)), False => False },
+            False => match b { False => bits_all_same(k, b, tail(xs)), True => False },
+        },
+    }
+}
+
+fn tail8({n: Nat}, xs: [Bool; n + 8]) → [Bool; n] {
+    tail(tail(tail(tail(tail(tail(tail(tail(xs))))))))
+}
+
+fn word_high33(w: BitVec(64)) → [Bool; 33] {
+    tail(tail(tail(tail(tail(tail(tail(tail8(tail8(tail8(w.bits))))))))))
+}
+
+fn is_large_word(w: BitVec(64)) → Bool {
+    let hi = word_high33(w);
+    !bits_all_same(32, head(hi), tail(hi))
+}
+
+fn lt_pow2_licm(x, n: Nat) → Bool {
+    match x {
+        Zero => True,
+        Succ(_) => match n {
+            Zero => False,
+            Succ(k) => lt_pow2_licm(x.half(), k),
+        },
+    }
+}
+
 fn is_large_const(v: Nat) → Bool {
-    !v.leb(2147483647) && (!18446744071562067968.leb(v) && v.leb(18446744073709551615))
+    match v.leb(32767) {
+        True => False,
+        False => !lt_pow2_licm(v, 31) && (lt_pow2_licm(v, 64) && is_large_word(BitVec::ofNat(v))),
+    }
 }
 
 fn HoistExpr::worth_hoisting(self e: HoistExpr) → Bool {
     match e {
         HConst(v) => is_large_const(v),
+        HConstWord(w) => is_large_word(w),
         HParam(_) => False,
         HResize(_, _) => True,
         HSignResize(_, _) => True,
@@ -222,6 +265,7 @@ fn HoistExpr::worth_hoisting(self e: HoistExpr) → Bool {
 fn HoistExpr::uses_param(self e: HoistExpr) → Bool {
     match e {
         HConst(_) => False,
+        HConstWord(_) => False,
         HParam(_) => True,
         HResize(_, _) => True,
         HSignResize(_, _) => True,
@@ -231,7 +275,7 @@ fn HoistExpr::uses_param(self e: HoistExpr) → Bool {
 }
 
 fn target_track_env(target: HoistExpr) → Bool {
-    match target { HConst(_) => False, _ => True }
+    match target { HConst(_) => False, HConstWord(_) => False, _ => True }
 }
 
 // ---------------------------------------------------------------------------
@@ -273,6 +317,7 @@ fn HoistBinOp::eval(self op: HoistBinOp, x, y: BitVec(64)) → BitVec(64) {
 fn HoistExpr::eval(self e: HoistExpr, state: List<Value>) → BitVec(64) {
     match e {
         HConst(v) => BitVec::ofNat(v, n := 64),
+        HConstWord(w) => w,
         HParam(slot) => state_word(state, slot),
         HResize(from, slot) => (state_word(state, slot).resize(from)).resize(64),
         HSignResize(from, slot) => (state_word(state, slot).resize(from)).sresize(64),
@@ -319,6 +364,7 @@ fn slot_id(xs: List<Typed>, slot: Nat) → Nat {
 fn emit_hoist_expr(e: HoistExpr, ins: List<Typed>, out_id, next_tmp: Nat) → Pair<List<Instr>, Nat> {
     match e {
         HConst(v) => Pair([Compute(Const(64, out_id, v))], next_tmp),
+        HConstWord(w) => Pair([Compute(ConstWord(64, out_id, w))], next_tmp),
         HParam(slot) => Pair([Compute(Node::Move(64, out_id, slot_id(ins, slot)))], next_tmp),
         HResize(from, slot) => Pair([
             Compute(Resize(64, from, next_tmp, slot_id(ins, slot))),
@@ -346,41 +392,79 @@ fn emit_hoist_expr(e: HoistExpr, ins: List<Typed>, out_id, next_tmp: Nat) → Pa
 // ---------------------------------------------------------------------------
 // Fresh-ID bounds (`ids_below`) & loop-invariance predicates
 
+fn with_nat<A>(n: Nat, f: Nat → A) → A {
+    match n { Zero => f(0), Succ(k) => f(Succ(k)) }
+}
+
+theorem with_nat_eq<A>(n: Nat, f: Nat → A): with_nat(n, f) = f(n) {
+    match n { Zero => refl, Succ(_) => refl }
+}
+
+fn nat_max(a, b: Nat) → Nat {
+    with_nat(a, λ x => with_nat(b, λ y => match x.leb(y) { True => y, False => x }))
+}
+
+theorem nat_max_le_l(a, b: Nat): a <= nat_max(a, b) {
+    let e: (nat_max(a, b) = match a.leb(b) { True => b, False => a }) =
+        trans(with_nat_eq(a, λ x => with_nat(b, λ y => match x.leb(y) { True => y, False => x })),
+            with_nat_eq(b, λ y => match a.leb(y) { True => y, False => a }));
+    rewrite(e, match h: a.leb(b) {
+        True => a.leb_sound(b, rewrite(h, trivial)),
+        False => a.le_refl(),
+    })
+}
+
+theorem nat_max_le_r(a, b: Nat): b <= nat_max(a, b) {
+    let e: (nat_max(a, b) = match a.leb(b) { True => b, False => a }) =
+        trans(with_nat_eq(a, λ x => with_nat(b, λ y => match x.leb(y) { True => y, False => x })),
+            with_nat_eq(b, λ y => match a.leb(y) { True => y, False => a }));
+    rewrite(e, match h: a.leb(b) {
+        True => b.le_refl(),
+        False => {
+            let gt_b: ((b + 1).leb(a) = True) = match hp: (b + 1).leb(a) {
+                True => refl,
+                False => absurd(trans(sym(h), trans(a.leb_flip(b), cong_fn(λ (z: Bool) => !z, hp)))),
+            };
+            omega((b + 1).leb_sound(a, rewrite(gt_b, trivial)))
+        },
+    })
+}
+
 fn max_typed_ids(xs: List<Typed>) → Nat {
-    match xs { Nil => 0, Cons(x, rest) => x.id.max(max_typed_ids(rest)) }
+    match xs { Nil => 0, Cons(x, rest) => nat_max(x.id, max_typed_ids(rest)) }
 }
 
 fn max_nat_xs(xs: List<Nat>) → Nat {
-    match xs { Nil => 0, Cons(x, rest) => x.max(max_nat_xs(rest)) }
+    match xs { Nil => 0, Cons(x, rest) => nat_max(x, max_nat_xs(rest)) }
 }
 
 fn max_instr_id(i: Instr) → Nat {
     match i {
-        Compute(n) => node_output(n).id.max(max_nat_xs(function_ir_eval::Node::reads(n))),
-        Load(_, _, o, p) => o.max(p),
-        Store(_, _, p, v) => p.max(v),
-        LoadRef(o, p) => o.max(p),
-        StoreRef(p, v) => p.max(v),
-        Offset(o, p, a) => o.max(p.max(a)),
-        Copy(t, s, l) => t.max(s.max(l)),
-        Alloc(o, l, f) => o.max(l.max(f)),
+        Compute(n) => nat_max(node_output(n).id, max_nat_xs(function_ir_eval::Node::reads(n))),
+        Load(_, _, o, p) => nat_max(o, p),
+        Store(_, _, p, v) => nat_max(p, v),
+        LoadRef(o, p) => nat_max(o, p),
+        StoreRef(p, v) => nat_max(p, v),
+        Offset(o, p, a) => nat_max(o, nat_max(p, a)),
+        Copy(t, s, l) => nat_max(t, nat_max(s, l)),
+        Alloc(o, l, f) => nat_max(o, nat_max(l, f)),
     }
 }
 
 fn max_instrs_id(xs: List<Instr>) → Nat {
-    match xs { Nil => 0, Cons(i, rest) => max_instr_id(i).max(max_instrs_id(rest)) }
+    match xs { Nil => 0, Cons(i, rest) => nat_max(max_instr_id(i), max_instrs_id(rest)) }
 }
 
 fn max_body_id(b: Body) → Nat {
     match b {
         Leaf(xs) => max_instrs_id(xs),
-        Seq(a, c) => max_body_id(a).max(max_body_id(c)),
-        Branch(c, yes, no) => c.max(max_body_id(yes).max(max_body_id(no))),
-        Call(_, args, outs) => max_typed_ids(args).max(max_typed_ids(outs)),
-        Loop(ins, ps, inner, outs) => max_typed_ids(ins).max(max_typed_ids(ps).max(max_body_id(inner).max(max_typed_ids(outs)))),
+        Seq(a, c) => nat_max(max_body_id(a), max_body_id(c)),
+        Branch(c, yes, no) => nat_max(c, nat_max(max_body_id(yes), max_body_id(no))),
+        Call(_, args, outs) => nat_max(max_typed_ids(args), max_typed_ids(outs)),
+        Loop(ins, ps, inner, outs) => nat_max(max_typed_ids(ins), nat_max(max_typed_ids(ps), nat_max(max_body_id(inner), max_typed_ids(outs)))),
         Sys(call) => match call {
-            Read(fd, buf, len, out) => fd.max(buf.max(len.max(out))),
-            Write(fd, buf, len, out) => fd.max(buf.max(len.max(out))),
+            Read(fd, buf, len, out) => nat_max(fd, nat_max(buf, nat_max(len, out))),
+            Write(fd, buf, len, out) => nat_max(fd, nat_max(buf, nat_max(len, out))),
         },
         Exit(s) => s,
         Again(xs) => max_typed_ids(xs),
@@ -389,7 +473,7 @@ fn max_body_id(b: Body) → Nat {
 }
 
 fn max_routine_id(r: Routine) → Nat {
-    max_typed_ids(r.parameters).max(max_body_id(r.body).max(max_typed_ids(r.results)))
+    nat_max(max_typed_ids(r.parameters), nat_max(max_body_id(r.body), max_typed_ids(r.results)))
 }
 
 fn id_below(x, bound: Nat) → Bool { Succ(x).leb(bound) }
@@ -471,9 +555,9 @@ theorem ids_below_of_max(xs: List<Nat>, bound: Nat, h: max_nat_xs(xs) < bound): 
     match xs {
         Nil => refl,
         Cons(x, rest) => {
-            let m = x.max(max_nat_xs(rest));
-            let hx: (id_below(x, bound) = True) = id_below_of_lt(x, bound, le_lt_licm(x, m, bound, x.le_max_l(max_nat_xs(rest)), h));
-            let hrest: (ids_below(rest, bound) = True) = ids_below_of_max(rest, bound, le_lt_licm(max_nat_xs(rest), m, bound, x.le_max_r(max_nat_xs(rest)), h));
+            let m = nat_max(x, max_nat_xs(rest));
+            let hx: (id_below(x, bound) = True) = id_below_of_lt(x, bound, le_lt_licm(x, m, bound, nat_max_le_l(x, max_nat_xs(rest)), h));
+            let hrest: (ids_below(rest, bound) = True) = ids_below_of_max(rest, bound, le_lt_licm(max_nat_xs(rest), m, bound, nat_max_le_r(x, max_nat_xs(rest)), h));
             and_true_licm(id_below(x, bound), ids_below(rest, bound), hx, hrest)
         },
     }
@@ -483,11 +567,11 @@ theorem typed_below_of_max(vs: List<Typed>, bound: Nat, h: max_typed_ids(vs) < b
     match vs {
         Nil => refl,
         Cons(v, rest) => {
-            let m = v.id.max(max_typed_ids(rest));
-            let hrest: (typed_below(rest, bound) = True) = typed_below_of_max(rest, bound, le_lt_licm(max_typed_ids(rest), m, bound, v.id.le_max_r(max_typed_ids(rest)), h));
+            let m = nat_max(v.id, max_typed_ids(rest));
+            let hrest: (typed_below(rest, bound) = True) = typed_below_of_max(rest, bound, le_lt_licm(max_typed_ids(rest), m, bound, nat_max_le_r(v.id, max_typed_ids(rest)), h));
             match v.kind {
                 WordKind => {
-                    let hv: (id_below(v.id, bound) = True) = id_below_of_lt(v.id, bound, le_lt_licm(v.id, m, bound, v.id.le_max_l(max_typed_ids(rest)), h));
+                    let hv: (id_below(v.id, bound) = True) = id_below_of_lt(v.id, bound, le_lt_licm(v.id, m, bound, nat_max_le_l(v.id, max_typed_ids(rest)), h));
                     and_true_licm(id_below(v.id, bound), typed_below(rest, bound), hv, hrest)
                 },
                 RefKind => hrest,
@@ -500,24 +584,24 @@ theorem instr_below_of_max(i: Instr, bound: Nat, h: max_instr_id(i) < bound): in
     match i {
         Compute(node) => {
             let rds = max_nat_xs(function_ir_eval::Node::reads(node));
-            ids_below_of_max(function_ir_eval::Node::reads(node), bound, le_lt_licm(rds, node_output(node).id.max(rds), bound, node_output(node).id.le_max_r(rds), h))
+            ids_below_of_max(function_ir_eval::Node::reads(node), bound, le_lt_licm(rds, nat_max(node_output(node).id, rds), bound, nat_max_le_r(node_output(node).id, rds), h))
         },
         Load(_, _, _, _) => refl,
-        Store(_, _, p, value) => id_below_of_lt(value, bound, le_lt_licm(value, p.max(value), bound, p.le_max_r(value), h)),
+        Store(_, _, p, value) => id_below_of_lt(value, bound, le_lt_licm(value, nat_max(p, value), bound, nat_max_le_r(p, value), h)),
         LoadRef(_, _) => refl,
         StoreRef(_, _) => refl,
         Offset(o, p, amount) => {
-            let h1 = le_lt_licm(p.max(amount), o.max(p.max(amount)), bound, o.le_max_r(p.max(amount)), h);
-            id_below_of_lt(amount, bound, le_lt_licm(amount, p.max(amount), bound, p.le_max_r(amount), h1))
+            let h1 = le_lt_licm(nat_max(p, amount), nat_max(o, nat_max(p, amount)), bound, nat_max_le_r(o, nat_max(p, amount)), h);
+            id_below_of_lt(amount, bound, le_lt_licm(amount, nat_max(p, amount), bound, nat_max_le_r(p, amount), h1))
         },
         Copy(t, s, length) => {
-            let h1 = le_lt_licm(s.max(length), t.max(s.max(length)), bound, t.le_max_r(s.max(length)), h);
-            id_below_of_lt(length, bound, le_lt_licm(length, s.max(length), bound, s.le_max_r(length), h1))
+            let h1 = le_lt_licm(nat_max(s, length), nat_max(t, nat_max(s, length)), bound, nat_max_le_r(t, nat_max(s, length)), h);
+            id_below_of_lt(length, bound, le_lt_licm(length, nat_max(s, length), bound, nat_max_le_r(s, length), h1))
         },
         Alloc(o, length, fill) => {
-            let h1 = le_lt_licm(length.max(fill), o.max(length.max(fill)), bound, o.le_max_r(length.max(fill)), h);
-            let bl: (id_below(length, bound) = True) = id_below_of_lt(length, bound, le_lt_licm(length, length.max(fill), bound, length.le_max_l(fill), h1));
-            let bf: (id_below(fill, bound) = True) = id_below_of_lt(fill, bound, le_lt_licm(fill, length.max(fill), bound, length.le_max_r(fill), h1));
+            let h1 = le_lt_licm(nat_max(length, fill), nat_max(o, nat_max(length, fill)), bound, nat_max_le_r(o, nat_max(length, fill)), h);
+            let bl: (id_below(length, bound) = True) = id_below_of_lt(length, bound, le_lt_licm(length, nat_max(length, fill), bound, nat_max_le_l(length, fill), h1));
+            let bf: (id_below(fill, bound) = True) = id_below_of_lt(fill, bound, le_lt_licm(fill, nat_max(length, fill), bound, nat_max_le_r(length, fill), h1));
             and_true_licm(id_below(length, bound), id_below(fill, bound), bl, bf)
         },
     }
@@ -527,9 +611,9 @@ theorem instrs_below_of_max(xs: List<Instr>, bound: Nat, h: max_instrs_id(xs) < 
     match xs {
         Nil => refl,
         Cons(i, rest) => {
-            let m = max_instr_id(i).max(max_instrs_id(rest));
-            let hi: (instr_below(i, bound) = True) = instr_below_of_max(i, bound, le_lt_licm(max_instr_id(i), m, bound, max_instr_id(i).le_max_l(max_instrs_id(rest)), h));
-            let hrest: (instrs_below(rest, bound) = True) = instrs_below_of_max(rest, bound, le_lt_licm(max_instrs_id(rest), m, bound, max_instr_id(i).le_max_r(max_instrs_id(rest)), h));
+            let m = nat_max(max_instr_id(i), max_instrs_id(rest));
+            let hi: (instr_below(i, bound) = True) = instr_below_of_max(i, bound, le_lt_licm(max_instr_id(i), m, bound, nat_max_le_l(max_instr_id(i), max_instrs_id(rest)), h));
+            let hrest: (instrs_below(rest, bound) = True) = instrs_below_of_max(rest, bound, le_lt_licm(max_instrs_id(rest), m, bound, nat_max_le_r(max_instr_id(i), max_instrs_id(rest)), h));
             and_true_licm(instr_below(i, bound), instrs_below(rest, bound), hi, hrest)
         },
     }
@@ -538,23 +622,23 @@ theorem instrs_below_of_max(xs: List<Instr>, bound: Nat, h: max_instrs_id(xs) < 
 theorem sys_ids_below_of_max(call: SysCall, bound: Nat, h: max_body_id(Sys(call)) < bound): Sys(call).ids_below(bound) = True {
     match call {
         Read(fd, buf, len, out) => {
-            let m3 = len.max(out);
-            let m2 = buf.max(m3);
-            let m1 = fd.max(m2);
-            let hm2 = le_lt_licm(m2, m1, bound, fd.le_max_r(m2), h);
-            let hm3 = le_lt_licm(m3, m2, bound, buf.le_max_r(m3), hm2);
-            let bfd: (id_below(fd, bound) = True) = id_below_of_lt(fd, bound, le_lt_licm(fd, m1, bound, fd.le_max_l(m2), h));
-            let blen: (id_below(len, bound) = True) = id_below_of_lt(len, bound, le_lt_licm(len, m3, bound, len.le_max_l(out), hm3));
+            let m3 = nat_max(len, out);
+            let m2 = nat_max(buf, m3);
+            let m1 = nat_max(fd, m2);
+            let hm2 = le_lt_licm(m2, m1, bound, nat_max_le_r(fd, m2), h);
+            let hm3 = le_lt_licm(m3, m2, bound, nat_max_le_r(buf, m3), hm2);
+            let bfd: (id_below(fd, bound) = True) = id_below_of_lt(fd, bound, le_lt_licm(fd, m1, bound, nat_max_le_l(fd, m2), h));
+            let blen: (id_below(len, bound) = True) = id_below_of_lt(len, bound, le_lt_licm(len, m3, bound, nat_max_le_l(len, out), hm3));
             and_true_licm(id_below(fd, bound), id_below(len, bound), bfd, blen)
         },
         Write(fd, buf, len, out) => {
-            let m3 = len.max(out);
-            let m2 = buf.max(m3);
-            let m1 = fd.max(m2);
-            let hm2 = le_lt_licm(m2, m1, bound, fd.le_max_r(m2), h);
-            let hm3 = le_lt_licm(m3, m2, bound, buf.le_max_r(m3), hm2);
-            let bfd: (id_below(fd, bound) = True) = id_below_of_lt(fd, bound, le_lt_licm(fd, m1, bound, fd.le_max_l(m2), h));
-            let blen: (id_below(len, bound) = True) = id_below_of_lt(len, bound, le_lt_licm(len, m3, bound, len.le_max_l(out), hm3));
+            let m3 = nat_max(len, out);
+            let m2 = nat_max(buf, m3);
+            let m1 = nat_max(fd, m2);
+            let hm2 = le_lt_licm(m2, m1, bound, nat_max_le_r(fd, m2), h);
+            let hm3 = le_lt_licm(m3, m2, bound, nat_max_le_r(buf, m3), hm2);
+            let bfd: (id_below(fd, bound) = True) = id_below_of_lt(fd, bound, le_lt_licm(fd, m1, bound, nat_max_le_l(fd, m2), h));
+            let blen: (id_below(len, bound) = True) = id_below_of_lt(len, bound, le_lt_licm(len, m3, bound, nat_max_le_l(len, out), hm3));
             and_true_licm(id_below(fd, bound), id_below(len, bound), bfd, blen)
         },
     }
@@ -564,29 +648,29 @@ theorem body_ids_below_of_max(b: Body, bound: Nat, h: max_body_id(b) < bound): b
     match b {
         Leaf(xs) => instrs_below_of_max(xs, bound, h),
         Seq(a, c) => {
-            let m = max_body_id(a).max(max_body_id(c));
-            let ha: (a.ids_below(bound) = True) = body_ids_below_of_max(a, bound, le_lt_licm(max_body_id(a), m, bound, max_body_id(a).le_max_l(max_body_id(c)), h));
-            let hc: (c.ids_below(bound) = True) = body_ids_below_of_max(c, bound, le_lt_licm(max_body_id(c), m, bound, max_body_id(a).le_max_r(max_body_id(c)), h));
+            let m = nat_max(max_body_id(a), max_body_id(c));
+            let ha: (a.ids_below(bound) = True) = body_ids_below_of_max(a, bound, le_lt_licm(max_body_id(a), m, bound, nat_max_le_l(max_body_id(a), max_body_id(c)), h));
+            let hc: (c.ids_below(bound) = True) = body_ids_below_of_max(c, bound, le_lt_licm(max_body_id(c), m, bound, nat_max_le_r(max_body_id(a), max_body_id(c)), h));
             and_true_licm(a.ids_below(bound), c.ids_below(bound), ha, hc)
         },
         Branch(c, yes, no) => {
-            let yn = max_body_id(yes).max(max_body_id(no));
-            let hyn = le_lt_licm(yn, c.max(yn), bound, c.le_max_r(yn), h);
-            let bc: (id_below(c, bound) = True) = id_below_of_lt(c, bound, le_lt_licm(c, c.max(yn), bound, c.le_max_l(yn), h));
-            let by: (yes.ids_below(bound) = True) = body_ids_below_of_max(yes, bound, le_lt_licm(max_body_id(yes), yn, bound, max_body_id(yes).le_max_l(max_body_id(no)), hyn));
-            let bn: (no.ids_below(bound) = True) = body_ids_below_of_max(no, bound, le_lt_licm(max_body_id(no), yn, bound, max_body_id(yes).le_max_r(max_body_id(no)), hyn));
+            let yn = nat_max(max_body_id(yes), max_body_id(no));
+            let hyn = le_lt_licm(yn, nat_max(c, yn), bound, nat_max_le_r(c, yn), h);
+            let bc: (id_below(c, bound) = True) = id_below_of_lt(c, bound, le_lt_licm(c, nat_max(c, yn), bound, nat_max_le_l(c, yn), h));
+            let by: (yes.ids_below(bound) = True) = body_ids_below_of_max(yes, bound, le_lt_licm(max_body_id(yes), yn, bound, nat_max_le_l(max_body_id(yes), max_body_id(no)), hyn));
+            let bn: (no.ids_below(bound) = True) = body_ids_below_of_max(no, bound, le_lt_licm(max_body_id(no), yn, bound, nat_max_le_r(max_body_id(yes), max_body_id(no)), hyn));
             and_true_licm(id_below(c, bound), yes.ids_below(bound) && no.ids_below(bound), bc, and_true_licm(yes.ids_below(bound), no.ids_below(bound), by, bn))
         },
         Call(_, args, outs) => typed_below_of_max(args, bound,
-            le_lt_licm(max_typed_ids(args), max_typed_ids(args).max(max_typed_ids(outs)), bound, max_typed_ids(args).le_max_l(max_typed_ids(outs)), h)),
+            le_lt_licm(max_typed_ids(args), nat_max(max_typed_ids(args), max_typed_ids(outs)), bound, nat_max_le_l(max_typed_ids(args), max_typed_ids(outs)), h)),
         Loop(ins, ps, inner, outs) => {
-            let m3 = max_body_id(inner).max(max_typed_ids(outs));
-            let m2 = max_typed_ids(ps).max(m3);
-            let m1 = max_typed_ids(ins).max(m2);
-            let hm2 = le_lt_licm(m2, m1, bound, max_typed_ids(ins).le_max_r(m2), h);
-            let hm3 = le_lt_licm(m3, m2, bound, max_typed_ids(ps).le_max_r(m3), hm2);
-            let bins: (typed_below(ins, bound) = True) = typed_below_of_max(ins, bound, le_lt_licm(max_typed_ids(ins), m1, bound, max_typed_ids(ins).le_max_l(m2), h));
-            let binner: (inner.ids_below(bound) = True) = body_ids_below_of_max(inner, bound, le_lt_licm(max_body_id(inner), m3, bound, max_body_id(inner).le_max_l(max_typed_ids(outs)), hm3));
+            let m3 = nat_max(max_body_id(inner), max_typed_ids(outs));
+            let m2 = nat_max(max_typed_ids(ps), m3);
+            let m1 = nat_max(max_typed_ids(ins), m2);
+            let hm2 = le_lt_licm(m2, m1, bound, nat_max_le_r(max_typed_ids(ins), m2), h);
+            let hm3 = le_lt_licm(m3, m2, bound, nat_max_le_r(max_typed_ids(ps), m3), hm2);
+            let bins: (typed_below(ins, bound) = True) = typed_below_of_max(ins, bound, le_lt_licm(max_typed_ids(ins), m1, bound, nat_max_le_l(max_typed_ids(ins), m2), h));
+            let binner: (inner.ids_below(bound) = True) = body_ids_below_of_max(inner, bound, le_lt_licm(max_body_id(inner), m3, bound, nat_max_le_l(max_body_id(inner), max_typed_ids(outs)), hm3));
             and_true_licm(typed_below(ins, bound), inner.ids_below(bound), bins, binner)
         },
         Sys(call) => sys_ids_below_of_max(call, bound, h),
@@ -597,19 +681,19 @@ theorem body_ids_below_of_max(b: Body, bound: Nat, h: max_body_id(b) < bound): b
 }
 
 theorem routine_body_ids_below_max(r: Routine): r.body.ids_below(max_routine_id(r) + 1) = True {
-    let m2 = max_body_id(r.body).max(max_typed_ids(r.results));
-    let m1 = max_typed_ids(r.parameters).max(m2);
+    let m2 = nat_max(max_body_id(r.body), max_typed_ids(r.results));
+    let m1 = nat_max(max_typed_ids(r.parameters), m2);
     let h0: (m1 < m1 + 1) = omega();
-    let hm2 = le_lt_licm(m2, m1, m1 + 1, max_typed_ids(r.parameters).le_max_r(m2), h0);
-    body_ids_below_of_max(r.body, m1 + 1, le_lt_licm(max_body_id(r.body), m2, m1 + 1, max_body_id(r.body).le_max_l(max_typed_ids(r.results)), hm2))
+    let hm2 = le_lt_licm(m2, m1, m1 + 1, nat_max_le_r(max_typed_ids(r.parameters), m2), h0);
+    body_ids_below_of_max(r.body, m1 + 1, le_lt_licm(max_body_id(r.body), m2, m1 + 1, nat_max_le_l(max_body_id(r.body), max_typed_ids(r.results)), hm2))
 }
 
 theorem routine_results_below_max(r: Routine): typed_below(r.results, max_routine_id(r) + 1) = True {
-    let m2 = max_body_id(r.body).max(max_typed_ids(r.results));
-    let m1 = max_typed_ids(r.parameters).max(m2);
+    let m2 = nat_max(max_body_id(r.body), max_typed_ids(r.results));
+    let m1 = nat_max(max_typed_ids(r.parameters), m2);
     let h0: (m1 < m1 + 1) = omega();
-    let hm2 = le_lt_licm(m2, m1, m1 + 1, max_typed_ids(r.parameters).le_max_r(m2), h0);
-    typed_below_of_max(r.results, m1 + 1, le_lt_licm(max_typed_ids(r.results), m2, m1 + 1, max_body_id(r.body).le_max_r(max_typed_ids(r.results)), hm2))
+    let hm2 = le_lt_licm(m2, m1, m1 + 1, nat_max_le_r(max_typed_ids(r.parameters), m2), h0);
+    typed_below_of_max(r.results, m1 + 1, le_lt_licm(max_typed_ids(r.results), m2, m1 + 1, nat_max_le_r(max_body_id(r.body), max_typed_ids(r.results)), hm2))
 }
 
 fn typed_avoids_all(xs: List<Typed>, id: Nat) → Bool {
@@ -716,6 +800,7 @@ fn slot_invariant(ins, ps: List<Typed>, inner: Body, slot: Nat) → Bool {
 fn HoistExpr::slots_ok(self e: HoistExpr, ins, ps: List<Typed>, inner: Body) → Bool {
     match e {
         HConst(_) => True,
+        HConstWord(_) => True,
         HParam(slot) => slot_invariant(ins, ps, inner, slot),
         HResize(_, slot) => slot_invariant(ins, ps, inner, slot),
         HSignResize(_, slot) => slot_invariant(ins, ps, inner, slot),
@@ -760,6 +845,7 @@ fn target_invs(ins, ps: List<Typed>, inner: Body, target: HoistExpr) → List<Pa
 fn HoistExpr::slots_unique(self e: HoistExpr, ps: List<Typed>) → Bool {
     match e {
         HConst(_) => True,
+        HConstWord(_) => True,
         HParam(slot) => params_unique_after(ps, slot),
         HResize(_, slot) => params_unique_after(ps, slot),
         HSignResize(_, slot) => params_unique_after(ps, slot),
@@ -946,6 +1032,7 @@ fn resolve_op(op: Operation) → Option<HoistBinOp> {
 fn resolve_node(invs: List<Pair<Nat, Nat>>, env: List<Pair<Nat, HoistExpr>>, node: Node) → Option<HoistExpr> {
     match node {
         Const(w, _, v) => match w.same(64) { True => Some(HConst(v)), False => None },
+        ConstWord(w, _, wd) => match w.same(64) { True => Some(HConstWord(wd)), False => None },
         Move(w, _, src) => match w.same(64) { True => resolve_id(invs, env, src), False => None },
         Add(w, _, l, r) => match w.same(64) { True => resolve_bin(HAdd(), invs, env, l, r), False => None },
         Sub(w, _, l, r) => match w.same(64) { True => resolve_bin(HSub(), invs, env, l, r), False => None },
@@ -1113,6 +1200,10 @@ fn find_large_const_instrs(xs: List<Instr>) → Option<HoistExpr> {
     match xs {
         Nil => None,
         Cons(i, rest) => match i {
+            Compute(ConstWord(w, _, wd)) => match w.same(64) && is_large_word(wd) {
+                True => Some(HConstWord(wd)),
+                False => find_large_const_instrs(rest),
+            },
             Compute(Const(w, _, v)) => match w.same(64) && is_large_const(v) {
                 True => Some(HConst(v)),
                 False => find_large_const_instrs(rest),
@@ -1146,6 +1237,7 @@ fn cand_allowed(ps: List<Typed>, e: HoistExpr) → Bool {
         False => False,
         True => match e {
             HConst(_) => True,
+            HConstWord(_) => True,
             _ => e.uses_param(),
         },
     }
@@ -1227,28 +1319,22 @@ fn hoist_ok(ins, ps: List<Typed>, inner: Body, live: Live, p_id: Nat, target: Ho
     inner.no_write(p_id))))))))
 }
 
+fn licm_share<A, B>(a: A, k: A → B) → B { k(a) }
+
 record Hoisted { body: Body, next_id: Nat, count: Nat }
-
-fn with_nat<A>(n: Nat, f: Nat → A) → A {
-    match n { Zero => f(0), Succ(k) => f(Succ(k)) }
-}
-
-theorem with_nat_eq<A>(n: Nat, f: Nat → A): with_nat(n, f) = f(n) {
-    match n { Zero => refl, Succ(_) => refl }
-}
 
 fn try_hoist_with_live(ins, ps: List<Typed>, inner1: Body, outs: List<Typed>, in_id: Nat, target: HoistExpr, live: Live) → Option<Pair<Body, Nat>> {
     with_nat(in_id + 1, λ p_id =>
         match hoist_ok(ins, ps, inner1, live, p_id, target) {
             False => None,
-            True => match hoist_inner_env(target_invs(ins, ps, inner1, target), target_track_env(target), live, p_id, target, Nil, inner1) {
-                RewrittenBody(_, _, False) => None,
-                RewrittenBody(rew_body, _, True) => match emit_hoist_expr(target, ins, in_id, in_id + 2) {
-                    Pair(pre_instrs, next_out) => Some(Pair(
-                        Seq(Leaf(pre_instrs), Loop(ins ++ [word_id(in_id)], ps ++ [word_id(p_id)], rew_body, outs)),
-                        next_out)),
-                },
-            },
+            True => licm_share(hoist_inner_env(target_invs(ins, ps, inner1, target), target_track_env(target), live, p_id, target, Nil, inner1), λ rw =>
+                match rw.changed {
+                    False => None,
+                    True => licm_share(emit_hoist_expr(target, ins, in_id, in_id + 2), λ em =>
+                        Some(Pair(
+                            Seq(Leaf(em.fst), Loop(ins ++ [word_id(in_id)], ps ++ [word_id(p_id)], rw.body, outs)),
+                            em.snd))),
+                }),
         })
 }
 
@@ -1265,31 +1351,24 @@ fn try_hoist_loop(ins, ps: List<Typed>, inner1: Body, outs: List<Typed>, in_id: 
 fn hoist_body_pass(b: Body, next_id: Nat, forced: Option<HoistExpr>) → Hoisted {
     match b {
         Leaf(xs) => Hoisted(Leaf(xs), next_id, 0),
-        Seq(a, c) => match hoist_body_pass(a, next_id, forced) {
-            Hoisted(a1, id1, cnt1) => match hoist_body_pass(c, id1, forced) {
-                Hoisted(c1, id2, cnt2) => Hoisted(Seq(a1, c1), id2, cnt1 + cnt2),
-            },
-        },
-        Branch(cond, yes, no) => match hoist_body_pass(yes, next_id, forced) {
-            Hoisted(y1, id1, cnt1) => match hoist_body_pass(no, id1, forced) {
-                Hoisted(n1, id2, cnt2) => Hoisted(Branch(cond, y1, n1), id2, cnt1 + cnt2),
-            },
-        },
-        Loop(ins, ps, inner, outs) => match hoist_body_pass(inner, next_id, forced) {
-            Hoisted(inner1, in_id, cnt1) => {
-                let cand = match forced {
+        Seq(a, c) => licm_share(hoist_body_pass(a, next_id, forced), λ ha =>
+            licm_share(hoist_body_pass(c, ha.next_id, forced), λ hc =>
+                Hoisted(Seq(ha.body, hc.body), hc.next_id, ha.count + hc.count))),
+        Branch(cond, yes, no) => licm_share(hoist_body_pass(yes, next_id, forced), λ hy =>
+            licm_share(hoist_body_pass(no, hy.next_id, forced), λ hn =>
+                Hoisted(Branch(cond, hy.body, hn.body), hn.next_id, hy.count + hn.count))),
+        Loop(ins, ps, inner, outs) => licm_share(hoist_body_pass(inner, next_id, forced), λ hi =>
+            licm_share(match forced {
                     Some(t) => Some(t),
-                    None => choose_hoist_expr(ins, ps, inner1),
-                };
+                    None => choose_hoist_expr(ins, ps, hi.body),
+                }, λ cand =>
                 match cand {
-                    None => Hoisted(Loop(ins, ps, inner1, outs), in_id, cnt1),
-                    Some(target) => match try_hoist_loop(ins, ps, inner1, outs, in_id, target) {
-                        None => Hoisted(Loop(ins, ps, inner1, outs), in_id, cnt1),
-                        Some(Pair(body2, id2)) => Hoisted(body2, id2, cnt1 + 1),
+                    None => Hoisted(Loop(ins, ps, hi.body, outs), hi.next_id, hi.count),
+                    Some(target) => match try_hoist_loop(ins, ps, hi.body, outs, hi.next_id, target) {
+                        None => Hoisted(Loop(ins, ps, hi.body, outs), hi.next_id, hi.count),
+                        Some(res) => Hoisted(res.fst, res.snd, hi.count + 1),
                     },
-                }
-            },
-        },
+                })),
         _ => Hoisted(b, next_id, 0),
     }
 }
@@ -1620,6 +1699,7 @@ theorem emit_hoist_expr_mono(e: HoistExpr, ins: List<Typed>):
     (out_id, next_tmp: Nat) → next_tmp <= (emit_hoist_expr(e, ins, out_id, next_tmp)).snd {
     match e {
         HConst(_) => λ _ _ => omega,
+        HConstWord(_) => λ _ _ => omega,
         HParam(_) => λ _ _ => omega,
         HResize(_, _) => λ _ _ => omega,
         HSignResize(_, _) => λ _ _ => omega,
@@ -1649,6 +1729,9 @@ theorem emit_hoist_expr_total(e: HoistExpr, blocks: Blocks, ins: List<Typed>):
         HConst(v) => λ out_id next_tmp _ c =>
             Exists(Config(Locals(Const(64, out_id, v).step(c.locals.words), c.locals.refs), c.memory, c.io),
                 ⟨refl, ⟨refl, ⟨refl, ⟨λ u id _ ne => Valuation::set_other(c.locals.words, out_id, Const(64, out_id, v).value(c.locals.words), u, id, ne), λ _ => refl⟩⟩⟩⟩),
+        HConstWord(wd) => λ out_id next_tmp _ c =>
+            Exists(Config(Locals(ConstWord(64, out_id, wd).step(c.locals.words), c.locals.refs), c.memory, c.io),
+                ⟨refl, ⟨refl, ⟨refl, ⟨λ u id _ ne => Valuation::set_other(c.locals.words, out_id, ConstWord(64, out_id, wd).value(c.locals.words), u, id, ne), λ _ => refl⟩⟩⟩⟩),
         HParam(slot) => λ out_id next_tmp _ c => {
             let mv: Node = Node::Move(64, out_id, slot_id(ins, slot));
             Exists(Config(Locals(mv.step(c.locals.words), c.locals.refs), c.memory, c.io),
@@ -1740,6 +1823,13 @@ theorem emit_hoist_expr_run(e: HoistExpr, blocks: Blocks, ins, ps: List<Typed>, 
             Exists(c1, ⟨refl, PreResult(refl, refl,
                 Valuation::set_here(c.locals.words, out_id, Const(64, out_id, v).value(c.locals.words), 64),
                 λ u id _ ne => Valuation::set_other(c.locals.words, out_id, Const(64, out_id, v).value(c.locals.words), u, id, ne),
+                λ _ => refl, omega)⟩)
+        },
+        HConstWord(wd) => λ _ out_id next_tmp _ _ c _ => {
+            let c1 = Config(Locals(ConstWord(64, out_id, wd).step(c.locals.words), c.locals.refs), c.memory, c.io);
+            Exists(c1, ⟨refl, PreResult(refl, refl,
+                trans(Valuation::set_here(c.locals.words, out_id, ConstWord(64, out_id, wd).value(c.locals.words), 64), BitVec::resize_self(64, wd)),
+                λ u id _ ne => Valuation::set_other(c.locals.words, out_id, ConstWord(64, out_id, wd).value(c.locals.words), u, id, ne),
                 λ _ => refl, omega)⟩)
         },
         HParam(slot) => λ ok out_id next_tmp _ _ c hagree =>
@@ -2146,6 +2236,11 @@ theorem resolve_node_sound(ins, ps: List<Typed>, inner_ref: Body, invs: List<Pai
             (True = True) ∧ ((True = True) ∧ (BitVec::ofNat(v, n := 64) = e.eval(state))) {
             False => λ never => absurd(never),
             True => λ h1 => ⟨refl, ⟨refl, rewrite(sym(Option::some_inj(HConst(v), e, h1)), refl)⟩⟩,
+        }(hc),
+        ConstWord(ww, _, wd) => λ hc => match ww.same(64) as λ b => (match b { True => Some(HConstWord(wd)), False => None }) = Some(e) →
+            (True = True) ∧ ((True = True) ∧ (wd.resize(64) = e.eval(state))) {
+            False => λ never => absurd(never),
+            True => λ h1 => ⟨refl, ⟨refl, rewrite(sym(Option::some_inj(HConstWord(wd), e, h1)), BitVec::resize_self(64, wd))⟩⟩,
         }(hc),
         Move(ww, _, src) => λ hm => match ww.same(64) as λ b => (match b { True => resolve_id(invs, env, src), False => None }) = Some(e) →
             (True = True) ∧ ((True = True) ∧ (w(64, src) = e.eval(state))) {
@@ -2774,6 +2869,7 @@ theorem hoist_expr_eval_same(e: HoistExpr, ins, ps: List<Typed>, inner_ref: Body
     e.eval(s2) = e.eval(s1) {
     match e {
         HConst(_) => refl,
+        HConstWord(_) => refl,
         HParam(slot) => eq_slots(slot, ok),
         HResize(from, slot) => cong_fn(λ (x: BitVec(64)) => (x.resize(from)).resize(64), eq_slots(slot, ok)),
         HSignResize(from, slot) => cong_fn(λ (x: BitVec(64)) => (x.resize(from)).sresize(64), eq_slots(slot, ok)),
@@ -3111,6 +3207,7 @@ theorem Node::value_below(self node: Node, bound: Nat, a, b: Valuation(), w: Nat
     node.value(b)(w) = node.value(a)(w) {
     (match node as λ n => n.pure() = True → node_below(n, bound) = True → n.value(b)(w) = n.value(a)(w) {
         Const(_, _, _) => λ _ _ => refl,
+        ConstWord(_, _, _) => λ _ _ => refl,
         Move(_, _, src) => λ _ c => agree(w, src, ids_below_head(src, Nil, bound, c)),
         Add(_, _, l, r) => λ _ c => eq2_e(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y),
             agree(w, l, ids_below_head(l, [r], bound, c)), agree(w, r, ids_below_head(r, Nil, bound, ids_below_tail(l, [r], bound, c)))),
@@ -3790,10 +3887,11 @@ fn Routine::hoist_once_with(self r: Routine, forced: Option<HoistExpr>) → Rout
             match run_it {
                 False => Routine(ps, body, rs),
                 True => with_nat(max_routine_id(Routine(ps, body, rs)) + 1, λ bound =>
-                    match hoist_body_pass(body, bound, forced) {
-                        Hoisted(_, _, Zero) => Routine(ps, body, rs),
-                        Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs),
-                    }),
+                    licm_share(hoist_body_pass(body, bound, forced), λ h =>
+                        match h.count {
+                            Zero => Routine(ps, body, rs),
+                            Succ(_) => Routine(ps, h.body, rs),
+                        })),
             }
         },
     }
@@ -3856,10 +3954,11 @@ fn Routine::hoist_rounds(self r: Routine, k: Nat) → Routine {
             Routine(ps, body, rs) => match body.has_hoist_cand() {
                 False => Routine(ps, body, rs),
                 True => with_nat(max_routine_id(Routine(ps, body, rs)) + 1, λ bound =>
-                    match hoist_body_pass(body, bound, None) {
-                        Hoisted(_, _, Zero) => Routine(ps, body, rs),
-                        Hoisted(body1, _, Succ(_)) => Routine(ps, body1, rs).hoist_rounds(rest),
-                    }),
+                    licm_share(hoist_body_pass(body, bound, None), λ h =>
+                        match h.count {
+                            Zero => Routine(ps, body, rs),
+                            Succ(_) => Routine(ps, h.body, rs).hoist_rounds(rest),
+                        })),
             },
         },
     }
@@ -3950,8 +4049,32 @@ fn hoist_rounds_count(k: Nat, r: Routine) → Nat {
 
 fn Routine::hoisted_loop_exprs_count(self r: Routine) → Nat { hoist_rounds_count(4, r) }
 
-// Compatibility aliases
+// Compatibility aliases & staged-start helpers for K0 concrete replay
+fn Routine::hoist_loop_consts_from(self r: Routine, start: Nat) → Routine {
+    match r {
+        Routine(ps, body, rs) => match body.has_hoist_cand() {
+            False => Routine(ps, body, rs),
+            True => with_nat(start, λ bound =>
+                licm_share(hoist_body_pass(body, bound, None), λ h =>
+                    match h.count {
+                        Zero => Routine(ps, body, rs),
+                        Succ(_) => Routine(ps, h.body, rs).hoist_rounds(3),
+                    })),
+        },
+    }
+}
+
 fn Routine::hoist_loop_consts(self r: Routine) → Routine { r.hoist_loop_exprs() }
+
+theorem Routine::hoist_loop_consts_of(self r: Routine, out: Routine, start: Nat,
+    hs: max_routine_id(r) + 1 = start,
+    hh: r.hoist_loop_consts_from(start) = out):
+    r.hoist_loop_consts() = out {
+    match r {
+        Routine(ps, body, rs) => trans(cong_fn(λ (s: Nat) => Routine(ps, body, rs).hoist_loop_consts_from(s), hs), hh),
+    }
+}
+
 fn Routine::hoisted_loop_consts_count(self r: Routine) → Nat { r.hoisted_loop_exprs_count() }
 fn routines_hoist_loop_consts(rs: List<Routine>) → List<Routine> { map_routines(licm_rstage().apply, rs) }
 fn Program::hoist_loop_consts(self p: Program) → Program { licm_stage().apply(p) }

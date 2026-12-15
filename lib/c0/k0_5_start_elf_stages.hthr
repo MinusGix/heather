@@ -80,7 +80,7 @@ theorem compile_k0_5_core_ext(start: Prog, lo: Nat):
     let r6 = compile_c0_fn(r5.prog, LBL_MK_FIN(), r5.next_lbl, 7, mk_fin_fcmd());
     let r7 = compile_c0_fn(r6.prog, LBL_MK_NTH(), r6.next_lbl, 18, mk_nth_fcmd());
     let r8 = compile_c0_fn(r7.prog, LBL_WHNF_W(), r7.next_lbl, 16, whnf_w_step_fcmd());
-    let r9 = compile_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 14, whnf_full_fcmd());
+    let r9 = compile_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 15, whnf_full_fcmd());
     let c0 = ext_c0_fn(start, LBL_LOAD_ARENA(), lo, 4, load_arena_fcmd());
     let c1 = ext_chain(start, r0.prog, r1.prog, lo, r0.next_lbl, r1.next_lbl, 10, 11, 11, 12, 10, 21,
         c0, ext_c0_fn(r0.prog, LBL_ALLOC_NODE(), r0.next_lbl, 12, alloc_node_fcmd()), trivial, trivial, trivial, trivial);
@@ -99,7 +99,7 @@ theorem compile_k0_5_core_ext(start: Prog, lo: Nat):
     let c8 = ext_chain(start, r7.prog, r8.prog, lo, r7.next_lbl, r8.next_lbl, 10, 21, 19, 20, 10, 21,
         c7, ext_c0_fn(r7.prog, LBL_WHNF_W(), r7.next_lbl, 16, whnf_w_step_fcmd()), trivial, trivial, trivial, trivial);
     let c9 = ext_chain(start, r8.prog, r9.prog, lo, r8.next_lbl, r9.next_lbl, 10, 21, 18, 19, 10, 21,
-        c8, ext_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 14, whnf_full_fcmd()), trivial, trivial, trivial, trivial);
+        c8, ext_c0_fn(r8.prog, LBL_WHNF(), r8.next_lbl, 15, whnf_full_fcmd()), trivial, trivial, trivial, trivial);
     ext_chain(start, r9.prog, compile_k0_5_core(start, lo).prog, lo, r9.next_lbl, compile_k0_5_core(start, lo).next_lbl,
         10, 21, 20, 21, 10, 21,
         c9, ext_c0_fn(r9.prog, LBL_LCTX_LOOKUP(), r9.next_lbl, 6, lctx_lookup_fcmd()), trivial, trivial, trivial, trivial)
@@ -2559,7 +2559,7 @@ fn EnvTailPostB<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
           Exists<List<Option<K0Decl>>>(λ env1 => Exists<Nat>(λ al1 =>
               Exists<Nat>(λ r0 => Exists<Nat>(λ r1 => Exists<Nat>(λ r2 => Exists<Nat>(λ r3 => Exists<Nat>(λ r4 =>
                   (env1.len() = Succ(idx)) ∧
-                  (EnvLoopState<M>(site, stack, EL, ES, idx, env1.take(idx), al1, ep1, r0, r1, r2, r3, r4, m_t) ∧
+                  (EnvLoopState<M>(site, stack, EL, ES, idx, env1.take(idx), al1, ep1, Succ(idx), r0, r1, r2, r3, r4, m_t) ∧
                    (MemDeclBodiesMatch(EL.conv.core, m_t, ES.nodes0, env1) ∧
                     (MemDeclTysMatch(EL.conv, m_t, ES.nodes0, env1) ∧
                      (EnvSoundInvB(ES.decls, ES.allow_ax, Succ(idx), env1, r1, r2, r3, r4) ∧
@@ -2571,7 +2571,7 @@ theorem hstep_check_env_fail_inc_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
     rc: HRunCtx<M>(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len())),
     {idx: Nat}, {env: List<Option<K0Decl>>}, {al, ep1, s0, s1, s2, s3, s4: Nat},
     {m0, m_f: M}, {h_f: HEnv()}, st_v, k_slot: Nat,
-    st_f: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep1, s0, s1, s2, s3, s4, m_f),
+    st_f: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep1, Succ(idx), s0, s1, s2, s3, s4, m_f),
     hidx_cap: idx < EL.conv.core.decl_cap, hk_lt: k_slot < 5,
     ht_f: read_word(site.data, m_f, WordBufAddr(EL.conv.decl_tys_ptr, idx)) = Some(BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1, n := 64))),
     hb_f: read_word(site.data, m_f, WordBufAddr(EL.conv.core.decl_bodies_ptr, idx)) = Some(BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1, n := 64))),
@@ -2598,12 +2598,12 @@ theorem hstep_check_env_fail_inc_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                  ⟨trans(henv_set_other(h_f, 9, 7, BitVec::ofNat(st_v), refl), hf7),
                   ⟨trans(henv_set_other(h_f, 9, 10, BitVec::ofNat(st_v), refl), hf10),
                    Exists(env1, Exists(al, Exists(sum_bump(k_slot, 0, s0), Exists(sum_bump(k_slot, 1, s1), Exists(sum_bump(k_slot, 2, s2), Exists(sum_bump(k_slot, 3, s3), Exists(sum_bump(k_slot, 4, s4),
-                       ⟨hlen1, ⟨j(sym(htk), λ ee _ => EnvLoopState<M>(site, stack, EL, ES, idx, ee, al, ep1,
+                       ⟨hlen1, ⟨j(sym(htk), λ ee _ => EnvLoopState<M>(site, stack, EL, ES, idx, ee, al, ep1, Succ(idx),
                            sum_bump(k_slot, 0, s0), sum_bump(k_slot, 1, s1), sum_bump(k_slot, 2, s2), sum_bump(k_slot, 3, s3), sum_bump(k_slot, 4, s4), m_g), st_g),
                         ⟨env_bodies_push_none(EL, ES.nodes0, env, idx, st_f.len_eq, hidx_cap, st_g.bodies_mem, trans(hdb_g, hb_f)),
                          ⟨env_tys_push_none(EL, ES.nodes0, env, idx, st_f.len_eq, hidx_cap, st_g.tys_mem, trans(hdt_g, ht_f)),
                           ⟨hinv_b, heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m0, m_f, m_g, hpe_f, hp_g)⟩⟩⟩⟩⟩)))))))⟩⟩⟩⟩⟩⟩⟩
-        }, henv := h_f, m := m_f, post := EnvTailPostB<M>(site, stack, EL, ES, idx, ep1, m0))
+        }, henv := h_f, m := m_f, wb := Succ(idx), post := EnvTailPostB<M>(site, stack, EL, ES, idx, ep1, m0))
 }
 
 theorem hstep_env_finalize_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
@@ -2611,7 +2611,9 @@ theorem hstep_env_finalize_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
     rc: HRunCtx<M>(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len())),
     {idx: Nat}, {env: List<Option<K0Decl>>}, {ep1, s0, s1, s2, s3, s4: Nat},
     {m0, m_c, m_k: M}, {h_k: HEnv()}, d_cur: K0Decl, ty_id: Nat, bw: BitVec(64),
-    st_c: EnvLoopState<M>(site, stack, EL, ES, idx, env, ES.nodes0.len(), ep1, s0, s1, s2, s3, s4, m_c),
+    st_c: EnvLoopState<M>(site, stack, EL, ES, idx, env, ES.nodes0.len(), ep1, idx, s0, s1, s2, s3, s4, m_c),
+    ic_c: InferCacheState<M>(site, stack, env_conv_layout<M>(EL, ES.decls.len(), ep1), env, m_c, ES.nodes0),
+    hseed_c: EnvConvCacheSeed<M>(site, stack, env_conv_layout<M>(EL, ES.decls.len(), ep1), env, m_c, ES.nodes0, idx, ic_c),
     hinvb: EnvSoundInvB(ES.decls, ES.allow_ax, idx, env, s1, s2, s3, s4),
     hidx_cap: idx < EL.conv.core.decl_cap,
     hd_nth: ES.decls.nth(idx) = Some(d_cur),
@@ -2645,7 +2647,7 @@ theorem hstep_env_finalize_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
     let hk7 = pk.right.right.right.right.right.right.right.left; let hk10 = pk.right.right.right.right.right.right.right.right.left;
     let out2 = pk.right.right.right.right.right.right.right.right.right.witness;
     let hres2 = pk.right.right.right.right.right.right.right.right.right.proof;
-    let st_k = env_loop_state_of_conv_out(EL, ES, st_c, refl, λ _ _ => refl, refl, out2);
+    let st_k = env_loop_state_of_conv_out(EL, ES, st_c, hidx_cap, refl, λ _ _ => refl, refl, ic_c, hseed_c, out2, wb := idx);
     have hrd_tk = trans(decl_tys_word_pres(EL.conv, out2.hp, idx, hidx_cap), hrd_tc);
     have hrd_bk = trans(decl_body_word_pres(EL.conv.core, out2.hp, idx, hidx_cap), hrd_bc);
     have hpe_k = heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m0, m_c, m_k, hpe_c, env_pres_of_conv(EL, out2.hp));
@@ -2689,12 +2691,12 @@ theorem hstep_env_finalize_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
                                       ⟨trans(henv_set_other(h_k, 9, 10, BitVec::ofNat(st_v), refl), hk10),
                                        Exists(env1, Exists(out2.sn1.nodes.len(),
                                            Exists(sum_bump(k_slot, 0, s0), Exists(sum_bump(k_slot, 1, s1), Exists(sum_bump(k_slot, 2, s2), Exists(sum_bump(k_slot, 3, s3), Exists(sum_bump(k_slot, 4, s4),
-                                               ⟨hlen1, ⟨j(sym(htk), λ ee _ => EnvLoopState<M>(site, stack, EL, ES, idx, ee, out2.sn1.nodes.len(), ep1,
+                                               ⟨hlen1, ⟨j(sym(htk), λ ee _ => EnvLoopState<M>(site, stack, EL, ES, idx, ee, out2.sn1.nodes.len(), ep1, Succ(idx),
                                                    sum_bump(k_slot, 0, s0), sum_bump(k_slot, 1, s1), sum_bump(k_slot, 2, s2), sum_bump(k_slot, 3, s3), sum_bump(k_slot, 4, s4), m_g), st_g),
                                                 ⟨env_bodies_push_some(EL, ES.nodes0, env, idx, d_cur, bw, st_c.len_eq, hidx_cap, ES.bounds.left, st_g.bodies_mem, trans(hdb_g, hrd_bs), hbw_r),
                                                  ⟨env_tys_push_some(EL, ES.nodes0, env, idx, d_cur, ty_id, st_c.len_eq, hidx_cap, ES.bounds.left, hty_lt, hty_dec, st_g.tys_mem, trans(hdt_g, hrd_ts)),
                                                   ⟨hinv1, heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m0, m_s, m_g, hpe_s, hp_g)⟩⟩⟩⟩⟩)))))))⟩⟩⟩⟩⟩⟩⟩,
-                            henv := h_k, m := m_s, post := tail_p);
+                            henv := h_k, m := m_s, wb := Succ(idx), post := tail_p);
                     hw_if_env(EL, ES, rc, he_bp1_s,
                         λ h_nz => mk_ok_end(0, 0, trivial,
                             ⟨⟨hinv.left, λ hs1 hs2 hs3 hs4 => {
@@ -2729,7 +2731,7 @@ theorem hstep_env_finalize_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
                             ⟨⟨λ hax0 => false_elim(h_no_ax(bv64_eq_of_is_zero(bwp1, h_z), hax0)),
                               λ hs1 _ _ _ => false_elim(j(hs1, λ x _ => match x as λ _ => Type { Zero => logic::False, Succ(_) => 0 = 0 }, refl))⟩,
                              ⟨sum_bump_le_succ(1, 2, s2, idx, hs2_le), ⟨sum_bump_le_succ(1, 3, s3, idx, hs3_le), sum_bump_le_succ(1, 4, s4, idx, hs4_le)⟩⟩⟩))
-                })
+                }, wb := Succ(idx))
         })
 }
 
@@ -2738,7 +2740,7 @@ theorem hstep_check_env_check_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.f
     rc: HRunCtx<M>(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len())),
     {idx: Nat}, {env: List<Option<K0Decl>>}, {al, ep1, s0, s1, s2, s3, s4: Nat},
     {m0, m_d: M}, {h_d: HEnv()}, d_cur: K0Decl, ty_id: Nat, bw: BitVec(64),
-    st_d: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep1, s0, s1, s2, s3, s4, m_d),
+    st_d: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep1, idx, s0, s1, s2, s3, s4, m_d),
     hinvb: EnvSoundInvB(ES.decls, ES.allow_ax, idx, env, s1, s2, s3, s4),
     hidx_cap: idx < EL.conv.core.decl_cap,
     hd_nth: ES.decls.nth(idx) = Some(d_cur),
@@ -2754,11 +2756,21 @@ theorem hstep_check_env_check_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.f
     hd4: h_d(4) = BitVec::ofNat(ES.decls.len()), hd5: h_d(5) = BitVec::ofNat(ty_id),
     hd6: h_d(6) = bw, hd7: h_d(7) = BitVec::ofNat(3 * idx),
     hd10: h_d(10) = BitVec::ofNat(ES.nodes0.len())):
-    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 33,
+    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 45,
         hc_seq([
             hc_ctx_store(7, h_imm(0)), hc_ctx_store(1, HVar(10)), hc_ctx_store(8, HVar(1)),
             hc_ctx_store(18, HShiftImm(OpShl, HVar(1), BitVec::ofNat(6))),
             hc_ctx_store(9, h_imm(0)), hc_ctx_store(13, h_imm(0)),
+            HSet(11, hc_lctx_word(h_imm(4097))),
+            HIfNz(hc_lt(HVar(11), h_imm(k0_5_ep_cap())),
+                hc_seq([
+                    HSet(11, HBin(Add, HVar(11), h_imm(1))),
+                    hc_lctx_store(h_imm(4096), HBin(Add, HVar(3), h_imm(1))),
+                    hc_lctx_store(h_imm(4097), HVar(11)),
+                    hc_lctx_store(h_imm(4098), h_imm(0)),
+                    hc_lctx_store(h_imm(4355), HVar(11)),
+                ]),
+                hc_lctx_store(h_imm(4096), h_imm(0))),
             hc_infer_sort(11, HVar(5)),
             hc_if_ok(HIfNz(HBin(Add, HVar(6), h_imm(1)), hc_check(11, HVar(6), HVar(5)), HNop)),
             HIfNz(hc_ctx_load(7),
@@ -2774,21 +2786,33 @@ theorem hstep_check_env_check_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.f
                 ])),
         ]), h_d, m_d, EnvTailPostB<M>(site, stack, EL, ES, idx, ep1, m0)) {
     hstep_env_reset_to_conv_seq(EL, ES, rc, st_d, hd0, hd1, hd10,
-        λ m_c st_c cconv0 hp_c => {
-            have hpc_c = conv_pres_of_ctx(EL.conv.core, hp_c);
-            have hrd_tc = trans(decl_tys_word_pres(EL.conv, hpc_c, idx, hidx_cap), hrd_td);
-            have hrd_bc = trans(decl_body_word_pres(EL.conv.core, hpc_c, idx, hidx_cap), hrd_bd);
-            have hpe_c = heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m0, m_d, m_c, hpe_d, env_pres_of_ctx(EL, hp_c));
-            hw_seq_env(EL, ES, rc,
-                hstep_env_call_infer_sort(EL, ES, rc, d_cur, ty_id, bw, cconv0, hty_lt, hty_dec, hd_ok,
-                    hd0, hd1, hd2, hd3, hd4, hd5, hd6, hd7, hd10),
-                λ h_i m_i pi =>
+        λ m6 pre6 =>
+            hstep_env_cache_setup_seq(EL, ES, rc, pre6, hidx_cap, hd0, hd3,
+                λ h_c m_c hc_oth st_c cconv0 hseed_c hp_6c => {
+                    have hpc_dc = heap_pres_trans(site, stack, ConvWriteDisj<M>(EL.conv.core), m_d, m6, m_c,
+                        conv_pres_of_ctx(EL.conv.core, pre6.hp_ctx), hp_6c);
+                    have hrd_tc = trans(decl_tys_word_pres(EL.conv, hpc_dc, idx, hidx_cap), hrd_td);
+                    have hrd_bc = trans(decl_body_word_pres(EL.conv.core, hpc_dc, idx, hidx_cap), hrd_bd);
+                    have hpe_c = heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m0, m_d, m_c, hpe_d, env_pres_of_conv(EL, hpc_dc));
+                    have hc0: (h_c(0) = EL.conv.core.ctx_ptr) = trans(hc_oth(0, nat_ne_of_same_false(0, 11, refl)), hd0);
+                    have hc1: (h_c(1) = BitVec::ofNat(ES.fuel)) = trans(hc_oth(1, nat_ne_of_same_false(1, 11, refl)), hd1);
+                    have hc2: (h_c(2) = BitVec::ofNat(ES.allow_ax)) = trans(hc_oth(2, nat_ne_of_same_false(2, 11, refl)), hd2);
+                    have hc3: (h_c(3) = BitVec::ofNat(idx)) = trans(hc_oth(3, nat_ne_of_same_false(3, 11, refl)), hd3);
+                    have hc4: (h_c(4) = BitVec::ofNat(ES.decls.len())) = trans(hc_oth(4, nat_ne_of_same_false(4, 11, refl)), hd4);
+                    have hc5: (h_c(5) = BitVec::ofNat(ty_id)) = trans(hc_oth(5, nat_ne_of_same_false(5, 11, refl)), hd5);
+                    have hc6: (h_c(6) = bw) = trans(hc_oth(6, nat_ne_of_same_false(6, 11, refl)), hd6);
+                    have hc7: (h_c(7) = BitVec::ofNat(3 * idx)) = trans(hc_oth(7, nat_ne_of_same_false(7, 11, refl)), hd7);
+                    have hc10: (h_c(10) = BitVec::ofNat(ES.nodes0.len())) = trans(hc_oth(10, nat_ne_of_same_false(10, 11, refl)), hd10);
                     hw_seq_env(EL, ES, rc,
-                        hstep_env_if_ok_check(EL, ES, rc, d_cur, ty_id, bw, hty_lt, hty_dec, hbw_r, hd_ok, pi),
-                        λ h_k m_k pk =>
-                            hstep_env_finalize_decl_b(EL, ES, rc, d_cur, ty_id, bw, st_c, hinvb, hidx_cap, hd_nth,
-                                hty_lt, hty_dec, hbw_r, hrd_tc, hrd_bc, hpe_c, h_no_ax, pk)))
-        })
+                        hstep_env_call_infer_sort(EL, ES, rc, d_cur, ty_id, bw, cconv0, hty_lt, hty_dec, hd_ok,
+                            hc0, hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc10),
+                        λ h_i m_i pi =>
+                            hw_seq_env(EL, ES, rc,
+                                hstep_env_if_ok_check(EL, ES, rc, d_cur, ty_id, bw, hty_lt, hty_dec, hbw_r, hd_ok, pi),
+                                λ h_k m_k pk =>
+                                    hstep_env_finalize_decl_b(EL, ES, rc, d_cur, ty_id, bw, st_c, cconv0.infer_cache, hseed_c, hinvb, hidx_cap, hd_nth,
+                                        hty_lt, hty_dec, hbw_r, hrd_tc, hrd_bc, hpe_c, h_no_ax, pk)))
+                }, f_rest := 21))
 }
 
 theorem hstep_env_after_deps_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
@@ -2809,11 +2833,11 @@ theorem hstep_env_after_deps_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
         (h1(3) = BitVec::ofNat(Succ(idx))) → (h1(4) = BitVec::ofNat(ES.decls.len())) → (h1(10) = BitVec::ofNat(ES.nodes0.len())) →
         Exists<List<Option<K0Decl>>>(λ env1 => Exists<Nat>(λ al1 => Exists<Nat>(λ ep_out =>
             Exists<Nat>(λ r0 => Exists<Nat>(λ r1 => Exists<Nat>(λ r2 => Exists<Nat>(λ r3 => Exists<Nat>(λ r4 =>
-                EnvLoopState<M>(site, stack, EL, ES, Succ(idx), env1, al1, ep_out, r0, r1, r2, r3, r4, m1) ∧
+                EnvLoopState<M>(site, stack, EL, ES, Succ(idx), env1, al1, ep_out, Succ(idx), r0, r1, r2, r3, r4, m1) ∧
                 (EnvSoundInvB(ES.decls, ES.allow_ax, Succ(idx), env1, r1, r2, r3, r4) ∧
                  HeapPres(site, stack, EnvWriteDisj<M>(EL), m0, m1)))))))))) →
         post(h1, m1)):
-    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 47,
+    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 59,
         hc_seq([
             HIfNz(hc_eq(HVar(8), h_imm(2)),
                 hc_seq([HSet(9, h_imm(4)), hc_inc_summary(4)]),
@@ -2825,6 +2849,16 @@ theorem hstep_env_after_deps_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                             hc_ctx_store(7, h_imm(0)), hc_ctx_store(1, HVar(10)), hc_ctx_store(8, HVar(1)),
                             hc_ctx_store(18, HShiftImm(OpShl, HVar(1), BitVec::ofNat(6))),
                             hc_ctx_store(9, h_imm(0)), hc_ctx_store(13, h_imm(0)),
+                            HSet(11, hc_lctx_word(h_imm(4097))),
+                            HIfNz(hc_lt(HVar(11), h_imm(k0_5_ep_cap())),
+                                hc_seq([
+                                    HSet(11, HBin(Add, HVar(11), h_imm(1))),
+                                    hc_lctx_store(h_imm(4096), HBin(Add, HVar(3), h_imm(1))),
+                                    hc_lctx_store(h_imm(4097), HVar(11)),
+                                    hc_lctx_store(h_imm(4098), h_imm(0)),
+                                    hc_lctx_store(h_imm(4355), HVar(11)),
+                                ]),
+                                hc_lctx_store(h_imm(4096), h_imm(0))),
                             hc_infer_sort(11, HVar(5)),
                             hc_if_ok(HIfNz(HBin(Add, HVar(6), h_imm(1)), hc_check(11, HVar(6), HVar(5)), HNop)),
                             HIfNz(hc_ctx_load(7),
@@ -2859,7 +2893,7 @@ theorem hstep_env_after_deps_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
             hexpr_eval_select_eq(site.data, 12, h_d, m_d, HVar(8), h_imm(2), h_imm(1), h_imm(0), 0, trivial,
                 h_d(8), BitVec::ofNat(2, n := 64), BitVec::ofNat(1, n := 64), BitVec::ofNat(0, n := 64),
                 ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩),
-            λ _ => hstep_check_env_fail_inc_b(EL, ES, rc, 4, 4, st_d, hidx_cap, trivial, hrd_td, hrd_bd, hpe_d,
+            λ _ => hstep_check_env_fail_inc_b(EL, ES, rc, 4, 4, env_loop_state_bump_wb(EL, ES, st_d, Succ(idx), Nat::le_add_l(idx, 1), wb1 := idx), hidx_cap, trivial, hrd_td, hrd_bd, hpe_d,
                 ⟨⟨hinv.left, λ _ _ _ h0 => false_elim(j(h0, λ x _ => match x as λ _ => Type { Zero => logic::False, Succ(_) => 0 = 0 }, refl))⟩,
                  ⟨sum_bump_le_succ(4, 2, s2, idx, hs2_le), ⟨sum_bump_le_succ(4, 3, s3, idx, hs3_le), sum_bump_le_succ(4, 4, s4, idx, hs4_le)⟩⟩⟩,
                 hd0, hd1, hd2, hd3, hd4, hd7, hd10),
@@ -2867,7 +2901,7 @@ theorem hstep_env_after_deps_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                 hexpr_eval_select_eq(site.data, 12, h_d, m_d, HVar(8), h_imm(1), h_imm(1), h_imm(0), 0, trivial,
                     h_d(8), BitVec::ofNat(1, n := 64), BitVec::ofNat(1, n := 64), BitVec::ofNat(0, n := 64),
                     ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩),
-                λ _ => hstep_check_env_fail_inc_b(EL, ES, rc, 3, 3, st_d, hidx_cap, trivial, hrd_td, hrd_bd, hpe_d,
+                λ _ => hstep_check_env_fail_inc_b(EL, ES, rc, 3, 3, env_loop_state_bump_wb(EL, ES, st_d, Succ(idx), Nat::le_add_l(idx, 1), wb1 := idx), hidx_cap, trivial, hrd_td, hrd_bd, hpe_d,
                     ⟨⟨hinv.left, λ _ _ h0 _ => false_elim(j(h0, λ x _ => match x as λ _ => Type { Zero => logic::False, Succ(_) => 0 = 0 }, refl))⟩,
                      ⟨sum_bump_le_succ(3, 2, s2, idx, hs2_le), ⟨sum_bump_le_succ(3, 3, s3, idx, hs3_le), sum_bump_le_succ(3, 4, s4, idx, hs4_le)⟩⟩⟩,
                     hd0, hd1, hd2, hd3, hd4, hd7, hd10),
@@ -2888,7 +2922,7 @@ theorem hstep_env_after_deps_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                         match BitVec::ofNat(ES.allow_ax, n := 64).eq_bit(BitVec::ofNat(0, n := 64)) { True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64) },
                         he_eq0, ⟨trivial, refl⟩, ⟨trivial, refl⟩, he_ax0);
                     hw_if_env(EL, ES, rc, he_and,
-                        λ _ => hstep_check_env_fail_inc_b(EL, ES, rc, 4, 4, st_d, hidx_cap, trivial, hrd_td, hrd_bd, hpe_d,
+                        λ _ => hstep_check_env_fail_inc_b(EL, ES, rc, 4, 4, env_loop_state_bump_wb(EL, ES, st_d, Succ(idx), Nat::le_add_l(idx, 1), wb1 := idx), hidx_cap, trivial, hrd_td, hrd_bd, hpe_d,
                             ⟨⟨hinv.left, λ _ _ _ h0 => false_elim(j(h0, λ x _ => match x as λ _ => Type { Zero => logic::False, Succ(_) => 0 = 0 }, refl))⟩,
                              ⟨sum_bump_le_succ(4, 2, s2, idx, hs2_le), ⟨sum_bump_le_succ(4, 3, s3, idx, hs3_le), sum_bump_le_succ(4, 4, s4, idx, hs4_le)⟩⟩⟩,
                             hd0, hd1, hd2, hd3, hd4, hd7, hd10),
@@ -2948,7 +2982,7 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
     rc: HRunCtx<M>(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len())),
     {idx: Nat}, {env: List<Option<K0Decl>>}, {al, ep, s0, s1, s2, s3, s4: Nat},
     {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type},
-    st: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep, s0, s1, s2, s3, s4, m),
+    st: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep, idx, s0, s1, s2, s3, s4, m),
     hinvb: EnvSoundInvB(ES.decls, ES.allow_ax, idx, env, s1, s2, s3, s4),
     hidx_lt: idx < ES.decls.len(),
     hd_ok: 1088 + 384 * ES.max_depth <= d,
@@ -2960,11 +2994,11 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
         (henv_end(3) = BitVec::ofNat(Succ(idx))) → (henv_end(4) = BitVec::ofNat(ES.decls.len())) → (henv_end(10) = BitVec::ofNat(ES.nodes0.len())) →
         Exists<List<Option<K0Decl>>>(λ env1 => Exists<Nat>(λ al1 => Exists<Nat>(λ ep1 =>
             Exists<Nat>(λ r0 => Exists<Nat>(λ r1 => Exists<Nat>(λ r2 => Exists<Nat>(λ r3 => Exists<Nat>(λ r4 =>
-                EnvLoopState<M>(site, stack, EL, ES, Succ(idx), env1, al1, ep1, r0, r1, r2, r3, r4, m_end) ∧
+                EnvLoopState<M>(site, stack, EL, ES, Succ(idx), env1, al1, ep1, Succ(idx), r0, r1, r2, r3, r4, m_end) ∧
                 (EnvSoundInvB(ES.decls, ES.allow_ax, Succ(idx), env1, r1, r2, r3, r4) ∧
                  HeapPres(site, stack, EnvWriteDisj<M>(EL), m, m_end)))))))))) →
         post(henv_end, m_end)):
-    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 65,
+    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 77,
         check_env_one_decl_h(), henv, m, post) {
     have hidx_cap: idx < EL.conv.core.decl_cap =
         Nat::le_trans(idx + 1, ES.decls.len(), EL.conv.core.decl_cap, hidx_lt, ES.bounds.right.right.left);
@@ -2999,7 +3033,7 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
         ⟨trivial, Exists(BitVec::ofNat(idx), Exists(BitVec::ofNat(3, n := 64), ⟨⟨trivial, ⟨trivial, sym(h3)⟩⟩, ⟨⟨trivial, refl⟩, sym(hmul_eq)⟩⟩))⟩,
         λ m1 hp1 => {
             let h_1 = henv_set(henv, 7, BitVec::ofNat(3 * idx));
-            let st1 = env_loop_state_of_stack(EL, ES, st, hp1);
+            let st1 = env_loop_state_of_stack(EL, ES, st, hp1, wb := idx);
             have h1_0 = trans(henv_set_other(henv, 7, 0, BitVec::ofNat(3 * idx), refl), h0);
             have h1_7 = henv_set_same(henv, 7, BitVec::ofNat(3 * idx));
             have hrd_ty1 = trans(word_buf_read_of_stack_pres<M>(EL.ex.decls_in_wb, hp1, 3 * idx, h3lt.left), hrd_ty0);
@@ -3009,7 +3043,7 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                     ⟨trivial, ⟨trivial, sym(h1_7)⟩⟩, hrd_ty1, locals := 12, henv := h_1, m := m1, base_e := hc_ctx_load(14), idx_e := HVar(7)),
                 λ m2 hp2 => {
                     let h_2 = henv_set(h_1, 5, BitVec::ofNat(ty_id));
-                    let st2 = env_loop_state_of_stack(EL, ES, st1, hp2);
+                    let st2 = env_loop_state_of_stack(EL, ES, st1, hp2, wb := idx);
                     have h2_0 = trans(henv_set_other(h_1, 5, 0, BitVec::ofNat(ty_id), refl), h1_0);
                     have h2_7 = trans(henv_set_other(h_1, 5, 7, BitVec::ofNat(ty_id), refl), h1_7);
                     have hrd_bw2 = trans(word_buf_read_of_stack_pres<M>(EL.ex.decls_in_wb, hp2, 3 * idx + 1, h3lt.right.left),
@@ -3022,7 +3056,7 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                             he_7p1, hrd_bw2, locals := 12, henv := h_2, m := m2, base_e := hc_ctx_load(14), idx_e := HBin(Add, HVar(7), h_imm(1))),
                         λ m3 hp3 => {
                             let h_3 = henv_set(h_2, 6, bw);
-                            let st3 = env_loop_state_of_stack(EL, ES, st2, hp3);
+                            let st3 = env_loop_state_of_stack(EL, ES, st2, hp3, wb := idx);
                             have hpe3 = heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m, m1, m3, env_pres_of_stack(EL, hp1),
                                 heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m1, m2, m3, env_pres_of_stack(EL, hp2), env_pres_of_stack(EL, hp3)));
                             have h3_0 = trans(henv_set_other(h_2, 6, 0, bw, refl), h2_0);
@@ -3069,7 +3103,7 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                                                 env_bodies_of_pres(EL, ES.nodes0, env, st4.bodies_mem,
                                                     λ c hc => decl_body_word_pres(EL.conv.core, hpc5, c, Nat::le_trans(c + 1, env.len(), EL.conv.core.decl_cap, hc, st4.bodies_mem.left))),
                                                 env_tys_of_pres(EL, ES.nodes0, env, st4.tys_mem,
-                                                    λ c hc => decl_tys_word_pres(EL.conv, hpc5, c, Nat::le_trans(c + 1, env.len(), EL.conv.core.decl_cap, hc, st4.tys_mem.left))));
+                                                    λ c hc => decl_tys_word_pres(EL.conv, hpc5, c, Nat::le_trans(c + 1, env.len(), EL.conv.core.decl_cap, hc, st4.tys_mem.left))), wb := idx);
                                             have he_a7: HExprEval(site.data, 12, h_3, m5, HBin(Add, HVar(0), h_imm(8 * 7)), 0, WordBufAddr(EL.conv.core.ctx_ptr, 7)) =
                                                 ⟨trivial, Exists(EL.conv.core.ctx_ptr, Exists(BitVec::ofNat(8 * 7, n := 64), ⟨⟨trivial, ⟨trivial, sym(h3_0)⟩⟩, ⟨⟨trivial, refl⟩, refl⟩⟩))⟩;
                                             have he_v0: HExprEval(site.data, 12, h_3, m5, h_imm(0), 1, BitVec::ofNat(0, n := 64)) = ⟨trivial, refl⟩;
@@ -3100,7 +3134,7 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                                                         env_bodies_of_pres(EL, ES.nodes0, env, st5.bodies_mem,
                                                             λ c hc => decl_body_word_pres(EL.conv.core, hpc6, c, Nat::le_trans(c + 1, env.len(), EL.conv.core.decl_cap, hc, st5.bodies_mem.left))),
                                                         env_tys_of_pres(EL, ES.nodes0, env, st5.tys_mem,
-                                                            λ c hc => decl_tys_word_pres(EL.conv, hpc6, c, Nat::le_trans(c + 1, env.len(), EL.conv.core.decl_cap, hc, st5.tys_mem.left))));
+                                                            λ c hc => decl_tys_word_pres(EL.conv, hpc6, c, Nat::le_trans(c + 1, env.len(), EL.conv.core.decl_cap, hc, st5.tys_mem.left))), wb := idx);
                                                     have hpe6 = heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m, m3, m6, hpe3,
                                                         heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m3, m4, m6, hp4,
                                                             heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m4, m5, m6, env_pres_of_ctx(EL, hp5), env_pres_of_ctx(EL, hp6))));
@@ -3116,17 +3150,160 @@ theorem hstep_check_env_one_decl_b<M>({site: Site<M>}, {stack: Stack<M>(site.fet
                                                                         hty_lt, hty_dec, hbw_m.right, hd_ok, pd, hpost)))
                                                 }, val := BitVec::ofNat(0, n := 64))
                                         }, val := BitVec::ofNat(Succ(ep)))
-                                })
-                        }, v := bw, f2 := 61)
-                }, v := BitVec::ofNat(ty_id), f2 := 62)
-        }, v := BitVec::ofNat(3 * idx), f2 := 63)
+                                }, wb := idx)
+                        }, v := bw, f2 := 73)
+                }, v := BitVec::ofNat(ty_id), f2 := 74)
+        }, v := BitVec::ofNat(3 * idx), f2 := 75)
+}
+
+record CheckEnvLoopInvB<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    EL: K05EnvLayout<M>(site, stack), ES: EnvStatic<M>(site, stack, EL),
+    m: M, k: Nat, hw: HEnv(), mw: M) {
+    hw0: hw(0) = EL.conv.core.ctx_ptr,
+    hw1: hw(1) = BitVec::ofNat(ES.fuel),
+    hw2: hw(2) = BitVec::ofNat(ES.allow_ax),
+    hw4: hw(4) = BitVec::ofNat(ES.decls.len()),
+    hw10: hw(10) = BitVec::ofNat(ES.nodes0.len()),
+    idx: Nat,
+    hidx_le: idx <= ES.decls.len(),
+    hk_ge: ES.decls.len() - idx <= k,
+    hw3: hw(3) = BitVec::ofNat(idx),
+    env: List<Option<K0Decl>>,
+    al: Nat,
+    ep: Nat,
+    r0: Nat,
+    r1: Nat,
+    r2: Nat,
+    r3: Nat,
+    r4: Nat,
+    st: EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep, idx, r0, r1, r2, r3, r4, mw),
+    sound: EnvSoundInvB(ES.decls, ES.allow_ax, idx, env, r1, r2, r3, r4),
+    hp: HeapPres(site, stack, EnvWriteDisj<M>(EL), m, mw),
+}
+
+fn CheckEnvWhilePostB<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    EL: K05EnvLayout<M>(site, stack), ES: EnvStatic<M>(site, stack, EL),
+    m: M, hw: HEnv(), mw: M) → Type {
+    (hw(0) = EL.conv.core.ctx_ptr) ∧
+    Exists<Nat>(λ r0 => Exists<Nat>(λ r1 => Exists<Nat>(λ r2 => Exists<Nat>(λ r3 => Exists<Nat>(λ r4 =>
+        (read_word(site.data, mw, WordBufAddr(EL.conv.core.ctx_ptr, 17)) = Some(EL.ex.summary_ptr)) ∧
+        (EnvSummary(site.data, mw, EL.ex.summary_ptr, r0, r1, r2, r3, r4) ∧
+         (((r2 <= ES.decls.len()) ∧ ((r3 <= ES.decls.len()) ∧ (r4 <= ES.decls.len()))) ∧
+          (((ES.allow_ax = 0) → (r1 = 0)) ∧
+           (((r1 = 0) → (r2 = 0) → (r3 = 0) → (r4 = 0) → K0AlgCheckEnv(Nil, ES.decls)) ∧
+            HeapPres(site, stack, EnvWriteDisj<M>(EL), m, mw))))))))))
+}
+
+theorem hstep_check_env_while_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    EL: K05EnvLayout<M>(site, stack), ES: EnvStatic<M>(site, stack, EL), {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len())),
+    {h_3: HEnv()}, {m, m10: M},
+    st10: EnvLoopState<M>(site, stack, EL, ES, 0, Nil, ES.nodes0.len(), 0, 0, 0, 0, 0, 0, 0, m10),
+    hpe10: HeapPres(site, stack, EnvWriteDisj<M>(EL), m, m10),
+    hd_ok: 1088 + 384 * ES.max_depth <= d,
+    h3_0: h_3(0) = EL.conv.core.ctx_ptr, h3_1: h_3(1) = BitVec::ofNat(ES.fuel),
+    h3_2: h_3(2) = BitVec::ofNat(ES.allow_ax), h3_3: h_3(3) = BitVec::ofNat(0, n := 64),
+    h3_4: h_3(4) = BitVec::ofNat(ES.decls.len()), h3_10: h_3(10) = BitVec::ofNat(ES.nodes0.len())):
+    HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()),
+        hwhile_fuel(77, ES.decls.len()),
+        HWhileNz(hc_lt(HVar(3), HVar(4)), check_env_one_decl_h()),
+        h_3, m10, CheckEnvWhilePostB<M>(site, stack, EL, ES, m)) {
+    have hdecls_lt64: ES.decls.len() < Nat::pow(2, 64) =
+        Nat::le_trans(ES.decls.len() + 1, EL.conv.core.decl_cap + 1, Nat::pow(2, 64),
+            Nat::add_le_mono_r(1, ES.decls.len(), EL.conv.core.decl_cap, ES.bounds.right.right.left),
+            word_buf_cap_lt64<M>(EL.conv.core.decl_bodies_wb));
+    have hinv0: EnvSoundInvB(ES.decls, ES.allow_ax, 0, Nil, 0, 0, 0, 0) =
+        ⟨⟨λ _ => refl, λ _ _ _ _ => ⟨match ES.decls as λ ds => (Nil: List<Option<K0Decl>>) = k0_env_push_all(Nil, ds.take(0)) { Nil => refl, Cons(_, _) => refl },
+            match ES.decls as λ ds => K0AlgCheckEnv(Nil, ds.take(0)) { Nil => refl, Cons(_, _) => refl }⟩⟩,
+         ⟨trivial, ⟨trivial, trivial⟩⟩⟩;
+    have hsub_z: ES.decls.len() - 0 <= ES.decls.len() =
+        j(sym(match ES.decls.len() as λ x => x - 0 = x { Zero => refl, Succ(_) => refl }), λ x _ => x <= ES.decls.len(), Nat::le_refl(ES.decls.len()));
+    hw_while_inv(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), rc.spec_weaken,
+        77, hc_lt(HVar(3), HVar(4)), check_env_one_decl_h(),
+        CheckEnvLoopInvB<M>(site, stack, EL, ES, m),
+        CheckEnvWhilePostB<M>(site, stack, EL, ES, m),
+        λ k hw mw hI => {
+            have hidx_lt64: hI.idx < Nat::pow(2, 64) =
+                Nat::le_trans(hI.idx + 1, ES.decls.len() + 1, Nat::pow(2, 64), Nat::add_le_mono_r(1, hI.idx, ES.decls.len(), hI.hidx_le), hdecls_lt64);
+            let cond_v = match BitVec::ofNat(hI.idx, n := 64).borrow_sub_bit(BitVec::ofNat(ES.decls.len(), n := 64)) {
+                True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64),
+            };
+            Exists(cond_v,
+                ⟨hexpr_eval_select_lt(site.data, 12, hw, mw, HVar(3), HVar(4), h_imm(1), h_imm(0), 0, trivial,
+                    BitVec::ofNat(hI.idx), BitVec::ofNat(ES.decls.len()), BitVec::ofNat(1, n := 64), BitVec::ofNat(0, n := 64),
+                    ⟨trivial, ⟨trivial, sym(hI.hw3)⟩⟩, ⟨trivial, ⟨trivial, sym(hI.hw4)⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩),
+                 ⟨λ h_done => match Nat::lt_or_ge(hI.idx, ES.decls.len()) {
+                     Inl(hlt) => {
+                         have hbt = c0_high_hoare::bv64_borrow_true_of_lt(BitVec::ofNat(hI.idx, n := 64), BitVec::ofNat(ES.decls.len(), n := 64),
+                             j(sym(bv64_toNat_ofNat(hI.idx, hidx_lt64)), λ x _ => x < BitVec::ofNat(ES.decls.len(), n := 64).toNat(),
+                                 j(sym(bv64_toNat_ofNat(ES.decls.len(), hdecls_lt64)), λ y _ => hI.idx < y, hlt)));
+                         have hnz = trans(cong_fn<Bool, Bool>(λ bb => is_zero_bits(64, match bb { True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64) }), hbt), bv64_is_zero_1());
+                         false_elim(j(trans(sym(hnz), h_done), λ bb _ => match bb as λ _ => Type { True => logic::False, False => 0 = 0 }, refl))
+                     },
+                     Inr(hge) => {
+                         have heq: (hI.idx = ES.decls.len()) = Nat::le_antisym(hI.idx, ES.decls.len(), hI.hidx_le, hge);
+                         ⟨hI.hw0, Exists(hI.r0, Exists(hI.r1, Exists(hI.r2, Exists(hI.r3, Exists(hI.r4,
+                             ⟨hI.st.ce.c17, ⟨hI.st.sum_wr.left,
+                              ⟨⟨j(heq, λ x _ => hI.r2 <= x, hI.sound.right.left),
+                                ⟨j(heq, λ x _ => hI.r3 <= x, hI.sound.right.right.left),
+                                 j(heq, λ x _ => hI.r4 <= x, hI.sound.right.right.right)⟩⟩,
+                               ⟨hI.sound.left.left,
+                                ⟨λ hs1 hs2 hs3 hs4 =>
+                                    j(list_take_len(ES.decls), λ ds _ => K0AlgCheckEnv(Nil, ds),
+                                        j(heq, λ n_ _ => K0AlgCheckEnv(Nil, ES.decls.take(n_)), (hI.sound.left.right(hs1, hs2, hs3, hs4)).right)),
+                                 hI.hp⟩⟩⟩⟩⟩)))))⟩
+                     },
+                 },
+                  λ h_cont => match Nat::lt_or_ge(hI.idx, ES.decls.len()) {
+                      Inr(hge) => {
+                          have hnb = c0_high_hoare::bv64_borrow_false_of_ge(BitVec::ofNat(hI.idx, n := 64), BitVec::ofNat(ES.decls.len(), n := 64),
+                              j(sym(bv64_toNat_ofNat(ES.decls.len(), hdecls_lt64)), λ y _ => y <= BitVec::ofNat(hI.idx, n := 64).toNat(),
+                                  j(sym(bv64_toNat_ofNat(hI.idx, hidx_lt64)), λ x _ => ES.decls.len() <= x, hge)));
+                          have hz = trans(cong_fn<Bool, Bool>(λ bb => is_zero_bits(64, match bb { True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64) }), hnb), bv64_is_zero_0());
+                          false_elim(j(trans(sym(hz), h_cont), λ bb _ => match bb as λ _ => Type { True => 0 = 0, False => logic::False }, refl))
+                      },
+                      Inl(hlt) => {
+                          have hpos: 1 <= ES.decls.len() - hI.idx = nat_sub_pos_of_lt(hI.idx, ES.decls.len(), hlt);
+                          have hk_pos: 1 <= k = Nat::le_trans(1, ES.decls.len() - hI.idx, k, hpos, hI.hk_ge);
+                          match k as λ k0 => (ES.decls.len() - hI.idx <= k0) → (1 <= k0) →
+                              match k0 as λ _ => Type { Zero => logic::False, Succ(k1) => HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 77, check_env_one_decl_h(), hw, mw, λ hw1 mw1 => Exists<Nat>(λ kn => (kn <= k1) ∧ CheckEnvLoopInvB<M>(site, stack, EL, ES, m, kn, hw1, mw1))) } {
+                              Zero => λ _ h1z => h1z,
+                              Succ(k1) => λ hkle _ =>
+                                  hstep_check_env_one_decl_b(EL, ES, rc, hI.st, hI.sound, hlt, hd_ok, hI.hw0, hI.hw1, hI.hw2, hI.hw3, hI.hw4, hI.hw10,
+                                      λ h_e m_e he0 he1 he2 he3 he4 he10 ex1 => {
+                                          let env1 = ex1.witness; let al1 = ex1.proof.witness; let ep1 = ex1.proof.proof.witness;
+                                          let s0_ = ex1.proof.proof.proof.witness; let s1_ = ex1.proof.proof.proof.proof.witness;
+                                          let s2_ = ex1.proof.proof.proof.proof.proof.witness; let s3_ = ex1.proof.proof.proof.proof.proof.proof.witness;
+                                          let s4_ = ex1.proof.proof.proof.proof.proof.proof.proof.witness;
+                                          let p1 = ex1.proof.proof.proof.proof.proof.proof.proof.proof;
+                                          have hsub1: ES.decls.len() - Succ(hI.idx) <= k1 =
+                                              j(sym(nat_sub_succ_r_add1(hI.idx, ES.decls.len(), hlt)), λ x _ => x <= Succ(k1), hkle);
+                                          Exists(k1, ⟨Nat::le_refl(k1),
+                                              CheckEnvLoopInvB(
+                                                  hw0 := he0, hw1 := he1, hw2 := he2, hw4 := he4, hw10 := he10,
+                                                  idx := Succ(hI.idx), hidx_le := hlt, hk_ge := hsub1, hw3 := he3,
+                                                  env := env1, al := al1, ep := ep1, r0 := s0_, r1 := s1_, r2 := s2_, r3 := s3_, r4 := s4_,
+                                                  st := p1.left, sound := p1.right.left,
+                                                  hp := heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m, mw, m_e, hI.hp, p1.right.right),
+                                              )⟩)
+                                      }),
+                          }(hI.hk_ge, hk_pos)
+                      },
+                  }⟩⟩)
+        }, ES.decls.len(), h_3, m10,
+        CheckEnvLoopInvB(
+            hw0 := h3_0, hw1 := h3_1, hw2 := h3_2, hw4 := h3_4, hw10 := h3_10,
+            idx := 0, hidx_le := trivial, hk_ge := hsub_z, hw3 := h3_3,
+            env := Nil, al := ES.nodes0.len(), ep := 0, r0 := 0, r1 := 0, r2 := 0, r3 := 0, r4 := 0,
+            st := st10, sound := hinv0, hp := hpe10,
+        ))
 }
 
 theorem hstep_check_env_loop_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     EL: K05EnvLayout<M>(site, stack), ES: EnvStatic<M>(site, stack, EL), {d: Nat},
     rc: HRunCtx<M>(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len())),
     {h_3: HEnv()}, {m, m10: M}, {post: HEnv() → M → Type},
-    st10: EnvLoopState<M>(site, stack, EL, ES, 0, Nil, ES.nodes0.len(), 0, 0, 0, 0, 0, 0, m10),
+    st10: EnvLoopState<M>(site, stack, EL, ES, 0, Nil, ES.nodes0.len(), 0, 0, 0, 0, 0, 0, 0, m10),
     hpe10: HeapPres(site, stack, EnvWriteDisj<M>(EL), m, m10),
     hd_ok: 1088 + 384 * ES.max_depth <= d,
     h3_0: h_3(0) = EL.conv.core.ctx_ptr, h3_1: h_3(1) = BitVec::ofNat(ES.fuel),
@@ -3142,124 +3319,11 @@ theorem hstep_check_env_loop_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                 HeapPres(site, stack, EnvWriteDisj<M>(EL), m, m_end)))))))))) →
         post(h_end, m_end)):
     HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()),
-        (hwhile_fuel(65, ES.decls.len()) + 1) + 1,
+        (hwhile_fuel(77, ES.decls.len()) + 1) + 1,
         HSeq(HWhileNz(hc_lt(HVar(3), HVar(4)), check_env_one_decl_h()), HSet(11, HLoad(hc_ctx_load(17)))),
         h_3, m10, post) {
-    have hdecls_lt64: ES.decls.len() < Nat::pow(2, 64) =
-        Nat::le_trans(ES.decls.len() + 1, EL.conv.core.decl_cap + 1, Nat::pow(2, 64),
-            Nat::add_le_mono_r(1, ES.decls.len(), EL.conv.core.decl_cap, ES.bounds.right.right.left),
-            word_buf_cap_lt64<M>(EL.conv.core.decl_bodies_wb));
-    let Inv: Nat → HEnv() → M → Type = λ k hw mw =>
-        (hw(0) = EL.conv.core.ctx_ptr) ∧
-        ((hw(1) = BitVec::ofNat(ES.fuel)) ∧
-         ((hw(2) = BitVec::ofNat(ES.allow_ax)) ∧
-          ((hw(4) = BitVec::ofNat(ES.decls.len())) ∧
-           ((hw(10) = BitVec::ofNat(ES.nodes0.len())) ∧
-            Exists<Nat>(λ idx => (idx <= ES.decls.len()) ∧ ((ES.decls.len() - idx <= k) ∧
-                ((hw(3) = BitVec::ofNat(idx)) ∧
-                 Exists<List<Option<K0Decl>>>(λ env => Exists<Nat>(λ al => Exists<Nat>(λ ep =>
-                   Exists<Nat>(λ r0 => Exists<Nat>(λ r1 => Exists<Nat>(λ r2 => Exists<Nat>(λ r3 => Exists<Nat>(λ r4 =>
-                     EnvLoopState<M>(site, stack, EL, ES, idx, env, al, ep, r0, r1, r2, r3, r4, mw) ∧
-                     (EnvSoundInvB(ES.decls, ES.allow_ax, idx, env, r1, r2, r3, r4) ∧
-                      HeapPres(site, stack, EnvWriteDisj<M>(EL), m, mw)))))))))))))))));
-    let wh_post: HEnv() → M → Type = λ hw mw =>
-        (hw(0) = EL.conv.core.ctx_ptr) ∧
-        Exists<Nat>(λ r0 => Exists<Nat>(λ r1 => Exists<Nat>(λ r2 => Exists<Nat>(λ r3 => Exists<Nat>(λ r4 =>
-            (read_word(site.data, mw, WordBufAddr(EL.conv.core.ctx_ptr, 17)) = Some(EL.ex.summary_ptr)) ∧
-            (EnvSummary(site.data, mw, EL.ex.summary_ptr, r0, r1, r2, r3, r4) ∧
-             (((r2 <= ES.decls.len()) ∧ ((r3 <= ES.decls.len()) ∧ (r4 <= ES.decls.len()))) ∧
-              (((ES.allow_ax = 0) → (r1 = 0)) ∧
-               (((r1 = 0) → (r2 = 0) → (r3 = 0) → (r4 = 0) → K0AlgCheckEnv(Nil, ES.decls)) ∧
-                HeapPres(site, stack, EnvWriteDisj<M>(EL), m, mw))))))))));
-    have hinv0: EnvSoundInvB(ES.decls, ES.allow_ax, 0, Nil, 0, 0, 0, 0) =
-        ⟨⟨λ _ => refl, λ _ _ _ _ => ⟨match ES.decls as λ ds => (Nil: List<Option<K0Decl>>) = k0_env_push_all(Nil, ds.take(0)) { Nil => refl, Cons(_, _) => refl },
-            match ES.decls as λ ds => K0AlgCheckEnv(Nil, ds.take(0)) { Nil => refl, Cons(_, _) => refl }⟩⟩,
-         ⟨trivial, ⟨trivial, trivial⟩⟩⟩;
-    have hsub_z: ES.decls.len() - 0 <= ES.decls.len() =
-        j(sym(match ES.decls.len() as λ x => x - 0 = x { Zero => refl, Succ(_) => refl }), λ x _ => x <= ES.decls.len(), Nat::le_refl(ES.decls.len()));
     hw_seq_env(EL, ES, rc,
-        hw_while_inv(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), rc.spec_weaken,
-            65, hc_lt(HVar(3), HVar(4)), check_env_one_decl_h(), Inv, wh_post,
-            λ k hw mw hI => {
-                let hw0 = hI.left; let hw1 = hI.right.left; let hw2 = hI.right.right.left;
-                let hw4 = hI.right.right.right.left; let hw10 = hI.right.right.right.right.left;
-                let exi = hI.right.right.right.right.right;
-                let idx = exi.witness;
-                have hidx_le = exi.proof.left; have hk_ge = exi.proof.right.left; have hw3 = exi.proof.right.right.left;
-                let ex_s = exi.proof.right.right.right;
-                let env = ex_s.witness; let al = ex_s.proof.witness; let ep = ex_s.proof.proof.witness;
-                let r0 = ex_s.proof.proof.proof.witness; let r1 = ex_s.proof.proof.proof.proof.witness;
-                let r2 = ex_s.proof.proof.proof.proof.proof.witness; let r3 = ex_s.proof.proof.proof.proof.proof.proof.witness;
-                let r4 = ex_s.proof.proof.proof.proof.proof.proof.proof.witness;
-                let ps = ex_s.proof.proof.proof.proof.proof.proof.proof.proof;
-                have hidx_lt64: idx < Nat::pow(2, 64) =
-                    Nat::le_trans(idx + 1, ES.decls.len() + 1, Nat::pow(2, 64), Nat::add_le_mono_r(1, idx, ES.decls.len(), hidx_le), hdecls_lt64);
-                let cond_v = match BitVec::ofNat(idx, n := 64).borrow_sub_bit(BitVec::ofNat(ES.decls.len(), n := 64)) {
-                    True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64),
-                };
-                Exists(cond_v,
-                    ⟨hexpr_eval_select_lt(site.data, 12, hw, mw, HVar(3), HVar(4), h_imm(1), h_imm(0), 0, trivial,
-                        BitVec::ofNat(idx), BitVec::ofNat(ES.decls.len()), BitVec::ofNat(1, n := 64), BitVec::ofNat(0, n := 64),
-                        ⟨trivial, ⟨trivial, sym(hw3)⟩⟩, ⟨trivial, ⟨trivial, sym(hw4)⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩),
-                     ⟨λ h_done => match Nat::lt_or_ge(idx, ES.decls.len()) {
-                         Inl(hlt) => {
-                             have hbt = bv64_borrow_true_of_lt(BitVec::ofNat(idx, n := 64), BitVec::ofNat(ES.decls.len(), n := 64),
-                                 j(sym(bv64_toNat_ofNat(idx, hidx_lt64)), λ x _ => x < BitVec::ofNat(ES.decls.len(), n := 64).toNat(),
-                                     j(sym(bv64_toNat_ofNat(ES.decls.len(), hdecls_lt64)), λ y _ => idx < y, hlt)));
-                             have hnz = trans(cong_fn<Bool, Bool>(λ bb => is_zero_bits(64, match bb { True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64) }), hbt), bv64_is_zero_1());
-                             false_elim(j(trans(sym(hnz), h_done), λ bb _ => match bb as λ _ => Type { True => logic::False, False => 0 = 0 }, refl))
-                         },
-                         Inr(hge) => {
-                             have heq: (idx = ES.decls.len()) = Nat::le_antisym(idx, ES.decls.len(), hidx_le, hge);
-                             ⟨hw0, Exists(r0, Exists(r1, Exists(r2, Exists(r3, Exists(r4,
-                                 ⟨ps.left.ce.c17, ⟨ps.left.sum_wr.left,
-                                  ⟨⟨j(heq, λ x _ => r2 <= x, ps.right.left.right.left),
-                                    ⟨j(heq, λ x _ => r3 <= x, ps.right.left.right.right.left),
-                                     j(heq, λ x _ => r4 <= x, ps.right.left.right.right.right)⟩⟩,
-                                   ⟨ps.right.left.left.left,
-                                    ⟨λ hs1 hs2 hs3 hs4 =>
-                                        j(list_take_len(ES.decls), λ ds _ => K0AlgCheckEnv(Nil, ds),
-                                            j(heq, λ n_ _ => K0AlgCheckEnv(Nil, ES.decls.take(n_)), (ps.right.left.left.right(hs1, hs2, hs3, hs4)).right)),
-                                     ps.right.right⟩⟩⟩⟩⟩)))))⟩
-                         },
-                     },
-                      λ h_cont => match Nat::lt_or_ge(idx, ES.decls.len()) {
-                          Inr(hge) => {
-                              have hnb = bv64_borrow_false_of_ge(BitVec::ofNat(idx, n := 64), BitVec::ofNat(ES.decls.len(), n := 64),
-                                  j(sym(bv64_toNat_ofNat(ES.decls.len(), hdecls_lt64)), λ y _ => y <= BitVec::ofNat(idx, n := 64).toNat(),
-                                      j(sym(bv64_toNat_ofNat(idx, hidx_lt64)), λ x _ => ES.decls.len() <= x, hge)));
-                              have hz = trans(cong_fn<Bool, Bool>(λ bb => is_zero_bits(64, match bb { True => BitVec::ofNat(1, n := 64), False => BitVec::ofNat(0, n := 64) }), hnb), bv64_is_zero_0());
-                              false_elim(j(trans(sym(hz), h_cont), λ bb _ => match bb as λ _ => Type { True => 0 = 0, False => logic::False }, refl))
-                          },
-                          Inl(hlt) => {
-                              have hpos: 1 <= ES.decls.len() - idx = nat_sub_pos_of_lt(idx, ES.decls.len(), hlt);
-                              have hk_pos: 1 <= k = Nat::le_trans(1, ES.decls.len() - idx, k, hpos, hk_ge);
-                              match k as λ k0 => (ES.decls.len() - idx <= k0) → (1 <= k0) →
-                                  match k0 as λ _ => Type { Zero => logic::False, Succ(k1) => HStepWrap(site, stack, d, 12, env_callee_spec<M>(site, stack, EL, ES.decls.len()), 65, check_env_one_decl_h(), hw, mw, λ hw1 mw1 => Exists<Nat>(λ kn => (kn <= k1) ∧ Inv(kn, hw1, mw1))) } {
-                                  Zero => λ _ h1z => h1z,
-                                  Succ(k1) => λ hkle _ =>
-                                      hstep_check_env_one_decl_b(EL, ES, rc, ps.left, ps.right.left, hlt, hd_ok, hw0, hw1, hw2, hw3, hw4, hw10,
-                                          λ h_e m_e he0 he1 he2 he3 he4 he10 ex1 => {
-                                              let env1 = ex1.witness; let al1 = ex1.proof.witness; let ep1 = ex1.proof.proof.witness;
-                                              let s0_ = ex1.proof.proof.proof.witness; let s1_ = ex1.proof.proof.proof.proof.witness;
-                                              let s2_ = ex1.proof.proof.proof.proof.proof.witness; let s3_ = ex1.proof.proof.proof.proof.proof.proof.witness;
-                                              let s4_ = ex1.proof.proof.proof.proof.proof.proof.proof.witness;
-                                              let p1 = ex1.proof.proof.proof.proof.proof.proof.proof.proof;
-                                              have hsub1: ES.decls.len() - Succ(idx) <= k1 =
-                                                  j(sym(nat_sub_succ_r_add1(idx, ES.decls.len(), hlt)), λ x _ => x <= Succ(k1), hkle);
-                                              Exists(k1, ⟨Nat::le_refl(k1), ⟨he0, ⟨he1, ⟨he2, ⟨he4, ⟨he10,
-                                                  Exists(Succ(idx), ⟨hlt, ⟨hsub1, ⟨he3,
-                                                      Exists(env1, Exists(al1, Exists(ep1, Exists(s0_, Exists(s1_, Exists(s2_, Exists(s3_, Exists(s4_,
-                                                          ⟨p1.left, ⟨p1.right.left,
-                                                           heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m, mw, m_e, ps.right.right, p1.right.right)⟩⟩))))))))⟩⟩⟩)⟩⟩⟩⟩⟩⟩)
-                                          }),
-                              }(hk_ge, hk_pos)
-                          },
-                      }⟩⟩)
-            }, ES.decls.len(), h_3, m10,
-            ⟨h3_0, ⟨h3_1, ⟨h3_2, ⟨h3_4, ⟨h3_10, Exists(0, ⟨trivial, ⟨hsub_z, ⟨h3_3,
-                Exists(Nil, Exists(ES.nodes0.len(), Exists(0, Exists(0, Exists(0, Exists(0, Exists(0, Exists(0,
-                    ⟨st10, ⟨hinv0, hpe10⟩⟩))))))))⟩⟩⟩)⟩⟩⟩⟩⟩),
+        hstep_check_env_while_b(EL, ES, rc, st10, hpe10, hd_ok, h3_0, h3_1, h3_2, h3_3, h3_4, h3_10),
         λ hw mw pw => {
             let ex = pw.right;
             let r0 = ex.witness; let r1 = ex.proof.witness; let r2 = ex.proof.proof.witness;
@@ -3415,37 +3479,62 @@ theorem hstep_check_env_body_b<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                                                                                 w2 := trans(hos10(2, trivial, nat_ne_of_same_false(2, 4, refl)), trans(hos9(2, trivial, nat_ne_of_same_false(2, 3, refl)), hs2_8)),
                                                                                 w3 := trans(hos10(3, trivial, nat_ne_of_same_false(3, 4, refl)), hs3_9),
                                                                                 w4 := hs4_10);
-                                                                            let st10: EnvLoopState<M>(site, stack, EL, ES, 0, Nil, ES.nodes0.len(), 0, 0, 0, 0, 0, 0, m10) = EnvLoopState(
-                                                                                len_eq := refl, al_ok := ⟨Nat::le_refl(ES.nodes0.len()), ES.bounds.left⟩,
-                                                                                cf := cf10, ce := ce10, arena_mem := h_ar10,
-                                                                                bodies_mem := ⟨trivial, λ _ hc => false_elim(hc)⟩,
-                                                                                tys_mem := ⟨trivial, λ _ hc => false_elim(hc)⟩,
-                                                                                di_mem := mem_decls_in_pres(site.data, m3, m10, EL.ex.decls_in_ptr, ES.nodes0, ES.decls, st3.mem_all.right.left,
-                                                                                    λ j hj => {
-                                                                                        have h3j = nat_mul3_idx_lt(j, EL.conv.core.decl_cap, Nat::le_trans(j + 1, ES.decls.len(), EL.conv.core.decl_cap, hj, ES.bounds.right.right.left));
-                                                                                        ⟨trans(wb_read_of_disj_pres(EL.ex.decls_in_wb, hps_all, EL.disj.disj_di_sum, 3 * j, h3j.left),
-                                                                                               conv_read_wb_pres(EL, EL.ex.decls_in_wb, hpc45, EL.disj.disj_di, 3 * j, h3j.left)),
-                                                                                         trans(wb_read_of_disj_pres(EL.ex.decls_in_wb, hps_all, EL.disj.disj_di_sum, 3 * j + 1, h3j.right.left),
-                                                                                               conv_read_wb_pres(EL, EL.ex.decls_in_wb, hpc45, EL.disj.disj_di, 3 * j + 1, h3j.right.left))⟩
-                                                                                    }),
-                                                                                vis_rd := λ u hu => {
-                                                                                    let ex = st3.mem_all.right.right.left(u, hu);
-                                                                                    have huv = Nat::le_trans(u + 1, ES.nodes0.len(), EL.ex.visited_cap, hu, ES.bounds.right.left);
-                                                                                    Exists(ex.witness, trans(wb_read_of_disj_pres(EL.ex.visited_wb, hps_all, EL.disj.disj_vis_sum, u, huv),
-                                                                                        trans(conv_read_wb_pres(EL, EL.ex.visited_wb, hpc45, EL.disj.disj_vis, u, huv), ex.proof)))
-                                                                                },
-                                                                                sum_wr := ⟨sm10, env_writable_pres(EL, hps10, wr9)⟩);
-                                                                            hstep_check_env_loop_b(EL, ES, rc, st10, hpe10, hd_ok,
-                                                                                h3_0, h3_1, h3_2, h3_3, h3_4, h3_10, hpost, h_3 := h_3)
+                                                                            have wr10 = env_writable_pres(EL, hps10, wr9);
+                                                                            hstep_env_zero_caches_seq(EL, ES, rc, h3_0, cf10.c12, wr10.lctx_wr,
+                                                                                λ h_z m_z hz_oth hp_z hzeroed => {
+                                                                                    have hctx_z: ((k: Nat) → k < 20 → read_word(site.data, m_z, WordBufAddr(EL.conv.core.ctx_ptr, k)) =
+                                                                                        read_word(site.data, m10, WordBufAddr(EL.conv.core.ctx_ptr, k))) =
+                                                                                        λ k hk => lctx_stack_read_wb_pres(EL, EL.conv.core.ctx_wb, hp_z,
+                                                                                            span_disjoint_sym(EL.conv.core.ctx_ptr.toNat(), 8 * 32, EL.conv.core.lctx_ptr.toNat(), 8 * EL.conv.core.lctx_cap, EL.conv.core.disj_ctx_lctx),
+                                                                                            k, Nat::le_trans(k + 1, 20, 32, hk, trivial));
+                                                                                    have hpe_z = heap_pres_trans(site, stack, EnvWriteDisj<M>(EL), m, m10, m_z, hpe10,
+                                                                                        env_pres_of_conv(EL, conv_pres_of_lctx_stack(EL, hp_z)));
+                                                                                    let st_z: EnvLoopState<M>(site, stack, EL, ES, 0, Nil, ES.nodes0.len(), 0, 0, 0, 0, 0, 0, 0, m_z) = EnvLoopState(
+                                                                                        len_eq := refl, al_ok := ⟨Nat::le_refl(ES.nodes0.len()), ES.bounds.left⟩,
+                                                                                        cf := env_ctx_fixed_pres(EL, ES, cf10, hctx_z),
+                                                                                        ce := env_ctx_ext_pres(EL, ES, ES.nodes0.len(), 0, 0, ce10, hctx_z),
+                                                                                        arena_mem := lctx_stack_arena_pres(EL, ES.nodes0, ES.looses0, ES.bounds.left, h_ar10, hp_z),
+                                                                                        bodies_mem := ⟨trivial, λ _ hc => false_elim(hc)⟩,
+                                                                                        tys_mem := ⟨trivial, λ _ hc => false_elim(hc)⟩,
+                                                                                        di_mem := mem_decls_in_pres(site.data, m3, m_z, EL.ex.decls_in_ptr, ES.nodes0, ES.decls, st3.mem_all.right.left,
+                                                                                            λ j hj => {
+                                                                                                have h3j = nat_mul3_idx_lt(j, EL.conv.core.decl_cap, Nat::le_trans(j + 1, ES.decls.len(), EL.conv.core.decl_cap, hj, ES.bounds.right.right.left));
+                                                                                                ⟨trans(lctx_stack_read_wb_pres(EL, EL.ex.decls_in_wb, hp_z, EL.disj.disj_di.disj_lctx, 3 * j, h3j.left),
+                                                                                                    trans(wb_read_of_disj_pres(EL.ex.decls_in_wb, hps_all, EL.disj.disj_di_sum, 3 * j, h3j.left),
+                                                                                                        conv_read_wb_pres(EL, EL.ex.decls_in_wb, hpc45, EL.disj.disj_di, 3 * j, h3j.left))),
+                                                                                                 trans(lctx_stack_read_wb_pres(EL, EL.ex.decls_in_wb, hp_z, EL.disj.disj_di.disj_lctx, 3 * j + 1, h3j.right.left),
+                                                                                                    trans(wb_read_of_disj_pres(EL.ex.decls_in_wb, hps_all, EL.disj.disj_di_sum, 3 * j + 1, h3j.right.left),
+                                                                                                        conv_read_wb_pres(EL, EL.ex.decls_in_wb, hpc45, EL.disj.disj_di, 3 * j + 1, h3j.right.left)))⟩
+                                                                                            }),
+                                                                                        vis_rd := λ u hu => {
+                                                                                            let ex = st3.mem_all.right.right.left(u, hu);
+                                                                                            have huv = Nat::le_trans(u + 1, ES.nodes0.len(), EL.ex.visited_cap, hu, ES.bounds.right.left);
+                                                                                            Exists(ex.witness, trans(lctx_stack_read_wb_pres(EL, EL.ex.visited_wb, hp_z, EL.disj.disj_vis.disj_lctx, u, huv),
+                                                                                                trans(wb_read_of_disj_pres(EL.ex.visited_wb, hps_all, EL.disj.disj_vis_sum, u, huv),
+                                                                                                    trans(conv_read_wb_pres(EL, EL.ex.visited_wb, hpc45, EL.disj.disj_vis, u, huv), ex.proof))))
+                                                                                        },
+                                                                                        sum_wr := ⟨env_summary_pres(site.data, m10, m_z, EL.ex.summary_ptr, 0, 0, 0, 0, 0, sm10,
+                                                                                            λ k hk => lctx_stack_read_wb_pres(EL, EL.ex.summary_wb, hp_z, EL.disj.disj_sum.disj_lctx, k, hk)),
+                                                                                            env_writable_pres(EL, hp_z, wr10)⟩,
+                                                                                        cache_inv := env_cache_inv_of_zeroed(EL, m_z, hzeroed));
+                                                                                    hstep_check_env_loop_b(EL, ES, rc, st_z, hpe_z, hd_ok,
+                                                                                        trans(hz_oth(0, nat_ne_of_same_false(0, 11, refl)), h3_0),
+                                                                                        trans(hz_oth(1, nat_ne_of_same_false(1, 11, refl)), h3_1),
+                                                                                        trans(hz_oth(2, nat_ne_of_same_false(2, 11, refl)), h3_2),
+                                                                                        trans(hz_oth(3, nat_ne_of_same_false(3, 11, refl)), h3_3),
+                                                                                        trans(hz_oth(4, nat_ne_of_same_false(4, 11, refl)), h3_4),
+                                                                                        trans(hz_oth(10, nat_ne_of_same_false(10, 11, refl)), h3_10),
+                                                                                        hpost, h_3 := h_z)
+                                                                                }, henv := h_3, m0 := m10, f_rest := (hwhile_fuel(77, ES.decls.len()) + 1) + 1)
                                                                         }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64))
                                                                 }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64))
                                                         }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64))
                                                 }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64))
                                         }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64))
                                 }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64)), callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), val := BitVec::ofNat(0, n := 64))
-                    }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), v := BitVec::ofNat(ES.nodes0.len()), f2 := hwhile_fuel(65, ES.decls.len()) + 15)
-            }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), v := BitVec::ofNat(ES.decls.len()), f2 := hwhile_fuel(65, ES.decls.len()) + 16)
-    }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), v := BitVec::ofNat(0, n := 64), f2 := hwhile_fuel(65, ES.decls.len()) + 17)
+                    }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), v := BitVec::ofNat(ES.nodes0.len()), f2 := (hwhile_fuel(3, 13828 - 4096) + ((hwhile_fuel(77, ES.decls.len()) + 1) + 1)) + 15)
+            }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), v := BitVec::ofNat(ES.decls.len()), f2 := (hwhile_fuel(3, 13828 - 4096) + ((hwhile_fuel(77, ES.decls.len()) + 1) + 1)) + 16)
+    }, callee_spec := env_callee_spec<M>(site, stack, EL, ES.decls.len()), v := BitVec::ofNat(0, n := 64), f2 := (hwhile_fuel(3, 13828 - 4096) + ((hwhile_fuel(77, ES.decls.len()) + 1) + 1)) + 17)
 }
 
 record CheckEnvSpecB<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),

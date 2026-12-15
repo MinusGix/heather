@@ -3,7 +3,7 @@
 # signature: stree_has(buf: &[u64], x: u64) -> u64
 # C: uint64_t stree_has(const uint64_t *buf, uint64_t buf_len, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 928 bytes below the return address (the shim's 0 and the entry's room 928); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 920 bytes below the return address (the shim's 0 and the entry's room 920); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`static_btree_native_stree_has_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 	.intel_syntax noprefix
 	.text

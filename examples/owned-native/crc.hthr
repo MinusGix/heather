@@ -107,7 +107,9 @@ theorem iter_ext(n: Nat, f, g: u32 → u32, h: (x: u32) → f(x) = g(x), c: u32)
 
 theorem bstep8_shift8(c: u32): bstep8(c) = crc_shift8(c) { iter_ext(8, bstep, crc_shift, bstep_shift, c) }
 
-theorem entry(i: u64): bstep8(i.as_u32()) = tab(i.toNat()) { bstep8_shift8(i.as_u32()) }
+theorem entry(i: u64): bstep8(i.as_u32()) = tab(i.toNat()) {
+    trans(bstep8_shift8(i.as_u32()), cong_fn(crc_shift8, BitVec::resize_eq_ofNat_toNat(64, 32, i)))
+}
 
 theorem run_table(t: List<u32>, i: u64, hl: t.len() = 256, hi: i.toNat() <= 256,
     pre: (j: Nat) → j < i.toNat() → t.nth(j) = Some(tab(j))): IsTable(crc_table::run(256, t, i)) {
@@ -174,7 +176,7 @@ theorem fold_gen(c, y: u32, hy: (y & high_mask()) = 0): (c >> 8).bxor(bstep8(c.b
 }
 
 theorem byte_high(b: u8): (b.as_u32() & high_mask()) = 0 {
-    let zx: (b.as_u32() = b.zero_extend(24)) = BitVec::ofNat_toNat_zero_extend(8, 24, b);
+    let zx: (b.as_u32() = b.zero_extend(24)) = BitVec::resize_zero_extend(8, 24, b);
     rewrite zx;
     by bv_decide()
 }

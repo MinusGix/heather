@@ -53,9 +53,76 @@ rule theorem move_move({w: Nat}, t, s, o: BitVec(w), first: s = t, second: o = s
 
 theorem leb_below(n, m: Nat, h: n.leb(m) = True): n <= m { n.leb_sound(m, Bool::is_true_of_eq(h)) }
 
+// Decide `x < 2^n` by halving `x` up to `n` times, never reducing `Nat::pow(2, n)`.
+fn lt_pow2(x, n: Nat) → Bool {
+    match x {
+        Zero => True,
+        Succ(_) => match n {
+            Zero => False,
+            Succ(k) => lt_pow2(x.half(), k),
+        },
+    }
+}
+
+theorem lt_pow2_zero(n: Nat): lt_pow2(0, n) = True {
+    match n { Zero => refl, Succ(_) => refl }
+}
+
+theorem lt_pow2_sound(n: Nat): (x: Nat) → lt_pow2(x, n) = True → x < Nat::pow(2, n) {
+    match n {
+        Zero => λ x => match x {
+            Zero => λ _ => trivial,
+            Succ(_) => λ h => absurd(h),
+        },
+        Succ(k) => λ x => match x {
+            Zero => λ _ => {
+                let p = Nat::pow_two_succ_add(k);
+                let pos: (0 < Nat::pow(2, k)) = lt_pow2_sound(k, 0, lt_pow2_zero(k));
+                omega(p, pos)
+            },
+            Succ(y) => λ h => {
+                let ih: (Succ(y).half() < Nat::pow(2, k)) = lt_pow2_sound(k, Succ(y).half(), h);
+                let bound: (Succ(y) <= Succ(y).half() + Succ(y).half() + 1) = Succ(y).le_succ_half_add();
+                let p: (Nat::pow(2, Succ(k)) = Nat::pow(2, k) + Nat::pow(2, k)) = Nat::pow_two_succ_add(k);
+                omega(ih, bound, p)
+            },
+        },
+    }
+}
+
+theorem lt_pow2_complete(n: Nat): (x: Nat) → lt_pow2(x, n) = False → x < Nat::pow(2, n) → False {
+    match n {
+        Zero => λ x => match x {
+            Zero => λ h _ => absurd(h),
+            Succ(_) => λ _ lt => omega(lt),
+        },
+        Succ(k) => λ x => match x {
+            Zero => λ h _ => absurd(h),
+            Succ(y) => λ h lt => {
+                let low: (Succ(y).half() + Succ(y).half() <= Succ(y)) = Succ(y).half_add_le();
+                let p: (Nat::pow(2, Succ(k)) = Nat::pow(2, k) + Nat::pow(2, k)) = Nat::pow_two_succ_add(k);
+                let hlt: (Succ(y).half() < Nat::pow(2, k)) = omega(low, p, lt);
+                lt_pow2_complete(k, Succ(y).half(), h, hlt)
+            },
+        },
+    }
+}
+
+record LtPow2(x, n: Nat) { ok: x < Nat::pow(2, n) }
+
+theorem lt_pow2_reflects(x, n: Nat): Reflects(LtPow2(x, n), lt_pow2(x, n)) {
+    And(λ h => LtPow2(lt_pow2_sound(n, x, h)), λ h p => lt_pow2_complete(n, x, h, p.ok))
+}
+
+instance(x, n: Nat) Decide<LtPow2(x, n)> {
+    dec := dec_of_reflects<LtPow2(x, n)>(lt_pow2(x, n), lt_pow2_reflects(x, n)),
+    bit := lt_pow2(x, n),
+    reflects := lt_pow2_reflects(x, n),
+}
+
 // A constant is within itself.
-rule theorem within_const(v: Nat, fits: v <= word_top()): BitVec::ofNat(v, n := 64).within(v, v) {
-    j(sym(BitVec::toNat_ofNat(64, v, le_word_top_to_lt(v, fits))), λ n _ => (v <= n) ∧ (n <= v), ⟨v.le_refl(), v.le_refl()⟩)
+rule theorem within_const(v: Nat, fits: LtPow2(v, 64)): BitVec::ofNat(v, n := 64).within(v, v) {
+    j(sym(BitVec::toNat_ofNat(64, v, fits.ok)), λ n _ => (v <= n) ∧ (n <= v), ⟨v.le_refl(), v.le_refl()⟩)
 }
 
 // A copy is within what it copies.
@@ -64,10 +131,11 @@ rule theorem within_move(s, o: u64, a, b: Nat, copy: o = s, in: s.within(a, b)):
 }
 
 // A sum that cannot wrap is within the sums of its parts' bounds.
-rule theorem within_add(l, r: u64, a, b, c, d: Nat, left: l.within(a, b), right: r.within(c, d), fits: b + d <= word_top()): (l + r).within(a + c, b + d) {
+rule theorem within_add(l, r: u64, a, b, c, d: Nat, left: l.within(a, b), right: r.within(c, d), fits: LtPow2(b + d, 64)): (l + r).within(a + c, b + d) {
     let high: (l.toNat() + r.toNat() <= b + d) = Nat::add_le_mono(l.toNat(), b, r.toNat(), d, left.right, right.right);
+    let under: (l.toNat() + r.toNat() < Nat::pow(2, 64)) = omega(high, fits.ok);
     let sum: (l.add(r).toNat() = l.toNat() + r.toNat()) = trans(BitVec::toNat_add_mod(64, l, r),
-        (l.toNat() + r.toNat()).mod_of_lt(Nat::pow(2, 64), le_word_top_to_lt(l.toNat() + r.toNat(), Nat::le_trans(l.toNat() + r.toNat(), b + d, word_top(), high, fits))));
+        (l.toNat() + r.toNat()).mod_of_lt(Nat::pow(2, 64), under));
     j(sym(sum), λ n _ => (a + c <= n) ∧ (n <= b + d), ⟨Nat::add_le_mono(a, l.toNat(), c, r.toNat(), left.left, right.left), high⟩)
 }
 
@@ -79,15 +147,17 @@ rule theorem within_sub(l, r: u64, a, b, c, d: Nat, left: l.within(a, b), right:
 }
 
 // A left shift that loses no bit is within its operand's bounds, shifted.
-rule theorem within_shift(x: u64, n, a, b: Nat, in: x.within(a, b), fits: b * Nat::pow(2, n) <= word_top()):
+rule theorem within_shift(x: u64, n, a, b: Nat, in: x.within(a, b), fits: LtPow2(b * Nat::pow(2, n), 64)):
     (x << n).within(a * Nat::pow(2, n), b * Nat::pow(2, n)) {
     let high: (x.toNat() * Nat::pow(2, n) <= b * Nat::pow(2, n)) = Nat::mul_le_mono_r(Nat::pow(2, n), x.toNat(), b, in.right);
-    j(sym(BitVec::toNat_shift_left(64, x, n, le_word_top_to_lt(x.toNat() * Nat::pow(2, n), Nat::le_trans(x.toNat() * Nat::pow(2, n), b * Nat::pow(2, n), word_top(), high, fits)))),
+    let under: (x.toNat() * Nat::pow(2, n) < Nat::pow(2, 64)) = omega(high, fits.ok);
+    j(sym(BitVec::toNat_shift_left(64, x, n, under)),
         λ m _ => (a * Nat::pow(2, n) <= m) ∧ (m <= b * Nat::pow(2, n)), ⟨Nat::mul_le_mono_r(Nat::pow(2, n), a, x.toNat(), in.left), high⟩)
 }
 
-// A word made from a narrower value is below that width's power.
-rule theorem within_narrow(from: Nat, s: BitVec(from)): s.resize(64).within(0, Nat::pow(2, from) - 1) {
+// A word made from a narrower value (`<= 16` bits so `2^from - 1` stays small
+// for K0 replay) is below that width's power.
+rule theorem within_narrow(from: Nat, s: BitVec(from), small: from <= 16): s.resize(64).within(0, Nat::pow(2, from) - 1) {
     let below: (Succ(s.toNat()) <= Nat::pow(2, from)) = BitVec::toNat_lt_pow(from, s);
     let under: (s.toNat() <= Nat::pow(2, from) - 1) = omega(below);
     let le: (s.resize(64).toNat() <= s.toNat()) = j(sym(BitVec::resize_eq_ofNat_toNat(from, 64, s)), λ w _ => w.toNat() <= s.toNat(),
@@ -97,13 +167,28 @@ rule theorem within_narrow(from: Nat, s: BitVec(from)): s.resize(64).within(0, N
 
 // A word narrowed and widened again is itself where it was within the
 // narrow width: the two resizes are a move.
-rule theorem narrow_back(s: u64, from, high: Nat, small: s.within(0, high), fits: Succ(high) <= Nat::pow(2, from)): s.resize(from).resize(64) = s {
-    let below: (s.toNat() < Nat::pow(2, from)) = Nat::le_trans(Succ(s.toNat()), Succ(high), Nat::pow(2, from), small.right, fits);
+rule theorem narrow_back(s: u64, from, high: Nat, small: s.within(0, high), fits: LtPow2(high, from)): s.resize(from).resize(64) = s {
+    let below: (s.toNat() < Nat::pow(2, from)) = Nat::le_trans(Succ(s.toNat()), Succ(high), Nat::pow(2, from), small.right, fits.ok);
     trans(BitVec::resize_eq_ofNat_toNat(from, 64, s.resize(from)),
         trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64),
                 trans(cong_fn(λ (z: BitVec(from)) => z.toNat(), BitVec::resize_eq_ofNat_toNat(64, from, s)),
                     BitVec::toNat_ofNat(from, s.toNat(), below))),
             BitVec::ofNat_toNat(64, s)))
+}
+
+// Any word masked by a zero-extended `from`-bit word already fits in `from`
+// bits: narrowing and widening back is a move, without materializing `2^from`.
+rule theorem narrow_and_right(l: u64, from: Nat, r: BitVec(from), fits: from <= 64):
+    (l & r.resize(64)).resize(from).resize(64) = l & r.resize(64) {
+    let below: ((l & r.resize(64)).toNat() < Nat::pow(2, from)) =
+        Nat::le_trans(Succ((l & r.resize(64)).toNat()), Succ(r.resize(64).toNat()), Nat::pow(2, from),
+            BitVec::toNat_band_le_right(64, l, r.resize(64)),
+            j(sym(BitVec::resize_toNat(from, 64, fits, r)), λ n _ => n < Nat::pow(2, from), BitVec::toNat_lt_pow(from, r)));
+    trans(BitVec::resize_eq_ofNat_toNat(from, 64, (l & r.resize(64)).resize(from)),
+        trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64),
+                trans(cong_fn(λ (z: BitVec(from)) => z.toNat(), BitVec::resize_eq_ofNat_toNat(64, from, l & r.resize(64))),
+                    BitVec::toNat_ofNat(from, (l & r.resize(64)).toNat(), below))),
+            BitVec::ofNat_toNat(64, l & r.resize(64))))
 }
 
 // An or is at most its operands added, which is exact where they share no
@@ -292,23 +377,22 @@ theorem sum_kept(x, k, n: Nat, low: x < n, small: k < n, kept: x <= (x + k).mod(
 
 // Where the sum is at least its operand, which a test may say: the sum is
 // the operand and the constant.
-theorem sum_is_tested(i: u64, v: Nat, fits: v <= word_top(), kept: i.toNat() + 0 <= i.add(BitVec::ofNat(v)).toNat() + 0):
+theorem sum_is_tested(i: u64, v: Nat, fits: v < Nat::pow(2, 64), kept: i.toNat() + 0 <= i.add(BitVec::ofNat(v)).toNat() + 0):
     i.add(BitVec::ofNat(v)).toNat() = i.toNat() + v {
-    let lt_v = le_word_top_to_lt(v, fits);
-    let is = sum_number(i, v, lt_v);
+    let is = sum_number(i, v, fits);
     let above: (i.toNat() <= (i.toNat() + v).mod(Nat::pow(2, 64))) = j(is, λ n _ => i.toNat() <= n, omega(kept));
-    trans(is, sum_kept(i.toNat(), v, Nat::pow(2, 64), BitVec::toNat_lt_pow(64, i), lt_v, above))
+    trans(is, sum_kept(i.toNat(), v, Nat::pow(2, 64), BitVec::toNat_lt_pow(64, i), fits, above))
 }
 
-rule theorem sum_tested_low(i: u64, v: Nat, kept: i.toNat() + 0 <= (i + BitVec::ofNat(v)).toNat() + 0, fits: v <= word_top()):
+rule theorem sum_tested_low(i: u64, v: Nat, kept: i.toNat() + 0 <= (i + BitVec::ofNat(v)).toNat() + 0, fits: LtPow2(v, 64)):
     i.toNat() + v <= (i + BitVec::ofNat(v)).toNat() + 0 {
-    let is = sum_is_tested(i, v, fits, kept);
+    let is = sum_is_tested(i, v, fits.ok, kept);
     omega(is)
 }
 
-rule theorem sum_tested_high(i: u64, v: Nat, kept: i.toNat() + 0 <= (i + BitVec::ofNat(v)).toNat() + 0, fits: v <= word_top()):
+rule theorem sum_tested_high(i: u64, v: Nat, kept: i.toNat() + 0 <= (i + BitVec::ofNat(v)).toNat() + 0, fits: LtPow2(v, 64)):
     (i + BitVec::ofNat(v)).toNat() + 0 <= i.toNat() + v {
-    let is = sum_is_tested(i, v, fits, kept);
+    let is = sum_is_tested(i, v, fits.ok, kept);
     omega(is)
 }
 
@@ -337,18 +421,18 @@ rule theorem sum_roomed_high(i, x: u64, v, m, n: Nat, room: i.toNat() + m <= x.t
 // Where the operand's range has room for the constant below the word's
 // top: the same. So a sum is known not to wrap by a test of it, by an
 // order with room, or by a range with room.
-theorem sum_is_within(i: u64, v, a, b: Nat, range: Range(a, b).Holds(i), fits: b + v <= word_top()): i.add(BitVec::ofNat(v)).toNat() = i.toNat() + v {
-    let under: (i.toNat() + v < Nat::pow(2, 64)) = le_word_top_to_lt(i.toNat() + v, Nat::le_trans(i.toNat() + v, b + v, word_top(), Nat::add_le_mono_r(v, i.toNat(), b, range.right), fits));
+theorem sum_is_within(i: u64, v, a, b: Nat, range: Range(a, b).Holds(i), fits: b + v < Nat::pow(2, 64)): i.add(BitVec::ofNat(v)).toNat() = i.toNat() + v {
+    let under: (i.toNat() + v < Nat::pow(2, 64)) = omega(range.right, fits);
     trans(sum_number(i, v, sum_part(i.toNat(), v, Nat::pow(2, 64), under)), (i.toNat() + v).mod_of_lt(Nat::pow(2, 64), under))
 }
 
-rule theorem sum_within_low(i: u64, v, a, b: Nat, range: i.within(a, b), fits: b + v <= word_top()): i.toNat() + v <= (i + BitVec::ofNat(v)).toNat() + 0 {
-    let is = sum_is_within(i, v, a, b, range, fits);
+rule theorem sum_within_low(i: u64, v, a, b: Nat, range: i.within(a, b), fits: LtPow2(b + v, 64)): i.toNat() + v <= (i + BitVec::ofNat(v)).toNat() + 0 {
+    let is = sum_is_within(i, v, a, b, range, fits.ok);
     omega(is)
 }
 
-rule theorem sum_within_high(i: u64, v, a, b: Nat, range: i.within(a, b), fits: b + v <= word_top()): (i + BitVec::ofNat(v)).toNat() + 0 <= i.toNat() + v {
-    let is = sum_is_within(i, v, a, b, range, fits);
+rule theorem sum_within_high(i: u64, v, a, b: Nat, range: i.within(a, b), fits: LtPow2(b + v, 64)): (i + BitVec::ofNat(v)).toNat() + 0 <= i.toNat() + v {
+    let is = sum_is_within(i, v, a, b, range, fits.ok);
     omega(is)
 }
 
@@ -498,12 +582,12 @@ theorem masked_resize(n, extra: Nat, a: BitVec(extra + n), b: BitVec(n)):
         trans(cong_fn(λ (x: BitVec(extra + n)) => x.band(b.zero_extend(extra)), eq), masked_low(n, extra, a, b)))
 }
 
-rule theorem mask_after_narrow(a: u64, n, mask: Nat, width: n <= 64, fits: Succ(mask) <= Nat::pow(2, n)):
+rule theorem mask_after_narrow(a: u64, n, mask: Nat, width: n <= 64, fits: LtPow2(mask, n)):
     (a.resize(n).resize(64) & BitVec::ofNat(mask)) = (a & BitVec::ofNat(mask)) {
     let b = BitVec::ofNat(mask, n := n);
     let low: (b.resize(64) = BitVec::ofNat(mask)) =
         trans(BitVec::resize_eq_ofNat_toNat(n, 64, b),
-            cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits)));
+            cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits.ok)));
     j(low, λ x _ => a.resize(n).resize(64).band(x) = a.band(x),
         (j(n.sub_add_cancel(64, width), λ w _ => (x: BitVec(w)) → x.resize(n).resize(w).band(b.resize(w)) = x.band(b.resize(w)),
             λ x => masked_resize(n, 64 - n, x, b)))(a))
@@ -654,12 +738,12 @@ rule theorem shl_below_of_lt_shr(i, cap: u64, sh: Nat, small: sh <= 63, lt: i.be
 
 // One-step strided offset bounds elimination:
 // `i < (cap >> sh) ∧ sh <= 63 ∧ v + 1 <= 2^sh → ((i << sh) + v) < cap`.
-rule theorem shl_add_below_of_lt_shr(i, cap: u64, sh, v: Nat, small: sh <= 63, fit: v + 1 <= Nat::pow(2, sh),
+rule theorem shl_add_below_of_lt_shr(i, cap: u64, sh, v: Nat, small: sh <= 63, fit: LtPow2(v, sh),
     lt: i.below(cap >> sh) = 1):
     ((i << sh) + BitVec::ofNat(v)).below(cap) = 1 {
     let room = shl_room_nat(i, cap, sh, small, lt);
-    let sum_eq = sum_is_roomed(i << sh, cap, v, Nat::pow(2, sh), 0, omega(room), omega(fit));
-    bit_of_below((i << sh) + BitVec::ofNat(v), cap, omega(room, fit, sum_eq))
+    let sum_eq = sum_is_roomed(i << sh, cap, v, Nat::pow(2, sh), 0, omega(room), omega(fit.ok));
+    bit_of_below((i << sh) + BitVec::ofNat(v), cap, omega(room, fit.ok, sum_eq))
 }
 
 // `l <= r` and `l != r` decides `l < r` (loop-invariant strict inequality
@@ -698,7 +782,7 @@ rule theorem shl_below_of_lt_le_shr(i, cap, len: u64, sh: Nat, small: sh <= 63, 
 
 // Strided offset bounds elimination through a non-strict shifted capacity bound:
 // `i < cap ∧ !(len >> sh < cap) ∧ sh <= 63 ∧ v + 1 <= 2^sh → ((i << sh) + v) < len`.
-rule theorem shl_add_below_of_lt_le_shr(i, cap, len: u64, sh, v: Nat, small: sh <= 63, fit: v + 1 <= Nat::pow(2, sh),
+rule theorem shl_add_below_of_lt_le_shr(i, cap, len: u64, sh, v: Nat, small: sh <= 63, fit: LtPow2(v, sh),
     lt: i.below(cap) = 1, ge: (len >> sh).below(cap) = 0):
     ((i << sh) + BitVec::ofNat(v)).below(len) = 1 {
     shl_add_below_of_lt_shr(i, len, sh, v, small, fit, below_of_below_le(i, cap, len >> sh, lt, ge))
@@ -844,12 +928,14 @@ fn library() → List<RuleEntry> {
         below_of_le_ne_entry,
         below_and_of_below_entry,
         // 57
+        narrow_and_right_entry,
+        // 58
         below_of_below_le_entry,
         shl_below_of_lt_le_shr_entry,
         shl_add_below_of_lt_le_shr_entry,
         below_and_sub_one_le_entry,
         below_and_sub_one_left_le_entry,
-        // 62
+        // 63
         below_and_of_lt_entry,
         below_and_left_of_lt_entry,
         below_add_of_le_add_entry,
@@ -872,7 +958,8 @@ fn matchable() → List<Matchable> {
         or_of_set_right_entry.at(38), swap_twice_entry.at(44), mask_after_narrow_entry.at(45),
         xor_or_mask_entry.at(46), masked_add_carries_entry.at(47),
         below_and_sub_one_entry.at(49), below_and_sub_one_left_entry.at(50),
-        below_and_sub_one_eq_entry.at(51), below_and_sub_one_left_eq_entry.at(52)]
+        below_and_sub_one_eq_entry.at(51), below_and_sub_one_left_eq_entry.at(52),
+        narrow_and_right_entry.at(57)]
 }
 
 // The rules that give the range of the word a node writes, read the same

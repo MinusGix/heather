@@ -603,7 +603,7 @@ record K05DeclTysDisj<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
 
 record K05ConvLayout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)) {
     core: K05CoreLayout<M>(site, stack),
-    lctx_cap_ge: 4096 <= core.lctx_cap,
+    lctx_cap_ge: 14980 <= core.lctx_cap,
     decl_tys_ptr: BitVec(64),
     decl_tys_wb: WordBuf<M>(site, stack, decl_tys_ptr, core.decl_cap),
     ctx_ro11: core.ctx_ro(11) = decl_tys_ptr,
@@ -615,6 +615,27 @@ record K05ConvLayout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)) {
 fn ConvWriteDisj<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     L: K05CoreLayout<M>(site, stack), addr, len: Nat) → Type {
     CoreWriteDisj<M>(L, addr, len) ∧ WordBufDisj(L.lctx_ptr, L.lctx_cap, addr, len)
+}
+
+// Write-disjointness for metadata/lctx-stack steps (`cc_depth_enter`, `cc_depth_exit`,
+// `cc_lctx_push`, `cc_lctx_pop`): only touches `ctx[0..31]`, `lctx[0..4095]`, and `stack`.
+// Strictly disjoint from both `infer_cache` (`lctx[4096..10755]`) and `whnf_cache` (`lctx[10756..13827]`).
+fn ConvMetaWriteDisj<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), addr, len: Nat) → Type {
+    WordBufDisj(L.ctx_ptr, 32, addr, len) ∧
+    (SpanDisjoint(L.lctx_ptr.toNat(), 8 * 4096, addr, len) ∧
+     StackDisj(stack, addr, len))
+}
+
+// Write-disjointness for `same_leaf`: only touches scratch pair stack `lctx[13828..14851]`
+// (512 × 2-word pairs = 1024 qwords) and `stack`.
+fn SameLeafScratchDisj(lctx_ptr: BitVec(64), addr, len: Nat) → Type {
+    SpanDisjoint(lctx_ptr.toNat() + 8 * 13828, 8 * 1024, addr, len)
+}
+
+fn SameLeafWriteDisj<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), addr, len: Nat) → Type {
+    SameLeafScratchDisj(L.lctx_ptr, addr, len) ∧ StackDisj(stack, addr, len)
 }
 
 theorem conv_pres_of_core<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
@@ -645,6 +666,128 @@ theorem conv_pres_of_lctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
     HeapPres(site, stack, ConvWriteDisj<M>(L), m0, m1) {
     heap_pres_weaken(site, stack, WordBufDisj(L.lctx_ptr, L.lctx_cap), ConvWriteDisj<M>(L), m0, m1,
         λ _ _ h => h.right, hp)
+}
+
+theorem conv_meta_pres_of_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, StackDisj(stack), m0, m1)):
+    HeapPres(site, stack, ConvMetaWriteDisj<M>(L), m0, m1) {
+    heap_pres_weaken(site, stack, StackDisj(stack), ConvMetaWriteDisj<M>(L), m0, m1,
+        λ _ _ h => h.right.right, hp)
+}
+
+theorem conv_meta_pres_of_ctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, WordBufDisj(L.ctx_ptr, 32), m0, m1)):
+    HeapPres(site, stack, ConvMetaWriteDisj<M>(L), m0, m1) {
+    heap_pres_weaken(site, stack, WordBufDisj(L.ctx_ptr, 32), ConvMetaWriteDisj<M>(L), m0, m1,
+        λ _ _ h => h.left, hp)
+}
+
+theorem conv_meta_pres_of_lctx_low<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, SpanDisjoint(L.lctx_ptr.toNat(), 8 * 4096), m0, m1)):
+    HeapPres(site, stack, ConvMetaWriteDisj<M>(L), m0, m1) {
+    heap_pres_weaken(site, stack, SpanDisjoint(L.lctx_ptr.toNat(), 8 * 4096), ConvMetaWriteDisj<M>(L), m0, m1,
+        λ _ _ h => h.right.left, hp)
+}
+
+theorem conv_pres_of_meta<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, ConvMetaWriteDisj<M>(L), m0, m1)):
+    HeapPres(site, stack, ConvWriteDisj<M>(L), m0, m1) {
+    have h4096_le: 8 * 4096 <= 8 * L.lctx_cap =
+        Nat::mul_le_mono_l(8, 4096, L.lctx_cap, Nat::le_trans(4096, 13828, L.lctx_cap, trivial, L.lctx_cap_ge));
+    heap_pres_weaken(site, stack, ConvMetaWriteDisj<M>(L), ConvWriteDisj<M>(L), m0, m1,
+        λ addr len h => ⟨h.left.left, ⟨match h.right {
+            Inl(hl) => Inl(Nat::le_trans(L.lctx_ptr.toNat() + 8 * 4096, L.lctx_ptr.toNat() + 8 * L.lctx_cap, addr,
+                Nat::add_le_mono_l(L.lctx_ptr.toNat(), 8 * 4096, 8 * L.lctx_cap, h4096_le), hl)),
+            Inr(hr) => Inr(hr),
+        }, h.left.right.right.right.right⟩⟩, hp)
+}
+
+theorem same_leaf_pres_of_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, StackDisj(stack), m0, m1)):
+    HeapPres(site, stack, SameLeafWriteDisj<M>(L), m0, m1) {
+    heap_pres_weaken(site, stack, StackDisj(stack), SameLeafWriteDisj<M>(L), m0, m1,
+        λ _ _ h => h.right, hp)
+}
+
+theorem same_leaf_pres_of_scratch<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, SameLeafScratchDisj(L.lctx_ptr), m0, m1)):
+    HeapPres(site, stack, SameLeafWriteDisj<M>(L), m0, m1) {
+    heap_pres_weaken(site, stack, SameLeafScratchDisj(L.lctx_ptr), SameLeafWriteDisj<M>(L), m0, m1,
+        λ _ _ h => h.left, hp)
+}
+
+theorem same_leaf_scratch_disj_of_lctx_disj<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), addr, len: Nat,
+    hd: SpanDisjoint(L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, addr, len)):
+    SameLeafScratchDisj(L.core.lctx_ptr, addr, len) {
+    have h14852: (13828 + 1024 = 14852) = refl;
+    have hmul: 8 * 13828 + 8 * 1024 <= 8 * L.core.lctx_cap =
+        j(Nat::mul_add_distr(8, 13828, 1024), λ x _ => x <= 8 * L.core.lctx_cap,
+            Nat::mul_le_mono_l(8, 13828 + 1024, L.core.lctx_cap,
+                j(sym(h14852), λ y _ => y <= L.core.lctx_cap,
+                    Nat::le_trans(14852, 14980, L.core.lctx_cap, trivial, L.lctx_cap_ge))));
+    have h_end: (L.core.lctx_ptr.toNat() + 8 * 13828) + 8 * 1024 <= L.core.lctx_ptr.toNat() + 8 * L.core.lctx_cap =
+        j(sym(Nat::add_assoc(L.core.lctx_ptr.toNat(), 8 * 13828, 8 * 1024)),
+            λ x _ => x <= L.core.lctx_ptr.toNat() + 8 * L.core.lctx_cap,
+            Nat::add_le_mono_l(L.core.lctx_ptr.toNat(), 8 * 13828 + 8 * 1024, 8 * L.core.lctx_cap, hmul));
+    match hd {
+        Inl(hl) => Inl(Nat::le_trans((L.core.lctx_ptr.toNat() + 8 * 13828) + 8 * 1024, L.core.lctx_ptr.toNat() + 8 * L.core.lctx_cap, addr, h_end, hl)),
+        Inr(hr) => Inr(Nat::le_trans(addr + len, L.core.lctx_ptr.toNat(), L.core.lctx_ptr.toNat() + 8 * 13828, hr, Nat::le_add_l(L.core.lctx_ptr.toNat(), 8 * 13828))),
+    }
+}
+
+theorem same_leaf_scratch_disj_lctx_lt<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), j: Nat, hj_lt: j < 13828):
+    SameLeafScratchDisj(L.lctx_ptr, WordBufAddr(L.lctx_ptr, j).toNat(), 8) {
+    have hj_cap: j < L.lctx_cap = Nat::le_trans(j + 1, 13828, L.lctx_cap, hj_lt, L.lctx_cap_ge);
+    have h_to: (WordBufAddr(L.lctx_ptr, j).toNat() = L.lctx_ptr.toNat() + 8 * j) =
+        word_buf_addr_toNat<M>(L.lctx_wb, j, hj_cap);
+    have h_le: (L.lctx_ptr.toNat() + 8 * j) + 8 <= L.lctx_ptr.toNat() + 8 * 13828 =
+        j(sym(Nat::add_assoc(L.lctx_ptr.toNat(), 8 * j, 8)), λ x _ => x <= L.lctx_ptr.toNat() + 8 * 13828,
+            Nat::add_le_mono_l(L.lctx_ptr.toNat(), 8 * j + 8, 8 * 13828,
+                j(Nat::mul_add_distr(8, j, 1), λ x _ => x <= 8 * 13828, Nat::mul_le_mono_l(8, j + 1, 13828, hj_lt))));
+    Inr(j(sym(h_to), λ x _ => x + 8 <= L.lctx_ptr.toNat() + 8 * 13828, h_le))
+}
+
+theorem same_leaf_scratch_subspan<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), j, b, b_w: Nat,
+    hj_ge: 13828 <= j, hj_lt: j < 14852,
+    hd: SameLeafScratchDisj(L.core.lctx_ptr, b, b_w)):
+    SpanDisjoint(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, b, b_w) {
+    have hj_cap: j < L.core.lctx_cap = Nat::le_trans(j + 1, 14852, L.core.lctx_cap, hj_lt,
+        Nat::le_trans(14852, 14980, L.core.lctx_cap, trivial, L.lctx_cap_ge));
+    have h_to: (WordBufAddr(L.core.lctx_ptr, j).toNat() = L.core.lctx_ptr.toNat() + 8 * j) =
+        word_buf_addr_toNat<M>(L.core.lctx_wb, j, hj_cap);
+    have h_lo: L.core.lctx_ptr.toNat() + 8 * 13828 <= L.core.lctx_ptr.toNat() + 8 * j =
+        Nat::add_le_mono_l(L.core.lctx_ptr.toNat(), 8 * 13828, 8 * j, Nat::mul_le_mono_l(8, 13828, j, hj_ge));
+    have h14852: (13828 + 1024 = 14852) = refl;
+    have hmul: 8 * j + 8 <= 8 * 13828 + 8 * 1024 =
+        j(Nat::mul_add_distr(8, 13828, 1024), λ y _ => 8 * j + 8 <= y,
+            j(Nat::mul_add_distr(8, j, 1), λ x _ => x <= 8 * (13828 + 1024),
+                Nat::mul_le_mono_l(8, j + 1, 13828 + 1024,
+                    j(sym(h14852), λ z _ => j + 1 <= z, hj_lt))));
+    have h_hi: (L.core.lctx_ptr.toNat() + 8 * j) + 8 <= (L.core.lctx_ptr.toNat() + 8 * 13828) + 8 * 1024 =
+        j(sym(Nat::add_assoc(L.core.lctx_ptr.toNat(), 8 * j, 8)), λ x _ => x <= (L.core.lctx_ptr.toNat() + 8 * 13828) + 8 * 1024,
+            j(sym(Nat::add_assoc(L.core.lctx_ptr.toNat(), 8 * 13828, 8 * 1024)), λ y _ => L.core.lctx_ptr.toNat() + (8 * j + 8) <= y,
+                Nat::add_le_mono_l(L.core.lctx_ptr.toNat(), 8 * j + 8, 8 * 13828 + 8 * 1024, hmul)));
+    match hd {
+        Inl(hl) => Inl(j(sym(h_to), λ x _ => x + 8 <= b, Nat::le_trans((L.core.lctx_ptr.toNat() + 8 * j) + 8, (L.core.lctx_ptr.toNat() + 8 * 13828) + 8 * 1024, b, h_hi, hl))),
+        Inr(hr) => Inr(j(sym(h_to), λ x _ => b + b_w <= x, Nat::le_trans(b + b_w, L.core.lctx_ptr.toNat() + 8 * 13828, L.core.lctx_ptr.toNat() + 8 * j, hr, h_lo))),
+    }
+}
+
+theorem conv_pres_of_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m0, m1)):
+    HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m1) {
+    heap_pres_weaken(site, stack, SameLeafWriteDisj<M>(L.core), ConvWriteDisj<M>(L.core), m0, m1,
+        λ addr len h => ⟨same_leaf_scratch_disj_of_lctx_disj<M>(L, addr, len, h.right), h.left.right.right.right.right⟩, hp)
 }
 
 // `decl_tys[0..env.len()-1]` matches `env`: either `~0` or a valid arena node decoding to `ty`.
@@ -678,6 +821,9 @@ theorem decl_body_word_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
     read_word(site.data, m1, WordBufAddr(L.decl_bodies_ptr, c)) =
     read_word(site.data, m0, WordBufAddr(L.decl_bodies_ptr, c)) {
     let wb = L.decl_bodies_wb;
+    have hd_lctx: SpanDisjoint(L.lctx_ptr.toNat(), 8 * L.lctx_cap, WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8) =
+        span_disjoint_sym(WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, L.lctx_ptr.toNat(), 8 * L.lctx_cap,
+            word_buf_subspan<M>(wb, c, L.lctx_ptr.toNat(), 8 * L.lctx_cap, hc, L.disj_decl_lctx));
     hp.right.left(WordBufAddr(L.decl_bodies_ptr, c),
         ⟨⟨span_disjoint_sym(WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, L.ctx_ptr.toNat(), 8 * 32,
             word_buf_subspan<M>(wb, c, L.ctx_ptr.toNat(), 8 * 32, hc,
@@ -688,10 +834,10 @@ theorem decl_body_word_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
            ⟨span_disjoint_sym(WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, L.work_ptr.toNat(), 8 * L.work_cap,
             word_buf_subspan<M>(wb, c, L.work_ptr.toNat(), 8 * L.work_cap, hc,
                 span_disjoint_sym(L.work_ptr.toNat(), 8 * L.work_cap, L.decl_bodies_ptr.toNat(), 8 * L.decl_cap, L.disj_work_decl))),
-            span_disjoint_sym(WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, stack.low.toNat(), stack.size,
-                word_buf_disj_stack<M>(wb, c, hc))⟩⟩⟩,
-         span_disjoint_sym(WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, L.lctx_ptr.toNat(), 8 * L.lctx_cap,
-            word_buf_subspan<M>(wb, c, L.lctx_ptr.toNat(), 8 * L.lctx_cap, hc, L.disj_decl_lctx))⟩)
+            ⟨whnf_cache_disj_of_lctx_disj<M>(L, WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, hd_lctx),
+             span_disjoint_sym(WordBufAddr(L.decl_bodies_ptr, c).toNat(), 8, stack.low.toNat(), stack.size,
+                word_buf_disj_stack<M>(wb, c, hc))⟩⟩⟩⟩,
+         hd_lctx⟩)
 }
 
 theorem decl_body_ok_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
@@ -711,6 +857,10 @@ theorem decl_tys_word_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
     read_word(site.data, m1, WordBufAddr(L.decl_tys_ptr, c)) =
     read_word(site.data, m0, WordBufAddr(L.decl_tys_ptr, c)) {
     let wb = L.decl_tys_wb;
+    have hd_lctx: SpanDisjoint(L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, WordBufAddr(L.decl_tys_ptr, c).toNat(), 8) =
+        span_disjoint_sym(WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap,
+            word_buf_subspan<M>(wb, c, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, hc,
+                span_disjoint_sym(L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, L.decl_tys_ptr.toNat(), 8 * L.core.decl_cap, L.disj_dt.disj_lctx)));
     hp.right.left(WordBufAddr(L.decl_tys_ptr, c),
         ⟨⟨span_disjoint_sym(WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, L.core.ctx_ptr.toNat(), 8 * 32,
             word_buf_subspan<M>(wb, c, L.core.ctx_ptr.toNat(), 8 * 32, hc,
@@ -721,11 +871,10 @@ theorem decl_tys_word_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
            ⟨span_disjoint_sym(WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, L.core.work_ptr.toNat(), 8 * L.core.work_cap,
             word_buf_subspan<M>(wb, c, L.core.work_ptr.toNat(), 8 * L.core.work_cap, hc,
                 span_disjoint_sym(L.core.work_ptr.toNat(), 8 * L.core.work_cap, L.decl_tys_ptr.toNat(), 8 * L.core.decl_cap, L.disj_dt.disj_work))),
-            span_disjoint_sym(WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, stack.low.toNat(), stack.size,
-                word_buf_disj_stack<M>(wb, c, hc))⟩⟩⟩,
-         span_disjoint_sym(WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap,
-            word_buf_subspan<M>(wb, c, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, hc,
-                span_disjoint_sym(L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, L.decl_tys_ptr.toNat(), 8 * L.core.decl_cap, L.disj_dt.disj_lctx)))⟩)
+            ⟨whnf_cache_disj_of_lctx_disj<M>(L.core, WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, hd_lctx),
+             span_disjoint_sym(WordBufAddr(L.decl_tys_ptr, c).toNat(), 8, stack.low.toNat(), stack.size,
+                word_buf_disj_stack<M>(wb, c, hc))⟩⟩⟩⟩,
+         hd_lctx⟩)
 }
 
 theorem mem_decl_tys_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
@@ -750,7 +899,459 @@ theorem mem_decl_tys_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
     }⟩
 }
 
-// 4-field dynamic state for all of `k0_5_conv` and `k0_5_check`!
+// ---------------------------------------------------------------------------
+// 2a. Infer Cache Soundness Invariant (`lctx[4096..10755]`), `LctxMidPres`,
+//     and `InferCacheExtends` / `InferCachePres`
+
+// Reverse prefix of `xs` of length `d`: `rev_prefix([t0, t1, ...], d) = [t_{d-1}, ..., t1, t0]`,
+// matching `MemLctxMatch`'s reverse indexing convention so `ep_ctx(ep_d) = lctx` directly.
+fn rev_prefix(xs: List<K0Expr>, d: Nat) → List<K0Expr> {
+    match d {
+        Zero => [],
+        Succ(d1) => match xs.nth(d1) {
+            None => rev_prefix(xs, d1),
+            Some(x) => Cons(x, rev_prefix(xs, d1)),
+        },
+    }
+}
+
+theorem rev_prefix_succ(xs: List<K0Expr>, d: Nat, x: K0Expr, h: xs.nth(d) = Some(x)):
+    rev_prefix(xs, Succ(d)) = Cons(x, rev_prefix(xs, d)) {
+    j(sym(h), λ o _ => (match o { None => rev_prefix(xs, d), Some(y) => Cons(y, rev_prefix(xs, d)) }) = Cons(x, rev_prefix(xs, d)), refl)
+}
+
+theorem rev_prefix_ext(xs, ys: List<K0Expr>, d: Nat):
+    ((i: Nat) → i < d → xs.nth(i) = ys.nth(i)) → rev_prefix(xs, d) = rev_prefix(ys, d) {
+    match d as λ n => ((i: Nat) → i < n → xs.nth(i) = ys.nth(i)) → rev_prefix(xs, n) = rev_prefix(ys, n) {
+        Zero => λ _ => refl,
+        Succ(d1) => λ h => {
+            have ih: (rev_prefix(xs, d1) = rev_prefix(ys, d1)) =
+                rev_prefix_ext(xs, ys, d1, λ i hi => h(i, Nat::le_trans(i + 1, d1, Succ(d1), hi, Nat::le_add_l(d1, 1))));
+            have hd: (xs.nth(d1) = ys.nth(d1)) = h(d1, Nat::le_refl(Succ(d1)));
+            j(sym(hd), λ o _ =>
+                (match o { None => rev_prefix(xs, d1), Some(x) => Cons(x, rev_prefix(xs, d1)) }) =
+                (match ys.nth(d1) { None => rev_prefix(ys, d1), Some(x) => Cons(x, rev_prefix(ys, d1)) }),
+                j(sym(ih), λ r _ =>
+                    (match ys.nth(d1) { None => r, Some(x) => Cons(x, r) }) =
+                    (match ys.nth(d1) { None => rev_prefix(ys, d1), Some(x) => Cons(x, rev_prefix(ys, d1)) }), refl))
+        },
+    }
+}
+
+theorem rev_prefix_eq_lctx(xs, lctx: List<K0Expr>):
+    ((i: Nat) → i < lctx.len() → xs.nth((lctx.len() - 1) - i) = lctx.nth(i)) →
+    rev_prefix(xs, lctx.len()) = lctx {
+    match lctx as λ ls =>
+        ((i: Nat) → i < ls.len() → xs.nth((ls.len() - 1) - i) = ls.nth(i)) →
+        rev_prefix(xs, ls.len()) = ls {
+        Nil => λ _ => refl,
+        Cons(h, t) => λ hm => {
+            have hh: (xs.nth(t.len()) = Some(h)) =
+                j(trans(Nat::sub_zero(Succ(t.len()) - 1), Nat::sub_zero(t.len())),
+                    λ idx _ => xs.nth(idx) = Some(h), hm(0, trivial));
+            have ht: (rev_prefix(xs, t.len()) = t) =
+                rev_prefix_eq_lctx(xs, t, λ i hi => {
+                    have h_idx: ((Succ(t.len()) - 1) - Succ(i) = (t.len() - 1) - i) =
+                        trans(cong_fn<Nat, Nat>(λ x => x - Succ(i), Nat::sub_zero(t.len())),
+                            match t.len() as λ n => n - Succ(i) = (n - 1) - i {
+                                Zero => refl,
+                                Succ(m) => cong_fn<Nat, Nat>(λ x => x - i, sym(Nat::sub_zero(m))),
+                            });
+                    j(h_idx, λ idx _ => xs.nth(idx) = t.nth(i), hm(Succ(i), hi))
+                });
+            trans(rev_prefix_succ(xs, t.len(), h, hh), cong_fn<List<K0Expr>, List<K0Expr>>(λ r => Cons(h, r), ht))
+        },
+    }
+}
+
+// Pointwise preservation of the `infer_cache` sub-region `lctx[4096..10755]`.
+fn LctxMidPres<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), m0, m1: M) → Type {
+    (j: Nat) → 4096 <= j → j < 10756 →
+        read_word(site.data, m1, WordBufAddr(L.core.lctx_ptr, j)) =
+        read_word(site.data, m0, WordBufAddr(L.core.lctx_ptr, j))
+}
+
+theorem lctx_mid_pres_refl<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), m: M):
+    LctxMidPres<M>(site, stack, L, m, m) {
+    λ _ _ _ => refl
+}
+
+theorem lctx_mid_pres_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1, m2: M},
+    h01: LctxMidPres<M>(site, stack, L, m0, m1),
+    h12: LctxMidPres<M>(site, stack, L, m1, m2)):
+    LctxMidPres<M>(site, stack, L, m0, m2) {
+    λ j hge hlt => trans(h12(j, hge, hlt), h01(j, hge, hlt))
+}
+
+theorem lctx_mid_idx_lt_cap<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), j: Nat, hlt: j < 10756):
+    j < L.core.lctx_cap {
+    Nat::le_trans(j + 1, 10756, L.core.lctx_cap, hlt,
+        Nat::le_trans(10756, 13828, L.core.lctx_cap, trivial, L.core.lctx_cap_ge))
+}
+
+theorem lctx_mid_pres_of_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, StackDisj(stack), m0, m1)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j _ hlt => word_buf_read_of_stack_pres<M>(L.core.lctx_wb, hp, j, lctx_mid_idx_lt_cap<M>(L, j, hlt))
+}
+
+theorem lctx_mid_pres_of_ctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m0, m1)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j _ hlt => lctx_pres_of_ctx(L.core, hp)(j, lctx_mid_idx_lt_cap<M>(L, j, hlt))
+}
+
+theorem lctx_mid_pres_of_core<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, CoreWriteDisj<M>(L.core), m0, m1)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j _ hlt => {
+        have hj_cap = lctx_mid_idx_lt_cap<M>(L, j, hlt);
+        hp.right.left(WordBufAddr(L.core.lctx_ptr, j),
+            ⟨span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, L.core.ctx_ptr.toNat(), 8 * 32,
+                word_buf_subspan<M>(L.core.lctx_wb, j, L.core.ctx_ptr.toNat(), 8 * 32, hj_cap,
+                    span_disjoint_sym(L.core.ctx_ptr.toNat(), 8 * 32, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, L.core.disj_ctx_lctx))),
+             ⟨span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, L.core.arena_ptr.toNat(), 64 * L.core.arena_cap,
+                word_buf_subspan<M>(L.core.lctx_wb, j, L.core.arena_ptr.toNat(), 64 * L.core.arena_cap, hj_cap,
+                    span_disjoint_sym(L.core.arena_ptr.toNat(), 64 * L.core.arena_cap, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, L.core.disj_arena_lctx))),
+              ⟨span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, L.core.work_ptr.toNat(), 8 * L.core.work_cap,
+                word_buf_subspan<M>(L.core.lctx_wb, j, L.core.work_ptr.toNat(), 8 * L.core.work_cap, hj_cap,
+                    span_disjoint_sym(L.core.work_ptr.toNat(), 8 * L.core.work_cap, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, L.core.disj_work_lctx))),
+               ⟨whnf_cache_disj_lctx_lt<M>(L.core, j, hlt),
+                span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, stack.low.toNat(), stack.size,
+                    word_buf_disj_stack<M>(L.core.lctx_wb, j, hj_cap))⟩⟩⟩⟩)
+    }
+}
+
+theorem lctx_mid_pres_of_meta<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m1)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j hge hlt => {
+        have hj_cap = lctx_mid_idx_lt_cap<M>(L, j, hlt);
+        have h_to: (WordBufAddr(L.core.lctx_ptr, j).toNat() = L.core.lctx_ptr.toNat() + 8 * j) =
+            word_buf_addr_toNat<M>(L.core.lctx_wb, j, hj_cap);
+        have hd_low: SpanDisjoint(L.core.lctx_ptr.toNat(), 8 * 4096, WordBufAddr(L.core.lctx_ptr, j).toNat(), 8) =
+            Inl(j(sym(h_to), λ x _ => L.core.lctx_ptr.toNat() + 8 * 4096 <= x,
+                Nat::add_le_mono_l(L.core.lctx_ptr.toNat(), 8 * 4096, 8 * j, Nat::mul_le_mono_l(8, 4096, j, hge))));
+        hp.right.left(WordBufAddr(L.core.lctx_ptr, j),
+            ⟨span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, L.core.ctx_ptr.toNat(), 8 * 32,
+                word_buf_subspan<M>(L.core.lctx_wb, j, L.core.ctx_ptr.toNat(), 8 * 32, hj_cap,
+                    span_disjoint_sym(L.core.ctx_ptr.toNat(), 8 * 32, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, L.core.disj_ctx_lctx))),
+             ⟨hd_low,
+              span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, stack.low.toNat(), stack.size,
+                word_buf_disj_stack<M>(L.core.lctx_wb, j, hj_cap))⟩⟩)
+    }
+}
+
+theorem lctx_mid_pres_of_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M},
+    hp: HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m0, m1)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j _ hlt => {
+        have hj_cap = lctx_mid_idx_lt_cap<M>(L, j, hlt);
+        have hj_13828: j < 13828 = Nat::le_trans(j + 1, 10756, 13828, hlt, trivial);
+        hp.right.left(WordBufAddr(L.core.lctx_ptr, j),
+            ⟨same_leaf_scratch_disj_lctx_lt<M>(L.core, j, hj_13828),
+             span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, stack.low.toNat(), stack.size,
+                word_buf_disj_stack<M>(L.core.lctx_wb, j, hj_cap))⟩)
+    }
+}
+
+theorem lctx_mid_pres_of_lctx_lt4096<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M}, k: Nat, hk_lt: k < 4096,
+    hoth: (b: BitVec(64)) → SpanDisjoint(WordBufAddr(L.core.lctx_ptr, k).toNat(), 8, b.toNat(), 8) →
+        read_word(site.data, m1, b) = read_word(site.data, m0, b)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j hge hlt =>
+        hoth(WordBufAddr(L.core.lctx_ptr, j),
+            word_buf_disjoint_lt<M>(L.core.lctx_wb, k, j,
+                lctx_mid_idx_lt_cap<M>(L, k, Nat::le_trans(k + 1, 4096, 10756, hk_lt, trivial)),
+                lctx_mid_idx_lt_cap<M>(L, j, hlt),
+                Nat::le_trans(k + 1, 4096, j, hk_lt, hge)))
+}
+
+theorem lctx_mid_pres_of_lctx_ge10756<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {m0, m1: M}, k: Nat, hk_ge: 10756 <= k, hk_cap: k < L.core.lctx_cap,
+    hoth: (b: BitVec(64)) → SpanDisjoint(WordBufAddr(L.core.lctx_ptr, k).toNat(), 8, b.toNat(), 8) →
+        read_word(site.data, m1, b) = read_word(site.data, m0, b)):
+    LctxMidPres<M>(site, stack, L, m0, m1) {
+    λ j _ hlt =>
+        hoth(WordBufAddr(L.core.lctx_ptr, j),
+            span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, WordBufAddr(L.core.lctx_ptr, k).toNat(), 8,
+                word_buf_disjoint_lt<M>(L.core.lctx_wb, j, k,
+                    lctx_mid_idx_lt_cap<M>(L, j, hlt), hk_cap, Nat::le_trans(j + 1, 10756, k, hlt, hk_ge))))
+}
+
+// Active `infer_cache` invariant when `lctx[4096]` (`whnf_ep`) is nonzero.
+record InferCacheActive<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>,
+    m: M, nodes: List<K0ArenaNode>,
+    min_ep, next_ep: Nat, ep_ctx: Nat → List<K0Expr>) {
+    min_le_next: min_ep <= next_ep,
+    min_pos: 1 <= min_ep,
+    next_lt60: next_ep < Nat::pow(2, 60),
+    h_next_ep: read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4097)) = Some(BitVec::ofNat(next_ep)),
+    snap_tys: List<K0Expr>,
+    snap_le256: snap_tys.len() <= 256,
+    h_snap_len: read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4098)) = Some(BitVec::ofNat(snap_tys.len())),
+    h_snap_tys: (i: Nat) → i < snap_tys.len() →
+        Exists<Nat>(λ tid =>
+            (read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4099 + i)) = Some(BitVec::ofNat(tid))) ∧
+            ((tid < nodes.len()) ∧
+             Exists<K0Expr>(λ ty => (snap_tys.nth(i) = Some(ty)) ∧ K0ArenaDec(nodes, tid, ty)))),
+    h_ep_depth: (d: Nat) → d <= snap_tys.len() →
+        Exists<Nat>(λ ep =>
+            (read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4355 + d)) = Some(BitVec::ofNat(ep))) ∧
+            ((min_ep <= ep) ∧ ((ep <= next_ep) ∧ (ep_ctx(ep) = rev_prefix(snap_tys, d))))),
+    h_slots: (slot: Nat) → slot < 2048 →
+        Exists<BitVec(64)>(λ w_ep =>
+            (read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4612 + 3 * slot)) = Some(w_ep)) ∧
+            ((w_ep.toNat() <= next_ep) ∧
+             ((min_ep <= w_ep.toNat()) →
+                Exists<Nat>(λ eid => Exists<Nat>(λ tid =>
+                    (read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, (4612 + 3 * slot) + 1)) = Some(BitVec::ofNat(eid))) ∧
+                    ((read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, (4612 + 3 * slot) + 2)) = Some(BitVec::ofNat(tid))) ∧
+                     ((eid < nodes.len()) ∧ ((tid < nodes.len()) ∧
+                      Exists<K0Expr>(λ ee => Exists<K0Expr>(λ et =>
+                          K0ArenaDec(nodes, eid, ee) ∧ (K0ArenaDec(nodes, tid, et) ∧
+                              K0AlgInfer(env, ep_ctx(w_ep.toNat()), ee, et)))))))))))),
+}
+
+// Full `infer_cache` state (active when `lctx[4096] != 0`, disabled when `lctx[4096] == 0`).
+// Unconditionally tracks `lctx[4097]` (`next_ep`) so disabled/active transitions preserve it.
+record InferCacheState<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>,
+    m: M, nodes: List<K0ArenaNode>) {
+    whnf_ep: BitVec(64),
+    min_ep: Nat,
+    next_ep: Nat,
+    ep_ctx: Nat → List<K0Expr>,
+    h_wep: read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4096)) = Some(whnf_ep),
+    next_lt64: next_ep < Nat::pow(2, 64),
+    h_next_ep: read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4097)) = Some(BitVec::ofNat(next_ep)),
+    active: (is_zero_bits(64, whnf_ep) = False) → InferCacheActive<M>(site, stack, L, env, m, nodes, min_ep, next_ep, ep_ctx),
+}
+
+// Monotonic extension of `InferCacheState`: `whnf_ep` and `min_ep` are preserved,
+// `next_ep` only grows, and `ep_ctx` is unchanged on all previously allocated epochs `[min_ep, next_ep]`.
+record InferCacheExtends<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>,
+    m0: M, nodes0: List<K0ArenaNode>, m1: M, nodes1: List<K0ArenaNode>,
+    ic0_: InferCacheState<M>(site, stack, L, env, m0, nodes0),
+    ic1_: InferCacheState<M>(site, stack, L, env, m1, nodes1)) {
+    eq_wep: ic1_.whnf_ep = ic0_.whnf_ep,
+    min_eq: ic1_.min_ep = ic0_.min_ep,
+    next_le: ic0_.next_ep <= ic1_.next_ep,
+    ctx_pres: (ep: Nat) → ic0_.min_ep <= ep → ep <= ic0_.next_ep → ic1_.ep_ctx(ep) = ic0_.ep_ctx(ep),
+}
+
+fn InferCachePres<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>,
+    m0: M, nodes0: List<K0ArenaNode>, m1: M, nodes1: List<K0ArenaNode>) → Type {
+    (ic0_: InferCacheState<M>(site, stack, L, env, m0, nodes0)) →
+    Exists<InferCacheState<M>(site, stack, L, env, m1, nodes1)>(λ ic1_ =>
+        InferCacheExtends<M>(site, stack, L, env, m0, nodes0, m1, nodes1, ic0_, ic1_))
+}
+
+theorem infer_cache_extends_refl<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {L: K05ConvLayout<M>(site, stack)}, {env: List<Option<K0Decl>>},
+    {m: M}, {nodes: List<K0ArenaNode>},
+    ic_: InferCacheState<M>(site, stack, L, env, m, nodes)):
+    InferCacheExtends<M>(site, stack, L, env, m, nodes, m, nodes, ic_, ic_) {
+    InferCacheExtends(refl, refl, Nat::le_refl(ic_.next_ep), λ _ _ _ => refl)
+}
+
+theorem infer_cache_extends_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {L: K05ConvLayout<M>(site, stack)}, {env: List<Option<K0Decl>>},
+    {m0, m1, m2: M}, {nodes0, nodes1, nodes2: List<K0ArenaNode>},
+    {ic0_: InferCacheState<M>(site, stack, L, env, m0, nodes0)},
+    {ic1_: InferCacheState<M>(site, stack, L, env, m1, nodes1)},
+    {ic2_: InferCacheState<M>(site, stack, L, env, m2, nodes2)},
+    e01: InferCacheExtends<M>(site, stack, L, env, m0, nodes0, m1, nodes1, ic0_, ic1_),
+    e12: InferCacheExtends<M>(site, stack, L, env, m1, nodes1, m2, nodes2, ic1_, ic2_)):
+    InferCacheExtends<M>(site, stack, L, env, m0, nodes0, m2, nodes2, ic0_, ic2_) {
+    InferCacheExtends(
+        eq_wep := trans(e12.eq_wep, e01.eq_wep),
+        min_eq := trans(e12.min_eq, e01.min_eq),
+        next_le := Nat::le_trans(ic0_.next_ep, ic1_.next_ep, ic2_.next_ep, e01.next_le, e12.next_le),
+        ctx_pres := λ ep hmin hmax =>
+            trans(e12.ctx_pres(ep, j(sym(e01.min_eq), λ x _ => x <= ep, hmin),
+                Nat::le_trans(ep, ic0_.next_ep, ic1_.next_ep, hmax, e01.next_le)),
+                e01.ctx_pres(ep, hmin, hmax)),
+    )
+}
+
+theorem infer_cache_slot_idx_lt(slot, off: Nat, hs: slot < 2048, hoff: off < 3):
+    (4612 + 3 * slot) + off < 10756 {
+    have h3s: 3 * slot + 3 <= 3 * 2048 =
+        j(Nat::mul_add_distr(3, slot, 1), λ x _ => x <= 3 * 2048, Nat::mul_le_mono_l(3, slot + 1, 2048, hs));
+    Nat::le_trans(((4612 + 3 * slot) + off) + 1, (4612 + 3 * slot) + 3, 10756,
+        j(sym(Nat::add_assoc(4612 + 3 * slot, off, 1)), λ x _ => x <= (4612 + 3 * slot) + 3,
+            Nat::add_le_mono_l(4612 + 3 * slot, off + 1, 3, hoff)),
+        j(sym(Nat::add_assoc(4612, 3 * slot, 3)), λ x _ => x <= 10756,
+            Nat::add_le_mono_l(4612, 3 * slot + 3, 6144, h3s)))
+}
+
+theorem infer_cache_of_lctx_mid_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {m0, m1: M},
+    {nodes: List<K0ArenaNode>}, extra: List<K0ArenaNode>,
+    hlm: LctxMidPres<M>(site, stack, L, m0, m1),
+    ic0: InferCacheState<M>(site, stack, L, env, m0, nodes)):
+    InferCacheState<M>(site, stack, L, env, m1, nodes ++ extra) {
+    have hlen_le: nodes.len() <= (nodes ++ extra).len() =
+        j(sym(nodes.len_append(extra)), λ x _ => nodes.len() <= x, Nat::le_add_l(nodes.len(), extra.len()));
+    InferCacheState(
+        whnf_ep := ic0.whnf_ep,
+        min_ep := ic0.min_ep,
+        next_ep := ic0.next_ep,
+        ep_ctx := ic0.ep_ctx,
+        h_wep := trans(hlm(4096, trivial, trivial), ic0.h_wep),
+        next_lt64 := ic0.next_lt64,
+        h_next_ep := trans(hlm(4097, trivial, trivial), ic0.h_next_ep),
+        active := λ hnz => {
+            let a0 = ic0.active(hnz);
+            InferCacheActive(
+                min_le_next := a0.min_le_next,
+                min_pos := a0.min_pos,
+                next_lt60 := a0.next_lt60,
+                h_next_ep := trans(hlm(4097, trivial, trivial), a0.h_next_ep),
+                snap_tys := a0.snap_tys,
+                snap_le256 := a0.snap_le256,
+                h_snap_len := trans(hlm(4098, trivial, trivial), a0.h_snap_len),
+                h_snap_tys := λ i hi => {
+                    let ex = a0.h_snap_tys(i, hi);
+                    have hi256: i < 256 = Nat::le_trans(i + 1, a0.snap_tys.len(), 256, hi, a0.snap_le256);
+                    have hge: 4096 <= 4099 + i = Nat::le_trans(4096, 4099, 4099 + i, trivial, Nat::le_add_l(4099, i));
+                    have hlt: 4099 + i < 10756 = Nat::le_trans((4099 + i) + 1, 4099 + 256, 10756,
+                        j(sym(Nat::add_assoc(4099, i, 1)), λ x _ => x <= 4099 + 256, Nat::add_le_mono_l(4099, i + 1, 256, hi256)), trivial);
+                    Exists(ex.witness,
+                        ⟨trans(hlm(4099 + i, hge, hlt), ex.proof.left),
+                         ⟨Nat::le_trans(ex.witness + 1, nodes.len(), (nodes ++ extra).len(), ex.proof.right.left, hlen_le),
+                          Exists(ex.proof.right.right.witness,
+                              ⟨ex.proof.right.right.proof.left,
+                               k0_arena_dec_append(nodes, extra, ex.witness, ex.proof.right.right.witness, ex.proof.right.right.proof.right)⟩)⟩⟩)
+                },
+                h_ep_depth := λ d hd => {
+                    let ex = a0.h_ep_depth(d, hd);
+                    have hd256: d <= 256 = Nat::le_trans(d, a0.snap_tys.len(), 256, hd, a0.snap_le256);
+                    have hge: 4096 <= 4355 + d = Nat::le_trans(4096, 4355, 4355 + d, trivial, Nat::le_add_l(4355, d));
+                    have hlt: 4355 + d < 10756 = Nat::le_trans((4355 + d) + 1, (4355 + 256) + 1, 10756,
+                        Nat::add_le_mono_r(1, 4355 + d, 4355 + 256, Nat::add_le_mono_l(4355, d, 256, hd256)), trivial);
+                    Exists(ex.witness, ⟨trans(hlm(4355 + d, hge, hlt), ex.proof.left), ex.proof.right⟩)
+                },
+                h_slots := λ slot hs => {
+                    let ex = a0.h_slots(slot, hs);
+                    let base = 4612 + 3 * slot;
+                    have hge0: 4096 <= base = Nat::le_trans(4096, 4612, base, trivial, Nat::le_add_l(4612, 3 * slot));
+                    have hge1: 4096 <= base + 1 = Nat::le_trans(4096, base, base + 1, hge0, Nat::le_add_l(base, 1));
+                    have hge2: 4096 <= base + 2 = Nat::le_trans(4096, base, base + 2, hge0, Nat::le_add_l(base, 2));
+                    have hlt0: base < 10756 = infer_cache_slot_idx_lt(slot, 0, hs, trivial);
+                    have hlt1: base + 1 < 10756 = infer_cache_slot_idx_lt(slot, 1, hs, trivial);
+                    have hlt2: base + 2 < 10756 = infer_cache_slot_idx_lt(slot, 2, hs, trivial);
+                    Exists(ex.witness,
+                        ⟨trans(hlm(base, hge0, hlt0), ex.proof.left),
+                         ⟨ex.proof.right.left,
+                          λ hmin => {
+                              let r = ex.proof.right.right(hmin);
+                              let eid = r.witness; let tid = r.proof.witness; let p = r.proof.proof;
+                              Exists(eid, Exists(tid,
+                                  ⟨trans(hlm(base + 1, hge1, hlt1), p.left),
+                                   ⟨trans(hlm(base + 2, hge2, hlt2), p.right.left),
+                                    ⟨Nat::le_trans(eid + 1, nodes.len(), (nodes ++ extra).len(), p.right.right.left, hlen_le),
+                                     ⟨Nat::le_trans(tid + 1, nodes.len(), (nodes ++ extra).len(), p.right.right.right.left, hlen_le),
+                                      Exists(p.right.right.right.right.witness, Exists(p.right.right.right.right.proof.witness,
+                                          ⟨k0_arena_dec_append(nodes, extra, eid, p.right.right.right.right.witness, p.right.right.right.right.proof.proof.left),
+                                           ⟨k0_arena_dec_append(nodes, extra, tid, p.right.right.right.right.proof.witness, p.right.right.right.right.proof.proof.right.left),
+                                            p.right.right.right.right.proof.proof.right.right⟩⟩))⟩⟩⟩⟩))
+                          }⟩⟩)
+                },
+            )
+        },
+    )
+}
+
+theorem infer_cache_pres_refl<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>,
+    m: M, nodes: List<K0ArenaNode>):
+    InferCachePres<M>(site, stack, L, env, m, nodes, m, nodes) {
+    λ ic0 => Exists(ic0, infer_cache_extends_refl(ic0, L := L, env := env, m := m, nodes := nodes))
+}
+
+theorem infer_cache_pres_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>},
+    {m0, m1, m2: M}, {nodes0, nodes1, nodes2: List<K0ArenaNode>},
+    p01: InferCachePres<M>(site, stack, L, env, m0, nodes0, m1, nodes1),
+    p12: InferCachePres<M>(site, stack, L, env, m1, nodes1, m2, nodes2)):
+    InferCachePres<M>(site, stack, L, env, m0, nodes0, m2, nodes2) {
+    λ ic0 => {
+        let ex1 = p01(ic0);
+        let ex2 = p12(ex1.witness);
+        Exists(ex2.witness, infer_cache_extends_trans(ex1.proof, ex2.proof,
+            L := L, env := env, m0 := m0, m1 := m1, m2 := m2, nodes0 := nodes0, nodes1 := nodes1, nodes2 := nodes2))
+    }
+}
+
+theorem infer_cache_pres_of_lctx_mid_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>},
+    {m0, m1: M}, nodes0, extra: List<K0ArenaNode>,
+    hlm: LctxMidPres<M>(site, stack, L, m0, m1)):
+    InferCachePres<M>(site, stack, L, env, m0, nodes0, m1, nodes0 ++ extra) {
+    λ ic0 => Exists(infer_cache_of_lctx_mid_pres(L, extra, hlm, ic0),
+        InferCacheExtends(refl, refl, Nat::le_refl(ic0.next_ep), λ _ _ _ => refl))
+}
+
+theorem infer_cache_pres_of_lctx_mid_pres_eq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>},
+    {m0, m1: M}, nodes: List<K0ArenaNode>,
+    hlm: LctxMidPres<M>(site, stack, L, m0, m1)):
+    InferCachePres<M>(site, stack, L, env, m0, nodes, m1, nodes) {
+    j(nodes.append_nil(), λ ns _ => InferCachePres<M>(site, stack, L, env, m0, nodes, m1, ns),
+        infer_cache_pres_of_lctx_mid_pres(L, nodes, [], hlm))
+}
+
+theorem infer_cache_pres_wrap_mid<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>},
+    {m0, m1, m2, m3: M}, {nodes0, nodes1: List<K0ArenaNode>},
+    hlm01: LctxMidPres<M>(site, stack, L, m0, m1),
+    p12: InferCachePres<M>(site, stack, L, env, m1, nodes0, m2, nodes1),
+    hlm23: LctxMidPres<M>(site, stack, L, m2, m3)):
+    InferCachePres<M>(site, stack, L, env, m0, nodes0, m3, nodes1) {
+    infer_cache_pres_trans(L,
+        infer_cache_pres_trans(L,
+            infer_cache_pres_of_lctx_mid_pres_eq(L, nodes0, hlm01, env := env),
+            p12, env := env, m0 := m0, m1 := m1, m2 := m2, nodes0 := nodes0, nodes1 := nodes0, nodes2 := nodes1),
+        infer_cache_pres_of_lctx_mid_pres_eq(L, nodes1, hlm23, env := env),
+        env := env, m0 := m0, m1 := m2, m2 := m3, nodes0 := nodes0, nodes1 := nodes1, nodes2 := nodes1)
+}
+
+theorem infer_cache_disabled<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>,
+    m: M, nodes: List<K0ArenaNode>, next_ep: Nat,
+    h_wep0: read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4096)) = Some(BitVec::ofNat(0, n := 64)),
+    h_nep_lt64: next_ep < Nat::pow(2, 64),
+    h_nep: read_word(site.data, m, WordBufAddr(L.core.lctx_ptr, 4097)) = Some(BitVec::ofNat(next_ep))):
+    InferCacheState<M>(site, stack, L, env, m, nodes) {
+    InferCacheState(
+        whnf_ep := BitVec::ofNat(0, n := 64),
+        min_ep := 0,
+        next_ep := next_ep,
+        ep_ctx := λ _ => [],
+        h_wep := h_wep0,
+        next_lt64 := h_nep_lt64,
+        h_next_ep := h_nep,
+        active := λ hnz => false_elim(j(trans(sym(bv64_is_zero_0()), hnz),
+            λ b _ => match b as λ _ => Type { True => 0 = 0, False => logic::False }, refl)),
+    )
+}
+
+// 5-field dynamic state for all of `k0_5_conv` and `k0_5_check`!
 record K05ConvState<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>, lctx: List<K0Expr>,
     m: M, sn: CoreSnap) {
@@ -758,6 +1359,7 @@ record K05ConvState<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     decl_tys_mem: MemDeclTysMatch(L, m, sn.nodes, env),
     lctx_wr: WordBufWritable(stack, m, L.core.lctx_ptr, L.core.lctx_cap),
     vb_ok: (4 <= sn.vb) ∧ (sn.vb + (L.core.lctx_cap + 5) * sn.s_fuel < Nat::pow(2, 64)),
+    infer_cache: InferCacheState<M>(site, stack, L, env, m, sn.nodes),
 }
 
 theorem vb_ok_le5(cap, vb, sf: Nat, h: vb + (cap + 5) * sf < Nat::pow(2, 64)):
@@ -838,8 +1440,9 @@ record K05ConvStepMeta(sn0, sn1: CoreSnap) {
     depth_eq: sn1.err = 0 → sn1.depth = sn0.depth,
 }
 
-// Uniform 7-field step output returned by every conv/check function!
-// Every step preserves `lctx0` unconditionally (pushed/popped in strictly balanced pairs).
+// Uniform 8-field step output returned by every conv/check function!
+// Every step preserves `lctx0` unconditionally (pushed/popped in strictly balanced pairs),
+// and extends any `InferCacheState` monotonically via `ic_pres`.
 record K05ConvStepOut<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     L: K05ConvLayout<M>(site, stack), env: List<Option<K0Decl>>, lctx0: List<K0Expr>,
     m0: M, sn0: CoreSnap, m1: M) {
@@ -850,6 +1453,7 @@ record K05ConvStepOut<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     st1: K05ConvState<M>(site, stack, L, env, lctx0, m1, sn1),
     hp: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m1),
     meta: K05ConvStepMeta(sn0, sn1),
+    ic_pres: InferCachePres<M>(site, stack, L, env, m0, sn0.nodes, m1, sn1.nodes),
 }
 
 // 1-line named helper: `K0ArenaDec` preservation across `K05ConvStepOut`.
@@ -898,6 +1502,30 @@ theorem conv_out_delta_head_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
                 sn0.nodes, id, hdh)))
 }
 
+// Helper: `WhnfCacheInv` transport when `lctx[4096..13827]` is pointwise preserved.
+theorem whnf_cache_of_lctx_ge4096_pres<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {m0, m1: M},
+    {nodes: List<K0ArenaNode>},
+    hlp: (j: Nat) → 4096 <= j → j < 13828 →
+        read_word(site.data, m1, WordBufAddr(L.lctx_ptr, j)) = read_word(site.data, m0, WordBufAddr(L.lctx_ptr, j)),
+    hwc: WhnfCacheInv<M>(L, env, m0, nodes)):
+    WhnfCacheInv<M>(L, env, m1, nodes) {
+    Exists(hwc.witness,
+        ⟨trans(hlp(4096, trivial, trivial), hwc.proof.left),
+         λ hnz slot hs => {
+             let s0 = hwc.proof.right(hnz, slot, hs);
+             let base = 10756 + 3 * slot;
+             have hge0: 4096 <= base = Nat::le_trans(4096, 10756, base, trivial, Nat::le_add_l(10756, 3 * slot));
+             have hge1: 4096 <= base + 1 = Nat::le_trans(4096, base, base + 1, hge0, Nat::le_add_l(base, 1));
+             have hge2: 4096 <= base + 2 = Nat::le_trans(4096, base, base + 2, hge0, Nat::le_add_l(base, 2));
+             Exists(s0.witness, Exists(s0.proof.witness, Exists(s0.proof.proof.witness,
+                 ⟨trans(hlp(base, hge0, whnf_cache_slot_idx_lt(slot, 0, hs, trivial)), s0.proof.proof.proof.left),
+                  ⟨trans(hlp(base + 1, hge1, whnf_cache_slot_idx_lt(slot, 1, hs, trivial)), s0.proof.proof.proof.right.left),
+                   ⟨trans(hlp(base + 2, hge2, whnf_cache_slot_idx_lt(slot, 2, hs, trivial)), s0.proof.proof.proof.right.right.left),
+                    s0.proof.proof.proof.right.right.right⟩⟩⟩)))
+         }⟩)
+}
+
 // State transport helpers (named functions to prevent inline dependent record cascades in K0!).
 theorem conv_state_of_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
@@ -912,6 +1540,137 @@ theorem conv_state_of_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
             mem_decl_tys_pres(L, sn.nodes, [], env, st.decl_tys_mem, hp_c)),
         lctx_wr := word_buf_writable_of_stack_pres<M>(hp, st.lctx_wr),
         vb_ok := st.vb_ok,
+        infer_cache := j(sn.nodes.append_nil(), λ ns _ => InferCacheState<M>(site, stack, L, env, m1, ns),
+            infer_cache_of_lctx_mid_pres(L, [], lctx_mid_pres_of_stack(L, hp), st.infer_cache)),
+    )
+}
+
+theorem core_state_of_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
+    {m0, m1: M}, {sn: CoreSnap},
+    st: K05CoreState<M>(site, stack, L.core, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel),
+    hp: HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m0, m1)):
+    K05CoreState<M>(site, stack, L.core, env, lctx, m1, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel) {
+    let rd_ctx = λ (k: Nat) (hk: k < 32) (v: BitVec(64)) (hr: read_word(site.data, m0, WordBufAddr(L.core.ctx_ptr, k)) = Some(v)) =>
+        trans(hp.right.left(WordBufAddr(L.core.ctx_ptr, k),
+            ⟨same_leaf_scratch_disj_of_lctx_disj<M>(L, WordBufAddr(L.core.ctx_ptr, k).toNat(), 8,
+                span_disjoint_sym(WordBufAddr(L.core.ctx_ptr, k).toNat(), 8, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap,
+                    word_buf_subspan<M>(L.core.ctx_wb, k, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, hk, L.core.disj_ctx_lctx))),
+             span_disjoint_sym(WordBufAddr(L.core.ctx_ptr, k).toNat(), 8, stack.low.toNat(), stack.size,
+                word_buf_disj_stack<M>(L.core.ctx_wb, k, hk))⟩), hr);
+    let rd_a = λ (i: Nat) (hi: i < L.core.arena_cap) (w: Nat) (hw: w < 8) (v: BitVec(64))
+                 (hr: read_word(site.data, m0, ArenaWordAddr(L.core.arena_ptr, i, w)) = Some(v)) =>
+        trans(hp.right.left(ArenaWordAddr(L.core.arena_ptr, i, w),
+            ⟨same_leaf_scratch_disj_of_lctx_disj<M>(L, ArenaWordAddr(L.core.arena_ptr, i, w).toNat(), 8,
+                span_disjoint_sym(ArenaWordAddr(L.core.arena_ptr, i, w).toNat(), 8, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap,
+                    arena_word_subspan<M>(L.core.arena_ab, i, w, L.core.lctx_ptr.toNat(), 8 * L.core.lctx_cap, hi, hw, L.core.disj_arena_lctx))),
+             span_disjoint_sym(ArenaWordAddr(L.core.arena_ptr, i, w).toNat(), 8, stack.low.toNat(), stack.size,
+                arena_word_disj_stack<M>(L.core.arena_ab, i, w, hi, hw))⟩), hr);
+    let rd_lctx_lt = λ (j: Nat) (hj: j < 13828) => {
+        have hj_cap: j < L.core.lctx_cap = Nat::le_trans(j + 1, 13828, L.core.lctx_cap, hj, L.core.lctx_cap_ge);
+        hp.right.left(WordBufAddr(L.core.lctx_ptr, j),
+            ⟨same_leaf_scratch_disj_lctx_lt<M>(L.core, j, hj),
+             span_disjoint_sym(WordBufAddr(L.core.lctx_ptr, j).toNat(), 8, stack.low.toNat(), stack.size,
+                word_buf_disj_stack<M>(L.core.lctx_wb, j, hj_cap))⟩)
+    };
+    K05CoreState(
+        arena_fit := st.arena_fit,
+        arena_wf := st.arena_wf,
+        arena_mem := λ i nd h_nth => {
+            have i_lt: i < L.core.arena_cap = Nat::le_trans(i + 1, sn.nodes.len(), L.core.arena_cap, sn.nodes.nth_some_below(i, nd, h_nth), st.arena_fit);
+            let p = st.arena_mem(i, nd, h_nth);
+            have eq0: (ArenaWordAddr(L.core.arena_ptr, i, 0) = L.core.arena_ptr.add(BitVec::ofNat(64 * i))) =
+                trans(BitVec::add_ofNat_r(64, L.core.arena_ptr.add(BitVec::ofNat(64 * i)), 0), BitVec::ofNat_toNat(64, L.core.arena_ptr.add(BitVec::ofNat(64 * i))));
+            ⟨j(eq0, λ a _ => read_word(site.data, m1, a) = Some(BitVec::ofNat(nd.tag)),
+                rd_a(i, i_lt, 0, trivial, BitVec::ofNat(nd.tag), j(sym(eq0), λ a _ => read_word(site.data, m0, a) = Some(BitVec::ofNat(nd.tag)), p.left))),
+             ⟨rd_a(i, i_lt, 1, trivial, BitVec::ofNat(nd.aux), p.right.left),
+              ⟨rd_a(i, i_lt, 2, trivial, BitVec::ofNat(nd.c0), p.right.right.left),
+               ⟨rd_a(i, i_lt, 3, trivial, BitVec::ofNat(nd.c1), p.right.right.right.left),
+                ⟨rd_a(i, i_lt, 4, trivial, BitVec::ofNat(nd.c2), p.right.right.right.right.left),
+                 ⟨rd_a(i, i_lt, 5, trivial, BitVec::ofNat(nd.c3), p.right.right.right.right.right.left),
+                  rd_a(i, i_lt, 7, trivial, BitVec::ofNat(sn.looses(i)), p.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩
+        },
+        ctx_mem :=
+            ⟨rd_ctx(0, trivial, L.core.arena_ptr, st.ctx_mem.left),
+            ⟨rd_ctx(1, trivial, BitVec::ofNat(sn.nodes.len()), st.ctx_mem.right.left),
+            ⟨rd_ctx(2, trivial, BitVec::ofNat(L.core.arena_cap), st.ctx_mem.right.right.left),
+            ⟨rd_ctx(3, trivial, L.core.decl_bodies_ptr, st.ctx_mem.right.right.right.left),
+            ⟨rd_ctx(4, trivial, BitVec::ofNat(env.len()), st.ctx_mem.right.right.right.right.left),
+            ⟨rd_ctx(5, trivial, L.core.work_ptr, st.ctx_mem.right.right.right.right.right.left),
+            ⟨rd_ctx(6, trivial, BitVec::ofNat(L.core.work_cap), st.ctx_mem.right.right.right.right.right.right.left),
+            ⟨rd_ctx(7, trivial, BitVec::ofNat(sn.err), st.ctx_mem.right.right.right.right.right.right.right.left),
+            ⟨rd_ctx(8, trivial, BitVec::ofNat(sn.fuel), st.ctx_mem.right.right.right.right.right.right.right.right.left),
+            ⟨rd_ctx(9, trivial, BitVec::ofNat(sn.depth), st.ctx_mem.right.right.right.right.right.right.right.right.right.left),
+            ⟨rd_ctx(10, trivial, BitVec::ofNat(sn.max_depth), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.left),
+            ⟨rd_ctx(12, trivial, L.core.lctx_ptr, st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.left),
+            ⟨rd_ctx(13, trivial, BitVec::ofNat(lctx.len()), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left),
+             rd_ctx(18, trivial, BitVec::ofNat(sn.s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
+        ctx_ro_mem := λ k hk => rd_ctx(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial), L.core.ctx_ro(k), st.ctx_ro_mem(k, hk)),
+        err_lt64 := st.err_lt64,
+        fuel_lt64 := st.fuel_lt64,
+        depth_lt64 := st.depth_lt64,
+        max_depth_lt64 := st.max_depth_lt64,
+        sfuel_lt64 := st.sfuel_lt64,
+        sfuel_lt60 := st.sfuel_lt60,
+        decl_mem := ⟨st.decl_mem.left, λ c hc => {
+            let ex = st.decl_mem.right(c, hc);
+            have hc_cap: c < L.core.decl_cap = Nat::le_trans(c + 1, env.len(), L.core.decl_cap, hc, st.decl_mem.left);
+            Exists(ex.witness, ⟨trans(decl_body_word_pres(L.core, conv_pres_of_same_leaf(L, hp), c, hc_cap), ex.proof.left), ex.proof.right⟩)
+        }⟩,
+        lctx_mem := ⟨st.lctx_mem.left, λ i hi => {
+            let ex = st.lctx_mem.right(i, hi);
+            have h_idx_lt: (lctx.len() - 1) - i < 13828 =
+                Nat::le_trans(((lctx.len() - 1) - i) + 1, lctx.len(), 13828,
+                    Nat::le_trans(((lctx.len() - 1) - i) + 1, (lctx.len() - 1) + 1, lctx.len(),
+                        Nat::add_le_mono_r(1, (lctx.len() - 1) - i, lctx.len() - 1, Nat::sub_le(lctx.len() - 1, i)),
+                        j(sym(Nat::sub_add_cancel(1, lctx.len(), Nat::le_trans(1, i + 1, lctx.len(), trivial, hi))),
+                            λ x _ => x <= lctx.len(), Nat::le_refl(lctx.len()))),
+                    Nat::le_trans(lctx.len(), 4096, 13828, st.lctx_le4096, trivial));
+            Exists(ex.witness, Exists(ex.proof.witness,
+                ⟨ex.proof.proof.left, ⟨trans(rd_lctx_lt((lctx.len() - 1) - i, h_idx_lt), ex.proof.proof.right.left), ex.proof.proof.right.right⟩⟩))
+        }⟩,
+        lctx_le4096 := st.lctx_le4096,
+        ctx_wr := λ j hj => hp.right.right.left(WordBufAddr(L.core.ctx_ptr, j), 8, st.ctx_wr(j, hj)),
+        arena_wr := λ i hi w hw => hp.right.right.left(ArenaWordAddr(L.core.arena_ptr, i, w), 8, st.arena_wr(i, hi, w, hw)),
+        work_wr := λ j hj => hp.right.right.left(WordBufAddr(L.core.work_ptr, j), 8, st.work_wr(j, hj)),
+        lctx_wr := λ j hj => hp.right.right.left(WordBufAddr(L.core.lctx_ptr, j), 8, st.lctx_wr(j, hj)),
+        whnf_cache := whnf_cache_of_lctx_ge4096_pres(L.core, λ j _ hlt => rd_lctx_lt(j, hlt), st.whnf_cache),
+    )
+}
+
+theorem conv_state_of_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
+    {m0, m1: M}, {sn: CoreSnap},
+    st: K05ConvState<M>(site, stack, L, env, lctx, m0, sn),
+    hp: HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m0, m1)):
+    K05ConvState<M>(site, stack, L, env, lctx, m1, sn) {
+    have hp_c = conv_pres_of_same_leaf(L, hp);
+    K05ConvState(
+        core := core_state_of_same_leaf(L, st.core, hp),
+        decl_tys_mem := j(sn.nodes.append_nil(), λ ns _ => MemDeclTysMatch(L, m1, ns, env),
+            mem_decl_tys_pres(L, sn.nodes, [], env, st.decl_tys_mem, hp_c)),
+        lctx_wr := λ j hj => hp.right.right.left(WordBufAddr(L.core.lctx_ptr, j), 8, st.lctx_wr(j, hj)),
+        vb_ok := st.vb_ok,
+        infer_cache := j(sn.nodes.append_nil(), λ ns _ => InferCacheState<M>(site, stack, L, env, m1, ns),
+            infer_cache_of_lctx_mid_pres(L, [], lctx_mid_pres_of_same_leaf(L, hp), st.infer_cache)),
+    )
+}
+
+theorem conv_out_of_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
+    {m0, m1: M}, {sn: CoreSnap},
+    st: K05ConvState<M>(site, stack, L, env, lctx, m0, sn),
+    hp: HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m0, m1)):
+    K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn, m1) {
+    K05ConvStepOut(
+        extra := [],
+        sn1 := sn,
+        nodes_eq := sym(sn.nodes.append_nil()),
+        md_eq := refl,
+        st1 := conv_state_of_same_leaf(L, st, hp),
+        hp := conv_pres_of_same_leaf(L, hp),
+        meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ h => h, Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl),
+        ic_pres := infer_cache_pres_of_lctx_mid_pres_eq(L, sn.nodes, lctx_mid_pres_of_same_leaf(L, hp)),
     )
 }
 
@@ -933,6 +1692,9 @@ theorem conv_state_of_core_ctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                 mem_decl_tys_pres(L, sn0.nodes, [], env, st0.decl_tys_mem, hp_c))),
         lctx_wr := λ j hj => hp_ctx.right.right.left(WordBufAddr(L.core.lctx_ptr, j), 8, st0.lctx_wr(j, hj)),
         vb_ok := hvb1,
+        infer_cache := j(sym(h_nodes), λ ns _ => InferCacheState<M>(site, stack, L, env, m1, ns),
+            j(sn0.nodes.append_nil(), λ ns _ => InferCacheState<M>(site, stack, L, env, m1, ns),
+                infer_cache_of_lctx_mid_pres(L, [], lctx_mid_pres_of_ctx(L, hp_ctx), st0.infer_cache))),
     )
 }
 
@@ -949,6 +1711,7 @@ theorem conv_out_refl<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
         st1 := st,
         hp := heap_pres_refl(site, stack, ConvWriteDisj<M>(L.core), m),
         meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ h => h, Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl),
+        ic_pres := infer_cache_pres_refl(L, env, m, sn.nodes),
     )
 }
 
@@ -966,6 +1729,7 @@ theorem conv_out_of_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
         st1 := conv_state_of_stack(L, st, hp),
         hp := conv_pres_of_stack(L.core, hp),
         meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ h => h, Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl),
+        ic_pres := infer_cache_pres_of_lctx_mid_pres_eq(L, sn.nodes, lctx_mid_pres_of_stack(L, hp)),
     )
 }
 
@@ -979,6 +1743,7 @@ theorem conv_out_of_core<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.d
     K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m1) {
     let sn1 = CoreSnap(sn0.nodes ++ out_c.extra, out_c.looses1, out_c.vb1, out_c.err1, out_c.fuel1, out_c.depth1, sn0.max_depth, out_c.s_fuel1);
     have hp_c = conv_pres_of_core(L.core, out_c.hp);
+    have hlm = lctx_mid_pres_of_core(L, out_c.hp);
     K05ConvStepOut(
         extra := out_c.extra,
         sn1 := sn1,
@@ -991,9 +1756,11 @@ theorem conv_out_of_core<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.d
             vb_ok := ⟨Nat::le_trans(4, sn0.vb, out_c.vb1, st0.vb_ok.left, out_c.vb_ge),
                       Nat::le_trans((out_c.vb1 + (L.core.lctx_cap + 5) * out_c.s_fuel1) + 1, (sn0.vb + (L.core.lctx_cap + 5) * sn0.s_fuel) + 1, Nat::pow(2, 64),
                           Nat::add_le_mono_r(1, out_c.vb1 + (L.core.lctx_cap + 5) * out_c.s_fuel1, sn0.vb + (L.core.lctx_cap + 5) * sn0.s_fuel, hvb1), st0.vb_ok.right)⟩,
+            infer_cache := infer_cache_of_lctx_mid_pres(L, out_c.extra, hlm, st0.infer_cache),
         ),
         hp := hp_c,
         meta := K05ConvStepMeta(out_c.lo_pres, out_c.vb_ge, out_c.err_mono, out_c.fuel_le, out_c.sfuel_le, hdepth1),
+        ic_pres := infer_cache_pres_of_lctx_mid_pres(L, sn0.nodes, out_c.extra, hlm),
     )
 }
 
@@ -1019,6 +1786,7 @@ theorem conv_out_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.dat
             sfuel_le := Nat::le_trans(o2.sn1.s_fuel, o1.sn1.s_fuel, sn0.s_fuel, o2.meta.sfuel_le, o1.meta.sfuel_le),
             depth_eq := λ h => trans(o2.meta.depth_eq(h), o1.meta.depth_eq(o2.meta.err_mono(h))),
         ),
+        ic_pres := infer_cache_pres_trans(L, o1.ic_pres, o2.ic_pres),
     )
 }
 
@@ -1031,7 +1799,7 @@ fn conv_d_budget(r: Nat) → Nat { 1024 + 384 * r }
 record ConvSpecSameLeaf<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     L: K05ConvLayout<M>(site, stack),
     d_call: Nat, env_c: Env(), m: M, post: Env() → M → Type) {
-    d_ok: 128 <= d_call,
+    d_ok: 160 <= d_call,
     s0_eq: env_c(S0) = L.core.ctx_ptr,
     env: List<Option<K0Decl>>,
     lctx: List<K0Expr>,
@@ -1045,7 +1813,7 @@ record ConvSpecSameLeaf<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
     s2_eq: env_c(S2) = BitVec::ofNat(b_id),
     k: (env_r: Env()) → (m_r: M) →
         StackAboveEq(stack, d_call - 8, m, m_r) →
-        HeapPres(site, stack, StackDisj(stack), m, m_r) →
+        HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m, m_r) →
         (is_zero_bits(64, env_r(S0)) = False → e_a = e_b) →
         post(env_r, m_r),
 }
@@ -2088,7 +2856,8 @@ theorem cc_store_err<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
                     extra := [], sn1 := sn1, nodes_eq := sym(sn.nodes.append_nil()),
                     md_eq := refl, st1 := st1, hp := conv_pres_of_ctx(L.core, hp),
                     meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ hz => false_elim(hne0(hz)),
-                        Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl));
+                        Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl),
+                    ic_pres := infer_cache_pres_of_lctx_mid_pres_eq(L, sn.nodes, lctx_mid_pres_of_ctx(L, hp)));
             hpost(m1, out, refl, hne0, refl, refl)
         }, val := BitVec::ofNat(code))
 }
@@ -2156,7 +2925,8 @@ theorem cc_spend_fuel<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
                                     extra := [], sn1 := sn1, nodes_eq := sym(sn.nodes.append_nil()),
                                     md_eq := refl, st1 := st1, hp := conv_pres_of_ctx(L.core, hp1),
                                     meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ h => h,
-                                        Nat::sub_le(sn.fuel, 1), Nat::le_refl(sn.s_fuel), λ _ => refl));
+                                        Nat::sub_le(sn.fuel, 1), Nat::le_refl(sn.s_fuel), λ _ => refl),
+                                    ic_pres := infer_cache_pres_of_lctx_mid_pres_eq(L, sn.nodes, lctx_mid_pres_of_ctx(L, hp1)));
                             hw_set_p(rc, ok_lt, ⟨trivial, refl⟩, λ m2 hp2 =>
                                 h_ok(m2, conv_out_trans(L, out1, conv_out_of_stack(L, st1, hp2)),
                                     herr0, hf_pos, herr0, refl, refl, refl), v := BitVec::ofNat(1, n := 64))
@@ -2172,7 +2942,8 @@ theorem cc_spend_fuel<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
                             K05ConvStepOut(extra := [], sn1 := sn1, nodes_eq := sym(sn.nodes.append_nil()),
                                 md_eq := refl, st1 := st1, hp := conv_pres_of_ctx(L.core, hp1),
                                 meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ hz => false_elim(hne0(hz)),
-                                    Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl));
+                                    Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl),
+                                ic_pres := infer_cache_pres_of_lctx_mid_pres_eq(L, sn.nodes, lctx_mid_pres_of_ctx(L, hp1)));
                         hw_set_p(rc, ok_lt, ⟨trivial, refl⟩, λ m2 hp2 =>
                             h_fail(m2, conv_out_trans(L, out1, conv_out_of_stack(L, st1, hp2)),
                                 hne0, refl, refl), v := BitVec::ofNat(0, n := 64))
@@ -2197,7 +2968,7 @@ theorem cc_depth_enter<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.dat
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
     h0_lt: 0 < locals, ok_lt: ok_v < locals, h0: henv(0) = L.core.ctx_ptr,
     h_ok: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, lctx, m1, CoreSnap(sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth + 1, sn.max_depth, sn.s_fuel))) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) →
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) →
         (sn.err = 0) → (sn.depth < sn.max_depth) →
         ((sn.max_depth - (sn.depth + 1)) + 1 = sn.max_depth - sn.depth) →
         post(henv_set(henv, ok_v, BitVec::ofNat(1, n := 64)), m1),
@@ -2238,7 +3009,7 @@ theorem cc_depth_enter<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.dat
                             let st1 = conv_state_of_core_ctx(L, st, sn1, refl, hp1, hc1, st.vb_ok);
                             hw_set_p(rc, ok_lt, ⟨trivial, refl⟩, λ m2 hp2 =>
                                 h_ok(m2, conv_state_of_stack(L, st1, hp2),
-                                    heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m1, m2, conv_pres_of_ctx(L.core, hp1), conv_pres_of_stack(L.core, hp2)),
+                                    heap_pres_trans(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1, m2, conv_meta_pres_of_ctx(L.core, hp1), conv_meta_pres_of_stack(L.core, hp2)),
                                     herr0, hd_lt, hrem_eq), v := BitVec::ofNat(1, n := 64))
                         }, val := BitVec::ofNat(sn.depth + 1, n := 64), f2 := 0)
                 },
@@ -2252,7 +3023,8 @@ theorem cc_depth_enter<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.dat
                             K05ConvStepOut(extra := [], sn1 := sn1, nodes_eq := sym(sn.nodes.append_nil()),
                                 md_eq := refl, st1 := st1, hp := conv_pres_of_ctx(L.core, hp1),
                                 meta := K05ConvStepMeta(λ _ _ => refl, Nat::le_refl(sn.vb), λ hz => false_elim(hne0(hz)),
-                                    Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl));
+                                    Nat::le_refl(sn.fuel), Nat::le_refl(sn.s_fuel), λ _ => refl),
+                                ic_pres := infer_cache_pres_of_lctx_mid_pres_eq(L, sn.nodes, lctx_mid_pres_of_ctx(L, hp1)));
                         hw_set_p(rc, ok_lt, ⟨trivial, refl⟩, λ m2 hp2 =>
                             h_fail(m2, conv_out_trans(L, out1, conv_out_of_stack(L, st1, hp2)),
                                 hne0, refl, refl), v := BitVec::ofNat(0, n := 64))
@@ -2278,7 +3050,7 @@ theorem cc_depth_exit<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
     h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     hpost: (m1: M) → (d1: Nat) → (0 < sn.depth → d1 = sn.depth - 1) →
         (st1: K05ConvState<M>(site, stack, L, env, lctx, m1, CoreSnap(sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, d1, sn.max_depth, sn.s_fuel))) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) → post(henv, m1)):
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) → post(henv, m1)):
     HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), 1,
         hc_depth_exit(), henv, m, post) {
     let w1 = BitVec::ofNat(sn.depth, n := 64).sub(BitVec::ofNat(1, n := 64));
@@ -2301,7 +3073,7 @@ theorem cc_depth_exit<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
         λ m1 hrd hwr hoth hp => {
             let sn1 = CoreSnap(sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, d1, sn.max_depth, sn.s_fuel);
             let hc1 = core_state_of_ctx_depth(L.core, st.core, d1, hd1_lt64, hrd, hoth, hp, hwr);
-            hpost(m1, d1, hd1_pos, conv_state_of_core_ctx(L, st, sn1, refl, hp, hc1, st.vb_ok), conv_pres_of_ctx(L.core, hp))
+            hpost(m1, d1, hd1_pos, conv_state_of_core_ctx(L, st, sn1, refl, hp, hc1, st.vb_ok), conv_meta_pres_of_ctx(L.core, hp))
         }, val := BitVec::ofNat(d1, n := 64))
 }
 
@@ -2377,7 +3149,8 @@ theorem core_state_of_ctx_lctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
         read_word(site.data, m1, b) = read_word(site.data, m0, b),
     hp: HeapPres(site, stack, WordBufDisj(L.ctx_ptr, 32), m0, m1),
     hctx_wr1: WordBufWritable(stack, m1, L.ctx_ptr, 32),
-    hlctx1: MemLctxMatch(L, m1, nodes, lctx1)):
+    hlctx1: MemLctxMatch(L, m1, nodes, lctx1),
+    hlctx1_le: lctx1.len() <= 4096):
     K05CoreState<M>(site, stack, L, env, lctx1, m1, nodes, looses, vb, err, fuel, depth, max_depth, s_fuel) {
     let keep_lt = λ (j: Nat) (hj: j < 13) (v: BitVec(64)) (h0: read_word(site.data, m0, WordBufAddr(L.ctx_ptr, j)) = Some(v)) =>
         trans(hoth(WordBufAddr(L.ctx_ptr, j),
@@ -2443,6 +3216,7 @@ theorem core_state_of_ctx_lctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
         depth_lt64 := st.depth_lt64,
         max_depth_lt64 := st.max_depth_lt64,
         sfuel_lt64 := st.sfuel_lt64,
+        sfuel_lt60 := st.sfuel_lt60,
         decl_mem := ⟨st.decl_mem.left, λ c hc => {
             let ex = st.decl_mem.right(c, hc);
             have hc_cap: c < L.decl_cap = Nat::le_trans(c + 1, env.len(), L.decl_cap, hc, st.decl_mem.left);
@@ -2453,9 +3227,13 @@ theorem core_state_of_ctx_lctx<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
                 ex.proof.left), ex.proof.right⟩)
         }⟩,
         lctx_mem := hlctx1,
+        lctx_le4096 := hlctx1_le,
         ctx_wr := hctx_wr1,
         arena_wr := λ i hi w hw => hp.right.right.left(ArenaWordAddr(L.arena_ptr, i, w), 8, st.arena_wr(i, hi, w, hw)),
         work_wr := λ j hj => hp.right.right.left(WordBufAddr(L.work_ptr, j), 8, st.work_wr(j, hj)),
+        lctx_wr := λ j hj => hp.right.right.left(WordBufAddr(L.lctx_ptr, j), 8, st.lctx_wr(j, hj)),
+        whnf_cache := j(nodes.append_nil(), λ ns _ => WhnfCacheInv<M>(L, env, m1, ns),
+            whnf_cache_of_lctx_pres(L, [], lctx_pres_of_ctx(L, hp), st.whnf_cache)),
     )
 }
 
@@ -2463,12 +3241,18 @@ theorem bv64_4096_lt_pow64(): 4096 < Nat::pow(2, 64) {
     Nat::le_trans(4097, Nat::pow(2, 13), Nat::pow(2, 64), trivial, Nat::pow_le_pow_add(2, 13, trivial, 51))
 }
 
+theorem bv60_small_lt_pow60(k: Nat, h: k < 256): k < Nat::pow(2, 60) {
+    Nat::le_trans(k + 1, Nat::pow(2, 8), Nat::pow(2, 60), h, Nat::pow_le_pow_add(2, 8, trivial, 52))
+}
+
 theorem core_state_of_lctx_write<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     L: K05CoreLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
     {m, m1: M}, {sn: CoreSnap},
     st: K05CoreState<M>(site, stack, L, env, lctx, m, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel),
     hp1: HeapPres(site, stack, WordBufDisj(L.lctx_ptr, L.lctx_cap), m, m1),
-    hlctx1: MemLctxMatch(L, m1, sn.nodes, lctx)):
+    hlctx1: MemLctxMatch(L, m1, sn.nodes, lctx),
+    hlctx_wr1: WordBufWritable(stack, m1, L.lctx_ptr, L.lctx_cap),
+    hwc1: WhnfCacheInv<M>(L, env, m1, sn.nodes)):
     K05CoreState<M>(site, stack, L, env, lctx, m1, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel) {
     let rd_ctx = λ (k: Nat) (hk: k < 32) (v: BitVec(64)) (hr: read_word(site.data, m, WordBufAddr(L.ctx_ptr, k)) = Some(v)) =>
         trans(hp1.right.left(WordBufAddr(L.ctx_ptr, k),
@@ -2512,7 +3296,7 @@ theorem core_state_of_lctx_write<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
              rd_ctx(18, trivial, BitVec::ofNat(sn.s_fuel), st.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩,
         ctx_ro_mem := λ k hk => rd_ctx(k, Nat::le_trans(k + 1, 20, 32, core_ctx_ro_lt20(k, hk), trivial), L.ctx_ro(k), st.ctx_ro_mem(k, hk)),
         err_lt64 := st.err_lt64, fuel_lt64 := st.fuel_lt64, depth_lt64 := st.depth_lt64,
-        max_depth_lt64 := st.max_depth_lt64, sfuel_lt64 := st.sfuel_lt64,
+        max_depth_lt64 := st.max_depth_lt64, sfuel_lt64 := st.sfuel_lt64, sfuel_lt60 := st.sfuel_lt60,
         decl_mem := ⟨st.decl_mem.left, λ c hc => {
             let ex = st.decl_mem.right(c, hc);
             have hc_cap: c < L.decl_cap = Nat::le_trans(c + 1, env.len(), L.decl_cap, hc, st.decl_mem.left);
@@ -2522,9 +3306,12 @@ theorem core_state_of_lctx_write<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
                 ex.proof.left), ex.proof.right⟩)
         }⟩,
         lctx_mem := hlctx1,
+        lctx_le4096 := st.lctx_le4096,
         ctx_wr := λ j hj => hp1.right.right.left(WordBufAddr(L.ctx_ptr, j), 8, st.ctx_wr(j, hj)),
         arena_wr := λ i hi w hw => hp1.right.right.left(ArenaWordAddr(L.arena_ptr, i, w), 8, st.arena_wr(i, hi, w, hw)),
         work_wr := λ j hj => hp1.right.right.left(WordBufAddr(L.work_ptr, j), 8, st.work_wr(j, hj)),
+        lctx_wr := hlctx_wr1,
+        whnf_cache := hwc1,
     )
 }
 
@@ -2564,7 +3351,7 @@ theorem cc_lctx_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
     htid_lt: tid < sn.nodes.len(), hdec: K0ArenaDec(sn.nodes, tid, ty),
     he_ty: HExprEval(site.data, locals, henv, m, ty_e, 1, BitVec::ofNat(tid)),
     h_pushed: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, Cons(ty, lctx), m1, sn)) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) → (sn.err = 0) → post(henv, m1),
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) → (sn.err = 0) → post(henv, m1),
     h_fail: (m1: M) → (out: K05ConvStepOut<M>(site, stack, L, env, lctx, m, sn, m1)) →
         (out.sn1.err ≠ 0) → (out.sn1.nodes = sn.nodes) → (out.sn1.depth = sn.depth) → post(henv, m1)):
     HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), 6,
@@ -2593,7 +3380,8 @@ theorem cc_lctx_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
                             j(bv64_toNat_ofNat(4096, bv64_4096_lt_pow64()), λ y _ => BitVec::ofNat(lctx.len(), n := 64).toNat() < y,
                                 (bv64_hc_lt_nz_iff(BitVec::ofNat(lctx.len(), n := 64), BitVec::ofNat(4096, n := 64))).left(hnz_len)));
                     have hlen_lt_cap: lctx.len() < L.core.lctx_cap =
-                        Nat::le_trans(lctx.len() + 1, 4096, L.core.lctx_cap, hlen_lt4096, L.lctx_cap_ge);
+                        Nat::le_trans(lctx.len() + 1, 4096, L.core.lctx_cap, hlen_lt4096,
+                            Nat::le_trans(4096, 14980, L.core.lctx_cap, trivial, L.lctx_cap_ge));
                     have hshl_eq: (BitVec::ofNat(lctx.len(), n := 64).shift_left(3) = BitVec::ofNat(8 * lctx.len(), n := 64)) =
                         trans(bv64_shl3_eq_ofNat(BitVec::ofNat(lctx.len(), n := 64)),
                             cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(8 * x, n := 64), bv64_toNat_ofNat(lctx.len(), hlen_lt64)));
@@ -2619,28 +3407,55 @@ theorem cc_lctx_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
                         heap_pres_store(site, stack, rc.fh, WordBufDisj(L.core.lctx_ptr, L.core.lctx_cap), m, addr, BitVec::ofNat(tid),
                             λ b b_w hd => word_buf_subspan<M>(L.core.lctx_wb, lctx.len(), b, b_w, hlen_lt_cap, hd),
                             word_buf_disj_code<M>(L.core.lctx_wb, lctx.len(), hlen_lt_cap));
+                    have hp1_low: HeapPres(site, stack, SpanDisjoint(L.core.lctx_ptr.toNat(), 8 * 4096), m, m1) =
+                        heap_pres_store(site, stack, rc.fh, SpanDisjoint(L.core.lctx_ptr.toNat(), 8 * 4096), m, addr, BitVec::ofNat(tid),
+                            λ b b_w hd => {
+                                have h_to: (addr.toNat() = L.core.lctx_ptr.toNat() + 8 * lctx.len()) =
+                                    word_buf_addr_toNat<M>(L.core.lctx_wb, lctx.len(), hlen_lt_cap);
+                                have h_hi: (L.core.lctx_ptr.toNat() + 8 * lctx.len()) + 8 <= L.core.lctx_ptr.toNat() + 8 * 4096 =
+                                    j(sym(Nat::add_assoc(L.core.lctx_ptr.toNat(), 8 * lctx.len(), 8)),
+                                        λ x _ => x <= L.core.lctx_ptr.toNat() + 8 * 4096,
+                                        Nat::add_le_mono_l(L.core.lctx_ptr.toNat(), 8 * lctx.len() + 8, 8 * 4096,
+                                            j(Nat::mul_add_distr(8, lctx.len(), 1), λ x _ => x <= 8 * 4096,
+                                                Nat::mul_le_mono_l(8, lctx.len() + 1, 4096, hlen_lt4096))));
+                                match hd {
+                                    Inl(hl) => Inl(j(sym(h_to), λ x _ => x + 8 <= b, Nat::le_trans((L.core.lctx_ptr.toNat() + 8 * lctx.len()) + 8, L.core.lctx_ptr.toNat() + 8 * 4096, b, h_hi, hl))),
+                                    Inr(hr) => Inr(j(sym(h_to), λ x _ => b + b_w <= x, Nat::le_trans(b + b_w, L.core.lctx_ptr.toNat(), L.core.lctx_ptr.toNat() + 8 * lctx.len(), hr, Nat::le_add_l(L.core.lctx_ptr.toNat(), 8 * lctx.len())))),
+                                }
+                            },
+                            word_buf_disj_code<M>(L.core.lctx_wb, lctx.len(), hlen_lt_cap));
+                    have hlctx_wr1: WordBufWritable(stack, m1, L.core.lctx_ptr, L.core.lctx_cap) =
+                        λ j hj => rc.fh.writable_store_pres(m, addr, WordBufAddr(L.core.lctx_ptr, j), BitVec::ofNat(tid), 8, st.lctx_wr(j, hj));
+                    have hwc_m1: WhnfCacheInv<M>(L.core, env, m1, sn.nodes) =
+                        whnf_cache_of_lctx_ge4096_pres(L.core,
+                            λ j hge hlt => hoth1(WordBufAddr(L.core.lctx_ptr, j),
+                                word_buf_disjoint_lt<M>(L.core.lctx_wb, lctx.len(), j, hlen_lt_cap,
+                                    Nat::le_trans(j + 1, 13828, L.core.lctx_cap, hlt, L.core.lctx_cap_ge),
+                                    Nat::le_trans(lctx.len() + 1, 4096, j, hlen_lt4096, hge))),
+                            st.core.whnf_cache);
                     have hlctx_m1 = mem_lctx_push_ok(L.core, sn.nodes, lctx, tid, ty, st.core.lctx_mem, hlen_lt_cap, htid_lt, hdec, hrd1, hoth1);
-                    have hst_m1 = core_state_of_lctx_write(L.core, st.core, hp1, mem_lctx_pop_ok(L.core, sn.nodes, ty, lctx, hlctx_m1));
+                    have hst_m1 = core_state_of_lctx_write(L.core, st.core, hp1, mem_lctx_pop_ok(L.core, sn.nodes, ty, lctx, hlctx_m1), hlctx_wr1, hwc_m1);
                     have he_inc: HExprEval(site.data, locals, henv, m1, HBin(Add, hc_ctx_load(13), h_imm(1)), 1, BitVec::ofNat(lctx.len() + 1, n := 64)) =
                         j(BitVec::ofNat_add(64, lctx.len(), 1), λ v _ => HExprEval(site.data, locals, henv, m1, HBin(Add, hc_ctx_load(13), h_imm(1)), 1, v),
                             ⟨trivial, Exists(BitVec::ofNat(lctx.len(), n := 64), Exists(BitVec::ofNat(1, n := 64),
                                 ⟨heval_ctx_load(L.core, 13, h0_lt, trivial, trivial, h0, hst_m1.ctx_mem.right.right.right.right.right.right.right.right.right.right.right.right.left), ⟨⟨trivial, refl⟩, refl⟩⟩))⟩);
-                    have hlctx_wr1: WordBufWritable(stack, m1, L.core.lctx_ptr, L.core.lctx_cap) =
-                        λ j hj => rc.fh.writable_store_pres(m, addr, WordBufAddr(L.core.lctx_ptr, j), BitVec::ofNat(tid), 8, st.lctx_wr(j, hj));
                     hw_store_seq(he_addr, he_ty, hwr, hres, hstk,
                         hw_word_store_expr(rc, L.core.ctx_wb, 13, h0_lt, trivial, h0, he_inc, hst_m1.ctx_wr,
                             λ m2 hrd2 hwr2 hoth2 hp2 => {
                                 have hlctx_m2 = mem_lctx_pres_ctx(L.core, sn.nodes, Cons(ty, lctx), hlctx_m1, hp2);
-                                have hp_all = heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m1, m2, conv_pres_of_lctx(L.core, hp1), conv_pres_of_ctx(L.core, hp2));
-                                let hc2 = core_state_of_ctx_lctx(L.core, hst_m1, Cons(ty, lctx), hrd2, hoth2, hp2, hwr2, hlctx_m2);
+                                have hp_meta = heap_pres_trans(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1, m2, conv_meta_pres_of_lctx_low(L.core, hp1_low), conv_meta_pres_of_ctx(L.core, hp2));
+                                have hp_all = conv_pres_of_meta(L.core, hp_meta);
+                                let hc2 = core_state_of_ctx_lctx(L.core, hst_m1, Cons(ty, lctx), hrd2, hoth2, hp2, hwr2, hlctx_m2, hlen_lt4096);
                                 let st2: K05ConvState<M>(site, stack, L, env, Cons(ty, lctx), m2, sn) =
                                     K05ConvState(
                                         core := hc2,
                                         decl_tys_mem := j(sn.nodes.append_nil(), λ ns _ => MemDeclTysMatch(L, m2, ns, env),
                                             mem_decl_tys_pres(L, sn.nodes, [], env, st.decl_tys_mem, hp_all)),
                                         lctx_wr := λ j hj => hp2.right.right.left(WordBufAddr(L.core.lctx_ptr, j), 8, hlctx_wr1(j, hj)),
-                                        vb_ok := st.vb_ok);
-                                h_pushed(m2, st2, hp_all, herr0)
+                                        vb_ok := st.vb_ok,
+                                        infer_cache := j(sn.nodes.append_nil(), λ ns _ => InferCacheState<M>(site, stack, L, env, m2, ns),
+                                            infer_cache_of_lctx_mid_pres(L, [], lctx_mid_pres_of_meta(L, hp_meta), st.infer_cache)));
+                                h_pushed(m2, st2, hp_meta, herr0)
                             }, val := BitVec::ofNat(lctx.len() + 1, n := 64)), f2 := 0)
                 },
                 λ _ => cc_store_err(L, rc, 4, st, h0_lt, h0, trivial, trivial,
@@ -2664,7 +3479,7 @@ theorem cc_lctx_pop<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}
     st: K05ConvState<M>(site, stack, L, env, Cons(ty, lctx), m, sn),
     h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     hpost: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, lctx, m1, sn)) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) → post(henv, m1)):
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) → post(henv, m1)):
     HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), 1,
         hc_lctx_pop(), henv, m, post) {
     have hcap_lt64: L.core.lctx_cap < Nat::pow(2, 64) =
@@ -2707,15 +3522,18 @@ theorem cc_lctx_pop<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}
                           ex.proof.proof.right.right⟩⟩))
                 }⟩
             };
-            let hc1 = core_state_of_ctx_lctx(L.core, st.core, lctx, hrd, hoth, hp, hwr, hlctx_m1);
+            let hc1 = core_state_of_ctx_lctx(L.core, st.core, lctx, hrd, hoth, hp, hwr, hlctx_m1,
+                Nat::le_trans(lctx.len(), Succ(lctx.len()), 4096, Nat::le_add_l(lctx.len(), 1), st.core.lctx_le4096));
             let st1: K05ConvState<M>(site, stack, L, env, lctx, m1, sn) =
                 K05ConvState(
                     core := hc1,
                     decl_tys_mem := j(sn.nodes.append_nil(), λ ns _ => MemDeclTysMatch(L, m1, ns, env),
                         mem_decl_tys_pres(L, sn.nodes, [], env, st.decl_tys_mem, hp_c)),
                     lctx_wr := λ j hj => hp.right.right.left(WordBufAddr(L.core.lctx_ptr, j), 8, st.lctx_wr(j, hj)),
-                    vb_ok := st.vb_ok);
-            hpost(m1, st1, hp_c)
+                    vb_ok := st.vb_ok,
+                    infer_cache := j(sn.nodes.append_nil(), λ ns _ => InferCacheState<M>(site, stack, L, env, m1, ns),
+                        infer_cache_of_lctx_mid_pres(L, [], lctx_mid_pres_of_ctx(L, hp), st.infer_cache)));
+            hpost(m1, st1, conv_meta_pres_of_ctx(L.core, hp))
         }, val := BitVec::ofNat(lctx.len(), n := 64))
 }
 
@@ -2831,16 +3649,16 @@ theorem cc_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
     rc: HRunCtx<M>(site, stack, d, locals, conv_check_spec<M>(site, stack, L)),
     {henv: HEnv()}, {m: M}, {sn: CoreSnap}, a_id, b_id: Nat, e_a, e_b: K0Expr, {post: HEnv() → M → Type},
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
-    d_ge: 128 <= d, dst_lt: dst < locals, h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
+    d_ge: 160 <= d, dst_lt: dst < locals, h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     a_lt: a_id < sn.nodes.len(), b_lt: b_id < sn.nodes.len(),
     dec_a: K0ArenaDec(sn.nodes, a_id, e_a), dec_b: K0ArenaDec(sn.nodes, b_id, e_b),
     he_a: HExprEval(site.data, locals, henv, m, a_ex, 1, BitVec::ofNat(a_id)),
     he_b: HExprEval(site.data, locals, henv, m, b_ex, 2, BitVec::ofNat(b_id)),
-    hpost: (m1: M) → (w: BitVec(64)) → HeapPres(site, stack, StackDisj(stack), m, m1) →
+    hpost: (m1: M) → (w: BitVec(64)) → HeapPres(site, stack, SameLeafWriteDisj<M>(L.core), m, m1) →
         (is_zero_bits(64, w) = False → e_a = e_b) → post(henv_set(henv, dst, w), m1)):
     HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), 1,
         hc_same_leaf(dst, a_ex, b_ex), henv, m, post) {
-    hw_call3_p(rc, dst_lt, Nat::le_trans(8, 128, d, trivial, d_ge),
+    hw_call3_p(rc, dst_lt, Nat::le_trans(8, 160, d, trivial, d_ge),
         ⟨trivial, ⟨h0_lt, sym(h0)⟩⟩, he_a, he_b,
         λ env0 e0 e1 e2 mp hp_p =>
             ConvSpecSameLeaf(
@@ -2851,8 +3669,10 @@ theorem cc_same_leaf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)
                 k := λ er mr sab hp_r heq =>
                     ⟨sab, λ mo hp_o =>
                         hpost(mo, er(S0),
-                            heap_pres_trans(site, stack, StackDisj(stack), m, mr, mo,
-                                heap_pres_trans(site, stack, StackDisj(stack), m, mp, mr, hp_p, hp_r), hp_o), heq)⟩),
+                            heap_pres_trans(site, stack, SameLeafWriteDisj<M>(L.core), m, mr, mo,
+                                heap_pres_trans(site, stack, SameLeafWriteDisj<M>(L.core), m, mp, mr,
+                                    same_leaf_pres_of_stack(L.core, hp_p), hp_r),
+                                same_leaf_pres_of_stack(L.core, hp_o)), heq)⟩),
         v0 := L.core.ctx_ptr)
 }
 
@@ -2906,6 +3726,7 @@ theorem conv_out_wrap_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
             heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, mp, mr, conv_pres_of_stack(L.core, hp_p), out_c.hp),
             conv_pres_of_stack(L.core, hp_o)),
         meta := out_c.meta,
+        ic_pres := infer_cache_pres_wrap_mid(L, lctx_mid_pres_of_stack(L, hp_p), out_c.ic_pres, lctx_mid_pres_of_stack(L, hp_o)),
     )
 }
 
@@ -3223,7 +4044,7 @@ theorem cc_subst0<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
                     le_add_r(L.core.arena_ptr.toNat(), 64 * L.core.arena_cap), L.core.arena_ab.in_user))));
     hw_lift_core(L, env, lctx, 0,
         hw_core_subst_lift(L.core, conv_to_core_rc(L, env, lctx, 0, rc), 0, sn, e_id, 0, val_id, ee, k0_subst(ee, eval),
-            st.core, d_ge, dst_lt, h0_lt, h0, e_lt, dec_e, trivial, hval_lt64,
+            st.core, d_ge, dst_lt, h0_lt, h0, e_lt, dec_e, bv60_small_lt_pow60(0, trivial), hval_lt64,
             Inr(⟨refl, Exists(eval, ⟨val_lt, ⟨dec_val, ⟨refl, λ _ => hvb_3sf⟩⟩⟩)⟩),
             he_e, λ _ _ => ⟨trivial, refl⟩, he_val,
             λ mo out_c rid hvb hfu hdp hrid_lt hdec => {
@@ -3268,7 +4089,7 @@ theorem cc_lift<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
     d_ge: 320 <= d, dst_lt: dst < locals, h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     e_lt: e_id < sn.nodes.len(), dec_e: K0ArenaDec(sn.nodes, e_id, ee),
-    hcut_lt: cutoff < Nat::pow(2, 63), hamt_le: amt <= 5,
+    hcut_lt: cutoff < Nat::pow(2, 60), hamt_le: amt <= 5,
     he_e: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, e_ex, 1, BitVec::ofNat(e_id)),
     he_cut: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, cut_ex, 2, BitVec::ofNat(cutoff)),
     he_amt: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, amt_ex, 3, BitVec::ofNat(amt)),
@@ -3731,6 +4552,7 @@ theorem conv_out_pre_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
         st1 := out.st1,
         hp := heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m1, m2, conv_pres_of_stack(L.core, hp), out.hp),
         meta := out.meta,
+        ic_pres := infer_cache_pres_wrap_mid(L, lctx_mid_pres_of_stack(L, hp), out.ic_pres, lctx_mid_pres_refl(L, m2)),
     )
 }
 
@@ -3746,7 +4568,7 @@ theorem cc_with_lctx_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
     htid_lt: tid < sn.nodes.len(), hdec: K0ArenaDec(sn.nodes, tid, ty),
     he_ty: HExprEval(site.data, locals, henv, m, ty_e, 1, BitVec::ofNat(tid)),
     hbody: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, Cons(ty, lctx), m1, sn)) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) → (sn.err = 0) →
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) → (sn.err = 0) →
         HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), fb, body, henv, m1,
             λ henv2 m2 => Exists<K05ConvStepOut<M>(site, stack, L, env, Cons(ty, lctx), m1, sn, m2)>(λ out_b =>
                 (henv2(0) = L.core.ctx_ptr) ∧
@@ -3773,8 +4595,10 @@ theorem cc_with_lctx_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
                                             md_eq := out_b.md_eq,
                                             st1 := st3,
                                             hp := heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m2, m3,
-                                                heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m1, m2, hp1, out_b.hp), hp3),
+                                                heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m1, m2, conv_pres_of_meta(L.core, hp1), out_b.hp),
+                                                conv_pres_of_meta(L.core, hp3)),
                                             meta := out_b.meta,
+                                            ic_pres := infer_cache_pres_wrap_mid(L, lctx_mid_pres_of_meta(L, hp1), out_b.ic_pres, lctx_mid_pres_of_meta(L, hp3)),
                                         );
                                     ex.proof.right(m3, out_all, refl, refl)
                                 })
@@ -3796,7 +4620,7 @@ theorem cc_with_depth_guard<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
     h0_lt: 0 < locals, ok_lt: ok_v < locals, hok_ne0: nat_eqb(ok_v, 0) = False, h0: henv(0) = L.core.ctx_ptr,
     hbody: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, lctx, m1, CoreSnap(sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth + 1, sn.max_depth, sn.s_fuel))) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) →
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) →
         (sn.err = 0) → (sn.depth < sn.max_depth) →
         ((sn.max_depth - (sn.depth + 1)) + 1 = sn.max_depth - sn.depth) →
         HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), fb, body, henv_set(henv, ok_v, BitVec::ofNat(1, n := 64)), m1,
@@ -3834,9 +4658,11 @@ theorem cc_with_depth_guard<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                             md_eq := out_b.md_eq,
                                             st1 := st3,
                                             hp := heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m2, m3,
-                                                heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m1, m2, hp1, out_b.hp), hp3),
+                                                heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m, m1, m2, conv_pres_of_meta(L.core, hp1), out_b.hp),
+                                                conv_pres_of_meta(L.core, hp3)),
                                             meta := K05ConvStepMeta(out_b.meta.lo_pres, out_b.meta.vb_ge, out_b.meta.err_mono,
                                                 out_b.meta.fuel_le, out_b.meta.sfuel_le, hdp3),
+                                            ic_pres := infer_cache_pres_wrap_mid(L, lctx_mid_pres_of_meta(L, hp1), out_b.ic_pres, lctx_mid_pres_of_meta(L, hp3)),
                                         );
                                     ex.proof.right(m3, out_all, refl, refl, refl, refl)
                                 })

@@ -891,3 +891,339 @@ fn tier2_bind_carrier_and_param_record_replay_cleanly_from_cache() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A warm edit must refuse the same theorem as an independent cold build.
+/// Prewarm the import separately to exercise demand records on the first
+/// client check. Repeat over an upstream SCC to cover both replay plans.
+fn assert_edit_refused(tag: &str, original: &str, edited: &str, reason: &str) {
+    for cyclic in [false, true] {
+        let root = scratch_dir(tag);
+        let cache = root.join("cache");
+        let prefix = if cyclic { "import peer;\n" } else { "" };
+        std::fs::write(root.join("base.hthr"), format!("{prefix}fn seed() -> Nat {{ 2 }}\n")).unwrap();
+        if cyclic {
+            std::fs::write(root.join("peer.hthr"), "import base;\nfn copy() -> Nat { seed() }\n").unwrap();
+        }
+        let write_client = |body: &str| {
+            std::fs::write(root.join("client.hthr"), format!("import base;\n{body}\n")).unwrap();
+        };
+        write_client(original);
+        for file in ["base.hthr", "client.hthr"] {
+            let out = run_check(&root, &cache, &[], file);
+            assert!(out.status.success(), "{tag} cyclic={cyclic} {file}: {out:?}");
+        }
+        let hit = run_check(&root, &cache, &[], "client.hthr");
+        assert!(
+            hit.status.success() && String::from_utf8_lossy(&hit.stdout).contains("1 semantic module replayed"),
+            "{tag} cyclic={cyclic} expected an exact demand hit: {hit:?}"
+        );
+        write_client(edited);
+        for store in [root.join("cold"), cache] {
+            let out = run_check(&root, &store, &[], "client.hthr");
+            assert!(
+                out.status.code() == Some(1) && String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{tag} cyclic={cyclic} {store:?}: expected {reason}, got {out:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[test]
+fn unused_imports_follow_replayed_proofs_and_the_last_use_across_edits() {
+    for width in ["1", "4"] {
+        let root = scratch_dir("import-usage");
+        let cache = root.join("cache");
+        std::fs::write(root.join("base.hthr"), "import peer;\ntheorem one(): 1 = 1 { refl }\n").unwrap();
+        std::fs::write(root.join("peer.hthr"), "import base;\nfn copy() -> Nat { 1 }\n").unwrap();
+        assert!(run_check(&root, &cache, &[], "base.hthr").status.success());
+        let check = |proof: &str, n: usize, exact: bool| {
+            // The only use of the alias occurs inside a deferrable theorem body.
+            let src = format!("import base as b;\ntheorem ok(): 1 = 1 {{ {proof} }}\n\
+                fn other() -> Nat {{ {n} }}\nfn unchanged() -> Nat {{ 3 }}\n");
+            std::fs::write(root.join("client.hthr"), src).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+                .current_dir(&root)
+                .env("HEATHER_THEOREM_WORKERS", width)
+                .args(["check", "--no-daemon", "--cache", "--cache-dir", "cache", "client.hthr"])
+                .output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if exact {
+                assert!(stdout.contains("1 semantic module replayed"), "{out:?}");
+            } else if n != 1 {
+                assert!(stdout.contains("declarations replayed"), "{out:?}");
+            }
+            assert_eq!(String::from_utf8_lossy(&out.stderr).contains("lint/unused-import"),
+                proof == "refl", "width {width}, {proof}, {n}: {out:?}");
+        };
+        check("b::one()", 1, false);
+        check("b::one()", 2, false);
+        check("refl", 2, false);
+        check("refl", 3, false);
+        check("b::one()", 3, false);
+        check("refl", 2, true);
+        check("b::one()", 2, true);
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[test]
+fn patched_helper_and_theorem_replay_together_but_cannot_hide_a_broken_edit() {
+    let root = scratch_dir("dense-patch");
+    let cache = root.join("cache");
+    std::fs::write(root.join("base.hthr"), "import peer;\nfn seed() -> Nat { 1 }\n").unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;\nfn copy() -> Nat { seed() }\n").unwrap();
+    assert!(run_check(&root, &cache, &[], "base.hthr").status.success());
+    let write = |value: usize, expected: usize, other: usize| {
+        let mut src = format!("import base;\nfn helper() -> Nat {{ {value} }}\n\
+            theorem ok(): helper() = {expected} {{ refl }}\n\
+            fn other() -> Nat {{ {other} }}\n");
+        // The lint's diagnostic moves twice, even though its source stays
+        // the same. Compare the restored location for each historical edit.
+        src.push_str("fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }\n");
+        for i in 0..28 {
+            src.push_str(&format!("fn spare_{i}() -> Nat {{ {i} }}\n"));
+        }
+        std::fs::write(root.join("client.hthr"), src).unwrap();
+    };
+    let mut diagnostics = std::collections::BTreeMap::new();
+    for (value, other) in [(1, 2), (123, 2), (123, 333)] {
+        write(value, value, other);
+        let out = run_check(&root, &cache, &[], "client.hthr");
+        assert!(out.status.success(), "{out:?}");
+        if other == 333 {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("31 declarations replayed"), "{out:?}");
+        }
+        assert!(String::from_utf8_lossy(&out.stderr).contains("warning[lint/"), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unused import `base`"), "{out:?}");
+        diagnostics.insert((value, other), out.stderr);
+    }
+    assert!(std::fs::read_dir(cache.join("decl-records")).unwrap()
+        .any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".patch.hscc")));
+    write(1, 123, 333);
+    for store in [&cache, &root.join("cold")] {
+        let out = run_check(&root, store, &[], "client.hthr");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("error[conv/mismatch]"), "{out:?}");
+    }
+    // Remove the entire mutable store. Both sparse edits must still
+    // replay from the original snapshot, even after undoing to the base.
+    for file in std::fs::read_dir(cache.join("decl-records")).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("mod-") {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+    }
+    for (value, other) in [(123, 2), (1, 2), (123, 333)] {
+        write(value, value, other);
+        let undo = run_check(&root, &cache, &[], "client.hthr");
+        assert!(undo.status.success() && String::from_utf8_lossy(&undo.stdout)
+            .contains("1 semantic module replayed"), "{undo:?}");
+        assert_eq!(undo.stderr, diagnostics[&(value, other)]);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn replay_cannot_substitute_a_sibling_with_the_old_body() {
+    let src = "fn twin() -> Nat { 7 }\n\
+               fn actual() -> Nat { 7 }\n\
+               theorem verify(): actual() = 7 { refl }";
+    assert_edit_refused("twin", src, &src.replace("actual() -> Nat { 7", "actual() -> Nat { 8"),
+        "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_rechecks_callers_after_a_default_changes() {
+    let src = "fn actual(n: Nat := 7) -> Nat { n }\n\
+               theorem verify(): actual() = 7 { refl }";
+    assert_edit_refused("default", src, &src.replace(":= 7", ":= 8"), "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_rechecks_named_arguments_after_a_parameter_rename() {
+    let src = "fn actual(n: Nat) -> Nat { n }\n\
+               theorem verify(): actual(n := 7) = 7 { refl }";
+    assert_edit_refused("rename", src, &src.replace("n: Nat) -> Nat { n", "k: Nat) -> Nat { k"),
+        "no parameter named `n`");
+}
+
+#[test]
+fn replay_respects_the_order_of_scoped_instances() {
+    let src = "class Show<A> { show: A -> Nat }\n\
+               fn render<A>(a: A, s: Show<A> := infer) -> Nat { s.show(a) }\n\
+               def alt: Show<Nat> = Show(show := fun (n: Nat) => 7);\n\
+               def second: Show<Nat> = Show(show := fun (n: Nat) => 8);\n\
+               use instance alt;\nuse instance second;\n\
+               theorem verify(): render(2) = 8 { refl }";
+    let edited = src.replace("use instance alt;\nuse instance second;",
+                             "use instance second;\nuse instance alt;");
+    assert_edit_refused("scoped", src, &edited, "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_revalidates_a_scoped_instance_target() {
+    let dictionary = "def alt: Show<Nat> = Show(show := fun (n: Nat) => 7);";
+    let src = format!("class Show<A> {{ show: A -> Nat }}\n{dictionary}\nuse instance alt;");
+    let edited = src.replace(dictionary, "def alt: Nat = 7;");
+    assert_edit_refused("invalid-instance", &src, &edited,
+        "requires a declaration returning a class dictionary");
+}
+
+#[test]
+fn cyclic_exact_hit_depends_on_an_imported_default() {
+    // Only client is targeted, so it must be checked with peer as a whole
+    // SCC. The upstream kernel binding is identical across the edit.
+    let root = scratch_dir("scc-default");
+    let cache = root.join("cache");
+    let set_default = |n| {
+        std::fs::write(root.join("base.hthr"),
+            format!("fn actual(n: Nat := {n}) -> Nat {{ n }}\n")).unwrap();
+    };
+    set_default(7);
+    std::fs::write(root.join("peer.hthr"), "import client;\nfn demo() -> Nat { 10 }\n").unwrap();
+    std::fs::write(root.join("client.hthr"),
+        "import base;\nimport peer;\ntheorem verify(): actual() = 7 { refl }\n").unwrap();
+    for warm in [false, true] {
+        let out = run_check(&root, &cache, &["--kernel-workers", "1"], "client.hthr");
+        assert!(out.status.success(), "{out:?}");
+        if warm {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("3 semantic modules replayed"),
+                "expected an exact hit over the whole closure: {out:?}");
+        }
+    }
+    set_default(8);
+    let out = run_check(&root, &cache, &["--kernel-workers", "1"], "client.hthr");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("error[conv/mismatch]") && err.contains("actual(n := 8)"), "{out:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_rejects_a_stale_call_after_a_resident_hit_and_accepts_repair() {
+    let root = scratch_dir("hot-edit");
+    let sock = root.join("heather.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+    let check = |file| run_daemon_check(&root, &sock, &cache, &[], file);
+    std::fs::write(root.join("base.hthr"), "fn seed() -> Nat { 7 }\n").unwrap();
+    let write_client = |default, claimed| {
+        std::fs::write(root.join("client.hthr"), format!(
+            "import base;\nfn actual(n: Nat := {default}) -> Nat {{ n }}\n\
+             theorem verify(): actual() = {claimed} {{ refl }}\n"
+        )).unwrap();
+    };
+    write_client(7, 7);
+    for file in ["base.hthr", "client.hthr"] {
+        let out = check(file);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let hit = check("client.hthr");
+    assert!(hit.status.success() && String::from_utf8_lossy(&hit.stdout).contains("resident"),
+        "expected a daemon hit: {hit:?}");
+    write_client(8, 7);
+    let out = check("client.hthr");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("error[conv/mismatch]"), "{out:?}");
+    write_client(8, 8);
+    let repaired = check("client.hthr");
+    assert!(repaired.status.success(), "{repaired:?}");
+}
+
+/// The same graph under a fresh store, incremental CLI checks, and a single
+/// resident daemon. Change only the export edges. Both origins stay in the
+/// kernel environment in the same order. A client edit also exercises the
+/// previous-record fallback when the exact bundle misses.
+#[cfg(unix)]
+#[test]
+fn facade_edits_agree_with_cold_checks() {
+    for topology in [
+        "direct", "upstream-cycle", "client-cycle", "facade-cycle", "shadowed-path", "internal-path",
+    ] {
+        let root = scratch_dir("facade");
+        let sock = root.join("d.sock");
+        let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+        let write = |name: &str, src: &str| std::fs::write(root.join(format!("{name}.hthr")), src).unwrap();
+        let import_peer = "import peer;\n";
+        let edge = |where_| if topology == where_ { import_peer } else { "" };
+        let internal = topology == "internal-path";
+        let back = if internal { "import client;\n" } else { "" };
+        write("base", &format!("{back}{}fn val() -> Nat {{ 7 }}\n", edge("upstream-cycle")));
+        write("other", &format!("{back}fn val() -> Nat {{ 8 }}\n"));
+        if matches!(topology, "upstream-cycle" | "client-cycle") {
+            let back = if topology == "client-cycle" { "client" } else { "base" };
+            write("peer", &format!("import {back};\nfn marker() -> Nat {{ 0 }}\n"));
+        }
+        let good = "import other;\nexport import base;\n";
+        // Here the alias is inside the client's SCC, but its definition
+        // comes from a module already committed before this demand pass.
+        let mixed = matches!(topology, "facade-cycle" | "shadowed-path");
+        let write_facade = |src: &str| {
+            let back = if mixed { "import client;\n" } else { "" };
+            write("facade", &format!("{back}{src}"));
+        };
+        write_facade(good);
+        // Keep base::val live independently of the alias. The qualified
+        // call can become invalid even when both its binding and the bare
+        // name resolution are unchanged.
+        let (local, call) = if internal {
+            ("import base as b;\nfn val() -> Nat { 9 }\nfn keeper() -> Nat { b::val() }\n", "facade::val")
+        } else if topology == "shadowed-path" {
+            ("fn val() -> Nat { 9 }\n", "facade::val")
+        } else {
+            ("", "val")
+        };
+        let client = |extra: &str| write("client", &format!(
+            "{}import facade;\n{local}theorem verify(): {call}() = 7 {{ refl }}\n{extra}", edge("client-cycle")));
+        client("");
+        let check = |daemon: bool, file| {
+            if daemon {
+                run_daemon_check(&root, &sock, &root.join("daemon"), &["--kernel-workers", "1"], file)
+            } else {
+                run_check(&root, &root.join("warm"), &["--kernel-workers", "1"], file)
+            }
+        };
+        for daemon in [false, true] {
+            let warmup: &[&str] = if internal {
+                &["client.hthr", "client.hthr"]
+            } else if mixed {
+                &["base.hthr", "other.hthr", "client.hthr", "client.hthr"]
+            } else {
+                &["facade.hthr", "client.hthr", "client.hthr"]
+            };
+            for &file in warmup {
+                let out = check(daemon, file);
+                assert!(out.status.success(), "{topology} daemon={daemon} {file}: {out:?}");
+            }
+        }
+        for (step, (facade, reason)) in [
+            ("import other;\nimport base;\n", "resolve/unbound"),
+            ("export import other;\nimport base;\n", "conv/mismatch"),
+            ("export import other;\nexport import base;\n", "resolve/unbound"),
+        ].into_iter().enumerate() {
+            write_facade(facade);
+            let error = format!("error[{reason}]");
+            for (edit, extra) in ["", "fn extra() -> Nat { 3 }\n"].into_iter().enumerate() {
+                client(extra);
+                let store = root.join(format!("cold-{step}-{edit}"));
+                let cold = run_check(&root, &store, &["--kernel-workers", "1"], "client.hthr");
+                assert!(cold.status.code() == Some(1) && String::from_utf8_lossy(&cold.stderr).contains(&error),
+                    "{topology} {facade:?} extra={extra:?} cold: {cold:?}");
+                for daemon in [false, true] {
+                    let out = check(daemon, "client.hthr");
+                    assert!(out.status.code() == cold.status.code() && String::from_utf8_lossy(&out.stderr).contains(&error),
+                        "{topology} {facade:?} extra={extra:?} daemon={daemon} expected {error}, got {out:?}");
+                }
+            }
+            write_facade(good);
+            client("");
+            for daemon in [false, true] {
+                let out = check(daemon, "client.hthr");
+                assert!(out.status.success(), "{topology} repair daemon={daemon}: {out:?}");
+            }
+        }
+    }
+}

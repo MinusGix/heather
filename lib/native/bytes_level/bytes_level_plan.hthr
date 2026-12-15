@@ -209,6 +209,7 @@ fn wide_or(width: Nat, hard, all: List<Nat>) → List<Nat> { match width.same(64
 fn node_hard(node: Node) → List<Nat> {
     match node {
         Const(_, _, _) => Nil,
+        ConstWord(_, _, _) => Nil,
         Move(_, _, _) => Nil,
         Add(width, _, left, right) => wide_or(width, Nil, [left, right]),
         Sub(width, _, left, right) => wide_or(width, Nil, [left, right]),
@@ -686,6 +687,7 @@ fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → 
             UnsignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             SignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             Equal(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
+            ConstWord(_, _, _) => False,
             _ => False,
         },
         _ => False,

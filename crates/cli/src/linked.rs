@@ -442,6 +442,17 @@ impl WordAbi {
             }
         }
     }
+
+    fn decode_param(self, expr: &str, narrow_from_u64: bool) -> String {
+        match self {
+            WordAbi::OptionNiche { bytes, niche: 0 } => {
+                let u = Self::unsigned_ty(bytes);
+                let val = if narrow_from_u64 { format!("({expr} as {u})") } else { expr.to_string() };
+                format!("{}::new({val})", Self::nonzero_ty(bytes))
+            }
+            _ => self.decode_result(expr, narrow_from_u64),
+        }
+    }
 }
 
 /// One parameter of a linked `owned fn`, as its `.s` file states it.
@@ -449,6 +460,10 @@ impl WordAbi {
 pub enum OwnedParam {
     /// A single machine word (`u8`..`u64`, `i8`..`i64`, or niche `Option`).
     Word(WordAbi),
+    /// A mutable word parameter (`&mut u8`..`&mut u64`, `&mut i8`..`&mut i64`,
+    /// or `&mut Option<...>`): passed by value into the raw entry and returned
+    /// among the entry's answer words, then written back by the safe wrapper.
+    WordMut(WordAbi),
     /// A sequence of words, lent to read (`&[uN]`/`&[iN]`) or to write
     /// (`&mut [uN]`/`&mut [iN]`): two words, its first element's address
     /// and its element count.
@@ -585,6 +600,8 @@ impl OwnedSignature {
             };
             let param = if let Some(bytes) = word_bytes(ty) {
                 OwnedParam::Word(WordAbi::Unsigned(bytes))
+            } else if let Some(bytes) = ty.strip_prefix("&mut ").and_then(word_bytes) {
+                OwnedParam::WordMut(WordAbi::Unsigned(bytes))
             } else if let Some(elem) = ty.strip_prefix("&mut ").and_then(seq) {
                 OwnedParam::Seq { elem: WordAbi::Unsigned(elem), write: true }
             } else if let Some(elem) = ty.strip_prefix('&').and_then(seq) {
@@ -605,8 +622,9 @@ impl OwnedSignature {
                 .map(|ty| word_bytes(ty).map(WordAbi::Unsigned).ok_or_else(|| not_yet(format!("answers `{answer}`"))))
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        if results.len() > crate::owned_image::RESULT_REGISTERS.len() {
-            return Err(not_yet(format!("answers {} words", results.len())));
+        let mut_word_count = named.iter().filter(|(_, p)| matches!(p, OwnedParam::WordMut(_))).count();
+        if results.len() + mut_word_count > crate::owned_image::RESULT_REGISTERS.len() {
+            return Err(not_yet(format!("answers {} words", results.len() + mut_word_count)));
         }
         // Optional `# abi: (<p0>, ...) -> <r>` overlay emitted for `SInt(w)`
         // and niche-packed `Option` signatures: refine `WordAbi` while holding
@@ -625,6 +643,15 @@ impl OwnedSignature {
                 match param {
                     OwnedParam::Word(w) => {
                         let parsed = parse_word_abi(abi_ty).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` word `{abi_ty}`"))?;
+                        if parsed.bytes() != w.bytes() {
+                            return Err(format!("`{symbol}`: `# abi:` word `{abi_ty}` width mismatch"));
+                        }
+                        *w = parsed;
+                    }
+                    OwnedParam::WordMut(w) => {
+                        let inner = abi_ty.strip_prefix("&mut ")
+                            .ok_or_else(|| format!("`{symbol}`: invalid `# abi:` mutable word `{abi_ty}`"))?;
+                        let parsed = parse_word_abi(inner).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` word `{inner}`"))?;
                         if parsed.bytes() != w.bytes() {
                             return Err(format!("`{symbol}`: `# abi:` word `{abi_ty}` width mismatch"));
                         }
@@ -760,8 +787,8 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
         links.push_str(&format!("linked!(\"{symbol}.s\");\n"));
         let word = |bytes: u8| format!("u{}", bytes as u32 * 8);
         let rust_name = |name: &str| if KEYWORDS.contains(&name) { format!("r#{name}") } else { name.to_string() };
-        let (mut declared, mut taken, mut passed, mut lent, mut written, mut records) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut declared, mut taken, mut passed, mut lent, mut written, mut records, mut mut_word_outs) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut record_defs = String::new();
         for (raw_name, param) in &signature.params {
             let name = rust_name(raw_name);
@@ -770,6 +797,12 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
                     declared.push(format!("{name}: {}", word(abi.bytes())));
                     taken.push(format!("{name}: {}", abi.param_ty()));
                     passed.push(abi.encode_arg(&name));
+                }
+                OwnedParam::WordMut(abi) => {
+                    declared.push(format!("{name}: {}", word(abi.bytes())));
+                    taken.push(format!("{name}: &mut {}", abi.param_ty()));
+                    passed.push(abi.encode_arg(&format!("*{name}")));
+                    mut_word_outs.push((name.clone(), *abi));
                 }
                 OwnedParam::Seq { elem, write } => {
                     let (pointer, borrow, parts) = if *write { ("*mut", "&mut ", "as_mut_ptr") } else { ("*const", "&", "as_ptr") };
@@ -809,37 +842,72 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
                 }
             }
         }
-        let (answer, call) = match signature.results[..] {
-            [] => (String::new(), format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "))),
-            [r0] => {
-                let raw_call = format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "));
-                let body = match r0 {
-                    WordAbi::Unsigned(_) => raw_call,
-                    _ => r0.decode_result(&raw_call, false),
-                };
-                (format!(" -> {}", r0.result_ty()), body)
-            }
-            [first, second] => (
-                format!(" -> ({}, {})", first.result_ty(), second.result_ty()),
-                format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
-                    // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    ({}, {})",
-                    passed.join(", "), first.decode_result("answer.first", true), second.decode_result("answer.second", true)),
-            ),
-            ref many => {
-                let tys = many.iter().map(|r| r.result_ty()).collect::<Vec<_>>().join(", ");
-                let decoded = many.iter().enumerate()
-                    .map(|(i, r)| r.decode_result(&format!("answer.w{i}"), true))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                (
-                    format!(" -> ({tys})"),
+        let raw_outs: Vec<WordAbi> = signature.results.iter().copied().chain(mut_word_outs.iter().map(|(_, abi)| *abi)).collect();
+        let (answer, call) = if mut_word_outs.is_empty() {
+            match signature.results[..] {
+                [] => (String::new(), format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "))),
+                [r0] => {
+                    let raw_call = format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "));
+                    let body = match r0 {
+                        WordAbi::Unsigned(_) => raw_call,
+                        _ => r0.decode_result(&raw_call, false),
+                    };
+                    (format!(" -> {}", r0.result_ty()), body)
+                }
+                [first, second] => (
+                    format!(" -> ({}, {})", first.result_ty(), second.result_ty()),
                     format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
-                        // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    ({decoded})",
-                        passed.join(", ")),
-                )
+                        // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    ({}, {})",
+                        passed.join(", "), first.decode_result("answer.first", true), second.decode_result("answer.second", true)),
+                ),
+                ref many => {
+                    let tys = many.iter().map(|r| r.result_ty()).collect::<Vec<_>>().join(", ");
+                    let decoded = many.iter().enumerate()
+                        .map(|(i, r)| r.decode_result(&format!("answer.w{i}"), true))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (
+                        format!(" -> ({tys})"),
+                        format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
+                            // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    ({decoded})",
+                            passed.join(", ")),
+                    )
+                }
             }
+        } else {
+            let field_at = |i: usize| -> (String, bool) {
+                match raw_outs.len() {
+                    1 => ("answer".to_string(), false),
+                    2 => (if i == 0 { "answer.first".to_string() } else { "answer.second".to_string() }, true),
+                    _ => (format!("answer.w{i}"), true),
+                }
+            };
+            let mut body = format!("let answer = unsafe {{ raw::{symbol}({}) }};", passed.join(", "));
+            let base = signature.results.len();
+            for (k, (mname, mabi)) in mut_word_outs.iter().enumerate() {
+                let (expr, narrow) = field_at(base + k);
+                body.push_str(&format!("\n    *{mname} = {};", mabi.decode_param(&expr, narrow)));
+            }
+            let ret_ty = match signature.results[..] {
+                [] => String::new(),
+                [r0] => {
+                    let (expr, narrow) = field_at(0);
+                    body.push_str(&format!("\n    {}", r0.decode_result(&expr, narrow)));
+                    format!(" -> {}", r0.result_ty())
+                }
+                ref many => {
+                    let tys = many.iter().map(|r| r.result_ty()).collect::<Vec<_>>().join(", ");
+                    let decoded = many.iter().enumerate()
+                        .map(|(i, r)| { let (expr, narrow) = field_at(i); r.decode_result(&expr, narrow) })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    body.push_str(&format!("\n    ({decoded})"));
+                    format!(" -> ({tys})")
+                }
+            };
+            (ret_ty, body)
         };
-        let raw_answer = match signature.results[..] {
+        let raw_answer = match raw_outs[..] {
             [] => String::new(),
             [r0] => format!(" -> {}", word(r0.bytes())),
             [_, _] => {
@@ -1384,8 +1452,9 @@ mod tests {
 
     fn owned_stated_at(symbol: &str, params: &[crate::owned_image::Param], results: &[crate::owned_image::Layout], guarded: bool, closed: bool) -> String {
         use crate::owned_image as image;
+        let mut_words = params.iter().filter(|p| p.mode == image::Mode::Write && matches!(p.layout, image::Layout::Word(_))).count();
         let lowered = image::Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: params.iter().flat_map(|p| p.layout.kinds().to_vec()).collect(),
-            results: vec![false; results.len()], budget: 4096, guarded, room: 40 };
+            results: vec![false; results.len() + mut_words], budget: 4096, guarded, room: 40 };
         let precondition = if closed { format!("closed (`m_{symbol}_pres_total`, `SpecTotal`): …") } else { format!("open: no `{symbol}_pres_total` …") };
         format!("# Heather `owned fn` m::{symbol}\n# signature: {}\n# C: …\n# {}\n# precondition: {precondition}\n\t.intel_syntax noprefix\n",
             image::signature(symbol, params, results), image::stack_line(&lowered))
@@ -1543,6 +1612,70 @@ mod tests {
         // Typed record field `{u64, i64}` generates `pub f0: u64, pub f1: i64`.
         assert!(text.contains("pub struct slot_add_i64_s {\n    pub f0: u64,\n    pub f1: i64,\n}"), "{text}");
         assert!(text.contains("pub fn slot_add_i64(s: &mut slot_add_i64_s, delta: i64) -> i64 {"), "{text}");
+    }
+
+    #[test]
+    fn owned_rs_wraps_flattened_soa_records_and_mut_words() {
+        use crate::owned_image::{Layout, Mode};
+        let assembly = |symbol: &str| Ok(match symbol {
+            "ring_buf_push_i64" => format!(
+                "{}# abi: (&mut u64, &mut u64, &mut u64, &mut [i64], i64)\n",
+                owned_stated(
+                    "ring_buf_push_i64",
+                    &[
+                        owned_param("rb_head", Layout::Word(8), Mode::Write),
+                        owned_param("rb_len", Layout::Word(8), Mode::Write),
+                        owned_param("rb_cap", Layout::Word(8), Mode::Write),
+                        owned_param("rb_buf", Layout::Seq(8), Mode::Write),
+                        owned_param("v", Layout::Word(8), Mode::Read),
+                    ],
+                    &[],
+                    false,
+                )
+            ),
+            "ring_buf_pop_i64" => format!(
+                "{}# abi: (&mut u64, &mut u64, &mut u64, &mut [i64]) -> i64\n",
+                owned_stated(
+                    "ring_buf_pop_i64",
+                    &[
+                        owned_param("rb_head", Layout::Word(8), Mode::Write),
+                        owned_param("rb_len", Layout::Word(8), Mode::Write),
+                        owned_param("rb_cap", Layout::Word(8), Mode::Write),
+                        owned_param("rb_buf", Layout::Seq(8), Mode::Write),
+                    ],
+                    &[Layout::Word(8)],
+                    false,
+                )
+            ),
+            "inc_signed" => format!(
+                "{}# abi: (&mut i64, i64)\n",
+                owned_stated(
+                    "inc_signed",
+                    &[
+                        owned_param("acc", Layout::Word(8), Mode::Write),
+                        owned_param("delta", Layout::Word(8), Mode::Read),
+                    ],
+                    &[],
+                    false,
+                )
+            ),
+            other => return Err(format!("{other}.s was read")),
+        });
+        let text = owned_rs("m.hthr\tring_buf_push_i64\nm.hthr\tring_buf_pop_i64\nm.hthr\tinc_signed\n", "", &assembly).unwrap();
+        // Void surface result + 3 `&mut u64` params -> 3-word sret answer written back.
+        assert!(text.contains("pub struct ring_buf_push_i64_answer {\n        pub w0: u64,\n        pub w1: u64,\n        pub w2: u64,\n    }"), "{text}");
+        assert!(text.contains("pub unsafe fn ring_buf_push_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: *mut u64, rb_buf_len: u64, v: u64) -> ring_buf_push_i64_answer;"), "{text}");
+        assert!(text.contains("pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64], v: i64) {"), "{text}");
+        assert!(text.contains("*rb_head = answer.w0 as u64;\n    *rb_len = answer.w1 as u64;\n    *rb_cap = answer.w2 as u64;"), "{text}");
+        // `i64` surface result + 3 `&mut u64` params -> 4-word sret answer: w0 is return value, w1..w3 are writebacks.
+        assert!(text.contains("pub struct ring_buf_pop_i64_answer {\n        pub w0: u64,\n        pub w1: u64,\n        pub w2: u64,\n        pub w3: u64,\n    }"), "{text}");
+        assert!(text.contains("pub fn ring_buf_pop_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64]) -> i64 {"), "{text}");
+        assert!(text.contains("*rb_head = answer.w1 as u64;\n    *rb_len = answer.w2 as u64;\n    *rb_cap = answer.w3 as u64;\n    answer.w0 as i64"), "{text}");
+        // Single `&mut i64` param, void result -> raw returns `u64`, wrapper decodes `i64` writeback.
+        assert!(text.contains("pub unsafe fn inc_signed(acc: u64, delta: u64) -> u64;"), "{text}");
+        assert!(text.contains("pub fn inc_signed(acc: &mut i64, delta: i64) {"), "{text}");
+        assert!(text.contains("raw::inc_signed(*acc as u64, delta as u64)"), "{text}");
+        assert!(text.contains("*acc = (answer) as i64;"), "{text}");
     }
 
     // A wrapper takes slices where the code takes an address and a count,

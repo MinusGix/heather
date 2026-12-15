@@ -92,6 +92,7 @@ theorem Node::value_of_holds(self node: Node, values: Valuation(), pure: node.pu
     values(node_output(node).width, node_output(node).id) = node.value(values)(node_output(node).width) {
     (match node as λ n => n.pure() = True → NodeHolds(values, n) → values(node_output(n).width, node_output(n).id) = n.value(values)(node_output(n).width) {
         Const(_, _, _) => λ _ h => h,
+        ConstWord(_, _, _) => λ _ h => h,
         Move(_, _, _) => λ _ h => h,
         Add(_, _, _, _) => λ _ h => h,
         Sub(_, _, _, _) => λ _ h => h,
@@ -122,6 +123,7 @@ theorem Node::value_reads(self node: Node, a, b: Valuation(), w: Nat, pure: node
     agree: (u, id: Nat) → Mem(id, node.reads()) → b(u, id) = a(u, id)): node.value(b)(w) = node.value(a)(w) {
     (match node as λ n => n.pure() = True → ((u, id: Nat) → Mem(id, n.reads()) → b(u, id) = a(u, id)) → n.value(b)(w) = n.value(a)(w) {
         Const(_, _, _) => λ _ _ => refl,
+        ConstWord(_, _, _) => λ _ _ => refl,
         Move(_, _, source) => λ _ g => g(w, source, Inl(refl)),
         Add(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
         Sub(_, _, left, right) => λ _ g => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), g(w, left, Inl(refl)), g(w, right, Inr(Inl(refl)))),
@@ -338,11 +340,12 @@ theorem covers_self(ds: List<View>): Live::Only(ds).covers(ds) = True {
 }
 
 // A node that is not already a constant and runs anywhere.
-fn Node::folds(self node: Node) → Bool { match node { Const(_, _, _) => False, _ => node.pure() && node.total() } }
+fn Node::folds(self node: Node) → Bool { match node { Const(_, _, _) => False, ConstWord(_, _, _) => False, _ => node.pure() && node.total() } }
 
 theorem Node::folds_pure(self node: Node, h: node.folds() = True): node.pure() = True {
     (match node as λ n => n.folds() = True → n.pure() = True {
         Const(_, _, _) => λ no => absurd(no),
+        ConstWord(_, _, _) => λ no => absurd(no),
         _ => λ both => (Bool::and_true_parts(node.pure(), node.total(), both)).left,
     })(h)
 }
@@ -393,6 +396,7 @@ theorem fold_node_holds(node, node2: Node, facts: List<Node>, values: Valuation(
 fn Node::with_output(self node: Node, out: Nat) → Node {
     match node {
         Const(w, _, v) => Const(w, out, v),
+        ConstWord(w, _, word) => ConstWord(w, out, word),
         Move(w, _, s) => Move(w, out, s),
         Add(w, _, l, r) => Add(w, out, l, r),
         Sub(w, _, l, r) => Sub(w, out, l, r),
@@ -425,6 +429,7 @@ theorem Node::with_output_same(self node: Node, out: Nat, values: Valuation()):
             (node.with_output(out).reads() = node.reads())))) {
     match node {
         Const(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
+        ConstWord(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
         Move(_, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
         Add(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
         Sub(_, _, _, _) => ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
@@ -456,6 +461,7 @@ theorem Node::defined_of_holds(self node: Node, values: Valuation(), holds: Node
     (match node as λ n => NodeHolds(values, n) → n.defined(values) = True {
         Apply(op, w, _, l, r) => λ h => op.bit_of_requires(values(w, l), values(w, r), h.needs),
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Move(_, _, _) => λ _ => refl,
         Add(_, _, _, _) => λ _ => refl,
         Sub(_, _, _, _) => λ _ => refl,
@@ -615,6 +621,7 @@ theorem norm_word_holds(values: Valuation(), facts: List<Node>, held: NodesHold(
 fn Node::norm(self node: Node, facts: List<Node>) → Node {
     match node {
         Const(w, out, v) => Const(w, out, v),
+        ConstWord(w, out, word) => ConstWord(w, out, word),
         Move(w, out, s) => Move(w, out, norm_word(facts, w, s)),
         Add(w, out, l, r) => Add(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
         Sub(w, out, l, r) => Sub(w, out, norm_word(facts, w, l), norm_word(facts, w, r)),
@@ -644,6 +651,7 @@ theorem Node::norm_shape(self node: Node, facts: List<Node>):
     (node_output(node.norm(facts)) = node_output(node)) ∧ (node.norm(facts).pure() = node.pure()) {
     match node {
         Const(_, _, _) => ⟨refl, refl⟩,
+        ConstWord(_, _, _) => ⟨refl, refl⟩,
         Move(_, _, _) => ⟨refl, refl⟩,
         Add(_, _, _, _) => ⟨refl, refl⟩,
         Sub(_, _, _, _) => ⟨refl, refl⟩,
@@ -673,6 +681,7 @@ theorem Node::norm_value(self node: Node, facts: List<Node>, values: Valuation()
     node.norm(facts).value(values)(node_output(node).width) = node.value(values)(node_output(node).width) {
     (match node as λ n => n.pure() = True → n.norm(facts).value(values)(node_output(n).width) = n.value(values)(node_output(n).width) {
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Move(w, _, s) => λ _ => norm_word_holds(values, facts, held, w, s),
         Add(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
         Sub(w, _, l, r) => λ _ => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
@@ -709,6 +718,7 @@ theorem Node::norm_defined(self node: Node, facts: List<Node>, values: Valuation
         Apply(op, w, _, l, r) => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => op.requires_bit(x, y),
             norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r)),
         Const(_, _, _) => refl,
+        ConstWord(_, _, _) => refl,
         Move(_, _, _) => refl,
         Add(_, _, _, _) => refl,
         Sub(_, _, _, _) => refl,
@@ -985,7 +995,7 @@ fn recent_alias(facts: List<Node>, node: Node) → Option<Nat> {
 
 fn reuse_known(facts: List<Node>, node: Node) → Option<Node> { recent_alias(facts, node).and_then(λ (g: Nat) => reuse_node(facts, node, g)) }
 
-fn Node::is_const(self node: Node) → Bool { match node { Const(_, _, _) => True, _ => False } }
+fn Node::is_const(self node: Node) → Bool { match node { Const(_, _, _) => True, ConstWord(_, _, _) => True, _ => False } }
 
 // A node just run holds, where it does not read what it writes: a constant
 // itself, as the constant it answers where its operands are known constants,
@@ -6519,6 +6529,148 @@ theorem replay_routine_bl_of(table: List<Rule>, r: Routine, plan: RoutinePlan, b
     j(sym(cov), λ b _ => b.then(replay_body(table, plan.live, Known::none(), r.body, plan.leaves).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results))) = Some(Routine(r.parameters, body, r.results)),
         j(sym(x.proof.left), λ o _ => o.map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) = Some(Routine(r.parameters, body, r.results)),
             cong_fn(λ (u: Body) => Some(Routine(r.parameters, u, r.results)), eb)))
+}
+
+fn edit_plain(e: Edit) → Bool {
+    match e {
+        Keep => True,
+        Drop => True,
+        Rule(_, _) => True,
+        Using(_, _, _) => True,
+        Forward => True,
+        Fold => True,
+        Reuse(_) => True,
+        Prune => False,
+        PruneBy(_) => False,
+        DropStore => False,
+    }
+}
+
+fn edits_plain(es: List<Edit>) → Bool {
+    match es { Nil => True, Cons(e, rest) => edit_plain(e) && edits_plain(rest) }
+}
+
+theorem emit_append(made: Option<Instr>, a, b: List<Instr>):
+    emit(made, a ++ b) = emit(made, a) ++ b {
+    match made { None => refl, Some(_) => refl }
+}
+
+theorem Known::through_append(xs: List<Instr>): (k: Known) → (rest: List<Instr>) →
+    k.through(xs ++ rest) = k.through(xs).through(rest) {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(i, more) => λ k rest => Known::through_append(more, k.after(i), rest),
+    }
+}
+
+theorem Known::through_append_of(self k: Known, xs, rest: List<Instr>, k1, k2: Known,
+    h1: k.through(xs) = k1, h2: k1.through(rest) = k2): k.through(xs ++ rest) = k2 {
+    trans(Known::through_append(xs, k, rest), trans(cong_fn(λ (u: Known) => u.through(rest), h1), h2))
+}
+
+theorem replay_instrs_step_append(table: List<Rule>, live: Live, k: Known, instr: Instr,
+    xs, rest: List<Instr>, edit: Edit, e1, e2: List<Edit>, y1, y2: List<Instr>,
+    ih: (k0: Known) → (r1: List<Instr>) → replay_instrs(table, live, k0, xs, e1) = Some(r1) →
+        replay_instrs(table, live, k0.through(xs), rest, e2) = Some(y2) →
+        replay_instrs(table, live, k0, xs ++ rest, e1 ++ e2) = Some(r1 ++ y2),
+    h1: instr.edited(table, live, k, edit).and_then(λ (made: Option<Instr>) =>
+        replay_instrs(table, live, k.after(instr), xs, e1).map(λ (r1: List<Instr>) => emit(made, r1))) = Some(y1),
+    h2: replay_instrs(table, live, k.after(instr).through(xs), rest, e2) = Some(y2)):
+    instr.edited(table, live, k, edit).and_then(λ (made: Option<Instr>) =>
+        replay_instrs(table, live, k.after(instr), xs ++ rest, e1 ++ e2).map(λ (r: List<Instr>) => emit(made, r))) = Some(y1 ++ y2) {
+    let x = Option::and_then_some(instr.edited(table, live, k, edit), λ (made: Option<Instr>) =>
+        replay_instrs(table, live, k.after(instr), xs, e1).map(λ (r1: List<Instr>) => emit(made, r1)), y1, h1);
+    let y = map_some_parts(replay_instrs(table, live, k.after(instr), xs, e1), λ (r1: List<Instr>) => emit(x.witness, r1), y1, x.proof.right);
+    let h_rest = ih(k.after(instr), y.witness, y.proof.left, h2);
+    j(sym(x.proof.left), λ o1 _ => o1.and_then(λ (made: Option<Instr>) =>
+        replay_instrs(table, live, k.after(instr), xs ++ rest, e1 ++ e2).map(λ (r: List<Instr>) => emit(made, r))) = Some(y1 ++ y2),
+        j(sym(h_rest), λ o2 _ => o2.map(λ (r: List<Instr>) => emit(x.witness, r)) = Some(y1 ++ y2),
+            trans(cong_fn(λ (u: List<Instr>) => Some(u), emit_append(x.witness, y.witness, y2)),
+                cong_fn(λ (u: List<Instr>) => Some(u ++ y2), y.proof.right))))
+}
+
+theorem replay_instrs_append_of(table: List<Rule>, live: Live, e1: List<Edit>):
+    (e2: List<Edit>) → (k, k1: Known) → (xs, rest, y1, y2: List<Instr>) →
+    edits_plain(e1) = True →
+    e1.len() = xs.len() →
+    replay_instrs(table, live, k, xs, e1) = Some(y1) →
+    k.through(xs) = k1 →
+    replay_instrs(table, live, k1, rest, e2) = Some(y2) →
+    replay_instrs(table, live, k, xs ++ rest, e1 ++ e2) = Some(y1 ++ y2) {
+    match e1 {
+        Nil => λ e2 k k1 xs rest y1 y2 _ hlen h1 hk h2 => match xs {
+            Nil => {
+                let ey: (Nil<Instr> = y1) = Option::some_inj(Nil, y1, h1);
+                let ek: (k = k1) = hk;
+                j(ey, λ u _ => replay_instrs(table, live, k, rest, e2) = Some(u ++ y2),
+                    j(sym(ek), λ kk _ => replay_instrs(table, live, kk, rest, e2) = Some(y2), h2))
+            },
+            Cons(_, _) => absurd(hlen),
+        },
+        Cons(edit, e1r) => λ e2 k k1 xs rest y1 y2 hp hlen h1 hk h2 => match xs {
+            Nil => absurd(hlen),
+            Cons(instr, xsr) => {
+                let parts = Bool::and_true_parts(edit_plain(edit), edits_plain(e1r), hp);
+                let hlen_r: (e1r.len() = xsr.len()) = Nat::succ_inj(e1r.len(), xsr.len(), hlen);
+                let h2_0: (replay_instrs(table, live, k.after(instr).through(xsr), rest, e2) = Some(y2)) =
+                    j(sym(hk), λ kk _ => replay_instrs(table, live, kk, rest, e2) = Some(y2), h2);
+                let ih: ((k0: Known) → (r1: List<Instr>) → replay_instrs(table, live, k0, xsr, e1r) = Some(r1) →
+                        replay_instrs(table, live, k0.through(xsr), rest, e2) = Some(y2) →
+                        replay_instrs(table, live, k0, xsr ++ rest, e1r ++ e2) = Some(r1 ++ y2)) =
+                    λ k0 r1 hr1 hr2 => replay_instrs_append_of(table, live, e1r, e2, k0, k0.through(xsr), xsr, rest, r1, y2, parts.right, hlen_r, hr1, refl, hr2);
+                (match edit as λ ed => edit_plain(ed) = True →
+                    replay_instrs(table, live, k, Cons(instr, xsr), Cons(ed, e1r)) = Some(y1) →
+                    replay_instrs(table, live, k, Cons(instr, xsr ++ rest), Cons(ed, e1r ++ e2)) = Some(y1 ++ y2) {
+                    Keep => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Keep, e1r, e2, y1, y2, ih, h, h2_0),
+                    Drop => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Drop, e1r, e2, y1, y2, ih, h, h2_0),
+                    Rule(r, a) => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Rule(r, a), e1r, e2, y1, y2, ih, h, h2_0),
+                    Using(st, r, a) => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Using(st, r, a), e1r, e2, y1, y2, ih, h, h2_0),
+                    Forward => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Forward, e1r, e2, y1, y2, ih, h, h2_0),
+                    Fold => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Fold, e1r, e2, y1, y2, ih, h, h2_0),
+                    Reuse(f) => λ _ h => replay_instrs_step_append(table, live, k, instr, xsr, rest, Reuse(f), e1r, e2, y1, y2, ih, h, h2_0),
+                    Prune => λ no _ => absurd(no),
+                    PruneBy(_) => λ no _ => absurd(no),
+                    DropStore => λ no _ => absurd(no),
+                })(parts.left, h1)
+            },
+        },
+    }
+}
+
+theorem replay_instrs_append_eq(table: List<Rule>, live: Live, e1, e2, es: List<Edit>,
+    k, k1: Known, xs, rest, y1, y2, out: List<Instr>,
+    hes: es = e1 ++ e2,
+    hp: edits_plain(e1) = True,
+    hlen: e1.len() = xs.len(),
+    h1: replay_instrs(table, live, k, xs, e1) = Some(y1),
+    hk: k.through(xs) = k1,
+    h2: replay_instrs(table, live, k1, rest, e2) = Some(y2),
+    hout: y1 ++ y2 = out):
+    replay_instrs(table, live, k, xs ++ rest, es) = Some(out) {
+    j(sym(hes), λ e _ => replay_instrs(table, live, k, xs ++ rest, e) = Some(out),
+        j(hout, λ u _ => replay_instrs(table, live, k, xs ++ rest, e1 ++ e2) = Some(u),
+            replay_instrs_append_of(table, live, e1, e2, k, k1, xs, rest, y1, y2, hp, hlen, h1, hk, h2)))
+}
+
+theorem replay_leaf_of(table: List<Rule>, live: Live, known: Known, xs, ys: List<Instr>,
+    leaves: List<List<Edit>>, edits: List<Edit>, k1: Known,
+    he: next_edits(leaves) = edits,
+    hi: replay_instrs(table, live, known, xs, edits) = Some(ys),
+    hk: known.through(xs) = k1):
+    replay_body(table, live, known, Leaf(xs), leaves) = Some(Shaped(Leaf(ys), rest_edits(leaves), k1)) {
+    let hi0: (replay_instrs(table, live, known, xs, next_edits(leaves)) = Some(ys)) =
+        j(sym(he), λ es _ => replay_instrs(table, live, known, xs, es) = Some(ys), hi);
+    j(sym(hi0), λ o _ => o.map(λ (new: List<Instr>) => Shaped(Leaf(new), rest_edits(leaves), known.through(xs))) = Some(Shaped(Leaf(ys), rest_edits(leaves), k1)),
+        cong_fn(λ (u: Known) => Some(Shaped(Leaf(ys), rest_edits(leaves), u)), hk))
+}
+
+theorem replay_leaf_bl_of(table: List<Rule>, live: Live, known: Known, xs, ys: List<Instr>,
+    leaves: List<List<Edit>>, edits: List<Edit>,
+    he: next_edits(leaves) = edits,
+    hi: replay_instrs(table, live, known, xs, edits) = Some(ys)):
+    replay_body(table, live, known, Leaf(xs), leaves).map(shaped_bl) = Some(BodyLeaves(Leaf(ys), rest_edits(leaves))) {
+    cong_fn(λ (o: Option<Shaped>) => o.map(shaped_bl),
+        replay_leaf_of(table, live, known, xs, ys, leaves, edits, known.through(xs), he, hi, refl))
 }
 
 theorem replay_routine_sound(table: List<Rule>, r: Routine, plan: RoutinePlan, new: Routine, h: replay_routine(table, r, plan) = Some(new)): r.Sim(new) {

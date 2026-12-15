@@ -557,6 +557,7 @@ theorem subst_id_ne_of_non_param(ps, args: List<Typed>, shift, x, out: Nat,
 fn Node::map_ids(self n: Node, f: Nat → Nat) → Node {
     match n {
         Const(w, out, v) => Const(w, f(out), v),
+        ConstWord(w, out, wd) => ConstWord(w, f(out), wd),
         Move(w, out, s) => Node::Move(w, f(out), f(s)),
         Add(w, out, l, r) => Add(w, f(out), f(l), f(r)),
         Sub(w, out, l, r) => Sub(w, f(out), f(l), f(r)),
@@ -694,6 +695,7 @@ fn Defs::reads_typed(self d: Defs, vs: List<Typed>) → Bool {
 fn node_defs_ok(d: Defs, n: Node) → Option<Defs> {
     match n {
         Const(_, out, _) => Some(d.add_all(out)),
+        ConstWord(_, out, _) => Some(d.add_all(out)),
         Move(_, out, s) => match d.has_all(s) {
             True => Some(d.add_all(out)),
             False => match d.has64(s) { True => Some(d.add64(out)), False => None },
@@ -1300,6 +1302,8 @@ theorem node_map_ids_step(ps, args: List<Typed>, shift: Nat, d, d1: Defs, l0, a,
         (nd.map_ids(f).defined(c.words) = nd.defined(a.words)) ∧
         CopyRel(ps, args, shift, d1, l0, Locals(nd.step(a.words), a.refs), Locals(nd.map_ids(f).step(c.words), c.refs)) {
         Const(_, out, v) => λ hn ho => ⟨refl, mk_all(out, λ w => BitVec::ofNat(v, n := w), λ w => BitVec::ofNat(v, n := w),
+            hn, Option::some_inj(d.add_all(out), d1, ho), λ _ => refl)⟩,
+        ConstWord(_, out, wd) => λ hn ho => ⟨refl, mk_all(out, λ w => wd.resize(w), λ w => wd.resize(w),
             hn, Option::some_inj(d.add_all(out), d1, ho), λ _ => refl)⟩,
         Move(_, out, s) => λ hn ho => ⟨refl, match ha: d.has_all(s) {
             True => mk_all(out, λ w => a.words(w, s), λ w => c.words(w, f(s)), hn,
@@ -2602,6 +2606,7 @@ theorem node_defs_ok_rs(d, d1: Defs, n: Node, ho: node_defs_ok(d, n) = Some(d1))
     let mk = λ (b: Bool) (e: d1 = d) => cong_fn(λ (x: Defs) => x.rs, e);
     match n {
         Const(_, out, _) => cong_fn(λ (x: Defs) => x.rs, sym(Option::some_inj(d.add_all(out), d1, ho))),
+        ConstWord(_, out, _) => cong_fn(λ (x: Defs) => x.rs, sym(Option::some_inj(d.add_all(out), d1, ho))),
         Move(_, out, s) => match ha: d.has_all(s) {
             True => cong_fn(λ (x: Defs) => x.rs, sym(Option::some_inj(d.add_all(out), d1, ho))),
             False => match h6: d.has64(s) { True => cong_fn(λ (x: Defs) => x.rs, sym(Option::some_inj(d.add64(out), d1, ho))), False => absurd(ho) },
@@ -3637,6 +3642,7 @@ theorem cenv_node_step(e: ConstEnv, l: Locals, n: Node, h: ConstEnvHolds(e, l)):
             True => h.set_w_word(out, λ u => BitVec::ofNat(v, n := u), BitVec::ofNat(v), refl),
             False => h.drop_node(Const(w, out, v)),
         },
+        ConstWord(w, out, word) => h.drop_node(ConstWord(w, out, word)),
         Move(w, out, s) => match w.same(64) {
             True => match hs: wenv_get(e.ws, s) {
                 Some(v) => h.set_w_word(out, λ u => l.words(u, s), v, h.ws(s, v, hs)),

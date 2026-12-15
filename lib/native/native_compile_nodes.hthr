@@ -115,6 +115,7 @@ theorem Node::run_other(self node: Node, values: Valuation(), buffers: Buffers()
     node.run(values, buffers).values(w, id) = values(w, id) {
     match node as λ n => id ≠ node_output(n).id → n.run(values, buffers).values(w, id) = values(w, id) {
         Const(width, output, value) => λ ne => Const(width, output, value).step_other(values, w, id, ne),
+        ConstWord(width, output, word) => λ ne => ConstWord(width, output, word).step_other(values, w, id, ne),
         Move(width, output, source) => λ ne => Move(width, output, source).step_other(values, w, id, ne),
         Add(width, output, left, right) => λ ne => Add(width, output, left, right).step_other(values, w, id, ne),
         Sub(width, output, left, right) => λ ne => Sub(width, output, left, right).step_other(values, w, id, ne),
@@ -219,6 +220,7 @@ theorem Node::run_wide(self node: Node, values, other: Valuation(), same: (x: Na
         ByteSwap(_, _, _) => λ never => false_elim(never),
         RotateRight(_, _, _, _) => λ never => false_elim(never),
         Apply(_, _, _, _, _) => λ never => false_elim(never),
+        ConstWord(_, _, _) => λ never => false_elim(never),
     }(wide)
 }
 
@@ -267,6 +269,7 @@ theorem Node::run_word(self node: Node, values: Valuation(), buffers: Buffers(),
         ByteSwap(_, _, _) => λ never => false_elim(never),
         RotateRight(_, _, _, _) => λ never => false_elim(never),
         Apply(_, _, _, _, _) => λ never => false_elim(never),
+        ConstWord(_, _, _) => λ never => false_elim(never),
     }(wide)
 }
 
@@ -327,6 +330,7 @@ theorem Node::renamed_step(self node: Node, spare: Nat, values: Valuation()):
         node.value(values)(node_output(node).width).toNat() {
     match node {
         Const(width, _, value) => cong_fn(λ (x: BitVec(width)) => x.toNat(), Valuation::set_here(values, spare, Const(width, spare, value).value(values), width)),
+        ConstWord(width, _, word) => cong_fn(λ (x: BitVec(width)) => x.toNat(), Valuation::set_here(values, spare, ConstWord(width, spare, word).value(values), width)),
         Move(width, _, source) => cong_fn(λ (x: BitVec(width)) => x.toNat(), Valuation::set_here(values, spare, Move(width, spare, source).value(values), width)),
         Add(width, _, left, right) => cong_fn(λ (x: BitVec(width)) => x.toNat(),
             Valuation::set_here(values, spare, Add(width, spare, left, right).value(values), width)),
@@ -377,6 +381,7 @@ theorem Node::renamed_step(self node: Node, spare: Nat, values: Valuation()):
 theorem Node::renamed_reads(self node: Node, output: Nat): function_ir_eval::Node::reads(node.renamed(output)) = function_ir_eval::Node::reads(node) {
     match node {
         Const(_, _, _) => refl,
+        ConstWord(_, _, _) => refl,
         Move(_, _, _) => refl,
         Add(_, _, _, _) => refl,
         Sub(_, _, _, _) => refl,

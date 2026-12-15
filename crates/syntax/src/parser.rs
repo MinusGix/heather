@@ -246,7 +246,7 @@ pub fn leading_imports(src: &str) -> Vec<ImportItem> {
     imports
 }
 
-/// The first segments of the paths a source writes, `m` of `m::x`: the
+/// The first segments of paths written outside import/export statements, `m` of `m::x`: the
 /// lower-case first segment of every qualified name (the lexer reads
 /// `m::T::x` as one identifier) that no `.` or `::` precedes, in order of
 /// first appearance. A module named so is loaded for the source without an
@@ -264,6 +264,8 @@ pub fn written_paths(src: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     let mut prev_dot_or_cc = false;
+    let mut in_header = true;
+    let mut in_import = false;
     while i < len {
         let c = bytes[i];
         if c.is_ascii_whitespace() {
@@ -381,7 +383,17 @@ pub fn written_paths(src: &str) -> Vec<String> {
                     }
                 }
             }
-            if qualified && !prev_dot_or_cc && bytes[head_start].is_ascii_lowercase() {
+            // The entire path in an import is a module, including its
+            // last segment. Scanning it again as an expression would add
+            // an edge to the parent facade (e.g. `import super::runs;`).
+            if in_header && !in_import {
+                match &src[head_start..i] {
+                    "import" | "export" => in_import = true,
+                    "pkg" | "module" => {} // optional `pkg module;` header
+                    _ => in_header = false,
+                }
+            }
+            if !in_import && qualified && !prev_dot_or_cc && bytes[head_start].is_ascii_lowercase() {
                 let path = &src[head_start..prefix_end];
                 if !out.iter().any(|m| m == path) {
                     out.push(path.to_string());
@@ -391,6 +403,9 @@ pub fn written_paths(src: &str) -> Vec<String> {
             continue;
         }
         // Any other byte / UTF-8 sequence.
+        if c == b';' {
+            in_import = false;
+        }
         i += 1;
         prev_dot_or_cc = false;
     }
@@ -9576,6 +9591,15 @@ mod tests {
         let src = "fn f(x: bitvec::BitVec(8)) -> Nat { rat::Rat::ofInt(x.y::z) + Nat::succ(0) }\n\
                    // fs::read\nfn g() -> Str { \"io::write\" }\nfn h() -> Nat { rat::one }";
         assert_eq!(written_paths(src), ["bitvec", "rat"]);
+    }
+
+    #[test]
+    fn written_paths_do_not_import_the_parent_of_a_module() {
+        let src = "pkg module; import super::runs; // comment ;\n\
+                   export import model::part; export self::api::{x, helper::go};\n\
+                   fn use_api() -> Nat { super::answer() + model::part::n() }";
+        assert_eq!(written_paths(src), ["super", "model::part"]);
+        assert!(written_paths("import super::runs; export import model::part;").is_empty());
     }
 
     #[test]

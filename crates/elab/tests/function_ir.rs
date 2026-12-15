@@ -8,50 +8,43 @@ use heather_elab::function_ir_cert::{
 };
 use heather_elab::{ElabError, Elaborator};
 
-const LOGIC: &str = include_str!("../../../lib/std/core/logic.hthr");
-const BOOL: &str = include_str!("../../../lib/std/core/bool.hthr");
-const NAT: &str = include_str!("../../../lib/std/num/nat.hthr");
-const OPTION: &str = include_str!("../../../lib/std/core/option.hthr");
-const PAIR: &str = include_str!("../../../lib/std/core/pair.hthr");
-const LIST: &str = include_str!("../../../lib/std/data/list.hthr");
-const ALGEBRA: &str = include_str!("../../../lib/std/algebra/algebra.hthr");
-const INT: &str = include_str!("../../../lib/std/num/int.hthr");
-const BITVEC: &str = include_str!("../../../lib/std/bitvec/bitvec.hthr");
-const FUNCTION_IR: &str = include_str!("../../../lib/native/function_ir/function_ir.hthr");
-const FUNCTION_IR_CERTIFICATES: &str = include_str!("../../../lib/native/function_ir/function_ir_certificates.hthr");
-
-const MODULES: &[(&str, &str)] = &[
-    ("logic", LOGIC),
-    ("bool", BOOL),
-    ("nat", NAT),
-    ("option", OPTION),
-    ("pair", PAIR),
-    ("list", LIST),
+// lib-closure: function_ir_certificates
+pub(super) const MODULES: &[(&str, &str)] = &[
+    ("logic", include_str!("../../../lib/std/core/logic.hthr")),
+    ("bool", include_str!("../../../lib/std/core/bool.hthr")),
+    ("nat", include_str!("../../../lib/std/num/nat.hthr")),
+    ("option", include_str!("../../../lib/std/core/option.hthr")),
+    ("pair", include_str!("../../../lib/std/core/pair.hthr")),
+    ("list", include_str!("../../../lib/std/data/list.hthr")),
     ("relation", include_str!("../../../lib/std/relation/relation.hthr")),
     ("relation_props", include_str!("../../../lib/std/relation/relation_props.hthr")),
     ("algebra_rel", include_str!("../../../lib/std/algebra/algebra_rel.hthr")),
-    ("algebra", ALGEBRA),
+    ("algebra", include_str!("../../../lib/std/algebra/algebra.hthr")),
     ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
-    ("int", INT),
-    ("bitvec", BITVEC),
-    // A view of a buffer is a window of a list (`list_window`, whose laws are `omega`'s
-    // and which says what a window is as a `vector`).
+    ("int", include_str!("../../../lib/std/num/int.hthr")),
+    ("semiring", include_str!("../../../lib/std/algebra/semiring.hthr")),
     ("omega", include_str!("../../../lib/std/tactic/omega.hthr")),
-    ("vector", include_str!("../../../lib/std/data/vector.hthr")),
-    ("list_window", include_str!("../../../lib/std/data/list_window.hthr")),
-    // A wide load's word is its bytes read little-endian (`bitvec_bytes`).
+    ("order", include_str!("../../../lib/std/algebra/order.hthr")),
+    ("char", include_str!("../../../lib/std/text/char.hthr")),
+    ("string", include_str!("../../../lib/std/text/string.hthr")),
+    ("mono_laws", include_str!("../../../lib/std/tactic/mono_laws.hthr")),
+    ("ring", include_str!("../../../lib/std/tactic/ring.hthr")),
+    ("linarith", include_str!("../../../lib/std/tactic/linarith.hthr")),
+    ("ordered_field", include_str!("../../../lib/std/algebra/ordered_field.hthr")),
+    ("common", include_str!("../../../lib/std/core/common.hthr")),
+    ("bitvec", include_str!("../../../lib/std/bitvec/bitvec.hthr")),
     ("bitvec_nat", include_str!("../../../lib/std/bitvec/bitvec_nat.hthr")),
-    ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
-    ("bitvec_count", include_str!("../../../lib/std/bitvec/bitvec_count.hthr")),
-    ("bitvec_bytes", include_str!("../../../lib/std/bitvec/bitvec_bytes.hthr")),
-    ("bitvec_rotate", include_str!("../../../lib/std/bitvec/bitvec_rotate.hthr")),
-    // The operations a node applies (`function_ir_operation`), whose meanings include
-    // `bitvec_div`'s quotient and remainder.
     ("bitvec_signed", include_str!("../../../lib/std/bitvec/bitvec_signed.hthr")),
     ("bitvec_div", include_str!("../../../lib/std/bitvec/bitvec_div.hthr")),
+    ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
+    ("bitvec_count", include_str!("../../../lib/std/bitvec/bitvec_count.hthr")),
     ("function_ir_operation", include_str!("../../../lib/native/function_ir/function_ir_operation.hthr")),
-    ("function_ir", FUNCTION_IR),
-    ("function_ir_certificates", FUNCTION_IR_CERTIFICATES),
+    ("vector", include_str!("../../../lib/std/data/vector.hthr")),
+    ("bitvec_bytes", include_str!("../../../lib/std/bitvec/bitvec_bytes.hthr")),
+    ("bitvec_rotate", include_str!("../../../lib/std/bitvec/bitvec_rotate.hthr")),
+    ("list_window", include_str!("../../../lib/std/data/list_window.hthr")),
+    ("function_ir", include_str!("../../../lib/native/function_ir/function_ir.hthr")),
+    ("function_ir_certificates", include_str!("../../../lib/native/function_ir/function_ir_certificates.hthr")),
 ];
 
 fn elaborated() -> Elaborator {

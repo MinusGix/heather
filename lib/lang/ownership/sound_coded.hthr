@@ -371,6 +371,16 @@ theorem lit_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
     coded_pushed(tys, s, nx.st, e, Dyn(SWord(w), Width::of_nat(w, n)), cd, pt)
 }
 
+theorem word_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, w: Width, word: BitVec(64),
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Stmt::WordLit(w, word)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn(SWord(w), Width::of_word(w, word))))
+{
+    have pt = optp_get(Some(checker::Next(s.push(CVar(SWord(w), KPlain)), Nil)), λ t => Pushed(s, SWord(w), t),
+        pushed_of(s, s, same_refl(s), CVar(SWord(w), KPlain)), nx, hv);
+    coded_pushed(tys, s, nx.st, e, Dyn(SWord(w), Width::of_word(w, word)), cd, pt)
+}
+
 // A world statement binds a `u64` word in both.
 theorem sys_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, op: SysOp,
     s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
@@ -1217,5 +1227,6 @@ theorem stmt_coded(tys: Nat → Type, p: Prog(tys), pc: Prog::Coded(tys, p), mo:
         Call(g, xs, n) => λ c h => call_coded(tys, p, pc, mo, g, xs, n, s, nx, e, wf, cd, c, h),
         Death(pl) => λ _ h => death_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, s, nx, e, cd, h),
         Sys(op) => λ _ h => sys_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, op, s, nx, e, cd, h),
+        WordLit(w, word) => λ _ h => word_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, w, word, s, nx, e, cd, h),
     })(cok, hv)
 }

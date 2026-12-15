@@ -866,6 +866,7 @@ record RoutineSig {
 fn ct_check_node(env: TaintEnv, node: Node) → Option<TaintEnv> {
     match node {
         Const(_, out, _) => Some(env.set_word(out, Public)),
+        ConstWord(_, out, _) => Some(env.set_word(out, Public)),
         Move(_, out, src) => Some(env.set_word(out, env.word_taint(src))),
         Add(_, out, l, r) => Some(env.set_word(out, env.word_taint(l).join(env.word_taint(r)))),
         Sub(_, out, l, r) => Some(env.set_word(out, env.word_taint(l).join(env.word_taint(r)))),
@@ -951,6 +952,7 @@ fn ct_check_instrs(env: TaintEnv, instrs: List<Instr>) → Option<TaintEnv> {
 fn node_writes_word(node: Node, id: Nat) → Bool {
     match node {
         Const(_, out, _) => out.same(id),
+        ConstWord(_, out, _) => out.same(id),
         Move(_, out, _) => out.same(id),
         Add(_, out, _, _) => out.same(id),
         Sub(_, out, _, _) => out.same(id),
@@ -1556,6 +1558,10 @@ theorem node_ct_sound(node: Node, env, env_out: TaintEnv, l1, l2: Locals,
             let eo = Option::some_inj(env.set_word(out, Public), env_out, hchk);
             And(refl, rewrite(sym(eo), env_agrees_set_word(env, l1, l2, hag, out, λ _ => BitVec::ofNat(val), λ _ => BitVec::ofNat(val), Public, λ _ _ => refl)))
         },
+        ConstWord(_, out, wd) => {
+            let eo = Option::some_inj(env.set_word(out, Public), env_out, hchk);
+            And(refl, rewrite(sym(eo), env_agrees_set_word(env, l1, l2, hag, out, λ u => wd.resize(u), λ u => wd.resize(u), Public, λ _ _ => refl)))
+        },
         Move(_, out, src) => {
             let eo = Option::some_inj(env.set_word(out, env.word_taint(src)), env_out, hchk);
             And(refl, rewrite(sym(eo), env_agrees_set_word(env, l1, l2, hag, out, λ w => l1.words(w, src), λ w => l2.words(w, src), env.word_taint(src),
@@ -2155,6 +2161,7 @@ theorem node_preserves_word(node: Node, id: Nat, nw: node_writes_word(node, id) 
 {
     match node {
         Const(_, out, _) => val_set_other_ne(words, out, id, w, nw),
+        ConstWord(_, out, _) => val_set_other_ne(words, out, id, w, nw),
         Move(_, out, _) => val_set_other_ne(words, out, id, w, nw),
         Add(_, out, _, _) => val_set_other_ne(words, out, id, w, nw),
         Sub(_, out, _, _) => val_set_other_ne(words, out, id, w, nw),

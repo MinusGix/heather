@@ -12,6 +12,7 @@
 //
 // A line is a spelling (function_ir_spelled): numbers written in front of
 // what follows them.
+import bitvec;
 import function_ir;
 import function_ir_operation;
 import function_ir_eval;
@@ -49,6 +50,7 @@ fn say_method(on: List<Nat> → List<Nat>, name: String, fields: List<List<Nat> 
 fn Node::computes(self node: Node, nested: Bool, word: Nat → List<Nat> → List<Nat>) → List<Nat> → List<Nat> {
     match node {
         Const(_, _, v) => spell_number(v),
+        ConstWord(_, _, word) => spell_number(word.toNat()),
         Move(_, _, a) => word(a),
         Add(_, _, a, b) => say_infix(nested, word(a), " + ", word(b)),
         Sub(_, _, a, b) => say_infix(nested, word(a), " - ", word(b)),
@@ -326,7 +328,7 @@ fn constants_made(made: NatMap<Node>, ids: List<Nat>) → List<Fact> {
         Nil => [],
         Cons(id, rest) => match nat_map_get(made, id) {
             None => constants_made(made, rest),
-            Some(node) => match node { Const(_, _, _) => Cons(Is(node), constants_made(made, rest)), _ => constants_made(made, rest) },
+            Some(node) => match node { Const(_, _, _) => Cons(Is(node), constants_made(made, rest)), ConstWord(_, _, _) => Cons(Is(node), constants_made(made, rest)), _ => constants_made(made, rest) },
         },
     }
 }

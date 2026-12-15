@@ -1271,6 +1271,9 @@ impl statements::StatementElab for Elaborator {
         // may need to see through; everything else (`Nat`, words, records,
         // inductives, sums and pairs of them) is data.
         let Ok(head) = self.whnf(cx, ty, span) else { return false };
+        if self.tag_of(&head).is_some_and(|ind| ind.name == "ForStep") {
+            return false;
+        }
         !matches!(
             head,
             Type::Ty(_)

@@ -627,10 +627,12 @@ pub struct NameObservations {
 /// by what it wrote, and the filter [`NameWorld::observations`]
 /// applies to the last segment of each declared name.
 pub fn source_identifiers(src: &str) -> BTreeSet<String> {
+    identifier_runs(src).map(str::to_string).collect()
+}
+
+pub(crate) fn identifier_runs(src: &str) -> impl Iterator<Item = &str> {
     src.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\''))
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 /// The world's names as they stood at one moment, kept so that what a

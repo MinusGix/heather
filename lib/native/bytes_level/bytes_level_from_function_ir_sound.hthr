@@ -152,6 +152,7 @@ theorem pure_form(s: Scope, node: Node, t: Nat, reads: List<Nat>, words: (id: Na
         WideLoad(_, _, _, _) => λ _ no => absurd(no),
         WideStore(_, _, _, _, _) => λ _ no => absurd(no),
         Const(_, _, _) => λ _ _ => refl,
+        ConstWord(_, _, _) => λ _ _ => refl,
         Move(w, o, source) => λ ws _ => j(sym(ws(source, Inl(refl))), λ b _ =>
             (match (match b { True => RefKind, False => WordKind }) { WordKind => Plain([Compute(Move(w, o, source))]),
                 RefKind => match mem_nat(o, reads) { True => Plain([Compute(Const(64, t, 0)), bytes_level::Offset(o, source, t)]), False => Plain([]) } }) =
@@ -675,6 +676,7 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
             },
         })(fm)),
         Const(a, b, d) => λ f fm _ => false_elim(pure_not_guarded(s, Const(a, b, d), rest, t, reads, test, instrs, λ id m => f.left(id, m).right.right.left, refl, fm)),
+        ConstWord(a, b, d) => λ f fm _ => false_elim(pure_not_guarded(s, ConstWord(a, b, d), rest, t, reads, test, instrs, λ id m => f.left(id, m).right.right.left, refl, fm)),
         Move(a, b, d) => λ f fm _ => false_elim(pure_not_guarded(s, Move(a, b, d), rest, t, reads, test, instrs, λ id m => f.left(id, m).right.right.left, refl, fm)),
         function_ir::Add(a, b, d, g) => λ f fm _ => false_elim(pure_not_guarded(s, function_ir::Add(a, b, d, g), rest, t, reads, test, instrs, λ id m => f.left(id, m).right.right.left, refl, fm)),
         function_ir::Sub(a, b, d, g) => λ f fm _ => false_elim(pure_not_guarded(s, function_ir::Sub(a, b, d, g), rest, t, reads, test, instrs, λ id m => f.left(id, m).right.right.left, refl, fm)),
@@ -1043,6 +1045,7 @@ theorem node_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written
         WideLoad(bytes, output, k, index) => λ f e => wide_load_agrees(blocks, count, views, written, s, bytes, output, k, index, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, known, bases, f, instrs, e, after, ran),
         WideStore(bytes, output, k, index, value) => λ f e => wide_store_agrees(blocks, count, views, written, s, bytes, output, k, index, value, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, disj, known, bases, f, instrs, e, after, ran),
         Const(a, b, d) => λ f e => pure(Const(a, b, d), refl, f, e),
+        ConstWord(a, b, d) => λ f e => pure(ConstWord(a, b, d), refl, f, e),
         Move(a, b, d) => λ f e => pure(Move(a, b, d), refl, f, e),
         function_ir::Add(a, b, d, g) => λ f e => pure(function_ir::Add(a, b, d, g), refl, f, e),
         function_ir::Sub(a, b, d, g) => λ f e => pure(function_ir::Sub(a, b, d, g), refl, f, e),
@@ -1170,7 +1173,7 @@ theorem node_refs_words(s: Scope, node: Node, words: (id: Nat) → Mem(id, funct
     (match node as λ n => ((id: Nat) → Mem(id, function_ir_eval::Node::reads(n)) → mem_nat(id, s.refs) = False) → s.node_refs(n) = s.refs {
         Move(w, o, source) => λ ws => j(sym(ws(source, Inl(refl))), λ b _ =>
             (match (match b { True => RefKind, False => WordKind }) { WordKind => s.refs, RefKind => Cons(o, s.refs) }) = s.refs, refl),
-        Const(_, _, _) => λ _ => refl, function_ir::Add(_, _, _, _) => λ _ => refl, function_ir::Sub(_, _, _, _) => λ _ => refl,
+        Const(_, _, _) => λ _ => refl, ConstWord(_, _, _) => λ _ => refl, function_ir::Add(_, _, _, _) => λ _ => refl, function_ir::Sub(_, _, _, _) => λ _ => refl,
         BitAnd(_, _, _, _) => λ _ => refl, BitOr(_, _, _, _) => λ _ => refl, BitXor(_, _, _, _) => λ _ => refl,
         ShiftLeft(_, _, _, _) => λ _ => refl, LogicalShiftRight(_, _, _, _) => λ _ => refl, ArithmeticShiftRight(_, _, _, _) => λ _ => refl,
         UnsignedLessThan(_, _, _, _) => λ _ => refl, SignedLessThan(_, _, _, _) => λ _ => refl, Equal(_, _, _, _) => λ _ => refl,

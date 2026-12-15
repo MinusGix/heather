@@ -91,6 +91,7 @@ fn binary_shown(name: String, w, o, a, b: Nat) → String {
 fn Node::shown(self node: Node) → String {
     match node {
         Const(w, o, v) => refusal_number(o) ++ " = const" ++ refusal_number(w) ++ " " ++ refusal_number(v),
+        ConstWord(w, o, word) => refusal_number(o) ++ " = const_word" ++ refusal_number(w) ++ " " ++ refusal_number(word.toNat()),
         Move(w, o, a) => refusal_number(o) ++ " = move" ++ refusal_number(w) ++ " " ++ refusal_number(a),
         Add(w, o, a, b) => binary_shown("add", w, o, a, b),
         Sub(w, o, a, b) => binary_shown("sub", w, o, a, b),

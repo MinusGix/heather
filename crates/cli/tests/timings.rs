@@ -230,6 +230,48 @@ fn a_run_without_a_cache_checks_a_loaded_module_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Warming an unused import must not raise the number of records decoded.
+/// Changing the probe to use that import must still load and validate it.
+#[test]
+fn demand_reads_only_needed_bundles_once() {
+    let dir = std::env::temp_dir().join(format!("heather-sparse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |file: &str, source: &str| {
+        std::fs::write(dir.join(file), source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&dir)
+            .args(["check", "--no-daemon", "--cache", "--cache-dir", "cache",
+                   "--timings", "run.tsv", file])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{file}: {}", String::from_utf8_lossy(&result.stderr));
+        let table = Table::read(&dir.join("run.tsv"));
+        (table.total("run", "decl_bundles_decoded"), table.total("run", "decl_records_decoded"))
+    };
+
+    check("leaf.hthr", "fn inc(n: Nat) -> Nat { Succ(n) }\n");
+    check("client.hthr", "import leaf;\nfn two() -> Nat { inc(1) }\nfn three() -> Nat { inc(2) }\n");
+    let probe = |body: &str| {
+        check("probe.hthr", &format!("import client;\nimport leaf;\ntheorem probe(): {body} {{ refl }}\n"))
+    };
+    assert_eq!(probe("inc(5) = 6"), (1, 1), "only leaf, including publication");
+    // The edited target has a directory but no matching record. Only
+    // the requested client declaration and its dependency are decoded.
+    assert_eq!(probe("two() = 2"), (3, 2));
+    assert_eq!(probe("two() = 2"), (1, 3), "one exact bundle, only demanded items");
+    assert_eq!(probe("three() = 3"), (3, 2), "the other client item survived publication");
+
+    // The cold cycle stores every declaration in each partner. Neither
+    // the unused functions nor the suspended call's retry add decodes.
+    std::fs::write(dir.join("peer.hthr"),
+        "import cycle;\nfn step(n: Nat) -> Nat { Succ(n) }\nfn spare() -> Nat { 5 }\n").unwrap();
+    check("cycle.hthr",
+        "import peer;\nfn spare2() -> Nat { 6 }\nfn next(n: Nat) -> Nat { step(n) }\n");
+    assert_eq!(check("use_cycle.hthr", "import cycle;\ntheorem ok(): next(1) = 2 { refl }\n"), (2, 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A run killed mid-check (the CPU rail's SIGXCPU or SIGKILL) still leaves
 /// its table: the header and every closed scope's row, and beside it
 /// `<stem>.open.tsv` naming the scopes that were open, the running
@@ -265,6 +307,26 @@ fn a_killed_run_leaves_its_rows_and_what_was_running() {
             panic!("the check ended ({status}) before a declaration was seen running");
         }
         signal("-STOP");
+        // kill(1) can return before the child actually stops. In that
+        // window the item we read can finish and rewrite the open scopes.
+        #[cfg(target_os = "linux")]
+        loop {
+            // The leader can stop before the decoder thread that writes
+            // the table. Wait for all tasks, retrying if one exits mid-scan.
+            let mut tasks = std::fs::read_dir(format!("/proc/{pid}/task")).unwrap();
+            if tasks.all(|task| {
+                task.ok()
+                    .and_then(|t| std::fs::read_to_string(t.path().join("status")).ok())
+                    .is_some_and(|s| s.lines().any(|line| line.starts_with("State:\tT")))
+            }) {
+                break;
+            }
+            if child.try_wait().unwrap().is_some() || std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("child {pid} failed to stop");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let table = std::fs::read_to_string(&tsv).unwrap_or_default();
         let open_scopes = std::fs::read_to_string(&open).unwrap_or_default();
         let running = open_scopes.lines().last().and_then(|l| l.strip_prefix("item\t"));

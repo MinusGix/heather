@@ -27,6 +27,7 @@ import function_ir_match::{Learner};
 import bool;
 import list;
 import logic;
+import nat;
 import option;
 
 // Registry defaults are read at the call site, in the module importing
@@ -74,22 +75,52 @@ fn post_stage() → BelowStage { post_rstage().to_below_stage() }
 
 fn routines_post_opt(rs: List<Routine>) → List<Routine> { map_routines(post_rstage().apply, rs) }
 
+fn post_branchless(r: Routine) → Routine { branchless_rstage().apply(r) }
+
+fn post_prune(r: Routine) → Routine { prune_loop_outputs_rstage().apply(r) }
+
+fn post_hoist(r: Routine) → Routine { licm_rstage().apply(r) }
+
+fn post_hoist_start(r: Routine) → Nat { max_routine_id(r) + 1 }
+
+fn post_hoist_from(r: Routine, start: Nat) → Routine { r.hoist_loop_consts_from(start) }
+
+theorem post_hoist_of(r, out: Routine, start: Nat,
+    hs: post_hoist_start(r) = start,
+    hh: post_hoist_from(r, start) = out):
+    post_hoist(r) = out {
+    r.hoist_loop_consts_of(out, start, hs, hh)
+}
+
+fn post_unroll(r: Routine) → Routine { unroll_const_eliminate_rstage().apply(r) }
+
 fn post_words(r: Routine, merge: Bool) → Routine {
     BelowRoutineStage::when(merge, post_rstage()).apply(r)
 }
 
+theorem post_words_of(r, r1, r2, r3, r4: Routine,
+    h1: post_branchless(r) = r1,
+    h2: post_prune(r1) = r2,
+    h3: post_hoist(r2) = r3,
+    h4: post_unroll(r3) = r4):
+    post_words(r, True) = r4 {
+    trans(cong_fn(λ (u: Routine) => post_unroll(post_hoist(post_prune(u))), h1),
+        trans(cong_fn(λ (u: Routine) => post_unroll(post_hoist(u)), h2),
+            trans(cong_fn(post_unroll, h3), h4)))
+}
+
 fn post_words_a(r: Routine) → Routine {
-    prune_loop_outputs_rstage().apply(branchless_rstage().apply(r))
+    post_prune(post_branchless(r))
 }
 
 fn post_words_u(r: Routine) → Routine {
-    unroll_const_eliminate_rstage().apply(r)
+    post_unroll(r)
 }
 
 theorem post_words_staged(r, pa, pl, out: Routine,
     ha: post_words_a(r) = pa, hl: pa.hoist_rounds(4) = pl, hu: post_words_u(pl) = out):
     post_words(r, True) = out {
-    trans(cong_fn(λ (x: Routine) => post_words_u(x.hoist_rounds(4)), ha), trans(cong_fn(post_words_u, hl), hu))
+    trans(cong_fn(λ (x: Routine) => post_unroll(x.hoist_rounds(4)), ha), trans(cong_fn(post_unroll, hl), hu))
 }
 
 fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),

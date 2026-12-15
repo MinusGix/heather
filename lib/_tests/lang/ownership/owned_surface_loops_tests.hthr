@@ -216,15 +216,7 @@ theorem count_words_placed(): owned::place_prog_ok(count_words::schema, count_wo
 theorem count_words_runs(): answers(count_words::schema, count_words::program, [block(0), word(9), word(9)], [src()]) = Some([word(2)]) { refl }
 // Its lowering is past a `refl`'s budget.
 
-// ---------------------------------------------------------------------------
-// 4. What is refused, each by its reason.
-
-// (A `return` from inside a `while` is refused by the parser, which a
-// file's expectations cannot catch: crates/syntax/tests/imperative_statements.rs.)
-
-// A `return` from inside a `for` over a list is not reflected yet: `break`,
-// then return after the loop.
-// expect-error: a `return` from inside a `for` over a list is not reflected yet
+// A `return` from inside a `for` over a list is reflected, checked, and placed.
 owned fn first_space(text: List<u8>) → u64 {
     let mut k: u64 = 0;
     for b in text {
@@ -233,6 +225,13 @@ owned fn first_space(text: List<u8>) → u64 {
     }
     k
 }
+
+theorem first_space_checked(): owned::check_prog_ok(first_space::schema, first_space::program, [True, True]) = True { first_space::checked }
+theorem first_space_placed(): owned::place_prog_ok(first_space::schema, first_space::program) = True { first_space::placed }
+theorem first_space_runs(): answers(first_space::schema, first_space::program, [block(0), word(9)], [src()]) = Some([word(3)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 4. What is refused, each by its reason.
 
 // A test is of words: a `Bool` the reflector cannot read through to
 // comparisons (here a list's emptiness) is refused, the test named.
