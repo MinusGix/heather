@@ -682,6 +682,84 @@ rule theorem below_and_of_below(x, m, n: u64, le: n.below(m) = 0, ne: BitVec::of
     bit_of_below(x & m, n, omega(lt, band_le))
 }
 
+// Transitivity of strict and non-strict unsigned bounds: `x < y ∧ !(z < y) → x < z`.
+rule theorem below_of_below_le(x, y, z: u64, lt: x.below(y) = 1, ge: z.below(y) = 0): x.below(z) = 1 {
+    let h1 = below_of_bit(x, y, lt);
+    let h2 = above_of_bit(z, y, ge);
+    bit_of_below(x, z, omega(h1, h2))
+}
+
+// Strided bounds elimination through a non-strict shifted capacity bound:
+// `i < cap ∧ !(len >> sh < cap) ∧ sh <= 63 → (i << sh) < len`.
+rule theorem shl_below_of_lt_le_shr(i, cap, len: u64, sh: Nat, small: sh <= 63, lt: i.below(cap) = 1, ge: (len >> sh).below(cap) = 0):
+    (i << sh).below(len) = 1 {
+    shl_below_of_lt_shr(i, len, sh, small, below_of_below_le(i, cap, len >> sh, lt, ge))
+}
+
+// Strided offset bounds elimination through a non-strict shifted capacity bound:
+// `i < cap ∧ !(len >> sh < cap) ∧ sh <= 63 ∧ v + 1 <= 2^sh → ((i << sh) + v) < len`.
+rule theorem shl_add_below_of_lt_le_shr(i, cap, len: u64, sh, v: Nat, small: sh <= 63, fit: v + 1 <= Nat::pow(2, sh),
+    lt: i.below(cap) = 1, ge: (len >> sh).below(cap) = 0):
+    ((i << sh) + BitVec::ofNat(v)).below(len) = 1 {
+    shl_add_below_of_lt_shr(i, len, sh, v, small, fit, below_of_below_le(i, cap, len >> sh, lt, ge))
+}
+
+// Masking against `n - 1` when `n` is nonzero and `n <= len` stays strictly below `len`.
+rule theorem below_and_sub_one_le(x, n, len: u64, a, b: Nat, nz: n.within(Succ(a), b), ge: len.below(n) = 0):
+    (x & (n - BitVec::ofNat(1))).below(len) = 1 {
+    below_of_below_le(x & (n - BitVec::ofNat(1)), n, len, below_and_sub_one(x, n, a, b, nz), ge)
+}
+
+rule theorem below_and_sub_one_left_le(x, n, len: u64, a, b: Nat, nz: n.within(Succ(a), b), ge: len.below(n) = 0):
+    ((n - BitVec::ofNat(1)) & x).below(len) = 1 {
+    below_of_below_le((n - BitVec::ofNat(1)) & x, n, len, below_and_sub_one_left(x, n, a, b, nz), ge)
+}
+
+// Bitwise AND with any word strictly below `n` stays strictly below `n`.
+rule theorem below_and_of_lt(x, m, n: u64, lt: m.below(n) = 1): (x & m).below(n) = 1 {
+    let h = below_of_bit(m, n, lt);
+    let band_le = BitVec::toNat_band_le_right(64, x, m);
+    bit_of_below(x & m, n, omega(h, band_le))
+}
+
+rule theorem below_and_left_of_lt(x, m, n: u64, lt: m.below(n) = 1): (m & x).below(n) = 1 {
+    let h = below_of_bit(m, n, lt);
+    let band_le = BitVec::toNat_band_le_left(64, m, x);
+    bit_of_below(m & x, n, omega(h, band_le))
+}
+
+// From `!(len < x + c)` with non-wrapping `x + c`, any offset `v < c` yields `x + v < len`.
+rule theorem below_add_of_le_add(x, len: u64, a, hi, c, v: Nat, in: x.within(a, hi), fits: hi + c <= word_top(),
+    lt_vc: v < c, ge: len.below(x + BitVec::ofNat(c)) = 0):
+    (x + BitVec::ofNat(v)).below(len) = 1 {
+    let c_lt: (c < Nat::pow(2, 64)) = le_word_top_to_lt(c, omega(fits));
+    let v_lt: (v < Nat::pow(2, 64)) = omega(lt_vc, c_lt);
+    let c_nat = BitVec::toNat_ofNat(64, c, c_lt);
+    let v_nat = BitVec::toNat_ofNat(64, v, v_lt);
+    let sum_c_lt: (x.toNat() + BitVec::ofNat(c, n := 64).toNat() < Nat::pow(2, 64)) =
+        le_word_top_to_lt(x.toNat() + BitVec::ofNat(c, n := 64).toNat(), omega(in.right, fits, c_nat));
+    let sum_v_lt: (x.toNat() + BitVec::ofNat(v, n := 64).toNat() < Nat::pow(2, 64)) =
+        omega(sum_c_lt, c_nat, v_nat, lt_vc);
+    let sum_c: ((x + BitVec::ofNat(c)).toNat() = x.toNat() + c) =
+        trans(BitVec::toNat_add_mod(64, x, BitVec::ofNat(c)),
+            trans((x.toNat() + BitVec::ofNat(c, n := 64).toNat()).mod_of_lt(Nat::pow(2, 64), sum_c_lt),
+                cong(c_nat)));
+    let sum_v: ((x + BitVec::ofNat(v)).toNat() = x.toNat() + v) =
+        trans(BitVec::toNat_add_mod(64, x, BitVec::ofNat(v)),
+            trans((x.toNat() + BitVec::ofNat(v, n := 64).toNat()).mod_of_lt(Nat::pow(2, 64), sum_v_lt),
+                cong(v_nat)));
+    let ge_nat = above_of_bit(len, x + BitVec::ofNat(c), ge);
+    bit_of_below(x + BitVec::ofNat(v), len, omega(sum_c, sum_v, ge_nat, lt_vc))
+}
+
+// Special case `v = 0`: `!(len < x + c)` with non-wrapping `x + c` and `1 <= c` gives `x < len`.
+rule theorem below_of_le_add(x, len: u64, a, hi, c: Nat, in: x.within(a, hi), fits: hi + c <= word_top(),
+    pos: 1 <= c, ge: len.below(x + BitVec::ofNat(c)) = 0):
+    x.below(len) = 1 {
+    let h = below_add_of_le_add(x, len, a, hi, c, 0, in, fits, omega(pos), ge);
+    rewrite(sym(BitVec::add_zero(64, x)), h)
+}
+
 // The library's rules, each in its place: a plan's `Derive` steps index
 // the table by place, so a rule keeps its own and new ones are added at
 // the end.
@@ -765,6 +843,17 @@ fn library() → List<RuleEntry> {
         shl_add_below_of_lt_shr_entry,
         below_of_le_ne_entry,
         below_and_of_below_entry,
+        // 57
+        below_of_below_le_entry,
+        shl_below_of_lt_le_shr_entry,
+        shl_add_below_of_lt_le_shr_entry,
+        below_and_sub_one_le_entry,
+        below_and_sub_one_left_le_entry,
+        // 62
+        below_and_of_lt_entry,
+        below_and_left_of_lt_entry,
+        below_add_of_le_add_entry,
+        below_of_le_add_entry,
     ]
 }
 

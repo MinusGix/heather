@@ -33,15 +33,15 @@ record Specialized(site: Known, args: List<Typed>, old: Routine) {
 // transfer. The caller's references and store facts never enter the body.
 theorem specialize_sound(site: Known, args: List<Typed>, old: Routine, fact: ArgumentFact, table: List<Rule>, plan: RoutinePlan, new: Routine,
     sent: fact.sent(old.parameters, args, site) = True,
-    accepted: replay_from(Known([fact.equation()], None), table, old, plan) = Some(new)): SameCall(site, args, old, new) {
-    let entry = Known([fact.equation()], None);
+    accepted: replay_from(Known([fact.equation()], None, [], []), table, old, plan) = Some(new)): SameCall(site, args, old, new) {
+    let entry = Known([fact.equation()], None, [], []);
     let live = plan.live;
     let ⟨body, post, e, results, sim⟩ = replay_from_sound(entry, table, old, plan, new, accepted);
     rewrite(e, λ a held values read blocks calls calls2 alike fuel =>
         ran_same_eq(old.call(blocks, calls, fuel, values, a.memory, a.io), Routine(old.parameters, body, old.results).call(blocks, calls2, fuel, values, a.memory, a.io),
             ran_of_same_then_at(answer_same(), refl, refl, λ l bound => {
                 let start = Config(l, a.memory, a.io);
-                let initial: entry.Holds(start) = ⟨⟨fact.sent_sound(old.parameters, args, site, a, held, values, read, l, bound, sent), trivial⟩, trivial⟩;
+                let initial: entry.Holds(start) = ⟨⟨fact.sent_sound(old.parameters, args, site, a, held, values, read, l, bound, sent), trivial⟩, ⟨trivial, ⟨trivial, trivial⟩⟩⟩;
                 ran_then(agree_known(live, post), answer_same(),
                     old.body.run_simk(live, blocks, calls, calls2, alike, entry, body, post, sim, fuel, start, start, initial, ConfigAgree::same(live, start)),
                     λ x y h => ran_of_same_then(answer_same(), read_values_agree(live, old.results, x.locals, y.locals, h.left.locals, results), h.left.io,
@@ -62,7 +62,7 @@ fn Known::specialize(self site: Known, args: List<Typed>, old: Routine, fact: Ar
     match sent: fact.sent(old.parameters, args, site) {
         False => None,
         True => {
-            let entry = Known([fact.equation()], None);
+            let entry = Known([fact.equation()], None, [], []);
             let plan = propose(choices, old, entry);
             match accepted: replay_from(entry, choices.rules, old, plan) {
                 None => None,
