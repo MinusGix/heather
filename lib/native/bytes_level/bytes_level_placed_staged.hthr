@@ -1,0 +1,80 @@
+// Check an acyclic placement one routine at a time. The emission
+// certificate pins the code, unconsumed places and next label. Each
+// step pays its own room and starts the next routine at that state.
+import bytes_level;
+import bytes_level_placed;
+import bytes_level_routines;
+import bytes_level_lower;
+import bytes_level_staged;
+import function_ir_lower;
+import function_ir_lower_calls;
+import function_ir_lower_structured;
+import function_ir_compile;
+import x86_64_asm;
+import bool;
+import nat;
+import list;
+import option;
+import logic;
+
+theorem placed_step_as(rooms: Nat → Nat, code: Prog, bound: Nat, r: Routine, rest: List<Routine>,
+    prog: Prog, k: Nat, ps: List<Place>, names: Nat, next_prog: Prog, next_ps: List<Place>, next_names: Nat,
+    emitted: EmitsAs(r.emit(prog, k, bound, ps, names), next_prog, next_ps, next_names),
+    paid: r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms) <= rooms(k),
+    more: PlacedFor(rooms, code, bound, rest, next_prog, k + 1, next_ps, next_names)):
+    PlacedFor(rooms, code, bound, Cons(r, rest), prog, k, ps, names)
+{
+    (match r.emit(prog, k, bound, ps, names) as λ o =>
+        EmitsAs(o, next_prog, next_ps, next_names) →
+        match o as λ _ => Type {
+            None => False,
+            Some(out) => (r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms) <= rooms(k)) ∧
+                PlacedFor(rooms, code, bound, rest, out.prog, k + 1, out.placement, out.names),
+        } {
+        None => λ h => Option::none_ne_some(Emission(next_prog, next_ps, next_names), h, False),
+        Some(out) => λ h => {
+            let same = out.emits_as(next_prog, next_ps, next_names, h);
+            ⟨paid, rewrite(same.left, same.right.left, same.right.right, more)⟩
+        },
+    })(emitted)
+}
+
+// The final file of a routine does not carry across a call. Only
+// the code, placement tail and fresh labels flow to the next one.
+fn EmitsCode(out: Option<Emitted>, code: Prog) → Type {
+    Exists<List<Place>>(λ rest => Exists<Nat>(λ names => out = Some(Emitted(code, File::empty(), rest, names))))
+}
+
+theorem placed_emission(rooms: Nat → Nat, code: Prog, bound: Nat, rs: List<Routine>):
+    (prog: Prog) → (k: Nat) → (ps: List<Place>) → (names: Nat) →
+    PlacedFor(rooms, code, bound, rs, prog, k, ps, names) →
+    EmitsCode(emit_routines(prog, rs, k, bound, ps, names), code)
+{
+    match rs {
+        Nil => λ prog _ ps names same => Exists(ps, Exists(names, rewrite(same, refl))),
+        Cons(r, rest) => λ prog k ps names =>
+            match here: r.emit(prog, k, bound, ps, names) {
+                None => λ never => false_elim(never),
+                Some(out) => λ fit => {
+                    let tail = placed_emission(rooms, code, bound, rest, out.prog, k + 1, out.placement, out.names, fit.right);
+                    let left = tail.witness;
+                    let fresh = tail.proof.witness;
+                    Exists(left, Exists(fresh,
+                        emit_routines_cons_of(prog, r, rest, k, bound, ps, names, out, here,
+                            Some(Emitted(code, File::empty(), left, fresh)), tail.proof.proof)))
+                },
+            },
+    }
+}
+
+// Reuse the checked walk rather than reducing the emission again.
+theorem Program::lower_placed(self p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+    settled: rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) = True,
+    unguarded: any_guard(program_guards(p.routines)) = False):
+    p.lower(ps) = Some(code)
+{
+    let n = p.routines.len();
+    let out = placed_emission(rooms, code, n, p.routines, Start, 0, ps, n, placed.right.right.right);
+    p.lower_of_plain(ps, code, settled, unguarded, p.lower_plain_emitted(ps, code, out.witness, out.proof.witness,
+        placed.left, out.proof.proof, placed.right.right.left))
+}
