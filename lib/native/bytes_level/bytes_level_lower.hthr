@@ -4022,10 +4022,10 @@ fn CallGuards::guards(self g: CallGuards, callee: Nat) → Bool { among(g.at, ca
 
 // Keep the conventional 24-byte budget for up to eight arguments:
 // two stack words and the pushed RIP. Every further argument adds one
-// stack word. The signed-byte cleanup permits at most 15 stacked words.
+// stack word. The callee can copy at most one full frame of arguments.
 // Larger arities fail the source-count check in File::emit_call_more.
-fn call_extra(arguments: List<Typed>) → Nat { (arguments.len() - 8).min(13) }
-theorem call_extra_fits(arguments: List<Typed>): call_extra(arguments) <= 13 { (arguments.len() - 8).min_le_r(13) }
+fn call_extra(arguments: List<Typed>) → Nat { (arguments.len() - 8).min(call_extra_limit()) }
+theorem call_extra_fits(arguments: List<Typed>): call_extra(arguments) <= call_extra_limit() { (arguments.len() - 8).min_le_r(call_extra_limit()) }
 
 fn CallGuards::need_for(self g: CallGuards, callee: Nat, arguments: List<Typed>) → Nat {
     (24 + 8 * call_extra(arguments)) + g.rooms(callee)
@@ -4128,7 +4128,7 @@ theorem Site::ceiling_within<M>(self site: Site<M>, stack: Stack<M>(site.fetch, 
 // is its contract for `call_step_claim`, cited as stated, at the caller's
 // kernel (`ceiling_within`); the count is read back to the caller's
 // ceiling, the answer's world being under it.
-theorem call_now_step<M>(added: Nat, short_ok: added <= 13, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, site: Site<M>,
+theorem call_now_step<M>(added: Nat, capacity: added <= call_extra_limit(), saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, site: Site<M>,
     laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), rooms: Nat → Nat, bound: Nat, answers: RoutineAnswers(),
     floored: Bool, spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesReturn<M>(site, stack, spans, rooms, floored, top, bound, answers, spends),
@@ -4156,7 +4156,7 @@ theorem call_now_step<M>(added: Nat, short_ok: added <= 13, saved: List<Gpr>, sl
         NowWorld()(before, x.io);
     let goal = site.Arrived(prog_len(prog) + 5, λ (t: Running<M, Io>) => stack.CalledBy(saved, spans, mem, d, slots, s0, after, g0, count,
         values(64, call_result(results, spare)), words_of(values, call_also(results)), t.state) ∧ NowWorld()(after, t.io));
-    let stepped = call_step_claim_kept<M, Now, Io>(added, short_ok, saved, slots, eight, slotted, site, laid, stack, top, spans, mem, NowWorld(), kernel, loan,
+    let stepped = call_step_claim_kept<M, Now, Io>(added, capacity, saved, slots, eight, slotted, site, laid, stack, top, spans, mem, NowWorld(), kernel, loan,
         now_in_stable<M>(stack, top, spans, loan), d, s0, fits, under, prog, callee, deep, count, few, words_of(values, typed_ids(arguments)),
         values(64, call_result(results, spare)), words_of(values, call_also(results)), before, after, inner.count(), 0, callee_pre,
         RoutinePostNow<M>(site, stack, spans, a), widened, g0,

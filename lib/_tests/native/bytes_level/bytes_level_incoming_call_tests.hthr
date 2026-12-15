@@ -2,6 +2,8 @@
 // the arity-dependent room check at a recursive call.
 import bytes_level;
 import function_ir;
+import function_ir_lower_calls;
+import x86_64;
 import bytes_level_alloc;
 import bytes_level_placed;
 import bytes_level_sysv;
@@ -41,8 +43,13 @@ theorem nine_forwarded(): forward_program().lower_planned().is_some() = True { r
 theorem forward_value(): halt_returned(wide_run(forward_program(), 256, nine_words())) = Some(29) { refl }
 theorem repeated_value(): wide_run(repeated(9), 56, [42]) = Returned(42, [], 4096) { refl }
 theorem repeated_short(): below_floor(wide_run(repeated(9), 55, [42])) = True { refl }
-theorem largest_cleanup(): wide_run(repeated(21), 248, [42]) = Returned(42, [], 4096) { refl }
-theorem cleanup_overflow(): repeated(22).lower_planned() = None { refl }
+theorem largest_short_cleanup(): wide_run(repeated(21), 248, [42]) = Returned(42, [], 4096) { refl }
+theorem first_long_cleanup(): wide_run(repeated(22), 264, [42]) = Returned(42, [], 4096) { refl }
+theorem first_long_short(): below_floor(wide_run(repeated(22), 263, [42])) = True { refl }
+theorem short_add(): stack_raise(15) = [AddRI8(Rsp, BitVec::ofNat(120))] { refl }
+theorem long_add(): stack_raise(16) = [AddRI32(Rsp, BitVec::ofNat(128))] { refl }
+theorem full_add(): stack_raise(256) = [AddRI32(Rsp, BitVec::ofNat(2048))] { refl }
+theorem past_frame(): (257).leb(call_stack_limit(255)) = False { refl }
 
 fn recursive_needs() → List<Nat> {
     let p = recursive_program();

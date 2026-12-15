@@ -208,7 +208,8 @@ fn sim_rooms_round(routines: &[RoutineLit], frames: &[u64], callees: &[Vec<u64>]
                 // Match Body::stop_room and call_extra. Valid calls pass
                 // exactly the callee's parameter count, including repeats.
                 let arity = routines.get(g as usize).map_or(0, |r| r.arity);
-                prev.get(g as usize).copied().unwrap_or(0) + 24 + 8 * arity.saturating_sub(8).min(13)
+                let extra = arity.min(super::image::MAX_WORDS as u64).saturating_sub(8);
+                prev.get(g as usize).copied().unwrap_or(0) + 24 + 8 * extra
             })
             .max().unwrap_or(0);
         frames[f] + stop
@@ -2289,7 +2290,7 @@ mod tests {
     #[test]
     fn rooms_charge_stack_words_only_for_unguarded_calls() {
         let mut words = Vec::new();
-        for arity in [8, 9, 21] {
+        for arity in [8, 9, 22] {
             words.extend([4 + 2 * arity, arity]);
             for id in 0..arity { words.extend([id, 0]); }
             words.extend([0, 0, 0]); // empty leaf, empty results
@@ -2299,7 +2300,7 @@ mod tests {
         let calls = [vec![1, 2], vec![2], vec![0]];
         let guards = [vec![2], vec![], vec![]];
         assert_eq!(sim_rooms_round(&rs, &frames, &calls, &guards, &frames),
-            [8 + 32 + 16, 16 + 128 + 32, 32 + 24 + 8]);
+            [8 + 32 + 16, 16 + 136 + 32, 32 + 24 + 8]);
     }
 
     #[test]

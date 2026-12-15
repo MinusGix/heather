@@ -293,7 +293,7 @@ fn Body::refusal_in(self b: Body, g: CallGuards, saves, slots: Nat, short: List<
                 Some(moved) => match g.guards(callee) && !g.need_for(callee, arguments).leb(guard_most()) {
                     True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need_for(callee, arguments))
                         ++ ") does not fit a 32-bit compare",
-                    False => moved.file.call_refusal_at(call_stack_limit(13), frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], [])
+                    False => moved.file.call_refusal_at(frame_slots_most(), frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], [])
                         ++ frame_where(moved.file, moved.frame),
                 },
             },
@@ -542,7 +542,7 @@ fn plan_body_refusal(cx: PlanCx, file: File, b: Body, k: Reads()) → String {
             Some(_) => "a call ends a loop's pass, where only a turn (again or leave), a branch of them or an exit may",
             None => {
                 let mask = call_mask(saved_registers(), file, k, answer_registers().take(call_also(results).len()));
-                file.call_refusal_at(call_stack_limit(13), 8, [Spilling(mask)], callee, typed_ids(arguments), cx.bound, [], []) ++ where_shown(file)
+                file.call_refusal_at(frame_slots_most(), 8, [Spilling(mask)], callee, typed_ids(arguments), cx.bound, [], []) ++ where_shown(file)
             },
         },
         Loop(inputs, parameters, inner, outputs) => match cx.turns {
