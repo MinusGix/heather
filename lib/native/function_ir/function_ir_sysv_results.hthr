@@ -1,0 +1,182 @@
+// Direct System V exports of records of full-width integer words.
+// Two words return in RAX and RDX. Larger records have a caller-owned
+// destination in RDI, followed by the ordinary arguments. This is the
+// physical call at the published symbol in an already resident image.
+import bitvec;
+import bool;
+import list;
+import list_window;
+import logic;
+import nat;
+import option;
+import function_ir;
+import function_ir_correct;
+import function_ir_export;
+import function_ir_lower_calls;
+import function_ir_state;
+import function_ir_sysv;
+import x86_64;
+import x86_64_asm;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_kept;
+import x86_64_stack;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+
+record SysvPairReturned<M>(machine: Machine<M>, bytes: List<u8>, origin: u64, s: MachineState<M>, i: Nat,
+    ret, answer, second: u64) {
+    first: SysvWordReturned<M>(machine, bytes, origin, s, i, ret, answer),
+    high: first.state.gprs.rdx = second,
+}
+
+fn SysvPair<M>(machine: Machine<M>, bytes: List<u8>, entry, room: Nat, ws: List<u64>, answer: u64, rest: List<u64>) → Type {
+    (rest.len() = 1) ∧ ((origin: u64) → (s: MachineState<M>) → s.rip = next_rip(origin, entry) →
+        CodeResident(machine.fetch, s.memory, bytes, origin) →
+        (i: Nat) → s.gprs.rsp = machine.stack.at(i) → i + 8 <= machine.stack.size →
+        machine.stack.Passed(ws, i, s) → room <= i →
+        (ret: u64) → read_word(machine.data, s.memory, machine.stack.at(i)) = Some(ret) →
+        SysvPairReturned<M>(machine, bytes, origin, s, i, ret, answer, rest.head_or(0)))
+}
+
+theorem pair_second(rest: List<u64>, g: Gprs):
+    rest.len() = 1 → ArgsIn(rest, answer_registers(), g) → g.rdx = rest.head_or(0)
+{
+    match rest {
+        Nil => λ bad _ => absurd(bad),
+        Cons(_, _) => λ _ held => held.left,
+    }
+}
+
+theorem sysv_pair<M>(code: Prog, machine: Machine<M>, f: Nat, bytes: List<u8>, entry, room: Nat,
+    ws: List<u64>, answer: u64, rest: List<u64>,
+    encoded: assemble(no_fills(), code, []) = bytes, at: asm_labels(code, f + 1) = entry, one: rest.len() = 1,
+    computes: code.ComputesBoth(machine, f, room, ws, answer, rest)):
+    SysvPair<M>(machine, bytes, entry, room, ws, answer, rest)
+{
+    rewrite sym(encoded);
+    rewrite sym(at);
+    ⟨one, λ origin s here resident i rsp fits passed enough ret saved => {
+        let run = computes(origin, [], s, here, resident, i, rsp, fits, ⟨passed, enough⟩, ret, saved);
+        let t = run.witness;
+        let post = run.proof.right.right.right;
+        let primary = post.right.left;
+        let wrote = primary.right.right;
+        let low: SysvWordReturned<M>(machine, assemble(no_fills(), code, []), origin, s, i, ret, answer) =
+            SysvWordReturned(t, run.proof.left, run.proof.right.left, run.proof.right.right.left, post.left, primary.left,
+                primary.right.left, wrote, machine.stack.wrote_unchanged(i, { omega }, s.memory, t.memory, wrote));
+        SysvPairReturned(low, pair_second(rest, t.gprs, one, post.right.right))
+    }⟩
+}
+
+// The byte layout is independent of the previous contents of the
+// destination. Each word contributes its eight bytes, low byte first.
+fn sysv_result_bytes(words: List<u64>) → List<u8> {
+    match words { Nil => [], Cons(x, rest) => eight_bytes(x) ++ sysv_result_bytes(rest) }
+}
+
+theorem result_prefix(xs: List<u8>, at: Nat, w: u64, enough: 8 + at <= xs.len()):
+    xs.put_window(at, eight_bytes(w)).take(at + 8) = xs.take(at) ++ eight_bytes(w)
+{
+    let first = xs.take(at);
+    let piece = eight_bytes(w);
+    let rest = xs.drop(piece.len() + at);
+    let size: ((first ++ piece).len() = at + 8) = rewrite(first.len_append(piece), xs.len_take(at, { omega }), refl);
+    let regroup = cong_fn<List<u8>, List<u8>>(λ ys => ys.take(at + 8), sym(first.append_assoc(piece, rest)));
+    trans(regroup, rewrite(sym(size), (first ++ piece).take_append_len(rest)))
+}
+
+// put_words uses a 64-bit byte offset. The canonical address bound
+// proves that the offset cannot wrap anywhere in the structure.
+theorem put_words_bytes(words: List<u64>):
+    (buffers: Buffers()) → (at: Nat) → buffer_bytes(buffers, 0).len() = at + 8 * words.len() →
+    buffer_bytes(buffers, 0).len() <= Nat::pow(2, 64) →
+    buffer_bytes(put_words(buffers, at, words), 0) = buffer_bytes(buffers, 0).take(at) ++ sysv_result_bytes(words)
+{
+    match words {
+        Nil => λ buffers at size _ => {
+            let xs = buffer_bytes(buffers, 0);
+            rewrite(xs.take_all(at, omega(size)), sym(xs.append_nil()))
+        },
+        Cons(w, rest) => λ buffers at size limit => {
+            let xs = buffer_bytes(buffers, 0);
+            let enough: (8 + at <= xs.len()) = omega(size);
+            let n = BitVec::ofNat(at, n := 64).toNat();
+            let index: (n = at) = BitVec::toNat_ofNat(64, at, { omega });
+            let next = store_word(buffers, 0, n, 8, w);
+            let ys = buffer_bytes(next, 0);
+            have written: (ys = xs.put_window(at, eight_bytes(w))) = {
+                rewrite index;
+                trans(buffer_bytes_store_word_eight(buffers, 0, at, w, enough, 0),
+                    buffer_bytes_spanned(buffers, 0, at, eight_bytes(w), { omega }))
+            };
+            let length: (ys.len() = xs.len()) = rewrite(written, xs.len_put_window(at, eight_bytes(w), enough));
+            let filled = put_words_bytes(rest, next, at + 8, omega(size, length), omega(limit, length));
+            let prefix: (ys.take(at + 8) = xs.take(at) ++ eight_bytes(w)) = rewrite(written, result_prefix(xs, at, w, enough));
+            trans(filled, rewrite(prefix, xs.take(at).append_assoc(eight_bytes(w), sysv_result_bytes(rest))))
+        },
+    }
+}
+
+fn indirect_top(i: Nat, args: List<u64>) → Nat { i + 8 + 8 * stack_count(1 + args.len()) }
+
+record SysvIndirectReturned<M>(machine: Machine<M>, bytes: List<u8>, origin: u64, s: MachineState<M>, i, top: Nat,
+    ret, dst: u64, before: List<u8>, words: List<u64>) {
+    state: MachineState<M>,
+    steps: MachineSteps(machine.fetch, machine.data, machine.stack.writes, s, state),
+    pc: state.rip = ret,
+    resident: CodeResident(machine.fetch, state.memory, bytes, origin),
+    rsp: state.gprs.rsp = machine.stack.at(i + 8),
+    pointer: state.gprs.rax = dst,
+    kept: Kept(callee_kept(), s.gprs, state.gprs),
+    wrote: machine.stack.WroteIn(i, sret_lending([], dst, before).spans(), s.memory, state.memory),
+    caller: machine.stack.UnchangedTo(i, top, s.memory, state.memory),
+    result: Readable(machine.data, state.memory, dst, sysv_result_bytes(words)),
+}
+
+// The caller lends exactly the result structure, separated from the
+// entire protected stack area, including the argument homes. The initial
+// bytes are arbitrary. The lending's internal counts do not affect
+// either the physical spans or their contents.
+fn SysvIndirect<M>(machine: Machine<M>, bytes: List<u8>, entry, room: Nat, args, words: List<u64>) → Type {
+    (3 <= words.len()) ∧ ((top: Nat) → (dst: u64) → (before: List<u8>) →
+        Loan<M>(machine.fetch, machine.data, machine.stack, top, sret_lending([], dst, before).spans()) →
+        before.len() = 8 * words.len() →
+        (origin: u64) → (s: MachineState<M>) → s.rip = next_rip(origin, entry) →
+        CodeResident(machine.fetch, s.memory, bytes, origin) →
+        (i: Nat) → s.gprs.rsp = machine.stack.at(i) → indirect_top(i, args) <= top →
+        machine.stack.Passed(Cons(dst, args), i, s) → room <= i →
+        machine.stack.InMemory(sret_lending([], dst, before), [before], s.memory) →
+        (ret: u64) → read_word(machine.data, s.memory, machine.stack.at(i)) = Some(ret) →
+        SysvIndirectReturned<M>(machine, bytes, origin, s, i, top, ret, dst, before, words))
+}
+
+theorem sysv_indirect<M>(code: Prog, machine: Machine<M>, f: Nat, bytes: List<u8>, entry, room: Nat,
+    counts: List<Nat>, args, words: List<u64>,
+    encoded: assemble(no_fills(), code, []) = bytes, at: asm_labels(code, f + 1) = entry, large: 3 <= words.len(),
+    computes: code.ComputesSret(machine, f, room, counts, args, words)):
+    SysvIndirect<M>(machine, bytes, entry, room, args, words)
+{
+    rewrite sym(encoded);
+    rewrite sym(at);
+    ⟨large, λ top dst before loan size origin s here resident i rsp fits passed enough inputs ret saved => {
+        let above = Nat::le_of_add_le(i + 8, 8 * stack_count(1 + args.len()), top, fits);
+        let run = computes(origin, [], top, dst, before, loan, size, s, here, resident, i, rsp, omega(above, loan.room),
+            ⟨⟨passed, enough⟩, ⟨above, inputs⟩⟩, ret, saved);
+        let t = run.witness;
+        let post = run.proof.right.right.right;
+        let answer = post.right.left;
+        let wrote = answer.right.right.left;
+        let low: (dst.toNat() + before.len() <= Nat::pow(2, 47)) = loan.canonical(0);
+        let within: (before.len() <= Nat::pow(2, 64)) = omega(low, pow2_47_add8_le_pow2_64());
+        have layout: (buffer_bytes(put_words([before], 0, words), 0) = sysv_result_bytes(words)) = {
+            let exact: (before.len() = 0 + 8 * words.len()) = omega(size);
+            let bytes = put_words_bytes(words, [before], 0, exact, within);
+            let prefix: (buffer_bytes([before], 0).take(0) = []) = before.take_zero();
+            rewrite(prefix, in := bytes)
+        };
+        let written = answer.right.right.right(0).right;
+        SysvIndirectReturned(t, run.proof.left, run.proof.right.left, run.proof.right.right.left, post.left, answer.left, answer.right.left,
+            wrote, loan.unchanged(i, s.memory, t.memory, wrote), rewrite(sym(layout), written))
+    }⟩
+}
