@@ -337,3 +337,42 @@ fn poly_opt_first_nz64_packed_repr_executes() {
     assert_eq!(owned::poly_opt_first_nz64(&[7, 0, 42], fb), Some(7));
     assert_eq!(owned::poly_opt_first_nz64(&[0, u64::MAX, 1], None), Some(u64::MAX));
 }
+
+#[test]
+fn ring_buf_soa_u64_and_i64_execute() {
+    // u64 SoA-flattened RingBuf<u64> wrapping around head = 3, cap = 4.
+    let (mut head, mut len, mut cap) = (3u64, 0u64, 4u64);
+    let mut buf = [0u64; 4];
+    assert_eq!(owned::ring_buf_push_u64(&mut head, &mut len, &mut cap, &mut buf, 10), 1);
+    assert_eq!(owned::ring_buf_push_u64(&mut head, &mut len, &mut cap, &mut buf, 20), 1);
+    assert_eq!(owned::ring_buf_push_u64(&mut head, &mut len, &mut cap, &mut buf, 30), 1);
+    assert_eq!(owned::ring_buf_push_u64(&mut head, &mut len, &mut cap, &mut buf, 40), 1);
+    assert_eq!((head, len, cap), (3, 4, 4));
+    assert_eq!(buf, [20, 30, 40, 10]);
+    // Full ring refuses push.
+    assert_eq!(owned::ring_buf_push_u64(&mut head, &mut len, &mut cap, &mut buf, 50), 0);
+    // Indexed logical reads + OOB fallback.
+    assert_eq!(owned::ring_buf_get_u64(head, len, cap, &buf, 0, 999), 10);
+    assert_eq!(owned::ring_buf_get_u64(head, len, cap, &buf, 1, 999), 20);
+    assert_eq!(owned::ring_buf_get_u64(head, len, cap, &buf, 2, 999), 30);
+    assert_eq!(owned::ring_buf_get_u64(head, len, cap, &buf, 3, 999), 40);
+    assert_eq!(owned::ring_buf_get_u64(head, len, cap, &buf, 4, 999), 999);
+
+    // i64 SoA-flattened RingBuf<SInt(64)> with negative/boundary values.
+    let (mut hi, mut li, mut ci) = (2u64, 0u64, 4u64);
+    let mut bufi = [0i64; 4];
+    assert_eq!(owned::ring_buf_push_i64(&mut hi, &mut li, &mut ci, &mut bufi, -100), 1);
+    assert_eq!(owned::ring_buf_push_i64(&mut hi, &mut li, &mut ci, &mut bufi, i64::MIN), 1);
+    assert_eq!(owned::ring_buf_push_i64(&mut hi, &mut li, &mut ci, &mut bufi, 77), 1);
+    assert_eq!((hi, li, ci), (2, 3, 4));
+    assert_eq!(bufi, [77, 0, -100, i64::MIN]);
+    assert_eq!(owned::ring_buf_get_i64(hi, li, ci, &bufi, 0, -1), -100);
+    assert_eq!(owned::ring_buf_get_i64(hi, li, ci, &bufi, 1, -1), i64::MIN);
+    assert_eq!(owned::ring_buf_get_i64(hi, li, ci, &bufi, 2, -1), 77);
+    assert_eq!(owned::ring_buf_get_i64(hi, li, ci, &bufi, 3, -1), -1);
+
+    // Non-power-of-two capacity rejected safely.
+    let (mut bh, mut bl, mut bc) = (0u64, 0u64, 3u64);
+    assert_eq!(owned::ring_buf_push_i64(&mut bh, &mut bl, &mut bc, &mut bufi, -5), 0);
+    assert_eq!(owned::ring_buf_get_i64(bh, bl, bc, &bufi, 0, -42), -42);
+}

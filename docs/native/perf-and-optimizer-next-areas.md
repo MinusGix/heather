@@ -76,7 +76,7 @@ missing proofs cost the most cycles inside hot loops.
   loops, and propagate `g < ng` + `slot < 8 * ng` to discharge inner `kv`
   indexing checks.
 - **Auto-mining `--explain-optimizer=json` into `heather obj superopt`:** Build
-  a small driver (`heather obj mine-rules` or a flag on `superopt`) that reads
+  a small driver (a proposed `mine-rules` subcommand or a flag on `superopt`) that reads
   `blocked_opportunities` from `heather.perf.explain.v1` JSON, normalizes each
   hot expression / failed rule leaf, runs `heather obj superopt --abduce --verify`
   under a budget, and prints ready-to-paste zero-axiom `rule theorem` candidates

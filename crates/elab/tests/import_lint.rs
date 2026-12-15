@@ -62,6 +62,32 @@ fn check_and_explain(
 }
 
 #[test]
+fn import_used_before_a_forward_demand_survives_later_items() {
+    let src = "import dep;\nimport spare;\n\
+               fn first() -> Nat { value() }\n\
+               fn middle() -> Nat { later() }\n\
+               fn later() -> Nat { 1 }\n\
+               fn last() -> Nat { 2 }\n";
+    for recover in [false, true] {
+        let mut e = build_world(&[
+            ("dep", "fn value() -> Nat { 7 }"),
+            ("spare", "fn unused() -> Nat { 8 }"),
+        ]);
+        if recover {
+            assert!(e.check_module_source("client", src).is_empty());
+        } else {
+            e.elab_module_source("client", src).unwrap();
+        }
+        let exp = e.last_import_explanation("client", src);
+        assert!(exp.imports[0].required, "{exp:?}");
+        assert!(!exp.imports[1].required, "{exp:?}");
+        let warnings = unused_import_warnings(&mut e);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(apply_fixes(src, &warnings), src.replace("import spare;\n", ""));
+    }
+}
+
+#[test]
 fn completely_unused_import_is_flagged_with_working_fix_and_explain() {
     let deps = [
         ("live", "fn answer() -> Nat { 42 }\n"),

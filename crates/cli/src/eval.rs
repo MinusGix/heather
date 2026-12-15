@@ -146,23 +146,8 @@ fn eval_in(
     }
     let [source, term] = positional[..] else { return Err(USAGE.into()) };
     let source = resolve_in(cwd, Path::new(source));
-    let loaded_acyclic = match daemon {
-        Some(d) => {
-            let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&source, &search, IMPORTS, Some(&mut scan))
-        }
-        None => loader::load_extra_then_cached(&source, &search, IMPORTS, None),
-    };
-    let (sources, source_hashes, base_len, cyclic_graph) = match loaded_acyclic {
-        Ok((s, h, b)) => (s, h, b, None),
-        Err(e) if e.code() == "load/import-cycle" => {
-            let (cg, h) = loader::load_extra_then_cyclic(&source, &search, IMPORTS)
-                .map_err(|e2| e2.msg)?;
-            let s = cg.graph.modules.clone();
-            (s, h, 0, Some(cg))
-        }
-        Err(e) => return Err(e.msg),
-    };
+    let (sources, source_hashes, base_len, cyclic_graph) =
+        crate::native::load_with_support(daemon, &source, &search, IMPORTS)?;
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 

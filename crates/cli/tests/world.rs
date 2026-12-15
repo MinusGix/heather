@@ -19,12 +19,14 @@ fn library(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     root
 }
 
-/// `heather check --cache-dir <root>/images <args>` from `root`, which must
-/// pass; its stdout.
+/// Exercise whole-module image reuse. Asking for upstream warnings forces
+/// all declarations to be loaded, including those outside the demand cone.
+/// The default demand path is tested in `unified_demand_cache.rs`.
 fn check(root: &Path, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_heather"))
         .current_dir(root)
         .arg("check")
+        .arg("--all-warnings")
         .arg("--cache-dir")
         .arg(root.join("images"))
         .args(args)
@@ -140,6 +142,7 @@ fn a_build_worker_writes_the_images_a_check_of_each_module_writes() {
         let out = Command::new(env!("CARGO_BIN_EXE_heather"))
             .current_dir(&root)
             .arg("check")
+            .arg("--all-warnings")
             .arg("--cache-dir")
             .arg(root.join(store))
             .args(args)

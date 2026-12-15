@@ -75,6 +75,14 @@ COLUMNS = {
     # (docs/infrastructure/instrumentation-design.md, "Elaborator state"): the column that
     # moves when a clone or checkpoint makes every declaration copy a
     # module-sized layer. `*.cow-sites.txt` beside the TSV names the sites.
+    "decl load ms": (["decl_load_ns"], 1e6),
+    "decl validate ms": (["decl_validate_ns"], 1e6),
+    "decl relocate ms": (["decl_relocate_ns"], 1e6),
+    "decl restore ms": (["decl_restore_ns"], 1e6),
+    "decl store ms": (["decl_store_ns"], 1e6),
+    "bundles decoded": (["decl_bundles_decoded"], 1),
+    "records decoded": (["decl_records_decoded"], 1),
+    "decl lookups": (["decl_lookups"], 1),
     "cow ms":    (["cow_ns"], 1e6),
     "copies":    (["cow_copies"], 1),
     "projection subst ms": (["projection_subst_ns"], 1e6),

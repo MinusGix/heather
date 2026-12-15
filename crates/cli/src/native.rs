@@ -391,6 +391,33 @@ pub(crate) fn load_prefix_and_modules(
     Ok((elab, session))
 }
 
+/// Load support modules before a command's source. Only a DAG has a
+/// reusable prefix. A cycle needs the whole graph for SCC elaboration.
+pub(crate) fn load_with_support(
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    source: &Path,
+    search: &[PathBuf],
+    imports: &[&str],
+) -> Result<(Vec<loader::Module>, Vec<[u8; 32]>, usize, Option<loader::CyclicGraph>), String> {
+    let loaded_acyclic = match daemon {
+        Some(d) => {
+            let mut scan = d.scan_cache.lock().unwrap();
+            loader::load_extra_then_cached(source, search, imports, Some(&mut scan))
+        }
+        None => loader::load_extra_then_cached(source, search, imports, None),
+    };
+    match loaded_acyclic {
+        Ok((s, h, b)) => Ok((s, h, b, None)),
+        Err(e) if e.code() == "load/import-cycle" => {
+            let (cg, h) = loader::load_extra_then_cyclic(source, search, imports)
+                .map_err(|e2| e2.msg)?;
+            let s = cg.graph.modules.clone();
+            Ok((s, h, 0, Some(cg)))
+        }
+        Err(e) => Err(e.msg),
+    }
+}
+
 /// Load a cyclic closure (containing e.g. `ordered_field <-> linarith`) into an
 /// `Elaborator`, replaying the maximal acyclic prefix via `SemanticSession` and
 /// elaborating/replaying the remaining SCCs via `DeclRecordCache`.
@@ -415,6 +442,18 @@ pub(crate) fn load_cyclic_modules(
     elab.set_kernel_workers(width);
     elab.set_gate(Arc::clone(&gate));
 
+    check_cyclic_modules(elab, daemon, cache_dir, freshness, cyclic, stdlib_dir, err)
+}
+
+fn check_cyclic_modules(
+    mut elab: Elaborator,
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    cache_dir: Option<&Path>,
+    freshness: ImageFreshness,
+    cyclic: &loader::CyclicGraph,
+    stdlib_dir: Option<&Path>,
+    err: &mut dyn std::io::Write,
+) -> Result<Elaborator, String> {
     let n_mods = cyclic.graph.modules.len();
     let lint_profiles: Vec<LintProfile> = cyclic
         .graph

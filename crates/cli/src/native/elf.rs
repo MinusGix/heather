@@ -116,6 +116,8 @@ struct LazyWorld<'a> {
     to_load: &'a [(loader::Module, LintProfile, bool)],
     keys: &'a [(String, [u8; 32])],
     base_len: usize,
+    cyclic: Option<&'a loader::CyclicGraph>,
+    stdlib_dir: Option<&'a Path>,
     vouched_only: bool,
 }
 
@@ -128,18 +130,18 @@ impl<'a> LazyWorld<'a> {
             if self.vouched_only {
                 return Err(super::FAST_LANE_MISS.into());
             }
-            let (elab, _session) = load_prefix_and_modules(
-                self.daemon,
-                self.cache,
-                self.cache_scope,
-                self.freshness,
-                self.kernel_workers,
-                Arc::clone(&self.gate),
-                self.to_load,
-                self.keys,
-                self.base_len,
-                err,
-            )?;
+            let elab = if let Some(graph) = self.cyclic {
+                super::load_cyclic_modules(
+                    self.daemon, self.cache, self.freshness, self.kernel_workers,
+                    Arc::clone(&self.gate), graph, self.stdlib_dir, err,
+                )?
+            } else {
+                load_prefix_and_modules(
+                    self.daemon, self.cache, self.cache_scope, self.freshness,
+                    self.kernel_workers, Arc::clone(&self.gate), self.to_load,
+                    self.keys, self.base_len, err,
+                )?.0
+            };
             self.loaded = Some(elab);
         }
         Ok(self.loaded.as_mut().unwrap())
@@ -148,6 +150,42 @@ impl<'a> LazyWorld<'a> {
     fn fork(&mut self, err: &mut dyn std::io::Write) -> Result<Elaborator, String> {
         Ok(self.ensure(err)?.fork())
     }
+}
+
+#[test]
+fn a_cycle_in_elf_support_loads_lazily_and_checks_the_source() {
+    let dir = std::env::temp_dir().join(format!("heather-elf-support-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("program.hthr");
+    std::fs::write(&source, "import helper;\nfn result() → Nat { one() }\n").unwrap();
+    std::fs::write(dir.join("helper.hthr"), "fn one() → Nat { 1 }\n").unwrap();
+    let load = || super::load_with_support(None, &source, std::slice::from_ref(&dir), &["helper"]).unwrap();
+    let (_, _, prefix, graph) = load();
+    assert_eq!(prefix, 1);
+    assert!(graph.is_none());
+
+    std::fs::write(dir.join("helper.hthr"), "import peer;\nfn one() → Nat { next(0) }\n").unwrap();
+    std::fs::write(dir.join("peer.hthr"), "import helper;\nfn next(n: Nat) → Nat { Succ(n) }\n").unwrap();
+    let (modules, hashes, base_len, cyclic) = load();
+    assert_eq!(base_len, 0);
+    assert_eq!(modules.len(), 3);
+    assert_eq!(hashes.len(), modules.len());
+    assert!(cyclic.as_ref().unwrap().has_cycles());
+    let mut world = LazyWorld {
+        loaded: None, daemon: None, cache: None, cache_scope: &None,
+        freshness: ImageFreshness::Exact, kernel_workers: Some(1),
+        gate: Arc::new(heather_cache::Cache::in_process()),
+        to_load: &[], keys: &[], base_len, cyclic: cyclic.as_ref(),
+        stdlib_dir: None, vouched_only: true,
+    };
+    let mut err = Vec::new();
+    assert_eq!(world.ensure(&mut err).err().unwrap(), super::FAST_LANE_MISS);
+    assert!(world.loaded.is_none());
+    world.vouched_only = false;
+    world.fork(&mut err).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&err)))
+        .elab_module_source("probe", "import program;\ntheorem valid(): result() = 1 { refl }\n").unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 struct LazyElfFork<'a, 'b> {
@@ -293,13 +331,8 @@ pub(super) fn write_in(
     // own closure (`docs/infrastructure/module-dag-design.md`), so the closure is all this
     // loads and its images are the ones every other process wrote.
     let _ = &world;
-    let (sources, source_hashes, base_len) = match daemon {
-        Some(d) => {
-            let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&source, &search, IMPORTS, Some(&mut scan)).map_err(|e| e.msg)?
-        }
-        None => loader::load_extra_then_cached(&source, &search, IMPORTS, None).map_err(|e| e.msg)?,
-    };
+    let (sources, source_hashes, base_len, cyclic_graph) =
+        crate::native::load_with_support(daemon, &source, &search, IMPORTS)?;
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
     let root = heather_elab::surface_module_name(
         &sources.iter().find(|m| m.path == canonical).ok_or("the source is not in its own closure")?.name,
@@ -350,13 +383,18 @@ pub(super) fn write_in(
         if elab.kernel_workers() == 1 { elab.enable_value_metrics(); }
         let run_scope = Some(heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
         elab.set_gate(Arc::clone(&gate));
-        let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
-        let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
-        session.expect_modules(&mod_refs);
-        for (module, profile, _) in &to_load {
-            check_file_to(&mut elab, &mut session, module, *profile, err)?;
+        if let Some(graph) = &cyclic_graph {
+            elab = super::check_cyclic_modules(
+                elab, daemon, cache.as_deref(), freshness, graph, stdlib_dir.as_deref(), err,
+            )?;
+        } else {
+            let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
+            let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
+            session.expect_modules(&mod_refs);
+            for (module, profile, _) in &to_load {
+                check_file_to(&mut elab, &mut session, module, *profile, err)?;
+            }
         }
-        drop(session);
         (Some(elab), run_scope)
     } else {
         (None, None)
@@ -372,6 +410,8 @@ pub(super) fn write_in(
         to_load: &to_load,
         keys: &keys,
         base_len,
+        cyclic: cyclic_graph.as_ref(),
+        stdlib_dir: stdlib_dir.as_deref(),
         vouched_only,
     };
 

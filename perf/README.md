@@ -34,6 +34,116 @@ Rules, so the diary keeps meaning something:
   before burn B2 have `reused_callee.hthr` through `build-x86` in that place,
   the per-function certificate; the two rows are different workloads.
 
+## Small module edits
+
+```sh
+scripts/bench-modules --check --samples 1 --phases
+scripts/bench-modules --check --json > target/module-samples.jsonl
+scripts/bench-modules --check --history --size 256 --samples 1
+scripts/bench-modules --instructions --size 1024 --samples 3
+```
+
+The first command is a quick regression check. The second records three
+samples per case by default. Use `--binary PATH` to skip the release build.
+Each sample runs the CLI at width one without a daemon in a temporary
+directory with its own cache. No library warmup is needed. The harness
+collects the final timings table on stderr using `--timings -`. This avoids
+updating a crash-recovery file at each scope boundary. Remeasure older
+binaries with the same harness before comparing times, especially on
+`cold`, `grow` and `fanout`.
+
+On Linux, `--instructions` runs each check under `perf stat` and requires
+permission to count user-space instructions. The count covers the whole
+process, including startup and formatting the final table. The time column
+covers the CLI run scope. The report gives median millions of instructions
+and the JSON includes raw counts in `instructions` and `samples_instructions`.
+These samples vary slightly and stay outside the deterministic work gate.
+
+The direct import and two-file cycle each run at sizes 8, 64 and 256.
+Use `--size N` to run a single size of at least two.
+The size sets both the number of unused upstream functions and the final
+number of client theorems. Read each group in order.
+
+| Stage | Work to watch |
+| --- | --- |
+| `cold` | Build the upstream graph from scratch. |
+| `first` | Check one theorem. Kernel work should stay constant as unused functions grow. |
+| `grow` | Add the remaining theorems. Replay the first and its dependencies. |
+| `edit` | Change the middle theorem without moving later spans. Only that theorem should elaborate and face the kernel. |
+| `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
+| `sparse` | Check a new theorem using only the helper, with the verified client also imported. |
+| `shift` | Edit the first theorem, moving every following span. This reads the result of the middle edit. |
+| `insert` | Prepend a new theorem. Only that theorem should need checking. |
+| `undo-insert` | Restore the shifted version from its exact snapshot. |
+| `branch` | Edit one theorem after undo. Watch bytes published while the live store still has the extra theorem. |
+| `redo-insert` | Recover the version with the extra theorem after branching. |
+| `history-N` | With `--history`, edit a different theorem on the branch each time through the compaction threshold. |
+| `undo-history` | With `--history`, restore the original branch after compaction. |
+| `redo-history` | With `--history`, restore the first edit from that branch after compaction. |
+| `seed` | Give all client theorems a shared local function calling the upstream helper. |
+| `fanout` | Replace that function with its equivalent direct implementation. Every caller must elaborate again. |
+| `undo` | Restore the middle edit after the live module store has been replaced. |
+| `base` | Restore the original grown client. |
+| `redo` | Restore the later, length-changing edit. |
+
+`decoded` counts declarations deserialized from bundles, including
+repeated decodes during publication. Compare it with `replayed` to spot work
+spent on unused imports. The JSON also reports bundle and lookup counts.
+`--phases` shows median milliseconds for loading, validating dependencies,
+relocating records, restoring elaborator state and storing bundles. Each
+phase is summarized separately, so the medians needn't add up to run time.
+
+On `sparse`, the direct case decodes just the helper record. The cycle
+decodes two records regardless of size, one per partner. On `edit` the
+changed theorem misses in the index, so its old body is never decoded. On
+`exact` the whole verified bundle replays, including all client theorems.
+On `fanout`, the loader still reads and verifies the payloads. The
+dependency slots reject them before any theorem terms are decoded.
+
+At sizes of 16 and above, the two single-item edits in these graphs
+publish compact exact snapshots. They share the full `grow` bundle.
+The `exact`, `undo` and `redo` stages count every record decoded from
+that base plus the inline upstream and changed records. Compare their
+load time with `base` to see the cost of reading the additional records.
+All four hits must avoid fresh elaboration, kernel checks and publication.
+
+The `module_bytes` JSON field measures the per-module stores on disk,
+including patches. The `total scc` column tracks all retained declaration
+bundles outside the module stores in KiB (`bundle_bytes` in JSON).
+Use `--history` to see how this grows across ⌊N/4⌋ + 1 distinct edits,
+including the full rewrite when the cumulative patch gets too large.
+The `mod KiB` and `scc KiB` columns report bytes
+published during this stage to per-module stores and to other declaration
+bundles respectively (`module_written` and `bundle_written` in JSON).
+The harness compares file identities and sizes across atomic replacements
+outside the timed check. This measures logical file sizes. Filesystem
+write amplification, verdicts and clean stamps are excluded.
+
+For a before/after comparison, use the same synthetic graphs through
+`scripts/perf ab`. Each interleaved pair runs the complete edit
+sequence with separate caches. The report shows how many records were
+decoded, the per-module storage footprint, and the load, store and total
+time distributions. Treat overlapping times as inconclusive. The replay
+file preserves every sample, including the other cache phases.
+Both `--instructions` and `--history` work in modules mode.
+
+```sh
+scripts/perf ab --mode modules --base REV --only cycle --samples 5
+scripts/perf ab --mode modules --before PATH1 --after PATH2 --module-size 1024 --instructions
+scripts/perf ab --replay
+```
+
+`--check` verifies fresh item rows, kernel checks, replayed declarations,
+module hits, conversion queries, decoded bundles and decoded records at
+each stage. It also bounds module and exact bundle publication on the
+two single-item edits and the first two history edits. Every exact hit must publish zero bytes.
+A count change exits nonzero, including an
+improvement that calls for updating the expectation. Item and conversion
+query counts exclude the prelude. The median and range cover the full
+`--timings` run row, including the prelude and cache I/O. They are diagnostic
+only. For example, rising edit time with a flat kernel count points to work
+outside fresh kernel checks, such as decoding and relocating records.
+
 ## One slow thing at a time: `scripts/bench-probes`
 
 `perf/bench/` holds the probe suite (`docs/infrastructure/cloud-benchmarks.md` §3): cases

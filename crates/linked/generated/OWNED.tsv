@@ -71,3 +71,7 @@ lib/native/data/poly_containers_native.hthr	poly_slot_add_i64
 lib/native/data/poly_containers_native.hthr	poly_ring_push_u64
 lib/native/data/poly_containers_native.hthr	poly_ring_push_i64
 lib/native/data/poly_containers_native.hthr	poly_opt_first_nz64
+lib/native/data/poly_containers_native.hthr	ring_buf_get_u64
+lib/native/data/poly_containers_native.hthr	ring_buf_get_i64
+lib/native/data/poly_containers_native.hthr	ring_buf_push_u64
+lib/native/data/poly_containers_native.hthr	ring_buf_push_i64

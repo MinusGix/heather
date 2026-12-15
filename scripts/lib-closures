@@ -17,8 +17,8 @@ is the closure of the roots, minus the closure of the roots after `minus`
 (the prefix a layered list stands on), in the loader's order: dependencies
 first, each module's imports in the order it writes them, the common
 prelude's ahead of them where the loader adds it. The entries between
-`&[` and `];` are this script's to write. With the word `as-loaded` in the
-marker the list holds the common prelude itself too, and each entry is
+`&[` and `];` are this script's to write. Both forms include the common
+prelude wherever the loader does. With `as-loaded` each entry is
 `("name", "lib/…/name.hthr")` (no `include_str!`): a manifest loaded from disk
 at run time and checked as the loader checks the files, so its images are the
 library gate's without tying `lib/` edits to Rust recompilation.
@@ -30,9 +30,7 @@ library gate's without tying `lib/` edits to Rust recompilation.
 
 Imports are read with a line pattern, not the parser; `cargo test -p
 heather-cli --test lib_closures` checks every marked list against the CLI's
-own loader, so the two cannot drift apart silently. The common prelude
-itself is never listed: a list is checked module by module, each with its
-explicit imports. Stdlib only, like `scripts/lib-paths`.
+own loader, so the two cannot drift apart silently. Stdlib only, like `scripts/lib-paths`.
 
 It also runs the whole-library gate's orphan lint
 (`every_library_module_is_reached`, `crates/cli/tests/library.rs`) with the
@@ -57,7 +55,7 @@ MARK = re.compile(r"^\s*// lib-closure:\s*(.*?)\s*$")
 # statement starts a line or follows another's `;`.
 MOD_PATH = r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*"
 IMPORT = re.compile(
-    rf"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+({MOD_PATH})(?:\s*::\s*\{{[^}}]*\}})?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\s+for\s+tactics)?\s*;|export\s+({MOD_PATH})\s*::\s*\{{)",
+    rf"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+({MOD_PATH})(?:\s*::\s*\{{[^}}]*\}})?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\s+for\s+tactics)?\s*;|export\s+({MOD_PATH})\s*::\s*\{{[^}}]*\}}\s*;)",
     re.M,
 )
 # A `::`-chained qualified path starting with a lowercase segment, not preceded
@@ -69,8 +67,8 @@ IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The elaborator's own prelude is never a file.
 PRELUDE = "prelude"
 # The common prelude: the loader makes it the first import of every module
-# outside its own closure, so its imports come first in every closure. It is
-# never listed (a list's modules are checked with their explicit imports).
+# outside its own closure, so its imports come first in every closure. It
+# supplies qualified dependencies such as the omega certificate library.
 COMMON = "common"
 # A marker word: the list as the loader loads it (`parse_spec`).
 AS_LOADED = "as-loaded"
@@ -215,7 +213,9 @@ class Library:
                     bound_quals.add(alias or c.rsplit("/", 1)[-1])
                 else:
                     bound_quals.add(c.rsplit("/", 1)[-1])
-            for full in PATH.findall(clean):
+            # An import names a module all the way to the last segment.
+            # Treating it as an expression would also load its parent.
+            for full in PATH.findall(IMPORT.sub("", clean)):
                 segs = full.split("::")
                 # Longest lowercase prefix strictly before the final segment.
                 prefix = []
@@ -253,10 +253,9 @@ class Library:
             im = [COMMON] + im
         return im
 
-    def closure(self, roots, minus=(), common=False):
-        """The loader's order, less the closure of `minus` and (unless
-        `common`) the common prelude."""
-        skip = set(self.walk(minus, self.imports)) | (set() if common else {COMMON})
+    def closure(self, roots, minus=()):
+        """The loader's order, less the closure of `minus`."""
+        skip = set(self.walk(minus, self.imports))
         return [n for n in self.walk(roots, self.imports) if n not in skip]
 
     def walk(self, roots, imports):
@@ -387,9 +386,7 @@ def orphans(lib):
 
 
 def parse_spec(words):
-    """Roots and `minus` roots. The word `as-loaded` (taken out first) is
-    whether the list is the closure as the loader loads it, the common
-    prelude included, each entry with its path from the repo root."""
+    """Roots and `minus` roots. Only the entry format depends on `as-loaded`."""
     words = [canon_mod(w) for w in words if w != AS_LOADED]
     if "minus" in words:
         i = words.index("minus")
@@ -426,7 +423,7 @@ def entries(lib, file, spec, indent):
     roots, minus = parse_spec(spec)
     loaded = AS_LOADED in spec
     out = []
-    for name in lib.closure(roots, minus, common=loaded):
+    for name in lib.closure(roots, minus):
         rel = os.path.relpath(lib.path(name), file.parent)
         if loaded:
             at = lib.path(name).relative_to(ROOT)

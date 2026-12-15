@@ -6,6 +6,11 @@
 //       * `PolyCursor<N>` (`PolyRingCursor = PolyCursor<u64>`) + `&mut List<T>`:
 //           - `poly_ring_push_u64` (`&mut {u64, u64, u64}`, `&mut [u64]`, `u64` -> `u64`)
 //           - `poly_ring_push_i64` (`&mut {u64, u64, u64}`, `&mut [i64]`, `i64` -> `u64`)
+//       * `RingBuf<T>` (SoA-flattened scalar fields + `&List<T>` / `&mut List<T>`):
+//           - `ring_buf_get_u64` (`u64, u64, u64, &[u64], u64, u64 -> u64`)
+//           - `ring_buf_get_i64` (`u64, u64, u64, &[i64], u64, i64 -> i64`)
+//           - `ring_buf_push_u64` (`&mut u64, &mut u64, &mut u64, &mut [u64], u64 -> u64`)
+//           - `ring_buf_push_i64` (`&mut u64, &mut u64, &mut u64, &mut [i64], i64 -> u64`)
 //   - Polymorphic `owned fn`s instantiated at a `PackedRepr` type
 //     (`Option<PolyNonZero64>`, niche `None` at `0`):
 //       * `poly_opt_first_nz64` (`&[u64]`, `Option<NonZeroU64>` -> `Option<u64>`)
@@ -45,6 +50,8 @@ record PolyCursor<N> { head: N, len: N, cap: N }
 
 def PolyRingCursor: Type = PolyCursor<u64>;
 
+record RingBuf<T> { head: u64, len: u64, cap: u64, buf: List<T> }
+
 owned fn poly_slot_key<K, V>(s: PolyPairSlot<K, V>) → K {
     s.key
 }
@@ -80,6 +87,57 @@ owned fn poly_ring_push<T>(cur: &mut PolyRingCursor, buf: &mut List<T>, val: T) 
         } else {
             buf[slot.toNat()] := val;
             cur.len := len + 1;
+            1
+        }
+    }
+}
+
+// Generic power-of-two ring-buffer operations bundling cursor fields + slice in
+// a single `RingBuf<T>` record (flattened at the `owned` boundary into register-
+// passed scalar words + `(ptr, len)` slice IR parameters).
+owned fn ring_buf_get<T>(rb: RingBuf<T>, idx: u64, fallback: T) → T {
+    let cap: u64 = rb.cap;
+    let len: u64 = rb.len;
+    let head: u64 = rb.head;
+    let n: u64 = rb.buf.len_u64();
+    if cap == 0 {
+        fallback
+    } else if (cap & (cap - 1)) != 0 {
+        fallback
+    } else if n < cap {
+        fallback
+    } else if !(idx < len) {
+        fallback
+    } else {
+        let slot: u64 = (head + idx) & (cap - 1);
+        if !(slot < n) {
+            fallback
+        } else {
+            rb.buf.nth(slot.toNat()).unwrap_or(fallback)
+        }
+    }
+}
+
+owned fn ring_buf_push<T>(rb: &mut RingBuf<T>, val: T) → u64 {
+    let cap: u64 = rb.cap;
+    let len: u64 = rb.len;
+    let head: u64 = rb.head;
+    let n: u64 = rb.buf.len_u64();
+    if cap == 0 {
+        0
+    } else if (cap & (cap - 1)) != 0 {
+        0
+    } else if n < cap {
+        0
+    } else if !(len < cap) {
+        0
+    } else {
+        let slot: u64 = (head + len) & (cap - 1);
+        if !(slot < n) {
+            0
+        } else {
+            rb.buf[slot.toNat()] := val;
+            rb.len := len + 1;
             1
         }
     }
@@ -148,6 +206,22 @@ owned fn poly_ring_push_i64(cur: &mut PolyRingCursor, buf: &mut List<SInt(64)>, 
     poly_ring_push(&mut cur, &mut buf, val)
 }
 
+owned fn ring_buf_get_u64(rb: RingBuf<u64>, idx: u64, fallback: u64) → u64 {
+    ring_buf_get(rb, idx, fallback)
+}
+
+owned fn ring_buf_get_i64(rb: RingBuf<SInt(64)>, idx: u64, fallback: SInt(64)) → SInt(64) {
+    ring_buf_get(rb, idx, fallback)
+}
+
+owned fn ring_buf_push_u64(rb: &mut RingBuf<u64>, val: u64) → u64 {
+    ring_buf_push(&mut rb, val)
+}
+
+owned fn ring_buf_push_i64(rb: &mut RingBuf<SInt(64)>, val: SInt(64)) → u64 {
+    ring_buf_push(&mut rb, val)
+}
+
 owned fn poly_opt_first_nz64(xs: List<Option<PolyNonZero64>>, fallback: Option<PolyNonZero64>) → Option<PolyNonZero64> {
     poly_find_some(xs, fallback)
 }
@@ -177,6 +251,18 @@ theorem poly_slot_add_unit_after<K, V: Monoid(op)>(op: V → V → V, s: PolyPai
 
 theorem poly_ring_push_zero_cap<T>(head, len: u64, buf: List<T>, val: T):
     (poly_ring_push(PolyCursor(head, len, 0), buf, val)).value = 0
+{
+    refl
+}
+
+theorem ring_buf_get_zero_cap<T>(head, len: u64, buf: List<T>, idx: u64, fallback: T):
+    ring_buf_get(RingBuf(head, len, 0, buf), idx, fallback) = fallback
+{
+    refl
+}
+
+theorem ring_buf_push_zero_cap<T>(head, len: u64, buf: List<T>, val: T):
+    (ring_buf_push(RingBuf(head, len, 0, buf), val)).value = 0
 {
     refl
 }
@@ -228,6 +314,30 @@ theorem poly_ring_push_i64_zero_cap(head, len: u64, buf: List<SInt(64)>, val: SI
     (poly_ring_push_i64(PolyCursor(head, len, 0), buf, val)).value = 0
 {
     poly_ring_push_zero_cap(head, len, buf, val)
+}
+
+theorem ring_buf_get_u64_zero_cap(head, len: u64, buf: List<u64>, idx, fallback: u64):
+    ring_buf_get_u64(RingBuf(head, len, 0, buf), idx, fallback) = fallback
+{
+    ring_buf_get_zero_cap(head, len, buf, idx, fallback)
+}
+
+theorem ring_buf_get_i64_zero_cap(head, len: u64, buf: List<SInt(64)>, idx: u64, fallback: SInt(64)):
+    ring_buf_get_i64(RingBuf(head, len, 0, buf), idx, fallback) = fallback
+{
+    ring_buf_get_zero_cap(head, len, buf, idx, fallback)
+}
+
+theorem ring_buf_push_u64_zero_cap(head, len: u64, buf: List<u64>, val: u64):
+    (ring_buf_push_u64(RingBuf(head, len, 0, buf), val)).value = 0
+{
+    ring_buf_push_zero_cap(head, len, buf, val)
+}
+
+theorem ring_buf_push_i64_zero_cap(head, len: u64, buf: List<SInt(64)>, val: SInt(64)):
+    (ring_buf_push_i64(RingBuf(head, len, 0, buf), val)).value = 0
+{
+    ring_buf_push_zero_cap(head, len, buf, val)
 }
 
 theorem poly_opt_first_nz64_nil(fb: Option<PolyNonZero64>):
@@ -335,17 +445,17 @@ theorem poly_ring_push_u64_pres_total():
                 have walk_ok: ((fns(0)).body.walk(tys, strs, spec_iter(tys, strs, fns, df, 0), 0, Env::start(tys, args), spec_ends(tys, strs, fns, df, 0), λ _ => True) = True) = refl;
                 have ends: (spec_ends(tys, strs, fns, df, 1, 0, args) = True) = pc_and_true(coded_ok, walk_ok);
                 let p5: Type = Cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True) ∧ True;
-                let p4: Type = Cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True) ∧ True;
+                let p4: Type = Cases(c4, p5, True) ∧ True;
                 let p3: Type = Cases(c3, True, p4) ∧ True;
-                let p2: Type = Cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True) ∧ True;
+                let p2: Type = Cases(c2, p3, True) ∧ True;
                 have hp5: p5 = pc_and_i(sc_cases(c5, ∥slot.toNat() < buf.len()∥ ∧ True, True,
                     λ hb => pc_and_i(squash(j(BitVec::toNat_ofNat(64, buf.len(), blen), λ m _ => slot.toNat() < m, decide_bit_true<slot.unsigned_lt(blv)>(hb))), trivial),
                     λ _ => trivial), trivial);
-                have hp4: p4 = pc_and_i(sc_cases(c4, Width::Holds(WBits(64), buf.len()) ∧ p5, True, λ _ => pc_and_i(blen, hp5), λ _ => trivial), trivial);
+                have hp4: p4 = pc_and_i(sc_cases(c4, p5, True, λ _ => hp5, λ _ => trivial), trivial);
                 have hp3: p3 = pc_and_i(sc_cases(c3, True, p4, λ _ => trivial, λ _ => hp4), trivial);
-                have hp2: p2 = pc_and_i(sc_cases(c2, Width::Holds(WBits(64), buf.len()) ∧ p3, True, λ _ => pc_and_i(blen, hp3), λ _ => trivial), trivial);
+                have hp2: p2 = pc_and_i(sc_cases(c2, p3, True, λ _ => hp3, λ _ => trivial), trivial);
                 have due: (spec_vd(tys, strs, fns, True, 0)).Due(tys, spec_cx(tys, strs, fns, df, True, spec_safe(tys, strs, fns, df, True, 0), 0, args), fns(0)) =
-                    pc_and_i(sc_cases(c1, True, p2, λ _ => trivial, λ _ => hp2), trivial);
+                    pc_and_i(blen, pc_and_i(sc_cases(c1, True, p2, λ _ => trivial, λ _ => hp2), trivial));
                 have need_ok: (spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, 0, args), 0, args) = True) =
                     (spec_find_least(tys, λ k => spec_ends(tys, strs, fns, df, k), 0, args, 1, ends, spec_bound(), 0, { omega }, pc_one_lt_bound())).right;
                 Exists(1, ⟨refl, ⟨need_ok, due⟩⟩)
@@ -360,3 +470,26 @@ theorem poly_ring_push_i64_pres_total():
 }
 
 generate prove_spec_total("poly_opt_first_nz64", poly_opt_first_nz64::program);
+theorem ring_buf_get_u64_pres_total():
+    SpecTotal(spec_tys(ring_buf_get_u64::schema), spec_strs(ring_buf_get_u64::schema), owned::program_fns([ring_buf_get_u64::ir]), spec_dflt(ring_buf_get_u64::schema))
+{
+    spec_auto::auto_spec_total(ring_buf_get_u64::schema, owned::program_fns([ring_buf_get_u64::ir]), [spec_auto::RConst(0)], refl, refl, refl)
+}
+
+theorem ring_buf_get_i64_pres_total():
+    SpecTotal(spec_tys(ring_buf_get_i64::schema), spec_strs(ring_buf_get_i64::schema), owned::program_fns([ring_buf_get_i64::ir]), spec_dflt(ring_buf_get_i64::schema))
+{
+    ring_buf_get_u64_pres_total()
+}
+
+theorem ring_buf_push_u64_pres_total():
+    SpecTotal(spec_tys(ring_buf_push_u64::schema), spec_strs(ring_buf_push_u64::schema), owned::program_fns([ring_buf_push_u64::ir]), spec_dflt(ring_buf_push_u64::schema))
+{
+    spec_auto::auto_spec_total(ring_buf_push_u64::schema, owned::program_fns([ring_buf_push_u64::ir]), [spec_auto::RConst(0)], refl, refl, refl)
+}
+
+theorem ring_buf_push_i64_pres_total():
+    SpecTotal(spec_tys(ring_buf_push_i64::schema), spec_strs(ring_buf_push_i64::schema), owned::program_fns([ring_buf_push_i64::ir]), spec_dflt(ring_buf_push_i64::schema))
+{
+    ring_buf_push_u64_pres_total()
+}

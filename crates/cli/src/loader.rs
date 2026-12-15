@@ -1,18 +1,15 @@
 //! The import loader (docs/language/modules-design.md §3): from a root file, the
 //! transitive closure of its imports, deduplicated and topologically ordered.
 //!
-//! One module is one file and its name is the file stem; there are no
-//! compound paths, so resolving `import nat;` is a search over directories:
-//! the importing file's own directory first, then each `-L <dir>`, then the
-//! directories below those search directories. The walk is
-//! depth-first with a path stack, which is what makes a cycle reportable *as*
-//! a cycle rather than as a stack overflow.
+//! A flat module uses its file stem. Package members use paths such as
+//! `regex/dfa` for `regex::dfa`. An explicit import names the entire module.
+//! In an expression such as `regex::dfa::run`, the final segment names a
+//! declaration, so the loader probes the preceding segments for a module.
 //!
-//! The loader does no elaboration and holds no elaborator: it returns the
-//! modules in the order they must be fed to one. That is also why it parses
-//! each file only to read its `import` items — the elaborator parses the
-//! source again for real, and paying one extra parse per file keeps the two
-//! from having to share a cache.
+//! Strict walks report cycles on the active path. Cycle-tolerant walks
+//! retain both edges and group modules into strongly connected components
+//! for elaboration. Discovering membership in the implicit common prelude
+//! always tolerates cycles. The caller's policy applies to the root closure.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1017,7 +1014,9 @@ impl Walk<'_> {
                         by_name: HashMap::new(),
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),
-                        allow_cycles: self.allow_cycles,
+                        // Discovery only needs membership. The outer walk
+                        // enforces its cycle policy on reachable imports.
+                        allow_cycles: true,
                     };
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
@@ -1450,12 +1449,36 @@ mod tests {
     }
 
     #[test]
+    fn importing_a_sibling_does_not_load_the_package_facade() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-sibling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("pkg")).unwrap();
+        std::fs::write(dir.join("pkg.hthr"), "export import self::missing;\n").unwrap();
+        std::fs::write(dir.join("pkg/base.hthr"), "fn one() → Nat { 1 }\n").unwrap();
+        let root = dir.join("pkg/client.hthr");
+        std::fs::write(&root, "import super::base;\nfn value() → Nat { one() }\n").unwrap();
+        for graph in [
+            load_graph(&[&root], &[dir.clone()]).map_err(|e| e.msg).unwrap(),
+            load_cyclic_graph(&[&root], &[dir.clone()]).map_err(|e| e.msg).unwrap().graph,
+        ] {
+            assert_eq!(graph.modules.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+                       ["pkg/base", "pkg/client"]);
+        }
+        // A genuine expression path to the parent must still load it.
+        std::fs::write(&root, "import super::base;\nfn value() → Nat { super::other() }\n").unwrap();
+        let err = load_cyclic_graph(&[&root], &[dir.clone()]).err().expect("missing reexport");
+        assert!(err.msg.contains("missing"), "{}", err.msg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn load_cyclic_graph_handles_common_prelude_and_acyclic_closures() {
         let dir = std::env::temp_dir().join(format!("heather-loader-cyclic-common-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("common.hthr"), "export core_a::{a_fn};\n").unwrap();
-        std::fs::write(dir.join("core_a.hthr"), "import core_b;\nfn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("leaf.hthr"), "fn one() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("core_a.hthr"), "import core_b;\nimport leaf;\nfn a_fn() → Nat { one() }\n").unwrap();
         std::fs::write(dir.join("core_b.hthr"), "import core_a;\nfn b_fn() → Nat { 2 }\n").unwrap();
         std::fs::write(dir.join("user.hthr"), "fn u() → Nat { a_fn() }\n").unwrap();
 
@@ -1470,6 +1493,13 @@ mod tests {
         assert!(!cg.graph.imports[idx("core_a")].contains(&idx("common")));
         assert!(!cg.graph.imports[idx("core_b")].contains(&idx("common")));
         assert!(cg.graph.imports[idx("user")].contains(&idx("common")));
+
+        // A strict load of a prelude leaf still gets the acyclic fast path.
+        let leaf = load_graph(&[&dir.join("leaf.hthr")], &[dir.clone()]).map_err(|e| e.msg).unwrap();
+        assert_eq!(leaf.modules.len(), 1);
+        assert_eq!(leaf.modules[0].name, "leaf");
+        let err = load_graph(&[&dir.join("user.hthr")], &[dir.clone()]).err().expect("reachable cycle");
+        assert_eq!(err.code(), "load/import-cycle");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

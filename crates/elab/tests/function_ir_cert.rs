@@ -7,54 +7,13 @@ use crate::support;
 use heather_elab::function_ir_cert::{self as cert, Node, Port, Region};
 use heather_elab::{ElabError, Elaborator};
 
-const LOGIC: &str = include_str!("../../../lib/std/core/logic.hthr");
-const BOOL: &str = include_str!("../../../lib/std/core/bool.hthr");
-const NAT: &str = include_str!("../../../lib/std/num/nat.hthr");
-const OPTION: &str = include_str!("../../../lib/std/core/option.hthr");
-const PAIR: &str = include_str!("../../../lib/std/core/pair.hthr");
-const LIST: &str = include_str!("../../../lib/std/data/list.hthr");
-const ALGEBRA: &str = include_str!("../../../lib/std/algebra/algebra.hthr");
-const INT: &str = include_str!("../../../lib/std/num/int.hthr");
-const BITVEC: &str = include_str!("../../../lib/std/bitvec/bitvec.hthr");
-const FUNCTION_IR: &str = include_str!("../../../lib/native/function_ir/function_ir.hthr");
 const FUNCTION_IR_CERTIFICATES: &str = include_str!("../../../lib/native/function_ir/function_ir_certificates.hthr");
-
-const MODULES: &[(&str, &str)] = &[
-    ("logic", LOGIC),
-    ("bool", BOOL),
-    ("nat", NAT),
-    ("option", OPTION),
-    ("pair", PAIR),
-    ("list", LIST),
-    ("relation", include_str!("../../../lib/std/relation/relation.hthr")),
-    ("relation_props", include_str!("../../../lib/std/relation/relation_props.hthr")),
-    ("algebra_rel", include_str!("../../../lib/std/algebra/algebra_rel.hthr")),
-    ("algebra", ALGEBRA),
-    ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
-    ("int", INT),
-    ("bitvec", BITVEC),
-    // A view of a buffer is a window of a list (`list_window`, whose laws are `omega`'s
-    // and which says what a window is as a `vector`).
-    ("omega", include_str!("../../../lib/std/tactic/omega.hthr")),
-    ("vector", include_str!("../../../lib/std/data/vector.hthr")),
-    ("list_window", include_str!("../../../lib/std/data/list_window.hthr")),
-    // A wide load's word is its bytes read little-endian (`bitvec_bytes`).
-    ("bitvec_nat", include_str!("../../../lib/std/bitvec/bitvec_nat.hthr")),
-    ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
-    ("bitvec_count", include_str!("../../../lib/std/bitvec/bitvec_count.hthr")),
-    ("bitvec_bytes", include_str!("../../../lib/std/bitvec/bitvec_bytes.hthr")),
-    ("bitvec_rotate", include_str!("../../../lib/std/bitvec/bitvec_rotate.hthr")),
-    // The operations a node applies (`function_ir_operation`), whose meanings include
-    // `bitvec_div`'s quotient and remainder.
-    ("bitvec_signed", include_str!("../../../lib/std/bitvec/bitvec_signed.hthr")),
-    ("bitvec_div", include_str!("../../../lib/std/bitvec/bitvec_div.hthr")),
-    ("function_ir_operation", include_str!("../../../lib/native/function_ir/function_ir_operation.hthr")),
-    ("function_ir", FUNCTION_IR),
-];
 
 #[test]
 fn function_ir_certificate_generator_suite() {
-    let base = support::semantic_test_base(MODULES);
+    let ((name, _), imports) = super::function_ir::MODULES.split_last().unwrap();
+    assert_eq!(*name, "function_ir_certificates");
+    let base = support::semantic_test_base(imports);
     if std::env::var_os("HEATHER_FUNCTION_IR_SPARSE_ONLY").is_some() {
         generated_sparse_dag_checks(&base);
         return;

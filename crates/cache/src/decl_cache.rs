@@ -5,18 +5,26 @@
 //! `<cache_dir>/decl-records/`:
 //! - Exact SCC key (`<exact_hex>.hscc`): byte-identical SCC + upstream world,
 //!   replayed directly via [`replay_exact_scc`] with zero parsing/elaboration
-//!   and full verdict-store vouching.
+//!   and full verdict-store vouching. A sparse edit can reference one
+//!   checksummed full exact snapshot plus inline replacement records.
 //! - Latest SCC bundle (`latest-<scc_id_hex>.hscc`): loaded on an exact miss
 //!   (e.g. one theorem or function edited inside a cyclic SCC) to power
 //!   [`IncrementalDeclProvider`], replaying every unchanged item whose
 //!   Merkle dependency hashes and static name/registry fingerprint still match.
+//! - Per-module store (`mod-<hash>.hscc`): a directory and independent payloads
+//!   for [`DemandDeclProvider`], which decodes only requested source slices.
+
+mod exact_edit;
+mod module_records;
+use module_records::ModuleRecords;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use heather_elab::stats::{self, Counter, Timer};
 use heather_elab::{
-    CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, LintProfile,
+    CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, Lint, LintProfile,
     ModuleImageLimits, ModuleReplayError, Scope, Warning, decode_decl_records, decode_scopes,
     encode_decl_records, encode_scopes, image_format,
 };
@@ -27,12 +35,13 @@ use crate::module_image::{
 };
 use crate::sha256::{Sha256, hex, sha256};
 
-const MAGIC: &[u8; 8] = b"HTHSCC\0\x02";
-const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x01";
+const MAGIC: &[u8; 8] = b"HTHSCC\0\x03";
+const WITH_IMPORT_WARNINGS: &[u8; 8] = b"HTHSCC\0\x04";
+const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x02";
 const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
 const DOMAIN_SCC_ID: &[u8] = b"heather/scc-id/1\0";
-const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/1\0";
+const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/3\0";
 const DOMAIN_MODULE_RECORDS: &[u8] = b"heather/decl-module-records/1\0";
 const DOMAIN_CLEAN_STAMP_INTERFACE: &[u8] = b"heather/decl-clean-stamp-interface/1\0";
 const MAX_CACHED_MODULE_RECORDS: usize = 4096;
@@ -51,6 +60,12 @@ pub struct DepSlot {
     pub observe_body: bool,
 }
 
+fn same_dependencies(a: &[DepSlot], b: &[DepSlot]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+        a.global_key == b.global_key && a.hash == b.hash && a.observe_body == b.observe_body
+    })
+}
+
 /// Incremental Merkle binding hash index over an [`Elaborator`]'s live Ψ,
 /// tracking both full hashes (including `interface fn` bodies) and
 /// interface-opaque hashes (counting `interface fn` bindings by type alone,
@@ -59,6 +74,10 @@ pub struct DepSlot {
 pub struct PsiHashIndex {
     slots: Vec<PrefixSlot>,
     memo: DigestMemo,
+    // Keep the kernel Merkle slots untouched: materializing a prefix in
+    // multiple syncs must produce the same hashes as doing it all at once.
+    // Only the replay identities include the surface call signature.
+    replay_hashes: Vec<(Option<Hash>, Option<Hash>)>,
     by_hash: BTreeMap<Hash, usize>,
     by_key_and_hash: BTreeMap<(String, Hash), usize>,
     opaque_slots: Vec<PrefixSlot>,
@@ -80,6 +99,7 @@ impl PsiHashIndex {
         if self.slots.len() > len {
             // Ψ was rolled back; reset to stay consistent.
             self.slots.clear();
+            self.replay_hashes.clear();
             self.by_hash.clear();
             self.by_key_and_hash.clear();
             self.opaque_slots.clear();
@@ -110,53 +130,60 @@ impl PsiHashIndex {
         );
         for pos in start..len {
             let key = elab.global_key_at(pos);
-            if let Some(h) = self.slots[pos].to_option() {
-                self.by_hash.entry(h).or_insert(pos);
-                if let Some(k) = key {
-                    self.by_key_and_hash
-                        .entry((k.to_string(), h))
-                        .or_insert(pos);
+            let mut full = self.slots[pos].to_option();
+            let mut opaque = self.opaque_slots[pos].to_option();
+            if let Some(k) = key {
+                let mut prefix = Sha256::new();
+                prefix.update(b"heather/decl-call/1\0");
+                prefix.update(&elab.decl_call_signature(k));
+                let with_signature = |hash: Hash| {
+                    let mut h = prefix.clone();
+                    h.update(&hash);
+                    h.finish()
+                };
+                full = full.map(with_signature);
+                opaque = opaque.map(with_signature);
+                if let Some(h) = full {
+                    self.by_key_and_hash.entry((k.to_string(), h)).or_insert(pos);
+                }
+                if let Some(h) = opaque {
+                    self.by_key_and_opaque_hash.entry((k.to_string(), h)).or_insert(pos);
+                }
+            } else {
+                if let Some(h) = full {
+                    self.by_hash.entry(h).or_insert(pos);
+                }
+                if let Some(h) = opaque {
+                    self.by_opaque_hash.entry(h).or_insert(pos);
                 }
             }
-            if let Some(h) = self.opaque_slots[pos].to_option() {
-                self.by_opaque_hash.entry(h).or_insert(pos);
-                if let Some(k) = key {
-                    self.by_key_and_opaque_hash
-                        .entry((k.to_string(), h))
-                        .or_insert(pos);
-                }
-            }
+            self.replay_hashes.push((full, opaque));
         }
     }
 
-    /// Full Merkle interface hash of Ψ binding at `pos`, if materialized and non-poisoned.
+    /// Full replay identity of Ψ binding at `pos`, if materialized and non-poisoned.
     pub fn hash_at(&self, pos: usize) -> Option<Hash> {
-        self.slots.get(pos).copied().and_then(PrefixSlot::to_option)
+        self.replay_hashes.get(pos)?.0
     }
 
-    /// Interface-opaque Merkle hash of Ψ binding at `pos` (counting `interface fn`
-    /// bindings by signature alone, without their bodies).
+    /// Replay identity counting an `interface fn` by signature alone.
     pub fn opaque_hash_at(&self, pos: usize) -> Option<Hash> {
-        self.opaque_slots.get(pos).copied().and_then(PrefixSlot::to_option)
+        self.replay_hashes.get(pos)?.1
     }
 
-    /// Find the Ψ position in the current world matching `slot`.
+    /// A named dependency must still resolve to that same global. A sibling
+    /// with the old body can otherwise stand in for an edited (or still
+    /// undemanded) function, silently changing the theorem being checked.
     pub fn find_counterpart(&self, slot: &DepSlot) -> Option<usize> {
-        if slot.observe_body {
-            if let Some(key) = &slot.global_key
-                && let Some(&pos) = self.by_key_and_hash.get(&(key.clone(), slot.hash))
-            {
-                return Some(pos);
-            }
-            self.by_hash.get(&slot.hash).copied()
+        let (named, anonymous) = if slot.observe_body {
+            (&self.by_key_and_hash, &self.by_hash)
         } else {
-            if let Some(key) = &slot.global_key
-                && let Some(&pos) = self.by_key_and_opaque_hash.get(&(key.clone(), slot.hash))
-            {
-                return Some(pos);
-            }
-            self.by_opaque_hash.get(&slot.hash).copied()
-        }
+            (&self.by_key_and_opaque_hash, &self.by_opaque_hash)
+        };
+        match &slot.global_key {
+            Some(key) => named.get(&(key.clone(), slot.hash)),
+            None => anonymous.get(&slot.hash),
+        }.copied()
     }
 
     /// Deterministic digest of all binding hashes currently in `elab.psi()`
@@ -165,9 +192,14 @@ impl PsiHashIndex {
         self.sync(elab);
         let mut h = Sha256::new();
         h.update(DOMAIN_WORLD_DIGEST);
+        for interface in elab.decl_scope_interfaces() {
+            h.update(&(interface.len() as u64).to_le_bytes());
+            h.update(&interface);
+        }
+        h.update(&0u64.to_le_bytes());
         h.update(&(self.slots.len() as u64).to_le_bytes());
-        for (pos, slot) in self.slots.iter().enumerate() {
-            match slot.to_option() {
+        for (pos, &(full, _)) in self.replay_hashes.iter().enumerate() {
+            match full {
                 Some(bh) => {
                     h.update(&[1]);
                     h.update(&bh);
@@ -247,6 +279,9 @@ pub struct LoadedSccBundle {
     pub reexport_aliases: Vec<(String, String, String)>,
     pub records: Vec<DeclRecord>,
     pub dep_slots: Vec<Vec<DepSlot>>,
+    // Unused-import diagnostics are emitted after all captured records.
+    // Their spans belong to the whole file and must never move with an item.
+    import_warnings: Vec<Vec<Warning>>,
 }
 
 /// Persistent on-disk store for [`LoadedSccBundle`]s under `<cache_dir>/decl-records/`.
@@ -350,7 +385,7 @@ impl DeclRecordCache {
         if file.read_exact(&mut head).is_err() {
             return false;
         }
-        if &head[..8] != MAGIC {
+        if !module_records::is_module(&head[..8]) {
             return false;
         }
         if freshness == ImageFreshness::Exact
@@ -398,6 +433,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
             // Unhashable/poisoned dep: skip persisting this bundle cleanly.
@@ -408,6 +444,7 @@ impl DeclRecordCache {
             SemanticsIdentity::current(),
             &outcome.scopes,
             &outcome.reexport_aliases,
+            &outcome.warnings,
             &outcome.records,
             &dep_slots,
             self.limits,
@@ -432,23 +469,45 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        self.publish_exact(exact_key, outcome, elab, psi_index, None).map(|_| ())
+    }
+
+    /// Only a successfully published full bundle can anchor later edits.
+    fn publish_exact(
+        &self,
+        key: SccCacheKey,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+        prior: Option<(&str, &ModuleRecords)>,
+    ) -> std::io::Result<Option<exact_edit::Base>> {
+        let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
-            return Ok(());
+            return Ok(None);
         };
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.exact_path(key);
+        if let Some((target, store)) = prior
+            && let Some(bytes) = exact_edit::encode(self, key, target, store, outcome, &dep_slots)
+        {
+            write_atomic(&path, &bytes)?;
+            return Ok(None);
+        }
         let Some(bytes) = encode_bundle(
             SemanticsIdentity::current(),
             &outcome.scopes,
             &outcome.reexport_aliases,
+            &outcome.warnings,
             &outcome.records,
             &dep_slots,
             self.limits,
         ) else {
-            return Ok(());
+            return Ok(None);
         };
-        std::fs::create_dir_all(&self.dir)?;
-        write_atomic(&self.exact_path(exact_key), &bytes)?;
-        Ok(())
+        write_atomic(&path, &bytes)?;
+        let checksum = bytes[bytes.len() - 32..].try_into().unwrap();
+        Ok(Some(exact_edit::Base { key, checksum }))
     }
 
     /// Load previously cached per-declaration records for a single `module`
@@ -458,11 +517,7 @@ impl DeclRecordCache {
         module: &str,
         freshness: ImageFreshness,
     ) -> Option<LoadedSccBundle> {
-        let bundle = self.load_file(&self.module_path(module))?;
-        if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
-            return None;
-        }
-        Some(bundle)
+        ModuleRecords::open(&self.module_path(module), freshness, self.limits)?.into_bundle(module)
     }
 
     /// Persist per-module [`DeclRecord`]s captured during demand-driven
@@ -480,81 +535,103 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        self.merge_module_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new(), None)
+    }
+
+    fn merge_module_records(
+        &self,
+        outcome: &CyclicElabOutcome,
+        replace_modules: &[&str],
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+        loaded: &BTreeMap<String, Option<ModuleRecords>>,
+        full: Option<exact_edit::Base>,
+    ) -> std::io::Result<()> {
+        let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
-        let mut by_mod: BTreeMap<&str, Vec<(DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
+        let cur_sem = SemanticsIdentity::current();
+        let mut by_mod: BTreeMap<&str, Vec<(&DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
         for rec in &outcome.records {
             let Some(slots) = compute_dep_slots_one(rec, elab, psi_index) else {
                 continue;
             };
+            // An unchanged upstream record is already on disk. If anything
+            // changed, read the latest file below before merging so we keep
+            // other clients' additions since the first lookup.
+            if !replace_modules.contains(&rec.module.as_str())
+                && let Some(Some(prev)) = loaded.get(&rec.module)
+                && prev.semantics == cur_sem
+                && prev.records.get(&rec.source).is_some_and(|(old, deps, _)| {
+                    // A sparse replay can omit earlier bindings. Absolute
+                    // positions belong to the original record and relocate
+                    // at lookup, so a position change alone needs no write.
+                    old.static_fingerprint == rec.static_fingerprint
+                        && (!rec.export_proofs_captured || old.export_proofs_captured)
+                        && same_dependencies(deps, &slots)
+                })
+            {
+                continue;
+            }
             by_mod
                 .entry(rec.module.as_str())
                 .or_default()
-                .push((rec.clone(), slots));
+                .push((rec, slots));
         }
         if by_mod.is_empty() {
             return Ok(());
         }
         std::fs::create_dir_all(&self.dir)?;
-        let cur_sem = SemanticsIdentity::current();
         for (mod_name, incoming) in by_mod {
             let path = self.module_path(mod_name);
             let replace = replace_modules.contains(&mod_name);
-            let (records, dep_slots) = if replace {
-                let mut recs = Vec::with_capacity(incoming.len());
-                let mut slots = Vec::with_capacity(incoming.len());
-                for (r, s) in incoming {
-                    recs.push(r);
-                    slots.push(s);
-                }
-                (recs, slots)
+            let patch = path.with_extension("patch.hscc");
+            // A future edit will decode the whole base. Keep a large
+            // upstream closure out of the read path for a small target.
+            let base = full.filter(|_| replace && replace_modules.len() == 1
+                && incoming.len() >= exact_edit::MIN_RECORDS
+                && outcome.records.len() - incoming.len() <= incoming.len() / 4);
+            if replace && base.is_none() && let Some(Some(store)) = loaded.get(mod_name)
+                && let Some(bytes) = store.encode_patch(&incoming)
+            {
+                write_atomic(&patch, &bytes)?;
+                continue;
+            }
+            let previous = if replace {
+                None
             } else {
-                let mut merged: BTreeMap<String, (DeclRecord, Vec<DepSlot>)> = BTreeMap::new();
-                if let Some(prev) = self.load_file(&path)
-                    && prev.semantics == cur_sem
-                {
-                    for (r, s) in prev.records.into_iter().zip(prev.dep_slots) {
-                        merged.insert(r.source.clone(), (r, s));
-                    }
-                }
-                let mut added_or_changed = false;
-                for (r, s) in incoming {
-                    let unchanged = merged.get(&r.source).is_some_and(|(old_r, old_s)| {
-                        old_r.static_fingerprint == r.static_fingerprint && old_s == &s
-                    });
-                    if !unchanged {
-                        added_or_changed = true;
-                        merged.insert(r.source.clone(), (r, s));
-                    }
-                }
-                if !added_or_changed && path.exists() {
-                    continue;
-                }
-                let mut recs = Vec::with_capacity(merged.len().min(MAX_CACHED_MODULE_RECORDS));
-                let mut slots = Vec::with_capacity(merged.len().min(MAX_CACHED_MODULE_RECORDS));
-                for (_, (r, s)) in merged.into_iter().take(MAX_CACHED_MODULE_RECORDS) {
-                    recs.push(r);
-                    slots.push(s);
-                }
-                (recs, slots)
+                ModuleRecords::open(&path, ImageFreshness::Exact, self.limits)
             };
-            if let Some(bytes) = encode_bundle(
-                cur_sem,
-                &[],
-                &[],
-                &records,
-                &dep_slots,
-                self.limits,
-            ) {
+            if let Some(bytes) = module_records::encode(incoming, previous, replace, base, self.limits) {
                 write_atomic(&path, &bytes)?;
+                // A racing publication can at worst lose a cache hit. A patch
+                // referring to another directory is never applied.
+                let _ = std::fs::remove_file(patch);
             }
         }
         Ok(())
     }
 
     fn load_file(&self, path: &Path) -> Option<LoadedSccBundle> {
-        let bytes = std::fs::read(path).ok()?;
-        decode_bundle(&bytes, self.limits)
+        let _load = stats::guard(Timer::DeclLoad);
+        let bytes = read_bounded(path, self.limits.max_bytes)?;
+        if bytes.starts_with(exact_edit::MAGIC) {
+            exact_edit::decode(self, &bytes)
+        } else {
+            decode_bundle(&bytes, self.limits)
+        }
     }
+}
+
+fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if len > limit {
+        return None;
+    }
+    let mut bytes = vec![0; len];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// Replay a full cached [`LoadedSccBundle`] onto `elab` on an exact SCC hit,
@@ -564,25 +641,30 @@ pub fn replay_exact_scc(
     bundle: &LoadedSccBundle,
     psi_index: &mut PsiHashIndex,
 ) -> Result<Vec<Vec<Warning>>, ModuleReplayError> {
-    elab.replay_scc_records(
+    let mut warnings = elab.replay_scc_records(
         &bundle.scopes,
         &bundle.records,
         &bundle.reexport_aliases,
         |rec_idx, old_abs, live_elab| {
+            let _validate = stats::guard(Timer::DeclValidate);
             psi_index.sync(live_elab);
             let slot = bundle.dep_slots[rec_idx]
                 .iter()
                 .find(|s| s.old_abs == old_abs)?;
             psi_index.find_counterpart(slot)
         },
-    )
+    )?;
+    for (module, imports) in warnings.iter_mut().zip(&bundle.import_warnings) {
+        module.extend_from_slice(imports);
+    }
+    Ok(warnings)
 }
 
 /// Incremental and lazy-umbrella per-declaration [`DeclReplayProvider`] backed
 /// by one or more [`LoadedSccBundle`]s and a live [`PsiHashIndex`].
 pub struct IncrementalDeclProvider<'a> {
     /// `(module, source_slice)` -> `(bundle_idx, record_idx)`.
-    index: BTreeMap<(String, String), (usize, usize)>,
+    index: BTreeMap<(&'a str, &'a str), (usize, usize)>,
     bundles: Vec<&'a LoadedSccBundle>,
     psi_index: &'a mut PsiHashIndex,
     /// Per-module declaration names forced to elaborate fresh (never served
@@ -602,7 +684,7 @@ impl<'a> IncrementalDeclProvider<'a> {
         let mut index = BTreeMap::new();
         for (b_idx, bundle) in bundles.iter().enumerate() {
             for (r_idx, rec) in bundle.records.iter().enumerate() {
-                index.insert((rec.module.clone(), rec.source.clone()), (b_idx, r_idx));
+                index.insert((rec.module.as_str(), rec.source.as_str()), (b_idx, r_idx));
             }
         }
         Self {
@@ -637,30 +719,129 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         module: &str,
         source_slice: &str,
     ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+        stats::count(Counter::DeclLookups);
+        let _validate = stats::guard(Timer::DeclValidate);
         if let Some(names) = self.skip_names.get(module)
             && slice_matches_any_name(source_slice, names)
         {
             return None;
         }
-        let &(b_idx, rec_idx) = self
-            .index
-            .get(&(module.to_string(), source_slice.to_string()))?;
+        let &(b_idx, rec_idx) = self.index.get(&(module, source_slice))?;
         let bundle = self.bundles[b_idx];
-        let rec = &bundle.records[rec_idx];
-        // Verify static name/registry fingerprint matches identically so new
-        // shadowing declarations or ambient registry additions invalidate cleanly.
-        let cur_fp = elab.item_static_fingerprint(module, source_slice);
-        if cur_fp != rec.static_fingerprint {
+        validate_record(elab, self.psi_index, &bundle.records[rec_idx], &bundle.dep_slots[rec_idx])
+    }
+}
+
+/// Demand checks can see the whole import graph but usually touch few
+/// modules. Open a module's store on its first lookup and remember misses
+/// for the duration of this check only.
+pub struct DemandDeclProvider<'a> {
+    cache: &'a DeclRecordCache,
+    freshness: ImageFreshness,
+    psi_index: PsiHashIndex,
+    loaded: BTreeMap<String, Option<ModuleRecords>>,
+    skip_modules: &'a [&'a str],
+    skip_names: Option<&'a BTreeMap<String, BTreeSet<String>>>,
+}
+
+impl<'a> DemandDeclProvider<'a> {
+    pub fn new(
+        cache: &'a DeclRecordCache,
+        freshness: ImageFreshness,
+        skip_modules: &'a [&'a str],
+        skip_names: Option<&'a BTreeMap<String, BTreeSet<String>>>,
+    ) -> Self {
+        Self {
+            cache,
+            freshness,
+            psi_index: PsiHashIndex::new(),
+            loaded: BTreeMap::new(),
+            skip_modules,
+            skip_names,
+        }
+    }
+
+    /// Reuse the decoded files for a second pass over the same sources.
+    /// Binding positions and hashes belong to the previous elaborator.
+    pub fn for_new_elaborator(self) -> Self {
+        Self { psi_index: PsiHashIndex::new(), ..self }
+    }
+
+    /// Publish the two independent stores best-effort after a successful check.
+    pub fn publish(
+        mut self,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        replace_modules: &[&str],
+        exact: Option<SccCacheKey>,
+    ) {
+        let prior = match replace_modules {
+            [target] => self.loaded.get(*target).and_then(Option::as_ref).map(|store| (*target, store)),
+            _ => None,
+        };
+        let full = exact.and_then(|key| {
+            self.cache.publish_exact(key, outcome, elab, &mut self.psi_index, prior).ok().flatten()
+        });
+        let _ = self.cache.merge_module_records(
+            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, full,
+        );
+    }
+}
+
+impl DeclReplayProvider for DemandDeclProvider<'_> {
+    fn lookup(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+        stats::count(Counter::DeclLookups);
+        if self.skip_modules.contains(&module)
+            || self.skip_names.and_then(|skip| skip.get(module))
+                .is_some_and(|names| slice_matches_any_name(source_slice, names))
+        {
             return None;
         }
-        self.psi_index.sync(elab);
+        if !self.loaded.contains_key(module) {
+            let loaded = ModuleRecords::open(
+                &self.cache.module_path(module), self.freshness, self.cache.limits,
+            );
+            self.loaded.insert(module.to_owned(), loaded);
+        }
+        let store = self.loaded.get_mut(module)?.as_mut()?;
         let mut dep_map = BTreeMap::new();
-        for slot in &bundle.dep_slots[rec_idx] {
-            let new_abs = self.psi_index.find_counterpart(slot)?;
-            dep_map.insert(slot.old_abs, new_abs);
+        let rec = store.lookup_if(module, source_slice, |deps| {
+            let _validate = stats::guard(Timer::DeclValidate);
+            self.psi_index.sync(elab);
+            for slot in deps {
+                dep_map.insert(slot.old_abs, self.psi_index.find_counterpart(slot)?);
+            }
+            Some(())
+        })?;
+        let _validate = stats::guard(Timer::DeclValidate);
+        if elab.item_static_fingerprint(module, source_slice) != rec.static_fingerprint {
+            return None;
         }
         Some((rec.clone(), dep_map))
     }
+}
+
+fn validate_record(
+    elab: &Elaborator,
+    psi_index: &mut PsiHashIndex,
+    rec: &DeclRecord,
+    deps: &[DepSlot],
+) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+    // Shadowing declarations and ambient registry additions invalidate replay.
+    if elab.item_static_fingerprint(&rec.module, &rec.source) != rec.static_fingerprint {
+        return None;
+    }
+    psi_index.sync(elab);
+    let mut dep_map = BTreeMap::new();
+    for slot in deps {
+        dep_map.insert(slot.old_abs, psi_index.find_counterpart(slot)?);
+    }
+    Some((rec.clone(), dep_map))
 }
 
 fn compute_dep_slots_one(
@@ -710,22 +891,17 @@ fn encode_bundle(
     semantics: SemanticsIdentity,
     scopes: &[Scope],
     reexport_aliases: &[(String, String, String)],
+    warnings: &[Vec<Warning>],
     records: &[DeclRecord],
     dep_slots: &[Vec<DepSlot>],
     limits: ModuleImageLimits,
 ) -> Option<Vec<u8>> {
     let scopes_bytes = encode_scopes(scopes);
-    let records_bytes = encode_decl_records(records);
 
-    let mut out = Vec::with_capacity(scopes_bytes.len() + records_bytes.len() + 256);
-    out.extend_from_slice(MAGIC);
+    let mut out = Vec::with_capacity(scopes_bytes.len() + 256);
+    let imports = warnings.iter().flatten().any(|w| w.lint == Lint::UnusedImport);
+    out.extend_from_slice(if imports { WITH_IMPORT_WARNINGS } else { MAGIC });
     out.extend_from_slice(&semantics.bytes());
-
-    let put_bytes = |buf: &mut Vec<u8>, b: &[u8]| {
-        buf.extend_from_slice(&(b.len() as u64).to_le_bytes());
-        buf.extend_from_slice(b);
-    };
-    let put_str = |buf: &mut Vec<u8>, s: &str| put_bytes(buf, s.as_bytes());
 
     put_bytes(&mut out, &scopes_bytes);
     out.extend_from_slice(&(reexport_aliases.len() as u64).to_le_bytes());
@@ -734,8 +910,38 @@ fn encode_bundle(
         put_str(&mut out, o);
         put_str(&mut out, n);
     }
-    put_bytes(&mut out, &records_bytes);
+    if imports {
+        if warnings.len() != scopes.len() {
+            return None;
+        }
+        for module in warnings {
+            let imports: Vec<_> = module.iter().filter(|w| w.lint == Lint::UnusedImport)
+                .cloned().collect();
+            put_warnings(&mut out, &imports, limits)?;
+        }
+    }
+    encode_record_block(&mut out, records, dep_slots, limits)?;
+    let checksum = sha256(&out);
+    out.extend_from_slice(&checksum);
+    Some(out)
+}
 
+fn put_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
+    buf.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    buf.extend_from_slice(bytes);
+}
+
+fn put_str(buf: &mut Vec<u8>, s: &str) {
+    put_bytes(buf, s.as_bytes());
+}
+
+fn encode_record_block(
+    out: &mut Vec<u8>,
+    records: &[DeclRecord],
+    dep_slots: &[Vec<DepSlot>],
+    limits: ModuleImageLimits,
+) -> Option<()> {
+    put_bytes(out, &encode_decl_records(records));
     // Dep slots per record
     out.extend_from_slice(&(dep_slots.len() as u64).to_le_bytes());
     for slots in dep_slots {
@@ -745,7 +951,7 @@ fn encode_bundle(
             match &s.global_key {
                 Some(k) => {
                     out.push(1);
-                    put_str(&mut out, k);
+                    put_str(out, k);
                 }
                 None => out.push(0),
             }
@@ -757,15 +963,41 @@ fn encode_bundle(
     // Warnings per record
     out.extend_from_slice(&(records.len() as u64).to_le_bytes());
     for rec in records {
-        let mut wbytes = Vec::new();
-        encode_warnings(&mut wbytes, &rec.warnings, limits).ok()?;
-        out.extend_from_slice(&(rec.warnings.len() as u64).to_le_bytes());
-        put_bytes(&mut out, &wbytes);
+        put_warnings(out, &rec.warnings, limits)?;
     }
 
-    let checksum = sha256(&out);
-    out.extend_from_slice(&checksum);
-    Some(out)
+    Some(())
+}
+
+fn put_warnings(out: &mut Vec<u8>, warnings: &[Warning], limits: ModuleImageLimits) -> Option<()> {
+    let mut bytes = Vec::new();
+    encode_warnings(&mut bytes, warnings, limits).ok()?;
+    out.extend_from_slice(&(warnings.len() as u64).to_le_bytes());
+    put_bytes(out, &bytes);
+    Some(())
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+
+    fn size(&mut self) -> Option<usize> {
+        usize::try_from(u64::from_le_bytes(self.take(8)?.try_into().ok()?)).ok()
+    }
+
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let len = self.size()?;
+        self.take(len)
+    }
+
+    fn string(&mut self) -> Option<String> {
+        std::str::from_utf8(self.bytes()?).ok().map(str::to_string)
+    }
 }
 
 fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBundle> {
@@ -776,96 +1008,120 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
     if sha256(&bytes[..body_len]) != bytes[body_len..] {
         return None;
     }
-    let body = &bytes[..body_len];
-    let mut at = 0usize;
-    let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
-        let end = at.checked_add(n)?;
-        if end > body.len() {
-            return None;
-        }
-        let s = &body[*at..end];
-        *at = end;
-        Some(s)
-    };
-    let get_u64 = |at: &mut usize| -> Option<usize> {
-        let b = take(at, 8)?;
-        usize::try_from(u64::from_le_bytes(b.try_into().ok()?)).ok()
-    };
-    let get_bytes = |at: &mut usize| -> Option<&[u8]> {
-        let len = get_u64(at)?;
-        take(at, len)
-    };
-    let get_str = |at: &mut usize| -> Option<String> {
-        std::str::from_utf8(get_bytes(at)?).ok().map(str::to_string)
-    };
-
-    if take(&mut at, MAGIC.len())? != MAGIC {
+    let mut r = Reader(&bytes[..body_len]);
+    let magic = r.take(MAGIC.len())?;
+    if magic != MAGIC && magic != WITH_IMPORT_WARNINGS {
         return None;
     }
-    let sem_bytes: [u8; 32] = take(&mut at, 32)?.try_into().ok()?;
+    let sem_bytes: [u8; 32] = r.take(32)?.try_into().ok()?;
     let semantics = SemanticsIdentity::from_bytes(sem_bytes);
 
-    let scopes_bytes = get_bytes(&mut at)?;
+    let scopes_bytes = r.bytes()?;
     let scopes = decode_scopes(scopes_bytes, limits).ok()?;
 
-    let alias_count = get_u64(&mut at)?;
+    let alias_count = r.size()?;
     let mut reexport_aliases = Vec::with_capacity(alias_count.min(1024));
     for _ in 0..alias_count {
-        reexport_aliases.push((get_str(&mut at)?, get_str(&mut at)?, get_str(&mut at)?));
+        reexport_aliases.push((r.string()?, r.string()?, r.string()?));
     }
 
-    let records_bytes = get_bytes(&mut at)?;
-    let mut records = decode_decl_records(records_bytes, limits).ok()?;
-
-    let ds_count = get_u64(&mut at)?;
-    if ds_count != records.len() {
-        return None;
-    }
-    let mut dep_slots = Vec::with_capacity(ds_count);
-    for _ in 0..ds_count {
-        let n = get_u64(&mut at)?;
-        let mut slots = Vec::with_capacity(n.min(1024));
-        for _ in 0..n {
-            let old_abs = get_u64(&mut at)?;
-            let has_key = take(&mut at, 1)?[0];
-            let global_key = match has_key {
-                0 => None,
-                1 => Some(get_str(&mut at)?),
-                _ => return None,
-            };
-            let hash: [u8; 32] = take(&mut at, 32)?.try_into().ok()?;
-            let observe_body = match take(&mut at, 1)?[0] {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
-            slots.push(DepSlot { old_abs, global_key, hash, observe_body });
-        }
-        dep_slots.push(slots);
-    }
-
-    let w_rec_count = get_u64(&mut at)?;
-    if w_rec_count != records.len() {
-        return None;
-    }
-    for rec in &mut records {
-        let wcount = get_u64(&mut at)?;
-        let wbytes = get_bytes(&mut at)?;
-        if wcount > 0 {
-            rec.warnings = decode_warnings(wbytes, wcount, usize::MAX, limits).ok()?;
+    let mut import_warnings = Vec::new();
+    if magic == WITH_IMPORT_WARNINGS {
+        for _ in &scopes {
+            let imports = read_warning_list(&mut r, limits)?;
+            if imports.iter().any(|w| w.lint != Lint::UnusedImport) {
+                return None;
+            }
+            import_warnings.push(imports);
         }
     }
-
-    if at != body.len() {
-        return None;
-    }
+    let (records, dep_slots) = decode_record_block(r.0, limits)?;
+    // Count each physical decode, including the superseded records
+    // read from a full snapshot when reconstructing an edit.
+    stats::count(Counter::DeclBundlesDecoded);
+    stats::count_many(Counter::DeclRecordsDecoded, records.len() as u64);
     Some(LoadedSccBundle {
         semantics,
         scopes,
         reexport_aliases,
         records,
         dep_slots,
+        import_warnings,
     })
+}
+
+fn decode_record_block(
+    body: &[u8],
+    limits: ModuleImageLimits,
+) -> Option<(Vec<DeclRecord>, Vec<Vec<DepSlot>>)> {
+    let mut r = Reader(body);
+    let records_bytes = r.bytes()?;
+    let mut records = decode_decl_records(records_bytes, limits).ok()?;
+    if r.size()? != records.len() {
+        return None;
+    }
+    let mut dep_slots = Vec::with_capacity(records.len());
+    for rec in &records {
+        let slots = read_dep_slots(&mut r, limits)?;
+        if !positions_match(rec, &slots) {
+            return None;
+        }
+        dep_slots.push(slots);
+    }
+    read_warnings(r, &mut records, limits)?;
+    Some((records, dep_slots))
+}
+
+fn positions_match(record: &DeclRecord, slots: &[DepSlot]) -> bool {
+    record.dep_positions.iter().copied().eq(slots.iter().map(|s| s.old_abs))
+}
+
+fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<DepSlot>> {
+    let n = r.size()?;
+    if n > limits.max_sequence || n > r.0.len() / 42 {
+        return None;
+    }
+    let mut slots = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let old_abs = r.size()?;
+        let global_key = match r.take(1)?[0] {
+            0 => None,
+            1 => Some(r.string()?),
+            _ => return None,
+        };
+        let hash = r.take(32)?.try_into().ok()?;
+        let observe_body = match r.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        slots.push(DepSlot { old_abs, global_key, hash, observe_body });
+    }
+    Some(slots)
+}
+
+fn read_warning_list(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<Warning>> {
+    let count = r.size()?;
+    let bytes = r.bytes()?;
+    if count > limits.max_sequence || count > bytes.len() {
+        return None;
+    }
+    decode_warnings(bytes, count, usize::MAX, limits).ok()
+}
+
+fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleImageLimits) -> Option<()> {
+    let w_rec_count = r.size()?;
+    if w_rec_count != records.len() {
+        return None;
+    }
+    for rec in records {
+        rec.warnings = read_warning_list(&mut r, limits)?;
+    }
+
+    if !r.0.is_empty() {
+        return None;
+    }
+    Some(())
 }
 
 #[cfg(test)]

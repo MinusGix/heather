@@ -203,13 +203,26 @@ theorem span_of_lowers(): lowers(span_of::schema, [span_of::ir]) = True { refl }
 // declaration's fuel here; `heather compile-owned` stages it
 // (examples/owned-native/records.hthr, crates/cli/tests/native_owned.rs).
 
-// A packed list's words are not its elements: an operation read word by
-// word is refused, by name.
-// expect-error: `for … in` on a list of records is not reflected
-owned fn bad_walk(toks: List<Tok>) → u64 {
+// `for t in toks` iterates over a packed list of records directly, binding
+// each element `t` as its unpacked parts.
+owned fn walk_toks(toks: List<Tok>) → u64 {
     let mut n: u64 = 0;
     for t in toks {
         n := n + t.end;
     }
     n
+}
+
+theorem walk_toks_checked(): owned::check_prog_ok(walk_toks::schema, walk_toks::program, [True, True]) = True { walk_toks::checked }
+theorem walk_toks_placed(): owned::place_prog_ok(walk_toks::schema, walk_toks::program) = True { walk_toks::placed }
+theorem walk_toks_val(): walk_toks([Tok(Ident, 0, 3), Tok(Num, 4, 9)]) = 12 { refl }
+theorem walk_toks_runs(): runs(walk_toks::schema, walk_toks::program, λ _ => False, 8, [block(0), word(6)],
+        [tok(0, 0, 3) ++ tok(1, 4, 9)])
+    = answers(12, [tok(0, 0, 3) ++ tok(1, 4, 9)]) { refl }
+
+// A packed list's words are not its elements: an operation that still treats
+// the sequence element-for-element (`List::replicate`) is refused, by name.
+// expect-error: `List::replicate` on a list of records is not reflected
+owned fn bad_rep(n: u64) → List<Tok> {
+    List::replicate(Tok(Space, 0, 0), n.toNat())
 }

@@ -50,7 +50,7 @@ use crate::demand_index::{DemandIndex, ItemId};
 use crate::diagnostics::{ElabError, Warning};
 use crate::dispatch::{Carriers, Operators};
 use crate::interfaces::InterfaceDefs;
-use crate::lifetimes::{DynamicScope, Memos, ModulePass, Policy};
+use crate::lifetimes::{ContainerDecls, DynamicScope, Memos, ModulePass, Policy};
 use crate::module_delta::DeltaEvent;
 use crate::name_lookup::NameLookup;
 use crate::names::{GlobalRegistration, NameKind, Scope, qkey, split_qual};
@@ -98,7 +98,7 @@ pub(crate) struct DeferredLeafTheorem {
     /// Snapshot of `DemandContext` item statuses at deferral time.
     pub(crate) demand_statuses: Vec<Vec<ItemStatus>>,
     /// Snapshot of `container_decls` for forward-reference diagnostics.
-    pub(crate) container_decls: Vec<(String, bool, usize)>,
+    pub(crate) container_decls: ContainerDecls,
     /// Container item cursor for forward-reference diagnostics.
     pub(crate) container_at: usize,
     /// Snapshot of `unfold_refusals` at `world_before`.
@@ -1665,6 +1665,14 @@ pub(crate) fn commit_cyclic_outcomes(
                 direct_by_event.push((ev_idx, direct_dependencies.clone()));
             }
             if let Some(rec_idx) = job.record_idx {
+                // The worker checks the statement again alongside the proof.
+                // Include proof-only uses without duplicating the statement.
+                if import_usage.len() != 0 {
+                    let mut combined = import_usage;
+                    let rec = &mut recorded_decls[rec_idx];
+                    combined.replay(&rec.imports);
+                    rec.imports = combined.drain().collect();
+                }
                 record_patches.push((rec_idx, direct_dependencies, warnings.clone(), unsealed, glued));
             }
             warn_ins_per_mod[job.mod_idx].push((job.warn_slot, warnings));

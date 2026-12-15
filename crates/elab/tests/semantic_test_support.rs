@@ -406,3 +406,25 @@ fn in_process_prefix_sharing_and_isolated_per_test_state() {
         .expect_err("fork_b must not see fork_a's module");
     assert!(err.to_string().contains("unknown module `only_in_a`"), "{err}");
 }
+
+#[test]
+fn clients_follow_the_implicit_common_prelude_even_when_its_dependencies_cycle() {
+    let root = temp("common-cycle");
+    let modules = &[
+        ("core_a", "import core_b;\nfn seed() -> Nat { 5 }\n"),
+        ("core_b", "import core_a;\nfn next() -> Nat { Succ(seed()) }\n"),
+        ("common", "export core_b::{next};\n"),
+        // No written dependency. Without the implicit edge, the acyclic
+        // prefix tries to check this before core_a and core_b are ready.
+        ("client", "theorem check_next(): next() = 6 { refl }\n"),
+    ];
+    let build = || support::semantic_test_base_at_with_stats(
+        modules, root.join("images"), root.join("verdicts"),
+    );
+    let (_, cold) = build();
+    assert!(cold.verdict_checked > 0);
+    let (_, warm) = build();
+    assert_eq!(warm.scc_replayed_modules, modules.len());
+    assert_eq!(warm.verdict_checked, 0);
+    let _ = std::fs::remove_dir_all(root);
+}

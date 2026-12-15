@@ -117,6 +117,11 @@ registry! {
         ImageRecheck = "image_recheck_ns",
         ImagePublish = "image_publish_ns",
         ImageRelocate = "image_relocate_ns",
+        DeclLoad = "decl_load_ns",
+        DeclValidate = "decl_validate_ns",
+        DeclRelocate = "decl_relocate_ns",
+        DeclRestore = "decl_restore_ns",
+        DeclStore = "decl_store_ns",
         CacheHash = "cache_hash_ns",
         MerkleWalk = "merkle_walk_ns",
         Cow = "cow_ns",
@@ -127,6 +132,9 @@ registry! {
         ResolveGoals = "resolve_goals",
         UnifyCalls = "unify_calls",
         CacheHashes = "cache_hashes",
+        DeclBundlesDecoded = "decl_bundles_decoded",
+        DeclRecordsDecoded = "decl_records_decoded",
+        DeclLookups = "decl_lookups",
         DiagNotes = "diag_notes",
         DiagCandidates = "diag_candidates",
         CowCopies = "cow_copies",
@@ -292,9 +300,15 @@ pub fn add(timer: Timer, ns: u64) {
 /// Bump a named elaborator counter.
 #[inline]
 pub fn count(counter: Counter) {
+    count_many(counter, 1);
+}
+
+/// Record a batch without a thread-local access for each element.
+#[inline]
+pub fn count_many(counter: Counter, n: u64) {
     REG.with(|r| {
         let cell = &r.counters[counter as usize];
-        cell.set(cell.get().wrapping_add(1));
+        cell.set(cell.get().wrapping_add(n));
     });
 }
 

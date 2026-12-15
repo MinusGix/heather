@@ -373,6 +373,106 @@ invalidation**, and **lazy umbrella loading (#2 Tier B,
      `.hmi` module images throughout Stage 1 while the demand-driven elaborator
      lands and stabilizes; Stage 2 introduces `DeclRecord` caching cleanly.
 
+### Checking replay across edits
+
+A named dependency must match its qualified name, kernel hash and call
+signature. Only unnamed bindings can relocate by hash alone. Two functions
+can have equal bodies today and diverge after an edit. Even when the kernel
+binding stays equal, renaming a parameter or changing a default can change
+what an unchanged caller means. The replay signature includes parameter
+metadata and visibility. It excludes source positions and proof bodies.
+The same signature participates in the upstream digest for whole SCC hits.
+
+The digest also covers the visible module scopes in canonical name order.
+A facade can change its reexports without adding a single kernel binding.
+After an exact miss, the declaration fingerprint checks the external origins
+visible through those imports as well as the symbols in the current demand
+index. A facade in the same cycle may expose a declaration from outside
+it, including one whose bare name is shadowed in the client. When the
+origin is also in the cycle, qualified calls depend on the facade's
+export table even if another import keeps the same definition available.
+`facade_edits_agree_with_cold_checks` exercises both paths with a
+removed, redirected or ambiguous export, then restores the original facade.
+
+The CLI and language server open a module's `mod-*.hscc` directory on the
+first lookup in that module. The directory maps each source slice's
+SHA-256 to a length and payload hash. The reader checks the directory
+checksum, build identity and file bounds, then reads requested payloads
+from the same open file. A bad directory gives a cache miss. Damage in
+one payload leaves other records usable. Lookup still checks the module
+and source text, static fingerprint and dependencies. A second language
+server pass can reuse decoded records with a fresh binding index.
+
+Each payload has its own term-sharing table, dependency slots and
+warnings. Whole-SCC and exact hits keep their shared encoding. The older
+per-module format misses once and is replaced on publication. Partial
+updates copy other checked payloads without deserializing them, giving
+newly demanded items priority at the 4,096-record limit. The
+[small module benchmark](../../perf/README.md#small-module-edits) tracks
+both decoding work and the space cost of that independence.
+
+Each payload puts its dependency slots after the length-prefixed terms.
+Demand lookup verifies the bytes, jumps over the terms, and resolves the
+slots first. If a dependency has changed or has yet to commit, lookup
+misses without building the term tree. A retry can resolve the slots
+again. Successful lookups still check the decoded positions, source,
+module and static fingerprint before the ordinary replay gate.
+
+A full target check with the same record count can publish a single
+`mod-*.patch.hscc` beside the full store. It contains current source
+positions and replacement payloads in declaration order. A slot can
+retain its payload only after successful replay at that same index with
+matching dependency identities and proof capture mode. Each patch
+includes prior replacements, so readers never follow a chain. The patch
+checksum covers the base directory hash, positions and payloads. Readers
+ignore a damaged patch or one from another base generation. Growth,
+shrinkage, or a patch exceeding one quarter of the records or 1 MiB
+causes full publication.
+
+**Exact replay and undo.** A full single-target demand check can record
+its exact key and bundle checksum inside the checksummed module directory.
+The two stores must come from the same check. After a small edit, the new
+exact key can refer directly to that full snapshot. Each edit includes
+current scopes and aliases, every upstream record and all replacements
+since the full snapshot. Runs of unchanged target records specify a count
+and a signed span shift relative to their original source positions.
+Only a successful replay at the same target ordinal can inherit a record.
+Records from the mutable module patch are always included as replacements.
+
+This keeps the read path to two files. An exact hit verifies both checksums
+and the base identity, reconstructs declaration order and spans, then uses
+the usual dependency checks and kernel gate. Neither the current module
+store nor intermediate edits participate in undo. A missing or damaged
+base causes a miss. Rebuilding an existing exact key writes a full snapshot.
+
+Unused-import warnings are finalized after the item records are captured.
+When present, an exact snapshot stores them separately in scope order and
+appends them after replaying the item's diagnostics. An edit carries its
+own module diagnostics, so a changed import cannot inherit a warning from
+the base. Older snapshots can only restore the warnings they recorded.
+
+The reader also accepts the original standalone formats. The writer keeps
+full snapshots for small targets (fewer than 16 records), multiple targets,
+record count changes, or more than a quarter of the target count in inline
+records. An edit must use less than half the bytes of its base, and both
+files together must fit the image byte limit. The trade-off is that replay
+decodes the full base, including the superseded declarations. The module
+benchmark counts both physical decodes.
+
+The static fingerprint includes the ordered targets of `use instance` in
+the declaring module. Swapping two directives can change which dictionary
+wins. Incremental checks resolve each directive again because its recorded
+event names the dictionary without recording a kernel dependency on its type.
+
+A generator can read a sibling by name and emit a literal. The resulting
+kernel term has no reference to the sibling, so dependency hashes alone
+cannot validate the old output. Incremental checks therefore rerun
+`generate` items and prefix generators on declarations and records. Exact
+hits can still replay the whole bundle. The regression in
+`crates/cli/tests/check.rs` warms both the upstream and demand caches,
+changes the sibling, checks that the old theorem fails and verifies the
+repaired theorem.
+
 ---
 
 ## 9. Staged implementation plan

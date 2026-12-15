@@ -353,8 +353,11 @@ test("the sampler keeps each process below a root by its own CPU, not its childr
 
 test("a target's spawned child is sampled as a process of its own", { skip: process.platform !== "linux" }, async () => {
   const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+  // Give the sampler a fixed amount of child CPU to observe. A wall
+  // clock loop can finish below the assertion on a busy builder.
+  const busy = "for (;;) { const {user, system} = process.cpuUsage(); if (user + system >= 1200000) break; }";
   const targets = [{ label: "spawns.rs", name: "spawns", executable: "bash", args: ["-c",
-    'bash -c "end=\\$((SECONDS + 2)); while (( SECONDS < end )); do :; done" busy-child; printf "%s\\n" "$1"', "spawns", summary] }];
+    '"$2" -e "$3" && printf "%s\\n" "$1"', "spawns", summary, process.execPath, busy] }];
   const write = process.stdout.write;
   let runs;
   try {
@@ -368,7 +371,7 @@ test("a target's spawned child is sampled as a process of its own", { skip: proc
   }
   const [run] = runs;
   assert.match(run.output, /test result: ok/);
-  const child = run.processes.find((p) => !p.root && p.command.includes("SECONDS"));
+  const child = run.processes.find((p) => !p.root && p.command.includes("process.cpuUsage"));
   assert.ok(child && child.cpu >= 0.8, JSON.stringify(run.processes));
   assert.ok(run.processes.some((p) => p.root), "the wrapper itself is the root");
   assert.ok(run.cpu >= child.cpu - 0.2, "the target's sum covers its child");

@@ -26,6 +26,7 @@ use heather_syntax::{
 use crate::application::{ParamDefault, ParamMeta, Skel, SkelBinder};
 use crate::datarepr::{CtorView, DatareprInfo, FieldView, ImplEntry, Obligation, Provenance};
 use crate::gendefs::{GenDef, SpineCodes, TyCodeFn, WfSlots};
+use crate::import_usage::UsageEvent;
 use crate::inductive::{Ctor, FieldKind, IdxPat, IdxTy, Inductive, Member};
 use crate::metaprograms::MetaDef;
 use crate::module_delta::{DeltaEvent, ModuleDelta, ModuleDependencyIdentity};
@@ -36,7 +37,7 @@ use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, Instanc
 
 const MAGIC: &[u8; 8] = b"HTHMOD\0\x34";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x05";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x06";
 const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -1481,7 +1482,7 @@ fn get_span(r: &mut Reader<'_>) -> Result<Span, ModuleImageDecodeError> {
         return Ok(Span { start, end });
     }
     let shift = |at: usize| {
-        usize::try_from(i64::try_from(at).ok()? + r.span_offset).ok()
+        usize::try_from(i64::try_from(at).ok()?.checked_add(r.span_offset)?).ok()
     };
     match (shift(start), shift(end)) {
         (Some(start), Some(end)) => Ok(Span { start, end }),
@@ -2944,13 +2945,20 @@ pub(crate) fn relocate_events(
     }
     let bytes = encode_events(events, false);
     let limits = ModuleImageLimits::default();
-    decode_on_own_stack(&limits, || {
+    // A length-changing edit can move every following declaration. As in
+    // decode_decl_records, stay on the CLI's sized stack when available.
+    let decode = || {
         let mut r = Reader::new(&bytes, limits)?;
         r.span_offset = offset;
         let events = r.vec(get_event)?;
         r.finish()?;
         Ok(events)
-    })
+    };
+    if HAS_DECODE_STACK.with(|c| c.get()) {
+        decode()
+    } else {
+        decode_on_own_stack(&limits, decode)
+    }
 }
 
 fn put_event(w: &mut Writer, event: &DeltaEvent) {
@@ -3330,6 +3338,87 @@ pub(crate) fn encode_interface_signature(
     w.bytes
 }
 
+fn put_import_use(w: &mut Writer, event: &UsageEvent) {
+    match event {
+        UsageEvent::Name { origin, via, name, written, listed, via_alias, in_tactic } => {
+            w.byte(0);
+            w.string(origin);
+            w.option(via.as_ref(), |w, s| w.string(s));
+            w.string(name);
+            w.string(written);
+            w.option(listed.as_ref(), |w, (module, symbol)| {
+                w.string(module);
+                w.string(symbol);
+            });
+            w.option(via_alias.as_ref(), |w, s| w.string(s));
+            w.bool(*in_tactic);
+        }
+        UsageEvent::Instance { origin, global, class_key, in_tactic } => {
+            w.byte(1);
+            w.string(origin);
+            w.string(global);
+            w.string(class_key);
+            w.bool(*in_tactic);
+        }
+        UsageEvent::Evidence { origin, global, relation, in_tactic } => {
+            w.byte(2);
+            w.string(origin);
+            w.string(global);
+            w.string(relation);
+            w.bool(*in_tactic);
+        }
+        UsageEvent::Designation { origin, symbol, carrier, op, in_tactic } => {
+            w.byte(3);
+            w.string(origin);
+            w.string(symbol);
+            w.string(carrier);
+            w.string(op);
+            w.bool(*in_tactic);
+        }
+        UsageEvent::Registered { origin, global, ty_key, in_tactic } => {
+            w.byte(4);
+            w.string(origin);
+            w.string(global);
+            w.string(ty_key);
+            w.bool(*in_tactic);
+        }
+        UsageEvent::Feature { origin, detail, in_tactic } => {
+            w.byte(5);
+            w.string(origin);
+            w.string(detail);
+            w.bool(*in_tactic);
+        }
+    }
+}
+
+fn get_import_use(r: &mut Reader<'_>) -> Result<UsageEvent, ModuleImageDecodeError> {
+    Ok(match r.byte()? {
+        0 => UsageEvent::Name {
+            origin: r.string()?, via: r.option(Reader::string)?,
+            name: r.string()?, written: r.string()?,
+            listed: r.option(|r| Ok((r.string()?, r.string()?)))?,
+            via_alias: r.option(Reader::string)?, in_tactic: r.bool()?,
+        },
+        1 => UsageEvent::Instance {
+            origin: r.string()?, global: r.string()?, class_key: r.string()?, in_tactic: r.bool()?,
+        },
+        2 => UsageEvent::Evidence {
+            origin: r.string()?, global: r.string()?, relation: r.string()?, in_tactic: r.bool()?,
+        },
+        3 => UsageEvent::Designation {
+            origin: r.string()?, symbol: r.string()?, carrier: r.string()?,
+            op: r.string()?, in_tactic: r.bool()?,
+        },
+        4 => UsageEvent::Registered {
+            origin: r.string()?, global: r.string()?, ty_key: r.string()?, in_tactic: r.bool()?,
+        },
+        5 => UsageEvent::Feature {
+            origin: r.string()?, detail: r.string()?, in_tactic: r.bool()?,
+        },
+        tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "import use", tag }),
+    })
+}
+
 /// Encode a sequence of [`crate::decl_record::DeclRecord`]s (excluding
 /// warnings, which callers store alongside using their own lint codec).
 pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8> {
@@ -3349,6 +3438,7 @@ pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8
         w.vec(&rec.opened_deps, put_sealed);
         w.vec(&rec.glued_deps, |w, p| w.usize(*p));
         w.vec(&rec.events, put_event);
+        w.vec(&rec.imports, put_import_use);
         w.len(rec.static_fingerprint.len());
         w.bytes.extend_from_slice(&rec.static_fingerprint);
     });
@@ -3392,9 +3482,11 @@ fn decode_decl_records_here(
         let opened_deps = r.vec(get_sealed)?;
         let glued_deps = r.vec(Reader::usize)?;
         let events = r.vec(get_event)?;
+        let imports = r.vec(get_import_use)?.into();
         let fp_len = r.len()?;
         let static_fingerprint = r.take(fp_len)?.to_vec();
         Ok(crate::decl_record::DeclRecord {
+            replayed: false,
             module,
             item_name,
             source,
@@ -3409,6 +3501,7 @@ fn decode_decl_records_here(
             glued_deps,
             events,
             static_fingerprint,
+            imports,
             warnings: Vec::new(),
         })
     })?;
@@ -4244,6 +4337,44 @@ pub mod stack_checks {
 mod tests {
     use super::*;
     use crate::Elaborator;
+
+    #[test]
+    fn declaration_import_uses_round_trip_and_replay_with_fresh_deduplication() {
+        use crate::import_usage::ImportUsage;
+        let mut usage = ImportUsage::default();
+        usage.record_name("origin", Some("via"), "name", "v::name",
+            Some(("via", "name")), Some("via"), true);
+        usage.record_name("bare", None, "x", "x", None, None, false);
+        usage.record_instance("i", "global", "class", false);
+        usage.record_evidence("e", "lemma", "relation", true);
+        usage.record_designation("d", "symbol", "carrier", "op", false);
+        usage.record_registered("r", "global", "ty", true);
+        usage.record_feature("f", "feature", false);
+        let original: Vec<_> = usage.drain().collect();
+        let mut w = Writer::default();
+        w.vec(&original, put_import_use);
+        let mut r = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
+        let decoded = r.vec(get_import_use).unwrap();
+        r.finish().unwrap();
+        assert_eq!(decoded, original);
+        usage.replay(&decoded);
+        usage.replay(&decoded);
+        assert_eq!(usage.drain().collect::<Vec<_>>(), original);
+
+        let mut r = Reader::new(&[255], ModuleImageLimits::default()).unwrap();
+        assert!(matches!(get_import_use(&mut r), Err(ModuleImageDecodeError::InvalidTag { .. })));
+    }
+
+    #[test]
+    fn span_relocation_rejects_overflow_and_underflow() {
+        let mut w = Writer::default();
+        put_span(&mut w, Span { start: 1, end: 2 });
+        for offset in [i64::MAX, -2] {
+            let mut reader = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
+            reader.span_offset = offset;
+            assert!(matches!(get_span(&mut reader), Err(ModuleImageDecodeError::InvalidStructure(_))));
+        }
+    }
 
     /// A term whose every level uses the one below twice: `2^levels` nodes
     /// as a tree, `levels` as allocated.

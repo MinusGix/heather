@@ -144,15 +144,11 @@ fn an_early_exit_leaves_only_the_loop_markers() {
 }
 
 #[test]
-fn a_while_names_its_measure_and_does_not_return_yet() {
+fn a_while_names_its_measure_and_supports_return() {
     for (src, says) in [
         // With no measure, the loop is its carrier's (§18); one that assigns
         // nothing could only stop at once or never.
         ("fn f(n: Nat) -> P { while 1 <= n { } r(n) }", "its condition can never change"),
-        // A `return` from inside a `while` is not built yet (§5.3); a
-        // `break` or `continue` is (below).
-        ("fn f(n: Nat) -> Nat { let mut m = n; while 1 <= m decreases m { if c { return 0 } m := m - 1 } m }",
-         "`return` in a `while` is not built yet"),
         // Nor an exit from a carrier loop (no measure).
         ("fn f(n: Nat) -> P { let mut m = n; while 1 <= m { if c { break } m := m - 1 } r(m) }",
          "with no `decreases` are not built yet"),
@@ -162,11 +158,14 @@ fn a_while_names_its_measure_and_does_not_return_yet() {
         let error = parse_file(src).unwrap_err();
         assert!(error.msg.contains(says), "{src}: {}", error.msg);
     }
-    // A measured `while` may `break` and `continue`: its body is lowered in
-    // tail form, its leaves the loop markers the elaborator reads.
+    // A measured `while` may `break`, `continue`, and `return`: its body is
+    // lowered in tail form, its leaves the loop markers the elaborator reads.
     let src = "fn f(n: Nat) -> Nat { let mut m = n; while 1 <= m decreases m { if c { break } m := m - 1 } m }";
     let parsed = format!("{:?}", parse_file(src).unwrap_or_else(|e| panic!("{src}: {}", e.msg)));
     assert!(parsed.contains("\\0brk") && parsed.contains("\\0next"), "{parsed}");
+    let src_ret = "fn f(n: Nat) -> Nat { let mut m = n; while 1 <= m decreases m { if c { return 0 } m := m - 1 } m }";
+    let parsed_ret = format!("{:?}", parse_file(src_ret).unwrap_or_else(|e| panic!("{src_ret}: {}", e.msg)));
+    assert!(parsed_ret.contains("\\0ret") && parsed_ret.contains("\\0next") && parsed_ret.contains("\\0after"), "{parsed_ret}");
     // `while` stays a name where it is not a statement.
     parse_file("fn f(while: Nat) -> Nat { while }").unwrap_or_else(|e| panic!("{}", e.msg));
 }

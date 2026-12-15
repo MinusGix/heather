@@ -686,15 +686,6 @@ fn lower_in_env(mut b: Block, outer: &[String], next: &mut usize) -> R<(Block, V
                             "this loop assigns no `let mut` local, so it computes nothing: in pure code \
                              a loop only reassigns locals or `return`s");
                     }
-                    let is_while = matches!(&iter.kind, ExprKind::App { head, .. } if matches!(&head.kind, ExprKind::Var(n) if n == WHILE));
-                    // A measured `while` may `break` or `continue` (its lifted
-                    // function answers the state, or goes round); a `return`
-                    // would answer the function's result from inside it.
-                    if is_while && body_returns(body) {
-                        return fail(span,
-                            "`return` in a `while` is not built yet (§5.3): `break` out of the loop, then \
-                             return after it");
-                    }
                     let mut inner = env.clone();
                     for v in &vars {
                         if !inner.contains(v) { inner.push(v.clone()); }
@@ -1033,7 +1024,7 @@ fn find_residue(e: &Expr, error: &mut Option<ParseError>) {
                     span,
                     msg: if m == RETURN {
                         "`return` leaves a function from its body's statements, a statement `if`/`match` among \
-                         them or a `for`; not from a λ or a block in value position".into()
+                         them or a `for`/`while`; not from a λ or a block in value position".into()
                     } else {
                         format!("`{word}` is outside any loop")
                     },
@@ -1049,7 +1040,7 @@ fn find_residue(e: &Expr, error: &mut Option<ParseError>) {
             {
                 *error = Some(ParseError {
                     span: *span,
-                    msg: "a `for` whose body may `return` is supported only as a statement of the function's \
+                    msg: "a loop whose body may `return` is supported only as a statement of the function's \
                           own body for now, not inside another statement or loop".into(),
                 });
                 return;

@@ -13,6 +13,7 @@ use crate::datarepr::DataReprMut;
 use crate::declarations::DeclarationsMut;
 use crate::diagnostics::{ElabError, Warning};
 use crate::host::HostMut;
+use crate::lifetimes::ContainerDecls;
 use crate::module_delta::{Deltas, DeltasMut};
 use crate::name_lookup::NameLookup;
 use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, surface_module_name};
@@ -40,7 +41,7 @@ struct RetryRollbackState {
     base_psi_len: usize,
     info_len: usize,
     emission_len: usize,
-    container_decls: Vec<(String, bool, usize)>,
+    container_decls: ContainerDecls,
     unfold_refusals: HashMap<String, String>,
     recursions: HashMap<String, (heather_kernel::rc::Rc<Decl>, crate::branch_equations::Recursion)>,
     slice_plan: Option<crate::module_delta::SlicePlan>,
@@ -406,7 +407,7 @@ impl ModulePassMut<'_> {
             }
         }
         self.pass.demand = prev_demand;
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
 
         if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
             let cfg = crate::parallel_theorems::WorkerConfig::capture(
@@ -516,7 +517,7 @@ impl ModulePassMut<'_> {
                     }
                 }
                 self.pass.demand = retry_prev_demand;
-                self.pass.container_decls.borrow_mut().clear();
+                self.pass.container_decls.take();
                 self.pass.kernel_replay.finish();
                 self.pass.kernel_pool.swap_width(prev_kw);
                 self.pass.theorem_workers = prev_thm;
@@ -696,13 +697,15 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
-            self.pass.import_usage.borrow_mut().reset();
+            // Import usage spans this whole module. Discard only events
+            // from suspended attempts, just as the full checkpoint does.
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
                     self.pass.warnings.borrow().len(),
                     self.pass.omega_reports.borrow().len(),
                     self.pass.omega_failure_reports.borrow().len(),
+                    self.pass.import_usage.borrow().len(),
                     crate::stats::rows_mark(),
                 )
             });
@@ -845,10 +848,11 @@ impl ModulePassMut<'_> {
                 }
                 if let Some(cp) = checkpoint {
                     self.restore_demand_attempt(cp);
-                } else if let Some((w, o, of, rows)) = simple_marks {
+                } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
                     self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.import_usage.borrow_mut().truncate(imports);
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
@@ -1171,7 +1175,7 @@ impl ModulePassMut<'_> {
             }
         }
         let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
-        let mut container_decls_per_mod: Vec<Vec<(String, bool, usize)>> = Vec::with_capacity(k);
+        let mut container_decls_per_mod: Vec<ContainerDecls> = Vec::with_capacity(k);
         for file in &files {
             let mut groups = measure_groups(&file.items);
             let mut kinds = vec![GroupKind::Measure; groups.len()];
@@ -1256,7 +1260,6 @@ impl ModulePassMut<'_> {
         let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); k];
         let mut per_mod_import_usage: Vec<crate::import_usage::ImportUsage> =
             vec![crate::import_usage::ImportUsage::default(); k];
-        let mut per_mod_replayed: Vec<usize> = vec![0; k];
         let mut recorded_decls: Vec<DeclRecord> = Vec::new();
         let mut replayed_items = 0usize;
         let mut elaborated_items = 0usize;
@@ -1309,7 +1312,6 @@ impl ModulePassMut<'_> {
                 &mut elaborated_items,
                 &mut per_mod_warnings,
                 &mut per_mod_import_usage,
-                &mut per_mod_replayed,
                 &mut deferred_leaves,
                 &mut old_item_psi,
                 None,
@@ -1325,7 +1327,7 @@ impl ModulePassMut<'_> {
 
         self.pass.demand = prev_demand;
         self.policy.lint_profile = prev_profile;
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
 
         if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
             let cfg = crate::parallel_theorems::WorkerConfig::capture(
@@ -1446,7 +1448,6 @@ impl ModulePassMut<'_> {
                 let retry_prev_profile = self.policy.lint_profile;
                 per_mod_warnings = vec![Vec::new(); k];
                 per_mod_import_usage = vec![crate::import_usage::ImportUsage::default(); k];
-                per_mod_replayed = vec![0; k];
                 recorded_decls.clear();
                 replayed_items = 0;
                 elaborated_items = 0;
@@ -1472,7 +1473,6 @@ impl ModulePassMut<'_> {
                         &mut elaborated_items,
                         &mut per_mod_warnings,
                         &mut per_mod_import_usage,
-                        &mut per_mod_replayed,
                         &mut no_deferred,
                         &mut no_old_psi,
                         Some(&mut retry_plan),
@@ -1484,7 +1484,7 @@ impl ModulePassMut<'_> {
                 }
                 self.pass.demand = retry_prev_demand;
                 self.policy.lint_profile = retry_prev_profile;
-                self.pass.container_decls.borrow_mut().clear();
+                self.pass.container_decls.take();
                 self.pass.kernel_replay.finish();
                 self.pass.kernel_pool.swap_width(prev_kw);
                 self.pass.theorem_workers = prev_thm;
@@ -1583,9 +1583,9 @@ impl ModulePassMut<'_> {
             }
         }
 
-        // Run per-module unused-import finalization for every fully-elaborated
-        // target module (zero replayed items in that module, and not a partial
-        // `--only` pass). Leave the last finalized target's `ImportUsage` and
+        // Fresh and replayed declarations both contribute uses. Only full
+        // targets have enough evidence to report an unused import. Leave
+        // the last finalized target's `ImportUsage` and
         // scope installed so `last_import_explanation` works after demand-first
         // checking too.
         let finalize_mods: Vec<usize> = match targets {
@@ -1595,9 +1595,6 @@ impl ModulePassMut<'_> {
         };
         let saved_profile_final = self.policy.lint_profile;
         for mod_idx in finalize_mods {
-            if per_mod_replayed[mod_idx] > 0 {
-                continue;
-            }
             self.names.switch_scope(scopes[mod_idx].clone());
             self.policy.lint_profile = modules[mod_idx].2;
             *self.pass.import_usage.borrow_mut() = per_mod_import_usage[mod_idx].clone();
@@ -2000,7 +1997,7 @@ impl ModulePassMut<'_> {
         modules: &[(&str, &str, LintProfile)],
         scopes: &[Scope],
         plans: &[ItemPlan],
-        container_decls_per_mod: &[Vec<(String, bool, usize)>],
+        container_decls_per_mod: &[ContainerDecls],
         lint_sources: &[lint::Source<'_>],
         reexporters_of: &BTreeMap<crate::demand_index::ItemId, Vec<(usize, String, String)>>,
         demand_ctx: &crate::demand::DemandContext,
@@ -2011,7 +2008,6 @@ impl ModulePassMut<'_> {
         elaborated_items: &mut usize,
         per_mod_warnings: &mut [Vec<Warning>],
         per_mod_import_usage: &mut [crate::import_usage::ImportUsage],
-        per_mod_replayed: &mut [usize],
         deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
         old_item_psi: &mut Option<HashMap<(usize, usize), (usize, usize)>>,
         mut retry_plan: Option<&mut crate::parallel_theorems::RetryPlan>,
@@ -2089,7 +2085,17 @@ impl ModulePassMut<'_> {
             // all of its referenced upstream bindings are present in Ψ with
             // matching content hashes (also fires on retry after a cross-file
             // demand commits its dependencies!).
-            if let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
+            // A UseInstance event stores only names, so its dependency slots
+            // cannot tell whether the target still returns a class dictionary.
+            // Resolve the directive again on edits, including forward targets.
+            // Generators can inspect a sibling by name and emit a literal
+            // without retaining any reference to it in the resulting term.
+            // Until those reads are tracked, rerun them on incremental hits.
+            if !matches!(
+                item,
+                Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
+            )
+                && let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
                 && let Some((cached, dep_map)) = prov.lookup(self, &canon_names[mod_idx], src_key)
             {
                 let psi_mark = self.psi.bindings.len();
@@ -2105,7 +2111,7 @@ impl ModulePassMut<'_> {
                 if let Ok(replayed_warns) = replay_res {
                     per_mod_warnings[mod_idx].extend(replayed_warns.clone());
                     *replayed_items += 1;
-                    per_mod_replayed[mod_idx] += 1;
+                    per_mod_import_usage[mod_idx].replay(&cached.imports);
                     if capture_records {
                         let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
@@ -2138,11 +2144,12 @@ impl ModulePassMut<'_> {
                             .as_ref()
                             .map(|j| j.events[ev_mark..].to_vec())
                             .unwrap_or_default();
-                        let static_fp =
-                            self.item_static_fingerprint(&canon_names[mod_idx], src_key);
+                        // The provider validated the entry fingerprint. Reuse it
+                        // before any registry changes made by the replay itself.
+                        let static_fp = cached.static_fingerprint;
                         let (export_proofs, export_proofs_captured) =
                             self.collect_export_proofs_since(psi_mark);
-                        recorded_decls.push(DeclRecord::capture(
+                        let mut record = DeclRecord::capture(
                             canon_names[mod_idx].clone(),
                             name.clone(),
                             src_key.to_string(),
@@ -2156,8 +2163,11 @@ impl ModulePassMut<'_> {
                             glued_deps,
                             events,
                             static_fp,
+                            cached.imports,
                             replayed_warns,
-                        ));
+                        );
+                        record.replayed = true;
+                        recorded_decls.push(record);
                     }
                     for &member_id in &members {
                         if let Some(reexps) = reexporters_of.get(&member_id) {
@@ -2169,12 +2179,6 @@ impl ModulePassMut<'_> {
                                 );
                             }
                         }
-                    }
-                    if matches!(
-                        item,
-                        Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
-                    ) {
-                        self.propagate_scc_reexports(canon_names, &demand_ctx.index);
                     }
                     let psi_after = self.psi.bindings.len();
                     if let Some(map) = old_item_psi.as_mut() {
@@ -2288,6 +2292,7 @@ impl ModulePassMut<'_> {
                             mapped_glued,
                             events,
                             static_fp,
+                            self.pass.import_usage.borrow_mut().drain().collect(),
                             warns,
                         ));
                     } else {
@@ -2394,6 +2399,7 @@ impl ModulePassMut<'_> {
                                 glued_deps,
                                 events,
                                 static_fp,
+                                self.pass.import_usage.borrow_mut().drain().collect(),
                                 Vec::new(),
                             ));
                         } else {
@@ -2481,7 +2487,6 @@ impl ModulePassMut<'_> {
                                 elaborated_items,
                                 per_mod_warnings,
                                 per_mod_import_usage,
-                                per_mod_replayed,
                                 deferred_leaves,
                                 old_item_psi,
                                 retry_plan.as_deref_mut(),
@@ -2571,6 +2576,7 @@ impl ModulePassMut<'_> {
                     glued_deps,
                     events,
                     static_fp,
+                    self.pass.import_usage.borrow_mut().drain().collect(),
                     new_warns,
                 ));
             }
@@ -3009,7 +3015,7 @@ impl ModulePassMut<'_> {
             }
         }
         self.pass.demand = prev_demand;
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
 
         if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
             let cfg = crate::parallel_theorems::WorkerConfig::capture(
@@ -3116,7 +3122,7 @@ impl ModulePassMut<'_> {
                     );
                 }
                 self.pass.demand = retry_prev_demand;
-                self.pass.container_decls.borrow_mut().clear();
+                self.pass.container_decls.take();
                 self.pass.kernel_replay.finish();
                 self.pass.kernel_pool.swap_width(prev_kw);
                 self.pass.theorem_workers = prev_thm;
@@ -3301,13 +3307,15 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
-            self.pass.import_usage.borrow_mut().reset();
+            // Import usage spans this whole module. Discard only events
+            // from suspended attempts, just as the full checkpoint does.
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
                     self.pass.warnings.borrow().len(),
                     self.pass.omega_reports.borrow().len(),
                     self.pass.omega_failure_reports.borrow().len(),
+                    self.pass.import_usage.borrow().len(),
                     crate::stats::rows_mark(),
                 )
             });
@@ -3442,10 +3450,11 @@ impl ModulePassMut<'_> {
                 }
                 if let Some(cp) = checkpoint {
                     self.restore_demand_attempt(cp);
-                } else if let Some((w, o, of, rows)) = simple_marks {
+                } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
                     self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.import_usage.borrow_mut().truncate(imports);
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
@@ -3685,7 +3694,7 @@ impl Elaborator {
 
     /// Clean up per-container state after stepping through a [`ProbeModule`].
     pub fn finish_probe_module(&mut self) {
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
         self.pass.slice_plan = None;
         let _ = self.pass.module_journal.borrow_mut().take();
     }

@@ -429,6 +429,7 @@ pub fn signature(name: &str, params: &[Param], results: &[Layout]) -> String {
             Layout::Record(fs) => format!("{{{}}}", fs.iter().map(|&f| Layout::rust_word(f)).collect::<Vec<_>>().join(", ")),
         };
         let by = match (p.mode, &p.layout) {
+            (Mode::Write, Layout::Word(_)) => "&mut ",
             (_, Layout::Word(_)) => "",
             (Mode::Write, _) => "&mut ",
             (Mode::Read, _) => "&",
@@ -462,9 +463,15 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
         }
     }
     let words: usize = results.iter().map(|r| r.kinds().len()).sum();
-    let answer = match (results, words) {
+    let mut_words: Vec<u8> = params.iter().filter_map(|p| match (p.mode, &p.layout) {
+        (Mode::Write, Layout::Word(b)) => Some(*b),
+        _ => None,
+    }).collect();
+    let total = words + mut_words.len();
+    let answer = match (results, total) {
         (_, 0) => "void".to_string(),
         ([Layout::Word(b)], 1) => Layout::c_word(*b).to_string(),
+        ([], 1) => Layout::c_word(mut_words[0]).to_string(),
         (_, 1) => "void *".to_string(),
         (_, 2) => format!("struct {symbol}_answer {{ uint64_t first, second; }}"),
         (_, k) if k <= RESULT_REGISTERS.len() => {
@@ -940,6 +947,26 @@ mod tests {
         assert_eq!(
             c_declaration("f3", &[word("a")], &[Layout::Word(8), Layout::Word(8), Layout::Word(4)]).as_deref(),
             Some("struct f3_answer { uint64_t w0, w1, w2; } f3(uint64_t a);")
+        );
+        // Flattened `&mut RingBuf<u64>`: three `&mut u64` fields + `&mut [u64]` slice + `u64` value -> void surface result, 3 returned words via sret.
+        let rb_params = [
+            Param { name: "rb_head".into(), layout: Layout::Word(8), mode: Mode::Write },
+            Param { name: "rb_len".into(), layout: Layout::Word(8), mode: Mode::Write },
+            Param { name: "rb_cap".into(), layout: Layout::Word(8), mode: Mode::Write },
+            seq("rb_buf", 8, Mode::Write),
+            word("v"),
+        ];
+        assert_eq!(
+            signature("ring_buf_push", &rb_params, &[]),
+            "ring_buf_push(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [u64], v: u64)"
+        );
+        assert_eq!(
+            c_declaration("ring_buf_push", &rb_params, &[]).as_deref(),
+            Some("struct ring_buf_push_answer { uint64_t w0, w1, w2; } ring_buf_push(uint64_t rb_head, uint64_t rb_len, uint64_t rb_cap, uint64_t *rb_buf, uint64_t rb_buf_len, uint64_t v);")
+        );
+        assert_eq!(
+            c_declaration("inc", &[Param { name: "x".into(), layout: Layout::Word(8), mode: Mode::Write }], &[]).as_deref(),
+            Some("uint64_t inc(uint64_t x);")
         );
     }
 

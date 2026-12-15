@@ -146,7 +146,8 @@ fn is_package_root_for(file: &Path, dirs: &[PathBuf]) -> bool {
 /// `.hthr` files directly (or is itself a package directory paired with a
 /// sibling `<dir>.hthr` inside `dir`) is one folder, its subdirectories
 /// included; a container directory holding only subdirectories and package
-/// roots for those subdirectories is split into them. Hidden directories are
+/// roots for those subdirectories is split into them. A container's own
+/// facade (e.g. `std/std.hthr`) is a separate file unit. Hidden directories are
 /// skipped, as the loader skips them. In name order.
 pub fn folders(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
     let mut out = Vec::new();
@@ -154,13 +155,15 @@ pub fn folders(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
     while let Some(d) = pending.pop() {
         let (files, dirs) = entries(&d)?;
         let is_pkg_dir = d != dir && d.with_extension("hthr").is_file();
-        let has_loose = files.iter().any(|f| !is_package_root_for(f, &dirs));
+        let loose: Vec<_> = files.iter().filter(|f| !is_package_root_for(f, &dirs)).collect();
+        let has_loose = loose.iter().any(|f| f.file_stem() != d.file_name());
         if is_pkg_dir || has_loose || dirs.is_empty() {
             if is_pkg_dir || !files.is_empty() {
                 out.push(d);
             }
             continue;
         }
+        out.extend(loose.into_iter().cloned());
         pending.extend(dirs.into_iter().rev());
     }
     out.sort();
@@ -171,6 +174,9 @@ pub fn folders(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
 /// below `unit`, plus its sibling `<unit>.hthr` package root when `unit` sits
 /// strictly inside `root`.
 fn unit_files(root: &Path, unit: &Path) -> Result<Vec<PathBuf>, LoadError> {
+    if unit.is_file() {
+        return Ok(vec![unit.to_path_buf()]);
+    }
     let mut out = files_below(unit)?;
     if unit != root {
         let pkg_root = unit.with_extension("hthr");

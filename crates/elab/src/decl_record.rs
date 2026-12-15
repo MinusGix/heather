@@ -13,11 +13,13 @@
 //! trusting disk bytes.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use heather_kernel::rc::Rc;
 use heather_kernel::term::{GlobalBinding, SealedProof};
 
 use crate::diagnostics::Warning;
+use crate::import_usage::UsageEvent;
 use crate::module_delta::{DeltaEvent, Deltas, DeltasMut, ModuleReplayError, extend_sealed};
 use crate::module_image::same_proof;
 use crate::module_relocate;
@@ -27,6 +29,8 @@ use crate::Elaborator;
 /// One self-contained, relocatable elaborated item (or mutual group).
 #[derive(Clone)]
 pub struct DeclRecord {
+    /// In-memory provenance only. A lookup alone does not imply successful replay.
+    pub(crate) replayed: bool,
     /// Canonical module name where this item lives.
     pub module: String,
     /// Primary item name (for diagnostics/observability).
@@ -67,6 +71,9 @@ pub struct DeclRecord {
     /// resolutions for identifiers in `source`, and visible ambient registry
     /// heads at elaboration time (for sound incremental replay across edits).
     pub static_fingerprint: Vec<u8>,
+    /// Semantic import contributions, independent of source offsets. Shared
+    /// by provider lookups and recapture after successful replay.
+    pub(crate) imports: Arc<[UsageEvent]>,
     /// Warnings raised by this item (with spans in its original source file).
     pub warnings: Vec<Warning>,
 }
@@ -111,6 +118,39 @@ pub trait DeclReplayProvider {
 }
 
 impl DeclRecord {
+    pub fn was_replayed(&self) -> bool {
+        self.replayed
+    }
+
+    /// An incremental store may retain a payload at its original source
+    /// position. Restore current spans for full-module and editor readers.
+    pub fn move_to_span(&mut self, start: usize) -> Option<()> {
+        if start != self.span_start {
+            let offset = i64::try_from(start).ok()? - i64::try_from(self.span_start).ok()?;
+            let events = crate::module_image::relocate_events(&self.events, offset).ok()?;
+            self.warnings = self.shifted_warnings(offset)?;
+            self.events = events;
+            self.span_start = start;
+        }
+        Some(())
+    }
+
+    fn shifted_warnings(&self, offset: i64) -> Option<Vec<Warning>> {
+        let shift = |at: usize| at.checked_add_signed(isize::try_from(offset).ok()?);
+        let mut warnings = self.warnings.clone();
+        if offset != 0 {
+            for w in &mut warnings {
+                w.span.start = shift(w.span.start)?;
+                w.span.end = shift(w.span.end)?;
+                if let Some(fix) = w.fix.as_mut() {
+                    fix.span.start = shift(fix.span.start)?;
+                    fix.span.end = shift(fix.span.end)?;
+                }
+            }
+        }
+        Some(warnings)
+    }
+
     /// Build a [`DeclRecord`] from freshly committed item outputs, collecting
     /// `dep_positions` exhaustively via [`module_relocate`].
     #[allow(clippy::too_many_arguments)]
@@ -128,6 +168,7 @@ impl DeclRecord {
         mut glued_deps: Vec<usize>,
         events: Vec<DeltaEvent>,
         static_fingerprint: Vec<u8>,
+        imports: Arc<[UsageEvent]>,
         warnings: Vec<Warning>,
     ) -> Self {
         glued_deps.retain(|&p| p < base_psi_len);
@@ -143,6 +184,7 @@ impl DeclRecord {
             &events,
         );
         Self {
+            replayed: false,
             module,
             item_name,
             source,
@@ -157,6 +199,7 @@ impl DeclRecord {
             glued_deps,
             events,
             static_fingerprint,
+            imports,
             warnings,
         }
     }
@@ -185,6 +228,30 @@ impl Elaborator {
         (proofs, true)
     }
 
+    /// The call-site contract that the kernel binding erases. In particular,
+    /// changing a parameter name or default can change an unchanged caller.
+    /// Keep spans and bodies out so moving a declaration or changing an
+    /// opaque proof does not invalidate its clients.
+    pub fn decl_call_signature(&self, key: &str) -> Vec<u8> {
+        let mut bytes = self.names.global_unnoted(key)
+            .map(|info| crate::module_image::encode_interface_signature(&info.params, None))
+            .unwrap_or_default();
+        if let Some((module, name)) = crate::names::split_qual(key)
+            && let Some((_, vis)) = self.names.visibility_in(module, name)
+        {
+            bytes.push(vis as u8);
+        } else {
+            bytes.push(0xff);
+        }
+        bytes
+    }
+
+    /// A facade can change which declarations are visible without adding
+    /// any bindings to Ψ. Exact SCC hits depend on these interfaces too.
+    pub fn decl_scope_interfaces(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
+        self.names.replay_scopes().map(crate::module_image::encode_interface_scope)
+    }
+
     /// Deterministic fingerprint of the static name/registry environment seen
     /// by an item `source_slice` in `module` during demand-driven elaboration:
     /// covers `module`'s entry `Scope`, how every identifier in `source_slice`
@@ -197,10 +264,17 @@ impl Elaborator {
             buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
             buf.extend_from_slice(s.as_bytes());
         };
-        if let Some(scope) = self.names.module_scope(module) {
+        let scope = self.names.module_scope(module);
+        if let Some(scope) = scope {
             let sb = crate::module_image::encode_interface_scope(scope);
             out.extend_from_slice(&(sb.len() as u32).to_le_bytes());
             out.extend_from_slice(&sb);
+            // Qualified-only paths are local to this module and deliberately
+            // absent from its public interface.
+            out.extend_from_slice(&(scope.paths.len() as u32).to_le_bytes());
+            for path in &scope.paths {
+                put_str(&mut out, path);
+            }
         } else {
             out.extend_from_slice(&0u32.to_le_bytes());
         }
@@ -208,8 +282,43 @@ impl Elaborator {
             && let Some(&in_mod) = demand.index.by_name.get(module)
         {
             let idents = module_relocate::source_identifiers(source_slice);
+            let m = &demand.index.modules[in_mod];
+            // An imported facade inside this SCC can pass on aliases from
+            // outside it, even when this module has no external qualifiers.
+            let external = scope.filter(|s| !s.imports.is_empty()
+                || !s.paths.is_empty() || !s.tactics.is_empty());
+            // A bare lookup can still resolve to the same local or imported
+            // name after a facade stops exporting it. Record the route for
+            // qualified references too, using the converged export tables
+            // so this is independent of which items have committed so far.
+            if source_slice.contains("::") && let Some(s) = scope {
+                for via in s.imports.iter().map(|imp| &imp.module)
+                    .chain(&s.paths)
+                    .chain(&s.tactics)
+                {
+                    let Some(&idx) = demand.index.by_name.get(via) else { continue };
+                    let exported = &demand.index.modules[idx].exported;
+                    for ident in &idents {
+                        if let Some(entry) = exported.get(ident) {
+                            put_str(&mut out, via);
+                            put_str(&mut out, ident);
+                            put_str(&mut out, &entry.origin.origin_module);
+                            out.extend_from_slice(&[entry.origin.kind as u8, entry.vis as u8]);
+                        }
+                    }
+                }
+                put_str(&mut out, "");
+            }
             for ident in &idents {
                 put_str(&mut out, ident);
+                let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))
+                    .unwrap_or_default();
+                out.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
+                for (via, origin, kind, vis) in candidates {
+                    put_str(&mut out, via);
+                    put_str(&mut out, origin);
+                    out.extend_from_slice(&[kind, vis]);
+                }
                 for tac in [false, true] {
                     match demand.index.resolve_bare_in_mode(in_mod, ident, tac) {
                         LookupOutcome::Found(e) => {
@@ -237,8 +346,14 @@ impl Elaborator {
                     }
                 }
             }
-            // Ambient registry head counts in `module`'s ordinary + tactic closures.
-            let m = &demand.index.modules[in_mod];
+            // Scoped dictionaries override ambient instances, last one wins.
+            // Their order can change without changing any registry head or
+            // the bindings of the previously selected dictionary.
+            out.extend_from_slice(&(m.use_instances.len() as u32).to_le_bytes());
+            for id in &m.use_instances {
+                put_str(&mut out, &demand.index.registries.use_instance_targets[id]);
+            }
+            // Ambient registry head counts in the ordinary and tactic closures.
             let in_closure = |midx: usize| {
                 m.ordinary_closure.contains(&midx) || m.tactic_closure.contains(&midx)
             };
@@ -308,10 +423,16 @@ impl Elaborator {
         }
 
         let new_base = self.psi.bindings.len();
+        let relocation = crate::stats::guard(crate::stats::Timer::DeclRelocate);
         let relocated = module_relocate::relocate_decl_record_parts(record, new_base, dep_map)
             .map_err(|_| ModuleReplayError::DependencyIdentity)?;
 
-        let offset = (new_span_start as i64) - (record.span_start as i64);
+        let offset = i64::try_from(new_span_start).ok()
+            .zip(i64::try_from(record.span_start).ok())
+            .map(|(to, from)| to - from)
+            .ok_or(ModuleReplayError::MetadataConflict("decl record span"))?;
+        let warnings = record.shifted_warnings(offset)
+            .ok_or(ModuleReplayError::MetadataConflict("decl warning span"))?;
         let events = if offset == 0 {
             relocated.events
         } else {
@@ -319,6 +440,8 @@ impl Elaborator {
                 .map_err(|_| ModuleReplayError::MetadataConflict("relocated decl record"))?
         };
 
+        drop(relocation);
+        let _restore = crate::stats::guard(crate::stats::Timer::DeclRestore);
         for (dep_pos, expected) in &relocated.opened_deps {
             if !self
                 .psi
@@ -356,27 +479,6 @@ impl Elaborator {
         self.refresh_delta_psi();
         self.memos.clear_positional();
 
-        let shift = |at: usize| (at as i64 + offset) as usize;
-        let warnings = record
-            .warnings
-            .iter()
-            .map(|w| {
-                let mut w = w.clone();
-                if offset != 0 {
-                    w.span = heather_syntax::Span {
-                        start: shift(w.span.start),
-                        end: shift(w.span.end),
-                    };
-                    if let Some(fix) = w.fix.as_mut() {
-                        fix.span = heather_syntax::Span {
-                            start: shift(fix.span.start),
-                            end: shift(fix.span.end),
-                        };
-                    }
-                }
-                w
-            })
-            .collect();
         Ok(warnings)
     }
 
@@ -571,6 +673,7 @@ impl Elaborator {
                 glued_deps,
                 relocated.events,
                 record.static_fingerprint.clone(),
+                record.imports.clone(),
                 record.warnings.clone(),
             ));
         }

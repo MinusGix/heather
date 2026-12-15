@@ -5,7 +5,7 @@ thread: Make compiler correctness proofs elegant
 labels: [native,proofs,readability]
 area: heather-in-heather
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-14
 ---
 
 `lib/native/native_compile_correct.hthr` (2,158 lines) and the `native_compile_*` files beside it (about 18,800 lines with `native_structured*` and `native_build*`) were written before most of the proof forms the language has now, and use none of them: no `calc`, no `simp`, no `induct`, no `rewrite` (one), no implicit points. Minus, 2026-11-16: "inelegant and verbose". This issue is the rewrite with what exists; the gaps it would still leave are filed separately and listed at the end. Probes for every claim below: `/mnt/project-files/compile-proofs/`.
@@ -67,3 +67,7 @@ What the procedures part shows: its statements read well as records and `calc`, 
 ## Done when
 
 Steps 1–4 are merged, `native_compile_correct.hthr` has no `within_trans` nest deeper than one and no `j` whose motive repeats its goal, and the file's line count and check time are recorded here before and after.
+
+## Log
+
+- 2026-12-14: [[native-procedure-body-runs-rail]] tracks a resource failure in `Target::procedure_body_runs` observed while checking the native ELF support closure.
