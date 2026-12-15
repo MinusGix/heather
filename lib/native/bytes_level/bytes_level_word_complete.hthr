@@ -1,0 +1,313 @@
+// Total word-only routines with calls to earlier routines. Branches
+// need no reduction at symbolic inputs. Both arms must pass the same
+// check and the proof runs whichever arm the condition selects.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level;
+import bytes_memory;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_export;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_lower_calls;
+import x86_64::{and_true_left, and_true_right};
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+
+fn dag_types(vs: List<Typed>) → Bool {
+    match vs {
+        Nil => True,
+        Cons(v, rest) => match v.kind { WordKind => dag_types(rest), RefKind => False },
+    }
+}
+
+fn dag_leaf(xs: List<Instr>) → Bool {
+    match xs {
+        Nil => True,
+        Cons(i, rest) => match i { Compute(n) => (n.pure() && n.total()) && dag_leaf(rest), _ => False },
+    }
+}
+
+fn dag_call(rs: List<Routine>, k, f: Nat, args, outs: List<Typed>) → Bool {
+    (f + 1).leb(k) && ((dag_types(args) && dag_types(outs)) &&
+        match rs.nth(f) {
+            None => False,
+            Some(r) => args.len().same(r.parameters.len()) && outs.len().same(r.results.len()),
+        })
+}
+
+fn dag_body(rs: List<Routine>, k: Nat, b: Body) → Bool {
+    match b {
+        Leaf(xs) => dag_leaf(xs),
+        Seq(a, z) => dag_body(rs, k, a) && dag_body(rs, k, z),
+        Branch(_, yes, no) => dag_body(rs, k, yes) && dag_body(rs, k, no),
+        Call(f, args, outs) => dag_call(rs, k, f, args, outs),
+        _ => False,
+    }
+}
+
+fn dag_routine(rs: List<Routine>, k: Nat, r: Routine) → Bool {
+    (dag_types(r.parameters) && dag_types(r.results)) && dag_body(rs, k, r.body)
+}
+
+fn dag_rows(rs: List<Routine>, k: Nat, todo: List<Routine>) → Bool {
+    match todo {
+        Nil => True,
+        Cons(r, rest) => dag_routine(rs, k, r) && dag_rows(rs, k + 1, rest),
+    }
+}
+
+fn word_dag(p: Program) → Bool { dag_rows(p.routines, 0, p.routines) }
+
+fn word_dag_entry(p: Program, f, arity: Nat) → Bool {
+    match p.routines.nth(f) {
+        None => False,
+        Some(r) => arity.same(r.parameters.len()) && r.results.len().same(1),
+    }
+}
+
+// Driver selection additionally checks the translation's hypotheses.
+// Emission, validity, source agreement and placement are independent
+// obligations of the certificate.
+fn word_dag_candidate(fs: List<Function>) → Bool {
+    match translate_program(fs) {
+        None => False,
+        Some(p) => word_dag(p) && program_fits(fs, program_counts(fs)) && program_quiet(fs),
+    }
+}
+
+theorem dag_at(rs: List<Routine>, todo: List<Routine>):
+    (k, f: Nat) → (r: Routine) → dag_rows(rs, k, todo) = True → todo.nth(f) = Some(r) → dag_routine(rs, k + f, r) = True
+{
+    match todo {
+        Nil => λ _ _ _ _ bad => absurd(bad),
+        Cons(x, rest) => λ k f r checked => match f {
+            Zero => λ found => {
+                let same = Option::some_inj(x, r, found);
+                rewrite(sym(same), and_true_left(checked))
+            },
+            Succ(j) => λ found => {
+                let index: (k + (j + 1) = k + 1 + j) = omega;
+                rewrite(index, dag_at(rs, rest, k + 1, j, r, and_true_right(checked), found))
+            },
+        },
+    }
+}
+
+fn dag_words(vs: List<Typed>, l: Locals) → List<u64> { vs.map(λ v => l.word(v.id)) }
+
+theorem dag_read(vs: List<Typed>, l: Locals):
+    dag_types(vs) = True → read_values(vs, l) = Some(word_args(dag_words(vs, l)))
+{
+    match vs {
+        Nil => λ _ => refl,
+        Cons(v, rest) => match v {
+            Typed(id, WordKind) => λ ok => {
+                let put = λ (more: Option<List<Value>>) => more.and_then(λ ws => Some(Cons(x86_64_call_contract::Word(l.word(id)), ws)));
+                cong_fn(put, dag_read(rest, l, ok))
+            },
+            Typed(_, RefKind) => λ bad => absurd(bad),
+        },
+    }
+}
+
+theorem dag_bind(vs: List<Typed>):
+    (ws: List<u64>) → (l: Locals) → dag_types(vs) = True → ws.len() = vs.len() →
+    Exists<Locals>(λ m => bind_values(vs, word_args(ws), l) = Some(m))
+{
+    match vs {
+        Nil => λ ws l _ => match ws {
+            Nil => λ _ => Exists(l, refl),
+            Cons(_, _) => λ bad => absurd(bad),
+        },
+        Cons(v, rest) => match v {
+            Typed(_, RefKind) => λ _ _ bad _ => absurd(bad),
+            Typed(id, WordKind) => λ ws l ok => match ws {
+                Nil => λ bad => absurd(bad),
+                Cons(w, tail) => λ size => dag_bind(rest, tail, l.set_word(id, word_value(w)), ok, omega(size)),
+            },
+        },
+    }
+}
+
+theorem dag_leaf_done(blocks: Blocks, xs: List<Instr>):
+    (l: Locals) → (heap: Heap) → (io: Io) → dag_leaf(xs) = True →
+    Exists<Locals>(λ m => run_instrs(blocks, xs, Config(l, heap, io)) = Some(Config(m, heap, io)))
+{
+    match xs {
+        Nil => λ l _ _ _ => Exists(l, refl),
+        Cons(i, rest) => match i {
+            Compute(n) => λ l heap io checked => {
+                let ok = and_true_left(checked);
+                let pure = and_true_left(ok);
+                let defined = eq_true_of_is_true(n.defined(l.words), n.total_defined(l.words, Bool::is_true_of_eq(and_true_right(ok))));
+                let next = Locals(n.step(l.words), l.refs);
+                let accepted: ((n.pure() && n.defined(l.words)) = True) = rewrite(pure, defined, refl);
+                let step = cong_fn<Bool, Option<Config>>(λ b => match b { False => None, True => Some(Config(next, heap, io)) }, accepted);
+                let tail = dag_leaf_done(blocks, rest, next, heap, io, and_true_right(checked));
+                let apply = λ (x: Option<Config>) => x.and_then(λ a => run_instrs(blocks, rest, a));
+                Exists(tail.witness, trans(cong_fn(apply, step), tail.proof))
+            },
+            _ => λ _ _ _ bad => absurd(bad),
+        },
+    }
+}
+
+// The induction hypothesis supplies the exact number of word results
+// for every earlier routine, on any input of its arity.
+fn DagCalls(rs: List<Routine>, calls: Calls(), bound: Nat) → Type {
+    (f: Nat) → f < bound → (r: Routine) → rs.nth(f) = Some(r) →
+    (ws: List<u64>) → ws.len() = r.parameters.len() → (heap: Heap) → (io: Io) →
+    Exists<List<u64>>(λ outs => (outs.len() = r.results.len()) ∧
+        (calls(f, word_args(ws), heap, io) = Done(Answer(word_args(outs), heap, io))))
+}
+
+fn DagDone(blocks: Blocks, calls: Calls(), fuel: Nat, body: Body, c: Config) → Type {
+    Exists<Locals>(λ m => body.run(blocks, calls, fuel, c) = Done(Config(m, c.memory, c.io)))
+}
+
+theorem dag_call_done(rs: List<Routine>, k, f: Nat, args, outs: List<Typed>, blocks: Blocks, calls: Calls(), fuel: Nat,
+    earlier: DagCalls(rs, calls, fuel), bound: k <= fuel, c: Config, ok: dag_call(rs, k, f, args, outs) = True):
+    DagDone(blocks, calls, fuel, Body::Call(f, args, outs), c)
+{
+    let step = Nat::le_of_leb(f + 1, k, and_true_left(ok));
+    let typed = and_true_left(and_true_right(ok));
+    let sizes = and_true_right(and_true_right(ok));
+    match found: rs.nth(f) {
+        None => absurd(rewrite(found, in := sizes)),
+        Some(r) => {
+            let match_args = rewrite(found, in := sizes);
+            let ws = dag_words(args, c.locals);
+            let read = dag_read(args, c.locals, and_true_left(typed));
+            let count = trans(args.len_map(λ v => c.locals.word(v.id)), args.len().same_sound(r.parameters.len(), and_true_left(match_args)));
+            let answered = earlier(f, omega(step, bound), r, found, ws, count, c.memory, c.io);
+            let values = answered.witness;
+            let arity = outs.len().same_sound(r.results.len(), and_true_right(match_args));
+            let bound_out = dag_bind(outs, values, c.locals, and_true_right(typed), trans(answered.proof.left, sym(arity)));
+            let finish = λ (m: Locals) => Done(Config(m, c.memory, c.io));
+            let bind = λ (a: Answer) => Ran::of(bind_values(outs, a.words, c.locals), a.io).then(λ l => Done(Config(l, a.heap, a.io)));
+            let enter = λ (xs: List<Value>) => calls(f, xs, c.memory, c.io).then(bind);
+            let load = cong_fn(λ (xs: Option<List<Value>>) => Ran::of(xs, c.io).then(enter), read);
+            let call = cong_fn(λ (a: Ran<Answer>) => a.then(bind), answered.proof.right);
+            let store = cong_fn(λ (o: Option<Locals>) => Ran::of(o, c.io).then(finish), bound_out.proof);
+            Exists(bound_out.witness, trans(load, trans(call, store)))
+        },
+    }
+}
+
+theorem dag_body_done(rs: List<Routine>, k: Nat, blocks: Blocks, calls: Calls(), fuel: Nat,
+    earlier: DagCalls(rs, calls, fuel), bound: k <= fuel, body: Body):
+    (c: Config) → dag_body(rs, k, body) = True → DagDone(blocks, calls, fuel, body, c)
+{
+    match body {
+        Leaf(xs) => λ c ok => {
+            let done = dag_leaf_done(blocks, xs, c.locals, c.memory, c.io, ok);
+            Exists(done.witness, cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), done.proof))
+        },
+        Seq(a, z) => λ c ok => {
+            let first = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, a, c, and_true_left(ok));
+            let mid = Config(first.witness, c.memory, c.io);
+            let last = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, z, mid, and_true_right(ok));
+            let then = λ (x: Ran<Config>) => x.then(λ d => z.run(blocks, calls, fuel, d));
+            Exists(last.witness, trans(cong_fn(then, first.proof), last.proof))
+        },
+        Branch(cond, yes, no) => λ c ok => {
+            let choose = λ (b: Bool) => match b as λ _ => Ran<Config> {
+                True => yes.run(blocks, calls, fuel, c),
+                False => no.run(blocks, calls, fuel, c),
+            };
+            match arm: c.locals.words(1, cond).head_bit() {
+                True => {
+                    let done = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, yes, c, and_true_left(ok));
+                    Exists(done.witness, trans(cong_fn(choose, arm), done.proof))
+                },
+                False => {
+                    let done = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, no, c, and_true_right(ok));
+                    Exists(done.witness, trans(cong_fn(choose, arm), done.proof))
+                },
+            }
+        },
+        Call(f, args, outs) => λ c ok => dag_call_done(rs, k, f, args, outs, blocks, calls, fuel, earlier, bound, c, ok),
+        _ => λ _ bad => absurd(bad),
+    }
+}
+
+// The call at f spends one unit, leaving enough for every child since
+// the checker requires strictly decreasing routine indices. A sequence
+// reuses the same remaining fuel for both of its subtrees.
+theorem dag_calls(rs: List<Routine>, checked: dag_rows(rs, 0, rs) = True, blocks: Blocks, fuel: Nat):
+    DagCalls(rs, program_calls(rs, blocks, fuel), fuel)
+{
+    match fuel {
+        Zero => λ f below => false_elim(below),
+        Succ(n) => λ f below r found ws count heap io => {
+            let calls = program_calls(rs, blocks, n);
+            let earlier = dag_calls(rs, checked, blocks, n);
+            let index: (0 + f = f) = omega;
+            let ok = rewrite(index, in := dag_at(rs, rs, 0, f, r, checked, found));
+            let typed = and_true_left(ok);
+            let start = dag_bind(r.parameters, ws, Locals::empty(), and_true_left(typed), count);
+            let ran = dag_body_done(rs, f, blocks, calls, n, earlier, omega(below), r.body,
+                Config(start.witness, heap, io), and_true_right(ok));
+            let values = dag_words(r.results, ran.witness);
+            let read = dag_read(r.results, ran.witness, and_true_right(typed));
+            let answer = λ (c: Config) => Ran::of(read_values(r.results, c.locals), c.io).then(
+                λ outs => Done(Answer(outs, c.memory, c.io)));
+            let enter = λ (l: Locals) => r.body.run(blocks, calls, n, Config(l, heap, io)).then(answer);
+            let choose = λ (o: Option<Routine>) => match o as λ _ => Ran<Answer> {
+                None => Stuck(io),
+                Some(q) => q.call(blocks, calls, n, word_args(ws), heap, io),
+            };
+            let selected = cong_fn(choose, found);
+            let bound = cong_fn(λ (o: Option<Locals>) => Ran::of(o, io).then(enter), start.proof);
+            let body = cong_fn(λ (o: Ran<Config>) => o.then(answer), ran.proof);
+            let result = cong_fn(λ (o: Option<List<Value>>) => Ran::of(o, io).then(λ outs => Done(Answer(outs, heap, io))), read);
+            Exists(values, ⟨r.results.len_map(λ v => ran.witness.word(v.id)), trans(selected, trans(bound, trans(body, result)))⟩)
+        },
+    }
+}
+
+theorem dag_single(words: List<u64>, io: Io): words.len() = 1 →
+    Done(Answer(word_args(words), Heap::of([]), io)) = word_return(word_result(Done(Answer(word_args(words), Heap::of([]), io))), io)
+{
+    match words {
+        Nil => λ bad => absurd(bad),
+        Cons(_, rest) => match rest {
+            Nil => λ _ => refl,
+            Cons(_, _) => λ bad => absurd(bad),
+        },
+    }
+}
+
+theorem dag_entry_found(p: Program, f, arity: Nat, entry: word_dag_entry(p, f, arity) = True):
+    Exists<Routine>(λ r => (p.routines.nth(f) = Some(r)) ∧ ((arity = r.parameters.len()) ∧ (r.results.len() = 1)))
+{
+    let good: ((match p.routines.nth(f) { None => False, Some(a) => arity.same(a.parameters.len()) && a.results.len().same(1) }) = True) = entry;
+    match found: p.routines.nth(f) {
+        None => absurd(rewrite(found, in := good)),
+        Some(r) => {
+            let sizes = rewrite(found, in := good);
+            Exists(r, ⟨refl, ⟨arity.same_sound(r.parameters.len(), and_true_left(sizes)), r.results.len().same_sound(1, and_true_right(sizes))⟩⟩)
+        },
+    }
+}
+
+theorem word_dag_complete(p: Program, f: Nat, ws: List<u64>, io: Io,
+    checked: word_dag(p) = True, entry: word_dag_entry(p, f, ws.len()) = True):
+    WordComplete(p, f + 1, f, ws, io)
+{
+    let ready = dag_entry_found(p, f, ws.len(), entry);
+    let call = dag_calls(p.routines, checked, Blocks(λ _ => False), f + 1, f, Nat::le_refl(f + 1), ready.witness, ready.proof.left,
+        ws, ready.proof.right.left, Heap::of([]), io);
+    let end = λ (o: Ran<Answer>) => word_return(word_result(o), io);
+    let same = dag_single(call.witness, io, trans(call.proof.left, ready.proof.right.right));
+    trans(call.proof.right, trans(same, sym(cong_fn(end, call.proof.right))))
+}

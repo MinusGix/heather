@@ -1,0 +1,33 @@
+// A shared input, a call and a worker loop in a production placement.
+import bool;
+import list;
+import option;
+import bytes_level;
+import bytes_level_routines;
+import native_tool_spans;
+import function_ir_sysv_spans_tests;
+import bytes_level_descending;
+
+theorem newline_descends(): calls_descend(count_newlines::read_program().routines) = True { refl }
+theorem newline_lowers(): count_newlines::read_program().lower(line_places()) = Some(line_code()) {
+    count_newlines::read_program().lower_descending_placed(line_places(), line_code(), line_rooms(), line_placed(), newline_descends())
+}
+
+// Multiple edges to the same routine, a longer path, and a loop that
+// calls a helper. No local validity or termination premise is needed
+// for stack settlement.
+fn invoke(f: Nat) → Body { Call(f, [], []) }
+fn row(b: Body) → Routine { Routine([], b, []) }
+fn chain() → List<Routine> {
+    [row(Leaf([])), row(invoke(0)), row(Branch(0, invoke(1), invoke(0))),
+        row(Loop([], [], Seq(invoke(2), invoke(2)), []))]
+}
+theorem chain_ok(): calls_descend(chain()) = True { refl }
+theorem chain_plain(): any_guard(program_guards(chain())) = False { descending_unguarded(chain(), chain_ok()) }
+theorem chain_stable(): rooms_settled(chain(), program_guards(chain()), routine_rooms(chain())) = True {
+    descending_settled(chain(), chain_ok(), refl)
+}
+
+theorem forward(): calls_descend([row(invoke(1)), row(Leaf([]))]) = False { refl }
+theorem cycle(): calls_descend([row(Loop([], [], Branch(0, Leaf([]), invoke(0)), []))]) = False { refl }
+theorem cycle_needs_guard(): any_guard(program_guards([row(invoke(0))])) = True { refl }
