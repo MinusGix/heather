@@ -2177,10 +2177,9 @@ fn decode_decl_bytes(enc: &EncodedDecl) -> Decl {
 ///
 /// With `out: None` it validates every tag, UTF-8 string, char scalar, sequence
 /// count, and node/depth budget identically to [`get_decl`] while extracting
-/// only `(name, is_value_def)`. With `out: Some(w)` it streams the interface
-/// projection directly into `w` (copying non-span bytes verbatim, zeroing every
-/// span, and replacing `Theorem`/`Axiom` blocks with `0xff`) without allocating
-/// any AST nodes.
+/// only declaration metadata. With a writer it streams either the interface
+/// projection (zero spans and replace proof blocks with `0xff`) or a shifted
+/// copy of a validated declaration without allocating AST nodes.
 struct DeclWalker<'a, 'b> {
     r: &'a mut Reader<'b>,
     out: Option<&'a mut Writer>,
@@ -2199,10 +2198,9 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
 
     fn span(&mut self) -> Result<(), ModuleImageDecodeError> {
         self.flush();
-        let _ = get_span(self.r)?;
+        let span = get_span(self.r)?;
         if let Some(w) = self.out.as_deref_mut() {
-            w.usize(0);
-            w.usize(0);
+            put_span(w, span);
             self.copied_to = self.r.at;
         }
         Ok(())
@@ -2520,10 +2518,18 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         let mut strip_body = None;
         if is_theorem_or_axiom && self.out.is_some() {
             self.flush();
+            // As in get_decl, stripped proof bodies have synthetic zero spans.
+            let offset = std::mem::take(&mut self.r.span_offset);
             let mut skip = DeclWalker { r: self.r, out: None, copied_to: 0 };
-            skip.block()?;
+            let result = skip.block();
+            self.r.span_offset = offset;
+            result?;
             if let Some(w) = self.out.as_deref_mut() {
-                w.byte(0xff);
+                if w.interface {
+                    w.byte(0xff);
+                } else {
+                    w.bytes.extend_from_slice(&self.r.bytes[self.copied_to..self.r.at]);
+                }
             }
             self.copied_to = self.r.at;
         } else if is_theorem_or_axiom {
@@ -2932,6 +2938,44 @@ pub(crate) fn encode_events(events: &[DeltaEvent], interface: bool) -> Vec<u8> {
     w.bytes
 }
 
+/// A name has no spans. For a parameterless global all spans live in its
+/// surface declaration. Keep an already validated surface lazy when a large
+/// suffix moves, without serializing the registration or its dependencies.
+/// Parameter defaults, solvers and other event kinds use the full codec.
+fn shift_simple_events(events: &[DeltaEvent], offset: i64) -> Option<Vec<DeltaEvent>> {
+    if !events.iter().all(|event| match event {
+        DeltaEvent::Name { .. } => true,
+        DeltaEvent::Global { registration, .. } => registration.params.is_empty()
+            && registration.surface.encoded.is_some(),
+        _ => false,
+    }) {
+        return None;
+    }
+    let mut shifted = events.to_vec();
+    for event in &mut shifted {
+        let DeltaEvent::Global { registration, .. } = event else { continue };
+        let surface = &registration.surface;
+        let enc = surface.encoded.as_ref()?;
+        // The caller's decode stack is sized for the default depth even
+        // when this surface originally came from a larger custom budget.
+        let mut r = Reader::new(&enc.bytes, ModuleImageLimits::default()).ok()?;
+        r.span_offset = offset;
+        let mut w = Writer { bytes: Vec::with_capacity(enc.bytes.len()), ..Writer::default() };
+        DeclWalker { r: &mut r, out: Some(&mut w), copied_to: 0 }.decl().ok()?;
+        r.finish().ok()?;
+        registration.surface = Rc::new(LazyDecl {
+            name: surface.name.clone(),
+            is_value_def: surface.is_value_def,
+            is_theorem: surface.is_theorem,
+            decoded: OnceLock::new(),
+            encoded: Some(EncodedDecl {
+                bytes: w.bytes.into_boxed_slice(), nodes: enc.nodes, limits: enc.limits,
+            }),
+        });
+    }
+    Some(shifted)
+}
+
 /// The same events with every span moved by `offset`: a replayed slice's
 /// events, at the position its unchanged text now has. Through the image
 /// encoding, because `put_span`/`get_span` are the one place every span in
@@ -2942,6 +2986,11 @@ pub(crate) fn relocate_events(
 ) -> Result<Vec<DeltaEvent>, ModuleImageDecodeError> {
     if offset == 0 {
         return Ok(events.to_vec());
+    }
+    if HAS_DECODE_STACK.with(|c| c.get())
+        && let Some(shifted) = shift_simple_events(events, offset)
+    {
+        return Ok(shifted);
     }
     let bytes = encode_events(events, false);
     let limits = ModuleImageLimits::default();
@@ -4363,6 +4412,42 @@ mod tests {
 
         let mut r = Reader::new(&[255], ModuleImageLimits::default()).unwrap();
         assert!(matches!(get_import_use(&mut r), Err(ModuleImageDecodeError::InvalidTag { .. })));
+    }
+
+    #[test]
+    fn shifted_lazy_surfaces_match_full_event_relocation() {
+        let src = "    fn f() -> Nat { Succ(0) }\n\
+                   theorem ok(): f() = 1 { refl }\n\
+                   axiom magic(): 0 = 0;\n\
+                   fn other(n: Nat) -> Nat { n }\n";
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let outcome = elab.elab_modules_on_demand(
+            &[("demo", src, crate::LintProfile::Default)], &[0], None, true,
+        ).unwrap();
+        let bytes = encode_decl_records(&outcome.records);
+        let records = decode_decl_records(&bytes, ModuleImageLimits::default()).unwrap();
+        assert_eq!(records.len(), 4);
+        for record in &records[..3] {
+            let original = encode_events(&record.events, false);
+            for offset in [-4, 27] {
+                let mut r = Reader::new(&original, ModuleImageLimits::default()).unwrap();
+                r.span_offset = offset;
+                let expected = r.vec(get_event).unwrap();
+                r.finish().unwrap();
+                let shifted = shift_simple_events(&record.events, offset).unwrap();
+                assert_eq!(encode_events(&shifted, false), encode_events(&expected, false));
+                assert_eq!(encode_events(&shifted, true), encode_events(&record.events, true));
+                for event in &shifted {
+                    if let DeltaEvent::Global { registration, .. } = event {
+                        let surface = &registration.surface;
+                        assert!(surface.decoded.get().is_none());
+                        assert_eq!(surface.get().span.start, record.span_start.checked_add_signed(offset as isize).unwrap());
+                    }
+                }
+            }
+            assert!(shift_simple_events(&record.events, i64::MAX).is_none());
+        }
+        assert!(shift_simple_events(&records[3].events, 1).is_none());
     }
 
     #[test]
