@@ -19,32 +19,12 @@ import owned_pin;
 import owned_pin_loop;
 import owned_pin_budget;
 import owned_pin_calls;
+import owned_pin_trace;
 import placement_seam;
 import spec_closed;
 
 fn SiftInv<S>(fs: List<Func>, g: Nat, args: S → u64 → BudgetData()) → Type {
     (s: S) → (f: u64) → Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), g, args(s, f))
-}
-
-fn SiftStep<S>(fs: List<Func>, g: Nat, args, ans: S → u64 → BudgetData(), post: S → u64 → Type) → Type {
-    (s: S) → (f: u64) →
-    ((t: S) → (0: u64).unsigned_lt_bit(f) = True →
-       (leaf_world(read_schema(), fs, g, args(t, f - 1)) = ans(t, f - 1)) ∧ post(t, f - 1)) →
-    ((funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), g, args(s, f)) = ans(s, f)) ∧ post(s, f)
-}
-
-fn Answered<A>(encode: A → BudgetData(), valid: A → Type, xs: BudgetData(), a: A) → Type {
-    (xs = encode(a)) ∧ valid(a)
-}
-
-theorem sift_choice<A>(encode: A → BudgetData(), valid: A → Type, reverse, test: Bool, stop, more: A,
-    xs: BudgetData(), ready: valid(stop), next: Answered<A>(encode, valid, xs, more)):
-    Answered<A>(encode, valid, budget_choice(read_schema(), reverse, test, encode(stop), xs),
-        budget_test<A>(reverse, test, stop, more)) {
-    match reverse {
-        True => match test { True => next, False => ⟨refl, ready⟩ },
-        False => match test { False => next, True => ⟨refl, ready⟩ },
-    }
 }
 
 fn SiftBody<S, A>(fs: List<Func>, g: Nat, args: S → u64 → BudgetData(), stop: S → u64 → A,
@@ -64,30 +44,15 @@ theorem sift_run<S, A>(fs: List<Func>, total: FoldTotal(fs), g: Nat, args: S →
             budget_test<A>(reverse_edge, edge(s), stop(s, f), budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)))
         } else { stop(s, f) }),
     body: SiftBody<S, A>(fs, g, args, stop, encode, edge, test, reverse_edge, reverse, next), init: S):
-    Answered<A>(encode, valid, leaf_world(read_schema(), fs, g, args(init, 64)), run(init, 64)) {
-    let ans: S → u64 → BudgetData() = λ s f => encode(run(s, f));
-    let post: S → u64 → Type = λ s f => valid(run(s, f));
-    let step: SiftStep<S>(fs, g, args, ans, post) = λ s f ih => {
-        let den = body(s, f, leaf_world(read_schema(), fs));
-        let go = unfold(s, f);
-        let yes = ready(s, f);
-        let claim: Answered<A>(encode, valid, (funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), g, args(s, f)), run(s, f)) = {
-            rewrite den;
-            rewrite go;
-            match c: (0: u64).unsigned_lt_bit(f) {
-                False => ⟨refl, yes⟩,
-                True => {
-                    let more = leaf_world(read_schema(), fs, g, args(next(s), f - 1));
-                    let inner = sift_choice<A>(encode, valid, reverse, test(s), stop(s, f), run(next(s), f - 1), more, yes, ih(next(s), c));
-                    sift_choice<A>(encode, valid, reverse_edge, edge(s), stop(s, f),
-                        budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)),
-                        budget_choice(read_schema(), reverse, test(s), encode(stop(s, f)), more), yes, inner)
-                },
-            }
-        };
-        claim
+    Relates<A>(encode, valid, leaf_world(read_schema(), fs, g, args(init, 64)), run(init, 64)) {
+    let trace: (s: S) → (f: u64) → LoopTrace<S, A>(λ t => args(t, f - 1), encode, valid) = λ s f => {
+        let earlier: S → BudgetData() = λ t => args(t, f - 1);
+        let done = stop_at<S, A>(earlier, encode, valid, returned<A>(encode, fixed(stop(s, f))), ready(s, f));
+        let more = again_at<S, A>(earlier, encode, valid, earlier(next(s)), next(s), refl);
+        let ordered = branch_at<S, A>(earlier, encode, valid, fixed(test(s)), done, more, negated := reverse);
+        branch_at<S, A>(earlier, encode, valid, fixed(edge(s)), done, ordered, negated := reverse_edge)
     };
-    bounded_rule<S>(read_schema(), fs, total, g, args, λ s f xs => (xs = ans(s, f)) ∧ post(s, f), inv, step, 64, init, 64, { omega })
+    traced_run<S, A>(fs, total, g, args, run, stop, encode, valid, trace, inv, ready, unfold, body, init, 64)
 }
 
 theorem sift_entry(fs: List<Func>, total: FoldTotal(fs), inputs, rs: BudgetData(),
@@ -95,10 +60,7 @@ theorem sift_entry(fs: List<Func>, total: FoldTotal(fs), inputs, rs: BudgetData(
     calls: (funcs_at(fs, 0)).body.needs(read_tys(), spec_strs(read_schema()), λ _ _ => rs, leaf_world(read_schema(), fs), 0,
         Env::start(read_tys(), inputs), λ _ t => t, True)):
     leaf_world(read_schema(), fs, 0, inputs) = budget_bind(read_schema(), fs, inputs, rs) {
-    let start = total_denotes(read_schema(), fs, total, 0, inputs, inv);
-    let eq = (funcs_at(fs, 0)).body.discharge(read_tys(), spec_strs(read_schema()), λ _ _ => rs, leaf_world(read_schema(), fs), 0,
-        BudgetData(), Env::start(read_tys(), inputs), λ ds => ds, λ _ t => t, λ _ => Nil, λ _ => Nil, True, calls, λ _ _ z => ⟨refl, z⟩);
-    trans(start, sym(eq.left))
+    checked_caller(fs, total, 0, inputs, rs, inv, calls)
 }
 
 record FlatHeap { idx: u64, xs: List<u64>, fits: xs.len() < Nat::pow(2, 64) }
