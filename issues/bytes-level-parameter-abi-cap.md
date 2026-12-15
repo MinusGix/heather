@@ -5,7 +5,7 @@ labels: [native,ownership,bytes-level,abi]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-15
 ---
 
 In `lib/native/function_ir/function_ir_lower_calls.hthr`, `parameter_registers()`
@@ -46,3 +46,26 @@ inside 9 loops and bit-pack two 32+32 pairs to stay under 8 words).
 
 - `bytes_level` routines and lifted loops accept >8 parameter words cleanly with
   zero-axiom `EndToEnd` certification, without manual bit-packing workarounds.
+
+## Log
+
+### 2026-12-15
+
+The incoming argument lemmas in `lib/native/bytes_level/bytes_level_incoming.hthr`
+now recover a caller word through an unchanged argument area, accounting for
+the callee's frame and return address. `call_ninth` checks a concrete CALL,
+load, RET and caller cleanup for arbitrary word values. It starts after
+argument setup. The caller needs 32 bytes including the CALL push and
+31 is refused.
+
+`Routine::lower_incoming` now plans read-only incoming slots for a
+frameless routine using `plan_top` and `emit_by`. The `setup_call_release`
+proof in `bytes_level_incoming_plan_tests.hthr` starts before argument
+setup and verifies the planned ninth-word projection through caller
+cleanup. The nested test returns with 40 bytes and faults with 39.
+Extend this to writable spill frames and call saves, then compose with
+`Program::lower` before lifting the production limit.
+
+The public System V adapter handles full-width words seven and eight in
+place, plus a narrow seventh on its own private copy. The linked indexed
+heap insertions use the eight-word case. See [[owned-soa-insert-staging]].

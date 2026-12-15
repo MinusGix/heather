@@ -1,0 +1,72 @@
+// Caller setup when the six argument registers are in place and each
+// remaining argument has a source register. Reserve the argument area and
+// store into it before CALL. frame_opening handles both short and long
+// adjustments, avoiding the signed byte arithmetic of stack_lower.
+import bytes_level_incoming;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn incoming_setup(before: Prog, sources: List<Gpr>) → Prog {
+    sources.spills(At(before, 0, Block(frame_opening(8 * sources.len()))), 0)
+}
+
+theorem Site::moves_incoming_setup<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    laid: site.program.laid_out().IsTrue(), before: Prog, sources: List<Gpr>,
+    inside: incoming_setup(before, sources).Within(site.program), small: sources.len() <= frame_words_most(),
+    avoid: Rsp.misses(sources).IsTrue(), words: List<BitVec(64)>, count: sources.len() = words.drop(6).len(),
+    available, i: Nat, fits: available <= stack.size, planned: incoming_entry(words.len(), available) = Some(i),
+    s: MachineState<M>, rsp: read_gpr(Rsp, s.gprs) = stack.at(available),
+    first: ArgsIn(words.take(6), argument_registers(), s.gprs), rest: ArgsIn(words.drop(6), sources, s.gprs)):
+    site.Moves(stack.writes, prog_len(before), prog_len(incoming_setup(before, sources)),
+        λ (x: MachineState<M>) => (x.gprs = s.gprs) ∧ (x.memory = s.memory),
+        λ (y: MachineState<M>) => (read_gpr(Rsp, y.gprs) = stack.at(i + 8)) ∧
+            (stack.Passes(words, argument_registers(), i + 8, y.gprs, y.memory) ∧ stack.Unchanged(available, s.memory, y.memory)))
+{
+    let d = i + 8;
+    let n = sources.len();
+    let size = 8 * n;
+    let total = incoming_entry_sound(words.len(), available, i, planned);
+    let same: (n = stack_count(words.len())) = trans(count, words.len_drop(6));
+    let used: (d + size = available) = trans(cong_fn<Nat, Nat>(λ k => d + 8 * k, same), total);
+    let start: (read_gpr(Rsp, s.gprs) = stack.at(d + size)) = rewrite(used, rsp);
+    let opened = At(before, 0, Block(frame_opening(size)));
+    let open_in = Prog::within_trans(Prog::within_spills(sources, opened, 0), inside);
+    let opening = prologue_moves_words<M>(site, laid, stack, n, small, before, open_in.witness, open_in.proof, s, d, start);
+    let g = moved_rsp(size, stack.at(d), s.gprs);
+    let lowered = moved_rsp_reads(size, stack.at(d), stack.at(available), s.gprs, rsp,
+        λ zero => cong_fn<Nat, BitVec(64)>(λ k => stack.at(k), { omega }));
+    let frame = λ (mem: M) => stack.Unchanged(available, s.memory, mem);
+    let far = far_slots_of_le_pow10(0 + n, { omega });
+    let spilled = site.moves_spills(stack, site.program.laid_out_fits(laid), d, g, lowered, sources, opened, 0, far, { omega }, frame,
+        λ memory k low high w held => stack.unchanged_trans(available, s.memory, memory, stack.writes.store(memory, stack.at(k), word_bytes(w)),
+            held, stack.store_below(memory, k, available, { omega }, { omega }, w)), inside);
+    let pre = λ (x: MachineState<M>) => (x.gprs = s.gprs) ∧ (x.memory = s.memory);
+    let mid = λ (x: MachineState<M>) => (x.gprs = g) ∧ (x.memory = s.memory);
+    let post = λ (y: MachineState<M>) => (read_gpr(Rsp, y.gprs) = stack.at(d)) ∧
+        (stack.Passes(words, argument_registers(), d, y.gprs, y.memory) ∧ frame(y.memory));
+    let regs = moved_rsp_args(size, words.take(6), argument_registers(), stack.at(d), s.gprs, trivial, first);
+    let tail = moved_rsp_args(size, words.drop(6), sources, stack.at(d), s.gprs, avoid, rest);
+    site.moves_trans(stack.writes, prog_len(before), prog_len(opened), prog_len(incoming_setup(before, sources)), pre, mid, post, opening,
+        site.moves_weaken(stack.writes, prog_len(opened), prog_len(incoming_setup(before, sources)),
+            λ (x: MachineState<M>) => (x.gprs = g) ∧ frame(x.memory),
+            λ (x: MachineState<M>) => (x.gprs = g) ∧ (frame(x.memory) ∧ stack.Saved(d, sources, 0, g, x.memory)),
+            mid, post, spilled, λ x h => ⟨h.left, rewrite(h.right, stack.unchanged_refl(available, s.memory))⟩,
+            λ y h => {
+                let passed = stack.saved_passes(d, g, g, y.memory, words.drop(6), sources, 0, { omega }, h.right.right, tail);
+                rewrite h.left;
+                ⟨lowered, ⟨stack.passes_join(words, argument_registers(), d, g, y.memory, regs, passed), h.right.left⟩⟩
+            }))
+}

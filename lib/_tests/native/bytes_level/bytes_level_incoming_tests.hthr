@@ -1,0 +1,68 @@
+// CALL a leaf which returns word nine, release all three stacked words,
+// and arrive at the caller's RET with the original stack pointer.
+import function_ir_lower_calls;
+import bytes_level_incoming;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_memory_contract;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem six_words(): incoming_entry(6, 8) = Some(0) { refl }
+theorem eight_words(): incoming_entry(8, 24) = Some(0) { refl }
+theorem nine_words(): incoming_entry(9, 32) = Some(0) { refl }
+theorem nine_short(): incoming_entry(9, 31) = None { refl }
+theorem ninth_after_frame(): incoming_slot(13, 2) = 16 { refl }
+
+fn call() → Prog { At(Start, 0, CallTo(1)) }
+fn caller() → Prog { At(At(call(), 0, Block(frame_closing(24))), 0, Ret) }
+fn ninth() → Prog { incoming_leaf(caller(), 1, 2) }
+
+theorem ninth_bytes(): assemble(no_fills(), ninth(), []) =
+    [0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 24, 0xc3, 0x48, 0x8b, 0x44, 0x24, 24, 0xc3] { refl }
+
+theorem release_three<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), x: BitVec(64), words: List<BitVec(64)>):
+    Site<M>(fetch, data, ninth(), [], origin).Moves(stack.writes, 5, 9,
+        λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(8)) ∧ ((read_gpr(Rax, s.gprs) = x) ∧ stack.Passed(words, 0, s)),
+        λ (t: MachineState<M>) => (read_gpr(Rsp, t.gprs) = stack.at(32)) ∧ (read_gpr(Rax, t.gprs) = x))
+{
+    let site = Site<M>(fetch, data, ninth(), [], origin);
+    let done = λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(32)) ∧ (read_gpr(Rax, s.gprs) = x);
+    λ s here resident held => {
+        let cleanup = epilogue_moves_words<M>(site, trivial, stack, 3, trivial, 8, λ _ => True.IsTrue(), s.gprs, held.left, call(), 3, refl);
+        let t = cleanup(s, here, resident, ⟨refl, trivial⟩);
+        let restored = t.proof.right.right.right.left;
+        have result: done(t.witness) = rewrite(restored,
+            ⟨moved_rsp_reads(24, stack.at(32), stack.at(8), s.gprs, held.left, λ eq => absurd(eq)),
+                trans(moved_rsp_spares(24, Rax, stack.at(32), s.gprs, trivial), held.right.left)⟩);
+        Exists(t.witness, ⟨t.proof.left, ⟨t.proof.right.left, ⟨t.proof.right.right.left, result⟩⟩⟩)
+    }
+}
+
+theorem call_ninth<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), fits: 32 <= stack.size, a, b, c, d, e, f, g, h, x: BitVec(64)):
+    Site<M>(fetch, data, ninth(), [], origin).Moves(stack.writes, 0, 9,
+        λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(8)) ∧
+            stack.Passes([a, b, c, d, e, f, g, h, x], argument_registers(), 8, s.gprs, s.memory),
+        λ (t: MachineState<M>) => (read_gpr(Rsp, t.gprs) = stack.at(32)) ∧ (read_gpr(Rax, t.gprs) = x))
+{
+    let site = Site<M>(fetch, data, ninth(), [], origin);
+    let first = site.calls_incoming(stack, ninth().laid_out_fits(trivial), Start, caller(), 1, 2, [a, b, c, d, e, f, g, h, x], x,
+        refl, trivial, Exists(4, refl), Inl(refl), ninth().within_self(), 32, 0, fits, refl);
+    let ready = λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(8)) ∧
+        stack.Passes([a, b, c, d, e, f, g, h, x], argument_registers(), 8, s.gprs, s.memory);
+    let returned = λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(8)) ∧
+        ((read_gpr(Rax, s.gprs) = x) ∧ stack.Passed([a, b, c, d, e, f, g, h, x], 0, s));
+    let done = λ (s: MachineState<M>) => (read_gpr(Rsp, s.gprs) = stack.at(32)) ∧ (read_gpr(Rax, s.gprs) = x);
+    site.moves_trans(stack.writes, 0, 5, 9, ready, returned, done, first, release_three<M>(fetch, data, origin, stack, x, [a, b, c, d, e, f, g, h, x]))
+}

@@ -1,0 +1,147 @@
+// Read-only incoming homes for a frameless routine. The ordinary Top walk
+// can reload a stack argument at any use, including after a nested call.
+// Its frame map here describes caller memory. Slot zero (the return address)
+// holds no id, so the walk cannot reload it. Before replay we refuse every
+// slot store and every call save. No frame allocation is implied by a load.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_frame;
+import bytes_level_plan;
+import bytes_level_routines;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_memory_contract;
+import x86_64_asm;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import nat_map;
+import option;
+
+fn incoming_file(ids: List<Nat>) → Option<File> {
+    input_file(word_ports(ids.take(6)), argument_registers())
+}
+
+fn incoming_homes(ids: List<Nat>) → List<Option<Nat>> {
+    Cons(None, ids.drop(6).map(λ (id: Nat) => Some(id)))
+}
+
+// Recover the two entry invariants the framed emitter reads from a
+// single Stack::Passed, with no arity cap.
+theorem Stack::passes_first<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    ws: List<BitVec(64)>): (rs: List<Gpr>) → (base: Nat) → (g: Gprs) → (memory: M) →
+    stack.Passes(ws, rs, base, g, memory) → ArgsIn(ws.take(rs.len()), rs, g)
+{
+    match ws {
+        Nil => λ rs base g memory held => trivial,
+        Cons(_, rest) => λ rs base g memory => match rs {
+            Nil => λ held => trivial,
+            Cons(_, more) => λ held => ⟨held.left, stack.passes_first(rest, more, base, g, memory, held.right)⟩,
+        },
+    }
+}
+
+theorem Stack::stacked_homes<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    values: Valuation(), ids: List<Nat>): (base: Nat) → (g: Gprs) → (memory: M) →
+    stack.Passes(words_of(values, ids), Nil, base, g, memory) → (k, id: Nat) →
+    frame_at(ids.map(λ (x: Nat) => Some(x)), k) = Some(id) →
+    read_word(data, memory, stack.at(base + 8 * k)) = Some(values(64, id))
+{
+    match ids {
+        Nil => λ base g memory held k id found => absurd(trans(sym(found), frame_at_nil(k))),
+        Cons(x, rest) => λ base g memory held k id => match k {
+            Zero => λ found => rewrite(sym(Option::some_inj(x, id, found)), held.left.right),
+            Succ(j) => λ found => {
+                let shifted: (base + 8 * (j + 1) = base + 8 + 8 * j) = omega;
+                rewrite(shifted, stack.stacked_homes(values, rest, base + 8, g, memory, held.right, j, id, found))
+            },
+        },
+    }
+}
+
+theorem Stack::incoming_layout<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    values: Valuation(), ids: List<Nat>, i: Nat, s: MachineState<M>, passed: stack.Passed(words_of(values, ids), i, s)):
+    incoming_file(ids).All(λ (file: File) => file.Represents(values, s.gprs)) ∧
+    stack.FrameHolds(values, i, incoming_homes(ids).len(), incoming_homes(ids), s.memory)
+{
+    let words = words_of(values, ids);
+    let regs = argument_registers();
+    have first: ArgsIn(words_of(values, ids.take(6)), regs, s.gprs) =
+        rewrite(sym(words_of_take(values, ids, 6)), stack.passes_first(words, regs, i + 8, s.gprs, s.memory, passed));
+    have rest: stack.Passes(words_of(values, ids.drop(6)), Nil, i + 8, s.gprs, s.memory) =
+        rewrite(sym(words_of_drop(values, ids, 6)), stack.passes_stacked(words, regs, i + 8, s.gprs, s.gprs, s.memory, passed));
+    ⟨input_file_represents(values, s.gprs, word_ports(ids.take(6)), regs, args_ports(values, ids.take(6), regs, s.gprs, first)),
+     λ k => match k {
+         Zero => λ small id found => absurd(found),
+         Succ(j) => λ small id found => {
+             let shifted: (i + 8 * (j + 1) = i + 8 + 8 * j) = omega;
+             rewrite(shifted, stack.stacked_homes(values, ids.drop(6), i + 8, s.gprs, s.memory, rest, j, id, found))
+         },
+     }⟩
+}
+
+// The walk can propose spills into dead slots. Refuse them on replay
+// even when handed a placement independently of the planner. The allowed
+// number of call saves is zero too, since that store would overwrite RET.
+fn incoming_read_only(ps: List<Place>) → Bool {
+    ps.all_bit(λ (p: Place) => match p {
+        Slot(k, _, load) => load && !k.same(0),
+        Spilling(mask) => mask.same(0),
+        Saving(n) => n.same(0),
+        _ => True,
+    })
+}
+
+fn Routine::incoming_plan(self r: Routine, bound: Nat) → Option<List<Place>> {
+    let used <- r.scope();
+    let ids = typed_ids(r.parameters);
+    let file <- incoming_file(ids);
+    let spare = ids_past(used);
+    let outs = Cons(call_result(r.results, spare), call_also(r.results));
+    let whole = r.whole(spare);
+    let live = plan_after(NatMap::empty(), outs);
+    let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, 0,
+        NatMap::empty(), NatMap::empty(), NatMap::empty(), True, True, reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)),
+        reads_from(plan_plain_reads(whole) ++ outs), reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1),
+        Nil, None, MCorePolicy::zen3(), plan_load_dep(whole, NatMap::empty()), reads_from(plan_loop_reads(whole)));
+    let after <- plan_top(cx, Top([], file, incoming_homes(ids)), whole, live);
+    // A result may itself be a stacked parameter with no earlier use.
+    let ready <- after.reload_all(cx, outs, outs, live, []);
+    match incoming_read_only(ready.places) { True => Some(ready.places), False => None }
+}
+
+// The footprint for frame moves includes the borrowed slots. The actual
+// prologue and epilogue allocate zero words. This is a separate route until
+// the general routine proof distinguishes the two bounds.
+fn Routine::emit_incoming(self r: Routine, before: Prog, k, bound: Nat, ps: List<Place>, names: Nat) → Option<Emitted> {
+    match incoming_read_only(ps) {
+        False => None,
+        True => {
+            let used <- r.scope();
+            let ids = typed_ids(r.parameters);
+            let file <- incoming_file(ids);
+            let frame = incoming_homes(ids);
+            let spare = ids_past(used);
+            let body <- r.whole(spare).emit_by(CallGuards::none(), 0, frame.len(), [], bound, spare,
+                function_opened(before, k, 0, 0, 0), file, frame, ps, names);
+            let moved <- frame_moves(0, frame.len(), body.emitted.prog, body.emitted.file, body.frame, body.emitted.placement);
+            match moved.placement {
+                Nil => r.closing(0, 0, spare, Emitted(moved.prog, moved.file, [], body.emitted.names)),
+                Cons(_, _) => None,
+            }
+        },
+    }
+}
+
+fn Routine::lower_incoming(self r: Routine, before: Prog, k, bound, names: Nat) → Option<Emitted> {
+    let ps <- r.incoming_plan(bound);
+    r.emit_incoming(before, k, bound, ps, names)
+}
