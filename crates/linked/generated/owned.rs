@@ -1518,7 +1518,7 @@ pub fn abi_packed_read(hdr: &abi_packed_read_hdr) -> u64 {
     unsafe { raw::abi_packed_read((hdr as *const abi_packed_read_hdr).cast::<u8>()) }
 }
 
-/// `owned fn abi_triple_stats` of `lib/native/data/linked_abi_demo.hthr`. STACK: 392 bytes.
+/// `owned fn abi_triple_stats` of `lib/native/data/linked_abi_demo.hthr`. STACK: 384 bytes.
 pub fn abi_triple_stats(xs: &[u64]) -> (u64, u64, u64) {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):

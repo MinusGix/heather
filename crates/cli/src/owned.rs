@@ -30,7 +30,8 @@
 //! program (`placement_sound::spec_end_to_end`).
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
 //! The System V proof covers direct entries and the private copy for a
-//! narrow seventh argument. Jumps, other frames, ELF headers, the argument
+//! narrow seventh argument, plus a slice returning three words through a
+//! hidden pointer. Jumps, other frames, ELF headers, the argument
 //! prelude and `--report` remain outside the proof.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -915,7 +916,9 @@ fn compile_in(
                 (Some(cert), true) => {
                     let name = cert.file_name().unwrap_or_default().to_string_lossy();
                     match image::sysv_prefix(&lowered, &arrays, &narrow) {
-                        Some(prefix) if prefix.seventh.is_some() =>
+                        Some(prefix) if prefix.frame == image::SysvFrame::Triple =>
+                            format!("The program and hidden-result System V entry bytes are certified by {name}."),
+                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Seventh(_)) =>
                             format!("The program and framed System V entry bytes are certified by {name}."),
                         Some(_) => format!("The program and direct System V entry bytes are certified by {name}."),
                         None => format!("The program's bytes are certified by {name}; the System V shim around them is outside the proof."),
@@ -2395,7 +2398,19 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         if let Some(prefix) = adapter {
             let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
             let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
-            if let Some(width) = prefix.seventh {
+            if prefix.frame == image::SysvFrame::Triple {
+                text.push_str(&format!(r#"
+theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([]) {{ refl }}
+
+theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvSretEntry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{code}])
+{{
+    sysv_sret_entry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{code}],
+        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_acyclic(), refl, refl)
+}}
+"#));
+            } else if let image::SysvFrame::Seventh(width) = prefix.frame {
                 text.push_str(&format!(r#"
 theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}] ++ [SysvNarrow(6, {width})]) {{ refl }}
 

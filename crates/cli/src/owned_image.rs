@@ -606,29 +606,37 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
 /// arguments seven and eight can stay above the original return address.
 /// A narrow stack argument needs a private copy to keep the caller's
 /// argument area unchanged.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ShimFrame { None, Seventh(u8), General }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SysvFrame { Direct, Seventh(u8), Triple }
 
-fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> ShimFrame {
+fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> Option<SysvFrame> {
+    if !lowered.guarded && arrays.0.is_empty() && narrow.is_empty() && lowered.entry() == 0 &&
+        lowered.parameters == [true, false] && lowered.results == [false; 3] {
+        return Some(SysvFrame::Triple);
+    }
     if lowered.guarded || lowered.results.len() >= 3 || !arrays.0.is_empty() || lowered.parameters.len() > MAX_WORDS {
-        return ShimFrame::General;
+        return None;
     }
     // narrow_words lists scalar positions in increasing order.
     match narrow.last() {
-        Some(&(6, width)) if lowered.parameters.len() == 7 && lowered.entry() == 0 => ShimFrame::Seventh(width),
-        Some(&(word, _)) if word >= ARGUMENT_REGISTERS.len() => ShimFrame::General,
-        _ => ShimFrame::None,
+        Some(&(6, width)) if lowered.parameters.len() == 7 && lowered.entry() == 0 => Some(SysvFrame::Seventh(width)),
+        Some(&(word, _)) if word >= ARGUMENT_REGISTERS.len() => None,
+        _ => Some(SysvFrame::Direct),
     }
 }
 
 /// The bytes of stack the `.s` shim takes below its own return address
 /// before the entry's room: zero when the shim jumps/falls straight into the
-/// entry; otherwise `rbp` (only when `guarded`), `rbx` and the saved System V
+/// entry. The checked frames each use one private word and one CALL.
+/// General frames use `rbp` (only when `guarded`), `rbx` and the saved System V
 /// `sret` pointer (only when answering three or more words), the carved stack
 /// arrays, the re-pushed seventh+ words, and the entry's return address.
 pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> u64 {
-    if shim_frame(lowered, arrays, narrow) == ShimFrame::None {
-        return 0;
+    match shim_frame(lowered, arrays, narrow) {
+        Some(SysvFrame::Direct) => return 0,
+        // One saved word (argument or hidden pointer) and the private CALL.
+        Some(SysvFrame::Seventh(_) | SysvFrame::Triple) => return 16,
+        None => {}
     }
     let sret = u64::from(lowered.results.len() >= 3);
     let saved = u64::from(lowered.guarded) + sret;
@@ -711,16 +719,27 @@ pub fn narrow_words(params: &[Param]) -> Vec<(usize, u8)> {
 /// certificate. The private program immediately follows these bytes.
 pub struct SysvPrefix<'a> {
     pub registers: &'a [(usize, u8)],
-    pub seventh: Option<u8>,
+    pub frame: SysvFrame,
     pub bytes: Vec<u8>,
 }
 
 pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(usize, u8)]) -> Option<SysvPrefix<'a>> {
     if lowered.entry() != 0 { return None; }
-    let (registers, seventh) = match shim_frame(lowered, arrays, narrow) {
-        ShimFrame::None => (narrow, None),
-        ShimFrame::Seventh(width) => (&narrow[..narrow.len() - 1], Some(width)),
-        ShimFrame::General => return None,
+    let frame = shim_frame(lowered, arrays, narrow)?;
+    let registers = match frame {
+        SysvFrame::Direct => narrow,
+        SysvFrame::Seventh(_) => &narrow[..narrow.len() - 1],
+        SysvFrame::Triple => {
+            // x86_64_sysv_sret::sysv_sret_bytes. Save RDI, shift the slice
+            // into RDI/RSI and CALL past the 30-byte return sequence. Scatter
+            // RAX/RDX/RCX into the result area and return its address in RAX.
+            let bytes = vec![
+                0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
+                0xe8, 30, 0, 0, 0, 0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83,
+                0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc4, 8, 0xc3,
+            ];
+            return Some(SysvPrefix { registers: narrow, frame, bytes });
+        }
     };
     let mut prefix = Vec::new();
     for &(word, width) in registers {
@@ -735,7 +754,7 @@ pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(us
         }
         prefix.push(0xc0 | ((reg & 7) << 3) | (reg & 7));
     }
-    if let Some(width) = seventh {
+    if let SysvFrame::Seventh(width) = frame {
         // x86_64_sysv_frame::sysv_frame. Reserve a private slot, read the
         // original word above the return address, clear it and save our
         // copy. CALL skips exactly ADD rsp,8 and RET on its way in.
@@ -748,7 +767,7 @@ pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(us
         }
         prefix.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0, 0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 8, 0xc3]);
     }
-    Some(SysvPrefix { registers, seventh, bytes: prefix })
+    Some(SysvPrefix { registers, frame, bytes: prefix })
 }
 
 /// A register's name at a width, by x86 register number.
@@ -791,7 +810,7 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     };
     if let Some(prefix) = sysv_prefix(lowered, arrays, narrow) {
         bytes(&mut out, &prefix.bytes);
-    } else if shim_frame(lowered, arrays, narrow) == ShimFrame::None {
+    } else if shim_frame(lowered, arrays, narrow) == Some(SysvFrame::Direct) {
         for &(word, bytes) in narrow {
             let ext = match bytes { 4 => "mov", _ => "movzx" };
             if let Some(&reg) = ARGUMENT_REGISTERS.get(word) {
@@ -1035,14 +1054,34 @@ mod tests {
         for words in 7..=8 {
             code.parameters.resize(words, false);
             assert!(prefix(&code).is_some());
-            assert_eq!(sysv_prefix(&code, &StackArrays::default(), &[(words - 1, 4)]).and_then(|p| p.seventh),
-                if words == 7 { Some(4) } else { None });
+            assert_eq!(sysv_prefix(&code, &StackArrays::default(), &[(words - 1, 4)]).map(|p| p.frame),
+                if words == 7 { Some(SysvFrame::Seventh(4)) } else { None });
         }
         code.parameters.push(false);
         assert!(prefix(&code).is_none());
         code.parameters.truncate(6);
         code.results.resize(3, false);
         assert!(prefix(&code).is_none());
+    }
+
+    #[test]
+    fn triple_prefix_is_limited_to_the_proved_call_shape() {
+        let mut code = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![true, false],
+            results: vec![false; 3], budget: 4096, guarded: false, room: 64 };
+        let arrays = StackArrays::default();
+        let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
+        assert_eq!(prefix.frame, SysvFrame::Triple);
+        assert_eq!(prefix.bytes.len(), 50);
+        assert_eq!(&prefix.bytes[15..20], &[0xe8, 30, 0, 0, 0]);
+        assert_eq!(shim_stack(&code, &[]), 16);
+        assert!(sysv_prefix(&code, &arrays, &[(1, 4)]).is_none());
+        assert!(sysv_prefix(&code, &StackArrays(vec![(8, 1)]), &[]).is_none());
+        code.results[1] = true;
+        assert!(sysv_prefix(&code, &arrays, &[]).is_none());
+        code.results[1] = false;
+        code.parameters[0] = false;
+        assert!(sysv_prefix(&code, &arrays, &[]).is_none());
+        assert_eq!(shim_stack(&code, &[]), 24);
     }
 
     #[test]

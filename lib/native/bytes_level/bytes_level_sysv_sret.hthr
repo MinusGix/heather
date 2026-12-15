@@ -1,0 +1,246 @@
+// Public System V entry with a hidden result pointer, a slice argument,
+// and three word results. A normal return carries both the caller-visible
+// words and the exact writes after the private routine returned.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_start;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_stack_runs;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv_frame;
+import x86_64_sysv_sret;
+
+fn sret_slice(ps: List<Typed>) → Bool {
+    match ps { Cons(Typed(_, RefKind), Cons(Typed(_, WordKind), Nil)) => True, _ => False }
+}
+
+fn sret_three(rs: List<Typed>) → Bool {
+    match rs { Cons(Typed(_, WordKind), Cons(Typed(_, WordKind), Cons(Typed(_, WordKind), Nil))) => True, _ => False }
+}
+
+fn sysv_sret_ready(p: Program, program: Prog) → Bool {
+    asm_labels(program, 1).same(0) && ((1: Nat).leb(p.routines.len()) &&
+        match p.routines.nth(0) {
+            None => False,
+            Some(r) => sret_slice(r.parameters) && sret_three(r.results),
+        })
+}
+
+record SretResult(a: Answer) { x: u64, y: u64, z: u64, words: a.words = [Word(x), Word(y), Word(z)] }
+
+fn SretShape(o: Ran<Answer>) → Type { match o { Done(a) => SretResult(a), _ => True } }
+
+theorem sret_read(a: Answer, l: Locals, rs: List<Typed>):
+    sret_three(rs) = True → read_values(rs, l) = Some(a.words) → SretResult(a)
+{
+    match rs {
+        Cons(Typed(x, WordKind), Cons(Typed(y, WordKind), Cons(Typed(z, WordKind), Nil))) => λ _ read => {
+            let ws: List<Value> = [Word(l.word(x)), Word(l.word(y)), Word(l.word(z))];
+            SretResult(l.word(x), l.word(y), l.word(z), sym(Option::some_inj(ws, a.words, read)))
+        },
+        _ => λ h _ => absurd(h),
+    }
+}
+
+theorem sret_call(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, args: List<Value>, heap: Heap, io: Io,
+    ready: sret_three(r.results) = True):
+    SretShape(r.call(blocks, calls, fuel, args, heap, io))
+{
+    match ran: r.call(blocks, calls, fuel, args, heap, io) {
+        Done(a) => {
+            let facts = routine_ran(r, blocks, calls, fuel, args, heap, io, a, ran);
+            sret_read(a, facts.after.locals, r.results, ready, facts.read)
+        },
+        _ => trivial,
+    }
+}
+
+theorem sret_shape(p: Program, program: Prog, blocks: Blocks, fuel: Nat, args: List<Value>, heap: Heap, io: Io,
+    ready: sysv_sret_ready(p, program) = True):
+    SretShape(run(p, blocks, fuel, 0, args, heap, io))
+{
+    match fuel {
+        Zero => trivial,
+        Succ(rest) => match found: p.routines.nth(0) {
+            None => trivial,
+            Some(r) => {
+                let sign = and_true_right(and_true_right(ready));
+                have yes: (sret_slice(r.parameters) && sret_three(r.results) = True) = rewrite(found, in := sign);
+                sret_call(r, blocks, program_calls(p.routines, blocks, rest), rest, args, heap, io, and_true_right(yes))
+            },
+        },
+    }
+}
+
+// The hidden result is written after the body has returned. Keep its
+// injected memory as a witness and specify the three stores exactly.
+record SretReturned<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
+    i, b: Nat, ret: u64, a: Answer, r: Running<M, Io>) {
+    result: SretResult(a),
+    pc: r.state.rip = ret,
+    rsp: r.state.gprs.rsp = stack.at(i + 24),
+    pointer: r.state.gprs.rax = s.gprs.rdi,
+    kept: Kept(callee_kept(), s.gprs, r.state.gprs),
+    resident: site.Resident(r.state.memory),
+    wrote: stack.WroteIn(i + 16, spans, s.memory, r.state.memory),
+    private: M,
+    heap: Injected<M>(site.data, spans, a.heap, private),
+    exact: r.state.memory = stack.sret_output(spans, b, private, result.x, result.y, result.z),
+    returned: SretWords(site.data, r.state.memory, s.gprs.rdi, result.x, result.y, result.z),
+    world: r.io = a.io,
+}
+
+fn Site::SretReached<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
+    i, b: Nat, ret: u64, o: Ran<Answer>) → Running<M, Io> → Type {
+    match o {
+        Done(a) => λ r => SretReturned<M>(site, stack, spans, s, i, b, ret, a, r),
+        _ => site.Reached(stack, spans, s, i + 16, ret, o),
+    }
+}
+
+theorem sret_result(a: Answer, shape: SretResult(a), spans: Spans, g: Gprs,
+    held: ArgsIn(lower_values(spans, a.words), Cons(Rax, answer_registers()), g)):
+    a.words = [Word(g.rax), Word(g.rdx), Word(g.rcx)]
+{
+    have args: ArgsIn([shape.x, shape.y, shape.z], Cons(Rax, answer_registers()), g) = rewrite(shape.words, in := held);
+    rewrite(args.left, args.right.left, args.right.right.left, shape.words)
+}
+
+theorem Site::sret_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
+    s: MachineState<M>, i, b: Nat, ret: u64,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: i + 24 <= top,
+    saved: read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret),
+    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, fits: 24 <= spans.size(b),
+    resident: CodeResident(site.fetch, s.memory, sret_back(), next_rip(s.rip, 20)), o: Ran<Answer>):
+    SretShape(o) → (r: Running<M, Io>) →
+    site.Reached(stack, spans, stack.sret_called(s, i), i, next_rip(s.rip, 20), o, r) →
+    Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
+        site.SretReached(stack, spans, s, i, b, ret, o, Running(u, r.io)))
+{
+    match o {
+        Done(a) => λ shape r h => {
+            let v = r.state;
+            let t = stack.sret_called(s, i);
+            let back = next_rip(s.rip, 20);
+            let frame = stack.sysv_saved_wrote(spans, s.memory, i, s.gprs.rdi, back);
+            let inside = stack.wrote_in_widen(i, i + 16, { omega }, spans, spans, spans.within_self(), t.memory, v.memory,
+                h.right.right.left.left);
+            let stores = stack.wrote_in_trans(i + 16, spans, s.memory, t.memory, v.memory, frame, inside);
+            let code = loan.resident(i + 16, { omega }, sret_back(), back, s.memory, v.memory, stores, resident);
+            let reads = stack.sysv_saved_reads(s.memory, i, s.gprs.rdi, back, omega(room, loan.room));
+            let slot = loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, i + 8, { omega }, { omega });
+            let pointer = trans(trans(slot, reads.right), cong_fn<u64, Option<u64>>(λ z => Some(z), dst));
+            let scatter = loan.sret_scatter(b, i, v, written, fits, h.left.right.right, { omega }, pointer, rewrite(h.left.left, code));
+            let p = scatter.witness;
+            let regs = scatter.proof.right.left;
+            let mem = scatter.proof.right.right.left;
+            let x = v.gprs.rax;
+            let y = v.gprs.rdx;
+            let z = v.gprs.rcx;
+            have writes: stack.WroteIn(i + 16, spans, v.memory, p.memory) =
+                rewrite(mem, stack.sret_output_wrote(i + 16, spans, v.memory, b, x, y, z, written, fits));
+            let all = stack.wrote_in_trans(i + 16, spans, s.memory, v.memory, p.memory, stores, writes);
+            let addr = loan.unchanged(i + 16, s.memory, p.memory, all, i + 16, Nat::le_refl(i + 16), room);
+            let release = stack.sysv_back_steps(p, i, ret, scatter.proof.right.right.right, rewrite(regs, h.left.right.right),
+                omega(room, loan.room), trans(addr, saved));
+            let u = stack.sysv_released(p, i, ret);
+            let result = SretResult(x, y, z, sret_result(a, shape, spans, v.gprs, h.right.left.left));
+            let program = loan.resident(i + 16, { omega }, assemble(no_fills(), site.program, site.last), site.origin, v.memory, p.memory,
+                writes, h.left.right.left);
+            let kept = j(sym(regs), λ g _ => Kept(callee_kept(), s.gprs, g), h.right.left.right);
+            have words: SretWords(site.data, p.memory, s.gprs.rdi, x, y, z) =
+                rewrite(mem, dst, loan.sret_words(v.memory, b, x, y, z, written, fits));
+            let out: SretReturned<M>(site, stack, spans, s, i, b, ret, a, Running(u, r.io)) =
+                SretReturned(result, refl, refl, rewrite(regs, sym(dst)), kept, program, all, v.memory,
+                    h.right.right.left.right, mem, words, h.right.right.right);
+            Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, p, u, scatter.proof.left, release), out⟩)
+        },
+        Exited(_, _) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+        Going(_) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+        Stuck(_) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+    }
+}
+
+// As in SysvStackEntry the private frame starts at i, so the caller
+// supplies 16 bytes of room in addition to the routine's own budget.
+// The hidden destination b is a separate writable span from the slice.
+fn SysvSretEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    bytes: List<u8>) → Type
+{
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (xs: Loc) → (len: u64) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    (i: Nat) → s.gprs.rsp = stack.at(i + 16) → i + 24 <= top →
+    (b: Nat) → b ≠ xs.block → s.gprs.rdi = spans.at(b) → spans.written(b) = True → 24 <= spans.size(b) →
+    s.gprs.rsi = xs.address(spans) → s.gprs.rdx = len →
+    Injected<M>(site.data, spans, heap, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret) →
+    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
+        site.SretReached(stack, spans, s, i, b, ret, run(p, blocks, n, 0, [Ref(xs), Word(len)], heap, io)),
+        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks),
+            0, [Ref(xs), Word(len)], heap, io, i, n),
+        calls, going_least(n, run(p, blocks, n, 0, [Ref(xs), Word(len)], heap, io)), Running(s, io)))
+}
+
+theorem sysv_sret_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    bytes: List<u8>, tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_sret_ready(p, site.program) = True,
+    encoded: sysv_sret_bytes() = bytes):
+    SysvSretEntry<M>(p, site, stack, top, spans, blocks, bytes)
+{
+    rewrite sym(encoded);
+    let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(ready));
+    let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(ready)));
+    let room = stop_rooms(p.routines);
+    let peak = program_peak(p, blocks);
+    let meaning = program_meaning(p, blocks);
+    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
+        room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
+    λ loan allowed xs len heap io s base resident i rsp fits b _ dst written capacity ptr count inj ret saved enough n answers => {
+        let code = assemble(no_fills(), site.program, site.last);
+        let pair = resident_split(site.fetch, s.memory, sysv_sret_bytes(), code, s.rip, resident);
+        let size: (i + 16 <= stack.size) = omega(fits, loan.room);
+        let front = stack.sret_enter(s, i, pair.left, rsp, size);
+        let t = stack.sret_called(s, i);
+        let back = next_rip(s.rip, 20);
+        let args: List<Value> = [Ref(xs), Word(len)];
+        have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, base);
+        let wrote = stack.sysv_saved_wrote(spans, s.memory, i, s.gprs.rdi, back);
+        have program: site.Resident(t.memory) = loan.resident(i + 16, { omega }, code, site.origin, s.memory, t.memory, wrote,
+            rewrite(sym(base), pair.right));
+        let reads = stack.sysv_saved_reads(s.memory, i, s.gprs.rdi, back, size);
+        have passed: stack.Passed(lower_values(spans, args), i, t) = ⟨ptr, ⟨count, trivial⟩⟩;
+        let copy = stack.writes.store(s.memory, stack.at(i + 8), word_bytes(s.gprs.rdi));
+        let copied = loan.injected_own(heap, s.memory, inj, i + 8, { omega }, s.gprs.rdi);
+        let injected = loan.injected_own(heap, copy, copied, i, { omega }, back);
+        let claim = body(loan, allowed, 0, has_entry, args, heap, io, t, here, program, i, refl, { omega },
+            passed, { omega }, injected, back, reads.left, λ no => false_elim(no), enough, n, answers);
+        let o = run(p, blocks, n, 0, args, heap, io);
+        let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
+        let goal = site.SretReached(stack, spans, s, i, b, ret, o);
+        let shape = sret_shape(p, site.program, blocks, n, args, heap, io, ready);
+        let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
+            site.sret_finish(stack, spans, top, s, i, b, ret, loan, fits, saved, dst, written, capacity, front.right, o, shape),
+            claim.witness, going_least(n, o), Running(t, io), claim.proof);
+        Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
+            claim.witness, going_least(n, o), Running(s, io), t, front.left, done))
+    }
+}

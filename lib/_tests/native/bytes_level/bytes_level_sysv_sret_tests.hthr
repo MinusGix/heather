@@ -1,0 +1,115 @@
+// Indirect return as used by abi_triple_stats. The destination is RDI,
+// and the two words of the slice enter through RSI and RDX.
+import bitvec;
+import list;
+import logic;
+import option;
+import bytes_level;
+import bytes_memory;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_level_sysv_sret;
+import function_ir_lower::{Place};
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_call_contract;
+import x86_64_store;
+import x86_64_stack_runs;
+import x86_64_fetched_code;
+import bytes_level_start;
+import linux_world;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv_sret;
+import linked_abi_demo;
+import owned;
+import owned_sysv;
+
+fn triple_bytes() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
+        0xe8, 30, 0, 0, 0, 0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83,
+        0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc4, 8, 0xc3]
+}
+
+theorem exact_shim(): sysv_sret_bytes() = triple_bytes() { refl }
+
+fn stats() → Program { place_program(abi_triple_stats::schema, abi_triple_stats::program).unwrap_or(Program([])) }
+fn stats_plan() → List<Place> { stats().plan().unwrap_or([]) }
+fn stats_code() → Prog { stats().lower(stats_plan()).unwrap_or(Start) }
+
+theorem wide_signature(): narrow_params(abi_triple_stats::schema, abi_triple_stats::program) = Some([]) { refl }
+theorem placed_stats(): place_program(abi_triple_stats::schema, abi_triple_stats::program) = Some(stats()) { refl }
+theorem planned_stats(): stats().plan() = Some(stats_plan()) { refl }
+theorem lowered_stats(): stats().lower(stats_plan()) = Some(stats_code()) { refl }
+
+theorem public_stats<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvSretEntry<M>(stats(), Site<M>(fetch, data, stats_code(), last, origin), stack, top, spans, blocks, triple_bytes())
+{
+    sysv_sret_entry<M>(stats(), Site<M>(fetch, data, stats_code(), last, origin), stack, top, spans, blocks, triple_bytes(),
+        lower_program_tracks<M>(stats(), stats_plan(), stats_code(), lowered_stats(), fetch, data, last, origin, stack, top, spans, blocks),
+        refl, refl, exact_shim())
+}
+
+theorem missing_length(): sret_slice([ref_id(0)]) = False { refl }
+theorem wrong_argument_order(): sret_slice([word_id(0), ref_id(1)]) = False { refl }
+theorem missing_result(): sret_three([word_id(0), word_id(1)]) = False { refl }
+theorem pointer_result(): sret_three([word_id(0), word_id(1), ref_id(2)]) = False { refl }
+
+// If the second store uses RCX, the caller would receive sum instead
+// of max in the second slot.
+theorem second_store_is_not_sum(): sret_out(Rdx) ≠ sret_out(Rcx) {
+    λ h => {
+        let last = cong_fn<List<u8>, Option<u8>>(λ code => code.nth(2), h);
+        BitVec::ne_of_eq_bit(8, 0x17, 0x0f, refl, Option::some_inj<u8>(0x17, 0x0f, last))
+    }
+}
+
+// Same nonempty slice as the linked ABI test. Its three distinct
+// answers make the output order observable.
+fn example_heap() → Heap {
+    Heap([word_bytes(10) ++ word_bytes(3) ++ word_bytes(25) ++ word_bytes(7) ++ word_bytes(15)], [], [])
+}
+
+fn example_answer(io: Io) → Answer {
+    let (lo, hi, sum) = abi_triple_stats([10, 3, 25, 7, 15]);
+    Answer([Word(lo), Word(hi), Word(sum)], example_heap(), io)
+}
+
+theorem example_run(blocks: Blocks, io: Io):
+    run(stats(), blocks, 10, 0, [Ref(Loc(0, 0)), Word(5)], example_heap(), io) = Done(example_answer(io)) { refl }
+
+theorem example_source(): abi_triple_stats([10, 3, 25, 7, 15]) = (3, 25, 60) { refl }
+
+// At this concrete argument list the public symbol's three stored
+// words are specified by the Heather source, under the normal stack,
+// memory, code and room premises of the public call.
+fn ExampleStats<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks) → Type {
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (io: Io) → (s: MachineState<M>) → next_rip(s.rip, triple_bytes().len()) = site.origin →
+    CodeResident(site.fetch, s.memory, triple_bytes() ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    (i: Nat) → s.gprs.rsp = stack.at(i + 16) → i + 24 <= top →
+    s.gprs.rdi = spans.at(1) → spans.written(1) = True → 24 <= spans.size(1) →
+    s.gprs.rsi = spans.at(0) → s.gprs.rdx = 5 → Injected<M>(site.data, spans, example_heap(), s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret) →
+    routine_rooms(stats().routines, 0) <= i → io.Answerable() →
+    Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
+        λ r => SretReturned<M>(site, stack, spans, s, i, 1, ret, example_answer(io), r),
+        site.OutOfRoom(stack, stop_rooms(stats().routines), program_peak(stats(), blocks), program_meaning(stats(), blocks),
+            0, [Ref(Loc(0, 0)), Word(5)], example_heap(), io, i, 10), calls, 0, Running(s, io)))
+}
+
+theorem example_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    ExampleStats<M>(Site<M>(fetch, data, stats_code(), last, origin), stack, top, spans, blocks)
+{
+    let entry = public_stats<M>(fetch, data, last, origin, stack, top, spans, blocks);
+    λ loan allowed io s base code i rsp fits dst written capacity ptr len inj ret saved room answers => {
+        let call = entry(loan, allowed, Loc(0, 0), 5, example_heap(), io, s, base, code, i, rsp, fits, 1, λ h => absurd(h),
+            dst, written, capacity, ptr, len, inj, ret, saved, room, 10, answers);
+        rewrite(example_run(blocks, io), in := call)
+    }
+}

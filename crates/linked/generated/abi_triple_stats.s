@@ -1,9 +1,9 @@
 # Heather `owned fn` linked_abi_demo::abi_triple_stats, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by abi_triple_stats_certificate.hthr; the System V shim around them is outside the proof.
+# The program and hidden-result System V entry bytes are certified by abi_triple_stats_certificate.hthr.
 # signature: abi_triple_stats(xs: &[u64]) -> (u64, u64, u64)
 # C: struct abi_triple_stats_answer { uint64_t w0, w1, w2; } abi_triple_stats(const uint64_t *xs, uint64_t xs_len);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 392 bytes below the return address (the shim's 24 and the entry's room 368); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 384 bytes below the return address (the shim's 16 and the entry's room 368); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`linked_abi_demo_abi_triple_stats_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 	.intel_syntax noprefix
 	.text
@@ -11,20 +11,10 @@
 	.type abi_triple_stats, @function
 	.p2align 4
 abi_triple_stats:
-	push rbx
-	push rdi
-	mov rdi, rsi
-	mov rsi, rdx
-	call .Labi_triple_stats_entry
-	mov rbx, qword ptr [rsp + 0]
-	mov qword ptr [rbx + 0], rax
-	mov qword ptr [rbx + 8], rdx
-	mov qword ptr [rbx + 16], rcx
-	mov rax, rbx
-	add rsp, 8
-	pop rbx
-	ret
-	.p2align 4
+	.byte 0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0x00, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0xe8
+	.byte 0x1e, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x7c, 0x24, 0x00, 0x48, 0x89, 0x07, 0x48, 0x89, 0xf8, 0x48
+	.byte 0x83, 0xc7, 0x08, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 0x08, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc4
+	.byte 0x08, 0xc3
 .Labi_triple_stats_program:
 .Labi_triple_stats_entry:
 	.byte 0x48, 0x85, 0xf6, 0x75, 0x0b, 0x48, 0x31, 0xc0, 0x48, 0x31, 0xd2, 0x48, 0x31, 0xc9, 0xeb, 0x47
