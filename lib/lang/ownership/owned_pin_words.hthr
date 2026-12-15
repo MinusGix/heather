@@ -19,10 +19,10 @@ import x86_64_memory_contract;
 
 fn pin_word(tys: Nat → Type, x: u64) → Dyn(tys) { Dyn(SWord(WBits(64)), x) }
 
-theorem pin_refer_nonword(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
+theorem pin_read_at(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
     hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), r: level2::Ref, ws: List<x86_64_call_contract::Value>,
     low: value_lower(tys, strs, inj, h, Refer(r)) = Some(ws), d: Dyn(tys),
-    rd: Value::read(tys, Refer(r), strs, h, h.len()) = Some(d)): d.code.word_size() = None {
+    rd: Value::read(tys, Refer(r), strs, h, h.len()) = Some(d)): ReferAt(tys, strs, inj, h, r, ws, d) {
     let live = Option::and_then_some(level2::Heap::obj(tys, h, r.b), λ (o: Obj(tys)) =>
         (Sel::locate(tys, strs, o.val, r.sels, 0)).and_then(λ at => lower_at(tys, strs, inj, r.b, at)), ws, low);
     let o = live.witness;
@@ -33,7 +33,15 @@ theorem pin_refer_nonword(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, 
         rewrite(live.proof.left, in := rd);
     let selected = Option::some_inj(Sel::read_at(tys, strs, r.sels, o.val), d, rewrite(bare, in := filled));
     let eq = trans(locate_reads(tys, strs, r.sels, o.val, 0, found.witness, found.proof.left), selected);
-    rewrite(sym(eq), lowered_no_word(tys, strs, inj, r.b, found.witness, ws, found.proof.right))
+    ReferAt(o, live.proof.left, found.witness, found.proof.left, eq, found.proof.right)
+}
+
+theorem pin_refer_nonword(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
+    hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), r: level2::Ref, ws: List<x86_64_call_contract::Value>,
+    low: value_lower(tys, strs, inj, h, Refer(r)) = Some(ws), d: Dyn(tys),
+    rd: Value::read(tys, Refer(r), strs, h, h.len()) = Some(d)): d.code.word_size() = None {
+    let found = pin_read_at(tys, strs, inj, h, hb, hi, r, ws, low, d, rd);
+    rewrite(sym(found.is_d), lowered_no_word(tys, strs, inj, r.b, found.at, ws, found.lowered))
 }
 
 theorem pin_value_word(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),

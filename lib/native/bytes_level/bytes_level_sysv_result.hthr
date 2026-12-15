@@ -63,9 +63,9 @@ theorem SretReturned::keeps_byte<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
     rewrite(ok.exact, trans(stable, ok.heap.bytes(c, j, inside, plain, defined)))
 }
 
-theorem WideReturned::keeps_byte<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {spans: Spans}, {s: MachineState<M>},
+theorem IndirectReturned::keeps_byte<M>({rule: ScatterRule}, {site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {spans: Spans}, {s: MachineState<M>},
     {count: Nat}, {plan: Scatter}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
-    self ok: WideReturned<M>(site, stack, spans, s, count, plan, i, b, ret, a, r),
+    self ok: IndirectReturned<M>(rule, site, stack, spans, s, count, plan, i, b, ret, a, r),
     {top: Nat}, loan: Loan<M>(site.fetch, site.data, stack, top, spans), written: spans.written(b) = True,
     fits: plan.capacity() <= spans.size(b), c, j: Nat, other: b ≠ c, inside: j < a.heap.bytes(c).len(),
     plain: covered(a.heap.shadow, c, j) = False, defined: a.heap.undefined(c, j) = False):

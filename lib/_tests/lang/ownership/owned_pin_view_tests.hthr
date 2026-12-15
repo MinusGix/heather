@@ -1,0 +1,72 @@
+// A straight-line borrowed result, with an implicit length between
+// the explicit bounds and the sequence. Exercise the pin through the
+// same five-word stores used by field.
+import bitvec;
+import list;
+import option;
+import shape;
+import body;
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_routines;
+import bytes_memory;
+import function_ir_lower::{Place};
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_call_contract;
+import spec_world;
+import owned;
+import owned_spec;
+import owned_pin;
+import owned_pin_entry;
+import owned_pin_words;
+import bytes_level_sysv_wide_frame;
+import owned_pin_view;
+
+owned fn middle(xs: List<u8>, lo, hi: u64) → (a: u64, b: u64, part: &{xs[a..b]} List<u8>) {
+    (lo, hi, xs[lo.toNat()..hi.toNat()])
+}
+
+fn field_refs() → List<Bool> { [False, False, False, True, False] }
+fn input() → List<u8> { [9, 42, 67, 1] }
+fn middle_args() → List<Dyn(spec_tys(middle::schema))> {
+    let tys = spec_tys(middle::schema);
+    [Dyn(SNamed(0), input()), pin_word(tys, 1), pin_word(tys, 3)]
+}
+fn middle_answer() → List<Dyn(spec_tys(middle::schema))> {
+    let tys = spec_tys(middle::schema);
+    let r = middle(input(), 1, 3);
+    [pin_word(tys, r.a), pin_word(tys, r.b), pin_word(tys, BitVec::ofNat(r.part.len())), Dyn(SNamed(0), r.part)]
+}
+fn middle_fs() → List<Func> { program_fns([middle::ir]) }
+fn middle_q() → Program { place_program(middle::schema, [middle::ir]).unwrap_or(Program([])) }
+fn middle_plan() → List<Place> { middle_q().plan().unwrap_or([]) }
+fn middle_code() → Prog { middle_q().lower(middle_plan()).unwrap_or(Start) }
+
+theorem implicit_length(): source_refs(spec_tys(middle::schema), middle_answer()) = field_refs() { refl }
+theorem missing_ref():
+    pin_view_ready(spec_tys(middle::schema), spec_strs(middle::schema), middle::ir.sig,
+        middle_answer(), [False, False, False, False, False]) = False { refl }
+theorem projected(locs: Nat → x86_64_memory_contract::Loc):
+    source_views(spec_tys(middle::schema), spec_strs(middle::schema), middle_answer(), locs) =
+        [x86_64_call_contract::Word(1), x86_64_call_contract::Word(3), x86_64_call_contract::Word(2), x86_64_call_contract::Ref(locs(0)), x86_64_call_contract::Word(2)] { refl }
+
+theorem middle_public<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedViewEntry<M>(spec_tys(middle::schema), spec_prog(spec_tys(middle::schema), spec_strs(middle::schema),
+        middle_fs(), spec_dflt(middle::schema), True), middle_q(), Site<M>(fetch, data, middle_code(), last, origin), stack, top, spans, blocks,
+        middle_args(), middle_answer(), 4, field_refs(), [], [], sysv_wide_bytes(4, 5, [], []))
+{
+    let ds = middle::schema;
+    let p = spec_prog(spec_tys(ds), spec_strs(ds), middle_fs(), spec_dflt(ds), True);
+    let site = Site<M>(fetch, data, middle_code(), last, origin);
+    let end = owned_end_to_end<M>(ds, middle_fs(), refl, middle_q(), refl, middle_plan(), middle_code(), refl, fetch, data, last, origin, stack, top, spans, blocks);
+    let pin = pinned_entry<M>(spec_tys(ds), p, middle_q(), site, stack, top, spans, blocks, middle_args(), middle_answer(),
+        end, leaf_denotes(ds, middle_fs(), middle_args(), refl));
+    pinned_view_entry<M>(spec_tys(ds), p, middle_q(), site, stack, top, spans, blocks, middle_args(), middle_answer(),
+        4, field_refs(), [], [], sysv_wide_bytes(4, 5, [], []), pin, refl, refl, refl, refl, refl)
+}
