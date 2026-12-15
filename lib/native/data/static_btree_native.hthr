@@ -25,6 +25,10 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin;
+import owned_pin_budget;
+import owned_pin_eytzinger;
+import owned_pin_btree;
 
 // Branchless B = 8 Implicit Static B-Tree lower bound.
 // Returns the flat buffer index `0 <= ans < cap` of the smallest element `>= x`,
@@ -92,3 +96,6 @@ owned fn stree_has(buf: List<u64>, x: u64) → u64 {
 
 generate prove_spec_total("stree_lower_bound", stree_lower_bound::program);
 generate prove_spec_total("stree_has", stree_has::program);
+
+generate pin_static_tree("stree_lower_bound", Position);
+generate pin_static_tree("stree_has", Membership);
