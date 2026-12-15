@@ -1234,3 +1234,101 @@ fn owned_range_evidence() {
     check("below_255", &["255"], 2, 0, 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// A separate Heather client consumes the emitted certificates, including
+// optimizer replay, and states the public results in terms of the source.
+// Cover both a guarded read and a loop lifted to a second function.
+#[test]
+fn owned_public_read_and_fold_agree_with_source() {
+    let dir = scratch("public");
+    let source = dir.join("abi_read.hthr");
+    let asm = dir.join("read.s");
+    std::fs::write(&source, r#"import bitvec;
+import list;
+import nat;
+import option;
+import logic;
+import owned;
+import owned_pin;
+import owned_pin_loop;
+import spec_auto;
+
+owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
+generate pin_read("fetch");
+
+owned fn checksum(xs: List<u64>) → u64 {
+    let mut acc: u64 = 0;
+    for x in xs {
+        acc := acc + x;
+    }
+    acc
+}
+generate prove_spec_total("checksum", checksum::program);
+generate pin_foldl("checksum", "BitVec::add", 0);
+"#).unwrap();
+    compiled_in(source.to_str().unwrap(), "fetch", &["--asm", asm.to_str().unwrap()]);
+    let sum = dir.join("sum.s");
+    compiled_in(source.to_str().unwrap(), "checksum", &["--asm", sum.to_str().unwrap()]);
+    let client = dir.join("client.hthr");
+    std::fs::write(&client, r#"import abi_read;
+import read_certificate;
+import sum_certificate;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_entry;
+import owned_pin_sysv;
+import owned_spec;
+import spec_world;
+import bytes_memory;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import list;
+import bitvec;
+import nat;
+import bool;
+
+theorem public_read<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64),
+    access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True),
+        abi_read_fetch_q(), Site<M>(access, data, abi_read_fetch_started().program, last, origin), stack, top, spans, blocks,
+        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], []) {
+    let p = spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True);
+    let site = Site<M>(access, data, abi_read_fetch_started().program, last, origin);
+    let pinned = pinned_entry<M>(read_tys(), p, abi_read_fetch_q(), site, stack, top, spans, blocks,
+        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))],
+        abi_read_fetch_end_to_end<M>(access, data, last, origin, stack, top, spans, blocks),
+        fetch::pin(xs, i, d, fits));
+    pinned_sysv_entry<M>(read_tys(), p, abi_read_fetch_q(), site, stack, top, spans, blocks,
+        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], [],
+        pinned, abi_read_fetch_sysv_adapter<M>(), abi_read_fetch_acyclic(), refl)
+}
+
+theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
+    access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True),
+        abi_read_checksum_q(), Site<M>(access, data, abi_read_checksum_started().program, last, origin), stack, top, spans, blocks,
+        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], []) {
+    let p = spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True);
+    let site = Site<M>(access, data, abi_read_checksum_started().program, last, origin);
+    let pinned = pinned_entry<M>(read_tys(), p, abi_read_checksum_q(), site, stack, top, spans, blocks,
+        fold_args(xs), [owned_pin::read_word(checksum(xs))],
+        abi_read_checksum_end_to_end<M>(access, data, last, origin, stack, top, spans, blocks),
+        checksum::pin(xs, fits));
+    pinned_sysv_entry<M>(read_tys(), p, abi_read_checksum_q(), site, stack, top, spans, blocks,
+        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], [],
+        pinned, abi_read_checksum_sysv_adapter<M>(), abi_read_checksum_acyclic(), refl)
+}
+"#).unwrap();
+    let _slot = heather_cli::showcase::bounded_compile_slot();
+    let checked = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["check", "-L", "lib", "-L", "lib/std", "-L"]).arg(&dir)
+        .args(["--deny-axioms", "--kernel-workers", "1"])
+        .args(heather_cli::showcase::native_image_args()).arg(client).output().unwrap();
+    assert!(checked.status.success(), "{}\n{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}

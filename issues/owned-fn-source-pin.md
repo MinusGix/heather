@@ -5,7 +5,7 @@ labels: [ownership,native,soundness,metaprogramming]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-15
 ---
 
 `compile-owned`'s certificate (`EndToEnd`, `crates/cli/src/owned.rs`) is about
@@ -53,3 +53,23 @@ read's default is refused.
 
 Docs and certificates should say "the reflected program's meaning" where
 they now say the source's.
+
+## Log
+
+### 2026-12-15
+
+The opt-in generators `pin_read` and `pin_write` in
+`lib/lang/ownership/owned_pin.hthr` now check the guarded read and write
+idioms for `List<u64>`. The tests in `lib/_tests/lang/ownership/owned_pin_tests.hthr`
+compose them with the machine and direct System V theorems and reject
+a changed fallback and a changed stored word. General generation for
+arbitrary reflected bodies and automatic inclusion in certificates remain open.
+
+The opt-in `pin_foldl` generator in `lib/lang/ownership/owned_pin_loop.hthr`
+handles a lifted loop accumulating a `u64` over `List<u64>`. It uses
+`SpecTotal` to unfold the entry call and recursive edges and proves
+agreement by induction on the remaining elements. The tests check the
+checksum through `PinnedSysvEntry`, a product with seed one and refusals
+for a different operator or seed. The CLI integration checks the checksum
+against the emitted optimized certificate. Mutable loops and general
+call graphs remain open.

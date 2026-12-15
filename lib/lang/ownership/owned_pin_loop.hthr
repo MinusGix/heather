@@ -1,0 +1,135 @@
+// A list fold reflected as a call to a lifted, tail-recursive routine.
+// SpecTotal supplies termination at *each* reachable loop state. Source
+// agreement is by induction on the unread suffix, independently of fuel.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_nat;
+import shape;
+import body;
+import verdict;
+import owned;
+import owned_pin;
+import owned_spec;
+import placement_seam;
+import spec_closed;
+import spec_world;
+import spec_auto;
+import tactic;
+import string;
+
+// A generated totality theorem lets us unfold any call in the same
+// specification world, including a jump back to the current function.
+theorem total_denotes(ds: List<TypeDesc>, fs: List<Func>,
+    total: SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds)), g: Nat, args: List<Dyn(spec_tys(ds))>,
+    inv: Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), g, args)):
+    leaf_world(ds, fs, g, args) = (funcs_at(fs, g)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), g, args) {
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let fns = funcs_at(fs);
+    let df = spec_dflt(ds);
+    let h = total(g, args, inv);
+    let ends = spec_safe_ends(tys, strs, fns, df, spec_quiet(fs), g, args, h.witness, h.proof);
+    spec_pin_at(tys, strs, fns, df, g, args, spec_need(tys, strs, fns, df, g, args), refl, ends)
+}
+
+fn fold_args(xs: List<u64>) → List<Dyn(read_tys())> { [Dyn(SNamed(0), xs)] }
+
+fn FoldTotal(fs: List<Func>) → Type {
+    SpecTotal(read_tys(), spec_strs(read_schema()), fs, spec_dflt(read_schema()))
+}
+
+// The state of routine 1 is (the original list, accumulator, index).
+// Checking the equation for an arbitrary world verifies the recursive
+// edge as well as both arms, without computing the recursive result.
+fn FoldStep(fs: List<Func>, step: u64 → u64 → u64) → Type {
+    (w: Callees(read_tys())) → (xs: List<u64>) → (a, i: u64) →
+    (funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), w, 1, read_args(xs, a, i)) =
+        convoy(decide_bit<i.unsigned_lt(xs.len_u64())>(),
+            w(1, read_args(xs, step(a, xs.nth(i.toNat()).unwrap_or(0)), i + 1)), [read_word(a)])
+}
+
+fn LoopCoded(fs: List<Func>) → Type {
+    (xs: List<u64>) → (a, i: u64) → Dyn::Coded(read_tys(), read_args(xs, a, i), (funcs_at(fs, 1)).sig.params)
+}
+
+theorem fold_unroll(fs: List<Func>, step: u64 → u64 → u64, total: FoldTotal(fs), coded: LoopCoded(fs),
+    body: FoldStep(fs, step), xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), a, i: u64):
+    leaf_world(read_schema(), fs, 1, read_args(xs, a, i)) =
+        convoy(decide_bit<i.unsigned_lt(xs.len_u64())>(),
+            leaf_world(read_schema(), fs, 1, read_args(xs, step(a, xs.nth(i.toNat()).unwrap_or(0)), i + 1)), [read_word(a)]) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 1, read_args(xs, a, i)) =
+        ⟨coded(xs, a, i), ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩;
+    trans(total_denotes(read_schema(), fs, total, 1, read_args(xs, a, i), inv),
+        body(leaf_world(read_schema(), fs), xs, a, i))
+}
+
+theorem fold_remaining(fs: List<Func>, step: u64 → u64 → u64, total: FoldTotal(fs), coded: LoopCoded(fs),
+    body: FoldStep(fs, step), xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), rest: List<u64>):
+    (a, i: u64) → xs.drop(i.toNat()) = rest →
+    leaf_world(read_schema(), fs, 1, read_args(xs, a, i)) = [read_word(rest.foldl(step, a))] {
+    match rest {
+        Nil => λ a i suffix => {
+            let len = xs.len_u64_toNat(fits);
+            let empty: (0 = xs.len() - i.toNat()) = trans(sym(cong_fn(λ (ys: List<u64>) => ys.len(), suffix)), xs.len_drop(i.toNat()));
+            let end: ¬(i.toNat() < xs.len_u64().toNat()) = λ h => { omega(h, len, empty) };
+            let no: (i.unsigned_lt_bit(xs.len_u64()) = False) = decide_bit_of_not<i.unsigned_lt(xs.len_u64())>(end);
+            trans(fold_unroll(fs, step, total, coded, body, xs, fits, a, i), rewrite(no, refl))
+        },
+        Cons(x, tail) => λ a i suffix => {
+            let len = xs.len_u64_toNat(fits);
+            let more: (tail.len() + 1 = xs.len() - i.toNat()) = trans(sym(cong_fn(λ (ys: List<u64>) => ys.len(), suffix)), xs.len_drop(i.toNat()));
+            let yes: (i.unsigned_lt_bit(xs.len_u64()) = True) = decide_bit_of<i.unsigned_lt(xs.len_u64())>(omega(len, more));
+            let inc: ((i + 1).toNat() = i.toNat() + 1) = toNat_add(64, i, 1, omega(fits, more));
+            let head: (xs.nth(i.toNat()).unwrap_or(0) = x) = rewrite(xs.nth_drop(i.toNat()), suffix, refl);
+            let next: (xs.drop((i + 1).toNat()) = tail) = rewrite(inc, xs.drop_succ(i.toNat()), suffix, tail.drop_zero());
+            let ih = fold_remaining(fs, step, total, coded, body, xs, fits, tail, step(a, x), i + 1, next);
+            trans(fold_unroll(fs, step, total, coded, body, xs, fits, a, i), rewrite(yes, head, ih))
+        },
+    }
+}
+
+// The caller binds one result after the seed and the initial index.
+// Keeping the list of returned values abstract lets us substitute the
+// loop theorem before reducing the call's result binding.
+fn fold_return(xs: List<u64>, z: u64, rs: List<Dyn(read_tys())>) → List<Dyn(read_tys())> {
+    let e: Env(read_tys()) = Env(fold_args(xs), [read_word(0), read_word(z)]);
+    [Env::get(read_tys(), Env::push_all(read_tys(), e, Dyn::take_n(read_tys(), rs, 1)), Loc(0))]
+}
+
+fn FoldCall(fs: List<Func>, z: u64) → Type {
+    (w: Callees(read_tys())) → (xs: List<u64>) →
+    (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), w, 0, fold_args(xs)) =
+        fold_return(xs, z, w(1, read_args(xs, z, 0)))
+}
+
+theorem pin_fold(fs: List<Func>, step: u64 → u64 → u64, z: u64, total: FoldTotal(fs),
+    xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), source: u64, src: source = xs.foldl(step, z),
+    entry: Dyn::Coded(read_tys(), fold_args(xs), (funcs_at(fs, 0)).sig.params), coded: LoopCoded(fs),
+    call: FoldCall(fs, z), body: FoldStep(fs, step)):
+    leaf_world(read_schema(), fs, 0, fold_args(xs)) = [read_word(source)] {
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, fold_args(xs)) = ⟨entry, ⟨fits, trivial⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, fold_args(xs), inv);
+    let done = fold_remaining(fs, step, total, coded, body, xs, fits, xs, z, 0, xs.drop_zero());
+    let ret = cong_fn(λ (rs: List<Dyn(read_tys())>) => fold_return(xs, z, rs), done);
+    trans(start, trans(call(leaf_world(read_schema(), fs), xs), trans(ret, rewrite(src, refl))))
+}
+
+// After generate prove_spec_total("checksum", checksum::program),
+// generate pin_foldl("checksum", "BitVec::add", 0). The operation names
+// a Heather function of two words. Both the source fold and the actual
+// loop body must compute that operation at symbolic inputs.
+fn pin_foldl(name, step: String, seed: Nat) → Tac<List<Decl>> {
+    let thm = name ++ "::pin";
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let call = name ++ "(xs)";
+    pure([source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)): " ++
+        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin_loop::fold_args(xs)) = [owned_pin::read_word(" ++ call ++ ")] " ++
+        "{ owned_pin_loop::pin_fold(" ++ fs ++ ", " ++ step ++ ", " ++ spec_auto::sa_nat_str(seed) ++ ", " ++ name ++ "_pres_total(), xs, fits, " ++
+        call ++ ", refl, refl, λ _ _ _ => refl, λ _ _ => refl, λ _ _ _ _ => refl) }")])
+}
