@@ -1,8 +1,6 @@
-//! Whole programs through `compile-x86`'s verified lowering: a function and
-//! the functions it calls, compiled by `lower_program` and certified by
-//! `compiled_computes`, linked against C references and run. The call
-//! examples the per-function path built as executables before burn B2 are
-//! here too (docs/native/native-program-logic-design.md §3.2).
+//! Whole programs through the shared bytes-level planner and verified emitter.
+//! These tests check the generated proofs and call the resulting labels
+//! from C against independent references.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::process::Command;
 
@@ -232,12 +230,9 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
                     assert!(certificate.contains("guarded_word(") && certificate.contains("guard_fuel(")
                         && certificate.contains("placed_word_computes<M>("), "{file} lost the checked loop path");
                 }
-                let computes = if certificate.contains("placed_word_computes<M>(") {
-                    assert!(certificate.contains("_placed()") && certificate.contains("_completes("), "{file}");
-                    assert!(!certificate.contains("compiled_computes<M>("), "{file}");
-                    "placed_word_computes<M>("
-                } else { "compiled_computes<M>(" };
-                for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "_sysv_entry<M>(", computes].iter().chain(claims) {
+                assert!(!certificate.contains("compiled_computes<M>("), "{file}");
+                for claim in ["_placed()", "_completes(", "_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>",
+                    "_sysv_entry<M>(", "placed_word_computes<M>("].iter().chain(claims) {
                     assert!(certificate.contains(claim), "{file}: missing {claim}");
                 }
                 let check = if extra.is_empty() { "" } else {
@@ -1148,8 +1143,52 @@ fn narrow_signed_operations_are_refused() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(!result.status.success() && stderr.contains("the verified lowering refused this program"),
             "{function}: {stderr}");
-        assert!(stderr.contains(node) && stderr.contains("the function's nodes, values by their ids:"), "{function}: {stderr}");
+        assert!(stderr.contains("Program::plan:") && stderr.contains(node) && stderr.contains("the function's nodes, values by their ids:"), "{function}: {stderr}");
         assert!(!output.exists(), "{function}: a refused function wrote assembly");
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The same table of checked guards proves both a read-only span entry
+// and a second public scalar entry with a loop in its call graph.
+#[test]
+fn a_reader_can_export_a_looping_scalar_callee() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root.join(format!("target/native-loop-reader-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let assembly = dir.join("read_sum.s");
+    let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+        .args(["compile-x86", "examples/x86-native/loop_triangle.hthr", "read_sum", "--entry", "loop_triangle::triangle", "-o"])
+        .arg(&assembly).args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+        .output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let proof = std::fs::read_to_string(dir.join("read_sum.certificate.hthr")).unwrap();
+    for claim in ["placed_read_counts<M>(", "placed_word_computes<M>(", "guarded_word(", "triangle_native_sysv_entry<M>("] {
+        assert!(proof.contains(claim), "missing {claim}");
+    }
+    assert!(!proof.contains("lower_program_roomed("));
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+extern uint64_t read_sum(const uint8_t *, uint64_t, uint64_t);
+extern uint64_t triangle(uint64_t, uint64_t);
+int main(void) {
+    const uint8_t span[] = {199, 35};
+    for (uint64_t k = 0; k < 2048; ++k) {
+        uint64_t n = k & 1023;
+        uint64_t sum = n * (n + 1) / 2;
+        if (triangle(k, UINT64_MAX) != sum - 1) return 1;
+        if (read_sum(span, 0, k) != sum) return 2;
+        if (read_sum(span, 2, k) != sum + span[0]) return 3;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("read_sum");
+    let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert!(Command::new(&binary).status().unwrap().success());
     std::fs::remove_dir_all(dir).unwrap();
 }

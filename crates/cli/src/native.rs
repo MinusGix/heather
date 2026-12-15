@@ -1999,7 +1999,7 @@ fn program_assembly(exported: &[(String, heather_cli::linked::Signature, usize)]
         n if n == exported.len() => "verified System V word entry",
         _ => "verified System V word entries for additional symbols only",
     };
-    let mut out = format!("# Heather certified program ({}); {abi}.\n", verified::backend(certificate));
+    let mut out = format!("# Heather certified program (bytes_level_routines); {abi}.\n");
     for (symbol, signature, _) in exported { out.push_str(&heather_cli::linked::header(symbol, signature)); }
     out.push_str(".text\n");
     for (symbol, _, _) in exported { writeln!(out, ".globl {symbol}\n.type {symbol}, @function").unwrap(); }

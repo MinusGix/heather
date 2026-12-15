@@ -10,7 +10,7 @@ import bytes_level_levels_return;
 import bytes_level_levels_entry;
 ";
 
-pub(super) fn selected(fork: &mut Reading, probe: &str, p: &str) -> Result<bool, String> {
+pub(super) fn check(fork: &mut Reading, probe: &str, p: &str) -> Result<(), String> {
     let module = format!("{probe}_level_selection");
     fork.define(&module, &format!("import {probe};
 import bytes_level_levels_plan;
@@ -20,8 +20,8 @@ import bool;
 fn {p}_level_candidate() → List<Nat> {{ match level_candidate({p}_program()) {{ True => [1], False => [0] }} }}
 "));
     match fork.read(&format!("{module}::{p}_level_candidate"))?.as_slice() {
-        [1] => Ok(true),
-        [0] => Ok(false),
+        [1] => Ok(()),
+        [0] => Err("the verified lowering refused this program: unsupported recursive function body".into()),
         _ => Err("malformed recursive word-program selection".into()),
     }
 }

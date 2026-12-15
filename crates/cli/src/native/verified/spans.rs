@@ -22,24 +22,44 @@ fn blocks(p: &str, write: bool) -> String {
     else { "Blocks(λ _ => False)".to_string() }
 }
 
-pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, stem: &str, program: &Shape) -> Result<bool, String> {
+/// A scalar entry beside a reader can complete by the DAG lemma or
+/// use the same counted loop proofs as the reader itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Labels { None, Dag, Guarded }
+
+pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, stem: &str, program: &Shape) -> Result<Option<Labels>, String> {
     let query = format!("{probe}_completion");
     let blocks = blocks(p, program.marks.is_some());
     let flag = |b| if b { "True" } else { "False" };
     fork.define(&query, &format!("import {probe};
 import bytes_level_shared_candidate;
+import bytes_level_from_function_ir;
+import bytes_level_unlent;
+import bytes_level::{{Program}};
+import option;
 import bytes_memory::{{Blocks}};
 import function_ir_writes;
 import bool;
 import list;
 import nat;
 fn {p}_guarded() → List<Nat> {{
-    match guarded_candidate({stem}_program(), {entry}, {blocks}, {labels}, {optimized}) {{ True => [1], False => [0] }}
+    match guarded_candidate({stem}_program(), {entry}, {blocks}, False, {optimized}) {{
+        False => [0],
+        True => match {labels} {{
+            False => [1],
+            True => match translate_program({stem}_program()) {{
+                None => [0],
+                Some(translated) => match unlent_dag(translated, {p}_counts()) {{ True => [2], False => [3] }},
+            }},
+        }},
+    }}
 }}
 ", entry = program.root, labels = flag(!program.entries.is_empty()), optimized = flag(program.optimize)));
     match fork.read(&format!("{query}::{p}_guarded"))?.as_slice() {
-        [1] => Ok(true),
-        [0] => Ok(false),
+        [1] => Ok(Some(Labels::None)),
+        [2] => Ok(Some(Labels::Dag)),
+        [3] => Ok(Some(Labels::Guarded)),
+        [0] => Ok(None),
         _ => Err("malformed span completion answer".into()),
     }
 }

@@ -57,7 +57,7 @@ theorem {rest}: fit_after({at}, {job}).run().ok = True {{ refl }}
     format!("{name}()")
 }
 
-pub(super) fn rows(fork: &mut Reading, probe: &str, p: &str, stem: &str, program: &Shape, imports: &str, translated: &str) -> Result<String, String> {
+pub(super) fn rows(fork: &mut Reading, probe: &str, p: &str, stem: &str, program: &Shape, labels: super::spans::Labels, imports: &str, translated: &str) -> Result<String, String> {
     let m = program.functions;
     let query = format!("{probe}_headers");
     let inline = if program.optimize { "" } else { "import function_ir_inline;\n" };
@@ -170,7 +170,7 @@ theorem {p}_fits(): program_fits({stem}_program(), program_counts({stem}_program
     {p}_checks().finish({p}_tables_0(), refl, {p}_fits_0())
 }}
 "));
-    let selected = if program.entries.is_empty() { "(λ _ => False)".to_string() } else { format!("scalar_rows({p}_counts())") };
+    let selected = if labels != super::spans::Labels::Dag { "(λ _ => False)".to_string() } else { format!("scalar_rows({p}_counts())") };
     let mut tail = format!("check_end({p}_translated(), {selected}, {m})");
     for k in (0..m).rev() {
         text.push_str(&format!("

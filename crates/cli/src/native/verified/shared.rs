@@ -1,6 +1,6 @@
 //! Translated word and slice programs use the same Routine::emit and Program::lower
 //! as compile-owned. The shared planner proposes a frame and placement.
-//! Neither the choice of backend nor the extracted placement is trusted.
+//! The kernel checks the placement and the selected completion proof.
 
 use super::{Reading, Shape, arguments, typed_enums, words_enums};
 
@@ -18,16 +18,14 @@ import linux_world;
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect { counted: bool }, Levels }
+pub(super) enum ProofKind { Dag, Counted, Spans, Indirect { counted: bool }, Levels }
 
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
-pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<Backend, String> {
-    if (program.lent.is_some() && program.sret.is_none()) || program.optimize {
-        return Ok(Backend::Legacy);
-    }
+pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<ProofKind, String> {
     if program.leveled {
-        return Ok(if super::levels::selected(fork, probe, p)? { Backend::Levels } else { Backend::Legacy });
+        super::levels::check(fork, probe, p)?;
+        return Ok(ProofKind::Levels);
     }
     let module = format!("{probe}_selection");
     // A fixed-size return slot has no public length word. In this case
@@ -47,11 +45,11 @@ import nat;
 fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({callee}) {{ True => [1], False => {fallback} }} }}
 "));
     match fork.read(&format!("{module}::{p}_candidate"))?.as_slice() {
-        [1] if program.sret.is_some() => Ok(Backend::Indirect { counted: false }),
-        [2] if program.sret.is_some() => Ok(Backend::Indirect { counted: true }),
-        [1] => Ok(Backend::Dag),
-        [2] => Ok(Backend::Counted),
-        [0] => Ok(Backend::Legacy),
+        [1] if program.sret.is_some() => Ok(ProofKind::Indirect { counted: false }),
+        [2] if program.sret.is_some() => Ok(ProofKind::Indirect { counted: true }),
+        [1] => Ok(ProofKind::Dag),
+        [2] => Ok(ProofKind::Counted),
+        [0] => Err("the verified lowering refused this program: unable to prove completion of its translated word entry".into()),
         _ => Err("malformed word-program selection".into()),
     }
 }
@@ -68,11 +66,11 @@ pub(super) fn emit(p: &str, m: usize, prog: &str, k: usize, places: &str, names:
     }})")
 }
 
-pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], backend: Backend) -> String {
+pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], proof_kind: ProofKind) -> String {
     // Each proof checks one emission and its frame. Name the already
     // proved tail so the next statement need not reduce it again.
     let m = after.len();
-    let (predicate, table, step, cost) = if backend == Backend::Levels {
+    let (predicate, table, step, cost) = if proof_kind == ProofKind::Levels {
         ("LevelCode", "frames", "level_step_as", "refl")
     } else { ("PlacedFor", "rooms", "placed_step_as", "trivial") };
     let mut more = "refl".to_string();
@@ -92,12 +90,12 @@ theorem {p}_placed_{k}(): {predicate}({p}_{table}(), {p}_code(), {m}, {p}_transl
 ", next = k + 1));
         more = format!("{p}_placed_{k}()");
     }
-    if backend == Backend::Levels {
+    if proof_kind == ProofKind::Levels {
         return super::levels::lowering(p, m, &steps, &more);
     }
-    let (checked, valid, plain, descending) = if backend == Backend::Spans {
+    let (checked, valid, plain, descending) = if proof_kind == ProofKind::Spans {
         (String::new(), format!("{p}_rows_checked_0().valid"), format!("{p}_rows_checked_0().plain"), format!("{p}_rows_checked_0().descending"))
-    } else if let Backend::Indirect { counted } = backend {
+    } else if let ProofKind::Indirect { counted } = proof_kind {
         (super::indirect::checked(p, m - 2, counted), "refl".into(), "refl".into(), "refl".into())
     } else {
         (format!("
