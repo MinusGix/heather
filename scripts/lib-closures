@@ -55,7 +55,7 @@ MARK = re.compile(r"^\s*// lib-closure:\s*(.*?)\s*$")
 # statement starts a line or follows another's `;`.
 MOD_PATH = r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*"
 IMPORT = re.compile(
-    rf"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+({MOD_PATH})(?:\s*::\s*\{{[^}}]*\}})?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\s+for\s+tactics)?\s*;|export\s+({MOD_PATH})\s*::\s*\{{)",
+    rf"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+({MOD_PATH})(?:\s*::\s*\{{[^}}]*\}})?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\s+for\s+tactics)?\s*;|export\s+({MOD_PATH})\s*::\s*\{{[^}}]*\}}\s*;)",
     re.M,
 )
 # A `::`-chained qualified path starting with a lowercase segment, not preceded
@@ -213,7 +213,9 @@ class Library:
                     bound_quals.add(alias or c.rsplit("/", 1)[-1])
                 else:
                     bound_quals.add(c.rsplit("/", 1)[-1])
-            for full in PATH.findall(clean):
+            # An import names a module all the way to the last segment.
+            # Treating it as an expression would also load its parent.
+            for full in PATH.findall(IMPORT.sub("", clean)):
                 segs = full.split("::")
                 # Longest lowercase prefix strictly before the final segment.
                 prefix = []

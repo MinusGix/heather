@@ -4,7 +4,7 @@
 //! past the suite's rails in a debug build. `scripts/export-recheck --wide`
 //! runs it and hands `Wide.hxk` to Lean's kernel.
 
-use heather_cli::loader;
+mod support;
 use heather_elab::Elaborator;
 use heather_export::{Source, export, print_kernel};
 use std::collections::BTreeMap;
@@ -46,11 +46,8 @@ fn std_library_exports() {
     walk(&root, &mut roots);
     roots.sort();
     let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
-    let modules = loader::load_many(&refs, &[root.clone()]).map_err(|e| e.msg).expect("load");
     let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    for m in &modules {
-        e.elab_module_source(&m.name, &m.src).unwrap_or_else(|err| panic!("{}: {err}", m.name));
-    }
+    let count = support::elaborate(&mut e, &refs, &[root]);
     let decls = export(&Source {
         psi: e.psi(),
         proof: &|abs| e.export_proof(abs).cloned(),
@@ -69,7 +66,7 @@ fn std_library_exports() {
         }
     }
     let ok = decls.iter().filter(|d| d.decl.is_ok()).count();
-    eprintln!("wide: {} modules, {} bindings, {ok} exported, refused by cause: {causes:#?}", modules.len(), decls.len());
+    eprintln!("wide: {} modules, {} bindings, {ok} exported, refused by cause: {causes:#?}", count, decls.len());
     let unknown: Vec<&String> = causes.keys().filter(|c| !KNOWN.contains(&c.as_str())).collect();
     assert!(unknown.is_empty(), "refused for a new cause: {unknown:#?}");
     let kernel = print_kernel(&decls);

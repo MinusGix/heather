@@ -5,7 +5,7 @@
 //! in dependency order in `Sweep/order`), the kernel-route twin
 //! `Sweep.hxk`, and the Rocq file `Sweep.v`, for `scripts/export-recheck`.
 
-use heather_cli::loader;
+mod support;
 use heather_elab::Elaborator;
 use heather_export::{Source, Target, export, print, print_kernel, print_lean_files};
 use heather_kernel::layer::Layer;
@@ -26,7 +26,7 @@ fn repo_root() -> PathBuf {
 /// to `NoGate`. Elaboration still constructs and records every proof term for
 /// `export()`, while already-verified library declarations skip redundant
 /// kernel-gate rechecks across runs.
-fn elab_for_export(modules: &[loader::Module]) -> Elaborator {
+fn elab_for_export(file: &Path, search: &[PathBuf]) -> Elaborator {
     let root = repo_root();
     let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
     let (cache, rejected) = heather_cache::Cache::open(decl_cache.clone());
@@ -36,9 +36,7 @@ fn elab_for_export(modules: &[loader::Module]) -> Elaborator {
     let cache = Arc::new(cache);
     let mut e = Elaborator::with_prelude_for_export().expect("prelude");
     e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-    for m in modules {
-        e.elab_module_source(&m.name, &m.src).unwrap_or_else(|err| panic!("{}: {err}", m.name));
-    }
+    support::elaborate(&mut e, &[file], search);
     e.set_gate(Arc::new(heather_elab::gate::NoGate));
     if let Err(err) = cache.save() {
         eprintln!("decl-cache: could not write {}: {err}", decl_cache.display());
@@ -49,8 +47,7 @@ fn elab_for_export(modules: &[loader::Module]) -> Elaborator {
 #[test]
 fn std_list_closure_exports() {
     let root = repo_root().join("lib/std");
-    let modules = loader::load(&root.join("data/list.hthr"), &[root]).map_err(|e| e.msg).expect("load");
-    let e = elab_for_export(&modules);
+    let e = elab_for_export(&root.join("data/list.hthr"), &[root]);
     let decls = export(&Source {
         psi: e.psi(),
         proof: &|abs| e.export_proof(abs).cloned(),
@@ -105,10 +102,7 @@ fn std_list_closure_exports() {
 #[test]
 fn kernel_model_exports() {
     let root = repo_root().join("lib");
-    let modules = loader::load(&root.join("kernel_model/runs.hthr"), &[root.join("std")])
-        .map_err(|e| e.msg)
-        .expect("load");
-    let e = elab_for_export(&modules);
+    let e = elab_for_export(&root.join("kernel_model/runs.hthr"), &[root.join("std")]);
     let decls = export(&Source {
         psi: e.psi(),
         proof: &|abs| e.export_proof(abs).cloned(),
