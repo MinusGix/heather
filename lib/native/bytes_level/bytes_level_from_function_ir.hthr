@@ -17,11 +17,9 @@
 //   at 1, 2, 4 or 8 bytes an `Offset` and a `Load` at that width held at
 //   its `8 · bytes`-bit view (`wide_view`), as the old lowering holds
 //   `WideLoad(4)` narrow.
-// - A byte store is an `Offset`, a `Store(1)` from the 64-bit view and the
-//   byte loaded back, which is what the old node's output names. A wide
-//   store stores from its `8 · bytes`-bit view and is otherwise the same
-//   without the load back, where the function reads nothing at the output
-//   (the old lowering leaves it unheld, so no lowered program reads it).
+// - A byte store is an `Offset` and a `Store(1)` from the 64-bit view.
+//   Wide stores use the `8 · bytes`-bit view. Both reload the result
+//   only when the function reads it.
 // - Word nodes are wrapped in `Compute`; a `Move` of a reference is a
 //   reference's copy (an `Offset` of zero), as the optimizer leaves one,
 //   and nothing where the function never reads the copy. A
@@ -171,7 +169,7 @@ fn scope_reads(region: StructuredRegion) → List<Nat> {
     }
 }
 
-// What the function's scope reads, past the binding nodes: whether a wide
+// What the function's scope reads, past the binding nodes: whether a
 // store's output or a reference's copy is ever read (a pass adds its own,
 // moved, `translate_region`).
 fn Function::reads(self f: Function) → List<Nat> { Cons(f.result, f.also ++ scope_reads(f.body)) }
@@ -257,9 +255,14 @@ fn wide_bytes(bytes: Nat) → Bool { bytes.same(1) || (bytes.same(2) || (bytes.s
 // `Narrow(32)` at four bytes, `Word` at eight).
 fn wide_view(bytes: Nat) → Nat { 8 * bytes }
 
-// A wide store's output loaded back, where the function reads it.
+// Only load a stored result back when it has a consumer. Byte stores
+// return a zero-extended word. Wide stores retain their declared width.
+fn reload_as(bytes, view, output, t: Nat, reads: List<Nat>) → List<Instr> {
+    match mem_nat(output, reads) { True => [Load(bytes, view, output, t)], False => [] }
+}
+
 fn reload(bytes, output, t: Nat, reads: List<Nat>) → List<Instr> {
-    match mem_nat(output, reads) { True => [Load(bytes, wide_view(bytes), output, t)], False => [] }
+    reload_as(bytes, wide_view(bytes), output, t, reads)
 }
 
 // A node that touches a buffer, at the fresh id `t` (the reference to the
@@ -277,7 +280,7 @@ fn Scope::memory(self s: Scope, node: Node, t: Nat, reads: List<Nat>) → Memory
             None => Refused,
             Some(h) => match s.inside(index, h, 0) {
                 False => Refused,
-                True => Plain([Offset(t, h.base, index), Store(1, 64, t, value), Load(1, 64, output, t)]),
+                True => Plain([Offset(t, h.base, index), Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)),
             },
         },
         WideLoad(bytes, output, buffer, index) => match home_of(s.homes, buffer) {

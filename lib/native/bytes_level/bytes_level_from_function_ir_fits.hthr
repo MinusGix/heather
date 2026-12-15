@@ -232,7 +232,7 @@ theorem body_writes_absent_sound(body: Body, id: Nat, h: body_writes_absent(body
 
 fn node_store_ok(written: Nat → Bool, reads, skip: List<Nat>, node: Node) → Bool {
     match node {
-        BufferStore(_, k, _, _) => written(k),
+        BufferStore(o, k, _, _) => written(k) && (mem_nat(o, reads) || mem_nat(o, skip)),
         WideStore(_, o, k, _, _) => written(k) && (mem_nat(o, reads) || mem_nat(o, skip)),
         _ => True,
     }
@@ -240,34 +240,15 @@ fn node_store_ok(written: Nat → Bool, reads, skip: List<Nat>, node: Node) → 
 
 theorem node_store_ok_sound(written: Nat → Bool, reads, skip: List<Nat>, node: Node, h: node_store_ok(written, reads, skip, node) = True):
     NodeStoreOk(written, reads, skip, node) {
+    let store: ((o: Nat) → (k: Nat) → (written(k) && (mem_nat(o, reads) || mem_nat(o, skip))) = True →
+        (written(k) = True) ∧ (mem_nat(o, reads) = False → mem_nat(o, skip) = True)) = λ o k e => {
+        let parts = Bool::and_true_parts(written(k), mem_nat(o, reads) || mem_nat(o, skip), e);
+        ⟨parts.left, λ not_r => j(not_r, λ b _ => (b || mem_nat(o, skip)) = True, parts.right)⟩
+    };
     (match node as λ n => node_store_ok(written, reads, skip, n) = True → NodeStoreOk(written, reads, skip, n) {
-        BufferStore(_, _, _, _) => λ e => e,
-        WideStore(_, o, k, _, _) => λ e => {
-            let parts = Bool::and_true_parts(written(k), mem_nat(o, reads) || mem_nat(o, skip), e);
-            ⟨parts.left, λ not_r => j(not_r, λ b _ => (b || mem_nat(o, skip)) = True, parts.right)⟩
-        },
-        BufferLoad(_, _, _) => λ _ => trivial,
-        WideLoad(_, _, _, _) => λ _ => trivial,
-        Const(_, _, _) => λ _ => trivial,
-        ConstWord(_, _, _) => λ _ => trivial,
-        Move(_, _, _) => λ _ => trivial,
-        function_ir::Add(_, _, _, _) => λ _ => trivial,
-        function_ir::Sub(_, _, _, _) => λ _ => trivial,
-        BitAnd(_, _, _, _) => λ _ => trivial,
-        BitOr(_, _, _, _) => λ _ => trivial,
-        BitXor(_, _, _, _) => λ _ => trivial,
-        ShiftLeft(_, _, _, _) => λ _ => trivial,
-        LogicalShiftRight(_, _, _, _) => λ _ => trivial,
-        ArithmeticShiftRight(_, _, _, _) => λ _ => trivial,
-        UnsignedLessThan(_, _, _, _) => λ _ => trivial,
-        SignedLessThan(_, _, _, _) => λ _ => trivial,
-        Equal(_, _, _, _) => λ _ => trivial,
-        Resize(_, _, _, _) => λ _ => trivial,
-        SignResize(_, _, _, _) => λ _ => trivial,
-        TableRead(_, _, _, _, _) => λ _ => trivial,
-        ByteSwap(_, _, _) => λ _ => trivial,
-        RotateRight(_, _, _, _) => λ _ => trivial,
-        Apply(_, _, _, _, _) => λ _ => trivial,
+        BufferStore(o, k, _, _) => store(o, k),
+        WideStore(_, o, k, _, _) => store(o, k),
+        _ => λ _ => trivial,
     })(h)
 }
 

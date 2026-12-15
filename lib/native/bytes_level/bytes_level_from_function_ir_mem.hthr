@@ -2217,13 +2217,17 @@ theorem mem_of_carried_out(carried: List<Carried>, outputs: List<Nat>, h: Lent):
 }
 
 // ---------------------------------------------------------------------------
-// Skipped ids (only dead `WideStore` outputs and `Lend` view homes): empty
+// Skipped ids (only dead store outputs and `Lend` view homes): empty
 // for most functions, replacing O(N) `uses` scans with O(1) `skip` checks.
 
 fn nodes_skip(nodes: List<Node>, d: Nat, reads: List<Nat>) → List<Nat> {
     match nodes {
         Nil => Nil,
         Cons(n, rest) => match n {
+            BufferStore(o, _, _, _) => match mem_nat(o + d, reads) {
+                True => nodes_skip(rest, d, reads),
+                False => Cons(o + d, nodes_skip(rest, d, reads)),
+            },
             WideStore(_, o, _, _, _) => match mem_nat(o + d, reads) {
                 True => nodes_skip(rest, d, reads),
                 False => Cons(o + d, nodes_skip(rest, d, reads)),

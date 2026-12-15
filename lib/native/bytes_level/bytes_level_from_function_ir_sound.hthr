@@ -47,7 +47,7 @@ import omega;
 // The relation
 
 // Every id in `[lo, bound)` that holds no reference, is not pending, and is
-// not in `skip` (dead `WideStore` outputs / `Lend` view homes) holds, at
+// not in `skip` (dead store outputs / `Lend` view homes) holds, at
 // every width, what the old valuation gives it.
 fn Agree(lo, bound: Nat, refs, pending, skip: List<Nat>, words, values: Valuation()) → Type {
     (x: Nat) → lo <= x → x < bound → mem_nat(x, refs) = False → mem_nat(x, pending) = False → mem_nat(x, skip) = False → (w: Nat) → words(w, x) = values(w, x)
@@ -55,7 +55,7 @@ fn Agree(lo, bound: Nat, refs, pending, skip: List<Nat>, words, values: Valuatio
 
 fn NodeStoreOk(written: Nat → Bool, reads, skip: List<Nat>, node: Node) → Type {
     match node {
-        BufferStore(_, k, _, _) => written(k) = True,
+        BufferStore(o, k, _, _) => (written(k) = True) ∧ ((mem_nat(o, reads) = False) → (mem_nat(o, skip) = True)),
         WideStore(_, o, k, _, _) => (written(k) = True) ∧ ((mem_nat(o, reads) = False) → (mem_nat(o, skip) = True)),
         _ => True,
     }
@@ -649,10 +649,10 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
         },
         BufferStore(o, k, i, v) => λ _ fm _ => false_elim((match home_of(s.homes, k) as λ om =>
                 (match om { None => Refused, Some(h) => match s.inside(i, h, 0) { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, 64, t, v), bytes_level::Load(1, 64, o, t)]) } }) = Guarded(test, instrs) → False {
+                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, 64, t, v)] ++ reload_as(1, 64, o, t, reads)) } }) = Guarded(test, instrs) → False {
             None => λ never => absurd(never),
             Some(h) => match s.inside(i, h, 0) as λ b => (match b { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, 64, t, v), bytes_level::Load(1, 64, o, t)]) }) = Guarded(test, instrs) → False {
+                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, 64, t, v)] ++ reload_as(1, 64, o, t, reads)) }) = Guarded(test, instrs) → False {
                 False => λ never => absurd(never),
                 True => λ never => absurd(never),
             },
@@ -700,6 +700,64 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
     })(fits, form, ran)
 }
 
+// Byte and wide stores both produce a result. Use the load only
+// when it is read. The other case needs the same exclusion from
+// Agree that the consumer-side fit checks enforce.
+theorem store_result(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Scope,
+    bytes, view, output, t: Nat, skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>,
+    values: Valuation(), buffers, stored: Buffers(), c, st, after: Config, loc: Loc, old: (w: Nat) → BitVec(w),
+    agree: Agree(lo, bound, s.refs, pending, skip, c.locals.words, values),
+    held: HomesHeld(count, views, s.homes, c, values, buffers),
+    bases: (h: Lent) → Mem(h, s.homes) → h.base < bound, high: bound <= t,
+    absent: mem_nat(output, homes_lengths(s.homes)) = False, skipped: mem_nat(output, reads) = False → mem_nat(output, skip) = True,
+    locals: st.locals = c.locals.set_ref(t, loc),
+    views_after: ViewsHold(count, views, st.memory, stored),
+    frame: HeapFrame(count, views, written, c.memory, st.memory),
+    saved: BuffersFrame(count, written, buffers, stored),
+    loaded: (x: BitVec(64)) → st.memory.load(loc, bytes) = Some(x) → (w: Nat) → word_value(x, w) = old(w),
+    ran: run_instrs(blocks, reload_as(bytes, view, output, t, reads), st) = Some(after)):
+    Agree(lo, bound, s.refs, unpend(pending, output), skip, after.locals.words, Valuation::set(values, output, old)) ∧
+        (HomesHeld(count, views, s.homes, after, Valuation::set(values, output, old), stored) ∧
+            (HeapFrame(count, views, written, c.memory, after.memory) ∧ BuffersFrame(count, written, buffers, stored))) {
+    let result = λ (m: Config) =>
+        Agree(lo, bound, s.refs, unpend(pending, output), skip, m.locals.words, Valuation::set(values, output, old)) ∧
+            (HomesHeld(count, views, s.homes, m, Valuation::set(values, output, old), stored) ∧
+                (HeapFrame(count, views, written, c.memory, m.memory) ∧ BuffersFrame(count, written, buffers, stored)));
+    let same: (st.locals.words = c.locals.words) = cong_fn<Locals, Valuation()>(λ l => l.words, locals);
+    let prior = j(sym(same), λ v _ => Agree(lo, bound, s.refs, pending, skip, v, values), agree);
+    let now: HomesHeld(count, views, s.homes, st, values, stored) = ⟨λ h m => {
+        let from = held.left(h, m);
+        let refs = trans(cong_fn<Locals, Option<Loc>>(λ l => l.refs(h.base), locals),
+            set_ref_other_mem(c.locals, t, loc, h.base, homes_apart(s.homes, bound, t, bases, high, h, m)));
+        let words = cong_fn<Valuation(), BitVec(64)>(λ v => v(64, h.length), same);
+        ⟨from.left, ⟨trans(refs, from.right.left), ⟨from.right.right.left, trans(words, from.right.right.right)⟩⟩⟩
+    }, views_after⟩;
+    (match mem_nat(output, reads) as λ live => mem_nat(output, reads) = live →
+            run_instrs(blocks, match live { True => [bytes_level::Load(bytes, view, output, t)], False => [] }, st) = Some(after) → result(after) {
+        False => λ no done => {
+            let words = agree_set_unused(lo, bound, s.refs, pending, skip, st.locals.words, values, prior, output, skipped(no), old);
+            let homes = homes_set_old_only(count, views, s.homes, st, values, stored, now, output, absent, old);
+            j(Option::some_inj(st, after, done), λ m _ => result(m), ⟨words, ⟨homes, ⟨frame, saved⟩⟩⟩)
+        },
+        True => λ _ done => {
+            let ref_t = trans(cong_fn<Locals, Option<Loc>>(λ l => l.refs(t), locals), set_ref_here_mem(c.locals, t, loc));
+            let next = λ (x: BitVec(64)) => Config(st.locals.set_word(output, word_value(x)), st.memory, st.io);
+            let post = λ (a: Loc) => st.memory.load(a, bytes).and_then(λ x => Some(next(x)));
+            let got: (post(loc).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after)) =
+                j(ref_t, λ r _ => r.and_then(post).and_then(λ m => run_instrs(blocks, [], m)) = Some(after), done);
+            (match st.memory.load(loc, bytes) as λ o => st.memory.load(loc, bytes) = o →
+                    o.and_then(λ x => Some(next(x))).and_then(λ m => run_instrs(blocks, [], m)) = Some(after) → result(after) {
+                None => λ _ never => absurd(never),
+                Some(x) => λ read ok => {
+                    let words = agree_set(lo, bound, s.refs, pending, skip, st.locals.words, values, prior, output, word_value(x), old, loaded(x, read));
+                    let homes = homes_set_word(count, views, s.homes, st, values, stored, now, output, absent, word_value(x), old);
+                    j(Option::some_inj(next(x), after, ok), λ m _ => result(m), ⟨words, ⟨homes, ⟨frame, saved⟩⟩⟩)
+                },
+            })(refl, got)
+        },
+    })(refl, ran)
+}
+
 theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Scope, output, k, index, value: Nat, rest: List<Node>,
     t: Nat, skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>, values: Valuation(), buffers: Buffers(), c: Config,
     agree: Agree(lo, bound, s.refs, pending, skip, c.locals.words, values), held: HomesHeld(count, views, s.homes, c, values, buffers),
@@ -719,23 +777,24 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
         agree(value, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, 64)
     };
     let abs_len = fits.right.right.right.right.left;
-    let k_wr: (written(k) = True) = fits.right.right.right.right.right;
+    let k_wr: (written(k) = True) = fits.right.right.right.right.right.left;
+    let unread_skip = fits.right.right.right.right.right.right;
     (match home_of(s.homes, k) as λ o => home_of(s.homes, k) = o →
             (match o {
                 None => Refused,
                 Some(h) => match s.inside(index, h, 0) {
                     False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value), bytes_level::Load(1, 64, output, t)]),
+                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)),
                 },
             }) = Plain(instrs) → NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
         None => λ _ never => absurd(never),
         Some(h) => λ found shaped => (match s.inside(index, h, 0) as λ b => s.inside(index, h, 0) = b →
-                (match b { False => Refused, True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value), bytes_level::Load(1, 64, output, t)]) }) = Plain(instrs) →
+                (match b { False => Refused, True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)) }) = Plain(instrs) →
                 NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
             False => λ _ never => absurd(never),
             True => λ ins plain => {
-                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value), bytes_level::Load(1, 64, output, t)]) =
-                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value), bytes_level::Load(1, 64, output, t)], instrs, plain));
+                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)) =
+                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads), instrs, plain));
                 let where = home_of_found(s.homes, k, h, found);
                 let hh = held.left(h, where.right);
                 let k_lt: (k < count) = j(where.left, λ b _ => b < count, hh.left);
@@ -746,10 +805,10 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
                 let mid = Config(c.locals.set_ref(t, loc), c.memory, c.io);
                 let first = offset_ref(c, t, h.base, index, Loc(views(k).block, views(k).offset), at, blocks);
                 let here: (mid.locals.refs(t) = Some(loc)) = set_ref_here_mem(c.locals, t, loc);
-                let after_off: (run_instrs(blocks, [bytes_level::Store(1, 64, t, value), bytes_level::Load(1, 64, output, t)], mid) = Some(after)) =
-                    j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Store(1, 64, t, value), bytes_level::Load(1, 64, output, t)], m)) = Some(after), ran_s);
+                let after_off: (run_instrs(blocks, [bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads), mid) = Some(after)) =
+                    j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads), m)) = Some(after), ran_s);
                 (match bytes_level::Store(1, 64, t, value).step(blocks, mid) as λ o => bytes_level::Store(1, 64, t, value).step(blocks, mid) = o →
-                        o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Load(1, 64, output, t)], m)) = Some(after) →
+                        o.and_then(λ (m: Config) => run_instrs(blocks, reload_as(1, 64, output, t, reads), m)) = Some(after) →
                         NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
                     None => λ _ never => absurd(never),
                     Some(st_c) => λ stepped done_l => {
@@ -772,15 +831,10 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
                         let pl = placed_views_hold_and_frame(count, views, written, c.memory, buffers, stored, held.right, disj, k, vi, [vb], k_lt, k_wr, iv_v, buf_here, buf_other);
                         let st_vhold: ViewsHold(count, views, st_c.memory, stored) = j(sym(mem_placed), λ m _ => ViewsHold(count, views, m, stored), pl.left);
                         let st_hframe: HeapFrame(count, views, written, c.memory, st_c.memory) = j(sym(mem_placed), λ m _ => HeapFrame(count, views, written, c.memory, m), pl.right.left);
-                        let ref_t: (st_c.locals.refs(t) = Some(loc)) = trans(cong_fn<Locals, Option<Loc>>(λ l => l.refs(t), sf.left), here);
-                        let loaded = λ (x: Option<BitVec(64)>) => x.and_then(λ (y: BitVec(64)) => Some(Config(st_c.locals.set_word(output, word_value(y)), st_c.memory, st_c.io)));
-                        let step_l: (loaded(st_c.memory.load(loc, 1)).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after)) =
-                            j(ref_t, λ o _ => o.and_then(λ (l: Loc) => loaded(st_c.memory.load(l, 1))).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after), done_l);
-                        (match st_c.memory.load(loc, 1) as λ o => st_c.memory.load(loc, 1) = o → loaded(o).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after) →
-                                NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
-                            None => λ _ never => absurd(never),
-                            Some(x) => λ found_l done_f => {
-                                let end = sym(Option::some_inj(Config(st_c.locals.set_word(output, word_value(x)), st_c.memory, st_c.io), after, done_f));
+                        let old = load_value(stored, k, index, values);
+                        store_result(blocks, count, views, written, s, 1, 64, output, t, skip, reads, lo, bound, pending, values, buffers, stored,
+                            c, st_c, after, loc, old, agree, held, bases, fits.right.right.left, abs_len, unread_skip, sf.left, st_vhold, st_hframe, pl.right.right,
+                            λ x found_l w => {
                                 let rd = st_c.memory.load_some(loc, 1, x, found_l);
                                 let rd_v: (st_c.memory.read_bytes(loc_v, 1) = Some(rd.witness)) = j(loc_eq, λ l _ => st_c.memory.read_bytes(l, 1) = Some(rd.witness), rd.proof.left);
                                 let x_tonat = trans(cong_fn<BitVec(64), Nat>(λ y => y.toNat(), sym(rd.proof.right)),
@@ -791,31 +845,8 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
                                 let x_is: (x = byte_word(buffer_byte(stored, k, vi))) =
                                     trans(sym(BitVec::ofNat_toNat(64, x)), trans(cong_fn<Nat, BitVec(64)>(λ n => BitVec::ofNat(n), x_eq_byte),
                                         BitVec::ofNat_toNat(64, byte_word(buffer_byte(stored, k, vi)))));
-                                let old = load_value(stored, k, index, values);
-                                let words_are: (after.locals.words = Valuation::set(c.locals.words, output, word_value(x))) =
-                                    trans(cong_fn<Config, Valuation()>(λ m => m.locals.words, end),
-                                        cong_fn<Locals, Valuation()>(λ l => l.set_word(output, word_value(x)).words, sf.left));
-                                let refs_are: (after.locals.refs = c.locals.set_ref(t, loc).refs) =
-                                    trans(cong_fn<Config, Nat → Option<Loc>>(λ m => m.locals.refs, end),
-                                        cong_fn<Locals, Nat → Option<Loc>>(λ l => l.refs, sf.left));
-                                let mem_is: (after.memory = st_c.memory) = cong_fn<Config, Heap>(λ m => m.memory, end);
-                                let words = agree_set(lo, bound, s.refs, pending, skip, c.locals.words, values, agree, output, word_value(x), old,
-                                    λ w => cong_fn<BitVec(64), BitVec(w)>(λ y => word_value(y, w), x_is));
-                                let hh_pre: HomesHeld(count, views, s.homes, Config(c.locals.set_ref(t, loc), st_c.memory, c.io), values, stored) =
-                                    ⟨λ g m => {
-                                        let hg = held.left(g, m);
-                                        ⟨hg.left, ⟨trans(set_ref_other_mem(c.locals, t, loc, g.base, homes_apart(s.homes, bound, t, bases, fits.right.right.left, g, m)), hg.right.left), hg.right.right⟩⟩
-                                    }, st_vhold⟩;
-                                let hh_w = homes_set_word(count, views, s.homes, Config(c.locals.set_ref(t, loc), st_c.memory, c.io), values, stored, hh_pre, output, abs_len, word_value(x), old);
-                                ⟨j(sym(words_are), λ v _ => Agree(lo, bound, s.refs, unpend(pending, output), skip, v, Valuation::set(values, output, old)), words),
-                                    ⟨⟨λ g m => {
-                                        let hg = hh_w.left(g, m);
-                                        ⟨hg.left, ⟨trans(cong_fn<Nat → Option<Loc>, Option<Loc>>(λ r => r(g.base), refs_are), hg.right.left),
-                                            ⟨hg.right.right.left, trans(cong_fn<Valuation(), BitVec(64)>(λ v => v(64, g.length), words_are), hg.right.right.right)⟩⟩⟩
-                                    }, j(sym(mem_is), λ mm _ => ViewsHold(count, views, mm, stored), st_vhold)⟩,
-                                    ⟨j(sym(mem_is), λ mm _ => HeapFrame(count, views, written, c.memory, mm), st_hframe), pl.right.right⟩⟩⟩
-                            },
-                        })(refl, step_l)
+                                cong_fn<BitVec(64), BitVec(w)>(λ y => word_value(y, w), x_is)
+                            }, done_l)
                     },
                 })(refl, after_off)
             },
@@ -964,66 +995,15 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
                         let st_vhold: ViewsHold(count, views, st_c.memory, stored) = j(sym(mem_placed), λ m _ => ViewsHold(count, views, m, stored), pl.left);
                         let st_hframe: HeapFrame(count, views, written, c.memory, st_c.memory) = j(sym(mem_placed), λ m _ => HeapFrame(count, views, written, c.memory, m), pl.right.left);
                         let old = wide_value(stored, k, index, bytes, values);
-                        let hh_pre: HomesHeld(count, views, s.homes, Config(c.locals.set_ref(t, loc), st_c.memory, c.io), values, stored) =
-                            ⟨λ g m => {
-                                let hg = held.left(g, m);
-                                ⟨hg.left, ⟨trans(set_ref_other_mem(c.locals, t, loc, g.base, homes_apart(s.homes, bound, t, bases, fits.right.right.left, g, m)), hg.right.left), hg.right.right⟩⟩
-                            }, st_vhold⟩;
-                        (match mem_nat(output, reads) as λ fl => mem_nat(output, reads) = fl →
-                                run_instrs(blocks, match fl { True => [bytes_level::Load(bytes, wide_view(bytes), output, t)], False => [] }, st_c) = Some(after) →
-                                NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
-                            False => λ not_read done_nil => {
-                                let eq_st: (after = st_c) = sym(Option::some_inj(st_c, after, done_nil));
-                                let words_are: (after.locals.words = c.locals.words) =
-                                    trans(cong_fn<Config, Valuation()>(λ m => m.locals.words, eq_st), cong_fn<Locals, Valuation()>(λ l => l.words, sf.left));
-                                let refs_are: (after.locals.refs = c.locals.set_ref(t, loc).refs) =
-                                    trans(cong_fn<Config, Nat → Option<Loc>>(λ m => m.locals.refs, eq_st), cong_fn<Locals, Nat → Option<Loc>>(λ l => l.refs, sf.left));
-                                let mem_is: (after.memory = st_c.memory) = cong_fn<Config, Heap>(λ m => m.memory, eq_st);
-                                let words = agree_set_unused(lo, bound, s.refs, pending, skip, c.locals.words, values, agree, output, unread_skip(not_read), old);
-                                let hh_o = homes_set_old_only(count, views, s.homes, Config(c.locals.set_ref(t, loc), st_c.memory, c.io), values, stored, hh_pre, output, abs_len, old);
-                                ⟨j(sym(words_are), λ v _ => Agree(lo, bound, s.refs, unpend(pending, output), skip, v, Valuation::set(values, output, old)), words),
-                                    ⟨⟨λ g m => {
-                                        let hg = hh_o.left(g, m);
-                                        ⟨hg.left, ⟨trans(cong_fn<Nat → Option<Loc>, Option<Loc>>(λ r => r(g.base), refs_are), hg.right.left),
-                                            ⟨hg.right.right.left, trans(cong_fn<Valuation(), BitVec(64)>(λ v => v(64, g.length), words_are), hg.right.right.right)⟩⟩⟩
-                                    }, j(sym(mem_is), λ mm _ => ViewsHold(count, views, mm, stored), st_vhold)⟩,
-                                    ⟨j(sym(mem_is), λ mm _ => HeapFrame(count, views, written, c.memory, mm), st_hframe), pl.right.right⟩⟩⟩
-                            },
-                            True => λ _ done_ld => {
-                                let ref_t: (st_c.locals.refs(t) = Some(loc)) = trans(cong_fn<Locals, Option<Loc>>(λ l => l.refs(t), sf.left), here);
-                                let loaded = λ (x: Option<BitVec(64)>) => x.and_then(λ (y: BitVec(64)) => Some(Config(st_c.locals.set_word(output, word_value(y)), st_c.memory, st_c.io)));
-                                let step_l: (loaded(st_c.memory.load(loc, bytes)).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after)) =
-                                    j(ref_t, λ o _ => o.and_then(λ (l: Loc) => loaded(st_c.memory.load(l, bytes))).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after), done_ld);
-                                (match st_c.memory.load(loc, bytes) as λ o => st_c.memory.load(loc, bytes) = o → loaded(o).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after) →
-                                        NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
-                                    None => λ _ never => absurd(never),
-                                    Some(x) => λ found_l done_f => {
-                                        let end = sym(Option::some_inj(Config(st_c.locals.set_word(output, word_value(x)), st_c.memory, st_c.io), after, done_f));
-                                        let rd = st_c.memory.load_some(loc, bytes, x, found_l);
-                                        let rd_v: (st_c.memory.read_bytes(loc_v, bytes) = Some(rd.witness)) = j(loc_eq, λ l _ => st_c.memory.read_bytes(l, bytes) = Some(rd.witness), rd.proof.left);
-                                        let x_tonat = trans(cong_fn<BitVec(64), Nat>(λ y => y.toNat(), sym(rd.proof.right)),
-                                            wide_read_toNat(count, views, st_c.memory, stored, st_vhold, k, vi, bytes, k_lt, both.left, iv_v, rd.witness, rd_v));
-                                        let words_are: (after.locals.words = Valuation::set(c.locals.words, output, word_value(x))) =
-                                            trans(cong_fn<Config, Valuation()>(λ m => m.locals.words, end),
-                                                cong_fn<Locals, Valuation()>(λ l => l.set_word(output, word_value(x)).words, sf.left));
-                                        let refs_are: (after.locals.refs = c.locals.set_ref(t, loc).refs) =
-                                            trans(cong_fn<Config, Nat → Option<Loc>>(λ m => m.locals.refs, end),
-                                                cong_fn<Locals, Nat → Option<Loc>>(λ l => l.refs, sf.left));
-                                        let mem_is: (after.memory = st_c.memory) = cong_fn<Config, Heap>(λ m => m.memory, end);
-                                        let words = agree_set(lo, bound, s.refs, pending, skip, c.locals.words, values, agree, output, word_value(x), old,
-                                            λ w => trans(word_value_of_nat(x, w), cong_fn<Nat, BitVec(w)>(λ n => BitVec::ofNat(n), x_tonat)));
-                                        let hh_w = homes_set_word(count, views, s.homes, Config(c.locals.set_ref(t, loc), st_c.memory, c.io), values, stored, hh_pre, output, abs_len, word_value(x), old);
-                                        ⟨j(sym(words_are), λ v _ => Agree(lo, bound, s.refs, unpend(pending, output), skip, v, Valuation::set(values, output, old)), words),
-                                            ⟨⟨λ g m => {
-                                                let hg = hh_w.left(g, m);
-                                                ⟨hg.left, ⟨trans(cong_fn<Nat → Option<Loc>, Option<Loc>>(λ r => r(g.base), refs_are), hg.right.left),
-                                                    ⟨hg.right.right.left, trans(cong_fn<Valuation(), BitVec(64)>(λ v => v(64, g.length), words_are), hg.right.right.right)⟩⟩⟩
-                                            }, j(sym(mem_is), λ mm _ => ViewsHold(count, views, mm, stored), st_vhold)⟩,
-                                            ⟨j(sym(mem_is), λ mm _ => HeapFrame(count, views, written, c.memory, mm), st_hframe), pl.right.right⟩⟩⟩
-                                    },
-                                })(refl, step_l)
-                            },
-                        })(refl, done_r)
+                        store_result(blocks, count, views, written, s, bytes, wide_view(bytes), output, t, skip, reads, lo, bound, pending, values, buffers, stored,
+                            c, st_c, after, loc, old, agree, held, bases, fits.right.right.left, abs_len, unread_skip, sf.left, st_vhold, st_hframe, pl.right.right,
+                            λ x found_l w => {
+                                let rd = st_c.memory.load_some(loc, bytes, x, found_l);
+                                let rd_v: (st_c.memory.read_bytes(loc_v, bytes) = Some(rd.witness)) = j(loc_eq, λ l _ => st_c.memory.read_bytes(l, bytes) = Some(rd.witness), rd.proof.left);
+                                let x_tonat = trans(cong_fn<BitVec(64), Nat>(λ y => y.toNat(), sym(rd.proof.right)),
+                                    wide_read_toNat(count, views, st_c.memory, stored, st_vhold, k, vi, bytes, k_lt, both.left, iv_v, rd.witness, rd_v));
+                                trans(word_value_of_nat(x, w), cong_fn<Nat, BitVec(w)>(λ n => BitVec::ofNat(n), x_tonat))
+                            }, done_r)
                     },
                 })(refl, after_off)
             },
