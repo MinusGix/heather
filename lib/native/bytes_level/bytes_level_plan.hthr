@@ -649,7 +649,7 @@ fn plan_alloc_temp(saves: Nat, file: File, output, length, fill: Nat, after: Rea
 fn plan_at(saves: Nat, file: File, i: Instr, after: Reads(), r: Gpr) → Option<Plan> {
     match i {
         Alloc(output, length, fill) => plan_alloc_temp(saves, file, output, length, fill, after, r, plan_pool()),
-        _ => emit_instrs(saves, Start, file, [i], [Into(r)], 0).map(λ (out: Emitted) => Plan([Into(r)], out.file)),
+        _ => i.emit(saves, Start, file, [Into(r)], 0).map(λ (out: Emitted) => Plan([Into(r)], out.file)),
     }
 }
 
@@ -695,7 +695,7 @@ fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → 
 fn plan_fold(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool) → Option<Plan> {
     match plan_foldable(cx, i, id, after, last) {
         False => None,
-        True => emit_instrs(cx.saves, Start, file, [i], [Folded], 0).map(λ (out: Emitted) => Plan([Folded], out.file)),
+        True => i.emit(cx.saves, Start, file, [Folded], 0).map(λ (out: Emitted) => Plan([Folded], out.file)),
     }
 }
 
@@ -759,7 +759,7 @@ fn scale_source(i: Instr, file: File) → Option<Nat> {
                         True => Some(b),
                         False => None,
                     },
-                },
+                }
             },
             _ => None,
         },
@@ -778,7 +778,7 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
         Cons(next, tail) => match next {
             Offset(_, base, index) => match cx.fold && (index.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id)) {
                 False => None,
-                True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                True => match i.emit(cx.saves, Start, file, [Folded], 0) {
                     None => None,
                     Some(out) => out.file.sum_address(base, index).map(λ _ => Plan([Folded], out.file)),
                 },
@@ -793,7 +793,7 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
                 match !defer_slow_lea && (cx.fold && (width.same(64) && ((left.same(id) || right.same(id)) &&
                     !reads_has(plan_after(k, plan_instrs_reads(tail)), id)))) {
                     False => None,
-                    True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                    True => match i.emit(cx.saves, Start, file, [Folded], 0) {
                         None => None,
                         Some(out) => out.file.sum_address_either(left, right).map(λ _ => Plan([Folded], out.file)),
                     },
@@ -811,7 +811,7 @@ fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k:
         Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
             place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
             False => None,
-            True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+            True => match i.emit(cx.saves, Start, file, [Folded], 0) {
                 None => None,
                 Some(out) => match bytes.same(1) {
                     True => out.file.indexed_byte_at(id).map(λ _ => Plan([Folded], out.file)),
@@ -1172,15 +1172,16 @@ fn try_plan_mem_move(cx: PlanCx, file: File, is: List<Instr>, afters: Option<Lis
 
 fn plan_fused_group(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
     drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
-    match try_plan_mem_move(cx, file, is, afters, k, drop_framed) {
-        Some(p) => Some(p),
-        None => match try_plan_mem_group(cx, file, is, afters, k, drop_framed) {
+    match is {
+        Cons(Load(_, _, _, _), _) => match try_plan_mem_move(cx, file, is, afters, k, drop_framed) {
             Some(p) => Some(p),
-            None => match try_plan_carry3(cx, file, is, afters, k, drop_framed) {
-                Some(p) => Some(p),
-                None => try_plan_carry2(cx, file, is, afters, k, drop_framed),
-            },
+            None => try_plan_mem_group(cx, file, is, afters, k, drop_framed),
         },
+        Cons(Compute(Resize(_, _, _, _)), _) => match try_plan_carry3(cx, file, is, afters, k, drop_framed) {
+            Some(p) => Some(p),
+            None => try_plan_carry2(cx, file, is, afters, k, drop_framed),
+        },
+        _ => None,
     }
 }
 
@@ -1200,7 +1201,7 @@ fn plan_carry_cmp_fold(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, afte
                             let after_res = fused_after(afters_rest, k, 1, tail);
                             match !reads_has(after_res, cmp_id) {
                                 False => None,
-                                True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                                True => match i.emit(cx.saves, Start, file, [Folded], 0) {
                                     None => None,
                                     Some(out) => match try_plan_carry3(cx, out.file, rest, afters_rest, k, drop_framed) {
                                         Some(g) => Some(Pair(1 + g.fst, Plan(Cons(Folded, g.snd.places), g.snd.file))),
@@ -1226,19 +1227,24 @@ fn plan_instrs_go(cx: PlanCx, file: File, is: List<Instr>, k: Reads(), skip: Nat
         Nil => Some(Plan(Nil, file)),
         Cons(i, rest) => match skip {
             Succ(m) => plan_instrs_go(cx, file, rest, k, m),
-            Zero => match plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r) {
-                Some(g) => plan_then(g.snd, plan_instrs_go(cx, g.snd.file, rest, k, g.fst - 1)),
-                None => match plan_carry_cmp_fold(cx, file, i, rest, None, k, λ (r: Reads()) => r) {
+            Zero => {
+                let fused = match i {
+                    Load(_, _, _, _) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
+                    Compute(Resize(_, _, _, _)) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
+                    Compute(UnsignedLessThan(_, _, _, _)) => plan_carry_cmp_fold(cx, file, i, rest, None, k, λ (r: Reads()) => r),
+                    _ => None,
+                };
+                match fused {
                     Some(g) => plan_then(g.snd, plan_instrs_go(cx, g.snd.file, rest, k, g.fst - 1)),
                     None => {
                         let after = plan_after(k, plan_instrs_reads(rest));
                         let step: Option<Plan> = match i.binds() {
-                            None => emit_instrs(cx.saves, Start, file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => Plan([Into(Rax)], out.file)),
+                            None => i.emit(cx.saves, Start, file, [Into(Rax)], 0).map(λ (out: Emitted) => Plan([Into(Rax)], out.file)),
                             Some(t) => plan_next(cx, file, i, t.id, after, rest, k),
                         };
                         match step { None => None, Some(p) => plan_then(p, plan_instrs_go(cx, p.file, rest, k, 0)) }
                     },
-                },
+                }
             },
         },
     }
@@ -1535,7 +1541,7 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                                 Plan(into_all(rs) ++ into_all(os) ++ pass.places, loop_keep_file(file, out, kept_order().drop(cx.saves)))),
                         },
                     },
-                },
+                }
             },
         },
         Sys(call) => match cx.turns {
@@ -1775,7 +1781,7 @@ fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option
                         },
                         Bit => Some(st), Narrow(_) => Some(st), Low(_) => Some(st),
                     },
-                },
+                }
             },
         },
     }
@@ -1785,7 +1791,7 @@ fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option
 // a dying first operand first, as `plan_value` does).
 fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, keep: List<Nat>, rest: List<Instr>) → Option<Top> {
     match i.binds() {
-        None => emit_instrs(cx.saves, Start, st.file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
+        None => i.emit(cx.saves, Start, st.file, [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
         Some(t) => match plan_fold(cx, st.file, i, t.id, after, last) {
             Some(p) => Some(st.then(p)),
             None => match st.clear_hint(cx, t.id, after) {
@@ -1902,7 +1908,7 @@ fn fused_mem5_arity(is: List<Instr>) → Option<Nat> {
                         True => Some(5),
                         False => None,
                     },
-                },
+                }
             },
         _ => None,
     }
@@ -1977,7 +1983,7 @@ fn fused_carry3_arity(is: List<Instr>) → Option<Nat> {
                         True => Some(3),
                         False => None,
                     },
-                },
+                }
             },
         _ => None,
     }

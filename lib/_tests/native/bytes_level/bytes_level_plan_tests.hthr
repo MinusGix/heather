@@ -852,8 +852,10 @@ fn byte_address_in(base, index: Gpr) → Bool {
         .know(SumOf(2, 0, 1)).indexed_byte_at(2).is_some()
 }
 theorem byte_sum_r12_index(): byte_address_in(Rdi, R12) = True { refl }
-theorem byte_sum_needs_displacement(): byte_address_in(R13, Rcx) = False { refl }
-theorem byte_sum_no_stack_index(): byte_address_in(Rdi, Rsp) = False { refl }
+theorem byte_sum_r13_commutes(): byte_address_in(R13, Rcx) = True { refl }
+theorem byte_sum_needs_displacement(): byte_address_in(R13, Rbp) = False { refl }
+theorem byte_sum_rsp_commutes(): byte_address_in(Rdi, Rsp) = True { refl }
+theorem word_indexed_no_stack_index(): File::empty().write(Rdi, Some(Held(0, Word))).write(Rsp, Some(Held(1, Word))).know(Scaled(2, 1, Times8)).know(SumOf(3, 0, 2)).indexed_at(3).is_none() = True { refl }
 theorem byte_sum_lost_base(): byte_address_in(Rdi, Rdi) = False { refl }
 
 // The spilling walk reloads the index from slot zero before trying
