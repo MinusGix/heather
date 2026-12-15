@@ -489,12 +489,12 @@ fn lend_readonly_write() → List<Function> {
 theorem lend_readonly_write_translates(): refused(lend_readonly_write()) = False { refl }
 theorem lend_readonly_write_unfit(): program_fits(lend_readonly_write(), program_counts(lend_readonly_write())) = False { refl }
 
-// 3. An `Until` region is not covered by `RegionFits`.
+// `Until` is covered even when its first pass exits.
 fn until_loop() → List<Function> {
     [Function(parameters := [0], body := Until([0], [1], leaf([Const(1, 2, 1)]), 2, [1], [3]), result := 3)]
 }
 
-theorem until_unfit(): program_fits(until_loop(), program_counts(until_loop())) = False { refl }
+theorem until_fits(): program_fits(until_loop(), program_counts(until_loop())) = True { refl }
 
 // The groundwork for loops: summing's pass, read at the offset its
 // translation gives it (the loop at 0 from id 8: `e` = 8 + 11), runs as the
@@ -503,5 +503,5 @@ fn summing_pass() → StructuredRegion { leaf([Add(64, 4, 2, 3), Const(1, 5, 0)]
 
 theorem summing_pass_shifts(old: Writers(), big, small: Valuation(), shifted: Shifted(big, small, 19), buffers: Buffers()):
     RunsShifted(shift_region(summing_pass(), 19).run(old, big, buffers), summing_pass().run(old, small, buffers), 19) {
-    shift_run(old, 19, summing_pass(), refl, big, small, shifted, buffers)
+    shift_run(old, 19, summing_pass(), big, small, shifted, buffers)
 }

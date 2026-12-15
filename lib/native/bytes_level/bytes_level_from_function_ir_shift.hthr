@@ -50,21 +50,6 @@ fn shift_region(region: StructuredRegion, d: Nat) → StructuredRegion {
     }
 }
 
-// The forms `shift_run` covers: every form but an unbounded loop, which
-// the translation theorem does not cover yet either.
-fn shiftable(region: StructuredRegion) → Bool {
-    match region {
-        Dataflow(_) => True,
-        Sequence(_, rest) => shiftable(rest),
-        Compose(first, rest) => shiftable(first) && shiftable(rest),
-        Conditional(_, _, _, _, yes, no) => shiftable(yes) && shiftable(no),
-        Call(_, _, _, _) => True,
-        Loop(_, _, _, _, _, _, _, _, _) => True,
-        Until(_, _, _, _, _, _) => False,
-        Lend(_, _, _, _) => True,
-    }
-}
-
 theorem shift_ids_zero_of(ids: List<Nat>): shift_ids(ids, 0) = ids {
     match ids { Nil => refl, Cons(x, rest) => cong_fn<List<Nat>, List<Nat>>(λ xs => Cons(x, xs), shift_ids_zero_of(rest)) }
 }
@@ -276,27 +261,25 @@ theorem shift_nodes_run(d: Nat, nodes: List<Node>): (big, small: Valuation()) �
 
 // The old run of a region read at ids moved by `d`, over a valuation
 // moved by `d`, is the region's run moved alike.
-theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): shiftable(region) = True → (big, small: Valuation()) → Shifted(big, small, d) →
+theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): (big, small: Valuation()) → Shifted(big, small, d) →
     (buffers: Buffers()) → RunsShifted(shift_region(region, d).run(old, big, buffers), region.run(old, small, buffers), d) {
     match region {
-        Dataflow(body) => λ _ big small shifted buffers => shift_nodes_run(d, body.nodes, big, small, shifted, buffers),
-        Sequence(prefix, rest) => λ ok big small shifted buffers => {
+        Dataflow(body) => λ big small shifted buffers => shift_nodes_run(d, body.nodes, big, small, shifted, buffers),
+        Sequence(prefix, rest) => λ big small shifted buffers => {
             let first = shift_nodes_run(d, prefix.nodes, big, small, shifted, buffers);
             let a = run_nodes(shift_nodes(prefix.nodes, d), big, buffers);
             let b = run_nodes(prefix.nodes, small, buffers);
             j(sym(first.left), λ bs _ => RunsShifted(shift_region(rest, d).run(old, a.values, bs), rest.run(old, b.values, b.buffers), d),
-                shift_run(old, d, rest, ok, a.values, b.values, first.right, b.buffers))
+                shift_run(old, d, rest, a.values, b.values, first.right, b.buffers))
         },
-        Compose(prefix, rest) => λ ok big small shifted buffers => {
-            let parts = Bool::and_true_parts(shiftable(prefix), shiftable(rest), ok);
-            let first = shift_run(old, d, prefix, parts.left, big, small, shifted, buffers);
+        Compose(prefix, rest) => λ big small shifted buffers => {
+            let first = shift_run(old, d, prefix, big, small, shifted, buffers);
             let a = shift_region(prefix, d).run(old, big, buffers);
             let b = prefix.run(old, small, buffers);
             j(sym(first.left), λ bs _ => RunsShifted(shift_region(rest, d).run(old, a.values, bs), rest.run(old, b.values, b.buffers), d),
-                shift_run(old, d, rest, parts.right, a.values, b.values, first.right, b.buffers))
+                shift_run(old, d, rest, a.values, b.values, first.right, b.buffers))
         },
-        Conditional(inputs, condition, arguments, outputs, yes, no) => λ ok big small shifted buffers => {
-            let parts = Bool::and_true_parts(shiftable(yes), shiftable(no), ok);
+        Conditional(inputs, condition, arguments, outputs, yes, no) => λ big small shifted buffers => {
             let bit: (big(1, condition + d).head_bit() = small(1, condition).head_bit()) = cong_fn<BitVec(1), Bool>(λ x => x.head_bit(), shifted(1, condition));
             let picked = λ (b: Bool) => RunsShifted(State(λ w id => match b {
                     False => shift_region(no, d).run(old, big, buffers).values(w, id),
@@ -315,16 +298,16 @@ theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): shiftable(r
                     True => yes.run(old, small, buffers).values(w, id),
                 }, match b { False => no.run(old, small, buffers).buffers, True => yes.run(old, small, buffers).buffers }), d) {
                 False => {
-                    let arm = shift_run(old, d, no, parts.right, big, small, shifted, buffers);
+                    let arm = shift_run(old, d, no, big, small, shifted, buffers);
                     ⟨arm.left, λ w y => arm.right(w, y)⟩
                 },
                 True => {
-                    let arm = shift_run(old, d, yes, parts.left, big, small, shifted, buffers);
+                    let arm = shift_run(old, d, yes, big, small, shifted, buffers);
                     ⟨arm.left, λ w y => arm.right(w, y)⟩
                 },
             }))
         },
-        Call(callee, arguments, result, also) => λ _ big small shifted buffers => {
+        Call(callee, arguments, result, also) => λ big small shifted buffers => {
             let words = words_of_shift(big, small, d, shifted, arguments);
             let answered = λ (ws: List<BitVec(64)>) (vals: Valuation()) (ids: List<Nat>) => shared(old(buffers, callee, ws), λ (answer: Ending) =>
                 State(Valuation::bind(vals, ids, Cons(answer.word, answer.rest)), answer.buffers));
@@ -332,7 +315,7 @@ theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): shiftable(r
                 ⟨refl, shifted_bind(big, small, d, shifted, Cons(result, also), Cons(old(buffers, callee, words_of(small, arguments)).word,
                     old(buffers, callee, words_of(small, arguments)).rest))⟩)
         },
-        Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) => λ _ big small shifted buffers => {
+        Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) => λ big small shifted buffers => {
             let step = λ (pass: Valuation()) (held: Buffers()) => body.run(old, pass, held);
             let ended = λ (passes: Nat) (state: List<BitVec(64)>) => function_ir_state::loop_run(step, parameters, count, exit, next, passes, state, buffers);
             let finish = λ (vals: Valuation()) (outs: List<Nat>) (ex: Nat) (end: LoopState) =>
@@ -345,8 +328,16 @@ theorem shift_run(old: Writers(), d: Nat, region: StructuredRegion): shiftable(r
                 ⟨refl, shifted_set(Valuation::bind(big, shift_ids(outputs, d), end.end.state), Valuation::bind(small, outputs, end.end.state), d,
                     shifted_bind(big, small, d, shifted, outputs, end.end.state), exhausted, bit_value(end.end.exhausted), bit_value(end.end.exhausted), λ w => refl)⟩)
         },
-        Until(_, _, _, _, _, _) => λ never => absurd(never),
-        Lend(views, callee, arguments, result) => λ _ big small shifted buffers => {
+        Until(inputs, parameters, body, exit, next, outputs) => λ big small shifted buffers => {
+            let step = λ (pass: Valuation()) (held: Buffers()) => body.run(old, pass, held);
+            let ended = λ (state: List<BitVec(64)>) => function_ir_state::until_run(step, parameters, exit, next, until_passes(), state, buffers);
+            let finish = λ (vals: Valuation()) (outs: List<Nat>) (end: LoopState) => State(Valuation::bind(vals, outs, end.end.state), end.buffers);
+            let end = ended(words_of(small, inputs));
+            j(sym(cong_fn(ended, words_of_shift(big, small, d, shifted, inputs))), λ e _ =>
+                    RunsShifted(finish(big, shift_ids(outputs, d), e), finish(small, outputs, end), d),
+                ⟨refl, shifted_bind(big, small, d, shifted, outputs, end.end.state)⟩)
+        },
+        Lend(views, callee, arguments, result) => λ big small shifted buffers => {
             let b_big = run_nodes(views_nodes(shift_views(views, d)), big, buffers);
             let b_small = run_nodes(views_nodes(views), small, buffers);
             let nodes_ran = shift_nodes_run(d, views_nodes(views), big, small, shifted, buffers);
@@ -641,19 +632,16 @@ theorem translate_shift(reads: List<Nat>, at: Nat, lents: List<Nat>, d: Nat, reg
                 False => None,
                 True => Some(Made(bytes_level::Call(callee, s.typed_all(a), words_typed(b)), next, s)),
             }, sym(shift_ids_zero_of(shift_ids(arguments, d))), sym(shift_ids_zero_of(shift_ids(Cons(result, also), d)))),
-        Loop(inputs0, bound0, parameters0, count0, body, exit0, later0, outputs0, exhausted0) => λ s next => {
-            let e = next + loop_ids();
-            let parameters = shift_ids(parameters0, e);
-            let later = shift_ids(later0, e);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ s next =>
             eq2(λ (inputs: List<Nat>) (outputs: List<Nat>) =>
-                match translate_region(Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []), body,
-                    e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
-                    None => None,
-                    Some(pass) => make_loop(s, inputs, bound0 + d, parameters, count0 + e, pass, exit0 + e, later, outputs, exhausted0 + d, next),
-                }, sym(shift_ids_zero_of(shift_ids(inputs0, d))), sym(shift_ids_zero_of(shift_ids(outputs0, d))))
-        },
-        Until(_, _, _, _, _, _) => λ s next => refl,
+                translate_loop(False, s, inputs, bound0 + d, params0, count0, body, exit0, later0, outputs, exhausted0 + d, next, reads,
+                    λ inner bound uses e => translate_region(inner, body, bound, uses, at, lents, e)),
+                sym(shift_ids_zero_of(shift_ids(inputs0, d))), sym(shift_ids_zero_of(shift_ids(outputs0, d)))),
+        Until(inputs0, params0, body, exit0, later0, outputs0) => λ s next =>
+            eq2(λ (inputs: List<Nat>) (outputs: List<Nat>) =>
+                translate_loop(True, s, inputs, next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, outputs, next + 1, next, reads,
+                    λ inner bound uses e => translate_region(inner, body, bound, uses, at, lents, e)),
+                sym(shift_ids_zero_of(shift_ids(inputs0, d))), sym(shift_ids_zero_of(shift_ids(outputs0, d)))),
         Lend(views0, callee, arguments, result) => λ s next => eq2(λ (views: List<View>) (a: List<Nat>) =>
                 match views_lendable_in(views, s) && (callee + 1).leb(at) {
                     False => None,

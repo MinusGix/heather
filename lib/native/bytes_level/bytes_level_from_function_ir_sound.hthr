@@ -4,9 +4,9 @@
 // is the old run, with the buffers read back from the answer's heap.
 //
 // Covers all five forms:
-// 1. Bounded loops with a guarded zero-trip path or a known positive
-//    constant less than 2^64 (`LoopBound`,
-//    `loop_owes`, carried homes via `loop_carried_sound`),
+// 1. Counted loops with a guarded zero-trip path or a known positive
+//    constant less than 2^64, and Until with all 2^64 passes
+//    (`loop_owes`, carried homes via `loop_carried_sound`),
 // 2. Guarded byte loads (past-the-end returning 0, `guarded_load_agrees`),
 // 3. Wide 1/2/4/8-byte loads and stores (`wide_load_agrees`,
 //    `wide_store_agrees`, with or without dead-output reload),
@@ -2076,7 +2076,7 @@ theorem lend_owes(blocks: Blocks, calls: Calls(), old: Writers(), lents: List<Na
 }
 
 // ---------------------------------------------------------------------------
-// Regions, branches, and bounded loops
+// Regions, branches, and loops
 
 theorem branch_agrees(blocks: Blocks, calls: Calls(), old: Writers(), fuel, lo, bound, count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
     s: Scope, skip: List<Nat>, condition: Nat, yes, no: Body, inputs, arguments, outputs: Ports, yes_r, no_r: StructuredRegion,
@@ -2150,6 +2150,61 @@ fn AllBelow(bound: Nat, ids: List<Nat>) → Type {
     match ids { Nil => True, Cons(id, rest) => (id < bound) ∧ AllBelow(bound, rest) }
 }
 
+fn LoopSource(full: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, t, exhausted: Nat) → Type {
+    match full {
+        True => (bnd = t) ∧ (exhausted = t + 1),
+        False => LoopBound(s, bnd, inputs, outputs),
+    }
+}
+
+fn BoundWord(full: Bool, bnd, lo, bound: Nat, refs, skip: List<Nat>) → Type {
+    match full {
+        True => True,
+        False => (lo <= bnd) ∧ ((bnd < bound) ∧ ((mem_nat(bnd, refs) = False) ∧ (mem_nat(bnd, skip) = False))),
+    }
+}
+
+fn pass_skipped(full: Bool, count: Nat, skip: List<Nat>) → List<Nat> {
+    match full { True => Cons(count, skip), False => skip }
+}
+
+fn IterationFits(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted, next, at, lo, bound: Nat,
+    lents, skip, reads: List<Nat>, child: Nat → Nat → Scope → List<Nat> → List<Nat> → Type) → Type {
+    let e = next + loop_ids();
+    let params = shift_ids(params0, e);
+    let later = shift_ids(later0, e);
+    let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
+    let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+    let pass_skip = pass_skipped(full, count0 + e, region_skip(body, e, pass_reads));
+    let carried = loop_carried(s.homes, inputs, params, later);
+    let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
+    let out_scope = s.after_loop(inputs, params, later, outputs);
+    (bound <= next) ∧
+    (LoopSource(full, s, bnd, inputs, outputs, next, exhausted) ∧
+     (BoundWord(full, bnd, lo, bound, s.refs, skip) ∧
+      (InputsFit(lo, bound, s, skip, inputs) ∧
+       (Distinct(Cons(count0, params0)) ∧
+        (Distinct(outputs) ∧
+         (SameKinds(s, inner.refs, inputs, params) ∧
+          (SameKinds(s, out_scope.refs, inputs, outputs) ∧
+           (((x: Nat) → mem_nat(x, ref_ids_of(s, inputs, later)) = True → mem_nat(x, inner.refs) = True) ∧
+            (ScopeOk(pass_bound, inner.homes, inner.refs) ∧
+             (child(e, pass_bound, inner, pass_skip, pass_reads) ∧
+              (((pass: Made) → translate_region(inner, body, pass_bound, pass_reads, at, lents, e) = Some(pass) →
+                   (body_writes(pass.body, count0 + e) = False) ∧
+                   (((e <= exit0 + e) ∧ ((exit0 + e < pass_bound) ∧ ((mem_nat(exit0 + e, pass.scope.refs) = False) ∧ (mem_nat(exit0 + e, pass_skip) = False)))) ∧
+                    (SameKinds(s, pass.scope.refs, inputs, later) ∧
+                     (SameKinds(s, inner.refs, inputs, later) ∧ InputsFit(e, pass_bound, pass.scope, pass_skip, later))))) ∧
+               (AllBelow(bound, outputs) ∧
+                ((mem_nat(exhausted, out_scope.refs) = False) ∧
+                 ((mem_nat(exhausted, outputs) = False) ∧
+                  ((all_known_absent(s.known, Cons(exhausted, outputs)) = True) ∧
+                   ((all_absent(outputs, homes_bases(s.homes)) = True) ∧
+                    ((all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) = True) ∧
+                     ScopeOk(bound, out_scope.homes, out_scope.refs))))))))))))))))))
+}
+
 fn RegionFits(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: StructuredRegion) →
     (d, lo, bound: Nat) → (s: Scope) → (next: Nat) → (skip, reads: List<Nat>) → Type {
     match region {
@@ -2182,46 +2237,12 @@ fn RegionFits(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: Struc
         },
         Lend(views0, callee, arguments0, result0) => λ d lo bound s next skip reads =>
             LendFits(lo, bound, s, skip, at, lents, tables, shift_views(views0, d), callee, shift_ids(arguments0, d), result0 + d),
-        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads => {
-            let inputs = shift_ids(inputs0, d);
-            let bnd = bound0 + d;
-            let outputs = shift_ids(outputs0, d);
-            let exhausted = exhausted0 + d;
-            let e = next + loop_ids();
-            let params = shift_ids(params0, e);
-            let later = shift_ids(later0, e);
-            let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-            let pass_skip = region_skip(body, e, pass_reads);
-            let carried = loop_carried(s.homes, inputs, params, later);
-            let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
-            let out_scope = s.after_loop(inputs, params, later, outputs);
-            (bound <= next) ∧
-            (LoopBound(s, bnd, inputs, outputs) ∧
-             (((lo <= bnd) ∧ ((bnd < bound) ∧ ((mem_nat(bnd, s.refs) = False) ∧ (mem_nat(bnd, skip) = False)))) ∧
-              (InputsFit(lo, bound, s, skip, inputs) ∧
-               ((shiftable(body) = True) ∧
-                (Distinct(Cons(count0, params0)) ∧
-                 (Distinct(outputs) ∧
-                  (SameKinds(s, inner.refs, inputs, params) ∧
-                   (SameKinds(s, out_scope.refs, inputs, outputs) ∧
-                    (((x: Nat) → mem_nat(x, ref_ids_of(s, inputs, later)) = True → mem_nat(x, inner.refs) = True) ∧
-                     (ScopeOk(pass_bound, inner.homes, inner.refs) ∧
-                      (RegionFits(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads) ∧
-                       (((pass: Made) → translate_region(inner, body, pass_bound, pass_reads, at, lents, e) = Some(pass) →
-                            (body_writes(pass.body, count0 + e) = False) ∧
-                            (((e <= exit0 + e) ∧ ((exit0 + e < pass_bound) ∧ ((mem_nat(exit0 + e, pass.scope.refs) = False) ∧ (mem_nat(exit0 + e, pass_skip) = False)))) ∧
-                             (SameKinds(s, pass.scope.refs, inputs, later) ∧
-                              (SameKinds(s, inner.refs, inputs, later) ∧ InputsFit(e, pass_bound, pass.scope, pass_skip, later))))) ∧
-                        (AllBelow(bound, Cons(exhausted, outputs)) ∧
-                         ((mem_nat(exhausted, out_scope.refs) = False) ∧
-                          ((mem_nat(exhausted, outputs) = False) ∧
-                           ((all_known_absent(s.known, Cons(exhausted, outputs)) = True) ∧
-                            ((all_absent(outputs, homes_bases(s.homes)) = True) ∧
-                             ((all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) = True) ∧
-                              ScopeOk(bound, out_scope.homes, out_scope.refs)))))))))))))))))))
-        },
-        Until(_, _, _, _, _, _) => λ _ _ _ _ _ _ _ => False,
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads =>
+            IterationFits(False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d, next, at, lo, bound, lents, skip, reads,
+                λ e top inner hidden uses => RegionFits(at, lents, tables, body, e, e, top, inner, top, hidden, uses)),
+        Until(inputs0, params0, body, exit0, later0, outputs0) => λ d lo bound s next skip reads =>
+            IterationFits(True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                next, at, lo, bound, lents, skip, reads, λ e top inner hidden uses => RegionFits(at, lents, tables, body, e, e, top, inner, top, hidden, uses)),
     }
 }
 
@@ -2439,22 +2460,117 @@ theorem leaf_owes(blocks: Blocks, calls: Calls(), fuel, lo, bound, count: Nat, v
             ⟨λ h m => j(sym(hs), λ hh _ => Mem(h, hh), m), ⟨λ x m => j(sym(rs), λ r _ => mem_nat(x, r) = True, m), got.right.right.right⟩⟩⟩⟩
 }
 
-// One pass of the loop body + tail, abstracted over the region IH for `body`
-// so `loop_passes_agree` can induct on remaining count `r` generalized over `fuel`.
-fn PassStep(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
+// An Until has no source count parameter. Its synthetic counter can
+// never be read by the translated pass, so the same proof works with
+// an empty initial valuation in place of the source's remaining count.
+fn pass_seed(full: Bool, count, n: Nat) → Valuation() {
+    match full {
+        False => Valuation::set(Valuation::zero(), count, word_value(BitVec::ofNat(n))),
+        True => Valuation::zero(),
+    }
+}
+
+fn pass_start(full: Bool, params: List<Nat>, count, n: Nat, words: List<BitVec(64)>) → Valuation() {
+    Valuation::bind(pass_seed(full, count, n), params, words)
+}
+
+fn passes_run(full: Bool, step: Valuation() → Buffers() → State, params: List<Nat>, count, exit: Nat, later: List<Nat>, n: Nat) →
+    List<BitVec(64)> → Buffers() → LoopState {
+    match n {
+        Zero => λ ws bs => LoopState(LoopEnd(ws, True), bs),
+        Succ(k) => λ ws bs => {
+            let after = step(pass_start(full, params, count, k + 1, ws), bs);
+            match after.values(1, exit).head_bit() {
+                False => passes_run(full, step, params, count, exit, later, k, words_of(after.values, later), after.buffers),
+                True => LoopState(LoopEnd(words_of(after.values, later), False), after.buffers),
+            }
+        },
+    }
+}
+
+theorem passes_counted(step: Valuation() → Buffers() → State, params: List<Nat>, count, exit: Nat, later: List<Nat>, n: Nat):
+    (ws: List<BitVec(64)>) → (bs: Buffers()) →
+    passes_run(False, step, params, count, exit, later, n, ws, bs) = function_ir_state::loop_run(step, params, count, exit, later, n, ws, bs) {
+    match n {
+        Zero => λ _ _ => refl,
+        Succ(k) => λ ws bs => {
+            let after = step(pass_valuation(params, count, k + 1, ws), bs);
+            let finish = LoopState(LoopEnd(words_of(after.values, later), False), after.buffers);
+            cong_fn(λ (end: LoopState) => match after.values(1, exit).head_bit() { True => finish, False => end },
+                passes_counted(step, params, count, exit, later, k, words_of(after.values, later), after.buffers))
+        },
+    }
+}
+
+theorem passes_until(step: Valuation() → Buffers() → State, params: List<Nat>, count, exit: Nat, later: List<Nat>, n: Nat):
+    (ws: List<BitVec(64)>) → (bs: Buffers()) →
+    passes_run(True, step, params, count, exit, later, n, ws, bs) = until_run(step, params, exit, later, n, ws, bs) {
+    match n {
+        Zero => λ _ _ => refl,
+        Succ(k) => λ ws bs => {
+            let after = step(until_valuation(params, ws), bs);
+            let finish = LoopState(LoopEnd(words_of(after.values, later), False), after.buffers);
+            cong_fn(λ (end: LoopState) => match after.values(1, exit).head_bit() { True => finish, False => end },
+                passes_until(step, params, count, exit, later, k, words_of(after.values, later), after.buffers))
+        },
+    }
+}
+
+// The final legal initial count is 2^64, represented by zero. The
+// first decrement wraps to the largest word and never terminates early.
+theorem decrement_passes(n: Nat, valid: n + 1 <= Nat::pow(2, 64)):
+    BitVec::ofNat(n + 1, n := 64).add(BitVec::ofNat(18446744073709551615)) = BitVec::ofNat(n) {
+    match (n + 1).lt_or_ge(Nat::pow(2, 64)) {
+        Inl(lt) => sub_one_u64(n, lt),
+        Inr(ge) => {
+            let top: (18446744073709551615 + 1 = Nat::pow(2, 64)) = refl;
+            let eq: (18446744073709551615 = n) = omega(valid, ge, top);
+            j(eq, λ k _ => BitVec::ofNat(k + 1, n := 64).add(BitVec::ofNat(18446744073709551615)) = BitVec::ofNat(k), refl)
+        },
+    }
+}
+
+fn pass_hidden(full: Bool, count: Nat, skip: List<Nat>) → Type {
+    match full { True => mem_nat(count, skip) = True, False => True }
+}
+
+theorem counter_hidden(full: Bool, count: Nat, skip: List<Nat>): pass_hidden(full, count, pass_skipped(full, count, skip)) {
+    match full {
+        False => trivial,
+        True => cong_fn(λ (eq: Bool) => eq || mem_nat(count, skip), count.same_self()),
+    }
+}
+
+theorem pass_seed_read(full: Bool, count, e, n, w, y: Nat, params: List<Nat>, ws: List<BitVec(64)>, skip: List<Nat>,
+    distinct: mem_nat(count, params) = False, hidden: pass_hidden(full, count + e, skip), used: mem_nat(y + e, skip) = False):
+    pass_valuation(params, count, n, ws)(w, y) = pass_start(full, params, count, n, ws)(w, y) {
+    (match full as λ f => pass_hidden(f, count + e, skip) → pass_valuation(params, count, n, ws)(w, y) = pass_start(f, params, count, n, ws)(w, y) {
+        False => λ _ => refl,
+        True => λ h => {
+            let ne: (y ≠ count) = λ eq => absurd(trans(sym(j(sym(eq), λ z _ => mem_nat(z + e, skip) = True, h)), used));
+            let v = word_value(BitVec::ofNat(n));
+            trans(bind_set_swap(Valuation::zero(), count, v, params, ws, distinct, w, y),
+                Valuation::set_other(Valuation::bind(Valuation::zero(), params, ws), count, v, w, y, ne))
+        },
+    })(hidden)
+}
+
+// One pass of the body and tail, abstracted over the region proof so
+// loop_passes_agree can induct on remaining passes at any fuel.
+fn PassStep(full: Bool, blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
     s, inner: Scope, inputs, params0, later0: List<Nat>, count0, exit0, e, t: Nat, body: StructuredRegion, pass_body: Body) → Type {
     let params = shift_ids(params0, e);
     let later = shift_ids(later0, e);
     let carried = loop_carried(s.homes, inputs, params, later);
     let pass_scope = Scope([], inner.refs ++ ref_ids_of(s, inputs, later), []);
-    (fuel: Nat) → (r: Nat) → (r_lt: r < Nat::pow(2, 64)) → (r_pos: 0 < r) →
+    (fuel: Nat) → (r: Nat) → (r_lt: r <= Nat::pow(2, 64)) → (r_pos: 0 < r) →
     (vals: List<Value>) → (words: List<BitVec(64)>) → (m: Heap) → (buffers: Buffers()) → (io: Io) →
     StateAgree(s, inputs, vals, words) → CarriedState(count, views, carried, vals, words) → ViewsHold(count, views, m, buffers) →
     (l: Locals) → pass_locals(pass_scope.typed_all(params) ++ [word_id(count0 + e)], vals ++ [x86_64_call_contract::Word(BitVec::ofNat(r))]) = Some(l) →
     (after: Config) → seq_bodies(pass_body, pass_tail(count0 + e, exit0 + e, pass_scope.typed_all(later), t)).run(blocks, calls, fuel, Config(l, m, io)) = Done(after) →
     (turn: Turn) → seq_bodies(pass_body, pass_tail(count0 + e, exit0 + e, pass_scope.typed_all(later), t)).turn(after.locals.words) = Some(turn) →
     (more: List<Value>) → read_values(turn.ids, after.locals) = Some(more) → {
-        let old_after = body.run(old, pass_valuation(params0, count0, r, words), buffers);
+        let old_after = body.run(old, pass_start(full, params0, count0, r, words), buffers);
         let next_words = words_of(old_after.values, later0);
         ViewsHold(count, views, after.memory, old_after.buffers) ∧
             (HeapFrame(count, views, written, m, after.memory) ∧
@@ -2482,27 +2598,27 @@ fn LoopEndOut(count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Sco
                     (HeapFrame(count, views, written, m, end.memory) ∧ BuffersFrame(count, written, buffers, oe.buffers))))))
 }
 
-fn LoopPassesGoal(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
+fn LoopPassesGoal(full: Bool, blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
     s, inner: Scope, inputs, params0, later0: List<Nat>, count0, exit0, e, t: Nat, body: StructuredRegion, pass_body: Body, rest_cnt: Nat) → Type {
     let params = shift_ids(params0, e);
     let later = shift_ids(later0, e);
     let carried = loop_carried(s.homes, inputs, params, later);
     let pass_scope = Scope([], inner.refs ++ ref_ids_of(s, inputs, later), []);
     let inner_b = seq_bodies(pass_body, pass_tail(count0 + e, exit0 + e, pass_scope.typed_all(later), t));
-    (fuel: Nat) → (rest_cnt + 1 < Nat::pow(2, 64)) → (vals: List<Value>) → (words: List<BitVec(64)>) → (m: Heap) → (buffers: Buffers()) → (io: Io) →
+    (fuel: Nat) → (rest_cnt + 1 <= Nat::pow(2, 64)) → (vals: List<Value>) → (words: List<BitVec(64)>) → (m: Heap) → (buffers: Buffers()) → (io: Io) →
     StateAgree(s, inputs, vals, words) → CarriedState(count, views, carried, vals, words) → ViewsHold(count, views, m, buffers) →
     (end: Ended) →
     bytes_level::loop_run(λ (n: Nat) (p: Config) => inner_b.run(blocks, calls, n, p), pass_scope.typed_all(params) ++ [word_id(count0 + e)],
         λ (w: Valuation()) => inner_b.turn(w), fuel, vals ++ [x86_64_call_contract::Word(BitVec::ofNat(rest_cnt + 1))], m, io) = Done(end) →
     LoopEndOut(count, views, written, s, inputs, carried, m, buffers, end,
-        function_ir_state::loop_run(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, rest_cnt + 1, words, buffers))
+        passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, rest_cnt + 1, words, buffers))
 }
 
-theorem loop_passes_agree(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
+theorem loop_passes_agree(full: Bool, blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, written: Nat → Bool,
     s, inner: Scope, inputs, params0, later0: List<Nat>, count0, exit0, e, t: Nat, body: StructuredRegion, pass_body: Body,
-    step_ih: PassStep(blocks, calls, old, count, views, written, s, inner, inputs, params0, later0, count0, exit0, e, t, body, pass_body),
+    step_ih: PassStep(full, blocks, calls, old, count, views, written, s, inner, inputs, params0, later0, count0, exit0, e, t, body, pass_body),
     rest_cnt: Nat):
-    LoopPassesGoal(blocks, calls, old, count, views, written, s, inner, inputs, params0, later0, count0, exit0, e, t, body, pass_body, rest_cnt) {
+    LoopPassesGoal(full, blocks, calls, old, count, views, written, s, inner, inputs, params0, later0, count0, exit0, e, t, body, pass_body, rest_cnt) {
     let params = shift_ids(params0, e);
     let later = shift_ids(later0, e);
     let carried = loop_carried(s.homes, inputs, params, later);
@@ -2538,7 +2654,7 @@ theorem loop_passes_agree(blocks: Blocks, calls: Calls(), old: Writers(), count:
             let more = s4.witness;
             let rd = Ran::of_done<List<Value>>(read_values(tr.ids, after.locals), after.io, more, s4.proof.left);
             let got = step_ih(fuel, 1, lt64, omega(), vals, words, m, buffers, io, sa, cs, vh, l, pl, after, s2.proof.left, tr, tr_eq, more, rd);
-            let old_after = body.run(old, pass_valuation(params0, count0, 1, words), buffers);
+            let old_after = body.run(old, pass_start(full, params0, count0, 1, words), buffers);
             (match old_after.values(1, exit0).head_bit() as λ eb =>
                     (match eb {
                         True => (tr.again = False) ∧ Exists<List<Value>>(λ nv => (more = nv ++ [x86_64_call_contract::Word(BitVec::ofNat(0))]) ∧
@@ -2598,7 +2714,7 @@ theorem loop_passes_agree(blocks: Blocks, calls: Calls(), old: Writers(), count:
             let more = s4.witness;
             let rd = Ran::of_done<List<Value>>(read_values(tr.ids, after.locals), after.io, more, s4.proof.left);
             let got = step_ih(fuel, r_now, lt64, omega(), vals, words, m, buffers, io, sa, cs, vh, l, pl, after, s2.proof.left, tr, tr_eq, more, rd);
-            let old_after = body.run(old, pass_valuation(params0, count0, r_now, words), buffers);
+            let old_after = body.run(old, pass_start(full, params0, count0, r_now, words), buffers);
             (match old_after.values(1, exit0).head_bit() as λ eb =>
                     (match eb {
                         True => (tr.again = False) ∧ Exists<List<Value>>(λ nv => (more = nv ++ [x86_64_call_contract::Word(BitVec::ofNat(0))]) ∧
@@ -2608,7 +2724,7 @@ theorem loop_passes_agree(blocks: Blocks, calls: Calls(), old: Writers(), count:
                     }) →
                     LoopEndOut(count, views, written, s, inputs, carried, m, buffers, end,
                         match eb {
-                            False => function_ir_state::loop_run(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, Succ(rest2),
+                            False => passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, Succ(rest2),
                                 words_of(old_after.values, later0), old_after.buffers),
                             True => LoopState(LoopEnd(words_of(old_after.values, later0), False), old_after.buffers),
                         }) {
@@ -2630,18 +2746,18 @@ theorem loop_passes_agree(blocks: Blocks, calls: Calls(), old: Writers(), count:
                         j(r.right.proof.left, λ ms _ => loop_later(step_fn, lp_params, ends_fn, fuel, ms, after.memory, after.io) = Done(end), later_done);
                     (match fuel as λ fl => loop_later(step_fn, lp_params, ends_fn, fl, nv ++ [x86_64_call_contract::Word(BitVec::ofNat(Succ(rest2)))], after.memory, after.io) = Done(end) →
                             LoopEndOut(count, views, written, s, inputs, carried, m, buffers, end,
-                                function_ir_state::loop_run(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, Succ(rest2),
+                                passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, Succ(rest2),
                                     words_of(old_after.values, later0), old_after.buffers)) {
                         Zero => λ never => absurd(never),
                         Succ(fuel2) => λ run_next => {
-                            let ih = loop_passes_agree(blocks, calls, old, count, views, written, s, inner, inputs, params0, later0, count0, exit0, e, t, body, pass_body, step_ih,
+                            let ih = loop_passes_agree(full, blocks, calls, old, count, views, written, s, inner, inputs, params0, later0, count0, exit0, e, t, body, pass_body, step_ih,
                                 rest2, fuel2, omega(lt64), nv, words_of(old_after.values, later0), after.memory, old_after.buffers, after.io,
                                 r.right.proof.right.left, r.right.proof.right.right, got.left, end, run_next);
                             let ev = ih.witness;
                             Exists(ev, ⟨ih.proof.left, ⟨ih.proof.right.left, ⟨ih.proof.right.right.left, ⟨ih.proof.right.right.right.left,
                                 ⟨heap_frame_trans(count, views, written, m, after.memory, end.memory, got.right.left, ih.proof.right.right.right.right.left),
                                  buffers_frame_trans(count, written, buffers, old_after.buffers,
-                                    function_ir_state::loop_run(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, Succ(rest2),
+                                    passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0, Succ(rest2),
                                         words_of(old_after.values, later0), old_after.buffers).buffers,
                                     got.right.right.left, ih.proof.right.right.right.right.right)⟩⟩⟩⟩⟩)
                         },
@@ -2659,8 +2775,8 @@ fn pass_big_val(e: Nat, pl0: Locals, small_v: Valuation()) → Valuation() {
     λ w x => match x.lt_or_ge(e) { Inl(_) => pl0.words(w, x), Inr(_) => small_v(w, x - e) }
 }
 
-theorem loop_pass_entry(count: Nat, views: Nat → ViewSpan, s, inner: Scope, inputs, params0, later0: List<Nat>,
-    count0, e, pass_bound: Nat, pass_skip: List<Nat>,
+theorem loop_pass_entry(full: Bool, count: Nat, views: Nat → ViewSpan, s, inner: Scope, inputs, params0, later0: List<Nat>,
+    count0, e, pass_bound: Nat, pass_skip: List<Nat>, hidden: pass_hidden(full, count0 + e, pass_skip),
     inner_is: inner = Scope(carried_homes(loop_carried(s.homes, inputs, shift_ids(params0, e), shift_ids(later0, e))), ref_ids_of(s, inputs, shift_ids(params0, e)), []),
     dist_cp: Distinct(Cons(count0, params0)), sk_p: SameKinds(s, inner.refs, inputs, shift_ids(params0, e)),
     sub_lat: (x: Nat) → mem_nat(x, ref_ids_of(s, inputs, shift_ids(later0, e))) = True → mem_nat(x, inner.refs) = True,
@@ -2670,9 +2786,9 @@ theorem loop_pass_entry(count: Nat, views: Nat → ViewSpan, s, inner: Scope, in
     pvh: ViewsHold(count, views, pm, pbufs), pl0: Locals,
     pl_bound: pass_locals(Scope([], inner.refs ++ ref_ids_of(s, inputs, shift_ids(later0, e)), []).typed_all(shift_ids(params0, e)) ++ [word_id(count0 + e)],
         pvals ++ [x86_64_call_contract::Word(BitVec::ofNat(r))]) = Some(pl0)):
-    Shifted(pass_big_val(e, pl0, pass_valuation(params0, count0, r, pwords)), pass_valuation(params0, count0, r, pwords), e) ∧
-    (Agree(e, pass_bound, inner.refs, [], pass_skip, pl0.words, pass_big_val(e, pl0, pass_valuation(params0, count0, r, pwords))) ∧
-     (HomesHeld(count, views, inner.homes, Config(pl0, pm, pio), pass_big_val(e, pl0, pass_valuation(params0, count0, r, pwords)), pbufs) ∧
+    Shifted(pass_big_val(e, pl0, pass_start(full, params0, count0, r, pwords)), pass_start(full, params0, count0, r, pwords), e) ∧
+    (Agree(e, pass_bound, inner.refs, [], pass_skip, pl0.words, pass_big_val(e, pl0, pass_start(full, params0, count0, r, pwords))) ∧
+     (HomesHeld(count, views, inner.homes, Config(pl0, pm, pio), pass_big_val(e, pl0, pass_start(full, params0, count0, r, pwords)), pbufs) ∧
       (pl0.words(64, count0 + e) = BitVec::ofNat(r)))) {
     let params = shift_ids(params0, e);
     let later = shift_ids(later0, e);
@@ -2688,21 +2804,21 @@ theorem loop_pass_entry(count: Nat, views: Nat → ViewSpan, s, inner: Scope, in
         sym(Option::some_inj(pl_mid.set_word(count0 + e, word_value(BitVec::ofNat(r))), pl0, ba.proof.right));
     let pl_mid_in: (bind_values(inner.typed_all(params), pvals, Locals::empty()) = Some(pl_mid)) =
         j(p_typed_eq, λ ts _ => bind_values(ts, pvals, Locals::empty()) = Some(pl_mid), ba.proof.left);
-    let small_v = pass_valuation(params0, count0, r, pwords);
+    let small_v = pass_start(full, params0, count0, r, pwords);
     let big_v = pass_big_val(e, pl0, small_v);
     let sh_big: Shifted(big_v, small_v, e) = λ w y => match (y + e).lt_or_ge(e) as λ d =>
             (match d { Inl(_) => pl0.words(w, y + e), Inr(_) => small_v(w, (y + e) - e) }) = small_v(w, y) {
         Inl(lt) => false_elim(omega(lt)),
         Inr(_) => cong_fn<Nat, BitVec(w)>(λ n => small_v(w, n), omega()),
     };
-    let ag_big: Agree(e, pass_bound, inner.refs, [], pass_skip, pl0.words, big_v) = λ x _ bl px _ _ w =>
+    let ag_big: Agree(e, pass_bound, inner.refs, [], pass_skip, pl0.words, big_v) = λ x _ bl px _ used w =>
         match x.lt_or_ge(e) as λ d => pl0.words(w, x) = (match d { Inl(_) => pl0.words(w, x), Inr(_) => small_v(w, x - e) }) {
             Inl(_) => refl,
             Inr(ge) => {
                 let y = x - e;
                 let xe: (y + e = x) = omega(ge);
                 let py_word: (mem_nat(y + e, inner.refs) = False) = j(sym(xe), λ z _ => mem_nat(z, inner.refs) = False, px);
-                let eq_y: (pl0.words(w, y + e) = small_v(w, y)) =
+                let eq_y: (pl0.words(w, y + e) = pass_valuation(params0, count0, r, pwords)(w, y)) =
                     trans(match y.eq_dec(count0) as λ _ => pl0.words(w, y + e) = Valuation::set(Valuation::bind(Valuation::zero(), params0, pwords), count0, word_value(BitVec::ofNat(r)))(w, y) {
                         Inl(at_c) => j(sym(at_c), λ z _ => pl0.words(w, z + e) = Valuation::set(Valuation::bind(Valuation::zero(), params0, pwords), count0, word_value(BitVec::ofNat(r)))(w, z),
                             trans(cong_fn<Locals, BitVec(w)>(λ m_l => m_l.words(w, count0 + e), pl_is),
@@ -2718,7 +2834,9 @@ theorem loop_pass_entry(count: Nat, views: Nat → ViewSpan, s, inner: Scope, in
                                 sym(Valuation::set_other(Valuation::bind(Valuation::zero(), params0, pwords), count0, word_value(BitVec::ofNat(r)), w, y, ne_c))))
                         },
                     }, sym(bind_set_swap(Valuation::zero(), count0, word_value(BitVec::ofNat(r)), params0, pwords, dist_cp.left, w, y)));
-                j(xe, λ z _ => pl0.words(w, z) = small_v(w, y), eq_y)
+                j(xe, λ z _ => pl0.words(w, z) = small_v(w, y),
+                    trans(eq_y, pass_seed_read(full, count0, e, r, w, y, params0, pwords, pass_skip, dist_cp.left, hidden,
+                        j(sym(xe), λ z _ => mem_nat(z, pass_skip) = False, used))))
             },
         };
     let csound = loop_carried_sound(s.homes, inputs, params, later);
@@ -2759,7 +2877,7 @@ theorem loop_pass_entry(count: Nat, views: Nat → ViewSpan, s, inner: Scope, in
                 trans(Valuation::set_other(pl_mid.words, count0 + e, word_value(BitVec::ofNat(r)), 64, car.length, cl_ne_ce), w_mid));
         let big_cl: (big_v(64, car.length) = lw) =
             trans(j(cl_eq, λ z _ => big_v(64, z) = small_v(64, cl0), sh_big(64, cl0)),
-                trans(bind_nth_word_val(Valuation::set(Valuation::zero(), count0, word_value(BitVec::ofNat(r))), params0, pwords, dist_cp.right, car.at_length, cl0, lw, at_l0, c_st.right.right.proof.right.left, 64),
+                trans(bind_nth_word_val(pass_seed(full, count0, r), params0, pwords, dist_cp.right, car.at_length, cl0, lw, at_l0, c_st.right.right.proof.right.left, 64),
                     word_value_word(lw)));
         j(sym(mc.proof.right), λ g _ => (g.buffer < count) ∧ ((pl0.refs(g.base) = Some(Loc(views(g.buffer).block, views(g.buffer).offset))) ∧
                 ((big_v(64, g.length).toNat() = views(g.buffer).size) ∧ (pl0.words(64, g.length) = big_v(64, g.length)))),
@@ -2902,7 +3020,7 @@ theorem loop_pass_tail_exit(blocks: Blocks, calls: Calls(), count: Nat, views: N
 
 theorem loop_pass_tail_cont(blocks: Blocks, calls: Calls(), count: Nat, views: Nat → ViewSpan, wr: Nat → Bool,
     s: Scope, inputs, later0: List<Nat>, carried: List<Carried>, lat_typed: List<Typed>,
-    count0, exit0, next, pf, r: Nat, r_lt: r < Nat::pow(2, 64), r_pos: 0 < r,
+    count0, exit0, next, pf, r: Nat, r_lt: r <= Nat::pow(2, 64), r_pos: 0 < r,
     pm: Heap, pbufs: Buffers(), pb_after, pafter: Config, old_after: State,
     pturn: Turn, pmore: List<Value>,
     vh_old: ViewsHold(count, views, pb_after.memory, old_after.buffers),
@@ -2961,17 +3079,17 @@ theorem loop_pass_tail_cont(blocks: Blocks, calls: Calls(), count: Nat, views: N
                 eq2(λ (a: BitVec(64)) (b: BitVec(64)) => a.eq_bit(b), w3_dec, w3_z)));
     let mid_stop: (mid_d.locals.words(1, next + 2).head_bit() = (BitVec::ofNat(r, n := 64).add(BitVec::ofNat(18446744073709551615))).eq_bit(BitVec::ofNat(0))) =
         trans(cong_fn<Config, Bool>(λ m => m.locals.words(1, next + 2).head_bit(), mid_d_is), w4_stop);
-    (match r as λ rn => rn < Nat::pow(2, 64) → 0 < rn →
+    (match r as λ rn => rn <= Nat::pow(2, 64) → 0 < rn →
             mid_d.locals.words(1, next + 2).head_bit() = (BitVec::ofNat(rn, n := 64).add(BitVec::ofNat(18446744073709551615))).eq_bit(BitVec::ofNat(0)) →
             w4(64, next + 4) = BitVec::ofNat(rn, n := 64).add(BitVec::ofNat(18446744073709551615)) →
             PassTailResult(count, views, wr, s, inputs, carried, pm, pbufs, pafter, old_after, later0, pturn, pmore, False, rn) {
         Zero => λ _ no _ _ => false_elim(no),
         Succ(rm) => λ rm_lt _ stp dec_eq => {
-            let sub_r = sub_one_u64(rm, rm_lt);
+            let sub_r = decrement_passes(rm, rm_lt);
             let stp2: (mid_d.locals.words(1, next + 2).head_bit() = BitVec::ofNat(rm, n := 64).eq_bit(BitVec::ofNat(0))) =
                 trans(stp, cong_fn<BitVec(64), Bool>(λ x => x.eq_bit(BitVec::ofNat(0)), sub_r));
             let dec2: (w4(64, next + 4) = BitVec::ofNat(rm)) = trans(dec_eq, sub_r);
-            match rm as λ r_rem => r_rem + 1 < Nat::pow(2, 64) →
+            match rm as λ r_rem => r_rem + 1 <= Nat::pow(2, 64) →
                     mid_d.locals.words(1, next + 2).head_bit() = BitVec::ofNat(r_rem, n := 64).eq_bit(BitVec::ofNat(0)) →
                     w4(64, next + 4) = BitVec::ofNat(r_rem) →
                     PassTailResult(count, views, wr, s, inputs, carried, pm, pbufs, pafter, old_after, later0, pturn, pmore, False, Succ(r_rem)) {
@@ -3329,50 +3447,139 @@ theorem made_after_guard(ok: Bool, loop, made: Made, picked: ok.then(Some(loop))
     Option::some_inj(loop, made, Bool::then_some<Made>(ok, Some(loop), made, picked).right)
 }
 
+fn loop_amount(full: Bool, values: Valuation(), bnd: Nat) → Nat {
+    match full { False => values(64, bnd).toNat(), True => until_passes() }
+}
+
+theorem loop_amount_bound(full: Bool, values: Valuation(), bnd: Nat): loop_amount(full, values, bnd) <= Nat::pow(2, 64) {
+    match full {
+        False => { let lt = BitVec::toNat_lt_pow(64, values(64, bnd)); let ok: (values(64, bnd).toNat() <= Nat::pow(2, 64)) = omega(lt); ok },
+        True => Nat::le_refl(Nat::pow(2, 64)),
+    }
+}
+
+theorem loop_setup(full: Bool, blocks: Blocks, calls: Calls(), fuel, lo, bound, count: Nat, views: Nat → ViewSpan,
+    s: Scope, inputs, outputs: List<Nat>, t, bnd, exhausted: Nat, plain, after_b: Body, c, after: Config, skip: List<Nat>,
+    values: Valuation(), buffers: Buffers(), scope_ok: ScopeOk(bound, s.homes, s.refs), le: bound <= t,
+    agree: Agree(lo, bound, s.refs, [], skip, c.locals.words, values),
+    held: HomesHeld(count, views, s.homes, c, values, buffers), known: KnownHold(values, s.known)):
+    LoopSource(full, s, bnd, inputs, outputs, t, exhausted) → BoundWord(full, bnd, lo, bound, s.refs, skip) →
+    loop_start(full, s, bnd, inputs, outputs, t, plain, after_b).run(blocks, calls, fuel, c) = Done(after) →
+    Exists<Locals>(λ l => Agree(lo, bound, s.refs, [], skip, l.words, values) ∧
+        (HomesHeld(count, views, s.homes, Config(l, c.memory, c.io), values, buffers) ∧
+            ((l.word(bnd) = BitVec::ofNat(loop_amount(full, values, bnd))) ∧
+             LoopChoice(blocks, calls, fuel, s, inputs, outputs, t, plain, after_b, Config(l, c.memory, c.io), after, loop_amount(full, values, bnd))))) {
+    match full {
+        False => λ fits word ran => {
+            let eq = λ (l: Locals) (ag: Agree(lo, bound, s.refs, [], skip, l.words, values)) =>
+                ag(bnd, word.left, word.right.left, word.right.right.left, refl, word.right.right.right, 64);
+            let start = loop_choice(blocks, calls, fuel, lo, bound, count, views, s, inputs, outputs, t, bnd, plain, after_b,
+                c, after, skip, values, buffers, scope_ok, le, word.right.left, fits, eq(c.locals, agree), agree, held, known, ran);
+            let at = trans(eq(start.witness, start.proof.left), sym(BitVec::ofNat_toNat(64, values(64, bnd))));
+            Exists(start.witness, ⟨start.proof.left, ⟨start.proof.right.left, ⟨at, start.proof.right.right⟩⟩⟩)
+        },
+        True => λ slots _ ran => {
+            let zero = Const(64, t, 0);
+            let initial = Locals(zero.step(c.locals.words), c.locals.refs);
+            let start = Config(initial, c.memory, c.io);
+            let same: Agree(lo, bound, s.refs, [], skip, initial.words, values) =
+                agree_set_high(lo, bound, s.refs, [], skip, c.locals.words, values, agree, t, le, zero.value(c.locals.words));
+            let homes: HomesHeld(count, views, s.homes, start, values, buffers) = ⟨λ h hm => {
+                let home = held.left(h, hm);
+                let below = scope_ok.right(h, hm).right.left;
+                let kept = Valuation::set_other(c.locals.words, t, zero.value(c.locals.words), 64, h.length, λ eq => omega(below, le, eq));
+                ⟨home.left, ⟨home.right.left, ⟨home.right.right.left, trans(kept, home.right.right.right)⟩⟩⟩
+            }, held.right⟩;
+            let z: (initial.word(t) = BitVec::ofNat(until_passes())) = Valuation::set_here(c.locals.words, t, zero.value(c.locals.words), 64);
+            let code = seq_done(plain, after_b, blocks, calls, fuel, start, after, ran);
+            Exists(initial, ⟨same, ⟨homes, ⟨j(sym(slots.left), λ id _ => initial.word(id) = BitVec::ofNat(until_passes()), z), Inl(⟨trivial, code⟩)⟩⟩⟩)
+        },
+    }
+}
+
+// At an Until exit the exhaustion result occupies private scratch.
+// The public valuation binds only the state outputs.
+fn loop_answer(full: Bool, values: Valuation(), outputs: List<Nat>, exhausted: Nat, end: LoopState) → State {
+    let out = Valuation::bind(values, outputs, end.end.state);
+    match full {
+        True => State(out, end.buffers),
+        False => State(Valuation::set(out, exhausted, bit_value(end.end.exhausted)), end.buffers),
+    }
+}
+
+theorem loop_answer_done(full: Bool, lo, bound, count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Scope,
+    inputs, params, later, outputs: List<Nat>, t, bnd, exhausted: Nat, skip: List<Nat>, c, after: Config, values: Valuation(), buffers: Buffers(),
+    end: LoopState, le: bound <= t, known: KnownHold(values, s.known), fresh: all_known_absent(s.known, Cons(exhausted, outputs)) = True,
+    done: RegionDone(lo, bound, count, views, written, s, s.after_loop(inputs, params, later, outputs), skip, c, after, buffers,
+        loop_answer(False, values, outputs, exhausted, end))):
+    LoopSource(full, s, bnd, inputs, outputs, t, exhausted) →
+    RegionDone(lo, bound, count, views, written, s, s.after_loop(inputs, params, later, outputs), skip, c, after, buffers,
+        loop_answer(full, values, outputs, exhausted, end)) {
+    match full {
+        False => λ _ => done,
+        True => λ slots => {
+            let above = slots.right;
+            let out = Valuation::bind(values, outputs, end.end.state);
+            let eq = λ (id: Nat) (lt: id < bound) (w: Nat) =>
+                Valuation::set_other(out, exhausted, bit_value(end.end.exhausted), w, id, λ same => omega(same, above, le, lt));
+            let held = done.left.right.left;
+            let facts = Bool::and_true_parts(known_absent(s.known, exhausted), all_known_absent(s.known, outputs), fresh);
+            let ok = known_hold_bind(s.known, outputs, facts.right, values, known, end.end.state);
+            ⟨⟨λ x ge lt ref pend used w => trans(done.left.left(x, ge, lt, ref, pend, used, w), eq(x, lt, w)),
+                ⟨⟨λ h hm => {
+                    let source = held.left(h, hm);
+                    let same = eq(h.length, done.right.left.right(h, hm).right.left, 64);
+                    ⟨source.left, ⟨source.right.left, ⟨trans(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), sym(same)), source.right.right.left),
+                        trans(source.right.right.right, same)⟩⟩⟩
+                }, held.right⟩, ⟨done.left.right.right.left, ⟨done.left.right.right.right.left, ok⟩⟩⟩⟩, done.right⟩
+        },
+    }
+}
+
 theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, views: Nat → ViewSpan, at: Nat, lents: List<Nat>, tables: List<List<Bool>>,
-    inputs0: List<Nat>, bound0: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion, exit0: Nat, later0, outputs0: List<Nat>, exhausted0: Nat,
+    full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted: Nat,
     body_ih: (d, lo, bound, fuel: Nat) → (s: Scope) → ScopeOk(bound, s.homes, s.refs) → (next: Nat) → (skip, reads: List<Nat>) → (made: Made) →
         translate_region(s, body, next, reads, at, lents, d) = Some(made) → RegionFits(at, lents, tables, body, d, lo, bound, s, next, skip, reads) →
         (c, after: Config) → made.body.run(blocks, calls, fuel, c) = Done(after) → (values: Valuation()) → (buffers: Buffers()) →
         Agree(lo, bound, s.refs, [], skip, c.locals.words, values) → HomesHeld(count, views, s.homes, c, values, buffers) → KnownHold(values, s.known) →
         RegionDone(lo, bound, count, views, λ b => marked(marks_row(tables, at), b), s, made.scope, skip, c, after, buffers, shift_region(body, d).run(old, values, buffers)),
-    d, lo, bound, fuel: Nat, s: Scope, scope_ok: ScopeOk(bound, s.homes, s.refs), next: Nat, skip, reads: List<Nat>, made: Made,
-    translated: translate_region(s, StructuredRegion::Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0), next, reads, at, lents, d) = Some(made),
-    fits: RegionFits(at, lents, tables, StructuredRegion::Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0), d, lo, bound, s, next, skip, reads),
+    lo, bound, fuel: Nat, scope_ok: ScopeOk(bound, s.homes, s.refs), next: Nat, skip, reads: List<Nat>, made: Made,
+    translated: translate_loop(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, reads,
+        λ inner bound uses e => translate_region(inner, body, bound, uses, at, lents, e)) = Some(made),
+    fits: IterationFits(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, at, lo, bound, lents, skip, reads,
+        λ e top inner hidden uses => RegionFits(at, lents, tables, body, e, e, top, inner, top, hidden, uses)),
     c, after: Config, ran: made.body.run(blocks, calls, fuel, c) = Done(after), values: Valuation(), buffers: Buffers(),
     agree: Agree(lo, bound, s.refs, [], skip, c.locals.words, values), held: HomesHeld(count, views, s.homes, c, values, buffers), known: KnownHold(values, s.known)):
     RegionDone(lo, bound, count, views, λ b => marked(marks_row(tables, at), b), s, made.scope, skip, c, after, buffers,
-        shift_region(StructuredRegion::Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0), d).run(old, values, buffers)) {
+        loop_answer(full, values, outputs, exhausted, passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs),
+            params0, count0, exit0, later0, loop_amount(full, values, bnd), words_of(values, inputs), buffers))) {
     let wr = λ (b: Nat) => marked(marks_row(tables, at), b);
-    let inputs = shift_ids(inputs0, d);
-    let bnd = bound0 + d;
-    let outputs = shift_ids(outputs0, d);
-    let exhausted = exhausted0 + d;
     let e = next + loop_ids();
     let params = shift_ids(params0, e);
     let later = shift_ids(later0, e);
     let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
     let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-    let pass_skip = region_skip(body, e, pass_reads);
+    let pass_skip = pass_skipped(full, count0 + e, region_skip(body, e, pass_reads));
     let carried = loop_carried(s.homes, inputs, params, later);
     let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
     let out_scope = s.after_loop(inputs, params, later, outputs);
     let goal = RegionDone(lo, bound, count, views, wr, s, made.scope, skip, c, after, buffers,
-        shift_region(StructuredRegion::Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0), d).run(old, values, buffers));
+        loop_answer(full, values, outputs, exhausted, passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs),
+            params0, count0, exit0, later0, loop_amount(full, values, bnd), words_of(values, inputs), buffers)));
     let bound_le_next = fits.left;
     let rob = fits.right.left;
     let bnd_fit = fits.right.right.left;
     let in_fit = fits.right.right.right.left;
-    let body_sh = fits.right.right.right.right.left;
-    let dist_cp = fits.right.right.right.right.right.left;
-    let dist_out = fits.right.right.right.right.right.right.left;
-    let sk_p = fits.right.right.right.right.right.right.right.left;
-    let sk_o = fits.right.right.right.right.right.right.right.right.left;
-    let sub_lat = fits.right.right.right.right.right.right.right.right.right.left;
-    let inner_ok = fits.right.right.right.right.right.right.right.right.right.right.left;
-    let body_fits = fits.right.right.right.right.right.right.right.right.right.right.right.left;
-    let pass_check = fits.right.right.right.right.right.right.right.right.right.right.right.right.left;
-    let rest_out = fits.right.right.right.right.right.right.right.right.right.right.right.right.right;
+    let dist_cp = fits.right.right.right.right.left;
+    let dist_out = fits.right.right.right.right.right.left;
+    let sk_p = fits.right.right.right.right.right.right.left;
+    let sk_o = fits.right.right.right.right.right.right.right.left;
+    let sub_lat = fits.right.right.right.right.right.right.right.right.left;
+    let inner_ok = fits.right.right.right.right.right.right.right.right.right.left;
+    let body_fits = fits.right.right.right.right.right.right.right.right.right.right.left;
+    let pass_check = fits.right.right.right.right.right.right.right.right.right.right.right.left;
+    let rest_out = fits.right.right.right.right.right.right.right.right.right.right.right.right;
     let ex_not_out = rest_out.right.right.left;
     let kn_out = rest_out.right.right.right.left;
     let hb_out = rest_out.right.right.right.right.left;
@@ -3382,12 +3589,12 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
             translate_region(inner, body, pass_bound, pass_reads, at, lents, e) = o →
             (match o {
                 None => None,
-                Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
+                Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
             }) = Some(made) → goal {
         None => λ _ never => absurd(never),
         Some(pass) => λ e_pass some => {
-            let is = made_after_guard(loop_bound_fits(s, bnd, inputs, outputs),
-                Made(bounded_loop(s, inputs, bnd, params, count0 + e, pass.body, exit0 + e, later, outputs, exhausted, next), pass.next, out_scope), made, some);
+            let is = made_after_guard(loop_allowed(full, s, bnd, inputs, outputs),
+                Made(bounded_loop(full, s, inputs, bnd, params, count0 + e, pass.body, exit0 + e, later, outputs, exhausted, next), pass.next, out_scope), made, some);
             let pc = pass_check(pass, e_pass);
             let cnt_quiet = pc.left;
             let exit_ok = pc.right.left;
@@ -3398,17 +3605,16 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
             let plain = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bnd)], pass_scope.typed_all(params) ++ [word_id(count0 + e)],
                 seq_bodies(pass.body, pass_tail(count0 + e, exit0 + e, pass_scope.typed_all(later), next)), out_scope.typed_all(outputs) ++ [word_id(next + 9)]);
             let after_b = Leaf([Compute(Const(64, next + 10, 1)), Compute(Equal(64, exhausted, next + 9, next + 10))]);
-            let ran_bl: (bounded_loop(s, inputs, bnd, params, count0 + e, pass.body, exit0 + e, later, outputs, exhausted, next).run(blocks, calls, fuel, c) = Done(after)) =
+            let ran_bl: (bounded_loop(full, s, inputs, bnd, params, count0 + e, pass.body, exit0 + e, later, outputs, exhausted, next).run(blocks, calls, fuel, c) = Done(after)) =
                 j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran);
 
-            let decision = loop_choice(blocks, calls, fuel, lo, bound, count, views, s, inputs, outputs, next, bnd, plain, after_b, c, after,
-                skip, values, buffers, scope_ok, bound_le_next, bnd_fit.right.left, rob,
-                agree(bnd, bnd_fit.left, bnd_fit.right.left, bnd_fit.right.right.left, refl, bnd_fit.right.right.right, 64), agree, held, known, ran_bl);
+            let decision = loop_setup(full, blocks, calls, fuel, lo, bound, count, views, s, inputs, outputs, next, bnd, exhausted,
+                plain, after_b, c, after, skip, values, buffers, scope_ok, bound_le_next, agree, held, known, rob, bnd_fit, ran_bl);
             let start = Config(decision.witness, c.memory, c.io);
             let start_ag = decision.proof.left;
             let start_hh = decision.proof.right.left;
-            let v = values(64, bnd).toNat();
-            let old_loop = λ (n: Nat) => function_ir_state::loop_run(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0,
+            let v = loop_amount(full, values, bnd);
+            let old_loop = λ (n: Nat) => passes_run(full, λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0, later0,
                 n, words_of(values, inputs), buffers);
             let finish = λ (n: Nat) (n_eq: n = v) (mid: Config) (end: Ended) (l: Locals)
                 (bind: bind_values(out_scope.typed_all(outputs) ++ [word_id(next + 9)], end.state, start.locals) = Some(l))
@@ -3417,18 +3623,20 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
                 let done_out = loop_exit_binds(blocks, calls, fuel, lo, bound, count, views, wr, s, inputs, params, later, outputs, exhausted, next, skip,
                     bound_le_next, dist_out, sk_o, ex_not_out, kn_out, hb_out, hl_out, out_scope_ok, start, mid, after, values, buffers, start_ag, start_hh, known,
                     end, l, bind, lands, post, old_loop(n), done);
+                let finished = loop_answer_done(full, lo, bound, count, views, wr, s, inputs, params, later, outputs, next, bnd, exhausted, skip,
+                    start, after, values, buffers, old_loop(n), bound_le_next, known, kn_out, done_out, rob);
                 j(is, λ m _ => RegionDone(lo, bound, count, views, wr, s, m.scope, skip, c, after, buffers,
-                        State(Valuation::set(Valuation::bind(values, outputs, old_loop(v).end.state), exhausted, bit_value(old_loop(v).end.exhausted)), old_loop(v).buffers)),
+                        loop_answer(full, values, outputs, exhausted, old_loop(v))),
                     j(cong_fn<Nat, LoopState>(old_loop, n_eq), λ oe _ => RegionDone(lo, bound, count, views, wr, s, out_scope, skip, c, after, buffers,
-                            State(Valuation::set(Valuation::bind(values, outputs, oe.end.state), exhausted, bit_value(oe.end.exhausted)), oe.buffers)), done_out))
+                            loop_answer(full, values, outputs, exhausted, oe)), finished))
             };
-            match decision.proof.right.right {
+            match decision.proof.right.right.right {
                 Inr(zero) => {
                     let zero_path = zero.right.right.right;
                     let mid = zero_path.witness;
                     let seq = copies(s, inputs, outputs, next) ++ [Compute(Const(64, next + 9, 1))];
                     let copied = copy_list(blocks, s, out_scope, next, start.locals, c.memory, c.io, mid, inputs, outputs, start.locals, start.locals, sk_o,
-                        zero.right.left, above_outputs(bound, next, bound_le_next, outputs, rest_out.left.right), λ _ _ => ⟨refl, refl⟩, ⟨refl, λ _ _ => refl⟩,
+                        zero.right.left, above_outputs(bound, next, bound_le_next, outputs, rest_out.left), λ _ _ => ⟨refl, refl⟩, ⟨refl, λ _ _ => refl⟩,
                         zero.right.right.left, Ran::of_done<Config>(run_instrs(blocks, seq, start), c.io, mid, zero_path.proof.left));
                     let vals = copied.values;
                     let end = Ended(vals ++ [x86_64_call_contract::Word(1)], c.memory, c.io);
@@ -3442,8 +3650,7 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
                 },
                 Inl(positive) => {
                     let v_pos = positive.left;
-                    let v_lt64 = BitVec::toNat_lt_pow(64, values(64, bnd));
-                    let bnd_val = sym(BitVec::ofNat_toNat(64, values(64, bnd)));
+                    let v_lt64 = loop_amount_bound(full, values, bnd);
                     let sp_top = positive.right;
                     let mid_lp = sp_top.witness;
                     let lr = loop_ran(blocks, calls, fuel, s.typed_all(inputs) ++ [word_id(bnd)], pass_scope.typed_all(params) ++ [word_id(count0 + e)],
@@ -3451,7 +3658,7 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
                         start, mid_lp, sp_top.proof.left);
                     let rd_sp = read_values_append(s.typed_all(inputs), [word_id(bnd)], start.locals, lr.state, lr.read);
                     let vals0 = rd_sp.witness;
-                    let bnd_word_eq: (start.locals.word(bnd) = BitVec::ofNat(v)) = trans(start_ag(bnd, bnd_fit.left, bnd_fit.right.left, bnd_fit.right.right.left, refl, bnd_fit.right.right.right, 64), bnd_val);
+                    let bnd_word_eq = decision.proof.right.right.left;
                     let vbnd_is: (rd_sp.proof.witness = [x86_64_call_contract::Word(BitVec::ofNat(v))]) =
                         trans(sym(Option::some_inj([x86_64_call_contract::Word(start.locals.word(bnd))], rd_sp.proof.witness, rd_sp.proof.proof.right.left)),
                             cong_fn<BitVec(64), List<Value>>(λ x => [x86_64_call_contract::Word(x)], bnd_word_eq));
@@ -3460,11 +3667,12 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
                     let cs0: CarriedState(count, views, carried, vals0, words_of(values, inputs)) = λ car cm =>
                         carried_enters_home(count, views, s.homes, inputs, start, values, buffers, start_hh, s.refs, λ h hm => ⟨scope_ok.right(h, hm).left, scope_ok.right(h, hm).right.right⟩,
                             car, vals0, rd_sp.proof.proof.left, carried_sound_at(carried, s.homes, inputs, params, later, csound, car, cm).left);
-                    let step_ih: PassStep(blocks, calls, old, count, views, wr, s, inner, inputs, params0, later0, count0, exit0, e, next, body, pass.body) =
+                    let step_ih: PassStep(full, blocks, calls, old, count, views, wr, s, inner, inputs, params0, later0, count0, exit0, e, next, body, pass.body) =
                         λ pf r r_lt r_pos pvals pwords pm pbufs pio psa pcs pvh pl0 pl_bound pafter p_ran pturn pturn_eq pmore pmore_rd => {
-                            let ent = loop_pass_entry(count, views, s, inner, inputs, params0, later0, count0, e, pass_bound, pass_skip,
+                            let ent = loop_pass_entry(full, count, views, s, inner, inputs, params0, later0, count0, e, pass_bound, pass_skip,
+                                counter_hidden(full, count0 + e, region_skip(body, e, pass_reads)),
                                 refl, dist_cp, sk_p, sub_lat, inner_ok, r, pvals, pwords, pm, pbufs, pio, psa, pcs, pvh, pl0, pl_bound);
-                            let small_v = pass_valuation(params0, count0, r, pwords);
+                            let small_v = pass_start(full, params0, count0, r, pwords);
                             let big_v = pass_big_val(e, pl0, small_v);
                             let tail_b = pass_tail(count0 + e, exit0 + e, pass_scope.typed_all(later), next);
                             let seq_eq = seq_bodies_branch_eq(pass.body, exit0 + e, Seq(Leaf([Compute(Const(64, next + 3, 0))]), Leave(pass_scope.typed_all(later) ++ [word_id(next + 3)])),
@@ -3477,7 +3685,7 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
                             let pb_after = sp_pass.witness;
                             let body_done = body_ih(e, e, pass_bound, pf, inner, inner_ok, pass_bound, pass_skip, pass_reads, pass, e_pass, body_fits,
                                 Config(pl0, pm, pio), pb_after, sp_pass.proof.left, big_v, pbufs, ent.right.left, ent.right.right.left, trivial);
-                            let sh_ran = shift_run(old, e, body, body_sh, big_v, small_v, ent.left, pbufs);
+                            let sh_ran = shift_run(old, e, body, big_v, small_v, ent.left, pbufs);
                             let old_after = body.run(old, small_v, pbufs);
                             let cnt_val: (pb_after.locals.words(64, count0 + e) = BitVec::ofNat(r)) =
                                 trans(body_keeps_word(blocks, calls, count0 + e, pass.body, pf, Config(pl0, pm, pio), pb_after, cnt_quiet, sp_pass.proof.left, 64), ent.right.right.right);
@@ -3522,7 +3730,7 @@ theorem loop_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, vi
                     let lr_state_eq: (lr.state = vals0 ++ [x86_64_call_contract::Word(BitVec::ofNat(v_pred + 1))]) =
                         trans(rd_sp.proof.proof.right.right, cong_fn<List<Value>, List<Value>>(λ xs => vals0 ++ xs,
                             trans(vbnd_is, cong_fn<Nat, List<Value>>(λ n => [x86_64_call_contract::Word(BitVec::ofNat(n))], sym(v_succ)))));
-                    let loop_done = loop_passes_agree(blocks, calls, old, count, views, wr, s, inner, inputs, params0, later0, count0, exit0, e, next, body, pass.body,
+                    let loop_done = loop_passes_agree(full, blocks, calls, old, count, views, wr, s, inner, inputs, params0, later0, count0, exit0, e, next, body, pass.body,
                         step_ih, v_pred, fuel, omega(v_lt64, v_succ), vals0, words_of(values, inputs), c.memory, buffers, c.io, sa0, cs0, held.right, lr.end,
                         j(lr_state_eq, λ st _ => bytes_level::loop_run(λ (n: Nat) (p: Config) => seq_bodies(pass.body, pass_tail(count0 + e, exit0 + e, pass_scope.typed_all(later), next)).run(blocks, calls, n, p),
                             pass_scope.typed_all(params) ++ [word_id(count0 + e)],
@@ -3718,11 +3926,27 @@ theorem region_owes(blocks: Blocks, calls: Calls(), old: Writers(), count: Nat, 
             })(refl, translated)
         },
         Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) =>
-            λ d lo bound fuel s scope_ok next skip reads made translated fits c after ran values buffers agree held known =>
-            loop_owes(blocks, calls, old, count, views, at, lents, tables, inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0,
-                region_owes(blocks, calls, old, count, views, at, lents, tables, disj, answers, body),
-                d, lo, bound, fuel, s, scope_ok, next, skip, reads, made, translated, fits, c, after, ran, values, buffers, agree, held, known),
-        Until(_, _, _, _, _, _) => λ d lo bound fuel s scope_ok next skip reads made translated fits => false_elim(fits),
+            λ d lo bound fuel s scope_ok next skip reads made translated fits c after ran values buffers agree held known => {
+                let done = loop_owes(blocks, calls, old, count, views, at, lents, tables,
+                    False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d,
+                    region_owes(blocks, calls, old, count, views, at, lents, tables, disj, answers, body),
+                    lo, bound, fuel, scope_ok, next, skip, reads, made, translated, fits, c, after, ran, values, buffers, agree, held, known);
+                let same = passes_counted(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, count0, exit0,
+                    later0, values(64, bound0 + d).toNat(), words_of(values, shift_ids(inputs0, d)), buffers);
+                j(same, λ end _ => RegionDone(lo, bound, count, views, wr, s, made.scope, skip, c, after, buffers,
+                    loop_answer(False, values, shift_ids(outputs0, d), exhausted0 + d, end)), done)
+            },
+        Until(inputs0, params0, body, exit0, later0, outputs0) =>
+            λ d lo bound fuel s scope_ok next skip reads made translated fits c after ran values buffers agree held known => {
+                let done = loop_owes(blocks, calls, old, count, views, at, lents, tables,
+                    True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                    region_owes(blocks, calls, old, count, views, at, lents, tables, disj, answers, body),
+                    lo, bound, fuel, scope_ok, next, skip, reads, made, translated, fits, c, after, ran, values, buffers, agree, held, known);
+                let same = passes_until(λ (pv: Valuation()) (bs: Buffers()) => body.run(old, pv, bs), params0, until_count(params0, body, exit0, later0), exit0,
+                    later0, until_passes(), words_of(values, shift_ids(inputs0, d)), buffers);
+                j(same, λ end _ => RegionDone(lo, bound, count, views, wr, s, made.scope, skip, c, after, buffers,
+                    loop_answer(True, values, shift_ids(outputs0, d), next + 1, end)), done)
+            },
     }
 }
 

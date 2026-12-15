@@ -7,7 +7,7 @@
 // program by `refl` (`translated_runs_as_checked`).
 //
 // Mirrors all five forms proved in `bytes_level_from_function_ir_sound`:
-// bounded loops (`loop_bound_fits`), guarded byte loads, wide 1/2/4/8B
+// counted and full-range loops (`iteration_guard`), guarded byte loads, wide 1/2/4/8B
 // loads and stores, lends over disjoint sub-views, and multi-word `also`
 // results.
 import bytes_level;
@@ -882,7 +882,7 @@ theorem check_leaf_sound(lo, bound: Nat, s: Scope, skip, reads: List<Nat>, writt
 }
 
 // ---------------------------------------------------------------------------
-// Scopes, lends, and bounded loops
+// Scopes, lends, and loops
 
 fn homes_fit(bound: Nat, homes: List<Lent>, refs: List<Nat>) → Bool {
     match homes {
@@ -1048,6 +1048,85 @@ theorem known_below_falsity(hi, c: Nat, ks: List<Known>, kb: KnownBelow(hi, ks))
         known_below_mono(hi, max_nat(hi, c + 1), ks, le_max_l(hi, c + 1), kb))
 }
 
+// Only the counted Loop exposes the exhaustion bit as an output.
+fn loop_outputs_below(full: Bool, bound, exhausted: Nat, outputs: List<Nat>) → Bool {
+    all_below(bound, match full { True => outputs, False => Cons(exhausted, outputs) })
+}
+
+theorem loop_outputs_below_sound(full: Bool, bound, exhausted: Nat, outputs: List<Nat>):
+    loop_outputs_below(full, bound, exhausted, outputs) = True → AllBelow(bound, outputs) {
+    match full {
+        True => all_below_sound(bound, outputs),
+        False => λ ok => all_below_sound(bound, Cons(exhausted, outputs), ok).right,
+    }
+}
+
+fn iteration_guard(full: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, next, exhausted: Nat) → Bool {
+    match full { True => bnd.same(next) && exhausted.same(next + 1), False => loop_bound_fits(s, bnd, inputs, outputs) }
+}
+
+theorem iteration_guard_sound(full: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, next, exhausted: Nat):
+    iteration_guard(full, s, bnd, inputs, outputs, next, exhausted) = True → LoopSource(full, s, bnd, inputs, outputs, next, exhausted) {
+    match full {
+        True => λ ok => {
+            let pair = Bool::and_true_parts(bnd.same(next), exhausted.same(next + 1), ok);
+            ⟨bnd.same_sound(next, pair.left), exhausted.same_sound(next + 1, pair.right)⟩
+        },
+        False => loop_bound_fits_sound(s, bnd, inputs, outputs),
+    }
+}
+
+fn iteration_word(full: Bool, bnd, lo, bound: Nat, refs, skip: List<Nat>) → Bool {
+    full || word_used_fits(bnd, lo, bound, refs, skip)
+}
+
+theorem iteration_word_sound(full: Bool, bnd, lo, bound: Nat, refs, skip: List<Nat>):
+    iteration_word(full, bnd, lo, bound, refs, skip) = True → BoundWord(full, bnd, lo, bound, refs, skip) {
+    match full { True => λ _ => trivial, False => word_used_fits_sound(bnd, lo, bound, refs, skip) }
+}
+
+fn check_iteration(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted, next, lo, bound: Nat,
+    skip, reads: List<Nat>, hi: Nat, descend: Nat → Nat → Scope → List<Nat> → List<Nat> → Checked) → Checked {
+    let e = next + loop_ids();
+    let params = shift_ids(params0, e);
+    let later = shift_ids(later0, e);
+    let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
+    let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+    let pass_skip = pass_skipped(full, count0 + e, region_skip(body, e, pass_reads));
+    let carried = loop_carried(s.homes, inputs, params, later);
+    let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
+    let out_scope = s.after_loop(inputs, params, later, outputs);
+    match descend(e, pass_bound, inner, pass_skip, pass_reads) {
+        Checked(ok_b, m_b, _) => {
+            let ok = bound.leb(next) &&
+                (iteration_guard(full, s, bnd, inputs, outputs, next, exhausted) &&
+                 (iteration_word(full, bnd, lo, bound, s.refs, skip) &&
+                  (inputs_fit(lo, bound, s, skip, inputs) &&
+                   (distinct(Cons(count0, params0)) &&
+                    (distinct(outputs) &&
+                     (same_kinds(s, inner.refs, inputs, params) &&
+                      (same_kinds(s, out_scope.refs, inputs, outputs) &&
+                       (subset(ref_ids_of(s, inputs, later), inner.refs) &&
+                        (homes_fit(pass_bound, inner.homes, inner.refs) &&
+                         (ok_b &&
+                          ((match m_b { None => True, Some(pass) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass) }) &&
+                           (loop_outputs_below(full, bound, exhausted, outputs) &&
+                            (absent(exhausted, out_scope.refs) &&
+                             (absent(exhausted, outputs) &&
+                              (all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs)) &&
+                               (all_absent(outputs, homes_bases(s.homes)) &&
+                                (all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) &&
+                                 homes_fit(bound, out_scope.homes, out_scope.refs))))))))))))))))));
+            let tr: Option<Made> = match m_b {
+                None => None,
+                Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
+            };
+            Checked(ok, tr, hi)
+        },
+    }
+}
+
 fn check_region(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: StructuredRegion) →
     (d, lo, bound: Nat) → (s: Scope) → (next: Nat) → (skip, reads: List<Nat>) → (hi: Nat) → Checked {
     match region {
@@ -1122,52 +1201,68 @@ fn check_region(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: Str
             };
             Checked(ok, tr, hi)
         },
-        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi => {
-            let inputs = shift_ids(inputs0, d);
-            let bnd = bound0 + d;
-            let outputs = shift_ids(outputs0, d);
-            let exhausted = exhausted0 + d;
-            let e = next + loop_ids();
-            let params = shift_ids(params0, e);
-            let later = shift_ids(later0, e);
-            let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-            let pass_skip = region_skip(body, e, pass_reads);
-            let carried = loop_carried(s.homes, inputs, params, later);
-            let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
-            let out_scope = s.after_loop(inputs, params, later, outputs);
-            match check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0) {
-                Checked(ok_b, m_b, _) => {
-                    let ok = bound.leb(next) &&
-                        (loop_bound_fits(s, bnd, inputs, outputs) &&
-                         (word_used_fits(bnd, lo, bound, s.refs, skip) &&
-                          (inputs_fit(lo, bound, s, skip, inputs) &&
-                           (shiftable(body) &&
-                            (distinct(Cons(count0, params0)) &&
-                             (distinct(outputs) &&
-                              (same_kinds(s, inner.refs, inputs, params) &&
-                               (same_kinds(s, out_scope.refs, inputs, outputs) &&
-                                (subset(ref_ids_of(s, inputs, later), inner.refs) &&
-                                 (homes_fit(pass_bound, inner.homes, inner.refs) &&
-                                  (ok_b &&
-                                   ((match m_b { None => True, Some(pass) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass) }) &&
-                                    (all_below(bound, Cons(exhausted, outputs)) &&
-                                     (absent(exhausted, out_scope.refs) &&
-                                      (absent(exhausted, outputs) &&
-                                       (all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs)) &&
-                                        (all_absent(outputs, homes_bases(s.homes)) &&
-                                         (all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) &&
-                                          homes_fit(bound, out_scope.homes, out_scope.refs)))))))))))))))))));
-                    let tr: Option<Made> = match m_b {
-                        None => None,
-                        Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
-                    };
-                    Checked(ok, tr, hi)
-                },
-            }
-        },
-        Until(_, _, _, _, _, _) => λ _ _ _ _ _ _ _ hi => Checked(False, None, hi),
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi =>
+            check_iteration(False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d,
+                next, lo, bound, skip, reads, hi, λ e top inner hidden uses => check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)),
+        Until(inputs0, params0, body, exit0, later0, outputs0) => λ d lo bound s next skip reads hi =>
+            check_iteration(True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                next, lo, bound, skip, reads, hi, λ e top inner hidden uses => check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)),
     }
+}
+
+theorem check_iteration_made(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted, next, lo, bound: Nat,
+    skip, reads: List<Nat>, hi: Nat, at: Nat, lents: List<Nat>, tables: List<List<Bool>>,
+    ih: (e, top: Nat) → (inner: Scope) → (hidden, uses: List<Nat>) →
+        check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0).made = translate_region(inner, body, top, uses, at, lents, e)):
+    check_iteration(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, lo, bound, skip, reads, hi,
+        λ e top inner hidden uses => check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)).made =
+    translate_loop(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, reads,
+        λ inner bound uses e => translate_region(inner, body, bound, uses, at, lents, e)) {
+    let e = next + loop_ids();
+    let params = shift_ids(params0, e);
+    let later = shift_ids(later0, e);
+    let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
+    let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+    let pass_skip = pass_skipped(full, count0 + e, region_skip(body, e, pass_reads));
+    let carried = loop_carried(s.homes, inputs, params, later);
+    let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
+    let out_scope = s.after_loop(inputs, params, later, outputs);
+    let r_b = check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
+    let eq_b = ih(e, pass_bound, inner, pass_skip, pass_reads);
+    (match r_b as λ r =>
+            r.made = translate_region(inner, body, pass_bound, pass_reads, at, lents, e) →
+            (match r as λ _ => Checked {
+                Checked(ok_b, m_b, _) => Checked(bound.leb(next) &&
+                    (iteration_guard(full, s, bnd, inputs, outputs, next, exhausted) &&
+                     (iteration_word(full, bnd, lo, bound, s.refs, skip) &&
+                      (inputs_fit(lo, bound, s, skip, inputs) &&
+                       (distinct(Cons(count0, params0)) &&
+                        (distinct(outputs) &&
+                         (same_kinds(s, inner.refs, inputs, params) &&
+                          (same_kinds(s, out_scope.refs, inputs, outputs) &&
+                           (subset(ref_ids_of(s, inputs, later), inner.refs) &&
+                            (homes_fit(pass_bound, inner.homes, inner.refs) &&
+                             (ok_b &&
+                              ((match m_b { None => True, Some(pass) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass) }) &&
+                               (loop_outputs_below(full, bound, exhausted, outputs) &&
+                                (absent(exhausted, out_scope.refs) &&
+                                 (absent(exhausted, outputs) &&
+                                  (all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs)) &&
+                                   (all_absent(outputs, homes_bases(s.homes)) &&
+                                    (all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) &&
+                                     homes_fit(bound, out_scope.homes, out_scope.refs)))))))))))))))))),
+                    match m_b { None => None, Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }, hi),
+            }).made =
+            (match translate_region(inner, body, pass_bound, pass_reads, at, lents, e) {
+                None => None,
+                Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
+            }) {
+        Checked(_, _, _) => λ eq => cong_fn<Option<Made>, Option<Made>>(λ o => match o {
+            None => None,
+            Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
+        }, eq),
+    })(eq_b)
 }
 
 theorem check_region_made(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: StructuredRegion):
@@ -1271,59 +1366,65 @@ theorem check_region_made(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, r
         },
         Call(_, _, _, _) => λ _ _ _ _ _ _ _ _ => refl,
         Lend(_, _, _, _) => λ _ _ _ _ _ _ _ _ => refl,
-        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi => {
-            let inputs = shift_ids(inputs0, d);
-            let bnd = bound0 + d;
-            let outputs = shift_ids(outputs0, d);
-            let exhausted = exhausted0 + d;
-            let e = next + loop_ids();
-            let params = shift_ids(params0, e);
-            let later = shift_ids(later0, e);
-            let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-            let pass_skip = region_skip(body, e, pass_reads);
-            let carried = loop_carried(s.homes, inputs, params, later);
-            let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
-            let out_scope = s.after_loop(inputs, params, later, outputs);
-            let r_b = check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
-            let eq_b = check_region_made(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
-            (match r_b as λ r =>
-                    r.made = translate_region(inner, body, pass_bound, pass_reads, at, lents, e) →
-                    (match r as λ _ => Checked {
-                        Checked(ok_b, m_b, _) => Checked(bound.leb(next) &&
-                            (loop_bound_fits(s, bnd, inputs, outputs) &&
-                             (word_used_fits(bnd, lo, bound, s.refs, skip) &&
-                              (inputs_fit(lo, bound, s, skip, inputs) &&
-                               (shiftable(body) &&
-                                (distinct(Cons(count0, params0)) &&
-                                 (distinct(outputs) &&
-                                  (same_kinds(s, inner.refs, inputs, params) &&
-                                   (same_kinds(s, out_scope.refs, inputs, outputs) &&
-                                    (subset(ref_ids_of(s, inputs, later), inner.refs) &&
-                                     (homes_fit(pass_bound, inner.homes, inner.refs) &&
-                                      (ok_b &&
-                                       ((match m_b { None => True, Some(pass) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass) }) &&
-                                        (all_below(bound, Cons(exhausted, outputs)) &&
-                                         (absent(exhausted, out_scope.refs) &&
-                                          (absent(exhausted, outputs) &&
-                                           (all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs)) &&
-                                            (all_absent(outputs, homes_bases(s.homes)) &&
-                                             (all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) &&
-                                              homes_fit(bound, out_scope.homes, out_scope.refs))))))))))))))))))),
-                            match m_b { None => None, Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }, hi),
-                    }).made =
-                    (match translate_region(inner, body, pass_bound, pass_reads, at, lents, e) {
-                        None => None,
-                        Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
-                    }) {
-                Checked(_, _, _) => λ eq => cong_fn<Option<Made>, Option<Made>>(λ o => match o {
-                    None => None,
-                    Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
-                }, eq),
-            })(eq_b)
-        },
-        Until(_, _, _, _, _, _) => λ _ _ _ _ _ _ _ _ => refl,
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi =>
+            check_iteration_made(False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d,
+                next, lo, bound, skip, reads, hi, at, lents, tables,
+                λ e top inner hidden uses => check_region_made(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)),
+        Until(inputs0, params0, body, exit0, later0, outputs0) => λ d lo bound s next skip reads hi =>
+            check_iteration_made(True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                next, lo, bound, skip, reads, hi, at, lents, tables,
+                λ e top inner hidden uses => check_region_made(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)),
     }
+}
+
+theorem check_iteration_hi(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted, next, lo, bound: Nat,
+    skip, reads: List<Nat>, hi: Nat, at: Nat, lents: List<Nat>, tables: List<List<Bool>>,
+    kb: KnownBelow(hi, s.known), m: Made, eq: check_iteration(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, lo, bound, skip, reads, hi,
+        λ e top inner hidden uses => check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)).made = Some(m)):
+    KnownBelow(check_iteration(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, lo, bound, skip, reads, hi,
+        λ e top inner hidden uses => check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)).hi, m.scope.known) {
+    let e = next + loop_ids();
+    let params = shift_ids(params0, e);
+    let later = shift_ids(later0, e);
+    let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
+    let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+    let pass_skip = pass_skipped(full, count0 + e, region_skip(body, e, pass_reads));
+    let carried = loop_carried(s.homes, inputs, params, later);
+    let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
+    let out_scope = s.after_loop(inputs, params, later, outputs);
+    let r_b = check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
+    let fl = λ (ok_b: Bool) (m_b: Option<Made>) (_: Nat) => Checked(bound.leb(next) &&
+        (iteration_guard(full, s, bnd, inputs, outputs, next, exhausted) &&
+         (iteration_word(full, bnd, lo, bound, s.refs, skip) &&
+          (inputs_fit(lo, bound, s, skip, inputs) &&
+           (distinct(Cons(count0, params0)) &&
+            (distinct(outputs) &&
+             (same_kinds(s, inner.refs, inputs, params) &&
+              (same_kinds(s, out_scope.refs, inputs, outputs) &&
+               (subset(ref_ids_of(s, inputs, later), inner.refs) &&
+                (homes_fit(pass_bound, inner.homes, inner.refs) &&
+                 (ok_b &&
+                  ((match m_b { None => True, Some(pass) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass) }) &&
+                   (loop_outputs_below(full, bound, exhausted, outputs) &&
+                    (absent(exhausted, out_scope.refs) &&
+                     (absent(exhausted, outputs) &&
+                      (all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs)) &&
+                       (all_absent(outputs, homes_bases(s.homes)) &&
+                        (all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) &&
+                         homes_fit(bound, out_scope.homes, out_scope.refs)))))))))))))))))),
+        match m_b { None => None, Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }, hi);
+    let mc = match_checked<Checked>(r_b, fl);
+    let eq_fl: (fl(r_b.ok, r_b.made, r_b.hi).made = Some(m)) = trans(sym(cong_fn<Checked, Option<Made>>(λ c => c.made, mc)), eq);
+    let got: KnownBelow(hi, m.scope.known) = (match r_b.made as λ o_b =>
+            (match o_b { None => None, Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }) = Some(m) →
+            KnownBelow(hi, m.scope.known) {
+        None => λ never => absurd(never),
+        Some(pass) => λ e_m => j(made_after_guard(loop_allowed(full, s, bnd, inputs, outputs),
+        Made(bounded_loop(full, s, inputs, bnd, params, count0 + e, pass.body, exit0 + e, later, outputs, exhausted, next), pass.next, out_scope), m, e_m),
+            λ mm _ => KnownBelow(hi, mm.scope.known), kb),
+    })(eq_fl);
+    j(sym(cong_fn<Checked, Nat>(λ c => c.hi, mc)), λ h_v _ => KnownBelow(h_v, m.scope.known), got)
 }
 
 theorem check_region_hi(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: StructuredRegion):
@@ -1461,56 +1562,104 @@ theorem check_region_hi(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, reg
                     λ mm _ => KnownBelow(hi, mm.scope.known), kb),
             })(eq)
         },
-        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi kb m eq => {
-            let inputs = shift_ids(inputs0, d);
-            let bnd = bound0 + d;
-            let outputs = shift_ids(outputs0, d);
-            let exhausted = exhausted0 + d;
-            let e = next + loop_ids();
-            let params = shift_ids(params0, e);
-            let later = shift_ids(later0, e);
-            let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-            let pass_skip = region_skip(body, e, pass_reads);
-            let carried = loop_carried(s.homes, inputs, params, later);
-            let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
-            let out_scope = s.after_loop(inputs, params, later, outputs);
-            let r_b = check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
-            let fl = λ (ok_b: Bool) (m_b: Option<Made>) (_: Nat) => Checked(bound.leb(next) &&
-                (loop_bound_fits(s, bnd, inputs, outputs) &&
-                 (word_used_fits(bnd, lo, bound, s.refs, skip) &&
-                  (inputs_fit(lo, bound, s, skip, inputs) &&
-                   (shiftable(body) &&
-                    (distinct(Cons(count0, params0)) &&
-                     (distinct(outputs) &&
-                      (same_kinds(s, inner.refs, inputs, params) &&
-                       (same_kinds(s, out_scope.refs, inputs, outputs) &&
-                        (subset(ref_ids_of(s, inputs, later), inner.refs) &&
-                         (homes_fit(pass_bound, inner.homes, inner.refs) &&
-                          (ok_b &&
-                           ((match m_b { None => True, Some(pass) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass) }) &&
-                            (all_below(bound, Cons(exhausted, outputs)) &&
-                             (absent(exhausted, out_scope.refs) &&
-                              (absent(exhausted, outputs) &&
-                               (all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs)) &&
-                                (all_absent(outputs, homes_bases(s.homes)) &&
-                                 (all_absent(Cons(exhausted, outputs), homes_lengths(s.homes)) &&
-                                  homes_fit(bound, out_scope.homes, out_scope.refs))))))))))))))))))),
-                match m_b { None => None, Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }, hi);
-            let mc = match_checked<Checked>(r_b, fl);
-            let eq_fl: (fl(r_b.ok, r_b.made, r_b.hi).made = Some(m)) = trans(sym(cong_fn<Checked, Option<Made>>(λ c => c.made, mc)), eq);
-            let got: KnownBelow(hi, m.scope.known) = (match r_b.made as λ o_b =>
-                    (match o_b { None => None, Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }) = Some(m) →
-                    KnownBelow(hi, m.scope.known) {
-                None => λ never => absurd(never),
-                Some(pass) => λ e_m => j(made_after_guard(loop_bound_fits(s, bnd, inputs, outputs),
-                Made(bounded_loop(s, inputs, bnd, params, count0 + e, pass.body, exit0 + e, later, outputs, exhausted, next), pass.next, out_scope), m, e_m),
-                    λ mm _ => KnownBelow(hi, mm.scope.known), kb),
-            })(eq_fl);
-            j(sym(cong_fn<Checked, Nat>(λ c => c.hi, mc)), λ h_v _ => KnownBelow(h_v, m.scope.known), got)
-        },
-        Until(_, _, _, _, _, _) => λ _ _ _ _ _ _ _ _ _ _ never => absurd(never),
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi kb m eq =>
+            check_iteration_hi(False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d,
+                next, lo, bound, skip, reads, hi, at, lents, tables, kb, m, eq),
+        Until(inputs0, params0, body, exit0, later0, outputs0) => λ d lo bound s next skip reads hi kb m eq =>
+            check_iteration_hi(True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                next, lo, bound, skip, reads, hi, at, lents, tables, kb, m, eq),
     }
+}
+
+theorem check_iteration_sound(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted, next, lo, bound: Nat,
+    skip, reads: List<Nat>, hi: Nat, at: Nat, lents: List<Nat>, tables: List<List<Bool>>,
+    ih: (e, top: Nat) → (inner: Scope) → (hidden, uses: List<Nat>) → KnownBelow(0, inner.known) →
+        check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0).ok = True →
+        RegionFits(at, lents, tables, body, e, e, top, inner, top, hidden, uses),
+    kb: KnownBelow(hi, s.known), h: check_iteration(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, lo, bound, skip, reads, hi,
+        λ e top inner hidden uses => check_region(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0)).ok = True):
+    IterationFits(full, s, inputs, bnd, params0, count0, body, exit0, later0, outputs, exhausted, next, at, lo, bound, lents, skip, reads,
+        λ e top inner hidden uses => RegionFits(at, lents, tables, body, e, e, top, inner, top, hidden, uses)) {
+    let e = next + loop_ids();
+    let params = shift_ids(params0, e);
+    let later = shift_ids(later0, e);
+    let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
+    let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+    let pass_skip = pass_skipped(full, count0 + e, region_skip(body, e, pass_reads));
+    let carried = loop_carried(s.homes, inputs, params, later);
+    let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
+    let out_scope = s.after_loop(inputs, params, later, outputs);
+    let r_body = check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
+    let eq_b = check_region_made(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
+    let chk = λ (pass: Made) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass);
+    let c1 = bound.leb(next);
+    let c2 = iteration_guard(full, s, bnd, inputs, outputs, next, exhausted);
+    let c3 = iteration_word(full, bnd, lo, bound, s.refs, skip);
+    let c4 = inputs_fit(lo, bound, s, skip, inputs);
+    let c5 = distinct(Cons(count0, params0));
+    let c6 = distinct(outputs);
+    let c7 = same_kinds(s, inner.refs, inputs, params);
+    let c8 = same_kinds(s, out_scope.refs, inputs, outputs);
+    let c9 = subset(ref_ids_of(s, inputs, later), inner.refs);
+    let c10 = homes_fit(pass_bound, inner.homes, inner.refs);
+    let c11 = r_body.ok;
+    let c12 = match r_body.made { None => True, Some(pass) => chk(pass) };
+    let c13 = loop_outputs_below(full, bound, exhausted, outputs);
+    let c14 = absent(exhausted, out_scope.refs);
+    let c15 = absent(exhausted, outputs);
+    let c16 = all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs));
+    let c17 = all_absent(outputs, homes_bases(s.homes));
+    let c18 = all_absent(Cons(exhausted, outputs), homes_lengths(s.homes));
+    let c19 = homes_fit(bound, out_scope.homes, out_scope.refs);
+    let fl = λ (ok_b: Bool) (m_b: Option<Made>) (_: Nat) => Checked(c1 && (c2 && (c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (ok_b &&
+        ((match m_b { None => True, Some(pass) => chk(pass) }) && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))))))))))))))),
+        match m_b { None => None, Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }, hi);
+    let h_flat: ((c1 && (c2 && (c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))))))))))))))) = True) =
+        j(cong_fn<Checked, Bool>(λ c => c.ok, match_checked<Checked>(r_body, fl)), λ b _ => b = True, h);
+    let p1 = Bool::and_true_parts(c1, c2 && (c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))))))))))))), h_flat);
+    let p2 = Bool::and_true_parts(c2, c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))))))))))))), p1.right);
+    let p3 = Bool::and_true_parts(c3, c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))))))))))), p2.right);
+    let p4 = Bool::and_true_parts(c4, c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))))))))))), p3.right);
+    let p5 = Bool::and_true_parts(c5, c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))))))))), p4.right);
+    let p6 = Bool::and_true_parts(c6, c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))))))))), p5.right);
+    let p7 = Bool::and_true_parts(c7, c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))))))), p6.right);
+    let p8 = Bool::and_true_parts(c8, c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))))))), p7.right);
+    let p9 = Bool::and_true_parts(c9, c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))))), p8.right);
+    let p10 = Bool::and_true_parts(c10, c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))))), p9.right);
+    let p11 = Bool::and_true_parts(c11, c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19)))))), p10.right);
+    let p12 = Bool::and_true_parts(c12, c13 && (c14 && (c15 && (c16 && (c17 && (c18 && c19))))), p11.right);
+    let p13 = Bool::and_true_parts(c13, c14 && (c15 && (c16 && (c17 && (c18 && c19)))), p12.right);
+    let p14 = Bool::and_true_parts(c14, c15 && (c16 && (c17 && (c18 && c19))), p13.right);
+    let p15 = Bool::and_true_parts(c15, c16 && (c17 && (c18 && c19)), p14.right);
+    let p16 = Bool::and_true_parts(c16, c17 && (c18 && c19), p15.right);
+    let p17 = Bool::and_true_parts(c17, c18 && c19, p16.right);
+    let p18 = Bool::and_true_parts(c18, c19, p17.right);
+    let c13_tr: ((match translate_region(inner, body, pass_bound, pass_reads, at, lents, e) { None => True, Some(pass) => chk(pass) }) = True) =
+        j(eq_b, λ o _ => (match o { None => True, Some(pass) => chk(pass) }) = True, p12.left);
+    ⟨Nat::le_of_leb(bound, next, p1.left),
+     ⟨iteration_guard_sound(full, s, bnd, inputs, outputs, next, exhausted, p2.left),
+      ⟨iteration_word_sound(full, bnd, lo, bound, s.refs, skip, p3.left),
+       ⟨inputs_fit_sound(lo, bound, s, skip, inputs, p4.left),
+        ⟨distinct_sound(Cons(count0, params0), p5.left),
+         ⟨distinct_sound(outputs, p6.left),
+          ⟨same_kinds_sound(s, inner.refs, inputs, params, p7.left),
+           ⟨same_kinds_sound(s, out_scope.refs, inputs, outputs, p8.left),
+            ⟨subset_sound(inner.refs, ref_ids_of(s, inputs, later), p9.left),
+             ⟨scope_ok_of(pass_bound, inner.homes, inner.refs, p10.left),
+              ⟨ih(e, pass_bound, inner, pass_skip, pass_reads, known_below_nil(0), p11.left),
+               ⟨then_fits<Made>(translate_region(inner, body, pass_bound, pass_reads, at, lents, e), chk,
+                   λ (pass: Made) => (body_writes(pass.body, count0 + e) = False) ∧
+                       (((e <= exit0 + e) ∧ ((exit0 + e < pass_bound) ∧ ((mem_nat(exit0 + e, pass.scope.refs) = False) ∧ (mem_nat(exit0 + e, pass_skip) = False)))) ∧
+                        (SameKinds(s, pass.scope.refs, inputs, later) ∧
+                         (SameKinds(s, inner.refs, inputs, later) ∧ InputsFit(e, pass_bound, pass.scope, pass_skip, later)))),
+                   λ pass pe => loop_pass_check_sound(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass, pe), c13_tr),
+                ⟨loop_outputs_below_sound(full, bound, exhausted, outputs, p13.left),
+                 ⟨absent_sound(exhausted, out_scope.refs, p14.left),
+                  ⟨absent_sound(exhausted, outputs, p15.left),
+                   ⟨all_known_fresh_fast_sound(hi, s.known, kb, Cons(exhausted, outputs), p16.left),
+                    ⟨p17.left,
+                     ⟨p18.left, scope_ok_of(bound, out_scope.homes, out_scope.refs, p18.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
 }
 
 theorem check_region_sound(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, region: StructuredRegion):
@@ -1646,95 +1795,14 @@ theorem check_region_sound(at: Nat, lents: List<Nat>, tables: List<List<Bool>>, 
         },
         Lend(views0, callee, arguments0, result0) => λ d lo bound s next skip reads hi kb h =>
             lend_fits_sound(lo, bound, s, skip, at, lents, tables, shift_views(views0, d), callee, shift_ids(arguments0, d), result0 + d, hi, kb, h),
-        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi kb h => {
-            let inputs = shift_ids(inputs0, d);
-            let bnd = bound0 + d;
-            let outputs = shift_ids(outputs0, d);
-            let exhausted = exhausted0 + d;
-            let e = next + loop_ids();
-            let params = shift_ids(params0, e);
-            let later = shift_ids(later0, e);
-            let pass_bound = e + pass_span(params0, count0, body, exit0, later0);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-            let pass_skip = region_skip(body, e, pass_reads);
-            let carried = loop_carried(s.homes, inputs, params, later);
-            let inner = Scope(carried_homes(carried), ref_ids_of(s, inputs, params), []);
-            let out_scope = s.after_loop(inputs, params, later, outputs);
-            let r_body = check_region(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
-            let eq_b = check_region_made(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0);
-            let chk = λ (pass: Made) => loop_pass_check(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass);
-            let c1 = bound.leb(next);
-            let c2 = loop_bound_fits(s, bnd, inputs, outputs);
-            let c3 = word_used_fits(bnd, lo, bound, s.refs, skip);
-            let c4 = inputs_fit(lo, bound, s, skip, inputs);
-            let c5 = shiftable(body);
-            let c6 = distinct(Cons(count0, params0));
-            let c7 = distinct(outputs);
-            let c8 = same_kinds(s, inner.refs, inputs, params);
-            let c9 = same_kinds(s, out_scope.refs, inputs, outputs);
-            let c10 = subset(ref_ids_of(s, inputs, later), inner.refs);
-            let c11 = homes_fit(pass_bound, inner.homes, inner.refs);
-            let c12 = r_body.ok;
-            let c13 = match r_body.made { None => True, Some(pass) => chk(pass) };
-            let c14 = all_below(bound, Cons(exhausted, outputs));
-            let c15 = absent(exhausted, out_scope.refs);
-            let c16 = absent(exhausted, outputs);
-            let c17 = all_known_fresh_fast(hi, s.known, Cons(exhausted, outputs));
-            let c18 = all_absent(outputs, homes_bases(s.homes));
-            let c19 = all_absent(Cons(exhausted, outputs), homes_lengths(s.homes));
-            let c20 = homes_fit(bound, out_scope.homes, out_scope.refs);
-            let fl = λ (ok_b: Bool) (m_b: Option<Made>) (_: Nat) => Checked(c1 && (c2 && (c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (ok_b &&
-                ((match m_b { None => True, Some(pass) => chk(pass) }) && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))))))))))))))),
-                match m_b { None => None, Some(pass) => make_loop(s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next) }, hi);
-            let h_flat: ((c1 && (c2 && (c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))))))))))))))) = True) =
-                j(cong_fn<Checked, Bool>(λ c => c.ok, match_checked<Checked>(r_body, fl)), λ b _ => b = True, h);
-            let p1 = Bool::and_true_parts(c1, c2 && (c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))))))))))))), h_flat);
-            let p2 = Bool::and_true_parts(c2, c3 && (c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))))))))))))), p1.right);
-            let p3 = Bool::and_true_parts(c3, c4 && (c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))))))))))), p2.right);
-            let p4 = Bool::and_true_parts(c4, c5 && (c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))))))))))), p3.right);
-            let p5 = Bool::and_true_parts(c5, c6 && (c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))))))))), p4.right);
-            let p6 = Bool::and_true_parts(c6, c7 && (c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))))))))), p5.right);
-            let p7 = Bool::and_true_parts(c7, c8 && (c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))))))), p6.right);
-            let p8 = Bool::and_true_parts(c8, c9 && (c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))))))), p7.right);
-            let p9 = Bool::and_true_parts(c9, c10 && (c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))))), p8.right);
-            let p10 = Bool::and_true_parts(c10, c11 && (c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))))), p9.right);
-            let p11 = Bool::and_true_parts(c11, c12 && (c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))))), p10.right);
-            let p12 = Bool::and_true_parts(c12, c13 && (c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20)))))), p11.right);
-            let p13 = Bool::and_true_parts(c13, c14 && (c15 && (c16 && (c17 && (c18 && (c19 && c20))))), p12.right);
-            let p14 = Bool::and_true_parts(c14, c15 && (c16 && (c17 && (c18 && (c19 && c20)))), p13.right);
-            let p15 = Bool::and_true_parts(c15, c16 && (c17 && (c18 && (c19 && c20))), p14.right);
-            let p16 = Bool::and_true_parts(c16, c17 && (c18 && (c19 && c20)), p15.right);
-            let p17 = Bool::and_true_parts(c17, c18 && (c19 && c20), p16.right);
-            let p18 = Bool::and_true_parts(c18, c19 && c20, p17.right);
-            let p19 = Bool::and_true_parts(c19, c20, p18.right);
-            let c13_tr: ((match translate_region(inner, body, pass_bound, pass_reads, at, lents, e) { None => True, Some(pass) => chk(pass) }) = True) =
-                j(eq_b, λ o _ => (match o { None => True, Some(pass) => chk(pass) }) = True, p13.left);
-            ⟨Nat::le_of_leb(bound, next, p1.left),
-             ⟨loop_bound_fits_sound(s, bnd, inputs, outputs, p2.left),
-              ⟨word_used_fits_sound(bnd, lo, bound, s.refs, skip, p3.left),
-               ⟨inputs_fit_sound(lo, bound, s, skip, inputs, p4.left),
-                ⟨p5.left,
-                 ⟨distinct_sound(Cons(count0, params0), p6.left),
-                  ⟨distinct_sound(outputs, p7.left),
-                   ⟨same_kinds_sound(s, inner.refs, inputs, params, p8.left),
-                    ⟨same_kinds_sound(s, out_scope.refs, inputs, outputs, p9.left),
-                     ⟨subset_sound(inner.refs, ref_ids_of(s, inputs, later), p10.left),
-                      ⟨scope_ok_of(pass_bound, inner.homes, inner.refs, p11.left),
-                       ⟨check_region_sound(at, lents, tables, body, e, e, pass_bound, inner, pass_bound, pass_skip, pass_reads, 0, known_below_nil(0), p12.left),
-                        ⟨then_fits<Made>(translate_region(inner, body, pass_bound, pass_reads, at, lents, e), chk,
-                            λ (pass: Made) => (body_writes(pass.body, count0 + e) = False) ∧
-                                (((e <= exit0 + e) ∧ ((exit0 + e < pass_bound) ∧ ((mem_nat(exit0 + e, pass.scope.refs) = False) ∧ (mem_nat(exit0 + e, pass_skip) = False)))) ∧
-                                 (SameKinds(s, pass.scope.refs, inputs, later) ∧
-                                  (SameKinds(s, inner.refs, inputs, later) ∧ InputsFit(e, pass_bound, pass.scope, pass_skip, later)))),
-                            λ pass pe => loop_pass_check_sound(e, pass_bound, s, inner, inputs, later, pass_skip, count0 + e, exit0 + e, pass, pe), c13_tr),
-                         ⟨all_below_sound(bound, Cons(exhausted, outputs), p14.left),
-                          ⟨absent_sound(exhausted, out_scope.refs, p15.left),
-                           ⟨absent_sound(exhausted, outputs, p16.left),
-                            ⟨all_known_fresh_fast_sound(hi, s.known, kb, Cons(exhausted, outputs), p17.left),
-                             ⟨p18.left,
-                              ⟨p19.left, scope_ok_of(bound, out_scope.homes, out_scope.refs, p19.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
-        },
-        Until(_, _, _, _, _, _) => λ _ _ _ _ _ _ _ _ _ never => absurd(never),
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) => λ d lo bound s next skip reads hi kb h =>
+            check_iteration_sound(False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d,
+                next, lo, bound, skip, reads, hi, at, lents, tables,
+                λ e top inner hidden uses => check_region_sound(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0), kb, h),
+        Until(inputs0, params0, body, exit0, later0, outputs0) => λ d lo bound s next skip reads hi kb h =>
+            check_iteration_sound(True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                next, lo, bound, skip, reads, hi, at, lents, tables,
+                λ e top inner hidden uses => check_region_sound(at, lents, tables, body, e, e, top, inner, top, hidden, uses, 0), kb, h),
     }
 }
 

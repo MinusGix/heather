@@ -36,7 +36,8 @@
 //   length (`end - start`), then the call, the views first.
 // - A bounded loop is a plain loop whose state carries its counter
 //   (`bounded_loop`), its pass's ids moved past every other id (the
-//   offset `translate_region` reads a region at).
+//   offset `translate_region` reads a region at). An `Until` uses the same
+//   tail with a private remaining count, initially 2^64.
 //
 // Where the meanings differ (§17.8). FunctionIR's loads read zero and its
 // stores do nothing past a buffer's end. At the bytes level a load or a
@@ -481,14 +482,29 @@ fn loop_path(fl: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, t: Nat, p
     }
 }
 
-fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next, outputs: List<Nat>,
+// Until uses the same countdown tail as Loop. Its first remaining
+// count is 2^64, represented by zero, and it never skips the first
+// pass. The slot otherwise used for the zero-trip check holds the
+// private exhausted bit. Neither slot is visible in FunctionIR.
+fn loop_start(full: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, t: Nat, plain, after_b: Body) → Body {
+    match full {
+        True => Seq(Leaf([Compute(Const(64, t, 0))]), Seq(plain, after_b)),
+        False => loop_path(s.runs_once(bnd), s, bnd, inputs, outputs, t, plain, after_b),
+    }
+}
+
+fn loop_allowed(full: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>) → Bool {
+    full || loop_bound_fits(s, bnd, inputs, outputs)
+}
+
+fn bounded_loop(full: Bool, s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next, outputs: List<Nat>,
     exhausted, t: Nat) → Body {
     let pass_scope = Scope([], ref_ids_of(s, inputs, parameters) ++ ref_ids_of(s, inputs, next), []);
     let out_scope = s.with_refs(ref_ids_of(s, inputs, outputs));
     let plain = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound)], pass_scope.typed_all(parameters) ++ [word_id(count)],
         seq_bodies(pass, pass_tail(count, exit, pass_scope.typed_all(next), t)), out_scope.typed_all(outputs) ++ [word_id(t + 9)]);
     let after = Leaf([Compute(Const(64, t + 10, 1)), Compute(Equal(64, exhausted, t + 9, t + 10))]);
-    loop_path(s.runs_once(bound), s, bound, inputs, outputs, t, plain, after)
+    loop_start(full, s, bound, inputs, outputs, t, plain, after)
 }
 
 // ---------------------------------------------------------------------------
@@ -554,10 +570,30 @@ fn Scope::after_loop(self s: Scope, inputs, parameters, next, outputs: List<Nat>
 
 // Refuse an unsafe copy schedule at translation as well as in the
 // checker. Both paths use the same decision about emitting the guard.
-fn make_loop(s: Scope, inputs: List<Nat>, bnd: Nat, params: List<Nat>, count: Nat, pass: Made, exit: Nat, later, outputs: List<Nat>,
+fn make_loop(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params: List<Nat>, count: Nat, pass: Made, exit: Nat, later, outputs: List<Nat>,
     exhausted, next: Nat) → Option<Made> {
-    loop_bound_fits(s, bnd, inputs, outputs).then(Some(Made(bounded_loop(s, inputs, bnd, params, count, pass.body, exit, later, outputs, exhausted, next),
+    loop_allowed(full, s, bnd, inputs, outputs).then(Some(Made(bounded_loop(full, s, inputs, bnd, params, count, pass.body, exit, later, outputs, exhausted, next),
         pass.next, s.after_loop(inputs, params, later, outputs))))
+}
+
+// A synthetic count lies beyond every port of the pass. In addition
+// to its own fresh id, the fit proof excludes it from all source reads.
+fn until_count(params: List<Nat>, body: StructuredRegion, exit: Nat, later: List<Nat>) → Nat {
+    pass_span(params, 0, body, exit, later)
+}
+
+fn translate_loop(full: Bool, s: Scope, inputs: List<Nat>, bnd: Nat, params0: List<Nat>, count0: Nat, body: StructuredRegion,
+    exit0: Nat, later0, outputs: List<Nat>, exhausted, next: Nat, reads: List<Nat>,
+    descend: Scope → Nat → List<Nat> → Nat → Option<Made>) → Option<Made> {
+    let e = next + loop_ids();
+    let params = shift_ids(params0, e);
+    let later = shift_ids(later0, e);
+    let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
+    let inner = Scope(carried_homes(loop_carried(s.homes, inputs, params, later)), ref_ids_of(s, inputs, params), []);
+    match descend(inner, e + pass_span(params0, count0, body, exit0, later0), pass_reads, e) {
+        None => None,
+        Some(pass) => make_loop(full, s, inputs, bnd, params, count0 + e, pass, exit0 + e, later, outputs, exhausted, next),
+    }
 }
 
 fn view_instrs(views: List<View>) → List<Instr> {
@@ -621,21 +657,12 @@ fn translate_region(s: Scope, region: StructuredRegion, next: Nat, reads: List<N
                     [word_id(result + d)])), next, s)),
             }
         },
-        Loop(inputs0, bound0, parameters0, count0, body, exit0, later0, outputs0, exhausted0) => {
-            let inputs = shift_ids(inputs0, d);
-            let outputs = shift_ids(outputs0, d);
-            // The pass's own ids from `e` on, past every id so far.
-            let e = next + loop_ids();
-            let parameters = shift_ids(parameters0, e);
-            let later = shift_ids(later0, e);
-            let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body)), e) ++ reads;
-            let inner = Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []);
-            match translate_region(inner, body, e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
-                None => None,
-                Some(pass) => make_loop(s, inputs, bound0 + d, parameters, count0 + e, pass, exit0 + e, later, outputs, exhausted0 + d, next),
-            }
-        },
-        Until(_, _, _, _, _, _) => None,
+        Loop(inputs0, bound0, params0, count0, body, exit0, later0, outputs0, exhausted0) =>
+            translate_loop(False, s, shift_ids(inputs0, d), bound0 + d, params0, count0, body, exit0, later0, shift_ids(outputs0, d), exhausted0 + d, next, reads,
+                λ inner bound uses e => translate_region(inner, body, bound, uses, at, lents, e)),
+        Until(inputs0, params0, body, exit0, later0, outputs0) =>
+            translate_loop(True, s, shift_ids(inputs0, d), next, params0, until_count(params0, body, exit0, later0), body, exit0, later0, shift_ids(outputs0, d), next + 1,
+                next, reads, λ inner bound uses e => translate_region(inner, body, bound, uses, at, lents, e)),
     }
 }
 
