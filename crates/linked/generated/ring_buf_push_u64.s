@@ -5,6 +5,7 @@
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
 # stack: 800 bytes below the return address (the shim's 24 and the entry's room 776); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_containers_native_ring_buf_push_u64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
+# soa: rb(head, len, cap, buf)
 	.intel_syntax noprefix
 	.text
 	.globl ring_buf_push_u64

@@ -6,6 +6,7 @@
 # stack: 312 bytes below the return address (the shim's 16 and the entry's room 296); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_containers_native_ring_buf_get_i64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # abi: (u64, u64, u64, &[i64], u64, i64) -> i64
+# soa: rb(head, len, cap, buf)
 	.intel_syntax noprefix
 	.text
 	.globl ring_buf_get_i64

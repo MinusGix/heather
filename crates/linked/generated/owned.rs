@@ -89,6 +89,24 @@ linked!("ring_buf_get_u64.s");
 linked!("ring_buf_get_i64.s");
 linked!("ring_buf_push_u64.s");
 linked!("ring_buf_push_i64.s");
+linked!("poly_rh_get_u64_i64.s");
+linked!("poly_rh_insert_u64_i64.s");
+linked!("poly_rh_remove_u64_i64.s");
+linked!("poly_rh_get_i64_u64.s");
+linked!("poly_rh_insert_i64_u64.s");
+linked!("poly_rh_remove_i64_u64.s");
+linked!("poly_slotmap_get_u64.s");
+linked!("poly_slotmap_insert_u64.s");
+linked!("poly_slotmap_remove_u64.s");
+linked!("poly_slotmap_get_i64.s");
+linked!("poly_slotmap_insert_i64.s");
+linked!("poly_slotmap_remove_i64.s");
+linked!("poly_iheap_insert_u64.s");
+linked!("poly_iheap_decrease_key_u64.s");
+linked!("poly_iheap_pop_min_u64.s");
+linked!("poly_iheap_insert_i64.s");
+linked!("poly_iheap_decrease_key_i64.s");
+linked!("poly_iheap_pop_min_i64.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -323,6 +341,92 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn ring_buf_push_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: *mut u64, rb_buf_len: u64, val: u64) -> ring_buf_push_i64_answer;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_rh_get_u64_i64(t_dists: *const u64, t_dists_len: u64, t_keys: *const u64, t_keys_len: u64, t_vals: *const u64, t_vals_len: u64, key: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_rh_insert_u64_i64(t_dists: *mut u64, t_dists_len: u64, t_keys: *mut u64, t_keys_len: u64, t_vals: *mut u64, t_vals_len: u64, key: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_rh_remove_u64_i64(t_dists: *mut u64, t_dists_len: u64, t_keys: *mut u64, t_keys_len: u64, t_vals: *mut u64, t_vals_len: u64, key: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_rh_get_i64_u64(t_dists: *const u64, t_dists_len: u64, t_keys: *const u64, t_keys_len: u64, t_vals: *const u64, t_vals_len: u64, key: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_rh_insert_i64_u64(t_dists: *mut u64, t_dists_len: u64, t_keys: *mut u64, t_keys_len: u64, t_vals: *mut u64, t_vals_len: u64, key: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_rh_remove_i64_u64(t_dists: *mut u64, t_dists_len: u64, t_keys: *mut u64, t_keys_len: u64, t_vals: *mut u64, t_vals_len: u64, key: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slotmap_get_u64(sm_cursor: u64, sm_len: u64, sm_ctrl: *const u64, sm_ctrl_len: u64, sm_vals: *const u64, sm_vals_len: u64, handle: u64, fallback: u64) -> u64;
+    }
+    /// `poly_slotmap_insert_u64`'s 3 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct poly_slotmap_insert_u64_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slotmap_insert_u64(sm_cursor: u64, sm_len: u64, sm_ctrl: *mut u64, sm_ctrl_len: u64, sm_vals: *mut u64, sm_vals_len: u64, val: u64) -> poly_slotmap_insert_u64_answer;
+    }
+    /// `poly_slotmap_remove_u64`'s 3 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct poly_slotmap_remove_u64_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slotmap_remove_u64(sm_cursor: u64, sm_len: u64, sm_ctrl: *mut u64, sm_ctrl_len: u64, sm_vals: *mut u64, sm_vals_len: u64, handle: u64) -> poly_slotmap_remove_u64_answer;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slotmap_get_i64(sm_cursor: u64, sm_len: u64, sm_ctrl: *const u64, sm_ctrl_len: u64, sm_vals: *const u64, sm_vals_len: u64, handle: u64, fallback: u64) -> u64;
+    }
+    /// `poly_slotmap_insert_i64`'s 3 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct poly_slotmap_insert_i64_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slotmap_insert_i64(sm_cursor: u64, sm_len: u64, sm_ctrl: *mut u64, sm_ctrl_len: u64, sm_vals: *mut u64, sm_vals_len: u64, val: u64) -> poly_slotmap_insert_i64_answer;
+    }
+    /// `poly_slotmap_remove_i64`'s 3 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct poly_slotmap_remove_i64_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_slotmap_remove_i64(sm_cursor: u64, sm_len: u64, sm_ctrl: *mut u64, sm_ctrl_len: u64, sm_vals: *mut u64, sm_vals_len: u64, handle: u64) -> poly_slotmap_remove_i64_answer;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_iheap_insert_u64(h_heap: *mut u64, h_heap_len: u64, h_pos: *mut u64, h_pos_len: u64, h_keys: *mut u64, h_keys_len: u64, id: u64, key: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_iheap_decrease_key_u64(h_heap: *mut u64, h_heap_len: u64, h_pos: *mut u64, h_pos_len: u64, h_keys: *mut u64, h_keys_len: u64, id: u64, new_key: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_iheap_pop_min_u64(h_heap: *mut u64, h_heap_len: u64, h_pos: *mut u64, h_pos_len: u64, h_keys: *mut u64, h_keys_len: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_iheap_insert_i64(h_heap: *mut u64, h_heap_len: u64, h_pos: *mut u64, h_pos_len: u64, h_keys: *mut u64, h_keys_len: u64, id: u64, key: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_iheap_decrease_key_i64(h_heap: *mut u64, h_heap_len: u64, h_pos: *mut u64, h_pos_len: u64, h_keys: *mut u64, h_keys_len: u64, id: u64, new_key: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn poly_iheap_pop_min_i64(h_heap: *mut u64, h_heap_len: u64, h_pos: *mut u64, h_pos_len: u64, h_keys: *mut u64, h_keys_len: u64) -> u64;
     }
 }
 
@@ -1879,6 +1983,22 @@ pub fn ring_buf_get_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[u64], 
     unsafe { raw::ring_buf_get_u64(rb_head, rb_len, rb_cap, rb_buf.as_ptr(), rb_buf.len() as u64, idx, fallback) }
 }
 
+/// Zero-cost SoA view struct for flattened parameter `rb` of `ring_buf_get_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct ring_buf_get_u64_rb<'a> {
+    pub head: u64,
+    pub len: u64,
+    pub cap: u64,
+    pub buf: &'a [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`ring_buf_get_u64`].
+#[inline]
+pub fn ring_buf_get_u64_view(rb: &ring_buf_get_u64_rb<'_>, idx: u64, fallback: u64) -> u64 {
+    ring_buf_get_u64(rb.head, rb.len, rb.cap, rb.buf, idx, fallback)
+}
+
 /// `owned fn ring_buf_get_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 312 bytes.
 pub fn ring_buf_get_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[i64], idx: u64, fallback: i64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
@@ -1899,6 +2019,22 @@ pub fn ring_buf_get_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[i64], 
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     (unsafe { raw::ring_buf_get_i64(rb_head, rb_len, rb_cap, rb_buf.as_ptr() as *const u64, rb_buf.len() as u64, idx, fallback as u64) }) as i64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `rb` of `ring_buf_get_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct ring_buf_get_i64_rb<'a> {
+    pub head: u64,
+    pub len: u64,
+    pub cap: u64,
+    pub buf: &'a [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`ring_buf_get_i64`].
+#[inline]
+pub fn ring_buf_get_i64_view(rb: &ring_buf_get_i64_rb<'_>, idx: u64, fallback: i64) -> i64 {
+    ring_buf_get_i64(rb.head, rb.len, rb.cap, rb.buf, idx, fallback)
 }
 
 /// `owned fn ring_buf_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 800 bytes.
@@ -1931,6 +2067,22 @@ pub fn ring_buf_push_u64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, 
     answer.w0 as u64
 }
 
+/// Zero-cost SoA view struct for flattened parameter `rb` of `ring_buf_push_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct ring_buf_push_u64_rb<'a> {
+    pub head: u64,
+    pub len: u64,
+    pub cap: u64,
+    pub buf: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`ring_buf_push_u64`].
+#[inline]
+pub fn ring_buf_push_u64_view(rb: &mut ring_buf_push_u64_rb<'_>, val: u64) -> u64 {
+    ring_buf_push_u64(&mut rb.head, &mut rb.len, &mut rb.cap, rb.buf, val)
+}
+
 /// `owned fn ring_buf_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 800 bytes.
 pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64], val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
@@ -1959,4 +2111,760 @@ pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, 
     *rb_len = answer.w2 as u64;
     *rb_cap = answer.w3 as u64;
     answer.w0 as u64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `rb` of `ring_buf_push_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct ring_buf_push_i64_rb<'a> {
+    pub head: u64,
+    pub len: u64,
+    pub cap: u64,
+    pub buf: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`ring_buf_push_i64`].
+#[inline]
+pub fn ring_buf_push_i64_view(rb: &mut ring_buf_push_i64_rb<'_>, val: i64) -> u64 {
+    ring_buf_push_i64(&mut rb.head, &mut rb.len, &mut rb.cap, rb.buf, val)
+}
+
+/// `owned fn poly_rh_get_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 832 bytes.
+pub fn poly_rh_get_u64_i64(t_dists: &[u64], t_keys: &[u64], t_vals: &[i64], key: u64, fallback: i64) -> i64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    (unsafe { raw::poly_rh_get_u64_i64(t_dists.as_ptr(), t_dists.len() as u64, t_keys.as_ptr(), t_keys.len() as u64, t_vals.as_ptr() as *const u64, t_vals.len() as u64, key, fallback as u64) }) as i64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `t` of `poly_rh_get_u64_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_rh_get_u64_i64_t<'a> {
+    pub dists: &'a [u64],
+    pub keys: &'a [u64],
+    pub vals: &'a [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_rh_get_u64_i64`].
+#[inline]
+pub fn poly_rh_get_u64_i64_view(t: &poly_rh_get_u64_i64_t<'_>, key: u64, fallback: i64) -> i64 {
+    poly_rh_get_u64_i64(t.dists, t.keys, t.vals, key, fallback)
+}
+
+/// `owned fn poly_rh_insert_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+pub fn poly_rh_insert_u64_i64(t_dists: &mut [u64], t_keys: &mut [u64], t_vals: &mut [i64], key: u64, val: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `t_dists`, `t_keys`, `t_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_rh_insert_u64_i64(t_dists.as_mut_ptr(), t_dists.len() as u64, t_keys.as_mut_ptr(), t_keys.len() as u64, t_vals.as_mut_ptr() as *mut u64, t_vals.len() as u64, key, val as u64) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `t` of `poly_rh_insert_u64_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_rh_insert_u64_i64_t<'a> {
+    pub dists: &'a mut [u64],
+    pub keys: &'a mut [u64],
+    pub vals: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_rh_insert_u64_i64`].
+#[inline]
+pub fn poly_rh_insert_u64_i64_view(t: &mut poly_rh_insert_u64_i64_t<'_>, key: u64, val: i64) -> u64 {
+    poly_rh_insert_u64_i64(t.dists, t.keys, t.vals, key, val)
+}
+
+/// `owned fn poly_rh_remove_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1808 bytes.
+pub fn poly_rh_remove_u64_i64(t_dists: &mut [u64], t_keys: &mut [u64], t_vals: &mut [i64], key: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `t_dists`, `t_keys`, `t_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_rh_remove_u64_i64(t_dists.as_mut_ptr(), t_dists.len() as u64, t_keys.as_mut_ptr(), t_keys.len() as u64, t_vals.as_mut_ptr() as *mut u64, t_vals.len() as u64, key) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `t` of `poly_rh_remove_u64_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_rh_remove_u64_i64_t<'a> {
+    pub dists: &'a mut [u64],
+    pub keys: &'a mut [u64],
+    pub vals: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_rh_remove_u64_i64`].
+#[inline]
+pub fn poly_rh_remove_u64_i64_view(t: &mut poly_rh_remove_u64_i64_t<'_>, key: u64) -> u64 {
+    poly_rh_remove_u64_i64(t.dists, t.keys, t.vals, key)
+}
+
+/// `owned fn poly_rh_get_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 832 bytes.
+pub fn poly_rh_get_i64_u64(t_dists: &[u64], t_keys: &[i64], t_vals: &[u64], key: i64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_rh_get_i64_u64(t_dists.as_ptr(), t_dists.len() as u64, t_keys.as_ptr() as *const u64, t_keys.len() as u64, t_vals.as_ptr(), t_vals.len() as u64, key as u64, fallback) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `t` of `poly_rh_get_i64_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_rh_get_i64_u64_t<'a> {
+    pub dists: &'a [u64],
+    pub keys: &'a [i64],
+    pub vals: &'a [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_rh_get_i64_u64`].
+#[inline]
+pub fn poly_rh_get_i64_u64_view(t: &poly_rh_get_i64_u64_t<'_>, key: i64, fallback: u64) -> u64 {
+    poly_rh_get_i64_u64(t.dists, t.keys, t.vals, key, fallback)
+}
+
+/// `owned fn poly_rh_insert_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+pub fn poly_rh_insert_i64_u64(t_dists: &mut [u64], t_keys: &mut [i64], t_vals: &mut [u64], key: i64, val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `t_dists`, `t_keys`, `t_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_rh_insert_i64_u64(t_dists.as_mut_ptr(), t_dists.len() as u64, t_keys.as_mut_ptr() as *mut u64, t_keys.len() as u64, t_vals.as_mut_ptr(), t_vals.len() as u64, key as u64, val) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `t` of `poly_rh_insert_i64_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_rh_insert_i64_u64_t<'a> {
+    pub dists: &'a mut [u64],
+    pub keys: &'a mut [i64],
+    pub vals: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_rh_insert_i64_u64`].
+#[inline]
+pub fn poly_rh_insert_i64_u64_view(t: &mut poly_rh_insert_i64_u64_t<'_>, key: i64, val: u64) -> u64 {
+    poly_rh_insert_i64_u64(t.dists, t.keys, t.vals, key, val)
+}
+
+/// `owned fn poly_rh_remove_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1808 bytes.
+pub fn poly_rh_remove_i64_u64(t_dists: &mut [u64], t_keys: &mut [i64], t_vals: &mut [u64], key: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `t_dists`, `t_keys`, `t_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_rh_remove_i64_u64(t_dists.as_mut_ptr(), t_dists.len() as u64, t_keys.as_mut_ptr() as *mut u64, t_keys.len() as u64, t_vals.as_mut_ptr(), t_vals.len() as u64, key as u64) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `t` of `poly_rh_remove_i64_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_rh_remove_i64_u64_t<'a> {
+    pub dists: &'a mut [u64],
+    pub keys: &'a mut [i64],
+    pub vals: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_rh_remove_i64_u64`].
+#[inline]
+pub fn poly_rh_remove_i64_u64_view(t: &mut poly_rh_remove_i64_u64_t<'_>, key: i64) -> u64 {
+    poly_rh_remove_i64_u64(t.dists, t.keys, t.vals, key)
+}
+
+/// `owned fn poly_slotmap_get_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 424 bytes.
+pub fn poly_slotmap_get_u64(sm_cursor: u64, sm_len: u64, sm_ctrl: &[u64], sm_vals: &[u64], handle: u64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_slotmap_get_u64(sm_cursor, sm_len, sm_ctrl.as_ptr(), sm_ctrl.len() as u64, sm_vals.as_ptr(), sm_vals.len() as u64, handle, fallback) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `sm` of `poly_slotmap_get_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_slotmap_get_u64_sm<'a> {
+    pub cursor: u64,
+    pub len: u64,
+    pub ctrl: &'a [u64],
+    pub vals: &'a [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_slotmap_get_u64`].
+#[inline]
+pub fn poly_slotmap_get_u64_view(sm: &poly_slotmap_get_u64_sm<'_>, handle: u64, fallback: u64) -> u64 {
+    poly_slotmap_get_u64(sm.cursor, sm.len, sm.ctrl, sm.vals, handle, fallback)
+}
+
+/// `owned fn poly_slotmap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1136 bytes.
+pub fn poly_slotmap_insert_u64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `sm_ctrl`, `sm_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::poly_slotmap_insert_u64(*sm_cursor, *sm_len, sm_ctrl.as_mut_ptr(), sm_ctrl.len() as u64, sm_vals.as_mut_ptr(), sm_vals.len() as u64, val) };
+    *sm_cursor = answer.w1 as u64;
+    *sm_len = answer.w2 as u64;
+    answer.w0 as u64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `sm` of `poly_slotmap_insert_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_slotmap_insert_u64_sm<'a> {
+    pub cursor: u64,
+    pub len: u64,
+    pub ctrl: &'a mut [u64],
+    pub vals: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_slotmap_insert_u64`].
+#[inline]
+pub fn poly_slotmap_insert_u64_view(sm: &mut poly_slotmap_insert_u64_sm<'_>, val: u64) -> u64 {
+    poly_slotmap_insert_u64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, val)
+}
+
+/// `owned fn poly_slotmap_remove_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 864 bytes.
+pub fn poly_slotmap_remove_u64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], handle: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `sm_ctrl`, `sm_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::poly_slotmap_remove_u64(*sm_cursor, *sm_len, sm_ctrl.as_mut_ptr(), sm_ctrl.len() as u64, sm_vals.as_mut_ptr(), sm_vals.len() as u64, handle) };
+    *sm_cursor = answer.w1 as u64;
+    *sm_len = answer.w2 as u64;
+    answer.w0 as u64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `sm` of `poly_slotmap_remove_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_slotmap_remove_u64_sm<'a> {
+    pub cursor: u64,
+    pub len: u64,
+    pub ctrl: &'a mut [u64],
+    pub vals: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_slotmap_remove_u64`].
+#[inline]
+pub fn poly_slotmap_remove_u64_view(sm: &mut poly_slotmap_remove_u64_sm<'_>, handle: u64) -> u64 {
+    poly_slotmap_remove_u64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, handle)
+}
+
+/// `owned fn poly_slotmap_get_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 424 bytes.
+pub fn poly_slotmap_get_i64(sm_cursor: u64, sm_len: u64, sm_ctrl: &[u64], sm_vals: &[i64], handle: u64, fallback: i64) -> i64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    (unsafe { raw::poly_slotmap_get_i64(sm_cursor, sm_len, sm_ctrl.as_ptr(), sm_ctrl.len() as u64, sm_vals.as_ptr() as *const u64, sm_vals.len() as u64, handle, fallback as u64) }) as i64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `sm` of `poly_slotmap_get_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_slotmap_get_i64_sm<'a> {
+    pub cursor: u64,
+    pub len: u64,
+    pub ctrl: &'a [u64],
+    pub vals: &'a [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_slotmap_get_i64`].
+#[inline]
+pub fn poly_slotmap_get_i64_view(sm: &poly_slotmap_get_i64_sm<'_>, handle: u64, fallback: i64) -> i64 {
+    poly_slotmap_get_i64(sm.cursor, sm.len, sm.ctrl, sm.vals, handle, fallback)
+}
+
+/// `owned fn poly_slotmap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1136 bytes.
+pub fn poly_slotmap_insert_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [i64], val: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `sm_ctrl`, `sm_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::poly_slotmap_insert_i64(*sm_cursor, *sm_len, sm_ctrl.as_mut_ptr(), sm_ctrl.len() as u64, sm_vals.as_mut_ptr() as *mut u64, sm_vals.len() as u64, val as u64) };
+    *sm_cursor = answer.w1 as u64;
+    *sm_len = answer.w2 as u64;
+    answer.w0 as u64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `sm` of `poly_slotmap_insert_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_slotmap_insert_i64_sm<'a> {
+    pub cursor: u64,
+    pub len: u64,
+    pub ctrl: &'a mut [u64],
+    pub vals: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_slotmap_insert_i64`].
+#[inline]
+pub fn poly_slotmap_insert_i64_view(sm: &mut poly_slotmap_insert_i64_sm<'_>, val: i64) -> u64 {
+    poly_slotmap_insert_i64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, val)
+}
+
+/// `owned fn poly_slotmap_remove_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 864 bytes.
+pub fn poly_slotmap_remove_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [i64], handle: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `sm_ctrl`, `sm_vals` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::poly_slotmap_remove_i64(*sm_cursor, *sm_len, sm_ctrl.as_mut_ptr(), sm_ctrl.len() as u64, sm_vals.as_mut_ptr() as *mut u64, sm_vals.len() as u64, handle) };
+    *sm_cursor = answer.w1 as u64;
+    *sm_len = answer.w2 as u64;
+    answer.w0 as u64
+}
+
+/// Zero-cost SoA view struct for flattened parameter `sm` of `poly_slotmap_remove_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_slotmap_remove_i64_sm<'a> {
+    pub cursor: u64,
+    pub len: u64,
+    pub ctrl: &'a mut [u64],
+    pub vals: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_slotmap_remove_i64`].
+#[inline]
+pub fn poly_slotmap_remove_i64_view(sm: &mut poly_slotmap_remove_i64_sm<'_>, handle: u64) -> u64 {
+    poly_slotmap_remove_i64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, handle)
+}
+
+/// `owned fn poly_iheap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+pub fn poly_iheap_insert_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, key: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `h_heap`, `h_pos`, `h_keys` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_iheap_insert_u64(h_heap.as_mut_ptr(), h_heap.len() as u64, h_pos.as_mut_ptr(), h_pos.len() as u64, h_keys.as_mut_ptr(), h_keys.len() as u64, id, key) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `h` of `poly_iheap_insert_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_iheap_insert_u64_h<'a> {
+    pub heap: &'a mut [u64],
+    pub pos: &'a mut [u64],
+    pub keys: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_iheap_insert_u64`].
+#[inline]
+pub fn poly_iheap_insert_u64_view(h: &mut poly_iheap_insert_u64_h<'_>, id: u64, key: u64) -> u64 {
+    poly_iheap_insert_u64(h.heap, h.pos, h.keys, id, key)
+}
+
+/// `owned fn poly_iheap_decrease_key_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2000 bytes.
+pub fn poly_iheap_decrease_key_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, new_key: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `h_heap`, `h_pos`, `h_keys` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_iheap_decrease_key_u64(h_heap.as_mut_ptr(), h_heap.len() as u64, h_pos.as_mut_ptr(), h_pos.len() as u64, h_keys.as_mut_ptr(), h_keys.len() as u64, id, new_key) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `h` of `poly_iheap_decrease_key_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_iheap_decrease_key_u64_h<'a> {
+    pub heap: &'a mut [u64],
+    pub pos: &'a mut [u64],
+    pub keys: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_iheap_decrease_key_u64`].
+#[inline]
+pub fn poly_iheap_decrease_key_u64_view(h: &mut poly_iheap_decrease_key_u64_h<'_>, id: u64, new_key: u64) -> u64 {
+    poly_iheap_decrease_key_u64(h.heap, h.pos, h.keys, id, new_key)
+}
+
+/// `owned fn poly_iheap_pop_min_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+pub fn poly_iheap_pop_min_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64]) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `h_heap`, `h_pos`, `h_keys` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_iheap_pop_min_u64(h_heap.as_mut_ptr(), h_heap.len() as u64, h_pos.as_mut_ptr(), h_pos.len() as u64, h_keys.as_mut_ptr(), h_keys.len() as u64) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `h` of `poly_iheap_pop_min_u64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_iheap_pop_min_u64_h<'a> {
+    pub heap: &'a mut [u64],
+    pub pos: &'a mut [u64],
+    pub keys: &'a mut [u64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_iheap_pop_min_u64`].
+#[inline]
+pub fn poly_iheap_pop_min_u64_view(h: &mut poly_iheap_pop_min_u64_h<'_>) -> u64 {
+    poly_iheap_pop_min_u64(h.heap, h.pos, h.keys)
+}
+
+/// `owned fn poly_iheap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+pub fn poly_iheap_insert_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, key: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `h_heap`, `h_pos`, `h_keys` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_iheap_insert_i64(h_heap.as_mut_ptr(), h_heap.len() as u64, h_pos.as_mut_ptr(), h_pos.len() as u64, h_keys.as_mut_ptr() as *mut u64, h_keys.len() as u64, id, key as u64) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `h` of `poly_iheap_insert_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_iheap_insert_i64_h<'a> {
+    pub heap: &'a mut [u64],
+    pub pos: &'a mut [u64],
+    pub keys: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_iheap_insert_i64`].
+#[inline]
+pub fn poly_iheap_insert_i64_view(h: &mut poly_iheap_insert_i64_h<'_>, id: u64, key: i64) -> u64 {
+    poly_iheap_insert_i64(h.heap, h.pos, h.keys, id, key)
+}
+
+/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2064 bytes.
+pub fn poly_iheap_decrease_key_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, new_key: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `h_heap`, `h_pos`, `h_keys` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_iheap_decrease_key_i64(h_heap.as_mut_ptr(), h_heap.len() as u64, h_pos.as_mut_ptr(), h_pos.len() as u64, h_keys.as_mut_ptr() as *mut u64, h_keys.len() as u64, id, new_key as u64) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `h` of `poly_iheap_decrease_key_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_iheap_decrease_key_i64_h<'a> {
+    pub heap: &'a mut [u64],
+    pub pos: &'a mut [u64],
+    pub keys: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_iheap_decrease_key_i64`].
+#[inline]
+pub fn poly_iheap_decrease_key_i64_view(h: &mut poly_iheap_decrease_key_i64_h<'_>, id: u64, new_key: i64) -> u64 {
+    poly_iheap_decrease_key_i64(h.heap, h.pos, h.keys, id, new_key)
+}
+
+/// `owned fn poly_iheap_pop_min_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+pub fn poly_iheap_pop_min_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64]) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `h_heap`, `h_pos`, `h_keys` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::poly_iheap_pop_min_i64(h_heap.as_mut_ptr(), h_heap.len() as u64, h_pos.as_mut_ptr(), h_pos.len() as u64, h_keys.as_mut_ptr() as *mut u64, h_keys.len() as u64) }
+}
+
+/// Zero-cost SoA view struct for flattened parameter `h` of `poly_iheap_pop_min_i64`.
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct poly_iheap_pop_min_i64_h<'a> {
+    pub heap: &'a mut [u64],
+    pub pos: &'a mut [u64],
+    pub keys: &'a mut [i64],
+}
+
+/// Ergonomic zero-cost SoA view wrapper for [`poly_iheap_pop_min_i64`].
+#[inline]
+pub fn poly_iheap_pop_min_i64_view(h: &mut poly_iheap_pop_min_i64_h<'_>) -> u64 {
+    poly_iheap_pop_min_i64(h.heap, h.pos, h.keys)
 }

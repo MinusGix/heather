@@ -14,13 +14,24 @@
 //!   * `poly_slot_add_i64` (`&mut PolyPairSlot<u64, SInt(64)>`, typed `{u64, i64}`)
 //!   * `poly_ring_push_u64` / `poly_ring_push_i64` (`&mut PolyRingCursor`, `&mut [u64]` / `&mut [i64]`)
 //!   * `poly_opt_first_nz64` (`&[u64], Option<NonZeroU64> -> Option<u64>`, niche-packed `PackedRepr`)
+//!   * `ring_buf_{get,push}_{u64,i64}` + zero-cost `_view` SoA wrappers
+//! - Polymorphic single-object SoA containers (`lib/native/data/poly_soa_containers_native.hthr`):
+//!   * `PolyRobinHood<K, V>`: `poly_rh_{get,insert,remove}_{u64_i64,i64_u64}` + `_view` wrappers
+//!   * `PolySlotMap<T>`: `poly_slotmap_{get,insert,remove}_{u64,i64}` + `_view` wrappers
+//!   * `PolyIHeap<K>`: `poly_iheap_{insert,decrease_key,pop_min}_{u64,i64}` + `_view` wrappers
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
 use core::num::NonZeroU64;
 
 use heather_linked::owned::{
-    self, poly_ring_push_i64_cur, poly_ring_push_u64_cur, poly_slot_add_i64_s,
-    poly_slot_read_u8_u64_s,
+    self, poly_iheap_decrease_key_i64_h, poly_iheap_decrease_key_u64_h, poly_iheap_insert_i64_h,
+    poly_iheap_insert_u64_h, poly_iheap_pop_min_i64_h, poly_iheap_pop_min_u64_h,
+    poly_rh_get_i64_u64_t, poly_rh_get_u64_i64_t, poly_rh_insert_i64_u64_t,
+    poly_rh_insert_u64_i64_t, poly_rh_remove_i64_u64_t, poly_rh_remove_u64_i64_t,
+    poly_ring_push_i64_cur, poly_ring_push_u64_cur, poly_slot_add_i64_s, poly_slot_read_u8_u64_s,
+    poly_slotmap_get_i64_sm, poly_slotmap_get_u64_sm, poly_slotmap_insert_i64_sm,
+    poly_slotmap_insert_u64_sm, poly_slotmap_remove_i64_sm, poly_slotmap_remove_u64_sm,
+    ring_buf_get_i64_rb, ring_buf_get_u64_rb, ring_buf_push_i64_rb, ring_buf_push_u64_rb,
 };
 
 fn build_eytzinger<T: Copy + Default>(sorted: &[T]) -> Vec<T> {
@@ -375,4 +386,289 @@ fn ring_buf_soa_u64_and_i64_execute() {
     let (mut bh, mut bl, mut bc) = (0u64, 0u64, 3u64);
     assert_eq!(owned::ring_buf_push_i64(&mut bh, &mut bl, &mut bc, &mut bufi, -5), 0);
     assert_eq!(owned::ring_buf_get_i64(bh, bl, bc, &bufi, 0, -42), -42);
+
+    // Zero-cost Rust SoA view structs (`ring_buf_{push,get}_{u64,i64}_view`).
+    let mut vbuf_u = [0u64; 4];
+    let mut rb_u = ring_buf_push_u64_rb { head: 1, len: 0, cap: 4, buf: &mut vbuf_u };
+    assert_eq!(owned::ring_buf_push_u64_view(&mut rb_u, 101), 1);
+    assert_eq!(owned::ring_buf_push_u64_view(&mut rb_u, 202), 1);
+    assert_eq!((rb_u.head, rb_u.len, rb_u.cap), (1, 2, 4));
+    let rview_u = ring_buf_get_u64_rb { head: rb_u.head, len: rb_u.len, cap: rb_u.cap, buf: rb_u.buf };
+    assert_eq!(owned::ring_buf_get_u64_view(&rview_u, 0, 0), 101);
+    assert_eq!(owned::ring_buf_get_u64_view(&rview_u, 1, 0), 202);
+    assert_eq!(owned::ring_buf_get_u64_view(&rview_u, 2, 777), 777);
+
+    let mut vbuf_i = [0i64; 4];
+    let mut rb_i = ring_buf_push_i64_rb { head: 3, len: 0, cap: 4, buf: &mut vbuf_i };
+    assert_eq!(owned::ring_buf_push_i64_view(&mut rb_i, -50), 1);
+    assert_eq!(owned::ring_buf_push_i64_view(&mut rb_i, i64::MAX), 1);
+    assert_eq!((rb_i.head, rb_i.len, rb_i.cap), (3, 2, 4));
+    let rview_i = ring_buf_get_i64_rb { head: rb_i.head, len: rb_i.len, cap: rb_i.cap, buf: rb_i.buf };
+    assert_eq!(owned::ring_buf_get_i64_view(&rview_i, 0, -1), -50);
+    assert_eq!(owned::ring_buf_get_i64_view(&rview_i, 1, -1), i64::MAX);
+    assert_eq!(owned::ring_buf_get_i64_view(&rview_i, 2, -9), -9);
+}
+
+#[test]
+fn poly_robin_hood_u64_i64_and_i64_u64_execute() {
+    // Empty / invalid guards.
+    assert_eq!(owned::poly_rh_get_u64_i64(&[], &[], &[], 1, -99), -99);
+    assert_eq!(owned::poly_rh_insert_u64_i64(&mut [], &mut [], &mut [], 1, -5), 0);
+    assert_eq!(owned::poly_rh_remove_u64_i64(&mut [], &mut [], &mut [], 1), 0);
+
+    // 1. u64 -> i64 map (cap = 8, dists.len() = 9 with dists[8] = size).
+    let cap = 8usize;
+    let mut dists = vec![0u64; cap + 1];
+    let mut keys = vec![0u64; cap];
+    let mut vals = vec![0i64; cap];
+    let pairs: [(u64, i64); 8] = [
+        (0, i64::MIN),
+        (1, -1),
+        (42, -4200),
+        (100, 0),
+        (999, 12345),
+        (0xdead_beef, -777),
+        (u64::MAX - 1, i64::MAX),
+        (u64::MAX, -999_999),
+    ];
+
+    for &(k, v) in &pairs {
+        let mut t = poly_rh_insert_u64_i64_t { dists: &mut dists, keys: &mut keys, vals: &mut vals };
+        assert_eq!(owned::poly_rh_insert_u64_i64_view(&mut t, k, v), 1);
+    }
+    assert_eq!(dists[cap], 8);
+
+    // Table is now 100% full: new key rejected, existing key updates in place!
+    {
+        let mut t = poly_rh_insert_u64_i64_t { dists: &mut dists, keys: &mut keys, vals: &mut vals };
+        assert_eq!(owned::poly_rh_insert_u64_i64_view(&mut t, 7777, 1), 0);
+        assert_eq!(owned::poly_rh_insert_u64_i64_view(&mut t, 42, -4242), 2);
+    }
+    assert_eq!(dists[cap], 8);
+
+    for &(k, v) in &pairs {
+        let expected = if k == 42 { -4242 } else { v };
+        let t = poly_rh_get_u64_i64_t { dists: &dists, keys: &keys, vals: &vals };
+        assert_eq!(owned::poly_rh_get_u64_i64_view(&t, k, 555), expected, "get({k})");
+    }
+    assert_eq!(owned::poly_rh_get_u64_i64(&dists, &keys, &vals, 7777, 555), 555);
+
+    // Tombstone-free backward-shift removals preserve every remaining key.
+    for &rm_k in &[42u64, 0, u64::MAX, 100] {
+        let mut t = poly_rh_remove_u64_i64_t { dists: &mut dists, keys: &mut keys, vals: &mut vals };
+        assert_eq!(owned::poly_rh_remove_u64_i64_view(&mut t, rm_k), 1);
+        assert_eq!(owned::poly_rh_remove_u64_i64_view(&mut t, rm_k), 0);
+    }
+    assert_eq!(dists[cap], 4);
+    for &(k, v) in &pairs {
+        let t = poly_rh_get_u64_i64_t { dists: &dists, keys: &keys, vals: &vals };
+        if matches!(k, 42 | 0 | u64::MAX | 100) {
+            assert_eq!(owned::poly_rh_get_u64_i64_view(&t, k, -123), -123);
+        } else {
+            assert_eq!(owned::poly_rh_get_u64_i64_view(&t, k, -123), v);
+        }
+    }
+
+    // Re-insert into freed slots.
+    assert_eq!(owned::poly_rh_insert_u64_i64(&mut dists, &mut keys, &mut vals, 7777, -7777), 1);
+    assert_eq!(dists[cap], 5);
+    assert_eq!(owned::poly_rh_get_u64_i64(&dists, &keys, &vals, 7777, 0), -7777);
+
+    // 2. i64 -> u64 map with negative and boundary signed keys.
+    let mut dists2 = vec![0u64; cap + 1];
+    let mut keys2 = vec![0i64; cap];
+    let mut vals2 = vec![0u64; cap];
+    let signed_pairs: [(i64, u64); 6] = [
+        (i64::MIN, 11),
+        (-1_000_000, 22),
+        (-1, 33),
+        (0, 44),
+        (1, 55),
+        (i64::MAX, 66),
+    ];
+    for &(k, v) in &signed_pairs {
+        let mut t = poly_rh_insert_i64_u64_t { dists: &mut dists2, keys: &mut keys2, vals: &mut vals2 };
+        assert_eq!(owned::poly_rh_insert_i64_u64_view(&mut t, k, v), 1);
+    }
+    for &(k, v) in &signed_pairs {
+        let t = poly_rh_get_i64_u64_t { dists: &dists2, keys: &keys2, vals: &vals2 };
+        assert_eq!(owned::poly_rh_get_i64_u64_view(&t, k, 999), v, "i64 get({k})");
+    }
+    {
+        let mut t = poly_rh_remove_i64_u64_t { dists: &mut dists2, keys: &mut keys2, vals: &mut vals2 };
+        assert_eq!(owned::poly_rh_remove_i64_u64_view(&mut t, -1), 1);
+        assert_eq!(owned::poly_rh_remove_i64_u64_view(&mut t, i64::MIN), 1);
+    }
+    assert_eq!(dists2[cap], 4);
+    assert_eq!(owned::poly_rh_get_i64_u64(&dists2, &keys2, &vals2, -1, 999), 999);
+    assert_eq!(owned::poly_rh_get_i64_u64(&dists2, &keys2, &vals2, i64::MIN, 999), 999);
+    assert_eq!(owned::poly_rh_get_i64_u64(&dists2, &keys2, &vals2, i64::MAX, 999), 66);
+}
+
+#[test]
+fn poly_slotmap_u64_and_i64_execute_aba_safe() {
+    // Empty guard.
+    assert_eq!(owned::poly_slotmap_insert_u64(&mut 0xFFFF_FFFF, &mut 0, &mut [], &mut [], 1), u64::MAX);
+    assert_eq!(owned::poly_slotmap_get_i64(0xFFFF_FFFF, 0, &[], &[], 0, -5), -5);
+
+    // 1. i64 SlotMap via zero-cost SoA view structs.
+    let mut ctrl = [0u64; 3];
+    let mut vals = [0i64; 3];
+    let mut cursor = 0xFFFF_FFFFu64;
+    let mut len = 0u64;
+
+    let h0 = {
+        let mut sm = poly_slotmap_insert_i64_sm { cursor, len, ctrl: &mut ctrl, vals: &mut vals };
+        let h = owned::poly_slotmap_insert_i64_view(&mut sm, -100);
+        cursor = sm.cursor;
+        len = sm.len;
+        h
+    };
+    let h1 = {
+        let mut sm = poly_slotmap_insert_i64_sm { cursor, len, ctrl: &mut ctrl, vals: &mut vals };
+        let h = owned::poly_slotmap_insert_i64_view(&mut sm, i64::MIN);
+        cursor = sm.cursor;
+        len = sm.len;
+        h
+    };
+    let h2 = {
+        let mut sm = poly_slotmap_insert_i64_sm { cursor, len, ctrl: &mut ctrl, vals: &mut vals };
+        let h = owned::poly_slotmap_insert_i64_view(&mut sm, i64::MAX);
+        cursor = sm.cursor;
+        len = sm.len;
+        h
+    };
+    assert_eq!(len, 3);
+    // Full table returns u64::MAX sentinel.
+    assert_eq!(owned::poly_slotmap_insert_i64(&mut cursor, &mut len, &mut ctrl, &mut vals, 7), u64::MAX);
+
+    {
+        let sm = poly_slotmap_get_i64_sm { cursor, len, ctrl: &ctrl, vals: &vals };
+        assert_eq!(owned::poly_slotmap_get_i64_view(&sm, h0, -1), -100);
+        assert_eq!(owned::poly_slotmap_get_i64_view(&sm, h1, -1), i64::MIN);
+        assert_eq!(owned::poly_slotmap_get_i64_view(&sm, h2, -1), i64::MAX);
+    }
+
+    // Remove middle slot `h1`, verify double-remove fails and slot is recycled with bumped generation!
+    {
+        let mut sm = poly_slotmap_remove_i64_sm { cursor, len, ctrl: &mut ctrl, vals: &mut vals };
+        assert_eq!(owned::poly_slotmap_remove_i64_view(&mut sm, h1), 1);
+        assert_eq!(owned::poly_slotmap_remove_i64_view(&mut sm, h1), 0);
+        cursor = sm.cursor;
+        len = sm.len;
+    }
+    assert_eq!(len, 2);
+    assert_eq!(owned::poly_slotmap_get_i64(cursor, len, &ctrl, &vals, h1, -999), -999);
+
+    // Re-insert reuses slot 1 at generation 1: new handle works, stale handle `h1` is ABA-rejected!
+    let h1_new = owned::poly_slotmap_insert_i64(&mut cursor, &mut len, &mut ctrl, &mut vals, 42);
+    assert_eq!(len, 3);
+    assert_eq!(h1_new & 0xFFFF_FFFF, h1 & 0xFFFF_FFFF);
+    assert_eq!(h1_new >> 32, (h1 >> 32) + 1);
+    assert_eq!(owned::poly_slotmap_get_i64(cursor, len, &ctrl, &vals, h1, -999), -999);
+    assert_eq!(owned::poly_slotmap_get_i64(cursor, len, &ctrl, &vals, h1_new, -999), 42);
+
+    // 2. u64 SlotMap quick roundtrip via view wrappers.
+    let mut ctrl_u = [0u64; 2];
+    let mut vals_u = [0u64; 2];
+    let mut sm_u = poly_slotmap_insert_u64_sm { cursor: 0xFFFF_FFFF, len: 0, ctrl: &mut ctrl_u, vals: &mut vals_u };
+    let hu = owned::poly_slotmap_insert_u64_view(&mut sm_u, 0xcafe_babe);
+    assert_eq!(sm_u.len, 1);
+    let sm_u_rd = poly_slotmap_get_u64_sm { cursor: sm_u.cursor, len: sm_u.len, ctrl: sm_u.ctrl, vals: sm_u.vals };
+    assert_eq!(owned::poly_slotmap_get_u64_view(&sm_u_rd, hu, 0), 0xcafe_babe);
+    let mut sm_u_rm = poly_slotmap_remove_u64_sm { cursor: sm_u.cursor, len: sm_u.len, ctrl: sm_u.ctrl, vals: sm_u.vals };
+    assert_eq!(owned::poly_slotmap_remove_u64_view(&mut sm_u_rm, hu), 1);
+    assert_eq!(sm_u_rm.len, 0);
+}
+
+#[test]
+fn poly_iheap_u64_and_signed_i64_execute() {
+    // Empty guards.
+    assert_eq!(owned::poly_iheap_pop_min_u64(&mut [], &mut [], &mut []), u64::MAX);
+    assert_eq!(owned::poly_iheap_pop_min_i64(&mut [], &mut [], &mut []), u64::MAX);
+
+    // 1. Signed SInt(64) addressable min-heap (verifies true signed ordering!).
+    let cap = 8usize;
+    let mut heap = vec![0u64; cap + 1];
+    let mut pos = vec![cap as u64; cap];
+    let mut keys = vec![0i64; cap];
+
+    let entries: [(u64, i64); 7] = [
+        (0, 50),
+        (1, -10),
+        (2, i64::MAX),
+        (3, 0),
+        (4, -500),
+        (5, 100),
+        (6, -1),
+    ];
+    for &(id, k) in &entries {
+        let mut h = poly_iheap_insert_i64_h { heap: &mut heap, pos: &mut pos, keys: &mut keys };
+        assert_eq!(owned::poly_iheap_insert_i64_view(&mut h, id, k), 1);
+    }
+    assert_eq!(heap[cap], 7);
+    // Duplicate id rejected.
+    assert_eq!(owned::poly_iheap_insert_i64(&mut heap, &mut pos, &mut keys, 4, -999), 0);
+
+    // Decrease key of id=2 from i64::MAX down to i64::MIN, and id=5 from 100 down to -20!
+    {
+        let mut h = poly_iheap_decrease_key_i64_h { heap: &mut heap, pos: &mut pos, keys: &mut keys };
+        assert_eq!(owned::poly_iheap_decrease_key_i64_view(&mut h, 2, i64::MIN), 1);
+        assert_eq!(owned::poly_iheap_decrease_key_i64_view(&mut h, 5, -20), 1);
+        // Increasing or equal priority is rejected.
+        assert_eq!(owned::poly_iheap_decrease_key_i64_view(&mut h, 5, -20), 0);
+        assert_eq!(owned::poly_iheap_decrease_key_i64_view(&mut h, 5, 0), 0);
+        // Absent id rejected.
+        assert_eq!(owned::poly_iheap_decrease_key_i64_view(&mut h, 7, -100), 0);
+    }
+
+    // Pop all 7 elements: must come out in exact signed ascending order!
+    let expected_signed: [(u64, i64); 7] = [
+        (2, i64::MIN),
+        (4, -500),
+        (5, -20),
+        (1, -10),
+        (6, -1),
+        (3, 0),
+        (0, 50),
+    ];
+    for &(exp_id, exp_key) in &expected_signed {
+        assert_eq!(keys[0], exp_key, "min key mismatch before popping id {exp_id}");
+        let mut h = poly_iheap_pop_min_i64_h { heap: &mut heap, pos: &mut pos, keys: &mut keys };
+        let got = owned::poly_iheap_pop_min_i64_view(&mut h);
+        assert_eq!(got, exp_id);
+        assert_eq!(pos[exp_id as usize], cap as u64);
+    }
+    assert_eq!(heap[cap], 0);
+    assert_eq!(owned::poly_iheap_pop_min_i64(&mut heap, &mut pos, &mut keys), u64::MAX);
+
+    // Re-insert popped id=2 with positive key after removal.
+    assert_eq!(owned::poly_iheap_insert_i64(&mut heap, &mut pos, &mut keys, 2, 7), 1);
+    assert_eq!(owned::poly_iheap_pop_min_i64(&mut heap, &mut pos, &mut keys), 2);
+
+    // 2. Unsigned u64 addressable min-heap (verifies u64::MAX > 0 > ... unsigned order!).
+    let mut heap_u = vec![0u64; cap + 1];
+    let mut pos_u = vec![cap as u64; cap];
+    let mut keys_u = vec![0u64; cap];
+    for &(id, k) in &[(0u64, u64::MAX), (1, 100), (2, 10), (3, 1u64 << 63), (4, 0)] {
+        let mut h = poly_iheap_insert_u64_h { heap: &mut heap_u, pos: &mut pos_u, keys: &mut keys_u };
+        assert_eq!(owned::poly_iheap_insert_u64_view(&mut h, id, k), 1);
+    }
+    {
+        let mut h = poly_iheap_decrease_key_u64_h { heap: &mut heap_u, pos: &mut pos_u, keys: &mut keys_u };
+        assert_eq!(owned::poly_iheap_decrease_key_u64_view(&mut h, 0, 5), 1);
+    }
+    let expected_unsigned: [(u64, u64); 5] = [
+        (4, 0),
+        (0, 5),
+        (2, 10),
+        (1, 100),
+        (3, 1u64 << 63),
+    ];
+    for &(exp_id, exp_key) in &expected_unsigned {
+        assert_eq!(keys_u[0], exp_key);
+        let mut h = poly_iheap_pop_min_u64_h { heap: &mut heap_u, pos: &mut pos_u, keys: &mut keys_u };
+        assert_eq!(owned::poly_iheap_pop_min_u64_view(&mut h), exp_id);
+    }
+    assert_eq!(heap_u[cap], 0);
 }
