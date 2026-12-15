@@ -41,6 +41,13 @@ import owned_laws;
 import owned_spec;
 import spec_closed;
 import owned_union_find_pres_tests;
+import owned_pin;
+import owned_pin_trace;
+import owned_pin_loop;
+import owned_pin_access;
+import owned_pin_budget;
+import placement_seam;
+import body;
 
 // ---------------------------------------------------------------------------
 // 1. The program.
@@ -426,4 +433,115 @@ theorem uf_union_len(p: List<u64>, n, a, b: u64): uf_union(p, n, a, b).after.len
 theorem uf_union_joined(p: List<u64>, n, a, b: u64, v: UfValid(p, n), an: a < n, bn: b < n):
     uf_root(uf_union(p, n, a, b).after, n, a) = uf_root(uf_union(p, n, a, b).after, n, b) {
     uf_union_spec(p, n, a, b, v, an, bn).left.joined
+}
+
+// ---------------------------------------------------------------------------
+// 7. Source agreement with the reflected program. The only restriction on
+// an input is that its array length fit a word. The forest invariant is
+// needed for the functional results above, but neither the source nor the
+// reflection assumes a valid forest for the path-halving steps.
+
+record UfWalk { p: List<u64>, x: u64, fits: p.len() < Nat::pow(2, 64) }
+fn uf_walk_args(s: UfWalk, f: u64) → BudgetData() { read_args(s.p, s.x, f) }
+fn uf_stopped(s: UfWalk, f: u64) → uf_find::State { (s.p, s.x, f) }
+fn uf_code(r: uf_find::State) → BudgetData() { [read_word(r.x), read_word(r.fuel), write_result(r.parent)] }
+fn uf_step(s: UfWalk, f: u64) → LoopTrace<UfWalk, uf_find::State>(λ t => uf_walk_args(t, f - 1), uf_code, λ _ => True) {
+    let p = initial(s.p, s.fits);
+    let x = fixed(s.x);
+    let y = p.load(x, 0);
+    let z = p.load(y, 0);
+    let q = p.store(x, z);
+    let args: UfWalk → BudgetData() = λ t => uf_walk_args(t, f - 1);
+    let valid: uf_find::State → Type = λ _ => True;
+    let next = UfWalk(q.value.src, z.src, q.fits);
+    let relation = together(q.value, z, λ u v => read_args(u, v, f - 1));
+    let yes = stop_at(args, uf_code, valid, returned(uf_code, fixed(uf_stopped(s, f))), trivial);
+    let no = again_at(args, uf_code, valid, relation.ir, next, relation.same);
+    branch_at(args, uf_code, valid, through(y, λ i => i.eq_bit(s.x)), yes, no)
+}
+
+// Standalone find uses slots zero and one. Union calls the same
+// routine at slot one, followed by its lifted loop at slot two.
+theorem uf_find_at(fs: List<Func>, total: FoldTotal(fs), g, l: Nat,
+    search: funcs_at(fs, g) = Func(find_sig(), find_body(l)), looping: funcs_at(fs, l) = Func(loop_sig(), loop_body()),
+    p: List<u64>, n, x: u64, fits: p.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), fs, g, read_args(p, n, x)) = mut_result(uf_find(p, n, x)) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let run: UfWalk → u64 → uf_find::State = λ s f => uf_find::run(s.p, s.x, f);
+    let init = UfWalk(p, x, fits);
+    let h = traced_run(fs, total, l, uf_walk_args, run, uf_stopped, uf_code, λ _ => True, uf_step,
+        λ s _ => ⟨rewrite(looping, refl), ⟨s.fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, λ _ _ => trivial,
+        λ s f => uf_find::run::unfold(s.p, s.x, f), λ _ _ _ => rewrite(looping, refl), init, n);
+    let den = checked_caller(fs, total, g, read_args(p, n, x), uf_code(run(init, n)), ⟨rewrite(search, refl), ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, rewrite(search, ⟨sym(h.left), trivial⟩));
+    let select: Func → BudgetData() = λ b => b.denote(read_tys(), spec_strs(read_schema()), λ _ _ => uf_code(run(init, n)), g, read_args(p, n, x));
+    trans(den, cong_fn(select, search))
+}
+
+// Substitute the first call only. The continuation includes the
+// write-back to the parent array before the second call reads it.
+fn uf_after_first(b: Body, w: Callees(read_tys()), args, rs: BudgetData()) → BudgetData() {
+    match b {
+        Do(s, k) => s.eval(BudgetData(), read_tys(), spec_strs(read_schema()), λ _ _ => rs, Env::start(read_tys(), args),
+            λ e => k.mean(BudgetData(), read_tys(), spec_strs(read_schema()), w, 0, e, λ x => x, λ _ => Nil)),
+        _ => Nil,
+    }
+}
+
+fn uf_combine(p: List<u64>, a, b: u64, fits: p.len() < Nat::pow(2, 64)) → MutAnswer() {
+    let q = initial(p, fits);
+    mut_branch(fixed(a.unsigned_lt_bit(b)), q.store(fixed(a), fixed(b)).answer(fixed(b)),
+        mut_branch(fixed(b.unsigned_lt_bit(a)), q.store(fixed(b), fixed(a)).answer(fixed(a)), q.answer(fixed(a))))
+}
+
+// Establish the two calls' exact arguments for an arbitrary world,
+// before specializing to the closed specification of the whole program.
+theorem uf_sequence(w: Callees(read_tys()), p: List<u64>, n, a, b: u64, r, t: Mutated<List<u64>, u64>,
+    h: w(1, read_args(p, n, a)) = mut_result(r), q: w(1, read_args(r.after, n, b)) = mut_result(t), ok: t.after.len() < Nat::pow(2, 64)):
+    Func(union_sig(), union_body()).denote(read_tys(), spec_strs(read_schema()), w, 0, union_args(p, n, a, b)) = mut_result(uf_link(t.after, r.value, t.value)) {
+    let xs = union_args(p, n, a, b);
+    let first = cong_fn(uf_after_first(union_body(), w, xs), h);
+    let second = cong_fn(λ rs => uf_after_first(union_body(), λ _ _ => rs, xs, mut_result(r)), q);
+    let result = uf_combine(t.after, r.value, t.value, ok);
+    trans(first, trans(second, result.same))
+}
+
+theorem uf_linked(p: List<u64>, n, a, b: u64, fits: p.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), union_prog(), 0, union_args(p, n, a, b)) = mut_result(uf_union(p, n, a, b)) {
+    let fs = union_prog();
+    let total: FoldTotal(fs) = union_prog_total();
+    let xs = union_args(p, n, a, b);
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let start = total_denotes(read_schema(), fs, total, 0, xs, ⟨refl, ⟨fits, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩);
+    let h = uf_find_at(fs, total, 1, 2, refl, refl, p, n, a, fits);
+    let r = uf_find(p, n, a);
+    let small: (r.after.len() < Nat::pow(2, 64)) = rewrite(uf_find_len(p, n, a), fits);
+    let q = uf_find_at(fs, total, 1, 2, refl, refl, r.after, n, b, small);
+    let t = uf_find(r.after, n, b);
+    let ok: (t.after.len() < Nat::pow(2, 64)) = rewrite(uf_find_len(r.after, n, b), small);
+    trans(start, uf_sequence(leaf_world(read_schema(), fs), p, n, a, b, r, t, h, q, ok))
+}
+
+theorem uf_find_here(p: List<u64>, n, x: u64, fits: p.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), find_prog(), 0, read_args(p, n, x)) = mut_result(uf_find(p, n, x)) {
+    uf_find_at(find_prog(), find_prog_total(), 0, 1, refl, refl, p, n, x, fits)
+}
+
+record uf_find_PinInput { parent: List<u64>, n: u64, start: u64, fits: parent.len() < Nat::pow(2, 64) }
+def uf_find::PinInput: Type = uf_find_PinInput;
+fn uf_find::pin_args(a: uf_find::PinInput) → PinData(uf_find::schema) { read_args(a.parent, a.n, a.start) }
+fn uf_find::pin_result(a: uf_find::PinInput) → PinData(uf_find::schema) { mut_result(uf_find(a.parent, a.n, a.start)) }
+
+theorem uf_find::pin(a: uf_find::PinInput):
+    leaf_world(uf_find::schema, owned::program_fns(uf_find::program), 0, uf_find::pin_args(a)) = uf_find::pin_result(a) {
+    uf_find_here(a.parent, a.n, a.start, a.fits)
+}
+
+record uf_union_PinInput { parent: List<u64>, n: u64, a: u64, b: u64, fits: parent.len() < Nat::pow(2, 64) }
+def uf_union::PinInput: Type = uf_union_PinInput;
+fn uf_union::pin_args(xs: uf_union::PinInput) → PinData(uf_union::schema) { union_args(xs.parent, xs.n, xs.a, xs.b) }
+fn uf_union::pin_result(xs: uf_union::PinInput) → PinData(uf_union::schema) { mut_result(uf_union(xs.parent, xs.n, xs.a, xs.b)) }
+
+theorem uf_union::pin(xs: uf_union::PinInput):
+    leaf_world(uf_union::schema, owned::program_fns(uf_union::program), 0, uf_union::pin_args(xs)) = uf_union::pin_result(xs) {
+    uf_linked(xs.parent, xs.n, xs.a, xs.b, xs.fits)
 }
