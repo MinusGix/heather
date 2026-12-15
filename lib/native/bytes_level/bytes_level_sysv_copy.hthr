@@ -62,7 +62,7 @@ record SysvCopies<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stac
 }
 
 theorem Stack::many_copies<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d, slots, reserved: Nat, small: slots <= 258,
+    s: MachineState<M>, d, slots, reserved: Nat, small: slots <= 260,
     below_src: reserved <= slots, room: d + 8 * reserved <= stack.size,
     rsp: s.gprs.rsp = stack.at(d), xs: List<SysvInput>):
     (k: Nat) → k + xs.len() <= reserved →

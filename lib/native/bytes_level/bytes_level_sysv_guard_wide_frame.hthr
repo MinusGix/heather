@@ -1,0 +1,155 @@
+// A hidden destination and a guard both need saved words. The third
+// word aligns RSP at the call. The guard is restored before scatter
+// so the stores use the same saved destination as unguarded calls.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+import x86_64_sysv_guard;
+import x86_64_sysv_indirect;
+import x86_64_sysv_wide;
+import function_ir_lower_calls;
+import bytes_level_sysv_copy;
+import bytes_level_sysv_many_frame;
+import bytes_level_sysv_wide_frame;
+import bytes_level_sysv_guard_frame;
+import bytes_level_sysv_guard;
+
+fn guard_scatter(plan: Scatter) → GuardLayout {
+    let suffix = guard_restore().bytes() ++ wide_back(8, plan.bytes());
+    have len: (suffix.len() = plan.bytes().len() + 9) = refl;
+    GuardLayout(8, 4, suffix, trivial, trivial, trivial, omega(len, scatter_size(plan)))
+}
+
+fn guard_wide_bytes(arity: Nat, plan: Scatter, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat) → List<u8> {
+    wide_begin(wide_six(arity)) ++ (sysv_prefix(regs) ++ guard_scatter(plan).frame(widths, budget))
+}
+
+theorem guard_wide_alignment(count: Nat): 32 + wide_reserve(count) = 16 * ((count + 1).half() + 2) {
+    omega(wide_alignment(count))
+}
+
+record GuardWideTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, arity: Nat, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter) {
+    state: MachineState<M>,
+    back: u64,
+    steps: MachineSteps(fetch, data, stack.writes, s, state),
+    target: state.rip = next_rip(s.rip, guard_wide_bytes(arity, plan, regs, many_widths(xs), i + 8).len()),
+    rsp: state.gprs.rsp = stack.at(i),
+    floor: state.gprs.rbp = stack.low,
+    resident: CodeResident(fetch, state.memory, wide_back(wide_reserve(many_widths(xs).len()) + 8, guard_scatter(plan).tail), back),
+    kept: Kept(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), state.gprs),
+    wrote: stack.Wrote(wide_base(many_widths(xs).len(), i + 16) + 16, s.memory, state.memory),
+    passed: stack.Passed(wide_args(arity, regs, s.gprs, stack.at(wide_base(many_widths(xs).len(), i + 16) + 8), x, xs), i, state),
+    saved: read_word(data, state.memory, stack.at(i)) = Some(back),
+    pointer: read_word(data, state.memory, stack.at(wide_base(many_widths(xs).len(), i + 16) + 8)) = Some(s.gprs.rdi),
+    old: read_word(data, state.memory, stack.at(wide_base(many_widths(xs).len(), i + 16))) = Some(s.gprs.rbp),
+}
+
+theorem Stack::guard_wide_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, arity: Nat, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter,
+    input: stack.WideInput(s, i + 16, arity, x, xs), valid: sysv_valid(regs) = True,
+    few: many_widths(xs).len() <= 256, room: wide_top(arity, many_widths(xs).len(), i + 16) <= stack.size,
+    resident: CodeResident(fetch, s.memory, guard_wide_bytes(arity, plan, regs, many_widths(xs), i + 8), s.rip)):
+    GuardWideTransfer<M>(fetch, data, stack, s, i, arity, x, xs, regs, plan)
+{
+    let widths = many_widths(xs);
+    let count = widths.len();
+    let six = wide_six(arity);
+    let d = wide_base(count, i + 16);
+    let layout = guard_scatter(plan);
+    let size = layout.reserve(count);
+    let loc: (d = i + size + 8) = {
+        have sz: (size = wide_reserve(count) + 8) = refl;
+        have pos: (d = i + 16 + wide_reserve(count)) = refl;
+        omega
+    };
+    let full: (d + 24 + wide_gap(six) + 8 * count <= stack.size) = room;
+    let limit: (d + 16 <= stack.size) = omega;
+    let rs = sysv_prefix(regs);
+    let frame = layout.frame(widths, i + 8);
+    let head = resident_split(fetch, s.memory, wide_begin(six), rs ++ frame, s.rip, resident);
+    let a = stack.wide_begun(s, d, six, x);
+    let shift = stack.wide_begin_steps(s, d, x, input.left, six, { omega }, input.right.left, head.left);
+    let parts = resident_split(fetch, s.memory, rs, frame, a.rip, head.right);
+    let code = stack.keeps_code(s.memory, d + 8, limit, s.gprs.rdi, rs, a.rip, parts.left);
+    let norm = sysv_adapter<M>(regs, rs, valid, refl, fetch, data, stack.writes, a, code);
+    let v = sysv_after(regs, rs, a);
+    let prefix = machine_steps_trans(fetch, data, stack.writes, s, a, v, shift, norm.left);
+    let raw = stack.passes_unchanged(d + 16, s.memory, v.memory,
+        stack.store_below(s.memory, d + 8, d + 16, limit, Nat::le_refl(d + 16), s.gprs.rdi),
+        many_raw(xs), [], d + 32, zero_gprs(), { omega }, input.right.right);
+    let source: (wide_base(count, i) + 16 + 8 * layout.gap = d + 32) = {
+        have skipped: (layout.gap = 4) = refl;
+        have off: (wide_base(count, i) = i + wide_reserve(count)) = refl;
+        have pos: (d = i + 16 + wide_reserve(count)) = refl;
+        omega
+    };
+    let rsp: (i + size + 16 = d + 8) = omega;
+    let start = stack.guard_enter(v, layout, i, xs, few, trans(norm.right.left, rewrite(rsp, refl)), rewrite(source, raw),
+        { omega }, stack.guard_floor_at(i, { omega }), stack.keeps_code(s.memory, d + 8, limit, s.gprs.rdi, frame, v.rip, parts.right));
+    let t = start.state;
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, v, t, prefix, start.steps);
+    let landing = trans(sysv_rip_append(a.rip, rs, frame), sysv_rip_append(s.rip, wide_begin(six), rs ++ frame));
+    let pc = trans(start.target, landing);
+    have wrote: stack.Wrote(d + 8, v.memory, t.memory) = stack.wrote_deeper(i + size + 16, d + 8, { omega }, v.memory, t.memory, start.wrote);
+    let prior = stack.wrote_store(d + 16, s.memory, d + 8, Nat::le_refl(d + 16), s.gprs.rdi);
+    let all = stack.wrote_trans(d + 16, s.memory, v.memory, t.memory, prior, stack.wrote_deeper(d + 8, d + 16, { omega }, v.memory, t.memory, wrote));
+    let held = stack.wrote_unchanged(d + 8, { omega }, v.memory, t.memory, wrote, d + 8, Nat::le_refl(d + 8), limit);
+    let ptr = trans(held, stack.stored(s.memory, d + 8, limit, s.gprs.rdi));
+    let same = norm.right.right;
+    have kept: Kept(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), write_gpr(Rbp, stack.low, v.gprs)) =
+        ⟨same.left, ⟨refl, same.right.right⟩⟩;
+    let epi = stack.wrote_resident(d + 8, { omega }, wide_back(size, layout.tail), start.back, v.memory, t.memory, wrote, start.resident);
+    let old: (read_word(data, t.memory, stack.at(d)) = Some(s.gprs.rbp)) =
+        trans(trans(cong_fn<Nat, Option<u64>>(λ off => read_word(data, t.memory, stack.at(off)), loc), start.old), cong_fn<u64, Option<u64>>(λ z => Some(z), same.right.left));
+    let passed = stack.passes_take(many_args([], v.gprs, xs), argument_registers(), i + 8, t.gprs, t.memory, arity, start.passed);
+    GuardWideTransfer(t, start.back, steps, pc, start.rsp, start.floor, epi,
+        sysv_kept_then(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), write_gpr(Rbp, stack.low, v.gprs), t.gprs, kept, start.kept),
+        all, passed, start.saved, ptr, old)
+}
+
+// Pop the outgoing arguments, restore RBP, and step over the saved RBP
+// slot without touching the result registers or saved destination.
+theorem Stack::guard_scatter_release<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    v: MachineState<M>, i, size, d: Nat, old: u64, plan: Scatter,
+    small: size <= 2056, loc: d = i + size + 8, limit: d + 8 <= stack.size,
+    rsp: v.gprs.rsp = stack.at(i + 8), slot: read_word(data, v.memory, stack.at(d)) = Some(old),
+    code: CodeResident(fetch, v.memory, wide_back(size, guard_scatter(plan).tail), v.rip)):
+    Exists<MachineState<M>>(λ q => MachineSteps(fetch, data, stack.writes, v, q) ∧
+        ((q.gprs = write_gpr(Rsp, stack.at(d + 8), write_gpr(Rbp, old, v.gprs))) ∧ ((q.memory = v.memory) ∧
+        CodeResident(fetch, q.memory, plan.bytes(), q.rip))))
+{
+    let k = i + size;
+    let first = stack.wide_unstack(v, i, guard_scatter(plan).tail, rsp, size, small, code);
+    let p = first.witness;
+    let g = first.proof.right.left;
+    let m = first.proof.right.right.left;
+    let parts = resident_split(fetch, p.memory, guard_restore().bytes(), wide_back(8, plan.bytes()), p.rip, first.proof.right.right.right);
+    let sp: (p.gprs.rsp = stack.at(k + 8)) = rewrite(g, refl);
+    let at = stack.slot_address(k + 8, 0, p.gprs, sp, trivial);
+    let ptr: (read_word(data, p.memory, stack.at(k + 8)) = Some(old)) = rewrite(m, sym(loc), slot);
+    let a = guard_restore().after(old, p);
+    let load = sysv_form(fetch, data, stack.writes, ReloadWord(guard_restore()), p, a, parts.left,
+        ⟨rewrite(at, stack.canonical(k + 8, { omega })), Exists(old, ⟨rewrite(at, ptr), refl⟩)⟩);
+    let second = stack.wide_unstack(a, k, plan.bytes(), sp, 8, trivial, parts.right);
+    let q = second.witness;
+    let regs = trans(second.proof.right.left, cong_fn<Gprs, Gprs>(
+        λ h => write_gpr(Rsp, stack.at(k + 8 + 8), write_gpr(Rbp, old, h)), g));
+    let steps = machine_steps_trans(fetch, data, stack.writes, v, p, a, first.proof.left, load);
+    Exists(q, ⟨machine_steps_trans(fetch, data, stack.writes, v, a, q, steps, second.proof.left),
+        ⟨rewrite(loc, regs), ⟨trans(second.proof.right.right.left, m), second.proof.right.right.right⟩⟩⟩)
+}

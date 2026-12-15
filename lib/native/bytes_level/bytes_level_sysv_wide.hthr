@@ -31,6 +31,7 @@ import x86_64_sysv;
 import x86_64_sysv_wide;
 import bytes_level_sysv_wide_frame;
 import x86_64_memory_tiers;
+import function_ir_lower_calls;
 
 fn scalar_types(rs: List<Typed>) → Bool {
     match rs {
@@ -192,31 +193,6 @@ theorem wide_result(a: Answer, spans: Spans, g: Gprs, plan: Scatter,
     trans(shape.words, cong_fn<List<u64>, List<Value>>(λ xs => xs.map(λ x => Word(x)), eq))
 }
 
-theorem scalar_kept(rs: List<Gpr>, g, h: Gprs): Kept(rs, g, h) → scalar_regs(rs, h) = scalar_regs(rs, g) {
-    match rs {
-        Nil => λ _ => refl,
-        Cons(r, tail) => λ ok => trans(cong_fn<u64, List<u64>>(λ x => Cons(x, scalar_regs(tail, h)), ok.left),
-            List::cong_cons(read_gpr(r, g), scalar_kept(tail, g, h, ok.right))),
-    }
-}
-
-theorem kept_take_regs(rs: List<Gpr>, g, h: Gprs): (n: Nat) → Kept(rs, g, h) → Kept(rs.take(n), g, h) {
-    match rs {
-        Nil => λ _ _ => trivial,
-        Cons(_, rest) => λ n => match n {
-            Zero => λ _ => trivial,
-            Succ(k) => λ ok => ⟨ok.left, kept_take_regs(rest, g, h, k, ok.right)⟩,
-        },
-    }
-}
-
-theorem Scatter::after_rsp(self plan: Scatter, g: Gprs, sp: u64): plan.words(write_gpr(Rsp, sp, g)) = plan.words(g) {
-    let h = write_gpr(Rsp, sp, g);
-    let all: Kept(Cons(Rax, answer_registers()), g, h) = ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩⟩⟩⟩;
-    let keep = kept_take_regs(Cons(Rax, answer_registers()), g, h, plan.count(), all);
-    scalar_kept(Cons(Rax, plan.registers()), g, h, rewrite(plan.prefix(), in := keep))
-}
-
 fn scalar_rule() → ScatterRule {
     ScatterRule(wide_results, WideResult, λ a _ g plan => a.words = plan.words(g).map(λ x => Word(x)), wide_read, wide_result)
 }
@@ -265,6 +241,45 @@ fn Site::WideReached<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.dat
     site.IndirectReached(scalar_rule(), stack, spans, s, count, plan, i, b, ret, o)
 }
 
+// Both kinds of frame arrive here with the private result registers
+// intact, the caller's callee-saved registers restored and RSP at the
+// saved destination. From here their stores and return are identical.
+theorem Site::scatter_outcome<M>(self site: Site<M>, rule: ScatterRule, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
+    s: MachineState<M>, count: Nat, plan: Scatter, i, b: Nat, ret: u64, a: Answer, r: Running<M, Io>, q: MachineState<M>,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_base(count, i) + 24 <= top,
+    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, fits: plan.capacity() <= spans.size(b),
+    saved: read_word(site.data, s.memory, stack.at(wide_base(count, i) + 16)) = Some(ret),
+    stores: stack.WroteIn(wide_base(count, i) + 16, spans, s.memory, r.state.memory),
+    pointer: read_word(site.data, r.state.memory, stack.at(wide_base(count, i) + 8)) = Some(spans.at(b)),
+    heap: Injected<M>(site.data, spans, a.heap, r.state.memory), program: site.Resident(r.state.memory),
+    steps: MachineSteps(site.fetch, site.data, stack.writes, r.state, q), mem: q.memory = r.state.memory,
+    rsp: q.gprs.rsp = stack.at(wide_base(count, i) + 8), code: CodeResident(site.fetch, q.memory, plan.bytes(), q.rip),
+    prior: Kept(callee_kept(), s.gprs, q.gprs), args: ArgsIn(lower_values(spans, a.words), Cons(Rax, answer_registers()), q.gprs),
+    shape: rule.shape(plan, a), world: r.io = a.io):
+    Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
+        IndirectReturned<M>(rule, site, stack, spans, s, count, plan, i, b, ret, a, Running(u, r.io)))
+{
+    let d = wide_base(count, i);
+    let v = r.state;
+    let keep_ret = loan.unchanged(d + 16, s.memory, v.memory, stores, d + 16, Nat::le_refl(d + 16), room);
+    let done = loan.scatter_end(b, d, q, a.heap, ret, written, rsp, room, rewrite(mem, pointer),
+        rewrite(mem, trans(keep_ret, saved)), rewrite(mem, heap), plan, fits, code);
+    let u = done.final;
+    have writes: stack.WroteIn(d + 16, spans, v.memory, u.memory) = j(mem, λ before _ => stack.WroteIn(d + 16, spans, before, u.memory), done.wrote);
+    let all = stack.wrote_in_trans(d + 16, spans, s.memory, v.memory, u.memory, stores, writes);
+    let resident = loan.resident(d + 16, { omega }, assemble(no_fills(), site.program, site.last), site.origin, v.memory, u.memory, writes, program);
+    let kept = sysv_kept_then(callee_kept(), s.gprs, q.gprs, u.gprs, prior, done.kept);
+    let result = rule.derive(a, spans, q.gprs, plan, args, shape);
+    let capacity: (8 * plan.count() <= spans.size(b)) = fits;
+    let stored = loan.scalar_words(b, 0, done.private, plan.words(q.gprs), written, omega(capacity, plan.len(q.gprs)));
+    let final_words = rewrite(sym(done.exact), in := stored);
+    let words = j(sym(dst), λ addr _ => StoredScalars(site.data, u.memory, addr, 0, plan.words(q.gprs)), final_words);
+    let out: IndirectReturned<M>(rule, site, stack, spans, s, count, plan, i, b, ret, a, Running(u, r.io)) =
+        IndirectReturned(q.gprs, result, done.pc, done.rsp, trans(done.pointer, sym(dst)), kept, resident, all,
+            done.private, done.injected, done.exact, words, world);
+    Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, q, u, steps, done.steps), out⟩)
+}
+
 theorem Site::wide_finish<M>(self site: Site<M>, rule: ScatterRule, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
     s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_top(arity, many_widths(xs).len(), i) <= top,
@@ -298,30 +313,13 @@ theorem Site::wide_finish<M>(self site: Site<M>, rule: ScatterRule, stack: Stack
             let q = reload.witness;
             let g = reload.proof.right.left;
             let m = reload.proof.right.right.left;
-            let keep_ret = loan.unchanged(d + 16, s.memory, v.memory, stores, d + 16, Nat::le_refl(d + 16), full);
-            let done = loan.scatter_end(b, d, q, a.heap, ret, written, rewrite(g, refl), full, rewrite(m, pointer),
-                rewrite(m, trans(keep_ret, saved)), rewrite(m, h.right.right.left.right), plan, fits, reload.proof.right.right.right);
-            let u = done.final;
-            have writes: stack.WroteIn(d + 16, spans, v.memory, u.memory) = j(m, λ before _ => stack.WroteIn(d + 16, spans, before, u.memory), done.wrote);
-            let all = stack.wrote_in_trans(d + 16, spans, s.memory, v.memory, u.memory, stores, writes);
-            let program = loan.resident(d + 16, { omega }, assemble(no_fills(), site.program, site.last), site.origin, v.memory, u.memory,
-                writes, h.left.right.left);
             let body = sysv_kept_then(callee_kept(), s.gprs, t.gprs, v.gprs, front.kept, h.right.left.right);
             let prior = j(sym(g), λ a _ => Kept(callee_kept(), s.gprs, a), body);
-            let kept = sysv_kept_then(callee_kept(), s.gprs, q.gprs, u.gprs, prior, done.kept);
-            let result = rule.derive(a, spans, v.gprs, plan, h.right.left.left, shape);
-            have eq: (plan.words(q.gprs) = plan.words(v.gprs)) =
-                rewrite(g, plan.after_rsp(v.gprs, stack.at(d + 8)));
-            have mem: (u.memory = stack.scalar_output(spans, b, 0, done.private, plan.words(v.gprs))) =
-                trans(done.exact, cong_fn<List<u64>, M>(λ vs => stack.scalar_output(spans, b, 0, done.private, vs), eq));
-            let capacity: (8 * plan.count() <= spans.size(b)) = fits;
-            let stored = loan.scalar_words(b, 0, done.private, plan.words(v.gprs), written, omega(capacity, plan.len(v.gprs)));
-            let final_words = rewrite(sym(mem), in := stored);
-            let words = j(sym(dst), λ addr _ => StoredScalars(site.data, u.memory, addr, 0, plan.words(v.gprs)), final_words);
-            let out: IndirectReturned<M>(rule, site, stack, spans, s, count, plan, i, b, ret, a, Running(u, r.io)) =
-                IndirectReturned(v.gprs, result, done.pc, done.rsp, trans(done.pointer, sym(dst)), kept, program, all,
-                    done.private, done.injected, mem, words, h.right.right.right);
-            Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, q, u, reload.proof.left, done.steps), out⟩)
+            let held = args_after_write(lower_values(spans, a.words), Cons(Rax, answer_registers()), v.gprs, Rsp,
+                stack.at(d + 8), trivial, h.right.left.left);
+            site.scatter_outcome(rule, stack, spans, top, s, count, plan, i, b, ret, a, r, q, loan, full, dst, written, fits, saved,
+                stores, pointer, h.right.right.left.right, h.left.right.left, reload.proof.left, m, rewrite(g, refl),
+                reload.proof.right.right.right, prior, rewrite(g, held), shape, h.right.right.right)
         },
         Exited(_, _) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
         Going(_) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),

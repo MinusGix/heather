@@ -20,6 +20,7 @@ import bytes_level_sysv_aligned;
 import function_ir_lower_calls;
 import linux_world;
 import x86_64;
+import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_stack;
@@ -71,7 +72,7 @@ theorem Site::guard_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
     s: MachineState<M>, i: Nat, ret: u64, xs: List<SysvInput>, loan: Loan<M>(site.fetch, site.data, stack, top, spans),
     fits: wide_base(many_widths(xs).len(), i) + 24 <= top, few: many_widths(xs).len() <= 256,
     saved: read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret),
-    front: GuardTransfer<M>(site.fetch, site.data, stack, s, i, xs), o: Ran<Answer>):
+    front: GuardTransfer<M>(site.fetch, site.data, stack, s, direct_guard(), i, xs), o: Ran<Answer>):
     (r: Running<M, Io>) → site.Reached(stack, spans, front.state, i, front.back, o, r) →
         Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
             site.Reached(stack, spans, s, wide_base(many_widths(xs).len(), i) + 16, ret, o, Running(u, r.io)))
@@ -120,6 +121,14 @@ theorem Site::guard_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
     }
 }
 
+theorem Stack::guard_floor_at<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), i: Nat,
+    inside: i + 8 <= stack.size): stack.at(i + 8).sub(BitVec::ofNat(i + 8)) = stack.low
+{
+    let length = BitVec::toNat_ofNat(64, i + 8, omega(stack.offset_small(i, { omega }), pow2_47_add8_le_pow2_64()));
+    trans(sym(BitVec::iter_sub_eq_sub(64, stack.at(i + 8), BitVec::ofNat(i + 8))),
+        trans(cong_fn<Nat, u64>(λ k => stack.at(i + 8).iterate_decrement(k), length), BitVec::iterate_add_sub_cancel(64, i + 8, stack.low)))
+}
+
 // Keep the private clause abstract. A source pin and a lowering proof
 // both enter the same state and preserve the same escape alternative.
 theorem Site::guard_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
@@ -135,7 +144,7 @@ theorem Site::guard_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
     raw: stack.Passes(many_raw(xs), [], guard_slot(budget, many_widths(xs).len()) + 8, zero_gprs(), s.memory),
     words: lower_values(spans, args) = many_args(regs, s.gprs, xs).take(guard_arity(p)),
     inj: Injected<M>(site.data, spans, heap, s.memory)):
-    Exists<GuardTransfer<M>(site.fetch, site.data, stack, sysv_after(regs, sysv_prefix(regs), s), budget - 8, xs)>(λ front =>
+    Exists<GuardTransfer<M>(site.fetch, site.data, stack, sysv_after(regs, sysv_prefix(regs), s), direct_guard(), budget - 8, xs)>(λ front =>
         clause(0, args, heap, io, front.state, budget - 8, front.back) ∧
         (MachineSteps(site.fetch, site.data, stack.writes, s, sysv_after(regs, sysv_prefix(regs), s)) ∧
             Kept(callee_kept(), s.gprs, sysv_normalize(regs, s.gprs))))
@@ -157,10 +166,8 @@ theorem Site::guard_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
     let a = sysv_after(regs, prefix, s);
     let room: (d + 24 <= top) = omega;
     let inside: (d + 24 <= stack.size) = omega(room, loan.room);
-    let length = BitVec::toNat_ofNat(64, i + 8, omega(stack.offset_small(i, { omega }), pow2_47_add8_le_pow2_64()));
-    let low = trans(sym(BitVec::iter_sub_eq_sub(64, stack.at(i + 8), BitVec::ofNat(i + 8))),
-        trans(cong_fn<Nat, u64>(λ k => stack.at(i + 8).iterate_decrement(k), length), BitVec::iterate_add_sub_cancel(64, i + 8, stack.low)));
-    let start = stack.guard_enter(a, i, xs, few, trans(run_prefix.right.left, rsp), raw, inside, low, rewrite(budget_eq, lead.right));
+    let low = stack.guard_floor_at(i, { omega });
+    let start = stack.guard_enter(a, direct_guard(), i, xs, few, trans(run_prefix.right.left, rsp), raw, inside, low, rewrite(budget_eq, lead.right));
     let u = start.state;
     let back = start.back;
     let wrote = stack.wrote_in_own(d + 16, spans, a.memory, u.memory, start.wrote);
@@ -179,7 +186,7 @@ theorem Site::guard_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, s
     s: MachineState<M>, regs: List<SysvNarrow>, budget: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans),
     xs: List<SysvInput>, few: many_widths(xs).len() <= 256, fits: guard_top(budget, many_widths(xs).len()) <= top, ret: u64,
     saved: read_word(site.data, s.memory, stack.at(guard_slot(budget, many_widths(xs).len()))) = Some(ret),
-    start: GuardTransfer<M>(site.fetch, site.data, stack, sysv_after(regs, sysv_prefix(regs), s), budget - 8, xs),
+    start: GuardTransfer<M>(site.fetch, site.data, stack, sysv_after(regs, sysv_prefix(regs), s), direct_guard(), budget - 8, xs),
     steps: MachineSteps(site.fetch, site.data, stack.writes, s, sysv_after(regs, sysv_prefix(regs), s)) ∧
         Kept(callee_kept(), s.gprs, sysv_normalize(regs, s.gprs)),
     io: Io, n: Nat, o: Ran<Answer>, esc: Running<M, Io> → Type,

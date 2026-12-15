@@ -1,0 +1,261 @@
+// Guarded calls with a hidden destination. The guard and padding
+// consume 16 bytes below the saved destination. Thus the public
+// argument and result layouts match ordinary scatter at i + 16,
+// while the private body and its escape clause use the true i.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_start;
+import bytes_level_sysv_copy;
+import x86_64_sysv_indirect;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv;
+import x86_64_sysv_wide;
+import bytes_level_sysv_wide_frame;
+import x86_64_memory_tiers;
+import function_ir_lower_calls;
+
+import bytes_level_sysv_guard_wide_frame;
+import bytes_level_sysv_wide;
+import bytes_level_sysv_view;
+
+fn sysv_guard_scatter_ready(rule: ScatterRule, p: Program, program: Prog, arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat) → Bool {
+    sysv_scatter_ready(rule, p, program, arity, outputs, regs, widths) && (8: Nat).leb(budget)
+}
+
+fn sysv_guard_wide_ready(p: Program, program: Prog, arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat) → Bool {
+    sysv_guard_scatter_ready(scalar_rule(), p, program, arity, outputs, regs, widths, budget)
+}
+
+fn sysv_guard_view_ready(p: Program, program: Prog, arity: Nat, refs: List<Bool>, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat) → Bool {
+    sysv_guard_scatter_ready(view_rule(refs), p, program, arity, refs.len(), regs, widths, budget)
+}
+
+fn sysv_guard_wide_bytes(arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat) → List<u8> {
+    guard_wide_bytes(arity, scatter_plan(outputs), regs, widths, budget)
+}
+
+theorem Site::guard_wide_finish<M>(self site: Site<M>, rule: ScatterRule, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
+    s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_top(arity, many_widths(xs).len(), i + 16) <= top,
+    saved: read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i + 16) + 16)) = Some(ret),
+    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, fits: plan.capacity() <= spans.size(b),
+    few: many_widths(xs).len() <= 256, front: GuardWideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, plan), o: Ran<Answer>):
+    rule.Shape(plan, o) → (r: Running<M, Io>) →
+    site.Reached(stack, spans, front.state, i, front.back, o, r) →
+    Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
+        site.IndirectReached(rule, stack, spans, s, many_widths(xs).len(), plan, i + 16, b, ret, o, Running(u, r.io)))
+{
+    match o {
+        Done(a) => λ shape r h => {
+            let count = many_widths(xs).len();
+            let size = wide_reserve(count) + 8;
+            let d = wide_base(count, i + 16);
+            let loc: (d = i + size + 8) = {
+                have reserved: (size = wide_reserve(count) + 8) = refl;
+                have pos: (d = i + 16 + wide_reserve(count)) = refl;
+                omega
+            };
+            let high: (d + 24 + wide_gap(wide_six(arity)) + 8 * count <= top) = room;
+            let full: (d + 24 <= top) = omega;
+            let v = r.state;
+            let t = front.state;
+            let frame = stack.wrote_in_own(d + 16, spans, s.memory, t.memory, front.wrote);
+            let inside = stack.wrote_in_widen(i, d + 16, { omega }, spans, spans, spans.within_self(), t.memory, v.memory,
+                h.right.right.left.left);
+            let stores = stack.wrote_in_trans(d + 16, spans, s.memory, t.memory, v.memory, frame, inside);
+            let code = loan.resident(i, { omega }, wide_back(size, guard_scatter(plan).tail), front.back, t.memory, v.memory, h.right.right.left.left, front.resident);
+            let ptr = front.pointer;
+            let slot = loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, d + 8, { omega }, { omega });
+            let pointer = trans(trans(slot, ptr), cong_fn<u64, Option<u64>>(λ z => Some(z), dst));
+            let old = trans(loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, d, { omega }, { omega }), front.old);
+            have slots: (size = 8 * wide_slots(count) + 8) = refl;
+            let reload = stack.guard_scatter_release(v, i, size, d, s.gprs.rbp, plan, omega(wide_sizes(count, few).right), loc,
+                omega(loan.room), h.left.right.right, old, rewrite(h.left.left, code));
+            let q = reload.witness;
+            let g = reload.proof.right.left;
+            let m = reload.proof.right.right.left;
+            let body = sysv_kept_then(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), t.gprs, v.gprs, front.kept, h.right.left.right);
+            have prior: Kept(callee_kept(), s.gprs, q.gprs) = rewrite(g, ⟨body.left, ⟨refl, body.right.right⟩⟩);
+            let words = lower_values(spans, a.words);
+            let results = Cons(Rax, answer_registers());
+            let restored = args_after_write(words, results, v.gprs, Rbp, s.gprs.rbp, trivial, h.right.left.left);
+            let held = args_after_write(words, results, write_gpr(Rbp, s.gprs.rbp, v.gprs), Rsp, stack.at(d + 8), trivial, restored);
+            site.scatter_outcome(rule, stack, spans, top, s, count, plan, i + 16, b, ret, a, r, q, loan, full, dst, written, fits, saved,
+                stores, pointer, h.right.right.left.right, h.left.right.left, reload.proof.left, m, rewrite(g, refl),
+                reload.proof.right.right.right, prior, rewrite(g, held), shape, h.right.right.right)
+        },
+        Exited(_, _) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+        Going(_) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+        Stuck(_) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+    }
+}
+
+fn SysvGuardScatterEntry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>) → Type
+{
+    let i = budget - 8;
+    let plan = scatter_plan(outputs);
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (xs: List<SysvInput>) → many_widths(xs) = widths →
+    (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    wide_top(arity, many_widths(xs).len(), i + 16) <= top → (x: u64) → stack.WideInput(s, i + 16, arity, x, xs) →
+    lower_values(spans, args) = wide_args(arity, regs, s.gprs, stack.at(wide_base(many_widths(xs).len(), i + 16) + 8), x, xs) →
+    (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → plan.capacity() <= spans.size(b) →
+    Injected<M>(site.data, spans, heap, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i + 16) + 16)) = Some(ret) →
+    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
+        site.IndirectReached(rule, stack, spans, s, many_widths(xs).len(), plan, i + 16, b, ret, run(p, blocks, n, 0, args, heap, io)),
+        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks),
+            0, args, heap, io, i, n),
+        calls, going_least(n, run(p, blocks, n, 0, args, heap, io)), Running(s, io)))
+}
+
+// Keep the private clause abstract so the same admission and return
+// proofs apply to a source pin and to a bytes-level execution.
+theorem Site::guard_wide_admit<M>(self site: Site<M>, rule: ScatterRule, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
+    p: Program, blocks: Blocks, clause: Nat → List<Value> → Heap → Io → MachineState<M> → Nat → u64 → Type,
+    body: site.Entering(stack, spans, top, blocks.Lent(spans), any_guard(program_guards(p.routines)), p.routines.len(), clause),
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>,
+    ready: sysv_scatter_ready(rule, p, site.program, arity, outputs, regs, widths) = True,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), allowed: blocks.Lent(spans),
+    xs: List<SysvInput>, valid: sysv_valid(regs) = True, few: many_widths(xs).len() <= 256,
+    args: List<Value>, heap: Heap, io: Io, s: MachineState<M>,
+    i: Nat, base: next_rip(s.rip, guard_wide_bytes(arity, scatter_plan(outputs), regs, many_widths(xs), i + 8).len()) = site.origin,
+    resident: CodeResident(site.fetch, s.memory, guard_wide_bytes(arity, scatter_plan(outputs), regs, many_widths(xs), i + 8) ++ assemble(no_fills(), site.program, site.last), s.rip),
+    fits: wide_top(arity, many_widths(xs).len(), i + 16) <= top, x: u64, input: stack.WideInput(s, i + 16, arity, x, xs),
+    words: lower_values(spans, args) = wide_args(arity, regs, s.gprs, stack.at(wide_base(many_widths(xs).len(), i + 16) + 8), x, xs),
+    inj: Injected<M>(site.data, spans, heap, s.memory)):
+    Exists<GuardWideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, scatter_plan(outputs))>(λ front => clause(0, args, heap, io, front.state, i, front.back))
+{
+    let count = many_widths(xs).len();
+    let plan = scatter_plan(outputs);
+    let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(ready));
+    let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(ready)));
+    let d = i + 16 + wide_reserve(count);
+    let high: (d + 24 + wide_gap(wide_six(arity)) + 8 * count <= top) = fits;
+    let full: (d + 16 <= top) = omega;
+    let code = assemble(no_fills(), site.program, site.last);
+    let pair = resident_split(site.fetch, s.memory, guard_wide_bytes(arity, plan, regs, many_widths(xs), i + 8), code, s.rip, resident);
+    let front = stack.guard_wide_enter(s, i, arity, x, xs, regs, plan, input, valid, few,
+        Nat::le_trans(wide_top(arity, count, i + 16), top, stack.size, fits, loan.room), pair.left);
+    let t = front.state;
+    let back = front.back;
+    let at = trans(front.target, base);
+    have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = trans(at, sym(rip_count(site.origin, offset)));
+    let wrote = stack.wrote_in_own(d + 16, spans, s.memory, t.memory, front.wrote);
+    have program: site.Resident(t.memory) = loan.resident(d + 16, full, code, site.origin, s.memory, t.memory, wrote,
+        rewrite(sym(base), pair.right));
+    let injected = stack.wrote_frame(d + 16, loan.stable_injected(d + 16, full, heap), s.memory, t.memory, front.wrote, inj);
+    Exists(front, body(loan, allowed, 0, has_entry, args, heap, io, t, here, program, i, front.rsp, omega(full, loan.room),
+        rewrite(words, front.passed), { omega }, injected, back, front.saved, λ _ => front.floor))
+}
+
+theorem Site::guard_wide_tracked<M>(self site: Site<M>, rule: ScatterRule, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
+    s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), fits: wide_top(arity, many_widths(xs).len(), i + 16) <= top,
+    saved: read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i + 16) + 16)) = Some(ret),
+    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, capacity: plan.capacity() <= spans.size(b),
+    few: many_widths(xs).len() <= 256, front: GuardWideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, plan),
+    io: Io, n: Nat, o: Ran<Answer>, esc: Running<M, Io> → Type, shape: rule.Shape(plan, o),
+    claim: site.Tracked(stack, spans, front.state, i, front.back, io, n, o, esc)):
+    Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
+        site.IndirectReached(rule, stack, spans, s, many_widths(xs).len(), plan, i + 16, b, ret, o), esc, calls, going_least(n, o), Running(s, io)))
+{
+    let count = many_widths(xs).len();
+    let t = front.state;
+    let back = front.back;
+    let goal = site.IndirectReached(rule, stack, spans, s, count, plan, i + 16, b, ret, o);
+    let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
+        site.guard_wide_finish(rule, stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved, dst, written, capacity,
+            few, front, o, shape), claim.witness, going_least(n, o), Running(t, io), claim.proof);
+    Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
+        claim.witness, going_least(n, o), Running(s, io), t, front.steps, done))
+}
+
+theorem sysv_guard_scatter_entry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>, tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    ready: sysv_guard_scatter_ready(rule, p, site.program, arity, outputs, regs, widths, budget) = True,
+    valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_guard_wide_bytes(arity, outputs, regs, widths, budget) = bytes):
+    SysvGuardScatterEntry<M>(rule, p, site, stack, top, spans, blocks, arity, outputs, regs, widths, budget, bytes)
+{
+    rewrite sym(encoded);
+    let plan = scatter_plan(outputs);
+    let room = stop_rooms(p.routines);
+    let peak = program_peak(p, blocks);
+    let meaning = program_meaning(p, blocks);
+    let minimum = Nat::le_of_leb(8, budget, and_true_right(ready));
+    let i = budget - 8;
+    let eq: (i + 8 = budget) = omega;
+    let bounded = Nat::le_of_leb(widths.len(), 256, and_true_left(and_true_right(valid)));
+    let clause = λ (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) (s: MachineState<M>) (i: Nat) (ret: u64) =>
+        routine_rooms(p.routines, f) <= i → (n: Nat) → io.Answerable() →
+            site.Tracked(stack, spans, s, i, ret, io, n, meaning(n, f, args, heap, io),
+                site.OutOfRoom(stack, room, peak, meaning, f, args, heap, io, i, n));
+    λ loan allowed xs same => {
+        let count = many_widths(xs).len();
+        let few: (count <= 256) = rewrite(same, bounded);
+        rewrite sym(same);
+        λ args heap io s base resident fits x input words b _ dst written capacity inj ret saved enough n answers => {
+            let start = site.guard_wide_admit(rule, stack, spans, top, p, blocks, clause, tracks, arity, outputs, regs, widths, and_true_left(ready), loan, allowed,
+                xs, and_true_left(valid), few, args, heap, io, s, i, rewrite(eq, base), rewrite(eq, resident), fits, x, input, words, inj);
+            let o = run(p, blocks, n, 0, args, heap, io);
+            let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
+            let shape = wide_shape(rule, p, site.program, blocks, n, args, heap, io, arity, outputs, regs, widths, and_true_left(ready));
+            site.guard_wide_tracked(rule, stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved, dst, written, capacity,
+                few, start.witness, io, n, o, esc, shape, start.proof(enough, n, answers))
+        }
+    }
+}
+
+fn SysvGuardWideEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>) → Type
+{
+    SysvGuardScatterEntry<M>(scalar_rule(), p, site, stack, top, spans, blocks, arity, outputs, regs, widths, budget, bytes)
+}
+
+theorem sysv_guard_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>, tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    ready: sysv_guard_wide_ready(p, site.program, arity, outputs, regs, widths, budget) = True,
+    valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_guard_wide_bytes(arity, outputs, regs, widths, budget) = bytes):
+    SysvGuardWideEntry<M>(p, site, stack, top, spans, blocks, arity, outputs, regs, widths, budget, bytes)
+{
+    sysv_guard_scatter_entry<M>(scalar_rule(), p, site, stack, top, spans, blocks, arity, outputs, regs, widths, budget, bytes, tracks,
+        ready, valid, encoded)
+}
+
+fn SysvGuardViewEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    arity: Nat, refs: List<Bool>, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>) → Type
+{
+    SysvGuardScatterEntry<M>(view_rule(refs), p, site, stack, top, spans, blocks, arity, refs.len(), regs, widths, budget, bytes)
+}
+
+theorem sysv_guard_view_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    arity: Nat, refs: List<Bool>, regs: List<SysvNarrow>, widths: List<Nat>, budget: Nat, bytes: List<u8>,
+    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    ready: sysv_guard_view_ready(p, site.program, arity, refs, regs, widths, budget) = True,
+    valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_guard_wide_bytes(arity, refs.len(), regs, widths, budget) = bytes):
+    SysvGuardViewEntry<M>(p, site, stack, top, spans, blocks, arity, refs, regs, widths, budget, bytes)
+{
+    sysv_guard_scatter_entry<M>(view_rule(refs), p, site, stack, top, spans, blocks, arity, refs.len(), regs, widths, budget, bytes, tracks,
+        ready, valid, encoded)
+}
