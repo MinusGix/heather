@@ -1,0 +1,56 @@
+import body;
+import nat;
+import bitvec;
+import list;
+import owned;
+import owned_spec;
+import spec_closed;
+import owned_pin;
+import placement_seam;
+import owned_pin_budget;
+import owned_pin_eytzinger;
+import eytzinger_native;
+
+theorem lower_entry(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(eytzinger_lower_bound::program), 0, [write_result(xs), read_word(x)]) =
+        [read_word(eytzinger_lower_bound(xs, x))] {
+    eytzinger_lower_bound::pin(eytzinger_lower_bound_PinInput(xs, x, fits))
+}
+
+theorem lower_input(): Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns(eytzinger_lower_bound::program)), 0,
+    eytzinger_lower_bound::pin_args(eytzinger_lower_bound_PinInput([0, 5, 1, 8], 8, trivial))) {
+    ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩
+}
+
+theorem has_entry(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(eytzinger_has::program), 0, [write_result(xs), read_word(x)]) =
+        [read_word(eytzinger_has(xs, x))] {
+    eytzinger_has::pin(eytzinger_has_PinInput(xs, x, fits))
+}
+
+theorem has_input(): Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns(eytzinger_has::program)), 0,
+    eytzinger_has::pin_args(eytzinger_has_PinInput([0, 5, 1, 8], 8, trivial))) {
+    ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩
+}
+
+// Both queries descend the same tree, but only one returns a position.
+theorem found_position(): eytzinger_lower_bound::pin_result(eytzinger_lower_bound_PinInput([0, 5, 1, 8], 8, trivial)) = [read_word(3)] { refl }
+theorem found_flag(): eytzinger_has::pin_result(eytzinger_has_PinInput([0, 5, 1, 8], 8, trivial)) = [read_word(1)] { refl }
+
+// At the root, changing the comparison to 8 < 5 visits slot 2.
+// The actual reflection recurs at slot 3, even with a single step left.
+// expect-error: the kernel rejected `wrong_child` (NotConvertible)
+theorem wrong_child(w: Callees(read_tys())):
+    { let fs = owned::program_fns(eytzinger_lower_bound::program);
+      let xs: List<u64> = [0, 5, 1, 8];
+      (funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), w, 1, ey_args(xs, 8, 1, 1)) =
+          w(1, ey_args(xs, 8, 2, 0)) } { refl }
+
+// Reusing the caller with a constant callee must still check the arguments.
+// In particular a predecessor query may produce a different leaf.
+// expect-error: the kernel rejected `wrong_query` (NotConvertible)
+theorem wrong_query(xs: List<u64>, x: u64, w: Callees(read_tys())):
+    { let fs = owned::program_fns(eytzinger_lower_bound::program);
+      let inputs: BudgetData() = [write_result(xs), read_word(x)];
+      (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), w, 0, inputs) =
+          budget_bind(fs, inputs, w(1, ey_args(xs, x - 1, 1, 64))) } { refl }

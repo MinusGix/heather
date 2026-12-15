@@ -5,15 +5,16 @@
 // kernels (and therefore full sorted lower-bound & membership correctness)
 // is proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
 
-import logic;
 import bool;
 import nat;
 import option;
 import list;
 import bitvec;
 import bitvec_omega;
-import loop;
 import owned;
+import owned_pin;
+import owned_pin_budget;
+import owned_pin_eytzinger;
 import owned_spec;
 import spec_closed;
 import spec_auto;
@@ -73,3 +74,6 @@ owned fn eytzinger_has(a: List<u64>, x: u64) → u64 {
 
 generate prove_spec_total("eytzinger_lower_bound", eytzinger_lower_bound::program);
 generate prove_spec_total("eytzinger_has", eytzinger_has::program);
+
+generate pin_eytzinger("eytzinger_lower_bound", Position);
+generate pin_eytzinger("eytzinger_has", Membership);

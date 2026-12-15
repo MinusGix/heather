@@ -11,7 +11,6 @@ import list_words;
 import nat;
 import option;
 import bitvec;
-import shape;
 import body;
 import owned;
 import owned_pin;
@@ -54,12 +53,6 @@ theorem prefix_index_eq(xs: List<u64>, idx: u64): prefix_index(xs, idx) = prefix
 
 fn prefix_inputs(xs: List<u64>, idx: u64) → BudgetData() { [write_result(xs), read_word(idx)] }
 
-fn prefix_return(xs: List<u64>, idx, i: u64, rs: BudgetData()) → BudgetData() {
-    let tys = read_tys();
-    let env: Env(tys) = Env(prefix_inputs(xs, idx), [read_word(64), read_word(0), read_word(i), read_word(xs.len_u64())]);
-    [Env::get(tys, Env::push_all(tys, env, Dyn::take_n(tys, rs, 3)), Loc(1))]
-}
-
 // The tree can change. Its length bound travels with the loop state.
 record PointState { i: u64, tree: List<u64>, fits: tree.len() < Nat::pow(2, 64) }
 
@@ -90,16 +83,6 @@ theorem point_next(v, cap: u64, s: PointState, f: u64):
     rewrite guarded_agrees(s.tree, s.i, 0, s.fits);
     rewrite guarded_store_agrees(s.tree, s.i, s.tree.nth(s.i.toNat()).unwrap_or(0) + v, s.fits);
     rewrite sym(eq(low.unsigned_lt_bit(cap - s.i)));
-}
-
-fn point_return(xs: List<u64>, i, v: u64, rs: BudgetData()) → BudgetData() {
-    let tys = read_tys();
-    let e: Env(tys) = Env(read_args(xs, i, v), [read_word(64), read_word(0), read_word(xs.len_u64())]);
-    let a = Env::push_all(tys, e, Dyn::take_n(tys, rs, 3));
-    let back = Env::set(tys, a, Arg(0), λ _ => Env::get(tys, a, Loc(0)));
-    let miss: BudgetData() = [read_word(0), write_result(xs)];
-    let hit: BudgetData() = [read_word(1), Env::get(tys, back, Arg(0))];
-    convoy(i.eq_bit(0), miss, convoy(i.unsigned_lt_bit(xs.len_u64()), hit, miss))
 }
 
 theorem point_equal(xs, ys: List<u64>, z, inside: Bool):
@@ -154,19 +137,6 @@ theorem lift_next(xs: List<u64>, target: u64, fits: xs.len() < Nat::pow(2, 64), 
     rewrite(guarded_agrees(xs, i, 0, fits), lift_equal(s, v, i.unsigned_lt_bit(xs.len_u64()), v.unsigned_lt_bit(target - s.acc)))
 }
 
-fn lift_return(xs: List<u64>, target: u64, rs: BudgetData()) → BudgetData() {
-    let tys = read_tys();
-    let cap = xs.len_u64();
-    let n = cap - 1;
-    let shift: u64 = 63 - n.clz();
-    let one = read_word(1);
-    let e: Env(tys) = Env(prefix_inputs(xs, target), [read_word(0), read_word(0), read_word(shift + 1), one, read_word((1: u64) << shift.toNat()),
-        one, read_word(shift), read_word(n.clz()), read_word(63), read_word(n), one, one, read_word(cap), read_word(0)]);
-    let a = Env::push(tys, Env::push_all(tys, e, Dyn::take_n(tys, rs, 4)), one);
-    let x = Dyn::words<Dyn(tys)>(tys, Env::get(tys, a, Loc(3)), Env::get(tys, a, Loc(0)), λ w v u => Dyn(SWord(w), Width::op(w, PAdd, v, u)));
-    convoy(target.eq_bit(0), [read_word(0)], convoy((1: u64).unsigned_lt_bit(cap), [x], [read_word(cap)]))
-}
-
 theorem lift_result(z, many: Bool, cap, pos: u64):
     convoy<BudgetData()>(z, [read_word(0)], convoy(many, [read_word(pos + 1)], [read_word(cap)])) =
         [read_word(if z { 0 } else if !many { cap } else { pos + 1 })] {
@@ -188,7 +158,7 @@ fn prefix_proof(name: String) → Tac<List<Decl>> {
         "λ s f => (s.i, s.acc, f), λ r => owned_pin_fenwick::prefix_words(r.i, r.acc, r.fuel), λ s => s.i.eq_bit(0), False, owned_pin_fenwick::prefix_step(xs), " ++
         "λ _ _ => ⟨refl, ⟨fits, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩, " ++
         "λ s f => " ++ name ++ "::run::unfold(xs, s.i, s.acc, f), " ++
-        "λ s _ => rewrite(owned_pin_fenwick::prefix_next(xs, fits, s), refl), owned_pin_fenwick::PrefixState(i, 0), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), owned_pin_fenwick::prefix_return(xs, idx, i), " ++
+        "λ s _ => rewrite(owned_pin_fenwick::prefix_next(xs, fits, s), refl), owned_pin_fenwick::PrefixState(i, 0), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
         "⟨refl, ⟨fits, ⟨pos, trivial⟩⟩⟩, λ _ => refl, rewrite(owned_pin_fenwick::prefix_index_eq(xs, idx), refl))";
     pin_decls(name, fs, "xs: List<u64>, idx: u64, fits: xs.len() < Nat::pow(2, 64)",
         "owned_pin_fenwick::prefix_inputs(a.xs, a.idx)", name ++ "(a.xs, a.idx)", "[owned_pin::read_word(r)]", proof)
@@ -203,7 +173,7 @@ fn point_proof(name: String) → Tac<List<Decl>> {
         "λ s _ => ⟨refl, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨s.fits, trivial⟩⟩⟩⟩⟩⟩, " ++
         "λ s f => " ++ name ++ "::run::unfold(v, cap, s.i, f, s.tree), " ++
         "λ s f => rewrite(owned_pin_fenwick::point_next(v, cap, s, f - 1), refl), " ++
-        "owned_pin_fenwick::PointState(idx, xs, fits), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), owned_pin_fenwick::point_return(xs, idx, v), " ++
+        "owned_pin_fenwick::PointState(idx, xs, fits), 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
         "⟨refl, ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, λ _ => refl, " ++
         "owned_pin_fenwick::point_equal(xs, " ++ name ++ "::run(v, cap, idx, 64, xs).tree, idx.eq_bit(0), idx.unsigned_lt_bit(cap)))";
     pin_decls(name, fs, "xs: List<u64>, idx: u64, delta: u64, fits: xs.len() < Nat::pow(2, 64)",
@@ -222,7 +192,7 @@ fn lift_proof(name: String) → Tac<List<Decl>> {
         "λ _ _ => ⟨refl, ⟨fits, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩⟩⟩, " ++
         "λ s f => " ++ name ++ "::run::unfold(xs, x, cap, s.step, s.pos, s.acc, f), " ++
         "λ s f => rewrite(owned_pin_fenwick::lift_next(xs, x, fits, s), refl), owned_pin_fenwick::LiftState(step, 0, 0), shift + 1, " ++
-        name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), owned_pin_fenwick::lift_return(xs, x), " ++
+        name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
         "⟨refl, ⟨fits, ⟨pos, trivial⟩⟩⟩, λ _ => refl, " ++
         "owned_pin_fenwick::lift_result(x.eq_bit(0), (1: u64).unsigned_lt_bit(cap), cap, r.pos))";
     pin_decls(name, fs, "xs: List<u64>, target: u64, fits: xs.len() < Nat::pow(2, 64)",

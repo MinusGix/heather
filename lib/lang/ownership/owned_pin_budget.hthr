@@ -104,19 +104,26 @@ theorem budget_run<S, A>(fs: List<Func>, total: FoldTotal(fs), args: S → u64 �
     budget_loop<S>(fs, total, args, ans, inv, step, fuel.toNat(), init, fuel, { omega })
 }
 
+// Reuse the actual entry as a continuation by supplying a constant
+// callee. The call premise below checks that this substitution agrees
+// with every world on the exact lifted arguments.
+fn budget_bind(fs: List<Func>, inputs, rs: BudgetData()) → BudgetData() {
+    (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), λ _ _ => rs, 0, inputs)
+}
+
 // A loop call can be guarded. The binding includes the caller's
 // conditional, the result projection and any caller write-back.
 theorem budget_entry<S, A>(fs: List<Func>, total: FoldTotal(fs), args: S → u64 → BudgetData(), run, stop: S → u64 → A,
     encode: A → BudgetData(), test: S → Bool, reverse: Bool, next: S → S,
     inv: BudgetInv<S>(fs, args), unfold: BudgetUnfold<S, A>(run, stop, test, reverse, next),
     body: BudgetBody<S, A>(fs, args, stop, encode, test, reverse, next), init: S, fuel: u64,
-    inputs, result: BudgetData(), bind: BudgetData() → BudgetData(),
+    inputs, result: BudgetData(),
     entry: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, inputs),
     call: (w: Callees(read_tys())) → (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), w, 0, inputs) =
-        bind(w(1, args(init, fuel))),
-    source: bind(encode(run(init, fuel))) = result):
+        budget_bind(fs, inputs, w(1, args(init, fuel))),
+    source: budget_bind(fs, inputs, encode(run(init, fuel))) = result):
     leaf_world(read_schema(), fs, 0, inputs) = result {
     let enter = total_denotes(read_schema(), fs, total, 0, inputs, entry);
     let done = budget_run<S, A>(fs, total, args, run, stop, encode, test, reverse, next, inv, unfold, body, init, fuel);
-    trans(enter, trans(call(leaf_world(read_schema(), fs)), trans(cong_fn(bind, done), source)))
+    trans(enter, trans(call(leaf_world(read_schema(), fs)), trans(cong_fn(budget_bind(fs, inputs), done), source)))
 }
