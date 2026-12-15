@@ -411,6 +411,25 @@ newly demanded items priority at the 4,096-record limit. The
 [small module benchmark](../../perf/README.md#small-module-edits) tracks
 both decoding work and the space cost of that independence.
 
+Each payload puts its dependency slots after the length-prefixed terms.
+Demand lookup verifies the bytes, jumps over the terms, and resolves the
+slots first. If a dependency has changed or has yet to commit, lookup
+misses without building the term tree. A retry can resolve the slots
+again. Successful lookups still check the decoded positions, source,
+module and static fingerprint before the ordinary replay gate.
+
+A full target check with the same record count can publish a single
+`mod-*.patch.hscc` beside the full store. It contains current source
+positions and replacement payloads in declaration order. A slot can
+retain its payload only after successful replay at that same index with
+matching dependency identities and proof capture mode. Each patch
+includes prior replacements, so readers never follow a chain. The patch
+checksum covers the base directory hash, positions and payloads. Readers
+ignore a damaged patch or one from another base generation. Growth,
+shrinkage, or a patch exceeding one quarter of the records or 1 MiB
+causes full publication. The independently keyed exact bundle remains
+self-contained so later edits cannot invalidate an exact hit on undo.
+
 The static fingerprint includes the ordered targets of `use instance` in
 the declaring module. Swapping two directives can change which dictionary
 wins. Incremental checks resolve each directive again because its recorded

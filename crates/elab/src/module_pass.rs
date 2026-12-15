@@ -2151,11 +2151,12 @@ impl ModulePassMut<'_> {
                             .as_ref()
                             .map(|j| j.events[ev_mark..].to_vec())
                             .unwrap_or_default();
-                        let static_fp =
-                            self.item_static_fingerprint(&canon_names[mod_idx], src_key);
+                        // The provider validated the entry fingerprint. Reuse it
+                        // before any registry changes made by the replay itself.
+                        let static_fp = cached.static_fingerprint;
                         let (export_proofs, export_proofs_captured) =
                             self.collect_export_proofs_since(psi_mark);
-                        recorded_decls.push(DeclRecord::capture(
+                        let mut record = DeclRecord::capture(
                             canon_names[mod_idx].clone(),
                             name.clone(),
                             src_key.to_string(),
@@ -2170,7 +2171,9 @@ impl ModulePassMut<'_> {
                             events,
                             static_fp,
                             replayed_warns,
-                        ));
+                        );
+                        record.replayed = true;
+                        recorded_decls.push(record);
                     }
                     for &member_id in &members {
                         if let Some(reexps) = reexporters_of.get(&member_id) {

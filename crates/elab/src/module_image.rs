@@ -1481,7 +1481,7 @@ fn get_span(r: &mut Reader<'_>) -> Result<Span, ModuleImageDecodeError> {
         return Ok(Span { start, end });
     }
     let shift = |at: usize| {
-        usize::try_from(i64::try_from(at).ok()? + r.span_offset).ok()
+        usize::try_from(i64::try_from(at).ok()?.checked_add(r.span_offset)?).ok()
     };
     match (shift(start), shift(end)) {
         (Some(start), Some(end)) => Ok(Span { start, end }),
@@ -2944,13 +2944,20 @@ pub(crate) fn relocate_events(
     }
     let bytes = encode_events(events, false);
     let limits = ModuleImageLimits::default();
-    decode_on_own_stack(&limits, || {
+    // A length-changing edit can move every following declaration. As in
+    // decode_decl_records, stay on the CLI's sized stack when available.
+    let decode = || {
         let mut r = Reader::new(&bytes, limits)?;
         r.span_offset = offset;
         let events = r.vec(get_event)?;
         r.finish()?;
         Ok(events)
-    })
+    };
+    if HAS_DECODE_STACK.with(|c| c.get()) {
+        decode()
+    } else {
+        decode_on_own_stack(&limits, decode)
+    }
 }
 
 fn put_event(w: &mut Writer, event: &DeltaEvent) {
@@ -3395,6 +3402,7 @@ fn decode_decl_records_here(
         let fp_len = r.len()?;
         let static_fingerprint = r.take(fp_len)?.to_vec();
         Ok(crate::decl_record::DeclRecord {
+            replayed: false,
             module,
             item_name,
             source,
@@ -4244,6 +4252,17 @@ pub mod stack_checks {
 mod tests {
     use super::*;
     use crate::Elaborator;
+
+    #[test]
+    fn span_relocation_rejects_overflow_and_underflow() {
+        let mut w = Writer::default();
+        put_span(&mut w, Span { start: 1, end: 2 });
+        for offset in [i64::MAX, -2] {
+            let mut reader = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
+            reader.span_offset = offset;
+            assert!(matches!(get_span(&mut reader), Err(ModuleImageDecodeError::InvalidStructure(_))));
+        }
+    }
 
     /// A term whose every level uses the one below twice: `2^levels` nodes
     /// as a tree, `levels` as allocated.

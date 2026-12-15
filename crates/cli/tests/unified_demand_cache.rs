@@ -930,6 +930,45 @@ fn assert_edit_refused(tag: &str, original: &str, edited: &str, reason: &str) {
 }
 
 #[test]
+fn patched_helper_and_theorem_replay_together_but_cannot_hide_a_broken_edit() {
+    let root = scratch_dir("dense-patch");
+    let cache = root.join("cache");
+    std::fs::write(root.join("base.hthr"), "import peer;\nfn seed() -> Nat { 1 }\n").unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;\nfn copy() -> Nat { seed() }\n").unwrap();
+    assert!(run_check(&root, &cache, &[], "base.hthr").status.success());
+    let write = |value: usize, expected: usize, other: usize| {
+        let mut src = format!("import base;\nfn helper() -> Nat {{ {value} }}\n\
+            theorem ok(): helper() = {expected} {{ refl }}\n\
+            fn other() -> Nat {{ {other} }}\n");
+        for i in 0..9 {
+            src.push_str(&format!("fn spare_{i}() -> Nat {{ {i} }}\n"));
+        }
+        std::fs::write(root.join("client.hthr"), src).unwrap();
+    };
+    for (value, other) in [(1, 2), (123, 2), (123, 333)] {
+        write(value, value, other);
+        let out = run_check(&root, &cache, &[], "client.hthr");
+        assert!(out.status.success(), "{out:?}");
+        if other == 333 {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("11 declarations replayed"), "{out:?}");
+        }
+    }
+    assert!(std::fs::read_dir(cache.join("decl-records")).unwrap()
+        .any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".patch.hscc")));
+    write(1, 123, 333);
+    for store in [&cache, &root.join("cold")] {
+        let out = run_check(&root, store, &[], "client.hthr");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("error[conv/mismatch]"), "{out:?}");
+    }
+    write(1, 1, 2);
+    let undo = run_check(&root, &cache, &[], "client.hthr");
+    assert!(undo.status.success() && String::from_utf8_lossy(&undo.stdout)
+        .contains("1 semantic module replayed"), "{undo:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn replay_cannot_substitute_a_sibling_with_the_old_body() {
     let src = "fn twin() -> Nat { 7 }\n\
                fn actual() -> Nat { 7 }\n\

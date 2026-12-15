@@ -12,7 +12,8 @@ use std::path::Path;
 
 use super::{
     Counter, DeclRecord, DepSlot, Hash, ImageFreshness, LoadedSccBundle, MAX_CACHED_MODULE_RECORDS,
-    ModuleImageLimits, SemanticsIdentity, Timer, decode_record_block, encode_record_block, sha256, stats,
+    ModuleImageLimits, Reader, SemanticsIdentity, Timer, encode_record_block, sha256, stats,
+    decode_decl_records, positions_match, put_bytes, read_dep_slots, read_warnings,
 };
 
 pub(super) const MAGIC: &[u8; 8] = b"HTHMOD\0\x01";
@@ -21,6 +22,8 @@ pub(super) const MAGIC: &[u8; 8] = b"HTHMOD\0\x01";
 const HEADER: usize = 8 + 32 + 8;
 const ENTRY: usize = 32 + 8 + 32;
 const CHECKSUM: usize = 32;
+const PATCH_MAGIC: &[u8; 8] = b"HTHPAT\0\x01";
+const MAX_PATCH_BYTES: usize = 1 << 20;
 
 struct Entry {
     key: Hash,
@@ -34,9 +37,13 @@ pub(super) struct ModuleRecords {
     file: BufReader<File>,
     position: usize,
     entries: Vec<Entry>,
+    directory_hash: Hash,
+    base_size: usize,
+    patch: HashMap<usize, Vec<u8>>,
+    spans: Vec<usize>,
     index: HashMap<Hash, usize>,
     // A suspended item can be requested again after its dependencies commit.
-    pub records: HashMap<String, (DeclRecord, Vec<DepSlot>)>,
+    pub records: HashMap<String, (DeclRecord, Vec<DepSlot>, usize)>,
     limits: ModuleImageLimits,
 }
 
@@ -69,7 +76,6 @@ impl ModuleRecords {
             return None;
         }
         let mut entries = Vec::with_capacity(count);
-        let mut index = HashMap::with_capacity(count);
         let mut offset = position;
         for chunk in directory[HEADER..end].chunks_exact(ENTRY) {
             let key = chunk[..32].try_into().ok()?;
@@ -78,21 +84,138 @@ impl ModuleRecords {
             if length == 0 || length > size - offset {
                 return None;
             }
-            index.insert(key, entries.len());
             entries.push(Entry { key, offset, length, digest });
             offset += length;
         }
         if offset != size {
             return None;
         }
+        let directory_hash = directory[end..].try_into().ok()?;
+        let mut store = Self {
+            semantics, file: BufReader::new(file), position, entries, directory_hash,
+            base_size: size, index: HashMap::with_capacity(count),
+            records: HashMap::new(), limits, spans: Vec::new(), patch: HashMap::new(),
+        };
+        // A missing, damaged or superseded patch leaves a usable older
+        // snapshot. All ordinary dependency and source checks still apply.
+        if let Some((spans, changes)) = store.read_patch(path) {
+            store.spans = spans;
+            for (i, key, bytes) in changes {
+                store.entries[i].key = key;
+                store.entries[i].digest = sha256(&bytes);
+                store.patch.insert(i, bytes);
+            }
+        }
+        store.index.extend(store.entries.iter().enumerate().map(|(i, e)| (e.key, i)));
         stats::count(Counter::DeclBundlesDecoded);
-        Some(Self {
-            semantics, file: BufReader::new(file), position, entries, index,
-            records: HashMap::new(), limits,
-        })
+        Some(store)
+    }
+
+    // One cumulative patch, never a chain. Bind it to this exact directory
+    // (including all payload hashes), and validate fully before applying it.
+    fn read_patch(&self, path: &Path) -> Option<(Vec<usize>, Vec<(usize, Hash, Vec<u8>)>)> {
+        let file = File::open(path.with_extension("patch.hscc")).ok()?;
+        let limit = MAX_PATCH_BYTES.min(self.limits.max_bytes);
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+        let end = bytes.len().checked_sub(CHECKSUM)?;
+        if bytes.len() > limit || sha256(&bytes[..end]) != bytes[end..] {
+            return None;
+        }
+        let mut r = Reader(&bytes[..end]);
+        if r.take(8)? != PATCH_MAGIC || r.take(32)? != self.directory_hash {
+            return None;
+        }
+        let n = self.entries.len();
+        if n > r.0.len() / 8 {
+            return None;
+        }
+        let spans = (0..n).map(|_| r.size()).collect::<Option<Vec<_>>>()?;
+        let mut changes = Vec::new();
+        let mut next = 0;
+        let mut total = 0;
+        while !r.0.is_empty() {
+            let i = r.size()?;
+            if i < next || i >= n || changes.len() >= n / 4 {
+                return None;
+            }
+            next = i + 1;
+            let key = r.take(32)?.try_into().ok()?;
+            let payload = r.bytes()?;
+            if payload.is_empty() {
+                return None;
+            }
+            total += payload.len();
+            changes.push((i, key, payload.to_vec()));
+        }
+        let replaced: usize = changes.iter().map(|(i, _, _)| self.entries[*i].length).sum();
+        if self.base_size - replaced > self.limits.max_bytes.checked_sub(total)? {
+            return None;
+        }
+        Some((spans, changes))
+    }
+
+    /// A full target with sparse changes can retain its verified payloads
+    /// in place. Position changes are cheap and tracked independently of
+    /// terms. Compact on growth, reorder or a large cumulative edit.
+    pub fn encode_patch(&self, incoming: &[(&DeclRecord, Vec<DepSlot>)]) -> Option<Vec<u8>> {
+        let n = self.entries.len();
+        let limit = MAX_PATCH_BYTES.min(self.limits.max_bytes);
+        if self.semantics != SemanticsIdentity::current() || n < 4 || incoming.len() != n
+            || n > limit / 8 || incoming.iter().filter(|(r, _)| !r.was_replayed()).count() > n / 4
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(PATCH_MAGIC);
+        out.extend_from_slice(&self.directory_hash);
+        for (record, _) in incoming {
+            out.extend_from_slice(&(record.span_start as u64).to_le_bytes());
+        }
+        let mut count = 0;
+        let mut growth = 0;
+        for (i, (record, slots)) in incoming.iter().enumerate() {
+            let retained = record.was_replayed()
+                && self.records.get(&record.source).is_some_and(|(old, deps, at)| {
+                    *at == i && old.static_fingerprint == record.static_fingerprint
+                        && old.export_proofs_captured == record.export_proofs_captured
+                        && super::same_dependencies(deps, slots)
+                });
+            if retained && !self.patch.contains_key(&i) {
+                continue;
+            }
+            count += 1;
+            if count > n / 4 {
+                return None;
+            }
+            out.extend_from_slice(&(i as u64).to_le_bytes());
+            let mut encoded = Vec::new();
+            let payload = if retained {
+                out.extend_from_slice(&self.entries[i].key);
+                &self.patch[&i]
+            } else {
+                out.extend_from_slice(&sha256(record.source.as_bytes()));
+                encode_record_block(&mut encoded, std::slice::from_ref(*record),
+                    std::slice::from_ref(slots), self.limits)?;
+                &encoded
+            };
+            put_bytes(&mut out, payload);
+            if out.len() + CHECKSUM > limit {
+                return None;
+            }
+            growth += payload.len().saturating_sub(self.entries[i].length);
+        }
+        if self.base_size + growth > self.limits.max_bytes || out.len() + CHECKSUM > limit {
+            return None;
+        }
+        out.extend_from_slice(&sha256(&out));
+        Some(out)
     }
 
     fn payload(&mut self, i: usize) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.patch.get(&i) {
+            return Some(bytes.clone());
+        }
         let entry = &self.entries[i];
         if self.position != entry.offset {
             self.file.seek(SeekFrom::Start(entry.offset as u64)).ok()?;
@@ -104,31 +227,56 @@ impl ModuleRecords {
         (sha256(&bytes) == entry.digest).then_some(bytes)
     }
 
-    fn decode(&mut self, i: usize, module: &str) -> Option<(DeclRecord, Vec<DepSlot>)> {
+    fn decode(
+        &mut self, i: usize, module: &str, accept: impl FnOnce(&[DepSlot]) -> Option<()>,
+    ) -> Option<(DeclRecord, Vec<DepSlot>)> {
         let bytes = self.payload(i)?;
-        let (mut records, mut slots) = decode_record_block(&bytes, self.limits)?;
+        let mut r = Reader(&bytes);
+        let terms = r.bytes()?;
+        if r.size()? != 1 {
+            return None;
+        }
+        // The slots follow the length-prefixed terms. Reject a stale
+        // dependency before allocating the declaration's syntax tree.
+        let slots = read_dep_slots(&mut r, self.limits)?;
+        accept(&slots)?;
+        let mut records = decode_decl_records(terms, self.limits).ok()?;
         if records.len() != 1 {
             return None;
         }
-        let record = records.pop()?;
         stats::count(Counter::DeclRecordsDecoded);
-        if record.module != module {
+        let mut record = records.pop()?;
+        if record.module != module || !positions_match(&record, &slots) {
             return None;
         }
-        Some((record, slots.pop()?))
+        read_warnings(r, std::slice::from_mut(&mut record), self.limits)?;
+        if let Some(&span) = self.spans.get(i) {
+            record.move_to_span(span)?;
+        }
+        Some((record, slots))
     }
 
-    pub fn lookup(&mut self, module: &str, source: &str) -> Option<&(DeclRecord, Vec<DepSlot>)> {
+    pub fn lookup_if(
+        &mut self, module: &str, source: &str, accept: impl FnOnce(&[DepSlot]) -> Option<()>,
+    ) -> Option<&DeclRecord> {
         let _load = stats::guard(Timer::DeclLoad);
-        if !self.records.contains_key(source) {
-            let i = self.index.remove(&sha256(source.as_bytes()))?;
-            let pair = self.decode(i, module)?;
-            if pair.0.source != source {
+        if let Some((_, slots, _)) = self.records.get(source) {
+            accept(slots)?;
+        } else {
+            // Missing dependencies may commit and allow a later retry.
+            let i = *self.index.get(&sha256(source.as_bytes()))?;
+            let (record, slots) = self.decode(i, module, accept)?;
+            if record.source != source {
                 return None;
             }
-            self.records.insert(source.to_owned(), pair);
+            self.records.insert(source.to_owned(), (record, slots, i));
         }
-        self.records.get(source)
+        Some(&self.records.get(source)?.0)
+    }
+
+    #[cfg(test)]
+    fn lookup(&mut self, module: &str, source: &str) -> Option<&DeclRecord> {
+        self.lookup_if(module, source, |_| Some(()))
     }
 
     pub fn into_bundle(mut self, module: &str) -> Option<LoadedSccBundle> {
@@ -136,7 +284,7 @@ impl ModuleRecords {
         let mut records = Vec::with_capacity(self.entries.len());
         let mut dep_slots = Vec::with_capacity(self.entries.len());
         for i in 0..self.entries.len() {
-            let (record, slots) = self.decode(i, module)?;
+            let (record, slots) = self.decode(i, module, |_| Some(()))?;
             if sha256(record.source.as_bytes()) != self.entries[i].key {
                 return None;
             }
@@ -259,7 +407,7 @@ mod tests {
         let (first, second) = (&records[0].source, &records[1].source);
         assert!(original.lookup("demo", second).is_some());
         assert!(original.lookup("demo", first).is_some());
-        assert_eq!(original.lookup("demo", second).unwrap().0.source, *second);
+        assert_eq!(original.lookup("demo", second).unwrap().source, *second);
         let mut damaged = open();
         assert!(damaged.lookup("demo", "absent").is_none());
         assert!(damaged.records.is_empty());
@@ -312,6 +460,74 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_edits_patch_only_replacements_and_preserve_shifted_spans() {
+        let root = std::env::temp_dir().join(format!("heather-patch-{}", std::process::id()));
+        let cache = DeclRecordCache::new(&root);
+        let path = cache.module_path("demo");
+        let patch = path.with_extension("patch.hscc");
+        let check = |source: &str, fresh: usize| {
+            let mut elab = Elaborator::with_prelude().unwrap();
+            let mut provider = super::super::DemandDeclProvider::new(
+                &cache, ImageFreshness::Exact, &[], None,
+            );
+            let outcome = elab.elab_modules_on_demand(
+                &[("demo", source, LintProfile::Default)], &[0], Some(&mut provider), true,
+            ).unwrap();
+            assert_eq!(outcome.elaborated_items, fresh);
+            provider.publish(&outcome, &elab, &["demo"], None);
+            let stored = cache.load_module_records("demo", ImageFreshness::Exact).unwrap();
+            assert_eq!(stored.records.len(), outcome.records.len());
+            for (disk, live) in stored.records.iter().zip(&outcome.records) {
+                assert_eq!(disk.source, live.source);
+                assert_eq!(disk.span_start, live.span_start);
+                assert!(!disk.was_replayed(), "provenance belongs to this check only");
+            }
+        };
+        let src: String = (0..8).map(|i| format!("fn f{i}() -> Nat {{ {i} }}\n")).collect();
+        check(&src, 8);
+        let base = std::fs::read(&path).unwrap();
+        let first = src.replace("{ 3 }", "{ 333 }");
+        check(&first, 1);
+        let mut snapshot = ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap();
+        assert_eq!(snapshot.patch.len(), 1);
+        let second = first.replace("{ 0 }", "{ 1000 }");
+        check(&second, 1);
+        assert_eq!(std::fs::read(&path).unwrap(), base);
+        let bytes = std::fs::read(&patch).unwrap();
+        assert!(bytes.len() < base.len());
+        // Neither a torn patch nor one built against a different base
+        // may replace a single position in the current directory.
+        let mut damaged = bytes.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        write_atomic(&patch, &damaged).unwrap();
+        assert!(ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap().patch.is_empty());
+        write_atomic(&patch, &bytes).unwrap();
+        check(&second.replace("{ 1 }", "{ 11 }"), 1);
+        assert!(!patch.exists(), "the third replacement compacts the store");
+        write_atomic(&patch, &bytes).unwrap();
+        assert!(ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap().patch.is_empty());
+        assert!(snapshot.decode(3, "demo", |_| Some(())).unwrap().0.source.contains("333"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unavailable_slots_can_retry_without_decoding_the_record() {
+        let (cache, records) = fixture("slots");
+        let mut store = ModuleRecords::open(
+            &cache.module_path("demo"), ImageFreshness::Exact, cache.limits,
+        ).unwrap();
+        let source = &records[1].source;
+        assert!(store.lookup_if("demo", source, |slots| {
+            assert!(!slots.is_empty());
+            None
+        }).is_none());
+        assert!(store.records.is_empty());
+        assert!(store.lookup("demo", source).is_some());
+        assert!(store.lookup_if("demo", source, |_| None).is_none());
+        let _ = std::fs::remove_dir_all(cache.dir);
+    }
+
+    #[test]
     fn partial_update_keeps_other_payloads_without_decoding_them() {
         let (cache, records) = fixture("merge");
         let path = cache.module_path("demo");
@@ -326,7 +542,7 @@ mod tests {
         let mut merged = ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap();
         assert_eq!(merged.entries.len(), 2);
         assert_eq!(merged.payload(1).unwrap(), old);
-        assert_eq!(merged.lookup("demo", &helper.source).unwrap().0.span_start, helper.span_start);
+        assert_eq!(merged.lookup("demo", &helper.source).unwrap().span_start, helper.span_start);
         assert_eq!(merged.records.len(), 1);
         let _ = std::fs::remove_dir_all(cache.dir);
     }

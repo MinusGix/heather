@@ -57,6 +57,12 @@ pub struct DepSlot {
     pub observe_body: bool,
 }
 
+fn same_dependencies(a: &[DepSlot], b: &[DepSlot]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+        a.global_key == b.global_key && a.hash == b.hash && a.observe_body == b.observe_body
+    })
+}
+
 /// Incremental Merkle binding hash index over an [`Elaborator`]'s live Ψ,
 /// tracking both full hashes (including `interface fn` bodies) and
 /// interface-opaque hashes (counting `interface fn` bindings by type alone,
@@ -526,17 +532,13 @@ impl DeclRecordCache {
             if !replace_modules.contains(&rec.module.as_str())
                 && let Some(Some(prev)) = loaded.get(&rec.module)
                 && prev.semantics == cur_sem
-                && prev.records.get(&rec.source).is_some_and(|(old, deps)| {
+                && prev.records.get(&rec.source).is_some_and(|(old, deps, _)| {
                     // A sparse replay can omit earlier bindings. Absolute
                     // positions belong to the original record and relocate
                     // at lookup, so a position change alone needs no write.
                     old.static_fingerprint == rec.static_fingerprint
                         && (!rec.export_proofs_captured || old.export_proofs_captured)
-                        && deps.len() == slots.len()
-                        && deps.iter().zip(&slots).all(|(a, b)| {
-                            a.global_key == b.global_key && a.hash == b.hash
-                                && a.observe_body == b.observe_body
-                        })
+                        && same_dependencies(deps, &slots)
                 })
             {
                 continue;
@@ -553,6 +555,13 @@ impl DeclRecordCache {
         for (mod_name, incoming) in by_mod {
             let path = self.module_path(mod_name);
             let replace = replace_modules.contains(&mod_name);
+            let patch = path.with_extension("patch.hscc");
+            if replace && let Some(Some(store)) = loaded.get(mod_name)
+                && let Some(bytes) = store.encode_patch(&incoming)
+            {
+                write_atomic(&patch, &bytes)?;
+                continue;
+            }
             let previous = if replace {
                 None
             } else {
@@ -560,6 +569,9 @@ impl DeclRecordCache {
             };
             if let Some(bytes) = module_records::encode(incoming, previous, replace, self.limits) {
                 write_atomic(&path, &bytes)?;
+                // A racing publication can at worst lose a cache hit. A patch
+                // referring to another directory is never applied.
+                let _ = std::fs::remove_file(patch);
             }
         }
         Ok(())
@@ -742,9 +754,20 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
             self.loaded.insert(module.to_owned(), loaded);
         }
         let store = self.loaded.get_mut(module)?.as_mut()?;
-        let (rec, deps) = store.lookup(module, source_slice)?;
+        let mut dep_map = BTreeMap::new();
+        let rec = store.lookup_if(module, source_slice, |deps| {
+            let _validate = stats::guard(Timer::DeclValidate);
+            self.psi_index.sync(elab);
+            for slot in deps {
+                dep_map.insert(slot.old_abs, self.psi_index.find_counterpart(slot)?);
+            }
+            Some(())
+        })?;
         let _validate = stats::guard(Timer::DeclValidate);
-        validate_record(elab, &mut self.psi_index, rec, deps)
+        if elab.item_static_fingerprint(module, source_slice) != rec.static_fingerprint {
+            return None;
+        }
+        Some((rec.clone(), dep_map))
     }
 }
 
@@ -946,44 +969,55 @@ fn decode_record_block(
     let mut r = Reader(body);
     let records_bytes = r.bytes()?;
     let mut records = decode_decl_records(records_bytes, limits).ok()?;
-
-    let ds_count = r.size()?;
-    if ds_count != records.len() {
+    if r.size()? != records.len() {
         return None;
     }
-    let mut dep_slots = Vec::with_capacity(ds_count);
+    let mut dep_slots = Vec::with_capacity(records.len());
     for rec in &records {
-        let n = r.size()?;
-        if n != rec.dep_positions.len() {
+        let slots = read_dep_slots(&mut r, limits)?;
+        if !positions_match(rec, &slots) {
             return None;
-        }
-        let mut slots = Vec::with_capacity(n.min(1024));
-        for &old_abs in &rec.dep_positions {
-            if r.size()? != old_abs {
-                return None;
-            }
-            let has_key = r.take(1)?[0];
-            let global_key = match has_key {
-                0 => None,
-                1 => Some(r.string()?),
-                _ => return None,
-            };
-            let hash: [u8; 32] = r.take(32)?.try_into().ok()?;
-            let observe_body = match r.take(1)?[0] {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
-            slots.push(DepSlot { old_abs, global_key, hash, observe_body });
         }
         dep_slots.push(slots);
     }
+    read_warnings(r, &mut records, limits)?;
+    Some((records, dep_slots))
+}
 
+fn positions_match(record: &DeclRecord, slots: &[DepSlot]) -> bool {
+    record.dep_positions.iter().copied().eq(slots.iter().map(|s| s.old_abs))
+}
+
+fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<DepSlot>> {
+    let n = r.size()?;
+    if n > limits.max_sequence || n > r.0.len() / 42 {
+        return None;
+    }
+    let mut slots = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let old_abs = r.size()?;
+        let global_key = match r.take(1)?[0] {
+            0 => None,
+            1 => Some(r.string()?),
+            _ => return None,
+        };
+        let hash = r.take(32)?.try_into().ok()?;
+        let observe_body = match r.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        slots.push(DepSlot { old_abs, global_key, hash, observe_body });
+    }
+    Some(slots)
+}
+
+fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleImageLimits) -> Option<()> {
     let w_rec_count = r.size()?;
     if w_rec_count != records.len() {
         return None;
     }
-    for rec in &mut records {
+    for rec in records {
         let wcount = r.size()?;
         let wbytes = r.bytes()?;
         if wcount > limits.max_sequence || wcount > wbytes.len() {
@@ -995,7 +1029,7 @@ fn decode_record_block(
     if !r.0.is_empty() {
         return None;
     }
-    Some((records, dep_slots))
+    Some(())
 }
 
 #[cfg(test)]

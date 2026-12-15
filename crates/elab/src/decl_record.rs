@@ -27,6 +27,8 @@ use crate::Elaborator;
 /// One self-contained, relocatable elaborated item (or mutual group).
 #[derive(Clone)]
 pub struct DeclRecord {
+    /// In-memory provenance only. A lookup alone does not imply successful replay.
+    pub(crate) replayed: bool,
     /// Canonical module name where this item lives.
     pub module: String,
     /// Primary item name (for diagnostics/observability).
@@ -111,6 +113,39 @@ pub trait DeclReplayProvider {
 }
 
 impl DeclRecord {
+    pub fn was_replayed(&self) -> bool {
+        self.replayed
+    }
+
+    /// An incremental store may retain a payload at its original source
+    /// position. Restore current spans for full-module and editor readers.
+    pub fn move_to_span(&mut self, start: usize) -> Option<()> {
+        if start != self.span_start {
+            let offset = i64::try_from(start).ok()? - i64::try_from(self.span_start).ok()?;
+            let events = crate::module_image::relocate_events(&self.events, offset).ok()?;
+            self.warnings = self.shifted_warnings(offset)?;
+            self.events = events;
+            self.span_start = start;
+        }
+        Some(())
+    }
+
+    fn shifted_warnings(&self, offset: i64) -> Option<Vec<Warning>> {
+        let shift = |at: usize| at.checked_add_signed(isize::try_from(offset).ok()?);
+        let mut warnings = self.warnings.clone();
+        if offset != 0 {
+            for w in &mut warnings {
+                w.span.start = shift(w.span.start)?;
+                w.span.end = shift(w.span.end)?;
+                if let Some(fix) = w.fix.as_mut() {
+                    fix.span.start = shift(fix.span.start)?;
+                    fix.span.end = shift(fix.span.end)?;
+                }
+            }
+        }
+        Some(warnings)
+    }
+
     /// Build a [`DeclRecord`] from freshly committed item outputs, collecting
     /// `dep_positions` exhaustively via [`module_relocate`].
     #[allow(clippy::too_many_arguments)]
@@ -143,6 +178,7 @@ impl DeclRecord {
             &events,
         );
         Self {
+            replayed: false,
             module,
             item_name,
             source,
@@ -384,7 +420,12 @@ impl Elaborator {
         let relocated = module_relocate::relocate_decl_record_parts(record, new_base, dep_map)
             .map_err(|_| ModuleReplayError::DependencyIdentity)?;
 
-        let offset = (new_span_start as i64) - (record.span_start as i64);
+        let offset = i64::try_from(new_span_start).ok()
+            .zip(i64::try_from(record.span_start).ok())
+            .map(|(to, from)| to - from)
+            .ok_or(ModuleReplayError::MetadataConflict("decl record span"))?;
+        let warnings = record.shifted_warnings(offset)
+            .ok_or(ModuleReplayError::MetadataConflict("decl warning span"))?;
         let events = if offset == 0 {
             relocated.events
         } else {
@@ -431,27 +472,6 @@ impl Elaborator {
         self.refresh_delta_psi();
         self.memos.clear_positional();
 
-        let shift = |at: usize| (at as i64 + offset) as usize;
-        let warnings = record
-            .warnings
-            .iter()
-            .map(|w| {
-                let mut w = w.clone();
-                if offset != 0 {
-                    w.span = heather_syntax::Span {
-                        start: shift(w.span.start),
-                        end: shift(w.span.end),
-                    };
-                    if let Some(fix) = w.fix.as_mut() {
-                        fix.span = heather_syntax::Span {
-                            start: shift(fix.span.start),
-                            end: shift(fix.span.end),
-                        };
-                    }
-                }
-                w
-            })
-            .collect();
         Ok(warnings)
     }
 
