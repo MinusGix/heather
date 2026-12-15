@@ -427,8 +427,37 @@ includes prior replacements, so readers never follow a chain. The patch
 checksum covers the base directory hash, positions and payloads. Readers
 ignore a damaged patch or one from another base generation. Growth,
 shrinkage, or a patch exceeding one quarter of the records or 1 MiB
-causes full publication. The independently keyed exact bundle remains
-self-contained so later edits cannot invalidate an exact hit on undo.
+causes full publication.
+
+**Exact replay and undo.** A full single-target demand check can record
+its exact key and bundle checksum inside the checksummed module directory.
+The two stores must come from the same check. After a small edit, the new
+exact key can refer directly to that full snapshot. Each edit includes
+current scopes and aliases, every upstream record and all replacements
+since the full snapshot. Runs of unchanged target records specify a count
+and a signed span shift relative to their original source positions.
+Only a successful replay at the same target ordinal can inherit a record.
+Records from the mutable module patch are always included as replacements.
+
+This keeps the read path to two files. An exact hit verifies both checksums
+and the base identity, reconstructs declaration order and spans, then uses
+the usual dependency checks and kernel gate. Neither the current module
+store nor intermediate edits participate in undo. A missing or damaged
+base causes a miss. Rebuilding an existing exact key writes a full snapshot.
+
+Unused-import warnings are finalized after the item records are captured.
+When present, an exact snapshot stores them separately in scope order and
+appends them after replaying the item's diagnostics. An edit carries its
+own module diagnostics, so a changed import cannot inherit a warning from
+the base. Older snapshots can only restore the warnings they recorded.
+
+The reader also accepts the original standalone formats. The writer keeps
+full snapshots for small targets (fewer than 16 records), multiple targets,
+record count changes, or more than a quarter of the target count in inline
+records. An edit must use less than half the bytes of its base, and both
+files together must fit the image byte limit. The trade-off is that replay
+decodes the full base, including the superseded declarations. The module
+benchmark counts both physical decodes.
 
 The static fingerprint includes the ordered targets of `use instance` in
 the declaring module. Swapping two directives can change which dictionary

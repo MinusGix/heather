@@ -5,7 +5,8 @@
 //! `<cache_dir>/decl-records/`:
 //! - Exact SCC key (`<exact_hex>.hscc`): byte-identical SCC + upstream world,
 //!   replayed directly via [`replay_exact_scc`] with zero parsing/elaboration
-//!   and full verdict-store vouching.
+//!   and full verdict-store vouching. A sparse edit can reference one
+//!   checksummed full exact snapshot plus inline replacement records.
 //! - Latest SCC bundle (`latest-<scc_id_hex>.hscc`): loaded on an exact miss
 //!   (e.g. one theorem or function edited inside a cyclic SCC) to power
 //!   [`IncrementalDeclProvider`], replaying every unchanged item whose
@@ -13,6 +14,7 @@
 //! - Per-module store (`mod-<hash>.hscc`): a directory and independent payloads
 //!   for [`DemandDeclProvider`], which decodes only requested source slices.
 
+mod exact_edit;
 mod module_records;
 use module_records::ModuleRecords;
 
@@ -22,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use heather_elab::stats::{self, Counter, Timer};
 use heather_elab::{
-    CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, LintProfile,
+    CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, Lint, LintProfile,
     ModuleImageLimits, ModuleReplayError, Scope, Warning, decode_decl_records, decode_scopes,
     encode_decl_records, encode_scopes, image_format,
 };
@@ -34,6 +36,7 @@ use crate::module_image::{
 use crate::sha256::{Sha256, hex, sha256};
 
 const MAGIC: &[u8; 8] = b"HTHSCC\0\x03";
+const WITH_IMPORT_WARNINGS: &[u8; 8] = b"HTHSCC\0\x04";
 const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x02";
 const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
@@ -276,6 +279,9 @@ pub struct LoadedSccBundle {
     pub reexport_aliases: Vec<(String, String, String)>,
     pub records: Vec<DeclRecord>,
     pub dep_slots: Vec<Vec<DepSlot>>,
+    // Unused-import diagnostics are emitted after all captured records.
+    // Their spans belong to the whole file and must never move with an item.
+    import_warnings: Vec<Vec<Warning>>,
 }
 
 /// Persistent on-disk store for [`LoadedSccBundle`]s under `<cache_dir>/decl-records/`.
@@ -379,7 +385,7 @@ impl DeclRecordCache {
         if file.read_exact(&mut head).is_err() {
             return false;
         }
-        if &head[..8] != module_records::MAGIC {
+        if !module_records::is_module(&head[..8]) {
             return false;
         }
         if freshness == ImageFreshness::Exact
@@ -438,6 +444,7 @@ impl DeclRecordCache {
             SemanticsIdentity::current(),
             &outcome.scopes,
             &outcome.reexport_aliases,
+            &outcome.warnings,
             &outcome.records,
             &dep_slots,
             self.limits,
@@ -462,24 +469,45 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        self.publish_exact(exact_key, outcome, elab, psi_index, None).map(|_| ())
+    }
+
+    /// Only a successfully published full bundle can anchor later edits.
+    fn publish_exact(
+        &self,
+        key: SccCacheKey,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+        prior: Option<(&str, &ModuleRecords)>,
+    ) -> std::io::Result<Option<exact_edit::Base>> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
-            return Ok(());
+            return Ok(None);
         };
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.exact_path(key);
+        if let Some((target, store)) = prior
+            && let Some(bytes) = exact_edit::encode(self, key, target, store, outcome, &dep_slots)
+        {
+            write_atomic(&path, &bytes)?;
+            return Ok(None);
+        }
         let Some(bytes) = encode_bundle(
             SemanticsIdentity::current(),
             &outcome.scopes,
             &outcome.reexport_aliases,
+            &outcome.warnings,
             &outcome.records,
             &dep_slots,
             self.limits,
         ) else {
-            return Ok(());
+            return Ok(None);
         };
-        std::fs::create_dir_all(&self.dir)?;
-        write_atomic(&self.exact_path(exact_key), &bytes)?;
-        Ok(())
+        write_atomic(&path, &bytes)?;
+        let checksum = bytes[bytes.len() - 32..].try_into().unwrap();
+        Ok(Some(exact_edit::Base { key, checksum }))
     }
 
     /// Load previously cached per-declaration records for a single `module`
@@ -507,7 +535,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
-        self.merge_module_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new())
+        self.merge_module_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new(), None)
     }
 
     fn merge_module_records(
@@ -517,6 +545,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
         loaded: &BTreeMap<String, Option<ModuleRecords>>,
+        full: Option<exact_edit::Base>,
     ) -> std::io::Result<()> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
@@ -556,7 +585,12 @@ impl DeclRecordCache {
             let path = self.module_path(mod_name);
             let replace = replace_modules.contains(&mod_name);
             let patch = path.with_extension("patch.hscc");
-            if replace && let Some(Some(store)) = loaded.get(mod_name)
+            // A future edit will decode the whole base. Keep a large
+            // upstream closure out of the read path for a small target.
+            let base = full.filter(|_| replace && replace_modules.len() == 1
+                && incoming.len() >= exact_edit::MIN_RECORDS
+                && outcome.records.len() - incoming.len() <= incoming.len() / 4);
+            if replace && base.is_none() && let Some(Some(store)) = loaded.get(mod_name)
                 && let Some(bytes) = store.encode_patch(&incoming)
             {
                 write_atomic(&patch, &bytes)?;
@@ -567,7 +601,7 @@ impl DeclRecordCache {
             } else {
                 ModuleRecords::open(&path, ImageFreshness::Exact, self.limits)
             };
-            if let Some(bytes) = module_records::encode(incoming, previous, replace, self.limits) {
+            if let Some(bytes) = module_records::encode(incoming, previous, replace, base, self.limits) {
                 write_atomic(&path, &bytes)?;
                 // A racing publication can at worst lose a cache hit. A patch
                 // referring to another directory is never applied.
@@ -579,12 +613,25 @@ impl DeclRecordCache {
 
     fn load_file(&self, path: &Path) -> Option<LoadedSccBundle> {
         let _load = stats::guard(Timer::DeclLoad);
-        let bytes = std::fs::read(path).ok()?;
-        let bundle = decode_bundle(&bytes, self.limits)?;
-        stats::count(Counter::DeclBundlesDecoded);
-        stats::count_many(Counter::DeclRecordsDecoded, bundle.records.len() as u64);
-        Some(bundle)
+        let bytes = read_bounded(path, self.limits.max_bytes)?;
+        if bytes.starts_with(exact_edit::MAGIC) {
+            exact_edit::decode(self, &bytes)
+        } else {
+            decode_bundle(&bytes, self.limits)
+        }
     }
+}
+
+fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if len > limit {
+        return None;
+    }
+    let mut bytes = vec![0; len];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// Replay a full cached [`LoadedSccBundle`] onto `elab` on an exact SCC hit,
@@ -594,7 +641,7 @@ pub fn replay_exact_scc(
     bundle: &LoadedSccBundle,
     psi_index: &mut PsiHashIndex,
 ) -> Result<Vec<Vec<Warning>>, ModuleReplayError> {
-    elab.replay_scc_records(
+    let mut warnings = elab.replay_scc_records(
         &bundle.scopes,
         &bundle.records,
         &bundle.reexport_aliases,
@@ -606,7 +653,11 @@ pub fn replay_exact_scc(
                 .find(|s| s.old_abs == old_abs)?;
             psi_index.find_counterpart(slot)
         },
-    )
+    )?;
+    for (module, imports) in warnings.iter_mut().zip(&bundle.import_warnings) {
+        module.extend_from_slice(imports);
+    }
+    Ok(warnings)
 }
 
 /// Incremental and lazy-umbrella per-declaration [`DeclReplayProvider`] backed
@@ -724,11 +775,15 @@ impl<'a> DemandDeclProvider<'a> {
         replace_modules: &[&str],
         exact: Option<SccCacheKey>,
     ) {
-        if let Some(key) = exact {
-            let _ = self.cache.save_exact(key, outcome, elab, &mut self.psi_index);
-        }
+        let prior = match replace_modules {
+            [target] => self.loaded.get(*target).and_then(Option::as_ref).map(|store| (*target, store)),
+            _ => None,
+        };
+        let full = exact.and_then(|key| {
+            self.cache.publish_exact(key, outcome, elab, &mut self.psi_index, prior).ok().flatten()
+        });
         let _ = self.cache.merge_module_records(
-            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded,
+            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, full,
         );
     }
 }
@@ -836,6 +891,7 @@ fn encode_bundle(
     semantics: SemanticsIdentity,
     scopes: &[Scope],
     reexport_aliases: &[(String, String, String)],
+    warnings: &[Vec<Warning>],
     records: &[DeclRecord],
     dep_slots: &[Vec<DepSlot>],
     limits: ModuleImageLimits,
@@ -843,7 +899,8 @@ fn encode_bundle(
     let scopes_bytes = encode_scopes(scopes);
 
     let mut out = Vec::with_capacity(scopes_bytes.len() + 256);
-    out.extend_from_slice(MAGIC);
+    let imports = warnings.iter().flatten().any(|w| w.lint == Lint::UnusedImport);
+    out.extend_from_slice(if imports { WITH_IMPORT_WARNINGS } else { MAGIC });
     out.extend_from_slice(&semantics.bytes());
 
     put_bytes(&mut out, &scopes_bytes);
@@ -852,6 +909,16 @@ fn encode_bundle(
         put_str(&mut out, f);
         put_str(&mut out, o);
         put_str(&mut out, n);
+    }
+    if imports {
+        if warnings.len() != scopes.len() {
+            return None;
+        }
+        for module in warnings {
+            let imports: Vec<_> = module.iter().filter(|w| w.lint == Lint::UnusedImport)
+                .cloned().collect();
+            put_warnings(&mut out, &imports, limits)?;
+        }
     }
     encode_record_block(&mut out, records, dep_slots, limits)?;
     let checksum = sha256(&out);
@@ -896,12 +963,17 @@ fn encode_record_block(
     // Warnings per record
     out.extend_from_slice(&(records.len() as u64).to_le_bytes());
     for rec in records {
-        let mut wbytes = Vec::new();
-        encode_warnings(&mut wbytes, &rec.warnings, limits).ok()?;
-        out.extend_from_slice(&(rec.warnings.len() as u64).to_le_bytes());
-        put_bytes(out, &wbytes);
+        put_warnings(out, &rec.warnings, limits)?;
     }
 
+    Some(())
+}
+
+fn put_warnings(out: &mut Vec<u8>, warnings: &[Warning], limits: ModuleImageLimits) -> Option<()> {
+    let mut bytes = Vec::new();
+    encode_warnings(&mut bytes, warnings, limits).ok()?;
+    out.extend_from_slice(&(warnings.len() as u64).to_le_bytes());
+    put_bytes(out, &bytes);
     Some(())
 }
 
@@ -937,7 +1009,8 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
         return None;
     }
     let mut r = Reader(&bytes[..body_len]);
-    if r.take(MAGIC.len())? != MAGIC {
+    let magic = r.take(MAGIC.len())?;
+    if magic != MAGIC && magic != WITH_IMPORT_WARNINGS {
         return None;
     }
     let sem_bytes: [u8; 32] = r.take(32)?.try_into().ok()?;
@@ -952,13 +1025,28 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
         reexport_aliases.push((r.string()?, r.string()?, r.string()?));
     }
 
+    let mut import_warnings = Vec::new();
+    if magic == WITH_IMPORT_WARNINGS {
+        for _ in &scopes {
+            let imports = read_warning_list(&mut r, limits)?;
+            if imports.iter().any(|w| w.lint != Lint::UnusedImport) {
+                return None;
+            }
+            import_warnings.push(imports);
+        }
+    }
     let (records, dep_slots) = decode_record_block(r.0, limits)?;
+    // Count each physical decode, including the superseded records
+    // read from a full snapshot when reconstructing an edit.
+    stats::count(Counter::DeclBundlesDecoded);
+    stats::count_many(Counter::DeclRecordsDecoded, records.len() as u64);
     Some(LoadedSccBundle {
         semantics,
         scopes,
         reexport_aliases,
         records,
         dep_slots,
+        import_warnings,
     })
 }
 
@@ -1012,18 +1100,22 @@ fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<D
     Some(slots)
 }
 
+fn read_warning_list(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<Warning>> {
+    let count = r.size()?;
+    let bytes = r.bytes()?;
+    if count > limits.max_sequence || count > bytes.len() {
+        return None;
+    }
+    decode_warnings(bytes, count, usize::MAX, limits).ok()
+}
+
 fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleImageLimits) -> Option<()> {
     let w_rec_count = r.size()?;
     if w_rec_count != records.len() {
         return None;
     }
     for rec in records {
-        let wcount = r.size()?;
-        let wbytes = r.bytes()?;
-        if wcount > limits.max_sequence || wcount > wbytes.len() {
-            return None;
-        }
-        rec.warnings = decode_warnings(wbytes, wcount, usize::MAX, limits).ok()?;
+        rec.warnings = read_warning_list(&mut r, limits)?;
     }
 
     if !r.0.is_empty() {

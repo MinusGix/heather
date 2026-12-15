@@ -940,18 +940,24 @@ fn patched_helper_and_theorem_replay_together_but_cannot_hide_a_broken_edit() {
         let mut src = format!("import base;\nfn helper() -> Nat {{ {value} }}\n\
             theorem ok(): helper() = {expected} {{ refl }}\n\
             fn other() -> Nat {{ {other} }}\n");
-        for i in 0..9 {
+        // The lint's diagnostic moves twice, even though its source stays
+        // the same. Compare the restored location for each historical edit.
+        src.push_str("fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }\n");
+        for i in 0..28 {
             src.push_str(&format!("fn spare_{i}() -> Nat {{ {i} }}\n"));
         }
         std::fs::write(root.join("client.hthr"), src).unwrap();
     };
+    let mut diagnostics = std::collections::BTreeMap::new();
     for (value, other) in [(1, 2), (123, 2), (123, 333)] {
         write(value, value, other);
         let out = run_check(&root, &cache, &[], "client.hthr");
         assert!(out.status.success(), "{out:?}");
         if other == 333 {
-            assert!(String::from_utf8_lossy(&out.stdout).contains("11 declarations replayed"), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains("31 declarations replayed"), "{out:?}");
         }
+        assert!(String::from_utf8_lossy(&out.stderr).contains("warning[lint/"), "{out:?}");
+        diagnostics.insert((value, other), out.stderr);
     }
     assert!(std::fs::read_dir(cache.join("decl-records")).unwrap()
         .any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".patch.hscc")));
@@ -961,10 +967,21 @@ fn patched_helper_and_theorem_replay_together_but_cannot_hide_a_broken_edit() {
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("error[conv/mismatch]"), "{out:?}");
     }
-    write(1, 1, 2);
-    let undo = run_check(&root, &cache, &[], "client.hthr");
-    assert!(undo.status.success() && String::from_utf8_lossy(&undo.stdout)
-        .contains("1 semantic module replayed"), "{undo:?}");
+    // Remove the entire mutable store. Both sparse edits must still
+    // replay from the original snapshot, even after undoing to the base.
+    for file in std::fs::read_dir(cache.join("decl-records")).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("mod-") {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+    }
+    for (value, other) in [(123, 2), (1, 2), (123, 333)] {
+        write(value, value, other);
+        let undo = run_check(&root, &cache, &[], "client.hthr");
+        assert!(undo.status.success() && String::from_utf8_lossy(&undo.stdout)
+            .contains("1 semantic module replayed"), "{undo:?}");
+        assert_eq!(undo.stderr, diagnostics[&(value, other)]);
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 

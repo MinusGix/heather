@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use super::exact_edit::Base;
 use super::{
     Counter, DeclRecord, DepSlot, Hash, ImageFreshness, LoadedSccBundle, MAX_CACHED_MODULE_RECORDS,
     ModuleImageLimits, Reader, SemanticsIdentity, Timer, encode_record_block, sha256, stats,
@@ -17,6 +18,14 @@ use super::{
 };
 
 pub(super) const MAGIC: &[u8; 8] = b"HTHMOD\0\x01";
+// The extended directory binds this target's ordered records to the
+// full exact snapshot published from the very same outcome.
+const WITH_BASE: &[u8; 8] = b"HTHMOD\0\x02";
+
+pub(super) fn is_module(magic: &[u8]) -> bool {
+    magic == MAGIC || magic == WITH_BASE
+}
+
 // All lengths and counts are little-endian u64. A directory entry is
 // SHA-256(source), payload length and SHA-256(payload), in file order.
 const HEADER: usize = 8 + 32 + 8;
@@ -30,6 +39,8 @@ struct Entry {
     offset: usize,
     length: usize,
     digest: Hash,
+    // Before applying a module patch's span correction. Only populated on demand.
+    base_span: Option<usize>,
 }
 
 pub(super) struct ModuleRecords {
@@ -38,6 +49,7 @@ pub(super) struct ModuleRecords {
     position: usize,
     entries: Vec<Entry>,
     directory_hash: Hash,
+    pub base: Option<Base>,
     base_size: usize,
     patch: HashMap<usize, Vec<u8>>,
     spans: Vec<usize>,
@@ -57,7 +69,7 @@ impl ModuleRecords {
         }
         let mut directory = vec![0; HEADER];
         file.read_exact(&mut directory).ok()?;
-        if &directory[..8] != MAGIC {
+        if !is_module(&directory[..8]) {
             return None;
         }
         let semantics = SemanticsIdentity::from_bytes(directory[8..40].try_into().ok()?);
@@ -65,7 +77,8 @@ impl ModuleRecords {
             return None;
         }
         let count = usize::try_from(u64::from_le_bytes(directory[40..].try_into().ok()?)).ok()?;
-        let end = HEADER.checked_add(count.checked_mul(ENTRY)?)?;
+        let start = if &directory[..8] == WITH_BASE { HEADER + 64 } else { HEADER };
+        let end = start.checked_add(count.checked_mul(ENTRY)?)?;
         let position = end.checked_add(CHECKSUM)?;
         if count > limits.max_sequence || position > size {
             return None;
@@ -75,16 +88,21 @@ impl ModuleRecords {
         if sha256(&directory[..end]) != directory[end..] {
             return None;
         }
+        let base = if start > HEADER {
+            Some(Base::read(&mut Reader(&directory[HEADER..start]))?)
+        } else {
+            None
+        };
         let mut entries = Vec::with_capacity(count);
         let mut offset = position;
-        for chunk in directory[HEADER..end].chunks_exact(ENTRY) {
+        for chunk in directory[start..end].chunks_exact(ENTRY) {
             let key = chunk[..32].try_into().ok()?;
             let length = usize::try_from(u64::from_le_bytes(chunk[32..40].try_into().ok()?)).ok()?;
             let digest = chunk[40..].try_into().ok()?;
             if length == 0 || length > size - offset {
                 return None;
             }
-            entries.push(Entry { key, offset, length, digest });
+            entries.push(Entry { key, offset, length, digest, base_span: None });
             offset += length;
         }
         if offset != size {
@@ -92,7 +110,7 @@ impl ModuleRecords {
         }
         let directory_hash = directory[end..].try_into().ok()?;
         let mut store = Self {
-            semantics, file: BufReader::new(file), position, entries, directory_hash,
+            semantics, file: BufReader::new(file), position, entries, directory_hash, base,
             base_size: size, index: HashMap::with_capacity(count),
             records: HashMap::new(), limits, spans: Vec::new(), patch: HashMap::new(),
         };
@@ -155,6 +173,29 @@ impl ModuleRecords {
         Some((spans, changes))
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn retained(&self, i: usize, record: &DeclRecord, slots: &[DepSlot]) -> bool {
+        record.was_replayed()
+            && self.records.get(&record.source).is_some_and(|(old, deps, at)| {
+                *at == i && old.static_fingerprint == record.static_fingerprint
+                    && old.export_proofs_captured == record.export_proofs_captured
+                    && super::same_dependencies(deps, slots)
+            })
+    }
+
+    // A replayed replacement belongs to the mutable patch, not the full
+    // exact snapshot. Every exact edit must carry that replacement again.
+    pub fn base_shift(&self, i: usize, record: &DeclRecord, slots: &[DepSlot]) -> Option<i64> {
+        if self.patch.contains_key(&i) || !self.retained(i, record, slots) {
+            return None;
+        }
+        let from = self.entries.get(i)?.base_span?;
+        Some(i64::try_from(record.span_start).ok()? - i64::try_from(from).ok()?)
+    }
+
     /// A full target with sparse changes can retain its verified payloads
     /// in place. Position changes are cheap and tracked independently of
     /// terms. Compact on growth, reorder or a large cumulative edit.
@@ -175,12 +216,7 @@ impl ModuleRecords {
         let mut count = 0;
         let mut growth = 0;
         for (i, (record, slots)) in incoming.iter().enumerate() {
-            let retained = record.was_replayed()
-                && self.records.get(&record.source).is_some_and(|(old, deps, at)| {
-                    *at == i && old.static_fingerprint == record.static_fingerprint
-                        && old.export_proofs_captured == record.export_proofs_captured
-                        && super::same_dependencies(deps, slots)
-                });
+            let retained = self.retained(i, record, slots);
             if retained && !self.patch.contains_key(&i) {
                 continue;
             }
@@ -250,6 +286,7 @@ impl ModuleRecords {
             return None;
         }
         read_warnings(r, std::slice::from_mut(&mut record), self.limits)?;
+        self.entries[i].base_span = Some(record.span_start);
         if let Some(&span) = self.spans.get(i) {
             record.move_to_span(span)?;
         }
@@ -293,7 +330,7 @@ impl ModuleRecords {
         }
         Some(LoadedSccBundle {
             semantics: self.semantics, scopes: Vec::new(), reexport_aliases: Vec::new(),
-            records, dep_slots,
+            records, dep_slots, import_warnings: Vec::new(),
         })
     }
 }
@@ -305,6 +342,7 @@ pub(super) fn encode(
     incoming: Vec<(&DeclRecord, Vec<DepSlot>)>,
     mut previous: Option<ModuleRecords>,
     replace: bool,
+    base: Option<Base>,
     limits: ModuleImageLimits,
 ) -> Option<Vec<u8>> {
     let cap = if replace {
@@ -316,9 +354,12 @@ pub(super) fn encode(
         return None;
     }
     let mut directory = Vec::with_capacity(HEADER + incoming.len().min(cap) * ENTRY + CHECKSUM);
-    directory.extend_from_slice(MAGIC);
+    directory.extend_from_slice(if base.is_some() { WITH_BASE } else { MAGIC });
     directory.extend_from_slice(&SemanticsIdentity::current().bytes());
     directory.extend_from_slice(&[0; 8]);
+    if let Some(base) = base {
+        base.write(&mut directory);
+    }
     let mut data = Vec::new();
     let mut count = 0usize;
     let mut changed = false;
@@ -534,10 +575,10 @@ mod tests {
         let mut previous = ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap();
         let old = previous.payload(1).unwrap();
         let unchanged = ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap();
-        assert!(encode(vec![(&records[0], vec![])], Some(unchanged), false, cache.limits).is_none());
+        assert!(encode(vec![(&records[0], vec![])], Some(unchanged), false, None, cache.limits).is_none());
         let mut helper = records[0].clone();
         helper.span_start += 1;
-        let bytes = encode(vec![(&helper, vec![])], Some(previous), false, cache.limits).unwrap();
+        let bytes = encode(vec![(&helper, vec![])], Some(previous), false, None, cache.limits).unwrap();
         write_atomic(&path, &bytes).unwrap();
         let mut merged = ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap();
         assert_eq!(merged.entries.len(), 2);
