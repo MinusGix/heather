@@ -1,0 +1,126 @@
+// A single mutable word buffer may cross many call boundaries.
+// Both sides of each operation retain a representable length.
+import bitvec;
+import bool;
+import nat;
+import list;
+import logic;
+import shape;
+import body;
+import owned;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_budget;
+import owned_pin_loop;
+import owned_pin_trace;
+import owned_pin_range;
+import owned_pin_model;
+import owned_spec;
+import spec_closed;
+import placement_seam;
+
+fn buffer_arg(args: BudgetData(), i: Nat) → List<u64> {
+    Dyn::back(read_tys(), SNamed(0), Env::get(read_tys(), Env::start(read_tys(), args), Arg(i)), Nil)
+}
+fn word_arg(args: BudgetData(), i: Nat) → u64 { get_word(read_schema(), args, i) }
+fn buffer_answer(xs: List<u64>) → BudgetData() { [write_result(xs)] }
+fn Sized(xs: List<u64>) → Type { xs.len() < Nat::pow(2, 64) }
+fn BufferPair::ir_fits(self b: BufferPair) → Sized(b.value.ir) {
+    rewrite b.value.same; b.fits
+}
+
+fn select_buffer(test: Paired<Bool>, yes, no: BufferPair, negated: Bool := False) → BufferPair {
+    let ok: Bool → Bool → List<u64> = λ t n => budget_test<List<u64>>(n, t, yes.value.src, no.value.src);
+    let agree: ((n, t: Bool) → ((if n {convoy(t, no.value.ir, yes.value.ir)} else {convoy(t, yes.value.ir, no.value.ir)}) = ok(t, n)) ∧ Sized(ok(t, n))) =
+        λ n t => match n {
+            False => match t {True => ⟨yes.value.same, yes.fits⟩, False => ⟨no.value.same, no.fits⟩},
+            True => match t {True => ⟨no.value.same, no.fits⟩, False => ⟨yes.value.same, yes.fits⟩}
+        };
+    let src = ok(test.src, negated);
+    let raw: Bool → List<u64> = λ t => if negated {convoy(t, no.value.ir, yes.value.ir)} else {convoy(t, yes.value.ir, no.value.ir)};
+    let v = agree(negated, test.src);
+    BufferPair(Paired(raw(test.ir), src, trans(cong_fn(raw, test.same), v.left)), v.right)
+}
+
+fn buffer_step(fs: List<Func>, g: Nat, args: BudgetData()) → BudgetData() {
+    (funcs_at(fs, g)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), g, args)
+}
+
+theorem traced_loop<S, A>(fs: List<Func>, total: FoldTotal(fs), g: Nat,
+    down: Bool, end: u64, args: S → u64 → BudgetData(), run, stop: S → u64 → A,
+    encode: A → BudgetData(), valid: A → Type,
+    trace: (s: S) → (i: u64) → LoopTrace<S, A>(λ t => args(t, if down {i - 1} else {i + 1}), encode, valid),
+    inv: (s: S) → (i: u64) → Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), g, args(s, i)),
+    ready: (s: S) → (i: u64) → valid(stop(s, i)),
+    unfold: (s: S) → (i: u64) → run(s, i) =
+        (if _h: (if down { (0: u64).unsigned_lt_bit(i) } else {i.unsigned_lt_bit(end)}) {
+            trace(s, i).src(λ t => run(t, if down {i - 1} else {i + 1}))
+        } else {stop(s, i)}),
+    body: (s: S) → (i: u64) → buffer_step(fs, g, args(s, i)) =
+        convoy(if down {(0: u64).unsigned_lt_bit(i)} else {i.unsigned_lt_bit(end)}, trace(s, i).ir(leaf_world(read_schema(), fs, g)), encode(stop(s, i))),
+    init: S, start: u64):
+    Relates<A>(encode, valid, leaf_world(read_schema(), fs, g, args(init, start)), run(init, start)) {
+    let holds: S → u64 → BudgetData() → Type = λ s i vs => Relates<A>(encode, valid, vs, run(s, i));
+    let guard: u64 → Bool = λ i => if down {(0: u64).unsigned_lt_bit(i)} else {i.unsigned_lt_bit(end)};
+    let next: u64 → u64 = λ i => if down {i - 1} else {i + 1};
+    let step: ((s: S) → (i: u64) →
+        ((t: S) → guard(i) = True → holds(t, next(i), leaf_world(read_schema(), fs, g, args(t, next(i))))) →
+        holds(s, i, buffer_step(fs, g, args(s, i)))) = λ s i ih => {
+        let h: Relates<A>(encode, valid, buffer_step(fs, g, args(s, i)), run(s, i)) = {
+            rewrite body(s, i), unfold(s, i);
+            match c: (if down {(0: u64).unsigned_lt_bit(i)} else {i.unsigned_lt_bit(end)}) {
+                False => ⟨refl, ready(s, i)⟩,
+                True => trace(s, i).same(leaf_world(read_schema(), fs, g), λ t => run(t, next(i)), λ t => ih(t, c)),
+            }
+        };
+        h
+    };
+    match down {
+        True => bounded_rule<S>(read_schema(), fs, total, g, args, holds, inv, step, start.toNat(), init, start, {omega}),
+        False => range_rule<S>(read_schema(), fs, total, g, end, args, holds, inv, step, end.toNat(), init, start, {omega}),
+    }
+}
+
+// Lift a curried source function one argument at a time. A mutable
+// callee needs to establish the output bound on just one side.
+fn paired_apply<A, B>(f: Paired<A → B>, x: Paired<A>) → Paired<B> {
+    together(f, x, λ g a => g(a))
+}
+fn paired_buffer(v: Paired<List<u64>>, fit: Sized(v.ir)) → BufferPair {
+    BufferPair(v, rewrite(sym(v.same), fit))
+}
+
+// Package the source equation and body check beside their common
+// trace, so the proof need only name a chain of calls and writes once.
+fn edge_args<S>(args: S → u64 → BudgetData(), down: Bool, i: u64, t: S) → BudgetData() {args(t, if down {i - 1} else {i + 1})}
+fn edge_guard(down: Bool, end, i: u64) → Bool { if down {(0: u64).unsigned_lt_bit(i)} else {i.unsigned_lt_bit(end)} }
+fn edge_unfold<S, A>(args: S → u64 → BudgetData(), down: Bool, end, i: u64, run: S → u64 → A, stop: A,
+    encode: A → BudgetData(), valid: A → Type, trace: LoopTrace<S, A>(edge_args(args, down, i), encode, valid)) → A {
+    if _h: edge_guard(down, end, i) {trace.src(λ t => run(t, if down {i - 1} else {i + 1}))} else {stop}
+}
+record VerifiedStep<S, A>(fs: List<Func>, g: Nat, down: Bool, end: u64,
+    args: S → u64 → BudgetData(), run, stop: S → u64 → A,
+    encode: A → BudgetData(), valid: A → Type, s: S, i: u64) {
+    trace: LoopTrace<S, A>(edge_args(args, down, i), encode, valid),
+    unfold: run(s, i) = edge_unfold(args, down, end, i, run, stop(s, i), encode, valid, trace),
+    body: buffer_step(fs, g, args(s, i)) =
+        convoy(edge_guard(down, end, i), trace.ir(leaf_world(read_schema(), fs, g)), encode(stop(s, i))),
+}
+theorem checked_loop<S, A>(fs: List<Func>, total: FoldTotal(fs), g: Nat, down: Bool, end: u64,
+    args: S → u64 → BudgetData(), run, stop: S → u64 → A, encode: A → BudgetData(), valid: A → Type,
+    inv: (s: S) → (i: u64) → Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), g, args(s, i)),
+    ready: (s: S) → (i: u64) → valid(stop(s, i)),
+    step: (s: S) → (i: u64) → VerifiedStep<S, A>(fs, g, down, end, args, run, stop, encode, valid, s, i), init: S, start: u64):
+    Relates<A>(encode, valid, leaf_world(read_schema(), fs, g, args(init, start)), run(init, start)) {
+    traced_loop<S, A>(fs, total, g, down, end, args, run, stop, encode, valid, λ s i => step(s, i).trace, inv, ready,
+        λ s i => step(s, i).unfold, λ s i => step(s, i).body, init, start)
+}
+
+theorem word_positive(): 0 < Nat::pow(2, 64) { Nat::pow_pos(a := 2, n := 64) }
+
+fn chosen_not<A>(test: Paired<Bool>, yes, no: Paired<A>) → Paired<A> {
+    let eq: ((t: Bool) → convoy(t, no.ir, yes.ir) = (if !t {yes.src} else {no.src})) =
+        λ t => match t {False => yes.same, True => no.same};
+    Paired(convoy(test.ir, no.ir, yes.ir), if !test.src {yes.src} else {no.src},
+        trans(cong_fn(λ t => convoy(t, no.ir, yes.ir), test.same), eq(test.src)))
+}

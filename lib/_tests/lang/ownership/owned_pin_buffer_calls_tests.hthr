@@ -1,0 +1,24 @@
+import logic;
+import nat;
+import bitvec;
+import list;
+import bool;
+import owned;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_buffer_calls;
+
+fn replace(xs: List<u64>, i, x: u64) → List<u64> { xs.put(i.toNat(), x) }
+theorem write_call(b: BufferPair, i, x: Paired<u64>, fit: Sized(replace(b.value.ir, i.ir, x.ir))):
+    replace(b.value.ir, i.ir, x.ir) = replace(b.value.src, i.src, x.src) {
+    let v = paired_apply(paired_apply(through(b.value, replace), i), x);
+    paired_buffer(v, fit).value.same
+}
+theorem ordered(xs: List<u64>, i, x: u64):
+    buffer_arg(read_args(xs, i, x), 0) = xs ∧ word_arg(read_args(xs, i, x), 1) = i ∧ word_arg(read_args(xs, i, x), 2) = x {
+    ⟨refl, ⟨refl, refl⟩⟩
+}
+theorem skipped():
+    select_buffer(fixed(True), initial([2], trivial), initial([3], trivial), negated := True).value.ir = [3] {refl}
+// expect-error: the kernel rejected `swapped` (NotConvertible)
+theorem swapped(): word_arg(read_args([5], 1, 8), 1) = 8 {refl}
