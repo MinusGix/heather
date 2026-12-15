@@ -52,7 +52,11 @@ fn word_call(p: Program, fuel, entry: Nat, ws: List<u64>, io: Io) → Ran<Answer
     run(p, Blocks(λ _ => False), fuel, entry, word_args(ws), Heap::of([]), io)
 }
 
-fn word_return(w: u64, io: Io) → Ran<Answer> { Done(Answer([x86_64_call_contract::Word(w)], Heap::of([]), io)) }
+fn words_return(result: u64, rest: List<u64>, io: Io) → Ran<Answer> {
+    Done(Answer(word_args(Cons(result, rest)), Heap::of([]), io))
+}
+
+fn word_return(w: u64, io: Io) → Ran<Answer> { words_return(w, [], io) }
 
 // Completion, no additional result words, no heap mutation or I/O.
 fn WordComplete(p: Program, fuel, entry: Nat, ws: List<u64>, io: Io) → Type {
@@ -78,15 +82,20 @@ theorem translated_word_answer(functions: List<Function>, p: Program, translated
 
 // The machine statement mentions only the emitted code, its calling
 // convention and resource bounds, and the source argument and result words.
-fn WordEntry<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top, entry, room: Nat, guarded: Bool,
-    ws: List<u64>, result: u64) → Type {
+fn RegisterEntry<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top, entry, room: Nat, guarded: Bool,
+    ws: List<u64>, result: u64, rest: List<u64>) → Type {
     Loan<M>(site.fetch, site.data, stack, top, spans) →
     (io: Io) → (s: MachineState<M>) → s.rip = next_rip(site.origin, asm_labels(site.program, entry + 1)) → site.Resident(s.memory) →
     (i: Nat) → read_gpr(Rsp, s.gprs) = stack.at(i) → i + 8 <= stack.size →
     stack.Passed(lower_values(spans, word_args(ws)), i, s) → i + 8 <= top → Injected<M>(site.data, spans, Heap::of([]), s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(i)) = Some(ret) →
     (guarded.IsTrue() → read_gpr(floor_register(), s.gprs) = stack.low) → room <= i → io.Answerable() →
-    site.Tracked(stack, spans, s, i, ret, io, 0, word_return(result, io), λ (_: Running<M, Io>) => False)
+    site.Tracked(stack, spans, s, i, ret, io, 0, words_return(result, rest, io), λ (_: Running<M, Io>) => False)
+}
+
+fn WordEntry<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top, entry, room: Nat, guarded: Bool,
+    ws: List<u64>, result: u64) → Type {
+    RegisterEntry<M>(site, stack, spans, top, entry, room, guarded, ws, result, [])
 }
 
 fn word_room(q: Program, fuel, entry: Nat, ws: List<u64>, io: Io) → Nat {

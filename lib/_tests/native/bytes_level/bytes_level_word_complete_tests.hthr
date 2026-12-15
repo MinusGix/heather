@@ -52,6 +52,27 @@ theorem returns<M>(machine: Machine<M>, a, b, c, d, e, f, g, h, i: u64, ps: List
         branch_nine::agrees(a, b, c, d, e, f, g, h, i), λ io => completes(a, b, c, d, e, f, g, h, i, io))
 }
 
+// A two-word result must identify both registers even if the first one
+// could be justified without looking at the second.
+record PairWords { low: u64, high: u64 }
+runtime fn paired(a, b: u64) → PairWords { PairWords(a + b, a - b) }
+
+fn paired_program() → Program { translate_program(paired::program).unwrap_or(Program([])) }
+
+theorem both<M>(machine: Machine<M>, a, b: u64, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: paired_program().Placed(ps, code, rooms)):
+    code.ComputesBoth(machine, 0, rooms(0), [a, b], paired(a, b).low, [paired(a, b).high])
+{
+    placed_registers<M>(paired::program, paired_program(), refl, refl, trivial, ps, code, rooms, placed, machine,
+        0, trivial, trivial, refl, [a, b], paired(a, b).low, [paired(a, b).high], paired::agrees(a, b), paired::agrees_also(a, b),
+        paired_program().routines.at_below(0, trivial), refl, refl, refl)
+}
+
+// expect-error: the kernel rejected `lost_second_word` (NotConvertible)
+theorem lost_second_word(a, b: u64): program_answers_over([], paired::program, 0, [a, b]).tail() = [paired(a, b).low] {
+    paired::agrees_also(a, b)
+}
+
 fn unary(b: Body) → Routine { Routine([word_id(0)], b, [word_id(0)]) }
 fn invoke(f: Nat) → Body { Body::Call(f, [word_id(0)], [word_id(1)]) }
 
