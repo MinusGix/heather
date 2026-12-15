@@ -540,6 +540,44 @@ fn owned_kernels_stop_spent_when_the_stack_runs_out() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// The public call takes only x. The pin accounts for the unknown
+// previous contents of the private slot, its initialization and result.
+#[test]
+fn owned_private_stack_word_has_a_public_source_proof() {
+    let dir = scratch("private");
+    let assembly = dir.join("private_word.s");
+    let file = "lib/_tests/lang/ownership/owned_pin_array_tests.hthr";
+    let out = compiled_in(file, "private_word", &["--asm", assembly.to_str().unwrap()]);
+    assert!(out.contains("source: public System V entry"), "{out}");
+    let asm = std::fs::read_to_string(&assembly).unwrap();
+    for claim in ["uint64_t private_word(uint64_t x);", "stack-array System V entry bytes are certified", "the shim's 32 "] {
+        assert!(asm.contains(claim), "{asm}");
+    }
+    let cert = std::fs::read_to_string(dir.join("private_word_certificate.hthr")).unwrap();
+    for claim in ["SysvArrayEntry<M>(", "PinnedArrayEntry<M>(", "private_word_source_sysv_entry<M>", "[], 1, 8, 1, ["] {
+        assert!(cert.contains(claim), "missing {claim}");
+    }
+    let driver = dir.join("private.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+uint64_t private_word(uint64_t);
+int main(void) {
+    uint64_t x = 0;
+    for (unsigned i = 0; i < 10000; ++i) {
+        if (private_word(x) != x || private_word(~x) != ~x) return 1;
+        x = x * UINT64_C(6364136223846793005) + 1;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("private");
+    let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary).0, Some(0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // The `.s` files, linked into a C program and called with its own
 // buffers: each kernel against a C reference over edge cases and a
 // pseudo-random sweep, eight-word calls among them (one with a loop),

@@ -41,6 +41,8 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
             }
             SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), ("PinnedGuardEntry", "pinned_guard_entry"),
                 format!("[{ns}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
+            SysvFrame::Array { args, elem, count } => (("SysvArrayEntry", "sysv_array_entry"), ("PinnedArrayEntry", "pinned_array_entry"),
+                format!("[{ns}], {args}, {elem}, {count}, [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
             SysvFrame::Stacked => (("SysvManyEntry", "sysv_many_entry"), ("PinnedManyEntry", "pinned_many_entry"),
                 format!("[{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
             SysvFrame::Triple => (("SysvSretEntry", "sysv_sret_entry"), ("PinnedTripleEntry", "pinned_triple_entry"),
