@@ -73,3 +73,4 @@ checksum through `PinnedSysvEntry`, a product with seed one and refusals
 for a different operator or seed. The CLI integration checks the checksum
 against the emitted optimized certificate. Mutable loops and general
 call graphs remain open.
+- 2026-12-15: Added pin_updates for indexed writes from a list of u64 keys into a mutable list. The histogram_public proof reaches the direct symbol. Tests cover wrapping, repeated keys, bounds, a changed increment and a missing caller write-back. General mutation and automatic composition in the CLI remain open.
