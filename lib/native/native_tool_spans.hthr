@@ -43,6 +43,7 @@ import function_ir_eval;
 import function_ir_state;
 import function_ir_writes;
 import function_ir_run;
+import function_ir_writer_rewrites::{SameWriters, same_writers_over, SameWriterEntry, same_writer_entry_over};
 import function_ir_link;
 import function_ir_placeless;
 import runtime;
@@ -252,11 +253,27 @@ theorem List::raise_letters_write_complete(now: Buffers(), base, len, count, i: 
     raise_complete(now, base, len, count, i, io)
 }
 
+fn copy_span::write_shape(source, cut: List<Function>) → Type { SameWriters(source, cut) }
+
+theorem copy_span::write_rewrites(source, cut: List<Function>, now: Buffers(), ws: List<u64>,
+    shape: copy_span::write_shape(source, cut)):
+    program_run(source, now, 0, ws) = program_run(cut, now, 0, ws) {
+    cong_fn(λ (call: Writers()) => call(now, 0, ws), same_writers_over(source, cut, shape))
+}
+
 fn copy_span::write_program() → Program { copy_program() }
 
 theorem copy_span::write_complete(now: Buffers(), base, len, src, size, count, i: u64, io: Io):
     WriteComplete(copy_span::write_program(), 0, 2, [True, False], now, [base, len, src, size, count, i], io) {
     copy_complete(now, base, len, src, size, count, i, io)
+}
+
+fn copy_window::write_shape(source, cut: List<Function>) → Type { SameWriterEntry(source, cut) }
+
+theorem copy_window::write_rewrites(source, cut: List<Function>, now: Buffers(), ws: List<u64>,
+    shape: copy_window::write_shape(source, cut)):
+    program_run(source, now, 1, ws) = program_run(cut, now, 1, ws) {
+    cong_fn(λ (call: Writers()) => call(now, 1, ws), same_writer_entry_over(source, cut, shape))
 }
 
 fn copy_window::write_program() → Program { window_program() }
