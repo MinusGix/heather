@@ -226,7 +226,7 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
                 assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                 assert!(String::from_utf8_lossy(&result.stdout).contains("certified program bytes"), "{file} took the verified lowering");
                 let certificate = std::fs::read_to_string(dir.join(format!("{file}.certificate.hthr"))).unwrap();
-                if matches!(file, "loop_triangle" | "loop_multiply" | "loop_settle" | "loop_anywhere" | "loop_signed") {
+                if file.starts_with("loop_") {
                     assert!(certificate.contains("guarded_word(") && certificate.contains("guard_fuel(")
                         && certificate.contains("placed_word_computes<M>("), "{file} lost the checked loop path");
                 }
@@ -574,7 +574,7 @@ fn a_record_of_three_words_is_returned_through_memory() {
         let text = std::fs::read_to_string(&assembly).unwrap();
         assert!(text.contains(&format!("-> [word; {words}] in memory")), "{text}");
         let certificate = std::fs::read_to_string(dir.join(format!("{symbol}.certificate.hthr"))).unwrap();
-        for claim in ["SysvIndirect<M>(machine, ", "sysv_indirect<M>(", "_code().ComputesSret(machine, ", "compiled_computes_sret<M>(", "::agrees_at(", "::agrees_also_at(", "lower_program_sized_emitted("] {
+        for claim in ["SysvIndirect<M>(machine, ", "sysv_indirect<M>(", "_code().ComputesSret(machine, ", "placed_sret<M>(", "::agrees_at(", "::agrees_also_at(", "indirect_export(", "lower_descending_placed("] {
             assert!(certificate.contains(claim), "missing {claim}");
         }
     }

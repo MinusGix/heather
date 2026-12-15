@@ -18,16 +18,18 @@ import linux_world;
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Backend { Legacy, Dag, Counted, Spans }
+pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect }
 
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
 pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<Backend, String> {
-    if program.lent.is_some() || program.sret.is_some() || program.optimize ||
-        program.leveled || !program.entries.is_empty() {
+    if (program.lent.is_some() && program.sret.is_none()) || program.optimize || program.leveled || !program.entries.is_empty() {
         return Ok(Backend::Legacy);
     }
     let module = format!("{probe}_selection");
+    // A fixed-size return slot has no public length word. In this case
+    // check only the pure callee table and append the checked adapter.
+    let callee = if program.sret.is_some() { format!("{p}_first_{}()", program.root - 1) } else { format!("{p}_program()") };
     let fallback = if program.rest.is_some() { "[0]".to_string() } else {
         format!("match guarded_word_candidate({p}_program(), {}, {}) {{ True => [2], False => [0] }}", program.root, program.arity)
     };
@@ -37,9 +39,10 @@ import bytes_level_shared_candidate;
 import bool;
 import list;
 import nat;
-fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({p}_program()) {{ True => [1], False => {fallback} }} }}
+fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({callee}) {{ True => [1], False => {fallback} }} }}
 "));
     match fork.read(&format!("{module}::{p}_candidate"))?.as_slice() {
+        [1] if program.sret.is_some() => Ok(Backend::Indirect),
         [1] => Ok(Backend::Dag),
         [2] => Ok(Backend::Counted),
         [0] => Ok(Backend::Legacy),
@@ -59,7 +62,7 @@ pub(super) fn emit(p: &str, m: usize, prog: &str, k: usize, places: &str, names:
     }})")
 }
 
-pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], staged: bool) -> String {
+pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], backend: Backend) -> String {
     // Each proof checks one emission and its frame. Name the already
     // proved tail so the next statement need not reduce it again.
     let m = after.len();
@@ -80,8 +83,10 @@ theorem {p}_placed_{k}(): PlacedFor({p}_rooms(), {p}_code(), {m}, {p}_translated
 ", next = k + 1));
         more = format!("{p}_placed_{k}()");
     }
-    let (checked, valid, plain, descending) = if staged {
+    let (checked, valid, plain, descending) = if backend == Backend::Spans {
         (String::new(), format!("{p}_rows_checked_0().valid"), format!("{p}_rows_checked_0().plain"), format!("{p}_rows_checked_0().descending"))
+    } else if backend == Backend::Indirect {
+        (super::indirect::checked(p, m - 2), "refl".into(), "refl".into(), "refl".into())
     } else {
         (format!("
 theorem {p}_translation(): translate_program({stem}_program()) = Some({p}_translated()) {{ refl }}

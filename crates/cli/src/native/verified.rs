@@ -32,6 +32,7 @@ use super::answers::{Answers, Reading};
 
 mod entry;
 mod emission;
+mod indirect;
 mod shared;
 mod spans;
 mod translation;
@@ -1612,9 +1613,12 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
         let mut extra = String::new();
         if spans || counted { extra.push_str(spans::GUARD_IMPORTS); }
         if spans { extra.push_str(spans::IMPORTS); }
+        if backend == shared::Backend::Indirect { extra.push_str("import bytes_level_indirect;\n"); }
         imports.push_str(shared::IMPORTS);
         imports.push_str(&extra);
-        rooms_extra = shared::translated(prefix, &stem);
+        rooms_extra = if backend == shared::Backend::Indirect {
+            indirect::translated(prefix, f - 1, program.arity, sret.unwrap() + 1)
+        } else { shared::translated(prefix, &stem) };
         let translated = if staged {
             let rows = translation::rows(&mut fork, &probe, prefix, &stem, program, &imports, &rooms_extra)?;
             format!("{}{definitions}{rows}", translation::IMPORTS)
@@ -1902,7 +1906,7 @@ theorem {prefix}_laid(): {prefix}_code().laid_out().IsTrue() {{
 
 {lowers}", count = items.len(), layout = super::labels::layout(prefix, &offsets, &cuts),
         lowers = if shared {
-            shared::lowering(prefix, &stem, &after, staged)
+            shared::lowering(prefix, &stem, &after, backend)
         } else if sret.is_some() {
             // The functions before the root, then the root alone.
             let earlier = after[f - 1].2;
@@ -1960,6 +1964,13 @@ theorem {prefix}_entry_at(): asm_labels({prefix}_code())({label}) = {entry} {{ r
         // root, its callee the function's own program's last.
         let (callee, rest) = (f - 1, program.rest.as_deref().unwrap_or("[]"));
         let below = if callee == 0 { "Nil".to_string() } else { format!("{prefix}_first_{}()", callee - 1) };
+        let source = program.sret.as_ref().unwrap().1.as_str();
+        let arguments = parameters.join(", ");
+        let proof = if backend == shared::Backend::Indirect {
+            indirect::returns(prefix, callee, &below, &list, call, rest, source, &format!("{arguments}{comma}"))
+        } else { format!("    compiled_computes_sret<M>({prefix}_fn{callee}(), {below}, {arity}, {more}, {prefix}_placement(), {prefix}_rooms(), {prefix}_code(), {prefix}_lowers(),
+        {prefix}_evaluable(), {prefix}_callees_quiet(), trivial, {prefix}_defined_everywhere(), machine, {list}, refl, trivial, {call}, {rest}, refl,
+        λ b => {source}::agrees_at({arguments}{comma}b), λ b => {source}::agrees_also_at({arguments}{comma}b))", arity = program.arity) };
         text.push_str(&format!("
 // The code returns the source function's record through memory
 // (`Prog::ComputesSret`, function_ir_export): called at its label with the
@@ -1973,12 +1984,9 @@ theorem {prefix}_entry_at(): asm_labels({prefix}_code())({label}) = {entry} {{ r
 // machine, loaded anywhere.
 theorem {prefix}_returns<M>(machine: Machine<M>{comma}{typed}):
     {prefix}_code().ComputesSret(machine, {f}, {room}, {prefix}_counts(), {list}, Cons({call}, {rest})) {{
-    compiled_computes_sret<M>({prefix}_fn{callee}(), {below}, {arity}, {more}, {prefix}_placement(), {prefix}_rooms(), {prefix}_code(), {prefix}_lowers(),
-        {prefix}_evaluable(), {prefix}_callees_quiet(), trivial, {prefix}_defined_everywhere(), machine, {list}, refl, trivial, {call}, {rest}, refl,
-        λ b => {source}::agrees_at({arguments}{comma}b), λ b => {source}::agrees_also_at({arguments}{comma}b))
+{proof}
 }}
-", room = room(f), size = 8 * (more + 1), words = more + 1, arity = program.arity, arguments = parameters.join(", "),
-            source = program.sret.as_ref().map_or("", |(_, source)| source.as_str())));
+", room = room(f), size = 8 * (more + 1), words = more + 1));
     } else if program.marks.is_some() {
         // A writer: the file is any whose first span is `span`, and the
         // lending lets the marked buffers be written, so `loan` asks of

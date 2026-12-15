@@ -1,0 +1,44 @@
+// The adapter sees the caller's hidden address followed by every
+// source word, including the two words past the register arguments.
+import bytes_level_indirect;
+import bytes_level;
+import bytes_level_from_function_ir;
+import bytes_memory;
+import function_ir_lower_calls;
+import x86_64_call_contract;
+import linux_world;
+import bitvec;
+import list;
+import option;
+import logic;
+
+fn inputs() → List<Typed> { words_typed(List::count_from(32, 7)) }
+fn ports() → List<Nat> { [39, 40, 41, 42] }
+theorem four_after_seven(a, b, c, d, e, f, g: u64):
+    IndirectPorts(inputs(), ports(), [a, b, c, d, e, f, g], [g, a, e, d]) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩
+}
+
+// Reusing a still-live port loses an earlier field. Distinct fields
+// also cannot be assigned to the offset temporary of a future store.
+theorem no_alias(): ¬(IndirectPorts([], [24, 24, 26], [], [3, 5, 7])) {
+    λ bad => {
+        let eq = cong_fn(λ (ws: List<u64>) => ws.nth(0).unwrap_or(0).toNat(), bad.right.right.right.right);
+        absurd(eq)
+    }
+}
+
+theorem late_clobber(): ¬(IndirectPorts([], [24, 25, 17], [], [3, 5, 7])) {
+    λ bad => {
+        let eq = cong_fn(λ (ws: List<u64>) => ws.nth(2).unwrap_or(0).toNat(), bad.right.right.right.right);
+        absurd(eq)
+    }
+}
+
+theorem short_destination(io: Io):
+    spill_one(24, 0).run(indirect_blocks(), program_calls([], indirect_blocks(), 0), 0,
+        Config(Locals::empty().set_ref(0, destination()), Heap::of([[1, 2, 3, 4, 5, 6, 7]]), io)) = Stuck(io) { refl }
+
+theorem no_write_permission(io: Io):
+    spill_one(24, 0).run(Blocks(λ _ => False), program_calls([], indirect_blocks(), 0), 0,
+        Config(Locals::empty().set_ref(0, destination()), Heap::of([[1, 2, 3, 4, 5, 6, 7, 8]]), io)) = Stuck(io) { refl }
