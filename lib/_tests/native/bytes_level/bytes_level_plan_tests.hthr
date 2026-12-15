@@ -132,6 +132,18 @@ fn headers(p: Program) → Option<List<List<Nat>>> {
 
 fn folds(p: Program) → Option<Nat> { p.plan().map(λ (ps: List<Place>) => ps.filter(λ (q: Place) => match q { Folded => True, _ => False }).len()) }
 
+// A word literal is carried as bits through placement. An all-ones mask
+// fits a sign-extended immediate and must not occupy a live register.
+// 0x80000000 is positive in 64 bits and needs a real register.
+fn literal_mask(x: u64) → Program {
+    Program([Routine([word_id(0)], Leaf([Compute(ConstWord(64, 1, x)), Compute(BitXor(64, 2, 0, 1))]), [word_id(2)])])
+}
+
+theorem folded_negative_mask(): folds(literal_mask(0xffffffffffffffff)) = Some(1) { refl }
+theorem materialized_positive_mask(): folds(literal_mask(0x80000000)) = Some(0) { refl }
+theorem negative_mask_lowers(): literal_mask(0xffffffffffffffff).lower_planned().is_some() = True { refl }
+theorem positive_mask_lowers(): literal_mask(0x80000000).lower_planned().is_some() = True { refl }
+
 fn shorts_planned(p: Program) → Option<Nat> {
     p.plan_short().map(λ (ps: List<Place>) => ps.filter(λ (q: Place) => match q { Short(_) => True, _ => False }).len())
 }

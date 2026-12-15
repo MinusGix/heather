@@ -98,6 +98,7 @@
 //
 // Liveness is by id: an id is read later where any construct still to be
 // lowered reads it (ids are bound once along a path: `Body::fresh`).
+import bitvec;
 import bool;
 import list;
 import logic;
@@ -674,6 +675,14 @@ fn plan_try(saves: Nat, file: File, i: Instr, after: Reads(), cands: List<Gpr>) 
 
 fn plan_then(a: Plan, b: Option<Plan>) → Option<Plan> { b.map(λ (p: Plan) => Plan(a.places ++ p.places, p.file)) }
 
+// Apply the same immediate and liveness checks to both literal forms.
+fn plan_constant(cx: PlanCx, width, id, value: Nat, after: Reads()) → Bool {
+    !reads_has(after, id) ||
+        (width.same(64) && !reads_has(cx.hard, id) &&
+            (!reads_has(cx.mul_reads, id) || mul_const_foldable(value)) &&
+            cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some())
+}
+
 // Whether `i`, binding `id`, is folded (the module's head says when);
 // `last` says whether it ends the leaf. Replay can leave a constant
 // whose id is read only in a sibling arm. Use the actual continuation
@@ -685,14 +694,11 @@ fn plan_then(a: Plan, b: Option<Plan>) → Option<Plan> { b.map(λ (p: Plan) => 
 fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → Bool {
     cx.fold && (!reads_has(cx.escape, id) && match i {
         Compute(node) => match node {
-            Const(width, _, value) => !reads_has(after, id) ||
-                (width.same(64) && !reads_has(cx.hard, id) &&
-                    (!reads_has(cx.mul_reads, id) || mul_const_foldable(value)) &&
-                    cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some()),
+            Const(width, _, value) => plan_constant(cx, width, id, value, after),
+            ConstWord(width, _, word) => width.same(64) && plan_constant(cx, width, id, word.toNat(), after),
             UnsignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             SignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             Equal(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
-            ConstWord(_, _, _) => False,
             _ => False,
         },
         _ => False,

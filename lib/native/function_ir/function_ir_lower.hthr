@@ -5338,7 +5338,8 @@ fn Node::fold(self node: Node, file: File) → Option<Lowered> {
             Mul => word_only(width, width.eq_dec(64), file.fold_mul_scale(output, left, right)),
             _ => None,
         },
-        ConstWord(_, _, _) => None,
+        ConstWord(width, output, word) => word_only(width, width.eq_dec(64),
+            Some(Lowered([], file.know(Constant(output, word.toNat()))))),
         _ => None,
     }
 }
@@ -5427,7 +5428,11 @@ theorem Node::fold_keeps<M>(self node: Node, values: Valuation(), file: File):
                 file.fold_mul_scale_keeps<M>(values, output, left, right)),
             ShlBy => trivial, ShrBy => trivial, UDiv => trivial, URem => trivial, Ctz => trivial, Clz => trivial, Popcount => trivial,
         },
-        ConstWord(_, _, _) => trivial,
+        ConstWord(width, output, word) => word_only_keeps<M>(values, file, width,
+            λ w => NodeHolds(values, ConstWord(w, output, word)), width.eq_dec(64),
+            Some(Lowered([], file.know(Constant(output, word.toNat())))),
+            λ s rep eq => file.know_keeps<M>(values, Constant(output, word.toNat()), s, rep,
+                trans(eq, trans(BitVec::resize_self(64, word), sym(BitVec::ofNat_toNat(64, word)))))),
     }
 }
 
