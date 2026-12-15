@@ -1,0 +1,113 @@
+// ProgramRewrites transports relational effects. To identify an optimized
+// function's *evaluation*, also check the executable equations. Comparing
+// functions on arbitrary valuations lets copy propagation reduce without
+// running a loop at its (possibly maximum-word) bound. Keeping composition
+// explicit separates a loop from the code that supplies that bound.
+import function_ir;
+import function_ir_eval;
+import bitvec;
+import list;
+import nat;
+
+fn Evaluator() → Type { Buffers() → Answers() → Valuation() → Valuation() }
+
+inductive EvalParts { EvalStep(step: Evaluator()), EvalCompose(first: EvalParts, rest: EvalParts) }
+
+fn eval_parts(r: StructuredRegion) → EvalParts {
+    match r {
+        Compose(a, b) => EvalCompose(eval_parts(a), eval_parts(b)),
+        _ => EvalStep(λ now call v => r.eval_over(now, call, v)),
+    }
+}
+
+fn EvalParts::join(self parts: EvalParts) → Evaluator() {
+    match parts {
+        EvalStep(step) => step,
+        EvalCompose(a, b) => λ now call v => b.join(now, call, a.join(now, call, v)),
+    }
+}
+
+theorem parts_join(r: StructuredRegion): eval_parts(r).join() = (λ now call v => r.eval_over(now, call, v)) {
+    match r {
+        Compose(a, b) => {
+            let seq = λ (x: Evaluator()) (y: Evaluator()) (now: Buffers()) (call: Answers()) (v: Valuation()) => y(now, call, x(now, call, v));
+            trans(cong_fn(λ (x: Evaluator()) => seq(x, eval_parts(b).join()), parts_join(a)),
+                cong_fn(λ (y: Evaluator()) => seq(λ now call v => a.eval_over(now, call, v), y), parts_join(b)))
+        },
+        _ => refl,
+    }
+}
+
+// An ordinary row may change its body, with the same argument and result
+// ids. A recursive row is retained literally, including its depth.
+inductive EvalRow {
+    EvalFlat(parameters: List<Nat>, body: EvalParts, returns: List<Nat>),
+    EvalRecursive(original: Function, depth: Nat),
+}
+
+fn row_at(f: Function, levels: Nat) → EvalRow {
+    match levels {
+        Zero => EvalFlat(f.parameters, eval_parts(f.body), Cons(f.result, f.also)),
+        Succ(k) => EvalRecursive(f, k + 1),
+    }
+}
+
+fn eval_row(f: Function) → EvalRow { row_at(f, f.levels) }
+
+fn Evaluation() → Type { Buffers() → Answers() → Nat → List<u64> → List<u64> }
+
+fn EvalRow::apply(self row: EvalRow) → Evaluation() {
+    match row {
+        EvalFlat(parameters, body, returns) => λ now below k args =>
+            words_of(body.join(now, below, Valuation::bind(Valuation::zero(), parameters, args)), returns),
+        EvalRecursive(f, depth) => λ now below k args => f.eval_words(f.answers_at(below, k, depth, now), args, buffers := now),
+    }
+}
+
+theorem row_apply(f: Function, n: Nat): row_at(f, n).apply() =
+    (λ now below k args => f.eval_words(f.answers_at(below, k, n, now), args, buffers := now)) {
+    match n {
+        Zero => {
+            let apply = λ (step: Evaluator()) (now: Buffers()) (below: Answers()) (k: Nat) (args: List<u64>) =>
+                words_of(step(now, below, Valuation::bind(Valuation::zero(), f.parameters, args)), Cons(f.result, f.also));
+            cong_fn(apply, parts_join(f.body))
+        },
+        Succ(_) => refl,
+    }
+}
+
+fn extend_at(step: Evaluation(), earlier: Buffers() → Answers(), k: Nat) → Buffers() → Answers() {
+    λ now f args => match f.eq_dec(k) {
+        Inl(_) => step(now, earlier(now), k, args),
+        Inr(_) => earlier(now, f, args),
+    }
+}
+
+fn answers_of(rows: List<EvalRow>) → Buffers() → Answers() {
+    match rows {
+        Nil => λ _ _ _ => [0],
+        Cons(row, earlier) => extend_at(row.apply(), answers_of(earlier), earlier.len()),
+    }
+}
+
+theorem answers_equal(fs: List<Function>): answers_of(fs.map(eval_row)) = (λ now => program_answers_over(now, fs)) {
+    match fs {
+        Nil => refl,
+        Cons(f, earlier) => {
+            let step = λ (ev: Evaluation()) => extend_at(ev, answers_of(earlier.map(eval_row)), earlier.map(eval_row).len());
+            let act: Evaluation() = λ now below k args => f.eval_words(f.answers_at(below, k, f.levels, now), args, buffers := now);
+            let rest = λ (below: Buffers() → Answers()) => extend_at(act, below, earlier.map(eval_row).len());
+            let last = λ (k: Nat) => extend_at(act, λ now => program_answers_over(now, earlier), k);
+            trans(cong_fn(step, row_apply(f, f.levels)), trans(cong_fn(rest, answers_equal(earlier)), cong_fn(last, earlier.len_map(eval_row))))
+        },
+    }
+}
+
+fn EvalRewrites(source, cut: List<Function>) → Type { source.map(eval_row) = cut.map(eval_row) }
+
+theorem eval_rewrites_over(source, cut: List<Function>, same: EvalRewrites(source, cut), now: Buffers(), f: Nat, arguments: List<u64>,
+    result: u64, agrees: program_eval_over(now, source, f, arguments) = result):
+    program_eval_over(now, cut, f, arguments) = result {
+    let all = trans(sym(answers_equal(cut)), trans(cong_fn(answers_of, sym(same)), answers_equal(source)));
+    trans(cong_fn(λ (answers: Buffers() → Answers()) => first_word(answers(now, f, arguments)), all), agrees)
+}

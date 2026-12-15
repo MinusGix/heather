@@ -1,0 +1,52 @@
+import function_ir_stage;
+import function_ir_writes;
+import logic;
+import bool;
+import function_ir_eval_rewrites;
+import function_ir;
+import function_ir_eval;
+import function_ir_optimize;
+import native_tool_spans;
+import rt;
+import bitvec;
+import list;
+import nat;
+
+fn copied() → List<Function> {
+    count_newlines_program().map(λ (f: Function) => found_made(f.find_copied(entries := []), f))
+}
+
+theorem copied_preserves(): EvalRewrites(count_newlines_program(), copied()) { refl }
+
+theorem copied_newlines(now: Buffers(), a, len, count: u64):
+    program_eval_over(now, copied(), 1, [a, len, count]) = count_newlines(now.span(0), len, count) {
+    eval_rewrites_over(count_newlines_program(), copied(), copied_preserves(), now, 1, [a, len, count],
+        count_newlines(now.span(0), len, count), count_newlines::agrees_over(now, a, len, count))
+}
+
+// Relational effects alone do not determine the executable result.
+// Removing the result equation allows every witness that worked before,
+// yet the evaluator now returns its default word. Both schedules pass the
+// evaluability and quietness checks.
+fn returning(ns: List<Node>) → List<Function> {
+    [Function([], Dataflow(Region(Ports([]), ns, Ports([]))), 0)]
+}
+
+fn seven() → List<Function> { returning([Const(64, 0, 7)]) }
+
+fn dropped() → List<Function> { returning([]) }
+
+theorem seven_effects(): ProgramRewrites(seven(), dropped(), 0) {
+    λ before args result rest after ran => {
+        let nodes = ran.proof.right.left;
+        let same: (after = before) = trans(nodes.proof.right, nodes.proof.left.right);
+        Exists(ran.witness, ⟨ran.proof.left, ⟨same, ran.proof.right.right⟩⟩)
+    }
+}
+
+theorem ready(): (program_evaluable(seven()) && program_quiet(seven()) && program_evaluable(dropped()) && program_quiet(dropped())) = True { refl }
+theorem with_equation(now: Buffers()): program_eval_over(now, seven(), 0, []) = 7 { refl }
+theorem without_equation(now: Buffers()): program_eval_over(now, dropped(), 0, []) = 0 { refl }
+
+// expect-error: the kernel rejected `dropped_equation` (NotConvertible)
+theorem dropped_equation(): EvalRewrites(seven(), dropped()) { refl }
