@@ -394,11 +394,22 @@ export table even if another import keeps the same definition available.
 `facade_edits_agree_with_cold_checks` exercises both paths with a
 removed, redirected or ambiguous export, then restores the original facade.
 
-The CLI and language server open per-module bundles on the first lookup
-in that module. A second language server pass can reuse those decoded
-records with a fresh binding index. For the cost of an unused import and
-the remaining cost of decoding a whole module, see the
-[small module benchmark](../../perf/README.md#small-module-edits).
+The CLI and language server open a module's `mod-*.hscc` directory on the
+first lookup in that module. The directory maps each source slice's
+SHA-256 to a length and payload hash. The reader checks the directory
+checksum, build identity and file bounds, then reads requested payloads
+from the same open file. A bad directory gives a cache miss. Damage in
+one payload leaves other records usable. Lookup still checks the module
+and source text, static fingerprint and dependencies. A second language
+server pass can reuse decoded records with a fresh binding index.
+
+Each payload has its own term-sharing table, dependency slots and
+warnings. Whole-SCC and exact hits keep their shared encoding. The older
+per-module format misses once and is replaced on publication. Partial
+updates copy other checked payloads without deserializing them, giving
+newly demanded items priority at the 4,096-record limit. The
+[small module benchmark](../../perf/README.md#small-module-edits) tracks
+both decoding work and the space cost of that independence.
 
 The static fingerprint includes the ordered targets of `use instance` in
 the declaring module. Swapping two directives can change which dictionary

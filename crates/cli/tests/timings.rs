@@ -256,9 +256,19 @@ fn demand_reads_only_needed_bundles_once() {
         check("probe.hthr", &format!("import client;\nimport leaf;\ntheorem probe(): {body} {{ refl }}\n"))
     };
     assert_eq!(probe("inc(5) = 6"), (1, 1), "only leaf, including publication");
-    // The edited target, the two-record client and its dependency.
-    assert_eq!(probe("two() = 2"), (3, 4));
+    // The edited target has a directory but no matching record. Only
+    // the requested client declaration and its dependency are decoded.
+    assert_eq!(probe("two() = 2"), (3, 2));
     assert_eq!(probe("two() = 2"), (1, 3), "one exact bundle, only demanded items");
+    assert_eq!(probe("three() = 3"), (3, 2), "the other client item survived publication");
+
+    // The cold cycle stores every declaration in each partner. Neither
+    // the unused functions nor the suspended call's retry add decodes.
+    std::fs::write(dir.join("peer.hthr"),
+        "import cycle;\nfn step(n: Nat) -> Nat { Succ(n) }\nfn spare() -> Nat { 5 }\n").unwrap();
+    check("cycle.hthr",
+        "import peer;\nfn spare2() -> Nat { 6 }\nfn next(n: Nat) -> Nat { step(n) }\n");
+    assert_eq!(check("use_cycle.hthr", "import cycle;\ntheorem ok(): next(1) = 2 { refl }\n"), (2, 2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -301,13 +311,19 @@ fn a_killed_run_leaves_its_rows_and_what_was_running() {
         // window the item we read can finish and rewrite the open scopes.
         #[cfg(target_os = "linux")]
         loop {
-            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
-            if status.lines().any(|line| line.starts_with("State:\tT")) {
+            // The leader can stop before the decoder thread that writes
+            // the table. Wait for all tasks, retrying if one exits mid-scan.
+            let mut tasks = std::fs::read_dir(format!("/proc/{pid}/task")).unwrap();
+            if tasks.all(|task| {
+                task.ok()
+                    .and_then(|t| std::fs::read_to_string(t.path().join("status")).ok())
+                    .is_some_and(|s| s.lines().any(|line| line.starts_with("State:\tT")))
+            }) {
                 break;
             }
             if child.try_wait().unwrap().is_some() || std::time::Instant::now() > deadline {
                 let _ = child.kill();
-                panic!("child failed to stop\n{status}");
+                panic!("child {pid} failed to stop");
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

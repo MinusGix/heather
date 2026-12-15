@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 Table = runpy.run_path(str(ROOT / "scripts/timings"))["Table"]
 
 
+SIZES = (8, 64, 256)
 WORK = ("items", "checked", "replayed", "modules", "queries", "bundles", "decoded")
 PHASES = ("load", "validate", "relocate", "restore", "store")
 
@@ -37,7 +38,11 @@ def check(binary, directory, target):
     counts = dict(items=len(items), checked=verdict["cache"]["kernel_checked"],
                   replayed=verdict["replayed_items"], modules=verdict["cache"]["modules_replayed"],
                   queries=sum(int(table.value(r, "queries")) for r in items))
-    counts.update(bundles=table.cell(run, "decl_bundles_decoded"),
+    # Inspect publication size outside the timed check. Whole-SCC bundles
+    # and exact hits use a different codec and are excluded.
+    counts.update(module_bytes=sum(p.stat().st_size for p in
+                                   (directory / "cache/decl-records").glob("mod-*.hscc")),
+                  bundles=table.cell(run, "decl_bundles_decoded"),
                   decoded=table.cell(run, "decl_records_decoded"),
                   lookups=table.cell(run, "decl_lookups"))
     phases = {phase: table.value(run, f"decl {phase} ms") for phase in PHASES}
@@ -83,18 +88,16 @@ def expected_work(graph, size):
     deps = 2 if graph == "cycle" else 1
     # One conversion query per unused constant, two per helper and six
     # per new theorem. The first direct inc is vouched for by the cold run.
-    # A cycle has records for the entire leaf plus its peer. In the
-    # direct case only inc gets a record on first use. Read each needed
-    # module once, even when publishing, and never read an unused client.
-    upstream = size + deps if graph == "cycle" else 1
+    # Decode only unchanged slices and the demanded helpers. On edit
+    # the new slice misses in the index, without decoding its old body.
     return {
         #           fresh, checked, replayed, modules, queries, bundles, decoded
         "cold":   (size + deps, size + deps, 0, 0, size + 2 * deps, 0, 0),
-        "first":  (1, 1, 2, 0, 6, 2, upstream) if graph == "cycle" else (2, 1, 0, 0, 6, 0, 0),
-        "grow":   (size - 1, size - 1, deps + 1, 0, 6 * (size - 1), deps + 1, upstream + 1),
-        "edit":   (1, 1, size - 1 + deps, 0, 6, deps + 1, upstream + size),
+        "first":  (1, 1, 2, 0, 6, 2, deps) if graph == "cycle" else (2, 1, 0, 0, 6, 0, 0),
+        "grow":   (size - 1, size - 1, deps + 1, 0, 6 * (size - 1), deps + 1, deps + 1),
+        "edit":   (1, 1, size - 1 + deps, 0, 6, deps + 1, deps + size - 1),
         "exact":  (0, 0, 0, 1, 0, 1, size + deps),
-        "sparse": (1, 1, deps, 0, 6, deps, upstream),
+        "sparse": (1, 1, deps, 0, 6, deps, deps),
     }
 
 
@@ -102,12 +105,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify work counts, independent of time")
     parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--size", type=int, help="run one size instead of the standard sweep (minimum 2)")
     parser.add_argument("--binary", type=Path, help="use an existing CLI and skip the release build")
     parser.add_argument("--json", action="store_true", help="emit JSON lines with all sample times")
     parser.add_argument("--phases", action="store_true", help="include median cache phase times (ms)")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
+    if args.size is not None and args.size < 2:
+        parser.error("--size must be at least 2 for the growth stage")
     if args.binary:
         binary = args.binary.resolve()
     else:
@@ -120,7 +126,7 @@ def main():
               + ("   " + "".join(f"{p:>10}" for p in PHASES) if args.phases else ""))
     failures = []
     for graph in ("direct", "cycle"):
-        for size in (8, 64, 256):
+        for size in (args.size,) if args.size else SIZES:
             samples = [dict(sample(binary, graph == "cycle", size)) for _ in range(args.samples)]
             for stage, (counts, _, _) in samples[0].items():
                 if any(s[stage][0] != counts for s in samples):

@@ -965,7 +965,7 @@ fn answer() -> Nat { used_fn() }
         stats::disable();
         let run = rows.iter().find(|r| r.kind == ScopeKind::Run).unwrap();
         assert_eq!(run.counters[Counter::DeclBundlesDecoded as usize], 1);
-        assert_eq!(run.counters[Counter::DeclRecordsDecoded as usize], 2);
+        assert_eq!(run.counters[Counter::DeclRecordsDecoded as usize], 1);
 
         let DemandRunResult::Checked { mut elab, errors, prefix, replayed_upstream_items } = res
         else {
