@@ -1,0 +1,54 @@
+// Borrow corresponding windows from two input slices. The tag is the
+// seventh private argument and comes from the public stack.
+import nat;
+import list;
+import bitvec;
+import bitvec_resize;
+import owned;
+import shape;
+import owned_spec;
+import owned_pin;
+import owned_pin_words;
+import bitvec_nat;
+import list_window;
+
+owned fn paired_windows(left, right: List<u8>, lo, hi: u64, tag: u8) →
+    (a: u64, b: u64, x: &{left[a..b]} List<u8>, y: &{right[a..b]} List<u8>, mark: u64) {
+    (lo, hi, left[lo.toNat()..hi.toNat()], right[lo.toNat()..hi.toNat()], tag.as_u64())
+}
+
+record WindowInput {
+    xs: List<u8>, ys: List<u8>, lo: u64, hi: u64, tag: u8,
+    ordered: lo.toNat() <= hi.toNat(), left: hi.toNat() <= xs.len(), right: hi.toNat() <= ys.len()
+}
+def paired_windows::PinInput: Type = WindowInput;
+
+fn paired_windows::pin_args(t: paired_windows::PinInput) → List<Dyn(spec_tys(paired_windows::schema))> {
+    let tys = spec_tys(paired_windows::schema);
+    [Dyn(SNamed(0), t.xs), Dyn(SNamed(0), t.ys), pin_word(tys, t.lo), pin_word(tys, t.hi), Dyn(SWord(WBits(8)), t.tag)]
+}
+
+fn paired_windows::pin_result(t: paired_windows::PinInput) → List<Dyn(spec_tys(paired_windows::schema))> {
+    let tys = spec_tys(paired_windows::schema);
+    let r = paired_windows(t.xs, t.ys, t.lo, t.hi, t.tag);
+    [pin_word(tys, r.a), pin_word(tys, r.b),
+        pin_word(tys, BitVec::ofNat(r.x.len())), Dyn(SNamed(0), r.x),
+        pin_word(tys, BitVec::ofNat(r.y.len())), Dyn(SNamed(0), r.y), pin_word(tys, r.mark)]
+}
+
+theorem paired_windows::pin(t: paired_windows::PinInput):
+    leaf_world(paired_windows::schema, owned::program_fns([paired_windows::ir]), 0, paired_windows::pin_args(t)) = paired_windows::pin_result(t) {
+    let ds = paired_windows::schema;
+    let tys = spec_tys(ds);
+    let fs = owned::program_fns([paired_windows::ir]);
+    let args = paired_windows::pin_args(t);
+    let width = t.hi - t.lo;
+    let length: ((zs: List<u8>) → t.hi.toNat() <= zs.len() → (BitVec::ofNat(zs.window(t.lo.toNat(), t.hi.toNat()).len()): u64) = width) =
+        λ zs high => rewrite(zs.len_window(t.lo.toNat(), t.hi.toNat(), t.ordered, high), sym(toNat_sub(64, t.hi, t.lo, t.ordered)), BitVec::ofNat_toNat(64, width));
+    let src: (paired_windows::pin_result(t) =
+        [pin_word(tys, t.lo), pin_word(tys, t.hi), pin_word(tys, width), Dyn(SNamed(0), t.xs.drop(t.lo.toNat()).take(width.toNat())),
+            pin_word(tys, width), Dyn(SNamed(0), t.ys.drop(t.lo.toNat()).take(width.toNat())), pin_word(tys, BitVec::ofNat(t.tag.toNat()))]) =
+        rewrite(length(t.xs, t.left), length(t.ys, t.right), toNat_sub(64, t.hi, t.lo, t.ordered),
+            sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.tag)), refl);
+    trans(leaf_denotes(ds, fs, args, refl), sym(src))
+}

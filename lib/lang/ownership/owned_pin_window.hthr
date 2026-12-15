@@ -1,0 +1,188 @@
+// Agreement for a bounded byte scan followed by a borrowed window.
+// The caller needs ordered bounds for its view. Only the lifted loop
+// needs termination for arbitrary indices.
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import list_words;
+import list_window;
+import option;
+import logic;
+import nat;
+import owned;
+import body;
+import owned_spec;
+import spec_world;
+import owned_pin;
+import owned_pin_words;
+import placement_seam;
+import shape;
+import verdict;
+import spec_closed;
+import spec_auto;
+import spec_auto_tail;
+
+fn window_schema() → List<TypeDesc> { [DList(SWord(WBits(8)))] }
+fn win_tys() → Nat → Type { spec_tys(window_schema()) }
+fn WindowData() → Type { PinData(window_schema()) }
+fn window_args(xs: List<u8>, n, i: u64) → WindowData() { [Dyn(SNamed(0), xs), pin_word(win_tys(), n), pin_word(win_tys(), i)] }
+fn scan_stop(i: u64) → WindowData() { [pin_word(win_tys(), i)] }
+fn window_out(lo, hi: u64, part: List<u8>) → WindowData() {
+    [pin_word(win_tys(), lo), pin_word(win_tys(), hi), pin_word(win_tys(), BitVec::ofNat(part.len())), Dyn(SNamed(0), part)]
+}
+fn scan_byte(xs: List<u8>, i: u64) → u8 {
+    convoy(decide_bit<i.unsigned_lt(xs.len_u64())>(), xs.nth(i.toNat()).unwrap_or(0), 0)
+}
+fn scan_next(sep: u8, w: Callees(win_tys()), xs: List<u8>, n, i: u64) → WindowData() {
+    convoy(i.unsigned_lt_bit(n), convoy(scan_byte(xs, i).eq_bit(sep), scan_stop(i), w(1, window_args(xs, n, i + 1))), scan_stop(i))
+}
+
+fn scan_ends(fs: List<Func>, g: Nat, a: WindowData(), k: Nat) → Bool {
+    spec_ends(win_tys(), spec_strs(window_schema()), funcs_at(fs), spec_dflt(window_schema()), k, g, a)
+}
+
+fn scan_return(fs: List<Func>, xs: List<u8>, n, lo: u64, rs: WindowData()) → WindowData() {
+    (funcs_at(fs, 0)).denote(win_tys(), spec_strs(window_schema()), λ _ _ => rs, 0, window_args(xs, n, lo))
+}
+
+// The caller invokes the loop once. The answers supplied by that call
+// remain abstract when checking the rest of the caller.
+record WindowScan {
+    fs: List<Func>,
+    sep: u8,
+    run: List<u8> → u64 → u64 → u64,
+    unroll: (xs: List<u8>) → (n, i: u64) → run(xs, n, i) =
+        (if _h: i.unsigned_lt_bit(n) { if _e: !xs.nth(i.toNat()).unwrap_or(0).eq_bit(sep) { run(xs, n, i + 1) } else { i } } else { i }),
+    step: (w: Callees(win_tys())) → (xs: List<u8>) → (n, i: u64) →
+        (funcs_at(fs, 1)).denote(win_tys(), spec_strs(window_schema()), w, 1, window_args(xs, n, i)) = scan_next(sep, w, xs, n, i),
+    enter: (w: Callees(win_tys())) → (xs: List<u8>) → (n, i: u64) →
+        (funcs_at(fs, 0)).denote(win_tys(), spec_strs(window_schema()), w, 0, window_args(xs, n, i)) =
+            scan_return(fs, xs, n, i, w(1, window_args(xs, n, i))),
+    bounds: (xs: List<u8>) → (n, lo, hi: u64) →
+        scan_return(fs, xs, n, lo, scan_stop(hi)) = [pin_word(win_tys(), lo), pin_word(win_tys(), hi), pin_word(win_tys(), hi - lo),
+            Dyn(SNamed(0), xs.drop(lo.toNat()).take((hi - lo).toNat()))],
+    calls: (xs: List<u8>) → (n, i: u64) → (k: Nat) →
+        scan_ends(fs, 0, window_args(xs, n, i), Succ(k)) =
+            (Dyn::coded(win_tys(), scan_return(fs, xs, n, i,
+                spec_iter(win_tys(), spec_strs(window_schema()), funcs_at(fs), spec_dflt(window_schema()), k, 1, window_args(xs, n, i))),
+                Shape::params([SWord(WBits(64)), SWord(WBits(64)), SWord(WBits(64)), SNamed(0)])) &&
+                (scan_ends(fs, 1, window_args(xs, n, i), k) && True))
+}
+
+fn ScanEnds(s: WindowScan, xs: List<u8>, n: u64) → Type {
+    (i: u64) → Exists<Nat>(λ k => (k + 1 < spec_bound()) ∧ (scan_ends(s.fs, 1, window_args(xs, n, i), k) = True))
+}
+
+theorem window_unfolds(s: WindowScan, g: Nat, a: WindowData(), k: Nat, below: k < spec_bound(), done: scan_ends(s.fs, g, a, k) = True):
+    (leaf_world(window_schema(), s.fs, g, a) = (funcs_at(s.fs, g)).denote(win_tys(), spec_strs(window_schema()), leaf_world(window_schema(), s.fs), g, a)) ∧
+    (spec_iter(win_tys(), spec_strs(window_schema()), funcs_at(s.fs), spec_dflt(window_schema()), k, g, a) = leaf_world(window_schema(), s.fs, g, a))
+{
+    let strs = spec_strs(window_schema());
+    let fns = funcs_at(s.fs);
+    let df = spec_dflt(window_schema());
+    let ok = spec_find_least(win_tys(), λ m => spec_ends(win_tys(), strs, fns, df, m), g, a, k, done, spec_bound(), 0, { omega }, below);
+    let need = spec_need(win_tys(), strs, fns, df, g, a);
+    ⟨spec_pin_at(win_tys(), strs, fns, df, g, a, need, refl, ok.right),
+        spec_stable(win_tys(), strs, fns, df, need, g, a, ok.right, k, ok.left).left⟩
+}
+
+theorem window_outer_ends(s: WindowScan, xs: List<u8>, n, i, hi: u64, k: Nat, done: scan_ends(s.fs, 1, window_args(xs, n, i), k) = True,
+    result: spec_iter(win_tys(), spec_strs(window_schema()), funcs_at(s.fs), spec_dflt(window_schema()), k, 1, window_args(xs, n, i)) = scan_stop(hi)):
+    scan_ends(s.fs, 0, window_args(xs, n, i), Succ(k)) = True {
+    trans(s.calls(xs, n, i, k), rewrite(done, result, s.bounds(xs, n, i, hi), refl))
+}
+
+theorem window_outer_agrees(s: WindowScan, xs: List<u8>, n, i, hi: u64, end: ScanEnds(s, xs, n),
+    result: leaf_world(window_schema(), s.fs, 1, window_args(xs, n, i)) = scan_stop(hi)):
+    leaf_world(window_schema(), s.fs, 0, window_args(xs, n, i)) = scan_return(s.fs, xs, n, i, scan_stop(hi)) {
+    let a = window_args(xs, n, i);
+    let ⟨k, ok⟩ = end(i);
+    let stable = window_unfolds(s, 1, a, k, omega(ok.left), ok.right).right;
+    let done = window_outer_ends(s, xs, n, i, hi, k, ok.right, trans(stable, result));
+    trans(window_unfolds(s, 0, a, Succ(k), ok.left, done).left, trans(s.enter(leaf_world(window_schema(), s.fs), xs, n, i), cong(result)))
+}
+
+theorem window_advance_agrees(s: WindowScan, xs: List<u8>, n, i: u64, end: ScanEnds(s, xs, n)):
+    leaf_world(window_schema(), s.fs, 1, window_args(xs, n, i)) = scan_next(s.sep, leaf_world(window_schema(), s.fs), xs, n, i) {
+    let ⟨k, ok⟩ = end(i);
+    trans(window_unfolds(s, 1, window_args(xs, n, i), k, omega(ok.left), ok.right).left,
+        s.step(leaf_world(window_schema(), s.fs), xs, n, i))
+}
+
+fn ScanAgrees(s: WindowScan, xs: List<u8>, n, i: u64) → Type {
+    let hi = s.run(xs, n, i);
+    (leaf_world(window_schema(), s.fs, 1, window_args(xs, n, i)) = scan_stop(hi)) ∧ (i.toNat() <= hi.toNat()) ∧ (hi.toNat() <= n.toNat())
+}
+
+theorem window_stay(s: WindowScan, xs: List<u8>, n, i: u64, end: ScanEnds(s, xs, n), le: i.toNat() <= n.toNat(),
+    halt: scan_next(s.sep, leaf_world(window_schema(), s.fs), xs, n, i) = scan_stop(i), here: s.run(xs, n, i) = i):
+    ScanAgrees(s, xs, n, i) {
+    ⟨trans(window_advance_agrees(s, xs, n, i, end), trans(halt, cong_fn(scan_stop, sym(here)))), ⟨rewrite(here, { omega }), rewrite(here, le)⟩⟩
+}
+
+theorem window_done_at(s: WindowScan, xs: List<u8>, n, i: u64, end: ScanEnds(s, xs, n), le: i.toNat() <= n.toNat(), ge: n.toNat() <= i.toNat()):
+    ScanAgrees(s, xs, n, i) {
+    let no = i.unsigned_lt_bit_false(n, ge);
+    window_stay(s, xs, n, i, end, le, rewrite(no, refl), rewrite(s.unroll(xs, n, i), no, refl))
+}
+
+theorem window_scan(s: WindowScan, xs: List<u8>, n: u64, fits: xs.len() < Nat::pow(2, 64), within: n.toNat() <= xs.len(), end: ScanEnds(s, xs, n), m: Nat):
+    (i: u64) → i.toNat() <= n.toNat() → n.toNat() <= i.toNat() + m → ScanAgrees(s, xs, n, i) {
+    match m {
+        Zero => λ i le enough => window_done_at(s, xs, n, i, end, le, omega(enough)),
+        Succ(k) => λ i le enough => match test: i.unsigned_lt_bit(n) {
+            False => window_done_at(s, xs, n, i, end, le, i.ge_of_unsigned_lt_bit_false(n, test)),
+            True => {
+                let lt: i.toNat() < n.toNat() = i.lt_of_unsigned_lt_bit(n, test);
+                let len = xs.len_u64_toNat(fits);
+                let yes = i.unsigned_lt_bit_true(xs.len_u64(), omega(len, lt, within));
+                let at: (scan_byte(xs, i) = xs.nth(i.toNat()).unwrap_or(0)) = rewrite(yes, refl);
+                match comma: xs.nth(i.toNat()).unwrap_or(0).eq_bit(s.sep) {
+                    True => window_stay(s, xs, n, i, end, le, rewrite(test, at, comma, refl),
+                        rewrite(s.unroll(xs, n, i), test, comma, refl)),
+                    False => {
+                        let inc: ((i + 1).toNat() = i.toNat() + 1) = toNat_add(64, i, 1, omega(fits, lt, within));
+                        let ih = window_scan(s, xs, n, fits, within, end, k, i + 1, omega(inc, lt), omega(inc, enough));
+                        let src: (s.run(xs, n, i) = s.run(xs, n, i + 1)) =
+                            rewrite(s.unroll(xs, n, i), test, comma, refl);
+                        ⟨trans(window_advance_agrees(s, xs, n, i, end), rewrite(test, at, comma, src, ih.left)),
+                            ⟨rewrite(src, omega(inc, ih.right.left)), rewrite(src, ih.right.right)⟩⟩
+                    },
+                }
+            },
+        },
+    }
+}
+
+record ScanInput {
+    xs: List<u8>, n: u64, lo: u64,
+    ordered: lo.toNat() <= n.toNat(), within: n.toNat() <= xs.len(), fits: xs.len() < Nat::pow(2, 64)
+}
+
+// Only check the lower-ranked part of the program for all inputs. The
+// proof above verifies the caller itself with the supplied range.
+theorem pin_window(s: WindowScan, t: ScanInput, ranks: List<RankKind>,
+    coded: (i: u64) → Dyn::Coded(win_tys(), window_args(t.xs, t.n, i), (funcs_at(s.fs, 1)).sig.params),
+    hrlen: ranks.len().leb(checked_tail(s.fs).len()) = True,
+    checked: auto_check_range(window_schema(), checked_tail(s.fs), ranks, 0, checked_tail(s.fs).len()) = True,
+    tier: (sa_rank_at(ranks, 1).tier() + 1).leb(sa_rank_at(ranks, 0).tier()) = True,
+    bounded: sa_rank_at(ranks, 1).tier().leb(1000000) = True):
+    leaf_world(window_schema(), s.fs, 0, window_args(t.xs, t.n, t.lo)) =
+        window_out(t.lo, s.run(t.xs, t.n, t.lo), t.xs.window(t.lo.toNat(), s.run(t.xs, t.n, t.lo).toNat())) {
+    let end: ScanEnds(s, t.xs, t.n) = λ i => {
+        let a = window_args(t.xs, t.n, i);
+        let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+        let inv: Inv(win_tys(), spec_strs(window_schema()), funcs_at(s.fs), 1, a) =
+            ⟨coded(i), ⟨t.fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩;
+        auto_tail_ends(window_schema(), s.fs, ranks, 1, a, inv, hrlen, checked, tier, bounded)
+    };
+    let hi = s.run(t.xs, t.n, t.lo);
+    let h = window_scan(s, t.xs, t.n, t.fits, t.within, end, t.n.toNat(), t.lo, t.ordered, { omega });
+    let len = t.xs.len_window(t.lo.toNat(), hi.toNat(), h.right.left, omega(h.right.right, t.within));
+    let sub = toNat_sub(64, hi, t.lo, h.right.left);
+    let width: ((BitVec::ofNat(t.xs.window(t.lo.toNat(), hi.toNat()).len()): u64) = hi - t.lo) =
+        rewrite(len, sym(sub), BitVec::ofNat_toNat(64, hi - t.lo));
+    trans(window_outer_agrees(s, t.xs, t.n, t.lo, hi, end, h.left),
+        trans(s.bounds(t.xs, t.n, t.lo, hi), rewrite(width, sub, refl)))
+}

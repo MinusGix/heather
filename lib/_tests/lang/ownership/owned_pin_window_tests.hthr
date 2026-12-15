@@ -1,0 +1,34 @@
+// The parser returns a view whose implicit length must agree with the
+// source slice even when the delimiter is immediate or at the bound.
+import nat;
+import bitvec;
+import owned;
+import owned_multifn_tuples_tests;
+import owned_pin;
+import owned_pin_window;
+import spec_auto;
+
+theorem csv_agrees(t: ScanInput):
+    leaf_world(field::schema, owned::program_fns(field::program), 0, window_args(t.xs, t.n, t.lo)) =
+        { let r = field(t.xs, t.n, t.lo); window_out(r.lo, r.hi, r.f) } {
+    let fs = owned::program_fns(field::program);
+    let s = WindowScan(fs, 44, field::run, field::run::unfold,
+        λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl);
+    pin_window(s, t, auto_infer_ranks(fs), λ _ => refl, refl, refl, refl, refl)
+}
+
+fn csv_spec(n, lo: u64) → WindowData() {
+    leaf_world(field::schema, owned::program_fns(field::program), 0, window_args(csv(), n, lo))
+}
+
+theorem on_comma(): csv_spec(6, 2) = window_out(2, 2, []) {
+    csv_agrees(ScanInput(csv(), 6, 2, { omega }, { omega }, { omega }))
+}
+
+theorem partial(): csv_spec(5, 3) = window_out(3, 5, [99, 100]) {
+    csv_agrees(ScanInput(csv(), 5, 3, { omega }, { omega }, { omega }))
+}
+
+theorem at_end(): csv_spec(6, 6) = window_out(6, 6, []) {
+    csv_agrees(ScanInput(csv(), 6, 6, { omega }, { omega }, { omega }))
+}

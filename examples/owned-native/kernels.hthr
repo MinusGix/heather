@@ -12,6 +12,9 @@ import bitvec_rotate;
 import loop;
 import owned;
 import list_words;
+import owned_pin_window;
+import spec_auto;
+import owned_pin;
 
 // Where the identifier starting at `start` ends: a lexer's scanner, its
 // tests of several comparisons under `&&`. The loop test's `i <
@@ -365,6 +368,25 @@ owned fn field(line: List<u8>, n, start: u64) → (lo: u64, hi: u64, f: &{line[l
         i += 1;
     }
     (start, i, line[start.toNat()..i.toNat()])
+}
+
+// The window requires ordered endpoints. Prove the loop at every index
+// and apply its result only to the valid range in ScanInput.
+def field::PinInput: Type = ScanInput;
+
+fn field::pin_args(t: field::PinInput) → WindowData() { window_args(t.xs, t.n, t.lo) }
+
+fn field::pin_result(t: field::PinInput) → WindowData() {
+    let r = field(t.xs, t.n, t.lo);
+    window_out(r.lo, r.hi, r.f)
+}
+
+theorem field::pin(t: field::PinInput):
+    leaf_world(field::schema, owned::program_fns(field::program), 0, field::pin_args(t)) = field::pin_result(t) {
+    let fs = owned::program_fns(field::program);
+    let s = WindowScan(fs, b',', field::run, field::run::unfold,
+        λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl);
+    pin_window(s, t, auto_infer_ranks(fs), λ _ => refl, refl, refl, refl, refl)
 }
 
 // The field's width and its first byte, read from `field`'s components.
