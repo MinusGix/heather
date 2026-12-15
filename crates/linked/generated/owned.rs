@@ -2787,7 +2787,7 @@ pub fn poly_iheap_insert_i64_view(h: &mut poly_iheap_insert_i64_h<'_>, id: u64, 
     poly_iheap_insert_i64(h.heap, h.pos, h.keys, id, key)
 }
 
-/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2064 bytes.
+/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2000 bytes.
 pub fn poly_iheap_decrease_key_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, new_key: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
