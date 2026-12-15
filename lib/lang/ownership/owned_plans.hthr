@@ -18,6 +18,8 @@ import bytes_level_polarity;
 import bytes_level_branchless;
 import bytes_level_loop_dead;
 import bytes_level_licm;
+import bytes_level_unroll;
+import bytes_level_move;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import function_ir_rule::{RuleEntry};
@@ -55,8 +57,24 @@ fn replay_core(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPas
     replay_routine(table, prep_words(r, merge, patches := patches), plan)
 }
 
+// Post-replay routine pipeline composed via `bytes_level_move::BelowRoutineStage`.
+fn post_routine_stages() → List<BelowRoutineStage> {
+    [
+        BelowRoutineStage::of_routine(branchless_rstage()),
+        BelowRoutineStage::of_routine(prune_loop_outputs_rstage()),
+        BelowRoutineStage::of_routine(licm_rstage()),
+        unroll_const_eliminate_rstage(),
+    ]
+}
+
+fn post_rstage() → BelowRoutineStage { BelowRoutineStage::pipeline("post", post_routine_stages()) }
+
+fn post_stage() → BelowStage { post_rstage().to_below_stage() }
+
+fn routines_post_opt(rs: List<Routine>) → List<Routine> { map_routines(post_rstage().apply, rs) }
+
 fn post_words(r: Routine, merge: Bool) → Routine {
-    match merge { True => r.branchless().prune_loop_outputs().hoist_loop_consts(), False => r }
+    BelowRoutineStage::when(merge, post_rstage()).apply(r)
 }
 
 fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),
@@ -77,7 +95,7 @@ fn owned_base(q: Program, merge: Bool, passes: List<LoopPass> := registered(Loop
 fn placed_replayed(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
     o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
     o.and_then(λ (q: Program) => replay(table, owned_base(q, merge, passes := passes, patches := patches), plans)
-        .map(λ (done: Program) => match merge { True => match q.allocates() { True => done, False => done.branchless().prune_loop_outputs().hoist_loop_consts() }, False => done }))
+        .map(BelowStage::when(merge && !q.allocates(), post_stage()).apply))
 }
 
 // Whether a routine's plan edits anything.

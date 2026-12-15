@@ -1,0 +1,665 @@
+// Zero-axiom test suite for Wave 2 Track 3:
+//   1. `Move<W>` / `Stage` / `BelowMove<W>` / `BelowStage` combinators (`bytes_level_move`)
+//   2. Generic loop-invariant `Hoist(expr)` LICM (`bytes_level_licm`)
+//   3. Verified `Unroll(k)` & `Peel(k)` + `const_prune` + `bytes_level_replay` synergy (`bytes_level_unroll`)
+//   4. Lowering-level jump threading / alpha-equivalent shared loop tails / extended `CMOVcc` (`ArmAdd`, `ArmShrBy`) / `SharedExit` branch deduplication
+import bytes_level::{run};
+import bytes_memory;
+import bytes_level_move;
+import bytes_level_branchless;
+import bytes_level_loop_dead;
+import bytes_level_licm;
+import bytes_level_unroll;
+import bytes_level_plan;
+import function_ir;
+import function_ir_operation;
+import x86_64;
+import x86_64_asm;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// Shared test helpers
+
+fn wp(id: Nat) → Typed { Typed(id, WordKind) }
+fn rp(id: Nat) → Typed { Typed(id, RefKind) }
+fn wv(x: Nat) → Value { Word(BitVec::ofNat(x)) }
+
+fn test_blocks() → Blocks { Blocks(λ (b: Nat) => b.same(0)) }
+fn test_heap() → Heap { Heap([List::replicate(BitVec::zero(), 32)], [], [[]]) }
+fn test_io() → Io { Io::of(World::piped([])) }
+
+fn eval_word(p: Program, fuel: Nat, args: List<Value>) → Option<Nat> {
+    match run(p, test_blocks(), fuel, 0, args, test_heap(), test_io()) {
+        Done(a) => match a.words.nth(0) {
+            Some(Word(w)) => Some(w.toNat()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn eval_heap0(p: Program, fuel: Nat, args: List<Value>) → Option<List<BitVec(8)>> {
+    match run(p, test_blocks(), fuel, 0, args, test_heap(), test_io()) {
+        Done(a) => Some(a.heap.bytes(0)),
+        _ => None,
+    }
+}
+
+fn body_loop_count(b: Body) → Nat {
+    match b {
+        Leaf(_) => 0,
+        Seq(x, y) => body_loop_count(x) + body_loop_count(y),
+        Branch(_, y, n) => body_loop_count(y) + body_loop_count(n),
+        Call(_, _, _) => 0,
+        Loop(_, _, inner, _) => 1 + body_loop_count(inner),
+        Sys(_) => 0,
+        Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
+    }
+}
+
+fn first_loop_params(b: Body) → Nat {
+    match b {
+        Seq(x, y) => match first_loop_params(x) { Zero => first_loop_params(y), Succ(n) => Succ(n) },
+        Branch(_, y, n) => match first_loop_params(y) { Zero => first_loop_params(n), Succ(k) => Succ(k) },
+        Loop(_, ps, _, _) => ps.len(),
+        _ => 0,
+    }
+}
+
+fn routine0_body(p: Program) → Body {
+    match p.routines.nth(0) {
+        Some(r) => r.body,
+        None => Leaf([]),
+    }
+}
+
+fn prog_count_asm(p: Prog, pred: Asm → Bool) → Nat {
+    match p {
+        Start => 0,
+        At(before, _, item) => (match pred(item) { True => 1, False => 0 }) + prog_count_asm(before, pred),
+    }
+}
+
+fn prog_count_inst(p: Prog, pred: Instruction → Bool) → Nat {
+    match p {
+        Start => 0,
+        At(before, _, item) =>
+            (match item { Block(is) => is.filter(pred).len(), _ => 0 }) + prog_count_inst(before, pred),
+    }
+}
+
+fn asm_is_jcc(item: Asm) → Bool {
+    match item { Jcc(_, _) => True, JccShort(_, _) => True, _ => False }
+}
+
+fn opt_nat_eq(a, b: Option<Nat>) → Bool {
+    match a {
+        None => match b { None => True, Some(_) => False },
+        Some(x) => match b { None => False, Some(y) => x.same(y) },
+    }
+}
+
+fn inst_is_cmov(i: Instruction) → Bool { match i { Cmov(_, _, _) => True, _ => False } }
+fn inst_is_add_rr(i: Instruction) → Bool { match i { AddRR(_, _) => True, _ => False } }
+fn inst_is_shr_cl(i: Instruction) → Bool { match i { ShiftCl(OpShr, _) => True, _ => False } }
+fn inst_is_xor_self(i: Instruction) → Bool { match i { XorRR(a, b) => a.same(b), _ => False } }
+
+// ---------------------------------------------------------------------------
+// 1. `Move<W>` & `Stage` / `BelowStage` combinators
+
+fn post_replay_test_pipeline() → Stage {
+    Stage::pipeline("test-post-replay", [
+        branchless_stage(),
+        Stage::when(False, licm_stage()),
+        prune_loop_outputs_stage(),
+        Stage::when(True, licm_stage()),
+    ])
+}
+
+theorem stage_pipeline_runs_same(p: Program):
+    RunsSame(p, post_replay_test_pipeline().apply(p)) {
+    post_replay_test_pipeline().sound(p)
+}
+
+theorem stage_pipeline_refines(p: Program):
+    Refines(p, post_replay_test_pipeline().apply(p)) {
+    runs_same_refines(p, post_replay_test_pipeline().apply(p), post_replay_test_pipeline().sound(p))
+}
+
+fn below_test_pipeline() → BelowStage {
+    BelowStage::pipeline("test-below", [
+        unroll_stage(2, max_instrs := 16),
+        BelowStage::of_stage(licm_stage()),
+    ])
+}
+
+theorem below_pipeline_runs_below(p: Program):
+    RunsBelow(p, below_test_pipeline().apply(p)) {
+    below_test_pipeline().sound(p)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Generic `Hoist(expr)` LICM tests (positive + negative controls)
+
+// Positive A: single-step invariant `Sub(64, _, cap, 1)` and `LogicalShiftRight(64, _, cap, 1)`
+// inside a loop:
+//   f(n, cap): loop (i=0, cap=cap, acc=0) {
+//     if i < n { c1=1; m=cap-c1; h=cap>>1; acc2=(acc+m)+h; i2=i+c1; Again(i2, cap, acc2) }
+//     else { Leave(acc) }
+//   }
+fn licm_sub_shr_prog() → Program {
+    Program([Routine([wp(0), wp(1)],
+        Seq(
+            Leaf([Compute(Const(64, 2, 0))]),
+            Loop([wp(2), wp(1), wp(2), wp(0)], [wp(10), wp(11), wp(12), wp(13)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 13))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(Const(64, 21, 1)),
+                                Compute(Sub(64, 22, 11, 21)),
+                                Compute(LogicalShiftRight(64, 23, 11, 1)),
+                                Compute(Add(64, 24, 12, 22)),
+                                Compute(Add(64, 25, 24, 23)),
+                                Compute(Add(64, 26, 10, 21)),
+                            ]),
+                            Again([wp(26), wp(11), wp(25), wp(13)])),
+                        Leave([wp(12)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem licm_sub_shr_valid(): licm_sub_shr_prog().valid() = True { refl }
+
+theorem licm_sub_shr_hoists_two():
+    hoist_rounds_count(2, match licm_sub_shr_prog().routines.nth(0) { Some(r) => r, None => Routine([], Leaf([]), []) }) = 2 {
+    refl
+}
+
+theorem licm_sub_shr_adds_params():
+    5 <= first_loop_params(routine0_body(licm_stage().apply(licm_sub_shr_prog()))) {
+    trivial
+}
+
+theorem licm_sub_shr_eval_preserved():
+    eval_word(licm_sub_shr_prog(), 32, [wv(4), wv(10)]) = Some(56) ∧
+    eval_word(licm_stage().apply(licm_sub_shr_prog()), 32, [wv(4), wv(10)]) = Some(56) {
+    ⟨refl, refl⟩
+}
+
+theorem licm_sub_shr_sound():
+    RunsSame(licm_sub_shr_prog(), licm_stage().apply(licm_sub_shr_prog())) {
+    licm_stage().sound(licm_sub_shr_prog())
+}
+
+// Positive B: multi-step dependent invariant chain:
+//   t1 = cap - 1; t2 = t1 >> 1; t3 = t2 & mask
+fn licm_chain_prog() → Program {
+    Program([Routine([wp(0), wp(1), wp(2)],
+        Seq(
+            Leaf([Compute(Const(64, 3, 0))]),
+            Loop([wp(3), wp(1), wp(2), wp(3), wp(0)], [wp(10), wp(11), wp(12), wp(13), wp(14)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 14))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(Const(64, 21, 1)),
+                                Compute(Sub(64, 22, 11, 21)),
+                                Compute(LogicalShiftRight(64, 23, 22, 1)),
+                                Compute(BitAnd(64, 24, 23, 12)),
+                                Compute(Add(64, 25, 13, 24)),
+                                Compute(Add(64, 26, 10, 21)),
+                            ]),
+                            Again([wp(26), wp(11), wp(12), wp(25), wp(14)])),
+                        Leave([wp(13)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem licm_chain_valid(): licm_chain_prog().valid() = True { refl }
+
+theorem licm_chain_hoists_all_three():
+    hoist_rounds_count(3, match licm_chain_prog().routines.nth(0) { Some(r) => r, None => Routine([], Leaf([]), []) }) = 3 {
+    refl
+}
+
+theorem licm_chain_eval_preserved():
+    eval_word(licm_chain_prog(), 32, [wv(5), wv(17), wv(15)]) = Some(40) ∧
+    eval_word(licm_stage().apply(licm_chain_prog()), 32, [wv(5), wv(17), wv(15)]) = Some(40) {
+    ⟨refl, refl⟩
+}
+
+// Positive C: large 64-bit `Const` (exceeds signed 32-bit immediate) hoisted out of loop
+fn licm_large_const_prog() → Program {
+    Program([Routine([wp(0)],
+        Seq(
+            Leaf([Compute(Const(64, 1, 0))]),
+            Loop([wp(1), wp(1), wp(0)], [wp(10), wp(11), wp(12)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 12))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(Const(64, 21, 11400714819323198485)),
+                                Compute(BitXor(64, 22, 11, 21)),
+                                Compute(Const(64, 23, 1)),
+                                Compute(Add(64, 24, 10, 23)),
+                            ]),
+                            Again([wp(24), wp(22), wp(12)])),
+                        Leave([wp(11)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem licm_large_const_hoists():
+    hoist_rounds_count(1, match licm_large_const_prog().routines.nth(0) { Some(r) => r, None => Routine([], Leaf([]), []) }) = 1 {
+    refl
+}
+
+// Positive D: witness-checked `hoist_move()` + `Move::many()`
+theorem licm_witness_move_checks():
+    (match hoist_move().check(licm_sub_shr_prog(), HoistWitness(HBin(HSub(), HParam(1), HConst(1)))) {
+        Some(_) => True,
+        None => False,
+    }) = True {
+    refl
+}
+
+theorem licm_witness_many_checks():
+    (match hoist_move().many().check(licm_sub_shr_prog(), [
+        HoistWitness(HBin(HSub(), HParam(1), HConst(1))),
+        HoistWitness(HUn(HLshr(1), HParam(1))),
+    ]) {
+        Some(_) => True,
+        None => False,
+    }) = True {
+    refl
+}
+
+// Negative control 1: non-total `UDiv` MUST NOT be hoisted (could divide by 0 on 0-trip loop!)
+fn licm_udiv_control_prog() → Program {
+    Program([Routine([wp(0), wp(1), wp(2)],
+        Seq(
+            Leaf([Compute(Const(64, 3, 0))]),
+            Loop([wp(3), wp(1), wp(2), wp(3), wp(0)], [wp(10), wp(11), wp(12), wp(13), wp(14)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 14))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(Apply(UDiv, 64, 21, 11, 12)),
+                                Compute(Add(64, 22, 13, 21)),
+                                Compute(Const(64, 23, 1)),
+                                Compute(Add(64, 24, 10, 23)),
+                            ]),
+                            Again([wp(24), wp(11), wp(12), wp(22), wp(14)])),
+                        Leave([wp(13)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem licm_udiv_not_hoisted():
+    hoist_rounds_count(4, match licm_udiv_control_prog().routines.nth(0) { Some(r) => r, None => Routine([], Leaf([]), []) }) = 0 {
+    refl
+}
+
+// Negative control 2: loop-variant operand + small 32-bit Const + Move MUST NOT be hoisted
+fn licm_variant_and_small_const_prog() → Program {
+    Program([Routine([wp(0)],
+        Seq(
+            Leaf([Compute(Const(64, 1, 0))]),
+            Loop([wp(1), wp(1), wp(0)], [wp(10), wp(11), wp(12)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 12))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(Const(64, 21, 42)),
+                                Compute(Move(64, 22, 12)),
+                                Compute(Sub(64, 23, 10, 21)),
+                                Compute(Add(64, 24, 11, 23)),
+                                Compute(Const(64, 25, 1)),
+                                Compute(Add(64, 26, 10, 25)),
+                            ]),
+                            Again([wp(26), wp(24), wp(12)])),
+                        Leave([wp(11)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem licm_variant_small_const_not_hoisted():
+    hoist_rounds_count(4, match licm_variant_and_small_const_prog().routines.nth(0) { Some(r) => r, None => Routine([], Leaf([]), []) }) = 0 {
+    refl
+}
+
+// Negative control 3: register-pressure headroom gate (`parameters.len() > 11`)
+fn licm_high_pressure_prog() → Program {
+    Program([Routine([wp(0), wp(1)],
+        Seq(
+            Leaf([Compute(Const(64, 2, 0))]),
+            Loop(
+                [wp(2), wp(1), wp(2), wp(0), wp(1), wp(1), wp(1), wp(1), wp(1), wp(1), wp(1), wp(1)],
+                [wp(10), wp(11), wp(12), wp(13), wp(14), wp(15), wp(16), wp(17), wp(18), wp(19), wp(20), wp(21)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 30, 10, 13))]),
+                    Branch(30,
+                        Seq(
+                            Leaf([
+                                Compute(Const(64, 31, 1)),
+                                Compute(Sub(64, 32, 11, 31)),
+                                Compute(Add(64, 33, 12, 32)),
+                                Compute(Add(64, 34, 10, 31)),
+                            ]),
+                            Again([wp(34), wp(11), wp(33), wp(13), wp(14), wp(15), wp(16), wp(17), wp(18), wp(19), wp(20), wp(21)])),
+                        Leave([wp(12)]))),
+                [wp(40)])),
+        [wp(40)])])
+}
+
+theorem licm_high_pressure_not_hoisted():
+    hoist_rounds_count(4, match licm_high_pressure_prog().routines.nth(0) { Some(r) => r, None => Routine([], Leaf([]), []) }) = 0 {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 3. Verified `Unroll(k)` & `Peel(k)` + `const_prune` + `bytes_level_replay` tests
+
+// Sum `0 + 1 + ... + (n - 1)`
+fn sum_loop_prog() → Program {
+    Program([Routine([wp(0)],
+        Seq(
+            Leaf([Compute(Const(64, 1, 0))]),
+            Loop([wp(1), wp(1), wp(0)], [wp(10), wp(11), wp(12)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 12))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(Add(64, 21, 11, 10)),
+                                Compute(Const(64, 22, 1)),
+                                Compute(Add(64, 23, 10, 22)),
+                            ]),
+                            Again([wp(23), wp(21), wp(12)])),
+                        Leave([wp(11)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem unroll2_sound():
+    RunsBelow(sum_loop_prog(), unroll_stage(2, max_instrs := 12).apply(sum_loop_prog())) {
+    unroll_stage(2, max_instrs := 12).sound(sum_loop_prog())
+}
+
+// Odd and even trip counts (0, 1, 2, 3, 4, 5) all match after `Unroll(2)`
+fn sum_loop_unrolled2() → Program { unroll_stage(2, max_instrs := 12).apply(sum_loop_prog()) }
+
+theorem unroll2_odd_even_trips():
+    (eval_word(sum_loop_unrolled2(), 32, [wv(0)]) = Some(0)) ∧
+    ((eval_word(sum_loop_unrolled2(), 32, [wv(1)]) = Some(0)) ∧
+    ((eval_word(sum_loop_unrolled2(), 32, [wv(2)]) = Some(1)) ∧
+    ((eval_word(sum_loop_unrolled2(), 32, [wv(3)]) = Some(3)) ∧
+    ((eval_word(sum_loop_unrolled2(), 32, [wv(4)]) = Some(6)) ∧
+     (eval_word(sum_loop_unrolled2(), 32, [wv(5)]) = Some(10)))))) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩⟩
+}
+
+// Early `Leave` inside `Unroll(4)`: returns `i` on first `i == target` else `n`
+fn early_break_prog() → Program {
+    Program([Routine([wp(0), wp(1)],
+        Seq(
+            Leaf([Compute(Const(64, 2, 0))]),
+            Loop([wp(2), wp(0), wp(1)], [wp(10), wp(11), wp(12)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 11))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([Compute(Equal(64, 21, 10, 12))]),
+                            Branch(21,
+                                Leave([wp(10)]),
+                                Seq(
+                                    Leaf([Compute(Const(64, 22, 1)), Compute(Add(64, 23, 10, 22))]),
+                                    Again([wp(23), wp(11), wp(12)])))),
+                        Leave([wp(11)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+theorem unroll4_early_leave_move():
+    (match unroll_move().check(early_break_prog(), UnrollWitness(4, 12)) {
+        Some(u) =>
+            opt_nat_eq(eval_word(u, 32, [wv(6), wv(0)]), Some(0)) &&
+            (opt_nat_eq(eval_word(u, 32, [wv(6), wv(1)]), Some(1)) &&
+            (opt_nat_eq(eval_word(u, 32, [wv(6), wv(2)]), Some(2)) &&
+            (opt_nat_eq(eval_word(u, 32, [wv(6), wv(3)]), Some(3)) &&
+             opt_nat_eq(eval_word(u, 32, [wv(6), wv(9)]), Some(6))))),
+        None => False,
+    }) = True {
+    refl
+}
+
+// Memory effect order under `Unroll(2)`: stores `i + 1` at byte offset `i * 8` for `i = 0..n`
+fn mem_store_loop_prog() → Program {
+    Program([Routine([rp(0), wp(1)],
+        Seq(
+            Leaf([Compute(Const(64, 2, 0))]),
+            Loop([wp(2), rp(0), wp(1)], [wp(10), rp(11), wp(12)],
+                Seq(
+                    Leaf([Compute(UnsignedLessThan(64, 20, 10, 12))]),
+                    Branch(20,
+                        Seq(
+                            Leaf([
+                                Compute(ShiftLeft(64, 21, 10, 3)),
+                                Offset(22, 11, 21),
+                                Compute(Const(64, 23, 1)),
+                                Compute(Add(64, 24, 10, 23)),
+                                Store(8, 64, 22, 24),
+                            ]),
+                            Again([wp(24), rp(11), wp(12)])),
+                        Leave([wp(10)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+fn mem_store_unrolled2() → Program { unroll_stage(2, max_instrs := 12).apply(mem_store_loop_prog()) }
+
+theorem unroll2_memory_order_exact():
+    eval_heap0(mem_store_unrolled2(), 32, [Ref(Loc(0, 0)), wv(3)]) = eval_heap0(mem_store_loop_prog(), 32, [Ref(Loc(0, 0)), wv(3)]) {
+    refl
+}
+
+// Constant-trip 4-iteration count-up loop eliminated completely by `unroll_const_eliminate_stage()`
+fn const_trip4_prog() → Program {
+    Program([Routine([wp(0)],
+        Seq(
+            Leaf([Compute(Const(64, 1, 0))]),
+            Loop([wp(1), wp(0)], [wp(10), wp(11)],
+                Seq(
+                    Leaf([Compute(Const(64, 20, 4)), Compute(UnsignedLessThan(64, 21, 10, 20))]),
+                    Branch(21,
+                        Seq(
+                            Leaf([
+                                Compute(Add(64, 22, 11, 10)),
+                                Compute(Const(64, 23, 1)),
+                                Compute(Add(64, 24, 10, 23)),
+                            ]),
+                            Again([wp(24), wp(22)])),
+                        Leave([wp(11)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+fn const_trip4_elim() → Program { unroll_const_eliminate_stage(max_instrs := 12, max_trips := 8).apply(const_trip4_prog()) }
+
+theorem const_trip4_eliminated():
+    (body_loop_count(routine0_body(const_trip4_elim())) = 0) ∧
+    (eval_word(const_trip4_elim(), 16, [wv(10)]) = Some(16)) {
+    ⟨refl, refl⟩
+}
+
+theorem const_trip4_eliminated_sound():
+    RunsBelow(const_trip4_prog(), unroll_const_eliminate_stage(max_instrs := 12, max_trips := 8).apply(const_trip4_prog())) {
+    unroll_const_eliminate_stage(max_instrs := 12, max_trips := 8).sound(const_trip4_prog())
+}
+
+// Constant-trip 8-iteration count-down loop eliminated completely
+fn const_trip8_down_prog() → Program {
+    Program([Routine([wp(0)],
+        Seq(
+            Leaf([Compute(Const(64, 1, 8))]),
+            Loop([wp(1), wp(0)], [wp(10), wp(11)],
+                Seq(
+                    Leaf([Compute(Const(64, 20, 0)), Compute(UnsignedLessThan(64, 21, 20, 10))]),
+                    Branch(21,
+                        Seq(
+                            Leaf([
+                                Compute(Add(64, 22, 11, 10)),
+                                Compute(Const(64, 23, 1)),
+                                Compute(Sub(64, 24, 10, 23)),
+                            ]),
+                            Again([wp(24), wp(22)])),
+                        Leave([wp(11)]))),
+                [wp(30)])),
+        [wp(30)])])
+}
+
+fn const_trip8_down_elim() → Program { unroll_const_eliminate_stage(max_instrs := 12, max_trips := 8).apply(const_trip8_down_prog()) }
+
+theorem const_trip8_down_eliminated():
+    (body_loop_count(routine0_body(const_trip8_down_elim())) = 0) ∧
+    (eval_word(const_trip8_down_elim(), 16, [wv(0)]) = Some(36)) {
+    ⟨refl, refl⟩
+}
+
+// `peel_then_replay` synergy with `bytes_level_replay`
+fn const_trip4_peel_replay() → Program { peel_then_replay([], const_trip4_prog(), [], max_instrs := 12, max_trips := 8) }
+
+theorem peel_then_replay_eliminates_loop():
+    (body_loop_count(routine0_body(const_trip4_peel_replay())) = 0) ∧
+    (eval_word(const_trip4_peel_replay(), 16, [wv(5)]) = Some(11)) {
+    ⟨refl, refl⟩
+}
+
+// ---------------------------------------------------------------------------
+// 4. Lowering-level jump threading / alpha-shared tails / extended CMOV / SharedExit
+
+// 4A. `ArmAdd` CMOV (`stree_lower_bound` pattern: `if j < 8 { base + j } else { ans }`)
+fn arm_add_cmov_prog() → Program {
+    Program([Routine([wp(0), wp(1), wp(2)],
+        Seq(
+            Leaf([Compute(Const(64, 3, 8)), Compute(UnsignedLessThan(64, 4, 1, 3))]),
+            Branch(4,
+                Leaf([Compute(Add(64, 5, 0, 1)), Compute(Move(64, 6, 5))]),
+                Leaf([Compute(Move(64, 6, 2))]))),
+        [wp(6)])])
+}
+
+theorem arm_add_cmov_branchless():
+    (match arm_add_cmov_prog().lower_planned_with(MCorePolicy::zen3()) {
+        Some(p) => prog_count_asm(p, asm_is_jcc).same(0) &&
+            (prog_count_inst(p, inst_is_cmov).same(1) && prog_count_inst(p, inst_is_add_rr).same(1)),
+        None => False,
+    }) = True {
+    refl
+}
+
+// 4B. `ArmShrBy` CMOV (`eytzinger_lower_bound` pattern: `if sh < 64 { i >> sh } else { 0 }`, `sh` in `rcx`)
+fn arm_shr_cmov_prog() → Program {
+    Program([Routine([wp(0), wp(1), wp(2), wp(3)],
+        Seq(
+            Leaf([Compute(Const(64, 4, 64)), Compute(UnsignedLessThan(64, 5, 3, 4))]),
+            Branch(5,
+                Leaf([Compute(Apply(ShrBy, 64, 6, 0, 3)), Compute(Move(64, 7, 6))]),
+                Leaf([Compute(Const(64, 7, 0))]))),
+        [wp(7)])])
+}
+
+theorem arm_shr_cmov_branchless():
+    (match arm_shr_cmov_prog().lower_planned_with(MCorePolicy::zen3()) {
+        Some(p) => prog_count_asm(p, asm_is_jcc).same(0) &&
+            (prog_count_inst(p, inst_is_cmov).same(1) && prog_count_inst(p, inst_is_shr_cl).same(1)),
+        None => False,
+    }) = True {
+    refl
+}
+
+// 4C. `SharedExit` local branch dedup (`ring_push` pattern):
+//   if a == 0 { 0 } else { t = b + 1; if t < c { t + 2 } else { 0 } }
+// Lowers with ONE single `xor rax, rax` exit block (instead of two).
+fn shared_exit_prog() → Program {
+    Program([Routine([wp(0), wp(1), wp(2)],
+        Seq(
+            Leaf([Compute(Const(64, 3, 0)), Compute(Equal(64, 4, 0, 3))]),
+            Branch(4,
+                Leaf([Compute(Const(64, 9, 0))]),
+                Seq(
+                    Leaf([Compute(Const(64, 5, 1)), Compute(Add(64, 6, 1, 5)), Compute(UnsignedLessThan(64, 7, 6, 2))]),
+                    Branch(7,
+                        Leaf([Compute(Const(64, 8, 2)), Compute(Add(64, 9, 6, 8))]),
+                        Leaf([Compute(Const(64, 9, 0))]))))),
+        [wp(9)])])
+}
+
+theorem shared_exit_single_zero():
+    (match shared_exit_prog().lower_planned_with(MCorePolicy::zen3()) {
+        Some(p) => prog_count_asm(p, asm_is_jcc).same(2) && prog_count_inst(p, inst_is_xor_self).same(1),
+        None => False,
+    }) = True {
+    refl
+}
+
+// 4D. Alpha-equivalent shared loop tail (`rh_get_or` pattern):
+// Two branches inside a loop both compute `(idx + 1) & mask; Again(...)`
+// using DISTINCT local SSA IDs (40..42 vs 50..52), sharing one emitted tail.
+fn alpha_shared_loop_prog() → Program {
+    Program([Routine([wp(0), wp(1), wp(2)],
+        Loop([wp(0), wp(1), wp(2)], [wp(10), wp(11), wp(12)],
+            Seq(
+                Leaf([Compute(Const(64, 20, 0)), Compute(Equal(64, 21, 10, 20))]),
+                Branch(21,
+                    Leave([wp(10)]),
+                    Seq(
+                        Leaf([Compute(UnsignedLessThan(64, 22, 10, 12))]),
+                        Branch(22,
+                            Seq(
+                                Leaf([Compute(Equal(64, 23, 10, 11))]),
+                                Branch(23,
+                                    Leave([wp(12)]),
+                                    Seq(
+                                        Leaf([
+                                            Compute(Const(64, 40, 1)),
+                                            Compute(Add(64, 41, 10, 40)),
+                                            Compute(BitAnd(64, 42, 41, 11)),
+                                        ]),
+                                        Again([wp(42), wp(11), wp(12)])))),
+                            Seq(
+                                Leaf([
+                                    Compute(Const(64, 50, 1)),
+                                    Compute(Add(64, 51, 10, 50)),
+                                    Compute(BitAnd(64, 52, 51, 11)),
+                                ]),
+                                Again([wp(52), wp(11), wp(12)])))))),
+            [wp(60)]),
+        [wp(60)])])
+}
+
+fn inst_is_and_rr(i: Instruction) → Bool { match i { AndRR(_, _) => True, _ => False } }
+
+theorem alpha_shared_loop_dedups_tail():
+    (match alpha_shared_loop_prog().lower_planned_with(MCorePolicy::zen3()) {
+        Some(p) => prog_count_inst(p, inst_is_and_rr).same(1),
+        None => False,
+    }) = True {
+    refl
+}

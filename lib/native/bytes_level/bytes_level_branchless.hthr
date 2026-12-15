@@ -23,6 +23,7 @@ import linux_world;
 import bytes_level;
 import bytes_level_renames;
 import bytes_level_agree;
+import bytes_level_move;
 
 // ---------------------------------------------------------------------------
 // 1-bit toNat bridge
@@ -39,25 +40,6 @@ theorem bit1_resize_eq(x: BitVec(1), w: Nat):
     x.resize(w) = BitVec::ofNat(match x.head_bit() { True => 1, False => 0 }, n := w) {
     trans(BitVec::resize_eq_ofNat_toNat(1, w, x),
         cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := w), bit1_toNat(x)))
-}
-
-theorem all_instrs_closed(instrs: List<Instr>): instrs_closed(instrs, All) = True {
-    match instrs {
-        Nil => refl,
-        Cons(instr, rest) => {
-            let h: (instr.closed(All) = True) = match instr {
-                Compute(_) => refl,
-                Load(_, _, _, _) => refl,
-                Store(_, _, _, _) => refl,
-                LoadRef(_, _) => refl,
-                StoreRef(_, _) => refl,
-                Offset(_, _, _) => refl,
-                Copy(_, _, _) => refl,
-                Alloc(_, _, _) => refl,
-            };
-            trans(cong_fn(λ (b: Bool) => b && instrs_closed(rest, All), h), all_instrs_closed(rest))
-        },
-    }
 }
 
 theorem ran_related_trans<A>(R: A → A → Type,
@@ -423,38 +405,12 @@ fn Routine::branchless(self r: Routine) → Routine {
     Routine(r.parameters, r.body.branchless(), r.results)
 }
 
-fn routines_branchless(rs: List<Routine>) → List<Routine> {
-    match rs {
-        Nil => Nil,
-        Cons(r, rest) => Cons(r.branchless(), routines_branchless(rest)),
-    }
+fn branchless_rstage() → RoutineStage {
+    RoutineStage::of_body("branchless", λ (b: Body) => b.branchless(), λ b => b.branchless_alike().left)
 }
 
-fn Program::branchless(self p: Program) → Program {
-    Program(routines_branchless(p.routines))
-}
+fn branchless_stage() → Stage { branchless_rstage().to_stage() }
 
-theorem routines_branchless_len(rs: List<Routine>): routines_branchless(rs).len() = rs.len() {
-    match rs {
-        Nil => refl,
-        Cons(_, rest) => cong_fn(λ (k: Nat) => Succ(k), routines_branchless_len(rest)),
-    }
-}
+fn routines_branchless(rs: List<Routine>) → List<Routine> { map_routines(branchless_rstage().apply, rs) }
 
-theorem routines_branchless_sim(rs: List<Routine>): RoutinesSim(rs, routines_branchless(rs)) {
-    match rs {
-        Nil => trivial,
-        Cons(r, rest) => ⟨Exists(All, Exists(r.body.branchless(), ⟨refl, ⟨all_covers(word_views(r.results)), r.body.branchless_alike().left⟩⟩)),
-            routines_branchless_sim(rest)⟩,
-    }
-}
-
-theorem program_branchless_calls_eq(rs: List<Routine>, blocks: Blocks, fuel: Nat):
-    (f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) →
-    program_calls(routines_branchless(rs), blocks, fuel, f, args, heap, io) =
-        program_calls(rs, blocks, fuel, f, args, heap, io) {
-    λ f args heap io => ran_same_eq(
-        program_calls(rs, blocks, fuel, f, args, heap, io),
-        program_calls(routines_branchless(rs), blocks, fuel, f, args, heap, io),
-        program_sim(rs, routines_branchless(rs), routines_branchless_sim(rs), blocks, fuel, f, args, heap, io))
-}
+fn Program::branchless(self p: Program) → Program { branchless_stage().apply(p) }
