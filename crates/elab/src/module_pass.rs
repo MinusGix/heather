@@ -1260,7 +1260,6 @@ impl ModulePassMut<'_> {
         let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); k];
         let mut per_mod_import_usage: Vec<crate::import_usage::ImportUsage> =
             vec![crate::import_usage::ImportUsage::default(); k];
-        let mut per_mod_replayed: Vec<usize> = vec![0; k];
         let mut recorded_decls: Vec<DeclRecord> = Vec::new();
         let mut replayed_items = 0usize;
         let mut elaborated_items = 0usize;
@@ -1313,7 +1312,6 @@ impl ModulePassMut<'_> {
                 &mut elaborated_items,
                 &mut per_mod_warnings,
                 &mut per_mod_import_usage,
-                &mut per_mod_replayed,
                 &mut deferred_leaves,
                 &mut old_item_psi,
                 None,
@@ -1450,7 +1448,6 @@ impl ModulePassMut<'_> {
                 let retry_prev_profile = self.policy.lint_profile;
                 per_mod_warnings = vec![Vec::new(); k];
                 per_mod_import_usage = vec![crate::import_usage::ImportUsage::default(); k];
-                per_mod_replayed = vec![0; k];
                 recorded_decls.clear();
                 replayed_items = 0;
                 elaborated_items = 0;
@@ -1476,7 +1473,6 @@ impl ModulePassMut<'_> {
                         &mut elaborated_items,
                         &mut per_mod_warnings,
                         &mut per_mod_import_usage,
-                        &mut per_mod_replayed,
                         &mut no_deferred,
                         &mut no_old_psi,
                         Some(&mut retry_plan),
@@ -1587,9 +1583,9 @@ impl ModulePassMut<'_> {
             }
         }
 
-        // Run per-module unused-import finalization for every fully-elaborated
-        // target module (zero replayed items in that module, and not a partial
-        // `--only` pass). Leave the last finalized target's `ImportUsage` and
+        // Fresh and replayed declarations both contribute uses. Only full
+        // targets have enough evidence to report an unused import. Leave
+        // the last finalized target's `ImportUsage` and
         // scope installed so `last_import_explanation` works after demand-first
         // checking too.
         let finalize_mods: Vec<usize> = match targets {
@@ -1599,9 +1595,6 @@ impl ModulePassMut<'_> {
         };
         let saved_profile_final = self.policy.lint_profile;
         for mod_idx in finalize_mods {
-            if per_mod_replayed[mod_idx] > 0 {
-                continue;
-            }
             self.names.switch_scope(scopes[mod_idx].clone());
             self.policy.lint_profile = modules[mod_idx].2;
             *self.pass.import_usage.borrow_mut() = per_mod_import_usage[mod_idx].clone();
@@ -2015,7 +2008,6 @@ impl ModulePassMut<'_> {
         elaborated_items: &mut usize,
         per_mod_warnings: &mut [Vec<Warning>],
         per_mod_import_usage: &mut [crate::import_usage::ImportUsage],
-        per_mod_replayed: &mut [usize],
         deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
         old_item_psi: &mut Option<HashMap<(usize, usize), (usize, usize)>>,
         mut retry_plan: Option<&mut crate::parallel_theorems::RetryPlan>,
@@ -2119,7 +2111,7 @@ impl ModulePassMut<'_> {
                 if let Ok(replayed_warns) = replay_res {
                     per_mod_warnings[mod_idx].extend(replayed_warns.clone());
                     *replayed_items += 1;
-                    per_mod_replayed[mod_idx] += 1;
+                    per_mod_import_usage[mod_idx].replay(&cached.imports);
                     if capture_records {
                         let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
@@ -2171,6 +2163,7 @@ impl ModulePassMut<'_> {
                             glued_deps,
                             events,
                             static_fp,
+                            cached.imports,
                             replayed_warns,
                         );
                         record.replayed = true;
@@ -2299,6 +2292,7 @@ impl ModulePassMut<'_> {
                             mapped_glued,
                             events,
                             static_fp,
+                            self.pass.import_usage.borrow_mut().drain().collect(),
                             warns,
                         ));
                     } else {
@@ -2405,6 +2399,7 @@ impl ModulePassMut<'_> {
                                 glued_deps,
                                 events,
                                 static_fp,
+                                self.pass.import_usage.borrow_mut().drain().collect(),
                                 Vec::new(),
                             ));
                         } else {
@@ -2492,7 +2487,6 @@ impl ModulePassMut<'_> {
                                 elaborated_items,
                                 per_mod_warnings,
                                 per_mod_import_usage,
-                                per_mod_replayed,
                                 deferred_leaves,
                                 old_item_psi,
                                 retry_plan.as_deref_mut(),
@@ -2582,6 +2576,7 @@ impl ModulePassMut<'_> {
                     glued_deps,
                     events,
                     static_fp,
+                    self.pass.import_usage.borrow_mut().drain().collect(),
                     new_warns,
                 ));
             }

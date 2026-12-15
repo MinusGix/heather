@@ -144,6 +144,36 @@ impl ImportUsage {
         }
     }
 
+    /// Move committed events to the declaration record. The deduplication
+    /// index is local to an attempt and is never trusted to the wire format.
+    pub(crate) fn drain(&mut self) -> impl Iterator<Item = UsageEvent> + '_ {
+        self.by_hash.clear();
+        self.events.drain(..).map(|(_, event)| event)
+    }
+
+    /// Replay through the same deduplication as a fresh lookup, including
+    /// contributions that are absent from the elaborated kernel term.
+    pub(crate) fn replay(&mut self, events: &[UsageEvent]) {
+        for event in events {
+            match event {
+                UsageEvent::Name { origin, via, name, written, listed, via_alias, in_tactic } =>
+                    self.record_name(origin, via.as_deref(), name, written,
+                        listed.as_ref().map(|(m, l)| (m.as_str(), l.as_str())),
+                        via_alias.as_deref(), *in_tactic),
+                UsageEvent::Instance { origin, global, class_key, in_tactic } =>
+                    self.record_instance(origin, global, class_key, *in_tactic),
+                UsageEvent::Evidence { origin, global, relation, in_tactic } =>
+                    self.record_evidence(origin, global, relation, *in_tactic),
+                UsageEvent::Designation { origin, symbol, carrier, op, in_tactic } =>
+                    self.record_designation(origin, symbol, carrier, op, *in_tactic),
+                UsageEvent::Registered { origin, global, ty_key, in_tactic } =>
+                    self.record_registered(origin, global, ty_key, *in_tactic),
+                UsageEvent::Feature { origin, detail, in_tactic } =>
+                    self.record_feature(origin, detail, *in_tactic),
+            }
+        }
+    }
+
     pub(crate) fn merge(&mut self, other: &ImportUsage) {
         for (h, ev) in &other.events {
             if let Some(&idx) = self.by_hash.get(h)

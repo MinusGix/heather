@@ -13,11 +13,13 @@
 //! trusting disk bytes.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use heather_kernel::rc::Rc;
 use heather_kernel::term::{GlobalBinding, SealedProof};
 
 use crate::diagnostics::Warning;
+use crate::import_usage::UsageEvent;
 use crate::module_delta::{DeltaEvent, Deltas, DeltasMut, ModuleReplayError, extend_sealed};
 use crate::module_image::same_proof;
 use crate::module_relocate;
@@ -69,6 +71,9 @@ pub struct DeclRecord {
     /// resolutions for identifiers in `source`, and visible ambient registry
     /// heads at elaboration time (for sound incremental replay across edits).
     pub static_fingerprint: Vec<u8>,
+    /// Semantic import contributions, independent of source offsets. Shared
+    /// by provider lookups and recapture after successful replay.
+    pub(crate) imports: Arc<[UsageEvent]>,
     /// Warnings raised by this item (with spans in its original source file).
     pub warnings: Vec<Warning>,
 }
@@ -163,6 +168,7 @@ impl DeclRecord {
         mut glued_deps: Vec<usize>,
         events: Vec<DeltaEvent>,
         static_fingerprint: Vec<u8>,
+        imports: Arc<[UsageEvent]>,
         warnings: Vec<Warning>,
     ) -> Self {
         glued_deps.retain(|&p| p < base_psi_len);
@@ -193,6 +199,7 @@ impl DeclRecord {
             glued_deps,
             events,
             static_fingerprint,
+            imports,
             warnings,
         }
     }
@@ -666,6 +673,7 @@ impl Elaborator {
                 glued_deps,
                 relocated.events,
                 record.static_fingerprint.clone(),
+                record.imports.clone(),
                 record.warnings.clone(),
             ));
         }
