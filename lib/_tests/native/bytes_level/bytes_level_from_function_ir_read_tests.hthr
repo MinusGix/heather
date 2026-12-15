@@ -1,0 +1,52 @@
+// The optimizer preserves the evaluator, the checked translation
+// identifies a terminating loop, and its result determines the return
+// register on a machine supplied by the caller.
+import native_tool_spans;
+import bytes_level_placed;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_read;
+import function_ir;
+import function_ir_eval_rewrites;
+import function_ir_optimize;
+import function_ir_lower;
+import function_ir_lower_calls;
+import function_ir_correct;
+import function_ir_state;
+import x86_64_asm;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import rt;
+import list;
+import bitvec;
+import bool;
+import nat;
+import option;
+
+fn optimized() → List<Function> {
+    count_newlines_program().map(λ (f: Function) => found_made(f.find_copied(entries := []), f))
+}
+
+theorem translated(): translate_program(optimized()) = Some(count_newlines::read_program()) { refl }
+theorem checked(): program_fits(optimized(), program_counts(optimized())) = True { refl }
+theorem kept(): EvalRewrites(count_newlines_program(), optimized()) { refl }
+
+theorem newline_read<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: count_newlines::read_program().Placed(ps, code, rooms), top: Nat, addresses: List<u64>, now: Buffers(),
+    loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::reading([1, 1], addresses, now).spans()),
+    base, len, count: u64):
+    code.ComputesOver(machine, top, Lending::reading([1, 1], addresses, now), 1, rooms(1), [base, len, count], now,
+        Ending(word := count_newlines(now.span(0), len, count), buffers := now))
+{
+    let result = count_newlines(now.span(0), len, count);
+    let agrees = eval_rewrites_over(count_newlines_program(), optimized(), kept(), now, 1, [base, len, count], result,
+        count_newlines::agrees_over(now, base, len, count));
+    placed_read_computes<M>(optimized(), count_newlines::read_program(), translated(), checked(), trivial,
+        ps, code, rooms, placed, machine, top, addresses, now, loan, 1, trivial, trivial, [base, len, count], result, agrees,
+        λ io => count_newlines::read_complete(now, base, len, count, io))
+}
+
+// Two borrowed arguments may use arbitrary physical addresses. Their
+// references remain in distinct logical blocks, even for empty slices.
+theorem two_buffers(a, b, x: u64):
+    borrowed_values(2, 0, [a, 0, b, 9, x]) = [Ref(Loc(0, 0)), Word(0), Ref(Loc(1, 0)), Word(9), Word(x)] { refl }

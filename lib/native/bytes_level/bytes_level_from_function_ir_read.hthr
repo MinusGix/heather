@@ -1,0 +1,149 @@
+// Buffer arguments in compile-x86 are base/length pairs followed by
+// ordinary words. The shared backend sees a reference into the heap
+// instead of a raw base address. The loan rules out length truncation.
+import bytes_level_from_function_ir_export;
+import bytes_level_from_function_ir_entry;
+import bytes_level_from_function_ir_complete;
+import bytes_level_from_function_ir_sound;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_placed;
+import bytes_level;
+import bytes_memory;
+import function_ir;
+import function_ir_lower;
+import function_ir_eval;
+import function_ir_run;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_correct;
+import function_ir_lower_calls;
+import function_ir_lower_reads;
+import x86_64_stack;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn borrowed_values(n: Nat) → Nat → List<u64> → List<Value> {
+    match n {
+        Zero => λ _ ws => word_args(ws),
+        Succ(m) => λ b ws => match ws {
+            Nil => [],
+            Cons(_, tail) => match tail {
+                Nil => [],
+                Cons(len, rest) => Cons(Ref(Loc(b, 0)), Cons(x86_64_call_contract::Word(len), borrowed_values(m, b + 1, rest))),
+            },
+        },
+    }
+}
+
+theorem borrowed_values_agree(lending: Lending, small: (b: Nat) → buffer_bytes(lending.buffers, b).len() < Nat::pow(2, 64), n: Nat):
+    (b: Nat) → (ws: List<u64>) → ArgsLent(n, b, ws, lending.addresses, lending.buffers) →
+    (lower_values(lending.spans(), borrowed_values(n, b, ws)) = ws) ∧
+        ArgsAgree(n, b, lending.buffers, borrowed_values(n, b, ws), ws)
+{
+    match n {
+        Zero => λ b ws _ => ⟨lower_word_args(lending.spans(), ws), refl⟩,
+        Succ(m) => λ b ws => match ws {
+            Nil => λ impossible => false_elim(impossible),
+            Cons(base, tail) => match tail {
+                Nil => λ impossible => false_elim(impossible),
+                Cons(len, rest) => λ held => {
+                    let more = borrowed_values_agree(lending, small, m, b + 1, rest, held.right.right);
+                    let length = trans(cong_fn(λ (w: u64) => w.toNat(), held.right.left),
+                        BitVec::toNat_ofNat(64, buffer_bytes(lending.buffers, b).len(), small(b)));
+                    let address = sym(held.left);
+                    let lowered = trans(cong_fn(λ (a: u64) => Cons(a, Cons(len, lower_values(lending.spans(), borrowed_values(m, b + 1, rest)))), address),
+                        cong_fn(λ (xs: List<u64>) => Cons(base, Cons(len, xs)), more.left));
+                    ⟨lowered, ⟨refl, ⟨refl, ⟨length, more.right⟩⟩⟩⟩
+                },
+            },
+        },
+    }
+}
+
+theorem translated_read_answer(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
+    checked: program_fits(functions, program_counts(functions)) = True, quiet: program_quiet(functions).IsTrue(),
+    fuel, entry: Nat, below: entry < functions.len(), now: Buffers(), ws: List<u64>, args: List<Value>, io: Io,
+    agree: ArgsAgree(lent_count(program_counts(functions), entry), 0, now, args, ws),
+    completed: Complete(p, Blocks(λ _ => False), fuel, entry, args, Heap::of(now), io), result: u64,
+    evaluates: program_eval_over(now, functions, entry, ws) = result):
+    run(p, Blocks(λ _ => False), fuel, entry, args, Heap::of(now), io) =
+        Done(Answer([x86_64_call_contract::Word(result)], Heap::of(now), io))
+{
+    let value = word_result(run(p, Blocks(λ _ => False), fuel, entry, args, Heap::of(now), io));
+    let answer = Answer([x86_64_call_contract::Word(value)], Heap::of(now), io);
+    let old = translated_runs_as_checked(functions, p, translated, checked, Blocks(λ _ => False), fuel, entry, below, args, ws,
+        Heap::of(now), now, io, answer, agree, λ _ => refl, completed);
+    let one = cong_fn(λ (vs: List<Value>) => word_result(Done(Answer(vs, Heap::of(now), io))), old.left);
+    let two = cong_fn(λ (e: Ending) => e.word, program_run_quiet(functions, quiet, now, entry, ws));
+    trans(completed, cong(trans(one, trans(two, evaluates))))
+}
+
+// A source can supply this witness for a translated read-only routine.
+// Fuel is existential. The theorem may use facts about the lengths of
+// the spans but has no access to their physical addresses or placement.
+fn ReadComplete(p: Program, entry, n: Nat, now: Buffers(), ws: List<u64>, io: Io) → Type {
+    ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws) →
+    Exists<Nat>(λ fuel => Complete(p, Blocks(λ _ => False), fuel, entry, borrowed_values(n, 0, ws), Heap::of(now), io))
+}
+
+// The caller lends buffers at arbitrary addresses. A completion proof may
+// use the length facts in ArgsAgree but is independent of their addresses
+// and of the machine that supplied them.
+theorem placed_read_computes<M>(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
+    checked: program_fits(functions, program_counts(functions)) = True, quiet: program_quiet(functions).IsTrue(),
+    ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms), machine: Machine<M>,
+    top: Nat, addresses: List<u64>, now: Buffers(),
+    loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::reading(program_counts(functions), addresses, now).spans()),
+    entry: Nat, below: entry < functions.len(), present: entry + 1 <= p.routines.len(),
+    ws: List<u64>, result: u64, evaluates: program_eval_over(now, functions, entry, ws) = result,
+    completed: (io: Io) → ReadComplete(p, entry, lent_count(program_counts(functions), entry), now, ws, io)):
+    code.ComputesOver(machine, top, Lending::reading(program_counts(functions), addresses, now), entry, rooms(entry), ws, now,
+        Ending(word := result, buffers := now))
+{
+    λ origin last s here resident i rsp inside pre ret saved => {
+        let site = Site<M>(machine.fetch, machine.data, code, last, origin);
+        let stack = machine.stack;
+        let lending = Lending::reading(program_counts(functions), addresses, now);
+        let spans = lending.spans();
+        let io = Io::of(World::piped([]));
+        let n = lent_count(program_counts(functions), entry);
+        let args = borrowed_values(n, 0, ws);
+        let small: (b: Nat) → buffer_bytes(now, b).len() < Nat::pow(2, 64) = λ b => {
+            let width: (spans.size(b) = buffer_bytes(now, b).len()) = refl;
+            omega(loan.canonical(b), width)
+        };
+        let agree = borrowed_values_agree(lending, small, n, 0, ws, pre.right.left);
+        let done = completed(io, agree.right);
+        let fuel = done.witness;
+        let ran = translated_read_answer(functions, p, translated, checked, quiet, fuel, entry, below, now, ws, args, io,
+            agree.right, done.proof, result, evaluates);
+        let injected = in_memory_injected<M>(stack, lending, now, s.memory, pre.right.right.right);
+        let passed: stack.Passed(lower_values(spans, args), i, s) = rewrite(sym(agree.left), in := pre.left.left);
+        let tracks = placed_done<M>(p, ps, site, rooms, placed, stack, top, spans, Blocks(λ _ => False));
+        let answer = Answer([x86_64_call_contract::Word(result)], Heap::of(now), io);
+        let tracked = tracks(loan, λ _ never => absurd(never), entry, present, args, Heap::of(now), io, s, here, resident,
+            i, rsp, inside, passed, pre.right.right.left, injected, ret, saved, λ never => false_elim(never), pre.left.right,
+            empty_answerable(), fuel, answer, ran);
+        let goal = site.Reached(stack, spans, s, i, ret, Done(answer));
+        let plain = site.linux_performs_exact(stack, goal, io, λ t h => h.right.right.right, tracked.witness, 0, Running(s, io), 0, refl, tracked.proof);
+        let t = plain.witness;
+        let reached = reach_goal<M, Io>(goal, 0, plain.proof.witness, Running(t, io), plain.proof.proof.right).right;
+        let steps: MachineSteps(machine.fetch, machine.data, stack.writes, s, t) = Exists(plain.proof.witness, plain.proof.proof.left);
+        let frame = reached.right.right.left;
+        let held = injected_in_memory<M>(lending, loan, now, t.memory, frame.right, λ _ => refl);
+        let post: stack.AnsweredOver(lending, result, now)(i, s, t) =
+            ⟨reached.right.left.left.left, ⟨reached.right.left.right, ⟨frame.left, held⟩⟩⟩;
+        Exists(t, ⟨steps, ⟨reached.left.left, ⟨reached.left.right.left, ⟨reached.left.right.right, ⟨post, trivial⟩⟩⟩⟩⟩)
+    }
+}

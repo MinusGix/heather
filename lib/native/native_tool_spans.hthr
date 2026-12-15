@@ -49,6 +49,10 @@ import runtime;
 import runtime_file;
 import native_tool_words;
 import native_tool_words_program;
+import bytes_level::{Program};
+import bytes_level_count_newlines::{newline_program, count_newlines_complete};
+import bytes_level_from_function_ir_read::{ReadComplete};
+import linux_world::{Io};
 
 // The newlines among the span's bytes from `i` to below `count`, added to
 // `acc`. A byte is read under the span's own length word, so one past the
@@ -67,6 +71,16 @@ runtime fn newlines_from(span: List<BitVec(8)>, length, count, i, acc: BitVec(64
 // `count` bytes are newlines.
 runtime fn count_newlines(span: List<BitVec(8)>, length, count: BitVec(64)) → BitVec(64) {
     newlines_from(span, length, count, BitVec::ofNat(0), BitVec::ofNat(0))
+}
+
+// The optimized translation terminates on every well-formed input. The
+// certificate checks this program against the actual optimizer output.
+// Its value is determined separately by count_newlines::agrees_over.
+fn count_newlines::read_program() → Program { newline_program() }
+
+theorem count_newlines::read_complete(now: Buffers(), base, len, count: u64, io: Io):
+    ReadComplete(count_newlines::read_program(), 1, 1, now, [base, len, count], io) {
+    λ args => Exists(count.toNat() + 2, count_newlines_complete(count_newlines::read_program(), refl, now, len, count, io, args.right.right.left))
 }
 
 // The program a tool calls it in, and its place there: the loop first, as
