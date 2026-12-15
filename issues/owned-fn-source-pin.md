@@ -76,3 +76,4 @@ call graphs remain open.
   directions. General call graphs, arbitrary loop bodies and automatic
   source coverage outside these idioms remain open.
 - 2026-12-15: The pin_cursor generator now checks a separate cursor and slice, two inlined polymorphic pushes, two flattened record pushes and two flattened lookups. The signed inputs project through SInt(64).bits. The cursor tests unfold every argument and result, reject a stale cursor and reject a dropped slice write-back.
+- 2026-12-15: The shared budget_entry proof in owned_pin_budget checks a lifted loop with arbitrary state and early exit by induction on its word budget. Fenwick point update, prefix sum and lower bound now have generated pins. Tests check all three against their source calls, typed nonempty inputs, a lost mutation and a dropped accumulator.

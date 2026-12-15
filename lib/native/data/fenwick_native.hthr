@@ -6,15 +6,15 @@
 // Functional equivalence with the verified `lib/std/data/fenwick.hthr`
 // kernels is proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
 
-import logic;
 import bool;
 import nat;
 import option;
 import list;
 import bitvec;
-import bitvec_omega;
-import loop;
 import owned;
+import owned_pin;
+import owned_pin_budget;
+import owned_pin_fenwick;
 import owned_spec;
 import spec_closed;
 import spec_auto;
@@ -105,3 +105,7 @@ owned fn fenwick_lower_bound(tree: List<u64>, target: u64) → u64 {
 generate prove_spec_total("fenwick_add", fenwick_add::program);
 generate prove_spec_total("fenwick_prefix_sum", fenwick_prefix_sum::program);
 generate prove_spec_total("fenwick_lower_bound", fenwick_lower_bound::program);
+
+generate pin_fenwick("fenwick_add", fenwick_add::program);
+generate pin_fenwick("fenwick_prefix_sum", fenwick_prefix_sum::program);
+generate pin_fenwick("fenwick_lower_bound", fenwick_lower_bound::program);

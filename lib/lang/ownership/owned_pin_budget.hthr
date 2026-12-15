@@ -1,0 +1,122 @@
+// A lifted loop may stop before exhausting its word budget. A step can
+// use the hypothesis only when the budget is nonzero and only at the
+// predecessor budget. The state type carries any required invariants.
+import bool;
+import logic;
+import list;
+import nat;
+import bitvec;
+import bitvec_nat;
+import shape;
+import body;
+import owned_spec;
+import owned_pin;
+import owned_pin_loop;
+import placement_seam;
+import spec_closed;
+
+fn BudgetData() → Type { List<Dyn(read_tys())> }
+
+fn BudgetInv<S>(fs: List<Func>, args: S → u64 → BudgetData()) → Type {
+    (s: S) → (fuel: u64) → Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 1, args(s, fuel))
+}
+
+fn BudgetStep<S>(fs: List<Func>, args, ans: S → u64 → BudgetData()) → Type {
+    (s: S) → (fuel: u64) →
+    ((t: S) → (0: u64).unsigned_lt_bit(fuel) = True →
+        leaf_world(read_schema(), fs, 1, args(t, fuel - 1)) = ans(t, fuel - 1)) →
+    (funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 1, args(s, fuel)) = ans(s, fuel)
+}
+
+theorem budget_loop<S>(fs: List<Func>, total: FoldTotal(fs), args, ans: S → u64 → BudgetData(),
+    inv: BudgetInv<S>(fs, args), step: BudgetStep<S>(fs, args, ans), bound: Nat):
+    (s: S) → (fuel: u64) → fuel.toNat() <= bound →
+    leaf_world(read_schema(), fs, 1, args(s, fuel)) = ans(s, fuel) {
+    match bound {
+        Zero => λ s fuel below => {
+            let enter = total_denotes(read_schema(), fs, total, 1, args(s, fuel), inv(s, fuel));
+            trans(enter, step(s, fuel, λ _ yes => {
+                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
+                false_elim(omega(pos, below))
+            }))
+        },
+        Succ(k) => λ s fuel below => {
+            let enter = total_denotes(read_schema(), fs, total, 1, args(s, fuel), inv(s, fuel));
+            trans(enter, step(s, fuel, λ t yes => {
+                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
+                let sub: ((fuel - 1).toNat() = fuel.toNat() - 1) = toNat_sub(64, fuel, 1, pos);
+                budget_loop<S>(fs, total, args, ans, inv, step, k, t, fuel - 1, omega(sub, below))
+            }))
+        },
+    }
+}
+
+// A break can test a condition or its negation. A loop without
+// a break uses a constant False test.
+fn budget_test<A>(reverse: Bool, test: Bool, done, more: A) → A {
+    if reverse { if !test { done } else { more } } else { if test { done } else { more } }
+}
+
+fn budget_choice(reverse: Bool, test: Bool, done, more: BudgetData()) → BudgetData() {
+    if reverse { convoy(test, more, done) } else { convoy(test, done, more) }
+}
+
+fn BudgetUnfold<S, A>(run, stop: S → u64 → A, test: S → Bool, reverse: Bool, next: S → S) → Type {
+    (s: S) → (f: u64) → run(s, f) =
+        (if _h: (0: u64).unsigned_lt_bit(f) { budget_test<A>(reverse, test(s), stop(s, f), run(next(s), f - 1)) } else { stop(s, f) })
+}
+
+fn BudgetBody<S, A>(fs: List<Func>, args: S → u64 → BudgetData(), stop: S → u64 → A, encode: A → BudgetData(),
+    test: S → Bool, reverse: Bool, next: S → S) → Type {
+    (s: S) → (f: u64) →
+    (funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 1, args(s, f)) =
+        convoy((0: u64).unsigned_lt_bit(f),
+            budget_choice(reverse, test(s), encode(stop(s, f)), leaf_world(read_schema(), fs, 1, args(next(s), f - 1))),
+            encode(stop(s, f)))
+}
+
+theorem budget_select<A>(encode: A → BudgetData(), reverse: Bool, test: Bool, done, more: A):
+    budget_choice(reverse, test, encode(done), encode(more)) = encode(budget_test<A>(reverse, test, done, more)) {
+    match reverse {
+        False => match test { False => refl, True => refl },
+        True => match test { False => refl, True => refl },
+    }
+}
+
+theorem budget_run<S, A>(fs: List<Func>, total: FoldTotal(fs), args: S → u64 → BudgetData(), run, stop: S → u64 → A,
+    encode: A → BudgetData(), test: S → Bool, reverse: Bool, next: S → S,
+    inv: BudgetInv<S>(fs, args), unfold: BudgetUnfold<S, A>(run, stop, test, reverse, next),
+    body: BudgetBody<S, A>(fs, args, stop, encode, test, reverse, next), init: S, fuel: u64):
+    leaf_world(read_schema(), fs, 1, args(init, fuel)) = encode(run(init, fuel)) {
+    let ans: S → u64 → BudgetData() = λ s f => encode(run(s, f));
+    have step: BudgetStep<S>(fs, args, ans) = λ s f ih => {
+        let go = unfold(s, f);
+        let den = body(s, f);
+        match c: (0: u64).unsigned_lt_bit(f) {
+            False => trans(rewrite(c, in := den), cong_fn(encode, sym(rewrite(c, in := go)))),
+            True => {
+                let again = ih(next(s), c);
+                let sel = budget_select<A>(encode, reverse, test(s), stop(s, f), run(next(s), f - 1));
+                trans(rewrite(c, again, in := den), trans(sel, cong_fn(encode, sym(rewrite(c, in := go)))))
+            },
+        }
+    };
+    budget_loop<S>(fs, total, args, ans, inv, step, fuel.toNat(), init, fuel, { omega })
+}
+
+// A loop call can be guarded. The binding includes the caller's
+// conditional, the result projection and any caller write-back.
+theorem budget_entry<S, A>(fs: List<Func>, total: FoldTotal(fs), args: S → u64 → BudgetData(), run, stop: S → u64 → A,
+    encode: A → BudgetData(), test: S → Bool, reverse: Bool, next: S → S,
+    inv: BudgetInv<S>(fs, args), unfold: BudgetUnfold<S, A>(run, stop, test, reverse, next),
+    body: BudgetBody<S, A>(fs, args, stop, encode, test, reverse, next), init: S, fuel: u64,
+    inputs, result: BudgetData(), bind: BudgetData() → BudgetData(),
+    entry: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, inputs),
+    call: (w: Callees(read_tys())) → (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), w, 0, inputs) =
+        bind(w(1, args(init, fuel))),
+    source: bind(encode(run(init, fuel))) = result):
+    leaf_world(read_schema(), fs, 0, inputs) = result {
+    let enter = total_denotes(read_schema(), fs, total, 0, inputs, entry);
+    let done = budget_run<S, A>(fs, total, args, run, stop, encode, test, reverse, next, inv, unfold, body, init, fuel);
+    trans(enter, trans(call(leaf_world(read_schema(), fs)), trans(cong_fn(bind, done), source)))
+}
