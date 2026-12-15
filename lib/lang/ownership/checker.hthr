@@ -346,7 +346,7 @@ fn Stmt::code_ok(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
 }
 
 fn Test::code_ok(self t: Test, s: CSt) → Bool {
-    s.code(t.lhs()).is_word() && s.code(t.rhs()).same(s.code(t.lhs()))
+    t.width_ok(s.code(t.lhs())) && s.code(t.rhs()).same(s.code(t.lhs()))
 }
 
 // ---------------------------------------------------------------------------

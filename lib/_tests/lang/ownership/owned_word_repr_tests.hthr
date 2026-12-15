@@ -180,35 +180,131 @@ theorem hdr_set_placed(): owned::place_ok(hdr_set::schema, hdr_set::ir) = True {
 theorem hdr_set_lowers(): lowers(hdr_set::schema, [hdr_set::ir]) = True { refl }
 
 // ---------------------------------------------------------------------------
-// Signed comparisons on `SInt(64)`: lowered via sign-bit XOR so two's-complement
-// order maps cleanly to unsigned `TLt`/`TLe`.
+// Native signed comparisons on `SInt(8|16|32|64)`: lowered directly to
+// `TLtSigned`/`TLeSigned` (`cmp` + `jl`/`jle`/`cmovl`/`setl` at 64 bits, and
+// `shl (64 - w)` + `TLtSigned`/`TLeSigned` at narrow widths — zero sign-bit XOR).
 
 owned fn i64_less(a: SInt(64), b: SInt(64)) → u64 { if a.lt_bit(b) { 1 } else { 0 } }
 owned fn i64_le(a: SInt(64), b: SInt(64)) → u64 { if SInt::le_bit(a, b) { 1 } else { 0 } }
 owned fn i64_lt_prop(a: SInt(64), b: SInt(64)) → u64 { if a < b { 1 } else { 0 } }
 owned fn i64_le_prop(a: SInt(64), b: SInt(64)) → u64 { if a <= b { 1 } else { 0 } }
+owned fn i64_gt_prop(a: SInt(64), b: SInt(64)) → u64 { if !SInt::le_bit(a, b) { 1 } else { 0 } }
+owned fn i64_ge_prop(a: SInt(64), b: SInt(64)) → u64 { if !a.lt_bit(b) { 1 } else { 0 } }
 owned fn i64_min(a: SInt(64), b: SInt(64)) → SInt(64) { a.min(b) }
+owned fn i64_max(a: SInt(64), b: SInt(64)) → SInt(64) { a.max(b) }
+
+// Direct native `TLtSigned`/`TLeSigned` in IR (no sign-bit literal or XOR).
+theorem i64_less_ir(): i64_less::ir = body::Func(
+    body::Sig([body::Param(SWord(WBits(64)), body::ByTake), body::Param(SWord(WBits(64)), body::ByTake)],
+        [body::Result(SWord(WBits(64)), body::OFresh)]),
+    Join(TLtSigned(Arg(0), Arg(1)), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])), Do(Stmt::Lit(WBits(64), 0), Ret([Var::Loc(0)])), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])))) { refl }
+theorem i64_le_ir(): i64_le::ir = body::Func(
+    body::Sig([body::Param(SWord(WBits(64)), body::ByTake), body::Param(SWord(WBits(64)), body::ByTake)],
+        [body::Result(SWord(WBits(64)), body::OFresh)]),
+    Join(TLeSigned(Arg(0), Arg(1)), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])), Do(Stmt::Lit(WBits(64), 0), Ret([Var::Loc(0)])), Do(Stmt::Lit(WBits(64), 1), Ret([Var::Loc(0)])))) { refl }
 
 theorem i64_less_placed(): owned::place_ok(i64_less::schema, i64_less::ir) = True { i64_less::placed }
 theorem i64_less_lowers(): lowers(i64_less::schema, [i64_less::ir]) = True { refl }
-// -5 < 3 is true (unsigned 2^64-5 > 3, so sign-bit XOR is essential!).
+// -5 < 3 is true (unsigned 2^64-5 > 3).
 theorem i64_less_neg_pos(): runs(i64_less::schema, [i64_less::ir], 16, [word(18446744073709551611), word(3)]) = answers(1) { refl }
 // 0 < -1 is false.
 theorem i64_less_zero_neg(): runs(i64_less::schema, [i64_less::ir], 16, [word(0), word(18446744073709551615)]) = answers(0) { refl }
 // -10 < -2 is true.
 theorem i64_less_neg_neg(): runs(i64_less::schema, [i64_less::ir], 16, [word(18446744073709551606), word(18446744073709551614)]) = answers(1) { refl }
+// Boundary values: i64::MIN (2^63) < i64::MAX (2^63 - 1) and not reversed.
+theorem i64_less_min_max(): runs(i64_less::schema, [i64_less::ir], 16, [word(9223372036854775808), word(9223372036854775807)]) = answers(1) { refl }
+theorem i64_less_max_min(): runs(i64_less::schema, [i64_less::ir], 16, [word(9223372036854775807), word(9223372036854775808)]) = answers(0) { refl }
+theorem i64_less_min_self(): runs(i64_less::schema, [i64_less::ir], 16, [word(9223372036854775808), word(9223372036854775808)]) = answers(0) { refl }
 
 theorem i64_le_placed(): owned::place_ok(i64_le::schema, i64_le::ir) = True { i64_le::placed }
+theorem i64_le_lowers(): lowers(i64_le::schema, [i64_le::ir]) = True { refl }
 theorem i64_le_eq(): runs(i64_le::schema, [i64_le::ir], 16, [word(18446744073709551611), word(18446744073709551611)]) = answers(1) { refl }
 theorem i64_le_gt(): runs(i64_le::schema, [i64_le::ir], 16, [word(3), word(18446744073709551611)]) = answers(0) { refl }
+theorem i64_le_min_max(): runs(i64_le::schema, [i64_le::ir], 16, [word(9223372036854775808), word(9223372036854775807)]) = answers(1) { refl }
+theorem i64_le_min_self(): runs(i64_le::schema, [i64_le::ir], 16, [word(9223372036854775808), word(9223372036854775808)]) = answers(1) { refl }
 
 theorem i64_lt_prop_placed(): owned::place_ok(i64_lt_prop::schema, i64_lt_prop::ir) = True { i64_lt_prop::placed }
 theorem i64_lt_prop_runs(): runs(i64_lt_prop::schema, [i64_lt_prop::ir], 16, [word(18446744073709551615), word(0)]) = answers(1) { refl }
 theorem i64_le_prop_placed(): owned::place_ok(i64_le_prop::schema, i64_le_prop::ir) = True { i64_le_prop::placed }
 theorem i64_le_prop_runs(): runs(i64_le_prop::schema, [i64_le_prop::ir], 16, [word(18446744073709551615), word(18446744073709551615)]) = answers(1) { refl }
+theorem i64_gt_prop_placed(): owned::place_ok(i64_gt_prop::schema, i64_gt_prop::ir) = True { i64_gt_prop::placed }
+theorem i64_gt_prop_lowers(): lowers(i64_gt_prop::schema, [i64_gt_prop::ir]) = True { refl }
+theorem i64_gt_prop_pos_neg(): runs(i64_gt_prop::schema, [i64_gt_prop::ir], 16, [word(0), word(18446744073709551615)]) = answers(1) { refl }
+theorem i64_gt_prop_neg_pos(): runs(i64_gt_prop::schema, [i64_gt_prop::ir], 16, [word(18446744073709551615), word(0)]) = answers(0) { refl }
+theorem i64_ge_prop_placed(): owned::place_ok(i64_ge_prop::schema, i64_ge_prop::ir) = True { i64_ge_prop::placed }
+theorem i64_ge_prop_lowers(): lowers(i64_ge_prop::schema, [i64_ge_prop::ir]) = True { refl }
+theorem i64_ge_prop_max_min(): runs(i64_ge_prop::schema, [i64_ge_prop::ir], 16, [word(9223372036854775807), word(9223372036854775808)]) = answers(1) { refl }
+theorem i64_ge_prop_eq(): runs(i64_ge_prop::schema, [i64_ge_prop::ir], 16, [word(9223372036854775808), word(9223372036854775808)]) = answers(1) { refl }
 
 theorem i64_min_placed(): owned::place_ok(i64_min::schema, i64_min::ir) = True { i64_min::placed }
+theorem i64_min_lowers(): lowers(i64_min::schema, [i64_min::ir]) = True { refl }
 theorem i64_min_runs(): runs(i64_min::schema, [i64_min::ir], 16, [word(3), word(18446744073709551611)]) = answers(18446744073709551611) { refl }
+theorem i64_min_bounds(): runs(i64_min::schema, [i64_min::ir], 16, [word(9223372036854775807), word(9223372036854775808)]) = answers(9223372036854775808) { refl }
+
+theorem i64_max_placed(): owned::place_ok(i64_max::schema, i64_max::ir) = True { i64_max::placed }
+theorem i64_max_lowers(): lowers(i64_max::schema, [i64_max::ir]) = True { refl }
+theorem i64_max_runs(): runs(i64_max::schema, [i64_max::ir], 16, [word(18446744073709551611), word(3)]) = answers(3) { refl }
+theorem i64_max_bounds(): runs(i64_max::schema, [i64_max::ir], 16, [word(9223372036854775808), word(9223372036854775807)]) = answers(9223372036854775807) { refl }
+
+// Branchless CMOVL (`a.min(b)` yielded into a join) and SETL (`if a < b { 1 } else { 0 }` yielded).
+owned fn i64_min_add(a: SInt(64), b: SInt(64), c: SInt(64)) → SInt(64) { a.min(b) + c }
+owned fn i64_lt_add(a: SInt(64), b: SInt(64), c: u64) → u64 { let d: u64 = if a < b { 1 } else { 0 }; d + c }
+
+theorem i64_min_add_lowers(): lowers(i64_min_add::schema, [i64_min_add::ir]) = True { refl }
+theorem i64_min_add_runs(): runs(i64_min_add::schema, [i64_min_add::ir], 16, [word(5), word(18446744073709551611), word(10)]) = answers(5) { refl }
+theorem i64_lt_add_lowers(): lowers(i64_lt_add::schema, [i64_lt_add::ir]) = True { refl }
+theorem i64_lt_add_runs(): runs(i64_lt_add::schema, [i64_lt_add::ir], 16, [word(18446744073709551615), word(0), word(41)]) = answers(42) { refl }
+
+// Narrow signed widths (`SInt(32)`, `SInt(16)`, `SInt(8)`): `shl (64 - w)` + native `TLtSigned`/`TLeSigned`.
+owned fn i32_less(a: SInt(32), b: SInt(32)) → u64 { if a < b { 1 } else { 0 } }
+owned fn i32_le(a: SInt(32), b: SInt(32)) → u64 { if a <= b { 1 } else { 0 } }
+owned fn i32_min(a: SInt(32), b: SInt(32)) → SInt(32) { a.min(b) }
+owned fn i32_max(a: SInt(32), b: SInt(32)) → SInt(32) { a.max(b) }
+
+theorem i32_less_placed(): owned::place_ok(i32_less::schema, i32_less::ir) = True { i32_less::placed }
+theorem i32_less_lowers(): lowers(i32_less::schema, [i32_less::ir]) = True { refl }
+// i32::MIN (2^31 = 2147483648) < i32::MAX (2147483647), -1 (4294967295) < 0.
+theorem i32_less_min_max(): runs(i32_less::schema, [i32_less::ir], 16, [word(2147483648), word(2147483647)]) = answers(1) { refl }
+theorem i32_less_max_min(): runs(i32_less::schema, [i32_less::ir], 16, [word(2147483647), word(2147483648)]) = answers(0) { refl }
+theorem i32_less_neg_zero(): runs(i32_less::schema, [i32_less::ir], 16, [word(4294967295), word(0)]) = answers(1) { refl }
+theorem i32_le_lowers(): lowers(i32_le::schema, [i32_le::ir]) = True { refl }
+theorem i32_le_min_self(): runs(i32_le::schema, [i32_le::ir], 16, [word(2147483648), word(2147483648)]) = answers(1) { refl }
+theorem i32_min_lowers(): lowers(i32_min::schema, [i32_min::ir]) = True { refl }
+theorem i32_min_runs(): runs(i32_min::schema, [i32_min::ir], 16, [word(7), word(4294967295)]) = answers(4294967295) { refl }
+theorem i32_max_lowers(): lowers(i32_max::schema, [i32_max::ir]) = True { refl }
+theorem i32_max_runs(): runs(i32_max::schema, [i32_max::ir], 16, [word(2147483648), word(2147483647)]) = answers(2147483647) { refl }
+
+owned fn i16_less(a: SInt(16), b: SInt(16)) → u64 { if a < b { 1 } else { 0 } }
+owned fn i16_le(a: SInt(16), b: SInt(16)) → u64 { if a <= b { 1 } else { 0 } }
+owned fn i16_min(a: SInt(16), b: SInt(16)) → SInt(16) { a.min(b) }
+
+theorem i16_less_placed(): owned::place_ok(i16_less::schema, i16_less::ir) = True { i16_less::placed }
+theorem i16_less_lowers(): lowers(i16_less::schema, [i16_less::ir]) = True { refl }
+// i16::MIN (32768) < i16::MAX (32767), -1 (65535) < 0.
+theorem i16_less_min_max(): runs(i16_less::schema, [i16_less::ir], 16, [word(32768), word(32767)]) = answers(1) { refl }
+theorem i16_less_zero_neg(): runs(i16_less::schema, [i16_less::ir], 16, [word(0), word(65535)]) = answers(0) { refl }
+theorem i16_le_lowers(): lowers(i16_le::schema, [i16_le::ir]) = True { refl }
+theorem i16_le_eq(): runs(i16_le::schema, [i16_le::ir], 16, [word(65535), word(65535)]) = answers(1) { refl }
+theorem i16_min_lowers(): lowers(i16_min::schema, [i16_min::ir]) = True { refl }
+theorem i16_min_runs(): runs(i16_min::schema, [i16_min::ir], 16, [word(5), word(32768)]) = answers(32768) { refl }
+
+owned fn i8_less(a: SInt(8), b: SInt(8)) → u64 { if a < b { 1 } else { 0 } }
+owned fn i8_le(a: SInt(8), b: SInt(8)) → u64 { if a <= b { 1 } else { 0 } }
+owned fn i8_min(a: SInt(8), b: SInt(8)) → SInt(8) { a.min(b) }
+owned fn i8_max(a: SInt(8), b: SInt(8)) → SInt(8) { a.max(b) }
+
+theorem i8_less_placed(): owned::place_ok(i8_less::schema, i8_less::ir) = True { i8_less::placed }
+theorem i8_less_lowers(): lowers(i8_less::schema, [i8_less::ir]) = True { refl }
+// i8::MIN (128 = -128) < i8::MAX (127 = +127), -1 (255) < 0.
+theorem i8_less_min_max(): runs(i8_less::schema, [i8_less::ir], 16, [word(128), word(127)]) = answers(1) { refl }
+theorem i8_less_max_min(): runs(i8_less::schema, [i8_less::ir], 16, [word(127), word(128)]) = answers(0) { refl }
+theorem i8_less_neg_zero(): runs(i8_less::schema, [i8_less::ir], 16, [word(255), word(0)]) = answers(1) { refl }
+theorem i8_le_lowers(): lowers(i8_le::schema, [i8_le::ir]) = True { refl }
+theorem i8_le_neg_eq(): runs(i8_le::schema, [i8_le::ir], 16, [word(255), word(255)]) = answers(1) { refl }
+theorem i8_min_lowers(): lowers(i8_min::schema, [i8_min::ir]) = True { refl }
+theorem i8_min_runs(): runs(i8_min::schema, [i8_min::ir], 16, [word(1), word(255)]) = answers(255) { refl }
+theorem i8_max_lowers(): lowers(i8_max::schema, [i8_max::ir]) = True { refl }
+theorem i8_max_runs(): runs(i8_max::schema, [i8_max::ir], 16, [word(128), word(127)]) = answers(127) { refl }
 
 owned fn i64_same(a: SInt(64), b: SInt(64)) → u64 { if a == b { 1 } else { 0 } }
 

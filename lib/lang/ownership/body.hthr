@@ -138,7 +138,7 @@ inductive Stmt {
 }
 
 // A join's test, as the source's `if h: a < b` decides it.
-inductive Test { TLt(a: Var, b: Var), TLe(a: Var, b: Var), TEq(a: Var, b: Var) }
+inductive Test { TLt(a: Var, b: Var), TLe(a: Var, b: Var), TLtSigned(a: Var, b: Var), TLeSigned(a: Var, b: Var), TEq(a: Var, b: Var) }
 
 inductive Body {
     // The function's results.
@@ -310,6 +310,14 @@ fn Width::le(w: Width, a, b: Word(w)) → Bool {
     (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => decide_bit<x <= y>(), WBits(_) => λ x y => decide_bit<x.unsigned_le(y)>() })(a, b)
 }
 
+fn Width::lt_signed(w: Width, a, b: Word(w)) → Bool {
+    (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => decide_bit<x < y>(), WBits(_) => λ x y => x.signed_lt_bit(y) })(a, b)
+}
+
+fn Width::le_signed(w: Width, a, b: Word(w)) → Bool {
+    (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => decide_bit<x <= y>(), WBits(_) => λ x y => !y.signed_lt_bit(x) })(a, b)
+}
+
 fn Width::eq(w: Width, a, b: Word(w)) → Bool {
     (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => x.same(y), WBits(_) => λ x y => x.eq_bit(y) })(a, b)
 }
@@ -367,12 +375,16 @@ theorem List::foldl_same<A, B>(self xs: List<A>, f, g: B → A → B, same: (b: 
 // ---------------------------------------------------------------------------
 // Joins
 
-fn Test::lhs(self t: Test) → Var { match t { TLt(a, _) => a, TLe(a, _) => a, TEq(a, _) => a } }
+fn Test::lhs(self t: Test) → Var { match t { TLt(a, _) => a, TLe(a, _) => a, TLtSigned(a, _) => a, TLeSigned(a, _) => a, TEq(a, _) => a } }
 
-fn Test::rhs(self t: Test) → Var { match t { TLt(_, b) => b, TLe(_, b) => b, TEq(_, b) => b } }
+fn Test::rhs(self t: Test) → Var { match t { TLt(_, b) => b, TLe(_, b) => b, TLtSigned(_, b) => b, TLeSigned(_, b) => b, TEq(_, b) => b } }
 
 fn Test::pred(self t: Test) → (w: Width) → Word(w) → Word(w) → Bool {
-    match t { TLt(_, _) => Width::lt, TLe(_, _) => Width::le, TEq(_, _) => Width::eq }
+    match t { TLt(_, _) => Width::lt, TLe(_, _) => Width::le, TLtSigned(_, _) => Width::lt_signed, TLeSigned(_, _) => Width::le_signed, TEq(_, _) => Width::eq }
+}
+
+fn Test::width_ok(self t: Test, c: Shape) → Bool {
+    match t { TLtSigned(_, _) => c.same(SWord(WBits(64))), TLeSigned(_, _) => c.same(SWord(WBits(64))), _ => match c { SWord(_) => True, SNamed(_) => False } }
 }
 
 fn Test::bit(self t: Test, tys: Nat → Type, e: Env(tys)) → Bool {

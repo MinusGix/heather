@@ -657,6 +657,8 @@ fn aenv_test_fact(ae: AEnv, t: Test, branch: Bool) → Option<Fact> {
                     match t {
                         TLt(_, _) => Some(match branch { True => FLt(al, ar), False => FLe(ar, al) }),
                         TLe(_, _) => Some(match branch { True => FLe(al, ar), False => FLt(ar, al) }),
+                        TLtSigned(_, _) => None,
+                        TLeSigned(_, _) => None,
                         TEq(_, _) => None,
                     })),
             },
@@ -3161,7 +3163,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                     False => None,
                     True => aenv_var(ae, t.lhs()).and_then(λ al => aenv_var(ae, t.rhs()).and_then(λ ar =>
                         match t { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
-                            TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None })),
+                            TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TLtSigned(_, _) => None, TLeSigned(_, _) => None, TEq(_, _) => None })),
                 },
             },
         }) = Some(fc) → FactHolds(ds, ae.n_locs, e, fc) {
@@ -3173,7 +3175,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                     False => None,
                     True => aenv_var(ae, t.lhs()).and_then(λ al => aenv_var(ae, t.rhs()).and_then(λ ar =>
                         match t { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
-                            TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None })),
+                            TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TLtSigned(_, _) => None, TLeSigned(_, _) => None, TEq(_, _) => None })),
                 },
             }) = Some(fc) → FactHolds(ds, ae.n_locs, e, fc) {
             None => λ no => absurd(no),
@@ -3182,7 +3184,7 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                     False => None,
                     True => aenv_var(ae, t.lhs()).and_then(λ al => aenv_var(ae, t.rhs()).and_then(λ ar =>
                         match t { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
-                            TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None })),
+                            TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TLtSigned(_, _) => None, TLeSigned(_, _) => None, TEq(_, _) => None })),
                 }) = Some(fc) → FactHolds(ds, ae.n_locs, e, fc) {
                 False => λ no => absurd(no),
                 True => λ h3 => {
@@ -3193,13 +3195,13 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                     match hvl: aenv_var(ae, t.lhs()) as λ ovl =>
                         (ovl.and_then(λ al => aenv_var(ae, t.rhs()).and_then(λ ar =>
                             match t { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
-                                TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None }))) = Some(fc) →
+                                TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TLtSigned(_, _) => None, TLeSigned(_, _) => None, TEq(_, _) => None }))) = Some(fc) →
                         FactHolds(ds, ae.n_locs, e, fc) {
                         None => λ no => absurd(no),
                         Some(al) => match hvr: aenv_var(ae, t.rhs()) as λ ovr =>
                             (ovr.and_then(λ ar =>
                                 match t { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
-                                    TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None })) = Some(fc) →
+                                    TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TLtSigned(_, _) => None, TLeSigned(_, _) => None, TEq(_, _) => None })) = Some(fc) →
                             FactHolds(ds, ae.n_locs, e, fc) {
                             None => λ no => absurd(no),
                             Some(ar) => λ h5 => {
@@ -3217,9 +3219,11 @@ theorem aenv_test_fact_sound(ds: List<TypeDesc>, ae: AEnv, e: Env(spec_tys(ds)),
                                             match t as λ t2 =>
                                                 (Dyn::words<Bool>(tys, Dyn(SWord(WBits(64)), xl), Dyn(SWord(WBits(64)), xr), t2.pred()) = br) →
                                                 (match t2 { TLt(_, _) => Some(match br { True => FLt(al, ar), False => FLe(ar, al) }),
-                                                    TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TEq(_, _) => None }) = Some(fc) →
+                                                    TLe(_, _) => Some(match br { True => FLe(al, ar), False => FLt(ar, al) }), TLtSigned(_, _) => None, TLeSigned(_, _) => None, TEq(_, _) => None }) = Some(fc) →
                                                 FactHolds(ds, ae.n_locs, e, fc) {
                                                 TEq(_, _) => λ _ no => absurd(no),
+                                                TLtSigned(_, _) => λ _ no => absurd(no),
+                                                TLeSigned(_, _) => λ _ no => absurd(no),
                                                 TLt(_, _) => match br as λ bb =>
                                                     (decide_bit<xl.unsigned_lt(xr)>() = bb) →
                                                     (Some(match bb { True => FLt(al, ar), False => FLe(ar, al) }) = Some(fc)) →

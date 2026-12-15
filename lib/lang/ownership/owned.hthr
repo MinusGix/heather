@@ -4069,6 +4069,8 @@ fn inline_test(arg_vars: List<Var>, d: Nat, t: Test) → Test {
     match t {
         TLt(a, b) => TLt(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
         TLe(a, b) => TLe(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
+        TLtSigned(a, b) => TLtSigned(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
+        TLeSigned(a, b) => TLeSigned(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
         TEq(a, b) => TEq(inline_var(arg_vars, d, a), inline_var(arg_vars, d, b)),
     }
 }
@@ -5979,8 +5981,9 @@ fn decide_prop_arg(h: Handle, args: List<Handle>) → Tac<Option<Handle>> {
 }
 
 // Signed comparison predicates and bits (`BitVec::signed_lt*`, `SInt::lt_bit`,
-// `SInt::le_bit`, `SInt::Lt`, `SInt::Le`), lowered via sign-bit XOR so
-// two's-complement order maps identically to unsigned `TLt`/`TLe`.
+// `SInt::le_bit`, `SInt::Lt`, `SInt::Le`), lowered directly to native signed
+// `TLtSigned`/`TLeSigned` (`jl`/`jle`/`cmovl`/`setl` at 64 bits; narrow widths
+// shift left by `64 - w` so bit `w - 1` lands at the 64-bit sign bit).
 fn is_signed_lt_bit_name(gn: String) → Bool {
     str_same(base_name(gn), "signed_lt_bit") || str_ends(gn, "SInt::lt_bit")
 }
@@ -6007,11 +6010,19 @@ fn reflect_signed_cmp(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ah, bh
         SWord(wd) => match wd {
             WBits(w) => match w {
                 Zero => fail("`owned`: signed comparison at width 0", []),
-                Succ(w1) => {
-                    let e1 = rb.env.emit(Stmt::Lit(wd, Nat::pow(2, w1)), SWord(wd));
-                    let e2 = e1.emit(Stmt::Op(PXor, va.shift(1), Loc(0)), SWord(wd));
-                    let e3 = e2.emit(Stmt::Op(PXor, vb.shift(2), Loc(1)), SWord(wd));
-                    pure(ReflectedTest(e3, mk(Loc(1), Loc(0)), None))
+                Succ(_) => match w.same(64) {
+                    True => pure(ReflectedTest(rb.env, mk(va, vb), None)),
+                    False => match w.leb(64) {
+                        False => fail("`owned`: signed comparison at width > 64", []),
+                        True => {
+                            let u64 = u64_s();
+                            let e1 = rb.env.emit(Stmt::Cast(va, WBits(64)), u64);
+                            let e2 = e1.emit(Stmt::Op(PShl(64 - w), Loc(0), Loc(0)), u64);
+                            let e3 = e2.emit(Stmt::Cast(vb.shift(2), WBits(64)), u64);
+                            let e4 = e3.emit(Stmt::Op(PShl(64 - w), Loc(0), Loc(0)), u64);
+                            pure(ReflectedTest(e4, mk(Loc(2), Loc(0)), None))
+                        },
+                    },
                 },
             },
             WNat => fail("`owned`: signed comparison on a natural", []),
@@ -6037,7 +6048,7 @@ fn reflect_cond_prop_go(fuel: Nat, go: REnv → Handle → Tac<ReflectedVal>, e:
                     let is_sle = is_signed_le_prop_name(gn);
                     match is_slt || is_sle {
                         True => match args {
-                            Cons(ah, Cons(bh, Nil)) => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_slt { True => TLt(a, b), False => TLe(a, b) }),
+                            Cons(ah, Cons(bh, Nil)) => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_slt { True => TLtSigned(a, b), False => TLeSigned(a, b) }),
                             _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                         },
                         False => {
@@ -6055,7 +6066,7 @@ fn reflect_cond_prop_go(fuel: Nat, go: REnv → Handle → Tac<ReflectedVal>, e:
                                         // add wraps at the top). For `SInt(w)`, `Lt`/`Le` are
                                         // signed two's-complement comparisons.
                                         Cons(ah, Cons(bh, Nil)) => is_sint_term(ah).bind(λ is_si => match is_si {
-                                            True => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLt(a, b), False => TLe(a, b) }),
+                                            True => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLtSigned(a, b), False => TLeSigned(a, b) }),
                                             False => strip_succ(ah).bind(λ os => match os {
                                                 Some(ah1) => match is_le {
                                                     True => reflect_cmp(go, e, ah1, bh, λ a b => TLt(a, b)),
@@ -6113,7 +6124,7 @@ fn reflect_cond_go(fuel: Nat, go: REnv → Handle → Tac<ReflectedVal>, e: REnv
                             let is_sle = is_signed_le_bit_name(gn);
                             match is_slt || is_sle {
                                 True => match args {
-                                    Cons(ah, Cons(bh, Nil)) => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_slt { True => TLt(a, b), False => TLe(a, b) }),
+                                    Cons(ah, Cons(bh, Nil)) => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_slt { True => TLtSigned(a, b), False => TLeSigned(a, b) }),
                                     _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                                 },
                                 False => {
@@ -6133,7 +6144,7 @@ fn reflect_cond_go(fuel: Nat, go: REnv → Handle → Tac<ReflectedVal>, e: REnv
                                                 Cons(ah, Cons(bh, Nil)) => match is_eq {
                                                     True => reflect_cmp(go, e, ah, bh, λ a b => TEq(a, b)),
                                                     False => is_sint_term(ah).bind(λ is_si => match is_si {
-                                                        True => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLt(a, b), False => TLe(a, b) }),
+                                                        True => reflect_signed_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLtSigned(a, b), False => TLeSigned(a, b) }),
                                                         False => strip_succ(ah).bind(λ os => match os {
                                                             Some(ah1) => match is_le {
                                                                 True => reflect_cmp(go, e, ah1, bh, λ a b => TLt(a, b)),
@@ -9401,7 +9412,7 @@ fn WEnv::push(self e: WEnv, b: Bool) → WEnv { WEnv(e.args, Cons(b, e.locs)) }
 fn WEnv::push_all(self e: WEnv, bs: List<Bool>) → WEnv { match bs { Nil => e, Cons(b, rest) => (e.push(b)).push_all(rest) } }
 
 fn WEnv::test(self e: WEnv, t: Test) → Test {
-    match t { TLt(a, b) => TLt(e.var(a), e.var(b)), TLe(a, b) => TLe(e.var(a), e.var(b)), TEq(a, b) => TEq(e.var(a), e.var(b)) }
+    match t { TLt(a, b) => TLt(e.var(a), e.var(b)), TLe(a, b) => TLe(e.var(a), e.var(b)), TLtSigned(a, b) => TLtSigned(e.var(a), e.var(b)), TLeSigned(a, b) => TLeSigned(e.var(a), e.var(b)), TEq(a, b) => TEq(e.var(a), e.var(b)) }
 }
 
 fn WEnv::sys(self e: WEnv, op: SysOp) → SysOp {
@@ -9600,7 +9611,7 @@ fn stmt_has_arg(st: Stmt, i: Nat) → Bool {
     }
 }
 
-fn test_has_arg(t: Test, i: Nat) → Bool { match t { TLt(a, b) => vars_have_arg([a, b], i), TLe(a, b) => vars_have_arg([a, b], i), TEq(a, b) => vars_have_arg([a, b], i) } }
+fn test_has_arg(t: Test, i: Nat) → Bool { match t { TLt(a, b) => vars_have_arg([a, b], i), TLe(a, b) => vars_have_arg([a, b], i), TLtSigned(a, b) => vars_have_arg([a, b], i), TLeSigned(a, b) => vars_have_arg([a, b], i), TEq(a, b) => vars_have_arg([a, b], i) } }
 
 fn jump_has_arg(xs: List<Var>, i, j: Nat) → Bool {
     match xs { Nil => False, Cons(x, rest) => (var_is_arg(x, i) && !j.same(i)) || jump_has_arg(rest, i, j + 1) }
@@ -10923,6 +10934,8 @@ fn qk_sys_write(fd, buf, n: Var) → Stmt { Stmt::Sys(SWrite(fd, buf, n)) }
 fn qk_sys_exit(status: Var) → Stmt { Stmt::Sys(SExit(status)) }
 fn qk_tlt(a, b: Var) → Test { TLt(a, b) }
 fn qk_tle(a, b: Var) → Test { TLe(a, b) }
+fn qk_tlt_signed(a, b: Var) → Test { TLtSigned(a, b) }
+fn qk_tle_signed(a, b: Var) → Test { TLeSigned(a, b) }
 fn qk_teq(a, b: Var) → Test { TEq(a, b) }
 fn qk_ret(xs: List<Var>) → Body { Ret(xs) }
 fn qk_yield(xs: List<Var>) → Body { Yield(xs) }
@@ -10984,6 +10997,8 @@ record QRefs {
     sdeath: GlobalRef,
     tlt: GlobalRef,
     tle: GlobalRef,
+    tlt_signed: GlobalRef,
+    tle_signed: GlobalRef,
     teq: GlobalRef,
     bret: GlobalRef,
     byield: GlobalRef,
@@ -11080,6 +11095,8 @@ fn load_qrefs() → Tac<QRefs> {
     let sdeath <- need_ref("owned::qk_death");
     let tlt <- need_ref("owned::qk_tlt");
     let tle <- need_ref("owned::qk_tle");
+    let tlt_signed <- need_ref("owned::qk_tlt_signed");
+    let tle_signed <- need_ref("owned::qk_tle_signed");
     let teq <- need_ref("owned::qk_teq");
     let bret <- need_ref("owned::qk_ret");
     let byield <- need_ref("owned::qk_yield");
@@ -11123,7 +11140,7 @@ fn load_qrefs() → Tac<QRefs> {
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
         sfield, selem, swin, place, mread, mwrite, pprim, sop, slit, sread, swrite, sback, slen,
-        sview, stake, sfresh, scall, sdeath, tlt, tle, teq, bret, byield, bdo, bjoin, bjump,
+        sview, stake, sfresh, scall, sdeath, tlt, tle, tlt_signed, tle_signed, teq, bret, byield, bdo, bjoin, bjump,
         func_t, shape_t, step_t, var_t, param_t, result_t, desc_t, sig_t, bool_t, nat_t,
         schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl,
         bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r, check_prog_ok_of_r, prog_refusal_cons_r,
@@ -11232,6 +11249,8 @@ fn q_test(q: QRefs, t: Test) → Expr {
     match t {
         TLt(a, b) => ap2(Global(q.tlt), q_var(q, a), q_var(q, b)),
         TLe(a, b) => ap2(Global(q.tle), q_var(q, a), q_var(q, b)),
+        TLtSigned(a, b) => ap2(Global(q.tlt_signed), q_var(q, a), q_var(q, b)),
+        TLeSigned(a, b) => ap2(Global(q.tle_signed), q_var(q, a), q_var(q, b)),
         TEq(a, b) => ap2(Global(q.teq), q_var(q, a), q_var(q, b)),
     }
 }

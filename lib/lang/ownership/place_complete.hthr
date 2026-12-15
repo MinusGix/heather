@@ -887,7 +887,7 @@ fn cc_alike(oy, on: Option<List<Shape>>) → Bool { match oy { Some(y) => match 
 fn cc_comb(oy, on: Option<List<Shape>>) → Option<List<Shape>> { match oy { Some(y) => Some(y), None => on } }
 
 fn cc_test(self e: CEnv, t: Test) → Bool {
-    e.get(t.lhs()).is_some() && e.get(t.rhs()).is_some() && e.code(t.lhs()).is_word() && e.code(t.rhs()).same(e.code(t.lhs()))
+    e.get(t.lhs()).is_some() && e.get(t.rhs()).is_some() && t.width_ok(e.code(t.lhs())) && e.code(t.rhs()).same(e.code(t.lhs()))
 }
 
 // The check: `None` where a code is wrong, else what the body yields to its
@@ -2319,14 +2319,51 @@ theorem pc_cmp(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv, 
     }
 }
 
+theorem pc_cmp64(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), a, b: Var, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat,
+    ca: ce.get(a) = Some(SWord(WBits(64))), cb: ce.get(b) = Some(SWord(WBits(64)))): Exists<Pair<List<Instr>, Bool>>(λ r => e.cmp64(a, b, op, swap, next) = Some(r))
+{
+    let sa = pc_slot_at(tys, strs, sig, e, ce, rel, a, SWord(WBits(64)), ca);
+    let sb = pc_slot_at(tys, strs, sig, e, ce, rel, b, SWord(WBits(64)), cb);
+    let wz = pc_word_placeable(tys, strs, WBits(64), j(sa.code, λ c _ => Shape::placeable(tys, strs, c) = True, sa.ok.placed));
+    let wa = pc_word_of(tys, strs, sa.slot, sa.ok, wz.witness, trans(cong_fn(λ (c: Shape) => c.word_size(), sa.code), wz.proof));
+    let wb = pc_word_of(tys, strs, sb.slot, sb.ok, wz.witness, trans(cong_fn(λ (c: Shape) => c.word_size(), sb.code), wz.proof));
+    match h1: e.get(a) {
+        None => false_elim(absurd(trans(sym(h1), sa.got))),
+        Some(s1) => {
+            let e1: (s1 = sa.slot) = Option::some_inj(s1, sa.slot, trans(sym(h1), sa.got));
+            match h2: e.get(b) {
+                None => false_elim(absurd(trans(sym(h2), sb.got))),
+                Some(s2) => {
+                    let e2: (s2 = sb.slot) = Option::some_inj(s2, sb.slot, trans(sym(h2), sb.got));
+                    let c1: (s1.code = SWord(WBits(64))) = trans(cong_fn(λ (y: PSlot) => y.code, e1), sa.code);
+                    let c2: (s2.code = SWord(WBits(64))) = trans(cong_fn(λ (y: PSlot) => y.code, e2), sb.code);
+                    match h3: s1.code.same(SWord(WBits(64))) {
+                        False => false_elim(absurd(trans(sym(h3), j(sym(c1), λ c _ => c.same(SWord(WBits(64))) = True, Shape::same_self(SWord(WBits(64))))))),
+                        True => match h4: s1.word() {
+                            None => false_elim(absurd(trans(sym(h4), j(sym(e1), λ y _ => y.word() = Some(wa.witness), wa.proof)))),
+                            Some(ta) => match h5: s2.word() {
+                                None => false_elim(absurd(trans(sym(h5), j(sym(e2), λ y _ => y.word() = Some(wb.witness), wb.proof)))),
+                                Some(tb) => match h6: s2.code.same(s1.code) {
+                                    False => false_elim(absurd(trans(sym(h6), j(sym(trans(c2, sym(c1))), λ c _ => c.same(s1.code) = True, Shape::same_self(s1.code))))),
+                                    True => Exists(Pair([Compute(op(next, ta.id, tb.id))], swap), refl),
+                                },
+                            },
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
 theorem pc_test(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), t: Test, next: Nat, hc: ce.cc_test(t) = True):
     Exists<Pair<List<Instr>, Bool>>(λ r => t.place(e, next) = Some(r))
 {
-    let p1 = Bool::and_true_parts(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some() && ce.code(t.lhs()).is_word(), ce.code(t.rhs()).same(ce.code(t.lhs())), hc);
-    let p2 = Bool::and_true_parts(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some(), ce.code(t.lhs()).is_word(), p1.left);
+    let p1 = Bool::and_true_parts(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some() && t.width_ok(ce.code(t.lhs())), ce.code(t.rhs()).same(ce.code(t.lhs())), hc);
+    let p2 = Bool::and_true_parts(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some(), t.width_ok(ce.code(t.lhs())), p1.left);
     let p3 = Bool::and_true_parts(ce.get(t.lhs()).is_some(), ce.get(t.rhs()).is_some(), p2.left);
     let same = pc_same(ce.code(t.rhs()), ce.code(t.lhs()), p1.right);
-    (match hl: ce.get(t.lhs()) as λ o => o.is_some() = True → (match o as λ _ => Shape { Some(c) => c, None => SWord(WNat) }).is_word() = True → ce.code(t.rhs()) = (match o as λ _ => Shape { Some(c) => c, None => SWord(WNat) }) →
+    (match hl: ce.get(t.lhs()) as λ o => o.is_some() = True → t.width_ok(match o as λ _ => Shape { Some(c) => c, None => SWord(WNat) }) = True → ce.code(t.rhs()) = (match o as λ _ => Shape { Some(c) => c, None => SWord(WNat) }) →
             Exists<Pair<List<Instr>, Bool>>(λ r => t.place(e, next) = Some(r)) {
         None => λ never _ _ => absurd(never),
         Some(cl) => λ _ iw sr => (match hr: ce.get(t.rhs()) as λ o => o.is_some() = True →
@@ -2334,14 +2371,31 @@ theorem pc_test(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv,
             None => λ never => absurd(never),
             Some(cr) => λ _ => {
                 let crl: (cr = cl) = trans(sym(pc_code_of(ce, t.rhs(), cr, hr)), sr);
-                (match cl as λ c => c.is_word() = True → ce.get(t.lhs()) = Some(c) → ce.get(t.rhs()) = Some(c) → Exists<Pair<List<Instr>, Bool>>(λ r => t.place(e, next) = Some(r)) {
-                SNamed(_) => λ never _ _ => absurd(never),
-                SWord(w) => λ _ gl gr => (match t as λ t2 => ce.get(t2.lhs()) = Some(SWord(w)) → ce.get(t2.rhs()) = Some(SWord(w)) → Exists<Pair<List<Instr>, Bool>>(λ r => t2.place(e, next) = Some(r)) {
-                    TLt(a, b) => λ ga gb => pc_cmp(tys, strs, sig, e, ce, rel, a, b, λ d x y => UnsignedLessThan(64, d, x, y), False, next, w, ga, gb),
-                    TLe(a, b) => λ ga gb => pc_cmp(tys, strs, sig, e, ce, rel, b, a, λ d x y => UnsignedLessThan(64, d, x, y), True, next, w, gb, ga),
-                    TEq(a, b) => λ ga gb => pc_cmp(tys, strs, sig, e, ce, rel, a, b, λ d x y => Equal(64, d, x, y), False, next, w, ga, gb),
-                })(gl, gr),
-            })(iw, hl, trans(hr, cong_fn(λ (c: Shape) => Some(c), crl)))
+                let gr0: (ce.get(t.rhs()) = Some(cl)) = trans(hr, cong_fn(λ (c: Shape) => Some(c), crl));
+                (match t as λ t2 => t2.width_ok(cl) = True → ce.get(t2.lhs()) = Some(cl) → ce.get(t2.rhs()) = Some(cl) → Exists<Pair<List<Instr>, Bool>>(λ r => t2.place(e, next) = Some(r)) {
+                    TLt(a, b) => λ w_ok ga gb => (match cl as λ c => c.is_word() = True → ce.get(a) = Some(c) → ce.get(b) = Some(c) → Exists<Pair<List<Instr>, Bool>>(λ r => (TLt(a, b)).place(e, next) = Some(r)) {
+                        SNamed(_) => λ never _ _ => absurd(never),
+                        SWord(w) => λ _ ga2 gb2 => pc_cmp(tys, strs, sig, e, ce, rel, a, b, λ d x y => UnsignedLessThan(64, d, x, y), False, next, w, ga2, gb2),
+                    })(w_ok, ga, gb),
+                    TLe(a, b) => λ w_ok ga gb => (match cl as λ c => c.is_word() = True → ce.get(a) = Some(c) → ce.get(b) = Some(c) → Exists<Pair<List<Instr>, Bool>>(λ r => (TLe(a, b)).place(e, next) = Some(r)) {
+                        SNamed(_) => λ never _ _ => absurd(never),
+                        SWord(w) => λ _ ga2 gb2 => pc_cmp(tys, strs, sig, e, ce, rel, b, a, λ d x y => UnsignedLessThan(64, d, x, y), True, next, w, gb2, ga2),
+                    })(w_ok, ga, gb),
+                    TLtSigned(a, b) => λ w_ok ga gb => {
+                        let c64 = pc_same(cl, SWord(WBits(64)), w_ok);
+                        pc_cmp64(tys, strs, sig, e, ce, rel, a, b, λ d x y => SignedLessThan(64, d, x, y), False, next,
+                            trans(ga, cong_fn(λ (c: Shape) => Some(c), c64)), trans(gb, cong_fn(λ (c: Shape) => Some(c), c64)))
+                    },
+                    TLeSigned(a, b) => λ w_ok ga gb => {
+                        let c64 = pc_same(cl, SWord(WBits(64)), w_ok);
+                        pc_cmp64(tys, strs, sig, e, ce, rel, b, a, λ d x y => SignedLessThan(64, d, x, y), True, next,
+                            trans(gb, cong_fn(λ (c: Shape) => Some(c), c64)), trans(ga, cong_fn(λ (c: Shape) => Some(c), c64)))
+                    },
+                    TEq(a, b) => λ w_ok ga gb => (match cl as λ c => c.is_word() = True → ce.get(a) = Some(c) → ce.get(b) = Some(c) → Exists<Pair<List<Instr>, Bool>>(λ r => (TEq(a, b)).place(e, next) = Some(r)) {
+                        SNamed(_) => λ never _ _ => absurd(never),
+                        SWord(w) => λ _ ga2 gb2 => pc_cmp(tys, strs, sig, e, ce, rel, a, b, λ d x y => Equal(64, d, x, y), False, next, w, ga2, gb2),
+                    })(w_ok, ga, gb),
+                })(iw, hl, gr0)
             },
         })(p3.right),
     })(p3.left, p2.right, same)
@@ -4805,15 +4859,15 @@ theorem pc_check_go(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim,
                                             let crq: (CRes(OJoin(cy.owes, cn.owes, cr1.owes), cr1.yld) = cr) = pc_vok(CRes(OJoin(cy.owes, cn.owes, cr1.owes), cr1.yld), cr, h);
                                             let ce = pc_cenv(s);
                                             let lv = pc_read_vars2(tys, strs, s, t.lhs(), t.rhs(), trs, hrv);
-                                            let tp = Bool::and_true_parts(s.code(t.lhs()).is_word(), s.code(t.rhs()).same(s.code(t.lhs())), hto);
+                                            let tp = Bool::and_true_parts(t.width_ok(s.code(t.lhs())), s.code(t.rhs()).same(s.code(t.lhs())), hto);
                                             let gl: (ce.get(t.lhs()).is_some() = True) = j(sym(pc_cenv_get(s, wf, t.lhs())), λ o _ => o.is_some() = True, pc_is_some_map(s.lvl(t.lhs()), λ l => (s.var(l)).code, lv.left));
                                             let gr: (ce.get(t.rhs()).is_some() = True) = j(sym(pc_cenv_get(s, wf, t.rhs())), λ o _ => o.is_some() = True, pc_is_some_map(s.lvl(t.rhs()), λ l => (s.var(l)).code, lv.right));
                                             let cl = pc_cenv_code(s, wf, t.lhs());
                                             let crr = pc_cenv_code(s, wf, t.rhs());
-                                            let w1: (ce.code(t.lhs()).is_word() = True) = j(sym(cl), λ c _ => c.is_word() = True, tp.left);
+                                            let w1: (t.width_ok(ce.code(t.lhs())) = True) = j(sym(cl), λ c _ => t.width_ok(c) = True, tp.left);
                                             let w2: (ce.code(t.rhs()).same(ce.code(t.lhs())) = True) = trans(pc_cong2(λ (a: Shape) (b2: Shape) => a.same(b2), crr, cl), tp.right);
-                                            let et: (ce.cc_test(t) = True) = Bool::and_true_of(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some() && ce.code(t.lhs()).is_word(), ce.code(t.rhs()).same(ce.code(t.lhs())),
-                                                Bool::and_true_of(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some(), ce.code(t.lhs()).is_word(),
+                                            let et: (ce.cc_test(t) = True) = Bool::and_true_of(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some() && t.width_ok(ce.code(t.lhs())), ce.code(t.rhs()).same(ce.code(t.lhs())),
+                                                Bool::and_true_of(ce.get(t.lhs()).is_some() && ce.get(t.rhs()).is_some(), t.width_ok(ce.code(t.lhs())),
                                                     Bool::and_true_of(ce.get(t.lhs()).is_some(), ce.get(t.rhs()).is_some(), gl, gr), w1), w2);
                                             let oy = cy.yld.map(λ (yy: Yd) => yy.codes());
                                             let on = cn.yld.map(λ (yy: Yd) => yy.codes());

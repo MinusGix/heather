@@ -1671,7 +1671,7 @@ pub fn poly_eytz_lb_u32(a: &[u32], x: u32) -> u64 {
     unsafe { raw::poly_eytz_lb_u32(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn poly_eytz_lb_i64` of `lib/native/data/poly_data_native.hthr`. STACK: 408 bytes.
+/// `owned fn poly_eytz_lb_i64` of `lib/native/data/poly_data_native.hthr`. STACK: 368 bytes.
 pub fn poly_eytz_lb_i64(a: &[i64], x: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):

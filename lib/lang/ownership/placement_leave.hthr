@@ -873,7 +873,62 @@ theorem lv_read(tys: Nat → Type, strs: Strs(tys), m: Mach(tys), a, b: Var, f: 
     lv_Read(x := x, y := b2.witness, hx := b1.proof.left, hy := b2.proof.left, words := b2.proof.right)
 }
 
+fn lv_cmp64_k3(sa, sb: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match sa.code.same(SWord(WBits(64))) { False => None, True => lv_cmp_k4(sa, sb, op, swap, next) }
+}
+
+fn lv_cmp64_k2(e: PEnv, b: Var, sa: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match e.get(b) { None => None, Some(sb) => lv_cmp64_k3(sa, sb, op, swap, next) }
+}
+
+theorem lv_bool_opt_some(bb: Bool, k: Option<Pair<List<Instr>, Bool>>, q: Pair<List<Instr>, Bool>, h: (match bb as λ _ => Option<Pair<List<Instr>, Bool>> { False => None, True => k }) = Some(q)):
+    (bb = True) ∧ (k = Some(q))
+{
+    (match bb as λ b2 => (match b2 as λ _ => Option<Pair<List<Instr>, Bool>> { False => None, True => k }) = Some(q) → (b2 = True) ∧ (k = Some(q)) {
+        False => λ no => absurd(no),
+        True => λ h2 => ⟨refl, h2⟩,
+    })(h)
+}
+
+record lv_Cmp64(tys: Nat → Type, c: Config, x, y: Dyn(tys), op: Nat → Nat → Nat → Node, swap: Bool, next: Nat, tested: Pair<List<Instr>, Bool>) {
+    ta: Typed,
+    tb: Typed,
+    xc: x.code = SWord(WBits(64)),
+    yc: y.code = SWord(WBits(64)),
+    xw: c.locals.word(ta.id) = BitVec::ofNat(Dyn::index(tys, x)),
+    yw: c.locals.word(tb.id) = BitVec::ofNat(Dyn::index(tys, y)),
+    is: Pair([Compute(op(next, ta.id, tb.id))], swap) = tested,
+}
+
+theorem lv_cmp64(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, op: Nat → Nat → Nat → Node, swap: Bool, tested: Pair<List<Instr>, Bool>,
+    hp: e.cmp64(a, b, op, swap, next) = Some(tested), x, y: Dyn(tys), hx: Mach::val(tys, strs, m, a) = Some(x), hy: Mach::val(tys, strs, m, b) = Some(y)):
+    lv_Cmp64(tys, c, x, y, op, swap, next, tested)
+{
+    let b1 = lv_bind_some<PSlot, Pair<List<Instr>, Bool>>(e.get(a), λ (sa: PSlot) => lv_cmp64_k2(e, b, sa, op, swap, next), tested, hp);
+    let sa = b1.witness;
+    let b2 = lv_bind_some<PSlot, Pair<List<Instr>, Bool>>(e.get(b), λ (sb: PSlot) => lv_cmp64_k3(sa, sb, op, swap, next), tested, b1.proof.right);
+    let sb = b2.witness;
+    let k3 = lv_bool_opt_some(sa.code.same(SWord(WBits(64))), lv_cmp_k4(sa, sb, op, swap, next), tested, b2.proof.right);
+    let b3 = lv_bind_some<Typed, Pair<List<Instr>, Bool>>(sa.word(), λ (ta: Typed) => lv_cmp_k5(ta, sa, sb, op, swap, next), tested, k3.right);
+    let ta = b3.witness;
+    let b4 = lv_bind_some<Typed, Pair<List<Instr>, Bool>>(sb.word(), λ (tb: Typed) => lv_cmp_k6(ta, tb, sa, sb, op, swap, next), tested, b3.proof.right);
+    let tb = b4.witness;
+    let k6 = lv_bool_some(sb.code.same(sa.code), Pair([Compute(op(next, ta.id, tb.id))], swap), tested, b4.proof.right);
+    let s_a = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, b1.proof.left, ta, b3.proof.left);
+    let s_b = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, b, sb, b2.proof.left, tb, b4.proof.left);
+    let wa = lv_word_val(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, s_a, ta, b3.proof.left, x, hx);
+    let wb = lv_word_val(tys, strs, inj, m.heap, sb, REnv::get(tys, m.env, b), c.locals, s_b, tb, b4.proof.left, y, hy);
+    let xcode = lv_code_of(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, s_a, x, hx);
+    let ycode = lv_code_of(tys, strs, inj, m.heap, sb, REnv::get(tys, m.env, b), c.locals, s_b, y, hy);
+    let sa64 = lv_shape_same(sa.code, SWord(WBits(64)), k3.left);
+    let same = lv_shape_same(sb.code, sa.code, k6.left);
+    lv_Cmp64(ta := ta, tb := tb, xc := trans(xcode, sa64), yc := trans(ycode, trans(same, sa64)), xw := wa.word, yw := wb.word, is := k6.right)
+}
+
 fn lv_ult(d, x, y: Nat) → Node { UnsignedLessThan(64, d, x, y) }
+
+fn lv_slt(d, x, y: Nat) → Node { SignedLessThan(64, d, x, y) }
 
 fn lv_eq(d, x, y: Nat) → Node { Equal(64, d, x, y) }
 
@@ -921,11 +976,44 @@ theorem lv_test_eq(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act,
         lv_test_leaf(tys, strs, blocks, act, inj, e, m, c, next, rel, lv_eq(next, k.ta.id, k.tb.id), False, bb, bit, refl, want))
 }
 
+theorem lv_test_lt_signed(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, tested: Pair<List<Instr>, Bool>, hp: e.cmp64(a, b, λ d x y => SignedLessThan(64, d, x, y), False, next) = Some(tested),
+    bit: Bool, hb: (TLtSigned(a, b)).run(tys, strs, m) = Some(bit)): lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit)
+{
+    let rd = lv_read(tys, strs, m, a, b, Width::lt_signed, bit, hb);
+    let k = lv_cmp64(tys, strs, inj, blocks, act, e, m, c, next, rel, a, b, lv_slt, False, tested, hp, rd.x, rd.y, rd.hx, rd.hy);
+    let bb = c.locals.word(k.ta.id).signed_lt_bit(c.locals.word(k.tb.id));
+    let cw = lv_cmp_words(tys, 64, rd.x, rd.y, k.xc, k.yc, Width::lt_signed, λ (p: BitVec(64)) (q: BitVec(64)) => p.signed_lt_bit(q),
+        λ (p: BitVec(64)) (q: BitVec(64)) => eq2(λ (u: BitVec(64)) (v: BitVec(64)) => u.signed_lt_bit(v), BitVec::resize_self(64, p), BitVec::resize_self(64, q)));
+    let want: (bb = bit) = trans(eq2(λ (p: BitVec(64)) (q: BitVec(64)) => p.signed_lt_bit(q), k.xw, k.yw), trans(cw, rd.words));
+    j(k.is, λ tt _ => lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tt, bit),
+        lv_test_leaf(tys, strs, blocks, act, inj, e, m, c, next, rel, lv_slt(next, k.ta.id, k.tb.id), False, bb, bit, refl, want))
+}
+
+theorem lv_test_le_signed(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, tested: Pair<List<Instr>, Bool>, hp: e.cmp64(b, a, λ d x y => SignedLessThan(64, d, x, y), True, next) = Some(tested),
+    bit: Bool, hb: (TLeSigned(a, b)).run(tys, strs, m) = Some(bit)): lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit)
+{
+    let rd = lv_read(tys, strs, m, a, b, Width::le_signed, bit, hb);
+    let k = lv_cmp64(tys, strs, inj, blocks, act, e, m, c, next, rel, b, a, lv_slt, True, tested, hp, rd.y, rd.x, rd.hy, rd.hx);
+    let b0 = BitVec::ofNat(Dyn::index(tys, rd.y), n := 64).signed_lt_bit(BitVec::ofNat(Dyn::index(tys, rd.x)));
+    let bb = c.locals.word(k.ta.id).signed_lt_bit(c.locals.word(k.tb.id));
+    let cw = lv_cmp_words(tys, 64, rd.x, rd.y, k.yc, k.xc, Width::le_signed, λ (p: BitVec(64)) (q: BitVec(64)) => !q.signed_lt_bit(p),
+        λ (p: BitVec(64)) (q: BitVec(64)) => cong_fn(λ (z: Bool) => !z,
+            eq2(λ (u: BitVec(64)) (v: BitVec(64)) => u.signed_lt_bit(v), BitVec::resize_self(64, q), BitVec::resize_self(64, p))));
+    let want: (bb = !bit) = trans(eq2(λ (p: BitVec(64)) (q: BitVec(64)) => p.signed_lt_bit(q), k.xw, k.yw),
+        trans(sym(Bool::not_not(b0)), cong_fn(λ (z: Bool) => !z, trans(cw, rd.words))));
+    j(k.is, λ tt _ => lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tt, bit),
+        lv_test_leaf(tys, strs, blocks, act, inj, e, m, c, next, rel, lv_slt(next, k.ta.id, k.tb.id), True, bb, bit, refl, want))
+}
+
 theorem stage_test(tys: Nat → Type, strs: Strs(tys), blocks: Blocks): StageTest(tys, strs, blocks) {
     λ t e next tested hp act inj m c rel bit hb => (match t as λ t2 => t2.place(e, next) = Some(tested) → t2.run(tys, strs, m) = Some(bit) →
             lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit) {
         TLt(a, b) => λ h1 h2 => lv_test_lt(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
         TLe(a, b) => λ h1 h2 => lv_test_le(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
+        TLtSigned(a, b) => λ h1 h2 => lv_test_lt_signed(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
+        TLeSigned(a, b) => λ h1 h2 => lv_test_le_signed(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
         TEq(a, b) => λ h1 h2 => lv_test_eq(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
     })(hp, hb)
 }
