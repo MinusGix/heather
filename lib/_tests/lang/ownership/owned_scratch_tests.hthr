@@ -36,3 +36,45 @@ owned fn three_arrays() → u64 {
 theorem three_arrays_val(): three_arrays() = 42 { refl }
 theorem three_arrays_stack(): three_arrays::stack = [1, 64, 2] { refl }
 theorem three_arrays_placed(): owned::place_prog_ok(three_arrays::schema, three_arrays::program) = True { three_arrays::placed }
+
+// The first address goes in R9 but its length belongs on the stack.
+owned fn split_pair(a, b, c, d, x: u64) → u64 {
+    let mut t = List::on_stack(x, 2);
+    t[1] := a + b;
+    t.nth(0).unwrap_or(0) + t.nth(1).unwrap_or(0) + c + d
+}
+
+// Copy three public stack words below two hidden argument pairs. A
+// large first array also exercises offsets beyond an 8-bit displacement.
+owned fn stacked_arrays(a: u8, b, c, d, e, f: u64, g: u8, h: u16, x: u32) → u64 {
+    let mut t = List::on_stack(x, 33);
+    let mut u = List::on_stack(g, 2);
+    let total = a.as_u64() + b + c + d + e + f + h.as_u64();
+    t[0] := 1;
+    u[1] := 2;
+    total + (t.nth(32).unwrap_or(0)).as_u64() + (u.nth(0).unwrap_or(0)).as_u64() +
+        (t.nth(0).unwrap_or(0)).as_u64() + (u.nth(1).unwrap_or(0)).as_u64()
+}
+
+theorem split_pair_value(): split_pair(1, 2, 3, 4, 5) = 15 { refl }
+theorem stacked_arrays_value(): stacked_arrays(1, 2, 3, 4, 5, 6, 7, 8, 9) = 48 { refl }
+
+// Non-tail calls install a recursion guard next to the private array.
+// Check a short signature as well as an incoming narrow stack word.
+owned fn array_depth(n: u64) → u64 decreases n.toNat() {
+    if 0 < n { 1 + array_depth(n - 1) } else { 0 }
+}
+
+owned fn guarded_array(n: u64) → u64 {
+    let mut t = List::on_stack(n, 1);
+    array_depth(n) + t.nth(0).unwrap_or(0)
+}
+
+owned fn guarded_stack_array(a, b, c, d, e, n: u64, x: u8) → u64 {
+    let mut t = List::on_stack(x, 17);
+    let total = a + b + c + d + e;
+    total + array_depth(n) + t.nth(16).unwrap_or(0).as_u64()
+}
+
+theorem guarded_array_value(): guarded_array(8) = 16 { refl }
+theorem guarded_stack_array_value(): guarded_stack_array(1, 2, 3, 4, 5, 6, 7) = 28 { refl }

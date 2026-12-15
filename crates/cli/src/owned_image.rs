@@ -612,6 +612,7 @@ pub enum SysvFrame {
     Direct,
     Guarded { budget: u64 },
     Arrays { args: usize },
+    ArrayStack { args: usize, budget: Option<u64> },
     Stacked,
     Triple,
     Wide { args: usize, results: usize, budget: Option<u64> },
@@ -622,16 +623,17 @@ fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -
     if args > MAX_WORDS { return None; }
     if narrow.iter().any(|&(i, w)| lowered.parameters.get(i) != Some(&false) || !matches!(w, 1 | 2 | 4)) ||
         narrow.windows(2).any(|pair| pair[0].0 >= pair[1].0) { return None; }
+    if lowered.guarded && (lowered.entry() != 0 || lowered.budget < 8) { return None; }
     if !arrays.0.is_empty() {
         let public = args.checked_sub(arrays.0.len().checked_mul(2)?)?;
         // Bound individual lengths before computing the rounded layout.
         let valid = arrays.0.iter().all(|&(elem, count)| matches!(elem, 1 | 2 | 4 | 8) && count <= 4096 / u64::from(elem));
-        return (!lowered.guarded && lowered.entry() == 0 && args <= ARGUMENT_REGISTERS.len() && results <= 2
+        return (lowered.entry() == 0 && results <= 2
             && lowered.parameters[public..].chunks_exact(2).all(|pair| pair == [true, false])
             && narrow.iter().all(|&(i, _)| i < public) && valid && arrays.carve() <= 4096)
-            .then_some(SysvFrame::Arrays { args: public });
+            .then_some(if args <= ARGUMENT_REGISTERS.len() && !lowered.guarded { SysvFrame::Arrays { args: public } }
+                else { SysvFrame::ArrayStack { args: public, budget: lowered.guarded.then_some(lowered.budget) } });
     }
-    if lowered.guarded && (lowered.entry() != 0 || lowered.budget < 8) { return None; }
     if lowered.guarded && results <= 2 { return Some(SysvFrame::Guarded { budget: lowered.budget }); }
     if results >= 3 {
         if lowered.entry() != 0 { return None; }
@@ -669,6 +671,8 @@ pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize
         Some(SysvFrame::Triple) => return 16,
         Some(SysvFrame::Guarded { .. }) => return (aligned_reserve(lowered.parameters.len()) + 16) as u64,
         Some(SysvFrame::Arrays { .. }) => return arrays.carve() + 16,
+        Some(SysvFrame::ArrayStack { budget, .. }) =>
+            return aligned_reserve(lowered.parameters.len()) as u64 + arrays.carve() + if budget.is_some() { 32 } else { 16 },
         Some(SysvFrame::Wide { args, budget, .. }) => return (aligned_reserve(args) + if budget.is_some() { 32 } else { 16 }) as u64,
         Some(SysvFrame::Stacked) => return (stack_reserve(lowered.parameters.len() - ARGUMENT_REGISTERS.len()) + 8) as u64,
         None => {}
@@ -758,9 +762,14 @@ pub struct SysvPrefix<'a> {
     pub results: &'a [bool],
     pub frame: SysvFrame,
     pub arrays: Vec<(u8, u64)>,
-    /// One width per private stack word, including full-width arguments.
+    /// One width per copied public stack word, including full-width ones.
     pub widths: Vec<u8>,
     pub bytes: Vec<u8>,
+}
+
+fn guard_head(prefix: &mut Vec<u8>) {
+    adjust_rsp(prefix, -8);
+    prefix.extend([0x48, 0x89, 0x6c, 0x24, 0]); // mov [rsp], rbp
 }
 
 // A hidden result pointer saves RDI and shifts the sixth word onto
@@ -770,8 +779,7 @@ fn private_frame(prefix: &mut Vec<u8>, args: usize, widths: &[u8], hidden: bool,
     let mut back = Vec::new();
     let mut first = if hidden { 24 } else { 8 };
     if budget.is_some() {
-        adjust_rsp(prefix, -8);
-        prefix.extend([0x48, 0x89, 0x6c, 0x24, 0]); // mov [rsp], rbp
+        guard_head(prefix);
         first += 8;
     }
     let reserve = aligned_reserve(args) + if hidden && budget.is_some() { 8 } else { 0 };
@@ -876,12 +884,37 @@ fn copy_arguments(bytes: &mut Vec<u8>, first: usize, widths: &[u8]) -> Option<()
     Some(())
 }
 
+// array_arg_code fills the private arguments from right to left. A pair
+// can straddle R9 and the stack. Use RAX only for words going to memory.
+fn array_arguments(prefix: &mut Vec<u8>, args: usize, arrays: &StackArrays, base: usize) {
+    let (offsets, _) = arrays.layout();
+    for (k, (&(_, count), offset)) in arrays.0.iter().zip(offsets).enumerate().rev() {
+        let addr = args + 2 * k;
+        for j in [addr + 1, addr] {
+            let dst = ARGUMENT_REGISTERS.get(j).copied().unwrap_or(0);
+            if j == addr {
+                let rex = 0x48 | (dst >> 3);
+                prefix.extend([rex, 0x89, 0xe0 | (dst & 7)]); // mov dst, rsp
+                prefix.extend([rex, 0x81, 0xc0 | (dst & 7)]);
+                prefix.extend(((base as u64 + offset) as u32).to_le_bytes());
+            } else {
+                mov_imm(prefix, dst, count);
+            }
+            if j >= ARGUMENT_REGISTERS.len() {
+                stack_mov(prefix, 0x89, 8 * (j - ARGUMENT_REGISTERS.len()));
+            }
+        }
+    }
+}
+
 pub fn sysv_prefix<'a>(lowered: &'a Lowered, arrays: &StackArrays, narrow: &'a [(usize, u8)]) -> Option<SysvPrefix<'a>> {
     if lowered.entry() != 0 { return None; }
     let frame = shim_frame(lowered, arrays, narrow)?;
     let n = ARGUMENT_REGISTERS.len();
     let (registers, stacked) = narrow.split_at(narrow.partition_point(|&(i, _)| i < n));
-    let mut widths = vec![8; lowered.parameters.len().saturating_sub(n)];
+    // Hidden scratch arguments are built here. Only copy the public words.
+    let public = lowered.parameters.len() - 2 * arrays.0.len();
+    let mut widths = vec![8; public.saturating_sub(n)];
     for &(i, width) in stacked {
         *widths.get_mut(i.checked_sub(n)?)? = width;
     }
@@ -902,6 +935,30 @@ pub fn sysv_prefix<'a>(lowered: &'a Lowered, arrays: &StackArrays, narrow: &'a [
         let mut back = private_frame(&mut prefix, lowered.parameters.len(), &widths, false, Some(budget))?;
         back.push(0xc3);
         call_past(&mut prefix, &back);
+    } else if let SysvFrame::ArrayStack { args, budget: Some(budget) } = frame {
+        let carve = arrays.carve() as i32;
+        adjust_rsp(&mut prefix, -(carve + 16));
+        guard_head(&mut prefix);
+        let slots = aligned_reserve(lowered.parameters.len());
+        let mut back = Vec::new();
+        if slots != 0 {
+            adjust_rsp(&mut prefix, -(slots as i32));
+            adjust_rsp(&mut back, slots as i32);
+        }
+        array_arguments(&mut prefix, args, arrays, slots + 16);
+        copy_arguments(&mut prefix, slots + carve as usize + 32, &widths)?;
+        floor(&mut prefix, budget);
+        back.extend([0x48, 0x8b, 0x6c, 0x24, 0]); // mov rbp, [rsp]
+        adjust_rsp(&mut back, carve + 24);
+        back.push(0xc3);
+        call_past(&mut prefix, &back);
+    } else if let SysvFrame::ArrayStack { args, budget: None } = frame {
+        let slots = aligned_reserve(lowered.parameters.len());
+        let reserve = slots + arrays.carve() as usize + 8;
+        adjust_rsp(&mut prefix, -(reserve as i32));
+        array_arguments(&mut prefix, args, arrays, slots);
+        copy_arguments(&mut prefix, reserve + 8, &widths)?;
+        call_and_release(&mut prefix, reserve as i32);
     } else if let SysvFrame::Arrays { args } = frame {
         let (offsets, carve) = arrays.layout();
         let reserve = (carve + 8) as i32;
@@ -965,9 +1022,8 @@ pub fn assembly(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], about: 
 /// parameters) out of its own frame: below its saved registers, above the
 /// entry's return address, so apart from the entry's stack and from the
 /// caller's. Each array is lent as its address and count, in the register
-/// or stack word the entry reads it from. Outside the proof, as the rest of
-/// the shim is: the certified code takes the arrays as it takes any lent
-/// buffer, and fills each before reading it.
+/// or stack word the entry reads it from. A checked prefix supplies those
+/// words directly. Other shapes use the assembly fallback below.
 pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], arrays: &StackArrays, about: &[String]) -> String {
     let mut out = String::new();
     for line in about { writeln!(out, "# {line}").unwrap(); }
@@ -1435,9 +1491,34 @@ mod tests {
         assert!(sysv_prefix(&multi, &StackArrays(vec![(2, 1), (8, 511)]), &[]).is_none());
         assert!(sysv_prefix(&multi, &StackArrays(vec![(8, u64::MAX), (8, 0)]), &[]).is_none());
         code.guarded = true;
+        assert_eq!(sysv_prefix(&code, &arrays, &[]).unwrap().frame, SysvFrame::ArrayStack { args: 4, budget: Some(4096) });
+        assert_eq!(shim_stack_with(&code, &arrays, &[]), 48);
+        code.budget = 7;
         assert!(sysv_prefix(&code, &arrays, &[]).is_none());
         code.guarded = false;
         code.parameters[4] = false;
+        assert!(sysv_prefix(&code, &arrays, &[]).is_none());
+    }
+
+    #[test]
+    fn private_array_arguments_can_cross_r9_and_fill_the_stack() {
+        let mut code = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![],
+            results: vec![false], budget: 4096, guarded: false, room: 64 };
+        let arrays = StackArrays(vec![(8, 512)]);
+        for args in 5..=MAX_WORDS - 2 {
+            code.parameters = vec![false; args];
+            code.parameters.extend([true, false]);
+            let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
+            assert_eq!(prefix.frame, SysvFrame::ArrayStack { args, budget: None });
+            assert_eq!(prefix.widths, vec![8; args.saturating_sub(6)]);
+            let reserve = 4096 + 8 + 16 * (args - 4).div_ceil(2);
+            assert_eq!(shim_stack_with(&code, &arrays, &[]), (reserve + 8) as u64);
+            assert_eq!(&prefix.bytes[3..7], &(-(reserve as i32)).to_le_bytes());
+            assert_eq!(&prefix.bytes[prefix.bytes.len() - 5..prefix.bytes.len() - 1], &(reserve as i32).to_le_bytes());
+            // The hidden length has no corresponding public argument.
+            assert!(sysv_prefix(&code, &arrays, &[(args + 1, 1)]).is_none());
+        }
+        code.parameters.insert(0, false);
         assert!(sysv_prefix(&code, &arrays, &[]).is_none());
     }
 

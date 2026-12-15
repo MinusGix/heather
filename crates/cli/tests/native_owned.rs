@@ -624,6 +624,100 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A public stack word, a split hidden pair and two entirely spilled
+// pairs. Feed deliberately dirty upper bits to the narrow inputs.
+#[test]
+fn owned_stack_arrays_share_the_private_argument_area() {
+    let dir = scratch("stack-arrays");
+    let mut link = Command::new("cc");
+    for (file, name, layout, room) in [
+        ("owned_pin_array_stack_tests", "stack_word", "[], [8], 7, [Scratch(8, 1)]", 64),
+        ("owned_scratch_tests", "split_pair", "[], [], 5, [Scratch(8, 2)]", 48),
+        ("owned_scratch_tests", "stacked_arrays", "[SysvNarrow(0, 1)], [1, 2, 4], 9, [Scratch(4, 33), Scratch(1, 2)]", 240),
+    ] {
+        let assembly = dir.join(format!("{name}.s"));
+        let file = format!("lib/_tests/lang/ownership/{file}.hthr");
+        let out = compiled_in(&file, name, &["--asm", assembly.to_str().unwrap()]);
+        let asm = std::fs::read_to_string(&assembly).unwrap();
+        assert!(asm.contains("stack-array System V entry bytes are certified") && asm.contains(&format!("the shim's {room} ")), "{asm}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains("SysvArrayStackEntry<M>(") && cert.contains(layout), "{name}");
+        if name == "stack_word" {
+            assert!(out.contains("source: public System V entry") && cert.contains("PinnedArrayStackEntry<M>("), "{out}");
+        }
+        link.arg(assembly);
+    }
+    let driver = dir.join("stack-arrays.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+uint64_t stack_word(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t split_pair(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t stacked_arrays(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+int main(void) {
+    uint64_t x = 0;
+    for (unsigned i = 0; i < 4096; ++i) {
+        uint64_t a = ~x, g = ~x + i, h = x >> 7;
+        if (stack_word(1, 2, 3, 4, 5, 6, x) != x + 21) return 1;
+        if (split_pair(1, 2, 3, 4, x) != x + 10) return 2;
+        uint64_t want = UINT64_C(23) + (uint8_t)a + (uint8_t)g + (uint16_t)h + (uint32_t)x;
+        if (stacked_arrays(a, 2, 3, 4, 5, 6, g, h, x) != want) return 3;
+        x = x * UINT64_C(6364136223846793005) + 1;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("stack-arrays");
+    let linked = link.args(["-std=c11", "-Wall", "-Wextra", "-Werror"]).arg(driver).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary).0, Some(0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Both guarded calls must restore the caller's frame pointer and run
+// the depth check below the private arguments and mutable array.
+#[test]
+fn owned_guarded_stack_arrays_from_c() {
+    let dir = scratch("guarded-arrays");
+    let file = "lib/_tests/lang/ownership/owned_scratch_tests.hthr";
+    let mut link = Command::new("cc");
+    for (name, layout, room) in [
+        ("guarded_array", "[], [], 1, [Scratch(8, 1)], 4096", 48),
+        ("guarded_stack_array", "[], [1], 7, [Scratch(1, 17)], 4096", 96),
+    ] {
+        let assembly = dir.join(format!("{name}.s"));
+        compiled_in(file, name, &["--stack", "4096", "--asm", assembly.to_str().unwrap()]);
+        let asm = std::fs::read_to_string(&assembly).unwrap();
+        assert!(asm.contains("guarded stack-array System V entry bytes are certified") && asm.contains(&format!("the shim's {room} ")), "{asm}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains("SysvGuardArrayEntry<M>(") && cert.contains(layout), "{name}");
+        link.arg(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+typedef uint64_t W;
+W guarded_array(W);
+W guarded_stack_array(W, W, W, W, W, W, W);
+int main(int argc, char **argv) {
+    if (argc > 1) return argv[1][0] == 'a' ? guarded_array(10000) : guarded_stack_array(1,2,3,4,5,10000,7);
+    for (W i = 0; i < 4096; ++i) {
+        W n = i % 15, x = ~i;
+        if (guarded_array(n) != 2*n) return 1;
+        if (guarded_stack_array(i,2,3,4,5,n,x) != i + 14 + n + (uint8_t)x) return 2;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = link.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]).arg(driver).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    for kind in ["array", "stack"] {
+        assert_eq!(Command::new(&binary).arg(kind).output().unwrap().status.code(), Some(139));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // A view returns its address in RSI and its length in RDI, both of
 // which the public caller sees through the hidden structure pointer.
 #[test]

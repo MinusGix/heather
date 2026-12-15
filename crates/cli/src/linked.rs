@@ -829,7 +829,8 @@ pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", 
     "owned_pin_entry"];
 pub const OWNED_SYSV_IMPORTS: &[&str] = &["x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
     "bytes_level_sysv_guard", "bytes_level_sysv_array", "bytes_level_sysv_array_frame", "bytes_level_sysv_view", "owned_sysv", "owned_pin_sysv", "owned_pin_framed", "owned_pin_guard", "owned_pin_array", "owned_pin_view",
-    "bytes_level_sysv_guard_wide", "owned_pin_guard_wide"];
+    "bytes_level_sysv_guard_wide", "owned_pin_guard_wide", "bytes_level_sysv_array_stack", "owned_pin_array_stack",
+    "bytes_level_sysv_guard_array", "owned_pin_guard_array"];
 pub const OWNED_REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
 
 /// The rows of `OWNED.tsv`: `<module>\t<function>`, the function an `owned

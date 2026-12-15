@@ -41,10 +41,18 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
             }
             SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), ("PinnedGuardEntry", "pinned_guard_entry"),
                 format!("[{ns}], [{widths}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
-            SysvFrame::Arrays { args } => {
+            SysvFrame::Arrays { args } | SysvFrame::ArrayStack { args, .. } => {
                 let scratch = prefix.arrays.iter().map(|(elem, n)| format!("Scratch({elem}, {n})")).collect::<Vec<_>>().join(", ");
-                (("SysvArraysEntry", "sysv_arrays_entry"), ("PinnedArraysEntry", "pinned_arrays_entry"),
-                    format!("[{ns}], {args}, [{scratch}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), "")
+                match prefix.frame {
+                    SysvFrame::ArrayStack { budget: Some(n), .. } =>
+                        (("SysvGuardArrayEntry", "sysv_guard_array_entry"), ("PinnedGuardArrayEntry", "pinned_guard_array_entry"),
+                            format!("[{ns}], [{widths}], {args}, [{scratch}], {n}, [{code}]"), "refl, refl, refl".into(), ""),
+                    SysvFrame::ArrayStack { budget: None, .. } =>
+                        (("SysvArrayStackEntry", "sysv_array_stack_entry"), ("PinnedArrayStackEntry", "pinned_array_stack_entry"),
+                            format!("[{ns}], [{widths}], {args}, [{scratch}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
+                    _ => (("SysvArraysEntry", "sysv_arrays_entry"), ("PinnedArraysEntry", "pinned_arrays_entry"),
+                        format!("[{ns}], {args}, [{scratch}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
+                }
             }
             SysvFrame::Stacked => (("SysvManyEntry", "sysv_many_entry"), ("PinnedManyEntry", "pinned_many_entry"),
                 format!("[{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
