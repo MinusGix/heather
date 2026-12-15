@@ -66,22 +66,178 @@ theorem List::put_window_mid<A>(xs: List<A>): (ys, zs, ys2: List<A>) → ys2.len
 fn ix64(j: Nat) → Ix { IWord(64, BitVec::ofNat(j)) }
 
 // Element `j`'s bytes, as the encoding lays them.
-fn elem_bytes(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size, j: Nat) → List<BitVec(8)> {
-    word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, el_sel(ix64(j)), d)))
+fn elem_bytes(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, j: Nat) → List<BitVec(8)> {
+    Dyn::encode_elem(tys, strs, el, Dyn::at(tys, strs, el_sel(ix64(j)), d))
 }
 
 theorem word_bytes_at_len(size, x: Nat, small: size <= 8): word_bytes_at(size, x).len() = size {
     (word_bytes(BitVec::ofNat(x))).len_take(size, small)
 }
 
-theorem encode_elems_len(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size: Nat, small: size <= 8, i, k: Nat): (Dyn::encode_elems(tys, strs, d, size, i, k)).len() = size * k {
+// A word's size is one to eight bytes.
+theorem Width::size_range(w: Width, s: Nat, sized: w.size() = Some(s)): (1 <= s) ∧ (s <= 8) {
+    (match w as λ v => v.size() = Some(s) → (1 <= s) ∧ (s <= 8) {
+        WNat => λ never => absurd(never),
+        WBits(n) => λ e => (match n.same(8) as λ b => (match b { True => Some(1), False => match n.same(16) { True => Some(2), False => match n.same(32) { True => Some(4),
+                False => match n.same(64) { True => Some(8), False => None } } } }) = Some(s) → (1 <= s) ∧ (s <= 8) {
+            True => λ e1 => { let q = Option::some_inj(1, s, e1); ⟨omega(q), omega(q)⟩ },
+            False => λ e1 => (match n.same(16) as λ b => (match b { True => Some(2), False => match n.same(32) { True => Some(4),
+                    False => match n.same(64) { True => Some(8), False => None } } }) = Some(s) → (1 <= s) ∧ (s <= 8) {
+                True => λ e2 => { let q = Option::some_inj(2, s, e2); ⟨omega(q), omega(q)⟩ },
+                False => λ e2 => (match n.same(32) as λ b => (match b { True => Some(4), False => match n.same(64) { True => Some(8), False => None } }) = Some(s) → (1 <= s) ∧ (s <= 8) {
+                    True => λ e3 => { let q = Option::some_inj(4, s, e3); ⟨omega(q), omega(q)⟩ },
+                    False => λ e3 => (match n.same(64) as λ b => (match b { True => Some(8), False => None }) = Some(s) → (1 <= s) ∧ (s <= 8) {
+                        True => λ e4 => { let q = Option::some_inj(8, s, e4); ⟨omega(q), omega(q)⟩ },
+                        False => λ never => absurd(never),
+                    })(e3),
+                })(e2),
+            })(e1),
+        })(e),
+    })(sized)
+}
+
+theorem Shape::size_range(c: Shape, s: Nat, sized: c.word_size() = Some(s)): (1 <= s) ∧ (s <= 8) {
+    (match c as λ v => v.word_size() = Some(s) → (1 <= s) ∧ (s <= 8) { SWord(w) => λ e => Width::size_range(w, s, e), SNamed(_) => λ never => absurd(never) })(sized)
+}
+
+theorem map_some_early<A, B>(o: Option<A>, f: A → B, b: B): o.map(f) = Some(b) → Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = b)) {
+    match o { None => λ h => absurd(h), Some(a) => λ h => Exists(a, ⟨refl, Option::some_inj(f(a), b, h)⟩) }
+}
+
+// A field list with a total size always encodes to that many bytes.
+theorem encode_fields_some_len(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<Shape>):
+    (j, sz: Nat) → fields_size(fs) = Some(sz) →
+    Exists<List<BitVec(8)>>(λ bs => (Dyn::encode_fields(tys, strs, d, fs, j) = Some(bs)) ∧ (bs.len() = sz)) {
+    match fs {
+        Nil => λ j sz e => Exists(Nil, ⟨refl, Option::some_inj(0, sz, e)⟩),
+        Cons(f0, rest) => λ j sz e => (match hw: f0.word_size() as λ o =>
+                (match o as λ _ => Option<Nat> { None => None, Some(s0) => fields_size(rest).map(λ x => s0 + x) }) = Some(sz) →
+                Exists<List<BitVec(8)>>(λ bs => ((match o as λ _ => Option<List<BitVec(8)>> { None => None,
+                    Some(s0) => Dyn::encode_fields(tys, strs, d, rest, j + 1).map(λ more => word_bytes_at(s0, Dyn::index(tys, Dyn::at(tys, strs, OnField(j), d))) ++ more) }) = Some(bs)) ∧ (bs.len() = sz)) {
+            None => λ never => absurd(never),
+            Some(s0) => λ e1 => {
+                let m = map_some_early(fields_size(rest), λ x => s0 + x, sz, e1);
+                let ih = encode_fields_some_len(tys, strs, d, rest, j + 1, m.witness, m.proof.left);
+                let wb = word_bytes_at(s0, Dyn::index(tys, Dyn::at(tys, strs, OnField(j), d)));
+                let rng = Shape::size_range(f0, s0, hw);
+                let l0: (wb.len() = s0) = word_bytes_at_len(s0, Dyn::index(tys, Dyn::at(tys, strs, OnField(j), d)), rng.right);
+                let la = wb.len_append(ih.witness);
+                let lb = ih.proof.right;
+                let ls = m.proof.right;
+                Exists(wb ++ ih.witness, ⟨cong_fn(λ (o2: Option<List<BitVec(8)>>) => o2.map(λ more => wb ++ more), ih.proof.left), omega(la, l0, lb, ls)⟩)
+            },
+        })(e),
+    }
+}
+
+theorem fields_size_cons_pos(f0: Shape, rest: List<Shape>, sz: Nat, h: fields_size(Cons(f0, rest)) = Some(sz)): 1 <= sz {
+    (match hw: f0.word_size() as λ o => (match o as λ _ => Option<Nat> { None => None, Some(s0) => fields_size(rest).map(λ x => s0 + x) }) = Some(sz) → 1 <= sz {
+        None => λ never => absurd(never),
+        Some(s0) => λ e1 => {
+            let m = map_some_early(fields_size(rest), λ x => s0 + x, sz, e1);
+            let rng = Shape::size_range(f0, s0, hw);
+            let ls = m.proof.right;
+            omega(rng, ls)
+        },
+    })(h)
+}
+
+theorem record_fields_layout(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, hr: Shape::record_fields(tys, strs, c) = Some(fs)):
+    Shape::layout(tys, strs, c) = LRecord(fs) {
+    (match c as λ c0 => Shape::record_fields(tys, strs, c0) = Some(fs) → Shape::layout(tys, strs, c0) = LRecord(fs) {
+        SWord(_) => λ never => absurd(never),
+        SNamed(k) => (match strs(k).kind as λ kd => (match kd as λ _ => Option<List<Shape>> {
+                    Record(fs0) => match fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) {
+                        True => Some(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => None },
+                    Opaque => None, Sequence(_) => None,
+                }) = Some(fs) → Kind::layout_of(tys, strs, k, kd) = LRecord(fs) {
+            Opaque => λ never => absurd(never),
+            Sequence(_) => λ never => absurd(never),
+            Record(fs0) => (match fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ bb =>
+                    (match bb as λ _ => Option<List<Shape>> { True => Some(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => None }) = Some(fs) →
+                    (match bb as λ _ => Layout { True => LRecord(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LRecord(fs) {
+                False => λ never => absurd(never),
+                True => λ e => cong_fn(λ (gs: List<Shape>) => LRecord(gs), Option::some_inj(fs0.map(λ (f: Field(tys, tys(k))) => f.shape), fs, e)),
+            }),
+        }),
+    })(hr)
+}
+
+// A record element's layout evidence when `Shape::elem_size` succeeds via a record.
+record ElemRec(tys: Nat → Type, strs: Strs(tys), el: Shape, size: Nat) {
+    fs: List<Shape>,
+    no_word: el.word_size() = None,
+    rec: Shape::record_fields(tys, strs, el) = Some(fs),
+    lay: Shape::layout(tys, strs, el) = LRecord(fs),
+    fsize: fields_size(fs) = Some(size),
+    pos: 1 <= size,
+}
+
+theorem elem_size_cases(tys: Nat → Type, strs: Strs(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size)):
+    (el.word_size() = Some(size)) ∨ ElemRec(tys, strs, el, size) {
+    (match hw: el.word_size() as λ o => (match o as λ _ => Option<Nat> {
+                Some(s) => Some(s),
+                None => match Shape::record_fields(tys, strs, el) { None => None, Some(fs) => match fs { Nil => None, Cons(_, _) => fields_size(fs) } },
+            }) = Some(size) → (el.word_size() = Some(size)) ∨ ElemRec(tys, strs, el, size) {
+        Some(s) => λ e => Inl(trans(hw, cong_fn(λ (n: Nat) => Some(n), Option::some_inj(s, size, e)))),
+        None => (match hr: Shape::record_fields(tys, strs, el) as λ o2 => (match o2 as λ _ => Option<Nat> {
+                    None => None, Some(fs) => match fs { Nil => None, Cons(_, _) => fields_size(fs) } }) = Some(size) →
+                (el.word_size() = Some(size)) ∨ ElemRec(tys, strs, el, size) {
+            None => λ never => absurd(never),
+            Some(fs) => λ e => (match fs as λ fs0 => Shape::record_fields(tys, strs, el) = Some(fs0) →
+                    (match fs0 as λ _ => Option<Nat> { Nil => None, Cons(_, _) => fields_size(fs0) }) = Some(size) →
+                    (el.word_size() = Some(size)) ∨ ElemRec(tys, strs, el, size) {
+                Nil => λ _ never => absurd(never),
+                Cons(f0, rest) => λ hr2 e2 => Inr(ElemRec(fs := Cons(f0, rest), no_word := hw, rec := hr2,
+                    lay := record_fields_layout(tys, strs, el, Cons(f0, rest), hr2), fsize := e2, pos := fields_size_cons_pos(f0, rest, size, e2))),
+            })(hr, e),
+        }),
+    })(es)
+}
+
+theorem elem_size_pos(tys: Nat → Type, strs: Strs(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size)): 1 <= size {
+    match elem_size_cases(tys, strs, el, size, es) {
+        Inl(hw) => (Shape::size_range(el, size, hw)).left,
+        Inr(er) => er.pos,
+    }
+}
+
+theorem encode_elem_len(tys: Nat → Type, strs: Strs(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size), x: Dyn(tys)):
+    (Dyn::encode_elem(tys, strs, el, x)).len() = size {
+    match elem_size_cases(tys, strs, el, size, es) {
+        Inl(hw) => {
+            let eq: (Dyn::encode_elem(tys, strs, el, x) = word_bytes_at(size, Dyn::index(tys, x))) =
+                j(sym(hw), λ o _ => (match o as λ _ => List<BitVec(8)> {
+                    Some(sz) => word_bytes_at(sz, Dyn::index(tys, x)),
+                    None => match Shape::record_fields(tys, strs, el) { Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil), None => Nil },
+                }) = word_bytes_at(size, Dyn::index(tys, x)), refl);
+            trans(cong_fn(λ (l: List<BitVec(8)>) => l.len(), eq), word_bytes_at_len(size, Dyn::index(tys, x), (Shape::size_range(el, size, hw)).right))
+        },
+        Inr(er) => {
+            let ef = encode_fields_some_len(tys, strs, x, er.fs, 0, size, er.fsize);
+            let eq1: (Dyn::encode_elem(tys, strs, el, x) = (Dyn::encode_fields(tys, strs, x, er.fs, 0)).unwrap_or(Nil)) =
+                j(sym(er.no_word), λ o _ => (match o as λ _ => List<BitVec(8)> {
+                    Some(sz) => word_bytes_at(sz, Dyn::index(tys, x)),
+                    None => match Shape::record_fields(tys, strs, el) { Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil), None => Nil },
+                }) = (Dyn::encode_fields(tys, strs, x, er.fs, 0)).unwrap_or(Nil),
+                j(sym(er.rec), λ o2 _ => (match o2 as λ _ => List<BitVec(8)> {
+                    Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil), None => Nil }) = (Dyn::encode_fields(tys, strs, x, er.fs, 0)).unwrap_or(Nil), refl));
+            let eq2: (Dyn::encode_elem(tys, strs, el, x) = ef.witness) =
+                trans(eq1, cong_fn(λ (o: Option<List<BitVec(8)>>) => o.unwrap_or(Nil), ef.proof.left));
+            trans(cong_fn(λ (l: List<BitVec(8)>) => l.len(), eq2), ef.proof.right)
+        },
+    }
+}
+
+theorem encode_elems_len(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size), i, k: Nat):
+    (Dyn::encode_elems(tys, strs, d, el, i, k)).len() = size * k {
     match k {
         Zero => refl,
         Succ(k1) => {
-            let a = (elem_bytes(tys, strs, d, size, i)).len_append(Dyn::encode_elems(tys, strs, d, size, i + 1, k1));
-            let b: ((elem_bytes(tys, strs, d, size, i)).len() = size) = word_bytes_at_len(size, Dyn::index(tys, Dyn::at(tys, strs, el_sel(ix64(i)), d)), small);
-            let c = encode_elems_len(tys, strs, d, size, small, i + 1, k1);
-            let r: ((elem_bytes(tys, strs, d, size, i) ++ Dyn::encode_elems(tys, strs, d, size, i + 1, k1)).len() = size * Succ(k1)) = omega(a, b, c);
+            let a = (elem_bytes(tys, strs, d, el, i)).len_append(Dyn::encode_elems(tys, strs, d, el, i + 1, k1));
+            let b: ((elem_bytes(tys, strs, d, el, i)).len() = size) = encode_elem_len(tys, strs, el, size, es, Dyn::at(tys, strs, el_sel(ix64(i)), d));
+            let c = encode_elems_len(tys, strs, d, el, size, es, i + 1, k1);
+            let r: ((elem_bytes(tys, strs, d, el, i) ++ Dyn::encode_elems(tys, strs, d, el, i + 1, k1)).len() = size * Succ(k1)) = omega(a, b, c);
             r
         },
     }
@@ -89,95 +245,95 @@ theorem encode_elems_len(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size: 
 
 // Two encodings read alike where their elements are alike, each from its
 // own start.
-theorem encode_elems_ext(tys: Nat → Type, strs: Strs(tys), d1, d2: Dyn(tys), size: Nat, i1, i2, k: Nat):
+theorem encode_elems_ext(tys: Nat → Type, strs: Strs(tys), d1, d2: Dyn(tys), el: Shape, i1, i2, k: Nat):
     ((t: Nat) → t < k → Dyn::at(tys, strs, el_sel(ix64(i1 + t)), d1) = Dyn::at(tys, strs, el_sel(ix64(i2 + t)), d2)) →
-    Dyn::encode_elems(tys, strs, d1, size, i1, k) = Dyn::encode_elems(tys, strs, d2, size, i2, k) {
+    Dyn::encode_elems(tys, strs, d1, el, i1, k) = Dyn::encode_elems(tys, strs, d2, el, i2, k) {
     match k {
         Zero => λ _ => refl,
         Succ(k1) => λ same => {
             let here: (Dyn::at(tys, strs, el_sel(ix64(i1)), d1) = Dyn::at(tys, strs, el_sel(ix64(i2)), d2)) = same(0, omega());
-            let rest = encode_elems_ext(tys, strs, d1, d2, size, i1 + 1, i2 + 1, k1, λ t lt => {
+            let rest = encode_elems_ext(tys, strs, d1, d2, el, i1 + 1, i2 + 1, k1, λ t lt => {
                 let e1: (i1 + 1 + t = i1 + (t + 1)) = omega();
                 let e2: (i2 + 1 + t = i2 + (t + 1)) = omega();
                 trans(cong_fn(λ (j: Nat) => Dyn::at(tys, strs, el_sel(ix64(j)), d1), e1),
                     trans(same(t + 1, omega(lt)), cong_fn(λ (j: Nat) => Dyn::at(tys, strs, el_sel(ix64(j)), d2), sym(e2))))
             });
-            trans(cong_fn(λ (x: Dyn(tys)) => word_bytes_at(size, Dyn::index(tys, x)) ++ Dyn::encode_elems(tys, strs, d1, size, i1 + 1, k1), here),
-                cong_fn(λ (l: List<BitVec(8)>) => elem_bytes(tys, strs, d2, size, i2) ++ l, rest))
+            trans(cong_fn(λ (x: Dyn(tys)) => Dyn::encode_elem(tys, strs, el, x) ++ Dyn::encode_elems(tys, strs, d1, el, i1 + 1, k1), here),
+                cong_fn(λ (l: List<BitVec(8)>) => elem_bytes(tys, strs, d2, el, i2) ++ l, rest))
         },
     }
 }
 
 // An encoding split: the first `a` elements, then the next `b`.
-theorem encode_elems_split(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size, b, i, a: Nat):
-    Dyn::encode_elems(tys, strs, d, size, i, b + a) = Dyn::encode_elems(tys, strs, d, size, i, a) ++ Dyn::encode_elems(tys, strs, d, size, i + a, b) {
+theorem encode_elems_split(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, b, i, a: Nat):
+    Dyn::encode_elems(tys, strs, d, el, i, b + a) = Dyn::encode_elems(tys, strs, d, el, i, a) ++ Dyn::encode_elems(tys, strs, d, el, i + a, b) {
     match a {
         Zero => refl,
         Succ(a1) => {
-            let ih = encode_elems_split(tys, strs, d, size, b, i + 1, a1);
+            let ih = encode_elems_split(tys, strs, d, el, b, i + 1, a1);
             let e: (i + 1 + a1 = i + Succ(a1)) = omega();
-            trans(cong_fn(λ (l: List<BitVec(8)>) => elem_bytes(tys, strs, d, size, i) ++ l, ih),
-                trans(sym((elem_bytes(tys, strs, d, size, i)).append_assoc(Dyn::encode_elems(tys, strs, d, size, i + 1, a1), Dyn::encode_elems(tys, strs, d, size, i + 1 + a1, b))),
-                    cong_fn(λ (j: Nat) => Dyn::encode_elems(tys, strs, d, size, i, Succ(a1)) ++ Dyn::encode_elems(tys, strs, d, size, j, b), e)))
+            trans(cong_fn(λ (l: List<BitVec(8)>) => elem_bytes(tys, strs, d, el, i) ++ l, ih),
+                trans(sym((elem_bytes(tys, strs, d, el, i)).append_assoc(Dyn::encode_elems(tys, strs, d, el, i + 1, a1), Dyn::encode_elems(tys, strs, d, el, i + 1 + a1, b))),
+                    cong_fn(λ (j: Nat) => Dyn::encode_elems(tys, strs, d, el, i, Succ(a1)) ++ Dyn::encode_elems(tys, strs, d, el, j, b), e)))
         },
     }
 }
 
 // An encoding in three: before `lo`, the `n` from it, after.
-theorem encode_elems_three(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size, lo, n, k: Nat, inside: lo + n <= k):
-    Dyn::encode_elems(tys, strs, d, size, 0, k) = Dyn::encode_elems(tys, strs, d, size, 0, lo) ++
-        (Dyn::encode_elems(tys, strs, d, size, lo, n) ++ Dyn::encode_elems(tys, strs, d, size, lo + n, k - (lo + n))) {
+theorem encode_elems_three(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, lo, n, k: Nat, inside: lo + n <= k):
+    Dyn::encode_elems(tys, strs, d, el, 0, k) = Dyn::encode_elems(tys, strs, d, el, 0, lo) ++
+        (Dyn::encode_elems(tys, strs, d, el, lo, n) ++ Dyn::encode_elems(tys, strs, d, el, lo + n, k - (lo + n))) {
     let e1: (k = (k - (lo + n)) + (n + lo)) = omega(inside);
-    let s1 = encode_elems_split(tys, strs, d, size, k - (lo + n), 0, n + lo);
-    let s2 = encode_elems_split(tys, strs, d, size, n, 0, lo);
+    let s1 = encode_elems_split(tys, strs, d, el, k - (lo + n), 0, n + lo);
+    let s2 = encode_elems_split(tys, strs, d, el, n, 0, lo);
     let z1: (0 + (n + lo) = lo + n) = omega();
     let z2: (0 + lo = lo) = omega();
-    let first = trans(cong_fn(λ (m: Nat) => Dyn::encode_elems(tys, strs, d, size, 0, m), e1),
-        trans(s1, cong_fn(λ (j: Nat) => Dyn::encode_elems(tys, strs, d, size, 0, n + lo) ++ Dyn::encode_elems(tys, strs, d, size, j, k - (lo + n)), z1)));
-    let second = trans(s2, cong_fn(λ (j: Nat) => Dyn::encode_elems(tys, strs, d, size, 0, lo) ++ Dyn::encode_elems(tys, strs, d, size, j, n), z2));
-    trans(first, trans(cong_fn(λ (l: List<BitVec(8)>) => l ++ Dyn::encode_elems(tys, strs, d, size, lo + n, k - (lo + n)), second),
-        (Dyn::encode_elems(tys, strs, d, size, 0, lo)).append_assoc(Dyn::encode_elems(tys, strs, d, size, lo, n), Dyn::encode_elems(tys, strs, d, size, lo + n, k - (lo + n)))))
+    let first = trans(cong_fn(λ (m: Nat) => Dyn::encode_elems(tys, strs, d, el, 0, m), e1),
+        trans(s1, cong_fn(λ (j: Nat) => Dyn::encode_elems(tys, strs, d, el, 0, n + lo) ++ Dyn::encode_elems(tys, strs, d, el, j, k - (lo + n)), z1)));
+    let second = trans(s2, cong_fn(λ (j: Nat) => Dyn::encode_elems(tys, strs, d, el, 0, lo) ++ Dyn::encode_elems(tys, strs, d, el, j, n), z2));
+    trans(first, trans(cong_fn(λ (l: List<BitVec(8)>) => l ++ Dyn::encode_elems(tys, strs, d, el, lo + n, k - (lo + n)), second),
+        (Dyn::encode_elems(tys, strs, d, el, 0, lo)).append_assoc(Dyn::encode_elems(tys, strs, d, el, lo, n), Dyn::encode_elems(tys, strs, d, el, lo + n, k - (lo + n)))))
 }
 
 // The `n` elements from `lo` are the encoding's window there.
-theorem encode_elems_window(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size, lo, n, k: Nat, small: size <= 8, inside: lo + n <= k):
-    (Dyn::encode_elems(tys, strs, d, size, 0, k)).window(size * lo, size * lo + size * n) = Dyn::encode_elems(tys, strs, d, size, lo, n) {
-    let la = encode_elems_len(tys, strs, d, size, small, 0, lo);
-    let lb = encode_elems_len(tys, strs, d, size, small, lo, n);
-    let parts = encode_elems_three(tys, strs, d, size, lo, n, k, inside);
-    let ends: (size * lo + size * n = (Dyn::encode_elems(tys, strs, d, size, 0, lo)).len() + (Dyn::encode_elems(tys, strs, d, size, lo, n)).len()) = omega(la, lb);
-    let start: (size * lo = (Dyn::encode_elems(tys, strs, d, size, 0, lo)).len()) = omega(la);
+theorem encode_elems_window(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size), lo, n, k: Nat, inside: lo + n <= k):
+    (Dyn::encode_elems(tys, strs, d, el, 0, k)).window(size * lo, size * lo + size * n) = Dyn::encode_elems(tys, strs, d, el, lo, n) {
+    let la = encode_elems_len(tys, strs, d, el, size, es, 0, lo);
+    let lb = encode_elems_len(tys, strs, d, el, size, es, lo, n);
+    let parts = encode_elems_three(tys, strs, d, el, lo, n, k, inside);
+    let ends: (size * lo + size * n = (Dyn::encode_elems(tys, strs, d, el, 0, lo)).len() + (Dyn::encode_elems(tys, strs, d, el, lo, n)).len()) = omega(la, lb);
+    let start: (size * lo = (Dyn::encode_elems(tys, strs, d, el, 0, lo)).len()) = omega(la);
     trans(cong_fn(λ (l: List<BitVec(8)>) => l.window(size * lo, size * lo + size * n), parts),
-        trans(cong_fn(λ (s: Nat) => (Dyn::encode_elems(tys, strs, d, size, 0, lo) ++ (Dyn::encode_elems(tys, strs, d, size, lo, n) ++
-                Dyn::encode_elems(tys, strs, d, size, lo + n, k - (lo + n)))).window(s, size * lo + size * n), start),
-        trans(cong_fn(λ (t: Nat) => (Dyn::encode_elems(tys, strs, d, size, 0, lo) ++ (Dyn::encode_elems(tys, strs, d, size, lo, n) ++
-                Dyn::encode_elems(tys, strs, d, size, lo + n, k - (lo + n)))).window((Dyn::encode_elems(tys, strs, d, size, 0, lo)).len(), t), ends),
-            List::window_mid(Dyn::encode_elems(tys, strs, d, size, 0, lo), Dyn::encode_elems(tys, strs, d, size, lo, n), Dyn::encode_elems(tys, strs, d, size, lo + n, k - (lo + n))))))
+        trans(cong_fn(λ (s: Nat) => (Dyn::encode_elems(tys, strs, d, el, 0, lo) ++ (Dyn::encode_elems(tys, strs, d, el, lo, n) ++
+                Dyn::encode_elems(tys, strs, d, el, lo + n, k - (lo + n)))).window(s, size * lo + size * n), start),
+        trans(cong_fn(λ (t: Nat) => (Dyn::encode_elems(tys, strs, d, el, 0, lo) ++ (Dyn::encode_elems(tys, strs, d, el, lo, n) ++
+                Dyn::encode_elems(tys, strs, d, el, lo + n, k - (lo + n)))).window((Dyn::encode_elems(tys, strs, d, el, 0, lo)).len(), t), ends),
+            List::window_mid(Dyn::encode_elems(tys, strs, d, el, 0, lo), Dyn::encode_elems(tys, strs, d, el, lo, n), Dyn::encode_elems(tys, strs, d, el, lo + n, k - (lo + n))))))
 }
 
 // Where two values' elements are alike outside the `n` from `lo`, the
 // second's encoding is the first's with those `n` put in.
-theorem encode_elems_put(tys: Nat → Type, strs: Strs(tys), d1, d2: Dyn(tys), size, lo, n, k: Nat, small: size <= 8, inside: lo + n <= k,
+theorem encode_elems_put(tys: Nat → Type, strs: Strs(tys), d1, d2: Dyn(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size), lo, n, k: Nat, inside: lo + n <= k,
     outside: (j: Nat) → j < k → (j < lo) ∨ (lo + n <= j) → Dyn::at(tys, strs, el_sel(ix64(j)), d2) = Dyn::at(tys, strs, el_sel(ix64(j)), d1)):
-    Dyn::encode_elems(tys, strs, d2, size, 0, k) = (Dyn::encode_elems(tys, strs, d1, size, 0, k)).put_window(size * lo, Dyn::encode_elems(tys, strs, d2, size, lo, n)) {
-    let before = encode_elems_ext(tys, strs, d2, d1, size, 0, 0, lo, λ t lt => {
+    Dyn::encode_elems(tys, strs, d2, el, 0, k) = (Dyn::encode_elems(tys, strs, d1, el, 0, k)).put_window(size * lo, Dyn::encode_elems(tys, strs, d2, el, lo, n)) {
+    let before = encode_elems_ext(tys, strs, d2, d1, el, 0, 0, lo, λ t lt => {
         let z: (0 + t = t) = omega();
         trans(cong_fn(λ (j: Nat) => Dyn::at(tys, strs, el_sel(ix64(j)), d2), z),
             trans(outside(t, omega(lt, inside), Inl(lt)), cong_fn(λ (j: Nat) => Dyn::at(tys, strs, el_sel(ix64(j)), d1), sym(z))))
     });
-    let after = encode_elems_ext(tys, strs, d2, d1, size, lo + n, lo + n, k - (lo + n), λ t lt => outside(lo + n + t, omega(lt, inside), Inr(omega())));
-    let p1 = encode_elems_three(tys, strs, d1, size, lo, n, k, inside);
-    let p2 = encode_elems_three(tys, strs, d2, size, lo, n, k, inside);
-    let la = encode_elems_len(tys, strs, d1, size, small, 0, lo);
-    let lb1 = encode_elems_len(tys, strs, d1, size, small, lo, n);
-    let lb2 = encode_elems_len(tys, strs, d2, size, small, lo, n);
-    let start: (size * lo = (Dyn::encode_elems(tys, strs, d1, size, 0, lo)).len()) = omega(la);
-    let a1 = Dyn::encode_elems(tys, strs, d1, size, 0, lo);
-    let b1 = Dyn::encode_elems(tys, strs, d1, size, lo, n);
-    let b2 = Dyn::encode_elems(tys, strs, d2, size, lo, n);
-    let c1 = Dyn::encode_elems(tys, strs, d1, size, lo + n, k - (lo + n));
+    let after = encode_elems_ext(tys, strs, d2, d1, el, lo + n, lo + n, k - (lo + n), λ t lt => outside(lo + n + t, omega(lt, inside), Inr(omega())));
+    let p1 = encode_elems_three(tys, strs, d1, el, lo, n, k, inside);
+    let p2 = encode_elems_three(tys, strs, d2, el, lo, n, k, inside);
+    let la = encode_elems_len(tys, strs, d1, el, size, es, 0, lo);
+    let lb1 = encode_elems_len(tys, strs, d1, el, size, es, lo, n);
+    let lb2 = encode_elems_len(tys, strs, d2, el, size, es, lo, n);
+    let start: (size * lo = (Dyn::encode_elems(tys, strs, d1, el, 0, lo)).len()) = omega(la);
+    let a1 = Dyn::encode_elems(tys, strs, d1, el, 0, lo);
+    let b1 = Dyn::encode_elems(tys, strs, d1, el, lo, n);
+    let b2 = Dyn::encode_elems(tys, strs, d2, el, lo, n);
+    let c1 = Dyn::encode_elems(tys, strs, d1, el, lo + n, k - (lo + n));
     let mid = List::put_window_mid(a1, b1, c1, b2, omega(lb1, lb2));
-    trans(p2, trans(cong_fn(λ (l: List<BitVec(8)>) => l ++ (b2 ++ Dyn::encode_elems(tys, strs, d2, size, lo + n, k - (lo + n))), before),
+    trans(p2, trans(cong_fn(λ (l: List<BitVec(8)>) => l ++ (b2 ++ Dyn::encode_elems(tys, strs, d2, el, lo + n, k - (lo + n))), before),
         trans(cong_fn(λ (l: List<BitVec(8)>) => a1 ++ (b2 ++ l), after),
             sym(trans(cong_fn(λ (l: List<BitVec(8)>) => l.put_window(size * lo, b2), p1),
                 trans(cong_fn(λ (s: Nat) => (a1 ++ (b1 ++ c1)).put_window(s, b2), start), mid))))))
@@ -321,32 +477,6 @@ theorem locate_append(tys: Nat → Type, strs: Strs(tys), xs: List<Sel>): (ys: L
 // ---------------------------------------------------------------------------
 // Words, sizes, layouts
 
-// A word's size is one to eight bytes.
-theorem Width::size_range(w: Width, s: Nat, sized: w.size() = Some(s)): (1 <= s) ∧ (s <= 8) {
-    (match w as λ v => v.size() = Some(s) → (1 <= s) ∧ (s <= 8) {
-        WNat => λ never => absurd(never),
-        WBits(n) => λ e => (match n.same(8) as λ b => (match b { True => Some(1), False => match n.same(16) { True => Some(2), False => match n.same(32) { True => Some(4),
-                False => match n.same(64) { True => Some(8), False => None } } } }) = Some(s) → (1 <= s) ∧ (s <= 8) {
-            True => λ e1 => { let q = Option::some_inj(1, s, e1); ⟨omega(q), omega(q)⟩ },
-            False => λ e1 => (match n.same(16) as λ b => (match b { True => Some(2), False => match n.same(32) { True => Some(4),
-                    False => match n.same(64) { True => Some(8), False => None } } }) = Some(s) → (1 <= s) ∧ (s <= 8) {
-                True => λ e2 => { let q = Option::some_inj(2, s, e2); ⟨omega(q), omega(q)⟩ },
-                False => λ e2 => (match n.same(32) as λ b => (match b { True => Some(4), False => match n.same(64) { True => Some(8), False => None } }) = Some(s) → (1 <= s) ∧ (s <= 8) {
-                    True => λ e3 => { let q = Option::some_inj(4, s, e3); ⟨omega(q), omega(q)⟩ },
-                    False => λ e3 => (match n.same(64) as λ b => (match b { True => Some(8), False => None }) = Some(s) → (1 <= s) ∧ (s <= 8) {
-                        True => λ e4 => { let q = Option::some_inj(8, s, e4); ⟨omega(q), omega(q)⟩ },
-                        False => λ never => absurd(never),
-                    })(e3),
-                })(e2),
-            })(e1),
-        })(e),
-    })(sized)
-}
-
-theorem Shape::size_range(c: Shape, s: Nat, sized: c.word_size() = Some(s)): (1 <= s) ∧ (s <= 8) {
-    (match c as λ v => v.word_size() = Some(s) → (1 <= s) ∧ (s <= 8) { SWord(w) => λ e => Width::size_range(w, s, e), SNamed(_) => λ never => absurd(never) })(sized)
-}
-
 // A code with a layout is no word.
 theorem Shape::laid_no_word(tys: Nat → Type, strs: Strs(tys), c: Shape, l: Layout, lay: Shape::layout(tys, strs, c) = l, some: (l = LNone) → False): c.word_size() = None {
     (match c as λ v => Shape::layout(tys, strs, v) = l → v.word_size() = None {
@@ -356,14 +486,14 @@ theorem Shape::laid_no_word(tys: Nat → Type, strs: Strs(tys), c: Shape, l: Lay
 }
 
 theorem encode_seq(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, size: Nat, wc: Option<Shape>, lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, wc)):
-    Dyn::encode(tys, strs, d) = Some(Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d))) {
-    j(sym(lay), λ l _ => (match l as λ _ => Option<List<BitVec(8)>> { LSeq(_, sz, _) => Some(Dyn::encode_elems(tys, strs, d, sz, 0, Dyn::len(tys, strs, d))),
-        LRecord(fs) => Dyn::encode_fields(tys, strs, d, fs, 0), LNone => None }) = Some(Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d))), refl)
+    Dyn::encode(tys, strs, d) = Some(Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d))) {
+    j(sym(lay), λ l _ => (match l as λ _ => Option<List<BitVec(8)>> { LSeq(el0, _, _) => Some(Dyn::encode_elems(tys, strs, d, el0, 0, Dyn::len(tys, strs, d))),
+        LRecord(fs) => Dyn::encode_fields(tys, strs, d, fs, 0), LNone => None }) = Some(Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d))), refl)
 }
 
 theorem encode_rec(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<Shape>, lay: Shape::layout(tys, strs, d.code) = LRecord(fs)):
     Dyn::encode(tys, strs, d) = Dyn::encode_fields(tys, strs, d, fs, 0) {
-    j(sym(lay), λ l _ => (match l as λ _ => Option<List<BitVec(8)>> { LSeq(_, sz, _) => Some(Dyn::encode_elems(tys, strs, d, sz, 0, Dyn::len(tys, strs, d))),
+    j(sym(lay), λ l _ => (match l as λ _ => Option<List<BitVec(8)>> { LSeq(el0, _, _) => Some(Dyn::encode_elems(tys, strs, d, el0, 0, Dyn::len(tys, strs, d))),
         LRecord(gs) => Dyn::encode_fields(tys, strs, d, gs, 0), LNone => None }) = Dyn::encode_fields(tys, strs, d, fs, 0), refl)
 }
 
@@ -398,21 +528,57 @@ theorem image_laid(tys: Nat → Type, strs: Strs(tys), x: Dyn(tys), l: Layout, l
         None => Dyn::encode(tys, strs, x) }) = Dyn::encode(tys, strs, x), refl)
 }
 
+// An element's encoding matches `Dyn::encode_elem` for a word element.
+theorem encode_elem_word(tys: Nat → Type, strs: Strs(tys), el: Shape, size: Nat, hw: el.word_size() = Some(size), x: Dyn(tys)):
+    Dyn::encode_elem(tys, strs, el, x) = word_bytes_at(size, Dyn::index(tys, x)) {
+    j(sym(hw), λ o _ => (match o as λ _ => List<BitVec(8)> {
+        Some(sz) => word_bytes_at(sz, Dyn::index(tys, x)),
+        None => match Shape::record_fields(tys, strs, el) { Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil), None => Nil },
+    }) = word_bytes_at(size, Dyn::index(tys, x)), refl)
+}
+
+// A record element's encoding is `Some(Dyn::encode_elem(...))`.
+theorem encode_elem_rec(tys: Nat → Type, strs: Strs(tys), el: Shape, size: Nat, er: ElemRec(tys, strs, el, size), x: Dyn(tys), xc: x.code = el):
+    Dyn::encode(tys, strs, x) = Some(Dyn::encode_elem(tys, strs, el, x)) {
+    let ef = encode_fields_some_len(tys, strs, x, er.fs, 0, size, er.fsize);
+    let xlay: (Shape::layout(tys, strs, x.code) = LRecord(er.fs)) = trans(cong_fn(λ (c: Shape) => Shape::layout(tys, strs, c), xc), er.lay);
+    let enc_x: (Dyn::encode(tys, strs, x) = Some(ef.witness)) = trans(encode_rec(tys, strs, x, er.fs, xlay), ef.proof.left);
+    let eq1: (Dyn::encode_elem(tys, strs, el, x) = (Dyn::encode_fields(tys, strs, x, er.fs, 0)).unwrap_or(Nil)) =
+        j(sym(er.no_word), λ o _ => (match o as λ _ => List<BitVec(8)> {
+            Some(sz) => word_bytes_at(sz, Dyn::index(tys, x)),
+            None => match Shape::record_fields(tys, strs, el) { Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil), None => Nil },
+        }) = (Dyn::encode_fields(tys, strs, x, er.fs, 0)).unwrap_or(Nil),
+        j(sym(er.rec), λ o2 _ => (match o2 as λ _ => List<BitVec(8)> {
+            Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil), None => Nil }) = (Dyn::encode_fields(tys, strs, x, er.fs, 0)).unwrap_or(Nil), refl));
+    let eq2: (Dyn::encode_elem(tys, strs, el, x) = ef.witness) =
+        trans(eq1, cong_fn(λ (o: Option<List<BitVec(8)>>) => o.unwrap_or(Nil), ef.proof.left));
+    trans(enc_x, cong_fn(λ (l: List<BitVec(8)>) => Some(l), sym(eq2)))
+}
+
 // An element located: inside, and its bytes the encoding's window at its
 // offset.
 theorem elem_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size: Nat, wc: Option<Shape>,
     lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, wc), i: Ix, fit: Dyn::fits(tys, strs, el_sel(i), d) = True, short: Dyn::len(tys, strs, d) < Nat::pow(2, 64)):
-    (i.toNat() + 1 <= Dyn::len(tys, strs, d)) ∧ ((Dyn::image(tys, strs, Dyn::at(tys, strs, el_sel(i), d)) = Some(word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, el_sel(i), d))))) ∧
-        ((Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d))).window(size * i.toNat(), size * i.toNat() + size * 1) =
-            word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, el_sel(i), d))) ++ Nil)) {
+    (i.toNat() + 1 <= Dyn::len(tys, strs, d)) ∧ ((Dyn::image(tys, strs, Dyn::at(tys, strs, el_sel(i), d)) = Some(Dyn::encode_elem(tys, strs, el, Dyn::at(tys, strs, el_sel(i), d)))) ∧
+        ((Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d))).window(size * i.toNat(), size * i.toNat() + size * 1) =
+            Dyn::encode_elem(tys, strs, el, Dyn::at(tys, strs, el_sel(i), d)) ++ Nil)) {
     let sl = laid.left(d.code, el, size, wc, lay).left;
     let below: (i.toNat() < Dyn::len(tys, strs, d)) = sl.elem_fits(d.val, i, fit);
-    let rng = Shape::size_range(el, size, sl.el_size);
-    let w = encode_elems_window(tys, strs, d, size, i.toNat(), 1, Dyn::len(tys, strs, d), omega(rng), omega(below));
+    let w = encode_elems_window(tys, strs, d, el, size, sl.el_size, i.toNat(), 1, Dyn::len(tys, strs, d), omega(below));
     let num = sl.elem_num(d.val, ix64(i.toNat()), i, ix64_num(i.toNat(), omega(below, short)));
-    let code: ((Dyn::at(tys, strs, el_sel(i), d)).code.word_size() = Some(size)) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), sl.el_size);
-    ⟨omega(below), ⟨image_word(tys, strs, Dyn::at(tys, strs, el_sel(i), d), size, code),
-        trans(w, cong_fn(λ (x: Dyn(tys)) => word_bytes_at(size, Dyn::index(tys, x)) ++ Nil, num))⟩⟩
+    let x = Dyn::at(tys, strs, el_sel(i), d);
+    let xc: (x.code = el) = sl.elem_code(d.val, i);
+    have img: (Dyn::image(tys, strs, x) = Some(Dyn::encode_elem(tys, strs, el, x))) = match elem_size_cases(tys, strs, el, size, sl.el_size) {
+        Inl(hw) => {
+            let code: (x.code.word_size() = Some(size)) = trans(cong_fn(λ (c: Shape) => c.word_size(), xc), hw);
+            trans(image_word(tys, strs, x, size, code), cong_fn(λ (l: List<BitVec(8)>) => Some(l), sym(encode_elem_word(tys, strs, el, size, hw, x))))
+        },
+        Inr(er) => {
+            let xlay: (Shape::layout(tys, strs, x.code) = LRecord(er.fs)) = trans(cong_fn(λ (c: Shape) => Shape::layout(tys, strs, c), xc), er.lay);
+            trans(image_laid(tys, strs, x, LRecord(er.fs), xlay, λ e => absurd(e)), encode_elem_rec(tys, strs, el, size, er, x, xc))
+        },
+    };
+    ⟨omega(below), ⟨img, trans(w, cong_fn(λ (y: Dyn(tys)) => Dyn::encode_elem(tys, strs, el, y) ++ Nil, num))⟩⟩
 }
 
 // A window located: inside, a sequence of the same element, and its bytes
@@ -422,25 +588,24 @@ theorem win_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs
     short: Dyn::len(tys, strs, d) < Nat::pow(2, 64)):
     (lo.toNat() + n.toNat() <= Dyn::len(tys, strs, d)) ∧ (Exists<Option<Shape>>(λ wc2 => Shape::layout(tys, strs, (Dyn::at(tys, strs, win_sel(lo, n), d)).code) = LSeq(el, size, wc2)) ∧
         (Dyn::encode(tys, strs, Dyn::at(tys, strs, win_sel(lo, n), d)) =
-            Some((Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d))).window(size * lo.toNat(), size * lo.toNat() + size * n.toNat())))) {
+            Some((Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d))).window(size * lo.toNat(), size * lo.toNat() + size * n.toNat())))) {
     let both = laid.left(d.code, el, size, Some(w), lay);
     let sl = both.left;
     let wl: WinLaid(tys, strs, d.code, el, size, w) = both.right;
     let x = Dyn::at(tys, strs, win_sel(lo, n), d);
     let inside: (lo.toNat() + n.toNat() <= Dyn::len(tys, strs, d)) = wl.win_fits(d.val, lo, n, fit);
-    let rng = Shape::size_range(el, size, sl.el_size);
     let wlay = wl.win_layout;
     let xlay: (Shape::layout(tys, strs, x.code) = LSeq(el, size, wlay.witness)) = trans(cong_fn(λ (c: Shape) => Shape::layout(tys, strs, c), wl.win_code(d.val, lo, n)), wlay.proof);
     let xlen: (Dyn::len(tys, strs, x) = n.toNat()) = wl.win_len(d.val, lo, n, fit);
-    let ext = encode_elems_ext(tys, strs, x, d, size, 0, lo.toNat(), n.toNat(), λ t lt => {
+    let ext = encode_elems_ext(tys, strs, x, d, el, 0, lo.toNat(), n.toNat(), λ t lt => {
         let a = ix64_num(0 + t, omega(lt, inside, short));
         let b = ix64_num(lo.toNat() + t, omega(lt, inside, short));
         wl.win_elem(d.val, lo, n, fit, ix64(0 + t), ix64(lo.toNat() + t), omega(a, lt), omega(a, b))
     });
-    let win = encode_elems_window(tys, strs, d, size, lo.toNat(), n.toNat(), Dyn::len(tys, strs, d), omega(rng), inside);
+    let win = encode_elems_window(tys, strs, d, el, size, sl.el_size, lo.toNat(), n.toNat(), Dyn::len(tys, strs, d), inside);
     ⟨inside, ⟨Exists(wlay.witness, xlay),
         trans(encode_seq(tys, strs, x, el, size, wlay.witness, xlay), cong_fn(λ (l: List<BitVec(8)>) => Some(l),
-            trans(cong_fn(λ (m: Nat) => Dyn::encode_elems(tys, strs, x, size, 0, m), xlen), trans(ext, sym(win)))))⟩⟩
+            trans(cong_fn(λ (m: Nat) => Dyn::encode_elems(tys, strs, x, el, 0, m), xlen), trans(ext, sym(win)))))⟩⟩
 }
 
 theorem map_some<A, B>(o: Option<A>, f: A → B, b: B): o.map(f) = Some(b) → Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = b)) {
@@ -544,7 +709,7 @@ theorem fields_image(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<S
 
 // An encoding is of a code with a layout, and is its image.
 theorem encode_laid(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), bs: List<BitVec(8)>, enc: Dyn::encode(tys, strs, d) = Some(bs)): (Shape::layout(tys, strs, d.code) = LNone) → False {
-    λ e => absurd(j(e, λ l _ => (match l as λ _ => Option<List<BitVec(8)>> { LSeq(_, sz, _) => Some(Dyn::encode_elems(tys, strs, d, sz, 0, Dyn::len(tys, strs, d))),
+    λ e => absurd(j(e, λ l _ => (match l as λ _ => Option<List<BitVec(8)>> { LSeq(el0, _, _) => Some(Dyn::encode_elems(tys, strs, d, el0, 0, Dyn::len(tys, strs, d))),
         LRecord(fs) => Dyn::encode_fields(tys, strs, d, fs, 0), LNone => None }) = Some(bs), enc))
 }
 
@@ -591,52 +756,74 @@ theorem word_located(tys: Nat → Type, strs: Strs(tys), x: Dyn(tys), size: Nat,
 }
 
 // A sequence's length is below its encoding's.
-theorem len_below(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size: Nat, rng: (1 <= size) ∧ (size <= 8), bs: List<BitVec(8)>,
-    is: Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)) = bs): Dyn::len(tys, strs, d) <= bs.len() {
-    let l = encode_elems_len(tys, strs, d, size, rng.right, 0, Dyn::len(tys, strs, d));
-    let m = Nat::mul_le_mono_r(Dyn::len(tys, strs, d), 1, size, rng.left);
+theorem len_below(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size), bs: List<BitVec(8)>,
+    is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs): Dyn::len(tys, strs, d) <= bs.len() {
+    let l = encode_elems_len(tys, strs, d, el, size, es, 0, Dyn::len(tys, strs, d));
+    let m = Nat::mul_le_mono_r(Dyn::len(tys, strs, d), 1, size, elem_size_pos(tys, strs, el, size, es));
     let one = Nat::mul_left_one(Dyn::len(tys, strs, d));
     let lb: (bs.len() = size * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (x: List<BitVec(8)>) => x.len(), sym(is)), l);
     omega(m, one, lb)
 }
 
-// Located through an element of a sequence.
+// Located through an element of a sequence (word or packed record).
 theorem elem_located(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size: Nat, wc: Option<Shape>,
-    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, wc), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)) = bs,
-    short: bs.len() < Nat::pow(2, 64), i: Ix, fit: Dyn::fits(tys, strs, el_sel(i), d) = True, rest: List<Sel>, off: Nat, p: Pair<Nat, Dyn(tys)>,
+    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, wc), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs,
+    short: bs.len() < Nat::pow(2, 64), i: Ix, fit: Dyn::fits(tys, strs, el_sel(i), d) = True, rest: List<Sel>,
+    fit_rest: Sel::fit(tys, strs, rest, Dyn::at(tys, strs, el_sel(i), d)) = True, ih: LocImage(tys, strs, rest), off: Nat, p: Pair<Nat, Dyn(tys)>,
     at: Sel::locate(tys, strs, Dyn::at(tys, strs, el_sel(i), d), rest, off + i.toNat() * size) = Some(p)): Located(tys, strs, bs, off, p) {
     let sl = laid.left(d.code, el, size, wc, lay).left;
-    let rng = Shape::size_range(el, size, sl.el_size);
-    let lb = len_below(tys, strs, d, size, rng, bs, is);
+    let lb = len_below(tys, strs, d, el, size, sl.el_size, bs, is);
     let ei = elem_image(tys, strs, laid, d, el, size, wc, lay, i, fit, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
     let x = Dyn::at(tys, strs, el_sel(i), d);
-    let code: (x.code.word_size() = Some(size)) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), sl.el_size);
-    let l = encode_elems_len(tys, strs, d, size, rng.right, 0, Dyn::len(tys, strs, d));
+    let l = encode_elems_len(tys, strs, d, el, size, sl.el_size, 0, Dyn::len(tys, strs, d));
     let lbs: (bs.len() = size * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
     let up = Nat::mul_le_mono_l(size, i.toNat() + 1, Dyn::len(tys, strs, d), ei.left);
-    let kc: (i.toNat() * size = size * i.toNat()) = Nat::mul_comm(i.toNat(), size);
+    let a = size * i.toNat();
+    let b = a + size;
+    let kc: (i.toNat() * size = a) = Nat::mul_comm(i.toNat(), size);
     let one: (size * 1 = size) = pi_mul_one(size);
-    let w0 = trans(cong_fn(λ (y: List<BitVec(8)>) => y.window(size * i.toNat(), size * i.toNat() + size * 1), sym(is)), ei.right.right);
-    let w1: (bs.window(i.toNat() * size, i.toNat() * size + size) = word_bytes_at(size, Dyn::index(tys, x))) =
-        trans(cong_fn(λ (m: Nat) => bs.window(m, m + size), kc), trans(cong_fn(λ (m: Nat) => bs.window(size * i.toNat(), size * i.toNat() + m), sym(one)),
-            trans(w0, (word_bytes_at(size, Dyn::index(tys, x))).append_nil())));
-    let sp: (size * (i.toNat() + 1) = size * i.toNat() + size) = refl;
-    word_located(tys, strs, x, size, code, rest, off, i.toNat() * size, p, at, bs, pi_elem_fit_1(size * (i.toNat() + 1), size * Dyn::len(tys, strs, d), i.toNat() * size, size * i.toNat(), size, bs.len(), up, kc, lbs, sp), w1)
+    let w0 = trans(cong_fn(λ (y: List<BitVec(8)>) => y.window(a, a + size * 1), sym(is)), ei.right.right);
+    let w_a: (bs.window(a, b) = Dyn::encode_elem(tys, strs, el, x)) =
+        trans(cong_fn(λ (m: Nat) => bs.window(a, a + m), sym(one)), trans(w0, (Dyn::encode_elem(tys, strs, el, x)).append_nil()));
+    let sp: (size * (i.toNat() + 1) = a + size) = refl;
+    match elem_size_cases(tys, strs, el, size, sl.el_size) {
+        Inl(hw) => {
+            let code: (x.code.word_size() = Some(size)) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), hw);
+            let w1: (bs.window(i.toNat() * size, i.toNat() * size + size) = word_bytes_at(size, Dyn::index(tys, x))) =
+                trans(cong_fn(λ (m: Nat) => bs.window(m, m + size), kc), trans(w_a, encode_elem_word(tys, strs, el, size, hw, x)));
+            word_located(tys, strs, x, size, code, rest, off, i.toNat() * size, p, at, bs, pi_elem_fit_1(size * (i.toNat() + 1), size * Dyn::len(tys, strs, d), i.toNat() * size, a, size, bs.len(), up, kc, lbs, sp), w1)
+        },
+        Inr(er) => {
+            let enc_x: (Dyn::encode(tys, strs, x) = Some(bs.window(a, b))) =
+                trans(encode_elem_rec(tys, strs, el, size, er, x, sl.elem_code(d.val, i)), cong_fn(λ (y: List<BitVec(8)>) => Some(y), sym(w_a)));
+            let wlen: ((bs.window(a, b)).len() = b - a) = bs.len_window(a, b, pi_le_add_r(a, size), pi_win_hi_le(a, size, size * (i.toNat() + 1), size * Dyn::len(tys, strs, d), bs.len(), up, sp, lbs));
+            let inner = ih(x, bs.window(a, b), enc_x, pi_win_len_lt((bs.window(a, b)).len(), a, size, size * (i.toNat() + 1), size * Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), wlen, short, up, sp, lbs), fit_rest, off + i.toNat() * size, p, at);
+            let r1 = inner.witness;
+            let ys = inner.proof.right.witness;
+            let parts = inner.proof.right.proof;
+            let ww = bs.window_window(a, b, r1, r1 + ys.len(), pi_win_sub_fits(r1, ys.len(), (bs.window(a, b)).len(), a, size, parts.right.left, wlen));
+            let c1: (r1 + a = a + r1) = pi_add_comm(r1, a);
+            let c2: (r1 + ys.len() + a = a + r1 + ys.len()) = pi_add_comm3(r1, ys.len(), a);
+            let win: (bs.window(a + r1, a + r1 + ys.len()) = ys) =
+                trans(cong_fn(λ (m: Nat) => bs.window(m, a + r1 + ys.len()), sym(c1)), trans(cong_fn(λ (m: Nat) => bs.window(r1 + a, m), sym(c2)), trans(sym(ww), parts.right.right)));
+            let fst: (p.fst = off + (a + r1)) = trans(inner.proof.left, trans(cong_fn(λ (m: Nat) => off + m + r1, kc), off.add_assoc(a, r1)));
+            Exists(a + r1, ⟨fst, Exists(ys, ⟨parts.left, ⟨pi_win_inner_le(r1, ys.len(), (bs.window(a, b)).len(), a, size, size * (i.toNat() + 1), size * Dyn::len(tys, strs, d), bs.len(), parts.right.left, wlen, up, sp, lbs), win⟩⟩)⟩)
+        },
+    }
 }
 
 // Located through a window of a sequence: the rest located in the window.
 theorem win_located(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size: Nat, w: Shape,
-    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, Some(w)), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)) = bs,
+    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, Some(w)), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs,
     short: bs.len() < Nat::pow(2, 64), lo, n: Ix, fit: Dyn::fits(tys, strs, win_sel(lo, n), d) = True, rest: List<Sel>,
     fit_rest: Sel::fit(tys, strs, rest, Dyn::at(tys, strs, win_sel(lo, n), d)) = True, ih: LocImage(tys, strs, rest), off: Nat, p: Pair<Nat, Dyn(tys)>,
     at: Sel::locate(tys, strs, Dyn::at(tys, strs, win_sel(lo, n), d), rest, off + lo.toNat() * size) = Some(p)): Located(tys, strs, bs, off, p) {
     let sl = laid.left(d.code, el, size, Some(w), lay).left;
-    let rng = Shape::size_range(el, size, sl.el_size);
-    let lb = len_below(tys, strs, d, size, rng, bs, is);
+    let lb = len_below(tys, strs, d, el, size, sl.el_size, bs, is);
     let wi = win_image(tys, strs, laid, d, el, size, w, lay, lo, n, fit, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
     let a = size * lo.toNat();
     let b = size * lo.toNat() + size * n.toNat();
-    let l = encode_elems_len(tys, strs, d, size, rng.right, 0, Dyn::len(tys, strs, d));
+    let l = encode_elems_len(tys, strs, d, el, size, sl.el_size, 0, Dyn::len(tys, strs, d));
     let lbs: (bs.len() = size * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
     let up = Nat::mul_le_mono_l(size, lo.toNat() + n.toNat(), Dyn::len(tys, strs, d), wi.left);
     let dist = Nat::mul_add_distr(size, lo.toNat(), n.toNat());
@@ -690,12 +877,13 @@ theorem locate_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, s
             (match Shape::layout(tys, strs, d.code) as λ l => Shape::layout(tys, strs, d.code) = l → Sel::step_at(l, s) = Some(k) → Located(tys, strs, bs, off, p) {
                 LNone => λ _ never => absurd(never),
                 LSeq(el, size, wc) => λ lay so => {
-                    let is: (Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)) = bs) =
-                        Option::some_inj(Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)), bs, trans(sym(encode_seq(tys, strs, d, el, size, wc, lay)), enc));
+                    let is: (Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs) =
+                        Option::some_inj(Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)), bs, trans(sym(encode_seq(tys, strs, d, el, size, wc, lay)), enc));
                     (match s as λ s0 => Sel::step_at(LSeq(el, size, wc), s0) = Some(k) → Dyn::fits(tys, strs, s0, d) = True → Sel::fit(tys, strs, rest, Dyn::at(tys, strs, s0, d)) = True →
                             Sel::locate(tys, strs, Dyn::at(tys, strs, s0, d), rest, off + k) = Some(p) → Located(tys, strs, bs, off, p) {
                         OnSeq(a) => match a {
-                            SeqOne(i) => λ so1 f1 _ at1 => elem_located(tys, strs, laid, d, el, size, wc, lay, bs, is, short, i, f1, rest, off, p,
+                            SeqOne(i) => λ so1 f1 fr at1 => elem_located(tys, strs, laid, d, el, size, wc, lay, bs, is, short, i, f1, rest, fr,
+                                locate_image(tys, strs, laid, rest), off, p,
                                 trans(cong_fn(λ (m: Nat) => Sel::locate(tys, strs, Dyn::at(tys, strs, el_sel(i), d), rest, off + m), Option::some_inj(i.toNat() * size, k, so1)), at1)),
                             SeqRun(lo, n) => λ so1 f1 fr at1 => {
                                 let at2 = trans(cong_fn(λ (m: Nat) => Sel::locate(tys, strs, Dyn::at(tys, strs, win_sel(lo, n), d), rest, off + m), Option::some_inj(lo.toNat() * size, k, so1)), at1);
@@ -786,62 +974,60 @@ theorem List::put_window_nested<A>(bs: List<A>, a, b, r: Nat, xs: List<A>, ab: a
     })
 }
 
-// A word put at an element: the encoding with the word's bytes at the
-// element's offset.
+// An element put at index `i`: the encoding with the element's bytes at its
+// offset (works for both word and packed record elements).
 theorem elem_put_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size: Nat, wc: Option<Shape>,
-    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, wc), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)) = bs,
+    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, wc), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs,
     short: bs.len() < Nat::pow(2, 64), i: Ix, fit: Dyn::fits(tys, strs, el_sel(i), d) = True, x: Dyn(tys), xc: x.code = el):
-    Dyn::encode(tys, strs, Dyn::over(tys, strs, el_sel(i), λ _ => x, d)) = Some(bs.put_window(size * i.toNat(), word_bytes_at(size, Dyn::index(tys, x)) ++ Nil)) {
+    Dyn::encode(tys, strs, Dyn::over(tys, strs, el_sel(i), λ _ => x, d)) = Some(bs.put_window(size * i.toNat(), Dyn::encode_elem(tys, strs, el, x) ++ Nil)) {
     let sl = laid.left(d.code, el, size, wc, lay).left;
-    let rng = Shape::size_range(el, size, sl.el_size);
-    let lb = len_below(tys, strs, d, size, rng, bs, is);
+    let lb = len_below(tys, strs, d, el, size, sl.el_size, bs, is);
     let below: (i.toNat() < Dyn::len(tys, strs, d)) = sl.elem_fits(d.val, i, fit);
     let d2 = Dyn::over(tys, strs, el_sel(i), λ _ => x, d);
     let len2: (Dyn::len(tys, strs, d2) = Dyn::len(tys, strs, d)) = sl.len_over(d.val, el_sel(i), λ _ => x);
-    let enc2 = trans(encode_seq(tys, strs, d2, el, size, wc, lay), cong_fn(λ (m: Nat) => Some(Dyn::encode_elems(tys, strs, d2, size, 0, m)), len2));
-    let put = encode_elems_put(tys, strs, d, d2, size, i.toNat(), 1, Dyn::len(tys, strs, d), omega(rng), omega(below), λ jj jl o => {
+    let enc2 = trans(encode_seq(tys, strs, d2, el, size, wc, lay), cong_fn(λ (m: Nat) => Some(Dyn::encode_elems(tys, strs, d2, el, 0, m)), len2));
+    let put = encode_elems_put(tys, strs, d, d2, el, size, sl.el_size, i.toNat(), 1, Dyn::len(tys, strs, d), omega(below), λ jj jl o => {
         let jn = ix64_num(jj, omega(jl, lb, short));
         sl.elem_other(d.val, ix64(jj), i, λ e => omega(e, jn, o), λ _ => x)
     });
     let here: (Dyn::at(tys, strs, el_sel(ix64(i.toNat())), d2) = x) =
         trans(sl.elem_num(d2.val, ix64(i.toNat()), i, ix64_num(i.toNat(), omega(below, lb, short))), sl.elem_put(d.val, i, fit, x, xc));
-    trans(enc2, cong_fn(λ (l: List<BitVec(8)>) => Some(l), trans(put, trans(cong_fn(λ (l: List<BitVec(8)>) => l.put_window(size * i.toNat(), Dyn::encode_elems(tys, strs, d2, size, i.toNat(), 1)), is),
-        cong_fn(λ (y: Dyn(tys)) => bs.put_window(size * i.toNat(), word_bytes_at(size, Dyn::index(tys, y)) ++ Nil), here)))))
+    trans(enc2, cong_fn(λ (l: List<BitVec(8)>) => Some(l), trans(put, trans(cong_fn(λ (l: List<BitVec(8)>) => l.put_window(size * i.toNat(), Dyn::encode_elems(tys, strs, d2, el, i.toNat(), 1)), is),
+        cong_fn(λ (y: Dyn(tys)) => bs.put_window(size * i.toNat(), Dyn::encode_elem(tys, strs, el, y) ++ Nil), here)))))
 }
 
 // A window put: the encoding with the window's bytes at its offset.
 theorem win_put_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size: Nat, w: Shape,
-    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, Some(w)), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d)) = bs,
+    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size, Some(w)), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs,
     short: bs.len() < Nat::pow(2, 64), lo, n: Ix, fit: Dyn::fits(tys, strs, win_sel(lo, n), d) = True, y: Dyn(tys), yc: y.code = w, ylen: Dyn::len(tys, strs, y) = n.toNat(),
     ys: List<BitVec(8)>, yenc: Dyn::encode(tys, strs, y) = Some(ys)):
     Dyn::encode(tys, strs, Dyn::over(tys, strs, win_sel(lo, n), λ _ => y, d)) = Some(bs.put_window(size * lo.toNat(), ys)) {
     let both = laid.left(d.code, el, size, Some(w), lay);
     let sl = both.left;
     let wl: WinLaid(tys, strs, d.code, el, size, w) = both.right;
-    let rng = Shape::size_range(el, size, sl.el_size);
-    let lb = len_below(tys, strs, d, size, rng, bs, is);
+    let lb = len_below(tys, strs, d, el, size, sl.el_size, bs, is);
     let inside: (lo.toNat() + n.toNat() <= Dyn::len(tys, strs, d)) = wl.win_fits(d.val, lo, n, fit);
     let d2 = Dyn::over(tys, strs, win_sel(lo, n), λ _ => y, d);
     let len2: (Dyn::len(tys, strs, d2) = Dyn::len(tys, strs, d)) = sl.len_over(d.val, win_sel(lo, n), λ _ => y);
-    let enc2 = trans(encode_seq(tys, strs, d2, el, size, Some(w), lay), cong_fn(λ (m: Nat) => Some(Dyn::encode_elems(tys, strs, d2, size, 0, m)), len2));
-    let put = encode_elems_put(tys, strs, d, d2, size, lo.toNat(), n.toNat(), Dyn::len(tys, strs, d), omega(rng), inside, λ jj jl o => {
+    let enc2 = trans(encode_seq(tys, strs, d2, el, size, Some(w), lay), cong_fn(λ (m: Nat) => Some(Dyn::encode_elems(tys, strs, d2, el, 0, m)), len2));
+    let put = encode_elems_put(tys, strs, d, d2, el, size, sl.el_size, lo.toNat(), n.toNat(), Dyn::len(tys, strs, d), inside, λ jj jl o => {
         let jn = ix64_num(jj, omega(jl, lb, short));
         wl.win_other(d.val, lo, n, ix64(jj), match o { Inl(a) => Inl(omega(a, jn)), Inr(b) => Inr(omega(b, jn)) }, λ _ => y)
     });
     let fit2: (Dyn::fits(tys, strs, win_sel(lo, n), d2) = True) = trans(sl.fits_len(d2.val, d.val, win_sel(lo, n), len2), fit);
     let at2: (Dyn::at(tys, strs, win_sel(lo, n), d2) = y) = wl.win_put(d.val, lo, n, fit, y, yc, ylen);
-    let ext = encode_elems_ext(tys, strs, d2, Dyn::at(tys, strs, win_sel(lo, n), d2), size, lo.toNat(), 0, n.toNat(), λ t lt => {
+    let ext = encode_elems_ext(tys, strs, d2, Dyn::at(tys, strs, win_sel(lo, n), d2), el, lo.toNat(), 0, n.toNat(), λ t lt => {
         let a = ix64_num(0 + t, omega(lt, inside, lb, short));
         let b = ix64_num(lo.toNat() + t, omega(lt, inside, lb, short));
         sym(wl.win_elem(d2.val, lo, n, fit2, ix64(0 + t), ix64(lo.toNat() + t), omega(a, lt), omega(a, b)))
     });
     let wlay = wl.win_layout;
     let ylay: (Shape::layout(tys, strs, y.code) = LSeq(el, size, wlay.witness)) = trans(cong_fn(λ (c: Shape) => Shape::layout(tys, strs, c), yc), wlay.proof);
-    let yis: (Dyn::encode_elems(tys, strs, y, size, 0, n.toNat()) = ys) = Option::some_inj(Dyn::encode_elems(tys, strs, y, size, 0, n.toNat()), ys,
-        trans(sym(trans(encode_seq(tys, strs, y, el, size, wlay.witness, ylay), cong_fn(λ (m: Nat) => Some(Dyn::encode_elems(tys, strs, y, size, 0, m)), ylen))), yenc));
-    let mid: (Dyn::encode_elems(tys, strs, d2, size, lo.toNat(), n.toNat()) = ys) =
-        trans(ext, trans(cong_fn(λ (z: Dyn(tys)) => Dyn::encode_elems(tys, strs, z, size, 0, n.toNat()), at2), yis));
-    trans(enc2, cong_fn(λ (l: List<BitVec(8)>) => Some(l), trans(put, trans(cong_fn(λ (l: List<BitVec(8)>) => l.put_window(size * lo.toNat(), Dyn::encode_elems(tys, strs, d2, size, lo.toNat(), n.toNat())), is),
+    let yis: (Dyn::encode_elems(tys, strs, y, el, 0, n.toNat()) = ys) = Option::some_inj(Dyn::encode_elems(tys, strs, y, el, 0, n.toNat()), ys,
+        trans(sym(trans(encode_seq(tys, strs, y, el, size, wlay.witness, ylay), cong_fn(λ (m: Nat) => Some(Dyn::encode_elems(tys, strs, y, el, 0, m)), ylen))), yenc));
+    let mid: (Dyn::encode_elems(tys, strs, d2, el, lo.toNat(), n.toNat()) = ys) =
+        trans(ext, trans(cong_fn(λ (z: Dyn(tys)) => Dyn::encode_elems(tys, strs, z, el, 0, n.toNat()), at2), yis));
+    trans(enc2, cong_fn(λ (l: List<BitVec(8)>) => Some(l), trans(put, trans(cong_fn(λ (l: List<BitVec(8)>) => l.put_window(size * lo.toNat(), Dyn::encode_elems(tys, strs, d2, el, lo.toNat(), n.toNat())), is),
         cong_fn(λ (l: List<BitVec(8)>) => bs.put_window(size * lo.toNat(), l), mid)))))
 }
 
@@ -952,9 +1138,63 @@ fn PutImage(tys: Nat → Type, strs: Strs(tys), ss: List<Sel>) → Type {
             (Dyn::encode(tys, strs, Sel::write_at(tys, strs, ss, λ _ => x, d)) = Some(bs.put_window(r, word_bytes_at(size, Dyn::index(tys, x)))))))
 }
 
+// A put through a record element: the rest's put inside the record, put back.
+theorem put_through_elem_rec(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size0: Nat, wc: Option<Shape>,
+    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size0, wc), er: ElemRec(tys, strs, el, size0), bs: List<BitVec(8)>,
+    is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs, short: bs.len() < Nat::pow(2, 64), i: Ix, f1: Dyn::fits(tys, strs, el_sel(i), d) = True,
+    rest: List<Sel>, fr: Sel::fit(tys, strs, rest, Dyn::at(tys, strs, el_sel(i), d)) = True, ih: PutImage(tys, strs, rest), off, k: Nat, kk: i.toNat() * size0 = k,
+    p: Pair<Nat, Dyn(tys)>, at1: Sel::locate(tys, strs, Dyn::at(tys, strs, el_sel(i), d), rest, off + k) = Some(p), size: Nat, sized: p.snd.code.word_size() = Some(size),
+    x: Dyn(tys), xc: x.code = p.snd.code):
+    Exists<Nat>(λ r => (p.fst = off + r) ∧ ((r + size <= bs.len()) ∧
+        (Dyn::encode(tys, strs, Sel::write_at(tys, strs, Cons(el_sel(i), rest), λ _ => x, d)) = Some(bs.put_window(r, word_bytes_at(size, Dyn::index(tys, x))))))) {
+    let sl = laid.left(d.code, el, size0, wc, lay).left;
+    let lb = len_below(tys, strs, d, el, size0, sl.el_size, bs, is);
+    let ei = elem_image(tys, strs, laid, d, el, size0, wc, lay, i, f1, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
+    let at = Dyn::at(tys, strs, el_sel(i), d);
+    let a = size0 * i.toNat();
+    let b = a + size0;
+    let l = encode_elems_len(tys, strs, d, el, size0, sl.el_size, 0, Dyn::len(tys, strs, d));
+    let lbs: (bs.len() = size0 * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
+    let up = Nat::mul_le_mono_l(size0, i.toNat() + 1, Dyn::len(tys, strs, d), ei.left);
+    let sp: (size0 * (i.toNat() + 1) = a + size0) = refl;
+    let one: (size0 * 1 = size0) = pi_mul_one(size0);
+    let w0 = trans(cong_fn(λ (y: List<BitVec(8)>) => y.window(a, a + size0 * 1), sym(is)), ei.right.right);
+    let w_a: (bs.window(a, b) = Dyn::encode_elem(tys, strs, el, at)) =
+        trans(cong_fn(λ (m: Nat) => bs.window(a, a + m), sym(one)), trans(w0, (Dyn::encode_elem(tys, strs, el, at)).append_nil()));
+    let enc_at: (Dyn::encode(tys, strs, at) = Some(bs.window(a, b))) =
+        trans(encode_elem_rec(tys, strs, el, size0, er, at, sl.elem_code(d.val, i)), cong_fn(λ (y: List<BitVec(8)>) => Some(y), sym(w_a)));
+    let wlen: ((bs.window(a, b)).len() = b - a) = bs.len_window(a, b, pi_le_add_r(a, size0), pi_win_hi_le(a, size0, size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), bs.len(), up, sp, lbs));
+    let inner = ih(at, bs.window(a, b), enc_at, pi_win_len_lt((bs.window(a, b)).len(), a, size0, size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), wlen, short, up, sp, lbs), fr, off + k, p, at1, size, sized, x, xc);
+    let r1 = inner.witness;
+    let y = Sel::write_at(tys, strs, rest, λ _ => x, at);
+    let ycode: (y.code = el) = (match rest as λ r0 => Sel::locate(tys, strs, at, r0, off + k) = Some(p) → (Sel::write_at(tys, strs, r0, λ _ => x, at)).code = el {
+        Nil => λ at2 => {
+            let pe = Option::some_inj(Pair(off + k, at), p, at2);
+            let none: (at.code.word_size() = None) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), er.no_word);
+            absurd(trans(sym(none), trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code.word_size(), pe), sized)))
+        },
+        Cons(_, _) => λ _ => sl.elem_code(d.val, i),
+    })(at1);
+    let ys_new = (bs.window(a, b)).put_window(r1, word_bytes_at(size, Dyn::index(tys, x)));
+    let yel: (Dyn::encode_elem(tys, strs, el, y) = ys_new) =
+        Option::some_inj(Dyn::encode_elem(tys, strs, el, y), ys_new, trans(sym(encode_elem_rec(tys, strs, el, size0, er, y, ycode)), inner.proof.right.right));
+    let ep = elem_put_image(tys, strs, laid, d, el, size0, wc, lay, bs, is, short, i, f1, y, ycode);
+    let ep2: (Dyn::encode(tys, strs, Dyn::over(tys, strs, el_sel(i), λ _ => y, d)) = Some(bs.put_window(a, ys_new))) =
+        trans(ep, cong_fn(λ (l2: List<BitVec(8)>) => Some(bs.put_window(a, l2)), trans((Dyn::encode_elem(tys, strs, el, y)).append_nil(), yel)));
+    let srng = Shape::size_range(p.snd.code, size, sized);
+    let wbl = word_bytes_at_len(size, Dyn::index(tys, x), srng.right);
+    let nested = List::put_window_nested(bs, a, b, r1, word_bytes_at(size, Dyn::index(tys, x)), pi_le_add_r(a, size0), pi_win_hi_le(a, size0, size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), bs.len(), up, sp, lbs), pi_win_nested_fits((word_bytes_at(size, Dyn::index(tys, x))).len(), size, r1, (bs.window(a, b)).len(), a, size0, wbl, inner.proof.right.left, wlen));
+    let kc: (k = a) = trans(sym(kk), Nat::mul_comm(i.toNat(), size0));
+    let wr: (Sel::write_at(tys, strs, Cons(el_sel(i), rest), λ _ => x, d) = Dyn::over(tys, strs, el_sel(i), λ _ => y, d)) =
+        over_at(tys, strs, el_sel(i), λ z => Sel::write_at(tys, strs, rest, λ _ => x, z), d);
+    Exists(a + r1, ⟨trans(inner.proof.left, trans(cong_fn(λ (m: Nat) => off + m + r1, kc), off.add_assoc(a, r1))),
+        ⟨pi_win_inner_le(r1, size, (bs.window(a, b)).len(), a, size0, size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), bs.len(), inner.proof.right.left, wlen, up, sp, lbs),
+         trans(cong_fn(λ (z: Dyn(tys)) => Dyn::encode(tys, strs, z), wr), trans(ep2, cong_fn(λ (l2: List<BitVec(8)>) => Some(l2), nested)))⟩⟩)
+}
+
 // A put through a window: the rest's put inside the window, put back.
 theorem put_through_window(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), d: Dyn(tys), el: Shape, size0: Nat, w: Shape,
-    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size0, Some(w)), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, size0, 0, Dyn::len(tys, strs, d)) = bs,
+    lay: Shape::layout(tys, strs, d.code) = LSeq(el, size0, Some(w)), bs: List<BitVec(8)>, is: Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs,
     short: bs.len() < Nat::pow(2, 64), lo, n: Ix, f1: Dyn::fits(tys, strs, win_sel(lo, n), d) = True, rest: List<Sel>,
     fr: Sel::fit(tys, strs, rest, Dyn::at(tys, strs, win_sel(lo, n), d)) = True, ih: PutImage(tys, strs, rest), off, k: Nat, kk: lo.toNat() * size0 = k,
     p: Pair<Nat, Dyn(tys)>, at1: Sel::locate(tys, strs, Dyn::at(tys, strs, win_sel(lo, n), d), rest, off + k) = Some(p), size: Nat, sized: p.snd.code.word_size() = Some(size),
@@ -964,13 +1204,12 @@ theorem put_through_window(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(
     let both = laid.left(d.code, el, size0, Some(w), lay);
     let sl = both.left;
     let wl: WinLaid(tys, strs, d.code, el, size0, w) = both.right;
-    let rng = Shape::size_range(el, size0, sl.el_size);
-    let lb = len_below(tys, strs, d, size0, rng, bs, is);
+    let lb = len_below(tys, strs, d, el, size0, sl.el_size, bs, is);
     let wi = win_image(tys, strs, laid, d, el, size0, w, lay, lo, n, f1, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
     let at = Dyn::at(tys, strs, win_sel(lo, n), d);
     let a = size0 * lo.toNat();
     let b = size0 * lo.toNat() + size0 * n.toNat();
-    let l = encode_elems_len(tys, strs, d, size0, rng.right, 0, Dyn::len(tys, strs, d));
+    let l = encode_elems_len(tys, strs, d, el, size0, sl.el_size, 0, Dyn::len(tys, strs, d));
     let lbs: (bs.len() = size0 * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
     let up = Nat::mul_le_mono_l(size0, lo.toNat() + n.toNat(), Dyn::len(tys, strs, d), wi.left);
     let dist = Nat::mul_add_distr(size0, lo.toNat(), n.toNat());
@@ -1057,43 +1296,48 @@ theorem put_image(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs
                 (Dyn::encode(tys, strs, Sel::write_at(tys, strs, Cons(s, rest), λ _ => x, d)) = Some(bs.put_window(r, word_bytes_at(size, Dyn::index(tys, x))))))) {
                 LNone => λ _ never => absurd(never),
                 LSeq(el, size0, wc) => λ lay so => {
-                    let is: (Dyn::encode_elems(tys, strs, d, size0, 0, Dyn::len(tys, strs, d)) = bs) =
-                        Option::some_inj(Dyn::encode_elems(tys, strs, d, size0, 0, Dyn::len(tys, strs, d)), bs, trans(sym(encode_seq(tys, strs, d, el, size0, wc, lay)), enc));
+                    let is: (Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)) = bs) =
+                        Option::some_inj(Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d)), bs, trans(sym(encode_seq(tys, strs, d, el, size0, wc, lay)), enc));
                     let sl = laid.left(d.code, el, size0, wc, lay).left;
-                    let rng = Shape::size_range(el, size0, sl.el_size);
-                    let lb = len_below(tys, strs, d, size0, rng, bs, is);
+                    let lb = len_below(tys, strs, d, el, size0, sl.el_size, bs, is);
                     (match s as λ s0 => Sel::step_at(LSeq(el, size0, wc), s0) = Some(k) → Dyn::fits(tys, strs, s0, d) = True → Sel::fit(tys, strs, rest, Dyn::at(tys, strs, s0, d)) = True →
                             Sel::locate(tys, strs, Dyn::at(tys, strs, s0, d), rest, off + k) = Some(p) →
                             Exists<Nat>(λ r => (p.fst = off + r) ∧ ((r + size <= bs.len()) ∧
                                 (Dyn::encode(tys, strs, Sel::write_at(tys, strs, Cons(s0, rest), λ _ => x, d)) = Some(bs.put_window(r, word_bytes_at(size, Dyn::index(tys, x))))))) {
                         OnSeq(a) => match a {
-                            SeqOne(i) => λ so1 f1 _ at1 => {
+                            SeqOne(i) => λ so1 f1 fr at1 => {
                                 let kk: (i.toNat() * size0 = k) = Option::some_inj(i.toNat() * size0, k, so1);
-                                let ex = Dyn::at(tys, strs, el_sel(i), d);
-                                let ecode: (ex.code.word_size() = Some(size0)) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), sl.el_size);
-                                (match rest as λ r0 => Sel::locate(tys, strs, ex, r0, off + k) = Some(p) →
-                                        Exists<Nat>(λ r => (p.fst = off + r) ∧ ((r + size <= bs.len()) ∧
-                                            (Dyn::encode(tys, strs, Sel::write_at(tys, strs, Cons(el_sel(i), r0), λ _ => x, d)) = Some(bs.put_window(r, word_bytes_at(size, Dyn::index(tys, x))))))) {
-                                    Cons(s2, r2) => λ at2 => false_elim(locate_past_word(tys, strs, ex, size0, ecode, s2, r2, off + k, p, at2)),
-                                    Nil => λ at2 => {
-                                        let pe: (Pair(off + k, ex) = p) = Option::some_inj(Pair(off + k, ex), p, at2);
-                                        let szs: (size0 = size) = Option::some_inj(size0, size, trans(sym(ecode), trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code.word_size(), pe), sized)));
-                                        let xel: (x.code = el) = trans(xc, trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code, sym(pe)), sl.elem_code(d.val, i)));
-                                        let ei = elem_image(tys, strs, laid, d, el, size0, wc, lay, i, f1, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
-                                        let pi = elem_put_image(tys, strs, laid, d, el, size0, wc, lay, bs, is, short, i, f1, x, xel);
-                                        let kc: (size0 * i.toNat() = k) = trans(Nat::mul_comm(size0, i.toNat()), kk);
-                                        let l = encode_elems_len(tys, strs, d, size0, rng.right, 0, Dyn::len(tys, strs, d));
-                                        let lbs: (bs.len() = size0 * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
-                                        let up = Nat::mul_le_mono_l(size0, i.toNat() + 1, Dyn::len(tys, strs, d), ei.left);
-                                        let sp: (size0 * (i.toNat() + 1) = size0 * i.toNat() + size0) = refl;
-                                        let stored: (Dyn::encode(tys, strs, Sel::write_at(tys, strs, [el_sel(i)], λ _ => x, d)) = Some(bs.put_window(k, word_bytes_at(size, Dyn::index(tys, x))))) =
-                                            trans(pi, cong_fn(λ (q: Pair<Nat, List<BitVec(8)>>) => Some(bs.put_window(q.fst, q.snd)),
-                                                trans(cong_fn(λ (m: Nat) => Pair(m, word_bytes_at(size0, Dyn::index(tys, x)) ++ Nil), kc),
-                                                    trans(cong_fn(λ (l2: List<BitVec(8)>) => Pair(k, l2), (word_bytes_at(size0, Dyn::index(tys, x))).append_nil()),
-                                                        cong_fn(λ (m: Nat) => Pair(k, word_bytes_at(m, Dyn::index(tys, x))), szs)))));
-                                        Exists(k, ⟨cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.fst, sym(pe)), ⟨pi_elem_fit_2(size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), size0 * i.toNat(), k, size0, size, bs.len(), up, sp, kc, lbs, szs), stored⟩⟩)
+                                match elem_size_cases(tys, strs, el, size0, sl.el_size) {
+                                    Inl(hw) => {
+                                        let ex = Dyn::at(tys, strs, el_sel(i), d);
+                                        let ecode: (ex.code.word_size() = Some(size0)) = trans(cong_fn(λ (c: Shape) => c.word_size(), sl.elem_code(d.val, i)), hw);
+                                        (match rest as λ r0 => Sel::locate(tys, strs, ex, r0, off + k) = Some(p) →
+                                                Exists<Nat>(λ r => (p.fst = off + r) ∧ ((r + size <= bs.len()) ∧
+                                                    (Dyn::encode(tys, strs, Sel::write_at(tys, strs, Cons(el_sel(i), r0), λ _ => x, d)) = Some(bs.put_window(r, word_bytes_at(size, Dyn::index(tys, x))))))) {
+                                            Cons(s2, r2) => λ at2 => false_elim(locate_past_word(tys, strs, ex, size0, ecode, s2, r2, off + k, p, at2)),
+                                            Nil => λ at2 => {
+                                                let pe: (Pair(off + k, ex) = p) = Option::some_inj(Pair(off + k, ex), p, at2);
+                                                let szs: (size0 = size) = Option::some_inj(size0, size, trans(sym(ecode), trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code.word_size(), pe), sized)));
+                                                let xel: (x.code = el) = trans(xc, trans(cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.snd.code, sym(pe)), sl.elem_code(d.val, i)));
+                                                let ei = elem_image(tys, strs, laid, d, el, size0, wc, lay, i, f1, pi_lt_of_le_lt(Dyn::len(tys, strs, d), bs.len(), Nat::pow(2, 64), lb, short));
+                                                let pi = elem_put_image(tys, strs, laid, d, el, size0, wc, lay, bs, is, short, i, f1, x, xel);
+                                                let kc: (size0 * i.toNat() = k) = trans(Nat::mul_comm(size0, i.toNat()), kk);
+                                                let l = encode_elems_len(tys, strs, d, el, size0, sl.el_size, 0, Dyn::len(tys, strs, d));
+                                                let lbs: (bs.len() = size0 * Dyn::len(tys, strs, d)) = trans(cong_fn(λ (y: List<BitVec(8)>) => y.len(), sym(is)), l);
+                                                let up = Nat::mul_le_mono_l(size0, i.toNat() + 1, Dyn::len(tys, strs, d), ei.left);
+                                                let sp: (size0 * (i.toNat() + 1) = size0 * i.toNat() + size0) = refl;
+                                                let stored: (Dyn::encode(tys, strs, Sel::write_at(tys, strs, [el_sel(i)], λ _ => x, d)) = Some(bs.put_window(k, word_bytes_at(size, Dyn::index(tys, x))))) =
+                                                    trans(pi, cong_fn(λ (q: Pair<Nat, List<BitVec(8)>>) => Some(bs.put_window(q.fst, q.snd)),
+                                                        trans(cong_fn(λ (m: Nat) => Pair(m, Dyn::encode_elem(tys, strs, el, x) ++ Nil), kc),
+                                                            trans(cong_fn(λ (l2: List<BitVec(8)>) => Pair(k, l2), trans((Dyn::encode_elem(tys, strs, el, x)).append_nil(), encode_elem_word(tys, strs, el, size0, hw, x))),
+                                                                cong_fn(λ (m: Nat) => Pair(k, word_bytes_at(m, Dyn::index(tys, x))), szs)))));
+                                                Exists(k, ⟨cong_fn(λ (q: Pair<Nat, Dyn(tys)>) => q.fst, sym(pe)), ⟨pi_elem_fit_2(size0 * (i.toNat() + 1), size0 * Dyn::len(tys, strs, d), size0 * i.toNat(), k, size0, size, bs.len(), up, sp, kc, lbs, szs), stored⟩⟩)
+                                            },
+                                        })(at1)
                                     },
-                                })(at1)
+                                    Inr(er) => put_through_elem_rec(tys, strs, laid, d, el, size0, wc, lay, er, bs, is, short, i, f1, rest, fr,
+                                        put_image(tys, strs, laid, rest), off, k, kk, p, at1, size, sized, x, xc),
+                                }
                             },
                             SeqRun(lo, n) => λ so1 f1 fr at1 => {
                                 let kk: (lo.toNat() * size0 = k) = Option::some_inj(lo.toNat() * size0, k, so1);

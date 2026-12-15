@@ -468,6 +468,9 @@ pub enum OwnedParam {
     /// (`&mut [uN]`/`&mut [iN]`): two words, its first element's address
     /// and its element count.
     Seq { elem: WordAbi, write: bool },
+    /// A sequence of tightly-packed word records (`&[{u8, u32, u32}]` or
+    /// `&mut [{u32, i64}]`): two words, the base byte pointer and element count.
+    SeqRecord { fields: Vec<WordAbi>, write: bool },
     /// A packed record of words (`&{u64, u32}` or `&mut {u64, i64}`):
     /// one address word pointing to the fields tightly packed in order.
     Record { fields: Vec<WordAbi>, write: bool },
@@ -575,6 +578,24 @@ fn record_naturally_aligned(fields: &[WordAbi]) -> bool {
     true
 }
 
+/// Whether `fields` can be placed in a `#[repr(C)]` slice element struct
+/// (`&[T]` / `&mut [T]`) whose Rust stride `size_of::<T>()` matches
+/// `placement`'s tightly-packed stride: requires both natural field alignment
+/// AND zero trailing padding (`total_bytes % max_align == 0`).
+fn slice_record_naturally_aligned(fields: &[WordAbi]) -> bool {
+    let mut offset = 0usize;
+    let mut max_align = 1usize;
+    for &f in fields {
+        let align = f.bytes() as usize;
+        if align == 0 || !offset.is_multiple_of(align) {
+            return false;
+        }
+        max_align = max_align.max(align);
+        offset += align;
+    }
+    offset > 0 && offset.is_multiple_of(max_align)
+}
+
 /// Rust's keywords a parameter may not be named by, even raw.
 const NOT_RAW: &[&str] = &["self", "Self", "super", "crate", "_"];
 /// Rust's keywords, written raw where a parameter is named by one.
@@ -610,6 +631,7 @@ impl OwnedSignature {
                 let fields: Option<Vec<WordAbi>> = inner.split(", ").filter(|f| !f.is_empty()).map(|f| word_bytes(f).map(WordAbi::Unsigned)).collect();
                 fields.filter(|fs| !fs.is_empty())
             };
+            let seq_rec = |ty: &str| ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')).and_then(&rec);
             let param = if let Some(bytes) = word_bytes(ty) {
                 OwnedParam::Word(WordAbi::Unsigned(bytes))
             } else if let Some(bytes) = ty.strip_prefix("&mut ").and_then(word_bytes) {
@@ -618,6 +640,10 @@ impl OwnedSignature {
                 OwnedParam::Seq { elem: WordAbi::Unsigned(elem), write: true }
             } else if let Some(elem) = ty.strip_prefix('&').and_then(seq) {
                 OwnedParam::Seq { elem: WordAbi::Unsigned(elem), write: false }
+            } else if let Some(fields) = ty.strip_prefix("&mut ").and_then(seq_rec) {
+                OwnedParam::SeqRecord { fields, write: true }
+            } else if let Some(fields) = ty.strip_prefix('&').and_then(seq_rec) {
+                OwnedParam::SeqRecord { fields, write: false }
             } else if let Some(fields) = ty.strip_prefix("&mut ").and_then(rec) {
                 OwnedParam::Record { fields, write: true }
             } else if let Some(fields) = ty.strip_prefix('&').and_then(rec) {
@@ -678,6 +704,22 @@ impl OwnedSignature {
                             return Err(format!("`{symbol}`: `# abi:` sequence `{abi_ty}` element width mismatch"));
                         }
                         *elem = parsed;
+                    }
+                    OwnedParam::SeqRecord { fields, write } => {
+                        let prefix = if *write { "&mut [{" } else { "&[{" };
+                        let inner = abi_ty.strip_prefix(prefix).and_then(|s| s.strip_suffix("}]"))
+                            .ok_or_else(|| format!("`{symbol}`: invalid `# abi:` record sequence `{abi_ty}`"))?;
+                        let fparts = split_top_level_commas(inner);
+                        if fparts.len() != fields.len() {
+                            return Err(format!("`{symbol}`: `# abi:` record sequence `{abi_ty}` field count mismatch"));
+                        }
+                        for (f, fty) in fields.iter_mut().zip(fparts) {
+                            let parsed = parse_word_abi(fty).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` record field `{fty}`"))?;
+                            if parsed.bytes() != f.bytes() {
+                                return Err(format!("`{symbol}`: `# abi:` record sequence `{abi_ty}` field width mismatch"));
+                            }
+                            *f = parsed;
+                        }
                     }
                     OwnedParam::Record { fields, write } => {
                         let prefix = if *write { "&mut {" } else { "&{" };
@@ -869,6 +911,30 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
                     lent.push(format!("`{name}`"));
                     if *write { written.push(format!("`{name}`")); }
                 }
+                OwnedParam::SeqRecord { fields, write } => {
+                    let struct_name = format!("{symbol}_{raw_name}_elem");
+                    let aligned = slice_record_naturally_aligned(fields);
+                    let repr_attr = if aligned { "#[repr(C)]" } else { "#[repr(C, packed)]" };
+                    let derive_attr = if aligned {
+                        "#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]"
+                    } else {
+                        "#[derive(Clone, Copy, Default)]"
+                    };
+                    record_defs.push_str(&format!("\n/// Packed record element of slice argument `{raw_name}` of `{symbol}` (`placement`'s tightly-packed `LSeq(LRecord)` layout).\n\
+                        #[allow(non_camel_case_types)]\n{repr_attr}\n{derive_attr}\npub struct {struct_name} {{\n"));
+                    for (fi, &f) in fields.iter().enumerate() {
+                        record_defs.push_str(&format!("    pub f{fi}: {},\n", f.seq_elem_ty()));
+                    }
+                    record_defs.push_str("}\n");
+                    let (pointer, borrow, parts) = if *write { ("*mut", "&mut ", "as_mut_ptr") } else { ("*const", "&", "as_ptr") };
+                    declared.push(format!("{name}: {pointer} u8"));
+                    declared.push(format!("{}_len: u64", name.trim_start_matches("r#")));
+                    taken.push(format!("{name}: {borrow}[{struct_name}]"));
+                    passed.push(format!("{name}.{parts}().cast::<u8>()"));
+                    passed.push(format!("{name}.len() as u64"));
+                    lent.push(format!("`{name}`"));
+                    if *write { written.push(format!("`{name}`")); }
+                }
                 OwnedParam::Record { fields, write } => {
                     let struct_name = format!("{symbol}_{raw_name}");
                     let aligned = record_naturally_aligned(fields);
@@ -1035,9 +1101,10 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
             for group in &signature.soa_groups {
                 let view_struct = format!("{symbol}_{}", group.name);
                 let members = &signature.params[group.start..group.start + group.fields.len()];
-                let has_lt = members.iter().any(|(_, p)| matches!(p, OwnedParam::Seq { .. }));
+                let has_lt = members.iter().any(|(_, p)| matches!(p, OwnedParam::Seq { .. } | OwnedParam::SeqRecord { .. }));
                 let all_debug = members.iter().all(|(_, p)| match p {
                     OwnedParam::Record { fields, .. } => record_naturally_aligned(fields),
+                    OwnedParam::SeqRecord { fields, .. } => slice_record_naturally_aligned(fields),
                     _ => true,
                 });
                 let lt = if has_lt { "<'a>" } else { "" };
@@ -1053,6 +1120,8 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
                         OwnedParam::Word(abi) | OwnedParam::WordMut(abi) => abi.param_ty(),
                         OwnedParam::Seq { elem, write: false } => format!("&'a [{}]", elem.seq_elem_ty()),
                         OwnedParam::Seq { elem, write: true } => format!("&'a mut [{}]", elem.seq_elem_ty()),
+                        OwnedParam::SeqRecord { write: false, .. } => format!("&'a [{symbol}_{raw_name}_elem]"),
+                        OwnedParam::SeqRecord { write: true, .. } => format!("&'a mut [{symbol}_{raw_name}_elem]"),
                         OwnedParam::Record { .. } => format!("{symbol}_{raw_name}"),
                     };
                     wrappers.push_str(&format!("    pub {fname}: {fty},\n"));
@@ -1063,10 +1132,10 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
             while i < signature.params.len() {
                 if let Some(group) = signature.soa_groups.iter().find(|g| g.start == i) {
                     let members = &signature.params[group.start..group.start + group.fields.len()];
-                    let has_lt = members.iter().any(|(_, p)| matches!(p, OwnedParam::Seq { .. }));
+                    let has_lt = members.iter().any(|(_, p)| matches!(p, OwnedParam::Seq { .. } | OwnedParam::SeqRecord { .. }));
                     let any_write = members.iter().any(|(_, p)| match p {
                         OwnedParam::WordMut(_) => true,
-                        OwnedParam::Seq { write, .. } | OwnedParam::Record { write, .. } => *write,
+                        OwnedParam::Seq { write, .. } | OwnedParam::SeqRecord { write, .. } | OwnedParam::Record { write, .. } => *write,
                         OwnedParam::Word(_) => false,
                     });
                     let gname = rust_name(&group.name);
@@ -1076,7 +1145,7 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
                     for (field, (_, param)) in group.fields.iter().zip(members.iter()) {
                         let fname = rust_name(field);
                         let expr = match param {
-                            OwnedParam::Word(_) | OwnedParam::Seq { .. } => format!("{gname}.{fname}"),
+                            OwnedParam::Word(_) | OwnedParam::Seq { .. } | OwnedParam::SeqRecord { .. } => format!("{gname}.{fname}"),
                             OwnedParam::WordMut(_) => format!("&mut {gname}.{fname}"),
                             OwnedParam::Record { write: false, .. } => format!("&{gname}.{fname}"),
                             OwnedParam::Record { write: true, .. } => format!("&mut {gname}.{fname}"),
@@ -1596,8 +1665,8 @@ mod tests {
     // answers, and optional `# abi:` overlays for `SInt` and niche `Option`.
     #[test]
     fn an_owned_signature_reads_back() {
-        use crate::owned_image::{Layout, Mode};
-        let params = [owned_param("parent", Layout::Seq(8), Mode::Write), owned_param("text", Layout::Seq(1), Mode::Read),
+        use crate::owned_image::{Layout, Mode, SeqElem};
+        let params = [owned_param("parent", Layout::Seq(SeqElem::Word(8)), Mode::Write), owned_param("text", Layout::Seq(SeqElem::Word(1)), Mode::Read),
             owned_param("n", Layout::Word(8), Mode::Read), owned_param("b", Layout::Word(1), Mode::Read)];
         for (results, words) in [
             (vec![], vec![]),
@@ -1654,7 +1723,7 @@ mod tests {
             "{}# abi: (&mut [i64], Option<u64, niche=0>) -> (i64, Option<u32, niche=4294967295>)\n",
             owned_stated(
                 "rich",
-                &[owned_param("xs", Layout::Seq(8), Mode::Write), owned_param("k", Layout::Word(8), Mode::Read)],
+                &[owned_param("xs", Layout::Seq(SeqElem::Word(8)), Mode::Write), owned_param("k", Layout::Word(8), Mode::Read)],
                 &[Layout::Word(8), Layout::Word(4)],
                 false,
             )
@@ -1674,10 +1743,29 @@ mod tests {
         assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], true), "uf").unwrap().guarded);
         assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], false), "u").unwrap_err().contains("states no signature"));
         assert!(OwnedSignature::read("# signature: uf() -> u64\n", "uf").unwrap_err().contains("states no stack"));
+        // Record slices (`&[{u8, u32, u32}]` and `# abi:` overlay `&mut [{u32, i64}]`).
+        let rseq_asm = format!(
+            "{}# abi: (&mut [{{u32, i64}}], &[{{u8, u32, u32}}]) -> i64\n",
+            owned_stated(
+                "mix_step",
+                &[
+                    owned_param("scores", Layout::Seq(SeqElem::Record(vec![4, 8])), Mode::Write),
+                    owned_param("toks", Layout::Seq(SeqElem::Record(vec![1, 4, 4])), Mode::Read),
+                ],
+                &[Layout::Word(8)],
+                false,
+            )
+        );
+        let read_rseq = OwnedSignature::read(&rseq_asm, "mix_step").unwrap();
+        assert_eq!(read_rseq.params, vec![
+            ("scores".into(), OwnedParam::SeqRecord { fields: vec![WordAbi::Unsigned(4), WordAbi::Signed(8)], write: true }),
+            ("toks".into(), OwnedParam::SeqRecord { fields: vec![WordAbi::Unsigned(1), WordAbi::Unsigned(4), WordAbi::Unsigned(4)], write: false }),
+        ]);
+        assert_eq!(read_rseq.results, vec![WordAbi::Signed(8)]);
         // What crates/linked does not take yet is refused by name.
         for (params, results, why) in [
-            (vec![owned_param("xs", Layout::Seq(8), Mode::Take)], vec![], "takes `xs: move [u64]`"),
-            (vec![owned_param("line", Layout::Seq(1), Mode::Read)], vec![Layout::Word(8), Layout::Seq(1)], "answers `u64, &[u8]`"),
+            (vec![owned_param("xs", Layout::Seq(SeqElem::Word(8)), Mode::Take)], vec![], "takes `xs: move [u64]`"),
+            (vec![owned_param("line", Layout::Seq(SeqElem::Word(1)), Mode::Read)], vec![Layout::Word(8), Layout::Seq(SeqElem::Word(1))], "answers `u64, &[u8]`"),
             (vec![], vec![Layout::Word(8); 10], "answers 10 words"),
             (vec![owned_param("self", Layout::Word(8), Mode::Read)], vec![], "`self` is no Rust parameter's name"),
         ] {
@@ -1688,7 +1776,7 @@ mod tests {
 
     #[test]
     fn owned_rs_wraps_records_sret_and_typed_abi() {
-        use crate::owned_image::{Layout, Mode};
+        use crate::owned_image::{Layout, Mode, SeqElem};
         let assembly = |symbol: &str| Ok(match symbol {
             "ring_step" => owned_stated(
                 "ring_step",
@@ -1704,7 +1792,7 @@ mod tests {
                 owned_stated(
                     "signed_find",
                     &[
-                        owned_param("xs", Layout::Seq(8), Mode::Read),
+                        owned_param("xs", Layout::Seq(SeqElem::Word(8)), Mode::Read),
                         owned_param("target", Layout::Word(8), Mode::Read),
                         owned_param("hint", Layout::Word(8), Mode::Read),
                     ],
@@ -1743,8 +1831,47 @@ mod tests {
     }
 
     #[test]
+    fn owned_rs_wraps_record_slices_packed_and_aligned() {
+        use crate::owned_image::{Layout, Mode, SeqElem};
+        let assembly = |symbol: &str| Ok(match symbol {
+            "scan_mix" => format!(
+                "{}# abi: (&[{{u8, u32, u32}}], &mut [{{u32, i64}}]) -> i64\n",
+                owned_stated(
+                    "scan_mix",
+                    &[
+                        owned_param("toks", Layout::Seq(SeqElem::Record(vec![1, 4, 4])), Mode::Read),
+                        owned_param("scores", Layout::Seq(SeqElem::Record(vec![4, 8])), Mode::Write),
+                    ],
+                    &[Layout::Word(8)],
+                    false,
+                )
+            ),
+            "scan_align" => owned_stated(
+                "scan_align",
+                &[
+                    // 1 + 1 + 2 + 4 = 8 bytes, naturally aligned & zero trailing padding -> #[repr(C)].
+                    owned_param("good", Layout::Seq(SeqElem::Record(vec![1, 1, 2, 4])), Mode::Read),
+                    // 8 + 4 = 12 bytes, trailing padding in #[repr(C)] (size 16 != 12) -> #[repr(C, packed)].
+                    owned_param("tail", Layout::Seq(SeqElem::Record(vec![8, 4])), Mode::Write),
+                ],
+                &[Layout::Word(8)],
+                false,
+            ),
+            other => return Err(format!("{other}.s was read")),
+        });
+        let text = owned_rs("m.hthr\tscan_mix\nm.hthr\tscan_align\n", "", &assembly).unwrap();
+        assert!(text.contains("#[repr(C, packed)]\n#[derive(Clone, Copy, Default)]\npub struct scan_mix_toks_elem {\n    pub f0: u8,\n    pub f1: u32,\n    pub f2: u32,\n}"), "{text}");
+        assert!(text.contains("#[repr(C, packed)]\n#[derive(Clone, Copy, Default)]\npub struct scan_mix_scores_elem {\n    pub f0: u32,\n    pub f1: i64,\n}"), "{text}");
+        assert!(text.contains("pub unsafe fn scan_mix(toks: *const u8, toks_len: u64, scores: *mut u8, scores_len: u64) -> u64;"), "{text}");
+        assert!(text.contains("pub fn scan_mix(toks: &[scan_mix_toks_elem], scores: &mut [scan_mix_scores_elem]) -> i64 {"), "{text}");
+        assert!(text.contains("toks.as_ptr().cast::<u8>(), toks.len() as u64, scores.as_mut_ptr().cast::<u8>(), scores.len() as u64"), "{text}");
+        assert!(text.contains("#[repr(C)]\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]\npub struct scan_align_good_elem {"), "{text}");
+        assert!(text.contains("#[repr(C, packed)]\n#[derive(Clone, Copy, Default)]\npub struct scan_align_tail_elem {"), "{text}");
+    }
+
+    #[test]
     fn owned_rs_wraps_flattened_soa_records_and_mut_words() {
-        use crate::owned_image::{Layout, Mode};
+        use crate::owned_image::{Layout, Mode, SeqElem};
         let assembly = |symbol: &str| Ok(match symbol {
             "ring_buf_push_i64" => format!(
                 "{}# abi: (&mut u64, &mut u64, &mut u64, &mut [i64], i64)\n",
@@ -1754,7 +1881,7 @@ mod tests {
                         owned_param("rb_head", Layout::Word(8), Mode::Write),
                         owned_param("rb_len", Layout::Word(8), Mode::Write),
                         owned_param("rb_cap", Layout::Word(8), Mode::Write),
-                        owned_param("rb_buf", Layout::Seq(8), Mode::Write),
+                        owned_param("rb_buf", Layout::Seq(SeqElem::Word(8)), Mode::Write),
                         owned_param("v", Layout::Word(8), Mode::Read),
                     ],
                     &[],
@@ -1769,7 +1896,7 @@ mod tests {
                         owned_param("rb_head", Layout::Word(8), Mode::Write),
                         owned_param("rb_len", Layout::Word(8), Mode::Write),
                         owned_param("rb_cap", Layout::Word(8), Mode::Write),
-                        owned_param("rb_buf", Layout::Seq(8), Mode::Write),
+                        owned_param("rb_buf", Layout::Seq(SeqElem::Word(8)), Mode::Write),
                     ],
                     &[Layout::Word(8)],
                     false,
@@ -1808,7 +1935,7 @@ mod tests {
 
     #[test]
     fn owned_rs_emits_zero_cost_soa_view_structs_and_wrappers() {
-        use crate::owned_image::{Layout, Mode};
+        use crate::owned_image::{Layout, Mode, SeqElem};
         let assembly = |symbol: &str| Ok(match symbol {
             "ring_buf_push_i64" => format!(
                 "{}# abi: (&mut u64, &mut u64, &mut u64, &mut [i64], i64) -> u64\n# soa: rb(head, len, cap, buf)\n",
@@ -1818,7 +1945,7 @@ mod tests {
                         owned_param("rb_head", Layout::Word(8), Mode::Write),
                         owned_param("rb_len", Layout::Word(8), Mode::Write),
                         owned_param("rb_cap", Layout::Word(8), Mode::Write),
-                        owned_param("rb_buf", Layout::Seq(8), Mode::Write),
+                        owned_param("rb_buf", Layout::Seq(SeqElem::Word(8)), Mode::Write),
                         owned_param("val", Layout::Word(8), Mode::Read),
                     ],
                     &[Layout::Word(8)],
@@ -1833,7 +1960,7 @@ mod tests {
                         owned_param("rb_head", Layout::Word(8), Mode::Read),
                         owned_param("rb_len", Layout::Word(8), Mode::Read),
                         owned_param("rb_cap", Layout::Word(8), Mode::Read),
-                        owned_param("rb_buf", Layout::Seq(8), Mode::Read),
+                        owned_param("rb_buf", Layout::Seq(SeqElem::Word(8)), Mode::Read),
                         owned_param("idx", Layout::Word(8), Mode::Read),
                         owned_param("fallback", Layout::Word(8), Mode::Read),
                     ],
@@ -1863,11 +1990,11 @@ mod tests {
     // program, and a symbol either table already has, are refused.
     #[test]
     fn an_owned_export_is_wrapped_over_slices() {
-        use crate::owned_image::{Layout, Mode};
+        use crate::owned_image::{Layout, Mode, SeqElem};
         let assembly = |symbol: &str| Ok(match symbol {
-            "uf_union" => owned_stated("uf_union", &[owned_param("parent", Layout::Seq(8), Mode::Write), owned_param("n", Layout::Word(8), Mode::Read),
+            "uf_union" => owned_stated("uf_union", &[owned_param("parent", Layout::Seq(SeqElem::Word(8)), Mode::Write), owned_param("n", Layout::Word(8), Mode::Read),
                 owned_param("type", Layout::Word(4), Mode::Read)], &[Layout::Word(8)], false),
-            "scan" => owned_stated_at("scan", &[owned_param("text", Layout::Seq(1), Mode::Read), owned_param("i", Layout::Word(8), Mode::Read)],
+            "scan" => owned_stated_at("scan", &[owned_param("text", Layout::Seq(SeqElem::Word(1)), Mode::Read), owned_param("i", Layout::Word(8), Mode::Read)],
                 &[Layout::Word(8), Layout::Word(4)], false, false),
             "spin" => owned_stated("spin", &[], &[], true),
             other => return Err(format!("{other}.s was read")),

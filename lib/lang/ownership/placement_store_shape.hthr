@@ -65,6 +65,30 @@ theorem good_seq(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat, wc
     })(e)
 }
 
+theorem good_rec(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, e: Shape::layout(tys, strs, c) = LRecord(fs)): Good(tys, strs, c) {
+    (match c as λ c0 => Shape::layout(tys, strs, c0) = LRecord(fs) → Good(tys, strs, c0) {
+        SWord(_) => λ e2 => absurd(e2),
+        SNamed(_) => λ e2 n => absurd(trans(sym(e2), n)),
+    })(e)
+}
+
+theorem len_rec(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, e: Shape::layout(tys, strs, c) = LRecord(fs), y: El(tys, c)):
+    Dyn::len(tys, strs, Dyn(c, y)) = 0
+{
+    (match c as λ c0 => (y0: El(tys, c0)) → Shape::layout(tys, strs, c0) = LRecord(fs) → Dyn::len(tys, strs, Dyn(c0, y0)) = 0 {
+        SWord(_) => λ _ e2 => absurd(e2),
+        SNamed(k) => λ y0 => (match strs(k).kind as λ kd => Kind::layout_of(tys, strs, k, kd) = LRecord(fs) → Kind::len(tys, kd, y0) = 0 {
+            Opaque => λ e2 => absurd(e2),
+            Record(_) => λ _ => refl,
+            Sequence(q) => match Shape::elem_size(tys, strs, q.elem) as λ o =>
+                    (match o { Some(s) => LSeq(q.elem, s, Seq::win_code(tys, k, q.win)), None => LNone }) = LRecord(fs) → Kind::len(tys, Sequence(q), y0) = 0 {
+                None => λ e2 => absurd(e2),
+                Some(_) => λ e2 => absurd(e2),
+            },
+        }),
+    })(y, e)
+}
+
 theorem good_eq(tys: Nat → Type, strs: Strs(tys), c1, c2: Shape, e: c1 = c2, g: Good(tys, strs, c2)): Good(tys, strs, c1) { j(sym(e), λ c _ => Good(tys, strs, c), g) }
 
 theorem word_of_size(c: Shape, s: Nat, e: c.word_size() = Some(s)): code_word(c) = True {
@@ -133,12 +157,12 @@ theorem rec_fields_word(tys: Nat → Type, k: Nat, fs0: List<Field(tys, tys(k))>
     }
 }
 
-theorem kind_rec_word(tys: Nat → Type, k: Nat, kd: Kind(tys, El(tys, SNamed(k))), fs: List<Shape>, hl: Kind::layout_of(tys, k, kd) = LRecord(fs), a: Sel, v: El(tys, SNamed(k))):
+theorem kind_rec_word(tys: Nat → Type, strs: Strs(tys), k: Nat, kd: Kind(tys, El(tys, SNamed(k))), fs: List<Shape>, hl: Kind::layout_of(tys, strs, k, kd) = LRecord(fs), a: Sel, v: El(tys, SNamed(k))):
     code_word((Dyn::at_in(tys, Kind::part(tys, k, kd, a), v)).code) = True
 {
-    (match kd as λ kd0 => Kind::layout_of(tys, k, kd0) = LRecord(fs) → code_word((Dyn::at_in(tys, Kind::part(tys, k, kd0, a), v)).code) = True {
+    (match kd as λ kd0 => Kind::layout_of(tys, strs, k, kd0) = LRecord(fs) → code_word((Dyn::at_in(tys, Kind::part(tys, k, kd0, a), v)).code) = True {
         Opaque => λ e => absurd(e),
-        Sequence(q) => match q.elem.word_size() as λ o =>
+        Sequence(q) => match Shape::elem_size(tys, strs, q.elem) as λ o =>
                 (match o { Some(s) => LSeq(q.elem, s, Seq::win_code(tys, k, q.win)), None => LNone }) = LRecord(fs) →
                 code_word((Dyn::at_in(tys, Kind::part(tys, k, Sequence(q), a), v)).code) = True {
             None => λ e2 => absurd(e2),
@@ -165,11 +189,11 @@ theorem seq_other_word(tys: Nat → Type, k: Nat, q: Seq(tys, El(tys, SNamed(k))
     })(ns)
 }
 
-theorem kind_seq_word(tys: Nat → Type, k: Nat, kd: Kind(tys, El(tys, SNamed(k))), el: Shape, size: Nat, wc: Option<Shape>,
-    hl: Kind::layout_of(tys, k, kd) = LSeq(el, size, wc), a: Sel, ns: sel_seq(a) = False, v: El(tys, SNamed(k))):
+theorem kind_seq_word(tys: Nat → Type, strs: Strs(tys), k: Nat, kd: Kind(tys, El(tys, SNamed(k))), el: Shape, size: Nat, wc: Option<Shape>,
+    hl: Kind::layout_of(tys, strs, k, kd) = LSeq(el, size, wc), a: Sel, ns: sel_seq(a) = False, v: El(tys, SNamed(k))):
     code_word((Dyn::at_in(tys, Kind::part(tys, k, kd, a), v)).code) = True
 {
-    (match kd as λ kd0 => Kind::layout_of(tys, k, kd0) = LSeq(el, size, wc) → code_word((Dyn::at_in(tys, Kind::part(tys, k, kd0, a), v)).code) = True {
+    (match kd as λ kd0 => Kind::layout_of(tys, strs, k, kd0) = LSeq(el, size, wc) → code_word((Dyn::at_in(tys, Kind::part(tys, k, kd0, a), v)).code) = True {
         Opaque => λ e => absurd(e),
         Record(fs0) => match fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ b =>
                 (match b { True => LRecord(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LSeq(el, size, wc) →
@@ -181,11 +205,20 @@ theorem kind_seq_word(tys: Nat → Type, k: Nat, kd: Kind(tys, El(tys, SNamed(k)
     })(hl)
 }
 
-// An element of a laid-out sequence is a word.
+// An element of a laid-out sequence is a word or a laid-out record (both good, length zero).
 theorem elem_step(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat, sq: SeqLaid(tys, strs, c, el, size), i: Ix, v, u: El(tys, c)):
     StepOk(tys, strs, OnSeq(SeqOne(i)), c, v, u)
 {
-    word_step(tys, strs, OnSeq(SeqOne(i)), c, v, u, j(sym(sq.elem_code(v, i)), λ c0 _ => code_word(c0) = True, word_of_size(el, size, sq.el_size)))
+    match elem_size_cases(tys, strs, el, size, sq.el_size) {
+        Inl(hw) => word_step(tys, strs, OnSeq(SeqOne(i)), c, v, u, j(sym(sq.elem_code(v, i)), λ c0 _ => code_word(c0) = True, word_of_size(el, size, hw))),
+        Inr(er) => {
+            let av = Dyn::at(tys, strs, OnSeq(SeqOne(i)), Dyn(c, v));
+            let au = Dyn::at(tys, strs, OnSeq(SeqOne(i)), Dyn(c, u));
+            let lv: (Shape::layout(tys, strs, av.code) = LRecord(er.fs)) = trans(cong_fn(λ (c0: Shape) => Shape::layout(tys, strs, c0), sq.elem_code(v, i)), er.lay);
+            let lu: (Shape::layout(tys, strs, au.code) = LRecord(er.fs)) = trans(cong_fn(λ (c0: Shape) => Shape::layout(tys, strs, c0), sq.elem_code(u, i)), er.lay);
+            ⟨good_rec(tys, strs, av.code, er.fs, lv), trans(len_rec(tys, strs, au.code, er.fs, lu, au.val), sym(len_rec(tys, strs, av.code, er.fs, lv, av.val)))⟩
+        },
+    }
 }
 
 // A window that fits is of its laid-out code and as long as it says.
@@ -215,9 +248,9 @@ theorem seq_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), la
             SeqOne(i) => λ _ => elem_step(tys, strs, SNamed(k), el, size, sq.left, i, v, u),
             SeqRun(lo, n) => λ f2 => win_step(tys, strs, sl, SNamed(k), el, size, wc, sq.right, lo, n, v, u, le, f2),
         },
-        OnField(i) => λ _ => word_step(tys, strs, OnField(i), SNamed(k), v, u, kind_seq_word(tys, k, strs(k).kind, el, size, wc, hl, OnField(i), refl, v)),
-        OnKey(y) => λ _ => word_step(tys, strs, OnKey(y), SNamed(k), v, u, kind_seq_word(tys, k, strs(k).kind, el, size, wc, hl, OnKey(y), refl, v)),
-        OnVariant(y) => λ _ => word_step(tys, strs, OnVariant(y), SNamed(k), v, u, kind_seq_word(tys, k, strs(k).kind, el, size, wc, hl, OnVariant(y), refl, v)),
+        OnField(i) => λ _ => word_step(tys, strs, OnField(i), SNamed(k), v, u, kind_seq_word(tys, strs, k, strs(k).kind, el, size, wc, hl, OnField(i), refl, v)),
+        OnKey(y) => λ _ => word_step(tys, strs, OnKey(y), SNamed(k), v, u, kind_seq_word(tys, strs, k, strs(k).kind, el, size, wc, hl, OnKey(y), refl, v)),
+        OnVariant(y) => λ _ => word_step(tys, strs, OnVariant(y), SNamed(k), v, u, kind_seq_word(tys, strs, k, strs(k).kind, el, size, wc, hl, OnVariant(y), refl, v)),
     })(f)
 }
 
@@ -229,7 +262,7 @@ theorem named_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), 
     match hl: Shape::layout(tys, strs, SNamed(k)) as λ _ => StepOk(tys, strs, a, SNamed(k), v, u) {
         LNone => false_elim(gd(hl)),
         LSeq(el, size, wc) => seq_step(tys, strs, sl, laid, k, el, size, wc, hl, a, v, u, le, f),
-        LRecord(fs) => word_step(tys, strs, a, SNamed(k), v, u, kind_rec_word(tys, k, strs(k).kind, fs, hl, a, v)),
+        LRecord(fs) => word_step(tys, strs, a, SNamed(k), v, u, kind_rec_word(tys, strs, k, strs(k).kind, fs, hl, a, v)),
     }
 }
 

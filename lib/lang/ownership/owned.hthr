@@ -723,13 +723,42 @@ fn is_fixed_word_rec(tbl: List<TypeEntry>, sh: Shape) → Bool {
     }
 }
 
+// A native record-element list (`DList(SNamed(r))` where `r` is a non-empty
+// fixed-width word record): stored as tightly packed `LRecord` elements of
+// stride `fields_size(fs)` bytes, accessed via `[SElem(i), SField(f)]`.
+record RecSeq { rec: Shape, fields: List<Shape>, names: List<String> }
+
+fn rec_seq_of(tbl: List<TypeEntry>, sh: Shape) → Option<RecSeq> {
+    match sh {
+        SWord(_) => None,
+        SNamed(k) => tbl.nth(k).and_then(λ (e: TypeEntry) => match e.desc {
+            DList(el) => match e.packed {
+                Some(_) => None,
+                None => record_fields_of(tbl, el).and_then(λ (re: TypeEntry) => match re.desc {
+                    DRecord(_, fs) => match fs {
+                        Cons(_, _) => match fs.all_bit(shape_is_bits) {
+                            True => Some(RecSeq(el, fs, re.field_names)),
+                            False => None,
+                        },
+                        Nil => None,
+                    },
+                    _ => None,
+                }),
+            },
+            _ => None,
+        }),
+    }
+}
+
+fn is_rec_seq(tbl: List<TypeEntry>, sh: Shape) → Bool { rec_seq_of(tbl, sh).is_some() }
+
 fn is_flat_leaf(tbl: List<TypeEntry>, sh: Shape) → Bool {
     match sh {
         SWord(w) => match w { WBits(_) => True, WNat => False },
         SNamed(k) => match tbl.nth(k) {
             None => False,
             Some(e) => match e.desc {
-                DList(el) => shape_is_bits(el),
+                DList(el) => shape_is_bits(el) || is_fixed_word_rec(tbl, el),
                 DRecord(_, _) => is_fixed_word_rec(tbl, sh),
                 DOpaque(_) => False,
             },
@@ -5156,6 +5185,28 @@ fn write_fields(e: REnv, vb: Var, idxs: List<Nat>, vs: List<Var>) → REnv {
     }
 }
 
+fn update_parts(ps: List<Var>, idxs: List<Nat>, vs: List<Var>) → List<Var> {
+    match idxs {
+        Nil => ps,
+        Cons(i, irest) => match vs {
+            Nil => ps,
+            Cons(v, vrest) => update_parts(ps.put(i, v), irest, vrest),
+        },
+    }
+}
+
+fn reflect_record_update_one(rb, rv: ReflectedVal, sh: Shape, idx: Nat) → ReflectedVal {
+    let d = rv.env.locs.len() - rb.env.locs.len();
+    match rb.parts {
+        Cons(_, _) => rv_record_parts(rv.env, sh, rb.parts.map(λ v => v.shift(d)).put(idx, rv.var), rb.pshapes),
+        Nil => {
+            let vb = rb.var.shift(d);
+            let st = Stmt::Write(Place(vb, [SField(idx)]), rv.var);
+            rv_plain(rv.env.emit_void(st), vb, sh)
+        },
+    }
+}
+
 fn reflect_record_update(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, cn: String, fields: List<Handle>) → Tac<ReflectedVal> {
     let ct <- infer(Hd(h));
     match ct {
@@ -5196,10 +5247,7 @@ fn reflect_record_update(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
                                                             False => {
                                                                 let rb <- go(e0, base_h);
                                                                 let rv <- go(rb.env, ch.rhs);
-                                                                let d = rv.env.locs.len() - rb.env.locs.len();
-                                                                let vb = rb.var.shift(d);
-                                                                let st = Stmt::Write(Place(vb, [SField(ch.idx)]), rv.var);
-                                                                pure(rv_plain(rv.env.emit_void(st), vb, it.shape))
+                                                                pure(reflect_record_update_one(rb, rv, it.shape, ch.idx))
                                                             },
                                                         }
                                                     },
@@ -5208,19 +5256,13 @@ fn reflect_record_update(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
                                                 False => {
                                                     let rb <- go(e0, base_h);
                                                     let rv <- go(rb.env, ch.rhs);
-                                                    let d = rv.env.locs.len() - rb.env.locs.len();
-                                                    let vb = rb.var.shift(d);
-                                                    let st = Stmt::Write(Place(vb, [SField(ch.idx)]), rv.var);
-                                                    pure(rv_plain(rv.env.emit_void(st), vb, it.shape))
+                                                    pure(reflect_record_update_one(rb, rv, it.shape, ch.idx))
                                                 },
                                             },
                                             _ => {
                                                 let rb <- go(e0, base_h);
                                                 let rv <- go(rb.env, ch.rhs);
-                                                let d = rv.env.locs.len() - rb.env.locs.len();
-                                                let vb = rb.var.shift(d);
-                                                let st = Stmt::Write(Place(vb, [SField(ch.idx)]), rv.var);
-                                                pure(rv_plain(rv.env.emit_void(st), vb, it.shape))
+                                                pure(reflect_record_update_one(rb, rv, it.shape, ch.idx))
                                             },
                                         }
                                     },
@@ -5237,9 +5279,16 @@ fn reflect_record_update(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
                                     Some(base_h) => {
                                         let rb <- go(e0, base_h);
                                         let ra <- reflect_expr_args(go, rb.env, sc.changed.map(λ c => c.rhs));
-                                        let vb = rb.var.shift(ra.env.locs.len() - rb.env.locs.len());
-                                        let e_w = write_fields(ra.env, vb, sc.changed.map(λ c => c.idx), ra.vars);
-                                        pure(rv_plain(e_w, vb, it.shape))
+                                        let d = ra.env.locs.len() - rb.env.locs.len();
+                                        match rb.parts {
+                                            Cons(_, _) => pure(rv_record_parts(ra.env, it.shape,
+                                                update_parts(rb.parts.map(λ v => v.shift(d)), sc.changed.map(λ c => c.idx), ra.vars), rb.pshapes)),
+                                            Nil => {
+                                                let vb = rb.var.shift(d);
+                                                let e_w = write_fields(ra.env, vb, sc.changed.map(λ c => c.idx), ra.vars);
+                                                pure(rv_plain(e_w, vb, it.shape))
+                                            },
+                                        }
                                     },
                                     None => fail("`owned`: record construction `" ++ cn ++ "` without base not supported yet", []),
                                 },
@@ -5479,6 +5528,261 @@ fn packed_write(rx: ReflectedVal, gi: GuardIx, rv: ReflectedVal, pk: Packed, pla
     }
 }
 
+// ---------------------------------------------------------------------------
+// Native mixed-width record lists (`RecSeq`): a `List<R>` where `R` is a
+// non-empty fixed-width word record with mixed widths (so `DList(SNamed(r))`
+// places directly as `LSeq(LRecord)` with tightly packed stride `fields_size`).
+// Reads load `[SElem(i), SField(f)]` into parts; writes store `[SElem(i), SField(f)]`.
+
+fn rec_field_loads(e: REnv, xa: AVar, fs: List<Shape>, f: Nat, acc: List<AVar>) → PartsAt {
+    match fs {
+        Nil => PartsAt(e, acc.rev()),
+        Cons(fsh, rest) => {
+            let nl = e.locs.len();
+            let e1 = e.emit(Stmt::Read(Place(xa.var(nl), [SField(f)])), fsh);
+            rec_field_loads(e1, xa, rest, f + 1, Cons(avar_of(Loc(0), e1.locs.len()), acc))
+        },
+    }
+}
+
+fn ensure_rec_parts(rv: ReflectedVal, rs: RecSeq) → Option<ReflectedVal> {
+    match rv.parts.len().same(rs.fields.len()) {
+        True => Some(rv),
+        False => match rv.parts {
+            Nil => match rv.shape.same(rs.rec) {
+                True => {
+                    let xa = avar_of(rv.var, rv.env.locs.len());
+                    let r = rec_field_loads(rv.env, xa, rs.fields, 0, Nil);
+                    let nl = r.env.locs.len();
+                    Some(rv_record_parts(r.env, rs.rec, r.parts.map(λ a => a.var(nl)), rs.fields))
+                },
+                False => None,
+            },
+            Cons(_, _) => None,
+        },
+    }
+}
+
+fn rec_seq_loads(e: REnv, xa: AVar, ia: Atom, fs: List<Shape>, f: Nat, acc: List<AVar>) → PartsAt {
+    match fs {
+        Nil => PartsAt(e, acc.rev()),
+        Cons(fsh, rest) => {
+            let nl = e.locs.len();
+            let e1 = e.emit(Stmt::Read(Place(xa.var(nl), [SElem(ia), SField(f)])), fsh);
+            rec_seq_loads(e1, xa, ia.shift_locs(e.args.len(), 1), rest, f + 1, Cons(avar_of(Loc(0), e1.locs.len()), acc))
+        },
+    }
+}
+
+fn rec_seq_read(e: REnv, x: Var, ia: Atom, rs: RecSeq) → ReflectedVal {
+    let xa = avar_of(x, e.locs.len());
+    let r = rec_seq_loads(e, xa, ia, rs.fields, 0, Nil);
+    let nl = r.env.locs.len();
+    rv_record_parts(r.env, rs.rec, r.parts.map(λ a => a.var(nl)), rs.fields)
+}
+
+fn rec_seq_stores(e: REnv, xa: AVar, ia: Atom, vals: List<AVar>, f: Nat) → REnv {
+    match vals {
+        Nil => e,
+        Cons(v, rest) => {
+            let nl = e.locs.len();
+            let e1 = e.emit_void(Stmt::Write(Place(xa.var(nl), [SElem(ia), SField(f)]), v.var(nl)));
+            rec_seq_stores(e1, xa, ia, rest, f + 1)
+        },
+    }
+}
+
+fn rec_seq_stores_at(e: REnv, xa: AVar, ia: Atom, idxs: List<Nat>, vals: List<AVar>) → REnv {
+    match idxs {
+        Nil => e,
+        Cons(f, irest) => match vals {
+            Nil => e,
+            Cons(v, vrest) => {
+                let nl = e.locs.len();
+                let e1 = e.emit_void(Stmt::Write(Place(xa.var(nl), [SElem(ia), SField(f)]), v.var(nl)));
+                rec_seq_stores_at(e1, xa, ia, irest, vrest)
+            },
+        },
+    }
+}
+
+fn rec_seq_guarded_read(go: REnv → Handle → Tac<ReflectedVal>, rx: ReflectedVal, rs: RecSeq, ih, dh: Handle) → Tac<ReflectedVal> {
+    let gi <- reflect_guard_index(go, rx.env, ih);
+    let vx = rx.var.shift(gi.env.locs.len() - rx.env.locs.len());
+    match gi.env.knows_inside(gi.var, vx) {
+        True => pure(rec_seq_read(gi.env, vx, var_atom(gi.env.args.len(), gi.var), rs)),
+        False => {
+            let g = bounds_guard(gi.env, vx, gi.var, gi.w);
+            let ye = rec_seq_read(g.env.with_items(Nil), g.vx, var_atom(g.env.args.len(), g.vi), rs);
+            let rd <- go(g.env.with_items(Nil), dh);
+            match ensure_rec_parts(rd, rs) {
+                None => fail("`owned`: the default of a record list's `nth(…).unwrap_or(d)` is not a matching record value", []),
+                Some(rdp) => {
+                    let jn = Join(g.test, ye.env.close(Yield(ye.parts)), rdp.env.close(Yield(rdp.parts)), Ret(Nil));
+                    let m = rs.fields.len();
+                    let e2 = g.env.with_callees(rdp.env.callees).with_tbl(rdp.env.tbl).item(IJoin(jn)).push_shapes(rs.fields);
+                    pure(rv_record_parts(e2, rs.rec, nat_range(m).map(λ j => Loc(m - 1 - j)), rs.fields))
+                },
+            }
+        },
+    }
+}
+
+fn rec_seq_write_fields(rx: ReflectedVal, gi: GuardIx, e_vals: REnv, idxs: List<Nat>, vs: List<Var>, plain: Bool) → ReflectedVal {
+    let nl = e_vals.locs.len();
+    let vx = rx.var.shift(nl - rx.env.locs.len());
+    let vi = gi.var.shift(nl - gi.env.locs.len());
+    let xa = avar_of(vx, nl);
+    let vals = vs.map(λ v => avar_of(v, nl));
+    match plain || e_vals.knows_inside(vi, vx) {
+        True => {
+            let e1 = rec_seq_stores_at(e_vals, xa, var_atom(e_vals.args.len(), vi), idxs, vals);
+            rv_plain(e1, xa.var(e1.locs.len()), rx.shape)
+        },
+        False => {
+            let g = bounds_guard(e_vals, vx, vi, gi.w);
+            let n1 = g.env.locs.len();
+            let ye = rec_seq_stores_at(g.env.with_items(Nil), xa, var_atom(g.env.args.len(), g.vi), idxs, vals);
+            let jn = Join(g.test, ye.close(Yield([xa.var(ye.locs.len())])), Yield([xa.var(n1)]), Ret(Nil));
+            rv_plain(g.env.item(IJoin(jn)).push(rx.shape), Loc(0), rx.shape)
+        },
+    }
+}
+
+fn rec_seq_write(rx: ReflectedVal, gi: GuardIx, rv: ReflectedVal, rs: RecSeq, plain: Bool) → Tac<ReflectedVal> {
+    match ensure_rec_parts(rv, rs) {
+        None => fail("`owned`: a record written into a record list is not a matching record value", []),
+        Some(rvp) => pure(rec_seq_write_fields(rx, gi, rvp.env, nat_range(rs.fields.len()), rvp.parts, plain)),
+    }
+}
+
+fn same_simple_list(go: Handle → Handle → Tac<Bool>, xs, ys: List<Handle>) → Tac<Bool> {
+    match xs {
+        Nil => pure(match ys { Nil => True, Cons(_, _) => False }),
+        Cons(x, xr) => match ys {
+            Nil => pure(False),
+            Cons(y, yr) => go(x, y).bind(λ b => match b {
+                True => same_simple_list(go, xr, yr),
+                False => pure(False),
+            }),
+        },
+    }
+}
+
+fn same_simple_handle(fuel: Nat, a, b: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => view(a).bind(λ va => view(b).bind(λ vb => match va {
+            HLocal(xa, Nil) => pure(match vb { HLocal(xb, Nil) => xa.id.same(xb.id), _ => False }),
+            HLit(na) => pure(match vb { HLit(nb) => na.same(nb), _ => False }),
+            HGlobal(_, na, aa) => match vb {
+                HGlobal(_, nb, ab) => match str_same(na, nb) {
+                    True => same_simple_list(λ x y => same_simple_handle(f, x, y), aa, ab),
+                    False => pure(False),
+                },
+                _ => pure(False),
+            },
+            _ => pure(False),
+        })),
+    }
+}
+
+// `xs[i] := vh` (and `xs[i].field := v`, which desugars to `xs.put(i, xs[i] with { field = v })`)
+// on a native record-element list. Direct field updates emit only the changed `[SElem(i), SField(f)]` stores.
+fn rec_seq_put(go: REnv → Handle → Tac<ReflectedVal>, rx: ReflectedVal, gi: GuardIx, xh, ih, vh: Handle, rs: RecSeq, plain: Bool) → Tac<ReflectedVal> {
+    let vv <- view(vh);
+    match vv {
+        HCtor(_, _, _, cargs) => match rs.names.len().leb(cargs.len()) {
+            True => {
+                let fargs = cargs.drop(cargs.len() - rs.names.len());
+                let sc <- scan_rec_update(fargs, rs.names, 0, None, Nil);
+                let direct <- match sc.base as λ _ => Tac<Bool> {
+                    None => pure(False),
+                    Some(bh) => view(bh).bind(λ bv => match bv {
+                        HGlobal(_, gn, gargs) => match str_same(base_name(gn), "at") {
+                            True => match gargs {
+                                Cons(xh2, Cons(ih2, _)) => same_simple_handle(8, xh, xh2).bind(λ sx => match sx {
+                                    True => same_simple_handle(8, ih, ih2),
+                                    False => pure(False),
+                                }),
+                                _ => pure(False),
+                            },
+                            False => pure(False),
+                        },
+                        _ => pure(False),
+                    }),
+                };
+                match direct {
+                    True => {
+                        let chs = sc.changed.rev();
+                        let ra <- reflect_expr_args(go, gi.env, chs.map(λ c => c.rhs));
+                        pure(rec_seq_write_fields(rx, gi, ra.env, chs.map(λ c => c.idx), ra.vars, plain))
+                    },
+                    False => {
+                        let rv <- go(gi.env, vh);
+                        rec_seq_write(rx, gi, rv, rs, plain)
+                    },
+                }
+            },
+            False => {
+                let rv <- go(gi.env, vh);
+                rec_seq_write(rx, gi, rv, rs, plain)
+            },
+        },
+        _ => {
+            let rv <- go(gi.env, vh);
+            rec_seq_write(rx, gi, rv, rs, plain)
+        },
+    }
+}
+
+fn rec_seq_update_arm(go: REnv → Handle → Tac<ReflectedVal>, e_arm: REnv, xa: AVar, ia: Atom, rs: RecSeq, lam_id: Nat, body: Handle) → Tac<REnv> {
+    let vx = xa.var(e_arm.locs.len());
+    let rv_old = rec_seq_read(e_arm, vx, ia, rs);
+    let nl_old = rv_old.env.locs.len();
+    let bind = LetBind(lam_id, Nil, avar_of(rv_old.var, nl_old), rv_old.shape, None,
+        rv_old.parts.map(λ v => avar_of(v, nl_old)), rv_old.pshapes, Nil, None);
+    let e_in = rv_old.env.with_lets(Cons(bind, rv_old.env.lets));
+    let rv_new <- go(e_in, body);
+    match ensure_rec_parts(rv_new, rs) {
+        None => fail("`owned`: `update` body on a record list is not a matching record value", []),
+        Some(rvp) => {
+            let nl = rvp.env.locs.len();
+            let d = nl - e_arm.locs.len();
+            let vals = rvp.parts.map(λ v => avar_of(v, nl));
+            pure(rec_seq_stores(rvp.env, xa, ia.shift_locs(e_arm.args.len(), d), vals, 0))
+        },
+    }
+}
+
+fn rec_seq_update(go: REnv → Handle → Tac<ReflectedVal>, rx: ReflectedVal, gi: GuardIx, rs: RecSeq, lam_id: Nat, body: Handle) → Tac<ReflectedVal> {
+    let uses <- ty_mentions_id(16, [lam_id], body);
+    match uses {
+        False => {
+            let rv <- go(gi.env, body);
+            rec_seq_write(rx, gi, rv, rs, False)
+        },
+        True => {
+            let nl = gi.env.locs.len();
+            let vx = rx.var.shift(nl - rx.env.locs.len());
+            let xa = avar_of(vx, nl);
+            match gi.env.knows_inside(gi.var, vx) {
+                True => {
+                    let e1 <- rec_seq_update_arm(go, gi.env, xa, var_atom(gi.env.args.len(), gi.var), rs, lam_id, body);
+                    pure(rv_plain(e1, xa.var(e1.locs.len()), rx.shape))
+                },
+                False => {
+                    let g = bounds_guard(gi.env, vx, gi.var, gi.w);
+                    let n1 = g.env.locs.len();
+                    let ye <- rec_seq_update_arm(go, g.env.with_items(Nil), xa, var_atom(g.env.args.len(), g.vi), rs, lam_id, body);
+                    let jn = Join(g.test, ye.close(Yield([xa.var(ye.locs.len())])), Yield([xa.var(n1)]), Ret(Nil));
+                    pure(rv_plain(g.env.with_callees(ye.callees).with_tbl(ye.tbl).item(IJoin(jn)).push(rx.shape), Loc(0), rx.shape))
+                },
+            }
+        },
+    }
+}
+
 // `xs.nth(i).unwrap_or(d)` is total: past the list it answers `d`. So it
 // is reflected as a guarded read, `if i < xs.len() { xs[i] } else { d }`:
 // a `Join` whose yes arm reads the element (the test is the read's bound)
@@ -5593,6 +5897,8 @@ fn reflect_list_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Hand
     let rx <- go(e, xh);
     match packed_of(rx.env.tbl, rx.shape) {
     Some(pk) => packed_guarded_read(go, rx, pk, ih, dh),
+    None => match rec_seq_of(rx.env.tbl, rx.shape) {
+    Some(rs) => rec_seq_guarded_read(go, rx, rs, ih, dh),
     None => {
     let gi <- reflect_guard_index(go, rx.env, ih);
     let ct <- infer(Hd(h));
@@ -5618,6 +5924,7 @@ fn reflect_list_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Hand
             }
         },
     }
+    },
     },
     }
 }
@@ -9899,9 +10206,17 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                             let el_bind = LetBind(o_el.local.ref.id, Nil, avar_of(rv_el.var, nl_el), rv_el.shape, None, rv_el.parts.map(λ v => avar_of(v, nl_el)), rv_el.pshapes, Nil, None);
                                             rv_el.env.with_lets(Cons(el_bind, rv_el.env.lets))
                                         },
-                                        None => {
-                                            let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
-                                            e1.with_items(Nil).emit_as(rd, eli.shape, o_el.local.ref.id)
+                                        None => match rec_seq_of(tbl, ix.shape) {
+                                            Some(rs) => {
+                                                let rv_el = rec_seq_read(e1.with_items(Nil), Arg(nc), Atom::Var(i_ix), rs);
+                                                let nl_el = rv_el.env.locs.len();
+                                                let el_bind = LetBind(o_el.local.ref.id, Nil, avar_of(rv_el.var, nl_el), rv_el.shape, None, rv_el.parts.map(λ v => avar_of(v, nl_el)), rv_el.pshapes, Nil, None);
+                                                rv_el.env.with_lets(Cons(el_bind, rv_el.env.lets))
+                                            },
+                                            None => {
+                                                let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
+                                                e1.with_items(Nil).emit_as(rd, eli.shape, o_el.local.ref.id)
+                                            },
                                         },
                                     };
                                     let pl0 = shs.map(λ sh => shape_is_plain(tbl, sh));
@@ -10270,6 +10585,10 @@ fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
                             None => fail("`owned`: `replicate` of an unsupported sequence type", []),
                             Some(it) => {
                                 let _np <- not_packed(it.tbl, it.shape, "List::replicate");
+                                let _nr <- match is_rec_seq(it.tbl, it.shape) {
+                                    True => fail("`owned`: `List::replicate` on a list of records is not reflected", []),
+                                    False => pure(trivial),
+                                };
                                 let rv <- go(e.with_tbl(it.tbl), vh);
                                 let gi <- reflect_guard_index(go, rv.env, nh);
                                 let vv = rv.var.shift(gi.env.locs.len() - rv.env.locs.len());
@@ -10709,6 +11028,13 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                             let gi <- reflect_guard_index(go, rx.env, ih);
                                                             pure(packed_read(gi.env, rx.var.shift(gi.env.locs.len() - rx.env.locs.len()), gi.var, gi.w, pk))
                                                         },
+                                                        None => match rec_seq_of(rx.env.tbl, rx.shape) {
+                                                        Some(rs) => {
+                                                            let rix <- reflect_index(go, rx.env, ih);
+                                                            let dx = rix.env.locs.len() - rx.env.locs.len();
+                                                            let vx = rx.var.shift(dx);
+                                                            pure(rec_seq_read(rix.env, vx, rix.atom, rs))
+                                                        },
                                                         None => {
                                                         let rix <- reflect_index(go, rx.env, ih);
                                                         let ct <- infer(Hd(h));
@@ -10728,6 +11054,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                             },
                                                         }
                                                         },
+                                                        },
                                                         }
                                                     },
                                                     _ => fail("`owned`: `at` expects at least 2 arguments", []),
@@ -10740,10 +11067,15 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                         Cons(xh, Cons(ih, Cons(vh, _))) => {
                                                             let rx <- reflect_expr(f, e, xh);
                                                             let gi <- reflect_guard_index(go, rx.env, ih);
-                                                            let rv <- reflect_expr(f, gi.env, vh);
-                                                            match packed_of(rv.env.tbl, rx.shape) {
-                                                                Some(pk) => packed_write(rx, gi, rv, pk, str_same(bn, "put_at")),
-                                                                None => pure(match str_same(bn, "put_at") { True => plain_write(rx, gi, rv), False => guarded_write(rx, gi, rv) }),
+                                                            match rec_seq_of(gi.env.tbl, rx.shape) {
+                                                                Some(rs) => rec_seq_put(go, rx, gi, xh, ih, vh, rs, str_same(bn, "put_at")),
+                                                                None => {
+                                                                    let rv <- reflect_expr(f, gi.env, vh);
+                                                                    match packed_of(rv.env.tbl, rx.shape) {
+                                                                        Some(pk) => packed_write(rx, gi, rv, pk, str_same(bn, "put_at")),
+                                                                        None => pure(match str_same(bn, "put_at") { True => plain_write(rx, gi, rv), False => guarded_write(rx, gi, rv) }),
+                                                                    }
+                                                                },
                                                             }
                                                         },
                                                         _ => fail("`owned`: `put` expects at least 3 arguments", []),
@@ -10758,10 +11090,15 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                     Accepted(op) => {
                                                                         let rx <- reflect_expr(f, e, xh);
                                                                         let gi <- reflect_guard_index(go, rx.env, ih);
-                                                                        let rv <- reflect_expr(f, gi.env, op.body);
-                                                                        match packed_of(rv.env.tbl, rx.shape) {
-                                                                            Some(pk) => packed_write(rx, gi, rv, pk, False),
-                                                                            None => pure(guarded_write(rx, gi, rv)),
+                                                                        match rec_seq_of(gi.env.tbl, rx.shape) {
+                                                                            Some(rs) => rec_seq_update(go, rx, gi, rs, op.local.ref.id, op.body),
+                                                                            None => {
+                                                                                let rv <- reflect_expr(f, gi.env, op.body);
+                                                                                match packed_of(rv.env.tbl, rx.shape) {
+                                                                                    Some(pk) => packed_write(rx, gi, rv, pk, False),
+                                                                                    None => pure(guarded_write(rx, gi, rv)),
+                                                                                }
+                                                                            },
                                                                         }
                                                                     },
                                                                 }
@@ -13450,7 +13787,13 @@ fn abi_tag_of(fuel: Nat, rs: Reprs, allow_rec: Bool, th: Handle) → Tac<List<Na
                             let bn = base_name(n);
                             match str_same(bn, "List") {
                                 True => match args {
-                                    Cons(el, Nil) => abi_tag_of(f, rs, False, el),
+                                    Cons(el, Nil) => intern_ty(8, rs, Nil, el).bind(λ oel => {
+                                        let rec_el = match oel {
+                                            Some(iel) => is_fixed_word_rec(iel.tbl, iel.shape) && packed_rec(iel.tbl, iel.shape).is_none(),
+                                            None => False,
+                                        };
+                                        abi_tag_of(f, rs, rec_el, el)
+                                    }),
                                     _ => pure([0, 0]),
                                 },
                                 False => {

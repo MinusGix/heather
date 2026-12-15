@@ -14,6 +14,7 @@ import list;
 import list_window;
 import pair;
 import bitvec;
+import bitvec_nat;
 import atom;
 import steps;
 import shape;
@@ -27,6 +28,7 @@ import placement_stages;
 import bytes_memory;
 import bytes_level;
 import function_ir;
+import function_ir_operation;
 import function_ir_eval;
 
 import x86_64;
@@ -621,47 +623,88 @@ record ScaledRan(blocks: Blocks, c1: Config, w, sw: Word1, x: Nat, nx: Nat, size
 
 theorem mul_one_eq(x: Nat): x = x * 1 { omega() }
 
-theorem scaled_runs(blocks: Blocks, c1: Config, w: Word1, x, nx: Nat, ar: AtomRan(blocks, c1, w, x, nx), b, size: Nat, si: SizeIs(b, size),
+theorem scaled_shift_runs(blocks: Blocks, c1: Config, w: Word1, x, nx: Nat, ar: AtomRan(blocks, c1, w, x, nx), size, k: Nat,
+    pow_eq: Nat::pow(2, k) = size, xs: x < Nat::pow(2, 64)):
+    ScaledRan(blocks, c1, w, Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, k))], w.next, w.next + 1), x, nx, size, ar.c2.locals)
+{
+    let c2 = ar.c2;
+    let node = ShiftLeft(64, w.next, w.id, k);
+    let value = λ (wd: Nat) => c2.locals.words(wd, w.id).shift_left(k);
+    let l3 = Locals(Valuation::set(c2.locals.words, w.next, value), c2.locals.refs);
+    let c3 = Config(l3, c2.memory, c2.io);
+    let ws = Word1(w.instrs ++ [Compute(node)], w.next, w.next + 1);
+    let run: (run_instrs(blocks, ws.instrs, c1) = Some(c3)) = run_then(blocks, w.instrs, [Compute(node)], c1, c2, c3, ar.run, refl);
+    let tn: ((BitVec::ofNat(x, n := 64)).toNat() = x) = BitVec::toNat_ofNat(64, x, xs);
+    let word: (l3.word(w.next) = BitVec::ofNat(x * size)) =
+        trans(Valuation::set_here(c2.locals.words, w.next, value, 64),
+            trans(cong_fn(λ (y: BitVec(64)) => y.shift_left(k), ar.word),
+                trans(BitVec::shift_left_eq_ofNat(64, BitVec::ofNat(x), k),
+                    cong_fn(λ (z: Nat) => BitVec::ofNat(z, n := 64), trans(cong_fn(λ (q: Nat) => q * Nat::pow(2, k), tn), cong_fn(λ (q: Nat) => x * q, pow_eq))))));
+    let after: Locals::Agree(c2.locals, l3, w.next) = Locals::agree_set(c2.locals, w.next, value, w.next, Nat::le_refl(w.next));
+    let ar2: AtomRan(blocks, c1, ws, x * size, nx) = AtomRan(c2 := c3, run := run, word := word,
+        agree := Locals::agree_trans(c1.locals, c2.locals, l3, nx, ar.agree, agree_mono(c2.locals, l3, nx, w.next, after, ar.grows)),
+        memory := ar.memory, io := ar.io, grows := { let g = ar.grows; omega(g) }, id_lt := { omega });
+    ScaledRan(ran := ar2, after := after, beyond := { omega })
+}
+
+theorem scaled_mul_runs(blocks: Blocks, c1: Config, w: Word1, x, nx: Nat, ar: AtomRan(blocks, c1, w, x, nx), size: Nat):
+    ScaledRan(blocks, c1, w, Word1(w.instrs ++ [Compute(Const(64, w.next, size)), Compute(Apply(Mul, 64, w.next + 1, w.id, w.next))], w.next + 1, w.next + 2), x, nx, size, ar.c2.locals)
+{
+    let c2 = ar.c2;
+    let n1 = Const(64, w.next, size);
+    let v1 = λ (wd: Nat) => BitVec::ofNat(size, n := wd);
+    let l3 = Locals(Valuation::set(c2.locals.words, w.next, v1), c2.locals.refs);
+    let c3 = Config(l3, c2.memory, c2.io);
+    let n2 = Apply(Mul, 64, w.next + 1, w.id, w.next);
+    let v2 = λ (wd: Nat) => l3.words(wd, w.id).mul(l3.words(wd, w.next));
+    let l4 = Locals(Valuation::set(l3.words, w.next + 1, v2), l3.refs);
+    let c4 = Config(l4, c2.memory, c2.io);
+    let ws = Word1(w.instrs ++ [Compute(n1), Compute(n2)], w.next + 1, w.next + 2);
+    let r12: (run_instrs(blocks, [Compute(n1), Compute(n2)], c2) = Some(c4)) = refl;
+    let run: (run_instrs(blocks, ws.instrs, c1) = Some(c4)) = run_then(blocks, w.instrs, [Compute(n1), Compute(n2)], c1, c2, c4, ar.run, r12);
+    let ag1: Locals::Agree(c2.locals, l3, w.next) = Locals::agree_set(c2.locals, w.next, v1, w.next, Nat::le_refl(w.next));
+    let ag2: Locals::Agree(l3, l4, w.next + 1) = Locals::agree_set(l3, w.next + 1, v2, w.next + 1, Nat::le_refl(w.next + 1));
+    let after: Locals::Agree(c2.locals, l4, w.next) = Locals::agree_trans(c2.locals, l3, l4, w.next, ag1, agree_mono(l3, l4, w.next, w.next + 1, ag2, { omega }));
+    let wx: (l3.word(w.id) = BitVec::ofNat(x)) = trans(agree_word(c2.locals, l3, w.next, ag1, w.id, ar.id_lt), ar.word);
+    let wsize: (l3.word(w.next) = BitVec::ofNat(size)) = Valuation::set_here(c2.locals.words, w.next, v1, 64);
+    let word: (l4.word(w.next + 1) = BitVec::ofNat(x * size)) =
+        trans(Valuation::set_here(l3.words, w.next + 1, v2, 64),
+            trans(cong_fn(λ (a: BitVec(64)) => a.mul(l3.word(w.next)), wx),
+                trans(cong_fn(λ (b: BitVec(64)) => (BitVec::ofNat(x, n := 64)).mul(b), wsize),
+                    BitVec::ofNat_mul(64, x, size))));
+    let ar2: AtomRan(blocks, c1, ws, x * size, nx) = AtomRan(c2 := c4, run := run, word := word,
+        agree := Locals::agree_trans(c1.locals, c2.locals, l4, nx, ar.agree, agree_mono(c2.locals, l4, nx, w.next, after, ar.grows)),
+        memory := ar.memory, io := ar.io, grows := { let g = ar.grows; omega(g) }, id_lt := { omega });
+    ScaledRan(ran := ar2, after := after, beyond := { omega })
+}
+
+theorem scaled_runs(blocks: Blocks, c1: Config, w: Word1, x, nx: Nat, ar: AtomRan(blocks, c1, w, x, nx), size: Nat, pos: 1 <= size,
     small: x * size < Nat::pow(2, 64)): ScaledRan(blocks, c1, w, scaled(w, size), x, nx, size, ar.c2.locals)
 {
-    let rng = size_pos(b, size, si);
-    let xs: (x < Nat::pow(2, 64)) = { let q = Nat::mul_le_mono_l(x, 1, size, rng.left); let o = mul_one_eq(x); omega(q, o, small) };
-    (match hs: size.same(1) as λ bb => ScaledRan(blocks, c1, w, scaled(w, size), x, nx, size, ar.c2.locals) {
+    let xs: (x < Nat::pow(2, 64)) = { let q = Nat::mul_le_mono_l(x, 1, size, pos); let o = mul_one_eq(x); omega(q, o, small) };
+    let w2 = Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, 1))], w.next, w.next + 1);
+    let w4 = Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, 2))], w.next, w.next + 1);
+    let w8 = Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, 3))], w.next, w.next + 1);
+    let wm = Word1(w.instrs ++ [Compute(Const(64, w.next, size)), Compute(Apply(Mul, 64, w.next + 1, w.id, w.next))], w.next + 1, w.next + 2);
+    match h1: size.same(1) as λ b1 => ScaledRan(blocks, c1, w, match b1 { True => w, False => match size.same(2) { True => w2, False => match size.same(4) { True => w4, False => match size.same(8) { True => w8, False => wm } } } }, x, nx, size, ar.c2.locals) {
         True => {
-            let one: (size = 1) = size.same_sound(1, hs);
-            let sw: (scaled(w, size) = w) = j(sym(hs), λ q _ => (match q as λ _ => Word1 { True => w,
-                False => Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, size_shift(size)))], w.next, w.next + 1) }) = w, refl);
+            let one: (size = 1) = size.same_sound(1, h1);
             let xe: (x = x * size) = trans(mul_one_eq(x), cong_fn(λ (z: Nat) => x * z, sym(one)));
             let ar2: AtomRan(blocks, c1, w, x * size, nx) = AtomRan(c2 := ar.c2, run := ar.run, word := trans(ar.word, cong_fn(λ (z: Nat) => BitVec::ofNat(z, n := 64), xe)),
                 agree := ar.agree, memory := ar.memory, io := ar.io, grows := ar.grows, id_lt := ar.id_lt);
-            let sr: ScaledRan(blocks, c1, w, w, x, nx, size, ar.c2.locals) = ScaledRan(ran := ar2, after := Locals::agree_refl(ar.c2.locals, w.next), beyond := Nat::le_refl(w.next));
-            j(sym(sw), λ q _ => ScaledRan(blocks, c1, w, q, x, nx, size, ar.c2.locals), sr)
+            ScaledRan(ran := ar2, after := Locals::agree_refl(ar.c2.locals, w.next), beyond := Nat::le_refl(w.next))
         },
-        False => {
-            let k = size_shift(size);
-            let c2 = ar.c2;
-            let node = ShiftLeft(64, w.next, w.id, k);
-            let value = λ (wd: Nat) => c2.locals.words(wd, w.id).shift_left(k);
-            let l3 = Locals(Valuation::set(c2.locals.words, w.next, value), c2.locals.refs);
-            let c3 = Config(l3, c2.memory, c2.io);
-            let ws = Word1(w.instrs ++ [Compute(node)], w.next, w.next + 1);
-            let run: (run_instrs(blocks, ws.instrs, c1) = Some(c3)) = run_then(blocks, w.instrs, [Compute(node)], c1, c2, c3, ar.run, refl);
-            let tn: ((BitVec::ofNat(x, n := 64)).toNat() = x) = BitVec::toNat_ofNat(64, x, xs);
-            let word: (l3.word(w.next) = BitVec::ofNat(x * size)) =
-                trans(Valuation::set_here(c2.locals.words, w.next, value, 64),
-                    trans(cong_fn(λ (y: BitVec(64)) => y.shift_left(k), ar.word),
-                        trans(BitVec::shift_left_eq_ofNat(64, BitVec::ofNat(x), k),
-                            cong_fn(λ (z: Nat) => BitVec::ofNat(z, n := 64), trans(cong_fn(λ (q: Nat) => q * Nat::pow(2, k), tn), cong_fn(λ (q: Nat) => x * q, shift_pow(b, size, si)))))));
-            let after: Locals::Agree(c2.locals, l3, w.next) = Locals::agree_set(c2.locals, w.next, value, w.next, Nat::le_refl(w.next));
-            let ar2: AtomRan(blocks, c1, ws, x * size, nx) = AtomRan(c2 := c3, run := run, word := word,
-                agree := Locals::agree_trans(c1.locals, c2.locals, l3, nx, ar.agree, agree_mono(c2.locals, l3, nx, w.next, after, ar.grows)),
-                memory := ar.memory, io := ar.io, grows := { let g = ar.grows; omega(g) }, id_lt := { omega });
-            let sw: (scaled(w, size) = ws) = j(sym(hs), λ q _ => (match q as λ _ => Word1 { True => w,
-                False => Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, size_shift(size)))], w.next, w.next + 1) }) = ws, refl);
-            let sr: ScaledRan(blocks, c1, w, ws, x, nx, size, ar.c2.locals) = ScaledRan(ran := ar2, after := after, beyond := { omega });
-            j(sym(sw), λ q _ => ScaledRan(blocks, c1, w, q, x, nx, size, ar.c2.locals), sr)
+        False => match h2: size.same(2) as λ b2 => ScaledRan(blocks, c1, w, match b2 { True => w2, False => match size.same(4) { True => w4, False => match size.same(8) { True => w8, False => wm } } }, x, nx, size, ar.c2.locals) {
+            True => scaled_shift_runs(blocks, c1, w, x, nx, ar, size, 1, sym(size.same_sound(2, h2)), xs),
+            False => match h4: size.same(4) as λ b4 => ScaledRan(blocks, c1, w, match b4 { True => w4, False => match size.same(8) { True => w8, False => wm } }, x, nx, size, ar.c2.locals) {
+                True => scaled_shift_runs(blocks, c1, w, x, nx, ar, size, 2, sym(size.same_sound(4, h4)), xs),
+                False => match h8: size.same(8) as λ b8 => ScaledRan(blocks, c1, w, match b8 { True => w8, False => wm }, x, nx, size, ar.c2.locals) {
+                    True => scaled_shift_runs(blocks, c1, w, x, nx, ar, size, 3, sym(size.same_sound(8, h8)), xs),
+                    False => scaled_mul_runs(blocks, c1, w, x, nx, ar, size),
+                },
+            },
         },
-    })
+    }
 }
 
 // Two atoms one after the other, the first's word kept, the second's too.
@@ -802,10 +845,9 @@ theorem walk_elem(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: 
     let so: (Sel::step_off(tys, strs, wa.d, sel) = Some(x * size)) = j(sym(lay_d), λ l _ => Sel::step_at(l, sel) = Some(x * size), refl);
     let st = step_at(tys, strs, w.laid, w.ov, w.bs, w.enc, w.short, ss, wa.d, wa.off, wa.located, sel, x * size, so, f);
     let sl = (w.laid.left(wa.d.code, el, size, wc, lay_d)).left;
-    let sc = Shape::size_cases(el, size, sl.el_size);
     let ar = atom_runs(tys, strs, inj, blocks, act, e, m, c, next, w.rel, a, at.next, wa.grows, wa.c1, wa.agree, i, gi);
     let small = small_mul(wa.off, x * size, w.bs.len(), st.inside, w.short);
-    let sr = scaled_runs(blocks, wa.c1, i, x, at.next, ar, sc.witness, size, sc.proof.right, small);
+    let sr = scaled_runs(blocks, wa.c1, i, x, at.next, ar, size, elem_size_pos(tys, strs, el, size, sl.el_size), small);
     let sw = scaled(i, size);
     let c3 = sr.ran.c2;
     let here: (c3.locals.refs(at.place) = Some(x86_64_memory_contract::Loc(w.ib, wa.off))) = trans(agree_ref(wa.c1.locals, c3.locals, at.next, sr.ran.agree, at.place, wa.place_lt), wa.place);
@@ -854,7 +896,6 @@ theorem walk_win(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: B
     let laid2 = w.laid.left(wa.d.code, el, size, Some(wc), lay_d);
     let sl = laid2.left;
     let wl: WinLaid(tys, strs, wa.d.code, el, size, wc) = laid2.right;
-    let sc = Shape::size_cases(el, size, sl.el_size);
     let arl = atom_runs(tys, strs, inj, blocks, act, e, m, c, next, w.rel, lo, at.next, wa.grows, wa.c1, wa.agree, l, gl);
     let g0 = wa.grows;
     let gl1 = arl.grows;
@@ -863,7 +904,7 @@ theorem walk_win(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: B
     let pr = pair_runs(blocks, wa.c1, l, x, at.next, arl, k, ni.toNat(), ark);
     let small = small_mul(wa.off, x * size, w.bs.len(), st.inside, w.short);
     let lk = Word1(l.instrs ++ k.instrs, l.id, k.next);
-    let sr = scaled_runs(blocks, wa.c1, lk, x, at.next, pr.ran, sc.witness, size, sc.proof.right, small);
+    let sr = scaled_runs(blocks, wa.c1, lk, x, at.next, pr.ran, size, elem_size_pos(tys, strs, el, size, sl.el_size), small);
     let sw = scaled(lk, size);
     let c3 = sr.ran.c2;
     let here: (c3.locals.refs(at.place) = Some(x86_64_memory_contract::Loc(w.ib, wa.off))) = trans(agree_ref(wa.c1.locals, c3.locals, at.next, sr.ran.agree, at.place, wa.place_lt), wa.place);

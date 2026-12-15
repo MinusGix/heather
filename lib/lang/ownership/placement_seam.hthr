@@ -82,16 +82,6 @@ import linux_world;
 // A word's bytes at a size, the first the least significant.
 fn word_bytes_at(size, x: Nat) → List<BitVec(8)> { low_bytes(size, BitVec::ofNat(x)) }
 
-// A sequence's elements from index `i`, `k` of them, each at its size. The
-// index is a 64-bit word, as the bytes level indexes.
-fn Dyn::encode_elems(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size, i, k: Nat) → List<BitVec(8)> {
-    match k {
-        Zero => Nil,
-        Succ(k1) => word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), d)))
-            ++ Dyn::encode_elems(tys, strs, d, size, i + 1, k1),
-    }
-}
-
 // A record's fields from field `i` on.
 fn Dyn::encode_fields(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<Shape>, i: Nat) → Option<List<BitVec(8)>> {
     match fs {
@@ -103,10 +93,32 @@ fn Dyn::encode_fields(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<
     }
 }
 
+// One sequence element's bytes: a word's bytes at its size, or a packed
+// record's fields' bytes.
+fn Dyn::encode_elem(tys: Nat → Type, strs: Strs(tys), el: Shape, x: Dyn(tys)) → List<BitVec(8)> {
+    match el.word_size() {
+        Some(size) => word_bytes_at(size, Dyn::index(tys, x)),
+        None => match Shape::record_fields(tys, strs, el) {
+            Some(fs) => (Dyn::encode_fields(tys, strs, x, fs, 0)).unwrap_or(Nil),
+            None => Nil,
+        },
+    }
+}
+
+// A sequence's elements from index `i`, `k` of them, each encoded by `el`. The
+// index is a 64-bit word, as the bytes level indexes.
+fn Dyn::encode_elems(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, i, k: Nat) → List<BitVec(8)> {
+    match k {
+        Zero => Nil,
+        Succ(k1) => Dyn::encode_elem(tys, strs, el, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), d))
+            ++ Dyn::encode_elems(tys, strs, d, el, i + 1, k1),
+    }
+}
+
 // A value's bytes, by its code's layout; none for a code with no layout.
 fn Dyn::encode(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys)) → Option<List<BitVec(8)>> {
     match Shape::layout(tys, strs, d.code) {
-        LSeq(_, size, _) => Some(Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d))),
+        LSeq(el, _, _) => Some(Dyn::encode_elems(tys, strs, d, el, 0, Dyn::len(tys, strs, d))),
         LRecord(fs) => Dyn::encode_fields(tys, strs, d, fs, 0),
         LNone => None,
     }
@@ -563,9 +575,9 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             Nil => e.get(p.root).map(λ c => [c]),
             Cons(_, _) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         },
-        // A fresh sequence of one-byte elements at a 64-bit count (`Alloc`).
+        // A fresh sequence of one-byte word elements at a 64-bit count (`Alloc`).
         Stmt::Fresh(c, n, v) => e.get(n).and_then(λ cn => e.get(v).and_then(λ cv => match Shape::layout(tys, strs, c) {
-            LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+            LSeq(el, size, _) => match el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) { True => Some([c]), False => None },
             LRecord(_) => None, LNone => None,
         })),
         Stmt::Call(g, _, _) => match prim(g) || !Sig::fragment(tys, strs, sigs(g)) {

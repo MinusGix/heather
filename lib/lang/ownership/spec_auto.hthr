@@ -54,8 +54,8 @@ theorem sa_pow64_le_pow66(): Nat::pow(2, 64) + 1 < Nat::pow(2, 66) {
     omega(p, e1, e2)
 }
 
-// Every sequence element of `spec_strs(ds)` is a word (length 0 < 2^64).
-fn spec_elem_at_kind(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, i: Ix, v: Carrier(d)) → Dyn(spec_tys(ds)) {
+// Every sequence element of `spec_strs(ds)` is a word or record (length 0 < 2^64).
+fn spec_elem_at_kind(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, i: Ix, v: Carrier(ds, d)) → Dyn(spec_tys(ds)) {
     match (spec_struct(ds, k, d, e)).kind {
         Opaque => Dyn::none(spec_tys(ds)),
         Record(_) => Dyn::none(spec_tys(ds)),
@@ -63,14 +63,78 @@ fn spec_elem_at_kind(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k
     }
 }
 
+fn is_drecord(d: TypeDesc) → Bool {
+    match d { DRecord(_, _) => True, DList(_) => False, DOpaque(_) => False }
+}
+
+theorem spec_rec_kind_len_zero(ds: List<TypeDesc>, r: Nat, dr: TypeDesc, er: spec_desc(ds, r) = dr):
+    (x: Carrier(ds, dr)) → is_drecord(dr) = True →
+    Kind::len(spec_tys(ds), (spec_struct(ds, r, dr, er)).kind, x) = 0
+{
+    (match dr as λ dr2 => (er2: spec_desc(ds, r) = dr2) → (x: Carrier(ds, dr2)) →
+        is_drecord(dr2) = True →
+        Kind::len(spec_tys(ds), (spec_struct(ds, r, dr2, er2)).kind, x) = 0 {
+        DList(_) => λ _ _ h => absurd(h),
+        DOpaque(_) => λ _ _ h => absurd(h),
+        DRecord(_, fs) => λ _ x _ =>
+            (match rec_all_words(fs) as λ b => (hb: rec_all_words(fs) = b) →
+                Kind::len(spec_tys(ds), spec_rec_kind_b(spec_tys(ds), fs, b, hb), x) = 0 {
+                True => λ _ => refl,
+                False => λ _ => refl,
+            })(refl),
+    })(er)
+}
+
+theorem spec_rec_list_elem_small(ds: List<TypeDesc>, k, r: Nat, dr: TypeDesc,
+    e: spec_desc(ds, k) = DList(SNamed(r)), er: spec_desc(ds, r) = dr, i: Ix, v: spec_rec_list_carrier(dr)):
+    Width::Holds(WBits(64), Dyn::len(spec_tys(ds), spec_strs(ds),
+        match (spec_rec_list_struct_at(ds, k, r, dr, e, er)).kind {
+            Opaque => Dyn::none(spec_tys(ds)),
+            Record(_) => Dyn::none(spec_tys(ds)),
+            Sequence(q) => Dyn(q.elem, q.get(v, i)),
+        }))
+{
+    (match dr as λ dr2 => (er2: spec_desc(ds, r) = dr2) → (v2: spec_rec_list_carrier(dr2)) →
+        Width::Holds(WBits(64), Dyn::len(spec_tys(ds), spec_strs(ds),
+            match (spec_rec_list_struct_at(ds, k, r, dr2, e, er2)).kind {
+                Opaque => Dyn::none(spec_tys(ds)),
+                Record(_) => Dyn::none(spec_tys(ds)),
+                Sequence(q) => Dyn(q.elem, q.get(v2, i)),
+            })) {
+        DList(_) => λ _ _ => sc_zero_small(),
+        DOpaque(_) => λ _ _ => sc_zero_small(),
+        DRecord(sh, fs) => λ er2 v2 => {
+            have hr: (is_drecord(spec_desc(ds, r)) = True) = cong_fn(is_drecord, er2);
+            have h0: ((x: El(spec_tys(ds), SNamed(r))) → Width::Holds(WBits(64), Dyn::len(spec_tys(ds), spec_strs(ds), Dyn(SNamed(r), x)))) =
+                λ x => j(sym(spec_rec_kind_len_zero(ds, r, spec_desc(ds, r), refl, x, hr)),
+                    λ n _ => Width::Holds(WBits(64), n), sc_zero_small());
+            let q0 = spec_rec_list_seq(ds, k, r, sh, fs, e, er2);
+            j(er2, λ d0 er0 => (s0: Struct(spec_tys(ds), List<El(spec_tys(ds), SNamed(r))>)) → (v0: List<Carrier(ds, d0)>) →
+                Width::Holds(WBits(64), Dyn::len(spec_tys(ds), spec_strs(ds),
+                    match s0.kind {
+                        Opaque => Dyn::none(spec_tys(ds)),
+                        Record(_) => Dyn::none(spec_tys(ds)),
+                        Sequence(q) => Dyn(q.elem, q.get(j(TypeDesc::eq_sym(er0), λ d1 _ => List<Carrier(ds, d1)>, v0), i)),
+                    })) →
+                Width::Holds(WBits(64), Dyn::len(spec_tys(ds), spec_strs(ds),
+                    match (j(er0, λ d1 _ => Struct(spec_tys(ds), List<Carrier(ds, d1)>), s0)).kind {
+                        Opaque => Dyn::none(spec_tys(ds)),
+                        Record(_) => Dyn::none(spec_tys(ds)),
+                        Sequence(q) => Dyn(q.elem, q.get(v0, i)),
+                    })),
+                λ _ _ h => h)(Struct(Object, Some(Nil), Sequence(q0)), v2, h0(q0.get(j(TypeDesc::eq_sym(er2), λ d1 _ => List<Carrier(ds, d1)>, v2), i)))
+        },
+    })(er, v)
+}
+
 theorem spec_elems_small_at(ds: List<TypeDesc>, k: Nat, d: TypeDesc):
-    (e: spec_desc(ds, k) = d) → (i: Ix) → (v: Carrier(d)) →
+    (e: spec_desc(ds, k) = d) → (i: Ix) → (v: Carrier(ds, d)) →
     Width::Holds(WBits(64), Dyn::len(spec_tys(ds), spec_strs(ds), spec_elem_at_kind(ds, k, d, e, i, v)))
 {
     match d {
         DList(el) => match el {
             SWord(_) => λ _ _ _ => sc_zero_small(),
-            SNamed(_) => λ _ _ _ => sc_zero_small(),
+            SNamed(r) => λ e i v => spec_rec_list_elem_small(ds, k, r, spec_desc(ds, r), e, refl, i, v),
         },
         DRecord(_, fs) => λ _ i v =>
             (match rec_all_words(fs) as λ b => (hb: rec_all_words(fs) = b) →
@@ -112,14 +176,32 @@ theorem spec_elems_small(ds: List<TypeDesc>): ElemsSmall(spec_tys(ds), spec_strs
     }
 }
 
+theorem spec_rec_list_dflt_small(ds: List<TypeDesc>, k, r: Nat, dr: TypeDesc,
+    e: spec_desc(ds, k) = DList(SNamed(r)), er: spec_desc(ds, r) = dr):
+    Width::Holds(WBits(64), Kind::len(spec_tys(ds), (spec_rec_list_struct_at(ds, k, r, dr, e, er)).kind, spec_rec_list_dflt(dr)))
+{
+    (match dr as λ dr2 => (er2: spec_desc(ds, r) = dr2) →
+        Width::Holds(WBits(64), Kind::len(spec_tys(ds), (spec_rec_list_struct_at(ds, k, r, dr2, e, er2)).kind, spec_rec_list_dflt(dr2))) {
+        DList(_) => λ _ => sc_zero_small(),
+        DOpaque(_) => λ _ => sc_zero_small(),
+        DRecord(sh, fs) => λ er2 => {
+            let q0 = spec_rec_list_seq(ds, k, r, sh, fs, e, er2);
+            j(er2, λ d0 er0 => (s0: Struct(spec_tys(ds), List<El(spec_tys(ds), SNamed(r))>)) →
+                Width::Holds(WBits(64), Kind::len(spec_tys(ds), s0.kind, Nil)) →
+                Width::Holds(WBits(64), Kind::len(spec_tys(ds), (j(er0, λ d1 _ => Struct(spec_tys(ds), List<Carrier(ds, d1)>), s0)).kind, Nil)),
+                λ _ h => h)(Struct(Object, Some(Nil), Sequence(q0)), sc_zero_small())
+        },
+    })(er)
+}
+
 theorem spec_dflt_small_at(ds: List<TypeDesc>, k: Nat, d: TypeDesc):
     (e: spec_desc(ds, k) = d) →
-    Width::Holds(WBits(64), Kind::len(spec_tys(ds), (spec_struct(ds, k, d, e)).kind, Carrier::dflt(d)))
+    Width::Holds(WBits(64), Kind::len(spec_tys(ds), (spec_struct(ds, k, d, e)).kind, Carrier::dflt(ds, d)))
 {
     match d {
         DList(el) => match el {
             SWord(_) => λ _ => sc_zero_small(),
-            SNamed(_) => λ _ => sc_zero_small(),
+            SNamed(r) => λ e => spec_rec_list_dflt_small(ds, k, r, spec_desc(ds, r), e, refl),
         },
         DRecord(_, fs) => λ _ =>
             (match rec_all_words(fs) as λ b => (hb: rec_all_words(fs) = b) →
@@ -140,10 +222,48 @@ theorem spec_dflt_small(ds: List<TypeDesc>):
     }
 }
 
+theorem spec_rec_list_access_at(ds: List<TypeDesc>, k, r: Nat, dr: TypeDesc,
+    e: spec_desc(ds, k) = DList(SNamed(r)), er: spec_desc(ds, r) = dr, i: Ix, v: spec_rec_list_carrier(dr)):
+    i.toNat() < Kind::len(spec_tys(ds), (spec_rec_list_struct_at(ds, k, r, dr, e, er)).kind, v) →
+    match (spec_rec_list_struct_at(ds, k, r, dr, e, er)).kind as λ _ => Type {
+        Sequence(q) => q.Pre(v, i),
+        Opaque => True,
+        Record(_) => True,
+    }
+{
+    (match dr as λ dr2 => (er2: spec_desc(ds, r) = dr2) → (v2: spec_rec_list_carrier(dr2)) →
+        i.toNat() < Kind::len(spec_tys(ds), (spec_rec_list_struct_at(ds, k, r, dr2, e, er2)).kind, v2) →
+        match (spec_rec_list_struct_at(ds, k, r, dr2, e, er2)).kind as λ _ => Type {
+            Sequence(q) => q.Pre(v2, i),
+            Opaque => True,
+            Record(_) => True,
+        } {
+        DList(_) => λ _ _ _ => trivial,
+        DOpaque(_) => λ _ _ _ => trivial,
+        DRecord(sh, fs) => λ er2 v2 hlt => {
+            let q0 = spec_rec_list_seq(ds, k, r, sh, fs, e, er2);
+            j(er2, λ d0 er0 => (s0: Struct(spec_tys(ds), List<El(spec_tys(ds), SNamed(r))>)) → (v0: List<Carrier(ds, d0)>) →
+                ((i.toNat() < Kind::len(spec_tys(ds), s0.kind, j(TypeDesc::eq_sym(er0), λ d1 _ => List<Carrier(ds, d1)>, v0))) →
+                    match s0.kind as λ _ => Type {
+                        Sequence(q) => q.Pre(j(TypeDesc::eq_sym(er0), λ d1 _ => List<Carrier(ds, d1)>, v0), i),
+                        Opaque => True,
+                        Record(_) => True,
+                    }) →
+                i.toNat() < Kind::len(spec_tys(ds), (j(er0, λ d1 _ => Struct(spec_tys(ds), List<Carrier(ds, d1)>), s0)).kind, v0) →
+                match (j(er0, λ d1 _ => Struct(spec_tys(ds), List<Carrier(ds, d1)>), s0)).kind as λ _ => Type {
+                    Sequence(q) => q.Pre(v0, i),
+                    Opaque => True,
+                    Record(_) => True,
+                },
+                λ _ _ f h => f(h))(Struct(Object, Some(Nil), Sequence(q0)), v2, λ h => squash(h), hlt)
+        },
+    })(er, v)
+}
+
 // Element access precondition holds universally in `spec_strs(ds)` whenever
 // `i.toNat() < Dyn::len(d)`.
 theorem spec_access_at(ds: List<TypeDesc>, k: Nat, d: TypeDesc):
-    (e: spec_desc(ds, k) = d) → (i: Ix) → (v: Carrier(d)) →
+    (e: spec_desc(ds, k) = d) → (i: Ix) → (v: Carrier(ds, d)) →
     i.toNat() < Kind::len(spec_tys(ds), (spec_struct(ds, k, d, e)).kind, v) →
     match (spec_struct(ds, k, d, e)).kind as λ _ => Type {
         Sequence(q) => q.Pre(v, i),
@@ -154,7 +274,7 @@ theorem spec_access_at(ds: List<TypeDesc>, k: Nat, d: TypeDesc):
     match d {
         DList(el) => match el {
             SWord(_) => λ _ i v hlt => squash(hlt),
-            SNamed(_) => λ _ _ _ _ => trivial,
+            SNamed(r) => λ e i v hlt => spec_rec_list_access_at(ds, k, r, spec_desc(ds, r), e, refl, i, v, hlt),
         },
         DRecord(_, fs) => λ _ i v _ =>
             (match rec_all_words(fs) as λ b => (hb: rec_all_words(fs) = b) →
@@ -188,9 +308,9 @@ theorem spec_access_of_lt(ds: List<TypeDesc>, i: Ix, d: Dyn(spec_tys(ds)),
 theorem spec_elem_code_at(ds: List<TypeDesc>, k: Nat, w: Width, e: spec_desc(ds, k) = DList(SWord(w)), i: Ix, v: spec_tys(ds, k)):
     (Dyn::at(spec_tys(ds), spec_strs(ds), OnSeq(SeqOne(i)), Dyn(SNamed(k), v))).code = SWord(w)
 {
-    have h: ((d: TypeDesc) → (e2: spec_desc(ds, k) = d) → (ed: d = DList(SWord(w))) → (v2: Carrier(d)) →
+    have h: ((d: TypeDesc) → (e2: spec_desc(ds, k) = d) → (ed: d = DList(SWord(w))) → (v2: Carrier(ds, d)) →
         (spec_elem_at_kind(ds, k, d, e2, i, v2)).code = SWord(w)) =
-        λ d e2 ed => j(sym(ed), λ d0 _ => (e0: spec_desc(ds, k) = d0) → (v0: Carrier(d0)) →
+        λ d e2 ed => j(sym(ed), λ d0 _ => (e0: spec_desc(ds, k) = d0) → (v0: Carrier(ds, d0)) →
             (spec_elem_at_kind(ds, k, d0, e0, i, v0)).code = SWord(w),
             λ _ _ => refl)(e2);
     trans(cong_fn(λ (x: Dyn(spec_tys(ds))) => x.code, spec_elem_at_eq(ds, k, i, v)), h(spec_desc(ds, k), refl, e, v))

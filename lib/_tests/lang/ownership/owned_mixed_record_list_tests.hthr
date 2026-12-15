@@ -1,0 +1,385 @@
+// Native mixed-width record lists (`Layout::LSeq` over `LRecord`) in `owned fn`s
+// (issues/owned-packed-records-followups.md, Item 1):
+//
+// - Mixed-width records such as `MixTok { kind: u8, start: u32, end: u32 }` (9B),
+//   `PairU8U64 { tag: u8, val: u64 }` (9B), `PairU32I64 { id: u32, score: SInt(64) }` (12B),
+//   `Mix8 { a: u8, b: u8, c: u16, d: u32 }` (8B power-of-two), and polymorphic
+//   `PolyTagged<T> { tag: u8, payload: T }` lower natively as `DList(SNamed(r))` ->
+//   `LSeq(LRecord(fs), fields_size(fs))` with tightly packed strides.
+// - Power-of-two strides (1, 2, 4, 8) scale indices via `ShiftLeft`; general positive
+//   strides (9, 12, …) scale indices via `Mul`.
+// - Uniform-width records (`PairU32U32 { a: u32, b: u32 }`) continue to pack cleanly.
+// - Surface operations (`nth(i).unwrap_or(d)`, `xs[i]`, `xs[i].field`, `xs[i] := r`,
+//   `xs[i].field := v`, `xs.update(i, λ r => ...)`, `for t in xs`, `len_u64`),
+//   `::abi` signed-field metadata, `placed`, `lowers`, `bytes_level::run`, `meaning`,
+//   and `SpecTotal` / `spec_laid` all verify with zero axioms.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import sint;
+import word_repr;
+import owned;
+import placement;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import bytes_memory;
+import bytes_level;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+fn answers(n: Nat, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(blocks, Nil, Nil), io0()))
+}
+
+fn answers_bv(v: u64, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(v)], x86_64_memory_contract::Heap(blocks, Nil, Nil), io0()))
+}
+
+fn wrote(blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap(blocks, Nil, Nil), io0()))
+}
+
+fn le32(n: Nat) → List<u8> { [BitVec::ofNat(n % 256), BitVec::ofNat((n / 256) % 256), BitVec::ofNat((n / 65536) % 256), BitVec::ofNat((n / 16777216) % 256)] }
+fn le64(n: Nat) → List<u8> { le32(n) ++ le32(n / Nat::pow(2, 32)) }
+
+// ---------------------------------------------------------------------------
+// 1. `MixTok { kind: u8, start: u32, end: u32 }` — 9-byte non-power-of-two stride
+
+record MixTok { kind: u8, start: u32, end: u32 }
+
+fn mix_tok_bytes(k, s, e: Nat) → List<u8> { [BitVec::ofNat(k)] ++ le32(s) ++ le32(e) }
+
+// Guarded read `nth(i).unwrap_or(d)`.
+owned fn mix_span(toks: List<MixTok>, i: u64) → u64 {
+    let t = toks.nth(i.toNat()).unwrap_or(MixTok(0, 0, 0));
+    (t.end - t.start).as_u64()
+}
+
+// Direct `xs[i]` and `xs[i].field` inside a bounds check.
+owned fn mix_kind_and_end(toks: List<MixTok>, i: u64) → u64 {
+    if i.toNat() < toks.len() {
+        let k: u64 = toks[i.toNat()].kind.as_u64();
+        let e: u64 = toks[i.toNat()].end.as_u64();
+        k * 100 + e
+    } else {
+        999
+    }
+}
+
+// Element count (`len_u64`) directly from sequence length (no division).
+owned fn mix_count(toks: List<MixTok>) → u64 { toks.len_u64() }
+
+// Whole-element guarded write `xs[i] := r`.
+owned fn mix_set(toks: &mut List<MixTok>, i: u64, k: u8, s, e: u32) {
+    toks[i.toNat()] := MixTok(k, s, e);
+}
+
+// Direct field write `xs[i].field := v` inside a bounds check.
+owned fn mix_set_end(toks: &mut List<MixTok>, i: u64, new_end: u32) {
+    if i.toNat() < toks.len() {
+        toks[i.toNat()].end := new_end;
+    }
+}
+
+// Guarded functional record update `xs.update(i, λ t => t with { ... })`.
+owned fn mix_bump_start(toks: &mut List<MixTok>, i: u64, delta: u32) {
+    toks := toks.update(i.toNat(), λ t => t with { start = t.start + delta });
+}
+
+// Direct iteration `for t in toks` over a mixed-width record list.
+owned fn mix_walk_sum(toks: List<MixTok>) → u64 {
+    let mut acc: u64 = 0;
+    for t in toks {
+        acc := acc + t.kind.as_u64() * 1000 + (t.end - t.start).as_u64();
+    }
+    acc
+}
+
+// In-place indexed loop updating every record's `start` and `end`.
+owned fn mix_shift_all(toks: &mut List<MixTok>, d: u32) {
+    let n: u64 = toks.len_u64();
+    let mut i: u64 = 0;
+    while i < n decreases n.toNat() - i.toNat() {
+        let t = toks.nth(i.toNat()).unwrap_or(MixTok(0, 0, 0));
+        toks[i.toNat()] := MixTok(t.kind, t.start + d, t.end + d);
+        i := i + 1;
+    }
+}
+
+// Schema check: `MixTok` is `DRecord(Object, [u8, u32, u32])` and `List<MixTok>` is `DList(SNamed(0))`!
+theorem mix_span_schema(): mix_span::schema =
+    [DRecord(Object, [SWord(WBits(8)), SWord(WBits(32)), SWord(WBits(32))]), DList(SNamed(0))] { refl }
+
+theorem mix_span_checked(): owned::check_ok(mix_span::schema, mix_span::ir) = True { mix_span::checked }
+theorem mix_span_placed(): owned::place_ok(mix_span::schema, mix_span::ir) = True { mix_span::placed }
+theorem mix_span_lowers(): lowers(mix_span::schema, [mix_span::ir]) = True { refl }
+
+theorem mix_kind_and_end_checked(): owned::check_ok(mix_kind_and_end::schema, mix_kind_and_end::ir) = True { mix_kind_and_end::checked }
+theorem mix_kind_and_end_placed(): owned::place_ok(mix_kind_and_end::schema, mix_kind_and_end::ir) = True { mix_kind_and_end::placed }
+theorem mix_kind_and_end_lowers(): lowers(mix_kind_and_end::schema, [mix_kind_and_end::ir]) = True { refl }
+
+theorem mix_count_placed(): owned::place_ok(mix_count::schema, mix_count::ir) = True { mix_count::placed }
+theorem mix_count_lowers(): lowers(mix_count::schema, [mix_count::ir]) = True { refl }
+
+theorem mix_set_checked(): owned::check_ok(mix_set::schema, mix_set::ir) = True { mix_set::checked }
+theorem mix_set_placed(): owned::place_ok(mix_set::schema, mix_set::ir) = True { mix_set::placed }
+
+theorem mix_set_end_checked(): owned::check_ok(mix_set_end::schema, mix_set_end::ir) = True { mix_set_end::checked }
+theorem mix_set_end_placed(): owned::place_ok(mix_set_end::schema, mix_set_end::ir) = True { mix_set_end::placed }
+
+theorem mix_bump_start_checked(): owned::check_ok(mix_bump_start::schema, mix_bump_start::ir) = True { mix_bump_start::checked }
+theorem mix_bump_start_placed(): owned::place_ok(mix_bump_start::schema, mix_bump_start::ir) = True { mix_bump_start::placed }
+
+theorem mix_walk_sum_checked(): owned::check_prog_ok(mix_walk_sum::schema, mix_walk_sum::program, [True, True]) = True { mix_walk_sum::checked }
+theorem mix_walk_sum_placed(): owned::place_prog_ok(mix_walk_sum::schema, mix_walk_sum::program) = True { mix_walk_sum::placed }
+
+theorem mix_shift_all_checked(): owned::check_prog_ok(mix_shift_all::schema, mix_shift_all::program, [True, True]) = True { mix_shift_all::checked }
+theorem mix_shift_all_placed(): owned::place_prog_ok(mix_shift_all::schema, mix_shift_all::program) = True { mix_shift_all::placed }
+
+// Meaning checks.
+theorem mix_span_meaning(): mix_span([MixTok(1, 2, 9), MixTok(2, 10, 25)], 1) = 15 { refl }
+theorem mix_kind_and_end_meaning(): mix_kind_and_end([MixTok(3, 1, 7), MixTok(5, 2, 14)], 1) = 514 { refl }
+theorem mix_set_end_meaning(): (mix_set_end([MixTok(1, 2, 9), MixTok(2, 10, 25)], 1, 99)).after = [MixTok(1, 2, 9), MixTok(2, 10, 99)] { refl }
+theorem mix_bump_start_meaning(): (mix_bump_start([MixTok(1, 2, 9), MixTok(2, 10, 25)], 0, 5)).after = [MixTok(1, 7, 9), MixTok(2, 10, 25)] { refl }
+theorem mix_walk_sum_meaning(): mix_walk_sum([MixTok(1, 2, 9), MixTok(2, 10, 25)]) = 3022 { refl }
+theorem mix_shift_all_meaning(): (mix_shift_all([MixTok(1, 2, 9), MixTok(2, 10, 25)], 10)).after = [MixTok(1, 12, 19), MixTok(2, 20, 35)] { refl }
+
+// Bytes-level runs on tightly packed 9-byte elements (2 elements = 18 bytes, count = 2!).
+theorem mix_span_runs():
+    runs(mix_span::schema, [mix_span::ir], λ _ => False, 8, [block(0), word(2), word(1)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = answers(15, [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)]) { refl }
+
+theorem mix_span_runs_past():
+    runs(mix_span::schema, [mix_span::ir], λ _ => False, 8, [block(0), word(2), word(2)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = answers(0, [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)]) { refl }
+
+theorem mix_kind_and_end_runs():
+    runs(mix_kind_and_end::schema, [mix_kind_and_end::ir], λ _ => False, 8, [block(0), word(2), word(1)],
+        [mix_tok_bytes(3, 1, 7) ++ mix_tok_bytes(5, 2, 14)])
+    = answers(514, [mix_tok_bytes(3, 1, 7) ++ mix_tok_bytes(5, 2, 14)]) { refl }
+
+theorem mix_set_runs():
+    runs(mix_set::schema, [mix_set::ir], λ b => b.same(0), 8, [block(0), word(2), word(1), word(7), word(30), word(45)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = wrote([mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(7, 30, 45)]) { refl }
+
+theorem mix_set_runs_past():
+    runs(mix_set::schema, [mix_set::ir], λ b => b.same(0), 8, [block(0), word(2), word(5), word(7), word(30), word(45)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = wrote([mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)]) { refl }
+
+theorem mix_set_end_runs():
+    runs(mix_set_end::schema, [mix_set_end::ir], λ b => b.same(0), 8, [block(0), word(2), word(1), word(99)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = wrote([mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 99)]) { refl }
+
+theorem mix_bump_start_runs():
+    runs(mix_bump_start::schema, [mix_bump_start::ir], λ b => b.same(0), 8, [block(0), word(2), word(0), word(5)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = wrote([mix_tok_bytes(1, 7, 9) ++ mix_tok_bytes(2, 10, 25)]) { refl }
+
+theorem mix_walk_sum_runs():
+    runs(mix_walk_sum::schema, mix_walk_sum::program, λ _ => False, 12, [block(0), word(2)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = answers(3022, [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)]) { refl }
+
+theorem mix_shift_all_runs():
+    runs(mix_shift_all::schema, mix_shift_all::program, λ b => b.same(0), 12, [block(0), word(2), word(10)],
+        [mix_tok_bytes(1, 2, 9) ++ mix_tok_bytes(2, 10, 25)])
+    = wrote([mix_tok_bytes(1, 12, 19) ++ mix_tok_bytes(2, 20, 35)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 2. `PairU8U64 { tag: u8, val: u64 }` — 9-byte stride
+
+record PairU8U64 { tag: u8, val: u64 }
+
+fn pair_u8_u64_bytes(tag, val: Nat) → List<u8> { [BitVec::ofNat(tag)] ++ le64(val) }
+
+owned fn sum_tagged_u64(xs: List<PairU8U64>, want: u8) → u64 {
+    let mut acc: u64 = 0;
+    for p in xs {
+        if p.tag == want {
+            acc := acc + p.val;
+        }
+    }
+    acc
+}
+
+theorem sum_tagged_u64_checked(): owned::check_prog_ok(sum_tagged_u64::schema, sum_tagged_u64::program, [True, True]) = True { sum_tagged_u64::checked }
+theorem sum_tagged_u64_placed(): owned::place_prog_ok(sum_tagged_u64::schema, sum_tagged_u64::program) = True { sum_tagged_u64::placed }
+theorem sum_tagged_u64_meaning(): sum_tagged_u64([PairU8U64(1, 100), PairU8U64(2, 50), PairU8U64(1, 23)], 1) = 123 { refl }
+theorem sum_tagged_u64_runs():
+    runs(sum_tagged_u64::schema, sum_tagged_u64::program, λ _ => False, 16, [block(0), word(3), word(1)],
+        [pair_u8_u64_bytes(1, 100) ++ pair_u8_u64_bytes(2, 50) ++ pair_u8_u64_bytes(1, 23)])
+    = answers(123, [pair_u8_u64_bytes(1, 100) ++ pair_u8_u64_bytes(2, 50) ++ pair_u8_u64_bytes(1, 23)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. `PairU32I64 { id: u32, score: SInt(64) }` — 12-byte stride, signed field
+
+record PairU32I64 { id: u32, score: SInt(64) }
+
+fn i64_bits(x: SInt(64)) → u64 { x.bits }
+
+fn le64_neg(k: Nat) → List<u8> { [BitVec::ofNat(256 - k), 255, 255, 255, 255, 255, 255, 255] }
+
+fn pair_u32_i64_pos(id, v: Nat) → List<u8> { le32(id) ++ le64(v) }
+fn pair_u32_i64_neg(id, k: Nat) → List<u8> { le32(id) ++ le64_neg(k) }
+
+owned fn add_score_i64(xs: &mut List<PairU32I64>, i: u64, delta: SInt(64)) → SInt(64) {
+    if i.toNat() < xs.len() {
+        let cur: SInt(64) = xs[i.toNat()].score;
+        let next: SInt(64) = cur + delta;
+        xs[i.toNat()].score := next;
+        next
+    } else {
+        0
+    }
+}
+
+owned fn sum_scores_i64(xs: List<PairU32I64>) → SInt(64) {
+    let mut acc: SInt(64) = 0;
+    for p in xs {
+        acc := acc + p.score;
+    }
+    acc
+}
+
+// `::abi` emits `[3, 2, 0, 0, 1, 0]` for `&mut List<PairU32I64>` -> `&mut [{u32, i64}]`!
+theorem add_score_i64_abi(): add_score_i64::abi = [3, 2, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0] { refl }
+theorem add_score_i64_checked(): owned::check_ok(add_score_i64::schema, add_score_i64::ir) = True { add_score_i64::checked }
+theorem add_score_i64_placed(): owned::place_ok(add_score_i64::schema, add_score_i64::ir) = True { add_score_i64::placed }
+theorem sum_scores_i64_checked(): owned::check_prog_ok(sum_scores_i64::schema, sum_scores_i64::program, [True, True]) = True { sum_scores_i64::checked }
+theorem sum_scores_i64_placed(): owned::place_prog_ok(sum_scores_i64::schema, sum_scores_i64::program) = True { sum_scores_i64::placed }
+
+theorem add_score_i64_meaning(): (add_score_i64([PairU32I64(1, -10), PairU32I64(2, 25)], 0, 4)).value = -6 { refl }
+theorem sum_scores_i64_meaning(): sum_scores_i64([PairU32I64(1, -10), PairU32I64(2, 25), PairU32I64(3, -3)]) = 12 { refl }
+
+theorem add_score_i64_runs():
+    runs(add_score_i64::schema, [add_score_i64::ir], λ b => b.same(0), 8,
+        [block(0), word(2), word(0), x86_64_call_contract::Word(i64_bits(4))],
+        [pair_u32_i64_neg(1, 10) ++ pair_u32_i64_pos(2, 25)])
+    = answers_bv(i64_bits(-6), [pair_u32_i64_neg(1, 6) ++ pair_u32_i64_pos(2, 25)]) { refl }
+
+theorem sum_scores_i64_runs():
+    runs(sum_scores_i64::schema, sum_scores_i64::program, λ _ => False, 16, [block(0), word(3)],
+        [pair_u32_i64_neg(1, 10) ++ pair_u32_i64_pos(2, 25) ++ pair_u32_i64_neg(3, 3)])
+    = answers_bv(i64_bits(12), [pair_u32_i64_neg(1, 10) ++ pair_u32_i64_pos(2, 25) ++ pair_u32_i64_neg(3, 3)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Power-of-two 8-byte stride (`Mix8` via `ShiftLeft(64, ..., 3)`) &
+//    coexistence with uniform-width `PairU32U32`
+
+record Mix8 { a: u8, b: u8, c: u8, d: u8, val: u32 }
+
+fn mix8_bytes(a, b, c, d, val: Nat) → List<u8> { [BitVec::ofNat(a), BitVec::ofNat(b), BitVec::ofNat(c), BitVec::ofNat(d)] ++ le32(val) }
+
+owned fn mix8_read(xs: List<Mix8>, i: u64) → u64 {
+    if i.toNat() < xs.len() {
+        let m = xs[i.toNat()];
+        m.a.as_u64() + m.d.as_u64() * 10 + m.val.as_u64() * 100
+    } else {
+        0
+    }
+}
+
+theorem mix8_read_schema(): mix8_read::schema =
+    [DRecord(Object, [SWord(WBits(8)), SWord(WBits(8)), SWord(WBits(8)), SWord(WBits(8)), SWord(WBits(32))]), DList(SNamed(0))] { refl }
+theorem mix8_read_checked(): owned::check_ok(mix8_read::schema, mix8_read::ir) = True { mix8_read::checked }
+theorem mix8_read_placed(): owned::place_ok(mix8_read::schema, mix8_read::ir) = True { mix8_read::placed }
+theorem mix8_read_lowers(): lowers(mix8_read::schema, [mix8_read::ir]) = True { refl }
+theorem mix8_read_meaning(): mix8_read([Mix8(1, 2, 3, 4, 5), Mix8(6, 7, 8, 9, 10)], 1) = 1096 { refl }
+theorem mix8_read_runs():
+    runs(mix8_read::schema, [mix8_read::ir], λ _ => False, 8, [block(0), word(2), word(1)],
+        [mix8_bytes(1, 2, 3, 4, 5) ++ mix8_bytes(6, 7, 8, 9, 10)])
+    = answers(1096, [mix8_bytes(1, 2, 3, 4, 5) ++ mix8_bytes(6, 7, 8, 9, 10)]) { refl }
+
+record PairU32U32 { a: u32, b: u32 }
+
+owned fn pair_u32_sum(xs: List<PairU32U32>, i: u64) → u64 {
+    let p = xs.nth(i.toNat()).unwrap_or(PairU32U32(0, 0));
+    p.a.as_u64() + p.b.as_u64()
+}
+
+theorem pair_u32_sum_checked(): owned::check_ok(pair_u32_sum::schema, pair_u32_sum::ir) = True { pair_u32_sum::checked }
+theorem pair_u32_sum_placed(): owned::place_ok(pair_u32_sum::schema, pair_u32_sum::ir) = True { pair_u32_sum::placed }
+theorem pair_u32_sum_meaning(): pair_u32_sum([PairU32U32(10, 20), PairU32U32(30, 40)], 1) = 70 { refl }
+
+// ---------------------------------------------------------------------------
+// 5. Polymorphic `List<PolyTagged<T>>` (`Pair<u8, T>`)
+
+record PolyTagged<T> { tag: u8, payload: T }
+
+owned fn poly_tagged_at<T>(xs: List<PolyTagged<T>>, i: u64, dflt: T) → T {
+    (xs.nth(i.toNat()).unwrap_or(PolyTagged(0, dflt))).payload
+}
+
+owned fn tagged_u64_at(xs: List<PolyTagged<u64>>, i: u64) → u64 {
+    poly_tagged_at(xs, i, 0)
+}
+
+owned fn tagged_u32_at(xs: List<PolyTagged<u32>>, i: u64) → u32 {
+    poly_tagged_at(xs, i, 0)
+}
+
+theorem tagged_u64_at_checked(): owned::check_ok(tagged_u64_at::schema, tagged_u64_at::ir) = True { tagged_u64_at::checked }
+theorem tagged_u64_at_placed(): owned::place_ok(tagged_u64_at::schema, tagged_u64_at::ir) = True { tagged_u64_at::placed }
+theorem tagged_u64_at_lowers(): lowers(tagged_u64_at::schema, [tagged_u64_at::ir]) = True { refl }
+theorem tagged_u64_at_meaning(): tagged_u64_at([PolyTagged(1, 42), PolyTagged(2, 99)], 1) = 99 { refl }
+theorem tagged_u64_at_runs():
+    runs(tagged_u64_at::schema, [tagged_u64_at::ir], λ _ => False, 8, [block(0), word(2), word(1)],
+        [pair_u8_u64_bytes(1, 42) ++ pair_u8_u64_bytes(2, 99)])
+    = answers(99, [pair_u8_u64_bytes(1, 42) ++ pair_u8_u64_bytes(2, 99)]) { refl }
+
+theorem tagged_u32_at_checked(): owned::check_ok(tagged_u32_at::schema, tagged_u32_at::ir) = True { tagged_u32_at::checked }
+theorem tagged_u32_at_placed(): owned::place_ok(tagged_u32_at::schema, tagged_u32_at::ir) = True { tagged_u32_at::placed }
+theorem tagged_u32_at_lowers(): lowers(tagged_u32_at::schema, [tagged_u32_at::ir]) = True { refl }
+theorem tagged_u32_at_meaning(): tagged_u32_at([PolyTagged(1, 7), PolyTagged(2, 13)], 0) = 7 { refl }
+
+// ---------------------------------------------------------------------------
+// 6. `owned_spec` schema soundness (`spec_laid`) and `SpecTotal` on `List<MixTok>`
+
+theorem mix_span_spec_laid(): Strs::Laid(spec_tys(mix_span::schema), spec_strs(mix_span::schema)) {
+    spec_laid(mix_span::schema)
+}
+
+theorem add_score_i64_spec_laid(): Strs::Laid(spec_tys(add_score_i64::schema), spec_strs(add_score_i64::schema)) {
+    spec_laid(add_score_i64::schema)
+}
+
+theorem mix8_read_spec_laid(): Strs::Laid(spec_tys(mix8_read::schema), spec_strs(mix8_read::schema)) {
+    spec_laid(mix8_read::schema)
+}
+
+theorem mix_count_pres_total():
+    SpecTotal(spec_tys(mix_count::schema), spec_strs(mix_count::schema), [mix_count::ir], spec_dflt(mix_count::schema))
+{
+    auto_spec_total(mix_count::schema, [mix_count::ir], [RConst(0)], refl, refl, refl)
+}

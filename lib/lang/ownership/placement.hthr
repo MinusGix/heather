@@ -125,9 +125,47 @@ fn size_shift(size: Nat) → Nat { match size.same(1) { True => 0, False => matc
 // A code's word size, where it is a word with one.
 fn Shape::word_size(self c: Shape) → Option<Nat> { match c { SWord(w) => w.size(), SNamed(_) => None } }
 
-// The layout of a named code: a sequence of words (its element's size,
-// and its windows' code where it has them), a record of words (its fields'
-// codes, packed in order), or none in this fragment.
+// Total byte size of a list of word fields; none if any field is not a sized word.
+fn fields_size(fs: List<Shape>) → Option<Nat> {
+    match fs {
+        Nil => Some(0),
+        Cons(f, rest) => match f.word_size() { None => None, Some(s) => fields_size(rest).map(λ o => s + o) },
+    }
+}
+
+// A record of sized words: its field codes in order.
+fn Shape::record_fields(tys: Nat → Type, strs: Strs(tys), c: Shape) → Option<List<Shape>> {
+    match c {
+        SWord(_) => None,
+        SNamed(k) => match strs(k).kind {
+            Record(fs) => match fs.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) {
+                True => Some(fs.map(λ (f: Field(tys, tys(k))) => f.shape)),
+                False => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+// An element's byte stride: a sized word's size, or a non-empty record of
+// sized words' total packed size.
+fn Shape::elem_size(tys: Nat → Type, strs: Strs(tys), c: Shape) → Option<Nat> {
+    match c.word_size() {
+        Some(s) => Some(s),
+        None => match Shape::record_fields(tys, strs, c) {
+            None => None,
+            Some(fs) => match fs {
+                Nil => None,
+                Cons(_, _) => fields_size(fs),
+            },
+        },
+    }
+}
+
+// The layout of a named code: a sequence of words or packed word records
+// (its element's code, its byte stride, and its windows' code where it has
+// them), a record of words (its fields' codes, packed in order), or none in
+// this fragment.
 inductive Layout { LSeq(elem: Shape, size: Nat, win: Option<Shape>), LRecord(fields: List<Shape>), LNone }
 
 fn Shape::layout(tys: Nat → Type, strs: Strs(tys), c: Shape) → Layout {
@@ -135,7 +173,7 @@ fn Shape::layout(tys: Nat → Type, strs: Strs(tys), c: Shape) → Layout {
         SWord(_) => LNone,
         SNamed(k) => match strs(k).kind {
             Opaque => LNone,
-            Sequence(q) => match q.elem.word_size() { Some(s) => LSeq(q.elem, s, match q.win { Some(w) => Some(w.shape), None => None }), None => LNone },
+            Sequence(q) => match Shape::elem_size(tys, strs, q.elem) { Some(s) => LSeq(q.elem, s, match q.win { Some(w) => Some(w.shape), None => None }), None => LNone },
             Record(fs) => match fs.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) {
                 True => LRecord(fs.map(λ (f: Field(tys, tys(k))) => f.shape)),
                 False => LNone,
@@ -169,12 +207,13 @@ fn el_sel(i: Ix) → Sel { OnSeq(SeqOne(i)) }
 
 fn win_sel(lo, n: Ix) → Sel { OnSeq(SeqRun(lo, n)) }
 
-// A sequence of words, read through the model: an element is of the
-// element's code and read at the index's number; it fits only below the
-// length; a write at one element is read back there and leaves the others;
-// no write changes the length, and whether a selection fits reads only it.
+// A sequence of words or packed word records, read through the model: an
+// element is of the element's code and read at the index's number; it fits
+// only below the length; a write at one element is read back there and leaves
+// the others; no write changes the length, and whether a selection fits reads
+// only it.
 record SeqLaid(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat) {
-    el_size: el.word_size() = Some(size),
+    el_size: Shape::elem_size(tys, strs, el) = Some(size),
     elem_code: (v: El(tys, c)) → (i: Ix) → (Dyn::at(tys, strs, el_sel(i), Dyn(c, v))).code = el,
     elem_num: (v: El(tys, c)) → (i, j: Ix) → i.toNat() = j.toNat() → Dyn::at(tys, strs, el_sel(i), Dyn(c, v)) = Dyn::at(tys, strs, el_sel(j), Dyn(c, v)),
     elem_fits: (v: El(tys, c)) → (i: Ix) → Dyn::fits(tys, strs, el_sel(i), Dyn(c, v)) = True → i.toNat() < Dyn::len(tys, strs, Dyn(c, v)),
@@ -243,10 +282,10 @@ fn KindNum(tys: Nat → Type, strs: Strs(tys), k: Nat, kd: Kind(tys, tys(k))) �
 }
 
 // A name's layout, by its kind: `Shape::layout` at `SNamed(k)`.
-fn Kind::layout_of(tys: Nat → Type, k: Nat, kd: Kind(tys, tys(k))) → Layout {
+fn Kind::layout_of(tys: Nat → Type, strs: Strs(tys), k: Nat, kd: Kind(tys, tys(k))) → Layout {
     match kd {
         Opaque => LNone,
-        Sequence(q) => match q.elem.word_size() { Some(s) => LSeq(q.elem, s, match q.win { Some(w) => Some(w.shape), None => None }), None => LNone },
+        Sequence(q) => match Shape::elem_size(tys, strs, q.elem) { Some(s) => LSeq(q.elem, s, match q.win { Some(w) => Some(w.shape), None => None }), None => LNone },
         Record(fs) => match fs.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) {
             True => LRecord(fs.map(λ (f: Field(tys, tys(k))) => f.shape)),
             False => LNone,
@@ -346,12 +385,21 @@ fn PEnv::atom(self e: PEnv, a: Atom, next: Nat) → Option<Word1> {
     }
 }
 
-// An index scaled to bytes: shifted left by the size's exponent, a
-// `ShiftLeft`'s count being a literal, not an id (P7).
+// An index scaled to bytes: shifted left for power-of-two strides (1, 2, 4, 8),
+// and multiplied by the stride constant for general strides (e.g. 9, 12, 17).
 fn scaled(i: Word1, size: Nat) → Word1 {
     match size.same(1) {
         True => i,
-        False => Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, size_shift(size)))], i.next, i.next + 1),
+        False => match size.same(2) {
+            True => Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, 1))], i.next, i.next + 1),
+            False => match size.same(4) {
+                True => Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, 2))], i.next, i.next + 1),
+                False => match size.same(8) {
+                    True => Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, 3))], i.next, i.next + 1),
+                    False => Word1(i.instrs ++ [Compute(Const(64, i.next, size)), Compute(Apply(Mul, 64, i.next + 1, i.id, i.next))], i.next + 1, i.next + 2),
+                },
+            },
+        },
     }
 }
 

@@ -116,7 +116,7 @@ theorem Shape::same_of(a, b: Shape, e: a = b): a.same(b) = True { j(e, λ c _ =>
 // The elements
 
 theorem Seq::laid(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), k: Nat, q: Seq(tys, El(tys, SNamed(k))), ek: strs(k).kind = Sequence(q),
-    size: Nat, es: q.elem.word_size() = Some(size), num: SeqNum(tys, El(tys, SNamed(k)), q)): SeqLaid(tys, strs, SNamed(k), q.elem, size)
+    size: Nat, es: Shape::elem_size(tys, strs, q.elem) = Some(size), num: SeqNum(tys, El(tys, SNamed(k)), q)): SeqLaid(tys, strs, SNamed(k), q.elem, size)
 {
     let kl: KindLaws(tys, strs, Sequence(q)) = j(ek, λ kd _ => KindLaws(tys, strs, kd), sl(k));
     let ql: SeqLaws(tys, El(tys, SNamed(k)), q) = kl.left;
@@ -155,7 +155,7 @@ theorem Seq::laid(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), k
 // The windows
 
 theorem Seq::wins_laid(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), k: Nat, q: Seq(tys, El(tys, SNamed(k))), ek: strs(k).kind = Sequence(q),
-    size: Nat, es: q.elem.word_size() = Some(size), wn: WinsNum(tys, k, q, q.win)): WinsLaid(tys, strs, SNamed(k), q.elem, size, Seq::win_code(tys, k, q.win))
+    size: Nat, es: Shape::elem_size(tys, strs, q.elem) = Some(size), wn: WinsNum(tys, k, q, q.win)): WinsLaid(tys, strs, SNamed(k), q.elem, size, Seq::win_code(tys, k, q.win))
 {
     let kl: KindLaws(tys, strs, Sequence(q)) = j(ek, λ kd _ => KindLaws(tys, strs, kd), sl(k));
     (match ew: q.win as λ ow => WinsNum(tys, k, q, ow) → WinsLaid(tys, strs, SNamed(k), q.elem, size, Seq::win_code(tys, k, ow)) {
@@ -179,7 +179,7 @@ theorem Seq::wins_laid(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, str
                 trans(cong_fn(λ (d: Dyn(tys)) => Dyn::len(tys, strs, d), tos(w.get(v, lo, n))),
                     trans(Seq::len_named(tys, strs, k, q, ek, to(w.get(v, lo, n))), wnum.win_len(v, lo, n, ins)));
             let lay: (Shape::layout(tys, strs, SNamed(k)) = LSeq(q.elem, size, Some(w.shape))) =
-                trans(cong_big(λ (kd: Kind(tys, tys(k))) => Kind::layout_of(tys, k, kd), ek),
+                trans(cong_big(λ (kd: Kind(tys, tys(k))) => Kind::layout_of(tys, strs, k, kd), ek),
                     trans(cong_fn(λ (o: Option<Nat>) => match o { Some(s) => LSeq(q.elem, s, Seq::win_code(tys, k, q.win)), None => LNone }, es),
                         cong_big(λ (ow: Option<Win(tys, El(tys, SNamed(k)))>) => LSeq(q.elem, size, Seq::win_code(tys, k, ow)), ew)));
             WinLaid(
@@ -226,7 +226,7 @@ fn Layout::rec_laid(tys: Nat → Type, strs: Strs(tys), k: Nat, l: Layout) → T
 }
 
 theorem Kind::laid_seq(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), k: Nat, kd: Kind(tys, El(tys, SNamed(k)))):
-    strs(k).kind = kd → (el: Shape) → (size: Nat) → (wc: Option<Shape>) → Kind::layout_of(tys, k, kd) = LSeq(el, size, wc) → KindNum(tys, strs, k, kd) →
+    strs(k).kind = kd → (el: Shape) → (size: Nat) → (wc: Option<Shape>) → Kind::layout_of(tys, strs, k, kd) = LSeq(el, size, wc) → KindNum(tys, strs, k, kd) →
     SeqLaid(tys, strs, SNamed(k), el, size) ∧ WinsLaid(tys, strs, SNamed(k), el, size, wc)
 {
     match kd {
@@ -237,7 +237,7 @@ theorem Kind::laid_seq(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, str
             True => λ e => absurd(e),
             False => λ e => absurd(e),
         })(hl),
-        Sequence(q) => λ ek el size wc hl kn => (match es: q.elem.word_size() as λ o =>
+        Sequence(q) => λ ek el size wc hl kn => (match es: Shape::elem_size(tys, strs, q.elem) as λ o =>
                 (match o { Some(s) => LSeq(q.elem, s, Seq::win_code(tys, k, q.win)), None => LNone }) = LSeq(el, size, wc) →
                 SeqLaid(tys, strs, SNamed(k), el, size) ∧ WinsLaid(tys, strs, SNamed(k), el, size, wc) {
             None => λ e => absurd(e),
@@ -248,7 +248,7 @@ theorem Kind::laid_seq(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, str
 }
 
 theorem Kind::laid_rec(tys: Nat → Type, strs: Strs(tys), k: Nat, kd: Kind(tys, El(tys, SNamed(k)))):
-    (fs: List<Shape>) → Kind::layout_of(tys, k, kd) = LRecord(fs) → KindNum(tys, strs, k, kd) → RecLaid(tys, strs, SNamed(k), fs)
+    (fs: List<Shape>) → Kind::layout_of(tys, strs, k, kd) = LRecord(fs) → KindNum(tys, strs, k, kd) → RecLaid(tys, strs, SNamed(k), fs)
 {
     match kd {
         Opaque => λ fs hl kn => absurd(hl),
@@ -257,7 +257,7 @@ theorem Kind::laid_rec(tys: Nat → Type, strs: Strs(tys), k: Nat, kd: Kind(tys,
             True => λ e => j(e, λ l _ => Layout::rec_laid(tys, strs, k, l), kn),
             False => λ e => absurd(e),
         })(hl),
-        Sequence(q) => λ fs hl kn => (match q.elem.word_size() as λ o =>
+        Sequence(q) => λ fs hl kn => (match Shape::elem_size(tys, strs, q.elem) as λ o =>
                 (match o { Some(s) => LSeq(q.elem, s, Seq::win_code(tys, k, q.win)), None => LNone }) = LRecord(fs) → RecLaid(tys, strs, SNamed(k), fs) {
             None => λ e => absurd(e),
             Some(_) => λ e => absurd(e),

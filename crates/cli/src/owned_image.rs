@@ -53,13 +53,40 @@ pub const DATA_ADDRESS: u64 = 0x1000_0000;
 pub const ARENA_ADDRESS: u64 = 0x2000_0000;
 const PAGE: u64 = 0x1000;
 
+/// The element layout of a `Layout::Seq`: either a single word of `1..=8`
+/// bytes, or a tightly-packed record of words laid out in field order
+/// (`placement`'s `LSeq(LRecord)` with stride `fields.iter().sum()`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SeqElem {
+    Word(u8),
+    Record(Vec<u8>),
+}
+
+impl SeqElem {
+    /// Stride of one sequence element in bytes.
+    pub fn stride(&self) -> usize {
+        match self {
+            SeqElem::Word(b) => *b as usize,
+            SeqElem::Record(fs) => fs.iter().map(|&f| f as usize).sum(),
+        }
+    }
+
+    /// Rust-like element spelling used in `# signature:` lines.
+    pub fn rust_ty(&self) -> String {
+        match self {
+            SeqElem::Word(b) => Layout::rust_word(*b).to_string(),
+            SeqElem::Record(fs) => format!("{{{}}}", fs.iter().map(|&f| Layout::rust_word(f)).collect::<Vec<_>>().join(", ")),
+        }
+    }
+}
+
 /// How a source parameter or result is laid out at the bytes level.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layout {
     /// A word of this many bytes.
     Word(u8),
-    /// A sequence of words of this many bytes each: an address and a count.
-    Seq(u8),
+    /// A sequence of words or tightly-packed word records: an address and a count.
+    Seq(SeqElem),
     /// A record of words of these sizes, packed in order: an address.
     Record(Vec<u8>),
 }
@@ -135,7 +162,7 @@ pub fn parse_arg(param: &Param, text: &str) -> Result<Arg, String> {
             fits(value, *bytes).then_some(Arg::Word(value))
                 .ok_or_else(|| format!("`{name}` is a {}-bit word: {value} does not fit", *bytes as u32 * 8))
         }
-        Layout::Seq(elem) => {
+        Layout::Seq(SeqElem::Word(elem)) => {
             let elem = *elem as usize;
             let bytes = if let Some(s) = text.strip_prefix("str:") {
                 if elem != 1 { return Err(format!("`{name}` is a sequence of {}-bit words: `str:` gives bytes", elem * 8)); }
@@ -160,6 +187,58 @@ pub fn parse_arg(param: &Param, text: &str) -> Result<Arg, String> {
                 bytes
             };
             let count = (bytes.len() / elem) as u64;
+            Ok(Arg::Buffer { bytes, count })
+        }
+        Layout::Seq(SeqElem::Record(fields)) => {
+            let stride: usize = fields.iter().map(|&f| f as usize).sum();
+            if stride == 0 {
+                return Err(format!("`{name}`: empty record element"));
+            }
+            let bytes = if let Some(h) = text.strip_prefix("hex:") {
+                let digits: Vec<char> = h.chars().filter(|c| !c.is_whitespace()).collect();
+                if digits.len() % 2 != 0 { return Err(format!("`{name}`: `hex:` needs an even number of digits")); }
+                let bytes = digits.chunks(2).map(|p| u8::from_str_radix(&p.iter().collect::<String>(), 16))
+                    .collect::<Result<Vec<u8>, _>>().map_err(|_| format!("`{name}`: `{h}` is not hexadecimal"))?;
+                if bytes.len() % stride != 0 { return Err(format!("`{name}`: {} bytes is not a whole number of {}-byte elements", bytes.len(), stride)); }
+                bytes
+            } else if let Some(n) = text.strip_prefix("zeros:") {
+                let n = number(n).ok_or_else(|| format!("`{name}`: `zeros:{n}` needs a count"))?;
+                vec![0; n as usize * stride]
+            } else {
+                let inner = text.trim().trim_start_matches('[').trim_end_matches(']').trim();
+                let mut bytes = Vec::new();
+                if !inner.is_empty() {
+                    if inner.contains(';') {
+                        for rec in inner.split(';') {
+                            let rec = rec.trim().trim_start_matches(['{', '(']).trim_end_matches(['}', ')']).trim();
+                            if rec.is_empty() { continue; }
+                            let items: Vec<&str> = rec.split(',').map(str::trim).collect();
+                            if items.len() != fields.len() {
+                                return Err(format!("`{name}`: record element `{rec}` has {} fields, expected {}", items.len(), fields.len()));
+                            }
+                            for (item, &size) in items.iter().zip(fields) {
+                                let value = signed_or_unsigned(item, size)
+                                    .ok_or_else(|| format!("`{name}`: `{item}` does not fit a {}-bit field", size as u32 * 8))?;
+                                bytes.extend_from_slice(&value.to_le_bytes()[..size as usize]);
+                            }
+                        }
+                    } else {
+                        let items = list_items(text);
+                        if items.len() % fields.len() != 0 {
+                            return Err(format!("`{name}`: {} field values is not a whole number of {}-field records", items.len(), fields.len()));
+                        }
+                        for chunk in items.chunks(fields.len()) {
+                            for (item, &size) in chunk.iter().zip(fields) {
+                                let value = signed_or_unsigned(item, size)
+                                    .ok_or_else(|| format!("`{name}`: `{item}` does not fit a {}-bit field", size as u32 * 8))?;
+                                bytes.extend_from_slice(&value.to_le_bytes()[..size as usize]);
+                            }
+                        }
+                    }
+                }
+                bytes
+            };
+            let count = (bytes.len() / stride) as u64;
             Ok(Arg::Buffer { bytes, count })
         }
         Layout::Record(fields) => {
@@ -192,6 +271,29 @@ fn number(text: &str) -> Option<u64> {
 }
 
 fn fits(value: u64, bytes: u8) -> bool { bytes >= 8 || value >> (bytes as u32 * 8) == 0 }
+
+/// Parse an unsigned or negative signed integer into the low `bytes` of a
+/// two's-complement `u64` (used for record-list fields that may carry `SInt(w)`).
+fn signed_or_unsigned(text: &str, bytes: u8) -> Option<u64> {
+    let t = text.trim().replace('_', "");
+    if t.starts_with('-') {
+        let v: i64 = t.parse().ok()?;
+        let bits = bytes as u32 * 8;
+        let ok = if bits >= 64 {
+            true
+        } else {
+            let min = -(1i64 << (bits - 1));
+            let max = (1i64 << (bits - 1)) - 1;
+            v >= min && v <= max
+        };
+        if !ok { return None; }
+        let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+        Some((v as u64) & mask)
+    } else {
+        let v = number(&t)?;
+        fits(v, bytes).then_some(v)
+    }
+}
 
 /// The data segment: each buffer at a 16-byte boundary, and its address.
 pub struct Data { pub bytes: Vec<u8>, pub at: Vec<Option<u64>> }
@@ -401,7 +503,19 @@ pub fn read_report(out: &[u8], results: usize, params: &[Param], args: &[Arg]) -
         if let (Mode::Write, Arg::Buffer { bytes, .. }) = (param.mode, arg) {
             let piece = take(bytes.len())?;
             let values = match &param.layout {
-                Layout::Seq(elem) => piece.chunks(*elem as usize).map(le).collect(),
+                Layout::Seq(SeqElem::Word(elem)) => piece.chunks(*elem as usize).map(le).collect(),
+                Layout::Seq(SeqElem::Record(fields)) => {
+                    let stride: usize = fields.iter().map(|&s| s as usize).sum();
+                    let mut out = Vec::new();
+                    for chunk in piece.chunks(stride) {
+                        let mut from = 0;
+                        for &s in fields {
+                            out.push(le(&chunk[from..from + s as usize]));
+                            from += s as usize;
+                        }
+                    }
+                    out
+                }
                 Layout::Record(fields) => {
                     let mut from = 0;
                     fields.iter().map(|&s| { let v = le(&piece[from..from + s as usize]); from += s as usize; v }).collect()
@@ -425,7 +539,7 @@ pub fn signature(name: &str, params: &[Param], results: &[Layout]) -> String {
     let ps: Vec<String> = params.iter().map(|p| {
         let ty = match &p.layout {
             Layout::Word(b) => Layout::rust_word(*b).to_string(),
-            Layout::Seq(e) => format!("[{}]", Layout::rust_word(*e)),
+            Layout::Seq(e) => format!("[{}]", e.rust_ty()),
             Layout::Record(fs) => format!("{{{}}}", fs.iter().map(|&f| Layout::rust_word(f)).collect::<Vec<_>>().join(", ")),
         };
         let by = match (p.mode, &p.layout) {
@@ -439,7 +553,7 @@ pub fn signature(name: &str, params: &[Param], results: &[Layout]) -> String {
     }).collect();
     let rs: Vec<String> = results.iter().map(|r| match r {
         Layout::Word(b) => Layout::rust_word(*b).to_string(),
-        Layout::Seq(e) => format!("&[{}]", Layout::rust_word(*e)),
+        Layout::Seq(e) => format!("&[{}]", e.rust_ty()),
         Layout::Record(_) => "&{record}".to_string(),
     }).collect();
     let answer = match rs.len() { 0 => String::new(), 1 => format!(" -> {}", rs[0]), _ => format!(" -> ({})", rs.join(", ")) };
@@ -454,9 +568,14 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
     for p in params {
         match &p.layout {
             Layout::Word(b) => ps.push(format!("{} {}", Layout::c_word(*b), p.name)),
-            Layout::Seq(e) => {
+            Layout::Seq(SeqElem::Word(e)) => {
                 let constness = if p.mode == Mode::Write { "" } else { "const " };
                 ps.push(format!("{constness}{} *{}", Layout::c_word(*e), p.name));
+                ps.push(format!("uint64_t {}_len", p.name));
+            }
+            Layout::Seq(SeqElem::Record(_)) => {
+                let constness = if p.mode == Mode::Write { "" } else { "const " };
+                ps.push(format!("{constness}void *{}", p.name));
                 ps.push(format!("uint64_t {}_len", p.name));
             }
             Layout::Record(_) => ps.push(format!("{}void *{}", if p.mode == Mode::Write { "" } else { "const " }, p.name)),
@@ -760,7 +879,8 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
 mod tests {
     use super::*;
 
-    fn seq(name: &str, elem: u8, mode: Mode) -> Param { Param { name: name.into(), layout: Layout::Seq(elem), mode } }
+    fn seq(name: &str, elem: u8, mode: Mode) -> Param { Param { name: name.into(), layout: Layout::Seq(SeqElem::Word(elem)), mode } }
+    fn rec_seq(name: &str, fields: Vec<u8>, mode: Mode) -> Param { Param { name: name.into(), layout: Layout::Seq(SeqElem::Record(fields)), mode } }
     fn word(name: &str) -> Param { Param { name: name.into(), layout: Layout::Word(8), mode: Mode::Read } }
 
     #[test]
@@ -777,6 +897,17 @@ mod tests {
         let rec = Param { name: "p".into(), layout: Layout::Record(vec![8, 4]), mode: Mode::Write };
         assert_eq!(parse_arg(&rec, "5,6"), Ok(Arg::Buffer { bytes: vec![5, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0], count: 1 }));
         assert!(parse_arg(&rec, "5").unwrap_err().contains("2 fields"));
+        let rseq = rec_seq("toks", vec![1, 4, 4], Mode::Write);
+        assert_eq!(
+            parse_arg(&rseq, "1,10,20;2,30,40"),
+            Ok(Arg::Buffer {
+                bytes: vec![1, 10, 0, 0, 0, 20, 0, 0, 0, 2, 30, 0, 0, 0, 40, 0, 0, 0],
+                count: 2,
+            })
+        );
+        assert_eq!(parse_arg(&rseq, "zeros:2"), Ok(Arg::Buffer { bytes: vec![0; 18], count: 2 }));
+        assert_eq!(signature("f", &[rseq.clone()], &[Layout::Word(8)]), "f(toks: &mut [{u8, u32, u32}]) -> u64");
+        assert_eq!(c_declaration("f", &[rseq], &[Layout::Word(8)]), Some("uint64_t f(void *toks, uint64_t toks_len);".into()));
     }
 
     #[test]

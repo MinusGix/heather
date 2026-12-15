@@ -143,10 +143,25 @@ theorem bs_atom(e: PEnv, a: Atom, next: Nat, w: Word1, at: e.atom(a, next) = Som
 
 theorem bs_le_succ(n: Nat): n <= n + 1 { omega() }
 
+theorem bs_le_succ2(n: Nat): n <= n + 2 { omega() }
+
 theorem bs_scaled(i: Word1, size: Nat): i.next <= (scaled(i, size)).next {
-    match size.same(1) as λ b => i.next <= (match b { True => i, False => Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, size_shift(size)))], i.next, i.next + 1) }).next {
+    let w2 = Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, 1))], i.next, i.next + 1);
+    let w4 = Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, 2))], i.next, i.next + 1);
+    let w8 = Word1(i.instrs ++ [Compute(ShiftLeft(64, i.next, i.id, 3))], i.next, i.next + 1);
+    let wm = Word1(i.instrs ++ [Compute(Const(64, i.next, size)), Compute(Apply(Mul, 64, i.next + 1, i.id, i.next))], i.next + 1, i.next + 2);
+    match size.same(1) as λ b1 => i.next <= (match b1 { True => i, False => match size.same(2) { True => w2, False => match size.same(4) { True => w4, False => match size.same(8) { True => w8, False => wm } } } }).next {
         True => Nat::le_refl(i.next),
-        False => bs_le_succ(i.next),
+        False => match size.same(2) as λ b2 => i.next <= (match b2 { True => w2, False => match size.same(4) { True => w4, False => match size.same(8) { True => w8, False => wm } } }).next {
+            True => bs_le_succ(i.next),
+            False => match size.same(4) as λ b4 => i.next <= (match b4 { True => w4, False => match size.same(8) { True => w8, False => wm } }).next {
+                True => bs_le_succ(i.next),
+                False => match size.same(8) as λ b8 => i.next <= (match b8 { True => w8, False => wm }).next {
+                    True => bs_le_succ(i.next),
+                    False => bs_le_succ2(i.next),
+                },
+            },
+        },
     }
 }
 

@@ -213,14 +213,14 @@ theorem evolves_alloc(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: l
 // ---------------------------------------------------------------------------
 // The new block's bytes: the value's bytes when every element is one value
 
-theorem elems_fill(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size: Nat, pat: List<BitVec(8)>, top: Nat,
-    each: (i: Nat) → i < top → word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), d))) = pat, k: Nat):
-    (i: Nat) → i + k <= top → Dyn::encode_elems(tys, strs, d, size, i, k) = fill_block(pat, k)
+theorem elems_fill(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), el: Shape, pat: List<BitVec(8)>, top: Nat,
+    each: (i: Nat) → i < top → Dyn::encode_elem(tys, strs, el, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), d)) = pat, k: Nat):
+    (i: Nat) → i + k <= top → Dyn::encode_elems(tys, strs, d, el, i, k) = fill_block(pat, k)
 {
     match k {
         Zero => λ i _ => refl,
-        Succ(k1) => λ i le => trans(cong_fn(λ (x: List<BitVec(8)>) => x ++ Dyn::encode_elems(tys, strs, d, size, i + 1, k1), each(i, { omega(le) })),
-            cong_fn(λ (y: List<BitVec(8)>) => pat ++ y, elems_fill(tys, strs, d, size, pat, top, each, k1, i + 1, { omega(le) }))),
+        Succ(k1) => λ i le => trans(cong_fn(λ (x: List<BitVec(8)>) => x ++ Dyn::encode_elems(tys, strs, d, el, i + 1, k1), each(i, { omega(le) })),
+            cong_fn(λ (y: List<BitVec(8)>) => pat ++ y, elems_fill(tys, strs, d, el, pat, top, each, k1, i + 1, { omega(le) }))),
     }
 }
 
@@ -236,12 +236,17 @@ theorem count_word(tys: Nat → Type, nd: Dyn(tys), ce: nd.code = SWord(WBits(64
 // The fresh value's bytes are the block `Alloc` makes: as many as the
 // count, each the fill's low byte (a one-byte element's own bytes).
 theorem fresh_bytes(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), cd, el: Shape, wc: Option<Shape>, lay: Shape::layout(tys, strs, cd) = LSeq(el, 1, wc),
-    nd, xd: Dyn(tys), ce: nd.code = SWord(WBits(64)), xe: xd.code = el, l: Locals, tn, tv: Nat,
+    nd, xd: Dyn(tys), ce: nd.code = SWord(WBits(64)), xe: xd.code = el, xsz: xd.code.word_size().is_some() = True, l: Locals, tn, tv: Nat,
     wn: l.word(tn) = BitVec::ofNat(Dyn::index(tys, nd)), wv: l.word(tv) = BitVec::ofNat(Dyn::index(tys, xd))):
     (Dyn::encode(tys, strs, Dyn::fresh(tys, strs, cd, nd, xd)) = Some(alloc_bytes(l, tn, tv))) ∧ ((alloc_bytes(l, tn, tv)).len() < Nat::pow(2, 64)) ∧
         Exists<El(tys, cd)>(λ vv => (Dyn::fresh(tys, strs, cd, nd, xd) = Dyn(cd, vv)) ∧ (Dyn::len(tys, strs, Dyn(cd, vv)) = (Dyn::ix(tys, nd)).toNat()))
 {
     let sq = ((laid.left)(cd, el, 1, wc, lay)).left;
+    let elw: (el.word_size().is_some() = True) = j(xe, λ c _ => c.word_size().is_some() = True, xsz);
+    have el1: (el.word_size() = Some(1)) = match elem_size_cases(tys, strs, el, 1, sq.el_size) {
+        Inl(hw) => hw,
+        Inr(er) => false_elim(absurd(trans(sym(cong_fn(λ (o: Option<Nat>) => o.is_some(), er.no_word)), elw))),
+    };
     let x = Shape::cast(tys, xe, xd.val);
     let xd_eq: (Dyn(el, x) = xd) = Dyn::cast_back(tys, xd.code, xd.val, el, xe);
     let mk = sq.made(nd, x);
@@ -250,20 +255,21 @@ theorem fresh_bytes(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, st
     let top = Dyn::len(tys, strs, Dyn(cd, vv));
     let cw = count_word(tys, nd, ce);
     let pat = low_bytes(1, l.word(tv));
-    let each: ((i: Nat) → i < top → word_bytes_at(1, Dyn::index(tys, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), Dyn(cd, vv)))) = pat) = λ i lt => {
+    let each: ((i: Nat) → i < top → Dyn::encode_elem(tys, strs, el, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), Dyn(cd, vv))) = pat) = λ i lt => {
         let small_i: (i < Nat::pow(2, 64)) = { let a = mk.proof.right.left; let b = cw.right; omega(lt, a, b) };
         let ix_i: ((IWord(64, BitVec::ofNat(i))).toNat() = i) = BitVec::toNat_ofNat(64, i, small_i);
         let in_i: ((IWord(64, BitVec::ofNat(i))).toNat() < (Dyn::ix(tys, nd)).toNat()) = { let a = mk.proof.right.left; omega(ix_i, lt, a) };
         let at_i: (Dyn::at(tys, strs, el_sel(IWord(64, BitVec::ofNat(i))), Dyn(cd, vv)) = Dyn(el, x)) = mk.proof.right.right(IWord(64, BitVec::ofNat(i)), in_i);
-        trans(cong_fn(λ (z: Dyn(tys)) => word_bytes_at(1, Dyn::index(tys, z)), trans(at_i, xd_eq)), cong_fn(λ (w: BitVec(64)) => low_bytes(1, w), sym(wv)))
+        trans(encode_elem_word(tys, strs, el, 1, el1, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), Dyn(cd, vv))),
+            trans(cong_fn(λ (z: Dyn(tys)) => word_bytes_at(1, Dyn::index(tys, z)), trans(at_i, xd_eq)), cong_fn(λ (w: BitVec(64)) => low_bytes(1, w), sym(wv))))
     };
-    let enc_v: (Dyn::encode(tys, strs, Dyn(cd, vv)) = Some(Dyn::encode_elems(tys, strs, Dyn(cd, vv), 1, 0, top))) =
+    let enc_v: (Dyn::encode(tys, strs, Dyn(cd, vv)) = Some(Dyn::encode_elems(tys, strs, Dyn(cd, vv), el, 0, top))) =
         cong_fn(λ (ly: Layout) => match ly as λ _ => Option<List<BitVec(8)>> {
-                LSeq(_, size, _) => Some(Dyn::encode_elems(tys, strs, Dyn(cd, vv), size, 0, top)),
+                LSeq(el0, _, _) => Some(Dyn::encode_elems(tys, strs, Dyn(cd, vv), el0, 0, top)),
                 LRecord(fs) => Dyn::encode_fields(tys, strs, Dyn(cd, vv), fs, 0),
                 LNone => None,
             }, lay);
-    let filled: (Dyn::encode_elems(tys, strs, Dyn(cd, vv), 1, 0, top) = fill_block(pat, top)) = elems_fill(tys, strs, Dyn(cd, vv), 1, pat, top, each, top, 0, { omega });
+    let filled: (Dyn::encode_elems(tys, strs, Dyn(cd, vv), el, 0, top) = fill_block(pat, top)) = elems_fill(tys, strs, Dyn(cd, vv), el, pat, top, each, top, 0, { omega });
     let top_eq: (top = (l.word(tn)).toNat()) = trans(mk.proof.right.left, trans(sym(cw.left), cong_fn(λ (w: BitVec(64)) => w.toNat(), sym(wn))));
     let enc: (Dyn::encode(tys, strs, Dyn(cd, vv)) = Some(alloc_bytes(l, tn, tv))) =
         trans(enc_v, cong_fn(λ (z: List<BitVec(8)>) => Some(z), trans(filled, cong_fn(λ (k: Nat) => fill_block(pat, k), top_eq))));
@@ -374,7 +380,7 @@ theorem fresh_goal(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, str
         let xd = wsv.d;
         let ce: (nd.code = SWord(WBits(64))) = trans(wsn.code, count);
         let xe: (xd.code = el) = trans(wsv.code, elem);
-        let fb = fresh_bytes(tys, strs, laid, cd, el, wc, lay, nd, xd, ce, xe, c.locals, tn.id, tv.id, wsn.word, wsv.word);
+        let fb = fresh_bytes(tys, strs, laid, cd, el, wc, lay, nd, xd, ce, xe, wsv.sized, c.locals, tn.id, tv.id, wsn.word, wsv.word);
         let dd = Dyn::fresh(tys, strs, cd, nd, xd);
         let bytes = alloc_bytes(c.locals, tn.id, tv.id);
         let cnt = c.memory.blocks.len();

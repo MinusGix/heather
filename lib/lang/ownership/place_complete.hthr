@@ -445,23 +445,23 @@ theorem pc_word_not_seq(tys: Nat → Type, strs: Strs(tys), c: Shape, z: Nat, si
     j(sym(pc_word_layout(tys, strs, c, z, sized)), λ l _ => (match l as λ _ => Bool { LSeq(_, _, _) => True, LRecord(_) => False, LNone => False }) = False, refl)
 }
 
-theorem pc_layout_seq_el(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat, w: Option<Shape>, lay: Shape::layout(tys, strs, c) = LSeq(el, size, w)): el.word_size() = Some(size) {
-    (match c as λ c2 => Shape::layout(tys, strs, c2) = LSeq(el, size, w) → el.word_size() = Some(size) {
+theorem pc_layout_seq_el(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat, w: Option<Shape>, lay: Shape::layout(tys, strs, c) = LSeq(el, size, w)): Shape::elem_size(tys, strs, el) = Some(size) {
+    (match c as λ c2 => Shape::layout(tys, strs, c2) = LSeq(el, size, w) → Shape::elem_size(tys, strs, el) = Some(size) {
         SWord(_) => λ never => absurd(never),
-        SNamed(k) => λ h => (match strs(k).kind as λ kd => Kind::layout_of(tys, k, kd) = LSeq(el, size, w) → el.word_size() = Some(size) {
+        SNamed(k) => λ h => (match strs(k).kind as λ kd => Kind::layout_of(tys, strs, k, kd) = LSeq(el, size, w) → Shape::elem_size(tys, strs, el) = Some(size) {
             Opaque => λ never => absurd(never),
             Record(fs) => λ h2 => (match fs.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ b =>
-                    (match b { True => LRecord(fs.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LSeq(el, size, w) → el.word_size() = Some(size) {
+                    (match b { True => LRecord(fs.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LSeq(el, size, w) → Shape::elem_size(tys, strs, el) = Some(size) {
                 True => λ never => absurd(never),
                 False => λ never => absurd(never),
             })(h2),
-            Sequence(q) => λ h2 => (match hq: q.elem.word_size() as λ o => (match o { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) = LSeq(el, size, w) →
-                    el.word_size() = Some(size) {
+            Sequence(q) => λ h2 => (match hq: Shape::elem_size(tys, strs, q.elem) as λ o => (match o { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) = LSeq(el, size, w) →
+                    Shape::elem_size(tys, strs, el) = Some(size) {
                 None => λ never => absurd(never),
                 Some(s) => λ h3 => {
                     let e1: (q.elem = el) = cong_fn(λ (l: Layout) => match l { LSeq(a, _, _) => a, LRecord(_) => q.elem, LNone => q.elem }, h3);
                     let e2: (s = size) = cong_fn(λ (l: Layout) => match l { LSeq(_, b, _) => b, LRecord(_) => s, LNone => s }, h3);
-                    trans(cong_fn(λ (x: Shape) => x.word_size(), sym(e1)), trans(hq, cong_fn(λ (n: Nat) => Some(n), e2)))
+                    trans(cong_fn(λ (x: Shape) => Shape::elem_size(tys, strs, x), sym(e1)), trans(hq, cong_fn(λ (n: Nat) => Some(n), e2)))
                 },
             })(h2),
         })(h),
@@ -471,9 +471,9 @@ theorem pc_layout_seq_el(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size:
 theorem pc_layout_rec(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, lay: Shape::layout(tys, strs, c) = LRecord(fs)): fs.all_bit(λ (f: Shape) => f.word_size().is_some()) = True {
     (match c as λ c2 => Shape::layout(tys, strs, c2) = LRecord(fs) → fs.all_bit(λ (f: Shape) => f.word_size().is_some()) = True {
         SWord(_) => λ never => absurd(never),
-        SNamed(k) => λ h => (match strs(k).kind as λ kd => Kind::layout_of(tys, k, kd) = LRecord(fs) → fs.all_bit(λ (f: Shape) => f.word_size().is_some()) = True {
+        SNamed(k) => λ h => (match strs(k).kind as λ kd => Kind::layout_of(tys, strs, k, kd) = LRecord(fs) → fs.all_bit(λ (f: Shape) => f.word_size().is_some()) = True {
             Opaque => λ never => absurd(never),
-            Sequence(q) => λ h2 => (match q.elem.word_size() as λ o => (match o { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) = LRecord(fs) →
+            Sequence(q) => λ h2 => (match Shape::elem_size(tys, strs, q.elem) as λ o => (match o { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) = LRecord(fs) →
                     fs.all_bit(λ (f: Shape) => f.word_size().is_some()) = True {
                 None => λ never => absurd(never),
                 Some(_) => λ never => absurd(never),
@@ -576,6 +576,76 @@ theorem pc_seq_absurd(tys: Nat → Type, strs: Strs(tys), c: Shape, z: Nat, size
     absurd(trans(sym(hs), pc_word_not_seq(tys, strs, c, z, sized)))
 }
 
+theorem pc_rec_fields_layout(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, hr: Shape::record_fields(tys, strs, c) = Some(fs)):
+    Shape::layout(tys, strs, c) = LRecord(fs)
+{
+    (match c as λ c0 => Shape::record_fields(tys, strs, c0) = Some(fs) → Shape::layout(tys, strs, c0) = LRecord(fs) {
+        SWord(_) => λ never => absurd(never),
+        SNamed(k) => (match strs(k).kind as λ kd => (match kd as λ _ => Option<List<Shape>> {
+                    Record(fs0) => match fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) {
+                        True => Some(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => None },
+                    Opaque => None, Sequence(_) => None,
+                }) = Some(fs) → Kind::layout_of(tys, strs, k, kd) = LRecord(fs) {
+            Opaque => λ never => absurd(never),
+            Sequence(_) => λ never => absurd(never),
+            Record(fs0) => (match fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ bb =>
+                    (match bb as λ _ => Option<List<Shape>> { True => Some(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => None }) = Some(fs) →
+                    (match bb as λ _ => Layout { True => LRecord(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LRecord(fs) {
+                False => λ never => absurd(never),
+                True => λ e => cong_fn(λ (gs: List<Shape>) => LRecord(gs), Option::some_inj(fs0.map(λ (f: Field(tys, tys(k))) => f.shape), fs, e)),
+            }),
+        }),
+    })(hr)
+}
+
+theorem pc_rec_walk_not_seq(tys: Nat → Type, strs: Strs(tys), ce: CEnv, c: Shape, fs: List<Shape>, lay: Shape::layout(tys, strs, c) = LRecord(fs),
+    t: Shape, xs: List<Step>, h: ce.walk(tys, strs, xs, c) = Some(t), hs: pc_is_seq(tys, strs, t) = True): False
+{
+    (match xs as λ xs0 => ce.walk(tys, strs, xs0, c) = Some(t) → False {
+        Nil => λ h0 => {
+            let ct: (c = t) = Option::some_inj(c, t, h0);
+            let lt: (Shape::layout(tys, strs, t) = LRecord(fs)) = trans(cong_fn(λ (x: Shape) => Shape::layout(tys, strs, x), sym(ct)), lay);
+            absurd(trans(sym(hs), j(sym(lt), λ l _ => (match l as λ _ => Bool { LSeq(_, _, _) => True, LRecord(_) => False, LNone => False }) = False, refl)))
+        },
+        Cons(x, rest) => match x {
+            SElem(a) => λ h0 => absurd(j(lay, λ l _ => (match l as λ _ => Option<Shape> { LSeq(el, _, _) => match ce.ix_ok(a) { True => ce.walk(tys, strs, rest, el), False => None }, LRecord(_) => None, LNone => None }) = Some(t), h0)),
+            SWindow(lo, n) => λ h0 => absurd(j(lay, λ l _ => (match l as λ _ => Option<Shape> { LSeq(_, _, win) => match win { Some(wc) => match ce.ix_ok(lo) && ce.ix_ok(n) { True => ce.walk(tys, strs, rest, wc), False => None }, None => None }, LRecord(_) => None, LNone => None }) = Some(t), h0)),
+            SField(i) => λ h0 => {
+                let h1: ((match fs.nth(i) { Some(fc) => ce.walk(tys, strs, rest, fc), None => None }) = Some(t)) =
+                    j(lay, λ l _ => (match l as λ _ => Option<Shape> { LRecord(gs) => match gs.nth(i) { Some(fc) => ce.walk(tys, strs, rest, fc), None => None }, LSeq(_, _, _) => None, LNone => None }) = Some(t), h0);
+                (match hn: fs.nth(i) as λ o => (match o { Some(fc) => ce.walk(tys, strs, rest, fc), None => None }) = Some(t) → False {
+                    None => λ never => absurd(never),
+                    Some(fc) => λ h2 => {
+                        let fcw: (fc.word_size().is_some() = True) = pc_all_bit_nth(fs, λ (f: Shape) => f.word_size().is_some(), i, fc, pc_layout_rec(tys, strs, c, fs, lay), hn);
+                        (match hz: fc.word_size() as λ o => o.is_some() = True → False {
+                            None => λ never => absurd(never),
+                            Some(z) => λ _ => pc_seq_absurd(tys, strs, fc, z, hz, j(pc_word_walk(tys, strs, ce, fc, z, hz, t, rest, h2), λ q _ => pc_is_seq(tys, strs, q) = True, hs)),
+                        })(fcw)
+                    },
+                })(h1)
+            },
+            SKey(_, _) => λ never => absurd(never),
+            SVariant(_) => λ never => absurd(never),
+        },
+    })(h)
+}
+
+theorem pc_elem_walk_not_seq(tys: Nat → Type, strs: Strs(tys), ce: CEnv, el: Shape, size: Nat, es: Shape::elem_size(tys, strs, el) = Some(size),
+    t: Shape, xs: List<Step>, h: ce.walk(tys, strs, xs, el) = Some(t), hs: pc_is_seq(tys, strs, t) = True): False
+{
+    (match hw: el.word_size() as λ o => (match o as λ _ => Option<Nat> {
+                Some(s) => Some(s),
+                None => match Shape::record_fields(tys, strs, el) { None => None, Some(fs) => match fs { Nil => None, Cons(_, _) => fields_size(fs) } },
+            }) = Some(size) → False {
+        Some(s) => λ _ => pc_seq_absurd(tys, strs, el, s, hw, j(pc_word_walk(tys, strs, ce, el, s, hw, t, xs, h), λ q _ => pc_is_seq(tys, strs, q) = True, hs)),
+        None => (match hr: Shape::record_fields(tys, strs, el) as λ o2 => (match o2 as λ _ => Option<Nat> {
+                    None => None, Some(fs) => match fs { Nil => None, Cons(_, _) => fields_size(fs) } }) = Some(size) → False {
+            None => λ never => absurd(never),
+            Some(fs) => λ _ => pc_rec_walk_not_seq(tys, strs, ce, el, fs, pc_rec_fields_layout(tys, strs, el, fs, hr), t, xs, h, hs),
+        }),
+    })(es)
+}
+
 // A place's walk follows the codes' walk: it reaches the code, and a
 // sequence reached keeps its length word.
 theorem pc_walk(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), xs: List<Step>): (at: Walk) → (t: Shape) →
@@ -607,11 +677,10 @@ theorem pc_walk(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: CEnv,
                         let at2 = Walk(at.instrs ++ scaled(i, size).instrs ++ [bytes_level::Offset(scaled(i, size).next, at.place, scaled(i, size).id)], scaled(i, size).next, None, el, scaled(i, size).next + 1);
                         let ih = pc_walk(tys, strs, sig, e, ce, rel, rest, at2, t, h2);
                         let elw = pc_layout_seq_el(tys, strs, at.code, el, size, wn, hl);
-                        let te: (t = el) = pc_word_walk(tys, strs, ce, el, size, elw, t, rest, h2);
                         Exists(ih.witness, ⟨j(sym(ai.proof), λ o _ => (match o as λ _ => Option<Walk> { None => None,
                                 Some(i2) => e.walk(tys, strs, rest, Walk(at.instrs ++ scaled(i2, size).instrs ++ [bytes_level::Offset(scaled(i2, size).next, at.place, scaled(i2, size).id)], scaled(i2, size).next, None, el, scaled(i2, size).next + 1)) })
                                 = Some(ih.witness), ih.proof.left),
-                            ⟨ih.proof.right.left, λ hs _ => false_elim(pc_seq_absurd(tys, strs, el, size, elw, j(te, λ c _ => pc_is_seq(tys, strs, c) = True, hs)))⟩⟩)
+                            ⟨ih.proof.right.left, λ hs _ => false_elim(pc_elem_walk_not_seq(tys, strs, ce, el, size, elw, t, rest, h2, hs))⟩⟩)
                     },
                 })(h1),
             })(h),
@@ -738,7 +807,7 @@ theorem pc_walk_step(tys: Nat → Type, strs: Strs(tys), ce: CEnv, x: Step, rest
         })(h0),
         SNamed(k) => λ h0 => (match x as λ x0 => ce.walk(tys, strs, Cons(x0, rest), SNamed(k)) = Some(t) → Exists<Shape>(λ c2 => (Shape::step_ok(tys, strs, x0, SNamed(k)) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
             SElem(a) => λ h1 => (match strs(k).kind as λ kd =>
-                    (match Kind::layout_of(tys, k, kd) as λ _ => Option<Shape> { LSeq(el, _, _) => match ce.ix_ok(a) { True => ce.walk(tys, strs, rest, el), False => None }, LRecord(_) => None, LNone => None }) = Some(t) →
+                    (match Kind::layout_of(tys, strs, k, kd) as λ _ => Option<Shape> { LSeq(el, _, _) => match ce.ix_ok(a) { True => ce.walk(tys, strs, rest, el), False => None }, LRecord(_) => None, LNone => None }) = Some(t) →
                     Exists<Shape>(λ c2 => ((Kind::part(tys, k, kd, (SElem(a)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
                 Opaque => λ never => absurd(never),
                 Record(fs) => λ h2 => (match fs.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ b =>
@@ -747,7 +816,7 @@ theorem pc_walk_step(tys: Nat → Type, strs: Strs(tys), ce: CEnv, x: Step, rest
                         Exists<Shape>(λ c2 => ((Kind::part(tys, k, Record(fs), (SElem(a)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
                     True => λ never => absurd(never), False => λ never => absurd(never),
                 })(h2),
-                Sequence(q) => λ h2 => (match q.elem.word_size() as λ o =>
+                Sequence(q) => λ h2 => (match Shape::elem_size(tys, strs, q.elem) as λ o =>
                         (match (match o as λ _ => Layout { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) as λ _ => Option<Shape> {
                             LSeq(el, _, _) => match ce.ix_ok(a) { True => ce.walk(tys, strs, rest, el), False => None }, LRecord(_) => None, LNone => None }) = Some(t) →
                         Exists<Shape>(λ c2 => ((Kind::part(tys, k, Sequence(q), (SElem(a)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
@@ -760,7 +829,7 @@ theorem pc_walk_step(tys: Nat → Type, strs: Strs(tys), ce: CEnv, x: Step, rest
                 })(h2),
             })(h1),
             SWindow(lo, n) => λ h1 => (match strs(k).kind as λ kd =>
-                    (match Kind::layout_of(tys, k, kd) as λ _ => Option<Shape> { LSeq(_, _, win) => match win { Some(wc) => match ce.ix_ok(lo) && ce.ix_ok(n) { True => ce.walk(tys, strs, rest, wc), False => None }, None => None },
+                    (match Kind::layout_of(tys, strs, k, kd) as λ _ => Option<Shape> { LSeq(_, _, win) => match win { Some(wc) => match ce.ix_ok(lo) && ce.ix_ok(n) { True => ce.walk(tys, strs, rest, wc), False => None }, None => None },
                         LRecord(_) => None, LNone => None }) = Some(t) →
                     Exists<Shape>(λ c2 => ((Kind::part(tys, k, kd, (SWindow(lo, n)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
                 Opaque => λ never => absurd(never),
@@ -770,7 +839,7 @@ theorem pc_walk_step(tys: Nat → Type, strs: Strs(tys), ce: CEnv, x: Step, rest
                         Exists<Shape>(λ c2 => ((Kind::part(tys, k, Record(fs), (SWindow(lo, n)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
                     True => λ never => absurd(never), False => λ never => absurd(never),
                 })(h2),
-                Sequence(q) => λ h2 => (match q.elem.word_size() as λ o =>
+                Sequence(q) => λ h2 => (match Shape::elem_size(tys, strs, q.elem) as λ o =>
                         (match (match o as λ _ => Layout { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) as λ _ => Option<Shape> {
                             LSeq(_, _, win) => match win { Some(wc) => match ce.ix_ok(lo) && ce.ix_ok(n) { True => ce.walk(tys, strs, rest, wc), False => None }, None => None }, LRecord(_) => None, LNone => None }) = Some(t) →
                         Exists<Shape>(λ c2 => ((Kind::part(tys, k, Sequence(q), (SWindow(lo, n)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
@@ -790,10 +859,10 @@ theorem pc_walk_step(tys: Nat → Type, strs: Strs(tys), ce: CEnv, x: Step, rest
                 })(h2),
             })(h1),
             SField(i) => λ h1 => (match strs(k).kind as λ kd =>
-                    (match Kind::layout_of(tys, k, kd) as λ _ => Option<Shape> { LRecord(fs) => match fs.nth(i) { Some(fc) => ce.walk(tys, strs, rest, fc), None => None }, LSeq(_, _, _) => None, LNone => None }) = Some(t) →
+                    (match Kind::layout_of(tys, strs, k, kd) as λ _ => Option<Shape> { LRecord(fs) => match fs.nth(i) { Some(fc) => ce.walk(tys, strs, rest, fc), None => None }, LSeq(_, _, _) => None, LNone => None }) = Some(t) →
                     Exists<Shape>(λ c2 => ((Kind::part(tys, k, kd, (SField(i)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
                 Opaque => λ never => absurd(never),
-                Sequence(q) => λ h2 => (match q.elem.word_size() as λ o =>
+                Sequence(q) => λ h2 => (match Shape::elem_size(tys, strs, q.elem) as λ o =>
                         (match (match o as λ _ => Layout { Some(s) => LSeq(q.elem, s, match q.win { Some(wn) => Some(wn.shape), None => None }), None => LNone }) as λ _ => Option<Shape> {
                             LRecord(fs) => match fs.nth(i) { Some(fc) => ce.walk(tys, strs, rest, fc), None => None }, LSeq(_, _, _) => None, LNone => None }) = Some(t) →
                         Exists<Shape>(λ c2 => ((Kind::part(tys, k, Sequence(q), (SField(i)).sel(Nil))).map(λ pt => pt.t) = Some(c2)) ∧ (ce.walk(tys, strs, rest, c2) = Some(t))) {
@@ -2151,38 +2220,38 @@ theorem pc_st_fresh_codes(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig,
     hf: (Stmt::Fresh(c, n, v)).fragment(tys, strs, sigs, prim, ce) = Some(cs)):
     (cs = [c]) ∧ Exists<Shape>(λ cn => Exists<Shape>(λ cv => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
         (ce.get(n) = Some(cn)) ∧ ((ce.get(v) = Some(cv)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
-            ((size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) = True))))))))
+            ((el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)))) = True))))))))
 {
     (match hgn: ce.get(n) as λ q => q.and_then(λ cn => ce.get(v).and_then(λ cv => match Shape::layout(tys, strs, c) {
-                LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+                LSeq(el, size, _) => match el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) { True => Some([c]), False => None },
                 LRecord(_) => None, LNone => None,
             })) = Some(cs) →
             (cs = [c]) ∧ Exists<Shape>(λ cn => Exists<Shape>(λ cv => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
                 (ce.get(n) = Some(cn)) ∧ ((ce.get(v) = Some(cv)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
-                    ((size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) = True)))))))) {
+                    ((el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)))) = True)))))))) {
         None => λ never => absurd(never),
         Some(cn) => λ h1 => (match hgv: ce.get(v) as λ q => q.and_then(λ cv => match Shape::layout(tys, strs, c) {
-                    LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+                    LSeq(el, size, _) => match el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) { True => Some([c]), False => None },
                     LRecord(_) => None, LNone => None,
                 }) = Some(cs) →
                 (cs = [c]) ∧ Exists<Shape>(λ cn2 => Exists<Shape>(λ cv => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
                     (ce.get(n) = Some(cn2)) ∧ ((ce.get(v) = Some(cv)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
-                        ((size.same(1) && (cn2.same(SWord(WBits(64))) && cv.same(el))) = True)))))))) {
+                        ((el.word_size().is_some() && (size.same(1) && (cn2.same(SWord(WBits(64))) && cv.same(el)))) = True)))))))) {
             None => λ never => absurd(never),
             Some(cv) => λ h2 => (match hl: Shape::layout(tys, strs, c) as λ ly => (match ly as λ _ => Option<List<Shape>> {
-                        LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+                        LSeq(el, size, _) => match el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) { True => Some([c]), False => None },
                         LRecord(_) => None, LNone => None,
                     }) = Some(cs) →
                     (cs = [c]) ∧ Exists<Shape>(λ cn2 => Exists<Shape>(λ cv2 => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
                         (ce.get(n) = Some(cn2)) ∧ ((ce.get(v) = Some(cv2)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
-                            ((size.same(1) && (cn2.same(SWord(WBits(64))) && cv2.same(el))) = True)))))))) {
+                            ((el.word_size().is_some() && (size.same(1) && (cn2.same(SWord(WBits(64))) && cv2.same(el)))) = True)))))))) {
                 LRecord(_) => λ never => absurd(never),
                 LNone => λ never => absurd(never),
-                LSeq(el, size, wc) => λ h3 => (match hb: size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) as λ bb =>
+                LSeq(el, size, wc) => λ h3 => (match hb: el.word_size().is_some() && (size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) as λ bb =>
                         (match bb as λ _ => Option<List<Shape>> { True => Some([c]), False => None }) = Some(cs) →
                         (cs = [c]) ∧ Exists<Shape>(λ cn2 => Exists<Shape>(λ cv2 => Exists<Shape>(λ el2 => Exists<Nat>(λ size2 => Exists<Option<Shape>>(λ wc2 =>
                             (ce.get(n) = Some(cn2)) ∧ ((ce.get(v) = Some(cv2)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el2, size2, wc2)) ∧
-                                ((size2.same(1) && (cn2.same(SWord(WBits(64))) && cv2.same(el2))) = True)))))))) {
+                                ((el2.word_size().is_some() && (size2.same(1) && (cn2.same(SWord(WBits(64))) && cv2.same(el2)))) = True)))))))) {
                     False => λ never => absurd(never),
                     True => λ h4 => ⟨sym(Option::some_inj([c], cs, h4)), Exists(cn, Exists(cv, Exists(el, Exists(size, Exists(wc, ⟨hgn, ⟨hgv, ⟨hl, hb⟩⟩⟩)))))⟩,
                 })(h3),
@@ -2210,15 +2279,21 @@ theorem pc_st_fresh(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
     let san = pc_slot_at(tys, strs, sig, e, ce, rel, n, cn, q.left);
     let sav = pc_slot_at(tys, strs, sig, e, ce, rel, v, cv, q.right.left);
     let lay = q.right.right.left;
-    let hb = q.right.right.right;
+    let hb0 = q.right.right.right;
+    let b0 = Bool::and_true_split(hb0);
+    let hb = b0.right;
     let b1 = Bool::and_true_split(hb);
     let b2 = Bool::and_true_split(b1.right);
     let n64: (san.slot.code = SWord(WBits(64))) = trans(san.code, pc_shape_same(cn, SWord(WBits(64)), b2.left));
     let vel: (sav.slot.code = el) = trans(sav.code, pc_shape_same(cv, el, b2.right));
     let nz: (san.slot.code.word_size() = Some(8)) = cong_fn(λ (x: Shape) => x.word_size(), n64);
-    let vz: (sav.slot.code.word_size() = Some(size)) = trans(cong_fn(λ (x: Shape) => x.word_size(), vel), pc_layout_seq_el(tys, strs, c, el, size, wc, lay));
+    let vws: (sav.slot.code.word_size().is_some() = True) = j(sym(vel), λ x _ => x.word_size().is_some() = True, b0.left);
+    have ovw: Exists<Typed>(λ t => (sav.slot.ids = [t]) ∧ (t.kind = WordKind)) =
+        (match hz: sav.slot.code.word_size() as λ o => o.is_some() = True → Exists<Typed>(λ t => (sav.slot.ids = [t]) ∧ (t.kind = WordKind)) {
+            None => λ never => absurd(never),
+            Some(z) => λ _ => pc_one_word(sav.slot.ids, trans(sav.ok.kinds, pc_kinds_word(tys, strs, sav.slot.code, z, hz))),
+        })(vws);
     let own = pc_one_word(san.slot.ids, trans(san.ok.kinds, pc_kinds_word(tys, strs, san.slot.code, 8, nz)));
-    let ovw = pc_one_word(sav.slot.ids, trans(sav.ok.kinds, pc_kinds_word(tys, strs, sav.slot.code, size, vz)));
     let tn = own.witness;
     let tv = ovw.witness;
     let wn = pc_word_slot(san.slot, tn, own.proof.left, own.proof.right);

@@ -1042,12 +1042,35 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
                     _ => w,
                 }
             }
-            image::Layout::Seq(e) => {
+            image::Layout::Seq(image::SeqElem::Word(e)) => {
                 let elem = fmt_word(*e, tag, aux);
                 match p.mode {
                     image::Mode::Read => format!("&[{elem}]"),
                     image::Mode::Write => format!("&mut [{elem}]"),
                     image::Mode::Take => format!("move [{elem}]"),
+                }
+            }
+            image::Layout::Seq(image::SeqElem::Record(fs)) => {
+                let fields: Vec<String> = match tag {
+                    0 => fs.iter().map(|b| format!("u{}", 8 * *b as u32)).collect(),
+                    3 => {
+                        if aux as usize != fs.len() {
+                            return None;
+                        }
+                        let mut out = Vec::with_capacity(fs.len());
+                        for &b in fs {
+                            let (ftag, faux) = take_pair(&mut pos)?;
+                            out.push(fmt_word(b, ftag, faux));
+                        }
+                        out
+                    }
+                    _ => return None,
+                };
+                let body = format!("[{{{}}}]", fields.join(", "));
+                match p.mode {
+                    image::Mode::Read => format!("&{body}"),
+                    image::Mode::Write => format!("&mut {body}"),
+                    image::Mode::Take => format!("move {body}"),
                 }
             }
             image::Layout::Record(fs) => {
@@ -1162,7 +1185,7 @@ fn stack_arrays(params: &[Param], stack: &[u64]) -> Result<image::StackArrays, S
     if stack.len() > params.len() { return Err(defect()); }
     let hidden = &params[params.len() - stack.len()..];
     hidden.iter().zip(stack).map(|(p, &n)| match (&p.layout, p.mode) {
-        (image::Layout::Seq(e), image::Mode::Write) => Ok((*e, n)),
+        (image::Layout::Seq(image::SeqElem::Word(e)), image::Mode::Write) => Ok((*e, n)),
         _ => Err(defect()),
     }).collect::<Result<Vec<_>, _>>().map(image::StackArrays)
 }
@@ -1528,12 +1551,18 @@ fn oc_kinds_of(q: bytes_level::Program) → List<Nat> {
 fn oc_sizes(cs: List<Shape>) → List<Nat> { match cs { Nil => Nil, Cons(c, rest) => Cons(c.word_size().unwrap_or(0), oc_sizes(rest)) } }
 
 // A code: `[0, size]` a word, `[1, size]` a sequence of words, `[2, n,
-// sizes…]` a record, `[3]` none here.
+// sizes…]` a record, `[3]` none here, `[4, n, sizes…]` a sequence of records.
 fn oc_code(strs: Strs(owned::schema_tys()), c: Shape) → List<Nat> {
     match c.word_size() {
         Some(s) => [0, s],
         None => match Shape::layout(owned::schema_tys(), strs, c) {
-            LSeq(_, s, _) => [1, s],
+            LSeq(el, s, _) => match el.word_size() {
+                Some(_) => [1, s],
+                None => match Shape::layout(owned::schema_tys(), strs, el) {
+                    LRecord(fs) => Cons(4, Cons(fs.len(), oc_sizes(fs))),
+                    _ => [1, s],
+                },
+            },
             LRecord(fs) => Cons(2, Cons(fs.len(), oc_sizes(fs))),
             LNone => [3],
         },
@@ -2432,10 +2461,14 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
         let size = |v: u64| u8::try_from(v).map_err(|_| defect("parameters"));
         match s.next() {
             Some(0) => Ok(Layout::Word(size(s.next().ok_or_else(|| defect("parameters"))?)?)),
-            Some(1) => Ok(Layout::Seq(size(s.next().ok_or_else(|| defect("parameters"))?)?)),
+            Some(1) => Ok(Layout::Seq(image::SeqElem::Word(size(s.next().ok_or_else(|| defect("parameters"))?)?))),
             Some(2) => {
                 let n = s.next().ok_or_else(|| defect("parameters"))?;
                 Ok(Layout::Record((0..n).map(|_| s.next().ok_or_else(|| defect("parameters")).and_then(size)).collect::<Result<_, _>>()?))
+            }
+            Some(4) => {
+                let n = s.next().ok_or_else(|| defect("parameters"))?;
+                Ok(Layout::Seq(image::SeqElem::Record((0..n).map(|_| s.next().ok_or_else(|| defect("parameters")).and_then(size)).collect::<Result<_, _>>()?)))
             }
             _ => Err(defect("parameters")),
         }
@@ -2701,7 +2734,7 @@ mod tests {
         assert_eq!(decode_pnames(&[]), None);
         let params = vec![
             Param { name: "rb_head".into(), layout: Layout::Word(8), mode: Mode::Write },
-            Param { name: "rb_buf".into(), layout: Layout::Seq(8), mode: Mode::Write },
+            Param { name: "rb_buf".into(), layout: Layout::Seq(image::SeqElem::Word(8)), mode: Mode::Write },
             Param { name: "v".into(), layout: Layout::Word(8), mode: Mode::Read },
         ];
         // Tags: rb_head (u64: 0,0), rb_buf (List<i64>: 1,0), v (i64: 1,0)
@@ -2721,9 +2754,9 @@ mod tests {
         assert_eq!(format_soa_line(&Some(vec!["rb".into(), "rb_extra".into()]), &plain), None);
         let multi = vec![
             Param { name: "a_len".into(), layout: Layout::Word(8), mode: Mode::Write },
-            Param { name: "a_buf".into(), layout: Layout::Seq(8), mode: Mode::Write },
+            Param { name: "a_buf".into(), layout: Layout::Seq(image::SeqElem::Word(8)), mode: Mode::Write },
             Param { name: "b_meta".into(), layout: Layout::Record(vec![8, 8]), mode: Mode::Read },
-            Param { name: "b_vals".into(), layout: Layout::Seq(8), mode: Mode::Read },
+            Param { name: "b_vals".into(), layout: Layout::Seq(image::SeqElem::Word(8)), mode: Mode::Read },
             Param { name: "k".into(), layout: Layout::Word(8), mode: Mode::Read },
         ];
         assert_eq!(
@@ -2744,7 +2777,7 @@ mod tests {
     #[test]
     fn abi_line_formats_signed_and_niche_overlays() {
         let params = vec![
-            Param { name: "xs".into(), layout: image::Layout::Seq(8), mode: image::Mode::Read },
+            Param { name: "xs".into(), layout: image::Layout::Seq(image::SeqElem::Word(8)), mode: image::Mode::Read },
             Param { name: "x".into(), layout: image::Layout::Word(8), mode: image::Mode::Take },
             Param { name: "o".into(), layout: image::Layout::Word(4), mode: image::Mode::Take },
         ];
@@ -2762,6 +2795,15 @@ mod tests {
         assert_eq!(
             format_abi_line(&rec_params, &[image::Layout::Word(8)], &[3, 2, 0, 0, 1, 0, 1, 0, 1, 0]).as_deref(),
             Some("(&mut {u64, i64}, i64) -> i64")
+        );
+        // Mixed-width record sequence with typed field (`&mut [{u32, i64}]`).
+        let rseq_params = vec![
+            Param { name: "xs".into(), layout: image::Layout::Seq(image::SeqElem::Record(vec![4, 8])), mode: image::Mode::Write },
+            Param { name: "i".into(), layout: image::Layout::Word(8), mode: image::Mode::Take },
+        ];
+        assert_eq!(
+            format_abi_line(&rseq_params, &[image::Layout::Word(8)], &[3, 2, 0, 0, 1, 0, 0, 0, 1, 0]).as_deref(),
+            Some("(&mut [{u32, i64}], u64) -> i64")
         );
     }
 }
