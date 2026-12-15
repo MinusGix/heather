@@ -1,0 +1,96 @@
+// Typed calls to the split heap. Every result lists all three caller
+// arrays, including the size in the last word of the ID array.
+import poly_soa_containers_native;
+import logic;
+import nat;
+import bitvec;
+import list;
+import sint;
+import body;
+import owned;
+import owned_spec;
+import owned_pin;
+import placement_seam;
+import spec_closed;
+
+fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
+    Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns(p)), 0, args)
+}
+
+theorem insert_u64(h: PolyIHeap<u64>, id: u64, key: u64,
+    ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(poly_iheap_insert_u64::program), 0,
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys), read_word(id), read_word(key)]) =
+        { let r = poly_iheap_insert_u64(h, id, key);
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] } {
+    poly_iheap_insert_u64::pin(poly_iheap_insert_u64_PinInput(h, id, key, ids, pos, keys))
+}
+
+theorem insert_u64_example():
+    { let a = poly_iheap_insert_u64_PinInput(PolyIHeap([0, 1, 2, 0, 3], [0, 1, 2, 4], [5, 7, 6, 0]), 3, 3, trivial, trivial, trivial);
+      ValidInput(poly_iheap_insert_u64::program, poly_iheap_insert_u64::pin_args(a)) ∧
+      (poly_iheap_insert_u64::pin_result(a) = [read_word(1), write_result([3, 0, 2, 1, 4]), write_result([1, 3, 2, 0]), write_result([3, 5, 6, 7])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem decrease_key_u64(h: PolyIHeap<u64>, id: u64, key: u64,
+    ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(poly_iheap_decrease_key_u64::program), 0,
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys), read_word(id), read_word(key)]) =
+        { let r = poly_iheap_decrease_key_u64(h, id, key);
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] } {
+    poly_iheap_decrease_key_u64::pin(poly_iheap_decrease_key_u64_PinInput(h, id, key, ids, pos, keys))
+}
+
+theorem decrease_key_u64_example():
+    { let a = poly_iheap_decrease_key_u64_PinInput(PolyIHeap([0, 1, 2, 3, 4], [0, 1, 2, 3], [5, 7, 6, 9]), 3, 3, trivial, trivial, trivial);
+      ValidInput(poly_iheap_decrease_key_u64::program, poly_iheap_decrease_key_u64::pin_args(a)) ∧
+      (poly_iheap_decrease_key_u64::pin_result(a) = [read_word(1), write_result([3, 0, 2, 1, 4]), write_result([1, 3, 2, 0]), write_result([3, 5, 6, 7])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem insert_i64(h: PolyIHeap<SInt(64)>, id: u64, key: SInt(64),
+    ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(poly_iheap_insert_i64::program), 0,
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits)), read_word(id), read_word(key.bits)]) =
+        { let r = poly_iheap_insert_i64(h, id, key);
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] } {
+    poly_iheap_insert_i64::pin(poly_iheap_insert_i64_PinInput(h, id, key, ids, pos, keys))
+}
+
+theorem insert_i64_example():
+    { let a = poly_iheap_insert_i64_PinInput(PolyIHeap([0, 1, 2, 0, 3], [0, 1, 2, 4], [5, 7, 6, 0]), 3, -3, trivial, trivial, trivial);
+      ValidInput(poly_iheap_insert_i64::program, poly_iheap_insert_i64::pin_args(a)) ∧
+      (poly_iheap_insert_i64::pin_result(a) = [read_word(1), write_result([3, 0, 2, 1, 4]), write_result([1, 3, 2, 0]), write_result([0xFFFFFFFFFFFFFFFD, 5, 6, 7])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem decrease_key_i64(h: PolyIHeap<SInt(64)>, id: u64, key: SInt(64),
+    ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(poly_iheap_decrease_key_i64::program), 0,
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits)), read_word(id), read_word(key.bits)]) =
+        { let r = poly_iheap_decrease_key_i64(h, id, key);
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] } {
+    poly_iheap_decrease_key_i64::pin(poly_iheap_decrease_key_i64_PinInput(h, id, key, ids, pos, keys))
+}
+
+theorem decrease_key_i64_example():
+    { let a = poly_iheap_decrease_key_i64_PinInput(PolyIHeap([0, 1, 2, 3, 4], [0, 1, 2, 3], [5, 7, 6, 9]), 3, -3, trivial, trivial, trivial);
+      ValidInput(poly_iheap_decrease_key_i64::program, poly_iheap_decrease_key_i64::pin_args(a)) ∧
+      (poly_iheap_decrease_key_i64::pin_result(a) = [read_word(1), write_result([3, 0, 2, 1, 4]), write_result([1, 3, 2, 0]), write_result([0xFFFFFFFFFFFFFFFD, 5, 6, 7])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem unchanged_priority():
+    poly_iheap_decrease_key_i64::pin_result(poly_iheap_decrease_key_i64_PinInput(PolyIHeap([0, 1], [0], [5]), 0, 5, trivial, trivial, trivial)) =
+        [read_word(0), write_result([0, 1]), write_result([0]), write_result([5])] { refl }
+
+// expect-error: the kernel rejected `lost_size` (NotConvertible)
+theorem lost_size():
+    poly_iheap_insert_u64::pin_result(poly_iheap_insert_u64_PinInput(PolyIHeap([0, 0], [1], [0]), 0, 3, trivial, trivial, trivial)) =
+        [read_word(1), write_result([0, 0]), write_result([0]), write_result([3])] { refl }
+
+// expect-error: the kernel rejected `unsigned_priority` (NotConvertible)
+theorem unsigned_priority():
+    poly_iheap_decrease_key_i64::pin_result(poly_iheap_decrease_key_i64_PinInput(PolyIHeap([0, 1], [0], [5]), 0, -3, trivial, trivial, trivial)) =
+        [read_word(0), write_result([0, 1]), write_result([0]), write_result([5])] { refl }
