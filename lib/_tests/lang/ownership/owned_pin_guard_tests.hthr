@@ -1,0 +1,29 @@
+// A caller may specialize a private source equality through these exact
+// guard bytes. Changing the budget changes the encoded immediate.
+import shape;
+import verdict;
+import owned_pin_entry;
+import owned_pin_guard;
+import bytes_level_routines_tests;
+import bytes_level_sysv_guard_tests;
+import bytes_memory;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import bitvec;
+import list;
+import nat;
+
+theorem down_source<M>(tys: Nat → Type, p: verdict::Prog(tys), ds, out: List<Dyn(tys)>,
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks,
+    at: PinnedEntry<M>(tys, p, down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks, ds, out)):
+    PinnedGuardEntry<M>(tys, p, down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks,
+        ds, out, [SysvNarrow(0, 1)], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame())
+{
+    pinned_guard_entry<M>(tys, p, down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks,
+        ds, out, [SysvNarrow(0, 1)], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame(), at, refl, refl, refl)
+}

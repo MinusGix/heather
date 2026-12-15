@@ -1,0 +1,62 @@
+// Public calls to recursive routines. The adapter installs a stack floor
+// before the call. The source result applies on normal return, and the
+// caller can still observe the private routine's out-of-room alternative.
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import shape;
+import body;
+import verdict;
+import bytes_memory;
+import bytes_level;
+import bytes_level_sysv_guard;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv;
+import x86_64_sysv_guard;
+import owned_pin_entry;
+import owned_pin_framed;
+
+fn PinnedGuardEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, budget: Nat, bytes: List<u8>) → Type {
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (args: List<x86_64_call_contract::Value>) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    s.gprs.rsp = stack.at(budget + 8) → budget + 16 <= top →
+    ArgsIn(lower_values(spans, args), argument_registers(), sysv_normalize(regs, s.gprs)) →
+    Injected<M>(site.data, spans, hb, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(budget + 8)) = Some(ret) →
+    PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, budget - 8,
+        λ m b esc => site.Tracked(stack, spans, s, budget + 8, ret, io, m, x86_64_call_contract::Done(b), esc))
+}
+
+theorem pinned_guard_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, budget: Nat, bytes: List<u8>,
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    ready: sysv_guard_ready(placed, site.program, regs, budget) = True, valid: sysv_valid(regs) = True,
+    encoded: sysv_guard(regs, budget) = bytes):
+    PinnedGuardEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, budget, bytes)
+{
+    rewrite sym(encoded);
+    let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
+        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
+    λ loan allowed args hb io s base resident rsp fits passed inj ret saved => {
+        let start = site.guard_admit(stack, spans, top, placed, blocks, clause, pin, regs, budget, ready, valid, loan, allowed,
+            args, hb, io, s, base, resident, rsp, fits, passed, inj, ret, saved);
+        let a = sysv_after(regs, sysv_prefix(regs), s);
+        let i = budget - 8;
+        pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, stack.guard_called(a, i), i, next_rip(a.rip, 30),
+            start.left(refl), λ m b esc => site.Tracked(stack, spans, s, budget + 8, ret, io, m, x86_64_call_contract::Done(b), esc),
+            λ m _ _ _ b _ _ esc claim => start.right(m, x86_64_call_contract::Done(b), esc, claim))
+    }
+}
