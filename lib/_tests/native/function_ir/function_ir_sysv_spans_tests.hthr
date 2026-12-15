@@ -21,11 +21,12 @@ import bytes_level_routines;
 import function_ir_lower_structured;
 import option;
 import x86_64;
+import bytes_level_count_newlines::{newline_program};
 import native_tool_spans;
 import x86_64_asm;
 
 theorem public_newlines<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms: Nat → Nat,
-    placed: count_newlines::read_program().Placed(ps, code, rooms), bytes: List<u8>, entry: Nat,
+    placed: newline_program().Placed(ps, code, rooms), bytes: List<u8>, entry: Nat,
     encoded: assemble(no_fills(), code, []) = bytes, at: asm_labels(code, 2) = entry, text: Slice, count: u64):
     SysvSpans<M>(machine, bytes, entry, rooms(1), [Shared(text)], [count], count_newlines(text.bytes, text.length(), count), [text.bytes])
 {
@@ -73,8 +74,8 @@ fn line_places() → List<Place> {
 }
 
 fn line_rooms() → Nat → Nat { λ (f: Nat) => rooms_at([0, 24], f) }
-fn line_worker() → Routine { count_newlines::read_program().routines.at_below(0, trivial) }
-fn line_root() → Routine { count_newlines::read_program().routines.at_below(1, trivial) }
+fn line_worker() → Routine { newline_program().routines.at_below(0, trivial) }
+fn line_root() → Routine { newline_program().routines.at_below(1, trivial) }
 fn first() → Option<Emitted> { line_worker().emit(Start, 0, 2, line_places(), 2) }
 
 theorem worker_ok(): first().is_some().IsTrue() { trivial }
@@ -95,15 +96,15 @@ theorem root_as(): EmitsAs(line_root().emit(worker().prog, 1, 2, worker().placem
     rewrite(root_emit(), refl)
 }
 
-theorem line_placed(): count_newlines::read_program().Placed(line_places(), line_code(), line_rooms()) {
+theorem line_placed(): newline_program().Placed(line_places(), line_code(), line_rooms()) {
     let tail = placed_step_as(line_rooms(), line_code(), 2, line_root(), [], worker().prog, 1, worker().placement,
         worker().names, line_code(), root().placement, root().names, root_as(), trivial, refl);
     ⟨refl, ⟨refl, ⟨refl, placed_step_as(line_rooms(), line_code(), 2, line_worker(), [line_root()], Start, 0, line_places(), 2,
         worker().prog, worker().placement, worker().names, worker_as(), trivial, tail)⟩⟩⟩
 }
 
-theorem line_lowered(): count_newlines::read_program().lower(line_places()) = Some(line_code()) {
-    count_newlines::read_program().lower_placed(line_places(), line_code(), line_rooms(), line_placed(), refl, refl)
+theorem line_lowered(): newline_program().lower(line_places()) = Some(line_code()) {
+    newline_program().lower_placed(line_places(), line_code(), line_rooms(), line_placed(), refl, refl)
 }
 
 fn line_bytes() → List<u8> {

@@ -2,7 +2,7 @@
 //! as compile-owned. The shared planner proposes a frame and placement.
 //! Neither the choice of backend nor the extracted placement is trusted.
 
-use super::{Reading, Shape, arguments, binders, curried, typed};
+use super::{Reading, Shape, arguments, typed_enums, words_enums};
 
 pub(super) const IMPORTS: &str = "import bytes_level_from_function_ir_entry;
 import bytes_level_from_function_ir_export;
@@ -13,15 +13,15 @@ import bytes_level_placed;
 import bytes_level_placed_staged;
 import bytes_level_descending;
 import bytes_level_routines;
-import bytes_level::{Program};
+import bytes_level::{Program, Routine, Typed, ValueKind, program_signatures};
 import linux_world;
 ";
 
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
 pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<bool, String> {
-    if program.lent.is_some() || program.rest.is_some() || program.sret.is_some() || program.optimize ||
-        program.leveled || program.flat || !program.entries.is_empty() || !program.enums.is_empty() {
+    if program.lent.is_some() || program.sret.is_some() || program.optimize ||
+        program.leveled || program.flat || !program.entries.is_empty() {
         return Ok(false);
     }
     let module = format!("{probe}_selection");
@@ -51,7 +51,7 @@ pub(super) fn emit(p: &str, m: usize, prog: &str, k: usize, places: &str, names:
     }})")
 }
 
-pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)]) -> String {
+pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], staged: bool) -> String {
     // Each proof checks one emission and its frame. Name the already
     // proved tail so the next statement need not reduce it again.
     let m = after.len();
@@ -72,17 +72,23 @@ theorem {p}_placed_{k}(): PlacedFor({p}_rooms(), {p}_code(), {m}, {p}_translated
 ", next = k + 1));
         more = format!("{p}_placed_{k}()");
     }
-    format!("
+    let (checked, valid, plain, descending) = if staged {
+        (String::new(), format!("{p}_rows_checked_0().valid"), format!("{p}_rows_checked_0().plain"), format!("{p}_rows_checked_0().descending"))
+    } else {
+        (format!("
 theorem {p}_translation(): translate_program({stem}_program()) = Some({p}_translated()) {{ refl }}
 
 theorem {p}_fits(): program_fits({stem}_program(), program_counts({stem}_program())) = True {{ refl }}
-{steps}
+"), "refl".into(), "refl".into(), "refl".into())
+    };
+    format!("{checked}{steps}
 theorem {p}_placed(): {p}_translated().Placed({p}_placement(), {p}_code(), {p}_rooms()) {{
-    ⟨refl, ⟨refl, ⟨eq_true_of_is_true({p}_code().laid_out(), {p}_laid()), {more}⟩⟩⟩
+    ⟨{valid}, ⟨{plain}, ⟨eq_true_of_is_true({p}_code().laid_out(), {p}_laid()),
+        placed_start({p}_translated(), {p}_placement(), {p}_code(), {p}_rooms(), {m}, refl, {more})⟩⟩⟩
 }}
 
 theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code()) {{
-    {p}_translated().lower_descending_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), refl)
+    {p}_translated().lower_descending_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), {descending})
 }}
 ")
 }
@@ -90,7 +96,8 @@ theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code())
 pub(super) fn returns(p: &str, program: &Shape, room: u64) -> String {
     let params = arguments(program.params);
     let args = params.join(", ");
-    let typed = typed(&params);
+    let typed = typed_enums(&params, &program.enums, &program.table);
+    let words = words_enums(&params, &program.enums, &program.table);
     let comma = if params.is_empty() { "" } else { ", " };
     let f = program.root;
     let call = &program.answer;
@@ -102,22 +109,18 @@ pub(super) fn returns(p: &str, program: &Shape, room: u64) -> String {
 theorem {p}_dag(): word_dag({p}_translated()) = True {{ refl }}
 
 // Termination, one returned word and an unchanged heap and I/O world.
-theorem {p}_completes({typed}{comma}io: Io): WordComplete({p}_translated(), {fuel}, {f}, [{args}], io) {{
-    word_dag_complete({p}_translated(), {f}, [{args}], io, {p}_dag(), refl)
+theorem {p}_completes({typed}{comma}io: Io): WordComplete({p}_translated(), {fuel}, {f}, {words}, io) {{
+    word_dag_complete({p}_translated(), {f}, {words}, io, {p}_dag(), refl)
 }}
 
 // The assembled program returns the source result and preserves the
 // callee-saved registers and all memory above its own frame.
-theorem {p}_returns<M>(machine: Machine<M>{comma}{typed}): {p}_code().Computes(machine, {f}, {room}, [{args}], {call}) {{
+theorem {p}_returns<M>(machine: Machine<M>{comma}{typed}): {p}_code().Computes(machine, {f}, {room}, {words}, {call}) {{
     placed_word_computes<M>({p}_program(), {p}_translated(), {p}_translation(), {p}_fits(), trivial,
         {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, {fuel}, {f}, trivial, trivial, refl,
-        [{args}], {call}, {p}_agrees({args}), λ io => {p}_completes({args}{comma}io))
+        {words}, {call}, {p}_agrees({args}), λ io => {p}_completes({args}{comma}io))
 }}
-
-theorem {p}_implements<M>(machine: Machine<M>): {p}_code().Implements(machine, {f}, {room}, {arity}, {spec}) {{
-    {binders}{p}_returns<M>(machine{comma}{args})
-}}
-", arity = params.len(), spec = curried(call, &params), binders = binders(&params))
+")
 }
 
 // Each routine contributes one checked room and one length-prefixed

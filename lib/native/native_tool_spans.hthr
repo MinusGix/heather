@@ -41,10 +41,7 @@ import rt_file_loop;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
-import function_ir_writes;
 import function_ir_run;
-import function_ir_raise_rewrites::{OriginalRaise, RaiseShape, raise_rewrites};
-import function_ir_writer_rewrites::{SameWriters, same_writers_over, SameWriterEntry, same_writer_entry_over};
 import function_ir_link;
 import function_ir_placeless;
 import runtime;
@@ -52,11 +49,7 @@ import runtime_file;
 import native_tool_words;
 import native_tool_words_program;
 import bytes_level::{Program};
-import bytes_level_count_newlines::{newline_program, count_newlines_complete};
-import bytes_level_from_function_ir_read::{ReadComplete};
 import bytes_level_from_function_ir_write::{WriteComplete};
-import bytes_level_writer_loop::{copy_program, raise_program};
-import bytes_level_writer_complete::{copy_complete, raise_complete};
 import bytes_level_writer_window::{window_program, window_complete};
 import linux_world::{Io};
 
@@ -77,16 +70,6 @@ runtime fn newlines_from(span: List<BitVec(8)>, length, count, i, acc: BitVec(64
 // `count` bytes are newlines.
 runtime fn count_newlines(span: List<BitVec(8)>, length, count: BitVec(64)) → BitVec(64) {
     newlines_from(span, length, count, BitVec::ofNat(0), BitVec::ofNat(0))
-}
-
-// The optimized translation terminates on every well-formed input. The
-// certificate checks this program against the actual optimizer output.
-// Its value is determined separately by count_newlines::agrees_over.
-fn count_newlines::read_program() → Program { newline_program() }
-
-theorem count_newlines::read_complete(now: Buffers(), base, len, count: u64, io: Io):
-    ReadComplete(count_newlines::read_program(), 1, 1, now, [base, len, count], io) {
-    λ args => Exists(count.toNat() + 2, count_newlines_complete(count_newlines::read_program(), refl, now, len, count, io, args.right.right.left))
 }
 
 // The program a tool calls it in, and its place there: the loop first, as
@@ -237,64 +220,8 @@ theorem copy_window_runs(out: List<BitVec(8)>, rest: Buffers(), place, length, a
     copy_window::runs_over(out, rest, place, length, at, size, from, end)
 }
 
-// The optimized bodies terminate on all valid borrowed inputs, including
-// windows at nonzero offsets. Translation agreement determines the returned
-// word and the bytes after each call. Both letter raisers use the same loop.
-fn raise_span::write_program() → Program { raise_program() }
-
-theorem raise_span::write_original(): OriginalRaise(raise_span::program) { refl }
-
-fn raise_span::write_shape(source, cut: List<Function>) → Type { RaiseShape(raise_span::program, source, cut) }
-
-theorem raise_span::write_rewrites(source, cut: List<Function>, now: Buffers(), ws: List<u64>, shape: raise_span::write_shape(source, cut)):
-    program_run(source, now, 1, ws) = program_run(cut, now, 1, ws) {
-    raise_rewrites(raise_span::program, source, cut, now, ws, raise_span::write_original(), shape)
-}
-
-theorem raise_span::write_complete(now: Buffers(), base, len, count, i: u64, io: Io):
-    WriteComplete(raise_span::write_program(), 1, 1, [True], now, [base, len, count, i], io) {
-    raise_complete(now, base, len, count, i, io)
-}
-
-fn List::raise_letters_write_program() → Program { raise_program() }
-
-theorem List::raise_letters_write_original(): OriginalRaise(List::raise_letters::program) { refl }
-
-fn List::raise_letters_write_shape(source, cut: List<Function>) → Type { RaiseShape(List::raise_letters::program, source, cut) }
-
-theorem List::raise_letters_write_rewrites(source, cut: List<Function>, now: Buffers(), ws: List<u64>, shape: List::raise_letters_write_shape(source, cut)):
-    program_run(source, now, 1, ws) = program_run(cut, now, 1, ws) {
-    raise_rewrites(List::raise_letters::program, source, cut, now, ws, List::raise_letters_write_original(), shape)
-}
-
-theorem List::raise_letters_write_complete(now: Buffers(), base, len, count, i: u64, io: Io):
-    WriteComplete(List::raise_letters_write_program(), 1, 1, [True], now, [base, len, count, i], io) {
-    raise_complete(now, base, len, count, i, io)
-}
-
-fn copy_span::write_shape(source, cut: List<Function>) → Type { SameWriters(source, cut) }
-
-theorem copy_span::write_rewrites(source, cut: List<Function>, now: Buffers(), ws: List<u64>,
-    shape: copy_span::write_shape(source, cut)):
-    program_run(source, now, 0, ws) = program_run(cut, now, 0, ws) {
-    cong_fn(λ (call: Writers()) => call(now, 0, ws), same_writers_over(source, cut, shape))
-}
-
-fn copy_span::write_program() → Program { copy_program() }
-
-theorem copy_span::write_complete(now: Buffers(), base, len, src, size, count, i: u64, io: Io):
-    WriteComplete(copy_span::write_program(), 0, 2, [True, False], now, [base, len, src, size, count, i], io) {
-    copy_complete(now, base, len, src, size, count, i, io)
-}
-
-fn copy_window::write_shape(source, cut: List<Function>) → Type { SameWriterEntry(source, cut) }
-
-theorem copy_window::write_rewrites(source, cut: List<Function>, now: Buffers(), ws: List<u64>,
-    shape: copy_window::write_shape(source, cut)):
-    program_run(source, now, 1, ws) = program_run(cut, now, 1, ws) {
-    cong_fn(λ (call: Writers()) => call(now, 1, ws), same_writer_entry_over(source, cut, shape))
-}
-
+// A subview needs a completion proof for references at nonzero
+// offsets. The ordinary counted loops above are checked directly.
 fn copy_window::write_program() → Program { window_program() }
 
 theorem copy_window::write_complete(now: Buffers(), base, len, src, size, from, end: u64, io: Io):

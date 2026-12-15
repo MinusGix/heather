@@ -1,6 +1,7 @@
 // The optimizer preserves the evaluator, the checked translation
 // identifies a terminating loop, and its result determines the return
 // register on a machine supplied by the caller.
+import bytes_level_count_newlines::{newline_program, count_newlines_complete};
 import native_tool_spans;
 import bytes_level_placed;
 import bytes_level_from_function_ir;
@@ -27,12 +28,12 @@ fn optimized() → List<Function> {
     count_newlines_program().map(λ (f: Function) => found_made(f.find_copied(entries := []), f))
 }
 
-theorem translated(): translate_program(optimized()) = Some(count_newlines::read_program()) { refl }
+theorem translated(): translate_program(optimized()) = Some(newline_program()) { refl }
 theorem checked(): program_fits(optimized(), program_counts(optimized())) = True { refl }
 theorem kept(): EvalRewrites(count_newlines_program(), optimized()) { refl }
 
 theorem newline_read<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms: Nat → Nat,
-    placed: count_newlines::read_program().Placed(ps, code, rooms), top: Nat, addresses: List<u64>, now: Buffers(),
+    placed: newline_program().Placed(ps, code, rooms), top: Nat, addresses: List<u64>, now: Buffers(),
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::reading([1, 1], addresses, now).spans()),
     base, len, count: u64):
     code.ComputesOver(machine, top, Lending::reading([1, 1], addresses, now), 1, rooms(1), [base, len, count], now,
@@ -41,9 +42,9 @@ theorem newline_read<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms:
     let result = count_newlines(now.span(0), len, count);
     let agrees = eval_rewrites_over(count_newlines_program(), optimized(), kept(), now, 1, [base, len, count], result,
         count_newlines::agrees_over(now, base, len, count));
-    placed_read_computes<M>(optimized(), count_newlines::read_program(), translated(), checked(), trivial,
+    placed_read_computes<M>(optimized(), newline_program(), translated(), checked(), trivial,
         ps, code, rooms, placed, machine, top, addresses, now, loan, 1, trivial, trivial, [base, len, count], result, agrees,
-        λ io => count_newlines::read_complete(now, base, len, count, io))
+        λ io args => Exists(count.toNat() + 2, count_newlines_complete(newline_program(), refl, now, len, count, io, args.right.right.left)))
 }
 
 // Two borrowed arguments may use arbitrary physical addresses. Their

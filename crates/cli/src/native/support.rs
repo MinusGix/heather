@@ -25,7 +25,7 @@ const CWD_SENTINELS: &[&str] = &[
 // imports, in import order (issues/function-ir-verified-lowering.md, round 4).
 // Generated from the imports: edit the roots on the marker, then run
 // `scripts/lib-closures --fix` (issues/grind-closure-cost.md).
-// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_eval_rewrites function_ir_sysv_spans bytes_level_placed_staged function_ir_sysv_results bytes_level_word_complete bytes_level_from_function_ir_write bytes_level_descending
+// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_sysv_spans bytes_level_placed_staged function_ir_sysv_results bytes_level_word_complete bytes_level_from_function_ir_write bytes_level_descending bytes_level_translation_staged bytes_level_unlent bytes_level_indexed_valid function_ir_determinate_program bytes_level_shared_candidate bytes_level_scope_staged bytes_level_guarded_complete
 pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("logic", "lib/std/core/logic.hthr"),
     ("bool", "lib/std/core/bool.hthr"),
@@ -195,6 +195,7 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_from_function_ir_sound", "lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr"),
     ("bytes_level_from_function_ir_fits", "lib/native/bytes_level/bytes_level_from_function_ir_fits.hthr"),
     ("bytes_level_from_function_ir_export", "lib/native/bytes_level/bytes_level_from_function_ir_export.hthr"),
+    ("bytes_level_word_complete", "lib/native/bytes_level/bytes_level_word_complete.hthr"),
     ("bytes_level_placed", "lib/native/bytes_level/bytes_level_placed.hthr"),
     ("bytes_level_from_function_ir_entry", "lib/native/bytes_level/bytes_level_from_function_ir_entry.hthr"),
     ("function_ir_sysv", "lib/native/function_ir/function_ir_sysv.hthr"),
@@ -203,7 +204,6 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_shared_plan", "lib/native/bytes_level/bytes_level_shared_plan.hthr"),
     ("bytes_level_from_function_ir_complete", "lib/native/bytes_level/bytes_level_from_function_ir_complete.hthr"),
     ("bytes_level_from_function_ir_read", "lib/native/bytes_level/bytes_level_from_function_ir_read.hthr"),
-    ("function_ir_eval_rewrites", "lib/native/function_ir/function_ir_eval_rewrites.hthr"),
     ("function_ir_sysv_spans", "lib/native/function_ir/function_ir_sysv_spans.hthr"),
     ("call_system", "lib/std/itree/call_system.hthr"),
     ("linux_x86_64_sim", "lib/std/os/linux/linux_x86_64_sim.hthr"),
@@ -220,9 +220,36 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_staged", "lib/native/bytes_level/bytes_level_staged.hthr"),
     ("bytes_level_placed_staged", "lib/native/bytes_level/bytes_level_placed_staged.hthr"),
     ("function_ir_sysv_results", "lib/native/function_ir/function_ir_sysv_results.hthr"),
-    ("bytes_level_word_complete", "lib/native/bytes_level/bytes_level_word_complete.hthr"),
     ("bytes_level_from_function_ir_write", "lib/native/bytes_level/bytes_level_from_function_ir_write.hthr"),
     ("bytes_level_descending", "lib/native/bytes_level/bytes_level_descending.hthr"),
+    ("bytes_level_from_function_ir_staged", "lib/native/bytes_level/bytes_level_from_function_ir_staged.hthr"),
+    ("bytes_level_translation_staged", "lib/native/bytes_level/bytes_level_translation_staged.hthr"),
+    ("bytes_level_unlent", "lib/native/bytes_level/bytes_level_unlent.hthr"),
+    ("bytes_level_indexed_valid", "lib/native/bytes_level/bytes_level_indexed_valid.hthr"),
+    ("function_ir_initialized", "lib/native/function_ir/function_ir_initialized.hthr"),
+    ("function_ir_initialized_values", "lib/native/function_ir/function_ir_initialized_values.hthr"),
+    ("function_ir_determinate_nodes", "lib/native/function_ir/function_ir_determinate_nodes.hthr"),
+    ("function_ir_determinate_loop", "lib/native/function_ir/function_ir_determinate_loop.hthr"),
+    ("function_ir_determinate", "lib/native/function_ir/function_ir_determinate.hthr"),
+    ("function_ir_determinate_program", "lib/native/function_ir/function_ir_determinate_program.hthr"),
+    ("bytes_level_guarded", "lib/native/bytes_level/bytes_level_guarded.hthr"),
+    ("bytes_level_writer", "lib/native/bytes_level/bytes_level_writer.hthr"),
+    ("bytes_level_guarded_step", "lib/native/bytes_level/bytes_level_guarded_step.hthr"),
+    ("bytes_level_guarded_contract", "lib/native/bytes_level/bytes_level_guarded_contract.hthr"),
+    ("bytes_level_guarded_values", "lib/native/bytes_level/bytes_level_guarded_values.hthr"),
+    ("bytes_level_guarded_calls", "lib/native/bytes_level/bytes_level_guarded_calls.hthr"),
+    ("bytes_level_guarded_body", "lib/native/bytes_level/bytes_level_guarded_body.hthr"),
+    ("bytes_level_guarded_routine", "lib/native/bytes_level/bytes_level_guarded_routine.hthr"),
+    ("bytes_level_guarded_program", "lib/native/bytes_level/bytes_level_guarded_program.hthr"),
+    ("bytes_level_counted", "lib/native/bytes_level/bytes_level_counted.hthr"),
+    ("bytes_level_counted_ready", "lib/native/bytes_level/bytes_level_counted_ready.hthr"),
+    ("bytes_level_guarded_pass", "lib/native/bytes_level/bytes_level_guarded_pass.hthr"),
+    ("bytes_level_counted_tail", "lib/native/bytes_level/bytes_level_counted_tail.hthr"),
+    ("bytes_level_guarded_loop", "lib/native/bytes_level/bytes_level_guarded_loop.hthr"),
+    ("bytes_level_guarded_counted", "lib/native/bytes_level/bytes_level_guarded_counted.hthr"),
+    ("bytes_level_shared_candidate", "lib/native/bytes_level/bytes_level_shared_candidate.hthr"),
+    ("bytes_level_scope_staged", "lib/native/bytes_level/bytes_level_scope_staged.hthr"),
+    ("bytes_level_guarded_complete", "lib/native/bytes_level/bytes_level_guarded_complete.hthr"),
 ];
 
 pub(super) struct LoadedSupport {

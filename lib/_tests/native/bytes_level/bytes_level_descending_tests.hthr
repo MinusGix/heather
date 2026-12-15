@@ -4,13 +4,13 @@ import list;
 import option;
 import bytes_level;
 import bytes_level_routines;
-import native_tool_spans;
+import bytes_level_count_newlines::{newline_program};
 import function_ir_sysv_spans_tests;
 import bytes_level_descending;
 
-theorem newline_descends(): calls_descend(count_newlines::read_program().routines) = True { refl }
-theorem newline_lowers(): count_newlines::read_program().lower(line_places()) = Some(line_code()) {
-    count_newlines::read_program().lower_descending_placed(line_places(), line_code(), line_rooms(), line_placed(), newline_descends())
+theorem newline_descends(): calls_descend(newline_program().routines) = True { refl }
+theorem newline_lowers(): newline_program().lower(line_places()) = Some(line_code()) {
+    newline_program().lower_descending_placed(line_places(), line_code(), line_rooms(), line_placed(), newline_descends())
 }
 
 // Multiple edges to the same routine, a longer path, and a loop that
