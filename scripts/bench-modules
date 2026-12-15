@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 Table = runpy.run_path(str(ROOT / "scripts/timings"))["Table"]
 
 
+WORK = ("items", "checked", "replayed", "modules", "queries", "bundles", "decoded")
 PHASES = ("load", "validate", "relocate", "restore", "store")
 
 
@@ -82,14 +83,18 @@ def expected_work(graph, size):
     deps = 2 if graph == "cycle" else 1
     # One conversion query per unused constant, two per helper and six
     # per new theorem. The first direct inc is vouched for by the cold run.
+    # A cycle has records for the entire leaf plus its peer. In the
+    # direct case only inc gets a record on first use. Read each needed
+    # module once, even when publishing, and never read an unused client.
+    upstream = size + deps if graph == "cycle" else 1
     return {
-        #          fresh items, checked, replayed, modules, queries
-        "cold":  (size + deps, size + deps, 0, 0, size + 2 * deps),
-        "first": (1, 1, 2, 0, 6) if graph == "cycle" else (2, 1, 0, 0, 6),
-        "grow":  (size - 1, size - 1, deps + 1, 0, 6 * (size - 1)),
-        "edit":  (1, 1, size - 1 + deps, 0, 6),
-        "exact": (0, 0, 0, 1, 0),
-        "sparse": (1, 1, deps, 0, 6),
+        #           fresh, checked, replayed, modules, queries, bundles, decoded
+        "cold":   (size + deps, size + deps, 0, 0, size + 2 * deps, 0, 0),
+        "first":  (1, 1, 2, 0, 6, 2, upstream) if graph == "cycle" else (2, 1, 0, 0, 6, 0, 0),
+        "grow":   (size - 1, size - 1, deps + 1, 0, 6 * (size - 1), deps + 1, upstream + 1),
+        "edit":   (1, 1, size - 1 + deps, 0, 6, deps + 1, upstream + size),
+        "exact":  (0, 0, 0, 1, 0, 1, size + deps),
+        "sparse": (1, 1, deps, 0, 6, deps, upstream),
     }
 
 
@@ -122,7 +127,7 @@ def main():
                     raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
                 if args.check:
                     expected = expected_work(graph, size)[stage]
-                    actual = tuple(counts[k] for k in ("items", "checked", "replayed", "modules", "queries"))
+                    actual = tuple(counts[k] for k in WORK)
                     if actual != expected:
                         failures.append(f"{graph}/{size}/{stage}: expected {expected}, got {actual}")
                 times = [s[stage][1] for s in samples]
@@ -137,7 +142,7 @@ def main():
                           f" {counts['decoded']:7} {median:11.2f}   {min(times):.2f}–{max(times):.2f}"
                           + ("   " + "".join(f"{v:10.3f}" for v in phases.values()) if args.phases else ""))
     if failures:
-        raise SystemExit("Work changed (items, checked, replayed, modules, queries)\n" + "\n".join(failures))
+        raise SystemExit(f"Work changed ({', '.join(WORK)})\n" + "\n".join(failures))
 
 
 if __name__ == "__main__":

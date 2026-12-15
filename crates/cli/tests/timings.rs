@@ -230,6 +230,38 @@ fn a_run_without_a_cache_checks_a_loaded_module_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Warming an unused import must not raise the number of records decoded.
+/// Changing the probe to use that import must still load and validate it.
+#[test]
+fn demand_reads_only_needed_bundles_once() {
+    let dir = std::env::temp_dir().join(format!("heather-sparse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |file: &str, source: &str| {
+        std::fs::write(dir.join(file), source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&dir)
+            .args(["check", "--no-daemon", "--cache", "--cache-dir", "cache",
+                   "--timings", "run.tsv", file])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{file}: {}", String::from_utf8_lossy(&result.stderr));
+        let table = Table::read(&dir.join("run.tsv"));
+        (table.total("run", "decl_bundles_decoded"), table.total("run", "decl_records_decoded"))
+    };
+
+    check("leaf.hthr", "fn inc(n: Nat) -> Nat { Succ(n) }\n");
+    check("client.hthr", "import leaf;\nfn two() -> Nat { inc(1) }\nfn three() -> Nat { inc(2) }\n");
+    let probe = |body: &str| {
+        check("probe.hthr", &format!("import client;\nimport leaf;\ntheorem probe(): {body} {{ refl }}\n"))
+    };
+    assert_eq!(probe("inc(5) = 6"), (1, 1), "only leaf, including publication");
+    // The edited target, the two-record client and its dependency.
+    assert_eq!(probe("two() = 2"), (3, 4));
+    assert_eq!(probe("two() = 2"), (1, 3), "one exact bundle, only demanded items");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A run killed mid-check (the CPU rail's SIGXCPU or SIGKILL) still leaves
 /// its table: the header and every closed scope's row, and beside it
 /// `<stem>.open.tsv` naming the scopes that were open, the running

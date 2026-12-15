@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use heather_cache::decl_cache::{
-    DeclRecordCache, IncrementalDeclProvider, LoadedSccBundle, PsiHashIndex,
+    DeclRecordCache, DemandDeclProvider, LoadedSccBundle,
 };
 use heather_cache::module_image::ImageFreshness;
 use heather_cli::loader;
@@ -252,15 +252,15 @@ pub(crate) enum DemandRunResult {
     FallbackToFull,
 }
 
-/// Thin wrapper around [`IncrementalDeclProvider`] that records which upstream
+/// Thin wrapper around [`DemandDeclProvider`] that records which upstream
 /// `(canonical_module, span_start, item_name)` records were replayed from `DeclRecordCache`.
 struct RecordingDeclProvider<'a> {
-    inner: IncrementalDeclProvider<'a>,
+    inner: DemandDeclProvider<'a>,
     replayed: Vec<(String, usize, String)>,
 }
 
 impl<'a> RecordingDeclProvider<'a> {
-    fn new(inner: IncrementalDeclProvider<'a>) -> Self {
+    fn new(inner: DemandDeclProvider<'a>) -> Self {
         Self { inner, replayed: Vec::new() }
     }
 }
@@ -302,12 +302,6 @@ pub(crate) fn run_demand_upstream_check(
     let target_ord = ordered_upstream.len();
 
     let dcache = DeclRecordCache::new(cache_dir);
-    let loaded_bundles: Vec<LoadedSccBundle> = ordered_upstream
-        .iter()
-        .filter_map(|(m, _)| dcache.load_module_records(&m.name, ImageFreshness::Exact))
-        .collect();
-    let bundle_refs: Vec<&LoadedSccBundle> = loaded_bundles.iter().collect();
-
     let mut all_specs: Vec<(&str, &str, LintProfile)> =
         Vec::with_capacity(ordered_upstream.len() + 1);
     for &(m, profile) in ordered_upstream {
@@ -321,17 +315,11 @@ pub(crate) fn run_demand_upstream_check(
     probe_elab.set_interrupt(Some(interrupt.clone()));
     probe_elab.set_info_tree(false);
 
-    let mut psi_index = PsiHashIndex::new();
-    let mut recorded_replays: Vec<(String, usize, String)> = Vec::new();
-    let probe_res = if bundle_refs.is_empty() {
-        probe_elab.elab_modules_on_demand(&all_specs, &[target_ord], None, true)
-    } else {
-        let inner = IncrementalDeclProvider::from_bundles(bundle_refs.clone(), &mut psi_index);
-        let mut prov = RecordingDeclProvider::new(inner);
-        let res = probe_elab.elab_modules_on_demand(&all_specs, &[target_ord], Some(&mut prov), true);
-        recorded_replays = prov.replayed;
-        res
-    };
+    let fresh = [canon_target.as_str()];
+    let inner = DemandDeclProvider::new(&dcache, ImageFreshness::Exact, &fresh, None);
+    let mut prov = RecordingDeclProvider::new(inner);
+    let probe_res = probe_elab.elab_modules_on_demand(&all_specs, &[target_ord], Some(&mut prov), true);
+    let recorded_replays = prov.replayed;
 
     if probe_elab.interrupted() {
         return Ok(DemandRunResult::Interrupted);
@@ -383,7 +371,7 @@ pub(crate) fn run_demand_upstream_check(
                 match build_upstream_by_items(
                     &upstream_specs,
                     &required,
-                    &bundle_refs,
+                    prov.inner,
                     Arc::clone(&verdict_gate),
                     interrupt.clone(),
                 )? {
@@ -461,7 +449,7 @@ pub(crate) fn run_demand_upstream_check(
             let mut base_elab = match build_upstream_by_items(
                 &upstream_specs,
                 &required,
-                &bundle_refs,
+                prov.inner,
                 Arc::clone(&verdict_gate),
                 interrupt.clone(),
             )? {
@@ -590,7 +578,7 @@ enum UpstreamItemsBuild {
 fn build_upstream_by_items(
     upstream_specs: &[(&str, &str, LintProfile)],
     required_items: &[(usize, usize)],
-    bundle_refs: &[&LoadedSccBundle],
+    provider: DemandDeclProvider<'_>,
     verdict_gate: Arc<dyn KernelGate>,
     interrupt: Interrupt,
 ) -> Result<UpstreamItemsBuild, ElabError> {
@@ -600,13 +588,8 @@ fn build_upstream_by_items(
     elab.set_interrupt(Some(interrupt));
     elab.set_info_tree(false);
 
-    let mut psi_index = PsiHashIndex::new();
-    let res = if bundle_refs.is_empty() {
-        elab.elab_items_on_demand(upstream_specs, required_items, None, false)
-    } else {
-        let mut prov = IncrementalDeclProvider::from_bundles(bundle_refs.to_vec(), &mut psi_index);
-        elab.elab_items_on_demand(upstream_specs, required_items, Some(&mut prov), false)
-    };
+    let mut provider = provider.for_new_elaborator();
+    let res = elab.elab_items_on_demand(upstream_specs, required_items, Some(&mut provider), false);
     if elab.interrupted() {
         return Ok(UpstreamItemsBuild::Interrupted);
     }
@@ -878,6 +861,7 @@ fn extract_unbound_ident(msg: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use heather_cache::decl_cache::PsiHashIndex;
     use heather_cache::module_image::ModuleCacheKey;
     use heather_elab::ModuleDependencyIdentity;
 
@@ -961,6 +945,9 @@ fn answer() -> Nat { used_fn() }
         let gate = pool.fork_for(&cache_dir);
         let interrupt: Interrupt = std::rc::Rc::new(|| false);
 
+        use heather_elab::stats::{self, Counter, ScopeKind};
+        stats::enable();
+        let run = stats::scope(ScopeKind::Run, "", "");
         let res = run_demand_upstream_check(
             &cache_dir,
             gate,
@@ -972,6 +959,13 @@ fn answer() -> Nat { used_fn() }
             interrupt.clone(),
         )
         .unwrap();
+
+        drop(run);
+        let rows = stats::take_rows();
+        stats::disable();
+        let run = rows.iter().find(|r| r.kind == ScopeKind::Run).unwrap();
+        assert_eq!(run.counters[Counter::DeclBundlesDecoded as usize], 1);
+        assert_eq!(run.counters[Counter::DeclRecordsDecoded as usize], 2);
 
         let DemandRunResult::Checked { mut elab, errors, prefix, replayed_upstream_items } = res
         else {

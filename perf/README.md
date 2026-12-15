@@ -53,7 +53,7 @@ number of client theorems. Read each group in order.
 | Stage | Work to watch |
 | --- | --- |
 | `cold` | Build the upstream graph from scratch. |
-| `first` | Check one theorem. Adding unused functions should leave its work constant. |
+| `first` | Check one theorem. Kernel work should stay constant as unused functions grow. |
 | `grow` | Add the remaining theorems. Replay the first and its dependencies. |
 | `edit` | Change the middle theorem. Only that theorem should elaborate and face the kernel. |
 | `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
@@ -66,8 +66,14 @@ spent on unused imports. The JSON also reports bundle and lookup counts.
 relocating records, restoring elaborator state and storing bundles. Each
 phase is summarized separately, so the medians needn't add up to run time.
 
+On `sparse`, the direct case reads just the helper record. The cycle
+reads both upstream modules once, including all unused functions in the
+leaf. Neither case should read the client bundle. The cycle shows the
+remaining cost of decoding a whole module to use a single declaration.
+
 `--check` verifies fresh item rows, kernel checks, replayed declarations,
-module hits and conversion queries at each stage. A count change exits nonzero, including an
+module hits, conversion queries, decoded bundles and decoded records at
+each stage. A count change exits nonzero, including an
 improvement that calls for updating the expectation. Item and conversion
 query counts exclude the prelude. The median and range cover the full
 `--timings` run row, including the prelude and cache I/O. They are diagnostic

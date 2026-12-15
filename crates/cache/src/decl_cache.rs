@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use heather_elab::stats::{self, Timer, Counter};
+use heather_elab::stats::{self, Counter, Timer};
 use heather_elab::{
     CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, LintProfile,
     ModuleImageLimits, ModuleReplayError, Scope, Warning, decode_decl_records, decode_scopes,
@@ -500,13 +500,37 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        self.merge_module_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new())
+    }
+
+    fn merge_module_records(
+        &self,
+        outcome: &CyclicElabOutcome,
+        replace_modules: &[&str],
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+        loaded: &BTreeMap<String, Option<ModuleRecords>>,
+    ) -> std::io::Result<()> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
+        let cur_sem = SemanticsIdentity::current();
         let mut by_mod: BTreeMap<&str, Vec<(DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
         for rec in &outcome.records {
             let Some(slots) = compute_dep_slots_one(rec, elab, psi_index) else {
                 continue;
             };
+            // An unchanged upstream record is already on disk. If anything
+            // changed, read the latest file below before merging so we keep
+            // other clients' additions since the first lookup.
+            if !replace_modules.contains(&rec.module.as_str())
+                && let Some(Some(prev)) = loaded.get(&rec.module)
+                && prev.semantics == cur_sem
+                && prev.records.get(&rec.source).is_some_and(|(old, deps)| {
+                    old.static_fingerprint == rec.static_fingerprint && deps == &slots
+                })
+            {
+                continue;
+            }
             by_mod
                 .entry(rec.module.as_str())
                 .or_default()
@@ -516,7 +540,6 @@ impl DeclRecordCache {
             return Ok(());
         }
         std::fs::create_dir_all(&self.dir)?;
-        let cur_sem = SemanticsIdentity::current();
         for (mod_name, incoming) in by_mod {
             let path = self.module_path(mod_name);
             let replace = replace_modules.contains(&mod_name);
@@ -608,7 +631,7 @@ pub fn replay_exact_scc(
 /// by one or more [`LoadedSccBundle`]s and a live [`PsiHashIndex`].
 pub struct IncrementalDeclProvider<'a> {
     /// `(module, source_slice)` -> `(bundle_idx, record_idx)`.
-    index: BTreeMap<(String, String), (usize, usize)>,
+    index: BTreeMap<(&'a str, &'a str), (usize, usize)>,
     bundles: Vec<&'a LoadedSccBundle>,
     psi_index: &'a mut PsiHashIndex,
     /// Per-module declaration names forced to elaborate fresh (never served
@@ -628,7 +651,7 @@ impl<'a> IncrementalDeclProvider<'a> {
         let mut index = BTreeMap::new();
         for (b_idx, bundle) in bundles.iter().enumerate() {
             for (r_idx, rec) in bundle.records.iter().enumerate() {
-                index.insert((rec.module.clone(), rec.source.clone()), (b_idx, r_idx));
+                index.insert((rec.module.as_str(), rec.source.as_str()), (b_idx, r_idx));
             }
         }
         Self {
@@ -670,25 +693,116 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         {
             return None;
         }
-        let &(b_idx, rec_idx) = self
-            .index
-            .get(&(module.to_string(), source_slice.to_string()))?;
+        let &(b_idx, rec_idx) = self.index.get(&(module, source_slice))?;
         let bundle = self.bundles[b_idx];
-        let rec = &bundle.records[rec_idx];
-        // Verify static name/registry fingerprint matches identically so new
-        // shadowing declarations or ambient registry additions invalidate cleanly.
-        let cur_fp = elab.item_static_fingerprint(module, source_slice);
-        if cur_fp != rec.static_fingerprint {
+        validate_record(elab, self.psi_index, &bundle.records[rec_idx], &bundle.dep_slots[rec_idx])
+    }
+}
+
+struct ModuleRecords {
+    semantics: SemanticsIdentity,
+    records: BTreeMap<String, (DeclRecord, Vec<DepSlot>)>,
+}
+
+/// Demand checks can see the whole import graph but usually touch few
+/// modules. Open a module's store on its first lookup and remember misses
+/// for the duration of this check only.
+pub struct DemandDeclProvider<'a> {
+    cache: &'a DeclRecordCache,
+    freshness: ImageFreshness,
+    psi_index: PsiHashIndex,
+    loaded: BTreeMap<String, Option<ModuleRecords>>,
+    skip_modules: &'a [&'a str],
+    skip_names: Option<&'a BTreeMap<String, BTreeSet<String>>>,
+}
+
+impl<'a> DemandDeclProvider<'a> {
+    pub fn new(
+        cache: &'a DeclRecordCache,
+        freshness: ImageFreshness,
+        skip_modules: &'a [&'a str],
+        skip_names: Option<&'a BTreeMap<String, BTreeSet<String>>>,
+    ) -> Self {
+        Self {
+            cache,
+            freshness,
+            psi_index: PsiHashIndex::new(),
+            loaded: BTreeMap::new(),
+            skip_modules,
+            skip_names,
+        }
+    }
+
+    /// Reuse the decoded files for a second pass over the same sources.
+    /// Binding positions and hashes belong to the previous elaborator.
+    pub fn for_new_elaborator(self) -> Self {
+        Self { psi_index: PsiHashIndex::new(), ..self }
+    }
+
+    /// Publish the two independent stores best-effort after a successful check.
+    pub fn publish(
+        mut self,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        replace_modules: &[&str],
+        exact: Option<SccCacheKey>,
+    ) {
+        if let Some(key) = exact {
+            let _ = self.cache.save_exact(key, outcome, elab, &mut self.psi_index);
+        }
+        let _ = self.cache.merge_module_records(
+            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded,
+        );
+    }
+}
+
+impl DeclReplayProvider for DemandDeclProvider<'_> {
+    fn lookup(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+        stats::count(Counter::DeclLookups);
+        if self.skip_modules.contains(&module)
+            || self.skip_names.and_then(|skip| skip.get(module))
+                .is_some_and(|names| slice_matches_any_name(source_slice, names))
+        {
             return None;
         }
-        self.psi_index.sync(elab);
-        let mut dep_map = BTreeMap::new();
-        for slot in &bundle.dep_slots[rec_idx] {
-            let new_abs = self.psi_index.find_counterpart(slot)?;
-            dep_map.insert(slot.old_abs, new_abs);
+        if !self.loaded.contains_key(module) {
+            let _load = stats::guard(Timer::DeclLoad);
+            let loaded = self.cache.load_module_records(module, self.freshness).map(|bundle| {
+                let records = bundle.records.into_iter().zip(bundle.dep_slots)
+                    .filter(|(rec, _)| rec.module == module)
+                    .map(|(rec, deps)| (rec.source.clone(), (rec, deps)))
+                    .collect();
+                ModuleRecords { semantics: bundle.semantics, records }
+            });
+            self.loaded.insert(module.to_owned(), loaded);
         }
-        Some((rec.clone(), dep_map))
+        let _validate = stats::guard(Timer::DeclValidate);
+        let (rec, deps) = self.loaded.get(module)?.as_ref()?.records.get(source_slice)?;
+        validate_record(elab, &mut self.psi_index, rec, deps)
     }
+}
+
+fn validate_record(
+    elab: &Elaborator,
+    psi_index: &mut PsiHashIndex,
+    rec: &DeclRecord,
+    deps: &[DepSlot],
+) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+    // Shadowing declarations and ambient registry additions invalidate replay.
+    if elab.item_static_fingerprint(&rec.module, &rec.source) != rec.static_fingerprint {
+        return None;
+    }
+    psi_index.sync(elab);
+    let mut dep_map = BTreeMap::new();
+    for slot in deps {
+        dep_map.insert(slot.old_abs, psi_index.find_counterpart(slot)?);
+    }
+    Some((rec.clone(), dep_map))
 }
 
 fn compute_dep_slots_one(
