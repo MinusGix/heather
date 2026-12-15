@@ -4189,16 +4189,16 @@ theorem File::retagged_keeps<M>(self file: File, values: Valuation(), holds: Typ
 }
 
 // To a word, from a bit or from a narrow width.
-fn File::resize_to_word(self file: File, from: Nat, destination: Gpr, output, source: Nat) → Option<Lowered> {
+fn File::widen_to_word(self file: File, from: Nat, destination: Gpr, output, source: Nat) → Option<Lowered> {
     at_width(1, from, from.eq_dec(1),
         file.retagged(Bit, Word, destination, output, source),
         file.retagged(Narrow(from), Word, destination, output, source))
 }
 
-theorem File::resize_to_word_keeps<M>(self file: File, values: Valuation(), from: Nat,
+theorem File::widen_to_word_keeps<M>(self file: File, values: Valuation(), from: Nat,
     destination: Gpr, output, source: Nat):
     MayKeep<M>(values, file, Resized(values, from, 64, output, source),
-        file.resize_to_word(from, destination, output, source))
+        file.widen_to_word(from, destination, output, source))
 {
     at_width_keeps<M>(values, file, 1, from, λ w => Resized(values, w, 64, output, source), from.eq_dec(1),
         file.retagged(Bit, Word, destination, output, source),
@@ -4208,6 +4208,44 @@ theorem File::resize_to_word_keeps<M>(self file: File, values: Valuation(), from
                 trans(holds, trans(BitVec::resize_zero_extend(1, 63, values(1, source)), rep))),
         file.retagged_keeps<M>(values, Resized(values, from, 64, output, source), Narrow(from), Word, destination, output, source,
             λ holds => λ a (rep: values(from, source).resize(64) = a) => trans(holds, rep)))
+}
+
+// Keep the narrow path available where the placement holds the
+// operand as Narrow(64).
+fn prefer_copy(copy, other: Option<Lowered>) → Option<Lowered> {
+    match copy { Some(step) => Some(step), None => other }
+}
+
+theorem prefer_copy_keeps<M>(values: Valuation(), file: File, facts: Type, copy, other: Option<Lowered>):
+    MayKeep<M>(values, file, facts, copy) → MayKeep<M>(values, file, facts, other) →
+    MayKeep<M>(values, file, facts, prefer_copy(copy, other)) {
+    match copy { Some(_) => λ first _ => first, None => λ _ last => last }
+}
+
+// Even from a word the evaluator's Resize is meaningful. It sets the
+// narrow views from that word. On the machine the source is already
+// represented as a word, so this is the regular word-copy lowering.
+fn File::resize_to_word(self file: File, from: Nat, destination: Gpr, output, source: Nat) → Option<Lowered> {
+    at_width(64, from, from.eq_dec(64),
+        prefer_copy(file.copy(destination, output, source), file.widen_to_word(64, destination, output, source)),
+        file.widen_to_word(from, destination, output, source))
+}
+
+theorem File::resize_to_word_keeps<M>(self file: File, values: Valuation(), from: Nat,
+    destination: Gpr, output, source: Nat):
+    MayKeep<M>(values, file, Resized(values, from, 64, output, source),
+        file.resize_to_word(from, destination, output, source))
+{
+    at_width_keeps<M>(values, file, 64, from, λ w => Resized(values, w, 64, output, source), from.eq_dec(64),
+        prefer_copy(file.copy(destination, output, source), file.widen_to_word(64, destination, output, source)),
+        file.widen_to_word(from, destination, output, source),
+        prefer_copy_keeps<M>(values, file, Resized(values, 64, 64, output, source),
+            file.copy(destination, output, source), file.widen_to_word(64, destination, output, source),
+            keeps_from<M>(values, file, values(64, output) = values(64, source), Resized(values, 64, 64, output, source),
+                file.copy(destination, output, source), λ h => trans(h, BitVec::resize_self(64, values(64, source))),
+                file.copy_keeps<M>(values, destination, output, source)),
+            file.widen_to_word_keeps<M>(values, 64, destination, output, source)),
+        file.widen_to_word_keeps<M>(values, from, destination, output, source))
 }
 
 // MOV r32, r32 clears the high half while copying. The register read

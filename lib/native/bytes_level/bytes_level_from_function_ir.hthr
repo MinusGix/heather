@@ -402,14 +402,16 @@ fn translate_nodes(s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) →
 // since the old lowering may have folded its comparison into the test,
 // and `stop` is a comparison with a constant the tail's test can fold.
 
-// The copies of the inputs to the outputs, word by word; a reference by an
-// offset of zero.
+// Zero passes bind the inputs as words, just as Valuation::bind does
+// after a pass. Even a 64-bit source can have an unrelated narrow view
+// (for example after a shift). Resize resets every view from its word.
+// A reference is copied by an offset of zero.
 fn copies(s: Scope, inputs, outputs: List<Nat>, zero: Nat) → List<Instr> {
     match inputs {
         Nil => [],
         Cons(i, irest) => match outputs {
             Nil => [],
-            Cons(o, orest) => Cons(match s.kind(i) { WordKind => Compute(Move(64, o, i)), RefKind => Offset(o, i, zero) }, copies(s, irest, orest, zero)),
+            Cons(o, orest) => Cons(match s.kind(i) { WordKind => Compute(Resize(64, 64, o, i)), RefKind => Offset(o, i, zero) }, copies(s, irest, orest, zero)),
         },
     }
 }

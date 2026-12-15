@@ -436,7 +436,8 @@ theorem calls_under_branch_new(): answer_word(run(translated(calls_under_branch(
 
 // Negative controls (`program_fits(...) = False` by `refl`):
 // 1. A loop whose bound is a runtime parameter rather than a known nonzero
-//    constant (still blocked by `bytes-level-loop-zero-copy-widths`).
+//    constant. The zero-trip copies are tested in bytes_level_zero_trip_tests.
+//    The general translation theorem still requires a known positive bound.
 theorem loop_unfit(): program_fits(summing(), program_counts(summing())) = False { refl }
 
 // 2. A `Lend` passing a read-only (`written := False`) view to a callee that
