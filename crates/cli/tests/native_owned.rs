@@ -723,7 +723,7 @@ fn owned_kernels_link_from_c() {
                         && line.contains("blocks, [SysvNarrow(0, 1)], [1], [0x40,")));
                 } else if guarded {
                     assert!(text.contains("the shim's 16 ") && cert.contains("SysvGuardEntry<M>"), "{text}");
-                    assert!(cert.contains("sysv_guard_entry<M>(") && cert.contains("blocks, [], 1048576, [0x48, 0x83,"));
+                    assert!(cert.contains("sysv_guard_entry<M>(") && cert.contains("blocks, [], [], 1048576, [0x48, 0x83,"));
                     assert!(text.contains("sum_down:\n\t.byte 0x48, 0x83, 0xc4, 0xf8"), "{text}");
                 } else {
                     assert!(text.contains("System V shim around them is outside the proof"), "{text}");
@@ -1701,5 +1701,62 @@ int main(void) {
         .args(&objects).arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     assert_eq!(run(&binary), (Some(0), Vec::new()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Verify the public recursive call with dirty incoming words and enough
+// room for a short recursion. The same entry must stop at its guard when
+// the requested depth would run beyond the supplied budget.
+#[test]
+fn owned_guarded_stack_arguments_from_c() {
+    let dir = scratch("guarded-stack");
+    let asm = dir.join("guarded_nine.s");
+    compiled_in("examples/owned-native/stack_arguments.hthr", "guarded_nine",
+        &["--stack", "4096", "--asm", asm.to_str().unwrap()]);
+    let cert = std::fs::read_to_string(dir.join("guarded_nine_certificate.hthr")).unwrap();
+    assert!(cert.contains("SysvGuardEntry<M>(") && cert.contains("owned_sysv::narrow_stack([1, 8, 2], 6)"));
+    assert!(cert.contains("[SysvNarrow(0, 1)], [1, 8, 2], 4096, [0x40,"));
+    let text = std::fs::read_to_string(&asm).unwrap();
+    assert!(text.contains("guarded System V entry bytes are certified") && text.contains("the shim's 48 "), "{text}");
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+typedef uint64_t W;
+extern W checked(W,W,W,W,W,W,W,W,W);
+// Preserve alignment and set RBP to a known value. Check all three
+// original stack arguments after the call, before releasing the copies.
+__asm__(".text\n.globl checked\nchecked:\n"
+        "pushq %rbp\nsubq $8, %rsp\nmovq $12345, %rbp\n"
+        "pushq 40(%rsp)\npushq 40(%rsp)\npushq 40(%rsp)\n"
+        "call guarded_nine\n"
+        "cmpq $12345, %rbp\njne 1f\n"
+        "movq (%rsp), %rdx\ncmpq 48(%rsp), %rdx\njne 1f\n"
+        "movq 8(%rsp), %rdx\ncmpq 56(%rsp), %rdx\njne 1f\n"
+        "movq 16(%rsp), %rdx\ncmpq 64(%rsp), %rdx\nje 2f\n"
+        "1: ud2\n2: addq $32, %rsp\npopq %rbp\nret\n");
+
+int main(int argc, char **argv) {
+    (void)argv;
+    if (argc > 1) {
+        (void)checked(1,2,3,4,5,6,7,1000000,9);
+        return 2;
+    }
+    W z = 1;
+    for (W k = 0; k < 4096; ++k) {
+        z = z * UINT64_C(6364136223846793005) + 1;
+        W a = ~z, g = z << 1, n = k % 17, i = z >> 3;
+        W want = (W)(uint8_t)a + z - 3 + 4 - 5 + 6 - (uint8_t)g + (uint16_t)i + n*(n+1)/2;
+        if (checked(a,z,3,4,5,6,g,n,i) != want) return 1;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]).arg(&driver)
+        .arg(&asm).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    let spent = Command::new(&binary).arg("spent").output().unwrap();
+    assert_eq!(spent.status.code(), Some(139));
     std::fs::remove_dir_all(dir).unwrap();
 }

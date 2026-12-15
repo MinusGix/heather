@@ -63,3 +63,14 @@ theorem narrow_nine::pin(t: NineInput):
         rewrite(sym(cast32), sym(cast16), sym(cast8), refl);
     trans(leaf_denotes(ds, fs, narrow_nine::pin_args(t), refl), sym(cong_fn(λ (x: u64) => [pin_word(spec_tys(ds), x)], source)))
 }
+
+// Keep the seventh and ninth arguments narrow across recursive calls.
+// The eighth controls recursion, so a swapped or damaged slot changes
+// both the result and the stack depth.
+owned fn guarded_nine(a: u8, b, c, d, e, f: u64, g: u8, n: u64, i: u16) → u64 decreases n.toNat() {
+    if 0 < n {
+        n + guarded_nine(a, b, c, d, e, f, g, n - 1, i)
+    } else {
+        a.as_u64() + b - c + d - e + f - g.as_u64() + i.as_u64()
+    }
+}

@@ -40,7 +40,7 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
                     format!("[{ns}], [{code}]"), format!("{p}_sysv_adapter<M>(), {p}_acyclic(), refl"), "")
             }
             SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), Some(("PinnedGuardEntry", "pinned_guard_entry")),
-                format!("[{ns}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
+                format!("[{ns}], [{widths}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
             SysvFrame::Arrays { args } => {
                 let scratch = prefix.arrays.iter().map(|(elem, n)| format!("Scratch({elem}, {n})")).collect::<Vec<_>>().join(", ");
                 (("SysvArraysEntry", "sysv_arrays_entry"), Some(("PinnedArraysEntry", "pinned_arrays_entry")),

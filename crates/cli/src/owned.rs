@@ -29,11 +29,11 @@
 //! every level-2 specification of the program that places to the same
 //! program (`placement_sound::spec_end_to_end`).
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
-//! System V certificates cover direct entries, private copies of narrow
-//! stacked arguments and three- or four-word results via a hidden pointer.
-//! A published source pin adds an assertion at the source signature.
-//! Guarded entries, carved arrays, ELF headers, the argument prelude
-//! and `--report` remain outside the System V proof.
+//! System V certificates cover direct entries, private argument copies,
+//! guarded calls, register-passed stack arrays, three to nine scalar results
+//! and one borrowed view layout. The assembly identifies the adapter checked.
+//! A published source pin can add an assertion at the source signature.
+//! ELF headers, the argument prelude and `--report` remain outside that proof.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

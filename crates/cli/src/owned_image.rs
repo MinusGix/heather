@@ -633,7 +633,7 @@ fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -
             .then_some(SysvFrame::Arrays { args: public });
     }
     if lowered.guarded {
-        return (lowered.entry() == 0 && lowered.budget >= 8 && args <= ARGUMENT_REGISTERS.len() && results <= 2)
+        return (lowered.entry() == 0 && lowered.budget >= 8 && results <= 2)
             .then_some(SysvFrame::Guarded { budget: lowered.budget });
     }
     if results >= 3 {
@@ -654,9 +654,9 @@ fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -
 // An odd number of words puts RSP on a 16-byte boundary at the CALL.
 fn stack_reserve(count: usize) -> usize { 8 * (count | 1) }
 
-// With the hidden destination already saved, reserve an even number
-// of words for the private arguments beyond R9.
-fn sret_reserve(args: usize) -> usize { 16 * args.saturating_sub(ARGUMENT_REGISTERS.len()).div_ceil(2) }
+// With the hidden destination or RBP saved, reserve an even number
+// of words for private arguments beyond R9.
+fn aligned_reserve(args: usize) -> usize { 16 * args.saturating_sub(ARGUMENT_REGISTERS.len()).div_ceil(2) }
 
 /// The bytes of stack the `.s` shim takes below its own return address
 /// before the entry's room: zero when the shim jumps/falls straight into the
@@ -668,9 +668,10 @@ fn sret_reserve(args: usize) -> usize { 16 * args.saturating_sub(ARGUMENT_REGIST
 pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> u64 {
     match shim_frame(lowered, arrays, narrow) {
         Some(SysvFrame::Direct) => return 0,
-        Some(SysvFrame::Triple | SysvFrame::View | SysvFrame::Guarded { .. }) => return 16,
+        Some(SysvFrame::Triple | SysvFrame::View) => return 16,
+        Some(SysvFrame::Guarded { .. }) => return (aligned_reserve(lowered.parameters.len()) + 16) as u64,
         Some(SysvFrame::Arrays { .. }) => return arrays.carve() + 16,
-        Some(SysvFrame::Wide { args, .. }) => return (sret_reserve(args) + 16) as u64,
+        Some(SysvFrame::Wide { args, .. }) => return (aligned_reserve(args) + 16) as u64,
         Some(SysvFrame::Stacked) => return (stack_reserve(lowered.parameters.len() - ARGUMENT_REGISTERS.len()) + 8) as u64,
         None => {}
     }
@@ -777,7 +778,7 @@ fn sret_bytes(args: usize, results: usize, frame: SysvFrame, registers: &[u8], w
     // Register indices refer to the private calling convention, after
     // shifting past the hidden result pointer.
     bytes.extend_from_slice(registers);
-    let reserve = sret_reserve(args);
+    let reserve = aligned_reserve(args);
     if reserve != 0 {
         // The saved pointer, caller return address and word six are
         // between the private stack area and the caller's seventh word.
@@ -886,11 +887,20 @@ pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(us
         // to save RBP. The budget includes the private return address.
         adjust_rsp(&mut prefix, -8);
         prefix.extend([0x48, 0x89, 0x6c, 0x24, 0]); // mov [rsp], rbp
+        let reserve = aligned_reserve(lowered.parameters.len());
+        let mut back = Vec::new();
+        if reserve != 0 {
+            // Saved RBP and the public return address precede word seven.
+            adjust_rsp(&mut prefix, -(reserve as i32));
+            copy_arguments(&mut prefix, reserve + 16, &widths)?;
+            adjust_rsp(&mut back, reserve as i32);
+        }
+        // The caller's copies and the saved RBP are outside the budget.
         floor(&mut prefix, budget);
-        prefix.extend([0xe8, 10, 0, 0, 0]); // call past restore and ret
-        prefix.extend([0x48, 0x8b, 0x6c, 0x24, 0]); // mov rbp, [rsp]
-        adjust_rsp(&mut prefix, 8);
-        prefix.push(0xc3);
+        back.extend([0x48, 0x8b, 0x6c, 0x24, 0]); // mov rbp, [rsp]
+        adjust_rsp(&mut back, 8);
+        back.push(0xc3);
+        call_past(&mut prefix, &back);
     } else if let SysvFrame::Arrays { args } = frame {
         let (offsets, carve) = arrays.layout();
         let reserve = (carve + 8) as i32;
@@ -1302,11 +1312,25 @@ mod tests {
             0x48, 0x89, 0xe5, 0x48, 0x29, 0xc5, 0xe8, 10, 0, 0, 0, 0x48, 0x8b, 0x6c, 0x24, 0, 0x48, 0x83, 0xc4, 8, 0xc3]);
         assert!(assembly("f", &lowered, &[], &[]).contains("0x48, 0x83, 0xc4, 0x08, 0xc3\n.Lf_program:"));
         assert_eq!(shim_stack(&lowered, &[]), 16);
-        // Guarded with 8 words: eighth at +24 (past rbp + ret + seventh), then seventh moved to +24.
+        // stacked_prefix in bytes_level_sysv_guard_tests.hthr.
         lowered.parameters = vec![false; 8];
-        let text = assembly("f", &lowered, &[], &[]);
-        assert_eq!(text.matches("\tpush qword ptr [rsp + 24]\n").count(), 2, "{text}");
-        assert!(text.contains("\tadd rsp, 16\n\tpop rbp\n\tret\n"), "{text}");
+        let mixed = sysv_prefix(&lowered, &StackArrays::default(), &[(6, 1)]).unwrap();
+        assert_eq!(mixed.widths, [1, 8]);
+        assert_eq!(mixed.bytes, [
+            0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x6c, 0x24, 0,
+            0x48, 0x83, 0xc4, 0xf0, 0x48, 0x8b, 0x44, 0x24, 40, 0x48, 0x89, 0x44, 0x24, 8,
+            0x48, 0x8b, 0x44, 0x24, 32, 0x0f, 0xb6, 0xc0, 0x48, 0x89, 0x44, 0x24, 0,
+            0x48, 0xb8, 0, 0x10, 0, 0, 0, 0, 0, 0, 0x48, 0x89, 0xe5, 0x48, 0x29, 0xc5,
+            0xe8, 14, 0, 0, 0, 0x48, 0x83, 0xc4, 16, 0x48, 0x8b, 0x6c, 0x24, 0, 0x48, 0x83, 0xc4, 8, 0xc3,
+        ]);
+        for words in 7..=MAX_WORDS {
+            lowered.parameters.resize(words, false);
+            let guarded = sysv_prefix(&lowered, &StackArrays::default(), &[]).unwrap();
+            assert_eq!(guarded.widths, vec![8; words - 6]);
+            assert_eq!(shim_stack(&lowered, &[]), (16 + 16 * (words - 6).div_ceil(2)) as u64);
+        }
+        lowered.parameters.push(false);
+        assert!(sysv_prefix(&lowered, &StackArrays::default(), &[]).is_none());
         lowered.guarded = false;
         for words in 7..=8 {
             lowered.parameters.resize(words, false);
@@ -1447,14 +1471,12 @@ mod tests {
             0x48, 0x8b, 0x44, 0x24, 0x20, 0x89, 0xc0, 0x48, 0x89, 0x44, 0x24, 0,
             0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 24, 0xc3,
         ]);
-        // Guarded calls with stack words still use the general shim.
         lowered.parameters.push(false);
         lowered.guarded = true;
-        let text = assembly("f", &lowered, &ns, &[]);
-        for line in ["\tmov edx, edx\n", "\tmovzx ecx, cl\n", "\tmovzx r8d, r8w\n", "\tmovzx r9d, r9b\n",
-            "\tmov eax, dword ptr [rsp + 0]\n\tmov qword ptr [rsp + 0], rax\n"] {
-            assert!(text.contains(line), "missing {line:?}:\n{text}");
-        }
+        let prefix = sysv_prefix(&lowered, &StackArrays::default(), &ns).unwrap();
+        assert_eq!(prefix.frame, SysvFrame::Guarded { budget: 4096 });
+        assert_eq!(prefix.widths, [4, 8, 8]);
+        assert_eq!(shim_stack(&lowered, &ns), 48);
         assert_eq!(register_at(7, 1), "dil");
         assert_eq!(register_at(6, 2), "si");
     }
