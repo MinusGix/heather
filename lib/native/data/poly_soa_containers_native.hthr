@@ -46,6 +46,7 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin_probe;
 import owned_pin_split_slot;
 
 // ---------------------------------------------------------------------------
@@ -768,6 +769,9 @@ theorem poly_rh_remove_i64_u64_pres_total():
 {
     poly_rh_remove_u64_i64_pres_total()
 }
+
+generate pin_split_lookup("poly_rh_get_u64_i64", "PolyRobinHood", "poly_rh_get_or");
+generate pin_split_lookup("poly_rh_get_i64_u64", "PolyRobinHood", "poly_rh_get_or", signed_key := True);
 
 theorem poly_slotmap_get_u64_pres_total():
     SpecTotal(spec_tys(poly_slotmap_get_u64::schema), spec_strs(poly_slotmap_get_u64::schema), owned::program_fns([poly_slotmap_get_u64::ir]), spec_dflt(poly_slotmap_get_u64::schema))

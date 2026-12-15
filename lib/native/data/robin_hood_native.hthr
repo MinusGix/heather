@@ -21,6 +21,7 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin_probe;
 
 // Non-exported local helper (inlined into callers; keeps exported symbols
 // mutually non-calling for callgrind `--toggle-collect`).
@@ -213,5 +214,8 @@ owned fn rh_remove(meta: &mut List<u64>, kv: &mut List<u64>, size, key: u64) →
 }
 
 generate prove_spec_total("rh_get_or", rh_get_or::program);
+
+generate pin_flat_lookup("rh_get_or");
+
 generate prove_spec_total("rh_insert", rh_insert::program);
 generate prove_spec_total("rh_remove", rh_remove::program);

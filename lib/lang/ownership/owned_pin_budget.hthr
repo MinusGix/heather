@@ -21,6 +21,40 @@ fn BudgetInv<S>(ds: List<TypeDesc>, fs: List<Func>, args: S → u64 → PinData(
     (s: S) → (fuel: u64) → Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), 1, args(s, fuel))
 }
 
+// A lifted early return may leave live state fields which are ignored by
+// its caller. Compare the answers after applying the same continuation
+// at every iteration, including both sides of the recursive equation.
+fn ObservedStep<S>(ds: List<TypeDesc>, fs: List<Func>, observe: PinData(ds) → PinData(ds), args, ans: S → u64 → PinData(ds)) → Type {
+    (s: S) → (fuel: u64) →
+    ((t: S) → (0: u64).unsigned_lt_bit(fuel) = True →
+        observe(leaf_world(ds, fs, 1, args(t, fuel - 1))) = ans(t, fuel - 1)) →
+    observe((funcs_at(fs, 1)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), 1, args(s, fuel))) = ans(s, fuel)
+}
+
+theorem observe_loop<S>(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds)),
+    observe: PinData(ds) → PinData(ds), args, ans: S → u64 → PinData(ds),
+    inv: BudgetInv<S>(ds, fs, args), step: ObservedStep<S>(ds, fs, observe, args, ans), bound: Nat):
+    (s: S) → (fuel: u64) → fuel.toNat() <= bound →
+    observe(leaf_world(ds, fs, 1, args(s, fuel))) = ans(s, fuel) {
+    match bound {
+        Zero => λ s fuel below => {
+            let enter = total_denotes(ds, fs, total, 1, args(s, fuel), inv(s, fuel));
+            trans(cong_fn(observe, enter), step(s, fuel, λ _ yes => {
+                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
+                false_elim(omega(pos, below))
+            }))
+        },
+        Succ(k) => λ s fuel below => {
+            let enter = total_denotes(ds, fs, total, 1, args(s, fuel), inv(s, fuel));
+            trans(cong_fn(observe, enter), step(s, fuel, λ t yes => {
+                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
+                let sub: ((fuel - 1).toNat() = fuel.toNat() - 1) = toNat_sub(64, fuel, 1, pos);
+                observe_loop<S>(ds, fs, total, observe, args, ans, inv, step, k, t, fuel - 1, omega(sub, below))
+            }))
+        },
+    }
+}
+
 fn BudgetStep<S>(ds: List<TypeDesc>, fs: List<Func>, args, ans: S → u64 → PinData(ds)) → Type {
     (s: S) → (fuel: u64) →
     ((t: S) → (0: u64).unsigned_lt_bit(fuel) = True →
@@ -33,23 +67,7 @@ theorem budget_loop<S>(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(spec
     inv: BudgetInv<S>(ds, fs, args), step: BudgetStep<S>(ds, fs, args, ans), bound: Nat):
     (s: S) → (fuel: u64) → fuel.toNat() <= bound →
     leaf_world(ds, fs, 1, args(s, fuel)) = ans(s, fuel) {
-    match bound {
-        Zero => λ s fuel below => {
-            let enter = total_denotes(ds, fs, total, 1, args(s, fuel), inv(s, fuel));
-            trans(enter, step(s, fuel, λ _ yes => {
-                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
-                false_elim(omega(pos, below))
-            }))
-        },
-        Succ(k) => λ s fuel below => {
-            let enter = total_denotes(ds, fs, total, 1, args(s, fuel), inv(s, fuel));
-            trans(enter, step(s, fuel, λ t yes => {
-                let pos: (0 < fuel.toNat()) = decide_bit_true<(0: u64).unsigned_lt(fuel)>(yes);
-                let sub: ((fuel - 1).toNat() = fuel.toNat() - 1) = toNat_sub(64, fuel, 1, pos);
-                budget_loop<S>(ds, fs, total, args, ans, inv, step, k, t, fuel - 1, omega(sub, below))
-            }))
-        },
-    }
+    observe_loop<S>(ds, fs, total, λ x => x, args, ans, inv, step, bound)
 }
 
 // A break can test a condition or its negation. A loop without
