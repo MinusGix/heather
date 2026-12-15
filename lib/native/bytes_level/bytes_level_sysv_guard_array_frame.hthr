@@ -1,0 +1,255 @@
+// Array frames save RBP below the lent scratch region. The following
+// word is padding or a hidden destination. The letter i denotes the
+// private return slot and the guard floor is computed from i + 8.
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+import x86_64_sysv_guard;
+import function_ir_lower_calls;
+import bytes_level_sysv_copy;
+import bytes_level_sysv_many_frame;
+import bytes_level_sysv_aligned;
+import bytes_level_sysv_array_frame;
+import bytes_level_sysv_array_words;
+import bytes_level_sysv_array_stack_frame;
+
+record ArrayEdge {
+    extra: Nat,
+    tail: List<u8>,
+    narrow: extra <= 1,
+    short: (guard_restore().bytes() ++ tail).len() <= 256,
+}
+
+fn guard_array_bytes(args: Nat, arrays: List<Scratch>) → Nat { 8 * array_slots(args, arrays) }
+fn guard_array_offset(args: Nat, arrays: List<Scratch>) → Nat { guard_array_bytes(args, arrays) + 16 }
+fn guard_array_slot(i, args: Nat, arrays: List<Scratch>) → Nat { i + 16 + 8 + array_stack_size(args, arrays) }
+
+fn ArrayEdge::suffix(self edge: ArrayEdge) → List<u8> { guard_restore().bytes() ++ edge.tail }
+fn ArrayEdge::slots(self edge: ArrayEdge, args: Nat, arrays: List<Scratch>) → Nat {
+    array_stack_slots(args, arrays) + 2 + edge.extra
+}
+
+fn ArrayEdge::enter(self edge: ArrayEdge, widths: List<Nat>, args: Nat, arrays: List<Scratch>, budget: Nat) → List<u8> {
+    let size = guard_array_bytes(args, arrays);
+    let moves = array_moves(args, arrays, guard_array_offset(args, arrays), edge.slots(args, arrays), widths);
+    let after = canonical_block_bytes(guard_floor(budget)) ++ wide_dispatch(size, edge.suffix());
+    guard_head() ++ (canonical_block_bytes(frame_opening(size)) ++ (moves ++ after))
+}
+
+theorem guard_array_slot_eq(i, args: Nat, arrays: List<Scratch>):
+    guard_array_slot(i, args, arrays) = i + guard_array_bytes(args, arrays) + 8 + (array_carve(arrays) + 24)
+{
+    have eq: (guard_array_slot(i, args, arrays) = i + 16 + 8 + (guard_array_bytes(args, arrays) + (array_carve(arrays) + 8))) = refl;
+    omega
+}
+
+theorem guard_array_alignment(args: Nat, arrays: List<Scratch>):
+    24 + array_stack_size(args, arrays) = 16 * ((array_stacked(args, arrays) + 1).half() + array_units(arrays) + 2)
+{
+    omega(array_stack_alignment(args, arrays))
+}
+
+theorem ArrayEdge::source(self edge: ArrayEdge, i, args: Nat, arrays: List<Scratch>):
+    i + 8 + 8 * edge.slots(args, arrays) + 8 = guard_array_slot(i, args, arrays) + 8 + 8 * edge.extra
+{
+    have eq: (guard_array_slot(i, args, arrays) = i + 16 + 8 + array_stack_size(args, arrays)) = refl;
+    have slots: (edge.slots(args, arrays) = array_stack_slots(args, arrays) + 2 + edge.extra) = refl;
+    omega(eq, slots, array_total_slots(args, arrays))
+}
+
+record ArrayGuarded<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    s: MachineState<M>, edge: ArrayEdge, i, args: Nat, arrays: List<Scratch>, xs: List<SysvInput>) {
+    state: MachineState<M>,
+    back: u64,
+    steps: MachineSteps(fetch, data, stack.writes, s, state),
+    target: state.rip = next_rip(s.rip, edge.enter(many_widths(xs), args, arrays, i + 8).len()),
+    rsp: state.gprs.rsp = stack.at(i),
+    floor: state.gprs.rbp = stack.low,
+    resident: CodeResident(fetch, s.memory, wide_back(guard_array_bytes(args, arrays), edge.suffix()), back),
+    kept: Kept(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), state.gprs),
+    wrote: stack.Wrote(i + guard_array_bytes(args, arrays) + 16, s.memory, state.memory),
+    passed: stack.Passed(array_stack_public(s.gprs, args, xs) ++
+        array_arg_values(array_hidden(arrays, guard_array_offset(args, arrays)), stack.low, i + 8), i, state),
+    saved: read_word(data, state.memory, stack.at(i)) = Some(back),
+    old: read_word(data, state.memory, stack.at(i + guard_array_bytes(args, arrays) + 8)) = Some(s.gprs.rbp),
+}
+
+theorem Stack::guard_array_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, edge: ArrayEdge, i, args: Nat, arrays: List<Scratch>, xs: List<SysvInput>,
+    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= 4096, count: many_widths(xs).len() = args - 6,
+    rsp: s.gprs.rsp = stack.at(i + guard_array_bytes(args, arrays) + 16),
+    raw: stack.Passes(many_raw(xs), [], guard_array_slot(i, args, arrays) + 8 + 8 * edge.extra, zero_gprs(), s.memory),
+    limit: i + guard_array_bytes(args, arrays) + 16 <= stack.size,
+    low: stack.at(i + 8).sub(BitVec::ofNat(i + 8)) = stack.low,
+    resident: CodeResident(fetch, s.memory, edge.enter(many_widths(xs), args, arrays, i + 8), s.rip)):
+    ArrayGuarded<M>(fetch, data, stack, s, edge, i, args, arrays, xs)
+{
+    let size = guard_array_bytes(args, arrays);
+    let off = guard_array_offset(args, arrays);
+    let total = edge.slots(args, arrays);
+    let d = i + size;
+    let slots = array_slots(args, arrays);
+    let bound = array_stack_bounds(args, arrays, few, small);
+    let short: (slots <= 256) = bound.right.left;
+    let width: (size = 8 * slots) = refl;
+    let pos: (off = size + 16) = refl;
+    let space: (array_stack_size(args, arrays) = size + (array_carve(arrays) + 8)) = refl;
+    let all: (total = array_stack_slots(args, arrays) + 2 + edge.extra) = refl;
+    let drawn = array_total_slots(args, arrays);
+    let shift: (d + 8 = i + 8 + size) = omega;
+    let open = canonical_block_bytes(frame_opening(size));
+    let moves = array_moves(args, arrays, off, total, many_widths(xs));
+    let floor = guard_floor(i + 8);
+    let setup = canonical_block_bytes(floor);
+    let dispatch = wide_dispatch(size, edge.suffix());
+    let after = setup ++ dispatch;
+    let head = resident_split(fetch, s.memory, guard_head(), open ++ (moves ++ after), s.rip, resident);
+    let a = stack.guard_begun(s, d);
+    let begin = stack.guard_begin(s, d, head.left, rsp, limit);
+    let pair = resident_split(fetch, s.memory, open, moves ++ after, a.rip, head.right);
+    let start = stack.wide_open_steps(a, i + 8, size, { omega }, rewrite(sym(shift), refl),
+        stack.keeps_code(s.memory, d + 8, limit, s.gprs.rbp, open, a.rip, pair.left));
+    let u = stack.wide_opened(a, i + 8, size);
+    let rest = resident_split(fetch, s.memory, moves, after, u.rip, pair.right);
+    let source = edge.source(i, args, arrays);
+    let inputs = stack.passes_unchanged(d + 16, s.memory, u.memory,
+        stack.store_below(s.memory, d + 8, d + 16, limit, Nat::le_refl(d + 16), s.gprs.rbp),
+        many_raw(xs), [], i + 8 + 8 * total + 8, zero_gprs(), { omega }, rewrite(source, raw));
+    let code = stack.keeps_code(s.memory, d + 8, limit, s.gprs.rbp, moves, u.rip, rest.left);
+    let moved = stack.move_array_args(u, i + 8, args, arrays, off, total, xs, few, small, { omega }, omega(edge.narrow),
+        { omega }, count, refl, { omega }, inputs, code);
+    let q = moved.state;
+    let parts = resident_split(fetch, s.memory, setup, dispatch, q.rip, rewrite(moved.target, rest.right));
+    let prior = stack.wrote_store(d + 16, s.memory, d + 8, Nat::le_refl(d + 16), s.gprs.rbp);
+    let frame = stack.wrote_trans(d + 16, s.memory, u.memory, q.memory, prior,
+        stack.wrote_deeper(i + 8 + size, d + 16, { omega }, u.memory, q.memory, moved.wrote));
+    let ready = stack.wrote_resident(d + 16, limit, setup, q.rip, s.memory, q.memory, frame, parts.left);
+    let gs = write_gpr(Rbp, stack.low, write_gpr(Rax, BitVec::ofNat(i + 8), q.gprs));
+    let v = sysv_advanced(q, floor, gs);
+    have sub: (q.gprs.rsp.sub(BitVec::ofNat(i + 8)) = stack.low) = rewrite(moved.rsp, low);
+    let set = sysv_advance(fetch, data, stack.writes, q, floor, gs, ready, refl,
+        cong_fn<u64, Gprs>(λ ptr => write_gpr(Rbp, ptr, write_gpr(Rax, BitVec::ofNat(i + 8), q.gprs)), sub));
+    let call = CallNear(wide_jump(size, edge.suffix())).bytes();
+    let branch = resident_split(fetch, s.memory, call, wide_back(size, edge.suffix()), v.rip, parts.right);
+    let loaded = stack.wrote_resident(d + 16, limit, call, v.rip, s.memory, v.memory, frame, branch.left);
+    let enough: (i + 8 <= stack.size) = omega;
+    let step = stack.wide_call_steps(v, i, size, edge.suffix(), edge.short, moved.rsp, enough, loaded);
+    let t = stack.wide_called(v, i, size, edge.suffix());
+    let finish = machine_steps_trans(fetch, data, stack.writes, q, v, t, set, step);
+    let framed = machine_steps_trans(fetch, data, stack.writes, u, q, t, moved.steps, finish);
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, a, t, begin, machine_steps_trans(fetch, data, stack.writes, a, u, t, start, framed));
+    let landing = trans(sysv_rip_append(a.rip, open, moves ++ after), sysv_rip_append(s.rip, guard_head(), open ++ (moves ++ after)));
+    let tail = trans(sysv_rip_append(u.rip, moves, after), landing);
+    let pc = trans(sysv_rip_append(q.rip, setup, dispatch), trans(cong_fn<u64, u64>(λ addr => next_rip(addr, after.len()), moved.target), tail));
+    let back = next_rip(v.rip, 5);
+    let wrote = stack.wrote_then(d + 16, s.memory, q.memory, frame, i, { omega }, back);
+    let call_wrote = stack.wrote_then(i + 8 + size, u.memory, q.memory, moved.wrote, i, { omega }, back);
+    let held = stack.wrote_unchanged(i + 8 + size, { omega }, u.memory, t.memory, call_wrote, d + 8, { omega }, limit);
+    let old = trans(held, stack.stored(s.memory, d + 8, limit, s.gprs.rbp));
+    let words = array_stack_public(s.gprs, args, xs) ++ array_arg_values(array_hidden(arrays, off), stack.low, i + 8);
+    let rs = argument_registers();
+    let pr = stack.passes_unchanged(i + 8, q.memory, t.memory,
+        stack.store_below(q.memory, i, i + 8, enough, Nat::le_refl(i + 8), back),
+        words, rs, i + 8, q.gprs, Nat::le_refl(i + 8), moved.passed);
+    let set_rax = stack.passes_after_write(words, rs, i + 8, q.gprs, t.memory, Rax, BitVec::ofNat(i + 8), trivial, pr);
+    let set_rbp = stack.passes_after_write(words, rs, i + 8, write_gpr(Rax, BitVec::ofNat(i + 8), q.gprs), t.memory, Rbp, stack.low, trivial, set_rax);
+    let passed = stack.passes_after_write(words, rs, i + 8, gs, t.memory, Rsp, stack.at(i), trivial, set_rbp);
+    have kept: Kept(callee_kept(), write_gpr(Rbp, stack.low, s.gprs), t.gprs) =
+        ⟨moved.kept.left, ⟨refl, moved.kept.right.right⟩⟩;
+    ArrayGuarded(t, back, steps, pc, refl, refl, branch.right, kept, wrote, passed, stack.stored(q.memory, i, enough, back), old)
+}
+
+// Drop the outgoing words and reload RBP. The remaining bytes either
+// return immediately or perform the stores to a hidden destination.
+theorem Stack::array_restore<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, edge: ArrayEdge, i, size: Nat, old: u64, small: size <= 2056, room: i + size + 16 <= stack.size,
+    rsp: s.gprs.rsp = stack.at(i + 8), slot: read_word(data, s.memory, stack.at(i + size + 8)) = Some(old),
+    code: CodeResident(fetch, s.memory, wide_back(size, edge.suffix()), s.rip)):
+    Exists<MachineState<M>>(λ q => MachineSteps(fetch, data, stack.writes, s, q) ∧
+        ((q.gprs = write_gpr(Rbp, old, write_gpr(Rsp, stack.at(i + size + 8), s.gprs))) ∧ ((q.memory = s.memory) ∧
+        CodeResident(fetch, q.memory, edge.tail, q.rip))))
+{
+    let d = i + size;
+    let first = stack.wide_unstack(s, i, edge.suffix(), rsp, size, small, code);
+    let p = first.witness;
+    let g = first.proof.right.left;
+    let m = first.proof.right.right.left;
+    let parts = resident_split(fetch, p.memory, guard_restore().bytes(), edge.tail, p.rip, first.proof.right.right.right);
+    let at = stack.slot_address(d + 8, 0, p.gprs, rewrite(g, refl), trivial);
+    let q = guard_restore().after(old, p);
+    let load = sysv_form(fetch, data, stack.writes, ReloadWord(guard_restore()), p, q, parts.left,
+        ⟨rewrite(at, stack.canonical(d + 8, room)), Exists(old, ⟨rewrite(at, m, slot), refl⟩)⟩);
+    Exists(q, ⟨machine_steps_trans(fetch, data, stack.writes, s, p, q, first.proof.left, load),
+        ⟨cong_fn<Gprs, Gprs>(λ h => write_gpr(Rbp, old, h), g), ⟨m, parts.right⟩⟩⟩)
+}
+
+fn direct_array_edge(arrays: List<Scratch>) → ArrayEdge {
+    let size = array_carve(arrays) + 24;
+    let tail = many_back(size);
+    have length: (tail.len() <= 8) = match size.leb(120) as λ near =>
+        (canonical_block_bytes([frame_free_at(near, size)]) ++ ReturnNear.bytes()).len() <= 8 {
+        _ => trivial,
+    };
+    have short: ((guard_restore().bytes() ++ tail).len() <= 256) = {
+        have sum: ((guard_restore().bytes() ++ tail).len() = tail.len() + 5) = refl;
+        omega
+    };
+    ArrayEdge(0, tail, trivial, short)
+}
+
+fn sysv_guard_array(regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, budget: Nat) → List<u8> {
+    let open = canonical_block_bytes(many_open(array_carve(arrays) + 16));
+    sysv_prefix(regs) ++ (open ++ direct_array_edge(arrays).enter(widths, args, arrays, budget))
+}
+
+fn Stack::array_begun<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>) → MachineState<M>
+{
+    stack.many_opened(sysv_after(regs, sysv_prefix(regs), s), i + guard_array_bytes(args, arrays) + 16, array_carve(arrays) + 16)
+}
+
+fn Stack::GuardArrayBegin<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>) → Type {
+    let edge = direct_array_edge(arrays);
+    let v = stack.array_begun(s, i, regs, args, arrays);
+    MachineSteps(fetch, data, stack.writes, s, v) ∧ (Kept(callee_kept(), s.gprs, v.gprs) ∧
+        (CodeResident(fetch, v.memory, edge.enter(widths, args, arrays, i + 8), v.rip) ∧
+        (next_rip(v.rip, edge.enter(widths, args, arrays, i + 8).len()) = next_rip(s.rip, sysv_guard_array(regs, widths, args, arrays, i + 8).len()))))
+}
+
+theorem Stack::guard_array_begin<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>,
+    valid: sysv_valid(regs) = True, small: array_carve(arrays) <= 4096,
+    rsp: s.gprs.rsp = stack.at(guard_array_slot(i, args, arrays)),
+    resident: CodeResident(fetch, s.memory, sysv_guard_array(regs, widths, args, arrays, i + 8), s.rip)):
+    stack.GuardArrayBegin(s, i, regs, widths, args, arrays)
+{
+    let rs = sysv_prefix(regs);
+    let size = array_carve(arrays) + 16;
+    let open = canonical_block_bytes(many_open(size));
+    let after = direct_array_edge(arrays).enter(widths, args, arrays, i + 8);
+    let d = i + guard_array_bytes(args, arrays) + 16;
+    let head = resident_split(fetch, s.memory, rs, open ++ after, s.rip, resident);
+    let prefix = sysv_adapter<M>(regs, rs, valid, refl, fetch, data, stack.writes, s, head.left);
+    let a = sysv_after(regs, rs, s);
+    let parts = resident_split(fetch, s.memory, open, after, a.rip, head.right);
+    let pos: (d + size = guard_array_slot(i, args, arrays)) = omega(guard_array_slot_eq(i, args, arrays));
+    let begin = stack.many_open_steps_bounded(a, d, size, { omega }, { omega }, trans(prefix.right.left, rewrite(pos, rsp)), parts.left);
+    let v = stack.array_begun(s, i, regs, args, arrays);
+    let pc = trans(sysv_rip_append(a.rip, open, after), sysv_rip_append(s.rip, rs, open ++ after));
+    ⟨machine_steps_trans(fetch, data, stack.writes, s, a, v, prefix.left, begin), ⟨prefix.right.right, ⟨parts.right, pc⟩⟩⟩
+}
