@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use heather_elab::stats::{self, Timer, Counter};
 use heather_elab::{
     CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, LintProfile,
     ModuleImageLimits, ModuleReplayError, Scope, Warning, decode_decl_records, decode_scopes,
@@ -415,6 +416,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
             // Unhashable/poisoned dep: skip persisting this bundle cleanly.
@@ -449,6 +451,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
             return Ok(());
@@ -497,6 +500,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let mut by_mod: BTreeMap<&str, Vec<(DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
         for rec in &outcome.records {
@@ -569,8 +573,12 @@ impl DeclRecordCache {
     }
 
     fn load_file(&self, path: &Path) -> Option<LoadedSccBundle> {
+        let _load = stats::guard(Timer::DeclLoad);
         let bytes = std::fs::read(path).ok()?;
-        decode_bundle(&bytes, self.limits)
+        let bundle = decode_bundle(&bytes, self.limits)?;
+        stats::count(Counter::DeclBundlesDecoded);
+        stats::count_many(Counter::DeclRecordsDecoded, bundle.records.len() as u64);
+        Some(bundle)
     }
 }
 
@@ -586,6 +594,7 @@ pub fn replay_exact_scc(
         &bundle.records,
         &bundle.reexport_aliases,
         |rec_idx, old_abs, live_elab| {
+            let _validate = stats::guard(Timer::DeclValidate);
             psi_index.sync(live_elab);
             let slot = bundle.dep_slots[rec_idx]
                 .iter()
@@ -654,6 +663,8 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         module: &str,
         source_slice: &str,
     ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+        stats::count(Counter::DeclLookups);
+        let _validate = stats::guard(Timer::DeclValidate);
         if let Some(names) = self.skip_names.get(module)
             && slice_matches_any_name(source_slice, names)
         {

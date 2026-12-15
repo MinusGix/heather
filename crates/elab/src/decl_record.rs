@@ -356,6 +356,7 @@ impl Elaborator {
         }
 
         let new_base = self.psi.bindings.len();
+        let relocation = crate::stats::guard(crate::stats::Timer::DeclRelocate);
         let relocated = module_relocate::relocate_decl_record_parts(record, new_base, dep_map)
             .map_err(|_| ModuleReplayError::DependencyIdentity)?;
 
@@ -367,6 +368,8 @@ impl Elaborator {
                 .map_err(|_| ModuleReplayError::MetadataConflict("relocated decl record"))?
         };
 
+        drop(relocation);
+        let _restore = crate::stats::guard(crate::stats::Timer::DeclRestore);
         for (dep_pos, expected) in &relocated.opened_deps {
             if !self
                 .psi

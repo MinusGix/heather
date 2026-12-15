@@ -37,7 +37,7 @@ Rules, so the diary keeps meaning something:
 ## Small module edits
 
 ```sh
-scripts/bench-modules --check --samples 1
+scripts/bench-modules --check --samples 1 --phases
 scripts/bench-modules --check --json > target/module-samples.jsonl
 ```
 
@@ -57,6 +57,14 @@ number of client theorems. Read each group in order.
 | `grow` | Add the remaining theorems. Replay the first and its dependencies. |
 | `edit` | Change the middle theorem. Only that theorem should elaborate and face the kernel. |
 | `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
+| `sparse` | Check a new theorem using only the helper, with the verified client also imported. |
+
+`decoded` counts all declaration records read from bundles, including
+repeat reads during publication. Compare it with `replayed` to spot work
+spent on unused imports. The JSON also reports bundle and lookup counts.
+`--phases` shows median milliseconds for loading, validating dependencies,
+relocating records, restoring elaborator state and storing bundles. Each
+phase is summarized separately, so the medians needn't add up to run time.
 
 `--check` verifies fresh item rows, kernel checks, replayed declarations,
 module hits and conversion queries at each stage. A count change exits nonzero, including an

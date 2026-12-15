@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 Table = runpy.run_path(str(ROOT / "scripts/timings"))["Table"]
 
 
+PHASES = ("load", "validate", "relocate", "restore", "store")
+
+
 def check(binary, directory, target):
     timings = directory / "check.tsv"
     env = {k: v for k, v in os.environ.items() if not k.startswith("HEATHER_")}
@@ -33,7 +36,11 @@ def check(binary, directory, target):
     counts = dict(items=len(items), checked=verdict["cache"]["kernel_checked"],
                   replayed=verdict["replayed_items"], modules=verdict["cache"]["modules_replayed"],
                   queries=sum(int(table.value(r, "queries")) for r in items))
-    return counts, table.value(run, "total ms")
+    counts.update(bundles=table.cell(run, "decl_bundles_decoded"),
+                  decoded=table.cell(run, "decl_records_decoded"),
+                  lookups=table.cell(run, "decl_lookups"))
+    phases = {phase: table.value(run, f"decl {phase} ms") for phase in PHASES}
+    return counts, table.value(run, "total ms"), phases
 
 
 def sample(binary, cyclic, size):
@@ -62,6 +69,11 @@ def sample(binary, cyclic, size):
         yield "edit", client(lines)
         yield "exact", check(binary, root, "client.hthr")
 
+        # An extra, already-verified import is entirely outside this theorem's
+        # demand cone. Loading its records would scale with the client size.
+        (root / "probe.hthr").write_text("import client;\nimport leaf;\n" + theorem(size, size + 1))
+        yield "sparse", check(binary, root, "probe.hthr")
+
 
 def expected_work(graph, size):
     # Bound useful work independently of the host, including elaboration
@@ -77,6 +89,7 @@ def expected_work(graph, size):
         "grow":  (size - 1, size - 1, deps + 1, 0, 6 * (size - 1)),
         "edit":  (1, 1, size - 1 + deps, 0, 6),
         "exact": (0, 0, 0, 1, 0),
+        "sparse": (1, 1, deps, 0, 6),
     }
 
 
@@ -86,6 +99,7 @@ def main():
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--binary", type=Path, help="use an existing CLI and skip the release build")
     parser.add_argument("--json", action="store_true", help="emit JSON lines with all sample times")
+    parser.add_argument("--phases", action="store_true", help="include median cache phase times (ms)")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -97,12 +111,13 @@ def main():
         binary = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release/heather"
 
     if not args.json:
-        print("graph      size  stage   items checked replayed modules queries   median ms    range ms")
+        print("graph      size  stage   items checked replayed modules queries decoded   median ms    range ms"
+              + ("   " + "".join(f"{p:>10}" for p in PHASES) if args.phases else ""))
     failures = []
     for graph in ("direct", "cycle"):
         for size in (8, 64, 256):
             samples = [dict(sample(binary, graph == "cycle", size)) for _ in range(args.samples)]
-            for stage, (counts, _) in samples[0].items():
+            for stage, (counts, _, _) in samples[0].items():
                 if any(s[stage][0] != counts for s in samples):
                     raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
                 if args.check:
@@ -112,13 +127,15 @@ def main():
                         failures.append(f"{graph}/{size}/{stage}: expected {expected}, got {actual}")
                 times = [s[stage][1] for s in samples]
                 median = statistics.median(times)
+                phases = {p: statistics.median(s[stage][2][p] for s in samples) for p in PHASES}
                 if args.json:
                     print(json.dumps(dict(graph=graph, size=size, stage=stage, **counts,
-                                          median_ms=median, samples_ms=times)))
+                                          median_ms=median, samples_ms=times, phases_ms=phases)))
                 else:
                     print(f"{graph:<8} {size:6}  {stage:<6} {counts['items']:6} {counts['checked']:7}"
                           f" {counts['replayed']:8} {counts['modules']:7} {counts['queries']:7}"
-                          f" {median:11.2f}   {min(times):.2f}–{max(times):.2f}")
+                          f" {counts['decoded']:7} {median:11.2f}   {min(times):.2f}–{max(times):.2f}"
+                          + ("   " + "".join(f"{v:10.3f}" for v in phases.values()) if args.phases else ""))
     if failures:
         raise SystemExit("Work changed (items, checked, replayed, modules, queries)\n" + "\n".join(failures))
 
