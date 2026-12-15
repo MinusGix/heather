@@ -1,0 +1,42 @@
+// The width table checked alongside the concrete System V prefix comes
+// from the reflected signature, even when the routine ignores a parameter.
+import logic;
+import bitvec;
+import option;
+import list;
+import body;
+import shape;
+import owned;
+import owned_sysv;
+import x86_64_sysv;
+
+owned fn echo_key(xs: List<u32>, key: u32) → u32 { key }
+
+theorem slice_then_key(): narrow_params(echo_key::schema, [echo_key::ir]) = Some([SysvNarrow(2, 4)]) { refl }
+
+theorem cannot_skip_key(): ¬(narrow_params(echo_key::schema, [echo_key::ir]) = Some([])) {
+    λ h => absurd(Option::some_inj([SysvNarrow(2, 4)], [], h))
+}
+
+// One pointer to a packed record, a slice of those records, then a
+// byte, a full word and a halfword at the last argument register.
+fn packed_schema() → List<TypeDesc> { [DRecord(Object, [SWord(WBits(8)), SWord(WBits(64))]), DList(SNamed(0))] }
+
+fn packed_params() → List<body::Param> {
+    [Param(SNamed(0), ByWrite), Param(SNamed(1), ByRead), Param(SWord(WBits(8)), ByTake),
+        Param(SWord(WBits(64)), ByTake), Param(SWord(WBits(16)), ByTake)]
+}
+
+theorem packed_then_scalars():
+    narrow_from(schema_strs(packed_schema()), packed_params(), 0) = Some([SysvNarrow(3, 1), SysvNarrow(5, 2)]) { refl }
+
+theorem missing_entry(): narrow_params([], []) = None { refl }
+
+theorem unsupported_layout(): narrow_from(schema_strs([]), [Param(SNamed(0), ByRead)], 0) = None { refl }
+
+// Match the emitted framed certificate's split between the optional
+// register prefix and the word normalized on the private stack.
+owned fn seventh(a, b, c, d, e, f: u64, key: u32) → u32 { key }
+
+theorem framed_key():
+    narrow_params(seventh::schema, [seventh::ir]) = Some([] ++ [SysvNarrow(6, 4)]) { refl }
