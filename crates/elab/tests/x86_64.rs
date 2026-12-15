@@ -5,60 +5,21 @@ use crate::support;
 
 use heather_elab::{ElabError, Elaborator, stats};
 
-const LOGIC: &str = include_str!("../../../lib/std/core/logic.hthr");
-const BOOL: &str = include_str!("../../../lib/std/core/bool.hthr");
-const NAT: &str = include_str!("../../../lib/std/num/nat.hthr");
-const OPTION: &str = include_str!("../../../lib/std/core/option.hthr");
-const PAIR: &str = include_str!("../../../lib/std/core/pair.hthr");
-const LIST: &str = include_str!("../../../lib/std/data/list.hthr");
-const ALGEBRA: &str = include_str!("../../../lib/std/algebra/algebra.hthr");
-const INT: &str = include_str!("../../../lib/std/num/int.hthr");
-const BITVEC: &str = include_str!("../../../lib/std/bitvec/bitvec.hthr");
-const RELATION: &str = include_str!("../../../lib/std/relation/relation.hthr");
-const LOCATION: &str = include_str!("../../../lib/std/machine/location.hthr");
-const CERTIFIED_LOOKUP: &str = include_str!("../../../lib/std/data/certified_lookup.hthr");
-const X86_64: &str = include_str!("../../../lib/std/arch/x86_64/x86_64.hthr");
-
-const X86_MODULES: &[(&str, &str)] = &[
-    ("logic", LOGIC),
-    ("bool", BOOL),
-    ("nat", NAT),
-    ("option", OPTION),
-    ("pair", PAIR),
-    ("list", LIST),
-    ("relation", RELATION),
-    ("relation_props", include_str!("../../../lib/std/relation/relation_props.hthr")),
-    ("algebra_rel", include_str!("../../../lib/std/algebra/algebra_rel.hthr")),
-    ("algebra", ALGEBRA),
-    ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
-    ("int", INT),
-    ("omega", include_str!("../../../lib/std/tactic/omega.hthr")),
-    ("bitvec", BITVEC),
-    ("bitvec_rotate", include_str!("../../../lib/std/bitvec/bitvec_rotate.hthr")),
-    ("bitvec_nat", include_str!("../../../lib/std/bitvec/bitvec_nat.hthr")),
-    ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
-    ("bitvec_count", include_str!("../../../lib/std/bitvec/bitvec_count.hthr")),
-    ("location", LOCATION),
-    ("certified_lookup", CERTIFIED_LOOKUP),
-    ("x86_64", X86_64),
-];
+use crate::x86_prefix;
 
 fn elaborated() -> Elaborator {
+    let modules = x86_prefix::through_isa();
     let report_metrics = std::env::var_os("HEATHER_VALUE_METRICS").is_some();
     let timings = stats::Dest::from_env();
     let report_phases = timings.is_some();
     if !report_metrics && !report_phases {
-        return support::semantic_test_base(X86_MODULES);
+        return support::semantic_test_base(modules);
     }
 
     // Profiling asks what fresh elaboration of the x86 module costs. Keep
     // that path source-only; replay numbers have their own session benchmark.
-    let mut e = Elaborator::with_prelude().expect("prelude");
-    for &(name, src) in &X86_MODULES[..X86_MODULES.len() - 1] {
-        if let Err(err) = e.elab_module_source(name, src) {
-            panic!("{name} did not check: {}", err.render(src));
-        }
-    }
+    let ((_, src), imports) = modules.split_last().unwrap();
+    let mut e = support::library(imports);
     if report_metrics {
         e.enable_value_metrics();
     }
@@ -68,8 +29,8 @@ fn elaborated() -> Elaborator {
     }
     {
         let _module = stats::scope(stats::ScopeKind::Module, "x86_64", "");
-        if let Err(err) = e.elab_module_source("x86_64", X86_64) {
-            panic!("x86_64 did not check: {}", err.render(X86_64));
+        if let Err(err) = e.elab_module_source("x86_64", src) {
+            panic!("x86_64 did not check: {}", err.render(src));
         }
     }
     if let Some(dest) = &timings {

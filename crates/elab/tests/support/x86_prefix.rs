@@ -27,6 +27,7 @@ pub(crate) const MODULES: &[(&str, &str)] = &[
     ("ring", include_str!("../../../../lib/std/tactic/ring.hthr")),
     ("linarith", include_str!("../../../../lib/std/tactic/linarith.hthr")),
     ("ordered_field", include_str!("../../../../lib/std/algebra/ordered_field.hthr")),
+    ("common", include_str!("../../../../lib/std/core/common.hthr")),
     ("bitvec", include_str!("../../../../lib/std/bitvec/bitvec.hthr")),
     ("location", include_str!("../../../../lib/std/machine/location.hthr")),
     ("certified_lookup", include_str!("../../../../lib/std/data/certified_lookup.hthr")),
@@ -44,3 +45,9 @@ pub(crate) const MODULES: &[(&str, &str)] = &[
     ("list_window", include_str!("../../../../lib/std/data/list_window.hthr")),
     ("function_ir", include_str!("../../../../lib/native/function_ir/function_ir.hthr")),
 ];
+
+/// The warmup and the ISA tests share the same prefix as the lowering tests.
+pub(crate) fn through_isa() -> &'static [(&'static str, &'static str)] {
+    let end = MODULES.iter().position(|(name, _)| *name == "x86_64").expect("ISA dependency");
+    &MODULES[..=end]
+}
