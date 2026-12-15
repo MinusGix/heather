@@ -2,6 +2,12 @@
 // arguments occupy RSI through R9 and the sixth starts on the stack.
 import bitvec;
 import owned;
+import list;
+import bitvec_resize;
+import shape;
+import owned_spec;
+import owned_pin;
+import owned_pin_words;
 
 owned fn indirect_five(a, b, c, d, e: u64) → (x: u64, y: u64, z: u64, w: u64) {
     (a + e, b + e, c + e, d + e)
@@ -15,4 +21,34 @@ owned fn indirect_nine(a, b, c, d, e, f, g, h, i: u64) → (x: u64, y: u64, z: u
 // and while copying two later words to the private stack area.
 owned fn indirect_mixed(a: u8, b, c, d, e: u64, f: u16, g: u8, h: u64, i: u32) → (x: u64, y: u64, z: u64, w: u64) {
     (a.as_u64() + f.as_u64(), b + g.as_u64(), c + h, d + e + i.as_u64())
+}
+
+record MixedInput { a: u8, b: u64, c: u64, d: u64, e: u64, f: u16, g: u8, h: u64, i: u32 }
+def indirect_mixed::PinInput: Type = MixedInput;
+
+fn indirect_mixed::pin_args(t: indirect_mixed::PinInput) → List<Dyn(spec_tys(indirect_mixed::schema))> {
+    [Dyn(SWord(WBits(8)), t.a), Dyn(SWord(WBits(64)), t.b), Dyn(SWord(WBits(64)), t.c),
+        Dyn(SWord(WBits(64)), t.d), Dyn(SWord(WBits(64)), t.e), Dyn(SWord(WBits(16)), t.f),
+        Dyn(SWord(WBits(8)), t.g), Dyn(SWord(WBits(64)), t.h), Dyn(SWord(WBits(32)), t.i)]
+}
+
+fn indirect_mixed::pin_result(t: indirect_mixed::PinInput) → List<Dyn(spec_tys(indirect_mixed::schema))> {
+    let tys = spec_tys(indirect_mixed::schema);
+    let r = indirect_mixed(t.a, t.b, t.c, t.d, t.e, t.f, t.g, t.h, t.i);
+    [pin_word(tys, r.x), pin_word(tys, r.y), pin_word(tys, r.z), pin_word(tys, r.w)]
+}
+
+theorem indirect_mixed::pin(t: indirect_mixed::PinInput):
+    leaf_world(indirect_mixed::schema, owned::program_fns([indirect_mixed::ir]), 0, indirect_mixed::pin_args(t)) = indirect_mixed::pin_result(t) {
+    let ds = indirect_mixed::schema;
+    let tys = spec_tys(ds);
+    let fs = owned::program_fns([indirect_mixed::ir]);
+    let args = indirect_mixed::pin_args(t);
+    let source: (indirect_mixed::pin_result(t) =
+        [pin_word(tys, (BitVec::ofNat(t.a.toNat()): u64) + BitVec::ofNat(t.f.toNat())),
+            pin_word(tys, t.b + BitVec::ofNat(t.g.toNat())), pin_word(tys, t.c + t.h),
+            pin_word(tys, t.d + t.e + BitVec::ofNat(t.i.toNat()))]) =
+        rewrite(sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.a)), sym(BitVec::resize_eq_ofNat_toNat(16, 64, t.f)),
+            sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.g)), sym(BitVec::resize_eq_ofNat_toNat(32, 64, t.i)), refl);
+    trans(leaf_denotes(ds, fs, args, refl), sym(source))
 }
