@@ -74,12 +74,13 @@ in `lib/lang/ownership/owned.hthr` that runs at definition time on every polymor
   inductives.
 - **Loop shapes & lifted helpers** (`tcheck_open_and_walk_decl`,
   `tcheck_fold_call`, `tcheck_check_state_ty`): recursively opens and validates
-  lifted `while` loops (`f#run`), `for` step helpers (`f#step`), and `Loop::steps`
-  loops, rejecting `return` inside `for`, raw inline `foldl` lambdas, `for`/`foldl`
-  over non-`List` types, `for` over lists of concrete word records, and closure
-  loop state.
+  lifted `while` loops (`f#run`), `for` step helpers (`f#step`, including
+  returning `for_in` loops and packed word-record lists), and `Loop::steps`
+  loops, rejecting raw inline `foldl` lambdas, `for`/`foldl` over non-`List`
+  types, and closure loop state.
 
-Added 8 positive controls and 18 new template-level `expect-error` negative tests
-(19 template-level / 20 total expected refusals) in
+Added 10 positive controls (including returning `for` loops and `for` over
+packed word-record lists) and 16 new template-level `expect-error` negative
+tests (18 total expected refusals) in
 `lib/_tests/lang/ownership/owned_poly_tests.hthr` and verified zero-axiom across
 all polymorphic test suites and native modules.

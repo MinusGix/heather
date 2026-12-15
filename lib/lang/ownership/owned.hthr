@@ -2196,21 +2196,27 @@ fn tcheck_fold_call(bn: String, args: List<Handle>) → Tac<Option<TCheckFold>> 
             Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(TCheckFold(xh, lh, ih, False))),
             _ => pure(None),
         },
-        False => match str_same(bn, "state") {
+        False => match str_same(bn, "for_in") {
             True => match args {
-                Cons(inner, Cons(_, Nil)) => view(inner).bind(λ iv => match iv {
-                    HGlobal(_, ign, iargs) => match str_same(base_name(ign), "for_in") {
-                        True => match iargs {
-                            Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(TCheckFold(xh, lh, ih, True))),
-                            _ => pure(None),
-                        },
-                        False => pure(None),
-                    },
-                    _ => pure(None),
-                }),
+                Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(TCheckFold(xh, lh, ih, True))),
                 _ => pure(None),
             },
-            False => pure(None),
+            False => match str_same(bn, "state") {
+                True => match args {
+                    Cons(inner, Cons(_, Nil)) => view(inner).bind(λ iv => match iv {
+                        HGlobal(_, ign, iargs) => match str_same(base_name(ign), "for_in") {
+                            True => match iargs {
+                                Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(TCheckFold(xh, lh, ih, True))),
+                                _ => pure(None),
+                            },
+                            False => pure(None),
+                        },
+                        _ => pure(None),
+                    }),
+                    _ => pure(None),
+                },
+                False => pure(None),
+            },
         },
     }
 }
@@ -2364,7 +2370,8 @@ fn tcheck_check_match(walk: TCheckEnv → Handle → Tac<True>, env: TCheckEnv, 
     arms(h).bind(λ ca => match ca {
         Refused(_) => tcheck_check_scrut_ty(env, h, scrut, False).bind(λ _ => walk(env, scrut)),
         Accepted(mi) => match mi.arms.any_bit(λ (a: ArmInfo) => str_same(base_name(a.ctor), "Return")) {
-            True => fail("`owned fn " ++ env.fn_name ++ "`: a `return` from inside a `for` loop is not reflected yet (`break` out of it, then return after the loop)", []),
+            // Compiler-generated `ForStep` early-return dispatch: walk scrutinee and arms.
+            True => walk(env, mi.scrut).bind(λ _ => tcheck_walk_arms(walk, env, 1 + mi.args.len(), mi.arms)),
             False => walk(env, mi.scrut).bind(λ _ =>
                 tcheck_check_scrut_ty(env, h, mi.scrut, True).bind(λ _ =>
                     tcheck_walk_arms(walk, env, 1 + mi.args.len(), mi.arms))),
@@ -2600,21 +2607,9 @@ fn tcheck_expr(fuel: Nat, env: TCheckEnv, h: Handle) → Tac<True> {
                                                 Accepted(txs) => whnf(txs).bind(λ cw => match cw {
                                                     Refused(_) => pure(trivial),
                                                     Accepted(tw) => view(tw).bind(λ tv => match tv {
-                                                        HGlobal(_, ln, largs) => match str_same(base_name(ln), "List") {
+                                                        HGlobal(_, ln, _) => match str_same(base_name(ln), "List") {
                                                             False => render(tw).bind(λ rs => fail("`owned fn " ++ env.fn_name ++ "`: `for`/`foldl` over non-`List` type `" ++ rs ++ "` is not reflected", [])),
-                                                            True => match largs {
-                                                                Cons(el, Nil) => ty_mentions_id(16, env.tparams, el).bind(λ mt => match mt {
-                                                                    True => pure(trivial),
-                                                                    False => intern_ty(8, env.reprs, Nil, tw).bind(λ oi => match oi {
-                                                                        Some(ix) => match is_packed(ix.tbl, ix.shape) {
-                                                                            True => fail("`owned fn " ++ env.fn_name ++ "`: `for … in` over a list of concrete word records is not reflected (use an indexed `while` loop with `nth(…).unwrap_or(…)`)", []),
-                                                                            False => pure(trivial),
-                                                                        },
-                                                                        None => pure(trivial),
-                                                                    }),
-                                                                }),
-                                                                _ => pure(trivial),
-                                                            },
+                                                            True => pure(trivial),
                                                         },
                                                         HLocal(lx, _) => match has_id_in(env.tparams, lx.id) {
                                                             True => pure(trivial),
@@ -8426,7 +8421,7 @@ fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: RE
                                 True => match conv {
                                     RSurface(_, has_res, res_parts, wgroups, hidden) => {
                                         let n_res = match has_res { True => match res_parts { Nil => 1, Cons(_, _) => res_parts.len() }, False => 0 };
-                                        let wparams = wgroups.foldr(λ xs acc => xs ++ acc, Nil);
+                                        let wparams: List<Nat> = wgroups.foldr(λ xs acc => xs ++ acc, Nil);
                                         let rvs = ret_avars.map(λ a => a.var(env.locs.len()));
                                         let res_vs: List<Var> = rvs.take(n_res);
                                         let w_vs: List<Var> = rvs.drop(n_res);

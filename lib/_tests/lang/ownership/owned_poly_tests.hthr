@@ -475,15 +475,22 @@ owned fn bad_poly_while_match_nat<T>(xs: &mut List<T>, n: u64) → u64 {
     acc
 }
 
-// 5d. Unreflectable loop shapes (`return` in `for`, raw inline `foldl`, `for` over packed records)
+// 5d. Loop shapes: `return` in `for` and `for` over concrete packed word records now work;
+// raw inline `foldl`, non-`List` `foldl`, and closure-typed `while` state are still rejected.
 
-// expect-error: `return` from inside a `for` loop is not reflected
-owned fn bad_poly_for_return<T>(xs: List<T>, fb: T) → T {
+owned fn poly_for_return<T>(xs: List<T>, fb: T) → T {
     for x in xs {
         return x;
     }
     fb
 }
+
+owned fn for_return_u64(xs: List<u64>, fb: u64) → u64 {
+    poly_for_return(xs, fb)
+}
+
+theorem for_return_u64_placed(): owned::place_prog_ok(for_return_u64::schema, for_return_u64::program) = True { for_return_u64::placed }
+theorem for_return_u64_meaning(): for_return_u64([7, 8, 9], 0) = 7 { refl }
 
 // expect-error: step is not a lifted step function
 owned fn bad_poly_raw_foldl<T: Monoid(op)>(op: T → T → T, xs: List<T>) → T {
@@ -492,14 +499,22 @@ owned fn bad_poly_raw_foldl<T: Monoid(op)>(op: T → T → T, xs: List<T>) → T
 
 record PolyWordPair { fst: u64, snd: u64 }
 
-// expect-error: over a list of concrete word records is not reflected
-owned fn bad_poly_for_packed<T>(xs: List<T>, ps: List<PolyWordPair>) → u64 {
+owned fn poly_for_packed<T>(op: T → T → T, init: T, step: T, ps: List<PolyWordPair>) → u64 {
     let mut s: u64 = 0;
+    let mut acc: T = init;
     for p in ps {
-        s := s + BitVec::ofNat(xs.len()) + p.fst;
+        acc := op(acc, step);
+        s := s + p.fst + p.snd;
     }
     s
 }
+
+owned fn for_packed_u64(ps: List<PolyWordPair>) → u64 {
+    poly_for_packed<u64>(BitVec::add, 0, 1, ps)
+}
+
+theorem for_packed_u64_placed(): owned::place_prog_ok(for_packed_u64::schema, for_packed_u64::program) = True { for_packed_u64::placed }
+theorem for_packed_u64_meaning(): for_packed_u64([PolyWordPair(10, 1), PolyWordPair(20, 2)]) = 33 { refl }
 
 record FakeIter { n: u64 }
 

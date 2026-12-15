@@ -85,6 +85,10 @@ linked!("poly_slot_add_i64.s");
 linked!("poly_ring_push_u64.s");
 linked!("poly_ring_push_i64.s");
 linked!("poly_opt_first_nz64.s");
+linked!("ring_buf_get_u64.s");
+linked!("ring_buf_get_i64.s");
+linked!("ring_buf_push_u64.s");
+linked!("ring_buf_push_i64.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -289,6 +293,36 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn poly_opt_first_nz64(xs: *const u64, xs_len: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_buf_get_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: *const u64, rb_buf_len: u64, idx: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_buf_get_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: *const u64, rb_buf_len: u64, idx: u64, fallback: u64) -> u64;
+    }
+    /// `ring_buf_push_u64`'s 4 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct ring_buf_push_u64_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+        pub w3: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_buf_push_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: *mut u64, rb_buf_len: u64, val: u64) -> ring_buf_push_u64_answer;
+    }
+    /// `ring_buf_push_i64`'s 4 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct ring_buf_push_i64_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+        pub w3: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_buf_push_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: *mut u64, rb_buf_len: u64, val: u64) -> ring_buf_push_i64_answer;
     }
 }
 
@@ -1733,7 +1767,7 @@ pub struct poly_ring_push_u64_cur {
     pub f2: u64,
 }
 
-/// `owned fn poly_ring_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 880 bytes.
+/// `owned fn poly_ring_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 704 bytes.
 pub fn poly_ring_push_u64(cur: &mut poly_ring_push_u64_cur, buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1772,7 +1806,7 @@ pub struct poly_ring_push_i64_cur {
     pub f2: u64,
 }
 
-/// `owned fn poly_ring_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 880 bytes.
+/// `owned fn poly_ring_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 704 bytes.
 pub fn poly_ring_push_i64(cur: &mut poly_ring_push_i64_cur, buf: &mut [i64], val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
@@ -1821,4 +1855,108 @@ pub fn poly_opt_first_nz64(xs: &[u64], fallback: Option<core::num::NonZeroU64>) 
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     { let raw_v = unsafe { raw::poly_opt_first_nz64(xs.as_ptr(), xs.len() as u64, match fallback { None => 0, Some(v) => v.get() }) }; if raw_v == 0u64 { None } else { Some(raw_v) } }
+}
+
+/// `owned fn ring_buf_get_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 352 bytes.
+pub fn ring_buf_get_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[u64], idx: u64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::ring_buf_get_u64(rb_head, rb_len, rb_cap, rb_buf.as_ptr(), rb_buf.len() as u64, idx, fallback) }
+}
+
+/// `owned fn ring_buf_get_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 352 bytes.
+pub fn ring_buf_get_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[i64], idx: u64, fallback: i64) -> i64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    (unsafe { raw::ring_buf_get_i64(rb_head, rb_len, rb_cap, rb_buf.as_ptr() as *const u64, rb_buf.len() as u64, idx, fallback as u64) }) as i64
+}
+
+/// `owned fn ring_buf_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 832 bytes.
+pub fn ring_buf_push_u64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [u64], val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `rb_buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::ring_buf_push_u64(*rb_head, *rb_len, *rb_cap, rb_buf.as_mut_ptr(), rb_buf.len() as u64, val) };
+    *rb_head = answer.w1 as u64;
+    *rb_len = answer.w2 as u64;
+    *rb_cap = answer.w3 as u64;
+    answer.w0 as u64
+}
+
+/// `owned fn ring_buf_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 832 bytes.
+pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64], val: i64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `rb_buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::ring_buf_push_i64(*rb_head, *rb_len, *rb_cap, rb_buf.as_mut_ptr() as *mut u64, rb_buf.len() as u64, val as u64) };
+    *rb_head = answer.w1 as u64;
+    *rb_len = answer.w2 as u64;
+    *rb_cap = answer.w3 as u64;
+    answer.w0 as u64
 }
