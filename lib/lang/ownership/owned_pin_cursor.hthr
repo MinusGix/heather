@@ -1,0 +1,178 @@
+// Both cursor representations branch on the same five checks.
+import owned_pin_inputs;
+import string;
+import tactic;
+import logic;
+import bitvec;
+import list;
+import bool;
+import option;
+import body;
+import owned;
+import owned_pin;
+import owned_pin_loop;
+import owned_spec;
+import placement_seam;
+import spec_closed;
+
+fn cursor_choice<A>(zero, power, short, legal, inside: Bool, yes, no: A) → A {
+    if zero { no } else if !power { no } else if short { no } else if !legal { no } else if !inside { no } else { yes }
+}
+
+fn cursor_code<A>(join: Bool → A → A → A, zero, power, short, legal, inside: Bool, yes, no: A) → A {
+    join(zero, no, join(power, join(short, no, join(legal, join(inside, yes, no), no)), no))
+}
+
+// These paths cover every combination of checks by stopping at the
+// first failed test. A direct return selects an entire result.
+// An inlined mutation joins the components using Body::joined.
+fn CursorPaths(P: Bool → Bool → Bool → Bool → Bool → Type) → Type {
+    ((b, c, d, e: Bool) → P(True, b, c, d, e)) ∧ (((c, d, e: Bool) → P(False, False, c, d, e)) ∧
+        (((d, e: Bool) → P(False, True, True, d, e)) ∧ (((e: Bool) → P(False, True, False, False, e)) ∧
+            (P(False, True, False, True, False) ∧ P(False, True, False, True, True)))))
+}
+
+theorem cursor_split(P: Bool → Bool → Bool → Bool → Bool → Type, all: CursorPaths(P)):
+    (a, b, c, d, e: Bool) → P(a, b, c, d, e) {
+    let ⟨z, ⟨p, ⟨s, ⟨l, ⟨i, ok⟩⟩⟩⟩⟩ = all;
+    λ a b c d e => match a {
+        True => z(b, c, d, e),
+        False => match b {
+            False => p(c, d, e),
+            True => match c {
+                True => s(d, e),
+                False => match d { False => l(e), True => match e { False => i, True => ok } },
+            },
+        },
+    }
+}
+
+fn CursorAgrees<A>(ds: List<TypeDesc>, encode: A → PinData(ds), yes, no: A, join: Bool → PinData(ds) → PinData(ds) → PinData(ds), win: PinData(ds),
+    zero, power, short, legal, inside: Bool) → Type {
+    cursor_code<PinData(ds)>(join, zero, power, short, legal, inside, win, encode(no)) =
+        encode(cursor_choice<A>(zero, power, short, legal, inside, yes, no))
+}
+
+theorem cursor_pin<A>(ds: List<TypeDesc>, fs: List<Func>, total: SpecTotal(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds)),
+    args: PinData(ds), inv: Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), 0, args),
+    h, off, lim, cap, n: u64, source: A, encode: A → PinData(ds), yes, no: A,
+    join: Bool → PinData(ds) → PinData(ds) → PinData(ds), win: PinData(ds),
+    src: source = cursor_choice<A>(cap.eq_bit(0), (cap & (cap - 1)).eq_bit(0), n.unsigned_lt_bit(cap),
+        off.unsigned_lt_bit(lim), ((h + off) & (cap - 1)).unsigned_lt_bit(n), yes, no),
+    body_eq: (funcs_at(fs, 0)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), 0, args) =
+        cursor_code<PinData(ds)>(join, cap.eq_bit(0), (cap & (cap - 1)).eq_bit(0), n.unsigned_lt_bit(cap),
+            off.unsigned_lt_bit(lim), ((h + off) & (cap - 1)).unsigned_lt_bit(n), win, encode(no)),
+    agree: CursorPaths(CursorAgrees<A>(ds, encode, yes, no, join, win))):
+    leaf_world(ds, fs, 0, args) = encode(source) {
+    let same = cursor_split(CursorAgrees<A>(ds, encode, yes, no, join, win), agree, cap.eq_bit(0), (cap & (cap - 1)).eq_bit(0), n.unsigned_lt_bit(cap),
+        off.unsigned_lt_bit(lim), ((h + off) & (cap - 1)).unsigned_lt_bit(n));
+    let step = total_denotes(ds, fs, total, 0, args, inv);
+    trans(step, trans(body_eq, trans(same, cong_fn(encode, sym(src)))))
+}
+
+// Elementwise projections transport signed reads and writes through
+// their bit representation, including a lookup outside the slice.
+theorem update_map<A, B>(xs: List<A>, f: A → B, v: A): (i: Nat) →
+    (xs.update(i, λ _ => v)).map(f) = xs.map(f).update(i, λ _ => f(v)) {
+    match xs {
+        Nil => λ i => match i { Zero => refl, Succ(_) => refl },
+        Cons(x, rest) => λ i => match i {
+            Zero => refl,
+            Succ(n) => cong_fn(λ (ys: List<B>) => Cons(f(x), ys), update_map(rest, f, v, n)),
+        },
+    }
+}
+
+theorem lookup_map<A, B>(xs: List<A>, f: A → B, i: Nat, d: A):
+    f(xs.nth(i).unwrap_or(d)) = xs.map(f).nth(i).unwrap_or(f(d)) {
+    rewrite xs.nth_map(f, i);
+    match xs.nth(i) { None => refl, Some(_) => refl }
+}
+
+// A separate cursor and slice are two caller writes. A flattened record
+// writes each scalar field and the slice. A wrapper can inline a generic
+// source, whose tuple has a different nominal type. Its encoded projections
+// must still be definitionally the projections of the exported call.
+inductive CursorLayout {
+    CursorRecord(ctor: String),
+    CursorWrapper(ctor: String, inner: String),
+    RingPush(ctor: String, inner: String),
+    RingGet(ctor: String),
+}
+
+fn cursor_out(h, k, c, xs, w: String) → String {
+    "[Dyn(SWord(WBits(64)), " ++ w ++ "), Dyn(SNamed(0), ⟨" ++ h ++ ", ⟨" ++ k ++ ", ⟨" ++ c ++ ", trivial⟩⟩⟩), Dyn(SNamed(1), " ++ xs ++ ")]"
+}
+
+fn cursor_fields(h, k, c, xs, w: String) → String {
+    "[owned_pin::read_word(" ++ w ++ "), owned_pin::read_word(" ++ h ++ "), owned_pin::read_word(" ++ k ++ "), owned_pin::read_word(" ++ c ++ "), owned_pin::write_result(" ++ xs ++ ")]"
+}
+
+fn pin_cursor(name: String, layout: CursorLayout, signed: Bool := False) → Tac<List<Decl>> {
+    let word: String = if signed { "SInt(64)" } else { "u64" };
+    let bits: String = if signed { ".bits" } else { "" };
+    let as_list: String = if signed { ".map(λ x => x.bits)" } else { "" };
+    let ctor: String = match layout { CursorRecord(t) => t, CursorWrapper(t, _) => t, RingPush(t, _) => t, RingGet(t) => t };
+    let inner: String = match layout { CursorWrapper(_, f) => f, RingPush(_, f) => f, _ => name };
+    let flat: Bool = match layout { RingPush(_, _) => True, RingGet(_) => True, _ => False };
+    let get: Bool = match layout { RingGet(_) => True, _ => False };
+    let fields = "head: u64, len: u64, cap: u64, xs: List<" ++ word ++ ">, " ++ (if get { "index: u64, " } else { "" }) ++
+        "value: " ++ word ++ ", fits: xs.len() < Nat::pow(2, 64)";
+    let xs = "a.xs" ++ as_list;
+    let v = "a.value" ++ bits;
+    let inputs: String = if flat {
+        "[owned_pin::read_word(a.head), owned_pin::read_word(a.len), owned_pin::read_word(a.cap), owned_pin::write_result(" ++ xs ++ "), " ++
+            (if get { "owned_pin::read_word(a.index), " } else { "" }) ++ "owned_pin::read_word(" ++ v ++ ")]"
+    } else {
+        "[Dyn(SNamed(0), ⟨a.head, ⟨a.len, ⟨a.cap, trivial⟩⟩⟩), Dyn(SNamed(1), " ++ xs ++ "), Dyn(SWord(WBits(64)), " ++ v ++ ")]"
+    };
+    let call = "(" ++ ctor ++ "(a.head, a.len, a.cap" ++ (if flat { ", a.xs)" } else { "), a.xs" }) ++
+        (if get { ", a.index" } else { "" }) ++ ", a.value)";
+    let out: String = if get {
+        "[owned_pin::read_word(r" ++ bits ++ ")]"
+    } else if flat {
+        cursor_fields("r.after.head", "r.after.len", "r.after.cap", "r.after.buf" ++ as_list, "r.value")
+    } else {
+        cursor_out("r.cur.head", "r.cur.len", "r.cur.cap", "r.buf" ++ as_list, "r.value")
+    };
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let bounds: String = if signed {
+        "let f: SInt(64) → u64 = λ x => x.bits; let len: (xs.map(f).len_u64() = xs.len_u64()) = cong(xs.len_map(f)); " ++
+        "let small: (xs.map(f).len() < Nat::pow(2, 64)) = rewrite(xs.len_map(f), a.fits); "
+    } else {
+        "let small = a.fits; "
+    };
+    let inv: String = if get { "⟨pos, ⟨pos, ⟨pos, ⟨small, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩" } else if flat {
+        "⟨pos, ⟨pos, ⟨pos, ⟨small, ⟨pos, trivial⟩⟩⟩⟩⟩"
+    } else { "⟨pos, ⟨small, ⟨pos, trivial⟩⟩⟩" };
+    let choice: String = match layout { CursorWrapper(_, _) => "Body::joined(spec_tys(ds))", RingPush(_, _) => "Body::joined(spec_tys(ds))", _ => "λ b y n => convoy(b, y, n)" };
+    let ret: String = if get { "xs.nth(slot.toNat()).unwrap_or(v), v" } else if flat {
+        "Mutated(" ++ ctor ++ "(h, k + 1, c, xs.update(slot.toNat(), λ _ => v)), 1), Mutated(" ++ ctor ++ "(h, k, c, xs), 0)"
+    } else {
+        "(" ++ ctor ++ "(h, k + 1, c), xs.update(slot.toNat(), λ _ => v), 1), (" ++ ctor ++ "(h, k, c), xs, 0)"
+    };
+    let win: String = if get { "[owned_pin::read_word(owned_pin::guarded(" ++ xs ++ ", slot, " ++ v ++ "))]" } else if flat {
+        cursor_fields("h", "k + 1", "c", "owned_pin::guarded_store(" ++ xs ++ ", slot, " ++ v ++ ")", "1")
+    } else {
+        cursor_out("h", "k + 1", "c", xs ++ ".update(slot.toNat(), λ _ => " ++ v ++ ")", "1")
+    };
+    let hit: String = if get {
+        let read = "owned_pin::guarded_agrees(" ++ xs ++ ", slot, " ++ v ++ ", small)";
+        let eq: String = if signed { "trans(" ++ read ++ ", sym(owned_pin_cursor::lookup_map(xs, f, slot.toNat(), v)))" } else { read };
+        "cong(" ++ eq ++ ")"
+    } else if flat {
+        let store = "owned_pin::guarded_store_agrees(" ++ xs ++ ", slot, " ++ v ++ ", small)";
+        let eq: String = if signed { "trans(" ++ store ++ ", sym(owned_pin_cursor::update_map(xs, f, v, slot.toNat())))" } else { store };
+        "cong_fn(λ (ys: List<u64>) => " ++ cursor_fields("h", "k + 1", "c", "ys", "1") ++ ", " ++ eq ++ ")"
+    } else if signed {
+        "cong_fn(λ (ys: List<u64>) => " ++ cursor_out("h", "k + 1", "c", "ys", "1") ++ ", sym(owned_pin_cursor::update_map(xs, f, v, slot.toNat())))"
+    } else { "refl" };
+    let proof = "let h = a.head; let k = a.len; let c = a.cap; let xs = a.xs; let v = a.value; let ds = " ++ name ++ "::schema; " ++
+        "let slot = (h + " ++ (if get { "a.index" } else { "k" }) ++ ") & (c - 1); " ++ bounds ++
+        "let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64); " ++
+        "owned_pin_cursor::cursor_pin(ds, " ++ fs ++ ", " ++ name ++ "_pres_total(), " ++ name ++ "::pin_args(a), ⟨refl, " ++ inv ++ "⟩, h, " ++
+        (if get { "a.index, k" } else { "k, c" }) ++ ", c, xs.len_u64(), " ++ inner ++ call ++ ", λ r => " ++ out ++
+        ", " ++ ret ++ ", " ++ choice ++ ", " ++ win ++ ", refl, " ++ (if signed { "rewrite(sym(len), refl)" } else { "refl" }) ++
+        ", ⟨λ _ _ _ _ => refl, ⟨λ _ _ _ => refl, ⟨λ _ _ => refl, ⟨λ _ => refl, ⟨refl, " ++ hit ++ "⟩⟩⟩⟩⟩)";
+    pin_decls(name, fs, fields, inputs, name ++ call, out, proof)
+}

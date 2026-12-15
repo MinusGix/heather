@@ -24,6 +24,7 @@ import placement_seam;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_cursor;
 import owned_pin_loop;
 import owned_pin_pair;
 import owned_pin_stats;
@@ -291,3 +292,5 @@ theorem abi_opt_nz_first_pres_total():
     let rs = auto_infer_ranks(fs);
     auto_spec_total(abi_opt_nz_first::schema, fs, rs, refl, refl, refl)
 }
+
+generate pin_cursor("abi_ring_push", CursorRecord("RingCursor"));

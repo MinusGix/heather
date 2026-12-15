@@ -1,0 +1,100 @@
+// The complete argument encodings and source projections, expanded for
+// each layout. The signed examples compare the bits of every written cell.
+import bitvec;
+import sint;
+import list;
+import list_words;
+import bool;
+import nat;
+import body;
+import shape;
+import owned;
+import owned_pin;
+import owned_spec;
+import spec_closed;
+import owned_pin_cursor;
+import linked_abi_demo;
+import poly_containers_native;
+
+theorem abi_agrees(h, k, c: u64, xs: List<u64>, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(abi_ring_push::schema, owned::program_fns([abi_ring_push::ir]), 0,
+        [Dyn(SNamed(0), ⟨h, ⟨k, ⟨c, trivial⟩⟩⟩), Dyn(SNamed(1), xs), Dyn(SWord(WBits(64)), v)]) =
+        { let r = abi_ring_push(RingCursor(h, k, c), xs, v);
+          [Dyn(SWord(WBits(64)), r.value), Dyn(SNamed(0), ⟨r.cur.head, ⟨r.cur.len, ⟨r.cur.cap, trivial⟩⟩⟩), Dyn(SNamed(1), r.buf)] } {
+    abi_ring_push::pin(abi_ring_push_PinInput(h, k, c, xs, v, fits))
+}
+
+theorem poly_agrees(h, k, c: u64, xs: List<u64>, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(poly_ring_push_u64::schema, owned::program_fns([poly_ring_push_u64::ir]), 0,
+        [Dyn(SNamed(0), ⟨h, ⟨k, ⟨c, trivial⟩⟩⟩), Dyn(SNamed(1), xs), Dyn(SWord(WBits(64)), v)]) =
+        { let r = poly_ring_push_u64(PolyCursor(h, k, c), xs, v);
+          [Dyn(SWord(WBits(64)), r.value), Dyn(SNamed(0), ⟨r.cur.head, ⟨r.cur.len, ⟨r.cur.cap, trivial⟩⟩⟩), Dyn(SNamed(1), r.buf)] } {
+    poly_ring_push_u64::pin(poly_ring_push_u64_PinInput(h, k, c, xs, v, fits))
+}
+
+theorem get_agrees(h, k, c: u64, xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_buf_get_u64::schema, owned::program_fns([ring_buf_get_u64::ir]), 0,
+        [read_word(h), read_word(k), read_word(c), write_result(xs), read_word(i), read_word(d)]) =
+        [read_word(ring_buf_get_u64(RingBuf(h, k, c, xs), i, d))] {
+    ring_buf_get_u64::pin(ring_buf_get_u64_PinInput(h, k, c, xs, i, d, fits))
+}
+
+theorem push_agrees(h, k, c: u64, xs: List<u64>, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_buf_push_u64::schema, owned::program_fns([ring_buf_push_u64::ir]), 0,
+        [read_word(h), read_word(k), read_word(c), write_result(xs), read_word(v)]) =
+        { let r = ring_buf_push_u64(RingBuf(h, k, c, xs), v);
+          [read_word(r.value), read_word(r.after.head), read_word(r.after.len), read_word(r.after.cap), write_result(r.after.buf)] } {
+    ring_buf_push_u64::pin(ring_buf_push_u64_PinInput(h, k, c, xs, v, fits))
+}
+
+theorem signed_poly_agrees(h, k, c: u64, xs: List<SInt(64)>, v: SInt(64), fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(poly_ring_push_i64::schema, owned::program_fns([poly_ring_push_i64::ir]), 0,
+        [Dyn(SNamed(0), ⟨h, ⟨k, ⟨c, trivial⟩⟩⟩), Dyn(SNamed(1), xs.map(λ x => x.bits)), Dyn(SWord(WBits(64)), v.bits)]) =
+        { let r = poly_ring_push_i64(PolyCursor(h, k, c), xs, v);
+          [Dyn(SWord(WBits(64)), r.value), Dyn(SNamed(0), ⟨r.cur.head, ⟨r.cur.len, ⟨r.cur.cap, trivial⟩⟩⟩), Dyn(SNamed(1), r.buf.map(λ x => x.bits))] } {
+    poly_ring_push_i64::pin(poly_ring_push_i64_PinInput(h, k, c, xs, v, fits))
+}
+
+theorem signed_get_agrees(h, k, c: u64, xs: List<SInt(64)>, i: u64, d: SInt(64), fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_buf_get_i64::schema, owned::program_fns([ring_buf_get_i64::ir]), 0,
+        [read_word(h), read_word(k), read_word(c), write_result(xs.map(λ x => x.bits)), read_word(i), read_word(d.bits)]) =
+        [read_word(ring_buf_get_i64(RingBuf(h, k, c, xs), i, d).bits)] {
+    ring_buf_get_i64::pin(ring_buf_get_i64_PinInput(h, k, c, xs, i, d, fits))
+}
+
+theorem signed_push_agrees(h, k, c: u64, xs: List<SInt(64)>, v: SInt(64), fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_buf_push_i64::schema, owned::program_fns([ring_buf_push_i64::ir]), 0,
+        [read_word(h), read_word(k), read_word(c), write_result(xs.map(λ x => x.bits)), read_word(v.bits)]) =
+        { let r = ring_buf_push_i64(RingBuf(h, k, c, xs), v);
+          [read_word(r.value), read_word(r.after.head), read_word(r.after.len), read_word(r.after.cap), write_result(r.after.buf.map(λ x => x.bits))] } {
+    ring_buf_push_i64::pin(ring_buf_push_i64_PinInput(h, k, c, xs, v, fits))
+}
+
+// Forging the original cursor in the result preserves the return status
+// and the buffer write. It still changes the caller's next insertion.
+fn stale_cursor(cur: RingCursor, buf: List<u64>, val: u64) → (cur: RingCursor, buf: List<u64>, value: u64) {
+    let r = abi_ring_push(cur, buf, val);
+    (cur, r.buf, r.value)
+}
+def stale_cursor::schema: List<TypeDesc> = abi_ring_push::schema;
+def stale_cursor::ir: Func = abi_ring_push::ir;
+theorem stale_cursor_pres_total():
+    SpecTotal(spec_tys(stale_cursor::schema), spec_strs(stale_cursor::schema), owned::program_fns([stale_cursor::ir]), spec_dflt(stale_cursor::schema)) {
+    abi_ring_push_pres_total()
+}
+// expect-error: the kernel rejected `stale_cursor::pin` (NotConvertible)
+generate pin_cursor("stale_cursor", CursorRecord("RingCursor"));
+
+// The wrapper calls the right generic function but forgets its written slice.
+fn stale_slice(rb: RingBuf<SInt(64)>, val: SInt(64)) → Mutated<RingBuf<SInt(64)>, u64> {
+    let r = ring_buf_push_i64(rb, val);
+    Mutated(RingBuf(r.after.head, r.after.len, r.after.cap, rb.buf), r.value)
+}
+def stale_slice::schema: List<TypeDesc> = ring_buf_push_i64::schema;
+def stale_slice::ir: Func = ring_buf_push_i64::ir;
+theorem stale_slice_pres_total():
+    SpecTotal(spec_tys(stale_slice::schema), spec_strs(stale_slice::schema), owned::program_fns([stale_slice::ir]), spec_dflt(stale_slice::schema)) {
+    ring_buf_push_i64_pres_total()
+}
+// expect-error: the generated `stale_slice::pin` was refused: this has type
+generate pin_cursor("stale_slice", RingPush("RingBuf", "ring_buf_push"), signed := True);

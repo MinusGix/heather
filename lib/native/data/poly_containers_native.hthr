@@ -37,6 +37,7 @@ import placement_seam;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_cursor;
 import owned_pin_pair;
 import owned_pin_words;
 import spec_world;
@@ -498,3 +499,10 @@ theorem ring_buf_push_i64_pres_total():
 {
     ring_buf_push_u64_pres_total()
 }
+
+generate pin_cursor("poly_ring_push_u64", CursorWrapper("PolyCursor", "poly_ring_push"));
+generate pin_cursor("poly_ring_push_i64", CursorWrapper("PolyCursor", "poly_ring_push"), signed := True);
+generate pin_cursor("ring_buf_get_u64", RingGet("RingBuf"));
+generate pin_cursor("ring_buf_get_i64", RingGet("RingBuf"), signed := True);
+generate pin_cursor("ring_buf_push_u64", RingPush("RingBuf", "ring_buf_push"));
+generate pin_cursor("ring_buf_push_i64", RingPush("RingBuf", "ring_buf_push"), signed := True);

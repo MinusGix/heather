@@ -75,3 +75,4 @@ call graphs remain open.
   dropped second write-back, a stale-handle fallback and swapped search
   directions. General call graphs, arbitrary loop bodies and automatic
   source coverage outside these idioms remain open.
+- 2026-12-15: The pin_cursor generator now checks a separate cursor and slice, two inlined polymorphic pushes, two flattened record pushes and two flattened lookups. The signed inputs project through SInt(64).bits. The cursor tests unfold every argument and result, reject a stale cursor and reject a dropped slice write-back.
