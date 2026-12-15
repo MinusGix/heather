@@ -585,7 +585,7 @@ fn owned_kernels_link_from_c() {
                 if direct {
                     assert!(cert.contains("_sysv_signature()") && cert.contains("_sysv_adapter<M>()"));
                 } else if framed {
-                    assert!(text.contains("the shim's 16 ") && cert.contains("SysvStackEntry<M>"), "{text}");
+                    assert!(text.contains("the shim's 16 ") && cert.contains("SysvManyEntry<M>"), "{text}");
                     assert!(cert.contains("[SysvNarrow(0, 1)] ++ [SysvNarrow(6, 1)]"));
                 } else {
                     assert!(text.contains("System V shim around them is outside the proof"), "{text}");
@@ -1252,10 +1252,14 @@ import owned;
 import owned_pin;
 import owned_pin_loop;
 import owned_pin_mut_loop;
+import owned_pin_auto;
 import spec_auto;
 
 owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
-generate pin_read("fetch");
+generate pin_auto("fetch", [fetch::ir]);
+
+owned fn replace(xs: &mut List<u64>, i, v: u64) { xs[i.toNat()] := v; }
+generate pin_auto("replace", [replace::ir]);
 
 owned fn checksum(xs: List<u64>) → u64 {
     let mut acc: u64 = 0;
@@ -1265,7 +1269,7 @@ owned fn checksum(xs: List<u64>) → u64 {
     acc
 }
 generate prove_spec_total("checksum", checksum::program);
-generate pin_foldl("checksum", "BitVec::add", 0);
+generate pin_auto("checksum", checksum::program);
 
 owned fn histogram(keys: List<u64>, counts: &mut List<u64>) {
     for k in keys {
@@ -1276,23 +1280,26 @@ owned fn histogram(keys: List<u64>, counts: &mut List<u64>) {
 
 generate prove_spec_total("histogram", histogram::program);
 
-fn count_key(_k, old: u64) → u64 { old + 1 }
-generate pin_updates("histogram", "count_key");
+generate pin_auto("histogram", histogram::program);
 "#).unwrap();
-    compiled_in(source.to_str().unwrap(), "fetch", &["--asm", asm.to_str().unwrap()]);
-    let sum = dir.join("sum.s");
-    compiled_in(source.to_str().unwrap(), "checksum", &["--asm", sum.to_str().unwrap()]);
-    let histogram = dir.join("histogram.s");
-    compiled_in(source.to_str().unwrap(), "histogram", &["--asm", histogram.to_str().unwrap()]);
+    for (name, path) in [
+        ("fetch", asm), ("replace", dir.join("replace.s")),
+        ("checksum", dir.join("sum.s")), ("histogram", dir.join("histogram.s")),
+    ] {
+        let stdout = compiled_in(source.to_str().unwrap(), name, &["--asm", path.to_str().unwrap()]);
+        let claim = format!("source: public System V entry (`abi_read_{name}_source_sysv_entry`)");
+        assert!(stdout.contains(&claim), "{stdout}");
+        assert!(std::fs::read_to_string(path).unwrap().contains(&claim));
+    }
     let client = dir.join("client.hthr");
     std::fs::write(&client, r#"import abi_read;
 import read_certificate;
+import replace_certificate;
 import sum_certificate;
 import histogram_certificate;
 import owned_pin;
 import owned_pin_loop;
 import owned_pin_mut_loop;
-import owned_pin_entry;
 import owned_pin_sysv;
 import owned_spec;
 import spec_world;
@@ -1313,15 +1320,16 @@ theorem public_read<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True),
         abi_read_fetch_q(), Site<M>(access, data, abi_read_fetch_started().program, last, origin), stack, top, spans, blocks,
         read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], []) {
-    let p = spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True);
-    let site = Site<M>(access, data, abi_read_fetch_started().program, last, origin);
-    let pinned = pinned_entry<M>(read_tys(), p, abi_read_fetch_q(), site, stack, top, spans, blocks,
-        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))],
-        abi_read_fetch_end_to_end<M>(access, data, last, origin, stack, top, spans, blocks),
-        fetch::pin(xs, i, d, fits));
-    pinned_sysv_entry<M>(read_tys(), p, abi_read_fetch_q(), site, stack, top, spans, blocks,
-        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], [],
-        pinned, abi_read_fetch_sysv_adapter<M>(), abi_read_fetch_acyclic(), refl)
+    abi_read_fetch_source_sysv_entry<M>(xs, i, d, fits, access, data, last, origin, stack, top, spans, blocks)
+}
+
+theorem public_write<M>(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 64),
+    access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(replace::schema), abi_read_replace_pf(), spec_dflt(replace::schema), True),
+        abi_read_replace_q(), Site<M>(access, data, abi_read_replace_started().program, last, origin), stack, top, spans, blocks,
+        read_args(xs, i, v), [write_result(replace(xs, i, v).after)], [], []) {
+    abi_read_replace_source_sysv_entry<M>(xs, i, v, fits, access, data, last, origin, stack, top, spans, blocks)
 }
 
 theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
@@ -1330,15 +1338,7 @@ theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True),
         abi_read_checksum_q(), Site<M>(access, data, abi_read_checksum_started().program, last, origin), stack, top, spans, blocks,
         fold_args(xs), [owned_pin::read_word(checksum(xs))], [], []) {
-    let p = spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True);
-    let site = Site<M>(access, data, abi_read_checksum_started().program, last, origin);
-    let pinned = pinned_entry<M>(read_tys(), p, abi_read_checksum_q(), site, stack, top, spans, blocks,
-        fold_args(xs), [owned_pin::read_word(checksum(xs))],
-        abi_read_checksum_end_to_end<M>(access, data, last, origin, stack, top, spans, blocks),
-        checksum::pin(xs, fits));
-    pinned_sysv_entry<M>(read_tys(), p, abi_read_checksum_q(), site, stack, top, spans, blocks,
-        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], [],
-        pinned, abi_read_checksum_sysv_adapter<M>(), abi_read_checksum_acyclic(), refl)
+    abi_read_checksum_source_sysv_entry<M>(xs, fits, access, data, last, origin, stack, top, spans, blocks)
 }
 
 theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::pow(2, 64), fits: counts.len() < Nat::pow(2, 64),
@@ -1347,15 +1347,7 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True),
         abi_read_histogram_q(), Site<M>(access, data, abi_read_histogram_started().program, last, origin), stack, top, spans, blocks,
         update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], []) {
-    let p = spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True);
-    let site = Site<M>(access, data, abi_read_histogram_started().program, last, origin);
-    let pinned = pinned_entry<M>(read_tys(), p, abi_read_histogram_q(), site, stack, top, spans, blocks,
-        update_args(keys, counts), [write_result(histogram(keys, counts).after)],
-        abi_read_histogram_end_to_end<M>(access, data, last, origin, stack, top, spans, blocks),
-        histogram::pin(keys, counts, small, fits));
-    pinned_sysv_entry<M>(read_tys(), p, abi_read_histogram_q(), site, stack, top, spans, blocks,
-        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], [],
-        pinned, abi_read_histogram_sysv_adapter<M>(), abi_read_histogram_acyclic(), refl)
+    abi_read_histogram_source_sysv_entry<M>(keys, counts, small, fits, access, data, last, origin, stack, top, spans, blocks)
 }
 "#).unwrap();
     let _slot = heather_cli::showcase::bounded_compile_slot();
@@ -1364,5 +1356,171 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
         .args(["--deny-axioms", "--kernel-workers", "1"])
         .args(heather_cli::showcase::native_image_args()).arg(client).output().unwrap();
     assert!(checked.status.success(), "{}\n{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Exercise the public symbols with arbitrary high bits. A wide call
+// reads the original stack directly. The narrow call must leave both
+// dirty caller words exactly as they arrived.
+#[test]
+fn owned_stack_arguments_from_c() {
+    let dir = scratch("stack-arguments");
+    let mut objects = Vec::new();
+    for (function, contract) in [
+        ("narrow_eight", "SysvManyEntry"),
+        ("wide_nine", "SysvEntry"),
+        ("wide_nineteen", "SysvEntry"),
+        ("narrow_twenty_three", "SysvManyEntry"),
+    ] {
+        let asm = dir.join(format!("{function}.s"));
+        let stdout = compiled_in("examples/owned-native/stack_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
+        assert!(stdout.contains("source: reflected program only"), "{stdout}");
+        let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
+        assert!(certificate.contains(&format!("theorem stack_arguments_{function}_sysv_entry<M>")));
+        assert!(certificate.contains(&format!("    {contract}<M>(")), "{function}");
+        objects.push(asm);
+    }
+    let driver = dir.join("stack.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+typedef uint64_t W;
+extern W dirty_eight(W,W,W,W,W,W,W,W);
+extern W wide_nine(W,W,W,W,W,W,W,W,W);
+extern W wide_nineteen(W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W);
+extern W narrow_twenty_three(W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W);
+
+// Give narrow_eight aligned arguments, and compare its two caller slots
+// with the originals above our return address before unwinding.
+__asm__(".text\n.globl dirty_eight\ndirty_eight:\n"
+        "subq $8,%rsp\npushq 24(%rsp)\npushq 24(%rsp)\ncall narrow_eight\n"
+        "movq 32(%rsp),%rcx\ncmpq %rcx,(%rsp)\njne 1f\n"
+        "movq 40(%rsp),%rcx\ncmpq %rcx,8(%rsp)\njne 1f\n"
+        "addq $24,%rsp\nret\n1: ud2\n");
+
+int main(void) {
+    W z = 1;
+    for (int round = 0; round < 10000; ++round) {
+        W w[19], sum = 0;
+        for (int i = 0; i < 19; ++i) {
+            z = z * UINT64_C(6364136223846793005) + 1;
+            w[i] = z;
+            if (i < 18) sum += z;
+        }
+        if (dirty_eight(w[0],2,3,4,5,6,w[6],w[7]) !=
+                (uint8_t)w[0] + UINT64_C(20) + (uint8_t)w[6] - (uint16_t)w[7]) return 1;
+        if (wide_nine(w[0],2,3,4,5,6,w[6],w[7],w[8]) !=
+                w[0] + 20 + w[6] - w[7] + w[8]) return 2;
+        if (wide_nineteen(w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],w[8],w[9],
+                w[10],w[11],w[12],w[13],w[14],w[15],w[16],w[17],w[18]) != sum - w[18]) return 3;
+        if (narrow_twenty_three(w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],w[8],w[9],
+                w[10],w[11],w[12],w[13],w[14],w[15],w[16],w[17],19,20,21,22,w[18])
+                != sum + 82 - (uint8_t)w[18]) return 4;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("stack");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver)
+        .args(&objects).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Keep the calls out of line and check the first and the fifteenth
+// outgoing stack slots through the ELF harness as well as the public proof.
+#[test]
+fn owned_calls_with_stack_arguments() {
+    let dir = scratch("stack-calls");
+    for (name, argc, expected) in [("relay_nine", 9, 30), ("relay_twenty_one", 21, 191), ("forward_twenty_one", 21, 35)] {
+        let asm = dir.join(format!("{name}.s"));
+        let elf = dir.join(name);
+        let mut args = vec!["--asm", asm.to_str().unwrap(), "--elf", elf.to_str().unwrap(), "--report"];
+        if name != "forward_twenty_one" { args.push("--no-optimize"); }
+        let values: Vec<_> = (1..=argc).map(|n| n.to_string()).collect();
+        for value in &values { args.extend(["--arg", value]); }
+        let stdout = compiled_in("examples/owned-native/stack_calls.hthr", name, &args);
+        assert!(stdout.contains("placed as 2 routines"), "{stdout}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains("bytes_level::Call(1,") && cert.contains("SysvEntry<M>("), "{name}");
+        let (status, bytes) = run(&elf);
+        assert_eq!(le_words(&bytes, 8), [expected], "{name}: {status:?}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A declaration named ::pin is only a proposal. A perfectly good proof of
+// the wrong statement must neither certify the source nor publish code.
+#[test]
+fn owned_wrong_source_pin_is_refused() {
+    let dir = scratch("wrong-pin");
+    let path = dir.join("bad.hthr");
+    let asm = dir.join("bad.s");
+    std::fs::write(&path, r#"import bitvec;
+import list;
+import nat;
+import option;
+import logic;
+import owned;
+
+owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
+theorem fetch::pin(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64)): True { trivial }
+"#).unwrap();
+    let result = compile_owned_in(path.to_str().unwrap(), "fetch", &["--asm", asm.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success() && stderr.contains("certificate"), "{stderr}");
+    assert!(!asm.exists() && !dir.join("bad_certificate.hthr").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The structure address consumes RDI. Exercise a private register
+// argument that arrives on the public stack, dirty narrow stack words,
+// and a result pointer surrounded by caller-owned sentinels.
+#[test]
+fn owned_indirect_results_from_c() {
+    let dir = scratch("indirect");
+    let mut objects = Vec::new();
+    for function in ["indirect_five", "indirect_nine", "indirect_mixed"] {
+        let asm = dir.join(format!("{function}.s"));
+        compiled_in("examples/owned-native/indirect_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
+        let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
+        assert!(certificate.contains("SysvWideEntry<M>(") && certificate.contains("owned_sysv::narrow_stack("));
+        objects.push(asm);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+typedef uint64_t W;
+typedef struct { W x, y, z, w; } Quad;
+extern Quad indirect_five(W,W,W,W,W);
+extern Quad indirect_nine(W,W,W,W,W,W,W,W,W);
+// The actual ABI takes a result pointer in RDI and returns it in RAX.
+// Declare that directly to inspect it and supply dirty high bits.
+extern Quad *indirect_mixed(Quad *,W,W,W,W,W,W,W,W,W);
+
+int main(void) {
+    W z = UINT64_C(0x8c3f49227e198d63);
+    for (int round = 0; round < 10000; ++round) {
+        z = z * UINT64_C(6364136223846793005) + 1;
+        W a = z, e = z >> 8, f = z ^ UINT64_C(0x871b69), g = ~z, h = z >> 7, i = ~e;
+        Quad q = indirect_five(a,2,3,4,e);
+        if (q.x != a+e || q.y != 2+e || q.z != 3+e || q.w != 4+e) return 1;
+        q = indirect_nine(a,2,3,4,e,f,g,h,i);
+        if (q.x != a+f || q.y != 2+g || q.z != 3+h || q.w != 4+e+i) return 2;
+        struct { W before; Quad dst; W after; } buf = { a, {0}, h };
+        if (indirect_mixed(&buf.dst,a,2,3,4,e,f,g,h,i) != &buf.dst) return 3;
+        if (buf.before != a || buf.after != h) return 4;
+        q = buf.dst;
+        if (q.x != (W)(uint8_t)a + (uint16_t)f || q.y != (W)2 + (uint8_t)g
+                || q.z != 3+h || q.w != 4+e+(uint32_t)i) return 5;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver)
+        .args(&objects).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
     std::fs::remove_dir_all(dir).unwrap();
 }

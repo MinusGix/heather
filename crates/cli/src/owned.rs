@@ -49,6 +49,8 @@ use crate::native::{answers::ElfAnswers, load_cyclic_modules, load_prefix_and_mo
 use crate::perf_heatmap::{self, ExplainJsonMeta};
 use crate::perf_obj::{self, CoreProfile};
 
+#[path = "owned/pin.rs"]
+mod pin;
 #[path = "owned/staged.rs"]
 mod staged;
 
@@ -366,7 +368,7 @@ fn compile_in(
         + &format!("-L {}", o.source.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).display());
     let cert_module_name = format!("{prefix}_certificate");
 
-    // Fast path: when cached read-back answers AND `has_pres` are present,
+    // Fast path: when read-back answers and both proof flags are present,
     // construct the certificate in pure Rust and check whether the exact
     // `(SemanticsIdentity, transitive source hashes, certificate)` voucher is
     // already admitted by the verdict store. A hit skips loading the module
@@ -374,6 +376,11 @@ fn compile_in(
     // soundness guarantee (the voucher was minted only after full kernel
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
+    let cached_pin = match answers.get("has_pin") {
+        Some([1]) => Some(true),
+        Some([0]) => Some(false),
+        _ => None,
+    };
     let mut world: Option<heather_elab::Elaborator> = None;
     let load_world = |world: &mut Option<heather_elab::Elaborator>,
                       err: &mut dyn std::io::Write|
@@ -422,18 +429,19 @@ fn compile_in(
     };
 
     // Include the public adapter in the certificate text before computing its voucher key.
-    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], stack: &[u64], signature: &str| {
+    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], results: &[Layout], stack: &[u64], signature: &str, has_pin: bool| {
         let narrow = image::narrow_words(params);
         let adapter = if o.asm.is_some() && !defs.allocates {
             image::sysv_prefix(lowered, &stack_arrays(params, stack)?, &narrow)
         } else { None };
-        defs.certificate(&prefix, lowered, signature, &recheck, adapter)
+        let pin = has_pin.then(|| pin::select(&f, params, results)).transpose()?;
+        defs.certificate(&prefix, lowered, signature, &recheck, adapter, pin.as_ref())
     };
 
     let (defs, lowered, params, results, stack, abi, signature, certificate_text, cert_voucher, cert_vouched) =
         match cached {
             Some((has_program, Some(has_pres), (lowered, params, results, places, staging, plans, stack, abi)))
-                if o.certify =>
+                if o.certify && cached_pin.is_some() =>
             {
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let defs = Defs {
@@ -452,7 +460,7 @@ fn compile_in(
                     certify: o.certify,
                 };
                 let signature = image::signature(&o.function, visible(&params, &stack), &results);
-                let certificate_text = certificate(&defs, &lowered, &params, &stack, &signature)?;
+                let certificate_text = certificate(&defs, &lowered, &params, &results, &stack, &signature, cached_pin == Some(true))?;
                 let vouchers = crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text);
                 let vouched = crate::native::admits_voucher(gate.as_ref(), vouchers);
                 if vouched_only && !vouched {
@@ -739,7 +747,11 @@ fn compile_in(
                 None
             };
             let signature = image::signature(&o.function, visible(&params, &stack), &results);
-            let certificate_text = if o.certify { certificate(&defs, &lowered, &params, &stack, &signature)? } else { String::new() };
+            let certificate_text = if o.certify {
+                let has_pin = world.as_ref().unwrap().has_global(&format!("{f_key}::pin"));
+                answers.record("has_pin", vec![u64::from(has_pin)]);
+                certificate(&defs, &lowered, &params, &results, &stack, &signature, has_pin)?
+            } else { String::new() };
             let vouchers = o
                 .certify
                 .then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
@@ -749,6 +761,11 @@ fn compile_in(
         };
     // The stack arrays: the entry's last parameters, which no caller passes.
     let arrays = stack_arrays(&params, &stack)?;
+    let source_claim = if certificate_text.contains(&format!("theorem {prefix}_source_sysv_entry<M>")) {
+        Some(format!("source: public System V entry (`{prefix}_source_sysv_entry`)"))
+    } else if certificate_text.contains(&format!("theorem {prefix}_source_entry<M>")) {
+        Some(format!("source: private entry (`{prefix}_source_entry`)"))
+    } else { None };
     let mut params = params;
     for (k, p) in params.iter_mut().rev().take(stack.len()).rev().enumerate() { p.name = format!("stack{k}"); }
     let routines = lowered.labels.len();
@@ -896,6 +913,9 @@ fn compile_in(
         } else if !json_explain {
             let _ = writeln!(out, "certificate: kernel-checked ({claims}); name an output to keep it");
         }
+        if !json_explain {
+            let _ = writeln!(out, "{}", source_claim.as_deref().unwrap_or("source: reflected program only"));
+        }
     } else {
         save(&verdicts, err);
         if !json_explain {
@@ -916,9 +936,9 @@ fn compile_in(
                 (Some(cert), true) => {
                     let name = cert.file_name().unwrap_or_default().to_string_lossy();
                     match image::sysv_prefix(&lowered, &arrays, &narrow) {
-                        Some(prefix) if prefix.frame == image::SysvFrame::Triple =>
+                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Triple | image::SysvFrame::Wide { .. }) =>
                             format!("The program and hidden-result System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Seventh(_)) =>
+                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Stacked) =>
                             format!("The program and framed System V entry bytes are certified by {name}."),
                         Some(_) => format!("The program and direct System V entry bytes are certified by {name}."),
                         None => format!("The program's bytes are certified by {name}; the System V shim around them is outside the proof."),
@@ -941,6 +961,7 @@ fn compile_in(
             },
         ];
         let mut about = about;
+        if let Some(claim) = source_claim { about.push(claim); }
         if let Some(abi_line) = format_abi_line(visible(&params, &stack), &results, &abi) {
             about.push(format!("abi: {abi_line}"));
         }
@@ -1230,7 +1251,7 @@ fn stack_arrays(params: &[Param], stack: &[u64]) -> Result<image::StackArrays, S
 }
 
 /// Whether `stage` is a refusal the library's report explains: the
-/// planner's (but not an entry past eight words, which `refusal` says
+/// planner's (but not an entry exceeding the frame, which `refusal` says
 /// better) or the lowering's.
 fn needs_report(stage: &[u64]) -> bool {
     match stage {
@@ -2032,7 +2053,7 @@ fn oc_part(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r
     placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
     match oc_scope_res(r) {
         None => [0],
-        Some(sc) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(sc) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => [0],
             Some(file) => {
                 let saves = placement_saves(placement);
@@ -2043,7 +2064,8 @@ fn oc_part(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r
                 match whole.size().leb(PART_LIMIT) {
                     True => [0],
                     False => [1, saves, slots, spare, short.len()] ++ (short ++ (whole.spelled() ++ (whole.staged(oc_guard(nr, cyclic, guards, rooms, k), saves, slots,
-                        short, nr, spare, function_opened(Start, k, r.loads(), slots, saves), file, [],
+                        short, nr, spare, seeded_prog(function_opened(Start, k, r.loads(), slots, saves), slots, saves, r.seeds()),
+                        file, seeded_frame(slots, r.seeds()),
                         placement_body(placement), names, PART_LIMIT) ++ sc.out))),
                 }
             },
@@ -2287,7 +2309,7 @@ fn oc_bundle() → List<Nat> {
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
     fn certificate(&self, p: &str, lowered: &Lowered, signature: &str, recheck: &str,
-        adapter: Option<image::SysvPrefix<'_>>) -> Result<String, String> {
+        adapter: Option<image::SysvPrefix<'_>>, pin: Option<&pin::Pin>) -> Result<String, String> {
         let bytes = &lowered.bytes;
         let program_len = lowered.program_len;
         let boundary = if adapter.is_some() {
@@ -2395,31 +2417,28 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         fetch, data, last, origin, stack, top, spans, blocks{end_opts})
 }}
 "#));
-        if let Some(prefix) = adapter {
+        if let Some(prefix) = &adapter {
             let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
             let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
-            if prefix.frame == image::SysvFrame::Triple {
+            if prefix.frame != image::SysvFrame::Direct {
+                let widths = prefix.widths.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+                let (claim, proof, shape, checks) = match prefix.frame {
+                    image::SysvFrame::Wide { args, results } =>
+                        ("SysvWideEntry", "sysv_wide_entry", format!("{args}, {results}, [{ns}], [{widths}], "), "refl, refl, refl"),
+                    image::SysvFrame::Stacked =>
+                        ("SysvManyEntry", "sysv_many_entry", format!("[{ns}], [{widths}], "), "refl, refl, refl"),
+                    image::SysvFrame::Triple => ("SysvSretEntry", "sysv_sret_entry", String::new(), "refl, refl"),
+                    image::SysvFrame::Direct => unreachable!(),
+                };
                 text.push_str(&format!(r#"
-theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([]) {{ refl }}
+theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}] ++ owned_sysv::narrow_stack([{widths}], 6)) {{ refl }}
 
 theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvSretEntry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{code}])
+    {claim}<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, {shape}[{code}])
 {{
-    sysv_sret_entry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{code}],
-        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_acyclic(), refl, refl)
-}}
-"#));
-            } else if let image::SysvFrame::Seventh(width) = prefix.frame {
-                text.push_str(&format!(r#"
-theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}] ++ [SysvNarrow(6, {width})]) {{ refl }}
-
-theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
-    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvStackEntry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], {width}, [{code}])
-{{
-    sysv_stack_entry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], {width}, [{code}],
-        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_acyclic(), refl, refl, refl)
+    {proof}<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, {shape}[{code}],
+        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_acyclic(), {checks})
 }}
 "#));
             } else {
@@ -2440,6 +2459,7 @@ theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
 "#));
             }
         }
+        if let Some(pin) = pin { text.push_str(&pin.emit(p, adapter.as_ref())); }
         if let Some(name) = &self.pres {
             text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
         }
@@ -2718,7 +2738,7 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
         return Err(format!("the placed entry takes {} words, which are not its source's parameters' (a defect of `compile-owned` or of placement)", parameters.len()));
     }
     if parameters.len() > image::MAX_WORDS {
-        return Err(format!("the entry takes {} words: the bytes level passes at most eight", parameters.len()));
+        return Err(format!("the entry takes {} words, which exceeds the private frame limit of {} input words", parameters.len(), image::MAX_WORDS));
     }
     let mut_word_count = params.iter().filter(|p| p.mode == Mode::Write && matches!(p.layout, Layout::Word(_))).count();
     let res_word_count: usize = result_layouts.iter().map(|r| r.kinds().len()).sum();
@@ -2741,8 +2761,8 @@ fn refusal(function: &str, stage: &[u64], names: &Option<Vec<String>>, budget: u
         },
         [2, _, arities @ ..] if arities.iter().any(|&n| n > image::MAX_WORDS as u64) => {
             let (wide, words) = arities.iter().enumerate().find(|(_, n)| **n > image::MAX_WORDS as u64).unwrap();
-            format!("{head}: {} takes {words} words, and the bytes level passes at most eight (six in System V's argument registers, two on the stack); {}",
-                routine_name(wide as u64), if wide == 0 { "pass fewer parameters (a sequence is two words: its address and length)" } else {
+            format!("{head}: {} takes {words} words, exceeding the {} input words that fit in registers and private frame slots; {}",
+                routine_name(wide as u64), image::MAX_WORDS, if wide == 0 { "pass fewer parameters (a sequence is two words: its address and length)" } else {
                     "a loop takes the function's words and its own, so the function must leave it room: pass fewer parameters (a sequence is two words), or carry less state through the loop" })
         }
         [2, routine, ..] => format!("{head}: the register plan (`Program::plan`, bytes_level_plan.hthr) found no registers for {} (routine {routine}); the planner is untrusted and partial: a plan it cannot find is a gap in it, not in the lowering",

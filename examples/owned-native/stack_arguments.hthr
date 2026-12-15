@@ -1,0 +1,25 @@
+// Caller-provided stack words through the public System V symbol.
+import bitvec;
+import owned;
+
+// Narrow words in a register and in both incoming stack slots. The
+// adapter normalizes private copies and leaves the caller's slots intact.
+owned fn narrow_eight(a: u8, b, c, d, e, f: u64, g: u8, h: u16) → u64 {
+    a.as_u64() + b + c + d + e + f + g.as_u64() - h.as_u64()
+}
+
+// The ninth word has no dedicated input register. A noncommutative
+// expression makes swapping the stack slots observable.
+owned fn wide_nine(a, b, c, d, e, f, g, h, i: u64) → u64 {
+    a + b + c + d + e + f + g - h + i
+}
+
+owned fn wide_nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s: u64) → u64 {
+    a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r - s
+}
+
+// The seventeenth private slot needs a 32-bit displacement for both
+// its source and destination. The stack adjustment also crosses 127.
+owned fn narrow_twenty_three(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v: u64, w: u8) → u64 {
+    a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t + u + v - w.as_u64()
+}
