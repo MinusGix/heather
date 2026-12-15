@@ -56,13 +56,13 @@ theorem guarded_entry_roles(p: Program, entry, n, arity: Nat, shape: GuardedEntr
     }
 }
 
-theorem guarded_words(now: Buffers(), ws: List<u64>): GuardValues(word_roles(ws.len()), now, 0, word_args(ws)) {
+theorem guarded_words(now: Buffers(), ws: List<u64>): GuardValues(word_roles(ws.len()), GuardSpace::whole(now), 0, word_args(ws)) {
     match ws { Nil => trivial, Cons(_, rest) => ⟨trivial, guarded_words(now, rest)⟩ }
 }
 
 theorem guarded_inputs(now: Buffers(), n: Nat): (base: Nat) → (ws: List<u64>) →
     ArgsAgree(n, base, now, borrowed_values(n, base, ws), ws) →
-    GuardValues(guarded_roles(n, base, ws.len()), now, 0, borrowed_values(n, base, ws))
+    GuardValues(guarded_roles(n, base, ws.len()), GuardSpace::whole(now), 0, borrowed_values(n, base, ws))
 {
     match n {
         Zero => λ _ ws _ => guarded_words(now, ws),
@@ -87,25 +87,38 @@ theorem guarded_answer(policy: GuardPolicy(), sound: GuardSound(policy), p: Prog
         None => absurd(rewrite(found, in := roles)),
         Some(r) => {
             let same = Option::some_inj(r.roles(), guarded_roles(n, 0, ws.len()), rewrite(found, in := roles));
-            let call = guarded_calls(policy, sound, p, blocks, now, io, entry + 1, rows);
-            call(entry, Nat::le_refl(entry + 1), r, found, borrowed_values(n, 0, ws), 0,
+            let call = guarded_calls(policy, sound, p, blocks, io, entry + 1, rows);
+            call(entry, Nat::le_refl(entry + 1), r, found, GuardSpace::whole(now), borrowed_values(n, 0, ws), 0,
                 rewrite(same, guarded_inputs(now, n, 0, ws, agree)), now, sizes)
         },
     }
+}
+
+// A read-only call returns with its entire initial heap. The same
+// fixed bound certifies scalar routines by taking zero loans.
+theorem guarded_read_run(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat,
+    now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, Blocks(λ _ => False), entry + 1) = True,
+    shape: GuardedEntry(p, entry, n, ws.len()), agree: ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws)):
+    Complete(p, Blocks(λ _ => False), guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io)
+{
+    let blocks = Blocks(λ _ => False);
+    let done = guarded_answer(policy, sound, p, entry, n, blocks, now, ws, io, rows, shape, agree);
+    let kept = done.proof.proof.right.right(λ _ => refl);
+    let result = trans(done.proof.proof.left, cong_fn(λ (after: Buffers()) => Done(Answer([Word(done.witness)], Heap::of(after), io)), kept));
+    completed_word(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io, done.witness, result)
+}
+
+theorem guarded_word(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry: Nat,
+    ws: List<u64>, io: Io, rows: guarded_program(policy, p, Blocks(λ _ => False), entry + 1) = True,
+    shape: GuardedEntry(p, entry, 0, ws.len())): WordComplete(p, guard_fuel(entry + 1), entry, ws, io) {
+    guarded_read_run(policy, sound, p, entry, 0, [], ws, io, rows, shape, refl)
 }
 
 theorem guarded_read(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat,
     now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, Blocks(λ _ => False), entry + 1) = True,
     shape: GuardedEntry(p, entry, n, ws.len())): ReadComplete(p, entry, n, now, ws, io)
 {
-    let blocks = Blocks(λ _ => False);
-    λ agree => {
-        let done = guarded_answer(policy, sound, p, entry, n, blocks, now, ws, io, rows, shape, agree);
-        let kept = done.proof.proof.right.right(λ _ => refl);
-        let result = trans(done.proof.proof.left, cong_fn(λ (after: Buffers()) => Done(Answer([Word(done.witness)], Heap::of(after), io)), kept));
-        let fuel = guard_fuel(entry + 1);
-        Exists(fuel, completed_word(p, blocks, fuel, entry, borrowed_values(n, 0, ws), Heap::of(now), io, done.witness, result))
-    }
+    λ agree => Exists(guard_fuel(entry + 1), guarded_read_run(policy, sound, p, entry, n, now, ws, io, rows, shape, agree))
 }
 
 theorem guarded_write(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat, marks: List<Bool>,

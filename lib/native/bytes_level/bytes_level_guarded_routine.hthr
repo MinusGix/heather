@@ -28,7 +28,7 @@ fn GuardTable::certifies(self t: GuardTable, loops: GuardLoops()) → Bool {
     match t.routines.nth(t.limit) { None => False, Some(r) => t.routine(loops, r) }
 }
 
-theorem single_guard_word(now: Buffers(), cap: u64, vs: List<Value>): GuardValues([AnyWord], now, cap, vs) →
+theorem single_guard_word(now: GuardSpace, cap: u64, vs: List<Value>): GuardValues([AnyWord], now, cap, vs) →
     Exists<u64>(λ w => vs = [Word(w)]) {
     match vs {
         Nil => λ no => false_elim(no),
@@ -42,10 +42,10 @@ theorem single_guard_word(now: Buffers(), cap: u64, vs: List<Value>): GuardValue
     }
 }
 
-theorem GuardTable::routine_answer(self t: GuardTable, loops: GuardLoops(), calls: Calls(), fuel: Nat, now: Buffers(), io: Io,
-    ready: t.Ready(calls, now, io), turns: GuardLoopsRun(loops, t.blocks, calls, fuel, now, io), r: Routine, ok: t.routine(loops, r) = True,
-    args: List<Value>, cap: u64, good: GuardValues(r.roles(), now, cap, args), before: Buffers(), sizes: GuardHeap(t.blocks, now, before)):
-    GuardAnswer(t.blocks, now, io, r.call(t.blocks, calls, fuel, args, Heap::of(before), io)) {
+theorem GuardTable::routine_answer(self t: GuardTable, loops: GuardLoops(), calls: Calls(), fuel: Nat, now: GuardSpace, io: Io,
+    ready: t.Ready(calls, io), turns: GuardLoopsRun(loops, t.blocks, calls, fuel, now, io), r: Routine, ok: t.routine(loops, r) = True,
+    args: List<Value>, cap: u64, good: GuardValues(r.roles(), now, cap, args), before: Buffers(), sizes: GuardHeap(t.blocks, now.file, before)):
+    GuardAnswer(t.blocks, now.file, io, r.call(t.blocks, calls, fuel, args, Heap::of(before), io)) {
     let inputs = GuardEnv::empty().binds(r.parameters, r.roles());
     let body = t.checked(loops, inputs.post, r.body);
     let a = Bool::and_true_parts(inputs.ok, body.ok && body.post.reads(r.results, [AnyWord]), ok);

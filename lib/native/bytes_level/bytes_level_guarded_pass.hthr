@@ -26,13 +26,13 @@ fn stable_roles(rs: List<GuardRole>) → Bool {
     match rs { Nil => True, Cons(r, rest) => stable_role(r) && stable_roles(rest) }
 }
 
-theorem stable_accepts(r: GuardRole, now: Buffers(), a, b: u64, x: Value):
+theorem stable_accepts(r: GuardRole, now: GuardSpace, a, b: u64, x: Value):
     stable_role(r) = True → r.Accepts(now, a, x) → r.Accepts(now, b, x)
 {
     match r { CountWord => λ no _ => absurd(no), _ => λ _ h => h }
 }
 
-theorem stable_values(rs: List<GuardRole>, now: Buffers(), a, b: u64):
+theorem stable_values(rs: List<GuardRole>, now: GuardSpace, a, b: u64):
     (vs: List<Value>) → stable_roles(rs) = True → GuardValues(rs, now, a, vs) → GuardValues(rs, now, b, vs)
 {
     match rs {
@@ -47,7 +47,7 @@ theorem stable_values(rs: List<GuardRole>, now: Buffers(), a, b: u64):
     }
 }
 
-theorem last_role(rs: List<GuardRole>, now: Buffers(), cap: u64, role: GuardRole, word: u64, ok: role.Accepts(now, cap, Word(word))):
+theorem last_role(rs: List<GuardRole>, now: GuardSpace, cap: u64, role: GuardRole, word: u64, ok: role.Accepts(now, cap, Word(word))):
     (vs: List<Value>) → GuardValues(rs, now, cap, vs) → GuardValues(rs ++ [role], now, cap, with_counter(vs, word))
 {
     match rs {
@@ -59,14 +59,14 @@ theorem last_role(rs: List<GuardRole>, now: Buffers(), cap: u64, role: GuardRole
     }
 }
 
-record SplitState(rs: List<GuardRole>, now: Buffers(), cap: u64, full: List<Value>) {
+record SplitState(rs: List<GuardRole>, now: GuardSpace, cap: u64, full: List<Value>) {
     fields: List<Value>,
     counter: u64,
     good: GuardValues(rs, now, cap, fields),
     same: full = with_counter(fields, counter),
 }
 
-theorem split_values(rs: List<GuardRole>, now: Buffers(), cap: u64):
+theorem split_values(rs: List<GuardRole>, now: GuardSpace, cap: u64):
     (vs: List<Value>) → GuardValues(rs ++ [AnyWord], now, cap, vs) → SplitState(rs, now, cap, vs)
 {
     match rs {
@@ -90,7 +90,7 @@ theorem split_values(rs: List<GuardRole>, now: Buffers(), cap: u64):
     }
 }
 
-theorem cap_at(now: Buffers(), cap: u64, id: Nat, l: Locals, h: CountWord.At(id, now, cap, l)):
+theorem cap_at(now: GuardSpace, cap: u64, id: Nat, l: Locals, h: CountWord.At(id, now, cap, l)):
     l.word(id) = cap
 {
     let ok: CountWord.Accepts(now, cap, Word(l.word(id))) =
@@ -98,14 +98,14 @@ theorem cap_at(now: Buffers(), cap: u64, id: Nat, l: Locals, h: CountWord.At(id,
     ok
 }
 
-record GuardedFields(blocks: Blocks, rs: List<GuardRole>, now: Buffers(), vs: List<Value>, heap: Heap) {
+record GuardedFields(blocks: Blocks, rs: List<GuardRole>, now: GuardSpace, vs: List<Value>, heap: Heap) {
     buffers: Buffers(),
     same: heap = Heap::of(buffers),
-    held: GuardHeap(blocks, now, buffers),
+    held: GuardHeap(blocks, now.file, buffers),
     good: GuardValues(rs, now, 0, vs),
 }
 
-fn pass_fields(blocks: Blocks, rs: List<GuardRole>, now: Buffers()) → PassInvariant() {
+fn pass_fields(blocks: Blocks, rs: List<GuardRole>, now: GuardSpace) → PassInvariant() {
     λ vs h => GuardedFields(blocks, rs, now, vs, h)
 }
 
@@ -119,9 +119,9 @@ fn CountedPass::accepts(self p: CountedPass, check: GuardBody(), rs: List<GuardR
     (start.ok && ran.ok) && ((stable_roles(rs) && p.clear()) && (CountWord.matches(ran.post.role(p.count)) && ran.post.reads(p.next, rs)))
 }
 
-theorem CountedPass::guard_pass(self p: CountedPass, check: GuardBody(), blocks: Blocks, calls: Calls(), now: Buffers(), io: Io,
+theorem CountedPass::guard_pass(self p: CountedPass, check: GuardBody(), blocks: Blocks, calls: Calls(), now: GuardSpace, io: Io,
     body: GuardBodyRuns(check, blocks, calls, now, io), rs: List<GuardRole>, accepts: p.accepts(check, rs) = True,
-    fuel: Nat, vs: List<Value>, cap: u64, before: Buffers(), before_ok: GuardHeap(blocks, now, before), good: GuardValues(rs, now, 0, vs)):
+    fuel: Nat, vs: List<Value>, cap: u64, before: Buffers(), before_ok: GuardHeap(blocks, now.file, before), good: GuardValues(rs, now, 0, vs)):
     PassDone(p, blocks, calls, io, pass_fields(blocks, rs, now), fuel, vs, cap, Heap::of(before))
 {
     let parts = Bool::and_true_split(accepts);
@@ -141,7 +141,7 @@ theorem CountedPass::guard_pass(self p: CountedPass, check: GuardBody(), blocks:
     PassDone(bind.m, done.m, Heap::of(done.after), out.values, bind.bound, done.done, GuardedFields(done.after, refl, done.heap, kept), ready)
 }
 
-theorem CountedPass::guard_total(self p: CountedPass, check: GuardBody(), blocks: Blocks, calls: Calls(), now: Buffers(), io: Io,
+theorem CountedPass::guard_total(self p: CountedPass, check: GuardBody(), blocks: Blocks, calls: Calls(), now: GuardSpace, io: Io,
     body: GuardBodyRuns(check, blocks, calls, now, io), rs: List<GuardRole>, accepts: p.accepts(check, rs) = True):
     p.Total(blocks, calls, io, pass_fields(blocks, rs, now))
 {

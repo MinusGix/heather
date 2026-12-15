@@ -6,6 +6,7 @@ import bytes_level;
 import bytes_level_guarded_program;
 import bytes_level_guarded_counted;
 import bytes_level_unlent;
+import bytes_level_word_complete;
 import bytes_memory;
 import function_ir_lower_calls;
 import bytes_level_from_function_ir;
@@ -15,8 +16,10 @@ import bytes_level_plan;
 import bytes_level_routines;
 import function_ir;
 import function_ir_initialized;
+import function_ir_writes;
 import x86_64_asm;
 import bool;
+import nat;
 import list;
 import option;
 
@@ -34,9 +37,8 @@ fn shared_candidate(f: Function, earlier: List<Function>, counts: List<Nat>) →
     }
 }
 
-// A span entry has either its own completion proof (e.g. a borrowed
-// subview) or a closed validation of the translated calls and loops.
-// The checked certificate reconstructs each row and the entry shape.
+// The certificate reconstructs each row and the entry shape, including
+// borrowed subviews and calls from a counted loop.
 fn guarded_candidate(fs: List<Function>, entry: Nat, blocks: Blocks, labels, optimized: Bool) → Bool {
     match translate_program(fs) {
         None => False,
@@ -44,5 +46,20 @@ fn guarded_candidate(fs: List<Function>, entry: Nat, blocks: Blocks, labels, opt
             (!labels || unlent_dag(p, program_counts(fs))) &&
             (!optimized || program_initialized(fs)) &&
             program_fits(fs, program_counts(fs)),
+    }
+}
+
+// A quiet program with a word entry can use the same counted loops.
+// All routine results, including the entry, must pass the single-word
+// check in guarded_program.
+fn guarded_word_candidate(fs: List<Function>, entry, arity: Nat) → Bool {
+    match translate_program(fs) {
+        None => False,
+        Some(p) => match p.routines.nth(entry) {
+            None => False,
+            Some(r) => arity.same(r.parameters.len()) && dag_types(r.parameters) &&
+                program_quiet(fs) && guarded_program(counted_policy(), p, Blocks(λ _ => False), entry + 1) &&
+                program_fits(fs, program_counts(fs)),
+        },
     }
 }

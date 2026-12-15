@@ -1,0 +1,97 @@
+// Recognize the actual offset/length instructions and the call they
+// feed, keeping the ordinary sequence check as the fallback. A callee
+// reads its view parameters through fresh pins. Its result is bound
+// back in the caller's original environment.
+import bytes_level;
+import bytes_level_guarded;
+import bytes_level_guarded_step;
+import bytes_level_guarded_windows;
+import bytes_level_guarded_contract;
+import bytes_level_guarded_calls;
+import function_ir;
+import linux_world;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+record GuardLend { views: List<GuardWindow>, f: Nat, args: List<Typed>, results: List<Typed> }
+
+fn GuardLend::body(self v: GuardLend) → Body {
+    Seq(Leaf(window_ops(v.views)), Body::Call(v.f, v.args, v.results))
+}
+
+fn GuardTable::lend(self t: GuardTable, s: GuardEnv, v: GuardLend) → CheckedGuards {
+    let ready = s.windows(GuardEnv::empty(), 0, v.views);
+    ready.then(t.call(s, ready.post, v.f, v.args, v.results))
+}
+
+theorem GuardTable::lend_done(self t: GuardTable, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io, ready: t.Ready(calls, io),
+    s: GuardEnv, v: GuardLend, cap: u64, l: Locals, before: Buffers(), h: s.Holds(now, cap, l),
+    sizes: GuardHeap(t.blocks, now.file, before), ok: t.lend(s, v).ok = True):
+    GuardDone(s, t.lend(s, v).post, t.blocks, calls, fuel, v.body(), now, cap, l, before, io) {
+    let empty = GuardEnv::empty();
+    let start = s.windows(empty, 0, v.views);
+    let parts = Bool::and_true_parts(start.ok, t.call(s, start.post, v.f, v.args, v.results).ok, ok);
+    let given = s.windows_ready(empty, 0, v.views, now, cap, l, t.blocks, io, before, now, refl, h, λ final _ =>
+        ⟨λ id => any_word_at(id, final, cap, l), trivial⟩, parts.left);
+    let call = t.call_done(calls, fuel, now, io, ready, s, start.post, v.f, v.args, v.results, cap, given.m, before,
+        given.outer, sizes, given.space, given.same, given.ready, parts.right);
+    let step = λ (o: Option<Config>) => Ran::of(o, io).then(λ c => Body::Call(v.f, v.args, v.results).run(t.blocks, calls, fuel, c));
+    GuardDone(call.m, call.after, trans(cong_fn(step, given.bound), call.done), call.holds, call.kept, call.heap)
+}
+
+fn lend_at(a, b: Body) → Option<GuardLend> {
+    match b {
+        Body::Call(f, args, results) => match a {
+            Leaf(ins) => as_windows(ins).map(λ vs => GuardLend(vs, f, args, results)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+theorem lend_at_eq(a, b: Body, v: GuardLend): lend_at(a, b) = Some(v) → Seq(a, b) = v.body() {
+    match b {
+        Body::Call(f, args, results) => match a {
+            Leaf(ins) => λ found => {
+                let parts = Option::and_then_some(as_windows(ins), λ (vs: List<GuardWindow>) => Some(GuardLend(vs, f, args, results)), v, found);
+                let decoded = windows_decoded(ins, parts.witness, parts.proof.left);
+                let same = Option::some_inj(GuardLend(parts.witness, f, args, results), v, parts.proof.right);
+                trans(cong_fn(λ (is: List<Instr>) => Seq(Leaf(is), Body::Call(f, args, results)), decoded), cong_fn(λ (w: GuardLend) => w.body(), same))
+            },
+            _ => λ no => absurd(no),
+        },
+        _ => λ no => absurd(no),
+    }
+}
+
+fn GuardTable::prefer(self t: GuardTable, s: GuardEnv, candidate: Option<GuardLend>, ordinary: CheckedGuards) → CheckedGuards {
+    match candidate {
+        None => ordinary,
+        Some(v) => match t.lend(s, v).ok { True => t.lend(s, v), False => ordinary },
+    }
+}
+
+theorem GuardTable::prefer_done(self t: GuardTable, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io, ready: t.Ready(calls, io),
+    s: GuardEnv, a, b: Body, cap: u64, l: Locals, before: Buffers(), h: s.Holds(now, cap, l),
+    sizes: GuardHeap(t.blocks, now.file, before), ordinary: CheckedGuards,
+    normal: ordinary.ok = True → GuardDone(s, ordinary.post, t.blocks, calls, fuel, Seq(a, b), now, cap, l, before, io)):
+    t.prefer(s, lend_at(a, b), ordinary).ok = True →
+    GuardDone(s, t.prefer(s, lend_at(a, b), ordinary).post, t.blocks, calls, fuel, Seq(a, b), now, cap, l, before, io) {
+    match found: lend_at(a, b) as λ o => t.prefer(s, o, ordinary).ok = True →
+        GuardDone(s, t.prefer(s, o, ordinary).post, t.blocks, calls, fuel, Seq(a, b), now, cap, l, before, io) {
+        None => normal,
+        Some(v) => match checked: t.lend(s, v).ok as λ yes =>
+            (match yes { True => t.lend(s, v), False => ordinary }).ok = True →
+            GuardDone(s, (match yes { True => t.lend(s, v), False => ordinary }).post, t.blocks, calls, fuel, Seq(a, b), now, cap, l, before, io) {
+            False => normal,
+            True => λ _ => j(sym(lend_at_eq(a, b, v, found)), λ body _ =>
+                GuardDone(s, t.lend(s, v).post, t.blocks, calls, fuel, body, now, cap, l, before, io),
+                t.lend_done(calls, fuel, now, io, ready, s, v, cap, l, before, h, sizes, checked)),
+        },
+    }
+}

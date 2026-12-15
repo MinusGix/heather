@@ -1,5 +1,5 @@
 // The call graph is checked in routine order. A checked call consumes
-// whole borrowed blocks in the same order and may pass scalar words.
+// borrowed views in block order and may pass scalar words.
 // It returns one word, preserves all block sizes and leaves IO alone.
 import bytes_level;
 import bytes_level_guarded;
@@ -40,37 +40,39 @@ fn GuardAnswer(blocks: Blocks, now: Buffers(), io: Io, answer: Ran<Answer>) → 
     Exists<u64>(λ w => Exists<Buffers()>(λ after => answer = Done(Answer([Word(w)], Heap::of(after), io)) ∧ GuardHeap(blocks, now, after)))
 }
 
-fn GuardTable::Ready(self t: GuardTable, calls: Calls(), now: Buffers(), io: Io) → Type {
+fn GuardTable::Ready(self t: GuardTable, calls: Calls(), io: Io) → Type {
     (f: Nat) → f < t.limit → (r: Routine) → t.routines.nth(f) = Some(r) →
-    (args: List<Value>) → (cap: u64) → GuardValues(r.roles(), now, cap, args) →
-    (before: Buffers()) → GuardHeap(t.blocks, now, before) → GuardAnswer(t.blocks, now, io, calls(f, args, Heap::of(before), io))
+    (now: GuardSpace) → (args: List<Value>) → (cap: u64) → GuardValues(r.roles(), now, cap, args) →
+    (before: Buffers()) → GuardHeap(t.blocks, now.file, before) → GuardAnswer(t.blocks, now.file, io, calls(f, args, Heap::of(before), io))
 }
 
-fn GuardTable::call_to(self t: GuardTable, s: GuardEnv, f: Nat, args, results: List<Typed>, target: Option<Routine>) → CheckedGuards {
+fn GuardTable::call_to(self t: GuardTable, s, reader: GuardEnv, f: Nat, args, results: List<Typed>, target: Option<Routine>) → CheckedGuards {
     match target {
         None => s.reject(),
-        Some(r) => CheckedGuards((f + 1).leb(t.limit) && s.reads(args, r.roles()), s).then(s.binds(results, [AnyWord])),
+        Some(r) => CheckedGuards((f + 1).leb(t.limit) && reader.reads(args, r.roles()), s).then(s.binds(results, [AnyWord])),
     }
 }
 
-fn GuardTable::call(self t: GuardTable, s: GuardEnv, f: Nat, args, results: List<Typed>) → CheckedGuards {
-    t.call_to(s, f, args, results, t.routines.nth(f))
+fn GuardTable::call(self t: GuardTable, s, reader: GuardEnv, f: Nat, args, results: List<Typed>) → CheckedGuards {
+    t.call_to(s, reader, f, args, results, t.routines.nth(f))
 }
 
-theorem GuardTable::call_done(self t: GuardTable, calls: Calls(), fuel: Nat, now: Buffers(), io: Io, ready: t.Ready(calls, now, io),
-    s: GuardEnv, f: Nat, args, results: List<Typed>, cap: u64, l: Locals, before: Buffers(), h: s.Holds(now, cap, l),
-    sizes: GuardHeap(t.blocks, now, before)):
-    t.call(s, f, args, results).ok = True →
-    GuardDone(s, t.call(s, f, args, results).post, t.blocks, calls, fuel, Body::Call(f, args, results), now, cap, l, before, io) {
-    match found: t.routines.nth(f) as λ o => t.call_to(s, f, args, results, o).ok = True →
-        GuardDone(s, t.call_to(s, f, args, results, o).post, t.blocks, calls, fuel, Body::Call(f, args, results), now, cap, l, before, io) {
+theorem GuardTable::call_done(self t: GuardTable, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io, ready: t.Ready(calls, io),
+    s, reader: GuardEnv, f: Nat, args, results: List<Typed>, cap: u64, l: Locals, before: Buffers(), h: s.Holds(now, cap, l),
+    sizes: GuardHeap(t.blocks, now.file, before), space: GuardSpace, same: space.file = now.file,
+    held: reader.Holds(space, cap, l)):
+    t.call(s, reader, f, args, results).ok = True →
+    GuardDone(s, t.call(s, reader, f, args, results).post, t.blocks, calls, fuel, Body::Call(f, args, results), now, cap, l, before, io) {
+    match found: t.routines.nth(f) as λ o => t.call_to(s, reader, f, args, results, o).ok = True →
+        GuardDone(s, t.call_to(s, reader, f, args, results, o).post, t.blocks, calls, fuel, Body::Call(f, args, results), now, cap, l, before, io) {
         None => λ no => absurd(no),
         Some(r) => λ ok => {
-            let first = Bool::and_true_parts((f + 1).leb(t.limit) && s.reads(args, r.roles()), s.binds(results, [AnyWord]).ok, ok);
-            let parts = Bool::and_true_parts((f + 1).leb(t.limit), s.reads(args, r.roles()), first.left);
+            let first = Bool::and_true_parts((f + 1).leb(t.limit) && reader.reads(args, r.roles()), s.binds(results, [AnyWord]).ok, ok);
+            let parts = Bool::and_true_parts((f + 1).leb(t.limit), reader.reads(args, r.roles()), first.left);
             let below = (f + 1).leb_sound(t.limit, Bool::is_true_of_eq(parts.left));
-            let values = s.read_good(args, r.roles(), now, cap, l, h, parts.right);
-            let run = ready(f, below, r, found, values.values, cap, values.good, before, sizes);
+            let values = reader.read_good(args, r.roles(), space, cap, l, held, parts.right);
+            let called = ready(f, below, r, found, space, values.values, cap, values.good, before, rewrite(same, sizes));
+            let run = j(same, λ file _ => GuardAnswer(t.blocks, file, io, calls(f, values.values, Heap::of(before), io)), called);
             let w = run.witness;
             let after = run.proof.witness;
             let bound = s.bind_good(results, [AnyWord], now, cap, l, [Word(w)], h, first.right, ⟨trivial, trivial⟩);

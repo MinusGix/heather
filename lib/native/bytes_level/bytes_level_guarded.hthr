@@ -16,6 +16,21 @@ import logic;
 import nat;
 import option;
 
+// A routine can borrow whole blocks or windows within the same
+// numbered blocks. The physical file and its write permissions do
+// not change when entering a subview.
+record GuardSpace {
+    file: Buffers(),
+    offset: Nat → Nat,
+    width: Nat → Nat,
+    fits: (b: Nat) → offset(b) + width(b) <= Heap::of(file).bytes(b).len(),
+}
+
+fn GuardSpace::whole(file: Buffers()) → GuardSpace {
+    let width = λ (b: Nat) => Heap::of(file).bytes(b).len();
+    GuardSpace(file, λ _ => 0, width, λ b => j(sym(width(b).add_left_zero()), λ k _ => k <= width(b), width(b).le_refl()))
+}
+
 // CountWord remembers the synthetic pass counter while checking its body.
 inductive GuardRole { AnyWord, CountWord, LoanBase(b: Nat), LoanLength(b: Nat), ByteAddress(b: Nat) }
 
@@ -25,21 +40,21 @@ fn GuardRole::kind(self r: GuardRole) → ValueKind {
 
 fn GuardRole::free(self r: GuardRole) → Bool { match r { AnyWord => True, _ => False } }
 
-fn GuardRole::Accepts(self r: GuardRole, now: Buffers(), cap: u64, x: Value) → Type {
+fn GuardRole::Accepts(self r: GuardRole, now: GuardSpace, cap: u64, x: Value) → Type {
     match r {
         AnyWord => match x { Word(_) => True, Ref(_) => False },
         CountWord => match x { Word(w) => w = cap, Ref(_) => False },
-        LoanBase(b) => match x { Word(_) => False, Ref(a) => a = Loc(b, 0) },
-        LoanLength(b) => match x { Word(w) => w.toNat() = Heap::of(now).bytes(b).len(), Ref(_) => False },
-        ByteAddress(b) => match x { Word(_) => False, Ref(a) => a.block = b ∧ a.offset < Heap::of(now).bytes(b).len() },
+        LoanBase(b) => match x { Word(_) => False, Ref(a) => a = Loc(b, now.offset(b)) },
+        LoanLength(b) => match x { Word(w) => w.toNat() = now.width(b), Ref(_) => False },
+        ByteAddress(b) => match x { Word(_) => False, Ref(a) => a.block = b ∧ a.offset < Heap::of(now.file).bytes(b).len() },
     }
 }
 
-fn GuardRole::At(self r: GuardRole, id: Nat, now: Buffers(), cap: u64, l: Locals) → Type {
+fn GuardRole::At(self r: GuardRole, id: Nat, now: GuardSpace, cap: u64, l: Locals) → Type {
     Exists<Value>(λ x => l.read(Typed(id, r.kind())) = Some(x) ∧ r.Accepts(now, cap, x))
 }
 
-theorem any_word_at(id: Nat, now: Buffers(), cap: u64, l: Locals): AnyWord.At(id, now, cap, l) {
+theorem any_word_at(id: Nat, now: GuardSpace, cap: u64, l: Locals): AnyWord.At(id, now, cap, l) {
     Exists(Word(l.word(id)), ⟨refl, trivial⟩)
 }
 
@@ -59,12 +74,12 @@ fn GuardEnv::pin(self s: GuardEnv, id: Nat, r: GuardRole) → GuardEnv { GuardEn
 
 fn GuardEnv::fresh(self s: GuardEnv, id: Nat) → Bool { s.role(id).free() && known_absent(s.known, id) }
 
-fn GuardEnv::Holds(self s: GuardEnv, now: Buffers(), cap: u64, l: Locals) → Type {
+fn GuardEnv::Holds(self s: GuardEnv, now: GuardSpace, cap: u64, l: Locals) → Type {
     ((id: Nat) → s.role(id).At(id, now, cap, l)) ∧ KnownHold(l.words, s.known)
 }
 
 fn GuardEnv::Keeps(self s: GuardEnv, t: GuardEnv) → Type {
-    (now: Buffers()) → (cap: u64) → (l: Locals) → s.Holds(now, cap, l) → t.Holds(now, cap, l)
+    (now: GuardSpace) → (cap: u64) → (l: Locals) → s.Holds(now, cap, l) → t.Holds(now, cap, l)
 }
 
 theorem GuardEnv::keeps_refl(self s: GuardEnv): s.Keeps(s) { λ _ _ _ h => h }
@@ -73,11 +88,11 @@ theorem GuardEnv::keeps_trans(self s: GuardEnv, t, u: GuardEnv, a: s.Keeps(t), b
     λ now cap l h => b(now, cap, l, a(now, cap, l, h))
 }
 
-theorem GuardEnv::holds_empty(now: Buffers(), cap: u64): GuardEnv::empty().Holds(now, cap, Locals::empty()) {
+theorem GuardEnv::holds_empty(now: GuardSpace, cap: u64): GuardEnv::empty().Holds(now, cap, Locals::empty()) {
     ⟨λ id => any_word_at(id, now, cap, Locals::empty()), trivial⟩
 }
 
-theorem GuardRole::free_at(self r: GuardRole, id: Nat, now: Buffers(), cap: u64, l: Locals): r.free() = True → r.At(id, now, cap, l) {
+theorem GuardRole::free_at(self r: GuardRole, id: Nat, now: GuardSpace, cap: u64, l: Locals): r.free() = True → r.At(id, now, cap, l) {
     match r { AnyWord => λ _ => any_word_at(id, now, cap, l), _ => λ no => absurd(no) }
 }
 
@@ -89,7 +104,7 @@ theorem GuardEnv::pin_keeps(self s: GuardEnv, id: Nat, r: GuardRole, fresh: s.ro
     }, h.right⟩
 }
 
-theorem GuardEnv::pin_holds(self s: GuardEnv, id: Nat, r: GuardRole, now: Buffers(), cap: u64, l: Locals,
+theorem GuardEnv::pin_holds(self s: GuardEnv, id: Nat, r: GuardRole, now: GuardSpace, cap: u64, l: Locals,
     holds: s.Holds(now, cap, l), added: r.At(id, now, cap, l)): s.pin(id, r).Holds(now, cap, l) {
     ⟨λ y => match e: y.same(id) {
         True => j(sym(cong_fn(λ (b: Bool) => match b { True => r, False => s.role(y) }, e)),
@@ -99,7 +114,7 @@ theorem GuardEnv::pin_holds(self s: GuardEnv, id: Nat, r: GuardRole, now: Buffer
     }, holds.right⟩
 }
 
-theorem GuardEnv::replace(self s: GuardEnv, id: Nat, now: Buffers(), cap: u64, l, m: Locals, holds: s.Holds(now, cap, l),
+theorem GuardEnv::replace(self s: GuardEnv, id: Nat, now: GuardSpace, cap: u64, l, m: Locals, holds: s.Holds(now, cap, l),
     free: s.role(id).free() = True,
     other: (y: Nat) → (kind: ValueKind) → y.same(id) = False → m.read(Typed(y, kind)) = l.read(Typed(y, kind))):
     (y: Nat) → s.role(y).At(y, now, cap, m) {
@@ -112,7 +127,7 @@ theorem GuardEnv::replace(self s: GuardEnv, id: Nat, now: Buffers(), cap: u64, l
     }
 }
 
-theorem GuardEnv::set_ref(self s: GuardEnv, id: Nat, a: Loc, now: Buffers(), cap: u64, l: Locals, holds: s.Holds(now, cap, l),
+theorem GuardEnv::set_ref(self s: GuardEnv, id: Nat, a: Loc, now: GuardSpace, cap: u64, l: Locals, holds: s.Holds(now, cap, l),
     free: s.role(id).free() = True): s.Holds(now, cap, l.set_ref(id, a)) {
     ⟨s.replace(id, now, cap, l, l.set_ref(id, a), holds, free, λ y k => match k {
         WordKind => λ _ => refl,
@@ -120,7 +135,7 @@ theorem GuardEnv::set_ref(self s: GuardEnv, id: Nat, a: Loc, now: Buffers(), cap
     }), holds.right⟩
 }
 
-theorem GuardEnv::set_word(self s: GuardEnv, id: Nat, x: (w: Nat) → BitVec(w), now: Buffers(), cap: u64, l: Locals,
+theorem GuardEnv::set_word(self s: GuardEnv, id: Nat, x: (w: Nat) → BitVec(w), now: GuardSpace, cap: u64, l: Locals,
     holds: s.Holds(now, cap, l), fresh: s.fresh(id) = True): s.Holds(now, cap, l.set_word(id, x)) {
     let parts = Bool::and_true_parts(s.role(id).free(), known_absent(s.known, id), fresh);
     ⟨s.replace(id, now, cap, l, l.set_word(id, x), holds, parts.left, λ y k => match k {

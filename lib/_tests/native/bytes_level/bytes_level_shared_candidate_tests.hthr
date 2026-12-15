@@ -1,5 +1,15 @@
 // A speculative true guard can still be read as a bit, but overwriting
 // the comparison destroys the branch fact used in translating a load.
+import bytes_level::{Program};
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_export;
+import bytes_level_guarded_complete;
+import bytes_level_guarded_counted;
+import bytes_level_guarded_program;
+import bytes_level_word_complete;
+import linux_world;
+import option;
+import bitvec;
 import bytes_level_shared_candidate;
 import bytes_memory;
 import function_ir;
@@ -23,3 +33,32 @@ theorem live_entry():
     guarded_candidate([guarded([Resize(1, 64, 3, 2)])], 0, Blocks(λ _ => False), False, True) = True { refl }
 
 theorem stale_entry(): guarded_candidate([overwritten()], 0, Blocks(λ _ => False), False, True) = False { refl }
+
+// A bound of zero skips all passes. Positive bounds sum the remaining
+// count. The caller needs no hypothesis on which case applies.
+fn sum_pass(rest: List<Nat>) → List<Function> {
+    let loop_body = Dataflow(Region(Ports([]), [Add(64, 4, 2, 3), Const(1, 5, 0)], Ports([])));
+    let sum = function_ir::Loop([1], 0, [2], 3, loop_body, 5, [4], [6], 7);
+    [Function([0, 1], sum, 6, also := rest)]
+}
+
+fn translated_sum() → Program { translate_program(sum_pass([])).unwrap_or(Program([])) }
+
+theorem has_loop(): word_dag_candidate(sum_pass([])) = False { refl }
+theorem counted_entry(): guarded_word_candidate(sum_pass([]), 0, 2) = True { refl }
+theorem missing_entry(): guarded_word_candidate(sum_pass([]), 1, 2) = False { refl }
+theorem short_entry(): guarded_word_candidate(sum_pass([]), 0, 1) = False { refl }
+theorem multiple_results(): guarded_word_candidate(sum_pass([7]), 0, 2) = False { refl }
+theorem not_scalar(): guarded_word_candidate([Function([0, 1], Dataflow(Region(Ports([]), [], Ports([]))), 1, lent := 1)], 0, 2) = False { refl }
+
+theorem sum_completes(n, acc: u64, io: Io): WordComplete(translated_sum(), guard_fuel(1), 0, [n, acc], io) {
+    guarded_word(counted_policy(), counted_policy_sound(), translated_sum(), 0, [n, acc], io, refl, refl)
+}
+
+// The driver normally supplies a literal list of symbolic words. A
+// caller with a symbolic list needs only to establish its length.
+theorem list_completes(ws: List<u64>, arity: ws.len() = 2, io: Io):
+    WordComplete(translated_sum(), guard_fuel(1), 0, ws, io) {
+    let shape: GuardedEntry(translated_sum(), 0, 0, 2) = refl;
+    guarded_word(counted_policy(), counted_policy_sound(), translated_sum(), 0, ws, io, refl, rewrite(arity, shape))
+}

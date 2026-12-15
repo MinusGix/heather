@@ -1,0 +1,272 @@
+// A Lend prepares each borrowed base and length with Offset and
+// subtraction. Check the two endpoint tests before installing a window.
+// The destination block is the next block of the callee, so the same
+// permissions still apply, including across nested subviews.
+import bytes_level;
+import bytes_level_guarded;
+import bytes_level_guarded_step;
+import bytes_level_writer;
+import bytes_level_from_function_ir_complete;
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+record GuardWindow { home: Nat, lo: Nat, hi: Nat, ptr: Nat, len: Nat }
+
+fn GuardWindow::prepare(self v: GuardWindow, rest: List<Instr>) → List<Instr> {
+    Cons(Offset(v.ptr, v.home, v.lo), Cons(Compute(Sub(64, v.len, v.hi, v.lo)), rest))
+}
+
+fn GuardWindow::pin(self v: GuardWindow, s: GuardEnv, b: Nat) → GuardEnv {
+    s.pin(v.ptr, LoanBase(b)).pin(v.len, LoanLength(b))
+}
+
+fn GuardWindow::fits(self v: GuardWindow, s: GuardEnv, b: Nat) → Bool {
+    let length = length_id(s.pins, b);
+    (match s.role(v.home) { LoanBase(k) => k.same(b), _ => False }) && (s.role(length).is_length(b) &&
+        (known_at_most(s.known, s.known, v.lo, v.hi) && known_at_most(s.known, s.known, v.hi, length)))
+}
+
+fn GuardWindow::ready(self v: GuardWindow, s, inner: GuardEnv, b: Nat) → Bool {
+    v.fits(s, b) && ((s.role(v.ptr).free() && s.fresh(v.len)) &&
+        (inner.role(v.ptr).free() && inner.pin(v.ptr, LoanBase(b)).fresh(v.len)))
+}
+
+theorem window_base(r: GuardRole, b: Nat): (match r { LoanBase(k) => k.same(b), _ => False }) = True → r = LoanBase(b) {
+    match r {
+        LoanBase(k) => λ e => cong_fn(λ (i: Nat) => LoanBase(i), k.same_sound(b, e)),
+        _ => λ bad => absurd(bad),
+    }
+}
+
+fn GuardWindow::start(self v: GuardWindow, space: GuardSpace, b: Nat, l: Locals) → Nat { space.offset(b) + l.word(v.lo).toNat() }
+
+fn GuardWindow::size(self v: GuardWindow, l: Locals) → u64 { l.word(v.hi).sub(l.word(v.lo)) }
+
+theorem GuardWindow::bounds(self v: GuardWindow, s: GuardEnv, b: Nat, now: GuardSpace, cap: u64, l: Locals,
+    h: s.Holds(now, cap, l), ok: v.fits(s, b) = True):
+    l.refs(v.home) = Some(Loc(b, now.offset(b))) ∧ v.start(now, b, l) + v.size(l).toNat() <= Heap::of(now.file).bytes(b).len() {
+    let length = length_id(s.pins, b);
+    let a = Bool::and_true_split(ok);
+    let c = Bool::and_true_split(a.right);
+    let d = Bool::and_true_split(c.right);
+    let base = window_base(s.role(v.home), b, a.left);
+    let src = base_at(v.home, b, now, cap, l, j(base, λ r _ => r.At(v.home, now, cap, l), h.left(v.home)));
+    let eq = s.role(length).is_length_sound(b, c.left);
+    let size = length_at(length, b, now, cap, l, j(eq, λ r _ => r.At(length, now, cap, l), h.left(length)));
+    let sorted: (l.word(v.lo).toNat() <= l.word(v.hi).toNat()) =
+        known_at_most_sound(l.words, s.known, v.lo, v.hi, h.right, s.known, Bool::is_true_of_eq(d.left), h.right);
+    let bounded: (l.word(v.hi).toNat() <= l.word(length).toNat()) =
+        known_at_most_sound(l.words, s.known, v.hi, length, h.right, s.known, Bool::is_true_of_eq(d.right), h.right);
+    let width = toNat_sub(64, l.word(v.hi), l.word(v.lo), sorted);
+    let room = now.fits(b);
+    let fits: (now.offset(b) + l.word(v.lo).toNat() + l.word(v.hi).sub(l.word(v.lo)).toNat() <= Heap::of(now.file).bytes(b).len()) =
+        omega(width, room, size, sorted, bounded);
+    ⟨src, fits⟩
+}
+
+fn alter(a: Nat → Nat, b, value: Nat) → Nat → Nat {
+    λ i => match i.same(b) { True => value, False => a(i) }
+}
+
+theorem alter_self(a: Nat → Nat, b, value: Nat): alter(a, b, value, b) = value {
+    cong_fn(λ (same: Bool) => match same { True => value, False => a(b) }, b.same_self())
+}
+
+theorem alter_before(a: Nat → Nat, b, value, i: Nat, less: i < b): alter(a, b, value, i) = a(i) {
+    match e: i.same(b) as λ bit => (match bit { True => value, False => a(i) }) = a(i) {
+        True => { let same = i.same_sound(b, e); false_elim(i.lt_irrefl(j(sym(same), λ y _ => i < y, less))) },
+        False => refl,
+    }
+}
+
+fn GuardSpace::install(self old: GuardSpace, b, off, n: Nat, inside: off + n <= Heap::of(old.file).bytes(b).len()) → GuardSpace {
+    let fits: ((i: Nat) → alter(old.offset, b, off, i) + alter(old.width, b, n, i) <= Heap::of(old.file).bytes(i).len()) =
+        λ i => match e: i.same(b) as λ bit =>
+            (match bit { True => off, False => old.offset(i) }) + (match bit { True => n, False => old.width(i) }) <= Heap::of(old.file).bytes(i).len() {
+                True => j(sym(i.same_sound(b, e)), λ k _ => off + n <= Heap::of(old.file).bytes(k).len(), inside),
+                False => old.fits(i),
+            };
+    GuardSpace(old.file, alter(old.offset, b, off), alter(old.width, b, n), fits)
+}
+
+// Quantifying over extensions means another pair can be added without
+// rechecking or recomputing the already prepared slices.
+fn GuardSpace::Agrees(self a: GuardSpace, other: GuardSpace, n: Nat) → Type {
+    (i: Nat) → i < n → a.offset(i) = other.offset(i) ∧ a.width(i) = other.width(i)
+}
+
+fn Prepared(inner: GuardEnv, b: Nat, space: GuardSpace, cap: u64, l: Locals) → Type {
+    (final: GuardSpace) → final.Agrees(space, b) → inner.Holds(final, cap, l)
+}
+
+fn GuardWindow::located(self v: GuardWindow, now: GuardSpace, b: Nat, l: Locals) → Locals {
+    l.set_ref(v.ptr, Loc(b, v.start(now, b, l)))
+}
+
+fn GuardWindow::prepared(self v: GuardWindow, now: GuardSpace, b: Nat, l: Locals) → Locals {
+    v.located(now, b, l).executed(Sub(64, v.len, v.hi, v.lo))
+}
+
+theorem GuardWindow::advance(self v: GuardWindow, now: GuardSpace, b: Nat, l: Locals, cap: u64,
+    inner: GuardEnv, previous: GuardSpace, seen: Prepared(inner, b, previous, cap, l),
+    fresh: inner.role(v.ptr).free() = True, free: inner.pin(v.ptr, LoanBase(b)).fresh(v.len) = True,
+    fits: v.start(now, b, l) + v.size(l).toNat() <= Heap::of(previous.file).bytes(b).len()):
+    Prepared(v.pin(inner, b), b + 1, previous.install(b, v.start(now, b, l), v.size(l).toNat(), fits), cap, v.prepared(now, b, l)) {
+    λ final agree => {
+        let off = v.start(now, b, l);
+        let n = v.size(l).toNat();
+        let prior: final.Agrees(previous, b) = λ i lt => {
+            let a = agree(i, Nat::le_succ_r(i + 1, b, lt));
+            ⟨trans(a.left, alter_before(previous.offset, b, off, i, lt)), trans(a.right, alter_before(previous.width, b, n, i, lt))⟩
+        };
+        let at = agree(b, b.lt_succ_self());
+        let offset = trans(at.left, alter_self(previous.offset, b, off));
+        let width = trans(at.right, alter_self(previous.width, b, n));
+        let loc = Loc(b, off);
+        let here = v.located(now, b, l);
+        let same: (here.refs(v.ptr) = Some(loc)) =
+            cong_fn(λ (eq: Bool) => match eq { True => Some(loc), False => l.refs(v.ptr) }, v.ptr.same_self());
+        let base: LoanBase(b).At(v.ptr, final, cap, here) =
+            Exists(Ref(loc), ⟨cong_fn(λ (o: Option<Loc>) => o.map(λ a => Ref(a)), same), cong_fn(λ (k: Nat) => Loc(b, k), sym(offset))⟩);
+        let start = inner.set_ref(v.ptr, loc, final, cap, l, seen(final, prior), fresh);
+        let pinned = inner.pin_holds(v.ptr, LoanBase(b), final, cap, here, start, base);
+        let env = inner.pin(v.ptr, LoanBase(b));
+        let value = λ (w: Nat) => l.words(w, v.hi).sub(l.words(w, v.lo));
+        let after = v.prepared(now, b, l);
+        let sub = env.set_word(v.len, value, final, cap, here, pinned, free);
+        let actual: (after.word(v.len) = v.size(l)) = Valuation::set_here(here.words, v.len, value, 64);
+        let size: LoanLength(b).At(v.len, final, cap, after) =
+            Exists(Word(v.size(l)), ⟨cong_fn(λ (w: u64) => Some(Word(w)), actual), sym(width)⟩);
+        env.pin_holds(v.len, LoanLength(b), final, cap, after, sub, size)
+    }
+}
+
+fn window_ops(views: List<GuardWindow>) → List<Instr> {
+    match views { Nil => [], Cons(v, rest) => v.prepare(window_ops(rest)) }
+}
+
+fn as_window(i, j: Instr) → Option<GuardWindow> {
+    match i {
+        Offset(ptr, base, lo) => match j {
+            Compute(node) => match node {
+                Sub(w, len, hi, from) => match w.same(64) && from.same(lo) {
+                    True => Some(GuardWindow(base, lo, hi, ptr, len)), False => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn as_windows(ins: List<Instr>) → Option<List<GuardWindow>> {
+    match ins {
+        Nil => Some([]),
+        Cons(i, more) => match more {
+            Nil => None,
+            Cons(j, tail) => as_window(i, j).and_then(λ v => as_windows(tail).map(λ rest => Cons(v, rest))),
+        },
+    }
+}
+
+theorem window_decoded(i, j: Instr, v: GuardWindow, rest: List<Instr>):
+    as_window(i, j) = Some(v) → Cons(i, Cons(j, rest)) = v.prepare(rest) {
+    match i {
+        Offset(ptr, base, lo) => match j {
+            Compute(node) => match node {
+                Sub(w, len, hi, from) => match eq: w.same(64) && from.same(lo) {
+                    True => λ done => {
+                        let parts = Bool::and_true_parts(w.same(64), from.same(lo), eq);
+                        let a = cong_fn(λ (n: Nat) => Cons(Offset(ptr, base, lo), Cons(Compute(Sub(n, len, hi, from)), rest)), w.same_sound(64, parts.left));
+                        let b = cong_fn(λ (x: Nat) => Cons(Offset(ptr, base, lo), Cons(Compute(Sub(64, len, hi, x)), rest)), from.same_sound(lo, parts.right));
+                        let at = Option::some_inj(GuardWindow(base, lo, hi, ptr, len), v, done);
+                        trans(a, trans(b, cong_fn(λ (plan: GuardWindow) => plan.prepare(rest), at)))
+                    },
+                    False => λ no => absurd(no),
+                },
+                _ => λ no => absurd(no),
+            },
+            _ => λ no => absurd(no),
+        },
+        _ => λ no => absurd(no),
+    }
+}
+
+theorem windows_decoded(ins: List<Instr>): (vs: List<GuardWindow>) → as_windows(ins) = Some(vs) → ins = window_ops(vs) {
+    match ins {
+        Nil => λ vs ok => cong_fn(window_ops, Option::some_inj([], vs, ok)),
+        Cons(i, more) => match more {
+            Nil => λ _ no => absurd(no),
+            Cons(j, tail) => λ vs ok => {
+                let head = Option::and_then_some(as_window(i, j), λ (v: GuardWindow) => as_windows(tail).map(λ rest => Cons(v, rest)), vs, ok);
+                let v = head.witness;
+                let rest = Option::and_then_some(as_windows(tail), λ (xs: List<GuardWindow>) => Some(Cons(v, xs)), vs, head.proof.right);
+                let ops = windows_decoded(tail, rest.witness, rest.proof.left);
+                let step = window_decoded(i, j, v, tail, head.proof.left);
+                let same = Option::some_inj(Cons(v, rest.witness), vs, rest.proof.right);
+                trans(step, trans(cong_fn(λ (xs: List<Instr>) => v.prepare(xs), ops), cong_fn(window_ops, same)))
+            },
+        },
+    }
+}
+
+fn GuardEnv::windows(self s: GuardEnv, inner: GuardEnv, b: Nat, views: List<GuardWindow>) → CheckedGuards {
+    match views {
+        Nil => CheckedGuards(True, inner),
+        Cons(v, rest) => CheckedGuards(v.ready(s, inner, b), inner).then(s.windows(v.pin(inner, b), b + 1, rest)),
+    }
+}
+
+record WindowSetup(s, inner: GuardEnv, now: GuardSpace, cap: u64, l: Locals, blocks: Blocks, io: Io, before: Buffers(), views: List<GuardWindow>) {
+    m: Locals,
+    space: GuardSpace,
+    same: space.file = now.file,
+    bound: run_instrs(blocks, window_ops(views), Config(l, Heap::of(before), io)) = Some(Config(m, Heap::of(before), io)),
+    outer: s.Holds(now, cap, m),
+    ready: inner.Holds(space, cap, m),
+}
+
+theorem GuardEnv::windows_ready(self s: GuardEnv, inner: GuardEnv, b: Nat, views: List<GuardWindow>, now: GuardSpace, cap: u64, l: Locals,
+    blocks: Blocks, io: Io, before: Buffers(), previous: GuardSpace, same: previous.file = now.file, h: s.Holds(now, cap, l),
+    prepared: Prepared(inner, b, previous, cap, l)):
+    s.windows(inner, b, views).ok = True → WindowSetup(s, s.windows(inner, b, views).post, now, cap, l, blocks, io, before, views) {
+    match views {
+        Nil => λ _ => WindowSetup(l, previous, same, refl, h, prepared(previous, λ _ _ => ⟨refl, refl⟩)),
+        Cons(v, rest) => λ ok => {
+            let parts = Bool::and_true_parts(v.ready(s, inner, b), s.windows(v.pin(inner, b), b + 1, rest).ok, ok);
+            let a = Bool::and_true_split(parts.left);
+            let c = Bool::and_true_split(a.right);
+            let out = Bool::and_true_split(c.left);
+            let current = Bool::and_true_split(c.right);
+            let bound = v.bounds(s, b, now, cap, l, h, a.left);
+            let start = v.start(now, b, l);
+            let len = v.size(l).toNat();
+            let space: (start + len <= Heap::of(previous.file).bytes(b).len()) = rewrite(same, bound.right);
+            let next = previous.install(b, start, len, space);
+            let pins = v.advance(now, b, l, cap, inner, previous, prepared, current.left, current.right, space);
+            let placed = s.set_ref(v.ptr, Loc(b, start), now, cap, l, h, out.left);
+            let sub = λ (w: Nat) => l.words(w, v.hi).sub(l.words(w, v.lo));
+            let kept = s.set_word(v.len, sub, now, cap, v.located(now, b, l), placed, out.right);
+            let tail = s.windows_ready(v.pin(inner, b), b + 1, rest, now, cap, v.prepared(now, b, l), blocks, io, before, next, same, kept, pins, parts.right);
+            let view = ByteView(Loc(b, now.offset(b)), 0);
+            let address = address_step(blocks, before, io, l, v.home, v.lo, v.ptr, view, l.word(v.lo), bound.left, refl);
+            let first = step_before(blocks, Offset(v.ptr, v.home, v.lo), Cons(Compute(Sub(64, v.len, v.hi, v.lo)), window_ops(rest)),
+                Config(l, Heap::of(before), io), Config(v.located(now, b, l), Heap::of(before), io), address);
+            WindowSetup(tail.m, tail.space, tail.same, trans(first, tail.bound), tail.outer, tail.ready)
+        },
+    }
+}

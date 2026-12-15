@@ -17,7 +17,7 @@ import option;
 import bytes_level_guarded;
 import bytes_level_guarded_step;
 
-fn GuardValues(roles: List<GuardRole>, now: Buffers(), cap: u64, values: List<Value>) → Type {
+fn GuardValues(roles: List<GuardRole>, now: GuardSpace, cap: u64, values: List<Value>) → Type {
     match roles {
         Nil => match values { Nil => True, Cons(_, _) => False },
         Cons(r, rest) => match values { Nil => False, Cons(x, xs) => r.Accepts(now, cap, x) ∧ GuardValues(rest, now, cap, xs) },
@@ -57,20 +57,20 @@ fn GuardEnv::binds(self s: GuardEnv, fields: List<Typed>, roles: List<GuardRole>
     }
 }
 
-record GuardRead(s: GuardEnv, fields: List<Typed>, roles: List<GuardRole>, now: Buffers(), cap: u64, l: Locals) {
+record GuardRead(s: GuardEnv, fields: List<Typed>, roles: List<GuardRole>, now: GuardSpace, cap: u64, l: Locals) {
     values: List<Value>,
     read: read_values(fields, l) = Some(values),
     good: GuardValues(roles, now, cap, values),
 }
 
-record GuardBind(s: GuardEnv, fields: List<Typed>, roles: List<GuardRole>, now: Buffers(), cap: u64, l: Locals, values: List<Value>) {
+record GuardBind(s: GuardEnv, fields: List<Typed>, roles: List<GuardRole>, now: GuardSpace, cap: u64, l: Locals, values: List<Value>) {
     m: Locals,
     bound: bind_values(fields, values, l) = Some(m),
     holds: s.binds(fields, roles).post.Holds(now, cap, m),
     keeps: s.binds(fields, roles).post.Keeps(s),
 }
 
-theorem match_role_at(r, a: GuardRole, id: Nat, now: Buffers(), cap: u64, l: Locals, h: a.At(id, now, cap, l)):
+theorem match_role_at(r, a: GuardRole, id: Nat, now: GuardSpace, cap: u64, l: Locals, h: a.At(id, now, cap, l)):
     r.matches(a) = True → r.At(id, now, cap, l) {
     match r {
         AnyWord => λ _ => any_word_at(id, now, cap, l),
@@ -99,7 +99,7 @@ theorem guard_kind(a, b: ValueKind): a.same(b) = True → a = b {
     }
 }
 
-theorem GuardEnv::read_good(self s: GuardEnv, fields: List<Typed>): (roles: List<GuardRole>) → (now: Buffers()) →
+theorem GuardEnv::read_good(self s: GuardEnv, fields: List<Typed>): (roles: List<GuardRole>) → (now: GuardSpace) →
     (cap: u64) → (l: Locals) → s.Holds(now, cap, l) → s.reads(fields, roles) = True → GuardRead(s, fields, roles, now, cap, l) {
     match fields {
         Nil => λ roles => match roles {
@@ -125,7 +125,7 @@ theorem GuardEnv::read_good(self s: GuardEnv, fields: List<Typed>): (roles: List
 
 fn guard_kind_of(x: Value) → ValueKind { match x { Word(_) => WordKind, Ref(_) => RefKind } }
 
-theorem GuardRole::accepted_kind(self r: GuardRole, now: Buffers(), cap: u64, x: Value):
+theorem GuardRole::accepted_kind(self r: GuardRole, now: GuardSpace, cap: u64, x: Value):
     r.Accepts(now, cap, x) → r.kind() = guard_kind_of(x) {
     match x {
         Word(_) => match r {
@@ -141,7 +141,7 @@ theorem GuardRole::accepted_kind(self r: GuardRole, now: Buffers(), cap: u64, x:
     }
 }
 
-theorem GuardEnv::bind_one(self s: GuardEnv, id: Nat, now: Buffers(), cap: u64, l: Locals, x: Value, h: s.Holds(now, cap, l),
+theorem GuardEnv::bind_one(self s: GuardEnv, id: Nat, now: GuardSpace, cap: u64, l: Locals, x: Value, h: s.Holds(now, cap, l),
     fresh: s.fresh(id) = True): Exists<Locals>(λ m => l.bind(Typed(id, guard_kind_of(x)), x) = Some(m) ∧
         (m.read(Typed(id, guard_kind_of(x))) = Some(x) ∧ s.Holds(now, cap, m))) {
     match x {
@@ -159,7 +159,7 @@ theorem GuardEnv::bind_one(self s: GuardEnv, id: Nat, now: Buffers(), cap: u64, 
     }
 }
 
-theorem GuardEnv::bind_good(self s: GuardEnv, fields: List<Typed>): (roles: List<GuardRole>) → (now: Buffers()) →
+theorem GuardEnv::bind_good(self s: GuardEnv, fields: List<Typed>): (roles: List<GuardRole>) → (now: GuardSpace) →
     (cap: u64) → (l: Locals) → (values: List<Value>) → s.Holds(now, cap, l) → s.binds(fields, roles).ok = True →
     GuardValues(roles, now, cap, values) → GuardBind(s, fields, roles, now, cap, l, values) {
     match fields {
