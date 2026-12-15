@@ -39,28 +39,28 @@ fn crc_frame() → List<u8> {
 
 theorem scratch_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvArrayEntry<M>(scratch_word(), Site<M>(fetch, data, scratch_code(), last, origin), stack, top, spans, blocks,
-        [SysvNarrow(0, 4)], 3, 4, 256, crc_frame())
+    SysvArraysEntry<M>(scratch_word(), Site<M>(fetch, data, scratch_code(), last, origin), stack, top, spans, blocks,
+        [SysvNarrow(0, 4)], 3, [Scratch(4, 256)], crc_frame())
 {
     let regs: List<SysvNarrow> = [SysvNarrow(0, 4)];
-    sysv_array_entry<M>(scratch_word(), Site<M>(fetch, data, scratch_code(), last, origin), stack, top, spans, blocks, regs, 3, 4, 256,
+    sysv_arrays_entry<M>(scratch_word(), Site<M>(fetch, data, scratch_code(), last, origin), stack, top, spans, blocks, regs, 3, [Scratch(4, 256)],
         crc_frame(), lower_program_tracks<M>(scratch_word(), scratch_places(), scratch_code(), lowered_scratch(), fetch, data, last, origin,
             stack, top, spans, blocks), refl, refl, refl, refl)
 }
 
 // The two-slice signature of distance puts the u64 table in R8:R9.
 theorem distance_frame():
-    sysv_array([], 4, 8, 256) = [0x48, 0x81, 0xc4, 0xf8, 0xf7, 0xff, 0xff, 0x49, 0x89, 0xe0, 0x49, 0xb9, 0, 1, 0, 0, 0, 0, 0, 0,
+    sysv_arrays([], 4, [Scratch(8, 256)]) = [0x48, 0x81, 0xc4, 0xf8, 0xf7, 0xff, 0xff, 0x49, 0x89, 0xe0, 0x49, 0xb9, 0, 1, 0, 0, 0, 0, 0, 0,
         0xe8, 8, 0, 0, 0, 0x48, 0x81, 0xc4, 8, 8, 0, 0, 0xc3] { refl }
 
-theorem short_frame(): array_reserve(112) = 120 { refl }
-theorem long_frame(): array_reserve(113) = 136 { refl }
-theorem largest_frame(): array_reserve(4096) = 4104 { refl }
-theorem bad_elem(): sysv_array_valid([], 3, 1) = False { refl }
-theorem too_large(): sysv_array_valid([], 8, 513) = False { refl }
-theorem missing_pair(): sysv_array_ready(scratch_word(), Start, [], 4) = False { refl }
-theorem hidden_count_narrow(): sysv_array_ready(scratch_word(), Start, [SysvNarrow(4, 1)], 3) = False { refl }
-theorem wrong_count_in_r8(): sysv_array([SysvNarrow(0, 4)], 3, 4, 257) ≠ crc_frame() {
+theorem short_frame(): array_reserve([Scratch(1, 112)]) = 120 { refl }
+theorem long_frame(): array_reserve([Scratch(1, 113)]) = 136 { refl }
+theorem largest_frame(): array_reserve([Scratch(1, 4096)]) = 4104 { refl }
+theorem bad_elem(): sysv_arrays_valid([], [Scratch(3, 1)]) = False { refl }
+theorem too_large(): sysv_arrays_valid([], [Scratch(8, 513)]) = False { refl }
+theorem missing_pair(): sysv_arrays_ready(scratch_word(), Start, [], 4, [Scratch(4, 1)]) = False { refl }
+theorem hidden_count_narrow(): sysv_arrays_ready(scratch_word(), Start, [SysvNarrow(4, 1)], 3, [Scratch(4, 1)]) = False { refl }
+theorem wrong_count_in_r8(): sysv_arrays([SysvNarrow(0, 4)], 3, [Scratch(4, 257)]) ≠ crc_frame() {
     λ h => {
         let low = cong_fn<List<u8>, Option<u8>>(λ xs => xs.nth(14), h);
         BitVec::ne_of_eq_bit(8, 1, 0, refl, Option::some_inj<u8>(1, 0, low))
@@ -73,11 +73,59 @@ fn scratch_heap() → Heap { Heap([[], [0, 0, 0, 0]], [], [[], [True, True, True
 
 theorem scratch_before(): scratch_heap().load(Loc(1, 0), 4) = None { refl }
 theorem scratch_after(io: Io):
-    (match run(scratch_word(), Blocks(λ b => b.same(1)), 1, 0, array_args([Word(42), Ref(Loc(0, 0)), Word(0)], 1, 1), scratch_heap(), io) {
+    (match run(scratch_word(), Blocks(λ b => b.same(1)), 1, 0, array_args([Word(42), Ref(Loc(0, 0)), Word(0)], [1], [Scratch(4, 1)]), scratch_heap(), io) {
         Done(a) => a.words,
         _ => [],
     }) = [Word(42)]
 { refl }
 
-theorem empty_array(): sysv_array_valid([], 4, 0) = True { refl }
-theorem empty_alignment_slot(): array_reserve(0) = 8 { refl }
+theorem empty_array(): sysv_arrays_valid([], [Scratch(4, 0)]) = True { refl }
+theorem empty_alignment_slot(): array_reserve([Scratch(1, 0)]) = 8 { refl }
+
+// The layout of owned_scratch_tests.two_arrays. The public slice
+// stays in RDI:RSI. RDX:RCX and R8:R9 name the two private arrays.
+fn two_slots() → List<Scratch> { [Scratch(1, 16), Scratch(4, 4)] }
+fn two_frame() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xd8, 0x48, 0x89, 0xe2, 0x48, 0xb9, 16, 0, 0, 0, 0, 0, 0, 0,
+        0x49, 0x89, 0xe0, 0x49, 0x81, 0xc0, 16, 0, 0, 0, 0x49, 0xb9, 4, 0, 0, 0, 0, 0, 0, 0,
+        0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 40, 0xc3]
+}
+fn two_body() → Program {
+    Program([Routine([ref_id(0), word_id(1), ref_id(2), word_id(3), ref_id(4), word_id(5)],
+        Leaf([Store(1, 64, 2, 1), Store(4, 64, 4, 1), Load(4, 64, 6, 4)]), [word_id(6)])])
+}
+fn two_places() → List<Place> { two_body().plan().unwrap_or([]) }
+fn two_code() → Prog { two_body().lower(two_places()).unwrap_or(Start) }
+theorem lowered_two(): two_body().lower(two_places()) = Some(two_code()) { refl }
+
+theorem two_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvArraysEntry<M>(two_body(), Site<M>(fetch, data, two_code(), last, origin), stack, top, spans, blocks,
+        [], 2, two_slots(), two_frame())
+{
+    sysv_arrays_entry<M>(two_body(), Site<M>(fetch, data, two_code(), last, origin), stack, top, spans, blocks, [], 2, two_slots(),
+        two_frame(), lower_program_tracks<M>(two_body(), two_places(), two_code(), lowered_two(), fetch, data, last, origin,
+            stack, top, spans, blocks), refl, refl, refl, refl)
+}
+
+theorem overlapping_second(): sysv_arrays([], 2, two_slots()).nth(23) ≠ Some(0) {
+    λ h => BitVec::ne_of_eq_bit(8, 16, 0, refl, Option::some_inj<u8>(16, 0, h))
+}
+theorem over_padding(): sysv_arrays_valid([], [Scratch(1, 4081), Scratch(1, 1)]) = False { refl }
+theorem not_enough_registers(): sysv_arrays_ready(two_body(), Start, [], 2, [Scratch(1, 16), Scratch(4, 4), Scratch(1, 1)]) = False { refl }
+theorem too_few_slots(): sysv_arrays_ready(two_body(), Start, [], 2, [Scratch(1, 16)]) = False { refl }
+theorem empty_slots(): sysv_arrays_valid([], []) = False { refl }
+
+// An empty array still has a distinct argument pair. The final pointer
+// advances by 128 bytes, beyond the range of a signed byte.
+fn three_slots() → List<Scratch> { [Scratch(1, 0), Scratch(4, 32), Scratch(8, 1)] }
+
+theorem three_frame():
+    sysv_arrays([], 0, three_slots()) = [0x48, 0x81, 0xc4, 0x68, 0xff, 0xff, 0xff,
+        0x48, 0x89, 0xe7, 0x48, 0xbe, 0, 0, 0, 0, 0, 0, 0, 0,
+        0x48, 0x89, 0xe2, 0x48, 0x81, 0xc2, 0, 0, 0, 0, 0x48, 0xb9, 32, 0, 0, 0, 0, 0, 0, 0,
+        0x49, 0x89, 0xe0, 0x49, 0x81, 0xc0, 128, 0, 0, 0, 0x49, 0xb9, 1, 0, 0, 0, 0, 0, 0, 0,
+        0xe8, 8, 0, 0, 0, 0x48, 0x81, 0xc4, 152, 0, 0, 0, 0xc3] { refl }
+
+theorem hidden_pairs(): array_args([], [2, 4, 9], three_slots()) =
+    [Ref(Loc(2, 0)), Word(0), Ref(Loc(4, 0)), Word(32), Ref(Loc(9, 0)), Word(1)] { refl }

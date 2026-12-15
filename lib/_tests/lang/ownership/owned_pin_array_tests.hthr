@@ -12,6 +12,7 @@ import owned_spec;
 import spec_world;
 import owned_pin;
 import owned_pin_entry;
+import bytes_level_sysv_array_frame;
 import owned_pin_array;
 import bytes_level;
 import bytes_level_routines;
@@ -54,9 +55,9 @@ fn private_frame() → List<u8> {
 
 theorem private_public<M>(a: PrivateInput, access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
-    PinnedArrayEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(private_word::schema), private_fs(), spec_dflt(private_word::schema), True),
+    PinnedArraysEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(private_word::schema), private_fs(), spec_dflt(private_word::schema), True),
         placed_private(), Site<M>(access, data, private_code(), last, origin), stack, top, spans, blocks, private_word::pin_args(a),
-        private_word::pin_result(a), [], 1, 8, 1, private_frame())
+        private_word::pin_result(a), [], 1, [Scratch(8, 1)], private_frame())
 {
     let p = spec_prog(read_tys(), spec_strs(private_word::schema), private_fs(), spec_dflt(private_word::schema), True);
     let site = Site<M>(access, data, private_code(), last, origin);
@@ -64,8 +65,8 @@ theorem private_public<M>(a: PrivateInput, access: FetchAccess<M>, data: ByteRea
         access, data, last, origin, stack, top, spans, blocks);
     let pin = pinned_entry<M>(read_tys(), p, placed_private(), site, stack, top, spans, blocks, private_word::pin_args(a),
         private_word::pin_result(a), code, private_word::pin(a));
-    pinned_array_entry<M>(read_tys(), p, placed_private(), site, stack, top, spans, blocks, private_word::pin_args(a),
-        private_word::pin_result(a), [], 1, 8, 1, private_frame(), pin, refl, refl, refl, refl)
+    pinned_arrays_entry<M>(read_tys(), p, placed_private(), site, stack, top, spans, blocks, private_word::pin_args(a),
+        private_word::pin_result(a), [], 1, [Scratch(8, 1)], private_frame(), pin, refl, refl, refl, refl)
 }
 
 // The hidden write-back occupies no result register.

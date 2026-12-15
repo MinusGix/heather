@@ -1,6 +1,6 @@
-// One scratch array after up to four public words. Its base is RSP
-// before the private CALL. Reserve an additional word so the caller's
-// and callee's return addresses have the same alignment.
+// Pass one base and length pair per private array in the remaining
+// argument registers. Every base is 16-byte aligned relative to RSP
+// before CALL. An extra word restores the public stack parity.
 import bitvec;
 import bool;
 import list;
@@ -18,116 +18,206 @@ import x86_64_kept;
 import x86_64_memory_contract;
 import x86_64_sysv;
 import x86_64_sysv_frame;
+import function_ir_lower_calls;
 import bytes_level_sysv_many_frame;
 
 fn array_chunks(n: Nat) → Nat { (n + 15).half().half().half().half() }
-fn array_reserve(n: Nat) → Nat { 16 * array_chunks(n) + 8 }
 
-theorem array_room(n: Nat, small: n <= 4096): (n <= array_reserve(n)) ∧ (array_reserve(n) <= 4104) {
-    let a = n + 15;
+record Scratch { elem: Nat, count: Nat }
+fn Scratch::size(self x: Scratch) → Nat { x.elem * x.count }
+fn Scratch::space(self x: Scratch) → Nat { 16 * array_chunks(x.size()) }
+
+theorem Scratch::room(self x: Scratch): x.size() <= x.space() {
+    let a = x.size() + 15;
     let b = a.half();
     let c = b.half();
     let d = c.half();
-    have reserve: (array_reserve(n) = 16 * d.half() + 8) = refl;
-    ⟨omega(reserve, a.le_succ_half_add(), b.le_succ_half_add(), c.le_succ_half_add(), d.le_succ_half_add()),
-        omega(reserve, small, a.half_add_le(), b.half_add_le(), c.half_add_le(), d.half_add_le())⟩
+    have reserve: (x.space() = 16 * d.half()) = refl;
+    omega(reserve, a.le_succ_half_add(), b.le_succ_half_add(), c.le_succ_half_add(), d.le_succ_half_add())
 }
 
-theorem array_alignment(n: Nat): 8 + array_reserve(n) = 16 * (array_chunks(n) + 1) {
-    let size: (array_reserve(n) = 16 * array_chunks(n) + 8) = refl;
-    omega(size)
+fn array_carve(arrays: List<Scratch>) → Nat {
+    match arrays { Nil => 0, Cons(x, rest) => x.space() + array_carve(rest) }
 }
 
-fn array_setup(args, count: Nat) → List<Instruction> {
-    let rs = argument_registers();
-    [MovRR(rs.nth(args).unwrap_or(R8), Rsp), MovRI(rs.nth(args + 1).unwrap_or(R9), BitVec::ofNat(count))]
+fn array_reserve(arrays: List<Scratch>) → Nat { array_carve(arrays) + 8 }
+
+theorem array_max(arrays: List<Scratch>, small: array_carve(arrays) <= 4096): array_reserve(arrays) <= 4104 {
+    have bound: (array_carve(arrays) + 8 <= 4104) = omega;
+    bound
 }
 
-fn array_frame(args, size, count: Nat) → List<u8> {
-    canonical_block_bytes(many_open(size)) ++ (canonical_block_bytes(array_setup(args, count)) ++ many_dispatch(size))
+fn array_units(arrays: List<Scratch>) → Nat {
+    match arrays { Nil => 0, Cons(x, rest) => array_chunks(x.size()) + array_units(rest) }
 }
 
-fn sysv_array(regs: List<SysvNarrow>, args, elem, count: Nat) → List<u8> {
-    sysv_prefix(regs) ++ array_frame(args, array_reserve(elem * count), count)
+theorem array_carved(arrays: List<Scratch>): array_carve(arrays) = 16 * array_units(arrays) {
+    match arrays {
+        Nil => refl,
+        Cons(x, rest) => {
+            have eq: (array_carve(Cons(x, rest)) = 16 * array_chunks(x.size()) + array_carve(rest)) = refl;
+            have sum: (array_units(Cons(x, rest)) = array_chunks(x.size()) + array_units(rest)) = refl;
+            omega(eq, sum, array_carved(rest))
+        },
+    }
+}
+
+theorem array_alignment(arrays: List<Scratch>): 8 + array_reserve(arrays) = 16 * (array_units(arrays) + 1) {
+    let size: (array_reserve(arrays) = array_carve(arrays) + 8) = refl;
+    omega(size, array_carved(arrays))
+}
+
+// The first array is at RSP. For later arrays, even zero-size ones,
+// use a fixed imm32 displacement, relative to that same RSP.
+fn array_setup_at(arrays: List<Scratch>, args, off: Nat, first: Bool) → List<Instruction> {
+    match arrays {
+        Nil => [],
+        Cons(x, rest) => {
+            let ptr = argument_registers().nth(args).unwrap_or(R8);
+            let len = argument_registers().nth(args + 1).unwrap_or(R9);
+            let advance: List<Instruction> = match first { True => [], False => [AddRI32(ptr, BitVec::ofNat(off))] };
+            [MovRR(ptr, Rsp)] ++ advance ++ [MovRI(len, BitVec::ofNat(x.count))] ++
+                array_setup_at(rest, args + 2, off + x.space(), False)
+        },
+    }
+}
+
+fn array_setup(args: Nat, arrays: List<Scratch>) → List<Instruction> { array_setup_at(arrays, args, 0, True) }
+
+fn array_frame(args: Nat, arrays: List<Scratch>) → List<u8> {
+    let size = array_reserve(arrays);
+    canonical_block_bytes(many_open(size)) ++ (canonical_block_bytes(array_setup(args, arrays)) ++ many_dispatch(size))
+}
+
+fn sysv_arrays(regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>) → List<u8> {
+    sysv_prefix(regs) ++ array_frame(args, arrays)
 }
 
 fn array_inputs(args: Nat, g: Gprs) → List<u64> { [g.rdi, g.rsi, g.rdx, g.rcx].take(args) }
 
-fn array_regs(args, count: Nat, g: Gprs) → Gprs {
-    let rs = argument_registers();
-    write_gpr(rs.nth(args + 1).unwrap_or(R9), BitVec::ofNat(count), write_gpr(rs.nth(args).unwrap_or(R8), g.rsp, g))
+fn array_ptr(base: u64, off: Nat, first: Bool) → u64 {
+    match first { True => base, False => base.add(frame_raises(False, off)) }
 }
 
-theorem array_effect<M>(args, count: Nat, s: MachineState<M>): args <= 4 →
-    (block_reads(array_setup(args, count), s.flags.defined) = True) ∧
-    ((execute_block_normal(array_setup(args, count), s).gprs = array_regs(args, count, s.gprs)) ∧
-        (array_regs(args, count, s.gprs).rsp = s.gprs.rsp))
+fn array_regs_at(arrays: List<Scratch>, args, off: Nat, first: Bool, g: Gprs) → Gprs {
+    match arrays {
+        Nil => g,
+        Cons(x, rest) => {
+            let ptr = argument_registers().nth(args).unwrap_or(R8);
+            let len = argument_registers().nth(args + 1).unwrap_or(R9);
+            let v = write_gpr(len, BitVec::ofNat(x.count), write_gpr(ptr, array_ptr(g.rsp, off, first), g));
+            array_regs_at(rest, args + 2, off + x.space(), False, v)
+        },
+    }
+}
+
+fn array_regs(args: Nat, arrays: List<Scratch>, g: Gprs) → Gprs { array_regs_at(arrays, args, 0, True, g) }
+
+fn array_words(arrays: List<Scratch>, base: u64, off: Nat, first: Bool) → List<u64> {
+    match arrays {
+        Nil => [],
+        Cons(x, rest) => Cons(array_ptr(base, off, first), Cons(BitVec::ofNat(x.count), array_words(rest, base, off + x.space(), False))),
+    }
+}
+
+theorem array_effect<M>(args: Nat, arrays: List<Scratch>, s: MachineState<M>): 0 < arrays.len() → args + 2 * arrays.len() <= 6 →
+    (block_reads(array_setup(args, arrays), s.flags.defined) = True) ∧
+    ((execute_block_normal(array_setup(args, arrays), s).gprs = array_regs(args, arrays, s.gprs)) ∧
+        (array_regs(args, arrays, s.gprs).rsp = s.gprs.rsp))
 {
-    match args {
-        Zero => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
-        Succ(Zero) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
-        Succ(Succ(Zero)) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
-        Succ(Succ(Succ(Zero))) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
-        Succ(Succ(Succ(Succ(Zero)))) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
-        Succ(Succ(Succ(Succ(Succ(_))))) => λ bad => false_elim(omega(bad)),
+    match arrays {
+        Nil => λ no _ => false_elim(no),
+        Cons(_, Nil) => λ _ => match args {
+            Zero => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Zero) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Succ(Zero)) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Succ(Succ(Zero))) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Succ(Succ(Succ(Zero)))) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Succ(Succ(Succ(Succ(_))))) => λ bad => false_elim(omega(bad)),
+        },
+        Cons(_, Cons(_, Nil)) => λ _ => match args {
+            Zero => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Zero) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Succ(Zero)) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(Succ(Succ(_))) => λ bad => false_elim(omega(bad)),
+        },
+        Cons(_, Cons(_, Cons(_, Nil))) => λ _ => match args {
+            Zero => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            Succ(_) => λ bad => false_elim(omega(bad)),
+        },
+        Cons(_, Cons(_, Cons(_, Cons(_, tail)))) => λ _ bad => { have bound: (args + 2 * (tail.len() + 4) <= 6) = bad; false_elim(omega(bound)) },
     }
 }
 
 theorem array_passes<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
-    args, count, i: Nat, g: Gprs, m: M): args <= 4 →
-    stack.Passes(array_inputs(args, g) ++ [stack.at(i + 8), BitVec::ofNat(count)], argument_registers(), i + 8,
-        write_gpr(Rsp, stack.at(i), array_regs(args, count, write_gpr(Rsp, stack.at(i + 8), g))), m) ∧
-    Kept(callee_kept(), g, write_gpr(Rsp, stack.at(i), array_regs(args, count, write_gpr(Rsp, stack.at(i + 8), g))))
+    args: Nat, arrays: List<Scratch>, i: Nat, g: Gprs, m: M): 0 < arrays.len() → args + 2 * arrays.len() <= 6 →
+    stack.Passes(array_inputs(args, g) ++ array_words(arrays, stack.at(i + 8), 0, True), argument_registers(), i + 8,
+        write_gpr(Rsp, stack.at(i), array_regs(args, arrays, write_gpr(Rsp, stack.at(i + 8), g))), m) ∧
+    Kept(callee_kept(), g, write_gpr(Rsp, stack.at(i), array_regs(args, arrays, write_gpr(Rsp, stack.at(i + 8), g))))
 {
     let keep: Kept(callee_kept(), g, g) = ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩;
-    match args {
-        Zero => λ _ => ⟨⟨refl, ⟨refl, trivial⟩⟩, keep⟩,
-        Succ(Zero) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩, keep⟩,
-        Succ(Succ(Zero)) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩, keep⟩,
-        Succ(Succ(Succ(Zero))) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩, keep⟩,
-        Succ(Succ(Succ(Succ(Zero)))) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩, keep⟩,
-        Succ(Succ(Succ(Succ(Succ(_))))) => λ bad => false_elim(omega(bad)),
+    match arrays {
+        Nil => λ no _ => false_elim(no),
+        Cons(_, Nil) => λ _ => match args {
+            Zero => λ _ => ⟨⟨refl, ⟨refl, trivial⟩⟩, keep⟩,
+            Succ(Zero) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩, keep⟩,
+            Succ(Succ(Zero)) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩, keep⟩,
+            Succ(Succ(Succ(Zero))) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩, keep⟩,
+            Succ(Succ(Succ(Succ(Zero)))) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩, keep⟩,
+            Succ(Succ(Succ(Succ(Succ(_))))) => λ bad => false_elim(omega(bad)),
+        },
+        Cons(_, Cons(_, Nil)) => λ _ => match args {
+            Zero => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩, keep⟩,
+            Succ(Zero) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩, keep⟩,
+            Succ(Succ(Zero)) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩, keep⟩,
+            Succ(Succ(Succ(_))) => λ bad => false_elim(omega(bad)),
+        },
+        Cons(_, Cons(_, Cons(_, Nil))) => λ _ => match args {
+            Zero => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩, keep⟩,
+            Succ(_) => λ bad => false_elim(omega(bad)),
+        },
+        Cons(_, Cons(_, Cons(_, Cons(_, tail)))) => λ _ bad => { have bound: (args + 2 * (tail.len() + 4) <= 6) = bad; false_elim(omega(bound)) },
     }
 }
 
 record ArrayTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args, elem, count: Nat) {
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>) {
     state: MachineState<M>,
     back: u64,
     steps: MachineSteps(fetch, data, stack.writes, s, state),
-    target: state.rip = next_rip(s.rip, sysv_array(regs, args, elem, count).len()),
+    target: state.rip = next_rip(s.rip, sysv_arrays(regs, args, arrays).len()),
     rsp: state.gprs.rsp = stack.at(i),
-    resident: CodeResident(fetch, s.memory, many_back(array_reserve(elem * count)), back),
+    resident: CodeResident(fetch, s.memory, many_back(array_reserve(arrays)), back),
     kept: Kept(callee_kept(), s.gprs, state.gprs),
     memory: state.memory = stack.writes.store(s.memory, stack.at(i), word_bytes(back)),
-    passed: stack.Passed(array_inputs(args, sysv_normalize(regs, s.gprs)) ++ [stack.at(i + 8), BitVec::ofNat(count)], i, state),
+    passed: stack.Passed(array_inputs(args, sysv_normalize(regs, s.gprs)) ++ array_words(arrays, stack.at(i + 8), 0, True), i, state),
     saved: read_word(data, state.memory, stack.at(i)) = Some(back),
 }
 
 theorem Stack::array_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args, elem, count: Nat,
-    valid: sysv_valid(regs) = True, few: args <= 4, small: elem * count <= 4096,
-    rsp: s.gprs.rsp = stack.at(i + 8 + array_reserve(elem * count)), enough: i + 8 <= stack.size,
-    resident: CodeResident(fetch, s.memory, sysv_array(regs, args, elem, count), s.rip)):
-    ArrayTransfer<M>(fetch, data, stack, s, i, regs, args, elem, count)
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>,
+    valid: sysv_valid(regs) = True, has: 0 < arrays.len(), few: args + 2 * arrays.len() <= 6, small: array_carve(arrays) <= 4096,
+    rsp: s.gprs.rsp = stack.at(i + 8 + array_reserve(arrays)), enough: i + 8 <= stack.size,
+    resident: CodeResident(fetch, s.memory, sysv_arrays(regs, args, arrays), s.rip)):
+    ArrayTransfer<M>(fetch, data, stack, s, i, regs, args, arrays)
 {
-    let size = array_reserve(elem * count);
+    let size = array_reserve(arrays);
     let d = i + 8;
     let rs = sysv_prefix(regs);
     let open = canonical_block_bytes(many_open(size));
-    let setup = array_setup(args, count);
+    let setup = array_setup(args, arrays);
     let moves = canonical_block_bytes(setup);
     let dispatch = many_dispatch(size);
-    let head = resident_split(fetch, s.memory, rs, array_frame(args, size, count), s.rip, resident);
+    let head = resident_split(fetch, s.memory, rs, array_frame(args, arrays), s.rip, resident);
     let prefix = sysv_adapter<M>(regs, rs, valid, refl, fetch, data, stack.writes, s, head.left);
     let v = sysv_after(regs, rs, s);
     let pair = resident_split(fetch, s.memory, open, moves ++ dispatch, v.rip, head.right);
-    let pos: (0 < 16 * array_chunks(elem * count) + 8) = omega;
-    let start = stack.many_open_steps(v, d, size, pos, array_room(elem * count, small).right, trans(prefix.right.left, rsp), pair.left);
+    let pos: (0 < array_carve(arrays) + 8) = omega;
+    let start = stack.many_open_steps(v, d, size, pos, array_max(arrays, small), trans(prefix.right.left, rsp), pair.left);
     let u = stack.many_opened(v, d, size);
     let rest = resident_split(fetch, s.memory, moves, dispatch, u.rip, pair.right);
-    let g = array_regs(args, count, u.gprs);
-    let effect = array_effect(args, count, u, few);
+    let g = array_regs(args, arrays, u.gprs);
+    let effect = array_effect(args, arrays, u, has, few);
     let init = sysv_advance(fetch, data, stack.writes, u, setup, g, rest.left, effect.left, effect.right.left);
     let q = sysv_advanced(u, setup, g);
     let body = resident_split(fetch, s.memory, CallNear(many_jump(size)).bytes(), many_back(size), q.rip, rest.right);
@@ -137,9 +227,9 @@ theorem Stack::array_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
     let framed = machine_steps_trans(fetch, data, stack.writes, v, u, t, start, finish);
     let steps = machine_steps_trans(fetch, data, stack.writes, s, v, t, prefix.left, framed);
     let pc = trans(sysv_rip_append(u.rip, moves, dispatch), trans(sysv_rip_append(v.rip, open, moves ++ dispatch),
-        sysv_rip_append(s.rip, rs, array_frame(args, size, count))));
+        sysv_rip_append(s.rip, rs, array_frame(args, arrays))));
     let back = next_rip(q.rip, 5);
-    let held = array_passes(fetch, data, stack, args, count, i, v.gprs, t.memory, few);
+    let held = array_passes(fetch, data, stack, args, arrays, i, v.gprs, t.memory, has, few);
     let kept = sysv_kept_then(callee_kept(), s.gprs, v.gprs, t.gprs, prefix.right.right, held.right);
     ArrayTransfer(t, back, steps, pc, refl, body.right, kept, refl, held.left, stack.stored(q.memory, i, enough, back))
 }

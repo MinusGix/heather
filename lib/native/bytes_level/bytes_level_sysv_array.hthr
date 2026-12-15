@@ -1,5 +1,5 @@
-// One stack-local array is represented by a writable block just above
-// the private stack. The public return slot above the array is lent as
+// Each private array has a writable block above
+// the private stack. The public return slot above all arrays is lent as
 // a read-only span. Loan therefore protects it even from byte stores.
 import bitvec;
 import bool;
@@ -10,12 +10,13 @@ import option;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
-import bytes_level_lower;
 import bytes_level_start;
+import bytes_level_lower;
 import bytes_level_sysv;
 import bytes_level_sysv_frame;
 import bytes_level_sysv_many_frame;
 import bytes_level_sysv_array_frame;
+import function_ir_lower_calls;
 import linux_world;
 import x86_64;
 import x86_64_fetch;
@@ -29,27 +30,50 @@ import x86_64_memory_contract;
 import x86_64_call_contract;
 import x86_64_sysv;
 
-fn sysv_array_ready(p: Program, program: Prog, regs: List<SysvNarrow>, args: Nat) → Bool {
-    sysv_entry_ready(p, program, regs) && (args.leb(4) && match p.routines {
-        Nil => False,
-        Cons(r, _) => sysv_word_positions(regs, r.parameters.take(args)) && match r.parameters.drop(args) {
-            Cons(Typed(_, RefKind), Cons(Typed(_, WordKind), Nil)) => True,
+fn scratch_params(arrays: List<Scratch>, ps: List<Typed>) → Bool {
+    match arrays {
+        Nil => match ps { Nil => True, _ => False },
+        Cons(_, rest) => match ps {
+            Cons(Typed(_, RefKind), Cons(Typed(_, WordKind), tail)) => scratch_params(rest, tail),
             _ => False,
         },
+    }
+}
+
+fn sysv_arrays_ready(p: Program, program: Prog, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>) → Bool {
+    sysv_entry_ready(p, program, regs) && ((args + 2 * arrays.len()).leb(6) && match p.routines {
+        Nil => False,
+        Cons(r, _) => sysv_word_positions(regs, r.parameters.take(args)) && scratch_params(arrays, r.parameters.drop(args)),
     })
 }
 
-fn sysv_array_valid(regs: List<SysvNarrow>, elem, count: Nat) → Bool {
-    sysv_valid(regs) && ((elem * count).leb(4096) &&
-        (elem.same(1) || elem.same(2) || elem.same(4) || elem.same(8)))
+fn scratch_widths(arrays: List<Scratch>) → Bool {
+    match arrays {
+        Nil => True,
+        Cons(x, rest) => (x.elem.same(1) || x.elem.same(2) || x.elem.same(4) || x.elem.same(8)) && scratch_widths(rest),
+    }
 }
 
-fn array_args(xs: List<Value>, b, count: Nat) → List<Value> { xs ++ [Ref(Loc(b, 0)), Word(BitVec::ofNat(count))] }
+fn sysv_arrays_valid(regs: List<SysvNarrow>, arrays: List<Scratch>) → Bool {
+    sysv_valid(regs) && (array_carve(arrays).leb(4096) && ((1: Nat).leb(arrays.len()) && scratch_widths(arrays)))
+}
 
-theorem array_lower(spans: Spans, xs: List<Value>, b, count: Nat):
-    lower_values(spans, array_args(xs, b, count)) = lower_values(spans, xs) ++ [spans.at(b), BitVec::ofNat(count)]
+fn scratch_args(arrays: List<Scratch>, bs: List<Nat>) → List<Value> {
+    match arrays {
+        Nil => [],
+        Cons(x, rest) => match bs {
+            Nil => [],
+            Cons(b, tail) => Cons(Ref(Loc(b, 0)), Cons(Word(BitVec::ofNat(x.count)), scratch_args(rest, tail))),
+        },
+    }
+}
+
+fn array_args(xs: List<Value>, bs: List<Nat>, arrays: List<Scratch>) → List<Value> { xs ++ scratch_args(arrays, bs) }
+
+theorem array_lower(spans: Spans, xs: List<Value>, bs: List<Nat>, arrays: List<Scratch>):
+    lower_values(spans, array_args(xs, bs, arrays)) = lower_values(spans, xs) ++ lower_values(spans, scratch_args(arrays, bs))
 {
-    match xs { Nil => refl, Cons(x, rest) => cong_fn(λ (tail: List<u64>) => Cons(x.lower(spans), tail), array_lower(spans, rest, b, count)) }
+    match xs { Nil => refl, Cons(x, rest) => cong_fn(λ (tail: List<u64>) => Cons(x.lower(spans), tail), array_lower(spans, rest, bs, arrays)) }
 }
 
 // A read-only word above the stack lending, including the public return
@@ -72,102 +96,179 @@ theorem Loan::array_return<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
     })
 }
 
-// The abstract heap supplies the initial contents, including any
-// undefined bytes. No initial value or zero-fill of the array is assumed.
-record ArrayLoan<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
-    heap: Heap, i, b, c, n: Nat) {
-    base: i + 8 = top,
-    room: i + 8 + array_reserve(n) + 8 <= stack.size,
-    start: spans.at(b) = stack.at(i + 8),
-    size: spans.size(b) = n,
-    length: heap.bytes(b).len() = n,
+// One fresh block per array, even for empty arrays that share a base.
+// The abstract heap may contain undefined bytes before the initial fill.
+record ScratchBlock(spans: Spans, heap: Heap, at: u64, x: Scratch, b: Nat) {
+    start: spans.at(b) = at,
+    size: spans.size(b) = x.size(),
+    length: heap.bytes(b).len() = x.size(),
     writable: spans.written(b) = True,
-    slot: spans.at(c) = stack.at(i + 8 + array_reserve(n)),
+}
+
+fn ScratchLayout(spans: Spans, heap: Heap, low: u64, d, off: Nat, arrays: List<Scratch>) → List<Nat> → Type {
+    match arrays {
+        Nil => λ bs => bs = [],
+        Cons(x, rest) => λ bs => match bs {
+            Nil => False,
+            Cons(b, tail) => ScratchBlock(spans, heap, next_rip(low, d + off), x, b) ∧
+                ((Mem(b, tail) → False) ∧ ScratchLayout(spans, heap, low, d, off + x.space(), rest, tail)),
+        },
+    }
+}
+
+theorem scratch_ptr(low: u64, d, off: Nat, small: off <= 4096, first: Bool):
+    (first = True → off = 0) → next_rip(low, d + off) = array_ptr(next_rip(low, d), off, first)
+{
+    match first {
+        False => λ _ => sym(frame_raised(False, off, { omega }, λ bad => false_elim(bad), low, d)),
+        True => λ h => rewrite(h(refl), refl),
+    }
+}
+
+theorem scratch_words(spans: Spans, heap: Heap, low: u64, d, off: Nat, first: Bool, arrays: List<Scratch>):
+    (bs: List<Nat>) → ScratchLayout(spans, heap, low, d, off, arrays, bs) →
+    off + array_carve(arrays) <= 4096 → (first = True → off = 0) →
+    lower_values(spans, scratch_args(arrays, bs)) = array_words(arrays, next_rip(low, d), off, first)
+{
+    match arrays {
+        Nil => λ _ _ _ _ => refl,
+        Cons(x, rest) => λ bs => match bs {
+            Nil => λ no _ _ => false_elim(no),
+            Cons(b, tail) => λ h small start => {
+                have size: (off + (x.space() + array_carve(rest)) <= 4096) = small;
+                let base = trans(h.left.start, scratch_ptr(low, d, off, { omega }, first, start));
+                let next = scratch_words(spans, heap, low, d, off + x.space(), False, rest, tail,
+                    h.right.right, { omega }, λ no => absurd(no));
+                let step = λ (p: u64) (ws: List<u64>) => Cons(p, Cons(BitVec::ofNat(x.count), ws));
+                trans(cong_fn<u64, List<u64>>(λ p => step(p, lower_values(spans, scratch_args(rest, tail))), base),
+                    cong_fn<List<u64>, List<u64>>(λ ws => step(array_ptr(next_rip(low, d), off, first), ws), next))
+            },
+        },
+    }
+}
+
+record ArrayLoan<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    heap: Heap, i: Nat, bs: List<Nat>, c: Nat, arrays: List<Scratch>) {
+    base: i + 8 = top,
+    room: i + 8 + array_reserve(arrays) + 8 <= stack.size,
+    layout: ScratchLayout(spans, heap, stack.low, i + 8, 0, arrays, bs),
+    slot: spans.at(c) = stack.at(i + 8 + array_reserve(arrays)),
     full: 8 <= spans.size(c),
     held: spans.written(c) = False,
 }
 
-// The writable span ends before the caller's return address. Count the
-// bytes in the actual addresses, ruling out wrapping in this frame.
-theorem ArrayLoan::below_return<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {top: Nat}, {spans: Spans},
-    {heap: Heap}, {i, b, c, n: Nat}, self frame: ArrayLoan<M>(site, stack, top, spans, heap, i, b, c, n), small: n <= 4096):
-    spans.at(b).toNat() + spans.size(b) <= spans.at(c).toNat()
+// The actual span lies within its slot. Advancing by the aligned slot
+// size places every later span past this one, including mixed widths.
+theorem scratch_bounds(spans: Spans, heap: Heap, low: u64, d, off: Nat, arrays: List<Scratch>):
+    (bs: List<Nat>) → ScratchLayout(spans, heap, low, d, off, arrays, bs) →
+    low.toNat() + d + off + array_carve(arrays) < Nat::pow(2, 64) → (b: Nat) → Mem(b, bs) →
+    (low.toNat() + d + off <= spans.at(b).toNat()) ∧
+        (spans.at(b).toNat() + spans.size(b) <= low.toNat() + d + off + array_carve(arrays))
 {
-    let d = i + 8 + array_reserve(n);
-    let low = stack.offset_small(d, frame.room);
-    let wide = pow2_lt_pow2(47, 64, trivial);
-    let left = rip_toNat(stack.low, i + 8, omega(low, wide));
-    let right = rip_toNat(stack.low, d, omega(low, wide));
-    let base: (spans.at(b).toNat() = stack.low.toNat() + (i + 8)) = rewrite(frame.start, left);
-    let end: (spans.at(c).toNat() = stack.low.toNat() + d) = rewrite(frame.slot, right);
-    omega(base, end, frame.size, array_room(n, small).left)
+    match arrays {
+        Nil => λ bs empty _ b h => false_elim(not_mem_nil(b, rewrite(empty, in := h))),
+        Cons(x, rest) => λ bs => match bs {
+            Nil => λ no _ _ _ => false_elim(no),
+            Cons(a, tail) => λ frame small b h => {
+                let size: (array_carve(Cons(x, rest)) = x.space() + array_carve(rest)) = refl;
+                match h {
+                    Inl(eq) => {
+                        have start: (spans.at(a).toNat() = low.toNat() + (d + off)) =
+                            rewrite(frame.left.start, rip_toNat(low, d + off, { omega }));
+                        rewrite eq;
+                        ⟨{ omega }, omega(start, size, frame.left.size, x.room())⟩
+                    },
+                    Inr(later) => {
+                        let inside = scratch_bounds(spans, heap, low, d, off + x.space(), rest, tail, frame.right.right, { omega }, b, later);
+                        ⟨omega(inside.left), omega(size, inside.right)⟩
+                    },
+                }
+            },
+        },
+    }
 }
 
-fn SysvArrayEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, args, elem, count: Nat, bytes: List<u8>) → Type {
+theorem ArrayLoan::below_return<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {top: Nat}, {spans: Spans},
+    {heap: Heap}, {i: Nat}, {bs: List<Nat>}, {c: Nat}, {arrays: List<Scratch>},
+    self frame: ArrayLoan<M>(site, stack, top, spans, heap, i, bs, c, arrays), b: Nat, member: Mem(b, bs)):
+    spans.at(b).toNat() + spans.size(b) <= spans.at(c).toNat()
+{
+    let d = i + 8 + array_reserve(arrays);
+    let size: (d = i + 8 + (array_carve(arrays) + 8)) = refl;
+    let low = stack.offset_small(d, frame.room);
+    let wide = pow2_lt_pow2(47, 64, trivial);
+    let end: (spans.at(c).toNat() = stack.low.toNat() + d) = rewrite(frame.slot, rip_toNat(stack.low, d, { omega }));
+    let held = scratch_bounds(spans, heap, stack.low, i + 8, 0, arrays, bs, frame.layout, { omega }, b, member);
+    omega(end, size, held.right)
+}
+
+fn SysvArraysEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, bytes: List<u8>) → Type {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
     next_rip(s.rip, bytes.len()) = site.origin →
     CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
-    (i, b, c: Nat) → ArrayLoan<M>(site, stack, top, spans, heap, i, b, c, elem * count) →
-    s.gprs.rsp = stack.at(i + 8 + array_reserve(elem * count)) →
+    (i: Nat) → (bs: List<Nat>) → (c: Nat) → ArrayLoan<M>(site, stack, top, spans, heap, i, bs, c, arrays) →
+    s.gprs.rsp = stack.at(i + 8 + array_reserve(arrays)) →
     lower_values(spans, xs) = array_inputs(args, sysv_normalize(regs, s.gprs)) →
     Injected<M>(site.data, spans, heap, s.memory) →
-    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 8 + array_reserve(elem * count))) = Some(ret) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 8 + array_reserve(arrays))) = Some(ret) →
     routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
-    site.Tracked(stack, spans, s, i + 8 + array_reserve(elem * count), ret, io, n, run(p, blocks, n, 0, array_args(xs, b, count), heap, io),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, array_args(xs, b, count), heap, io, i, n))
+    site.Tracked(stack, spans, s, i + 8 + array_reserve(arrays), ret, io, n, run(p, blocks, n, 0, array_args(xs, bs, arrays), heap, io),
+        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, array_args(xs, bs, arrays), heap, io, i, n))
 }
 
 theorem Site::array_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
     p: Program, blocks: Blocks, clause: Nat → List<Value> → Heap → Io → MachineState<M> → Nat → u64 → Type,
     body: site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), clause),
-    regs: List<SysvNarrow>, args, elem, count: Nat,
-    ready: sysv_array_ready(p, site.program, regs, args) = True, valid: sysv_array_valid(regs, elem, count) = True,
+    regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>,
+    ready: sysv_arrays_ready(p, site.program, regs, args, arrays) = True, valid: sysv_arrays_valid(regs, arrays) = True,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), allowed: blocks.Lent(spans),
     xs: List<Value>, heap: Heap, io: Io, s: MachineState<M>,
-    base: next_rip(s.rip, sysv_array(regs, args, elem, count).len()) = site.origin,
-    resident: CodeResident(site.fetch, s.memory, sysv_array(regs, args, elem, count) ++ assemble(no_fills(), site.program, site.last), s.rip),
-    i, b, c: Nat, frame: ArrayLoan<M>(site, stack, top, spans, heap, i, b, c, elem * count),
-    rsp: s.gprs.rsp = stack.at(i + 8 + array_reserve(elem * count)),
+    base: next_rip(s.rip, sysv_arrays(regs, args, arrays).len()) = site.origin,
+    resident: CodeResident(site.fetch, s.memory, sysv_arrays(regs, args, arrays) ++ assemble(no_fills(), site.program, site.last), s.rip),
+    i: Nat, bs: List<Nat>, c: Nat, frame: ArrayLoan<M>(site, stack, top, spans, heap, i, bs, c, arrays),
+    rsp: s.gprs.rsp = stack.at(i + 8 + array_reserve(arrays)),
     words: lower_values(spans, xs) = array_inputs(args, sysv_normalize(regs, s.gprs)),
     inj: Injected<M>(site.data, spans, heap, s.memory)):
-    Exists<ArrayTransfer<M>(site.fetch, site.data, stack, s, i, regs, args, elem, count)>(λ front =>
-        clause(0, array_args(xs, b, count), heap, io, front.state, i, front.back))
+    Exists<ArrayTransfer<M>(site.fetch, site.data, stack, s, i, regs, args, arrays)>(λ front =>
+        clause(0, array_args(xs, bs, arrays), heap, io, front.state, i, front.back))
 {
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(and_true_left(ready)));
     let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
-    let few = Nat::le_of_leb(args, 4, and_true_left(and_true_right(ready)));
-    let small = Nat::le_of_leb(elem * count, 4096, and_true_left(and_true_right(valid)));
+    let has = Nat::le_of_leb(1, arrays.len(), and_true_left(and_true_right(and_true_right(valid))));
+    let few = Nat::le_of_leb(args + 2 * arrays.len(), 6, and_true_left(and_true_right(ready)));
+    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(valid)));
     let low: (i + 8 <= top) = omega(frame.base);
     let inside: (i + 8 <= stack.size) = omega(low, loan.room);
     let code = assemble(no_fills(), site.program, site.last);
-    let pair = resident_split(site.fetch, s.memory, sysv_array(regs, args, elem, count), code, s.rip, resident);
-    let front = stack.array_enter(s, i, regs, args, elem, count, and_true_left(valid), few, small, rsp, inside, pair.left);
+    let pair = resident_split(site.fetch, s.memory, sysv_arrays(regs, args, arrays), code, s.rip, resident);
+    let front = stack.array_enter(s, i, regs, args, arrays, and_true_left(valid), has, few, small, rsp, inside, pair.left);
     let t = front.state;
     let at = trans(front.target, base);
     have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, at);
     have program: site.Resident(t.memory) = rewrite(front.memory,
         stack.keeps_code(s.memory, i, inside, front.back, code, site.origin, rewrite(sym(base), pair.right)));
     have injected: Injected<M>(site.data, spans, heap, t.memory) = rewrite(front.memory, loan.injected_own(heap, s.memory, inj, i, low, front.back));
-    let actual = array_args(xs, b, count);
-    have passed: stack.Passed(lower_values(spans, actual), i, t) = rewrite(array_lower(spans, xs, b, count), words, frame.start, front.passed);
+    let actual = array_args(xs, bs, arrays);
+    let moved = scratch_words(spans, heap, stack.low, i + 8, 0, True, arrays, bs, frame.layout, { omega }, λ _ => refl);
+    have passed: stack.Passed(lower_values(spans, actual), i, t) = rewrite(array_lower(spans, xs, bs, arrays), words, moved, front.passed);
     Exists(front, body(loan, allowed, 0, has_entry, actual, heap, io, t, here, program, i, front.rsp, inside, passed, low,
         injected, front.back, front.saved, λ bad => false_elim(bad)))
 }
 
 theorem Site::array_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
-    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args, elem, count: Nat, ret: u64,
-    loan: Loan<M>(site.fetch, site.data, stack, top, spans), heap: Heap, b, c: Nat,
-    frame: ArrayLoan<M>(site, stack, top, spans, heap, i, b, c, elem * count),
-    saved: read_word(site.data, s.memory, stack.at(i + 8 + array_reserve(elem * count))) = Some(ret),
-    valid: sysv_array_valid(regs, elem, count) = True, front: ArrayTransfer<M>(site.fetch, site.data, stack, s, i, regs, args, elem, count),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, ret: u64,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), heap: Heap, bs: List<Nat>, c: Nat,
+    frame: ArrayLoan<M>(site, stack, top, spans, heap, i, bs, c, arrays),
+    saved: read_word(site.data, s.memory, stack.at(i + 8 + array_reserve(arrays))) = Some(ret),
+    valid: sysv_arrays_valid(regs, arrays) = True, front: ArrayTransfer<M>(site.fetch, site.data, stack, s, i, regs, args, arrays),
     io: Io, n: Nat, o: Ran<Answer>, esc: Running<M, Io> → Type,
     claim: site.Tracked(stack, spans, front.state, i, front.back, io, n, o, esc)):
-    site.Tracked(stack, spans, s, i + 8 + array_reserve(elem * count), ret, io, n, o, esc)
+    site.Tracked(stack, spans, s, i + 8 + array_reserve(arrays), ret, io, n, o, esc)
 {
-    let size = array_reserve(elem * count);
-    let small = array_room(elem * count, Nat::le_of_leb(elem * count, 4096, and_true_left(and_true_right(valid)))).right;
+    let size = array_reserve(arrays);
+    let small: (array_carve(arrays) + 8 <= 4104) = omega(Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(valid))));
     let d = i + 8 + size;
     let t = front.state;
     let back = front.back;
@@ -186,12 +287,12 @@ theorem Site::array_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, s
         claim.witness, going_least(n, o), Running(s, io), t, front.steps, done))
 }
 
-theorem sysv_array_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, args, elem, count: Nat, bytes: List<u8>,
+theorem sysv_arrays_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, bytes: List<u8>,
     tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
-    unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_array_ready(p, site.program, regs, args) = True,
-    valid: sysv_array_valid(regs, elem, count) = True, encoded: sysv_array(regs, args, elem, count) = bytes):
-    SysvArrayEntry<M>(p, site, stack, top, spans, blocks, regs, args, elem, count, bytes)
+    unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_arrays_ready(p, site.program, regs, args, arrays) = True,
+    valid: sysv_arrays_valid(regs, arrays) = True, encoded: sysv_arrays(regs, args, arrays) = bytes):
+    SysvArraysEntry<M>(p, site, stack, top, spans, blocks, regs, args, arrays, bytes)
 {
     rewrite sym(encoded);
     let room = stop_rooms(p.routines);
@@ -203,13 +304,13 @@ theorem sysv_array_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetc
         routine_rooms(p.routines, f) <= i → (n: Nat) → io.Answerable() →
             site.Tracked(stack, spans, s, i, ret, io, n, meaning(n, f, args, heap, io),
                 site.OutOfRoom(stack, room, peak, meaning, f, args, heap, io, i, n));
-    λ loan allowed xs heap io s base resident i b c frame rsp words inj ret saved enough n answers => {
-        let start = site.array_admit(stack, spans, top, p, blocks, clause, body, regs, args, elem, count, ready, valid,
-            loan, allowed, xs, heap, io, s, base, resident, i, b, c, frame, rsp, words, inj);
-        let actual = array_args(xs, b, count);
+    λ loan allowed xs heap io s base resident i bs c frame rsp words inj ret saved enough n answers => {
+        let start = site.array_admit(stack, spans, top, p, blocks, clause, body, regs, args, arrays, ready, valid,
+            loan, allowed, xs, heap, io, s, base, resident, i, bs, c, frame, rsp, words, inj);
+        let actual = array_args(xs, bs, arrays);
         let o = meaning(n, 0, actual, heap, io);
         let esc = site.OutOfRoom(stack, room, peak, meaning, 0, actual, heap, io, i, n);
-        site.array_tracked(stack, spans, top, s, i, regs, args, elem, count, ret, loan, heap, b, c, frame, saved, valid,
+        site.array_tracked(stack, spans, top, s, i, regs, args, arrays, ret, loan, heap, bs, c, frame, saved, valid,
             start.witness, io, n, o, esc, start.proof(enough, n, answers))
     }
 }
