@@ -614,6 +614,7 @@ pub enum SysvFrame {
     Array { args: usize, elem: u8, count: u64 },
     Stacked,
     Triple,
+    View,
     Wide { args: usize, results: usize },
 }
 
@@ -635,7 +636,11 @@ fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -
             .then_some(SysvFrame::Guarded { budget: lowered.budget });
     }
     if results >= 3 {
-        if lowered.entry() != 0 || results > 4 || lowered.results.iter().any(|&is_ref| is_ref) { return None; }
+        if lowered.entry() != 0 { return None; }
+        // Three metadata words followed by a borrowed address and length.
+        if lowered.parameters == [true, false, false, false] && narrow.is_empty()
+            && lowered.results == [false, false, false, true, false] { return Some(SysvFrame::View); }
+        if results > 4 || lowered.results.iter().any(|&is_ref| is_ref) { return None; }
         if lowered.parameters == [true, false] && results == 3 && narrow.is_empty() { return Some(SysvFrame::Triple); }
         return Some(SysvFrame::Wide { args, results });
     }
@@ -662,7 +667,7 @@ fn sret_reserve(args: usize) -> usize { 16 * args.saturating_sub(ARGUMENT_REGIST
 pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> u64 {
     match shim_frame(lowered, arrays, narrow) {
         Some(SysvFrame::Direct) => return 0,
-        Some(SysvFrame::Triple | SysvFrame::Guarded { .. }) => return 16,
+        Some(SysvFrame::Triple | SysvFrame::View | SysvFrame::Guarded { .. }) => return 16,
         Some(SysvFrame::Array { .. }) => return arrays.carve() + 16,
         Some(SysvFrame::Wide { args, .. }) => return (sret_reserve(args) + 16) as u64,
         Some(SysvFrame::Stacked) => return (stack_reserve(lowered.parameters.len() - ARGUMENT_REGISTERS.len()) + 8) as u64,
@@ -758,11 +763,11 @@ pub struct SysvPrefix<'a> {
 // x86_64_sysv_sret and x86_64_sysv_wide check these exact bytes. Save the
 // hidden pointer, shift the arguments one register left and call the entry
 // immediately after the scatter. RAX returns the original destination.
-fn sret_bytes(args: usize, results: usize, triple: bool, registers: &[u8], widths: &[u8]) -> Option<Vec<u8>> {
+fn sret_bytes(args: usize, results: usize, frame: SysvFrame, registers: &[u8], widths: &[u8]) -> Option<Vec<u8>> {
     let mut bytes = vec![
         0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
     ];
-    if !triple {
+    if frame != SysvFrame::Triple {
         // Shift through R8. Word six, if present, comes from the stack.
         bytes.extend([0x48, 0x89, 0xca, 0x4c, 0x89, 0xc1, 0x4d, 0x89, 0xc8]);
         if args >= 6 { bytes.extend([0x4c, 0x8b, 0x4c, 0x24, 0x10]); }
@@ -780,11 +785,14 @@ fn sret_bytes(args: usize, results: usize, triple: bool, registers: &[u8], width
     let call = bytes.len();
     bytes.extend([0xe8, 0, 0, 0, 0]);
     if reserve != 0 { adjust_rsp(&mut bytes, reserve as i32); }
+    // The fifth return register, RDI, is about to become the store cursor.
+    if frame == SysvFrame::View { bytes.extend([0x49, 0x89, 0xfa]); } // R10 := RDI
     bytes.extend([
         0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83,
         0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f,
     ]);
-    if results == 4 { bytes.extend([0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37]); }
+    if results >= 4 { bytes.extend([0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37]); }
+    if frame == SysvFrame::View { bytes.extend([0x48, 0x83, 0xc7, 8, 0x4c, 0x89, 0x17]); }
     bytes.extend([0x48, 0x83, 0xc4, 8, 0xc3]);
     let offset = (bytes.len() - call - 5) as i32;
     bytes[call + 1..call + 5].copy_from_slice(&offset.to_le_bytes());
@@ -867,8 +875,8 @@ pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(us
         prefix.extend([0x48 | (dst >> 3), 0x89, 0xe0 | (dst & 7)]); // mov dst, rsp
         mov_imm(&mut prefix, ARGUMENT_REGISTERS[args + 1], count);
         call_and_release(&mut prefix, reserve);
-    } else if matches!(frame, SysvFrame::Wide { .. } | SysvFrame::Triple) {
-        prefix = sret_bytes(lowered.parameters.len(), lowered.results.len(), frame == SysvFrame::Triple, &prefix, &widths)?;
+    } else if matches!(frame, SysvFrame::Wide { .. } | SysvFrame::Triple | SysvFrame::View) {
+        prefix = sret_bytes(lowered.parameters.len(), lowered.results.len(), frame, &prefix, &widths)?;
     } else if frame == SysvFrame::Stacked {
         let reserve = stack_reserve(widths.len());
         adjust_rsp(&mut prefix, -(reserve as i32));
@@ -1210,6 +1218,29 @@ mod tests {
         code.parameters[0] = false;
         assert_eq!(sysv_prefix(&code, &arrays, &[]).unwrap().frame, SysvFrame::Wide { args: 2, results: 3 });
         assert_eq!(shim_stack(&code, &[]), 16);
+    }
+
+    #[test]
+    fn view_prefix_saves_the_length_before_reusing_rdi() {
+        let mut code = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![true, false, false, false],
+            results: vec![false, false, false, true, false], budget: 4096, guarded: false, room: 64 };
+        let arrays = StackArrays::default();
+        let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
+        assert_eq!(prefix.frame, SysvFrame::View);
+        assert_eq!(prefix.bytes.len(), 76);
+        assert_eq!(&prefix.bytes[24..32], &[0xe8, 47, 0, 0, 0, 0x49, 0x89, 0xfa]);
+        assert_eq!(&prefix.bytes[64..71], &[0x48, 0x83, 0xc7, 8, 0x4c, 0x89, 0x17]);
+        assert_eq!(shim_stack(&code, &[]), 16);
+        assert!(sysv_prefix(&code, &arrays, &[(2, 4)]).is_none());
+        assert!(sysv_prefix(&code, &StackArrays(vec![(8, 1)]), &[]).is_none());
+        code.guarded = true;
+        assert!(sysv_prefix(&code, &arrays, &[]).is_none());
+        code.guarded = false;
+        code.parameters[0] = false;
+        assert!(sysv_prefix(&code, &arrays, &[]).is_none());
+        code.parameters[0] = true;
+        code.results.swap(3, 4);
+        assert!(sysv_prefix(&code, &arrays, &[]).is_none());
     }
 
     #[test]

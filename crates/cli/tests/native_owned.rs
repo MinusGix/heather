@@ -578,6 +578,51 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A view returns its address in RSI and its length in RDI, both of
+// which the public caller sees through the hidden structure pointer.
+#[test]
+fn owned_field_returns_a_borrowed_window_through_c() {
+    let dir = scratch("field");
+    let assembly = dir.join("field.s");
+    compiled("field", &["--asm", assembly.to_str().unwrap()]);
+    let asm = std::fs::read_to_string(&assembly).unwrap();
+    assert!(asm.contains("hidden-result System V entry bytes are certified") && asm.contains("the shim's 16 "), "{asm}");
+    let cert = std::fs::read_to_string(dir.join("field_certificate.hthr")).unwrap();
+    assert!(cert.contains("SysvViewEntry<M>(") && cert.contains("sysv_view_entry<M>("));
+    let driver = dir.join("field.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <string.h>
+struct field_answer { uint64_t lo, hi, size, base, len; };
+struct field_answer field(const uint8_t *, uint64_t, uint64_t, uint64_t);
+int main(void) {
+    uint8_t text[39], before[39];
+    for (unsigned k = 0; k < sizeof text; ++k) {
+        for (unsigned i = 0; i < sizeof text; ++i)
+            text[i] = (i == k || i == 3 || i == 16) ? ',' : 'a' + i % 26;
+        memcpy(before, text, sizeof text);
+        for (size_t n = 0; n <= sizeof text; ++n)
+            for (size_t start = 0; start <= n; ++start) {
+                size_t end = start;
+                while (end < n && before[end] != ',') ++end;
+                struct field_answer r = field(text, sizeof text, n, start);
+                if (r.lo != start || r.hi != end || r.size != end - start ||
+                    r.base != (uintptr_t)(text + start) || r.len != end - start) return 1;
+                if (memcmp(text, before, sizeof text) != 0) return 2;
+                if (r.len && memcmp((void *)(uintptr_t)r.base, before + start, r.len) != 0) return 3;
+            }
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("field");
+    let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary).0, Some(0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // The `.s` files, linked into a C program and called with its own
 // buffers: each kernel against a C reference over edge cases and a
 // pseudo-random sweep, eight-word calls among them (one with a loop),

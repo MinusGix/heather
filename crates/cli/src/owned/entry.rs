@@ -13,7 +13,7 @@ const ACTUAL: &str = "fetch, data, last, origin, stack, top, spans, blocks";
 /// Indirect results also require a proof of the shape of the source output.
 struct Public {
     reflected: (&'static str, &'static str),
-    pinned: (&'static str, &'static str),
+    pinned: Option<(&'static str, &'static str)>,
     layout: String,
     evidence: String,
     result_check: &'static str,
@@ -36,18 +36,22 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
     sysv_adapter<M>([{ns}], [{code}], refl, refl)
 }}
 "));
-                (("SysvEntry", "sysv_entry"), ("PinnedSysvEntry", "pinned_sysv_entry"),
+                (("SysvEntry", "sysv_entry"), Some(("PinnedSysvEntry", "pinned_sysv_entry")),
                     format!("[{ns}], [{code}]"), format!("{p}_sysv_adapter<M>(), {p}_acyclic(), refl"), "")
             }
-            SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), ("PinnedGuardEntry", "pinned_guard_entry"),
+            SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), Some(("PinnedGuardEntry", "pinned_guard_entry")),
                 format!("[{ns}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
-            SysvFrame::Array { args, elem, count } => (("SysvArrayEntry", "sysv_array_entry"), ("PinnedArrayEntry", "pinned_array_entry"),
+            SysvFrame::Array { args, elem, count } => (("SysvArrayEntry", "sysv_array_entry"), Some(("PinnedArrayEntry", "pinned_array_entry")),
                 format!("[{ns}], {args}, {elem}, {count}, [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
-            SysvFrame::Stacked => (("SysvManyEntry", "sysv_many_entry"), ("PinnedManyEntry", "pinned_many_entry"),
+            SysvFrame::Stacked => (("SysvManyEntry", "sysv_many_entry"), Some(("PinnedManyEntry", "pinned_many_entry")),
                 format!("[{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
-            SysvFrame::Triple => (("SysvSretEntry", "sysv_sret_entry"), ("PinnedTripleEntry", "pinned_triple_entry"),
+            SysvFrame::Triple => (("SysvSretEntry", "sysv_sret_entry"), Some(("PinnedTripleEntry", "pinned_triple_entry")),
                 format!("[{code}]"), format!("{p}_acyclic(), refl, refl"), ", refl"),
-            SysvFrame::Wide { args, results } => (("SysvWideEntry", "sysv_wide_entry"), ("PinnedWideEntry", "pinned_wide_entry"),
+            // The entry proves the five physical stores. Reading the returned
+            // window also requires a source-level bound on the address.
+            SysvFrame::View => (("SysvViewEntry", "sysv_view_entry"), None,
+                format!("[{code}]"), format!("{p}_acyclic(), refl, refl"), ""),
+            SysvFrame::Wide { args, results } => (("SysvWideEntry", "sysv_wide_entry"), Some(("PinnedWideEntry", "pinned_wide_entry")),
                 format!("{args}, {results}, [{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ", refl"),
         };
         Self { reflected, pinned, layout, evidence: checks, result_check }
@@ -80,7 +84,7 @@ theorem {p}_source_entry<M>(a: {f}::PinInput,
         {p}_end_to_end<M>({ACTUAL}), {f}::pin(a))
 }}
 "));
-    if let Some(Public { pinned: (claim, proof), layout, evidence, result_check, .. }) = public {
+    if let Some(Public { pinned: Some((claim, proof)), layout, evidence, result_check, .. }) = public {
         text.push_str(&format!("
 theorem {p}_source_sysv_entry<M>(a: {f}::PinInput,
     {MACHINE}):
