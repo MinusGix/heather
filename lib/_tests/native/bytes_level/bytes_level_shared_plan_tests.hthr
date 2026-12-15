@@ -1,4 +1,6 @@
 import bytes_level_shared_plan;
+import bytes_level;
+import bytes_level_routines;
 import function_ir_lower;
 import x86_64;
 import list;
@@ -6,3 +8,12 @@ import bool;
 
 theorem distinguish_spill(): place_codes([CallSlots(9), Spilling(0), Slot(255, R11, True)]) = [3, 9, 4, 0, 6, 255, 11, 1] { refl }
 theorem max_frame(): place_codes([Saving(6), CallSlots(256), Short(33), Into(R10), Folded]) = [2, 6, 3, 256, 5, 33, 0, 10, 1] { refl }
+
+// A later routine's frame is in the same placement stream.
+fn leaf_row() → Routine { Routine([], Leaf([]), []) }
+
+theorem separate_frames():
+    leaf_row().asked([Into(Rax), Saving(1), CallSlots(8), Slot(7, R11, False)]) = 0 { refl }
+
+theorem explicit_frame():
+    leaf_row().asked([Saving(2), CallSlots(1), Slot(0, R11, False), Saving(1), CallSlots(8), Slot(7, R11, False)]) = 1 { refl }

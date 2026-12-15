@@ -438,7 +438,7 @@ fn frame_moves(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat
 }
 
 // The words a placement's frame-slot moves reach: one past the highest
-// slot any names. A routine that makes no call asks this much frame.
+// slot any names. The planner counts these before concatenating rows.
 fn frame_need(placement: List<Place>) → Nat {
     match placement {
         Nil => 0,

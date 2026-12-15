@@ -175,12 +175,15 @@ theorem Routine::slot_cap_few(self r: Routine): r.slot_cap() <= frame_slots_most
 
 fn Routine::slots(self r: Routine, asked: Nat) → Nat { asked.min(r.slot_cap()) }
 
-// The words its placement asks: where it calls or
-// seeds a wide input frame, the call slots its header
-// says (frame slots among them); where it makes no call, as many as its
-// frame-slot moves reach, so a routine that spills nothing has no frame.
+// Each routine reads only its own header. The body shares a list
+// with all later routines, so scanning it for Slot moves charges a
+// leaf for spills in its callers. The planner puts CallSlots on every
+// spilling leaf. The emitter checks each move against the frame.
 fn Routine::asked(self r: Routine, placement: List<Place>) → Nat {
-    match r.wide() || r.body.calls() { False => frame_need(placement_body(placement)), True => placement_slots(placement) }
+    match r.wide() || r.body.calls() {
+        True => placement_slots(placement),
+        False => match placement_after_saves(placement) { Cons(CallSlots(n), _) => n, _ => 0 },
+    }
 }
 
 fn Routine::frame(self r: Routine, asked, saves: Nat) → Nat { frame_size(r.slots(asked), saves) }
