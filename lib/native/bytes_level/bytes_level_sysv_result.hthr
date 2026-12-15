@@ -18,7 +18,8 @@ import x86_64_store;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import x86_64_sysv_sret;
-import x86_64_sysv_wide;
+import x86_64_sysv_indirect;
+import x86_64_sysv_scatter;
 
 theorem Loan::sret_keeps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
     self loan: Loan<M>(fetch, data, stack, top, spans), m: M, b: Nat, x, y, z: u64, written: spans.written(b) = True,
@@ -33,19 +34,19 @@ theorem Loan::sret_keeps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, 
     trans(right, trans(middle, left))
 }
 
-theorem Loan::wide_keeps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
-    self loan: Loan<M>(fetch, data, stack, top, spans), m: M, b: Nat, g: Gprs, written: spans.written(b) = True,
-    c, j: Nat, other: b ≠ c, inside: j < spans.size(c), four: Bool):
-    wide_capacity(four) <= spans.size(b) →
-    data.read(stack.wide_output(four, spans, b, m, g), spans.byte(c, j)) = data.read(m, spans.byte(c, j))
+theorem Loan::scalar_keeps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), m: M, b, k: Nat, vs: List<u64>, written: spans.written(b) = True,
+    c, j: Nat, other: b ≠ c, inside: j < spans.size(c)):
+    k + 8 * vs.len() <= spans.size(b) →
+    data.read(stack.scalar_output(spans, b, k, m, vs), spans.byte(c, j)) = data.read(m, spans.byte(c, j))
 {
-    match four {
-        False => λ fits => loan.sret_keeps(m, b, g.rax, g.rdx, g.rcx, written, fits, c, j, other, inside),
-        True => λ fits => {
-            let size: (32 <= spans.size(b)) = fits;
-            let prior = stack.sret_output(spans, b, m, g.rax, g.rdx, g.rcx);
-            let last = loan.apart(prior, b, 24, written, { omega }, word_bytes(g.rsi), size, c, j, inside, Inl(other));
-            trans(last, loan.sret_keeps(m, b, g.rax, g.rdx, g.rcx, written, { omega }, c, j, other, inside))
+    match vs {
+        Nil => λ _ => refl,
+        Cons(x, tail) => λ fits => {
+            let n = List::len_cons(x, tail);
+            let next = stack.sret_put(spans, b, k, m, x);
+            let first = loan.apart(m, b, k, written, { omega }, word_bytes(x), { omega }, c, j, inside, Inl(other));
+            trans(loan.scalar_keeps(next, b, k + 8, tail, written, c, j, other, inside, { omega }), first)
         },
     }
 }
@@ -63,13 +64,15 @@ theorem SretReturned::keeps_byte<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
 }
 
 theorem WideReturned::keeps_byte<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {spans: Spans}, {s: MachineState<M>},
-    {count: Nat}, {four: Bool}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
-    self ok: WideReturned<M>(site, stack, spans, s, count, four, i, b, ret, a, r),
+    {count: Nat}, {plan: Scatter}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
+    self ok: WideReturned<M>(site, stack, spans, s, count, plan, i, b, ret, a, r),
     {top: Nat}, loan: Loan<M>(site.fetch, site.data, stack, top, spans), written: spans.written(b) = True,
-    fits: wide_capacity(four) <= spans.size(b), c, j: Nat, other: b ≠ c, inside: j < a.heap.bytes(c).len(),
+    fits: plan.capacity() <= spans.size(b), c, j: Nat, other: b ≠ c, inside: j < a.heap.bytes(c).len(),
     plain: covered(a.heap.shadow, c, j) = False, defined: a.heap.undefined(c, j) = False):
     site.data.read(r.state.memory, spans.byte(c, j)) = a.heap.bytes(c).nth(j)
 {
-    let stable = loan.wide_keeps(ok.private, b, ok.result, written, c, j, other, omega(inside, ok.heap.sizes(c)), four, fits);
+    let cap: (8 * plan.count() <= spans.size(b)) = fits;
+    let stable = loan.scalar_keeps(ok.private, b, 0, plan.words(ok.result), written, c, j, other,
+        omega(inside, ok.heap.sizes(c)), omega(cap, plan.len(ok.result)));
     rewrite(ok.exact, trans(stable, ok.heap.bytes(c, j, inside, plain, defined)))
 }

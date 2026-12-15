@@ -1,0 +1,121 @@
+// Both indirect-return encodings share a single list of result words.
+// The first two arities can reuse RDI, since it carries no result yet.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_sysv_frame;
+import x86_64_sysv_sret;
+import x86_64_sysv_wide;
+import x86_64_sysv_scatter;
+
+inductive Scatter { Compact(four: Bool), Extended(tail: Nat) }
+
+fn scatter_plan(outputs: Nat) → Scatter {
+    match outputs.same(3) || outputs.same(4) { True => Compact(outputs.same(4)), False => Extended(outputs - 1) }
+}
+
+fn Scatter::registers(self plan: Scatter) → List<Gpr> {
+    match plan {
+        Compact(four) => match four { False => [Rdx, Rcx], True => [Rdx, Rcx, Rsi] },
+        Extended(n) => answer_registers().take(n),
+    }
+}
+
+fn Scatter::count(self plan: Scatter) → Nat { plan.registers().len() + 1 }
+fn Scatter::capacity(self plan: Scatter) → Nat { 8 * plan.count() }
+fn Scatter::words(self plan: Scatter, g: Gprs) → List<u64> { Cons(g.rax, scalar_regs(plan.registers(), g)) }
+fn Scatter::bytes(self plan: Scatter) → List<u8> {
+    match plan {
+        Compact(four) => sret_scatter_bytes() ++ wide_fourth(four),
+        Extended(n) => scatter_bytes(answer_registers().take(n)),
+    }
+}
+
+theorem Scatter::len(self plan: Scatter, g: Gprs): plan.words(g).len() = plan.count() {
+    cong(scalar_len(plan.registers(), g))
+}
+
+theorem scatter_taken(rs: List<Gpr>): (n: Nat) → rs.take(n).len() <= rs.len() {
+    match rs {
+        Nil => λ _ => trivial,
+        Cons(_, tail) => λ n => match n {
+            Zero => { have yes: (0 <= tail.len() + 1) = omega; yes },
+            Succ(m) => {
+                have le: (tail.take(m).len() + 1 <= tail.len() + 1) = omega(scatter_taken(tail, m));
+                le
+            },
+        },
+    }
+}
+
+theorem Scatter::max(self plan: Scatter): plan.count() <= 9 {
+    match plan {
+        Compact(four) => match four { _ => trivial },
+        Extended(n) => {
+            let tail = answer_registers().take(n);
+            have bound: (tail.len() <= 8) = scatter_taken(answer_registers(), n);
+            have size: (Extended(n).count() = tail.len() + 1) = refl;
+            omega
+        },
+    }
+}
+
+theorem Scatter::safe(self plan: Scatter, g: Gprs): ScatterSafe(plan.registers(), g) {
+    match plan {
+        Compact(four) => match four { False => scatter_safe(g, 2), True => scatter_safe(g, 3) },
+        Extended(k) => scatter_safe(g, k),
+    }
+}
+
+theorem Loan::compact_end<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, i: Nat, s: MachineState<M>, heap: Heap, ret: u64,
+    written: spans.written(b) = True, rsp: s.gprs.rsp = stack.at(i + 8),
+    room: i + 24 <= top, saved: read_word(data, s.memory, stack.at(i + 8)) = Some(spans.at(b)),
+    back: read_word(data, s.memory, stack.at(i + 16)) = Some(ret), inj: Injected<M>(data, spans, heap, s.memory),
+    four: Bool, fits: wide_capacity(four) <= spans.size(b),
+    code: CodeResident(fetch, s.memory, sret_scatter_bytes() ++ wide_fourth(four), s.rip)):
+    Scattered<M>(fetch, data, stack, spans, b, i, s, heap, ret, Compact(four).words(s.gprs))
+{
+    let scattered = loan.wide_scatter(b, i, s, written, rsp, { omega }, saved, four, fits, code);
+    let p = scattered.witness;
+    let regs = scattered.proof.right.left;
+    let mem = scattered.proof.right.right.left;
+    have writes: stack.WroteIn(i + 16, spans, s.memory, p.memory) =
+        rewrite(mem, stack.wide_output_wrote(i + 16, spans, s.memory, b, s.gprs, written, four, fits));
+    let addr = loan.unchanged(i + 16, s.memory, p.memory, writes, i + 16, Nat::le_refl(i + 16), room);
+    let release = stack.sysv_back_steps(p, i, ret, scattered.proof.right.right.right, rewrite(regs, rsp),
+        omega(room, loan.room), trans(addr, back));
+    let u = stack.sysv_released(p, i, ret);
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, p, u, scattered.proof.left, release);
+    let kept = j(sym(regs), λ g _ => Kept(callee_kept(), s.gprs, g), ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩);
+    have eq: (stack.wide_output(four, spans, b, s.memory, s.gprs) =
+        stack.scalar_output(spans, b, 0, s.memory, Compact(four).words(s.gprs))) = match four { _ => refl };
+    Scattered(u, steps, refl, refl, cong_fn(λ (g: Gprs) => g.rax, regs), kept, writes, s.memory, inj, trans(mem, eq))
+}
+
+theorem Loan::scatter_end<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, i: Nat, s: MachineState<M>, heap: Heap, ret: u64,
+    written: spans.written(b) = True, rsp: s.gprs.rsp = stack.at(i + 8),
+    room: i + 24 <= top, saved: read_word(data, s.memory, stack.at(i + 8)) = Some(spans.at(b)),
+    back: read_word(data, s.memory, stack.at(i + 16)) = Some(ret), inj: Injected<M>(data, spans, heap, s.memory), plan: Scatter):
+    plan.capacity() <= spans.size(b) → CodeResident(fetch, s.memory, plan.bytes(), s.rip) →
+    Scattered<M>(fetch, data, stack, spans, b, i, s, heap, ret, plan.words(s.gprs))
+{
+    match plan {
+        Compact(four) => match four {
+            False => λ fits code => loan.compact_end(b, i, s, heap, ret, written, rsp, room, saved, back, inj, False, fits, code),
+            True => λ fits code => loan.compact_end(b, i, s, heap, ret, written, rsp, room, saved, back, inj, True, fits, code),
+        },
+        Extended(n) => loan.scatter_all(b, i, s, heap, ret, written, rsp, room, saved, back, inj, answer_registers().take(n), scatter_safe(s.gprs, n)),
+    }
+}

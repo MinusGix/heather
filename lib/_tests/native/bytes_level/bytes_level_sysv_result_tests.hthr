@@ -7,6 +7,7 @@ import nat;
 import option;
 import linux_world;
 import bytes_level_sysv_result;
+import x86_64_sysv_indirect;
 import bytes_level_sysv_sret;
 import bytes_level_sysv_sret_tests;
 import bytes_level_sysv_wide;
@@ -27,7 +28,7 @@ fn ring_after(io: Io) → Answer {
 theorem updated_byte<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     s: MachineState<M>, i: Nat, ret: u64, io: Io, r: Running<M, Io>,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), written: spans.written(1) = True, fits: 32 <= spans.size(1),
-    ok: WideReturned<M>(site, stack, spans, s, 0, True, i, 1, ret, ring_after(io), r)):
+    ok: WideReturned<M>(site, stack, spans, s, 0, Compact(True), i, 1, ret, ring_after(io), r)):
     site.data.read(r.state.memory, spans.byte(0, 8)) = Some(30)
 {
     ok.keeps_byte(loan, written, fits, 0, 8, λ h => absurd(h), trivial, refl, refl)

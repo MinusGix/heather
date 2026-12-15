@@ -1,0 +1,326 @@
+// The private ABI can use all nine volatile registers for the answer.
+// RBX, saved in the consumed private return slot, is a separate cursor.
+// Preserve the public RSP, kept registers, and destination across stores.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_sysv_frame;
+import x86_64_sysv_sret;
+
+fn scalar_regs(rs: List<Gpr>, g: Gprs) → List<u64> {
+    match rs { Nil => [], Cons(r, tail) => Cons(read_gpr(r, g), scalar_regs(tail, g)) }
+}
+
+fn Stack::scalar_output<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    spans: Spans, b, k: Nat, m: M, vs: List<u64>) → M {
+    match vs {
+        Nil => m,
+        Cons(x, rest) => stack.scalar_output(spans, b, k + 8, stack.sret_put(spans, b, k, m, x), rest),
+    }
+}
+
+fn StoredScalars<M>(data: ByteReadAccess<M>, m: M, dst: u64, k: Nat, vs: List<u64>) → Type {
+    match vs {
+        Nil => True,
+        Cons(x, rest) => (read_word(data, m, next_rip(dst, k)) = Some(x)) ∧ StoredScalars(data, m, dst, k + 8, rest),
+    }
+}
+
+theorem Loan::scalar_earlier<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, j, k: Nat, m: M, vs: List<u64>, written: spans.written(b) = True):
+    k + 8 * vs.len() <= spans.size(b) → j + 8 <= k →
+    read_word(data, stack.scalar_output(spans, b, k, m, vs), spans.byte(b, j)) = read_word(data, m, spans.byte(b, j))
+{
+    match vs {
+        Nil => λ _ _ => refl,
+        Cons(x, tail) => λ room earlier => {
+            let size = List::len_cons(x, tail);
+            let next = stack.sret_put(spans, b, k, m, x);
+            trans(loan.scalar_earlier(b, j, k + 8, next, tail, written, { omega }, { omega }),
+                loan.sret_earlier(m, b, k, j, x, written, { omega }, earlier))
+        },
+    }
+}
+
+theorem Loan::scalar_words<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, k: Nat, m: M, vs: List<u64>, written: spans.written(b) = True):
+    k + 8 * vs.len() <= spans.size(b) → StoredScalars(data, stack.scalar_output(spans, b, k, m, vs), spans.at(b), k, vs)
+{
+    match vs {
+        Nil => λ _ => trivial,
+        Cons(x, tail) => λ room => {
+            let size = List::len_cons(x, tail);
+            let next = stack.sret_put(spans, b, k, m, x);
+            let first = loan.word_stored(m, b, k, written, { omega }, x);
+            ⟨trans(loan.scalar_earlier(b, k, k + 8, next, tail, written, { omega }, Nat::le_refl(k + 8)), first),
+                loan.scalar_words(b, k + 8, next, tail, written, { omega })⟩
+        },
+    }
+}
+
+theorem Stack::scalar_wrote<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    i: Nat, spans: Spans, b, k: Nat, m: M, vs: List<u64>, written: spans.written(b) = True):
+    k + 8 * vs.len() <= spans.size(b) → stack.WroteIn(i, spans, m, stack.scalar_output(spans, b, k, m, vs))
+{
+    match vs {
+        Nil => λ _ => stack.wrote_in_refl(i, spans, m),
+        Cons(x, tail) => λ room => {
+            let size = List::len_cons(x, tail);
+            let next = stack.sret_put(spans, b, k, m, x);
+            let first = stack.wrote_in_store(i, spans, m, b, k, written, { omega }, word_bytes(x), { omega });
+            stack.wrote_in_trans(i, spans, m, next, stack.scalar_output(spans, b, k + 8, next, tail), first,
+                stack.scalar_wrote(i, spans, b, k + 8, next, tail, written, { omega }))
+        },
+    }
+}
+
+fn scatter_store(r: Gpr) → List<u8> { word_store_bytes(WordStore(Rbx, r)) }
+fn scatter_next() → List<Instruction> { [AddRI8(Rbx, 8)] }
+fn scatter_return() → List<Instruction> { [MovRR(Rax, Rbx)] }
+fn scatter_close() → List<Instruction> { [AddRI8(Rsp, 16)] }
+fn scatter_back() → List<u8> { canonical_block_bytes(scatter_close()) ++ ReturnNear.bytes() }
+fn scatter_save() → StackStore { StackStore(Rbx, 0) }
+fn scatter_load() → StackLoad { StackLoad(Rbx, 8) }
+fn scatter_restore() → StackLoad { StackLoad(Rbx, 0) }
+
+fn scatter_tail(rs: List<Gpr>) → List<u8> {
+    match rs {
+        Nil => scatter_restore().bytes() ++ scatter_back(),
+        Cons(r, rest) => canonical_block_bytes(scatter_next()) ++ (scatter_store(r) ++ scatter_tail(rest)),
+    }
+}
+
+fn scatter_head() → List<u8> {
+    canonical_block_bytes(sysv_open()) ++ scatter_save().bytes() ++ scatter_load().bytes() ++ scatter_store(Rax) ++
+        canonical_block_bytes(scatter_return())
+}
+
+fn scatter_bytes(rs: List<Gpr>) → List<u8> { scatter_head() ++ scatter_tail(rs) }
+
+theorem Loan::scatter_store_step<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, k: Nat, s: MachineState<M>, r: Gpr,
+    written: spans.written(b) = True, fits: k + 8 <= spans.size(b), dst: s.gprs.rbx = spans.byte(b, k),
+    tail: List<u8>, code: CodeResident(fetch, s.memory, scatter_store(r) ++ tail, s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.sret_stored(spans, b, k, s, r)) ∧
+    CodeResident(fetch, stack.sret_stored(spans, b, k, s, r).memory, tail, next_rip(s.rip, 3))
+{
+    let pair = resident_split(fetch, s.memory, scatter_store(r), tail, s.rip, code);
+    let bytes = word_bytes(read_gpr(r, s.gprs));
+    let inside: (k < spans.size(b)) = omega;
+    let get = store_step(fetch, data, stack.writes, WordStore(Rbx, r), s, refl,
+        FetchedFrom(resident_readable(fetch, s.memory, scatter_store(r), s.rip, pair.left)),
+        rewrite(dst, loan.writable(s.memory, b, k, written, inside, bytes, fits)));
+    let after = word_store_after(stack.writes, WordStore(Rbx, r), s);
+    have same: (after = stack.sret_stored(spans, b, k, s, r)) = rewrite(dst, refl);
+    ⟨rewrite(sym(same), machine_steps_one(fetch, data, stack.writes, s, after, Inr(Inl(get)))),
+        loan.keeps_code(s.memory, b, k, written, inside, bytes, fits, tail, next_rip(s.rip, 3), pair.right)⟩
+}
+
+fn scatter_cursor(g: Gprs, sp, dst: u64, k: Nat) → Gprs {
+    write_gpr(Rbx, next_rip(dst, k), write_gpr(Rax, dst, write_gpr(Rsp, sp, g)))
+}
+
+fn ScatterSafe(rs: List<Gpr>, g: Gprs) → Type {
+    (sp, dst: u64) → (k: Nat) → Kept(rs, g, scatter_cursor(g, sp, dst, k))
+}
+
+theorem scatter_safe_take(rs: List<Gpr>, g: Gprs): (n: Nat) → ScatterSafe(rs, g) → ScatterSafe(rs.take(n), g) {
+    match rs {
+        Nil => λ _ _ _ _ _ => trivial,
+        Cons(_, rest) => λ n => match n {
+            Zero => λ _ _ _ _ => trivial,
+            Succ(m) => λ safe sp dst k => ⟨safe(sp, dst, k).left,
+                scatter_safe_take(rest, g, m, λ a b i => safe(a, b, i).right, sp, dst, k)⟩,
+        },
+    }
+}
+
+theorem scatter_safe(g: Gprs, n: Nat): ScatterSafe(answer_registers().take(n), g) {
+    scatter_safe_take(answer_registers(), g, n,
+        λ _ _ _ => ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩⟩⟩)
+}
+
+theorem scalar_len(rs: List<Gpr>, g: Gprs): scalar_regs(rs, g).len() = rs.len() {
+    match rs {
+        Nil => refl,
+        Cons(_, rest) => cong(scalar_len(rest, g)),
+    }
+}
+
+// Advance RBX by one word and store the next still-live register.
+// The induction hypothesis does not rely on the flags after ADD.
+theorem Loan::scatter_rows<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b: Nat, written: spans.written(b) = True, g: Gprs, sp: u64, rs: List<Gpr>):
+    ScatterSafe(rs, g) → (k: Nat) → k + 8 + 8 * rs.len() <= spans.size(b) → (s: MachineState<M>) →
+    s.gprs = scatter_cursor(g, sp, spans.at(b), k) → CodeResident(fetch, s.memory, scatter_tail(rs), s.rip) →
+    Exists<MachineState<M>>(λ u => MachineSteps(fetch, data, stack.writes, s, u) ∧
+        ((u.gprs = scatter_cursor(g, sp, spans.at(b), k + 8 * rs.len())) ∧
+        ((u.memory = stack.scalar_output(spans, b, k + 8, s.memory, scalar_regs(rs, g))) ∧
+        CodeResident(fetch, u.memory, scatter_restore().bytes() ++ scatter_back(), u.rip))))
+{
+    match rs {
+        Nil => λ _ _ _ s same code => Exists(s, ⟨machine_steps_refl(fetch, data, stack.writes, s), ⟨same, ⟨refl, code⟩⟩⟩),
+        Cons(r, rest) => λ safe k fits s same code => {
+            let n = List::len_cons(r, rest);
+            let pair = resident_split(fetch, s.memory, canonical_block_bytes(scatter_next()), scatter_store(r) ++ scatter_tail(rest), s.rip, code);
+            let next = scatter_cursor(g, sp, spans.at(b), k + 8);
+            let v = sysv_advanced(s, scatter_next(), next);
+            let moved = sysv_advance(fetch, data, stack.writes, s, scatter_next(), next, pair.left, refl, rewrite(same, pop_at(spans.at(b), k), refl));
+            let saved = loan.scatter_store_step(b, k + 8, v, r, written, { omega }, refl, scatter_tail(rest), pair.right);
+            let w = stack.sret_stored(spans, b, k + 8, v, r);
+            let runs = loan.scatter_rows(b, written, g, sp, rest, λ a d i => safe(a, d, i).right, k + 8, { omega }, w, refl, saved.right);
+            let u = runs.witness;
+            let steps = machine_steps_trans(fetch, data, stack.writes, s, v, u, moved,
+                machine_steps_trans(fetch, data, stack.writes, v, w, u, saved.left, runs.proof.left));
+            let end: (k + 8 + 8 * rest.len() = k + 8 * Cons(r, rest).len()) = omega;
+            let regs = trans(runs.proof.right.left, cong_fn(λ (j: Nat) => scatter_cursor(g, sp, spans.at(b), j), end));
+            let live = safe(sp, spans.at(b), k + 8).left;
+            let eq = cong_fn<u64, M>(λ x => stack.sret_put(spans, b, k + 8, s.memory, x), live);
+            let mem = trans(runs.proof.right.right.left,
+                cong_fn<M, M>(λ m => stack.scalar_output(spans, b, k + 8 + 8, m, scalar_regs(rest, g)), eq));
+            Exists(u, ⟨steps, ⟨regs, ⟨mem, runs.proof.right.right.right⟩⟩⟩)
+        },
+    }
+}
+
+fn Stack::scatter_private<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    i: Nat, s: MachineState<M>) → M { stack.writes.store(s.memory, stack.at(i), word_bytes(s.gprs.rbx)) }
+
+// Claim the dead private return slot before saving RBX in it. Leave
+// the original destination in RAX once its first word has been stored.
+theorem Loan::scatter_begin<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, i: Nat, s: MachineState<M>,
+    written: spans.written(b) = True, fits: 8 <= spans.size(b), rsp: s.gprs.rsp = stack.at(i + 8),
+    room: i + 16 <= top, saved: read_word(data, s.memory, stack.at(i + 8)) = Some(spans.at(b)),
+    tail: List<u8>, code: CodeResident(fetch, s.memory, scatter_head() ++ tail, s.rip)):
+    Exists<MachineState<M>>(λ u => MachineSteps(fetch, data, stack.writes, s, u) ∧
+        ((u.gprs = scatter_cursor(s.gprs, stack.at(i), spans.at(b), 0)) ∧
+        ((u.memory = stack.sret_put(spans, b, 0, stack.scatter_private(i, s), s.gprs.rax)) ∧ CodeResident(fetch, u.memory, tail, u.rip))))
+{
+    let after = canonical_block_bytes(scatter_return()) ++ tail;
+    let first = scatter_store(Rax) ++ after;
+    let load = scatter_load().bytes() ++ first;
+    let head = resident_split(fetch, s.memory, canonical_block_bytes(sysv_open()), scatter_save().bytes() ++ load, s.rip, code);
+    let g = write_gpr(Rsp, stack.at(i), s.gprs);
+    let a = sysv_advanced(s, sysv_open(), g);
+    let open = sysv_advance(fetch, data, stack.writes, s, sysv_open(), g, head.left, refl, sysv_open_effect(s, stack.low, i, rsp));
+    let parts = resident_split(fetch, s.memory, scatter_save().bytes(), load, a.rip, head.right);
+    let at: (stack_address(a.gprs, 0) = stack.at(i)) = stack.slot_address(i, 0, g, refl, trivial);
+    let mem = stack.scatter_private(i, s);
+    let t = MachineState(g, a.flags, next_rip(a.rip, 5), mem);
+    have same: (t = scatter_save().after(stack.writes, a)) = rewrite(at, refl);
+    let enough: (i + 8 <= stack.size) = omega(room, loan.room);
+    let save = sysv_form(fetch, data, stack.writes, SpillWord(scatter_save()), a, t, parts.left,
+        ⟨rewrite(at, stack.canonical(i, enough)), ⟨rewrite(at, stack.writable(s.memory, i, enough)), same⟩⟩);
+    let pair = resident_split(fetch, mem, scatter_load().bytes(), first, t.rip,
+        stack.keeps_code(s.memory, i, enough, s.gprs.rbx, load, t.rip, parts.right));
+    let addr: (stack_address(t.gprs, 8) = stack.at(i + 8)) = stack.slot_address(i, 1, g, refl, trivial);
+    let read = trans(stack.apart(s.memory, i, i + 8, enough, omega(room, loan.room), Inl(Nat::le_refl(i + 8)), s.gprs.rbx), saved);
+    let v = scatter_load().after(spans.at(b), t);
+    let get = sysv_form(fetch, data, stack.writes, ReloadWord(scatter_load()), t, v, pair.left,
+        ⟨rewrite(addr, stack.canonical(i + 8, omega(room, loan.room))), Exists(spans.at(b), ⟨rewrite(addr, read), refl⟩)⟩);
+    let put = loan.scatter_store_step(b, 0, v, Rax, written, fits, refl, after, pair.right);
+    let w = stack.sret_stored(spans, b, 0, v, Rax);
+    let last = resident_split(fetch, w.memory, canonical_block_bytes(scatter_return()), tail, w.rip, put.right);
+    let regs = scatter_cursor(s.gprs, stack.at(i), spans.at(b), 0);
+    let u = sysv_advanced(w, scatter_return(), regs);
+    let set = sysv_advance(fetch, data, stack.writes, w, scatter_return(), regs, last.left, refl, refl);
+    let left = machine_steps_trans(fetch, data, stack.writes, s, a, t, open, save);
+    let middle = machine_steps_trans(fetch, data, stack.writes, t, v, w, get, put.left);
+    let right = machine_steps_trans(fetch, data, stack.writes, t, w, u, middle, set);
+    Exists(u, ⟨machine_steps_trans(fetch, data, stack.writes, s, t, u, left, right), ⟨refl, ⟨refl, last.right⟩⟩⟩)
+}
+
+theorem Stack::scatter_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, ret: u64, code: CodeResident(fetch, s.memory, scatter_back(), s.rip),
+    rsp: s.gprs.rsp = stack.at(i), fits: i + 24 <= stack.size,
+    saved: read_word(data, s.memory, stack.at(i + 16)) = Some(ret)):
+    MachineSteps(fetch, data, stack.writes, s, stack.frame_release(s, i + 16, ret, scatter_close()))
+{
+    let pair = resident_split(fetch, s.memory, canonical_block_bytes(scatter_close()), ReturnNear.bytes(), s.rip, code);
+    let g = write_gpr(Rsp, stack.at(i + 16), s.gprs);
+    let t = sysv_advanced(s, scatter_close(), g);
+    let up = trans(cong_fn<u64, u64>(λ a => a.add(16), rsp), slot_at(stack.low, i, 2, trivial));
+    let close = sysv_advance(fetch, data, stack.writes, s, scatter_close(), g, pair.left, refl,
+        cong_fn<u64, Gprs>(λ a => write_gpr(Rsp, a, s.gprs), up));
+    let u = stack.frame_release(s, i + 16, ret, scatter_close());
+    let back = sysv_form(fetch, data, stack.writes, ReturnNear, t, u, pair.right,
+        ⟨stack.canonical(i + 16, fits), Exists(ret, ⟨saved, stack.frame_return(s, i + 16, ret, scatter_close())⟩)⟩);
+    machine_steps_trans(fetch, data, stack.writes, s, t, u, close, back)
+}
+
+// Both the short RDI-based epilogue and this full register epilogue
+// satisfy the same result contract. The private memory witnesses the
+// heap immediately before scattering, after any internal spills.
+record Scattered<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data), spans: Spans,
+    b, i: Nat, s: MachineState<M>, heap: Heap, ret: u64, words: List<u64>) {
+    final: MachineState<M>,
+    steps: MachineSteps(fetch, data, stack.writes, s, final),
+    pc: final.rip = ret,
+    rsp: final.gprs.rsp = stack.at(i + 24),
+    pointer: final.gprs.rax = spans.at(b),
+    kept: Kept(callee_kept(), s.gprs, final.gprs),
+    wrote: stack.WroteIn(i + 16, spans, s.memory, final.memory),
+    private: M,
+    injected: Injected<M>(data, spans, heap, private),
+    exact: final.memory = stack.scalar_output(spans, b, 0, private, words),
+}
+
+theorem Loan::scatter_all<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, i: Nat, s: MachineState<M>, heap: Heap, ret: u64,
+    written: spans.written(b) = True, rsp: s.gprs.rsp = stack.at(i + 8),
+    room: i + 24 <= top, saved: read_word(data, s.memory, stack.at(i + 8)) = Some(spans.at(b)),
+    back: read_word(data, s.memory, stack.at(i + 16)) = Some(ret), inj: Injected<M>(data, spans, heap, s.memory),
+    rs: List<Gpr>, safe: ScatterSafe(rs, s.gprs), fits: 8 * (rs.len() + 1) <= spans.size(b),
+    code: CodeResident(fetch, s.memory, scatter_bytes(rs), s.rip)):
+    Scattered<M>(fetch, data, stack, spans, b, i, s, heap, ret, Cons(s.gprs.rax, scalar_regs(rs, s.gprs)))
+{
+    let start = loan.scatter_begin(b, i, s, written, { omega }, rsp, { omega }, saved, scatter_tail(rs), code);
+    let t = start.witness;
+    let rows = loan.scatter_rows(b, written, s.gprs, stack.at(i), rs, safe, 0, { omega }, t,
+        start.proof.right.left, start.proof.right.right.right);
+    let q = rows.witness;
+    let g = rows.proof.right.left;
+    let m = stack.scatter_private(i, s);
+    let words = Cons(s.gprs.rax, scalar_regs(rs, s.gprs));
+    have exact: (q.memory = stack.scalar_output(spans, b, 0, m, words)) =
+        trans(rows.proof.right.right.left, cong_fn<M, M>(λ mem => stack.scalar_output(spans, b, 8, mem, scalar_regs(rs, s.gprs)),
+            start.proof.right.right.left));
+    let size = List::len_cons(s.gprs.rax, scalar_regs(rs, s.gprs));
+    let len = scalar_len(rs, s.gprs);
+    have changes: stack.WroteIn(i, spans, m, q.memory) =
+        rewrite(exact, stack.scalar_wrote(i, spans, b, 0, m, words, written, { omega }));
+    let low: (i + 8 <= stack.size) = omega(room, loan.room);
+    let prior = trans(loan.unchanged(i, m, q.memory, changes, i, Nat::le_refl(i), { omega }), stack.stored(s.memory, i, low, s.gprs.rbx));
+    let upper = stack.wrote_in_widen(i, i + 16, { omega }, spans, spans, spans.within_self(), m, q.memory, changes);
+    let all = stack.wrote_in_trans(i + 16, spans, s.memory, m, q.memory,
+        stack.wrote_in_word(i + 16, spans, s.memory, i, { omega }, s.gprs.rbx), upper);
+    let retaddr = trans(loan.unchanged(i + 16, s.memory, q.memory, all, i + 16, Nat::le_refl(i + 16), room), back);
+    let part = resident_split(fetch, q.memory, scatter_restore().bytes(), scatter_back(), q.rip, rows.proof.right.right.right);
+    let at: (stack_address(q.gprs, 0) = stack.at(i)) = stack.slot_address(i, 0, q.gprs, rewrite(g, refl), trivial);
+    let u = scatter_restore().after(s.gprs.rbx, q);
+    let restore = sysv_form(fetch, data, stack.writes, ReloadWord(scatter_restore()), q, u, part.left,
+        ⟨rewrite(at, stack.canonical(i, low)), Exists(s.gprs.rbx, ⟨rewrite(at, prior), refl⟩)⟩);
+    let close = stack.scatter_back_steps(u, i, ret, part.right, rewrite(g, refl), omega(room, loan.room), retaddr);
+    let v = stack.frame_release(u, i + 16, ret, scatter_close());
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, t, v, start.proof.left,
+        machine_steps_trans(fetch, data, stack.writes, t, q, v, rows.proof.left,
+            machine_steps_trans(fetch, data, stack.writes, q, u, v, restore, close)));
+    let kept = j(sym(g), λ regs _ => Kept(callee_kept(), s.gprs, write_gpr(Rbx, s.gprs.rbx, regs)),
+        ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩);
+    Scattered(v, steps, refl, refl, cong_fn(λ (regs: Gprs) => regs.rax, g), kept, all, m,
+        loan.injected_own(heap, s.memory, inj, i, { omega }, s.gprs.rbx), exact)
+}

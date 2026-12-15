@@ -34,7 +34,7 @@ import x86_64_memory_contract;
 import x86_64_call_contract;
 import x86_64_sysv;
 import x86_64_sysv_sret;
-import x86_64_sysv_wide;
+import x86_64_sysv_indirect;
 import owned_pin_entry;
 import owned_pin_returned;
 
@@ -119,41 +119,36 @@ theorem pinned_many_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
 
 // Count the returned words after sorting the write-backs into registers
 // and memory. No assumption that the source is read-only is needed.
-fn wide_count(tys: Nat → Type, four: Bool, ds: List<Dyn(tys)>) → Bool {
-    match four {
-        False => match ds { Cons(_, Cons(_, Cons(_, Nil))) => True, _ => False },
-        True => match ds { Cons(_, Cons(_, Cons(_, Cons(_, Nil)))) => True, _ => False },
-    }
-}
-
 fn pin_wide_ready(tys: Nat → Type, sig: Sig, out: List<Dyn(tys)>, count: Nat) → Bool {
     let ds = source_returns(tys, sig, out);
-    wide_count(tys, count.same(4), ds) && ds.all_bit(λ d => d.code.is_wide())
+    (wide_size(count) && ds.len().same(scatter_plan(count).count())) && ds.all_bit(λ d => d.code.is_wide())
 }
 
-theorem wide_pin_shape(tys: Nat → Type, four: Bool, a: x86_64_call_contract::Answer, ds: List<Dyn(tys)>):
-    wide_count(tys, four, ds) = True → a.words = source_values(tys, ds) → WideResult(four, a)
+theorem wide_pin_shape(tys: Nat → Type, plan: Scatter, a: x86_64_call_contract::Answer, ds: List<Dyn(tys)>,
+    size: ds.len().same(plan.count()) = True, words: a.words = source_values(tys, ds)): WideResult(plan, a)
 {
-    match four {
-        False => match ds {
-            Cons(x, Cons(y, Cons(z, Nil))) => λ _ words => SretResult(source_word(tys, x), source_word(tys, y), source_word(tys, z), words),
-            _ => λ no _ => absurd(no),
-        },
-        True => match ds {
-            Cons(x, Cons(y, Cons(z, Cons(w, Nil)))) => λ _ words =>
-                SretFour(source_word(tys, x), source_word(tys, y), source_word(tys, z), source_word(tys, w), words),
-            _ => λ no _ => absurd(no),
-        },
+    let vals = ds.map(λ d => source_word(tys, d));
+    let n = trans(ds.len_map(λ d => source_word(tys, d)), ds.len().same_sound(plan.count(), size));
+    let mapped = ds.map_map(λ d => source_word(tys, d), λ x => x86_64_call_contract::Word(x));
+    WideResult(vals, n, trans(words, sym(mapped)))
+}
+
+theorem triple_pin_shape(tys: Nat → Type, a: x86_64_call_contract::Answer, ds: List<Dyn(tys)>):
+    ds.len().same(3) = True → a.words = source_values(tys, ds) → SretResult(a)
+{
+    match ds {
+        Cons(x, Cons(y, Cons(z, Nil))) => λ _ words => SretResult(source_word(tys, x), source_word(tys, y), source_word(tys, z), words),
+        _ => λ no _ => absurd(no),
     }
 }
 
 fn PinnedWidePost<M>(tys: Nat → Type, sig: Sig, out: List<Dyn(tys)>, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, s: MachineState<M>, count: Nat, four: Bool, i, b: Nat, ret: u64, io: Io, m: Nat, a: x86_64_call_contract::Answer,
+    spans: Spans, s: MachineState<M>, count: Nat, plan: Scatter, i, b: Nat, ret: u64, io: Io, m: Nat, a: x86_64_call_contract::Answer,
     esc: Running<M, Io> → Type) → Type
 {
     a.words = source_values(tys, source_returns(tys, sig, out)) ∧
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
-        site.WideReached(stack, spans, s, count, four, i, b, ret, x86_64_call_contract::Done(a)), esc,
+        site.WideReached(stack, spans, s, count, plan, i, b, ret, x86_64_call_contract::Done(a)), esc,
         calls, going_least(m, x86_64_call_contract::Done(a)), Running(s, io)))
 }
 
@@ -161,7 +156,7 @@ fn PinnedWideEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program,
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity, outputs: Nat,
     regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
 {
-    let four = outputs.same(4);
+    let plan = scatter_plan(outputs);
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: List<SysvInput>) → many_widths(xs) = widths →
     (args: List<x86_64_call_contract::Value>) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
@@ -169,11 +164,11 @@ fn PinnedWideEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program,
     CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
     (i: Nat) → wide_top(arity, many_widths(xs).len(), i) <= top → (x: u64) → stack.WideInput(s, i, arity, x, xs) →
     lower_values(spans, args) = wide_args(arity, regs, s.gprs, stack.at(wide_base(many_widths(xs).len(), i) + 8), x, xs) →
-    (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → wide_capacity(four) <= spans.size(b) →
+    (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → plan.capacity() <= spans.size(b) →
     Injected<M>(site.data, spans, hb, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret) →
     PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, i,
-        PinnedWidePost<M>(tys, (p.fns(0)).sig, out, site, stack, spans, s, many_widths(xs).len(), four, i, b, ret, io))
+        PinnedWidePost<M>(tys, (p.fns(0)).sig, out, site, stack, spans, s, many_widths(xs).len(), plan, i, b, ret, io))
 }
 
 theorem pinned_wide_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
@@ -185,7 +180,7 @@ theorem pinned_wide_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
     PinnedWideEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes)
 {
     rewrite sym(encoded);
-    let four = outputs.same(4);
+    let plan = scatter_plan(outputs);
     let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
         λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
     have private: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(), clause) = rewrite(sym(unguarded), pin);
@@ -200,11 +195,11 @@ theorem pinned_wide_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
             let front = start.witness;
             let sig = (p.fns(0)).sig;
             pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, front.state, i, front.back, start.proof(refl),
-                PinnedWidePost<M>(tys, sig, out, site, stack, spans, s, count, four, i, b, ret, io),
+                PinnedWidePost<M>(tys, sig, out, site, stack, spans, s, count, plan, i, b, ret, io),
                 λ m map h a ans read lowers esc claim => {
                     let returned = pinned_returns(tys, p.strs, sig, map, h, a, ans, out, read, lowers, and_true_right(shape));
-                    let result = wide_pin_shape(tys, four, ans, source_returns(tys, sig, out), and_true_left(shape), returned);
-                    ⟨returned, site.wide_tracked(stack, spans, top, s, i, b, arity, ret, x, xs, regs, four, loan, fits, saved,
+                    let result = wide_pin_shape(tys, plan, ans, source_returns(tys, sig, out), and_true_right(and_true_left(shape)), returned);
+                    ⟨returned, site.wide_tracked(stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved,
                         dst, written, capacity, few, front, io, m, x86_64_call_contract::Done(ans), esc, result, claim)⟩
                 })
         }
@@ -259,7 +254,7 @@ theorem pinned_triple_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed:
             start.right(refl), PinnedTriplePost<M>(tys, sig, out, site, stack, spans, s, i, b, ret, io),
             λ m map h a ans read lowers esc claim => {
                 let returned = pinned_returns(tys, p.strs, sig, map, h, a, ans, out, read, lowers, and_true_right(shape));
-                let result = wide_pin_shape(tys, False, ans, source_returns(tys, sig, out), and_true_left(shape), returned);
+                let result = triple_pin_shape(tys, ans, source_returns(tys, sig, out), and_true_right(and_true_left(shape)), returned);
                 ⟨returned, site.sret_tracked(stack, spans, top, s, i, b, ret, loan, fits, saved, dst, written, capacity, start.left.left,
                     start.left.right, io, m, x86_64_call_contract::Done(ans), esc, result, claim)⟩
             })

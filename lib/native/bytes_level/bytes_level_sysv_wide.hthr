@@ -1,4 +1,4 @@
-// System V indirect returns with three or four result words. First
+// System V indirect returns with three through nine result words. First
 // shift arguments to the private calling convention, then clear
 // unspecified high bits in each narrow word at its private position.
 import bitvec;
@@ -14,10 +14,10 @@ import bytes_level_start;
 import bytes_level_sysv;
 import bytes_level_sysv_copy;
 import bytes_level_sysv_many;
-import bytes_level_sysv_sret;
+import x86_64_sysv_indirect;
+import x86_64_sysv_scatter;
 import linux_world;
 import x86_64;
-import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_stack;
@@ -28,17 +28,24 @@ import x86_64_asm_runs;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import x86_64_sysv;
-import x86_64_sysv_frame;
 import x86_64_sysv_wide;
 import bytes_level_sysv_wide_frame;
 import x86_64_memory_tiers;
 
-fn sret_four(rs: List<Typed>) → Bool {
-    match rs { Cons(Typed(_, WordKind), tail) => sret_three(tail), _ => False }
+fn scalar_types(rs: List<Typed>) → Bool {
+    match rs {
+        Nil => True,
+        Cons(v, tail) => match v.kind { WordKind => scalar_types(tail), RefKind => False },
+    }
 }
 
-fn wide_results(four: Bool, rs: List<Typed>) → Bool {
-    match four { False => sret_three(rs), True => sret_four(rs) }
+fn wide_results(plan: Scatter, rs: List<Typed>) → Bool { rs.len().same(plan.count()) && scalar_types(rs) }
+
+fn wide_size(outputs: Nat) → Bool { (3: Nat).leb(outputs) && outputs.same(scatter_plan(outputs).count()) }
+
+theorem wide_max(outputs: Nat, valid: wide_size(outputs) = True): outputs <= 9 {
+    let same = outputs.same_sound(scatter_plan(outputs).count(), and_true_right(valid));
+    rewrite(same, scatter_plan(outputs).max())
 }
 
 fn sysv_wide_valid(regs: List<SysvNarrow>, widths: List<Nat>) → Bool {
@@ -49,9 +56,9 @@ fn sysv_wide_ready(p: Program, program: Prog, arity, outputs: Nat, regs: List<Sy
     asm_labels(program, 1).same(0) && ((1: Nat).leb(p.routines.len()) &&
         match p.routines.nth(0) {
             None => False,
-            Some(r) => ((outputs.same(3) || outputs.same(4)) && r.parameters.len().same(arity) &&
+            Some(r) => (wide_size(outputs) && r.parameters.len().same(arity) &&
                 sysv_word_positions(regs, r.parameters) && many_parameters(widths, r.parameters.drop(6))) &&
-                wide_results(outputs.same(4), r.results),
+                wide_results(scatter_plan(outputs), r.results),
         })
 }
 
@@ -66,37 +73,45 @@ fn wide_separate(b: Nat, args: List<Value>) → Type {
     }
 }
 
-record SretFour(a: Answer) { x: u64, y: u64, z: u64, w: u64, words: a.words = [Word(x), Word(y), Word(z), Word(w)] }
-
-fn WideResult(four: Bool, a: Answer) → Type {
-    match four { False => SretResult(a), True => SretFour(a) }
+record WideResult(plan: Scatter, a: Answer) {
+    values: List<u64>,
+    count: values.len() = plan.count(),
+    words: a.words = values.map(λ x => Word(x)),
 }
 
-fn WideShape(four: Bool, o: Ran<Answer>) → Type { match o { Done(a) => WideResult(four, a), _ => True } }
+fn WideShape(plan: Scatter, o: Ran<Answer>) → Type { match o { Done(a) => WideResult(plan, a), _ => True } }
 
-theorem wide_read(a: Answer, l: Locals, four: Bool, rs: List<Typed>):
-    wide_results(four, rs) = True → read_values(rs, l) = Some(a.words) → WideResult(four, a)
+theorem scalar_reads(l: Locals, rs: List<Typed>): scalar_types(rs) = True →
+    read_values(rs, l) = Some(rs.map(λ v => l.word(v.id)).map(λ x => Word(x)))
 {
-    match four {
-        False => sret_read(a, l, rs),
-        True => match rs {
-            Cons(Typed(x, WordKind), Cons(Typed(y, WordKind), Cons(Typed(z, WordKind), Cons(Typed(w, WordKind), Nil)))) => λ _ read => {
-                let ws: List<Value> = [Word(l.word(x)), Word(l.word(y)), Word(l.word(z)), Word(l.word(w))];
-                SretFour(l.word(x), l.word(y), l.word(z), l.word(w), sym(Option::some_inj(ws, a.words, read)))
+    match rs {
+        Nil => λ _ => refl,
+        Cons(v, tail) => match v {
+            Typed(id, WordKind) => λ yes => {
+                let wrap: Option<List<Value>> → Option<List<Value>> = λ o => o.and_then(λ xs => Some(Cons(Word(l.word(id)), xs)));
+                cong_fn(wrap, scalar_reads(l, tail, yes))
             },
-            _ => λ h _ => absurd(h),
+            Typed(_, RefKind) => λ no => absurd(no),
         },
     }
 }
 
+theorem wide_read(a: Answer, l: Locals, plan: Scatter, rs: List<Typed>,
+    yes: wide_results(plan, rs) = True, read: read_values(rs, l) = Some(a.words)): WideResult(plan, a)
+{
+    let values = rs.map(λ v => l.word(v.id));
+    let count = trans(rs.len_map(λ v => l.word(v.id)), rs.len().same_sound(plan.count(), and_true_left(yes)));
+    WideResult(values, count, Option::some_inj(a.words, values.map(λ x => Word(x)), trans(sym(read), scalar_reads(l, rs, and_true_right(yes)))))
+}
+
 theorem wide_call_shape(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, args: List<Value>, heap: Heap, io: Io,
-    four: Bool, ready: wide_results(four, r.results) = True):
-    WideShape(four, r.call(blocks, calls, fuel, args, heap, io))
+    plan: Scatter, ready: wide_results(plan, r.results) = True):
+    WideShape(plan, r.call(blocks, calls, fuel, args, heap, io))
 {
     match ran: r.call(blocks, calls, fuel, args, heap, io) {
         Done(a) => {
             let facts = routine_ran(r, blocks, calls, fuel, args, heap, io, a, ran);
-            wide_read(a, facts.after.locals, four, r.results, ready, facts.read)
+            wide_read(a, facts.after.locals, plan, r.results, ready, facts.read)
         },
         _ => trivial,
     }
@@ -105,7 +120,7 @@ theorem wide_call_shape(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, a
 theorem wide_shape(p: Program, program: Prog, blocks: Blocks, fuel: Nat, args: List<Value>, heap: Heap, io: Io,
     arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>,
     ready: sysv_wide_ready(p, program, arity, outputs, regs, widths) = True):
-    WideShape(outputs.same(4), run(p, blocks, fuel, 0, args, heap, io))
+    WideShape(scatter_plan(outputs), run(p, blocks, fuel, 0, args, heap, io))
 {
     match fuel {
         Zero => trivial,
@@ -114,39 +129,87 @@ theorem wide_shape(p: Program, program: Prog, blocks: Blocks, fuel: Nat, args: L
             Some(r) => {
                 let sign = and_true_right(and_true_right(ready));
                 let yes = rewrite(found, in := sign);
-                wide_call_shape(r, blocks, program_calls(p.routines, blocks, rest), rest, args, heap, io, outputs.same(4), and_true_right(yes))
+                wide_call_shape(r, blocks, program_calls(p.routines, blocks, rest), rest, args, heap, io, scatter_plan(outputs), and_true_right(yes))
             },
         },
     }
 }
 
-fn wide_values(four: Bool, g: Gprs) → List<Value> {
-    match four {
-        False => [Word(g.rax), Word(g.rdx), Word(g.rcx)],
-        True => [Word(g.rax), Word(g.rdx), Word(g.rcx), Word(g.rsi)],
+theorem scalars_lower(spans: Spans, vs: List<u64>): lower_values(spans, vs.map(λ x => Word(x))) = vs {
+    match vs { Nil => refl, Cons(x, tail) => List::cong_cons(x, scalars_lower(spans, tail)) }
+}
+
+theorem scalars_in(vs: List<u64>, g: Gprs): (rs: List<Gpr>) → ArgsIn(vs, rs, g) → vs = scalar_regs(rs.take(vs.len()), g) {
+    match vs {
+        Nil => λ rs _ => match rs { _ => refl },
+        Cons(_, rest) => λ rs => match rs {
+            Nil => λ no => false_elim(no),
+            Cons(r, tail) => λ h => trans(cong_fn<u64, List<u64>>(λ v => Cons(v, rest), sym(h.left)),
+                List::cong_cons(read_gpr(r, g), scalars_in(rest, g, tail, h.right))),
+        },
     }
 }
 
-theorem wide_result(a: Answer, spans: Spans, g: Gprs, four: Bool,
-    held: ArgsIn(lower_values(spans, a.words), Cons(Rax, answer_registers()), g)):
-    WideResult(four, a) → a.words = wide_values(four, g)
-{
-    match four {
-        False => λ shape => sret_result(a, shape, spans, g, held),
-        True => λ shape => {
-            have args: ArgsIn([shape.x, shape.y, shape.z, shape.w], Cons(Rax, answer_registers()), g) = rewrite(shape.words, in := held);
-            rewrite(args.left, args.right.left, args.right.right.left, args.right.right.right.left, shape.words)
+theorem registers_prefix(rs: List<Gpr>): (n: Nat) → rs.take(rs.take(n).len()) = rs.take(n) {
+    match rs {
+        Nil => λ _ => refl,
+        Cons(r, tail) => λ n => match n {
+            Zero => refl,
+            Succ(m) => List::cong_cons(r, registers_prefix(tail, m)),
         },
     }
+}
+
+theorem Scatter::prefix(self plan: Scatter):
+    Cons(Rax, answer_registers()).take(plan.count()) = Cons(Rax, plan.registers()) {
+    match plan {
+        Compact(four) => match four { _ => refl },
+        Extended(n) => List::cong_cons(Rax, registers_prefix(answer_registers(), n)),
+    }
+}
+
+theorem wide_result(a: Answer, spans: Spans, g: Gprs, plan: Scatter,
+    held: ArgsIn(lower_values(spans, a.words), Cons(Rax, answer_registers()), g), shape: WideResult(plan, a)):
+    a.words = plan.words(g).map(λ x => Word(x))
+{
+    have args: ArgsIn(shape.values, Cons(Rax, answer_registers()), g) = rewrite(shape.words, scalars_lower(spans, shape.values), in := held);
+    let values = scalars_in(shape.values, g, Cons(Rax, answer_registers()), args);
+    have eq: (shape.values = plan.words(g)) = rewrite(shape.count, plan.prefix(), in := values);
+    trans(shape.words, cong_fn<List<u64>, List<Value>>(λ xs => xs.map(λ x => Word(x)), eq))
+}
+
+theorem scalar_kept(rs: List<Gpr>, g, h: Gprs): Kept(rs, g, h) → scalar_regs(rs, h) = scalar_regs(rs, g) {
+    match rs {
+        Nil => λ _ => refl,
+        Cons(r, tail) => λ ok => trans(cong_fn<u64, List<u64>>(λ x => Cons(x, scalar_regs(tail, h)), ok.left),
+            List::cong_cons(read_gpr(r, g), scalar_kept(tail, g, h, ok.right))),
+    }
+}
+
+theorem kept_take_regs(rs: List<Gpr>, g, h: Gprs): (n: Nat) → Kept(rs, g, h) → Kept(rs.take(n), g, h) {
+    match rs {
+        Nil => λ _ _ => trivial,
+        Cons(_, rest) => λ n => match n {
+            Zero => λ _ => trivial,
+            Succ(k) => λ ok => ⟨ok.left, kept_take_regs(rest, g, h, k, ok.right)⟩,
+        },
+    }
+}
+
+theorem Scatter::after_rsp(self plan: Scatter, g: Gprs, sp: u64): plan.words(write_gpr(Rsp, sp, g)) = plan.words(g) {
+    let h = write_gpr(Rsp, sp, g);
+    let all: Kept(Cons(Rax, answer_registers()), g, h) = ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩⟩⟩⟩;
+    let keep = kept_take_regs(Cons(Rax, answer_registers()), g, h, plan.count(), all);
+    scalar_kept(Cons(Rax, plan.registers()), g, h, rewrite(plan.prefix(), in := keep))
 }
 
 // The output words are the private routine's returned words in order.
 // After the private answer's injected memory, only those words change.
 // The preserved registers and return address refer to the public caller.
 record WideReturned<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
-    count: Nat, four: Bool, i, b: Nat, ret: u64, a: Answer, r: Running<M, Io>) {
+    count: Nat, plan: Scatter, i, b: Nat, ret: u64, a: Answer, r: Running<M, Io>) {
     result: Gprs,
-    words: a.words = wide_values(four, result),
+    words: a.words = plan.words(result).map(λ x => Word(x)),
     pc: r.state.rip = ret,
     rsp: r.state.gprs.rsp = stack.at(wide_base(count, i) + 24),
     pointer: r.state.gprs.rax = s.gprs.rdi,
@@ -155,36 +218,29 @@ record WideReturned<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), sp
     wrote: stack.WroteIn(wide_base(count, i) + 16, spans, s.memory, r.state.memory),
     private: M,
     heap: Injected<M>(site.data, spans, a.heap, private),
-    exact: r.state.memory = stack.wide_output(four, spans, b, private, result),
-    returned: WideWords(site.data, four, r.state.memory, s.gprs.rdi, result),
+    exact: r.state.memory = stack.scalar_output(spans, b, 0, private, plan.words(result)),
+    returned: StoredScalars(site.data, r.state.memory, s.gprs.rdi, 0, plan.words(result)),
     world: r.io = a.io,
 }
 
 fn Site::WideReached<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
-    count: Nat, four: Bool, i, b: Nat, ret: u64, o: Ran<Answer>) → Running<M, Io> → Type {
+    count: Nat, plan: Scatter, i, b: Nat, ret: u64, o: Ran<Answer>) → Running<M, Io> → Type {
     match o {
-        Done(a) => λ r => WideReturned<M>(site, stack, spans, s, count, four, i, b, ret, a, r),
+        Done(a) => λ r => WideReturned<M>(site, stack, spans, s, count, plan, i, b, ret, a, r),
         _ => site.Reached(stack, spans, s, wide_base(count, i) + 16, ret, o),
     }
 }
 
-theorem Stack::wide_output_rsp<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    four: Bool, spans: Spans, b: Nat, m: M, g: Gprs, sp: u64):
-    stack.wide_output(four, spans, b, m, write_gpr(Rsp, sp, g)) = stack.wide_output(four, spans, b, m, g)
-{
-    match four { _ => refl }
-}
-
 theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
-    s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, four: Bool,
+    s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_top(arity, many_widths(xs).len(), i) <= top,
     saved: read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret),
-    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, fits: wide_capacity(four) <= spans.size(b),
-    few: many_widths(xs).len() <= 256, front: WideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, four), o: Ran<Answer>):
-    WideShape(four, o) → (r: Running<M, Io>) →
+    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, fits: plan.capacity() <= spans.size(b),
+    few: many_widths(xs).len() <= 256, front: WideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, plan), o: Ran<Answer>):
+    WideShape(plan, o) → (r: Running<M, Io>) →
     site.Reached(stack, spans, front.state, i, front.back, o, r) →
     Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
-        site.WideReached(stack, spans, s, many_widths(xs).len(), four, i, b, ret, o, Running(u, r.io)))
+        site.WideReached(stack, spans, s, many_widths(xs).len(), plan, i, b, ret, o, Running(u, r.io)))
 {
     match o {
         Done(a) => λ shape r h => {
@@ -199,44 +255,39 @@ theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
             let inside = stack.wrote_in_widen(i, d + 16, { omega }, spans, spans, spans.within_self(), t.memory, v.memory,
                 h.right.right.left.left);
             let stores = stack.wrote_in_trans(d + 16, spans, s.memory, t.memory, v.memory, frame, inside);
-            let code = loan.resident(d + 16, { omega }, wide_back(size, four), front.back, s.memory, v.memory, stores, front.resident);
+            let code = loan.resident(d + 16, { omega }, wide_back(size, plan), front.back, s.memory, v.memory, stores, front.resident);
             let ptr = front.pointer;
             let slot = loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, d + 8, { omega }, { omega });
             let pointer = trans(trans(slot, ptr), cong_fn<u64, Option<u64>>(λ z => Some(z), dst));
-            let reload = stack.wide_unstack(v, i, four, h.left.right.right, size, omega(wide_sizes(count, few).right),
+            let reload = stack.wide_unstack(v, i, plan, h.left.right.right, size, omega(wide_sizes(count, few).right),
                 rewrite(h.left.left, code));
             let q = reload.witness;
             let g = reload.proof.right.left;
             let m = reload.proof.right.right.left;
-            let scatter = loan.wide_scatter(b, d, q, written, rewrite(g, refl), { omega }, rewrite(m, pointer),
-                four, fits, reload.proof.right.right.right);
-            let p = scatter.witness;
-            let regs = scatter.proof.right.left;
-            have mem: (p.memory = stack.wide_output(four, spans, b, v.memory, v.gprs)) = {
-                let previous = scatter.proof.right.right.left;
-                trans(previous, rewrite(g, m, stack.wide_output_rsp(four, spans, b, v.memory, v.gprs, stack.at(d + 8))))
-            };
-            have writes: stack.WroteIn(d + 16, spans, v.memory, p.memory) =
-                rewrite(mem, stack.wide_output_wrote(d + 16, spans, v.memory, b, v.gprs, written, four, fits));
-            let all = stack.wrote_in_trans(d + 16, spans, s.memory, v.memory, p.memory, stores, writes);
-            let addr = loan.unchanged(d + 16, s.memory, p.memory, all, d + 16, Nat::le_refl(d + 16), full);
-            let release = stack.sysv_back_steps(p, d, ret, scatter.proof.right.right.right, rewrite(regs, g, refl),
-                omega(full, loan.room), trans(addr, saved));
-            let u = stack.sysv_released(p, d, ret);
-            let program = loan.resident(d + 16, { omega }, assemble(no_fills(), site.program, site.last), site.origin, v.memory, p.memory,
+            let keep_ret = loan.unchanged(d + 16, s.memory, v.memory, stores, d + 16, Nat::le_refl(d + 16), full);
+            let done = loan.scatter_end(b, d, q, a.heap, ret, written, rewrite(g, refl), full, rewrite(m, pointer),
+                rewrite(m, trans(keep_ret, saved)), rewrite(m, h.right.right.left.right), plan, fits, reload.proof.right.right.right);
+            let u = done.final;
+            have writes: stack.WroteIn(d + 16, spans, v.memory, u.memory) = j(m, λ before _ => stack.WroteIn(d + 16, spans, before, u.memory), done.wrote);
+            let all = stack.wrote_in_trans(d + 16, spans, s.memory, v.memory, u.memory, stores, writes);
+            let program = loan.resident(d + 16, { omega }, assemble(no_fills(), site.program, site.last), site.origin, v.memory, u.memory,
                 writes, h.left.right.left);
-            let initial = front.kept;
-            let body = sysv_kept_then(callee_kept(), s.gprs, t.gprs, v.gprs, initial, h.right.left.right);
+            let body = sysv_kept_then(callee_kept(), s.gprs, t.gprs, v.gprs, front.kept, h.right.left.right);
             let prior = j(sym(g), λ a _ => Kept(callee_kept(), s.gprs, a), body);
-            let kept = j(sym(regs), λ a _ => Kept(callee_kept(), s.gprs, a), prior);
-            have words: WideWords(site.data, four, p.memory, s.gprs.rdi, v.gprs) =
-                rewrite(mem, dst, loan.wide_words(v.memory, b, v.gprs, written, four, fits));
-            let result = wide_result(a, spans, v.gprs, four, h.right.left.left, shape);
-            let out: WideReturned<M>(site, stack, spans, s, count, four, i, b, ret, a, Running(u, r.io)) =
-                WideReturned(v.gprs, result, refl, refl, trans(cong_fn(λ (g: Gprs) => g.rax, regs), sym(dst)), kept, program, all, v.memory,
-                    h.right.right.left.right, mem, words, h.right.right.right);
-            let run = machine_steps_trans(site.fetch, site.data, stack.writes, v, q, p, reload.proof.left, scatter.proof.left);
-            Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, p, u, run, release), out⟩)
+            let kept = sysv_kept_then(callee_kept(), s.gprs, q.gprs, u.gprs, prior, done.kept);
+            let result = wide_result(a, spans, v.gprs, plan, h.right.left.left, shape);
+            have eq: (plan.words(q.gprs) = plan.words(v.gprs)) =
+                rewrite(g, plan.after_rsp(v.gprs, stack.at(d + 8)));
+            have mem: (u.memory = stack.scalar_output(spans, b, 0, done.private, plan.words(v.gprs))) =
+                trans(done.exact, cong_fn<List<u64>, M>(λ vs => stack.scalar_output(spans, b, 0, done.private, vs), eq));
+            let capacity: (8 * plan.count() <= spans.size(b)) = fits;
+            let stored = loan.scalar_words(b, 0, done.private, plan.words(v.gprs), written, omega(capacity, plan.len(v.gprs)));
+            let final_words = rewrite(sym(mem), in := stored);
+            let words = j(sym(dst), λ addr _ => StoredScalars(site.data, u.memory, addr, 0, plan.words(v.gprs)), final_words);
+            let out: WideReturned<M>(site, stack, spans, s, count, plan, i, b, ret, a, Running(u, r.io)) =
+                WideReturned(v.gprs, result, done.pc, done.rsp, trans(done.pointer, sym(dst)), kept, program, all,
+                    done.private, done.injected, mem, words, h.right.right.right);
+            Exists(u, ⟨machine_steps_trans(site.fetch, site.data, stack.writes, v, q, u, reload.proof.left, done.steps), out⟩)
         },
         Exited(_, _) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
         Going(_) => λ _ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
@@ -251,7 +302,7 @@ theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
 fn SysvWideEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
 {
-    let four = outputs.same(4);
+    let plan = scatter_plan(outputs);
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: List<SysvInput>) → many_widths(xs) = widths →
     (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
@@ -259,12 +310,12 @@ fn SysvWideEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.
     CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
     (i: Nat) → wide_top(arity, many_widths(xs).len(), i) <= top → (x: u64) → stack.WideInput(s, i, arity, x, xs) →
     lower_values(spans, args) = wide_args(arity, regs, s.gprs, stack.at(wide_base(many_widths(xs).len(), i) + 8), x, xs) →
-    (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → wide_capacity(four) <= spans.size(b) →
+    (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → plan.capacity() <= spans.size(b) →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret) →
     routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
-        site.WideReached(stack, spans, s, many_widths(xs).len(), four, i, b, ret, run(p, blocks, n, 0, args, heap, io)),
+        site.WideReached(stack, spans, s, many_widths(xs).len(), plan, i, b, ret, run(p, blocks, n, 0, args, heap, io)),
         site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks),
             0, args, heap, io, i, n),
         calls, going_least(n, run(p, blocks, n, 0, args, heap, io)), Running(s, io)))
@@ -280,23 +331,23 @@ theorem Site::wide_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), allowed: blocks.Lent(spans),
     xs: List<SysvInput>, valid: sysv_valid(regs) = True, few: many_widths(xs).len() <= 256,
     args: List<Value>, heap: Heap, io: Io, s: MachineState<M>,
-    base: next_rip(s.rip, wide_code(arity, outputs.same(4), regs, many_widths(xs)).len()) = site.origin,
-    resident: CodeResident(site.fetch, s.memory, wide_code(arity, outputs.same(4), regs, many_widths(xs)) ++ assemble(no_fills(), site.program, site.last), s.rip),
+    base: next_rip(s.rip, wide_code(arity, scatter_plan(outputs), regs, many_widths(xs)).len()) = site.origin,
+    resident: CodeResident(site.fetch, s.memory, wide_code(arity, scatter_plan(outputs), regs, many_widths(xs)) ++ assemble(no_fills(), site.program, site.last), s.rip),
     i: Nat, fits: wide_top(arity, many_widths(xs).len(), i) <= top, x: u64, input: stack.WideInput(s, i, arity, x, xs),
     words: lower_values(spans, args) = wide_args(arity, regs, s.gprs, stack.at(wide_base(many_widths(xs).len(), i) + 8), x, xs),
     inj: Injected<M>(site.data, spans, heap, s.memory)):
-    Exists<WideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, outputs.same(4))>(λ front => clause(0, args, heap, io, front.state, i, front.back))
+    Exists<WideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, scatter_plan(outputs))>(λ front => clause(0, args, heap, io, front.state, i, front.back))
 {
     let count = many_widths(xs).len();
-    let four = outputs.same(4);
+    let plan = scatter_plan(outputs);
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(ready));
     let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(ready)));
     let d = i + wide_reserve(count);
     let high: (d + 24 + wide_gap(wide_six(arity)) + 8 * count <= top) = fits;
     let full: (d + 16 <= top) = omega;
     let code = assemble(no_fills(), site.program, site.last);
-    let pair = resident_split(site.fetch, s.memory, wide_code(arity, four, regs, many_widths(xs)), code, s.rip, resident);
-    let front = stack.wide_enter(s, i, arity, x, xs, regs, four, input, valid, few,
+    let pair = resident_split(site.fetch, s.memory, wide_code(arity, plan, regs, many_widths(xs)), code, s.rip, resident);
+    let front = stack.wide_enter(s, i, arity, x, xs, regs, plan, input, valid, few,
         Nat::le_trans(wide_top(arity, count, i), top, stack.size, fits, loan.room), pair.left);
     let t = front.state;
     let back = front.back;
@@ -311,22 +362,22 @@ theorem Site::wide_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site
 }
 
 theorem Site::wide_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
-    s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, four: Bool,
+    s: MachineState<M>, i, b, arity: Nat, ret, x: u64, xs: List<SysvInput>, regs: List<SysvNarrow>, plan: Scatter,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), fits: wide_top(arity, many_widths(xs).len(), i) <= top,
     saved: read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret),
-    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, capacity: wide_capacity(four) <= spans.size(b),
-    few: many_widths(xs).len() <= 256, front: WideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, four),
-    io: Io, n: Nat, o: Ran<Answer>, esc: Running<M, Io> → Type, shape: WideShape(four, o),
+    dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, capacity: plan.capacity() <= spans.size(b),
+    few: many_widths(xs).len() <= 256, front: WideTransfer<M>(site.fetch, site.data, stack, s, i, arity, x, xs, regs, plan),
+    io: Io, n: Nat, o: Ran<Answer>, esc: Running<M, Io> → Type, shape: WideShape(plan, o),
     claim: site.Tracked(stack, spans, front.state, i, front.back, io, n, o, esc)):
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
-        site.WideReached(stack, spans, s, many_widths(xs).len(), four, i, b, ret, o), esc, calls, going_least(n, o), Running(s, io)))
+        site.WideReached(stack, spans, s, many_widths(xs).len(), plan, i, b, ret, o), esc, calls, going_least(n, o), Running(s, io)))
 {
     let count = many_widths(xs).len();
     let t = front.state;
     let back = front.back;
-    let goal = site.WideReached(stack, spans, s, count, four, i, b, ret, o);
+    let goal = site.WideReached(stack, spans, s, count, plan, i, b, ret, o);
     let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
-        site.wide_finish(stack, spans, top, s, i, b, arity, ret, x, xs, regs, four, loan, fits, saved, dst, written, capacity,
+        site.wide_finish(stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved, dst, written, capacity,
             few, front, o, shape), claim.witness, going_least(n, o), Running(t, io), claim.proof);
     Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
         claim.witness, going_least(n, o), Running(s, io), t, front.steps, done))
@@ -339,7 +390,7 @@ theorem sysv_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch
     SysvWideEntry<M>(p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes)
 {
     rewrite sym(encoded);
-    let four = outputs.same(4);
+    let plan = scatter_plan(outputs);
     let room = stop_rooms(p.routines);
     let peak = program_peak(p, blocks);
     let meaning = program_meaning(p, blocks);
@@ -360,7 +411,7 @@ theorem sysv_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch
             let o = run(p, blocks, n, 0, args, heap, io);
             let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
             let shape = wide_shape(p, site.program, blocks, n, args, heap, io, arity, outputs, regs, widths, ready);
-            site.wide_tracked(stack, spans, top, s, i, b, arity, ret, x, xs, regs, four, loan, fits, saved, dst, written, capacity,
+            site.wide_tracked(stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved, dst, written, capacity,
                 few, start.witness, io, n, o, esc, shape, start.proof(enough, n, answers))
         }
     }
