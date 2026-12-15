@@ -27,6 +27,8 @@ import bytes_level_lower;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
+import bytes_level_incoming_entry;
+import bytes_level_incoming_body;
 import bytes_level_plan;
 import function_ir;
 import function_ir_eval;
@@ -288,10 +290,10 @@ fn Body::refusal_in(self b: Body, g: CallGuards, saves, slots: Nat, short: List<
             Some(_) => "a call ends a loop's pass, where only a turn (again or leave), a branch of them or an exit may",
             None => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => "before the call of routine " ++ refusal_number(callee) ++ ", " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
-                Some(moved) => match g.guards(callee) && !g.need(callee).leb(guard_most()) {
-                    True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need(callee))
+                Some(moved) => match g.guards(callee) && !g.need_for(callee, arguments).leb(guard_most()) {
+                    True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need_for(callee, arguments))
                         ++ ") does not fit a 32-bit compare",
-                    False => moved.file.call_refusal(frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], [])
+                    False => moved.file.call_refusal_at(call_stack_limit(13), frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], [])
                         ++ frame_where(moved.file, moved.frame),
                 },
             },
@@ -367,7 +369,7 @@ fn Body::refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat
 fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → String {
     match r.scope() {
         None => "its scope binds an id twice",
-        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => "its parameters do not fit the registers and stack words a routine takes",
             Some(file) => match guarded && !placement_saves(placement).leb(5) {
                 True => "it saves " ++ refusal_number(placement_saves(placement)) ++ " callee-saved registers, and a program that guards keeps RBP (at most 5)",
@@ -376,10 +378,16 @@ fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k
                     let saves = placement_saves(placement);
                     let spare = ids_past(used);
                     let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
-                    match r.whole(spare).emit_code(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file,
+                    let ids = r.seeds();
+                    match r.whole(spare).emit_entry(ids, g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file,
                         placement_body(placement), names) {
-                        None => r.whole(spare).refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, [],
-                            placement_body(placement), names),
+                        None => match seed_fits(r.slots(asked), saves, file, ids) {
+                            False => "its incoming stack arguments need " ++ refusal_number(ids.len()) ++ " private slots but the frame has "
+                                ++ refusal_number(r.slots(asked)),
+                            True => r.whole(spare).refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare,
+                                seeded_prog(opened, r.slots(asked), saves, ids), file, seeded_frame(r.slots(asked), ids),
+                                placement_body(placement), names),
+                        },
                         Some(body) => match body.file.move_answers(r.outs(spare), result_registers()) {
                             None => "its answer: a word of it (" ++ refusal_numbers(typed_ids(r.results)) ++ ") is in no register" ++ where_shown(body.file),
                             Some(_) => "its answer: the moves into the result registers lose a word of it or write a callee-saved register it does not save"
@@ -534,7 +542,7 @@ fn plan_body_refusal(cx: PlanCx, file: File, b: Body, k: Reads()) → String {
             Some(_) => "a call ends a loop's pass, where only a turn (again or leave), a branch of them or an exit may",
             None => {
                 let mask = call_mask(saved_registers(), file, k, answer_registers().take(call_also(results).len()));
-                file.call_refusal(8, [Spilling(mask)], callee, typed_ids(arguments), cx.bound, [], []) ++ where_shown(file)
+                file.call_refusal_at(call_stack_limit(13), 8, [Spilling(mask)], callee, typed_ids(arguments), cx.bound, [], []) ++ where_shown(file)
             },
         },
         Loop(inputs, parameters, inner, outputs) => match cx.turns {
@@ -578,7 +586,7 @@ fn plan_body_refusal(cx: PlanCx, file: File, b: Body, k: Reads()) → String {
 fn Routine::plan_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → String {
     match r.scope() {
         None => "its scope binds an id twice",
-        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => "its parameters do not fit the registers and stack words a routine takes",
             Some(file) => {
                 let spare = ids_past(used);
@@ -670,7 +678,7 @@ fn plan_top_refusal(cx: PlanCx, st: Top, b: Body, k: Reads()) → String {
 fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → String {
     match r.scope() {
         None => "its scope binds an id twice",
-        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => "its parameters do not fit the registers and stack words a routine takes",
             Some(file) => {
                 let spare = ids_past(used);
@@ -680,16 +688,34 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
                     reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)), reads_from(plan_plain_reads(whole) ++ outs),
                     reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1), Nil, None,
                     MCorePolicy::zen3(), plan_load_dep(whole, NatMap::empty()), reads_from(plan_loop_reads(whole)));
-                match plan_top(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)) {
-                    None => plan_top_refusal(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)),
-                    Some(p) => match r.plan_finish(saves, spare, p) {
-                        Some(_) => "nothing: the routine is planned",
-                        None => shared<Nat, String>(frame_need(shift_slots(p.places, places_spills_used(p.places))), λ (need: Nat) =>
-                            match need.leb(r.slot_cap()) {
-                                False => "its frame: it needs " ++ refusal_number(need) ++ " slots (the call saves' and the frame slots'), past the "
-                                    ++ refusal_number(r.slot_cap()) ++ " a routine has",
-                                True => "its answer: the words (" ++ refusal_numbers(outs) ++ ") do not all reach the result registers" ++ where_shown(p.file),
-                            }),
+                let ids = r.seeds();
+                let start = Top(Nil, file, seeded_frame(r.slot_cap(), ids));
+                let live = plan_after(NatMap::empty(), outs);
+                match ids.len().leb(r.slot_cap()) {
+                    False => "its incoming stack arguments need " ++ refusal_number(ids.len()) ++ " private slots but the frame limit is "
+                        ++ refusal_number(r.slot_cap()),
+                    True => match plan_top(cx, start, whole, live) {
+                        None => plan_top_refusal(cx, start, whole, live),
+                        Some(walked) => match (match r.wide() { True => walked.reload_all(cx, outs, outs, live, []), False => Some(walked) }) {
+                            None => "its answer cannot be reloaded from the frame",
+                            Some(p) => match r.plan_finish(saves, spare, p) {
+                                Some(_) => "nothing: the routine is planned",
+                                None => {
+                                    let need = match r.wide() {
+                                        False => frame_need(shift_slots(p.places, places_spills_used(p.places))),
+                                        True => compact_slots(p.places, r.slot_cap() - ids.len()).fst + ids.len(),
+                                    };
+                                    match need.leb(r.slot_cap()) {
+                                        False => match r.wide() {
+                                            False => "its frame: it needs " ++ refusal_number(need) ++ " slots (the call saves' and the frame slots'), past the "
+                                                ++ refusal_number(r.slot_cap()) ++ " a routine has",
+                                            True => "its frame needs " ++ refusal_number(need) ++ " slots, past the " ++ refusal_number(r.slot_cap()) ++ " available",
+                                        },
+                                        True => "its answer: the words (" ++ refusal_numbers(outs) ++ ") do not all reach the result registers" ++ where_shown(p.file),
+                                    }
+                                },
+                            },
+                        },
                     },
                 }
             },

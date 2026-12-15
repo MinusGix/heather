@@ -1,0 +1,90 @@
+// Internal calls on the ordinary planner and lowering path, including
+// the arity-dependent room check at a recursive call.
+import bytes_level;
+import function_ir;
+import bytes_level_alloc;
+import bytes_level_placed;
+import bytes_level_sysv;
+import bytes_memory;
+import bitvec;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_level_guard_tests;
+import bytes_level_incoming_plan_tests;
+import bytes_level_incoming_entry_tests;
+import x86_64_asm;
+import bool;
+import list;
+import nat;
+import option;
+
+fn forward_to(k: Nat) → Routine {
+    Routine(nine_params(), Call(k, nine_params(), [word_id(9)]), [word_id(9)])
+}
+
+fn forward_program() → Program { Program([forward_to(1), project(9)]) }
+fn recursive_program() → Program { Program([forward_to(0)]) }
+
+fn repeated(n: Nat) → Program {
+    let caller = Routine([word_id(0)], Call(1, List::replicate(word_id(0), n), [word_id(1)]), [word_id(1)]);
+    let callee = Routine(List::range(n).map(λ (i: Nat) => word_id(i)), Leaf([]), [word_id(n - 1)]);
+    Program([caller, callee])
+}
+
+theorem nine_forwarded(): forward_program().lower_planned().is_some() = True { refl }
+theorem forward_value(): halt_returned(wide_run(forward_program(), 256, nine_words())) = Some(29) { refl }
+theorem repeated_value(): wide_run(repeated(9), 56, [42]) = Returned(42, [], 4096) { refl }
+theorem repeated_short(): below_floor(wide_run(repeated(9), 55, [42])) = True { refl }
+theorem largest_cleanup(): wide_run(repeated(21), 248, [42]) = Returned(42, [], 4096) { refl }
+theorem cleanup_overflow(): repeated(22).lower_planned() = None { refl }
+
+fn recursive_needs() → List<Nat> {
+    let p = recursive_program();
+    guard_needs(p, p.plan().unwrap_or([]))
+}
+
+theorem costs_nine(): recursive_needs() = [0, 32 + routine_rooms(recursive_program().routines, 0)] { refl }
+
+theorem recursive_stop(): halt_stopped(wide_run(recursive_program(), 128, nine_words())) = Some(139) { refl }
+
+theorem arena_costs_nine():
+    guard_needs_from(prog_items(recursive_program().lower_arena(ArenaCode::planning(), recursive_program().plan().unwrap_or([])).unwrap_or(Start), []),
+        0, 1) = recursive_needs() { refl }
+
+// A 24-byte callee frame and a 32-byte call. The concrete placement
+// therefore needs 56 bytes even though the caller itself has no frame.
+theorem placed_room_nine():
+    repeated(9).Placed(repeated(9).plan().unwrap_or([]), repeated(9).lower_planned().unwrap_or(Start), room_table([56, 24]))
+{
+    ⟨refl, ⟨refl, ⟨refl, ⟨(56).le_refl(), ⟨(24).le_refl(), refl⟩⟩⟩⟩⟩
+}
+
+// Exercise ordered stack arguments and a caller value live across a
+// wide call. The helper computes (word nine - word eight) + word seven.
+fn ordered() → Program {
+    let caller = Routine(nine_params(), Seq(Call(1, nine_params(), [word_id(9)]),
+        Leaf([Compute(Add(64, 10, 9, 0))])), [word_id(10)]);
+    let helper = Routine(nine_params(), Leaf([Compute(Sub(64, 9, 8, 7)), Compute(Add(64, 10, 9, 6))]), [word_id(10)]);
+    Program([caller, helper])
+}
+
+theorem ordered_survives(): halt_returned(wide_run(ordered(), 256, nine_words())) = Some(26) { refl }
+
+fn ordered_code() → Prog { ordered().lower_planned().unwrap_or(Start) }
+
+// The symbol, internal CALL and helper are covered by one ordinary
+// lowering certificate for arbitrary arguments and a lawful stack.
+theorem ordered_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvEntry<M>(ordered(), Site<M>(fetch, data, ordered_code(), last, origin), stack, top, spans, blocks, [], [])
+{
+    sysv_entry<M>(ordered(), Site<M>(fetch, data, ordered_code(), last, origin), stack, top, spans, blocks, [], [],
+        lower_program_tracks<M>(ordered(), ordered().plan().unwrap_or([]), ordered_code(), refl, fetch, data, last, origin, stack, top, spans, blocks),
+        sysv_adapter<M>([], [], refl, refl), refl, refl)
+}

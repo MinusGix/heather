@@ -27,6 +27,8 @@ import bytes_level_lower;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
+import bytes_level_incoming_entry;
+import bytes_level_incoming_body;
 import bytes_level_plan;
 import bytes_level_from_function_ir;
 import function_ir;
@@ -523,15 +525,20 @@ fn Body::refused(self body: Body, saves, slots: Nat, short: List<Nat>, bound, sp
 fn Routine::refused(self r: Routine, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → List<Nat> {
     match r.scope() {
         None => [20],
-        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) {
             None => [21],
             Some(file) => {
                 let asked = r.asked(placement);
                 let saves = placement_saves(placement);
                 let spare = ids_past(used);
                 let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
-                match r.whole(spare).emit(saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, placement_body(placement), names) {
-                    None => r.whole(spare).refused(saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, [], placement_body(placement), names),
+                let ids = r.seeds();
+                match r.whole(spare).emit_entry(ids, CallGuards::none(), saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, placement_body(placement), names) {
+                    None => match seed_fits(r.slots(asked), saves, file, ids) {
+                        False => [21],
+                        True => r.whole(spare).refused(saves, r.slots(asked), placement_short(placement), bound, spare,
+                            seeded_prog(opened, r.slots(asked), saves, ids), file, seeded_frame(r.slots(asked), ids), placement_body(placement), names),
+                    },
                     Some(_) => [22],
                 }
             },

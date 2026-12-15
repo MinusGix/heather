@@ -4984,8 +4984,8 @@ theorem Body::emit_in_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
-    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → (count: Nat) → count <= 2 + added → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
     arena: ArenaEscape<M>(site, stack, spans, g, c.esc),
     short: List<Nat>):
     body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
@@ -5249,8 +5249,8 @@ theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, s
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
-    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → (count: Nat) → count <= 2 + added → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
     arena: ArenaEscape<M>(site, stack, spans, g, c.esc),
     short: List<Nat>):
     body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
@@ -5282,10 +5282,10 @@ theorem Body::emit_in_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> →
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
     spent_stop: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → goes(callee, args, heap, io) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
-    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → (count: Nat) → count <= 2 + added → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
     arena: ArenaEscape<M>(site, stack, spans, g, esc),
     short: List<Nat>):
     body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
@@ -5536,10 +5536,10 @@ theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Ty
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
     spent_stop: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → goes(callee, args, heap, io) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
-    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → (count: Nat) → count <= 2 + added → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
     arena: ArenaEscape<M>(site, stack, spans, g, esc),
     short: List<Nat>):
     body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →

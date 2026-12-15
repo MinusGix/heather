@@ -1399,7 +1399,7 @@ fn arms_choose(forward: Arms, backward: True → Arms) → Option<Plan> {
 fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed>, k: Reads()) → Option<Plan> {
     let also = call_also(results);
     let mask = call_mask(saved_registers(), file, k, answer_registers().take(also.len()));
-    file.emit_call(8, Start, callee, typed_ids(arguments), call_result(results, cx.spare), also, [Spilling(mask)], 0, cx.bound, [], [])
+    file.emit_call_more(call_extra(arguments), 8, Start, callee, typed_ids(arguments), call_result(results, cx.spare), also, [Spilling(mask)], 0, cx.bound, [], [])
         .map(λ (out: Emitted) => Plan([Spilling(mask)], out.file))
 }
 

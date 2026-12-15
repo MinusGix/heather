@@ -16,7 +16,7 @@
 // - The stack: a routine may call any routine of the program, itself
 //   included. Its room below its return address is a table by routine and
 //   by the depth of the deepest chain of calls its run enters (`run_peak`,
-//   beside the meaning): at depth `p` its frame fits, a call's 24 bytes
+//   beside the meaning): at depth `p` its frame fits, the outgoing arguments and RIP
 //   below it, and its callees' rooms at depth `p - 1` (`RoomLaw`). The
 //   theorem holds under every lawful table; `stop_rooms` is one, for every
 //   program (`stop_rooms_lawful`).
@@ -190,8 +190,8 @@ theorem Routine::slots_few(self r: Routine, asked: Nat): r.slots(asked) <= frame
 }
 
 // Routine `k`'s room, `own` below its return address: its frame fits, so
-// do a call's 24 bytes below it where it calls, and what is left holds each
-// callee's room in `rooms`.
+// do at least 24 bytes below it if it calls. Body::Fits includes every
+// call's full outgoing argument area, pushed RIP and callee room.
 fn Routine::Roomy(self r: Routine, rooms: Nat → Nat, own, bound, asked, saves: Nat) → Type {
     (r.frame(asked, saves) <= own) ∧ ((r.body.calls().IsTrue() → r.frame(asked, saves) + 24 <= own) ∧
         r.body.Fits(rooms, bound, own - r.frame(asked, saves)))
@@ -238,7 +238,7 @@ theorem Routine::roomy_at(self r: Routine, rooms: Nat → Nat, own, bound, asked
 
 // Its room by routine (§17.10), `own` below its return address: its frame
 // fits, and below it each call it makes unguarded has its callee's room and
-// the call's 24 bytes (`Body::FitsBy`); a guarded call's guard asks for its
+// the outgoing call area (`Body::FitsBy`); a guarded call's guard asks for its
 // own.
 fn Routine::RoomyBy(self r: Routine, g: CallGuards, own, bound, asked, saves: Nat) → Type {
     (r.frame(asked, saves) <= own) ∧ r.body.FitsBy(g.at, g.rooms, bound, own - r.frame(asked, saves))
@@ -252,10 +252,10 @@ theorem Body::fits_by_more(self body: Body, guards: List<Nat>, rooms: Nat → Na
             rest.fits_by_more(guards, rooms, bound, avail, more, le, f.right)⟩,
         Branch(_, yes, no) => λ f => ⟨yes.fits_by_more(guards, rooms, bound, avail, more, le, f.left),
             no.fits_by_more(guards, rooms, bound, avail, more, le, f.right)⟩,
-        Call(callee, _, _) => match among(guards, callee) as λ b => (match b as λ _ => Type { True => True, False => rooms(callee) + 24 <= avail }) →
-            (match b as λ _ => Type { True => True, False => rooms(callee) + 24 <= more }) {
+        Call(callee, arguments, _) => match among(guards, callee) as λ b => (match b as λ _ => Type { True => True, False => rooms(callee) + (24 + 8 * call_extra(arguments)) <= avail }) →
+            (match b as λ _ => Type { True => True, False => rooms(callee) + (24 + 8 * call_extra(arguments)) <= more }) {
             True => λ f => f,
-            False => λ f => { let fit: (rooms(callee) + 24 <= avail) = f; omega },
+            False => λ f => { let fit: (rooms(callee) + (24 + 8 * call_extra(arguments)) <= avail) = f; omega },
         },
         Loop(_, _, inner, _) => λ f => inner.fits_by_more(guards, rooms, bound, avail, more, le, f),
         Sys(_) => λ f => f,
@@ -294,7 +294,7 @@ fn RoomLaw(routines: List<Routine>, room: Nat → Nat → Nat) → Type {
     (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) → (p: Nat) → r.Roomy(rooms_below(room, p), room(f, p), routines.len(), r.slot_cap(), 6)
 }
 
-// The callees' rooms and a call's 24 bytes fit in what a region asks.
+// The callees' rooms and outgoing call areas fit in what a region asks.
 theorem Body::callee_fits(self body: Body, rooms: Nat → Nat, bound: Nat): body.Fits(rooms, bound, body.callee_room(rooms)) {
     match body {
         Leaf(_) => trivial,
@@ -306,7 +306,7 @@ theorem Body::callee_fits(self body: Body, rooms: Nat → Nat, bound: Nat): body
                 yes.callee_room(rooms).le_max_l(no.callee_room(rooms)), yes.callee_fits(rooms, bound)),
             no.fits_more(rooms, bound, no.callee_room(rooms), yes.callee_room(rooms).max(no.callee_room(rooms)),
                 yes.callee_room(rooms).le_max_r(no.callee_room(rooms)), no.callee_fits(rooms, bound))⟩,
-        Call(callee, _, _) => λ _ => (rooms(callee) + 24).le_refl(),
+        Call(callee, arguments, _) => λ _ => (rooms(callee) + (24 + 8 * call_extra(arguments))).le_refl(),
         Loop(_, _, inner, _) => inner.callee_fits(rooms, bound),
         Sys(_) => trivial,
         Exit(_) => trivial,
@@ -315,7 +315,7 @@ theorem Body::callee_fits(self body: Body, rooms: Nat → Nat, bound: Nat): body
     }
 }
 
-// A region that calls asks a call's 24 bytes at least.
+// A region that calls always needs at least 24 bytes.
 theorem Body::callee_room_calls(self body: Body, rooms: Nat → Nat): body.calls().IsTrue() → 24 <= body.callee_room(rooms) {
     match body {
         Leaf(_) => λ never => false_elim(never),
@@ -333,7 +333,7 @@ theorem Body::callee_room_calls(self body: Body, rooms: Nat → Nat): body.calls
             False => λ _ later => Nat::le_trans(24, no.callee_room(rooms), yes.callee_room(rooms).max(no.callee_room(rooms)),
                 no.callee_room_calls(rooms, later), yes.callee_room(rooms).le_max_r(no.callee_room(rooms))),
         })(refl, c),
-        Call(callee, _, _) => λ _ => { let x = rooms(callee); let enough: (24 <= x + 24) = { omega }; enough },
+        Call(callee, arguments, _) => λ _ => { let x = rooms(callee); let enough: (24 <= x + (24 + 8 * call_extra(arguments))) = { omega }; enough },
         Loop(_, _, inner, _) => λ c => inner.callee_room_calls(rooms, c),
         Sys(_) => λ never => false_elim(never),
         Exit(_) => λ never => false_elim(never),
@@ -343,7 +343,7 @@ theorem Body::callee_room_calls(self body: Body, rooms: Nat → Nat): body.calls
 }
 
 // The table by depth: each routine's largest frame, and below it its
-// callees' rooms at one depth less with a call's 24 bytes.
+// callees' rooms at one depth less with the outgoing call area.
 fn depth_room(routines: List<Routine>, rooms: Nat → Nat, f: Nat) → Nat {
     match routines.nth(f) { None => 0, Some(r) => r.frame(r.slot_cap(), 6) + r.body.callee_room(rooms) }
 }
@@ -362,9 +362,9 @@ theorem depth_room_nth(routines: List<Routine>, rooms: Nat → Nat, f: Nat, r: R
 // least case); every other call goes to a strictly lower component. The
 // room a routine asks below its return address is then a table by routine
 // alone (`routine_rooms`): its largest frame, and below it, for each call
-// it makes unguarded, the callee's room and the call's 24 bytes; a guarded
+// it makes unguarded, the callee's room and the outgoing call area; a guarded
 // call asks nothing of it (the tight table, §17.10). A guarded call tests,
-// at the call's start, that the callee's room and the call's 24 bytes fit
+// at the call's start, that the callee's room and the outgoing call area fit
 // above the stack's floor, which RBP holds, and otherwise jumps to the
 // program's one stop (exit 139, laid out after the routines, so every
 // guard's JCC lands forward).
@@ -425,14 +425,14 @@ fn guards_at(guards: List<List<Nat>>, f: Nat) → List<Nat> { match guards.nth(f
 fn any_guard(guards: List<List<Nat>>) → Bool { match guards { Nil => False, Cons(gs, rest) => match gs { Nil => any_guard(rest), Cons(_, _) => True } } }
 
 // The room a region's calls ask below a frame: where a call is not
-// guarded, the callee's room and the call's 24 bytes; a guarded call
-// nothing (its guard checks both when it runs, `CallGuards::need`).
+// guarded, the callee's room and the outgoing call area; a guarded call
+// nothing (its guard checks both when it runs, `CallGuards::need_for`).
 fn Body::stop_room(self body: Body, guards: List<Nat>, rooms: Nat → Nat) → Nat {
     match body {
         Leaf(_) => 0,
         Seq(first, rest) => first.stop_room(guards, rooms).max(rest.stop_room(guards, rooms)),
         Branch(_, yes, no) => yes.stop_room(guards, rooms).max(no.stop_room(guards, rooms)),
-        Call(callee, _, _) => match among(guards, callee) { True => 0, False => rooms(callee) + 24 },
+        Call(callee, arguments, _) => match among(guards, callee) { True => 0, False => rooms(callee) + (24 + 8 * call_extra(arguments)) },
         Loop(_, _, inner, _) => inner.stop_room(guards, rooms),
         Sys(_) => 0,
         Exit(_) => 0,
@@ -462,7 +462,7 @@ fn routine_rooms(routines: List<Routine>) → Nat → Nat {
 }
 
 // The table's law, as the lowering checks it: each routine's room holds
-// its largest frame, a call's 24 bytes and its unguarded callees' rooms.
+// its largest frame, its outgoing call area and its unguarded callees' rooms.
 fn settled_from(needs: List<Nat>, k: Nat, rooms: Nat → Nat) → Bool {
     match needs { Nil => True, Cons(need, rest) => need.leb(rooms(k)) && settled_from(rest, k + 1, rooms) }
 }
@@ -747,11 +747,11 @@ theorem rooms_below_over(room: Nat → Nat → Nat, rooms: Nat → Nat, over: (f
 // The arithmetic of the escape (§17.10): where the room by depth `own`
 // is there at the entry `i`, a guard of a call whose fit the depth law
 // gives does not fire, and a callee entered below the call has its own.
-theorem guard_not_short(i, i0, size, own, below, rooms, d: Nat, same: i = i0, back: d + size = i, framed: size <= own, fit: below + 24 <= own - size,
-    low: rooms <= below, short: d < 24 + rooms, le: own <= i0): False { omega }
+theorem guard_not_short(i, i0, size, own, below, rooms, d, added: Nat, same: i = i0, back: d + size = i, framed: size <= own, fit: below + (24 + 8 * added) <= own - size,
+    low: rooms <= below, short: d < (24 + 8 * added) + rooms, le: own <= i0): False { omega }
 
-theorem callee_not_short(i, i0, size, own, below, d, count: Nat, same: i = i0, back: d + size = i, framed: size <= own, fit: below + 24 <= own - size,
-    few: count <= 2, le: own <= i0): below <= (d - 8 * count) - 8 { omega }
+theorem callee_not_short(i, i0, size, own, below, d, added, count: Nat, same: i = i0, back: d + size = i, framed: size <= own, fit: below + (24 + 8 * added) <= own - size,
+    few: count <= 2 + added, le: own <= i0): below <= (d - 8 * count) - 8 { omega }
 
 // The frame and the body: `function_runs_claim_kept` at `Now` and the
 // ceiling `c`, its body's emission `Body::emit_emits`; the floor, kept by
@@ -773,8 +773,8 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     values: Valuation(), s0: MachineState<M>, d: Nat, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + r.frame(asked, saves)), room: avail <= d,
     fits: d + r.frame(asked, saves) <= stack.size, under: (d + r.frame(asked, saves)) + 8 <= top, floor0: stack.Floored(floored, s0.gprs),
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
-    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) →
+        callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → d < (24 + 8 * added) + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → (added: Nat) → deep(callee) + (24 + 8 * added) <= deep_avail → (count: Nat) → count <= 2 + added → (t: Running<M, Io>) →
         spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
     arena: ArenaEscape<M>(site, stack, spans, g, c.esc), before, after: Now, in_memory: Injected<M>(site.data, spans, before.heap, s0.memory),
     passed: stack.Passes(words_of(values, typed_ids(r.parameters)), argument_registers(), (d + r.frame(asked, saves)) + 8, s0.gprs, s0.memory),
@@ -902,11 +902,11 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
             spends_at<M>(site, stack, g.arena, rooms_below(room, cap)), callees, c, prog, file, placement, names, body, emitted, moves, keeps, placed, leaves,
             entered, few, roomy.right, deeply.right.right, within, facts.values, s0.state, d, trans(held.right.left, sym(at_back)), room_d, fits, under,
             entry_pre.right.right,
-            λ callee guarded args2 heap2 io2 a2 answered below2 fit short2 t exit => {
+            λ callee guarded args2 heap2 io2 a2 answered below2 added fit short2 t exit => {
                 let low = answers_deep(callee, args2, heap2, io2, a2, answered);
-                ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, same_i, back, framed, fit, low, short2, le))⟩
+                ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, added, same_i, back, framed, fit, low, short2, le))⟩
             },
-            λ callee below2 fit count few2 t spent => ⟨spent.left, escaping_map(g.arena, ¬(rooms_below(room, cap)(callee) <= (d - 8 * count) - 8), ¬(room(k, cap) <= i0), λ nle le => nle(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, count, same_i, back, framed, fit, few2, le)), spent.right)⟩,
+            λ callee below2 added fit count few2 t spent => ⟨spent.left, escaping_map(g.arena, ¬(rooms_below(room, cap)(callee) <= (d - 8 * count) - 8), ¬(room(k, cap) <= i0), λ nle le => nle(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, added, count, same_i, back, framed, fit, few2, le)), spent.right)⟩,
             arena_escape_spends<M>(site, stack, spans, g.arena, g.stop, arena_laid, ¬(room(k, cap) <= i0)), Now(heap, io), Now(a.heap, a.io), pre.right.right,
             j(facts.passed, λ w _ => stack.Passes(w, argument_registers(), (d + size) + 8, s0.state.gprs, s0.state.memory),
                 j(above, λ n _ => stack.Passes(lower_values(spans, args), argument_registers(), n, s0.state.gprs, s0.state.memory), pre.left.left)),
@@ -1130,15 +1130,15 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
                     callees, least, callees_stop, fuel, covered, spare, d, x1, ⟨rsp_x1, ⟨room_d, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
                     λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s.state.gprs, x1.gprs, kept1), floor0(fl))),
                     guarding, stopping,
-                    λ callee guarded args2 heap2 io2 a2 answered below2 fit short2 t exit => {
+                    λ callee guarded args2 heap2 io2 a2 answered below2 added fit short2 t exit => {
                         let low = answers_deep(callee, args2, heap2, io2, a2, answered);
-                        ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, same_i, back, framed, fit, low, short2, le))⟩
+                        ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, added, same_i, back, framed, fit, low, short2, le))⟩
                     },
-                    λ callee guarded args2 heap2 io2 stopped below2 fit short2 t exit => {
+                    λ callee guarded args2 heap2 io2 stopped below2 added fit short2 t exit => {
                         let low = goes_deep(callee, args2, heap2, io2, stopped);
-                        ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, same_i, back, framed, fit, low, short2, le))⟩
+                        ⟨exit, escaping_of(g.arena, ¬(room(k, cap) <= i0), λ le => guard_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), g.rooms(callee), d, added, same_i, back, framed, fit, low, short2, le))⟩
                     },
-                    λ callee below2 fit count few2 t spent => ⟨spent.left, escaping_map(g.arena, ¬(rooms_below(room, cap)(callee) <= (d - 8 * count) - 8), ¬(room(k, cap) <= i0), λ nle le => nle(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, count, same_i, back, framed, fit, few2, le)), spent.right)⟩,
+                    λ callee below2 added fit count few2 t spent => ⟨spent.left, escaping_map(g.arena, ¬(rooms_below(room, cap)(callee) <= (d - 8 * count) - 8), ¬(room(k, cap) <= i0), λ nle le => nle(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, added, count, same_i, back, framed, fit, few2, le)), spent.right)⟩,
                     arena_escape_spends<M>(site, stack, spans, g.arena, g.stop, arena_laid, ¬(room(k, cap) <= i0)), short, ⟨roomy.right, trivial⟩, ⟨deeply.right.right, trivial⟩, values, start, file, frame, placement, names, fuel, fuel.le_refl(),
                     before),
                     λ e h => h.left, λ e h m moved within2 => h.right(Prog::within_trans(moved.left, within2)))).right(body_in)
@@ -1540,20 +1540,20 @@ theorem after_moves_grows(saves, slots: Nat, prog: Prog, file: File, frame: List
 
 theorem emit_call_by_grows(g: CallGuards, slots: Nat, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>, spare: Nat,
     placement: List<Place>, names, bound: Nat): Grows(prog, emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound)) {
-    let guarded = prog.guarded(g.need(callee), g.stop);
-    let at_guarded = file.emit_call(slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+    let guarded = prog.guarded(g.need_for(callee, arguments), g.stop);
+    let at_guarded = file.emit_call_more(call_extra(arguments), slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
         bound, [], []);
     match g.guards(callee) as λ b => Grows(prog, match b {
-        False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
+        False => file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
             [], []),
-        True => match g.need(callee).leb(guard_most()) { False => None, True => at_guarded },
+        True => match g.need_for(callee, arguments).leb(guard_most()) { False => None, True => at_guarded },
     }) {
-        False => file.emit_call_grows(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+        False => file.emit_call_grows_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
             bound, [], []),
-        True => match g.need(callee).leb(guard_most()) as λ b => Grows(prog, match b { False => None, True => at_guarded }) {
+        True => match g.need_for(callee, arguments).leb(guard_most()) as λ b => Grows(prog, match b { False => None, True => at_guarded }) {
             False => trivial,
             True => grows_trans(prog, Emitted(guarded, file, placement, names), Exists(4, refl), at_guarded,
-                file.emit_call_grows(slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+                file.emit_call_grows_more(call_extra(arguments), slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
                     bound, [], [])),
         },
     }
@@ -2653,14 +2653,14 @@ theorem emit_call_by_plain(g: CallGuards, plain: g.at = [], slots: Nat, prog: Pr
     emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound) =
         emit_call_by(CallGuards::none(), slots, prog, file, callee, arguments, results, spare, placement, names, bound) {
     j(sym(plain), λ l _ => (match among(l, callee) as λ _ => Option<Emitted> {
-        False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
+        False => file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
             [], []),
-        True => match g.need(callee).leb(guard_most()) as λ _ => Option<Emitted> {
+        True => match g.need_for(callee, arguments).leb(guard_most()) as λ _ => Option<Emitted> {
             False => None,
-            True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
+            True => file.emit_call_more(call_extra(arguments), slots, prog.guarded(g.need_for(callee, arguments), g.stop), callee, typed_ids(arguments), call_result(results, spare),
                 call_also(results), placement, names, bound, [], []),
         },
-    }) = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], []),
+    }) = file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], []),
         refl)
 }
 
@@ -3677,10 +3677,10 @@ theorem Body::stop_fits(self body: Body, guards: List<Nat>, rooms: Nat → Nat, 
                 yes.stop_fits(guards, rooms, bound)),
             no.fits_by_more(guards, rooms, bound, no.stop_room(guards, rooms), yes.stop_room(guards, rooms).max(no.stop_room(guards, rooms)),
                 yes.stop_room(guards, rooms).le_max_r(no.stop_room(guards, rooms)), no.stop_fits(guards, rooms, bound))⟩,
-        Call(callee, _, _) => match among(guards, callee) as λ b => (match b as λ _ => Type { True => True, False => rooms(callee) + 24 <=
-            (match b as λ _ => Nat { True => 0, False => rooms(callee) + 24 }) }) {
+        Call(callee, arguments, _) => match among(guards, callee) as λ b => (match b as λ _ => Type { True => True, False => rooms(callee) + (24 + 8 * call_extra(arguments)) <=
+            (match b as λ _ => Nat { True => 0, False => rooms(callee) + (24 + 8 * call_extra(arguments)) }) }) {
             True => trivial,
-            False => (rooms(callee) + 24).le_refl(),
+            False => (rooms(callee) + (24 + 8 * call_extra(arguments))).le_refl(),
         },
         Loop(_, _, inner, _) => inner.stop_fits(guards, rooms, bound),
         Sys(_) => trivial,

@@ -196,7 +196,7 @@ fn leaf_refusal(saves: Nat, prog: Prog, file: File, before, rest: List<Node>, pl
 }
 
 // `File::emit_call`, saying which of its tests refuses.
-fn File::call_refusal(self file: File, slots: Nat, placement: List<Place>, callee: Nat, arguments: List<Nat>, bound: Nat, counts: List<Nat>,
+fn File::call_refusal_at(self file: File, limit: Nat, slots: Nat, placement: List<Place>, callee: Nat, arguments: List<Nat>, bound: Nat, counts: List<Nat>,
     homes: List<Lent>) → String {
     let call = "the call of function " ++ refusal_number(callee) ++ " (" ++ refusal_numbers(arguments) ++ "): ";
     let staged = file.write(Rsp, None);
@@ -208,8 +208,12 @@ fn File::call_refusal(self file: File, slots: Nat, placement: List<Place>, calle
             False => call ++ "the callee is not below this function",
             True => match args_lend(homes, lent_count(counts, callee), 0, arguments) {
                 False => call ++ "its leading arguments are not the homes of the buffers the callee is lent",
-                True => match arguments.drop(6).len().leb(2) {
-                    False => call ++ "it passes " ++ refusal_number(arguments.len()) ++ " words, and a call passes at most eight: six in registers and two on the stack",
+                True => match arguments.drop(6).len().leb(limit) {
+                    False => call ++ "it passes " ++ refusal_number(arguments.len()) ++ " words, and a call passes at most "
+                        ++ (match limit.same(2) {
+                            True => "eight: six in registers and two on the stack",
+                            False => refusal_number(6 + limit) ++ " words including " ++ refusal_number(limit) ++ " on the stack",
+                        }),
                     True => match staged.sources(arguments.drop(6)) {
                         None => call ++ "a word past the sixth is in no register, where " ++ staged.shown(),
                         Some(sources) => match sources.len().same(arguments.drop(6).len()) && staged.outputs_check(word_ports(arguments.drop(6)), sources) {
@@ -230,6 +234,11 @@ fn File::call_refusal(self file: File, slots: Nat, placement: List<Place>, calle
             },
         },
     }
+}
+
+fn File::call_refusal(self file: File, slots: Nat, placement: List<Place>, callee: Nat, arguments: List<Nat>, bound: Nat, counts: List<Nat>,
+    homes: List<Lent>) → String {
+    file.call_refusal_at(2, slots, placement, callee, arguments, bound, counts, homes)
 }
 
 // The first view of a call over views the scope cannot lend
