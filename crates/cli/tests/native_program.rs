@@ -226,7 +226,12 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
                 assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                 assert!(String::from_utf8_lossy(&result.stdout).contains("certified program bytes"), "{file} took the verified lowering");
                 let certificate = std::fs::read_to_string(dir.join(format!("{file}.certificate.hthr"))).unwrap();
-                for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "compiled_computes<M>("].iter().chain(claims) {
+                let computes = if certificate.contains("placed_word_computes<M>(") {
+                    assert!(certificate.contains("_placed()") && certificate.contains("_completes("), "{file}");
+                    assert!(!certificate.contains("compiled_computes<M>("), "{file}");
+                    "placed_word_computes<M>("
+                } else { "compiled_computes<M>(" };
+                for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "_sysv_entry<M>(", computes].iter().chain(claims) {
                     assert!(certificate.contains(claim), "{file}: missing {claim}");
                 }
                 let driver = dir.join(format!("{file}.c"));

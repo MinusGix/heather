@@ -27,7 +27,7 @@ if not both:
     print('not lowered')
     sys.exit(0)
 old, new, old_starts, new_starts = both
-# The old bytes as evaluated are the ones published: a check on the
+# The selected bytes as evaluated must be the ones published, a check on the
 # comparison itself (the program and placement read off the certificate).
 if len(sys.argv) > 3:
     published = []
@@ -35,8 +35,9 @@ if len(sys.argv) > 3:
         line = line.strip()
         if line.startswith('.byte'):
             published += [int(x, 16) for x in line[5:].split(',')]
-    if published != old:
-        print('the evaluated old code is not the published %s' % sys.argv[3])
+    side = sys.argv[4] if len(sys.argv) > 4 else 'old'
+    if published != {'old': old, 'new': new}[side]:
+        print('the evaluated %s code is not the published %s' % (side, sys.argv[3]))
         sys.exit(1)
 
 

@@ -2,7 +2,9 @@
 //! (issues/function-ir-verified-lowering.md, round 4).
 //!
 //! The function and the functions it calls are reflected into a FunctionIR
-//! program, and the certificate is what `function_ir_compile` says about it:
+//! program. Straight-line word exports go through `Program::lower` and
+//! `placed_word_computes` (see `words`). The remaining programs use
+//! `function_ir_compile`:
 //! the program lowered by `lower_program` with the heuristic's placement,
 //! evaluable (checked by `program_scan_at`, one pass over each function
 //! against a table of the functions' arities, and
@@ -26,6 +28,13 @@ use heather_elab::{Elaborator, function_ir_source};
 
 use super::answers::{Answers, Reading};
 
+mod words;
+
+/// Describe the same checked certificate on fresh and memoized builds.
+pub(super) fn backend(certificate: &str) -> &'static str {
+    if certificate.starts_with(words::IMPORTS) { "bytes_level_routines" } else { "function_ir_compile" }
+}
+
 pub(super) struct Compiled {
     /// The certificate's source.
     pub text: String,
@@ -48,7 +57,7 @@ pub(super) struct Compiled {
 const IMPORTS: &[&str] = &["function_ir", "function_ir_eval", "function_ir_lower", "function_ir_lower_structured",
     "function_ir_lower_calls", "function_ir_compile", "x86_64", "x86_64_block", "x86_64_fetch", "x86_64_data_read",
     "x86_64_fetched_code", "x86_64_stack", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_stack_runs", "bitvec", "bool", "list",
-    "logic", "nat", "option", "function_ir_correct"];
+    "logic", "nat", "option", "function_ir_correct", "function_ir_sysv"];
 
 /// What a program that is lent buffers needs besides: that it stores into
 /// none, and the laws its buffers are lent under.
@@ -1536,14 +1545,23 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     // An export through memory is the root, lent its structure by its
     // address alone, and emitted by `emit_any` (`lower_program_sized`).
     let sret = program.sret.as_ref().map(|(more, _)| *more);
-    let emit = |prog: &str, k: usize, places: &str, names: u64| if sret.is_some() && k == f {
+    let Placed { mut fork, mut placement, mut starts_at, saves, slots } = place(elab, answers, prefix, &probe, &stem, &definitions, &placed, m)?;
+    let shared = words::select(&mut fork, &probe, prefix, program)?;
+    let mut rooms_extra = String::new();
+    let definitions = if shared {
+        imports.push_str(words::IMPORTS);
+        rooms_extra = words::translated(prefix);
+        format!("{}{definitions}{rooms_extra}", words::IMPORTS)
+    } else { definitions };
+    let emit = |prog: &str, k: usize, places: &str, names: u64| if shared {
+        words::emit(prefix, m, prog, k, places, names)
+    } else if sret.is_some() && k == f {
         format!("{stem}_fn{k}().emit_any({prog}, {k}, {places}, {names}, {prefix}_counts(), {prefix}_rooms())")
     } else if lent {
         format!("{stem}_fn{k}().emit_lent({prog}, {k}, {places}, {names}, {prefix}_counts(), {prefix}_rooms())")
     } else {
         format!("{stem}_fn{k}().emit({prog}, {k}, {places}, {names}, {prefix}_rooms())")
     };
-    let Placed { mut fork, mut placement, mut starts_at, saves, slots } = place(elab, answers, prefix, &probe, &stem, &definitions, &placed, m)?;
     let read = |fork: &mut Reading, module: &str, item: &str|
         fork.read(&format!("{module}::{prefix}_{item}")).map_err(|e| format!("`{prefix}_{item}`: {e}"));
     let rest = |placement: &[String], left: usize| format!("[{}]", placement[placement.len() - left..].join(", "));
@@ -1582,7 +1600,7 @@ fn {prefix}_rest_{k}() → List<Place> {{ {} }}
     // (items so far, places left, next label) after each function.
     let mut after: Vec<(usize, usize, u64)> = Vec::new();
     let rooms_module = format!("{probe}_table_rooms");
-    fork.define(&rooms_module, &format!("{imports}import {probe};\n{rooms_definition}"));
+    fork.define(&rooms_module, &format!("{imports}import {probe};\n{rooms_definition}{rooms_extra}"));
     let mut modules = vec![probe.clone(), rooms_module];
     let uses = |modules: &[String]| modules.iter().map(|name| format!("import {name};\n")).collect::<String>();
     for k in 0..m {
@@ -1613,7 +1631,12 @@ fn {prefix}_read_{k}() → List<Nat> {{
             [] => {
                 let counts = if lent { format!("{prefix}_counts()") } else { "[]".to_string() };
                 let why = format!("{probe}_refusal");
+                let translated = if shared {
+                    format!("import bytes_level_refusal;\nimport utf8;\nfn {prefix}_routine_refused() → List<Nat> {{ bytes_numbers(utf8::encode({prefix}_translated().refusal({}))) }}\n",
+                        rest(&placement, placement.len()))
+                } else { String::new() };
                 let text = format!("{imports}import function_ir_refusal;\n{}
+{translated}
 fn {prefix}_refused() → List<Nat> {{ {stem}_fn{k}().refusal_bytes({k}, {names}, {counts}, {prefix}_rooms()) }}
 fn {prefix}_shown() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
 ", uses(&modules));
@@ -1621,7 +1644,8 @@ fn {prefix}_shown() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
                 let mut said = |item: &str| (if defined { read(&mut fork, &why, item).ok() } else { None })
                     .map(|bytes| String::from_utf8_lossy(&bytes.iter().map(|&b| b as u8).collect::<Vec<u8>>()).into_owned());
                 let (at, nodes) = (said("refused"), said("shown"));
-                return Err(format!("the verified lowering refused this program with the planner's placement: its function {k} of {m}, callees first{}{}",
+                let routine = if shared { said("routine_refused").map(|s| format!("\nProgram::lower: {s}")).unwrap_or_default() } else { String::new() };
+                return Err(format!("the verified lowering refused this program with the planner's placement: its function {k} of {m}, callees first{}{routine}{}",
                     at.map_or(String::new(), |at| format!(", at {at}")),
                     nodes.map_or(String::new(), |nodes| format!("\n  the function's nodes, values by their ids: {nodes}"))));
             },
@@ -1733,7 +1757,9 @@ fn {prefix}_placement() → List<Place> {{ {} }}
     // each function's code the cut it ends at.
     text.push_str(&super::emission::code(prefix, &items, &cuts));
     let mut before = ("Start".to_string(), format!("{prefix}_placement()"), m as u64);
-    for (k, &(count, left, names)) in after.iter().enumerate() {
+    // The shared backend checks the whole walk with Program::Placed.
+    let legacy_steps = if shared { &[][..] } else { &after[..] };
+    for (k, &(count, left, names)) in legacy_steps.iter().enumerate() {
         text.push_str(&format!("
 fn {prefix}_code_{k}() → Prog {{ {prefix}_at_{count}() }}
 
@@ -1780,7 +1806,9 @@ theorem {prefix}_laid(): {prefix}_code().laid_out().IsTrue() {{
 }}
 
 {lowers}", count = items.len(), layout = super::labels::layout(prefix, &offsets, &cuts),
-        lowers = if sret.is_some() {
+        lowers = if shared {
+            words::lowering(prefix, m)
+        } else if sret.is_some() {
             // The functions before the root, then the root alone.
             let earlier = after[f - 1].2;
             format!("theorem {prefix}_lowers(): lower_program_sized({stem}_fn{f}(), {stem}_first_{e}(), {prefix}_placement(), {prefix}_counts(), {prefix}_rooms())
@@ -1976,6 +2004,8 @@ theorem {prefix}_returns<M>(machine: Machine<M>{comma}{typed}): {prefix}_code().
         program_total_defined({prefix}_program(), Nil, {prefix}_defined_everywhere(), {f}, {list}))
 }}
 ", room = room(f), arguments = parameters.join(", ")));
+    } else if shared {
+        text.push_str(&words::returns(prefix, program, room(f)));
     } else {
         text.push_str(&format!("
 // The code computes the source function (`Prog::Computes`,
@@ -2021,6 +2051,23 @@ theorem {prefix}_implements<M>(machine: Machine<M>): {prefix}_code().Implements(
 ", room = room(f), arguments = parameters.join(", "), arity = parameters.len(), spec = curried(call, &parameters),
                 binders = binders(&parameters)) } else { String::new() }));
     }
+    // Relate each word export to the actual byte string at its own offset.
+    // The root and the additional symbols share the code and byte proof.
+    let sysv = |name: &str, index: usize, at: usize, parameters: &[String], answer: &str| {
+        let args = parameters.join(", ");
+        let formals = if parameters.is_empty() { String::new() } else { format!(", {args}: BitVec(64)") };
+        let comma = if parameters.is_empty() { "" } else { ", " };
+        format!("
+theorem {name}_sysv_entry<M>(machine: Machine<M>{formals}):
+    SysvWord<M>(machine, {prefix}_upto_0(), {at}, {depth}, [{args}], {answer}) {{
+    sysv_word<M>({prefix}_code(), machine, {index}, {prefix}_upto_0(), {at}, {depth}, [{args}], {answer},
+        {prefix}_bytes(), {name}_entry_at(), {name}_returns<M>(machine{comma}{args}))
+}}
+", depth = room(index))
+    };
+    if !lent && sret.is_none() && program.rest.is_none() && program.enums.is_empty() && !program.leveled {
+        text.push_str(&sysv(prefix, f, entry, &parameters, call));
+    }
     // The program's other exported functions, each at its own label: a
     // function of words, lent nothing, so its contract is the plain one
     // whatever the root's is. In a program that is lent spans that is
@@ -2061,6 +2108,7 @@ theorem {symbol}_native_implements<M>(machine: Machine<M>): {prefix}_code().Impl
 }}
 ", label = g + 1, room = room(g), arity = parameters.len(), spec = curried(&format!("{call}({arguments})"), &parameters),
             binders = binders(&parameters)));
+        text.push_str(&sysv(&format!("{symbol}_native"), g, *at, &parameters, &format!("{call}({arguments})")));
     }
     let rooms = program.entries.iter().map(|entry| room(entry.index)).collect();
     Ok(Compiled { text, bytes, entry, entries, room: room(f), rooms })

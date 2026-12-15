@@ -1,8 +1,7 @@
 //! `compile-x86`: a word function and the word functions it calls, compiled
-//! by the verified lowering (`lower_program`) and certified by its theorem
-//! (`compiled_returns`, issues/function-ir-verified-lowering.md round 4). The
-//! certificate is checked before any output is published; the platform ABI
-//! around the code is outside the proof.
+//! by the verified lowering. The certificate is checked before any output
+//! is published. Full-width word exports also connect their System V calls
+//! to the exact published bytes and label offsets.
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -1355,7 +1354,7 @@ fn compile_in(
         && memo.certificate_module == certificate_module
         && !memo.exported.is_empty()
     {
-        let assembly_text = program_assembly(&memo.exported, &memo.bytes);
+        let assembly_text = program_assembly(&memo.exported, &memo.bytes, &memo.certificate_text);
         let memo_vouchers = x86_memo_voucher_keys(
             freshness,
             &keys,
@@ -1612,7 +1611,7 @@ fn compile_in(
         let signature = heather_cli::linked::Signature { kinds: vec![heather_cli::linked::Kind::Word; entry.arity], stack: *room, results: 1 };
         exported.push((entry.symbol.clone(), signature, *at));
     }
-    let assembly_text = program_assembly(&exported, &compiled.bytes);
+    let assembly_text = program_assembly(&exported, &compiled.bytes, &proof);
     let can_vouch = timings.is_none();
     let vouchers = can_vouch.then(|| cert_voucher_keys(freshness, &keys, &certificate_module, &proof));
     let memo_vouchers = can_vouch.then(|| {
@@ -1988,9 +1987,14 @@ fn write_new(path: &Path, contents: &[u8]) -> Result<(), String> {
 // label: the program's root first in `exported`, then any other of its
 // functions exported beside it. What each takes is stated first, for
 // whoever declares it (`heather_cli::linked`).
-fn program_assembly(exported: &[(String, heather_cli::linked::Signature, usize)], bytes: &[u8]) -> String {
+fn program_assembly(exported: &[(String, heather_cli::linked::Signature, usize)], bytes: &[u8], certificate: &str) -> String {
     let root = &exported[0].0;
-    let mut out = String::from("# Heather certified program (function_ir_compile); the platform ABI around it is outside the proof.\n");
+    let abi = match certificate.matches("_sysv_entry<M>(").count() {
+        0 => "the platform ABI around it is outside the proof",
+        n if n == exported.len() => "verified System V word entry",
+        _ => "verified System V word entries for additional symbols only",
+    };
+    let mut out = format!("# Heather certified program ({}); {abi}.\n", verified::backend(certificate));
     for (symbol, signature, _) in exported { out.push_str(&heather_cli::linked::header(symbol, signature)); }
     out.push_str(".text\n");
     for (symbol, _, _) in exported { writeln!(out, ".globl {symbol}\n.type {symbol}, @function").unwrap(); }
@@ -2039,7 +2043,7 @@ mod tests {
         let bytes: Vec<u8> = (0..30).collect();
         for entry in [0, 13, 24] {
             let signature = heather_cli::linked::Signature { kinds: vec![heather_cli::linked::Kind::Word], stack: 72, results: 1 };
-            let text = program_assembly(&[("f".to_string(), signature.clone(), entry)], &bytes);
+            let text = program_assembly(&[("f".to_string(), signature.clone(), entry)], &bytes, "");
             assert_eq!(heather_cli::linked::Signature::read(&text, "f"), Ok(signature));
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines.iter().filter(|line| **line == "f:").count(), 1, "entry {entry}:\n{text}");
@@ -2061,7 +2065,7 @@ mod tests {
         let exported = [("root".to_string(), Signature { kinds: vec![Kind::Span, Kind::Word], stack: 216, results: 1 }, 25),
             ("late".to_string(), Signature { kinds: vec![Kind::Word], stack: 144, results: 1 }, 13),
             ("first".to_string(), Signature { kinds: vec![], stack: 72, results: 1 }, 0)];
-        let text = program_assembly(&exported, &bytes);
+        let text = program_assembly(&exported, &bytes, "");
         let lines: Vec<&str> = text.lines().collect();
         let count = |lines: &[&str]| lines.iter().filter(|line| line.trim_start().starts_with(".byte"))
             .map(|line| line.split(',').count()).sum::<usize>();

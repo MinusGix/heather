@@ -12,16 +12,17 @@
 #                                              # a recursion by the probe's translation,
 #                                              # and its runs from the start code
 #
-# The old way is `heather compile-x86`, as `scripts/linked` runs it; its
+# `heather compile-x86` runs as in `scripts/linked`. Its
 # certificate is kept, since it spells the program the lowering was given
 # (`<prefix>_cut_program()`, after the optimizer), the planner's placement
 # (`<prefix>_placement()`), the buffer counts and the code (`<prefix>_code()`).
-# The new way is a probe over those definitions: the cut program translated
+# The old column is FunctionIR emission, reconstructed for programs that
+# already publish the shared lowering. The new column uses the cut program translated
 # (`bytes_level_from_function_ir`'s `translate_program`), its placement
 # translated beside it (`translate_placement`), `Program::lower`, and the
 # bytes of both codes (`compare_report`), evaluated by `heather eval`. So
 # nothing here changes what `scripts/linked` writes or what the compiler
-# does: the checked-in assembly stays the old path's.
+# does. The published column must match the actual assembly byte for byte.
 #
 # Output: one line per row, `<symbol>: same (<n> bytes)` or the report of
 # where the two differ, then each routine that differs, and the table in
@@ -140,7 +141,7 @@ while IFS=$'\t' read -r module function symbol entries; do
   want "$symbol" || continue
   dir="$out/$symbol"
   defs="${symbol}_compare_defs"
-  if ! python3 scripts/bytes-level-compare-defs.py "$dir/$symbol.certificate.hthr" "$probe_dir/$defs.hthr"; then
+  if ! published=$(python3 scripts/bytes-level-compare-defs.py "$dir/$symbol.certificate.hthr" "$probe_dir/$defs.hthr"); then
     echo "$symbol: (its certificate names no lowering this script reads)"
     printf '%s\t%s\t\n' "$symbol" "(no lowering read)" >> "$report"
     status=1
@@ -150,7 +151,8 @@ while IFS=$'\t' read -r module function symbol entries; do
   printf 'import %s;\nimport function_ir;\nimport bytes_level;\nimport bytes_level_from_function_ir;\nimport bytes_level_compare;\n' "$defs" > "$probe"
   (( ${#starts[@]} > 0 )) && printf 'import bytes_level_gate_start_tests;\n' >> "$probe"
   prefix="${symbol}_native"
-  term="compare_report${suffix}(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), ${prefix}_code())"
+  printf 'import option;\nimport nat;\nimport list;\n' >> "$probe"
+  term="match ${prefix}_baseline() { None => [7], Some(old) => compare_report${suffix}(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), old) }"
   if ! line=$("$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" "$term" 2> "$dir/eval.log" | tail -1); then
     tail -5 "$dir/eval.log" >&2
     line="(evaluation failed: $dir/eval.log)"
@@ -166,7 +168,8 @@ except Exception:
     print(r); sys.exit()
 words = {0: "the translation refused the program", 1: "the placement did not translate",
          2: "the translation is not valid, routine %s first", 3: "Program::lower refused, routine %s first",
-         4: "lowered but not laid out", 5: "same (%s bytes)", 6: "differs: %s bytes old, %s new, first at byte %s"}
+         4: "lowered but not laid out", 5: "same (%s bytes)", 6: "differs: %s bytes old, %s new, first at byte %s",
+         7: "FunctionIR refused the baseline"}
 w = words.get(v[0], str(v))
 print(w % tuple(v[1:]) if "%" in w else w)' "$line")
   echo "$symbol: $line"
@@ -176,11 +179,15 @@ print(w % tuple(v[1:]) if "%" in w else w)' "$line")
   case "$line" in
     same*|differs*)
       if "$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
-          "both_codes${suffix}(${prefix}_lowered(), ${prefix}_placement(), ${prefix}_code())" > "$dir/both.txt" 2>> "$dir/eval.log"; then
-        python3 scripts/bytes-level-compare-diff.py "$dir/both.txt" "$dir" "$dir/$symbol.s" > "$dir/routines.txt"
+          "match ${prefix}_baseline() { None => [], Some(old) => both_codes${suffix}(${prefix}_lowered(), ${prefix}_placement(), old) }" > "$dir/both.txt" 2>> "$dir/eval.log"; then
+        python3 scripts/bytes-level-compare-diff.py "$dir/both.txt" "$dir" "$dir/$symbol.s" "$published" > "$dir/routines.txt"
         routines=$(grep -vc ': same' "$dir/routines.txt" || true)
         sed 's/^/  /' "$dir/routines.txt" | grep -v ': same' || true
+      else
+        tail -5 "$dir/eval.log" >&2
+        status=1
       fi ;;
+    "FunctionIR refused"* ) status=1 ;;
   esac
   printf '%s\t%s\t%s\n' "$symbol" "$line" "${routines:+$routines routines differ}" >> "$report"
   # The starts asked for, each worded (`start_report`).
