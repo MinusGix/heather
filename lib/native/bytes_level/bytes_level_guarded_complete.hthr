@@ -36,8 +36,24 @@ fn guarded_roles(n: Nat) → Nat → Nat → List<GuardRole> {
     }
 }
 
+// Saturating subtraction in guarded_roles can produce a full pair
+// even when the published signature stops after the address.
+fn guarded_signature(p: Program, entry: Nat, fits: Bool) → Option<List<GuardRole>> {
+    match fits { False => None, True => p.routines.nth(entry).map(λ r => r.roles()) }
+}
+
 fn GuardedEntry(p: Program, entry, n, arity: Nat) → Type {
+    guarded_signature(p, entry, (n + n).leb(arity)) = Some(guarded_roles(n, 0, arity))
+}
+
+theorem guarded_entry_roles(p: Program, entry, n, arity: Nat, shape: GuardedEntry(p, entry, n, arity)):
     p.routines.nth(entry).map(λ r => r.roles()) = Some(guarded_roles(n, 0, arity))
+{
+    let ready: (guarded_signature(p, entry, (n + n).leb(arity)) = Some(guarded_roles(n, 0, arity))) = shape;
+    match eq: (n + n).leb(arity) {
+        False => absurd(rewrite(eq, in := ready)),
+        True => rewrite(eq, in := ready),
+    }
 }
 
 theorem guarded_words(now: Buffers(), ws: List<u64>): GuardValues(word_roles(ws.len()), now, 0, word_args(ws)) {
@@ -66,7 +82,7 @@ theorem guarded_answer(policy: GuardPolicy(), sound: GuardSound(policy), p: Prog
     GuardAnswer(blocks, now, io, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io))
 {
     let sizes: GuardHeap(blocks, now, now) = ⟨λ _ => refl, λ _ => refl⟩;
-    let roles: (p.routines.nth(entry).map(λ r => r.roles()) = Some(guarded_roles(n, 0, ws.len()))) = shape;
+    let roles = guarded_entry_roles(p, entry, n, ws.len(), shape);
     match found: p.routines.nth(entry) {
         None => absurd(rewrite(found, in := roles)),
         Some(r) => {
