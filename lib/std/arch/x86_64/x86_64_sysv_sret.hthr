@@ -26,14 +26,18 @@ fn sret_first() → List<Instruction> { [MovRR(Rax, Rdi), AddRI8(Rdi, 8)] }
 fn sret_next() → List<Instruction> { [AddRI8(Rdi, 8)] }
 fn sret_out(r: Gpr) → List<u8> { word_store_bytes(WordStore(Rdi, r)) }
 
-fn sret_back() → List<u8> {
+fn sret_scatter_bytes() → List<u8> {
     sret_restore().bytes() ++ sret_out(Rax) ++ canonical_block_bytes(sret_first()) ++ sret_out(Rdx) ++
-        canonical_block_bytes(sret_next()) ++ sret_out(Rcx) ++ sysv_back()
+        canonical_block_bytes(sret_next()) ++ sret_out(Rcx)
 }
 
-fn sysv_sret_bytes() → List<u8> {
-    canonical_block_bytes(sysv_open()) ++ sret_save().bytes() ++ canonical_block_bytes(sret_shift()) ++ CallNear(30).bytes() ++ sret_back()
+fn sret_back() → List<u8> { sret_scatter_bytes() ++ sysv_back() }
+
+fn sret_lead() → List<u8> {
+    canonical_block_bytes(sysv_open()) ++ sret_save().bytes() ++ canonical_block_bytes(sret_shift())
 }
+
+fn sysv_sret_bytes() → List<u8> { sret_lead() ++ CallNear(30).bytes() ++ sret_back() }
 
 fn Stack::sret_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     s: MachineState<M>, i: Nat) → MachineState<M> {
@@ -42,13 +46,23 @@ fn Stack::sret_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, sel
         stack.sysv_saved(s.memory, i, s.gprs.rdi, next_rip(s.rip, 20)))
 }
 
-theorem Stack::sret_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, resident: CodeResident(fetch, s.memory, sysv_sret_bytes(), s.rip),
-    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 16), fits: i + 16 <= stack.size):
-    MachineSteps(fetch, data, stack.writes, s, stack.sret_called(s, i)) ∧
-    CodeResident(fetch, s.memory, sret_back(), next_rip(s.rip, 20))
+// Shared by indirect returns with two or more user words. The stack
+// pointer now points at the saved destination and the first two user
+// arguments have shifted down by one register.
+fn Stack::sret_begun<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat) → MachineState<M> {
+    let g = write_gpr(Rsi, s.gprs.rdx, write_gpr(Rdi, s.gprs.rsi, write_gpr(Rsp, stack.at(i + 8), s.gprs)));
+    MachineState(g, execute_block_normal(sysv_open(), s).flags, next_rip(s.rip, 15),
+        stack.writes.store(s.memory, stack.at(i + 8), word_bytes(s.gprs.rdi)))
+}
+
+theorem Stack::sret_begin<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 16), fits: i + 16 <= stack.size,
+    rest: List<u8>, resident: CodeResident(fetch, s.memory, sret_lead() ++ rest, s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.sret_begun(s, i)) ∧
+    CodeResident(fetch, s.memory, rest, next_rip(s.rip, 15))
 {
-    let tail = canonical_block_bytes(sret_shift()) ++ (CallNear(30).bytes() ++ sret_back());
+    let tail = canonical_block_bytes(sret_shift()) ++ rest;
     let head = resident_split(fetch, s.memory, canonical_block_bytes(sysv_open()), sret_save().bytes() ++ tail, s.rip, resident);
     let g = write_gpr(Rsp, stack.at(i + 8), s.gprs);
     let a = sysv_advanced(s, sysv_open(), g);
@@ -60,12 +74,24 @@ theorem Stack::sret_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
     have same: (t = sret_save().after(stack.writes, a)) = rewrite(at, refl);
     let save = sysv_form(fetch, data, stack.writes, SpillWord(sret_save()), a, t, code.left,
         ⟨rewrite(at, stack.canonical(i + 8, fits)), ⟨rewrite(at, stack.writable(s.memory, i + 8, fits)), same⟩⟩);
-    let moves = resident_split(fetch, s.memory, canonical_block_bytes(sret_shift()), CallNear(30).bytes() ++ sret_back(), t.rip, code.right);
+    let moves = resident_split(fetch, s.memory, canonical_block_bytes(sret_shift()), rest, t.rip, code.right);
     let h = write_gpr(Rsi, s.gprs.rdx, write_gpr(Rdi, s.gprs.rsi, g));
     let v = sysv_advanced(t, sret_shift(), h);
     let shift = sysv_advance(fetch, data, stack.writes, t, sret_shift(), h,
         stack.keeps_code(s.memory, i + 8, fits, s.gprs.rdi, canonical_block_bytes(sret_shift()), t.rip, moves.left), refl, refl);
-    let last = resident_split(fetch, s.memory, CallNear(30).bytes(), sret_back(), v.rip, moves.right);
+    ⟨machine_steps_trans(fetch, data, stack.writes, s, a, v, open,
+        machine_steps_trans(fetch, data, stack.writes, a, t, v, save, shift)), moves.right⟩
+}
+
+theorem Stack::sret_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, resident: CodeResident(fetch, s.memory, sysv_sret_bytes(), s.rip),
+    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 16), fits: i + 16 <= stack.size):
+    MachineSteps(fetch, data, stack.writes, s, stack.sret_called(s, i)) ∧
+    CodeResident(fetch, s.memory, sret_back(), next_rip(s.rip, 20))
+{
+    let start = stack.sret_begin(s, i, rsp, fits, CallNear(30).bytes() ++ sret_back(), resident);
+    let v = stack.sret_begun(s, i);
+    let last = resident_split(fetch, s.memory, CallNear(30).bytes(), sret_back(), v.rip, start.right);
     let push: (push_address(v.gprs) = stack.at(i)) = push_at(stack.low, i);
     let lands = near_lands_target(s.rip, 15, 30, 50, Inl(refl));
     let u = stack.sret_called(s, i);
@@ -73,10 +99,8 @@ theorem Stack::sret_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
     let room: (i + 8 <= stack.size) = omega;
     let call = sysv_form(fetch, data, stack.writes, CallNear(30), v, u,
         stack.keeps_code(s.memory, i + 8, fits, s.gprs.rdi, CallNear(30).bytes(), v.rip, last.left),
-        ⟨rewrite(push, stack.canonical(i, room)), ⟨rewrite(push, stack.writable(mem, i, room)), eq⟩⟩);
-    ⟨machine_steps_trans(fetch, data, stack.writes, s, a, u, open,
-        machine_steps_trans(fetch, data, stack.writes, a, t, u, save,
-        machine_steps_trans(fetch, data, stack.writes, t, v, u, shift, call))), last.right⟩
+        ⟨rewrite(push, stack.canonical(i, room)), ⟨rewrite(push, stack.writable(v.memory, i, room)), eq⟩⟩);
+    ⟨machine_steps_trans(fetch, data, stack.writes, s, v, u, start.left, call), last.right⟩
 }
 
 // The hidden result is its own writable span. ByteWrites can be any
@@ -161,17 +185,17 @@ theorem Stack::sret_output_wrote<M>({fetch: FetchAccess<M>}, {data: ByteReadAcce
 
 // Restore the result pointer from the slot at RSP. On the first store
 // RAX still holds the first result. It holds the pointer from then on.
-theorem Loan::sret_scatter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+theorem Loan::sret_scatter_to<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
     self loan: Loan<M>(fetch, data, stack, top, spans), b, i: Nat, s: MachineState<M>,
     written: spans.written(b) = True, fits: 24 <= spans.size(b), rsp: s.gprs.rsp = stack.at(i + 8),
     room: i + 16 <= top, saved: read_word(data, s.memory, stack.at(i + 8)) = Some(spans.at(b)),
-    code: CodeResident(fetch, s.memory, sret_back(), s.rip)):
+    tail: List<u8>, code: CodeResident(fetch, s.memory, sret_scatter_bytes() ++ tail, s.rip)):
     Exists<MachineState<M>>(λ u => MachineSteps(fetch, data, stack.writes, s, u) ∧
         ((u.gprs = write_gpr(Rdi, spans.byte(b, 16), write_gpr(Rax, spans.at(b), s.gprs))) ∧
         ((u.memory = stack.sret_output(spans, b, s.memory, s.gprs.rax, s.gprs.rdx, s.gprs.rcx)) ∧
-        CodeResident(fetch, u.memory, sysv_back(), u.rip))))
+        CodeResident(fetch, u.memory, tail, u.rip))))
 {
-    let last = sret_out(Rcx) ++ sysv_back();
+    let last = sret_out(Rcx) ++ tail;
     let advance = canonical_block_bytes(sret_next()) ++ last;
     let second = sret_out(Rdx) ++ advance;
     let first = canonical_block_bytes(sret_first()) ++ second;
@@ -194,11 +218,24 @@ theorem Loan::sret_scatter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
     let f = sysv_advanced(e, sret_next(), h);
     let inc = sysv_advance(fetch, data, stack.writes, e, sret_next(), h, two.left, refl,
         cong_fn<u64, Gprs>(λ ptr => write_gpr(Rdi, ptr, g), pop_at(spans.at(b), 8)));
-    let write3 = loan.sret_store(b, 16, f, Rcx, written, fits, refl, sysv_back(), two.right);
+    let write3 = loan.sret_store(b, 16, f, Rcx, written, fits, refl, tail, two.right);
     let u = stack.sret_stored(spans, b, 16, f, Rcx);
     let left = machine_steps_trans(fetch, data, stack.writes, s, a, c, load, write1.left);
     let mid = machine_steps_trans(fetch, data, stack.writes, c, d, e, moved, write2.left);
     let right = machine_steps_trans(fetch, data, stack.writes, e, f, u, inc, write3.left);
     Exists(u, ⟨machine_steps_trans(fetch, data, stack.writes, s, c, u, left,
         machine_steps_trans(fetch, data, stack.writes, c, e, u, mid, right)), ⟨refl, ⟨refl, write3.right⟩⟩⟩)
+}
+
+theorem Loan::sret_scatter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, i: Nat, s: MachineState<M>,
+    written: spans.written(b) = True, fits: 24 <= spans.size(b), rsp: s.gprs.rsp = stack.at(i + 8),
+    room: i + 16 <= top, saved: read_word(data, s.memory, stack.at(i + 8)) = Some(spans.at(b)),
+    code: CodeResident(fetch, s.memory, sret_back(), s.rip)):
+    Exists<MachineState<M>>(λ u => MachineSteps(fetch, data, stack.writes, s, u) ∧
+        ((u.gprs = write_gpr(Rdi, spans.byte(b, 16), write_gpr(Rax, spans.at(b), s.gprs))) ∧
+        ((u.memory = stack.sret_output(spans, b, s.memory, s.gprs.rax, s.gprs.rdx, s.gprs.rcx)) ∧
+        CodeResident(fetch, u.memory, sysv_back(), u.rip))))
+{
+    loan.sret_scatter_to(b, i, s, written, fits, rsp, room, saved, sysv_back(), code)
 }

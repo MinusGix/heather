@@ -1,0 +1,412 @@
+// Full-width System V indirect calls with six or seven user words and
+// three or four results. RDI carries the hidden destination. User words
+// six and seven therefore arrive on the public stack. Only word seven
+// remains on the private stack, with a padding slot to preserve alignment.
+import bitvec;
+import bitvec_ring;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_kept;
+import x86_64_stack_runs;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv_frame;
+import x86_64_sysv_sret;
+
+// i names the private return address. The saved destination lies at
+// base+8, the public return address at base+16 and word six at base+24.
+fn wide_base(seven: Bool, i: Nat) → Nat { match seven { False => i, True => i + 16 } }
+fn wide_top(seven: Bool, i: Nat) → Nat { match seven { False => i + 32, True => i + 56 } }
+fn wide_capacity(four: Bool) → Nat { match four { False => 24, True => 32 } }
+
+fn wide_shift() → List<Instruction> { [MovRR(Rdx, Rcx), MovRR(Rcx, R8), MovRR(R8, R9)] }
+fn wide_sixth() → StackLoad { StackLoad(R9, 16) }
+fn wide_seventh() → StackLoad { StackLoad(Rax, 24) }
+fn wide_reserve() → List<Instruction> { [AddRI8(Rsp, 0xf0)] }
+fn wide_release() → List<Instruction> { [AddRI8(Rsp, 16)] }
+
+fn wide_copy(seven: Bool) → List<u8> {
+    match seven {
+        False => [],
+        True => wide_seventh().bytes() ++ canonical_block_bytes(wide_reserve()) ++ sysv_save().bytes(),
+    }
+}
+
+fn wide_fourth(four: Bool) → List<u8> {
+    match four { False => sysv_back(), True => canonical_block_bytes(sret_next()) ++ sret_out(Rsi) ++ sysv_back() }
+}
+
+fn wide_back(seven, four: Bool) → List<u8> {
+    let stores = sret_scatter_bytes() ++ wide_fourth(four);
+    match seven { False => stores, True => canonical_block_bytes(wide_release()) ++ stores }
+}
+
+fn wide_begin() → List<u8> { sret_lead() ++ canonical_block_bytes(wide_shift()) ++ wide_sixth().bytes() }
+
+fn wide_call_site(seven: Bool) → Nat { (wide_begin() ++ wide_copy(seven)).len() }
+
+fn wide_call(seven, four: Bool) → StackForm { CallNear(BitVec::ofNat(wide_back(seven, four).len())) }
+
+fn wide_code(seven, four: Bool) → List<u8> {
+    (wide_begin() ++ wide_copy(seven)) ++ (wide_call(seven, four).bytes() ++ wide_back(seven, four))
+}
+
+fn sysv_wide_bytes(arity, outputs: Nat) → List<u8> { wide_code(arity.same(7), outputs.same(4)) }
+
+// Shift the other three register arguments and reload word six into
+// R9. The load is two words above RSP, skipping the saved destination
+// and the public return address.
+fn wide_shifted(g: Gprs) → Gprs {
+    write_gpr(R8, g.r9, write_gpr(Rcx, g.r8, write_gpr(Rdx, g.rcx, g)))
+}
+
+fn Stack::wide_six<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d: Nat, x: u64) → MachineState<M> {
+    let t = stack.sret_begun(s, d);
+    MachineState(write_gpr(R9, x, wide_shifted(t.gprs)), t.flags, next_rip(s.rip, 29), t.memory)
+}
+
+theorem Stack::wide_begin_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d: Nat, x: u64, rsp: s.gprs.rsp = stack.at(d + 16), fits: d + 32 <= stack.size,
+    sixth: read_word(data, s.memory, stack.at(d + 24)) = Some(x),
+    code: CodeResident(fetch, s.memory, wide_begin(), s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.wide_six(s, d, x))
+{
+    let tail = canonical_block_bytes(wide_shift()) ++ wide_sixth().bytes();
+    let room: (d + 16 <= stack.size) = omega;
+    let lead = stack.sret_begin(s, d, rsp, room, tail, code);
+    let a = stack.sret_begun(s, d);
+    let bytes = stack.keeps_code(s.memory, d + 8, room, s.gprs.rdi, tail, a.rip, lead.right);
+    let pair = resident_split(fetch, a.memory, canonical_block_bytes(wide_shift()), wide_sixth().bytes(), a.rip, bytes);
+    let g = wide_shifted(a.gprs);
+    let b = sysv_advanced(a, wide_shift(), g);
+    let moved = sysv_advance(fetch, data, stack.writes, a, wide_shift(), g, pair.left, refl, refl);
+    let at: (stack_address(g, 16) = stack.at(d + 24)) = stack.slot_address(d + 8, 2, g, refl, trivial);
+    let read = trans(stack.apart(s.memory, d + 8, d + 24, room, fits, Inl({ omega }), s.gprs.rdi), sixth);
+    let t = stack.wide_six(s, d, x);
+    let load = sysv_form(fetch, data, stack.writes, ReloadWord(wide_sixth()), b, t, pair.right,
+        ⟨rewrite(at, stack.canonical(d + 24, fits)), Exists(x, ⟨rewrite(at, read), refl⟩)⟩);
+    machine_steps_trans(fetch, data, stack.writes, s, a, t, lead.left, machine_steps_trans(fetch, data, stack.writes, a, b, t, moved, load))
+}
+
+// Reserve an aligned pair of slots below the saved pointer. The old
+// word seven is at +24 before the reservation, the private copy at +0
+// afterwards. The padding slot stays untouched.
+fn Stack::wide_copied<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    v: MachineState<M>, i: Nat, y: u64) → MachineState<M> {
+    let a = wide_seventh().after(y, v);
+    let g = write_gpr(Rsp, stack.at(i + 8), a.gprs);
+    MachineState(g, execute_block_normal(wide_reserve(), a).flags, next_rip(v.rip, 14),
+        stack.writes.store(v.memory, stack.at(i + 8), word_bytes(y)))
+}
+
+theorem wide_sub16(low: u64, i: Nat): next_rip(low, i + 16).sub(16) = next_rip(low, i) {
+    trans(sym(BitVec::iter_sub_eq_sub(64, next_rip(low, i + 16), 16)),
+        BitVec::iterate_add_sub_cancel(64, 16, next_rip(low, i)))
+}
+
+theorem Stack::wide_copy_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    v: MachineState<M>, i: Nat, y: u64, rsp: v.gprs.rsp = stack.at(i + 24), fits: i + 56 <= stack.size,
+    seventh: read_word(data, v.memory, stack.at(i + 48)) = Some(y),
+    code: CodeResident(fetch, v.memory, wide_copy(True), v.rip)):
+    MachineSteps(fetch, data, stack.writes, v, stack.wide_copied(v, i, y))
+{
+    let head = resident_split(fetch, v.memory, wide_seventh().bytes(), canonical_block_bytes(wide_reserve()) ++ sysv_save().bytes(), v.rip, code);
+    let at: (stack_address(v.gprs, 24) = stack.at(i + 48)) = stack.slot_address(i + 24, 3, v.gprs, rsp, trivial);
+    let a = wide_seventh().after(y, v);
+    let load = sysv_form(fetch, data, stack.writes, ReloadWord(wide_seventh()), v, a, head.left,
+        ⟨rewrite(at, stack.canonical(i + 48, fits)), Exists(y, ⟨rewrite(at, seventh), refl⟩)⟩);
+    let pair = resident_split(fetch, v.memory, canonical_block_bytes(wide_reserve()), sysv_save().bytes(), a.rip, head.right);
+    let g = write_gpr(Rsp, stack.at(i + 8), a.gprs);
+    let b = sysv_advanced(a, wide_reserve(), g);
+    let down = trans(sym(BitVec::sub_eq_add_neg(64, v.gprs.rsp, 16)),
+        trans(cong_fn<u64, u64>(λ word => word.sub(16), rsp), wide_sub16(stack.low, i + 8)));
+    let reserve = sysv_advance(fetch, data, stack.writes, a, wide_reserve(), g, pair.left, refl,
+        cong_fn<u64, Gprs>(λ word => write_gpr(Rsp, word, a.gprs), down));
+    let slot: (stack_address(g, 0) = stack.at(i + 8)) = stack.slot_address(i + 8, 0, g, refl, trivial);
+    let t = stack.wide_copied(v, i, y);
+    have eq: (t = sysv_save().after(stack.writes, b)) = rewrite(slot, refl);
+    let store = sysv_form(fetch, data, stack.writes, SpillWord(sysv_save()), b, t, pair.right,
+        ⟨rewrite(slot, stack.canonical(i + 8, { omega })), ⟨rewrite(slot, stack.writable(v.memory, i + 8, { omega })), eq⟩⟩);
+    machine_steps_trans(fetch, data, stack.writes, v, a, t, load, machine_steps_trans(fetch, data, stack.writes, a, b, t, reserve, store))
+}
+
+fn Stack::WideInput<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    seven: Bool, s: MachineState<M>, i: Nat, x, y: u64) → Type {
+    let d = wide_base(seven, i);
+    (s.gprs.rsp = stack.at(d + 16)) ∧ ((read_word(data, s.memory, stack.at(d + 24)) = Some(x)) ∧
+        match seven as λ _ => Type { False => True, True => read_word(data, s.memory, stack.at(d + 32)) = Some(y) })
+}
+
+fn Stack::wide_prepared<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    seven: Bool, s: MachineState<M>, i: Nat, x, y: u64) → MachineState<M> {
+    let v = stack.wide_six(s, wide_base(seven, i), x);
+    match seven { False => v, True => stack.wide_copied(v, i, y) }
+}
+
+theorem Stack::wide_prepare<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, seven: Bool):
+    stack.WideInput(seven, s, i, x, y) → wide_top(seven, i) <= stack.size →
+    CodeResident(fetch, s.memory, wide_begin() ++ wide_copy(seven), s.rip) →
+    MachineSteps(fetch, data, stack.writes, s, stack.wide_prepared(seven, s, i, x, y))
+{
+    match seven {
+        False => λ h fits code => stack.wide_begin_steps(s, i, x, h.left, fits, h.right.left, code),
+        True => λ h fits code => {
+            let pair = resident_split(fetch, s.memory, wide_begin(), wide_copy(True), s.rip, code);
+            let v = stack.wide_six(s, i + 16, x);
+            let size: (i + 56 <= stack.size) = fits;
+            let at: (i + 32 <= stack.size) = omega;
+            let first = stack.wide_begin_steps(s, i + 16, x, h.left, { omega }, h.right.left, pair.left);
+            let last = trans(stack.apart(s.memory, i + 24, i + 48, at, size, Inl({ omega }), s.gprs.rdi), h.right.right);
+            let copy = stack.wide_copy_steps(v, i, y, refl, size, last,
+                stack.keeps_code(s.memory, i + 24, at, s.gprs.rdi, wide_copy(True), v.rip, pair.right));
+            machine_steps_trans(fetch, data, stack.writes, s, v, stack.wide_copied(v, i, y), first, copy)
+        },
+    }
+}
+
+fn wide_resume(pc: u64, seven: Bool) → u64 { next_rip(pc, wide_call_site(seven) + 5) }
+
+fn Stack::wide_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    seven, four: Bool, s: MachineState<M>, i: Nat, x, y: u64) → MachineState<M> {
+    let p = stack.wide_prepared(seven, s, i, x, y);
+    MachineState(write_gpr(Rsp, stack.at(i), p.gprs), p.flags, next_rip(s.rip, wide_code(seven, four).len()),
+        stack.writes.store(p.memory, stack.at(i), word_bytes(wide_resume(s.rip, seven))))
+}
+
+theorem wide_pc(pc: u64, seven, four: Bool):
+    near_branch_target(next_rip(pc, wide_call_site(seven)), 5, BitVec::ofNat(wide_back(seven, four).len()))
+        = next_rip(pc, wide_code(seven, four).len())
+{
+    near_lands_target(pc, wide_call_site(seven), BitVec::ofNat(wide_back(seven, four).len()), wide_code(seven, four).len(),
+        match seven { _ => match four { _ => Inl(refl) } })
+}
+
+theorem wide_bounds(seven: Bool, i: Nat): i <= wide_base(seven, i) ∧ (wide_base(seven, i) + 24 <= wide_top(seven, i)) {
+    match seven {
+        False => ⟨Nat::le_refl(i), Nat::le_add_l(i + 24, 8)⟩,
+        True => ⟨Nat::le_add_l(i, 16), Nat::le_add_l(i + 40, 16)⟩,
+    }
+}
+
+// The prologue writes only the destination and (where present) the
+// argument copy. This transports residency and heap injection unchanged.
+theorem Stack::wide_stable<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, P: M → Type, seven: Bool):
+    stack.Stable(wide_base(seven, i) + 16, P) → P(s.memory) → P(stack.wide_prepared(seven, s, i, x, y).memory)
+{
+    match seven {
+        False => λ keep h => keep(s.memory, i + 8, Nat::le_refl(i + 16), s.gprs.rdi, h),
+        True => λ keep h => keep(stack.wide_six(s, i + 16, x).memory, i + 8, Nat::le_add_l(i + 16, 16), y,
+            keep(s.memory, i + 24, Nat::le_refl(i + 32), s.gprs.rdi, h)),
+    }
+}
+
+theorem Stack::wide_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, seven, four: Bool,
+    input: stack.WideInput(seven, s, i, x, y), fits: wide_top(seven, i) <= stack.size,
+    code: CodeResident(fetch, s.memory, wide_code(seven, four), s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.wide_called(seven, four, s, i, x, y)) ∧
+    CodeResident(fetch, s.memory, wide_back(seven, four), wide_resume(s.rip, seven))
+{
+    let prefix = wide_begin() ++ wide_copy(seven);
+    let tail = wide_back(seven, four);
+    let call = wide_call(seven, four).bytes();
+    let parts = resident_split(fetch, s.memory, prefix, call ++ tail, s.rip, code);
+    let first = stack.wide_prepare(s, i, x, y, seven, input, fits, parts.left);
+    let p = stack.wide_prepared(seven, s, i, x, y);
+    let pc = next_rip(s.rip, wide_call_site(seven));
+    let next = resident_split(fetch, s.memory, call, tail, pc, parts.right);
+    have here: (p.rip = pc) = match seven { False => refl, True => rip_compose(s.rip, 29, 14) };
+    have push: (push_address(p.gprs) = stack.at(i)) = match seven { _ => push_at(stack.low, i) };
+    let t = stack.wide_called(seven, four, s, i, x, y);
+    have same: (t = call_near_after(stack.writes, BitVec::ofNat(tail.len()), p)) =
+        rewrite(push, here, wide_pc(s.rip, seven, four), rip_compose(s.rip, wide_call_site(seven), 5), refl);
+    let bounds = wide_bounds(seven, i);
+    let room: (i + 8 <= stack.size) = omega(bounds.left, bounds.right, fits);
+    let limit = wide_base(seven, i) + 16;
+    let ready = stack.wide_stable(s, i, x, y, λ m => CodeResident(fetch, m, call, pc), seven,
+        stack.stable_resident(limit, omega(bounds.right, fits), call, pc), next.left);
+    let step = sysv_form(fetch, data, stack.writes, wide_call(seven, four), p, t, rewrite(here, ready),
+        ⟨rewrite(push, stack.canonical(i, room)), ⟨rewrite(push, stack.writable(p.memory, i, room)), same⟩⟩);
+    ⟨machine_steps_trans(fetch, data, stack.writes, s, p, t, first, step),
+        rewrite(rip_compose(s.rip, wide_call_site(seven), 5), in := next.right)⟩
+}
+
+// Incoming argument positions on the public side of the register shift.
+fn wide_args(seven: Bool, g: Gprs, x, y: u64) → List<u64> {
+    [g.rsi, g.rdx, g.rcx, g.r8, g.r9, x] ++ match seven as λ _ => List<u64> { False => [], True => [y] }
+}
+
+theorem Stack::wide_passed<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, seven, four: Bool, size: i + 16 <= stack.size):
+    stack.Passed(wide_args(seven, s.gprs, x, y), i, stack.wide_called(seven, four, s, i, x, y))
+{
+    match seven {
+        False => ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩,
+        True => {
+            let mem = stack.wide_six(s, i + 16, x).memory;
+            let saved = stack.sysv_saved_reads(mem, i, y, wide_resume(s.rip, True), size);
+            ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨⟨size, saved.right⟩, trivial⟩⟩⟩⟩⟩⟩⟩
+        },
+    }
+}
+
+theorem Stack::wide_kept<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, seven, four: Bool):
+    Kept(callee_kept(), s.gprs, stack.wide_called(seven, four, s, i, x, y).gprs)
+{
+    match seven { _ => ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩ }
+}
+
+theorem Stack::wide_pointer<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, seven, four: Bool):
+    wide_base(seven, i) + 16 <= stack.size →
+    read_word(data, stack.wide_called(seven, four, s, i, x, y).memory, stack.at(wide_base(seven, i) + 8)) = Some(s.gprs.rdi)
+{
+    match seven {
+        False => λ fits => stack.sysv_saved_reads(s.memory, i, s.gprs.rdi, wide_resume(s.rip, False), fits).right,
+        True => λ fits => {
+            let back = wide_resume(s.rip, True);
+            let m = stack.wide_six(s, i + 16, x).memory;
+            let n = stack.wide_prepared(True, s, i, x, y).memory;
+            let size: (i + 32 <= stack.size) = fits;
+            let saved = stack.stored(s.memory, i + 24, size, s.gprs.rdi);
+            let kept = stack.apart(m, i + 8, i + 24, { omega }, size, Inl({ omega }), y);
+            trans(stack.apart(n, i, i + 24, { omega }, size, Inl({ omega }), back), trans(kept, saved))
+        },
+    }
+}
+
+theorem Stack::wide_frame<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x, y: u64, seven, four: Bool, spans: Spans):
+    stack.WroteIn(wide_base(seven, i) + 16, spans, s.memory, stack.wide_called(seven, four, s, i, x, y).memory)
+{
+    let limit = wide_base(seven, i) + 16;
+    let before = stack.wide_prepared(seven, s, i, x, y).memory;
+    let after = stack.wide_called(seven, four, s, i, x, y).memory;
+    let first = stack.wide_stable(s, i, x, y, λ m => stack.WroteIn(limit, spans, s.memory, m), seven,
+        λ m k below w h => stack.wrote_in_trans(limit, spans, s.memory, m, stack.writes.store(m, stack.at(k), word_bytes(w)), h,
+            stack.wrote_in_word(limit, spans, m, k, below, w)), stack.wrote_in_refl(limit, spans, s.memory));
+    stack.wrote_in_trans(limit, spans, s.memory, before, after, first,
+        stack.wrote_in_word(limit, spans, before, i, omega(wide_bounds(seven, i).left), wide_resume(s.rip, seven)))
+}
+
+// After a normal return discard the copied argument and its padding, if
+// present. Both paths now have RSP pointing to the hidden destination.
+theorem Stack::wide_unstack<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, four, seven: Bool, rsp: s.gprs.rsp = stack.at(i + 8)):
+    CodeResident(fetch, s.memory, wide_back(seven, four), s.rip) →
+    Exists<MachineState<M>>(λ t => MachineSteps(fetch, data, stack.writes, s, t) ∧
+        ((t.gprs = write_gpr(Rsp, stack.at(wide_base(seven, i) + 8), s.gprs)) ∧ ((t.memory = s.memory) ∧
+        CodeResident(fetch, t.memory, sret_scatter_bytes() ++ wide_fourth(four), t.rip))))
+{
+    match seven {
+        False => λ code => Exists(s, ⟨machine_steps_refl(fetch, data, stack.writes, s),
+            ⟨cong_fn<u64, Gprs>(λ sp => write_gpr(Rsp, sp, s.gprs), rsp), ⟨refl, code⟩⟩⟩),
+        True => λ code => {
+            let tail = sret_scatter_bytes() ++ wide_fourth(four);
+            let head = resident_split(fetch, s.memory, canonical_block_bytes(wide_release()), tail, s.rip, code);
+            let up = trans(cong_fn<u64, u64>(λ sp => sp.add(16), rsp),
+                sym(BitVec::iter_add_eq_add(64, stack.at(i + 8), 16)));
+            let g = write_gpr(Rsp, stack.at(i + 24), s.gprs);
+            let run = sysv_advance(fetch, data, stack.writes, s, wide_release(), g, head.left, refl,
+                cong_fn<u64, Gprs>(λ sp => write_gpr(Rsp, sp, s.gprs), up));
+            Exists(sysv_advanced(s, wide_release(), g), ⟨run, ⟨refl, ⟨refl, head.right⟩⟩⟩)
+        },
+    }
+}
+
+// The fourth result is in RSI. The first three words, including the
+// word in RAX, have already been stored by the shared scatter sequence.
+fn Stack::wide_output<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    four: Bool, spans: Spans, b: Nat, m: M, g: Gprs) → M {
+    let first = stack.sret_output(spans, b, m, g.rax, g.rdx, g.rcx);
+    match four { False => first, True => stack.sret_put(spans, b, 24, first, g.rsi) }
+}
+
+fn WideWords<M>(data: ByteReadAccess<M>, four: Bool, m: M, dst: u64, g: Gprs) → Type {
+    SretWords(data, m, dst, g.rax, g.rdx, g.rcx) ∧
+        (four.IsTrue() → read_word(data, m, next_rip(dst, 24)) = Some(g.rsi))
+}
+
+theorem Loan::wide_words<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), m: M, b: Nat, g: Gprs, written: spans.written(b) = True, four: Bool):
+    wide_capacity(four) <= spans.size(b) → WideWords(data, four, stack.wide_output(four, spans, b, m, g), spans.at(b), g)
+{
+    match four {
+        False => λ fits => ⟨loan.sret_words(m, b, g.rax, g.rdx, g.rcx, written, fits), λ no => false_elim(no)⟩,
+        True => λ fits => {
+            let cap: (32 <= spans.size(b)) = fits;
+            let first = stack.sret_output(spans, b, m, g.rax, g.rdx, g.rcx);
+            let prior = loan.sret_words(m, b, g.rax, g.rdx, g.rcx, written, { omega });
+            ⟨⟨trans(loan.sret_earlier(first, b, 24, 0, g.rsi, written, cap, trivial), prior.left),
+                ⟨trans(loan.sret_earlier(first, b, 24, 8, g.rsi, written, cap, trivial), prior.right.left),
+                trans(loan.sret_earlier(first, b, 24, 16, g.rsi, written, cap, trivial), prior.right.right)⟩⟩,
+                λ _ => loan.word_stored(first, b, 24, written, cap, g.rsi)⟩
+        },
+    }
+}
+
+theorem Stack::wide_output_wrote<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    i: Nat, spans: Spans, m: M, b: Nat, g: Gprs, written: spans.written(b) = True, four: Bool):
+    wide_capacity(four) <= spans.size(b) → stack.WroteIn(i, spans, m, stack.wide_output(four, spans, b, m, g))
+{
+    match four {
+        False => λ fits => stack.sret_output_wrote(i, spans, m, b, g.rax, g.rdx, g.rcx, written, fits),
+        True => λ fits => {
+            let cap: (32 <= spans.size(b)) = fits;
+            let first = stack.sret_output(spans, b, m, g.rax, g.rdx, g.rcx);
+            stack.wrote_in_trans(i, spans, m, first, stack.wide_output(True, spans, b, m, g),
+                stack.sret_output_wrote(i, spans, m, b, g.rax, g.rdx, g.rcx, written, { omega }),
+                stack.wrote_in_store(i, spans, first, b, 24, written, { omega }, word_bytes(g.rsi), cap))
+        },
+    }
+}
+
+fn wide_last(four: Bool) → Nat { match four { False => 16, True => 24 } }
+
+theorem Loan::wide_scatter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), b, d: Nat, s: MachineState<M>,
+    written: spans.written(b) = True, rsp: s.gprs.rsp = stack.at(d + 8), room: d + 16 <= top,
+    saved: read_word(data, s.memory, stack.at(d + 8)) = Some(spans.at(b)), four: Bool):
+    wide_capacity(four) <= spans.size(b) → CodeResident(fetch, s.memory, sret_scatter_bytes() ++ wide_fourth(four), s.rip) →
+    Exists<MachineState<M>>(λ u => MachineSteps(fetch, data, stack.writes, s, u) ∧
+        ((u.gprs = write_gpr(Rdi, spans.byte(b, wide_last(four)), write_gpr(Rax, spans.at(b), s.gprs))) ∧
+        ((u.memory = stack.wide_output(four, spans, b, s.memory, s.gprs)) ∧ CodeResident(fetch, u.memory, sysv_back(), u.rip))))
+{
+    match four {
+        False => λ fits code => loan.sret_scatter(b, d, s, written, fits, rsp, room, saved, code),
+        True => λ fits code => {
+            let cap: (32 <= spans.size(b)) = fits;
+            let first = loan.sret_scatter_to(b, d, s, written, { omega }, rsp, room, saved, wide_fourth(True), code);
+            let t = first.witness;
+            let regs = first.proof.right.left;
+            let prev = first.proof.right.right.left;
+            let rest = resident_split(fetch, t.memory, canonical_block_bytes(sret_next()), sret_out(Rsi) ++ sysv_back(),
+                t.rip, first.proof.right.right.right);
+            let g = write_gpr(Rdi, spans.byte(b, 24), t.gprs);
+            let step = sysv_advance(fetch, data, stack.writes, t, sret_next(), g, rest.left, refl,
+                cong_fn<u64, Gprs>(λ ptr => write_gpr(Rdi, ptr, t.gprs), rewrite(regs, pop_at(spans.at(b), 16))));
+            let v = sysv_advanced(t, sret_next(), g);
+            let put = loan.sret_store(b, 24, v, Rsi, written, cap, refl, sysv_back(), rest.right);
+            let u = stack.sret_stored(spans, b, 24, v, Rsi);
+            let last = machine_steps_trans(fetch, data, stack.writes, t, v, u, step, put.left);
+            let same = trans(cong_fn<Gprs, M>(λ r => stack.sret_put(spans, b, 24, t.memory, r.rsi), regs),
+                cong_fn<M, M>(λ m => stack.sret_put(spans, b, 24, m, s.gprs.rsi), prev));
+            Exists(u, ⟨machine_steps_trans(fetch, data, stack.writes, s, t, u, first.proof.left, last),
+                ⟨rewrite(regs, refl), ⟨same, put.right⟩⟩⟩)
+        },
+    }
+}
