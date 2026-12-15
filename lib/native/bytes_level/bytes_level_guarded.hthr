@@ -1,0 +1,130 @@
+// A checked environment for termination proofs of routines taking plain
+// byte blocks. Track base references, lengths and checked addresses
+// separately from the scalar path facts used by FunctionIR lowering.
+// The initial lengths stay fixed, even across stores and calls.
+import bytes_level;
+import bytes_level_from_function_ir_shift;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower::{Known, KnownHold};
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// CountWord remembers the synthetic pass counter while checking its body.
+inductive GuardRole { AnyWord, CountWord, LoanBase(b: Nat), LoanLength(b: Nat), ByteAddress(b: Nat) }
+
+fn GuardRole::kind(self r: GuardRole) → ValueKind {
+    match r { LoanBase(_) => RefKind, ByteAddress(_) => RefKind, _ => WordKind }
+}
+
+fn GuardRole::free(self r: GuardRole) → Bool { match r { AnyWord => True, _ => False } }
+
+fn GuardRole::Accepts(self r: GuardRole, now: Buffers(), cap: u64, x: Value) → Type {
+    match r {
+        AnyWord => match x { Word(_) => True, Ref(_) => False },
+        CountWord => match x { Word(w) => w = cap, Ref(_) => False },
+        LoanBase(b) => match x { Word(_) => False, Ref(a) => a = Loc(b, 0) },
+        LoanLength(b) => match x { Word(w) => w.toNat() = Heap::of(now).bytes(b).len(), Ref(_) => False },
+        ByteAddress(b) => match x { Word(_) => False, Ref(a) => a.block = b ∧ a.offset < Heap::of(now).bytes(b).len() },
+    }
+}
+
+fn GuardRole::At(self r: GuardRole, id: Nat, now: Buffers(), cap: u64, l: Locals) → Type {
+    Exists<Value>(λ x => l.read(Typed(id, r.kind())) = Some(x) ∧ r.Accepts(now, cap, x))
+}
+
+theorem any_word_at(id: Nat, now: Buffers(), cap: u64, l: Locals): AnyWord.At(id, now, cap, l) {
+    Exists(Word(l.word(id)), ⟨refl, trivial⟩)
+}
+
+record GuardPin { id: Nat, role: GuardRole }
+
+fn role_of(pins: List<GuardPin>, id: Nat) → GuardRole {
+    match pins { Nil => AnyWord, Cons(p, rest) => match id.same(p.id) { True => p.role, False => role_of(rest, id) } }
+}
+
+record GuardEnv { pins: List<GuardPin>, known: List<Known> }
+
+fn GuardEnv::empty() → GuardEnv { GuardEnv([], []) }
+
+fn GuardEnv::role(self s: GuardEnv, id: Nat) → GuardRole { role_of(s.pins, id) }
+
+fn GuardEnv::pin(self s: GuardEnv, id: Nat, r: GuardRole) → GuardEnv { GuardEnv(Cons(GuardPin(id, r), s.pins), s.known) }
+
+fn GuardEnv::fresh(self s: GuardEnv, id: Nat) → Bool { s.role(id).free() && known_absent(s.known, id) }
+
+fn GuardEnv::Holds(self s: GuardEnv, now: Buffers(), cap: u64, l: Locals) → Type {
+    ((id: Nat) → s.role(id).At(id, now, cap, l)) ∧ KnownHold(l.words, s.known)
+}
+
+fn GuardEnv::Keeps(self s: GuardEnv, t: GuardEnv) → Type {
+    (now: Buffers()) → (cap: u64) → (l: Locals) → s.Holds(now, cap, l) → t.Holds(now, cap, l)
+}
+
+theorem GuardEnv::keeps_refl(self s: GuardEnv): s.Keeps(s) { λ _ _ _ h => h }
+
+theorem GuardEnv::keeps_trans(self s: GuardEnv, t, u: GuardEnv, a: s.Keeps(t), b: t.Keeps(u)): s.Keeps(u) {
+    λ now cap l h => b(now, cap, l, a(now, cap, l, h))
+}
+
+theorem GuardEnv::holds_empty(now: Buffers(), cap: u64): GuardEnv::empty().Holds(now, cap, Locals::empty()) {
+    ⟨λ id => any_word_at(id, now, cap, Locals::empty()), trivial⟩
+}
+
+theorem GuardRole::free_at(self r: GuardRole, id: Nat, now: Buffers(), cap: u64, l: Locals): r.free() = True → r.At(id, now, cap, l) {
+    match r { AnyWord => λ _ => any_word_at(id, now, cap, l), _ => λ no => absurd(no) }
+}
+
+theorem GuardEnv::pin_keeps(self s: GuardEnv, id: Nat, r: GuardRole, fresh: s.role(id).free() = True): s.pin(id, r).Keeps(s) {
+    λ now cap l h => ⟨λ y => match e: y.same(id) {
+        True => s.role(y).free_at(y, now, cap, l, j(sym(y.same_sound(id, e)), λ z _ => s.role(z).free() = True, fresh)),
+        False => j(cong_fn(λ (b: Bool) => match b { True => r, False => s.role(y) }, e),
+            λ a _ => a.At(y, now, cap, l), h.left(y)),
+    }, h.right⟩
+}
+
+theorem GuardEnv::pin_holds(self s: GuardEnv, id: Nat, r: GuardRole, now: Buffers(), cap: u64, l: Locals,
+    holds: s.Holds(now, cap, l), added: r.At(id, now, cap, l)): s.pin(id, r).Holds(now, cap, l) {
+    ⟨λ y => match e: y.same(id) {
+        True => j(sym(cong_fn(λ (b: Bool) => match b { True => r, False => s.role(y) }, e)),
+            λ a _ => a.At(y, now, cap, l), j(sym(y.same_sound(id, e)), λ z _ => r.At(z, now, cap, l), added)),
+        False => j(sym(cong_fn(λ (b: Bool) => match b { True => r, False => s.role(y) }, e)),
+            λ a _ => a.At(y, now, cap, l), holds.left(y)),
+    }, holds.right⟩
+}
+
+theorem GuardEnv::replace(self s: GuardEnv, id: Nat, now: Buffers(), cap: u64, l, m: Locals, holds: s.Holds(now, cap, l),
+    free: s.role(id).free() = True,
+    other: (y: Nat) → (kind: ValueKind) → y.same(id) = False → m.read(Typed(y, kind)) = l.read(Typed(y, kind))):
+    (y: Nat) → s.role(y).At(y, now, cap, m) {
+    λ y => match e: y.same(id) {
+        True => s.role(y).free_at(y, now, cap, m, j(sym(y.same_sound(id, e)), λ z _ => s.role(z).free() = True, free)),
+        False => {
+            let old = holds.left(y);
+            Exists(old.witness, ⟨trans(other(y, s.role(y).kind(), e), old.proof.left), old.proof.right⟩)
+        },
+    }
+}
+
+theorem GuardEnv::set_ref(self s: GuardEnv, id: Nat, a: Loc, now: Buffers(), cap: u64, l: Locals, holds: s.Holds(now, cap, l),
+    free: s.role(id).free() = True): s.Holds(now, cap, l.set_ref(id, a)) {
+    ⟨s.replace(id, now, cap, l, l.set_ref(id, a), holds, free, λ y k => match k {
+        WordKind => λ _ => refl,
+        RefKind => λ e => cong_fn(λ (b: Bool) => (match b { True => Some(a), False => l.refs(y) }).map(λ z => Ref(z)), e),
+    }), holds.right⟩
+}
+
+theorem GuardEnv::set_word(self s: GuardEnv, id: Nat, x: (w: Nat) → BitVec(w), now: Buffers(), cap: u64, l: Locals,
+    holds: s.Holds(now, cap, l), fresh: s.fresh(id) = True): s.Holds(now, cap, l.set_word(id, x)) {
+    let parts = Bool::and_true_parts(s.role(id).free(), known_absent(s.known, id), fresh);
+    ⟨s.replace(id, now, cap, l, l.set_word(id, x), holds, parts.left, λ y k => match k {
+        WordKind => λ e => cong_fn(λ (w: u64) => Some(Word(w)), Valuation::set_other(l.words, id, x, 64, y, y.ne_of_same(id, e))),
+        RefKind => λ _ => refl,
+    }), known_hold_set(s.known, l.words, holds.right, id, parts.right, x)⟩
+}

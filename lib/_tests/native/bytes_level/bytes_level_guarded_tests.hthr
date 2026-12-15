@@ -1,0 +1,39 @@
+// A branch checked index 4 against block zero's length. Neither another
+// base, another index nor a read-only loan justifies a write.
+import bytes_level;
+import bytes_level_guarded;
+import bytes_level_guarded_step;
+import bytes_level_guarded_values;
+import bytes_level_guarded_contract;
+import bytes_memory;
+import function_ir;
+import function_ir_lower::{Truth, Compared, Below};
+import bool;
+import list;
+
+fn pair() → List<GuardRole> { [LoanBase(0), LoanLength(0), LoanBase(1), LoanLength(1)] }
+
+fn checked() → GuardEnv {
+    let loans = GuardEnv::empty().binds([ref_id(0), word_id(1), ref_id(2), word_id(3)], pair());
+    GuardEnv(loans.post.pins, [Truth(5), Compared(5, Below, 4, 1)])
+}
+
+fn one_store(writable: Bool) → GuardBody() {
+    λ s body => match body {
+        Leaf(ins) => match ins {
+            Cons(i, rest) => match rest { Nil => s.instruction(Blocks(λ _ => writable), i), Cons(_, _) => s.reject() },
+            Nil => s.reject(),
+        },
+        _ => s.reject(),
+    }
+}
+
+theorem checked_offset(): checked().offset(6, 0, 4).ok = True { refl }
+theorem other_index(): checked().offset(6, 0, 3).ok = False { refl }
+theorem other_loan(): checked().offset(6, 2, 4).ok = False { refl }
+theorem clobber_length(): checked().compute(Const(64, 1, 8)).ok = False { refl }
+theorem clobber_comparison(): checked().compute(Const(1, 5, 1)).ok = False { refl }
+theorem swapped_lengths(): checked().reads([ref_id(0), word_id(3), ref_id(2), word_id(1)], pair()) = False { refl }
+theorem write_okay(): one_store(True, checked().offset(6, 0, 4).post, Leaf([Store(1, 64, 6, 7)])).ok = True { refl }
+theorem read_only(): one_store(False, checked().offset(6, 0, 4).post, Leaf([Store(1, 64, 6, 7)])).ok = False { refl }
+theorem too_wide(): one_store(True, checked().offset(6, 0, 4).post, Leaf([Store(4, 64, 6, 7)])).ok = False { refl }
