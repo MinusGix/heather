@@ -7,15 +7,17 @@
 //
 // Compiled via `heather compile-owned` (`crates/linked/generated/OWNED.tsv`).
 
-import logic;
 import bool;
 import nat;
 import option;
 import list;
 import bitvec;
 import bitvec_omega;
-import loop;
 import owned;
+import owned_pin;
+import owned_pin_budget;
+import owned_pin_elements;
+import owned_pin_segment;
 import owned_spec;
 import spec_closed;
 import spec_auto;
@@ -153,3 +155,8 @@ generate prove_spec_total("segtree_sum_set", segtree_sum_set::program);
 generate prove_spec_total("segtree_sum_query", segtree_sum_query::program);
 generate prove_spec_total("segtree_min_set", segtree_min_set::program);
 generate prove_spec_total("segtree_min_query", segtree_min_query::program);
+
+generate pin_tree_set("segtree_sum_set", TreeSum);
+generate pin_tree_set("segtree_min_set", TreeMin);
+generate pin_tree_query("segtree_sum_query", TreeSum);
+generate pin_tree_query("segtree_min_query", TreeMin);

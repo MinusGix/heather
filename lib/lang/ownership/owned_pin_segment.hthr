@@ -1,0 +1,377 @@
+// Point updates and range queries in a flat, bottom-up segment tree.
+// Each pin checks the generated loop state, caller and source at arbitrary
+// inputs. No well-formedness of the tree or range is required.
+import logic;
+import bool;
+import nat;
+import list;
+import list_words;
+import option;
+import bitvec;
+import bitvec_nat;
+import algebra;
+import body;
+import owned;
+import owned_pin;
+import owned_pin_elements;
+import owned_pin_budget;
+import owned_pin_inputs;
+import string;
+import tactic;
+
+// Include the length bound in the state so it survives every write.
+record UpdateState<T> { p: u64, tree: List<T>, fits: tree.len() < Nat::pow(2, 64) }
+
+fn updated<T>(p: u64, xs: List<T>, fits: xs.len() < Nat::pow(2, 64), v: T) → UpdateState<T> {
+    UpdateState(p, xs.update(p.toNat(), λ _ => v), rewrite(xs.len_update(p.toNat(), λ _ => v), fits))
+}
+
+// A commutative specialization visits the current node and its sibling.
+// The generic implementation always combines the left child first.
+fn left_child(ordered: Bool, p: u64) → u64 { if ordered { (p >> 1) << 1 } else { p } }
+fn right_child(ordered: Bool, p: u64) → u64 { if ordered { ((p >> 1) << 1) + 1 } else { p.bxor(1) } }
+
+fn climb<T>(a: Combine<T>, ordered: Bool, s: UpdateState<T>) → UpdateState<T> {
+    let l = s.tree.nth(left_child(ordered, s.p).toNat()).unwrap_or(a.fallback);
+    let r = s.tree.nth(right_child(ordered, s.p).toNat()).unwrap_or(a.fallback);
+    updated(s.p >> 1, s.tree, s.fits, a.op(l, r))
+}
+
+fn path_args<T>(e: WordElements<T>, s: UpdateState<T>, f: u64) → BudgetData() {
+    [read_word(s.p), read_word(f), write_result(e.words(s.tree))]
+}
+
+theorem climb_next<T>(a: Combine<T>, ordered: Bool, s: UpdateState<T>, f: u64):
+    path_args(a.repr, climb(a, ordered, s), f) =
+        { let xs = a.repr.words(s.tree);
+          let d = a.repr.word(a.fallback);
+          let l = guarded(xs, left_child(ordered, s.p), d);
+          let r = guarded(xs, right_child(ordered, s.p), d);
+          [read_word(s.p >> 1), read_word(f), write_result(guarded_store(xs, s.p >> 1, a.merge(l, r)))] } {
+    let l = left_child(ordered, s.p);
+    let r = right_child(ordered, s.p);
+    let x = s.tree.nth(l.toNat()).unwrap_or(a.fallback);
+    let y = s.tree.nth(r.toNat()).unwrap_or(a.fallback);
+    rewrite sym(load_agrees(a, s.tree, s.fits, l));
+    rewrite sym(load_agrees(a, s.tree, s.fits, r));
+    rewrite sym(a.agrees(x, y));
+    rewrite sym(store_agrees(a.repr, s.tree, s.fits, s.p >> 1, a.op(x, y)));
+}
+
+fn path_words<T>(e: WordElements<T>, p, f: u64, xs: List<T>) → BudgetData() {
+    [read_word(p), read_word(f), write_result(e.words(xs))]
+}
+
+fn path_answer<T>(e: WordElements<T>, r: Mutated<List<T>, u64>) → BudgetData() {
+    [read_word(r.value), write_result(e.words(r.after))]
+}
+
+// Wrappers join the two returned components before returning. Direct
+// callers branch over the complete encoded answer.
+fn path_branch(inlined: Bool, c: Bool, y, n: BudgetData()) → BudgetData() {
+    if inlined { Body::joined(read_tys(), c, y, n) } else { convoy(c, y, n) }
+}
+
+theorem path_result<T>(e: WordElements<T>, before, after: List<T>, inlined, empty, inside: Bool):
+    { let miss = path_answer(e, Mutated(before, (0: u64)));
+      let hit = path_answer(e, Mutated(after, (1: u64)));
+      path_branch(inlined, empty, miss, path_branch(inlined, inside, hit, miss)) } =
+        path_answer(e, if empty || !inside { Mutated(before, (0: u64)) } else { Mutated(after, (1: u64)) }) {
+    match inlined {
+        False => match empty { True => refl, False => match inside { False => refl, True => refl } },
+        True => match empty { True => refl, False => match inside { False => refl, True => refl } },
+    }
+}
+
+theorem path_start<T>(e: WordElements<T>, xs: List<T>, fits: xs.len() < Nat::pow(2, 64), idx: u64, v: T):
+    path_args(e, updated((xs.len_u64() >> 1) + idx, xs, fits, v), 64) =
+        { let ys = e.words(xs);
+          let p = (ys.len_u64() >> 1) + idx;
+          [read_word(p), read_word(64), write_result(guarded_store(ys, p, e.word(v)))] } {
+    let eq: (e.words(xs).len_u64() = xs.len_u64()) = cong(e.length(xs));
+    rewrite eq;
+    rewrite sym(store_agrees(e, xs, fits, (xs.len_u64() >> 1) + idx, v));
+}
+
+theorem path_result_mapped<T>(e: WordElements<T>, xs, after: List<T>, inlined: Bool, idx: u64):
+    { let miss = path_answer(e, Mutated(xs, (0: u64)));
+      let hit = path_answer(e, Mutated(after, (1: u64)));
+      let n = e.words(xs).len_u64() >> 1;
+      path_branch(inlined, n.eq_bit(0), miss, path_branch(inlined, idx.unsigned_lt_bit(n), hit, miss)) } =
+        { let n = xs.len_u64() >> 1;
+          path_answer(e, if n.eq_bit(0) || !idx.unsigned_lt_bit(n) { Mutated(xs, (0: u64)) } else { Mutated(after, (1: u64)) }) } {
+    let eq: (e.words(xs).len_u64() = xs.len_u64()) = cong(e.length(xs));
+    let n = xs.len_u64() >> 1;
+    rewrite(eq, path_result(e, xs, after, inlined, n.eq_bit(0), idx.unsigned_lt_bit(n)))
+}
+
+fn monoid_for<T>(op: T → T → T, M: Monoid<T>(op) := infer) → Monoid<T>(op) { M }
+
+inductive TreeOperation { TreeSum, TreeMin, TreeSignedSum }
+
+fn element_type(kind: TreeOperation) → String { match kind { TreeSignedSum => "SInt(64)", _ => "u64" } }
+
+fn tree_combine(kind: TreeOperation, inlined: Bool) → String {
+    match kind {
+        TreeSum => "owned_pin_elements::sum_words()",
+        TreeMin => if inlined { "owned_pin_elements::min_words(0xFFFFFFFFFFFFFFFF)" } else { "owned_pin_elements::min_words(0)" },
+        TreeSignedSum => "owned_pin_elements::signed_sum()",
+    }
+}
+
+fn tree_monoid(kind: TreeOperation) → String {
+    let ty = element_type(kind);
+    let op: String = match kind { TreeSum => "BitVec::add", TreeMin => "BitVec::umin", TreeSignedSum => "SInt::add" };
+    "let op: " ++ ty ++ " → " ++ ty ++ " → " ++ ty ++ " = " ++ op ++ "; let m = owned_pin_segment::monoid_for(op); "
+}
+
+fn pin_tree_set(name: String, kind: TreeOperation, generic: String := "") → Tac<List<Decl>> {
+    let ty = element_type(kind);
+    let inlined = !generic.eq_bit("");
+    let ordered = if inlined { "True" } else { "False" };
+    let run = (if inlined { generic } else { name }) ++ "::run";
+    let params = if inlined { "op, m, " } else { "" };
+    let init = if inlined { tree_monoid(kind) } else { "" };
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let impl = tree_combine(kind, inlined);
+    let proof = "let xs = a.xs; let idx = a.idx; let v = a.v; let fits = a.fits; let alg = " ++ impl ++ "; let e = alg.repr; " ++ init ++
+        "let p = (xs.len_u64() >> 1) + idx; let s0 = owned_pin_segment::updated(p, xs, fits, v); " ++
+        "let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64); " ++
+        "let r = " ++ run ++ "(" ++ params ++ "p, (64: u64), s0.tree); " ++
+        "owned_pin_budget::budget_entry(" ++ name ++ "::schema, " ++ fs ++ ", " ++ name ++ "_pres_total(), " ++
+        "owned_pin_segment::path_args(e), λ s f => " ++ run ++ "(" ++ params ++ "s.p, f, s.tree), " ++
+        "λ s f => (s.p, f, s.tree), λ r => owned_pin_segment::path_words(e, r.p, r.fuel, r.tree), " ++
+        "λ s => (1: u64).unsigned_lt_bit(s.p), True, owned_pin_segment::climb(alg, " ++ ordered ++ "), " ++
+        "λ s _ => ⟨refl, ⟨pos, ⟨pos, ⟨owned_pin_elements::mapped_fits(e, s.tree, s.fits), trivial⟩⟩⟩⟩, " ++
+        "λ s f => " ++ run ++ "::unfold(" ++ params ++ "s.p, f, s.tree), " ++
+        "λ s f _ => rewrite(owned_pin_segment::climb_next(alg, " ++ ordered ++ ", s, f - 1), refl), " ++
+        "s0, 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
+        "⟨refl, ⟨owned_pin_elements::mapped_fits(e, xs, fits), ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, " ++
+        "λ _ => rewrite(owned_pin_segment::path_start(e, xs, fits, idx, v), refl), " ++
+        "owned_pin_segment::path_result_mapped(e, xs, r.tree, " ++ ordered ++ ", idx))";
+    let args = "let e = " ++ impl ++ ".repr; owned_pin::read_args(e.words(a.xs), a.idx, e.word(a.v))";
+    pin_decls(name, fs, "xs: List<" ++ ty ++ ">, idx: u64, v: " ++ ty ++ ", fits: xs.len() < Nat::pow(2, 64)",
+        args, name ++ "(a.xs, a.idx, a.v)", "owned_pin_segment::path_answer(" ++ impl ++ ".repr, r)", proof)
+}
+
+// A direct query uses one accumulator. The generic query keeps partial
+// left and right results separately to preserve the order of its operands.
+record QueryState<T> { lo: u64, hi: u64, left: T, right: T }
+
+fn range_words<T>(e: WordElements<T>, dual: Bool, s: QueryState<T>, f: u64) → BudgetData() {
+    if dual { [read_word(s.lo), read_word(s.hi), read_word(e.word(s.left)), read_word(e.word(s.right)), read_word(f)] }
+    else { [read_word(s.lo), read_word(s.hi), read_word(e.word(s.left)), read_word(f)] }
+}
+
+fn range_args<T>(e: WordElements<T>, dual: Bool, xs: List<T>, s: QueryState<T>, f: u64) → BudgetData() {
+    Cons(write_result(e.words(xs)), range_words(e, dual, s, f))
+}
+
+fn mapped_range<T>(e: WordElements<T>, s: QueryState<T>) → QueryState<u64> {
+    QueryState(s.lo, s.hi, e.word(s.left), e.word(s.right))
+}
+
+fn range_choice<T>(op: T → T → T, dual: Bool, s: QueryState<T>, l, r: T, even_l, even_r: Bool) → QueryState<T> {
+    let a: Mutated<T, u64> = if !even_l { Mutated(op(s.left, l), s.lo + 1) } else { Mutated(s.left, s.lo) };
+    let curr = if dual { s.right } else { a.after };
+    let b: Mutated<u64, T> = if !even_r {
+        Mutated(s.hi - 1, if dual { op(r, curr) } else { op(curr, r) })
+    } else { Mutated(s.hi, curr) };
+    QueryState(a.value >> 1, b.after >> 1, if dual { a.after } else { b.value }, if dual { b.value } else { s.right })
+}
+
+// The left join carries (accumulator, index), the right one carries
+// (index, accumulator). Keep this order even when both branches run.
+fn range_branch(merge: u64 → u64 → u64, dual: Bool, s: QueryState<u64>, l, r: u64, even_l, even_r: Bool) → QueryState<u64> {
+    let a = convoy(even_l, Mutated(s.left, s.lo), Mutated(merge(s.left, l), s.lo + 1));
+    let curr = if dual { s.right } else { a.after };
+    let b = convoy(even_r, Mutated(s.hi, curr), Mutated(s.hi - 1, if dual { merge(r, curr) } else { merge(curr, r) }));
+    QueryState(a.value >> 1, b.after >> 1, if dual { a.after } else { b.value }, if dual { b.value } else { s.right })
+}
+
+theorem range_equal<T>(a: Combine<T>, dual: Bool, s: QueryState<T>, l, r: T, el, er: Bool):
+    mapped_range(a.repr, range_choice(a.op, dual, s, l, r, el, er)) =
+        range_branch(a.merge, dual, mapped_range(a.repr, s), a.repr.word(l), a.repr.word(r), el, er) {
+    let left = a.agrees(s.left, l);
+    let right = a.agrees(r, s.right);
+    match el {
+        True => match er {
+            True => match dual { False => refl, True => refl },
+            False => match dual {
+                False => cong_fn(λ z => QueryState(s.lo >> 1, (s.hi - 1) >> 1, z, a.repr.word(s.right)), a.agrees(s.left, r)),
+                True => cong_fn(λ z => QueryState(s.lo >> 1, (s.hi - 1) >> 1, a.repr.word(s.left), z), right),
+            },
+        },
+        False => match er {
+            True => match dual {
+                False => cong_fn(λ z => QueryState((s.lo + 1) >> 1, s.hi >> 1, z, a.repr.word(s.right)), left),
+                True => cong_fn(λ z => QueryState((s.lo + 1) >> 1, s.hi >> 1, z, a.repr.word(s.right)), left),
+            },
+            False => match dual {
+                False => {
+                    let both = trans(a.agrees(a.op(s.left, l), r), cong_fn(λ z => a.merge(z, a.repr.word(r)), left));
+                    cong_fn(λ z => QueryState((s.lo + 1) >> 1, (s.hi - 1) >> 1, z, a.repr.word(s.right)), both)
+                },
+                True => trans(cong_fn(λ z => QueryState((s.lo + 1) >> 1, (s.hi - 1) >> 1, z, a.repr.word(a.op(r, s.right))), left),
+                    cong_fn(λ z => QueryState((s.lo + 1) >> 1, (s.hi - 1) >> 1, a.merge(a.repr.word(s.left), a.repr.word(l)), z), right)),
+            },
+        },
+    }
+}
+
+fn range_step<T>(a: Combine<T>, dual: Bool, xs: List<T>, s: QueryState<T>) → QueryState<T> {
+    let l = xs.nth(s.lo.toNat()).unwrap_or(a.fallback);
+    let r = xs.nth((s.hi - 1).toNat()).unwrap_or(a.fallback);
+    range_choice(a.op, dual, s, l, r, (s.lo & 1).eq_bit(0), (s.hi & 1).eq_bit(0))
+}
+
+theorem range_next<T>(a: Combine<T>, dual: Bool, xs: List<T>, fits: xs.len() < Nat::pow(2, 64), s: QueryState<T>, f: u64):
+    range_args(a.repr, dual, xs, range_step(a, dual, xs, s), f) =
+        { let ys = a.repr.words(xs);
+          let d = a.repr.word(a.fallback);
+          let b = range_branch(a.merge, dual, mapped_range(a.repr, s), guarded(ys, s.lo, d), guarded(ys, s.hi - 1, d),
+              (s.lo & 1).eq_bit(0), (s.hi & 1).eq_bit(0));
+          range_args(unsigned_words(), dual, ys, b, f) } {
+    let l = xs.nth(s.lo.toNat()).unwrap_or(a.fallback);
+    let r = xs.nth((s.hi - 1).toNat()).unwrap_or(a.fallback);
+    rewrite sym(load_agrees(a, xs, fits, s.lo));
+    rewrite sym(load_agrees(a, xs, fits, s.hi - 1));
+    rewrite sym(range_equal(a, dual, s, l, r, (s.lo & 1).eq_bit(0), (s.hi & 1).eq_bit(0)));
+    match dual { True => refl, False => refl }
+}
+
+fn range_hi(r, n: u64) → u64 { if r.unsigned_lt_bit(n) { r } else { n } }
+fn range_clamp(r, n: u64) → u64 { convoy(r.unsigned_lt_bit(n), r, n) }
+theorem clamped(r, n: u64): range_hi(r, n) = range_clamp(r, n) {
+    let eq: ((c: Bool) → (if c { r } else { n }) = convoy(c, r, n)) = λ c => match c { True => refl, False => refl };
+    eq(r.unsigned_lt_bit(n))
+}
+
+theorem range_result<T>(e: WordElements<T>, unit, ans: T, z, inside: Bool):
+    convoy<BudgetData()>(z, [read_word(e.word(unit))], convoy(inside, [read_word(e.word(ans))], [read_word(e.word(unit))])) =
+        [read_word(e.word(if z || !inside { unit } else { ans }))] {
+    match z { True => refl, False => match inside { True => refl, False => refl } }
+}
+
+fn fold_answer<T>(a: Combine<T>, dual: Bool, x, y: T) → T { if dual { a.op(x, y) } else { x } }
+fn merged_answer<T>(a: Combine<T>, dual: Bool, x, y: T) → u64 {
+    if dual { a.merge(a.repr.word(x), a.repr.word(y)) } else { a.repr.word(x) }
+}
+
+theorem query_start<T>(a: Combine<T>, seed: T, dual: Bool, xs: List<T>, l, r: u64):
+    { let n = xs.len_u64() >> 1;
+      range_args(a.repr, dual, xs, QueryState(l + n, range_hi(r, n) + n, seed, seed), 64) } =
+        { let n = a.repr.words(xs).len_u64() >> 1;
+          range_args(a.repr, dual, xs, QueryState(l + n, range_clamp(r, n) + n, seed, seed), 64) } {
+    let eq: (a.repr.words(xs).len_u64() = xs.len_u64()) = cong(a.repr.length(xs));
+    rewrite eq;
+    rewrite clamped(r, xs.len_u64() >> 1);
+}
+
+theorem query_result<T>(a: Combine<T>, seed: T, dual: Bool, xs: List<T>, l, r: u64, x, y: T):
+    { let n = a.repr.words(xs).len_u64() >> 1;
+      let hi = range_clamp(r, n);
+      let miss: BudgetData() = [read_word(a.repr.word(seed))];
+      convoy(n.eq_bit(0), miss, convoy(l.unsigned_lt_bit(hi), [read_word(merged_answer(a, dual, x, y))], miss)) } =
+        { let n = xs.len_u64() >> 1;
+          let hi = range_hi(r, n);
+          [read_word(a.repr.word(if n.eq_bit(0) || !l.unsigned_lt_bit(hi) { seed } else { fold_answer(a, dual, x, y) }))] } {
+    let eq: (a.repr.words(xs).len_u64() = xs.len_u64()) = cong(a.repr.length(xs));
+    let n = xs.len_u64() >> 1;
+    let pair: (merged_answer(a, dual, x, y) = a.repr.word(fold_answer(a, dual, x, y))) =
+        match dual { True => sym(a.agrees(x, y)), False => refl };
+    rewrite eq;
+    rewrite sym(clamped(r, n));
+    rewrite pair;
+    range_result(a.repr, seed, fold_answer(a, dual, x, y), n.eq_bit(0), l.unsigned_lt_bit(range_hi(r, n)))
+}
+
+// The direct minimum query compares the new element against the
+// current accumulator in that order, on either side.
+fn incoming_min() → Combine<u64> {
+    Combine(unsigned_words(), 0, λ a b => b.umin(a), λ a b => smaller(b, a), λ a b => smaller_eq(b, a))
+}
+
+// Direct queries lack a generated run::unfold. For a word countdown,
+// the old measure is exactly the successor of the decremented measure.
+// Any proof of that recursive bound gives the same result.
+theorem exact_bound<A>(n: Nat, rec: (k: Nat) → n < k → A, k: Nat, same: k = Succ(n)):
+    (p: n < k) → rec(k, p) = rec(Succ(n), Nat::lt_succ_self(n)) {
+    rewrite same;
+    λ p => cong_fn(rec(Succ(n)), Nat::le_unique(n + 1, Succ(n), p, Nat::lt_succ_self(n)))
+}
+
+theorem decreased<A>(f: u64, rec: (k: Nat) → (f - 1).toNat() < k → A, p: (f - 1).toNat() < f.toNat()):
+    rec(f.toNat(), p) = rec(Succ((f - 1).toNat()), Nat::lt_succ_self((f - 1).toNat())) {
+    let pos: (0 < f.toNat()) = { omega(p) };
+    let sub: ((f - 1).toNat() = f.toNat() - 1) = toNat_sub(64, f, 1, pos);
+    exact_bound((f - 1).toNat(), rec, f.toNat(), { omega(pos, sub) }, p)
+}
+
+// Compare run::rec with one call to run::body using run as its
+// continuation. Splitting the identical bodies leaves only recursive
+// calls at the predecessor bound. The final conversion checks the
+// chosen operation and the complete query step independently.
+fn query_rec(name, impl: String) → List<Decl> {
+    let back = name ++ "::pin_back";
+    let step = name ++ "::pin_step";
+    let run = name ++ "::run";
+    let eq = "theorem " ++ back ++ "(xs: List<u64>, f: u64, {l, r, acc: u64}, {p: (f - 1).toNat() < f.toNat()}): " ++
+        run ++ "::rec(f.toNat(), xs, l, r, acc, f - 1, p) = " ++ run ++ "(xs, l, r, acc, f - 1) { " ++
+        "owned_pin_segment::decreased<" ++ name ++ "::State>(f, λ k h => " ++ run ++ "::rec(k, xs, l, r, acc, f - 1, h), p) }";
+    let stop = "(s.lo, s.hi, s.left, f)";
+    let unfold = "theorem " ++ step ++ "(xs: List<u64>, s: owned_pin_segment::QueryState<u64>, f: u64): " ++
+        run ++ "(xs, s.lo, s.hi, s.left, f) = (if _h: (0: u64).unsigned_lt_bit(f) { " ++
+        "if !s.lo.unsigned_lt_bit(s.hi) { " ++ stop ++ " } else { let t = owned_pin_segment::range_step(" ++ impl ++ ", False, xs, s); " ++
+        run ++ "(xs, t.lo, t.hi, t.left, f - 1) } } else { " ++ stop ++ " }) { " ++
+        "let align: (" ++ run ++ "(xs, s.lo, s.hi, s.left, f) = " ++
+        run ++ "::body(f.toNat(), λ ys l r a k _ => " ++ run ++ "(ys, l, r, a, k), " ++
+        "xs, s.lo, s.hi, s.left, f, Nat::lt_succ_self(f.toNat()))) = { split_all; all_goals { " ++ back ++ "(xs, f) } }; " ++
+        "align }";
+    [source_decl(back, eq), source_decl(step, unfold)]
+}
+
+fn pin_tree_query(name: String, kind: TreeOperation, generic: String := "") → Tac<List<Decl>> {
+    let ty = element_type(kind);
+    let inlined = !generic.eq_bit("");
+    let dual = if inlined { "True" } else { "False" };
+    let run = (if inlined { generic } else { name }) ++ "::run";
+    let params = if inlined { "op, m, " } else { "" };
+    let init = if inlined { tree_monoid(kind) } else { "" };
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let impl = match kind {
+        TreeMin => if inlined { tree_combine(kind, True) } else { "owned_pin_segment::incoming_min()" },
+        _ => tree_combine(kind, inlined),
+    };
+    let seed = match kind {
+        TreeMin => if inlined { "alg.fallback" } else { "(0xFFFFFFFFFFFFFFFF: u64)" },
+        _ => "alg.fallback",
+    };
+    let unfold = if inlined { run ++ "::unfold(op, m, xs, s.lo, s.hi, s.left, s.right, f)" }
+        else { name ++ "::pin_step(xs, s, f)" };
+    let zero = if inlined { "s0.right, " } else { "" };
+    let extra = if inlined { "s.right, " } else { "" };
+    let pair = if inlined { "x.acc_l, x.acc_r" } else { "x.acc, alg.fallback" };
+    let ans = if inlined { "out.acc_l, out.acc_r" } else { "out.acc, alg.fallback" };
+    let bounds = if inlined { "⟨pos, trivial⟩" } else { "trivial" };
+    let proof = "let xs = a.xs; let l = a.l; let r = a.r; let fits = a.fits; let alg = " ++ impl ++ "; let e = alg.repr; " ++ init ++
+        "let n = xs.len_u64() >> 1; let hi = owned_pin_segment::range_hi(r, n); " ++
+        "let seed = " ++ seed ++ "; let s0 = owned_pin_segment::QueryState(l + n, hi + n, seed, seed); " ++
+        "let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64); " ++
+        "let out = " ++ run ++ "(" ++ params ++ "xs, s0.lo, s0.hi, s0.left, " ++ zero ++ "(64: u64)); " ++
+        "owned_pin_budget::budget_entry(" ++ name ++ "::schema, " ++ fs ++ ", " ++ name ++ "_pres_total(), " ++
+        "owned_pin_segment::range_args(e, " ++ dual ++ ", xs), λ s f => " ++ run ++ "(" ++ params ++ "xs, s.lo, s.hi, s.left, " ++ extra ++ "f), " ++
+        "λ s f => (s.lo, s.hi, s.left, " ++ extra ++ "f), λ x => owned_pin_segment::range_words(e, " ++ dual ++ ", owned_pin_segment::QueryState(x.lo, x.rcur, " ++ pair ++ "), x.fuel), " ++
+        "λ s => s.lo.unsigned_lt_bit(s.hi), True, owned_pin_segment::range_step(alg, " ++ dual ++ ", xs), " ++
+        "λ _ _ => ⟨refl, ⟨owned_pin_elements::mapped_fits(e, xs, fits), ⟨pos, ⟨pos, ⟨pos, ⟨pos, " ++ bounds ++ "⟩⟩⟩⟩⟩⟩, " ++
+        "λ s f => " ++ unfold ++ ", " ++
+        "λ s f _ => rewrite(owned_pin_segment::range_next(alg, " ++ dual ++ ", xs, fits, s, f - 1), refl), " ++
+        "s0, 64, " ++ name ++ "::pin_args(a), " ++ name ++ "::pin_result(a), " ++
+        "⟨refl, ⟨owned_pin_elements::mapped_fits(e, xs, fits), ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, " ++
+        "λ _ => rewrite(owned_pin_segment::query_start(alg, seed, " ++ dual ++ ", xs, l, r), refl), " ++
+        "owned_pin_segment::query_result(alg, seed, " ++ dual ++ ", xs, l, r, " ++ ans ++ "))";
+    let args = "owned_pin::read_args(" ++ impl ++ ".repr.words(a.xs), a.l, a.r)";
+    let pins = pin_decls(name, fs, "xs: List<" ++ ty ++ ">, l: u64, r: u64, fits: xs.len() < Nat::pow(2, 64)",
+        args, name ++ "(a.xs, a.l, a.r)", "[owned_pin::read_word(" ++ impl ++ ".repr.word(r))]", proof);
+    if inlined { pins } else { pins.bind(λ ds => pure(query_rec(name, impl).append(ds))) }
+}

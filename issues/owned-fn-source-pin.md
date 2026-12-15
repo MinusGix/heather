@@ -45,6 +45,33 @@ Until then, distinguish the reflected program's meaning from the
 source call. For a handwritten pin, the claimed equality is relative to
 its declared argument and result encoders.
 
+## Loops without an unfolding equation
+
+The direct segment-tree queries carry one accumulator through two
+conditional updates. Both `segtree_sum_query::run::unfold` and
+`segtree_min_query::run::unfold` are unavailable. The lifted name
+reports a missing member. Reproducing the sum loop as an ordinary
+`decreases f.toNat()` function exposes the earlier refusal. Its generated
+`#ext` companion cannot infer the receiver type of a `value` projection
+after the conditional joins. The elaborator skips the remaining
+companions in that case. The two-accumulator polymorphic loop does have
+an unfolding equation.
+
+To reproduce, make the active arm of a recursive function take a list,
+two word indices, a word accumulator and a word budget. In the arm with
+positive fuel and ordered indices, use mutable copies of the indices
+and accumulator, copy both `if` statements from `segtree_sum_query`, and
+recur with the halved indices, updated accumulator and `f - 1`. Return
+the four state fields on either exit. Request the ordinary function's
+`::unfold` to see the `#ext` diagnostic.
+
+The [segment-tree generator](../lib/lang/ownership/owned_pin_segment.hthr)
+uses `::run::rec` and `::run::body` for these direct queries. Each recursive
+call decrements a nonzero word. Its old measure therefore equals the
+successor of the new one, and `Nat::le_unique` equates the proofs of
+that bound. This supplies the needed one-step equation without changing
+the source or assuming a general unfolding rule.
+
 ## Log
 
 ### 2026-12-15
@@ -80,3 +107,4 @@ call graphs remain open.
 - 2026-12-15: Added boundary cases showing how empty input types, ill-coded arguments and reflected-only results can satisfy a handwritten pin. Checked concrete input witnesses for 24 linked signatures in owned_pin_witness_tests, all three Fenwick signatures in owned_pin_fenwick_tests, and four inferred forms in owned_pin_auto_tests. Entry conditions for machine calls remain separate.
 - 2026-12-15: Eytzinger lower bound and membership reuse the budget induction. The shared call lemma plugs a constant callee into the actual entry and checks that it agrees with every callee world on the exact arguments. This also replaces the three hand-modeled Fenwick caller continuations. Tests distinguish the two result projections and reject a changed child and changed query.
 - 2026-12-15: The budget proof now works over each program schema and checks the recursive edge for arbitrary callee worlds. Three polymorphic Eytzinger wrappers instantiate the comparison and default dictionaries at u32, u64 and SInt(64). The tests expand each encoder, check concrete inputs and outputs, and reject unsigned order on a negative root and widening a narrow query.
+- 2026-12-15: The reusable WordElements and Combine laws carry list encoding, reads, writes, lengths and operand order through all ten segment-tree exports. The tests state each theorem at the direct source call, supply a concrete input satisfying Inv and its expected result, and catch a missing root update, a dropped right accumulator and a swapped combine operation. The direct queries use the bounded recursor argument above.
