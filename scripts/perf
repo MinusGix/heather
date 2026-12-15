@@ -41,6 +41,7 @@ import json
 import os
 import platform
 import resource
+import runpy
 import shutil
 import socket
 import subprocess
@@ -1356,6 +1357,48 @@ def pct(a, b):
     return f"{(b - a) / a * 100:+.1f}%" if a else ("new" if b else "—")
 
 
+def module_samples(args, before, after):
+    """Interleave complete edit sequences. Each side seeds its own stores."""
+    bench = runpy.run_path(str(ROOT / "scripts/bench-modules"))
+    cases = {}
+    for graph in ("direct", "cycle"):
+        if args.only and not any(o in graph for o in args.only):
+            continue
+        for size in (args.module_size,) if args.module_size else bench["SIZES"]:
+            print(f"   sampling {graph}/{size}", flush=True)
+            for _ in range(args.samples):
+                for side, binary in (("before", before), ("after", after)):
+                    for stage, (counts, total, phases) in bench["sample"](binary.resolve(), graph == "cycle", size):
+                        name = f"{graph}/{size}/{stage}"
+                        runs = cases.setdefault(name, {"before": [], "after": []})
+                        if runs[side] and runs[side][0]["counts"] != counts:
+                            sys.exit(f"unstable module counters for {name} ({side})")
+                        runs[side].append(dict(counts=counts, total=total, **phases))
+    if not cases:
+        sys.exit("no module graphs selected (choose --only cycle or --only direct)")
+    return cases
+
+
+def report_module_samples(cases):
+    print("\n   median milliseconds, before → after (overlapping samples are inconclusive)")
+    print(f"   {'case':21} {'decoded':>11} {'module KiB':>15}   {'load':>15} {'spread':>12}   "
+          f"{'store':>15} {'spread':>12}   {'total':>19} {'spread':>12}")
+    for name, runs in cases.items():
+        b, a = (runs[side][0]["counts"] for side in ("before", "after"))
+
+        def times(key, width):
+            x, y = ([r[key] for r in runs[side]] for side in ("before", "after"))
+            pair = f"{med(x):{width}.3f}→{med(y):{width}.3f}"
+            return f"{pair} {spread_verdict(x, y):>12}"
+
+        kib = "→".join(f"{c['module_bytes'] / 1024:7.1f}" for c in (b, a))
+        print(f"   {name:21} {b['decoded']:5}→{a['decoded']:5} {kib}   "
+              f"{times('load', 7)}   {times('store', 7)}   {times('total', 9)}")
+        for k in sorted(set(a) | set(b)):
+            if k not in ("decoded", "module_bytes") and a.get(k) != b.get(k):
+                print(f"     {k} {b.get(k)} → {a.get(k)}")
+
+
 def cmd_ab(args):
     args.workers = args.kernel_workers
     args.source_mode = False
@@ -1368,11 +1411,19 @@ def cmd_ab(args):
         print(f"\n== A/B (replayed from {path}): {rec['label']} ==")
         for line in rec["header"]:
             print(line)
+        if "modules" in rec:
+            return report_module_samples(rec["modules"])
         for file, runs in rec["files"]:
             print(f"\n-- {file} (replayed; no re-measurement) --")
             args.samples = len(runs["before"])
             report_ab(args, runs)
         return
+    if args.module_size is not None and (args.mode != "modules" or args.module_size < 2):
+        sys.exit("--module-size requires --mode modules and a size of at least 2")
+    if args.mode == "modules" and (
+        args.samples < 1 or args.workers != 1 or args.source_patch or args.whole_tree or args.file
+    ):
+        sys.exit("module comparisons use generated inputs, width one and at least one sample")
     raw_dir = target_dir() / AB_DIR / "raw"
     shutil.rmtree(raw_dir, ignore_errors=True)
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -1465,6 +1516,18 @@ def cmd_ab(args):
             f"run are not trustworthy; counters still are. Re-run on a quiet box before quoting a "
             f"time delta or believing a per-item regression.")
 
+    record = {"label": label, "header": header, "stamp": now_stamp(), "env": e,
+              "source": bool(source),
+              "before": {"sha256": hb, "from": provenance["before"]},
+              "after": {"sha256": ha, "from": provenance["after"]}, "files": []}
+    if args.mode == "modules":
+        record["modules"] = module_samples(args, before_bin, after_bin)
+        out = target_dir() / AB_DIR / "last.json"
+        out.write_text(json.dumps(record, indent=1) + "\n")
+        report_module_samples(record["modules"])
+        print(f"\n   replay with scripts/perf ab --replay ({out})")
+        return
+
     # --- the corpus
     only = args.only if args.only is not None else ["calc_parser"]
     if source and args.only is None and not args.file:
@@ -1490,10 +1553,6 @@ def cmd_ab(args):
     if not corpus and not args.file:
         sys.exit(f"error: no corpus file matches {only}")
 
-    record = {"label": label, "header": header, "stamp": now_stamp(), "env": e,
-              "source": bool(source),
-              "before": {"sha256": hb, "from": provenance["before"]},
-              "after": {"sha256": ha, "from": provenance["after"]}, "files": []}
     for file, search in corpus:
         runs = {"before": [], "after": []}
         print(f"\n-- {file} --")
@@ -1821,9 +1880,11 @@ def main():
                     help="touch every crate source before each build, so cargo cannot judge a tree fresh that "
                          "it has already built newer artifacts for (always do this on furnace)")
     sp.add_argument("--samples", type=int, default=3, help="interleaved before/after pairs (default 3)")
-    sp.add_argument("--mode", choices=("cold", "warm", "edit", "bare"), default="cold",
+    sp.add_argument("--module-size", type=int, help="run one size with --mode modules (minimum 2)")
+    sp.add_argument("--mode", choices=("cold", "warm", "edit", "bare", "modules"), default="cold",
                     help="cold: an empty cache directory (default); warm: images replayed; edit: one "
-                         "declaration appended; bare: no cache at all, a plain `heather check`")
+                         "declaration appended; bare: no cache at all, a plain `heather check`; "
+                         "modules: interleave scripts/bench-modules sequences (--only cycle or direct)")
     sp.add_argument("--corpus", choices=CORPUS, default="quick")
     sp.add_argument("--only", action="append", metavar="SUBSTR",
                     help="restrict the corpus to matching paths (default: the showcase alone — an A/B "

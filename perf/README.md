@@ -47,6 +47,7 @@ Each sample runs the CLI at width one without a daemon in a temporary
 directory with its own cache. No library warmup is needed.
 
 The direct import and two-file cycle each run at sizes 8, 64 and 256.
+Use `--size N` to run a single size of at least two.
 The size sets both the number of unused upstream functions and the final
 number of client theorems. Read each group in order.
 
@@ -66,10 +67,25 @@ spent on unused imports. The JSON also reports bundle and lookup counts.
 relocating records, restoring elaborator state and storing bundles. Each
 phase is summarized separately, so the medians needn't add up to run time.
 
-On `sparse`, the direct case reads just the helper record. The cycle
-reads both upstream modules once, including all unused functions in the
-leaf. Neither case should read the client bundle. The cycle shows the
-remaining cost of decoding a whole module to use a single declaration.
+On `sparse`, the direct case decodes just the helper record. The cycle
+decodes two records regardless of size, one per partner. On `edit` the
+changed theorem misses in the index, so its old body is never decoded. On
+`exact` the whole verified bundle replays, including all client theorems.
+The `module_bytes` JSON field measures all per-module stores on disk after
+each stage. It excludes exact and whole-SCC bundles.
+
+For a before/after comparison, use the same synthetic graphs through
+`scripts/perf ab`. Each interleaved pair runs the complete six-stage
+sequence with separate caches. The report shows how many records were
+decoded, the per-module storage footprint, and the load, store and total
+time distributions. Treat overlapping times as inconclusive. The replay
+file preserves every sample, including the other cache phases.
+
+```sh
+scripts/perf ab --mode modules --base REV --only cycle --samples 5
+scripts/perf ab --mode modules --before PATH1 --after PATH2 --module-size 1024
+scripts/perf ab --replay
+```
 
 `--check` verifies fresh item rows, kernel checks, replayed declarations,
 module hits, conversion queries, decoded bundles and decoded records at
