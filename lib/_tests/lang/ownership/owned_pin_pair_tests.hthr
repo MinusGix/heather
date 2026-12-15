@@ -1,4 +1,5 @@
 import bitvec;
+import sint;
 import bool;
 import nat;
 import list;
@@ -78,3 +79,29 @@ def skipped_byte::schema: List<TypeDesc> = word_only::schema;
 def skipped_byte::ir: Func = word_only::ir;
 // expect-error: the kernel rejected `skipped_byte::pin` (NotConvertible)
 generate pin_pair("skipped_byte", "PackedHdr");
+
+theorem updated_slot(key: u64, old, delta: SInt(64)):
+    leaf_world(poly_slot_add_i64::schema, owned::program_fns([poly_slot_add_i64::ir]), 0,
+        [Dyn(SNamed(0), ⟨key, ⟨old.bits, trivial⟩⟩), Dyn(SWord(WBits(64)), delta.bits)]) =
+        { let r = poly_slot_add_i64(PolyPairSlot(key, old), delta);
+          [Dyn(SWord(WBits(64)), r.value.bits), Dyn(SNamed(0), ⟨r.after.key, ⟨r.after.val.bits, trivial⟩⟩)] } {
+    poly_slot_add_i64::pin(poly_slot_add_i64_PinInput(key, old, delta))
+}
+
+// The result and new value are still right. An unrelated key write is visible.
+fn changed_key(s: PolyPairSlot<u64, SInt(64)>, delta: SInt(64)) → Mutated<PolyPairSlot<u64, SInt(64)>, SInt(64)> {
+    let r = poly_slot_add_i64(s, delta);
+    Mutated(PolyPairSlot(s.key + 1, r.after.val), r.value)
+}
+def changed_key::schema: List<TypeDesc> = poly_slot_add_i64::schema;
+def changed_key::ir: Func = poly_slot_add_i64::ir;
+// expect-error: the kernel rejected `changed_key::pin` (NotConvertible)
+generate pin_pair_update("changed_key", "PolyPairSlot", signed := True);
+
+owned fn slot_increment(s: &mut PolyPairSlot<u64, u64>, delta: u64) → u64 {
+    let next = s.val + delta;
+    s.val := next;
+    next
+}
+
+generate pin_pair_update("slot_increment", "PolyPairSlot");

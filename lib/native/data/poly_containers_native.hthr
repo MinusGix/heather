@@ -204,6 +204,8 @@ owned fn poly_slot_add_i64(s: &mut PolyPairSlot<u64, SInt(64)>, delta: SInt(64))
     poly_slot_add(SInt::add, &mut s, delta)
 }
 
+generate pin_pair_update("poly_slot_add_i64", "PolyPairSlot", signed := True);
+
 owned fn poly_ring_push_u64(cur: &mut PolyRingCursor, buf: &mut List<u64>, val: u64) → u64 {
     poly_ring_push(&mut cur, &mut buf, val)
 }

@@ -44,3 +44,25 @@ fn pin_pair_with(name, ctor, op: String) → Tac<List<Decl>> {
 fn pin_pair(name, ctor: String) → Tac<List<Decl>> {
     pin_pair_with(name, ctor, "BitVec::add")
 }
+
+// A mutable pair returns both the scalar result and the complete record.
+// Conversion checks the signed or unsigned operation on the reflected bits.
+theorem update_agrees(ds: List<TypeDesc>, fs: List<Func>, args, out: PinData(ds),
+    ends: leaf_ends(ds, fs, args) = True,
+    body_eq: (funcs_at(fs, 0)).denote(spec_tys(ds), spec_strs(ds), leaf_world(ds, fs), 0, args) = out):
+    leaf_world(ds, fs, 0, args) = out {
+    trans(leaf_denotes(ds, fs, args, ends), body_eq)
+}
+
+fn pin_pair_update(name, ctor: String, signed: Bool := False) → Tac<List<Decl>> {
+    let word: String = if signed { "SInt(64)" } else { "u64" };
+    let bits: String = if signed { ".bits" } else { "" };
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let fields = "key: u64, value: " ++ word ++ ", delta: " ++ word;
+    let inputs = "[Dyn(SNamed(0), ⟨a.key, ⟨a.value" ++ bits ++ ", trivial⟩⟩), Dyn(SWord(WBits(64)), a.delta" ++ bits ++ ")]";
+    let source = name ++ "(" ++ ctor ++ "(a.key, a.value), a.delta)";
+    let out = "[Dyn(SWord(WBits(64)), r.value" ++ bits ++ "), Dyn(SNamed(0), ⟨r.after.key, ⟨r.after.val" ++ bits ++ ", trivial⟩⟩)]";
+    let proof = "owned_pin_pair::update_agrees(" ++ name ++ "::schema, " ++ fs ++ ", " ++ name ++ "::pin_args(a), " ++
+        name ++ "::pin_result(a), refl, refl)";
+    pin_decls(name, fs, fields, inputs, source, out, proof)
+}
