@@ -96,7 +96,7 @@ theorem Stack::wide_open_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     match size {
         Zero => λ _ rsp code => sysv_advance(fetch, data, stack.writes, s, [], write_gpr(Rsp, stack.at(d), s.gprs), code,
             refl, rewrite(sym(rsp), refl)),
-        Succ(k) => λ small rsp code => stack.many_open_steps(s, d, k + 1, { omega }, small, rsp, code),
+        Succ(k) => λ small rsp code => stack.many_open_steps(s, d, k + 1, { omega }, omega(small), rsp, code),
     }
 }
 

@@ -136,8 +136,10 @@ theorem Site::many_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
     let back = front.back;
     let wrote = stack.wrote_in_own(d, spans, s.memory, t.memory, front.wrote);
     let goal = site.Reached(stack, spans, s, d, ret, o);
-    let finish = site.frame_finish(stack, spans, top, s, t, i, d, ret, back, many_back(size), many_close(size), { omega },
-        λ v => stack.many_back_steps(v, i, size, ret, small), loan, { omega }, saved, front.resident, front.kept, wrote, o);
+    let finish = site.frame_finish(stack, spans, top, s, t, i, d, ret, back, many_back(size), many_close(size), d, { omega },
+        Nat::le_refl(d), { omega }, λ v => stack.many_back_steps(v, i, size, ret, { omega }), loan, omega(above, loan.room),
+        λ m changes => trans(loan.unchanged(d, s.memory, m, changes, d, Nat::le_refl(d), { omega }), saved),
+        front.resident, front.kept, wrote, o);
     let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
         finish, claim.witness, going_least(n, o), Running(t, io), claim.proof);
     Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,

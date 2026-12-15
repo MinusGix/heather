@@ -1,0 +1,145 @@
+// One scratch array after up to four public words. Its base is RSP
+// before the private CALL. Reserve an additional word so the caller's
+// and callee's return addresses have the same alignment.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+import bytes_level_sysv_many_frame;
+
+fn array_chunks(n: Nat) → Nat { (n + 15).half().half().half().half() }
+fn array_reserve(n: Nat) → Nat { 16 * array_chunks(n) + 8 }
+
+theorem array_room(n: Nat, small: n <= 4096): (n <= array_reserve(n)) ∧ (array_reserve(n) <= 4104) {
+    let a = n + 15;
+    let b = a.half();
+    let c = b.half();
+    let d = c.half();
+    have reserve: (array_reserve(n) = 16 * d.half() + 8) = refl;
+    ⟨omega(reserve, a.le_succ_half_add(), b.le_succ_half_add(), c.le_succ_half_add(), d.le_succ_half_add()),
+        omega(reserve, small, a.half_add_le(), b.half_add_le(), c.half_add_le(), d.half_add_le())⟩
+}
+
+theorem array_alignment(n: Nat): 8 + array_reserve(n) = 16 * (array_chunks(n) + 1) {
+    let size: (array_reserve(n) = 16 * array_chunks(n) + 8) = refl;
+    omega(size)
+}
+
+fn array_setup(args, count: Nat) → List<Instruction> {
+    let rs = argument_registers();
+    [MovRR(rs.nth(args).unwrap_or(R8), Rsp), MovRI(rs.nth(args + 1).unwrap_or(R9), BitVec::ofNat(count))]
+}
+
+fn array_frame(args, size, count: Nat) → List<u8> {
+    canonical_block_bytes(many_open(size)) ++ (canonical_block_bytes(array_setup(args, count)) ++ many_dispatch(size))
+}
+
+fn sysv_array(regs: List<SysvNarrow>, args, elem, count: Nat) → List<u8> {
+    sysv_prefix(regs) ++ array_frame(args, array_reserve(elem * count), count)
+}
+
+fn array_inputs(args: Nat, g: Gprs) → List<u64> { [g.rdi, g.rsi, g.rdx, g.rcx].take(args) }
+
+fn array_regs(args, count: Nat, g: Gprs) → Gprs {
+    let rs = argument_registers();
+    write_gpr(rs.nth(args + 1).unwrap_or(R9), BitVec::ofNat(count), write_gpr(rs.nth(args).unwrap_or(R8), g.rsp, g))
+}
+
+theorem array_effect<M>(args, count: Nat, s: MachineState<M>): args <= 4 →
+    (block_reads(array_setup(args, count), s.flags.defined) = True) ∧
+    ((execute_block_normal(array_setup(args, count), s).gprs = array_regs(args, count, s.gprs)) ∧
+        (array_regs(args, count, s.gprs).rsp = s.gprs.rsp))
+{
+    match args {
+        Zero => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+        Succ(Zero) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+        Succ(Succ(Zero)) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+        Succ(Succ(Succ(Zero))) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+        Succ(Succ(Succ(Succ(Zero)))) => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+        Succ(Succ(Succ(Succ(Succ(_))))) => λ bad => false_elim(omega(bad)),
+    }
+}
+
+theorem array_passes<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    args, count, i: Nat, g: Gprs, m: M): args <= 4 →
+    stack.Passes(array_inputs(args, g) ++ [stack.at(i + 8), BitVec::ofNat(count)], argument_registers(), i + 8,
+        write_gpr(Rsp, stack.at(i), array_regs(args, count, write_gpr(Rsp, stack.at(i + 8), g))), m) ∧
+    Kept(callee_kept(), g, write_gpr(Rsp, stack.at(i), array_regs(args, count, write_gpr(Rsp, stack.at(i + 8), g))))
+{
+    let keep: Kept(callee_kept(), g, g) = ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩;
+    match args {
+        Zero => λ _ => ⟨⟨refl, ⟨refl, trivial⟩⟩, keep⟩,
+        Succ(Zero) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩, keep⟩,
+        Succ(Succ(Zero)) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩, keep⟩,
+        Succ(Succ(Succ(Zero))) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩, keep⟩,
+        Succ(Succ(Succ(Succ(Zero)))) => λ _ => ⟨⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩, keep⟩,
+        Succ(Succ(Succ(Succ(Succ(_))))) => λ bad => false_elim(omega(bad)),
+    }
+}
+
+record ArrayTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args, elem, count: Nat) {
+    state: MachineState<M>,
+    back: u64,
+    steps: MachineSteps(fetch, data, stack.writes, s, state),
+    target: state.rip = next_rip(s.rip, sysv_array(regs, args, elem, count).len()),
+    rsp: state.gprs.rsp = stack.at(i),
+    resident: CodeResident(fetch, s.memory, many_back(array_reserve(elem * count)), back),
+    kept: Kept(callee_kept(), s.gprs, state.gprs),
+    memory: state.memory = stack.writes.store(s.memory, stack.at(i), word_bytes(back)),
+    passed: stack.Passed(array_inputs(args, sysv_normalize(regs, s.gprs)) ++ [stack.at(i + 8), BitVec::ofNat(count)], i, state),
+    saved: read_word(data, state.memory, stack.at(i)) = Some(back),
+}
+
+theorem Stack::array_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args, elem, count: Nat,
+    valid: sysv_valid(regs) = True, few: args <= 4, small: elem * count <= 4096,
+    rsp: s.gprs.rsp = stack.at(i + 8 + array_reserve(elem * count)), enough: i + 8 <= stack.size,
+    resident: CodeResident(fetch, s.memory, sysv_array(regs, args, elem, count), s.rip)):
+    ArrayTransfer<M>(fetch, data, stack, s, i, regs, args, elem, count)
+{
+    let size = array_reserve(elem * count);
+    let d = i + 8;
+    let rs = sysv_prefix(regs);
+    let open = canonical_block_bytes(many_open(size));
+    let setup = array_setup(args, count);
+    let moves = canonical_block_bytes(setup);
+    let dispatch = many_dispatch(size);
+    let head = resident_split(fetch, s.memory, rs, array_frame(args, size, count), s.rip, resident);
+    let prefix = sysv_adapter<M>(regs, rs, valid, refl, fetch, data, stack.writes, s, head.left);
+    let v = sysv_after(regs, rs, s);
+    let pair = resident_split(fetch, s.memory, open, moves ++ dispatch, v.rip, head.right);
+    let pos: (0 < 16 * array_chunks(elem * count) + 8) = omega;
+    let start = stack.many_open_steps(v, d, size, pos, array_room(elem * count, small).right, trans(prefix.right.left, rsp), pair.left);
+    let u = stack.many_opened(v, d, size);
+    let rest = resident_split(fetch, s.memory, moves, dispatch, u.rip, pair.right);
+    let g = array_regs(args, count, u.gprs);
+    let effect = array_effect(args, count, u, few);
+    let init = sysv_advance(fetch, data, stack.writes, u, setup, g, rest.left, effect.left, effect.right.left);
+    let q = sysv_advanced(u, setup, g);
+    let body = resident_split(fetch, s.memory, CallNear(many_jump(size)).bytes(), many_back(size), q.rip, rest.right);
+    let step = stack.many_call_steps(q, i, size, effect.right.right, enough, body.left);
+    let t = stack.many_called(q, i, size);
+    let finish = machine_steps_trans(fetch, data, stack.writes, u, q, t, init, step);
+    let framed = machine_steps_trans(fetch, data, stack.writes, v, u, t, start, finish);
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, v, t, prefix.left, framed);
+    let pc = trans(sysv_rip_append(u.rip, moves, dispatch), trans(sysv_rip_append(v.rip, open, moves ++ dispatch),
+        sysv_rip_append(s.rip, rs, array_frame(args, size, count))));
+    let back = next_rip(q.rip, 5);
+    let held = array_passes(fetch, data, stack, args, count, i, v.gprs, t.memory, few);
+    let kept = sysv_kept_then(callee_kept(), s.gprs, v.gprs, t.gprs, prefix.right.right, held.right);
+    ArrayTransfer(t, back, steps, pc, refl, body.right, kept, refl, held.left, stack.stored(q.memory, i, enough, back))
+}

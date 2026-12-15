@@ -1,0 +1,83 @@
+// A small routine with crc32's public inputs and private u32 table.
+// The private code writes one element and reads that same element.
+import bytes_level;
+import bytes_memory;
+import bytes_level_plan;
+import bytes_level_routines;
+import bytes_level_sysv_array;
+import bytes_level_sysv_array_frame;
+import function_ir_lower;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import bitvec;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64_call_contract;
+import linux_world;
+
+fn scratch_word() → Program {
+    Program([Routine([word_id(0), ref_id(1), word_id(2), ref_id(3), word_id(4)],
+        Leaf([Store(4, 64, 3, 0), Load(4, 64, 5, 3)]), [word_id(5)])])
+}
+fn scratch_places() → List<Place> { scratch_word().plan().unwrap_or([]) }
+fn scratch_code() → Prog { scratch_word().lower(scratch_places()).unwrap_or(Start) }
+theorem lowered_scratch(): scratch_word().lower(scratch_places()) = Some(scratch_code()) { refl }
+
+// Zero-extend EDI, reserve 1032 bytes, then set RCX to RSP and R8
+// to 256 elements. The return address stays outside the allocation.
+fn crc_frame() → List<u8> {
+    [0x89, 0xff, 0x48, 0x81, 0xc4, 0xf8, 0xfb, 0xff, 0xff, 0x48, 0x89, 0xe1, 0x49, 0xb8, 0, 1, 0, 0, 0, 0, 0, 0,
+        0xe8, 8, 0, 0, 0, 0x48, 0x81, 0xc4, 8, 4, 0, 0, 0xc3]
+}
+
+theorem scratch_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvArrayEntry<M>(scratch_word(), Site<M>(fetch, data, scratch_code(), last, origin), stack, top, spans, blocks,
+        [SysvNarrow(0, 4)], 3, 4, 256, crc_frame())
+{
+    let regs: List<SysvNarrow> = [SysvNarrow(0, 4)];
+    sysv_array_entry<M>(scratch_word(), Site<M>(fetch, data, scratch_code(), last, origin), stack, top, spans, blocks, regs, 3, 4, 256,
+        crc_frame(), lower_program_tracks<M>(scratch_word(), scratch_places(), scratch_code(), lowered_scratch(), fetch, data, last, origin,
+            stack, top, spans, blocks), refl, refl, refl, refl)
+}
+
+// The two-slice signature of distance puts the u64 table in R8:R9.
+theorem distance_frame():
+    sysv_array([], 4, 8, 256) = [0x48, 0x81, 0xc4, 0xf8, 0xf7, 0xff, 0xff, 0x49, 0x89, 0xe0, 0x49, 0xb9, 0, 1, 0, 0, 0, 0, 0, 0,
+        0xe8, 8, 0, 0, 0, 0x48, 0x81, 0xc4, 8, 8, 0, 0, 0xc3] { refl }
+
+theorem short_frame(): array_reserve(112) = 120 { refl }
+theorem long_frame(): array_reserve(113) = 136 { refl }
+theorem largest_frame(): array_reserve(4096) = 4104 { refl }
+theorem bad_elem(): sysv_array_valid([], 3, 1) = False { refl }
+theorem too_large(): sysv_array_valid([], 8, 513) = False { refl }
+theorem missing_pair(): sysv_array_ready(scratch_word(), Start, [], 4) = False { refl }
+theorem hidden_count_narrow(): sysv_array_ready(scratch_word(), Start, [SysvNarrow(4, 1)], 3) = False { refl }
+theorem wrong_count_in_r8(): sysv_array([SysvNarrow(0, 4)], 3, 4, 257) ≠ crc_frame() {
+    λ h => {
+        let low = cong_fn<List<u8>, Option<u8>>(λ xs => xs.nth(14), h);
+        BitVec::ne_of_eq_bit(8, 1, 0, refl, Option::some_inj<u8>(1, 0, low))
+    }
+}
+
+// Arbitrary initial bytes are permitted. On an undefined slot, only
+// the read after the private store has a value.
+fn scratch_heap() → Heap { Heap([[], [0, 0, 0, 0]], [], [[], [True, True, True, True]]) }
+
+theorem scratch_before(): scratch_heap().load(Loc(1, 0), 4) = None { refl }
+theorem scratch_after(io: Io):
+    (match run(scratch_word(), Blocks(λ b => b.same(1)), 1, 0, array_args([Word(42), Ref(Loc(0, 0)), Word(0)], 1, 1), scratch_heap(), io) {
+        Done(a) => a.words,
+        _ => [],
+    }) = [Word(42)]
+{ refl }
+
+theorem empty_array(): sysv_array_valid([], 4, 0) = True { refl }
+theorem empty_alignment_slot(): array_reserve(0) = 8 { refl }

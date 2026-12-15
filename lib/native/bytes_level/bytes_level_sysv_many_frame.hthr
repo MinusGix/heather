@@ -66,7 +66,7 @@ fn Stack::many_opened<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, sel
 }
 
 theorem Stack::many_open_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d, size: Nat, pos: 0 < size, small: size <= 2056,
+    s: MachineState<M>, d, size: Nat, pos: 0 < size, small: size <= 4104,
     rsp: s.gprs.rsp = stack.at(d + size), code: CodeResident(fetch, s.memory, canonical_block_bytes(many_open(size)), s.rip)):
     MachineSteps(fetch, data, stack.writes, s, stack.many_opened(s, d, size))
 {
@@ -98,7 +98,7 @@ theorem Stack::many_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
 }
 
 theorem Stack::many_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i, size: Nat, ret: u64, small: size <= 2056, code: CodeResident(fetch, s.memory, many_back(size), s.rip),
+    s: MachineState<M>, i, size: Nat, ret: u64, small: size <= 4104, code: CodeResident(fetch, s.memory, many_back(size), s.rip),
     rsp: s.gprs.rsp = stack.at(i + 8), fits: i + 8 + size + 8 <= stack.size,
     saved: read_word(data, s.memory, stack.at(i + 8 + size)) = Some(ret)):
     MachineSteps(fetch, data, stack.writes, s, stack.frame_release(s, i + 8 + size, ret, many_close(size)))
