@@ -21,7 +21,13 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin_distance;
+import owned_pin_flat_map;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_budget;
 import owned_pin_probe;
+import owned_pin_trace;
 
 // Non-exported local helper (inlined into callers; keeps exported symbols
 // mutually non-calling for callgrind `--toggle-collect`).
@@ -219,3 +225,6 @@ generate pin_flat_lookup("rh_get_or");
 
 generate prove_spec_total("rh_insert", rh_insert::program);
 generate prove_spec_total("rh_remove", rh_remove::program);
+
+generate pin_flat_map("rh_insert", False);
+generate pin_flat_map("rh_remove", True);

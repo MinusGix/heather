@@ -1,0 +1,158 @@
+// Deletion and full-table insertion search the same probe sequence. The
+// two loops capture their index in different positions in the argument
+// list. They also return it in different positions.
+import string;
+import owned_pin_calls;
+import owned_spec;
+import placement_seam;
+import owned_pin_loop;
+import spec_closed;
+import body;
+import logic;
+import bool;
+import bitvec;
+import list;
+import owned_pin;
+import owned_pin_probe;
+import owned_pin_trace;
+import owned_pin_access;
+import owned_pin_budget;
+
+fn position_tail(mask: u64, delete: Bool, s: Probe, f: u64) → BudgetData() {
+    if delete { [read_word(mask), read_word(s.idx), read_word(s.tag), read_word(f), read_word(0)] }
+    else { [read_word(mask), read_word(s.tag), read_word(f), read_word(0), read_word(s.idx)] }
+}
+
+fn location(delete: Bool, idx, tag, f, found: u64) → BudgetData() {
+    if delete { [read_word(idx), read_word(tag), read_word(f), read_word(found)] }
+    else { [read_word(tag), read_word(f), read_word(found), read_word(idx)] }
+}
+
+fn search_step<A>(mask: u64, args: Probe → u64 → BudgetData(), pack: Probe → u64 → u64 → A, encode: A → BudgetData(),
+    occ: Probe → Paired<u64>, eq: Probe → Paired<Bool>, s: Probe, f: u64) →
+    LoopTrace<Probe, A>(λ p => args(p, f - 1), encode, λ _ => True) {
+    let earlier: Probe → BudgetData() = λ p => args(p, f - 1);
+    let valid: A → Type = λ _ => True;
+    let done = λ (x: u64) => stop_at<Probe, A>(earlier, encode, valid, returned<A>(encode, fixed(pack(s, f, x))), trivial);
+    let next = advance(mask, s);
+    let more = again_at<Probe, A>(earlier, encode, valid, earlier(next), next, refl);
+    let check = branch_at<Probe, A>(earlier, encode, valid, eq(s), done(1), more);
+    let d = occ(s);
+    let same = branch_at<Probe, A>(earlier, encode, valid, through<u64, Bool>(d, λ x => x.eq_bit(s.tag)), check, more);
+    branch_at<Probe, A>(earlier, encode, valid, through<u64, Bool>(d, λ x => x.unsigned_lt_bit(s.tag)), done(0), same)
+}
+
+fn gap_step<S, A>(args: S → u64 → BudgetData(), pack: S → u64 → A, encode: A → BudgetData(), valid: A → Type,
+    ready: (s: S) → (f: u64) → valid(pack(s, f)), s: S, f: u64, tag: Paired<u64>, t: S,
+    slot: BudgetData(), agree: slot = args(t, f - 1)) →
+    LoopTrace<S, A>(λ p => args(p, f - 1), encode, valid) {
+    let earlier: S → BudgetData() = λ p => args(p, f - 1);
+    let stop = stop_at<S, A>(earlier, encode, valid, returned<A>(encode, fixed(pack(s, f))), ready(s, f));
+    let next = again_at<S, A>(earlier, encode, valid, slot, t, agree);
+    let keep = through<u64, Bool>(tag, λ n => (1: u64).unsigned_lt_bit(n));
+    branch_at<S, A>(earlier, encode, valid, keep, stop, next, negated := True)
+}
+
+// Select by callee index. The second call may depend on data read back
+// from the first call (the deletion gap), or be the alternative probe.
+fn answers(a, b: BudgetData(), g: Nat, _xs: BudgetData()) → BudgetData() {
+    match g { Zero => a, Succ(n) => match n { Zero => a, Succ(_) => b } }
+}
+
+theorem two_calls(fs: List<Func>, total: FoldTotal(fs), inputs, a, b: BudgetData(),
+    inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, inputs),
+    calls: (funcs_at(fs, 0)).body.needs(read_tys(), spec_strs(read_schema()), answers(a, b), leaf_world(read_schema(), fs), 0,
+        Env::start(read_tys(), inputs), λ _ t => t, True)):
+    leaf_world(read_schema(), fs, 0, inputs) =
+        (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), answers(a, b), 0, inputs) {
+    let begin = total_denotes(read_schema(), fs, total, 0, inputs, inv);
+    let eq = (funcs_at(fs, 0)).body.discharge(read_tys(), spec_strs(read_schema()), answers(a, b), leaf_world(read_schema(), fs), 0,
+        BudgetData(), Env::start(read_tys(), inputs), λ ds => ds, λ _ t => t, λ _ => Nil, λ _ => Nil, True, calls, λ _ _ z => ⟨refl, z⟩);
+    trans(begin, sym(eq.left))
+}
+
+fn can_replace(tag, displaced: u64, occ: Paired<u64>) → Paired<Bool> {
+    let old = displaced.eq_bit(0);
+    let both: Bool → Bool → Bool = λ a b => {
+        let x: u64 = convoy(a, convoy(b, 1, 0), 0);
+        x.eq_bit(1)
+    };
+    let ok: ((a, b: Bool) → both(a, b) = (a && b)) =
+        λ a b => match a { False => refl, True => match b { True => refl, False => refl }};
+    let same = through<u64, Bool>(occ, λ v => v.eq_bit(tag));
+    Paired(both(same.ir, old), same.src && old, trans(cong_fn(λ (b: Bool) => both(b, old), same.same), ok(same.src, old)))
+}
+
+// A collision either leaves the carried entry unchanged or exchanges it
+// with the resident. The two paths call the loop with different tables.
+fn displace_step<S, A>(args: S → u64 → BudgetData(), pack: S → u64 → u64 → A, encode: A → BudgetData(), valid: A → Type,
+    ready: (s: S) → (f, a: u64) → valid(pack(s, f, a)), s: S, f, tag, displaced: u64, occ: Paired<u64>, eq: Paired<Bool>,
+    next, swapped: S, called: BudgetData(), same: called = args(swapped, f - 1)) →
+    LoopTrace<S, A>(λ p => args(p, f - 1), encode, valid) {
+    let earlier: S → BudgetData() = λ p => args(p, f - 1);
+    let done = λ (a: u64) => stop_at<S, A>(earlier, encode, valid, returned<A>(encode, fixed(pack(s, f, a))), ready(s, f, a));
+    let exchange = again_at<S, A>(earlier, encode, valid, called, swapped, same);
+    let more = again_at<S, A>(earlier, encode, valid, earlier(next), next, refl);
+    let check = branch_at<S, A>(earlier, encode, valid, eq, done(2), more);
+    let keep = branch_at<S, A>(earlier, encode, valid, can_replace(tag, displaced, occ), check, more);
+    let poorer = branch_at<S, A>(earlier, encode, valid, through<u64, Bool>(occ, λ v => v.unsigned_lt_bit(tag)), exchange, keep);
+    branch_at<S, A>(earlier, encode, valid, through<u64, Bool>(occ, λ v => v.eq_bit(0)), done(1), poorer)
+}
+
+fn carry_args(mask, k, v, tag, displaced, f: u64, fields: BudgetData(), i: u64) → BudgetData() {
+    let head: BudgetData() = [read_word(mask), read_word(k), read_word(v), read_word(tag), read_word(displaced), read_word(f), read_word(0)];
+    head.append(fields.append([read_word(i)]))
+}
+
+fn carry_reply(k, v, tag, displaced, f, action, i: u64, fields: BudgetData()) → BudgetData() {
+    let head: BudgetData() = [read_word(k), read_word(v), read_word(tag), read_word(displaced), read_word(f), read_word(action), read_word(i)];
+    head.append(fields)
+}
+
+fn replaced(mask, f, idx: u64, d: Paired<u64>, k, v: Paired<u64>, fields: Paired<BudgetData()>) → Paired<BudgetData()> {
+    let send = λ (x: u64) (a: u64) (b: u64) (fs: BudgetData()) => carry_args(mask, a, b, x + 1, 1, f, fs, idx);
+    let eq: (send(d.ir, k.ir, v.ir, fields.ir) = send(d.src, k.src, v.src, fields.src)) = {
+        rewrite d.same;
+        rewrite k.same;
+        rewrite v.same;
+        rewrite fields.same;
+        refl
+    };
+    Paired(send(d.ir, k.ir, v.ir, fields.ir), send(d.src, k.src, v.src, fields.src), eq)
+}
+
+// Insertion's full-table search and deletion's initial search have the
+// same body. They capture the initial index at different points.
+fn probe_proof(generic: String, delete, is_split: Bool) → String {
+    let routine = if delete {"1"} else {"2"};
+    let proof = if delete {"first"} else {"second"};
+    let mode = if delete {"True"} else {"False"};
+    let state = generic ++ "::loop" ++ routine ++ "_State";
+    let run = generic ++ "::loop" ++ routine ++ "_run";
+    let pre = if is_split {"cmp,kd,vd,key,t,mask,"} else {"key,meta,kv,mask,"};
+    let call = "(" ++ pre ++ (if delete {"s.idx,s.tag,f,0)"} else {"s.tag,f,0,s.idx)"});
+    let pack = if delete {"(s.idx,s.tag,f,b)"} else {"(s.tag,f,b,s.idx)"};
+    let search = if is_split {
+        "let args=owned_pin_split_map::map_args(l,t,key,mask," ++ mode ++ "); let start=owned_pin_probe::home(l.ek.word(key),mask); " ++
+        "let occ:owned_pin_probe::Probe → owned_pin_access::Paired<u64> = λ s => owned_pin_access::initial(t.dists,small).load(owned_pin_access::fixed(s.idx),0); " ++
+        "let eq:owned_pin_probe::Probe → owned_pin_access::Paired<Bool> = λ s => owned_pin_access::through<u64,Bool>(owned_pin_probe::mapped_read(l.ek,t.keys,s.idx,l.dk,keys),λ n=>n.eq_bit(l.ek.word(key))); "
+    } else {
+        "let args=owned_pin_flat_map::search_args_flat(x,key,mask," ++ mode ++ "); let start=owned_pin_probe::home(key,mask); " ++
+        "let occ:owned_pin_probe::Probe → owned_pin_access::Paired<u64> = λ s => owned_pin_access::initial(meta,small).load(owned_pin_access::fixed(s.idx),0); " ++
+        "let eq:owned_pin_probe::Probe → owned_pin_access::Paired<Bool> = λ s => owned_pin_access::through<u64,Bool>(owned_pin_access::initial(kv,fits).load(owned_pin_access::fixed<u64>(s.idx << 1),0),λ n=>n.eq_bit(key)); "
+    };
+    let inv = if is_split { "⟨refl,⟨top,⟨small,⟨kfit,⟨vfit,⟨top,⟨top,⟨top,⟨top,⟨top,trivial⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩" }
+        else { "⟨refl,⟨top,⟨small,⟨fits,⟨top,⟨top,⟨top,⟨top,⟨top,trivial⟩⟩⟩⟩⟩⟩⟩⟩⟩" };
+    search ++
+    "let run:owned_pin_probe::Probe → u64 → " ++ state ++ " = λ s f => " ++ run ++ call ++ "; " ++
+    "let pack:owned_pin_probe::Probe → u64 → u64 → " ++ state ++ " = λ s f b => " ++ pack ++ "; " ++
+    "let encode:" ++ state ++ " → owned_pin_budget::BudgetData() = λ r => owned_pin_distance::location(" ++ mode ++ ",r.idx,r.tag,r.fuel,r.found); " ++
+    "let " ++ proof ++ "=owned_pin_trace::traced_run(fs,total," ++ routine ++ ",args,run,λ s f=>pack(s,f,0),encode,λ _=>True,owned_pin_distance::search_step(mask,args,pack,encode,occ,eq), " ++
+    "λ _ _ => " ++ inv ++ ",λ _ _=>trivial,λ s f=>" ++ run ++ "::unfold" ++ call ++ ",λ _ _ _=>refl,start,cap); let p=run(start,cap); "
+}
+
+fn both_proofs(name, inv: String, delete: Bool) → String {
+    let results = if delete {"encode(p),raw(r)"} else {"raw(r),encode(p)"};
+    "let main=owned_pin_distance::two_calls(fs,total," ++ name ++ "::pin_args(a)," ++ results ++ "," ++ inv ++
+    ",⟨sym(first.left),⟨sym(second.left),trivial⟩⟩); "
+}

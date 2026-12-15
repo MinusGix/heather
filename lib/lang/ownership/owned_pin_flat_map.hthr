@@ -1,0 +1,198 @@
+import owned_pin_inputs;
+import string;
+import tactic;
+import owned_pin_distance;
+import owned_pin;
+import owned_pin_trace;
+import owned_pin_access;
+import owned_pin_probe;
+import owned_pin_budget;
+import logic;
+import nat;
+import bool;
+import bitvec;
+import list;
+import list_words;
+import body;
+
+record FlatMap { meta: List<u64>, kv: List<u64> }
+fn Sized(x: FlatMap) → Type { (x.meta.len() < Nat::pow(2, 64)) ∧ (x.kv.len() < Nat::pow(2, 64)) }
+record Gap { idx: u64, data: FlatMap, fits: Sized(data) }
+
+fn search_args_flat(x: FlatMap, key, mask: u64, del: Bool, s: Probe, f: u64) → BudgetData() {
+    Cons(read_word(key), Cons(write_result(x.meta), Cons(write_result(x.kv), position_tail(mask, del, s, f))))
+}
+
+fn gap_words(meta, kv: List<u64>, idx, f: u64) → BudgetData() {
+    [read_word(f), read_word(idx), write_result(meta), write_result(kv)]
+}
+
+fn gap_args(mask: u64, s: Gap, f: u64) → BudgetData() {
+    [read_word(mask), read_word(f), write_result(s.data.meta), write_result(s.data.kv), read_word(s.idx)]
+}
+
+fn gap_move<A>(mask: u64, pack: Gap → u64 → A, encode: A → BudgetData(), valid: A → Type,
+    ready: (s: Gap) → (f: u64) → valid(pack(s, f)), s: Gap, f: u64) →
+    LoopTrace<Gap, A>(λ g => gap_args(mask, g, f - 1), encode, valid) {
+    let next = (s.idx + 1) & mask;
+    let meta = initial(s.data.meta, s.fits.left);
+    let kv = initial(s.data.kv, s.fits.right);
+    let tag = meta.load(fixed(next), 0);
+    let dist = meta.store(fixed(s.idx), through<u64, u64>(tag, λ n => n - 1));
+    let src_base = next << 1;
+    let dest_base = s.idx << 1;
+    let k = kv.load(fixed(src_base), 0);
+    let v = kv.load(fixed<u64>(src_base + 1), 0);
+    let vals = kv.store(fixed(dest_base), k).store(fixed<u64>(dest_base + 1), v);
+    let t = Gap(next, FlatMap(dist.value.src, vals.value.src), ⟨dist.fits, vals.fits⟩);
+    let args: List<u64> → List<u64> → BudgetData() = λ x y =>
+        [read_word(mask), read_word(f - 1), write_result(x), write_result(y), read_word(next)];
+    let ok = together<List<u64>, List<u64>, BudgetData()>(dist.value, vals.value, args);
+    gap_step<Gap, A>(gap_args(mask), pack, encode, valid, ready, s, f, tag, t, ok.ir, ok.same)
+}
+
+fn flat_invalid(x: FlatMap) → Paired<Bool> {
+    let cap = x.meta.len_u64();
+    let z = cap.eq_bit(0);
+    let power = (cap & (cap - 1)).eq_bit(0);
+    let short = (x.kv.len_u64() >> 1).unsigned_lt_bit(cap);
+    let ok: ((a, b, c: Bool) → flat_flag(a, b, c).eq_bit(1) = (a || !b || c)) =
+        λ a b c => match a { True => refl, False => match b { False => refl, True => match c { False => refl, True => refl } } };
+    Paired(flat_flag(z, power, short).eq_bit(1), z || !power || short, ok(z, power, short))
+}
+
+fn flat_reply<A>(pack: List<u64> → List<u64> → u64 → A, encode: A → BudgetData(), meta, kv: Paired<List<u64>>, size: Paired<u64>) → Returned<A>(encode) {
+    let eq: (pack(meta.ir, kv.ir, size.ir) = pack(meta.src, kv.src, size.src)) = {
+        rewrite meta.same;
+        rewrite kv.same;
+        rewrite size.same;
+        refl
+    };
+    returned<A>(encode, Paired(pack(meta.ir, kv.ir, size.ir), pack(meta.src, kv.src, size.src), eq))
+}
+
+fn delete_answer<A>(x: FlatMap, size, found: u64, s: Gap, pack: List<u64> → List<u64> → u64 → A, encode: A → BudgetData()) →
+    Returned<A>(encode) {
+    let decreased = chosen<u64>(fixed((0: u64).unsigned_lt_bit(size)), fixed(size - 1), fixed<u64>(0));
+    let cleared = initial(s.data.meta, s.fits.left).store(fixed(s.idx), fixed<u64>(0));
+    let old = flat_reply<A>(pack, encode, fixed(x.meta), fixed(x.kv), fixed(size));
+    let removed = flat_reply<A>(pack, encode, cleared.value, fixed(s.data.kv), decreased);
+    let result = branching<A>(encode, fixed(found.eq_bit(1)), removed, old);
+    branching<A>(encode, flat_invalid(x), old, result)
+}
+
+theorem delete_final<A>(x: FlatMap, size, found: u64, s: Gap, source: A, pack: List<u64> → List<u64> → u64 → A, encode: A → BudgetData(),
+    eq: delete_answer<A>(x, size, found, s, pack, encode).src = source):
+    delete_answer<A>(x, size, found, s, pack, encode).ir = encode(source) {
+    trans(delete_answer<A>(x, size, found, s, pack, encode).same, cong_fn(encode, eq))
+}
+
+record Carry { slot: Gap, k: u64, v: u64, tag: u64, displaced: u64 }
+
+fn pair_fields(meta, kv: List<u64>) → BudgetData() { [write_result(meta), write_result(kv)] }
+
+fn start_carry(mask: u64, s: Carry, f: u64) → BudgetData() {
+    let x = s.slot.data;
+    carry_args(mask, s.k, s.v, s.tag, s.displaced, f, pair_fields(x.meta, x.kv), s.slot.idx)
+}
+
+fn displace<A>(mask: u64, pack: Carry → u64 → u64 → A, encode: A → BudgetData(), valid: A → Type,
+    ready: (s: Carry) → (f, a: u64) → valid(pack(s, f, a)), s: Carry, f: u64) →
+    LoopTrace<Carry, A>(λ g => start_carry(mask, g, f - 1), encode, valid) {
+    let i = s.slot.idx;
+    let j = (i + 1) & mask;
+    let x = s.slot.data;
+    let meta = initial(x.meta, s.slot.fits.left);
+    let kv = initial(x.kv, s.slot.fits.right);
+    let occ = meta.load(fixed(i), 0);
+    let base = i << 1;
+    let prev = kv.load(fixed(base), 0);
+    let val = kv.load(fixed<u64>(base + 1), 0);
+    let d = meta.store(fixed(i), fixed(s.tag));
+    let pairs = kv.store(fixed(base), fixed(s.k)).store(fixed<u64>(base + 1), fixed(s.v));
+    let next = Carry(Gap(j, x, s.slot.fits), s.k, s.v, s.tag + 1, s.displaced);
+    let moved = Gap(j, FlatMap(d.value.src, pairs.value.src), ⟨d.fits, pairs.fits⟩);
+    let swapped = Carry(moved, prev.src, val.src, occ.src + 1, 1);
+    let fields = together<List<u64>, List<u64>, BudgetData()>(d.value, pairs.value, pair_fields);
+    let args = replaced(mask, f - 1, j, occ, prev, val, fields);
+    let same = through<u64, Bool>(prev, λ k => k.eq_bit(s.k));
+    displace_step<Carry, A>(start_carry(mask), pack, encode, valid, ready, s, f, s.tag, s.displaced, occ, same, next, swapped, args.ir, args.same)
+}
+
+fn insert_answer<A>(x: FlatMap, ok: Sized(x), size, val, found, idx, action: u64, r: Carry, pack: List<u64> → List<u64> → u64 → A, encode: A → BudgetData()) →
+    Returned<A>(encode) {
+    let out = flat_reply<A>(pack, encode);
+    let old = out(fixed(x.meta), fixed(x.kv), fixed(size));
+    let y = r.slot.data;
+    let meta = initial(y.meta, r.slot.fits.left);
+    let kv = initial(y.kv, r.slot.fits.right);
+    let base = r.slot.idx << 1;
+    let d = meta.store(fixed(r.slot.idx), fixed(r.tag));
+    let pairs = kv.store(fixed(base), fixed(r.k)).store(fixed<u64>(base + 1), fixed(r.v));
+    let overwritten = kv.store(fixed<u64>(base + 1), fixed(r.v));
+    let add = out(d.value, pairs.value, fixed(size + 1));
+    let update = out(meta.value, overwritten.value, fixed(size));
+    let fail = out(meta.value, kv.value, fixed(size));
+    let present = branching<A>(encode, fixed(action.eq_bit(2)), update, fail);
+    let room = branching<A>(encode, fixed(action.eq_bit(1)), add, present);
+    let replacement = initial(x.kv, ok.right).store(fixed<u64>((idx << 1) + 1), fixed(val));
+    let full = out(fixed(x.meta), chosen<List<u64>>(fixed(found.eq_bit(1)), replacement.value, fixed(x.kv)), fixed(size));
+    let checked = branching<A>(encode, fixed(size.unsigned_lt_bit(x.meta.len_u64())), room, full);
+    branching<A>(encode, flat_invalid(x), old, checked)
+}
+
+theorem insert_final<A>(x: FlatMap, ok: Sized(x), size, val, found, idx, action: u64, r: Carry, source: A, pack: List<u64> → List<u64> → u64 → A, encode: A → BudgetData(),
+    eq: insert_answer<A>(x, ok, size, val, found, idx, action, r, pack, encode).src = source):
+    insert_answer<A>(x, ok, size, val, found, idx, action, r, pack, encode).ir = encode(source) {
+    trans(insert_answer<A>(x, ok, size, val, found, idx, action, r, pack, encode).same, cong_fn(encode, eq))
+}
+
+fn flat_exchange(name: String) → String {
+    let state = name ++ "::loop1_State";
+    let run = name ++ "::loop1_run";
+    let slot = "(mask,s.k,s.v,s.tag,s.displaced,f,0,s.slot.data.meta,s.slot.data.kv,s.slot.idx)";
+    "let init=owned_pin_flat_map::Carry(owned_pin_flat_map::Gap(start.idx,x,ok),key,a.val,1,0); " ++
+    "let fill:owned_pin_flat_map::Carry → u64 → " ++ state ++ " = λ s f => " ++ run ++ slot ++ "; " ++
+    "let exit:owned_pin_flat_map::Carry → u64 → u64 → " ++ state ++ " = λ s f b => (s.k,s.v,s.tag,s.displaced,f,b,s.slot.data.meta,s.slot.data.kv,s.slot.idx); " ++
+    "let raw:" ++ state ++ " → owned_pin_budget::BudgetData() = λ r => owned_pin_distance::carry_reply(r.cur_k,r.cur_v,r.cur_tag,r.inserted,r.fuel,r.action,r.idx,owned_pin_flat_map::pair_fields(r.meta,r.kv)); " ++
+    "let valid:" ++ state ++ " → Type = λ r => owned_pin_flat_map::Sized(owned_pin_flat_map::FlatMap(r.meta,r.kv)); " ++
+    "let ready: (s:owned_pin_flat_map::Carry) → (f,b:u64) → valid(exit(s,f,b)) = λ s _ _ => s.slot.fits; " ++
+    "let first=owned_pin_trace::traced_run(fs,total,1,owned_pin_flat_map::start_carry(mask),fill,λ s f=>exit(s,f,0),raw,valid,owned_pin_flat_map::displace(mask,exit,raw,valid,ready), " ++
+    "λ s _ => ⟨refl,⟨top,⟨top,⟨top,⟨top,⟨top,⟨top,⟨top,⟨s.slot.fits.left,⟨s.slot.fits.right,⟨top,trivial⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, " ++
+    "λ s f=>ready(s,f,0),λ s f=>" ++ run ++ "::unfold" ++ slot ++ ",λ _ _ _=>refl,init,cap); " ++
+    "let r=fill(init,cap); let end=owned_pin_flat_map::Carry(owned_pin_flat_map::Gap(r.idx,owned_pin_flat_map::FlatMap(r.meta,r.kv),first.right),r.cur_k,r.cur_v,r.cur_tag,r.inserted); "
+}
+
+fn flat_shift(name: String) → String {
+    let state = name ++ "::loop2_State";
+    let run = name ++ "::loop2_run";
+    let slot = "(mask,f,s.data.meta,s.data.kv,s.idx)";
+    "let init=owned_pin_flat_map::Gap(p.idx,x,ok); " ++
+    "let shift:owned_pin_flat_map::Gap → u64 → " ++ state ++ " = λ s f => " ++ run ++ slot ++ "; " ++
+    "let exit:owned_pin_flat_map::Gap → u64 → " ++ state ++ " = λ s f => (f,s.data.meta,s.data.kv,s.idx); " ++
+    "let raw:" ++ state ++ " → owned_pin_budget::BudgetData() = λ r => owned_pin_flat_map::gap_words(r.meta,r.kv,r.idx,r.shift_fuel); " ++
+    "let valid:" ++ state ++ " → Type = λ r => owned_pin_flat_map::Sized(owned_pin_flat_map::FlatMap(r.meta,r.kv)); " ++
+    "let ready:(s:owned_pin_flat_map::Gap) → (f:u64) → valid(exit(s,f)) = λ s _ => s.fits; " ++
+    "let second=owned_pin_trace::traced_run(fs,total,2,owned_pin_flat_map::gap_args(mask),shift,exit,raw,valid,owned_pin_flat_map::gap_move(mask,exit,raw,valid,ready), " ++
+    "λ s _ => ⟨refl,⟨top,⟨top,⟨s.fits.left,⟨s.fits.right,⟨top,trivial⟩⟩⟩⟩⟩⟩, " ++
+    "ready,λ s f=>" ++ run ++ "::unfold" ++ slot ++ ",λ _ _ _=>refl,init,mask); " ++
+    "let r=shift(init,mask); let end=owned_pin_flat_map::Gap(r.idx,owned_pin_flat_map::FlatMap(r.meta,r.kv),second.right); "
+}
+
+fn pin_flat_map(name: String, delete: Bool) → Tac<List<Decl>> {
+    let fields = "meta:List<u64>,kv:List<u64>,size:u64,key:u64," ++ (if delete {""} else {"val:u64,"}) ++
+        "small:meta.len()<Nat::pow(2,64),fits:kv.len()<Nat::pow(2,64)";
+    let inputs = "[owned_pin::write_result(a.meta),owned_pin::write_result(a.kv),owned_pin::read_word(a.size),owned_pin::read_word(a.key)" ++
+        (if delete {"]"} else {",owned_pin::read_word(a.val)]"});
+    let call = name ++ "(a.meta,a.kv,a.size,a.key" ++ (if delete {")"} else {",a.val)"});
+    let outputs = "[owned_pin::read_word(r.value),owned_pin::write_result(r.meta),owned_pin::write_result(r.kv)]";
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let inv = if delete { "⟨refl,⟨small,⟨fits,⟨top,⟨top,trivial⟩⟩⟩⟩⟩" } else { "⟨refl,⟨small,⟨fits,⟨top,⟨top,⟨top,trivial⟩⟩⟩⟩⟩⟩" };
+    let result = if delete {"delete_final(x,a.size,p.found,end,"} else {"insert_final(x,ok,a.size,a.val,p.found,p.idx,r.action,end,"};
+    let proof = "let fs=" ++ fs ++ "; let total=" ++ name ++ "_pres_total(); let top:(0 < Nat::pow(2,64))=Nat::pow_pos(a:=2,n:=64); " ++
+        "let meta=a.meta; let kv=a.kv; let small=a.small; let fits=a.fits; let key=a.key; let cap=meta.len_u64(); let mask=cap-1; " ++
+        "let x=owned_pin_flat_map::FlatMap(meta,kv); let ok:owned_pin_flat_map::Sized(x)=⟨small,fits⟩; " ++
+        probe_proof(name, delete, False) ++ (if delete {flat_shift(name)} else {flat_exchange(name)}) ++ both_proofs(name, inv, delete) ++
+        "trans(main,owned_pin_flat_map::" ++ result ++ call ++ ",λ x y v => (x,y,v), λ r=>" ++ outputs ++ ",refl))";
+    pin_decls(name, fs, fields, inputs, call, outputs, proof)
+}
