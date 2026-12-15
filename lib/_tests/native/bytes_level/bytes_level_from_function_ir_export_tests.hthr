@@ -1,0 +1,114 @@
+// Shared-backend pilot for a linked runtime fn (issues/bytes-level-translation.md).
+// sha512_t1 is routine 2. It calls routines 0 and 1, so two units of
+// semantic fuel suffice at every input. The exported result is stated at
+// the source function, independently of the translation and optimizer.
+// This is a parallel certificate. The checked-in linked assembly is still
+// produced by compile-x86 on the legacy path.
+import bytes_level_from_function_ir_export;
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_search;
+import bytes_level_replay;
+import bytes_level_move;
+import function_ir_rules;
+import x86_64_stack;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_asm_runs;
+import bytes_level_routines;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import sha512_round;
+import x86_64_memory_contract;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64_asm;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// Each unwrap is paired with a positive Some equation below, so a
+// refusal cannot silently certify a fallback program.
+fn p() → Program { translate_program(sha512_t1::program).unwrap_or(Program([])) }
+
+fn plans() → List<bytes_level_replay::RoutinePlan> { search([], p()) }
+
+fn q() → Program { optimized([], p()) }
+
+fn ps() → List<Place> { q().plan().unwrap_or([]) }
+
+fn code() → Prog { q().lower(ps()).unwrap_or(Start) }
+
+theorem tr(): translate_program(sha512_t1::program) = Some(p()) { refl }
+
+theorem fit(): program_fits(sha512_t1::program, program_counts(sha512_t1::program)) = True { refl }
+
+theorem replayed_ok(): replay_routines(rules_with([]), p().routines, plans()) = Some(q().routines) { refl }
+
+theorem planned(): q().plan() = Some(ps()) { refl }
+
+theorem lowered(): q().lower(ps()) = Some(code()) { refl }
+
+theorem completes(h, e, f, g, k, w: u64, io: Io): WordComplete(p(), 2, 2, [h, e, f, g, k, w], io) { refl }
+
+theorem replayed_below(): RunsBelow(p(), q()) {
+    runs_below_of_same(p(), q(), sim_runs_same(p(), q(),
+        replay_routines_sound(rules_with([]), p().routines, plans(), q().routines, replayed_ok())))
+}
+
+theorem room(h, e, f, g, k, w: u64, io: Io): word_room(q(), 2, 2, [h, e, f, g, k, w], io) = 184 { refl }
+
+theorem sha512_t1_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64, stack: Stack<M>(fetch, data), spans: Spans,
+    top: Nat, h, e, f, g, k, w: u64):
+    WordEntry<M>(Site<M>(fetch, data, code(), last, origin), stack, spans, top, 2, 184, False, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w))
+{
+    translated_word_entry<M>(sha512_t1::program, p(), tr(), fit(), trivial, 2, 2, trivial, refl, [h, e, f, g, k, w],
+        sha512_t1(h, e, f, g, k, w), sha512_t1::agrees(h, e, f, g, k, w), completes(h, e, f, g, k, w),
+        q(), replayed_below(), trivial, ps(), Site<M>(fetch, data, code(), last, origin), lowered(), 184,
+        λ io => rewrite(room(h, e, f, g, k, w, io), Nat::le_refl(184)), stack, spans, top)
+}
+
+theorem entry_offset(): asm_labels(code(), 3) = 80 { refl }
+
+// Omitting a call's placement or stopping before its callee finishes
+// must never establish the certificate.
+theorem missing_placement_refused(): q().lower([]) = None { refl }
+
+theorem insufficient_fuel(h, e, f, g, k, w: u64, io: Io):
+    ¬WordComplete(p(), 1, 2, [h, e, f, g, k, w], io) {
+    λ bad => absurd(bad)
+}
+
+// The bytes including both helpers. The entry label is proved above.
+// To read the artifact back, evaluate the actual assembly with --check.
+fn certified_bytes() → List<u8> {
+    [
+        0x48, 0x89, 0xf9, 0x48, 0xc1, 0xe9, 0x0e, 0x48, 0x89, 0xfa, 0x48, 0xc1, 0xe2, 0x32, 0x48, 0x09,
+        0xd1, 0x48, 0x89, 0xfa, 0x48, 0xc1, 0xea, 0x12, 0x48, 0x89, 0xfe, 0x48, 0xc1, 0xe6, 0x2e, 0x48,
+        0x09, 0xf2, 0x48, 0x31, 0xd1, 0x48, 0x89, 0xfa, 0x48, 0xc1, 0xea, 0x29, 0x48, 0xc1, 0xe7, 0x17,
+        0x48, 0x09, 0xfa, 0x48, 0x89, 0xc8, 0x48, 0x31, 0xd0, 0xc3, 0x48, 0x89, 0xf9, 0x48, 0x21, 0xf1,
+        0x48, 0x89, 0xfe, 0x48, 0xf7, 0xd6, 0x48, 0x21, 0xd6, 0x48, 0x89, 0xc8, 0x48, 0x31, 0xf0, 0xc3,
+        0x48, 0x83, 0xc4, 0xb8, 0x4c, 0x89, 0x64, 0x24, 0x30, 0x4c, 0x89, 0x6c, 0x24, 0x38, 0x4c, 0x89,
+        0x74, 0x24, 0x40, 0x48, 0x89, 0x4c, 0x24, 0x00, 0x48, 0x89, 0x54, 0x24, 0x08, 0x48, 0x89, 0x74,
+        0x24, 0x10, 0x48, 0x89, 0x7c, 0x24, 0x18, 0x4c, 0x89, 0x44, 0x24, 0x20, 0x4c, 0x89, 0x4c, 0x24,
+        0x28, 0x48, 0x89, 0xf7, 0xe8, 0x77, 0xff, 0xff, 0xff, 0x48, 0x8b, 0x4c, 0x24, 0x00, 0x48, 0x8b,
+        0x54, 0x24, 0x08, 0x48, 0x8b, 0x74, 0x24, 0x10, 0x48, 0x8b, 0x7c, 0x24, 0x18, 0x4c, 0x8b, 0x44,
+        0x24, 0x20, 0x4c, 0x8b, 0x4c, 0x24, 0x28, 0x4c, 0x8d, 0x34, 0x07, 0x4c, 0x89, 0x44, 0x24, 0x00,
+        0x4c, 0x89, 0x4c, 0x24, 0x08, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xca, 0xe8, 0x77,
+        0xff, 0xff, 0xff, 0x4c, 0x8b, 0x44, 0x24, 0x00, 0x4c, 0x8b, 0x4c, 0x24, 0x08, 0x49, 0x01, 0xc6,
+        0x4d, 0x01, 0xc6, 0x4b, 0x8d, 0x04, 0x0e, 0x4c, 0x8b, 0x64, 0x24, 0x30, 0x4c, 0x8b, 0x6c, 0x24,
+        0x38, 0x4c, 0x8b, 0x74, 0x24, 0x40, 0x48, 0x83, 0xc4, 0x48, 0xc3,
+    ]
+}
+
+theorem assembled(): assemble(no_fills(), code(), []) = certified_bytes() { refl }
+
+// A checked extraction reads the label offset followed by the assembled
+// bytes. It depends on the lowered program, independently of the literals.
+fn sha512_t1_artifact() → List<Nat> {
+    Cons(asm_labels(code(), 3), assemble(no_fills(), code(), []).map(λ (v: u8) => v.toNat()))
+}
