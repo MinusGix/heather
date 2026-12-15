@@ -1988,6 +1988,13 @@ impl ModulePassMut<'_> {
         }
     }
 
+    /// Demand capture owns a scratch journal, separate from any enclosing
+    /// module delta. Move a committed item's events into its record.
+    fn take_record_events(&self, mark: usize) -> Vec<crate::module_delta::DeltaEvent> {
+        self.pass.module_journal.borrow_mut().as_mut()
+            .expect("demand capture installs a journal").events.split_off(mark)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn elab_item_demand_multi(
         &mut self,
@@ -2105,7 +2112,7 @@ impl ModulePassMut<'_> {
                     .borrow()
                     .as_ref()
                     .map_or(0, |j| j.events.len());
-                let replay_res = self.replay_decl_record(&cached, span.start, &mut |a| {
+                let replay_res = self.replay_decl_record(cached, span.start, &mut |a| {
                     dep_map.get(&a).copied()
                 });
                 if let Ok(replayed_warns) = replay_res {
@@ -2137,22 +2144,16 @@ impl ModulePassMut<'_> {
                             .iter()
                             .filter_map(|old_a| dep_map.get(old_a).copied())
                             .collect();
-                        let events = self
-                            .pass
-                            .module_journal
-                            .borrow()
-                            .as_ref()
-                            .map(|j| j.events[ev_mark..].to_vec())
-                            .unwrap_or_default();
+                        let events = self.take_record_events(ev_mark);
                         // The provider validated the entry fingerprint. Reuse it
                         // before any registry changes made by the replay itself.
-                        let static_fp = cached.static_fingerprint;
+                        let static_fp = cached.static_fingerprint.clone();
                         let (export_proofs, export_proofs_captured) =
                             self.collect_export_proofs_since(psi_mark);
                         let mut record = DeclRecord::capture(
                             canon_names[mod_idx].clone(),
-                            name.clone(),
-                            src_key.to_string(),
+                            name,
+                            item_slice_src.expect("looked up by source"),
                             span.start,
                             psi_mark,
                             extension,
@@ -2163,7 +2164,7 @@ impl ModulePassMut<'_> {
                             glued_deps,
                             events,
                             static_fp,
-                            cached.imports,
+                            cached.imports.clone(),
                             replayed_warns,
                         );
                         record.replayed = true;
@@ -2266,21 +2267,15 @@ impl ModulePassMut<'_> {
                                     .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
                             })
                             .collect();
-                        let events = self
-                            .pass
-                            .module_journal
-                            .borrow()
-                            .as_ref()
-                            .map(|j| j.events[ev_mark..].to_vec())
-                            .unwrap_or_default();
-                        let src_key = item_slice_src.clone().unwrap_or_default();
+                        let events = self.take_record_events(ev_mark);
+                        let src_key = item_slice_src.expect("capture has a source");
                         let static_fp =
                             self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
                         let (export_proofs, export_proofs_captured) =
                             self.collect_export_proofs_since(psi_mark);
                         recorded_decls.push(DeclRecord::capture(
                             canon_names[mod_idx].clone(),
-                            name.clone(),
+                            name,
                             src_key,
                             span.start,
                             psi_mark,
@@ -2372,22 +2367,19 @@ impl ModulePassMut<'_> {
                                         .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
                                 })
                                 .collect();
-                            let events = self
-                                .pass
-                                .module_journal
-                                .borrow()
-                                .as_ref()
-                                .map(|j| j.events[ev_mark..].to_vec())
-                                .unwrap_or_default();
-                            let src_key = item_slice_src.clone().unwrap_or_default();
+                            let events = self.take_record_events(ev_mark);
+                            let src_key = item_slice_src.expect("capture has a source");
                             let static_fp =
                                 self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                            // The worker patches provenance on the record itself.
+                            // The next item can now reuse this journal position.
+                            job.event_idx = None;
                             job.record_idx = Some(recorded_decls.len());
                             let (export_proofs, export_proofs_captured) =
                                 self.collect_export_proofs_since(psi_mark);
                             recorded_decls.push(DeclRecord::capture(
                                 canon_names[mod_idx].clone(),
-                                name.clone(),
+                                name,
                                 src_key,
                                 span.start,
                                 psi_mark,
@@ -2551,20 +2543,14 @@ impl ModulePassMut<'_> {
                             .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
                     })
                     .collect();
-                let events = self
-                    .pass
-                    .module_journal
-                    .borrow()
-                    .as_ref()
-                    .map(|j| j.events[ev_mark..].to_vec())
-                    .unwrap_or_default();
-                let src_key = item_slice_src.clone().unwrap_or_default();
+                let events = self.take_record_events(ev_mark);
+                let src_key = item_slice_src.expect("capture has a source");
                 let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
                 let (export_proofs, export_proofs_captured) =
                     self.collect_export_proofs_since(psi_mark);
                 recorded_decls.push(DeclRecord::capture(
                     canon_names[mod_idx].clone(),
-                    name.clone(),
+                    name,
                     src_key,
                     span.start,
                     psi_mark,

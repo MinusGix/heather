@@ -226,6 +226,63 @@ mod tests {
     }
 
     #[test]
+    fn mixed_replay_between_deferred_proofs_matches_fresh_capture() {
+        let cache = cache("mixed");
+        let source = "fn first() -> Nat { 1 }\n\
+                      theorem a(): first() = 1 { refl }\n\
+                      fn middle() -> Nat { 2 }\n\
+                      theorem b(): middle() = 2 { refl }\n\
+                      fn last() -> Nat { 3 }\n";
+        let specs = [("demo", source, LintProfile::Default)];
+        let mut cold = Elaborator::with_prelude().unwrap();
+        cold.set_theorem_workers(1);
+        let fresh = cold.elab_modules_on_demand(&specs, &[0], None, true).unwrap();
+        cache.save_module_records(&fresh, &["demo"], &cold, &mut PsiHashIndex::new()).unwrap();
+
+        // Change both proofs' source slices and shift the replayed functions.
+        let edited = source.replace("{ refl }", "{  refl  }");
+        let specs = [("demo", edited.as_str(), LintProfile::Default)];
+        let mut warm = Elaborator::with_prelude().unwrap();
+        warm.set_theorem_workers(4);
+        let mut provider = DemandDeclProvider::new(&cache, ImageFreshness::Exact, &[], None);
+        let mixed = warm.elab_modules_on_demand(&specs, &[0], Some(&mut provider), true).unwrap();
+        assert_eq!((mixed.replayed_items, mixed.elaborated_items), (3, 2));
+        let mut clean = Elaborator::with_prelude().unwrap();
+        clean.set_theorem_workers(1);
+        let fresh = clean.elab_modules_on_demand(&specs, &[0], None, true).unwrap();
+        let encode = super::super::encode_decl_records;
+        assert_eq!(encode(&mixed.records), encode(&fresh.records));
+        let _ = fs::remove_dir_all(cache.dir);
+    }
+
+    #[test]
+    fn module_publication_survives_a_failed_exact_write_or_missing_hash() {
+        let cache = cache("partial");
+        let specs = [("demo", "fn f() -> Nat { 1 }\nfn g() -> Nat { f() }\n", LintProfile::Default)];
+        let key = SccCacheKey::compute(&specs, &[0; 32], false, false);
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut outcome = elab.elab_modules_on_demand(&specs, &[0], None, true).unwrap();
+        let publish = |outcome: &CyclicElabOutcome| {
+            DemandDeclProvider::new(&cache, ImageFreshness::Exact, &[], None)
+                .publish(outcome, &elab, &["demo"], Some(key));
+            cache.load_module_records("demo", ImageFreshness::Exact).unwrap()
+        };
+        // Force rename to fail without relying on permissions.
+        fs::create_dir_all(cache.exact_path(key)).unwrap();
+        let module = publish(&outcome);
+        assert_eq!(module.records.len(), 2);
+        assert!(!module.dep_slots[1].is_empty());
+        fs::remove_dir(cache.exact_path(key)).unwrap();
+
+        outcome.records[0].dep_positions.push(usize::MAX);
+        let module = publish(&outcome);
+        assert!(!cache.exact_path(key).exists());
+        assert_eq!(module.records.len(), 1);
+        assert_eq!(module.records[0].source, outcome.records[1].source);
+        let _ = fs::remove_dir_all(cache.dir);
+    }
+
+    #[test]
     fn edited_snapshots_need_only_their_full_base() {
         let cache = cache("undo");
         let base = publish(&cache, 0);

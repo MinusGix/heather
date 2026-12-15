@@ -108,13 +108,14 @@ pub trait DeclReplayProvider {
     /// Look up a cached [`DeclRecord`] for `(module, source_slice)` that is
     /// valid in `elab`'s current world. Returns `(record, dep_map)` where
     /// `dep_map` maps every `old_abs` in `record.dep_positions` to its
-    /// matching `new_abs` in `elab.psi()`.
+    /// matching `new_abs` in `elab.psi()`. The provider retains the record
+    /// for retries and subsequent cache publication.
     fn lookup(
         &mut self,
         elab: &Elaborator,
         module: &str,
         source_slice: &str,
-    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)>;
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)>;
 }
 
 impl DeclRecord {

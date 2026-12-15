@@ -271,7 +271,7 @@ impl DeclReplayProvider for RecordingDeclProvider<'_> {
         elab: &Elaborator,
         module: &str,
         source_slice: &str,
-    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
         let (rec, dep_map) = self.inner.lookup(elab, module, source_slice)?;
         self.replayed.push((rec.module.clone(), rec.span_start, rec.item_name.clone()));
         Some((rec, dep_map))
