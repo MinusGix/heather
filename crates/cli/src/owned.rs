@@ -29,8 +29,9 @@
 //! every level-2 specification of the program that places to the same
 //! program (`placement_sound::spec_end_to_end`).
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
-//! What the ELF's headers, argument prelude and `--report` harness and the
-//! `.s` file's System V shim do is outside the proof (`heather_cli::owned_image`).
+//! The System V proof covers direct entries and the private copy for a
+//! narrow seventh argument. Jumps, other frames, ELF headers, the argument
+//! prelude and `--report` remain outside the proof.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -57,7 +58,7 @@ mod staged;
 /// loaded only when the certificate is checked. What a refusal's report
 /// imports besides (`bytes_level_refusal`), read only when the planner or
 /// the lowering refuses.
-use heather_cli::linked::{OWNED_CERT_IMPORTS as CERT_IMPORTS, OWNED_IMPORTS as IMPORTS, OWNED_REFUSAL_IMPORTS as REFUSAL_IMPORTS};
+use heather_cli::linked::{OWNED_CERT_IMPORTS as CERT_IMPORTS, OWNED_IMPORTS as IMPORTS, OWNED_REFUSAL_IMPORTS as REFUSAL_IMPORTS, OWNED_SYSV_IMPORTS as SYSV_IMPORTS};
 const PROBE: &str = "heather_owned_probe";
 /// The start code's stack budget unless `--stack` names one: room for the
 /// entry's frames, its calls and their guards.
@@ -307,6 +308,7 @@ fn compile_in(
         return Err(crate::native::FAST_LANE_MISS.into());
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    if o.certify && o.asm.is_some() { imports.extend_from_slice(SYSV_IMPORTS); }
     if explaining { imports.push("owned_explain"); }
     let (sources, source_hashes, base_len, cyclic_graph) =
         crate::native::load_with_support(daemon, &o.source, &o.search, &imports)?;
@@ -418,6 +420,15 @@ fn compile_in(
         Ok(())
     };
 
+    // Include the public adapter in the certificate text before computing its voucher key.
+    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], stack: &[u64], signature: &str| {
+        let narrow = image::narrow_words(params);
+        let adapter = if o.asm.is_some() && !defs.allocates {
+            image::sysv_prefix(lowered, &stack_arrays(params, stack)?, &narrow)
+        } else { None };
+        defs.certificate(&prefix, lowered, signature, &recheck, adapter)
+    };
+
     let (defs, lowered, params, results, stack, abi, signature, certificate_text, cert_voucher, cert_vouched) =
         match cached {
             Some((has_program, Some(has_pres), (lowered, params, results, places, staging, plans, stack, abi)))
@@ -440,7 +451,7 @@ fn compile_in(
                     certify: o.certify,
                 };
                 let signature = image::signature(&o.function, visible(&params, &stack), &results);
-                let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
+                let certificate_text = certificate(&defs, &lowered, &params, &stack, &signature)?;
                 let vouchers = crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text);
                 let vouched = crate::native::admits_voucher(gate.as_ref(), vouchers);
                 if vouched_only && !vouched {
@@ -727,7 +738,7 @@ fn compile_in(
                 None
             };
             let signature = image::signature(&o.function, visible(&params, &stack), &results);
-            let certificate_text = if o.certify { defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)? } else { String::new() };
+            let certificate_text = if o.certify { certificate(&defs, &lowered, &params, &stack, &signature)? } else { String::new() };
             let vouchers = o
                 .certify
                 .then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
@@ -894,14 +905,22 @@ fn compile_in(
     drop(world);
 
     if let Some((path, symbol, declaration)) = asm {
+        let narrow = image::narrow_words(&params);
         let about = vec![
             format!("Heather `owned fn` {f}, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower)."),
             match (&certificate_path, o.certify) {
                 // Named by its file, which is beside this one: the text is
                 // the same wherever it was written (`scripts/linked` compiles
                 // into a scratch directory and compares).
-                (Some(cert), true) => format!("The program's bytes are certified by {}; the System V shim around them is outside the proof.",
-                    cert.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()),
+                (Some(cert), true) => {
+                    let name = cert.file_name().unwrap_or_default().to_string_lossy();
+                    match image::sysv_prefix(&lowered, &arrays, &narrow) {
+                        Some(prefix) if prefix.seventh.is_some() =>
+                            format!("The program and framed System V entry bytes are certified by {name}."),
+                        Some(_) => format!("The program and direct System V entry bytes are certified by {name}."),
+                        None => format!("The program's bytes are certified by {name}; the System V shim around them is outside the proof."),
+                    }
+                }
                 _ => "The program's bytes are NOT certified (--no-certify); the System V shim around them is outside the proof.".to_string(),
             },
             // The symbol's signature, as `crates/linked` reads it
@@ -909,7 +928,7 @@ fn compile_in(
             format!("signature: {}", image::signature(symbol, visible(&params, &stack), &results)),
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
-            image::stack_line_with(&lowered, &arrays),
+            image::stack_line_with(&lowered, &arrays, &narrow),
             // Whether the certificate states the precondition in closed form,
             // as `crates/linked` reads it (`OwnedSignature::read`).
             match (&defs.pres, &certificate_path) {
@@ -929,7 +948,7 @@ fn compile_in(
             about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the certified code fills each before reading it",
                 arrays.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), arrays.carve()));
         }
-        let text = image::assembly_with(symbol, &lowered, &image::narrow_words(&params), &arrays, &about);
+        let text = image::assembly_with(symbol, &lowered, &narrow, &arrays, &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         if !json_explain {
             let _ = writeln!(out, "wrote {} (`{symbol}`: {declaration})", path.display());
@@ -2264,7 +2283,15 @@ fn oc_bundle() → List<Nat> {
 
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
-    fn certificate(&self, p: &str, bytes: &[u8], program_len: usize, signature: &str, recheck: &str) -> Result<String, String> {
+    fn certificate(&self, p: &str, lowered: &Lowered, signature: &str, recheck: &str,
+        adapter: Option<image::SysvPrefix<'_>>) -> Result<String, String> {
+        let bytes = &lowered.bytes;
+        let program_len = lowered.program_len;
+        let boundary = if adapter.is_some() {
+            format!("// `{p}_sysv_entry` covers the public System V symbol under its argument and stack premises.")
+        } else {
+            "// Any System V shim is outside the proof.".to_string()
+        };
         if self.allocates { return self.arena_certificate(p, bytes, program_len, signature, recheck); }
         let budget = self.budget;
         let pres = if self.pres.is_some() { format!("// - `{p}_pres_total`: that precondition (`spec_pres`) holds at every argument list coded\n\
@@ -2290,7 +2317,7 @@ fn oc_bundle() → List<Nat> {
 //   out for every schema; the world each function's meaning at the depth its recursion\n\
 //   ends; that depth its measure; the checker's residuals its precondition). Entered with\n\
 //   its room at inputs meeting that precondition, the code returns an answer lowering the\n\
-//   source function's meaning, or stops spent out of room. It rests on `{p}_checks_spec`\n\
+//   reflected program's meaning, or stops spent out of room. It rests on `{p}_checks_spec`\n\
 //   (the checker accepts every function, all measured unless one performs a world\n\
 //   statement) and `{p}_placed_spec` (the program places and replays to `{p}_q()` at\n\
 //   that schema too), both by computation, and on the replayed program running as the\n\
@@ -2298,13 +2325,15 @@ fn oc_bundle() → List<Nat> {
 //   into their callers' routines (`Callee::Inline`); an entry that is itself a loop is\n\
 //   called by `owned::loop_entry` (`owned::program_fns`), whose program this states.\n\
 {pres}//\n\
-// Outside the proof: the ELF's headers and argument prelude, the `--report` harness,\n\
-// and the `.s` file's System V shim.\n\
+// Outside the proof are the ELF headers, argument prelude and `--report` harness.\n\
+{boundary}\n\
 //\n\
 // Recheck: heather check {recheck} <this file>\n");
         let staging = self.staging.as_ref().ok_or("the certificate is written after the probe's reads")?;
         text.push_str(&format!("import {};\n", self.root));
-        for module in IMPORTS.iter().chain(CERT_IMPORTS) { text.push_str(&format!("import {module};\n")); }
+        for module in IMPORTS.iter().chain(CERT_IMPORTS).chain(if adapter.is_some() { SYSV_IMPORTS } else { &[] }) {
+            text.push_str(&format!("import {module};\n"));
+        }
         text.push_str(&format!("\nfn {p}_ds() → List<owned::TypeDesc> {{ {} }}\nfn {p}_fs() → List<body::Func> {{ {} }}\nfn {p}_pf() → List<body::Func> {{ owned::program_fns({p}_fs()) }}\n", self.schema, self.program));
         if self.plans.is_none() { return Err("the certificate is written after the probe's reads".into()); }
         if staging.compact_placement() {
@@ -2363,6 +2392,39 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         fetch, data, last, origin, stack, top, spans, blocks{end_opts})
 }}
 "#));
+        if let Some(prefix) = adapter {
+            let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
+            let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
+            if let Some(width) = prefix.seventh {
+                text.push_str(&format!(r#"
+theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}] ++ [SysvNarrow(6, {width})]) {{ refl }}
+
+theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvStackEntry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], {width}, [{code}])
+{{
+    sysv_stack_entry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], {width}, [{code}],
+        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_acyclic(), refl, refl, refl)
+}}
+"#));
+            } else {
+                text.push_str(&format!(r#"
+theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}]) {{ refl }}
+
+theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
+    sysv_adapter<M>([{ns}], [{code}], refl, refl)
+}}
+
+theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvEntry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], [{code}])
+{{
+    sysv_entry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], [{code}],
+        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_sysv_adapter<M>(), {p}_acyclic(), refl)
+}}
+"#));
+            }
+        }
         if let Some(name) = &self.pres {
             text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
         }

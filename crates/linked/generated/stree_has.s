@@ -1,5 +1,5 @@
 # Heather `owned fn` static_btree_native::stree_has, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by stree_has_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by stree_has_certificate.hthr.
 # signature: stree_has(buf: &[u64], x: u64) -> u64
 # C: uint64_t stree_has(const uint64_t *buf, uint64_t buf_len, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

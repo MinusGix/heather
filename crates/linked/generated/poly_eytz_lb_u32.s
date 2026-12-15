@@ -1,5 +1,5 @@
 # Heather `owned fn` poly_data_native::poly_eytz_lb_u32, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by poly_eytz_lb_u32_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by poly_eytz_lb_u32_certificate.hthr.
 # signature: poly_eytz_lb_u32(a: &[u32], x: u32) -> u64
 # C: uint64_t poly_eytz_lb_u32(const uint32_t *a, uint64_t a_len, uint32_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
@@ -11,7 +11,7 @@
 	.type poly_eytz_lb_u32, @function
 	.p2align 4
 poly_eytz_lb_u32:
-	mov edx, edx
+	.byte 0x89, 0xd2
 .Lpoly_eytz_lb_u32_program:
 .Lpoly_eytz_lb_u32_entry:
 	.byte 0x40, 0xb9, 0x01, 0x00, 0x00, 0x00, 0x48, 0x39, 0xf1, 0x73, 0x58, 0x48, 0x89, 0xf1, 0x41, 0xb8

@@ -1,9 +1,9 @@
 # Heather `owned fn` poly_containers_native::ring_buf_get_u64, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by ring_buf_get_u64_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by ring_buf_get_u64_certificate.hthr.
 # signature: ring_buf_get_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[u64], idx: u64, fallback: u64) -> u64
 # C: uint64_t ring_buf_get_u64(uint64_t rb_head, uint64_t rb_len, uint64_t rb_cap, const uint64_t *rb_buf, uint64_t rb_buf_len, uint64_t idx, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 312 bytes below the return address (the shim's 16 and the entry's room 296); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 296 bytes below the return address (the shim's 0 and the entry's room 296); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_containers_native_ring_buf_get_u64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # soa: rb(head, len, cap, buf)
 	.intel_syntax noprefix
@@ -12,11 +12,6 @@
 	.type ring_buf_get_u64, @function
 	.p2align 4
 ring_buf_get_u64:
-	push qword ptr [rsp + 8]
-	call .Lring_buf_get_u64_entry
-	add rsp, 8
-	ret
-	.p2align 4
 .Lring_buf_get_u64_program:
 .Lring_buf_get_u64_entry:
 	.byte 0x4c, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xd2, 0x75, 0x05, 0x4c, 0x89, 0xd0, 0xeb, 0x43, 0x49

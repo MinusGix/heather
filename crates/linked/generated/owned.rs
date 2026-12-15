@@ -4,9 +4,9 @@
 //
 // The `owned fn`s `crates/linked` links: each file is `heather compile-owned
 // --asm`'s, its program's bytes certified by a zero-axiom `EndToEnd`
-// (docs/native/owned-native-cli.md §2) and its System V shim outside the
-// proof. The second module the crate's `unsafe_code = "deny"` is lifted
-// for, as `exports.rs` is.
+// (docs/native/owned-native-cli.md §2). Each assembly header identifies
+// the coverage of its System V entry. This module and `exports.rs` are
+// the only exceptions to the crate's ban on unsafe code.
 
 // Each file is the compiler's output, verbatim (`options(raw)`). It switches
 // to Intel syntax itself and back to AT&T at its end (so the lint that
@@ -434,10 +434,10 @@ mod raw {
 pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `parent`; the
     //   elements are live, initialised memory for the whole call
@@ -460,10 +460,10 @@ pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
 pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `parent`; the
     //   elements are live, initialised memory for the whole call
@@ -486,10 +486,10 @@ pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
 pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -512,10 +512,10 @@ pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
 pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -538,10 +538,10 @@ pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64
 pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -564,10 +564,10 @@ pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
 pub fn lex_escape_step(state: u64, b: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - the arguments meet the precondition (`spec_pres`): the certificate's
     //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
     //   argument list coded at the signature whose sequences' lengths fit a
@@ -582,10 +582,10 @@ pub fn lex_escape_step(state: u64, b: u64) -> u64 {
 pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `out`, `text`; the
     //   elements are live, initialised memory for the whole call
@@ -608,10 +608,10 @@ pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
 pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `text`; the
     //   elements are live, initialised memory for the whole call
@@ -633,10 +633,10 @@ pub fn lex_slot(text: &[u8]) -> (u64, u64) {
 pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
     //   elements are live, initialised memory for the whole call
@@ -655,10 +655,10 @@ pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
 pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
     //   elements are live, initialised memory for the whole call
@@ -677,10 +677,10 @@ pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
 pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `dense`, `sparse`; the
     //   elements are live, initialised memory for the whole call
@@ -699,10 +699,10 @@ pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
 pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `dense`, `sparse`; the
     //   elements are live, initialised memory for the whole call
@@ -725,10 +725,10 @@ pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u
 pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `dense`, `sparse`; the
     //   elements are live, initialised memory for the whole call
@@ -751,10 +751,10 @@ pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u
 pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `ctrl`, `kv`; the
     //   elements are live, initialised memory for the whole call
@@ -769,14 +769,14 @@ pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u
     unsafe { raw::swiss_flat_get_or(ctrl.as_ptr(), ctrl.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
 }
 
-/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 2088 bytes.
+/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 2072 bytes.
 pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `ctrl`, `kv`; the
     //   elements are live, initialised memory for the whole call
@@ -799,10 +799,10 @@ pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u6
 pub fn swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `ctrl`, `kv`; the
     //   elements are live, initialised memory for the whole call
@@ -825,10 +825,10 @@ pub fn swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64 {
 pub fn fenwick_add(tree: &mut [u64], idx: u64, delta: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -851,10 +851,10 @@ pub fn fenwick_add(tree: &mut [u64], idx: u64, delta: u64) -> u64 {
 pub fn fenwick_prefix_sum(tree: &[u64], idx: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -873,10 +873,10 @@ pub fn fenwick_prefix_sum(tree: &[u64], idx: u64) -> u64 {
 pub fn fenwick_lower_bound(tree: &[u64], target: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -895,10 +895,10 @@ pub fn fenwick_lower_bound(tree: &[u64], target: u64) -> u64 {
 pub fn bittree_insert(buf: &mut [u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -921,10 +921,10 @@ pub fn bittree_insert(buf: &mut [u64], x: u64) -> u64 {
 pub fn bittree_remove(buf: &mut [u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -947,10 +947,10 @@ pub fn bittree_remove(buf: &mut [u64], x: u64) -> u64 {
 pub fn bittree_next_ge(buf: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -969,10 +969,10 @@ pub fn bittree_next_ge(buf: &[u64], x: u64) -> u64 {
 pub fn bittree_prev_le(buf: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -991,10 +991,10 @@ pub fn bittree_prev_le(buf: &[u64], x: u64) -> u64 {
 pub fn rh_get_or(meta: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `meta`, `kv`; the
     //   elements are live, initialised memory for the whole call
@@ -1009,14 +1009,14 @@ pub fn rh_get_or(meta: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     unsafe { raw::rh_get_or(meta.as_ptr(), meta.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
 }
 
-/// `owned fn rh_insert` of `lib/native/data/robin_hood_native.hthr`. STACK: 2104 bytes.
+/// `owned fn rh_insert` of `lib/native/data/robin_hood_native.hthr`. STACK: 2088 bytes.
 pub fn rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `meta`, `kv`; the
     //   elements are live, initialised memory for the whole call
@@ -1039,10 +1039,10 @@ pub fn rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64
 pub fn rh_remove(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `meta`, `kv`; the
     //   elements are live, initialised memory for the whole call
@@ -1065,10 +1065,10 @@ pub fn rh_remove(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64) -> u64 {
 pub fn iheap_insert(buf: &mut [u64], cap: u64, size: u64, key: u64, prio: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1091,10 +1091,10 @@ pub fn iheap_insert(buf: &mut [u64], cap: u64, size: u64, key: u64, prio: u64) -
 pub fn iheap_decrease_key(buf: &mut [u64], cap: u64, size: u64, key: u64, new_prio: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1117,10 +1117,10 @@ pub fn iheap_decrease_key(buf: &mut [u64], cap: u64, size: u64, key: u64, new_pr
 pub fn iheap_pop_min(buf: &mut [u64], cap: u64, size: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1143,10 +1143,10 @@ pub fn iheap_pop_min(buf: &mut [u64], cap: u64, size: u64) -> u64 {
 pub fn segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1169,10 +1169,10 @@ pub fn segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
 pub fn segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1191,10 +1191,10 @@ pub fn segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
 pub fn segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1217,10 +1217,10 @@ pub fn segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
 pub fn segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1239,10 +1239,10 @@ pub fn segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
 pub fn stree_lower_bound(buf: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1261,10 +1261,10 @@ pub fn stree_lower_bound(buf: &[u64], x: u64) -> u64 {
 pub fn stree_has(buf: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1283,10 +1283,10 @@ pub fn stree_has(buf: &[u64], x: u64) -> u64 {
 pub fn xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `fps`; the
     //   elements are live, initialised memory for the whole call
@@ -1305,10 +1305,10 @@ pub fn xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64 {
 pub fn slotmap_insert(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1331,10 +1331,10 @@ pub fn slotmap_insert(buf: &mut [u64], cap: u64, val: u64) -> u64 {
 pub fn slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1353,10 +1353,10 @@ pub fn slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64 
 pub fn slotmap_remove(buf: &mut [u64], cap: u64, handle: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1379,10 +1379,10 @@ pub fn slotmap_remove(buf: &mut [u64], cap: u64, handle: u64) -> u64 {
 pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1405,10 +1405,10 @@ pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
 pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1431,10 +1431,10 @@ pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
 pub fn ring_peek_or(buf: &[u64], cap: u64, idx: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1463,10 +1463,10 @@ pub struct abi_ring_push_cur {
 pub fn abi_ring_push(cur: &mut abi_ring_push_cur, buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1501,10 +1501,10 @@ pub struct abi_packed_read_hdr {
 pub fn abi_packed_read(hdr: &abi_packed_read_hdr) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each record (`hdr`) is passed as a pointer to its generated `#[repr(C)]`
     //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
     //   `LRecord` field offsets.
@@ -1522,10 +1522,10 @@ pub fn abi_packed_read(hdr: &abi_packed_read_hdr) -> u64 {
 pub fn abi_triple_stats(xs: &[u64]) -> (u64, u64, u64) {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
     //   elements are live, initialised memory for the whole call
@@ -1547,10 +1547,10 @@ pub fn abi_triple_stats(xs: &[u64]) -> (u64, u64, u64) {
 pub fn abi_i64_axpy_sum(xs: &[i64], scale: i64, bias: i64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
     //   elements are live, initialised memory for the whole call
@@ -1569,10 +1569,10 @@ pub fn abi_i64_axpy_sum(xs: &[i64], scale: i64, bias: i64) -> i64 {
 pub fn abi_opt_nz_first(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
     //   elements are live, initialised memory for the whole call
@@ -1591,10 +1591,10 @@ pub fn abi_opt_nz_first(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> 
 pub fn poly_segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1617,10 +1617,10 @@ pub fn poly_segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
 pub fn poly_segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1639,10 +1639,10 @@ pub fn poly_segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
 pub fn poly_segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1665,10 +1665,10 @@ pub fn poly_segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
 pub fn poly_segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1687,10 +1687,10 @@ pub fn poly_segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
 pub fn poly_segtree_i64_set(tree: &mut [i64], idx: u64, val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1713,10 +1713,10 @@ pub fn poly_segtree_i64_set(tree: &mut [i64], idx: u64, val: i64) -> u64 {
 pub fn poly_segtree_i64_query(tree: &[i64], l: u64, r: u64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
     //   elements are live, initialised memory for the whole call
@@ -1735,10 +1735,10 @@ pub fn poly_segtree_i64_query(tree: &[i64], l: u64, r: u64) -> i64 {
 pub fn poly_eytz_lb_u64(a: &[u64], x: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
     //   elements are live, initialised memory for the whole call
@@ -1757,10 +1757,10 @@ pub fn poly_eytz_lb_u64(a: &[u64], x: u64) -> u64 {
 pub fn poly_eytz_lb_u32(a: &[u32], x: u32) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
     //   elements are live, initialised memory for the whole call
@@ -1779,10 +1779,10 @@ pub fn poly_eytz_lb_u32(a: &[u32], x: u32) -> u64 {
 pub fn poly_eytz_lb_i64(a: &[i64], x: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
     //   elements are live, initialised memory for the whole call
@@ -1810,10 +1810,10 @@ pub struct poly_slot_read_u8_u64_s {
 pub fn poly_slot_read_u8_u64(s: &poly_slot_read_u8_u64_s) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each record (`s`) is passed as a pointer to its generated `#[repr(C)]`
     //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
     //   `LRecord` field offsets.
@@ -1840,10 +1840,10 @@ pub struct poly_slot_add_i64_s {
 pub fn poly_slot_add_i64(s: &mut poly_slot_add_i64_s, delta: i64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each record (`s`) is passed as a pointer to its generated `#[repr(C)]`
     //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
     //   `LRecord` field offsets.
@@ -1875,10 +1875,10 @@ pub struct poly_ring_push_u64_cur {
 pub fn poly_ring_push_u64(cur: &mut poly_ring_push_u64_cur, buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1914,10 +1914,10 @@ pub struct poly_ring_push_i64_cur {
 pub fn poly_ring_push_i64(cur: &mut poly_ring_push_i64_cur, buf: &mut [i64], val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1943,10 +1943,10 @@ pub fn poly_ring_push_i64(cur: &mut poly_ring_push_i64_cur, buf: &mut [i64], val
 pub fn poly_opt_first_nz64(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
     //   elements are live, initialised memory for the whole call
@@ -1961,14 +1961,14 @@ pub fn poly_opt_first_nz64(xs: &[u64], fallback: Option<core::num::NonZeroU64>) 
     { let raw_v = unsafe { raw::poly_opt_first_nz64(xs.as_ptr(), xs.len() as u64, match fallback { None => 0, Some(v) => v.get() }) }; if raw_v == 0u64 { None } else { Some(raw_v) } }
 }
 
-/// `owned fn ring_buf_get_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 312 bytes.
+/// `owned fn ring_buf_get_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 296 bytes.
 pub fn ring_buf_get_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[u64], idx: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
     //   elements are live, initialised memory for the whole call
@@ -1999,14 +1999,14 @@ pub fn ring_buf_get_u64_view(rb: &ring_buf_get_u64_rb<'_>, idx: u64, fallback: u
     ring_buf_get_u64(rb.head, rb.len, rb.cap, rb.buf, idx, fallback)
 }
 
-/// `owned fn ring_buf_get_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 312 bytes.
+/// `owned fn ring_buf_get_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 296 bytes.
 pub fn ring_buf_get_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[i64], idx: u64, fallback: i64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
     //   elements are live, initialised memory for the whole call
@@ -2041,10 +2041,10 @@ pub fn ring_buf_get_i64_view(rb: &ring_buf_get_i64_rb<'_>, idx: u64, fallback: i
 pub fn ring_buf_push_u64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
     //   elements are live, initialised memory for the whole call
@@ -2087,10 +2087,10 @@ pub fn ring_buf_push_u64_view(rb: &mut ring_buf_push_u64_rb<'_>, val: u64) -> u6
 pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64], val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `rb_buf`; the
     //   elements are live, initialised memory for the whole call
@@ -2129,14 +2129,14 @@ pub fn ring_buf_push_i64_view(rb: &mut ring_buf_push_i64_rb<'_>, val: i64) -> u6
     ring_buf_push_i64(&mut rb.head, &mut rb.len, &mut rb.cap, rb.buf, val)
 }
 
-/// `owned fn poly_rh_get_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 832 bytes.
+/// `owned fn poly_rh_get_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 816 bytes.
 pub fn poly_rh_get_u64_i64(t_dists: &[u64], t_keys: &[u64], t_vals: &[i64], key: u64, fallback: i64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2166,14 +2166,14 @@ pub fn poly_rh_get_u64_i64_view(t: &poly_rh_get_u64_i64_t<'_>, key: u64, fallbac
     poly_rh_get_u64_i64(t.dists, t.keys, t.vals, key, fallback)
 }
 
-/// `owned fn poly_rh_insert_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+/// `owned fn poly_rh_insert_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
 pub fn poly_rh_insert_u64_i64(t_dists: &mut [u64], t_keys: &mut [u64], t_vals: &mut [i64], key: u64, val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2207,14 +2207,14 @@ pub fn poly_rh_insert_u64_i64_view(t: &mut poly_rh_insert_u64_i64_t<'_>, key: u6
     poly_rh_insert_u64_i64(t.dists, t.keys, t.vals, key, val)
 }
 
-/// `owned fn poly_rh_remove_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1808 bytes.
+/// `owned fn poly_rh_remove_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1744 bytes.
 pub fn poly_rh_remove_u64_i64(t_dists: &mut [u64], t_keys: &mut [u64], t_vals: &mut [i64], key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2248,14 +2248,14 @@ pub fn poly_rh_remove_u64_i64_view(t: &mut poly_rh_remove_u64_i64_t<'_>, key: u6
     poly_rh_remove_u64_i64(t.dists, t.keys, t.vals, key)
 }
 
-/// `owned fn poly_rh_get_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 832 bytes.
+/// `owned fn poly_rh_get_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 816 bytes.
 pub fn poly_rh_get_i64_u64(t_dists: &[u64], t_keys: &[i64], t_vals: &[u64], key: i64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2285,14 +2285,14 @@ pub fn poly_rh_get_i64_u64_view(t: &poly_rh_get_i64_u64_t<'_>, key: i64, fallbac
     poly_rh_get_i64_u64(t.dists, t.keys, t.vals, key, fallback)
 }
 
-/// `owned fn poly_rh_insert_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+/// `owned fn poly_rh_insert_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
 pub fn poly_rh_insert_i64_u64(t_dists: &mut [u64], t_keys: &mut [i64], t_vals: &mut [u64], key: i64, val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2326,14 +2326,14 @@ pub fn poly_rh_insert_i64_u64_view(t: &mut poly_rh_insert_i64_u64_t<'_>, key: i6
     poly_rh_insert_i64_u64(t.dists, t.keys, t.vals, key, val)
 }
 
-/// `owned fn poly_rh_remove_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1808 bytes.
+/// `owned fn poly_rh_remove_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1744 bytes.
 pub fn poly_rh_remove_i64_u64(t_dists: &mut [u64], t_keys: &mut [i64], t_vals: &mut [u64], key: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `t_dists`, `t_keys`, `t_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2367,14 +2367,14 @@ pub fn poly_rh_remove_i64_u64_view(t: &mut poly_rh_remove_i64_u64_t<'_>, key: i6
     poly_rh_remove_i64_u64(t.dists, t.keys, t.vals, key)
 }
 
-/// `owned fn poly_slotmap_get_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 424 bytes.
+/// `owned fn poly_slotmap_get_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 384 bytes.
 pub fn poly_slotmap_get_u64(sm_cursor: u64, sm_len: u64, sm_ctrl: &[u64], sm_vals: &[u64], handle: u64, fallback: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2405,14 +2405,14 @@ pub fn poly_slotmap_get_u64_view(sm: &poly_slotmap_get_u64_sm<'_>, handle: u64, 
     poly_slotmap_get_u64(sm.cursor, sm.len, sm.ctrl, sm.vals, handle, fallback)
 }
 
-/// `owned fn poly_slotmap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1136 bytes.
+/// `owned fn poly_slotmap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1056 bytes.
 pub fn poly_slotmap_insert_u64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], val: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2450,14 +2450,14 @@ pub fn poly_slotmap_insert_u64_view(sm: &mut poly_slotmap_insert_u64_sm<'_>, val
     poly_slotmap_insert_u64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, val)
 }
 
-/// `owned fn poly_slotmap_remove_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 864 bytes.
+/// `owned fn poly_slotmap_remove_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 840 bytes.
 pub fn poly_slotmap_remove_u64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], handle: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2495,14 +2495,14 @@ pub fn poly_slotmap_remove_u64_view(sm: &mut poly_slotmap_remove_u64_sm<'_>, han
     poly_slotmap_remove_u64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, handle)
 }
 
-/// `owned fn poly_slotmap_get_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 424 bytes.
+/// `owned fn poly_slotmap_get_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 384 bytes.
 pub fn poly_slotmap_get_i64(sm_cursor: u64, sm_len: u64, sm_ctrl: &[u64], sm_vals: &[i64], handle: u64, fallback: i64) -> i64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2533,14 +2533,14 @@ pub fn poly_slotmap_get_i64_view(sm: &poly_slotmap_get_i64_sm<'_>, handle: u64, 
     poly_slotmap_get_i64(sm.cursor, sm.len, sm.ctrl, sm.vals, handle, fallback)
 }
 
-/// `owned fn poly_slotmap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1136 bytes.
+/// `owned fn poly_slotmap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1056 bytes.
 pub fn poly_slotmap_insert_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [i64], val: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2578,14 +2578,14 @@ pub fn poly_slotmap_insert_i64_view(sm: &mut poly_slotmap_insert_i64_sm<'_>, val
     poly_slotmap_insert_i64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, val)
 }
 
-/// `owned fn poly_slotmap_remove_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 864 bytes.
+/// `owned fn poly_slotmap_remove_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 840 bytes.
 pub fn poly_slotmap_remove_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [i64], handle: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `sm_ctrl`, `sm_vals`; the
     //   elements are live, initialised memory for the whole call
@@ -2623,14 +2623,14 @@ pub fn poly_slotmap_remove_i64_view(sm: &mut poly_slotmap_remove_i64_sm<'_>, han
     poly_slotmap_remove_i64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, handle)
 }
 
-/// `owned fn poly_iheap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+/// `owned fn poly_iheap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
 pub fn poly_iheap_insert_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
     //   elements are live, initialised memory for the whole call
@@ -2664,14 +2664,14 @@ pub fn poly_iheap_insert_u64_view(h: &mut poly_iheap_insert_u64_h<'_>, id: u64, 
     poly_iheap_insert_u64(h.heap, h.pos, h.keys, id, key)
 }
 
-/// `owned fn poly_iheap_decrease_key_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2000 bytes.
+/// `owned fn poly_iheap_decrease_key_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1920 bytes.
 pub fn poly_iheap_decrease_key_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, new_key: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
     //   elements are live, initialised memory for the whole call
@@ -2709,10 +2709,10 @@ pub fn poly_iheap_decrease_key_u64_view(h: &mut poly_iheap_decrease_key_u64_h<'_
 pub fn poly_iheap_pop_min_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64]) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
     //   elements are live, initialised memory for the whole call
@@ -2746,14 +2746,14 @@ pub fn poly_iheap_pop_min_u64_view(h: &mut poly_iheap_pop_min_u64_h<'_>) -> u64 
     poly_iheap_pop_min_u64(h.heap, h.pos, h.keys)
 }
 
-/// `owned fn poly_iheap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2120 bytes.
+/// `owned fn poly_iheap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
 pub fn poly_iheap_insert_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, key: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
     //   elements are live, initialised memory for the whole call
@@ -2787,14 +2787,14 @@ pub fn poly_iheap_insert_i64_view(h: &mut poly_iheap_insert_i64_h<'_>, id: u64, 
     poly_iheap_insert_i64(h.heap, h.pos, h.keys, id, key)
 }
 
-/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2000 bytes.
+/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1920 bytes.
 pub fn poly_iheap_decrease_key_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, new_key: i64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
     //   elements are live, initialised memory for the whole call
@@ -2832,10 +2832,10 @@ pub fn poly_iheap_decrease_key_i64_view(h: &mut poly_iheap_decrease_key_i64_h<'_
 pub fn poly_iheap_pop_min_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64]) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.
     // - each sequence is its first element's address and its element count
     //   (`values_lower`): a slice's pointer and `len()`, for `h_heap`, `h_pos`, `h_keys`; the
     //   elements are live, initialised memory for the whole call

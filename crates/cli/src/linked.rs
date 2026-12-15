@@ -826,6 +826,7 @@ pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", 
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
     "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed", "owned_optimized"];
+pub const OWNED_SYSV_IMPORTS: &[&str] = &["x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_frame", "owned_sysv"];
 pub const OWNED_REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
 
 /// The rows of `OWNED.tsv`: `<module>\t<function>`, the function an `owned
@@ -1085,10 +1086,10 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
 pub {unsafety}fn {symbol}({taken}){answer} {{
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them; the
-    //   shim (outside the proof) keeps the callee-saved registers, passes a
-    //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.{lending}{rec_lending}{writing}{precondition}
+    // - the arguments are the entry's words as System V passes them.
+    //   The assembly header identifies checked System V adapters. For
+    //   other entries we trust the shim to pass the words and preserve
+    //   callee-saved registers.{lending}{rec_lending}{writing}{precondition}
     // - the stack below this call's return address has STACK bytes of room;
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
@@ -1181,9 +1182,9 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
 //
 // The `owned fn`s `crates/linked` links: each file is `heather compile-owned
 // --asm`'s, its program's bytes certified by a zero-axiom `EndToEnd`
-// (docs/native/owned-native-cli.md §2) and its System V shim outside the
-// proof. The second module the crate's `unsafe_code = \"deny\"` is lifted
-// for, as `exports.rs` is.
+// (docs/native/owned-native-cli.md §2). Each assembly header identifies
+// the coverage of its System V entry. This module and `exports.rs` are
+// the only exceptions to the crate's ban on unsafe code.
 
 // Each file is the compiler's output, verbatim (`options(raw)`). It switches
 // to Intel syntax itself and back to AT&T at its end (so the lint that
@@ -1653,7 +1654,7 @@ mod tests {
             results: vec![false; results.len() + mut_words], budget: 4096, guarded, room: 40 };
         let precondition = if closed { format!("closed (`m_{symbol}_pres_total`, `SpecTotal`): …") } else { format!("open: no `{symbol}_pres_total` …") };
         format!("# Heather `owned fn` m::{symbol}\n# signature: {}\n# C: …\n# {}\n# precondition: {precondition}\n\t.intel_syntax noprefix\n",
-            image::signature(symbol, params, results), image::stack_line(&lowered))
+            image::signature(symbol, params, results), image::stack_line(&lowered, &image::narrow_words(params)))
     }
 
     fn owned_param(name: &str, layout: crate::owned_image::Layout, mode: crate::owned_image::Mode) -> crate::owned_image::Param {

@@ -1,5 +1,5 @@
 # Heather `owned fn` robin_hood_native::rh_remove, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by rh_remove_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by rh_remove_certificate.hthr.
 # signature: rh_remove(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64) -> u64
 # C: uint64_t rh_remove(uint64_t *meta, uint64_t meta_len, uint64_t *kv, uint64_t kv_len, uint64_t size, uint64_t key);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

@@ -561,6 +561,7 @@ fn owned_kernels_link_from_c() {
         ("sum64", "uint64_t sum64(const uint64_t *xs, uint64_t xs_len);"),
         ("add_into", "void add_into(uint32_t *dst, uint64_t dst_len, const uint32_t *src, uint64_t src_len, uint64_t n);"),
         ("sum_words", "uint32_t sum_words(const uint32_t *xs, uint64_t xs_len, uint64_t n);"),
+        ("sum_seven", "uint64_t sum_seven(uint8_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint8_t g);"),
         ("min32", "uint32_t min32(uint32_t a, uint32_t b);"),
         ("schedule", "void schedule(uint32_t *w, uint64_t w_len, uint64_t n);"),
         ("fold_lower", "void fold_lower(uint8_t *text, uint64_t text_len, uint64_t n);"),
@@ -575,8 +576,28 @@ fn owned_kernels_link_from_c() {
                 let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
                 assert!(stdout.contains(declaration), "{function}: {stdout}");
                 let text = std::fs::read_to_string(&assembly).unwrap();
-                let shim = "_certificate.hthr; the System V shim around them is outside the proof";
-                assert!(text.contains(&format!("# C: {declaration}")) && text.contains(shim), "{text}");
+                assert!(text.contains(&format!("# C: {declaration}")), "{text}");
+                let cert = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
+                let direct = text.contains("direct System V entry bytes are certified");
+                let framed = text.contains("framed System V entry bytes are certified");
+                assert_eq!(direct || framed, cert.contains("_sysv_entry<M>"), "{text}");
+                assert_eq!(framed, function == "sum_seven", "{text}");
+                if direct {
+                    assert!(cert.contains("_sysv_signature()") && cert.contains("_sysv_adapter<M>()"));
+                } else if framed {
+                    assert!(text.contains("the shim's 16 ") && cert.contains("SysvStackEntry<M>"), "{text}");
+                    assert!(cert.contains("[SysvNarrow(0, 1)] ++ [SysvNarrow(6, 1)]"));
+                } else {
+                    assert!(text.contains("System V shim around them is outside the proof"), "{text}");
+                }
+                if function == "min32" {
+                    assert!(direct && text.contains("min32:\n\t.byte 0x89, 0xff, 0x89, 0xf6\n.Lmin32_program:"), "{text}");
+                    assert!(cert.contains("SysvAdapter<M>([SysvNarrow(0, 4), SysvNarrow(1, 4)], [0x89, 0xff, 0x89, 0xf6])"));
+                }
+                if function == "sum_down" { assert!(!direct && !framed, "{text}"); }
+                if function == "axpy_at" {
+                    assert!(direct && text.contains("the shim's 0 ") && !text.contains("push qword"), "{text}");
+                }
             });
         }
     });
@@ -599,6 +620,12 @@ uint64_t sum64(const uint64_t *xs, uint64_t xs_len);
 void add_into(uint32_t *dst, uint64_t dst_len, const uint32_t *src, uint64_t src_len, uint64_t n);
 uint32_t sum_words(const uint32_t *xs, uint64_t xs_len, uint64_t n);
 uint32_t min32(uint32_t a, uint32_t b);
+// Pass full dirty words to the assembly symbol. Check the caller's copy
+// of word seven after return, reporting a write with an impossible sum.
+uint64_t dirty_seven(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+__asm__(".text\n.globl dirty_seven\ndirty_seven:\n"
+        "pushq 8(%rsp)\ncall sum_seven\npopq %rcx\n"
+        "cmpq 8(%rsp), %rcx\nje 1f\nmovq $-1, %rax\n1: ret\n");
 void schedule(uint32_t *w, uint64_t w_len, uint64_t n);
 void fold_lower(uint8_t *text, uint64_t text_len, uint64_t n);
 
@@ -685,6 +712,9 @@ int main(void) {
         uint32_t x = (uint32_t)next(), y = (uint32_t)next();
         if (min32(x, y) != (x < y ? x : y)) { printf("min32 %u\n", round); return 13; }
         if (min32_dirty(next() << 32 | x, next() << 32 | y) != (x < y ? x : y)) { printf("min32 dirty %u\n", round); return 14; }
+
+        if (dirty_seven(UINT64_C(0xff00000000) | x, 2, 3, 4, 5, 6, UINT64_C(0xff00000000) | y)
+                != (uint8_t)x + UINT64_C(20) + (uint8_t)y) { printf("sum_seven %u\n", round); return 19; }
 
         uint64_t words = next() % 65;
         for (unsigned i = 0; i < 64; ++i) sched[i] = sref[i] = (uint32_t)next();

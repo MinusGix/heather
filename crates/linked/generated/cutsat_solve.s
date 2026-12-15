@@ -1,5 +1,5 @@
 # Heather `owned fn` cutsat_native::cutsat_solve, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by cutsat_solve_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by cutsat_solve_certificate.hthr.
 # signature: cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64
 # C: uint64_t cutsat_solve(uint64_t *buf, uint64_t buf_len, uint64_t n_vars, uint64_t max_rows, uint64_t max_rounds);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

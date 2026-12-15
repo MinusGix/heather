@@ -1,5 +1,5 @@
 # Heather `owned fn` indexed_heap_native::iheap_pop_min, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by iheap_pop_min_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by iheap_pop_min_certificate.hthr.
 # signature: iheap_pop_min(buf: &mut [u64], cap: u64, size: u64) -> u64
 # C: uint64_t iheap_pop_min(uint64_t *buf, uint64_t buf_len, uint64_t cap, uint64_t size);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

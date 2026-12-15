@@ -1,5 +1,5 @@
 # Heather `owned fn` fenwick_native::fenwick_add, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by fenwick_add_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by fenwick_add_certificate.hthr.
 # signature: fenwick_add(tree: &mut [u64], idx: u64, delta: u64) -> u64
 # C: uint64_t fenwick_add(uint64_t *tree, uint64_t tree_len, uint64_t idx, uint64_t delta);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

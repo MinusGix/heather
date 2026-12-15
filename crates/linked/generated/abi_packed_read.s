@@ -1,5 +1,5 @@
 # Heather `owned fn` linked_abi_demo::abi_packed_read, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by abi_packed_read_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by abi_packed_read_certificate.hthr.
 # signature: abi_packed_read(hdr: &{u8, u64}) -> u64
 # C: uint64_t abi_packed_read(const void *hdr);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

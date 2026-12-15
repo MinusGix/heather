@@ -1,5 +1,5 @@
 # Heather `owned fn` poly_containers_native::poly_opt_first_nz64, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by poly_opt_first_nz64_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by poly_opt_first_nz64_certificate.hthr.
 # signature: poly_opt_first_nz64(xs: &[u64], fallback: u64) -> u64
 # C: uint64_t poly_opt_first_nz64(const uint64_t *xs, uint64_t xs_len, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

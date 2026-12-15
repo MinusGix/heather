@@ -1,5 +1,5 @@
 # Heather `owned fn` xor_filter_native::xor8_has, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by xor8_has_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by xor8_has_certificate.hthr.
 # signature: xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64
 # C: uint64_t xor8_has(const uint8_t *fps, uint64_t fps_len, uint64_t block_len, uint64_t seed, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

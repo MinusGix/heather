@@ -1,5 +1,5 @@
 # Heather `owned fn` sparse_native::sparse_remove, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by sparse_remove_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by sparse_remove_certificate.hthr.
 # signature: sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64
 # C: uint64_t sparse_remove(uint64_t *dense, uint64_t dense_len, uint64_t *sparse, uint64_t sparse_len, uint64_t n, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

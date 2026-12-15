@@ -1,5 +1,5 @@
 # Heather `owned fn` lexer_slot::lex_slot, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by lex_slot_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by lex_slot_certificate.hthr.
 # signature: lex_slot(text: &[u8]) -> (u64, u64)
 # C: struct lex_slot_answer { uint64_t first, second; } lex_slot(const uint8_t *text, uint64_t text_len);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

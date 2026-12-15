@@ -1,5 +1,5 @@
 # Heather `owned fn` fenwick_native::fenwick_lower_bound, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by fenwick_lower_bound_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by fenwick_lower_bound_certificate.hthr.
 # signature: fenwick_lower_bound(tree: &[u64], target: u64) -> u64
 # C: uint64_t fenwick_lower_bound(const uint64_t *tree, uint64_t tree_len, uint64_t target);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

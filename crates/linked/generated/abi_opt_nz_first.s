@@ -1,5 +1,5 @@
 # Heather `owned fn` linked_abi_demo::abi_opt_nz_first, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by abi_opt_nz_first_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by abi_opt_nz_first_certificate.hthr.
 # signature: abi_opt_nz_first(xs: &[u64], fallback: u64) -> u64
 # C: uint64_t abi_opt_nz_first(const uint64_t *xs, uint64_t xs_len, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

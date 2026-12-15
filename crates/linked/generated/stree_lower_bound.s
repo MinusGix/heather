@@ -1,5 +1,5 @@
 # Heather `owned fn` static_btree_native::stree_lower_bound, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by stree_lower_bound_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by stree_lower_bound_certificate.hthr.
 # signature: stree_lower_bound(buf: &[u64], x: u64) -> u64
 # C: uint64_t stree_lower_bound(const uint64_t *buf, uint64_t buf_len, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

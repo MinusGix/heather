@@ -1,5 +1,5 @@
 # Heather `owned fn` snapshot_native::snapshot_order, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by snapshot_order_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by snapshot_order_certificate.hthr.
 # signature: snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64
 # C: uint64_t snapshot_order(uint64_t *buf, uint64_t buf_len, uint64_t out, uint64_t budget);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

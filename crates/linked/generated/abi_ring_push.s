@@ -1,5 +1,5 @@
 # Heather `owned fn` linked_abi_demo::abi_ring_push, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by abi_ring_push_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by abi_ring_push_certificate.hthr.
 # signature: abi_ring_push(cur: &mut {u64, u64, u64}, buf: &mut [u64], val: u64) -> u64
 # C: uint64_t abi_ring_push(void *cur, uint64_t *buf, uint64_t buf_len, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

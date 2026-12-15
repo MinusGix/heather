@@ -1,5 +1,5 @@
 # Heather `owned fn` lexer_numeral::lex_numeral, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by lex_numeral_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by lex_numeral_certificate.hthr.
 # signature: lex_numeral(out: &mut [u64], text: &[u8]) -> u64
 # C: uint64_t lex_numeral(uint64_t *out, uint64_t out_len, const uint8_t *text, uint64_t text_len);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

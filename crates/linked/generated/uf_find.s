@@ -1,5 +1,5 @@
 # Heather `owned fn` owned_union_find_tests::uf_find, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by uf_find_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by uf_find_certificate.hthr.
 # signature: uf_find(parent: &mut [u64], n: u64, start: u64) -> u64
 # C: uint64_t uf_find(uint64_t *parent, uint64_t parent_len, uint64_t n, uint64_t start);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

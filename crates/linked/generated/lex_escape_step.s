@@ -1,5 +1,5 @@
 # Heather `owned fn` lexer_escape::lex_escape_step, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by lex_escape_step_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by lex_escape_step_certificate.hthr.
 # signature: lex_escape_step(state: u64, b: u64) -> u64
 # C: uint64_t lex_escape_step(uint64_t state, uint64_t b);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

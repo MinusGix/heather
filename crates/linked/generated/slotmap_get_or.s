@@ -1,5 +1,5 @@
 # Heather `owned fn` slot_map_native::slotmap_get_or, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by slotmap_get_or_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by slotmap_get_or_certificate.hthr.
 # signature: slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64
 # C: uint64_t slotmap_get_or(const uint64_t *buf, uint64_t buf_len, uint64_t cap, uint64_t handle, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

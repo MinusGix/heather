@@ -1,9 +1,9 @@
 # Heather `owned fn` swiss_native::swiss_flat_insert, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by swiss_flat_insert_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by swiss_flat_insert_certificate.hthr.
 # signature: swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u64, val: u64) -> u64
 # C: uint64_t swiss_flat_insert(uint64_t *ctrl, uint64_t ctrl_len, uint64_t *kv, uint64_t kv_len, uint64_t empties, uint64_t key, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 2088 bytes below the return address (the shim's 16 and the entry's room 2072); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 2072 bytes below the return address (the shim's 0 and the entry's room 2072); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`swiss_native_swiss_flat_insert_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 	.intel_syntax noprefix
 	.text
@@ -11,11 +11,6 @@
 	.type swiss_flat_insert, @function
 	.p2align 4
 swiss_flat_insert:
-	push qword ptr [rsp + 8]
-	call .Lswiss_flat_insert_entry
-	add rsp, 8
-	ret
-	.p2align 4
 .Lswiss_flat_insert_program:
 .Lswiss_flat_insert_entry:
 	.byte 0x4c, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x90, 0x4c, 0x89, 0x64, 0x24, 0x48, 0x4c, 0x89

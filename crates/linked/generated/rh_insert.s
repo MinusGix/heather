@@ -1,9 +1,9 @@
 # Heather `owned fn` robin_hood_native::rh_insert, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by rh_insert_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by rh_insert_certificate.hthr.
 # signature: rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64) -> u64
 # C: uint64_t rh_insert(uint64_t *meta, uint64_t meta_len, uint64_t *kv, uint64_t kv_len, uint64_t size, uint64_t key, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 2104 bytes below the return address (the shim's 16 and the entry's room 2088); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 2088 bytes below the return address (the shim's 0 and the entry's room 2088); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`robin_hood_native_rh_insert_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 	.intel_syntax noprefix
 	.text
@@ -11,11 +11,6 @@
 	.type rh_insert, @function
 	.p2align 4
 rh_insert:
-	push qword ptr [rsp + 8]
-	call .Lrh_insert_entry
-	add rsp, 8
-	ret
-	.p2align 4
 .Lrh_insert_program:
 .Lrh_insert_entry:
 	.byte 0x4c, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x98, 0x4c, 0x89, 0x64, 0x24, 0x38, 0x4c, 0x89

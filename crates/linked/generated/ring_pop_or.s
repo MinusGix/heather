@@ -1,5 +1,5 @@
 # Heather `owned fn` ring_buffer_native::ring_pop_or, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by ring_pop_or_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by ring_pop_or_certificate.hthr.
 # signature: ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64
 # C: uint64_t ring_pop_or(uint64_t *buf, uint64_t buf_len, uint64_t cap, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

@@ -1,5 +1,5 @@
 # Heather `owned fn` indexed_heap_native::iheap_decrease_key, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by iheap_decrease_key_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by iheap_decrease_key_certificate.hthr.
 # signature: iheap_decrease_key(buf: &mut [u64], cap: u64, size: u64, key: u64, new_prio: u64) -> u64
 # C: uint64_t iheap_decrease_key(uint64_t *buf, uint64_t buf_len, uint64_t cap, uint64_t size, uint64_t key, uint64_t new_prio);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

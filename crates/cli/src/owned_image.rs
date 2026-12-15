@@ -8,15 +8,15 @@
 //! - **Certified**: the program's bytes, and in the ELF's default harness
 //!   the start code after them, are `Program::lower_started`'s (the
 //!   certificate states the literal by `refl`, and `lower_started_runs` /
-//!   `lower_program_tracks` at those bytes).
+//!   `lower_program_tracks` at those bytes). Direct System V symbols also
+//!   have a checked register extension prefix (`SysvEntry`).
 //! - **Outside the proof**, written here: the ELF's headers and its data
 //!   segment; the prelude that loads the arguments into the entry's
 //!   registers before the verified start code (the start theorem's premise
 //!   `stack.Passed(args, …)` is what it establishes); the `--report`
 //!   harness, which replaces the start code with a call that writes the
 //!   answer words and the written buffers to stdout; and the `.s` file's
-//!   System V shim (callee-saved registers, the stack's seventh and eighth
-//!   words into R10/R11, the floor in RBP).
+//!   System V shims that jump or require a frame.
 //!
 //! The entry's calling convention is the bytes level's
 //! (`bytes_level_plan`'s `Routine::plan`, `function_ir_lower_calls`'
@@ -602,25 +602,23 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
     Some(format!("{answer} {symbol}({});", if ps.is_empty() { "void".to_string() } else { ps.join(", ") }))
 }
 
-/// Whether the `.s` shim needs a call frame around the entry rather than
-/// falling through / tail-jumping directly into `.L{symbol}_entry`:
-/// guarded entries read the stack floor from `rbp` (so the shim must save
-/// `rbp` and compute the floor), `sret` entries (3..=9 result words) save `rbx`
-/// and the hidden `sret` pointer (`rdi`) and unpack `RESULT_REGISTERS` back
-/// into `[sret]`, stack arrays carve space from the shim's frame, and entries
-/// with stacked (7th+) word parameters re-push them above the entry's return
-/// address (and clear any narrow stacked words on our copy).
-///
-/// Certified `owned fn` entries already speak System V AMD64 directly
-/// (`Site::Returned` in `x86_64_call_contract.hthr` proves `Kept(callee_kept(),
-/// ...)` for `rbx, rbp, r12, r13, r14, r15`, args in `rdi..r9`, return in
-/// `rax`/`rdx`), so unguarded entries with <= 2 results, <= 6 word args, and
-/// no stack arrays need zero stack frame and zero callee-save pushes/pops.
-fn shim_needs_frame(lowered: &Lowered, arrays: &StackArrays) -> bool {
-    lowered.guarded
-        || lowered.results.len() >= 3
-        || !arrays.0.is_empty()
-        || lowered.parameters.len() > ARGUMENT_REGISTERS.len()
+/// Shared by assembly, the certificate and stack accounting. Full-width
+/// arguments seven and eight can stay above the original return address.
+/// A narrow stack argument needs a private copy to keep the caller's
+/// argument area unchanged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShimFrame { None, Seventh(u8), General }
+
+fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> ShimFrame {
+    if lowered.guarded || lowered.results.len() >= 3 || !arrays.0.is_empty() || lowered.parameters.len() > MAX_WORDS {
+        return ShimFrame::General;
+    }
+    // narrow_words lists scalar positions in increasing order.
+    match narrow.last() {
+        Some(&(6, width)) if lowered.parameters.len() == 7 && lowered.entry() == 0 => ShimFrame::Seventh(width),
+        Some(&(word, _)) if word >= ARGUMENT_REGISTERS.len() => ShimFrame::General,
+        _ => ShimFrame::None,
+    }
 }
 
 /// The bytes of stack the `.s` shim takes below its own return address
@@ -628,8 +626,8 @@ fn shim_needs_frame(lowered: &Lowered, arrays: &StackArrays) -> bool {
 /// entry; otherwise `rbp` (only when `guarded`), `rbx` and the saved System V
 /// `sret` pointer (only when answering three or more words), the carved stack
 /// arrays, the re-pushed seventh+ words, and the entry's return address.
-pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays) -> u64 {
-    if !shim_needs_frame(lowered, arrays) {
+pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> u64 {
+    if shim_frame(lowered, arrays, narrow) == ShimFrame::None {
         return 0;
     }
     let sret = u64::from(lowered.results.len() >= 3);
@@ -638,8 +636,8 @@ pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays) -> u64 {
     8 * (saved + sret + stacked + 1) + arrays.carve()
 }
 
-pub fn shim_stack(lowered: &Lowered) -> u64 {
-    shim_stack_with(lowered, &StackArrays::default())
+pub fn shim_stack(lowered: &Lowered, narrow: &[(usize, u8)]) -> u64 {
+    shim_stack_with(lowered, &StackArrays::default(), narrow)
 }
 
 /// The entry's stack arrays (lib/lang/ownership/owned_stack.hthr): its
@@ -675,17 +673,19 @@ impl StackArrays {
 /// symbol's return address the call takes, where the shim puts the floor,
 /// and whether any call is guarded, which is the only way the code exits
 /// the process.
-pub fn stack_line(lowered: &Lowered) -> String { stack_line_with(lowered, &StackArrays::default()) }
+pub fn stack_line(lowered: &Lowered, narrow: &[(usize, u8)]) -> String {
+    stack_line_with(lowered, &StackArrays::default(), narrow)
+}
 
 /// `stack_line` for an entry with stack arrays: the shim's carve is part
 /// of the shim's bytes.
-pub fn stack_line_with(lowered: &Lowered, arrays: &StackArrays) -> String {
+pub fn stack_line_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> String {
     let guarded = if lowered.guarded {
         format!("some, and one with no room left above the floor exits the process with status {}", SPENT_STATUS)
     } else {
         "none".to_string()
     };
-    let shim = shim_stack_with(lowered, arrays);
+    let shim = shim_stack_with(lowered, arrays, narrow);
     format!("stack: {} bytes below the return address (the shim's {} and the entry's room {}); the floor {} bytes below the stack pointer; guarded calls: {guarded}",
         shim + lowered.room, shim, lowered.room, lowered.budget)
 }
@@ -693,13 +693,6 @@ pub fn stack_line_with(lowered: &Lowered, arrays: &StackArrays) -> String {
 // ---------------------------------------------------------------------------
 // The assembly file
 
-/// The program as a System V function `symbol`: a shim (outside the proof)
-/// that keeps the callee-saved registers, passes a seventh and eighth word
-/// on again above the entry's return address (the caller's are above the
-/// saved registers), sets the floor `budget` bytes below the stack pointer,
-/// and calls the entry; then the program's certified bytes,
-/// the entry's label among them. The answers are left where the entry
-/// leaves them: RAX and RDX are System V's first two.
 /// The entry's narrow words, as `(word index, bytes)`: a word parameter
 /// of fewer than eight bytes. System V leaves the bits above such an
 /// argument unspecified; the bytes level reads a narrow word as zero above
@@ -712,6 +705,50 @@ pub fn narrow_words(params: &[Param]) -> Vec<(usize, u8)> {
         at += p.layout.kinds().len();
     }
     narrow
+}
+
+/// The exact public prefix consumed by both the assembler and the
+/// certificate. The private program immediately follows these bytes.
+pub struct SysvPrefix<'a> {
+    pub registers: &'a [(usize, u8)],
+    pub seventh: Option<u8>,
+    pub bytes: Vec<u8>,
+}
+
+pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(usize, u8)]) -> Option<SysvPrefix<'a>> {
+    if lowered.entry() != 0 { return None; }
+    let (registers, seventh) = match shim_frame(lowered, arrays, narrow) {
+        ShimFrame::None => (narrow, None),
+        ShimFrame::Seventh(width) => (&narrow[..narrow.len() - 1], Some(width)),
+        ShimFrame::General => return None,
+    };
+    let mut prefix = Vec::new();
+    for &(word, width) in registers {
+        let reg = *ARGUMENT_REGISTERS.get(word)?;
+        if reg >= 8 { prefix.push(0x45); } // REX.RB
+        else if width == 1 && reg >= 4 { prefix.push(0x40); } // DIL, SIL
+        match width {
+            1 => prefix.extend_from_slice(&[0x0f, 0xb6]),
+            2 => prefix.extend_from_slice(&[0x0f, 0xb7]),
+            4 => prefix.push(0x89),
+            _ => return None,
+        }
+        prefix.push(0xc0 | ((reg & 7) << 3) | (reg & 7));
+    }
+    if let Some(width) = seventh {
+        // x86_64_sysv_frame::sysv_frame. Reserve a private slot, read the
+        // original word above the return address, clear it and save our
+        // copy. CALL skips exactly ADD rsp,8 and RET on its way in.
+        prefix.extend_from_slice(&[0x48, 0x83, 0xc4, 0xf8, 0x48, 0x8b, 0x44, 0x24, 0x10]);
+        match width {
+            1 => prefix.extend_from_slice(&[0x0f, 0xb6, 0xc0]),
+            2 => prefix.extend_from_slice(&[0x0f, 0xb7, 0xc0]),
+            4 => prefix.extend_from_slice(&[0x89, 0xc0]),
+            _ => return None,
+        }
+        prefix.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0, 0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 8, 0xc3]);
+    }
+    Some(SysvPrefix { registers, seventh, bytes: prefix })
 }
 
 /// A register's name at a width, by x86 register number.
@@ -749,13 +786,12 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     let words = lowered.parameters.len();
     let stacked = words.saturating_sub(ARGUMENT_REGISTERS.len());
     let (offsets, carve) = arrays.layout();
-    let needs_frame = shim_needs_frame(lowered, arrays);
-    if !needs_frame {
-        // Fast path: unguarded entry, <= 2 results, <= 6 word args, no stack
-        // arrays. Certified `owned fn` code already obeys System V AMD64
-        // (`callee_kept` preserved, args in `rdi..r9`, return in `rax`/`rdx`),
-        // so clear any narrow register arguments and enter `.L{symbol}_entry`
-        // directly.
+    let bytes = |out: &mut String, piece: &[u8]| for line in piece.chunks(16) {
+        writeln!(out, "\t.byte {}", line.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ")).unwrap();
+    };
+    if let Some(prefix) = sysv_prefix(lowered, arrays, narrow) {
+        bytes(&mut out, &prefix.bytes);
+    } else if shim_frame(lowered, arrays, narrow) == ShimFrame::None {
         for &(word, bytes) in narrow {
             let ext = match bytes { 4 => "mov", _ => "movzx" };
             if let Some(&reg) = ARGUMENT_REGISTERS.get(word) {
@@ -864,9 +900,6 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     }
     writeln!(out, ".L{symbol}_program:").unwrap();
     let (before, from_entry) = lowered.program().split_at(lowered.entry());
-    let bytes = |out: &mut String, piece: &[u8]| for line in piece.chunks(16) {
-        writeln!(out, "\t.byte {}", line.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ")).unwrap();
-    };
     bytes(&mut out, before);
     writeln!(out, ".L{symbol}_entry:").unwrap();
     bytes(&mut out, from_entry);
@@ -984,13 +1017,42 @@ mod tests {
     }
 
     #[test]
+    fn direct_symbol_has_the_checked_extension_bytes() {
+        let mut code = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 6],
+            results: vec![false], budget: 4096, guarded: false, room: 64 };
+        let ns = [(0, 1), (1, 2), (2, 4), (3, 1), (4, 2), (5, 4)];
+        let prefix = |code: &Lowered| sysv_prefix(code, &StackArrays::default(), &ns).map(|p| p.bytes);
+        // mixed_adapter in x86_64_sysv_tests.hthr
+        assert_eq!(prefix(&code).unwrap(), [0x40, 0x0f, 0xb6, 0xff, 0x0f, 0xb7, 0xf6, 0x89, 0xd2,
+            0x0f, 0xb6, 0xc9, 0x45, 0x0f, 0xb7, 0xc0, 0x45, 0x89, 0xc9]);
+        assert!(assembly("f", &code, &ns, &[]).contains("0x45, 0x89, 0xc9\n.Lf_program:"));
+        code.labels[0] = 1;
+        assert!(prefix(&code).is_none());
+        code.labels[0] = 0;
+        code.guarded = true;
+        assert!(prefix(&code).is_none());
+        code.guarded = false;
+        for words in 7..=8 {
+            code.parameters.resize(words, false);
+            assert!(prefix(&code).is_some());
+            assert_eq!(sysv_prefix(&code, &StackArrays::default(), &[(words - 1, 4)]).and_then(|p| p.seventh),
+                if words == 7 { Some(4) } else { None });
+        }
+        code.parameters.push(false);
+        assert!(prefix(&code).is_none());
+        code.parameters.truncate(6);
+        code.results.resize(3, false);
+        assert!(prefix(&code).is_none());
+    }
+
+    #[test]
     fn the_shim_loads_the_stack_words_only_when_there_are_any() {
         let mut lowered = Lowered { bytes: vec![0x90, 0xc3], program_len: 2, labels: vec![1], parameters: vec![false; 6], results: vec![false], budget: 4096, guarded: false, room: 64 };
         let text = assembly("f", &lowered, &[], &["about".into()]);
         assert!(!text.contains("push") && !text.contains("add rsp") && !text.contains("call "), "{text}");
         assert!(text.contains("f:\n\tjmp .Lf_entry\n"), "{text}");
         assert!(text.contains(".Lf_program:\n\t.byte 0x90\n.Lf_entry:\n\t.byte 0xc3"), "{text}");
-        assert_eq!(shim_stack(&lowered), 0);
+        assert_eq!(shim_stack(&lowered, &[]), 0);
         // Entry at byte 0 falls straight into the certified code with zero shim instructions.
         lowered.labels = vec![0];
         let text = assembly("f", &lowered, &[], &[]);
@@ -1002,22 +1064,30 @@ mod tests {
         let text = assembly("f", &lowered, &[], &[]);
         assert!(text.contains("\tpush rbp\n\tmovabs rax, 4096\n\tmov rbp, rsp\n\tsub rbp, rax\n\tcall .Lf_entry\n\tpop rbp\n\tret\n"), "{text}");
         assert!(!text.contains("push rbx") && !text.contains("push r12"), "{text}");
-        assert_eq!(shim_stack(&lowered), 16);
+        assert_eq!(shim_stack(&lowered, &[]), 16);
         // Guarded with 8 words: eighth at +24 (past rbp + ret + seventh), then seventh moved to +24.
         lowered.parameters = vec![false; 8];
         let text = assembly("f", &lowered, &[], &[]);
         assert_eq!(text.matches("\tpush qword ptr [rsp + 24]\n").count(), 2, "{text}");
         assert!(text.contains("\tadd rsp, 16\n\tpop rbp\n\tret\n"), "{text}");
-        // Unguarded with 8 words: no rbp save, eighth at +16 (past ret + seventh), then seventh moved to +16.
         lowered.guarded = false;
-        let text = assembly("f", &lowered, &[], &[]);
-        assert_eq!(text.matches("\tpush qword ptr [rsp + 16]\n").count(), 2, "{text}");
-        assert!(text.contains("\tadd rsp, 16\n\tret\n") && !text.contains("push rbp"), "{text}");
-        assert_eq!(shim_stack(&lowered), 24);
-        lowered.parameters = vec![false; 7];
-        let text = assembly("f", &lowered, &[], &[]);
-        assert!(text.contains("\tpush qword ptr [rsp + 8]\n") && text.contains("\tadd rsp, 8\n"), "{text}");
-        assert_eq!(shim_stack(&lowered), 16);
+        for words in 7..=8 {
+            lowered.parameters.resize(words, false);
+            let text = assembly("f", &lowered, &[], &[]);
+            assert!(text.contains("f:\n.Lf_program:\n.Lf_entry:"), "{text}");
+            assert_eq!(shim_stack(&lowered, &[]), 0);
+            // One narrow stacked word forces a private copy of all stacked words.
+            let narrow = [(words - 1, 4)];
+            let text = assembly("f", &lowered, &narrow, &[]);
+            let bytes = 8 * (words - 6);
+            if words == 7 {
+                assert!(text.contains("0xe8, 0x05, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3\n.Lf_program:"), "{text}");
+            } else {
+                assert_eq!(text.matches(&format!("\tpush qword ptr [rsp + {bytes}]\n")).count(), words - 6, "{text}");
+                assert!(text.contains(&format!("\tadd rsp, {bytes}\n\tret\n")), "{text}");
+            }
+            assert_eq!(shim_stack(&lowered, &narrow), bytes as u64 + 8);
+        }
     }
 
     // Stack arrays (owned_stack.hthr): carved below the saved registers,
@@ -1034,7 +1104,7 @@ mod tests {
         for line in ["\tsub rsp, 1024\n", "\tlea rcx, [rsp + 0]\n", "\tmov r8, 256\n", "\tadd rsp, 1024\n"] {
             assert!(text.contains(line), "missing {line:?}:\n{text}");
         }
-        assert!(stack_line_with(&lowered, &arrays).contains("the shim's 1032 "), "{}", stack_line_with(&lowered, &arrays));
+        assert!(stack_line_with(&lowered, &arrays, &[]).contains("the shim's 1032 "), "{}", stack_line_with(&lowered, &arrays, &[]));
         // Two arrays after five words: the first's address in R9, the rest
         // pushed last word first, each `lea` past the pushes before it.
         let arrays = StackArrays(vec![(1, 10), (8, 3)]);
@@ -1138,6 +1208,6 @@ mod tests {
             assert!(text.contains(line), "missing {line:?}:\n{text}");
         }
         assert!(!text.contains("push rbp") && !text.contains("push r12"), "{text}");
-        assert_eq!(shim_stack(&lowered), 8 * (1 + 1 + 1 + 1));
+        assert_eq!(shim_stack(&lowered, &[]), 8 * (1 + 1 + 1 + 1));
     }
 }

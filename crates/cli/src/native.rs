@@ -1026,7 +1026,7 @@ pub fn linked_exports(args: &[String]) -> ExitCode {
             [dir, flag] if flag == "--owned-rows" => {
                 let read = |name: &str| std::fs::read_to_string(Path::new(dir).join(name)).map_err(|e| format!("{}: {e}", Path::new(dir).join(name).display()));
                 let imports: Vec<&str> = heather_cli::linked::OWNED_IMPORTS.iter().chain(heather_cli::linked::OWNED_CERT_IMPORTS)
-                    .chain(heather_cli::linked::OWNED_REFUSAL_IMPORTS).copied().collect();
+                    .chain(heather_cli::linked::OWNED_SYSV_IMPORTS).chain(heather_cli::linked::OWNED_REFUSAL_IMPORTS).copied().collect();
                 for row in heather_cli::linked::owned_exports(&read("OWNED.tsv")?, &read("EXPORTS.tsv")?)? {
                     println!("{}\t{}\t{}\t{}", row.module, row.function, row.symbol, imports.join(" "));
                 }

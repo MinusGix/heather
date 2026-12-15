@@ -1,5 +1,5 @@
 # Heather `owned fn` poly_data_native::poly_segtree_min_set, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by poly_segtree_min_set_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by poly_segtree_min_set_certificate.hthr.
 # signature: poly_segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64
 # C: uint64_t poly_segtree_min_set(uint64_t *tree, uint64_t tree_len, uint64_t idx, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.

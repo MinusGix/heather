@@ -104,10 +104,12 @@
 //! [`owned`] and [`union_find`]: the first `owned fn`s linked
 //! (docs/native/owned-native-cli.md §7), path-halving union-find over a
 //! parent array the caller lends to write. An `owned fn` export is one row
-//! of `generated/OWNED.tsv`; `heather compile-owned --asm` writes its code,
-//! a System V shim (outside the proof) around a program certified by a
-//! zero-axiom `EndToEnd`, and the safe wrapper is generated from the
-//! signature the file states.
+//! of `generated/OWNED.tsv`. Its `heather compile-owned --asm` output carries
+//! a zero-axiom `EndToEnd` for the program. Direct System V symbols also
+//! certify register extensions and up to two full-width stack arguments.
+//! Seven-word entries can use a checked frame for a narrow final word.
+//! The assembly header states the proof boundary and the signature used
+//! to generate the safe wrapper.
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod scanner;

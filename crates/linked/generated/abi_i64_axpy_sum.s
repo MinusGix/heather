@@ -1,5 +1,5 @@
 # Heather `owned fn` linked_abi_demo::abi_i64_axpy_sum, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
-# The program's bytes are certified by abi_i64_axpy_sum_certificate.hthr; the System V shim around them is outside the proof.
+# The program and direct System V entry bytes are certified by abi_i64_axpy_sum_certificate.hthr.
 # signature: abi_i64_axpy_sum(xs: &[u64], scale: u64, bias: u64) -> u64
 # C: uint64_t abi_i64_axpy_sum(const uint64_t *xs, uint64_t xs_len, uint64_t scale, uint64_t bias);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
