@@ -36,6 +36,9 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_xor;
 
 // Branchless 3-partition Xor8 membership test:
 //   1 = fingerprint matches (`fps[h0] ^ fps[h1] ^ fps[h2] == fp`)
@@ -65,4 +68,22 @@ theorem xor8_has_pres_total():
     let fs = owned::program_fns([xor8_has::ir]);
     let rs = auto_infer_ranks(fs);
     auto_spec_total(xor8_has::schema, fs, rs, refl, refl, refl)
+}
+
+// The source names its original byte slice. Compare all three guarded
+// loads and the hash cast before applying the short-circuit checks.
+record xor8_has_PinInput { fps: List<u8>, block_len: u64, seed: u64, x: u64, fits: fps.len() < Nat::pow(2, 64) }
+def xor8_has::PinInput: Type = xor8_has_PinInput;
+fn xor8_has::pin_args(a: xor8_has::PinInput) → PinData(xor8_has::schema) { owned_pin_xor::args(a.fps, a.block_len, a.seed, a.x) }
+fn xor8_has::pin_result(a: xor8_has::PinInput) → PinData(xor8_has::schema) { owned_pin_xor::answer(xor8_has(a.fps, a.block_len, a.seed, a.x)) }
+
+theorem xor8_has::pin(a: xor8_has::PinInput):
+    leaf_world(xor8_has::schema, owned::program_fns([xor8_has::ir]), 0, xor8_has::pin_args(a)) = xor8_has::pin_result(a) {
+    let fs = owned::program_fns([xor8_has::ir]);
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let h = total_denotes(xor8_has::schema, fs, xor8_has_pres_total(), 0, xor8_has::pin_args(a),
+        ⟨refl, ⟨a.fits, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩);
+    let n = a.block_len;
+    let value = owned_pin_xor::fingerprint(a.fps, n, owned_pin_xor::hash(a.seed, a.x), a.fits);
+    trans(h, owned_pin_xor::branches(n.eq_bit(0), (0x10000000: u64).unsigned_lt_bit(n), (n & (n - 1)).eq_bit(0), a.fps.len_u64().unsigned_lt_bit(n + n + n), value))
 }

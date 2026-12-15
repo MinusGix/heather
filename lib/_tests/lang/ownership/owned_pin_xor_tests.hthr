@@ -1,0 +1,35 @@
+import xor_filter_native;
+import owned_pin_xor;
+import owned_pin;
+import owned;
+import owned_spec;
+import spec_closed;
+import placement_seam;
+import shape;
+import body;
+import nat;
+import list;
+import bitvec;
+
+theorem agrees(fps: List<u8>, block_len, seed, x: u64, fits: fps.len() < Nat::pow(2, 64)):
+    leaf_world(xor8_has::schema, owned::program_fns([xor8_has::ir]), 0,
+        [Dyn(SNamed(0), fps), word(block_len), word(seed), word(x)]) =
+    [word(xor8_has(fps, block_len, seed, x))] {
+    xor8_has::pin(xor8_has_PinInput(fps, block_len, seed, x, fits))
+}
+
+// At x=42 and seed=13 the indices are 1, 7 and 11. Their bytes
+// xor to 210, the fingerprint in bits 48 through 55 of the hash.
+fn probe(last: u8) → xor8_has::PinInput {
+    xor8_has_PinInput([0, 213, 0, 0, 0, 0, 0, 88, 0, 0, 0, last], 4, 13, 42, trivial)
+}
+theorem valid(): Inv(spec_tys(xor8_has::schema), spec_strs(xor8_has::schema), funcs_at(owned::program_fns([xor8_has::ir])), 0, xor8_has::pin_args(probe(95))) {
+    ⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩
+}
+theorem present(): xor8_has::pin_result(probe(95)) = [word(1)] { refl }
+theorem absent(): xor8_has::pin_result(probe(94)) = [word(0)] { refl }
+theorem short(): xor8_has::pin_result(xor8_has_PinInput([1, 1], 1, 0, 0, trivial)) = [word(0)] { refl }
+theorem bad_size(): xor8_has::pin_result(xor8_has_PinInput([0, 0, 0, 0, 0, 0, 0, 0, 0], 3, 0, 0, trivial)) = [word(0)] { refl }
+
+// expect-error: the kernel rejected `skipped_last` (NotConvertible)
+theorem skipped_last(): xor8_has::pin_result(probe(95)) = xor8_has::pin_result(probe(94)) { refl }

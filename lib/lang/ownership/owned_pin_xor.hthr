@@ -1,0 +1,78 @@
+// The three fingerprints are byte loads through 64-bit indices. Carry
+// both widths in the lookup theorem so the buffer length stays exact.
+import logic;
+import bool;
+import nat;
+import list;
+import list_words;
+import option;
+import bitvec;
+import bitvec_resize;
+import body;
+import shape;
+import owned;
+import owned_spec;
+import owned_pin;
+import owned_pin_access;
+
+fn guarded_bits(n: Nat, xs: List<BitVec(n)>, i: u64, d: BitVec(n)) → BitVec(n) {
+    convoy(decide_bit<i.unsigned_lt(xs.len_u64())>(), xs.nth(i.toNat()).unwrap_or(0), d)
+}
+
+theorem guarded_bits_eq(n: Nat, xs: List<BitVec(n)>, i: u64, d: BitVec(n), fits: xs.len() < Nat::pow(2, 64)):
+    guarded_bits(n, xs, i, d) = xs.nth(i.toNat()).unwrap_or(d) {
+    let len = xs.len_u64_toNat(fits);
+    decide_bit_split<i.unsigned_lt(xs.len_u64())>(
+        λ b => convoy(b, xs.nth(i.toNat()).unwrap_or(0), d) = xs.nth(i.toNat()).unwrap_or(d),
+        λ inside => {
+            let lt: i.toNat() < xs.len_u64().toNat() = inside;
+            let ⟨x, hx⟩ = xs.nth_present(i.toNat(), omega(lt, len));
+            rewrite hx;
+        },
+        λ outside => {
+            let ge: ¬(i.toNat() < xs.len_u64().toNat()) = outside;
+            rewrite xs.nth_past_end(i.toNat(), omega(ge, len));
+        })
+}
+
+fn byte_schema() → List<TypeDesc> { [DList(SWord(WBits(8)))] }
+fn word(x: u64) → Dyn(spec_tys(byte_schema())) { Dyn(SWord(WBits(64)), x) }
+fn args(xs: List<u8>, block_len, seed, x: u64) → PinData(byte_schema()) {
+    [Dyn(SNamed(0), xs), word(block_len), word(seed), word(x)]
+}
+
+fn hash(seed, x: u64) → u64 {
+    let a = (x + seed) * 0x9e3779b97f4a7c15;
+    let b = a.bxor(a >> 30) * 0xbf58476d1ce4e5b9;
+    b.bxor(b >> 27)
+}
+
+fn fingerprint(xs: List<u8>, size, h: u64, fits: xs.len() < Nat::pow(2, 64)) → Paired<Bool> {
+    let mask = size - 1;
+    let load: u64 → Paired<u8> = λ i => Paired(guarded_bits(8, xs, i, 0), xs.nth(i.toNat()).unwrap_or(0), guarded_bits_eq(8, xs, i, 0, fits));
+    let a = load(h & mask);
+    let b = load(size + ((h >> 16) & mask));
+    let c = load(size + size + ((h >> 32) & mask));
+    let v = together(together(a, b, λ i j => i.bxor(j)), c, λ i j => i.bxor(j));
+    let bits = (h >> 48) & 0xFF;
+    let cast: Paired<u8> = Paired(BitVec::ofNat(bits.toNat()), bits.as_u8(), sym(BitVec::resize_eq_ofNat_toNat(64, 8, bits)));
+    together(v, cast, λ i j => i.eq_bit(j))
+}
+
+fn answer(x: u64) → PinData(byte_schema()) { [word(x)] }
+fn bad(z, big, power, short: Bool) → u64 { convoy(z, 1, convoy(big, 1, convoy(power, convoy(short, 1, 0), 1))) }
+
+theorem branches(z, big, power, short: Bool, found: Paired<Bool>):
+    convoy(bad(z, big, power, short).eq_bit(1), answer(0), convoy(found.ir, answer(1), answer(0))) =
+    answer(if z || big || !power || short { 0 } else if found.src { 1 } else { 0 }) {
+    rewrite found.same;
+    match z {
+        True => refl, False => match big {
+            True => refl, False => match power {
+                False => refl, True => match short {
+                    True => refl, False => match found.src {True => refl, False => refl},
+                },
+            },
+        },
+    }
+}
