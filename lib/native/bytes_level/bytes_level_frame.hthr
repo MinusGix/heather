@@ -949,7 +949,7 @@ theorem emit_branch_by_ext(yes_a, no_a, yes_b, no_b: Prog → File → List<Plac
 fn choose_branch(yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>,
     saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
     placement: List<Place>, names: Nat, short: List<Nat>) → Option<FEmitted> {
-    match cmov_branch(saves, file, condition, yes, no, placement) {
+    match cmov_branch_gated(saves, file, condition, yes, no, placement) {
         Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
         None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short),
     }
@@ -962,7 +962,7 @@ theorem choose_branch_ext(yes_a, no_a, yes_b, no_b: Prog → File → List<Place
     placement: List<Place>, names: Nat, short: List<Nat>):
     choose_branch(yes_a, no_a, saves, prog, file, frame, condition, yes, no, placement, names, short) =
         choose_branch(yes_b, no_b, saves, prog, file, frame, condition, yes, no, placement, names, short) {
-    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+    match cmov_branch_gated(saves, file, condition, yes, no, placement) as λ pick =>
         (match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
                       None => emit_branch_by(yes_a, no_a, prog, file, condition, placement, names, short) }) =
         (match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
@@ -972,19 +972,31 @@ theorem choose_branch_ext(yes_a, no_a, yes_b, no_b: Prog → File → List<Place
     }
 }
 
-// A leaf: the moves heading each instruction's placement, then it.
-fn emit_framed_instrs(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>, names: Nat) →
+// A leaf: depth-1 recursion on `instrs` with `skip` counting instructions
+// already consumed by a fused step.
+fn emit_framed_go(saves, slots, skip: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>, names: Nat) →
     Option<FEmitted> {
     match instrs {
-        Nil => Some(FEmitted(Emitted(prog, file, placement, names), frame)),
-        Cons(instr, rest) => match frame_moves(saves, slots, prog, file, frame, placement) {
-            None => None,
-            Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+        Nil => match skip {
+            Zero => Some(FEmitted(Emitted(prog, file, placement, names), frame)),
+            Succ(_) => None,
+        },
+        Cons(instr, rest) => match skip {
+            Succ(k) => emit_framed_go(saves, slots, k, prog, file, frame, rest, placement, names),
+            Zero => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => None,
-                Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                Some(moved) => match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
+                    None => None,
+                    Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
+                },
             },
         },
     }
+}
+
+fn emit_framed_instrs(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>, names: Nat) →
+    Option<FEmitted> {
+    emit_framed_go(saves, slots, 0, prog, file, frame, instrs, placement, names)
 }
 
 // A leaf of one `Alloc`: the arena's bump (`emit_alloc`) after the moves
@@ -1022,10 +1034,19 @@ fn selected_update(xs: List<Instr>, file: File, ps: List<Place>) → Option<Upda
     match update_request(ps) { True => indexed_update(xs, file), False => None }
 }
 
+fn emit_plain_leaf_only(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
+    placement: List<Place>, names: Nat, pick: Option<PrefetchOnlyMatch(saves, file)>) → Option<FEmitted> {
+    match pick {
+        None => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        Some(m) => emit_framed_instrs(saves, slots, m.prog(prog), file, frame, instrs, placement, names),
+    }
+}
+
 fn emit_plain_leaf_after(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
     placement: List<Place>, names: Nat, pick: Option<PrefetchMatch(saves, instrs, file)>) → Option<FEmitted> {
     match pick {
-        None => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        None => emit_plain_leaf_only(saves, slots, prog, file, frame, instrs, placement, names,
+            selected_prefetch_only(saves, instrs, file, placement)),
         Some(m) => emit_framed_instrs(saves, slots, m.prog(prog), m.out_file(), frame, m.tail, placement.drop(3), names),
     }
 }
@@ -1039,10 +1060,23 @@ fn emit_plain_leaf(saves, slots: Nat, prog: Prog, file: File, frame: List<Option
     }
 }
 
+fn is_double_folded(placement: List<Place>) → Bool {
+    match placement { Cons(Folded, Cons(Folded, _)) => True, _ => False }
+}
+
+fn emit_plain_leaf_fast(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
+    placement: List<Place>, names: Nat) → Option<FEmitted> {
+    match is_double_folded(placement) {
+        True => emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names,
+            selected_update(instrs, file, placement)),
+        False => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+    }
+}
+
 fn emit_leaf_with(g: CallGuards, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>,
     found: Option<LeafAlloc(instrs)>, placement: List<Place>, names: Nat) → Option<FEmitted> {
     match found {
-        None => emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, selected_update(instrs, file, placement)),
+        None => emit_plain_leaf_fast(saves, slots, prog, file, frame, instrs, placement, names),
         Some(a) => match frame_moves(saves, slots, prog, file, frame, placement) {
             None => None,
             Some(moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
@@ -1446,8 +1480,99 @@ theorem Stack::body_frame_fits<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     { omega }
 }
 
-// A leaf at the frame: each instruction lifted from its own theorem
-// (`Instr::emit_emits`), its trail at the frame's bottom.
+// A leaf at the frame: depth-1 structural induction on `instrs` with `skip`.
+theorem emit_framed_go_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), c: Ceiling<M>,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, instrs: List<Instr>):
+    (skip: Nat) → (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (before, after: Now) →
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+        InstrsHold(spans, blocks, values, instrs.drop(skip), before.heap, after.heap) ∧ (after.io = before.io), before, frame, after,
+        emit_framed_go(saves, n, skip, prog, file, frame, instrs, placement, names)) {
+    match instrs {
+        Nil => λ skip prog file frame placement names before after => match skip {
+            Succ(_) => trivial,
+            Zero => {
+                let facts = InstrsHold(spans, blocks, values, [], before.heap, after.heap) ∧ (after.io = before.io);
+                let out = Some(FEmitted(Emitted(prog, file, placement, names), frame));
+                may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, after, out, Moved(prog, file, frame, []),
+                    frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts ∧ c.Under(after), [], prog, file, frame),
+                    lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, prog, file, facts, before, after, frame,
+                        Emitted(prog, file, placement, names), trivial, fits,
+                        λ s kept => may_emit_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, prog, file, facts, before, after,
+                            Some(Emitted(prog, file, placement, names)),
+                            may_emit_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, prog, file,
+                                InstrsHold(spans, blocks, values, [], before.heap, after.heap), before, after, Some(Emitted(prog, file, placement, names)),
+                                emit_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d + 8 * 0, s, [], prog, file, placement, names,
+                                    before.heap, after.heap)))))
+            },
+        },
+        Cons(instr, rest) => λ skip prog file frame placement names before after => match skip {
+            Succ(k) => emit_framed_go_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, rest,
+                k, prog, file, frame, placement, names, before, after),
+            Zero => {
+                let facts = InstrsHold(spans, blocks, values, Cons(instr, rest), before.heap, after.heap) ∧ (after.io = before.io);
+                (match frame_moves(saves, n, prog, file, frame, placement) as λ o =>
+                    MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts ∧ c.Under(after), prog, file, frame, o) →
+                    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, match o {
+                        None => None,
+                        Some(moved) => match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
+                            None => None,
+                            Some(st) => emit_framed_go(saves, n, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
+                        },
+                    }) {
+                    None => λ _ => trivial,
+                    Some(moved) => λ moves => {
+                        let out = match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
+                            None => None,
+                            Some(st) => emit_framed_go(saves, n, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
+                        };
+                        may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, after, out, moved, moves,
+                            (match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) as λ so =>
+                                ((s: MachineState<M>) → StepEmits<M>(saves, site, stack, spans, blocks, values, d + 8 * 0, s, moved.prog, moved.file,
+                                    instr, rest, before.heap, after.heap, so)) →
+                                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file, facts, before, moved.frame, after, match so {
+                                    None => None,
+                                    Some(st) => emit_framed_go(saves, n, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
+                                }) {
+                                None => λ _ => trivial,
+                                Some(st) => λ se => {
+                                    let prefix = Cons(instr, rest.take(st.skip));
+                                    let tail = rest.drop(st.skip);
+                                    let First = λ (mid: Now) => InstrsHold(spans, blocks, values, prefix, before.heap, mid.heap) ∧ (mid.io = before.io);
+                                    let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, tail, mid.heap, after.heap) ∧ (after.io = mid.io);
+                                    let parts = λ (h: facts) => {
+                                        let divided = se(s0).left(h.left);
+                                        let mid = Now(divided.witness, before.io);
+                                        let lens = cong_fn<Io, Nat>(λ w => w.past.len(), h.right);
+                                        let r: Exists<Now>(λ (m: Now) => (First(m) ∧ Rest(m)) ∧ Between(before, m, after)) = Exists(mid, ⟨⟨⟨divided.proof.left, refl⟩, ⟨divided.proof.right, h.right⟩⟩,
+                                            ⟨before.io.past.len().le_refl(), j(sym(lens), λ v _ => before.io.past.len() <= v, before.io.past.len().le_refl())⟩⟩);
+                                        r
+                                    };
+                                    let cont = emit_framed_go(saves, n, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names);
+                                    may_emit_framed_weaken<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file,
+                                        Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), facts, parts, before, moved.frame, after, cont,
+                                        may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file, First, Rest,
+                                            before, after, moved.frame, moved.frame, st.emitted,
+                                            λ mid h => j(h.right, λ w _ => Extends(after.io.past, w.past), extends_refl(after.io.past)),
+                                            λ mid => lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, moved.prog, moved.file,
+                                                First(mid), before, mid, moved.frame, st.emitted, trivial, fits,
+                                                λ s kept => emits_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, moved.prog, moved.file,
+                                                    First(mid), before, mid, st.emitted,
+                                                    emits_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, moved.prog, moved.file,
+                                                        InstrsHold(spans, blocks, values, prefix, before.heap, mid.heap), before, mid, st.emitted,
+                                                        se(s).right(mid.heap)))),
+                                            cont, λ mid => emit_framed_go_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values,
+                                                d, n, s0, rsp0, fits, rest, st.skip, st.emitted.prog, st.emitted.file, moved.frame, st.emitted.placement, st.emitted.names, mid, after)))
+                                },
+                            })(λ s => fused_step_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d + 8 * 0, s,
+                                moved.prog, moved.file, instr, rest, moved.placement, names, before.heap, after.heap)))
+                    },
+                })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts ∧ c.Under(after), placement, prog, file, frame))
+            },
+        },
+    }
+}
+
 theorem emit_framed_instrs_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), c: Ceiling<M>,
     values: Valuation(), d, n: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, instrs: List<Instr>):
@@ -1455,78 +1580,12 @@ theorem emit_framed_instrs_emits<M>(saves: Nat, site: Site<M>, laid: site.progra
     MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
         InstrsHold(spans, blocks, values, instrs, before.heap, after.heap) ∧ (after.io = before.io), before, frame, after,
         emit_framed_instrs(saves, n, prog, file, frame, instrs, placement, names)) {
-    match instrs {
-        Nil => λ prog file frame placement names before after => {
-            let facts = InstrsHold(spans, blocks, values, [], before.heap, after.heap) ∧ (after.io = before.io);
-            let out = Some(FEmitted(Emitted(prog, file, placement, names), frame));
-            may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, after, out, Moved(prog, file, frame, []),
-                frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts ∧ c.Under(after), [], prog, file, frame),
-                lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, prog, file, facts, before, after, frame,
-                    Emitted(prog, file, placement, names), trivial, fits,
-                    λ s kept => may_emit_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, prog, file, facts, before, after,
-                        Some(Emitted(prog, file, placement, names)),
-                        may_emit_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, prog, file,
-                            InstrsHold(spans, blocks, values, [], before.heap, after.heap), before, after, Some(Emitted(prog, file, placement, names)),
-                            emit_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d + 8 * 0, s, [], prog, file, placement, names,
-                                before.heap, after.heap)))))
-        },
-        Cons(instr, rest) => λ prog file frame placement names before after => {
-            let facts = InstrsHold(spans, blocks, values, Cons(instr, rest), before.heap, after.heap) ∧ (after.io = before.io);
-            let First = λ (mid: Now) => instr.Holds(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io);
-            let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, rest, mid.heap, after.heap) ∧ (after.io = mid.io);
-            let parts = λ (h: facts) => {
-                let mid = Now(h.left.witness, before.io);
-                let lens = cong_fn<Io, Nat>(λ w => w.past.len(), h.right);
-                let r: Exists<Now>(λ (m: Now) => (First(m) ∧ Rest(m)) ∧ Between(before, m, after)) = Exists(mid, ⟨⟨⟨h.left.proof.left, refl⟩, ⟨h.left.proof.right, h.right⟩⟩,
-                    ⟨before.io.past.len().le_refl(), j(sym(lens), λ v _ => before.io.past.len() <= v, before.io.past.len().le_refl())⟩⟩);
-                r
-            };
-            (match frame_moves(saves, n, prog, file, frame, placement) as λ o =>
-                MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts ∧ c.Under(after), prog, file, frame, o) →
-                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, match o {
-                    None => None,
-                    Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
-                        None => None,
-                        Some(e) => emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
-                    },
-                }) {
-                None => λ _ => trivial,
-                Some(moved) => λ moves => {
-                    let out = match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
-                        None => None,
-                        Some(e) => emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
-                    };
-                    may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, after, out, moved, moves,
-                        may_emit_framed_weaken<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file,
-                            Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), facts, parts, before, moved.frame, after, out,
-                            (match instr.emit(saves, moved.prog, moved.file, moved.placement, names) as λ o =>
-                                ((mid: Now) → (s: MachineState<M>) → MayEmitHeap<M>(saves, site, stack, spans, values, d + 8 * 0, s, moved.prog, moved.file,
-                                    instr.Holds(spans, blocks, values, before.heap, mid.heap), before.heap, mid.heap, o)) →
-                                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file,
-                                    Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, moved.frame, after, match o {
-                                        None => None,
-                                        Some(e) => emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
-                                    }) {
-                                None => λ _ => trivial,
-                                Some(e) => λ first => may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file, First, Rest,
-                                    before, after, moved.frame, moved.frame, e,
-                                    λ mid h => j(h.right, λ w _ => Extends(after.io.past, w.past), extends_refl(after.io.past)),
-                                    λ mid => lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, moved.prog, moved.file,
-                                        instr.Holds(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io), before, mid, moved.frame, e, trivial,
-                                        fits, λ s kept => emits_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, moved.prog, moved.file,
-                                            instr.Holds(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io), before, mid, e,
-                                            emits_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, moved.prog, moved.file,
-                                                instr.Holds(spans, blocks, values, before.heap, mid.heap), before, mid, e, first(mid, s)))),
-                                    emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
-                                    λ mid => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits,
-                                        rest, e.prog, e.file, moved.frame, e.placement, e.names, mid, after)),
-                            })(λ mid s => instr.emit_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d + 8 * 0, s, moved.prog,
-                                moved.file, moved.placement, names, before.heap, mid.heap))))
-                },
-            })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts ∧ c.Under(after), placement, prog, file,
-                frame))
-        },
-    }
+    λ prog file frame placement names before after =>
+        j(list_drop_zero(instrs), λ xs _ => MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+            InstrsHold(spans, blocks, values, xs, before.heap, after.heap) ∧ (after.io = before.io), before, frame, after,
+            emit_framed_go(saves, n, 0, prog, file, frame, instrs, placement, names)),
+            emit_framed_go_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, instrs,
+                0, prog, file, frame, placement, names, before, after))
 }
 
 // The moves heading a node's placement, then the node from the file and
@@ -1601,24 +1660,55 @@ theorem may_stop_lifted<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, si
 
 // A leaf: its instructions one by one, or the arena's bump
 // (`alloc_emits`) lifted below the lowest live slot.
-theorem emit_leaf_emits<M>(g: CallGuards, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+theorem emit_plain_leaf_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), c: Ceiling<M>,
-    arena: ArenaEscape<M>(site, stack, spans, g, c.esc), values: Valuation(), answers: RoutineAnswers(), spare, d, n: Nat, s0: MachineState<M>,
+    values: Valuation(), answers: RoutineAnswers(), spare, d, n: Nat, s0: MachineState<M>,
     rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
     placement: List<Place>, names: Nat, before, after: Now):
     MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after),
-        before, frame, after, emit_leaf_by(g, saves, n, prog, file, frame, instrs, placement, names)) {
+        before, frame, after, emit_plain_leaf(saves, n, prog, file, frame, instrs, placement, names, selected_update(instrs, file, placement))) {
     let facts = Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after);
-    match leaf_alloc(instrs) as λ o => MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
-        emit_leaf_with(g, saves, n, prog, file, frame, instrs, o, placement, names)) {
-        None => match selected_update(instrs, file, placement) as λ pick =>
-            MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
-                emit_plain_leaf(saves, n, prog, file, frame, instrs, placement, names, pick)) {
+    match selected_update(instrs, file, placement) as λ pick =>
+        MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+            emit_plain_leaf(saves, n, prog, file, frame, instrs, placement, names, pick)) {
             None => match selected_prefetch(saves, instrs, file, placement) as λ ppick =>
                 MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
                     emit_plain_leaf_after(saves, n, prog, file, frame, instrs, placement, names, ppick)) {
-                None => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, instrs, prog, file,
-                    frame, placement, names, before, after),
+                None => match selected_prefetch_only(saves, instrs, file, placement) as λ opick =>
+                    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+                        emit_plain_leaf_only(saves, n, prog, file, frame, instrs, placement, names, opick)) {
+                    None => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits, instrs, prog, file,
+                        frame, placement, names, before, after),
+                    Some(m) => {
+                        let First = λ (mid: Now) => ((True ∧ (mid.heap = before.heap)) ∧ (mid.io = before.io));
+                        let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, instrs, mid.heap, after.heap) ∧ (after.io = mid.io);
+                        let parts = λ (h: facts) => {
+                            let lens = cong_fn<Io, Nat>(λ w => w.past.len(), h.right);
+                            let r: Exists<Now>(λ (z: Now) => (First(z) ∧ Rest(z)) ∧ Between(before, z, after)) =
+                                Exists(before, ⟨⟨⟨⟨trivial, refl⟩, refl⟩, ⟨h.left, h.right⟩⟩,
+                                    ⟨before.io.past.len().le_refl(), j(sym(lens), λ v _ => before.io.past.len() <= v, before.io.past.len().le_refl())⟩⟩);
+                            r
+                        };
+                        let e = Emitted(m.prog(prog), file, placement, names);
+                        let out = emit_framed_instrs(saves, n, e.prog, file, frame, instrs, placement, names);
+                        may_emit_framed_weaken<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+                            Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), facts, parts, before, frame, after, out,
+                            may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, First, Rest, before, after, frame, frame, e,
+                                λ mid h => j(h.right, λ w _ => Extends(after.io.past, w.past), extends_refl(after.io.past)),
+                                λ mid => lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, prog, file, First(mid), before, mid, frame, e,
+                                    trivial, fits, λ s kept => emits_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, prog, file,
+                                        First(mid), before, mid, e, emits_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, prog, file,
+                                            True ∧ (mid.heap = before.heap), before, mid, e,
+                                            emits_by_still<M, Heap>(saves, site, stack, spans, heap_in<M>(site.data, spans), values, d + 8 * 0, s, prog, file,
+                                                True ∧ (mid.heap = before.heap), before.heap, mid.heap, λ h => h.right, e,
+                                                emits_by_weaken<M, Heap>(saves, site, stack, spans, heap_in<M>(site.data, spans), values, d + 8 * 0, s, prog, file,
+                                                    True, True ∧ (mid.heap = before.heap), λ h => h.left, before.heap, before.heap, e,
+                                                    prefetch_only_emits<M>(saves, site, laid, stack, spans, values, d + 8 * 0, s, prog, file, m,
+                                                        placement, names, before.heap)))))),
+                                out, λ mid => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits,
+                                    instrs, e.prog, file, frame, placement, names, mid, after)))
+                    },
+                },
                 Some(m) => {
                     let First = λ (mid: Now) => (m.ids.Facts(spans, values, before.heap) ∧ (mid.heap = before.heap)) ∧ (mid.io = before.io);
                     let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, m.tail, mid.heap, after.heap) ∧ (after.io = mid.io);
@@ -1680,6 +1770,30 @@ theorem emit_leaf_emits<M>(g: CallGuards, saves: Nat, site: Site<M>, laid: site.
                         out, λ mid => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits,
                             m.tail, e.prog, file, frame, e.placement, names, mid, after)))
             },
+    }
+}
+
+// A leaf: its instructions one by one, or the arena's bump
+// (`alloc_emits`) lifted below the lowest live slot.
+theorem emit_leaf_emits<M>(g: CallGuards, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), c: Ceiling<M>,
+    arena: ArenaEscape<M>(site, stack, spans, g, c.esc), values: Valuation(), answers: RoutineAnswers(), spare, d, n: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat, before, after: Now):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after),
+        before, frame, after, emit_leaf_by(g, saves, n, prog, file, frame, instrs, placement, names)) {
+    let facts = Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after);
+    match leaf_alloc(instrs) as λ o => MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+        emit_leaf_with(g, saves, n, prog, file, frame, instrs, o, placement, names)) {
+        None => match is_double_folded(placement) as λ b => MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
+            match b {
+                True => emit_plain_leaf(saves, n, prog, file, frame, instrs, placement, names, selected_update(instrs, file, placement)),
+                False => emit_framed_instrs(saves, n, prog, file, frame, instrs, placement, names),
+            }) {
+            True => emit_plain_leaf_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c,
+                values, answers, spare, d, n, s0, rsp0, fits, instrs, prog, file, frame, placement, names, before, after),
+            False => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits,
+                instrs, prog, file, frame, placement, names, before, after),
         },
         Some(a) => may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, n, s0, rsp0, fits, prog, file, frame, placement, facts,
             before, after,
@@ -1799,7 +1913,7 @@ theorem choose_branch_emits<M>(saves: Nat, site: Site<M>, laid: site.program.lai
         Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after,
         choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short)) {
     let facts = Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after);
-    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+    match cmov_branch_gated(saves, file, condition, yes, no, placement) as λ pick =>
         MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after,
             match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
                          None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) }) {
@@ -1828,7 +1942,7 @@ theorem choose_branch_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat
         Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, frame, x.least(fuel),
         choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short)) {
     let facts = Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
-    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+    match cmov_branch_gated(saves, file, condition, yes, no, placement) as λ pick =>
         MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, before, frame, x.least(fuel),
             match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
                          None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) }) {

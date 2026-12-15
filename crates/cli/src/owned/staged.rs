@@ -77,9 +77,9 @@ pub(super) enum Stage {
     /// One `refl`; the state after and its frame.
     Whole(St, String),
     Seq(Box<Stage>, Box<Stage>),
-    /// A leaf's first instructions (the state after them and its frame),
+    /// A leaf's first `k` instructions (the state after them and its frame),
     /// then the rest.
-    Chunk(St, String, Box<Stage>),
+    Chunk(usize, St, String, Box<Stage>),
     /// A branch's arms, then the state after the join and its frame.
     Branch(Box<Stage>, Box<Stage>, St, String),
     /// A loop's pass (stated at the pass's ends), then the state after the
@@ -482,7 +482,14 @@ fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
         (2, Bd::Leaf(is)) if is.len() > PART => {
             let (s, f) = state_of(r)?;
             let rest = Bd::Leaf(is[PART..].to_vec());
-            Stage::Chunk(s, f, Box::new(stage(r, &rest)?))
+            Stage::Chunk(PART, s, f, Box::new(stage(r, &rest)?))
+        }
+        (6, Bd::Leaf(is)) => {
+            let k = r.next()? as usize;
+            if k == 0 || k >= is.len() { return Err(bad("parts (chunk size)")); }
+            let (s, f) = state_of(r)?;
+            let rest = Bd::Leaf(is[k..].to_vec());
+            Stage::Chunk(k, s, f, Box::new(stage(r, &rest)?))
         }
         (3, Bd::Branch(_, yes, no)) => {
             let y = stage(r, yes)?;
@@ -833,16 +840,16 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let pl = |len: usize| format!("{p}_pl_{len}()");
     // The long routines' bodies as definitions of their parts, then the
     // placed program.
-    let define_body = |p: &str, k, tree: &Bd| {
+    let define_body = |p: &str, k, tree: &Bd, st: Option<&Stage>| {
         let mut staging = Gen { p, k, g: String::new(), saves: 0, slots: 0, short: String::new(), bound: n, spare: 0, start: 0,
             at: &|_| String::new(), pl: &pl, defs: String::new(), thms: String::new(), next: 0 };
-        (staging.node(tree), staging.defs)
+        (staging.node_staged(tree, st), staging.defs)
     };
     let mut bodies: Vec<Option<String>> = Vec::new();
     let mut defs_by_routine: Vec<Option<(String, String)>> = vec![None; n];
     for (k, parts) in s.parts.iter().enumerate() {
         if let Some(parts) = parts {
-            let (whole, defs) = define_body(p, k, &parts.whole);
+            let (whole, defs) = define_body(p, k, &parts.whole, Some(&parts.stage));
             let (body, _) = children(&defs, &whole)?;
             t.push_str(&defs);
             defs_by_routine[k] = Some((whole, body));
@@ -851,7 +858,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let input_prefix = format!("{p}_input");
     for (k, input) in s.inputs.iter().enumerate() {
         if let Some((params, tree, results)) = input {
-            let (body, defs) = define_body(&input_prefix, k, tree);
+            let (body, defs) = define_body(&input_prefix, k, tree, None);
             t.push_str(&defs);
             t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
         }
@@ -860,7 +867,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let mut prep_meta: Vec<Option<(String, String)>> = vec![None; n];
     for (k, prep) in s.preps.iter().enumerate() {
         if let Some((params, tree, results)) = prep {
-            let (body, defs) = define_body(&prep_prefix, k, tree);
+            let (body, defs) = define_body(&prep_prefix, k, tree, None);
             t.push_str(&defs);
             t.push_str(&format!("fn {p}_prep_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
             prep_meta[k] = Some((body, defs));
@@ -870,7 +877,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let mut mid_meta: Vec<Option<(String, String)>> = vec![None; n];
     for (k, mid) in s.mids.iter().enumerate() {
         if let Some((params, tree, results)) = mid {
-            let (body, defs) = define_body(&mid_prefix, k, tree);
+            let (body, defs) = define_body(&mid_prefix, k, tree, None);
             t.push_str(&defs);
             t.push_str(&format!("fn {p}_mid_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
             mid_meta[k] = Some((body, defs));
@@ -1256,18 +1263,50 @@ impl Gen<'_> {
         In { prog: (self.at)(self.start + s.items), file: s.file.clone(), frame: frame.to_string(), placement: (self.pl)(s.rest), names: s.names }
     }
 
-    /// A body node as a definition; its name.
-    fn node(&mut self, b: &Bd) -> String {
+    /// A body node as a definition, guided by `st` so adaptive leaf chunk
+    /// cuts (`Stage::Chunk(k, ...)`) match `staged_leaf` exactly; its name.
+    fn node_staged(&mut self, b: &Bd, st: Option<&Stage>) -> String {
         let i = self.fresh();
         let name = format!("{}_k{}_n{i}", self.p, self.k);
         let literal = match b {
-            Bd::Seq(a, c) => format!("bytes_level::Seq({}(), {}())", self.node(a), self.node(c)),
-            Bd::Branch(cond, y, n) => format!("bytes_level::Branch({cond}, {}(), {}())", self.node(y), self.node(n)),
-            Bd::Loop { inputs, parameters, inner, outputs } => format!("bytes_level::Loop({inputs}, {parameters}, {}(), {outputs})", self.node(inner)),
-            Bd::Leaf(is) if is.len() > PART => format!("bytes_level::Leaf({}())", self.list(is)),
+            Bd::Seq(a, c) => {
+                let (sa, sc) = match st { Some(Stage::Seq(x, y)) => (Some(x.as_ref()), Some(y.as_ref())), _ => (None, None) };
+                format!("bytes_level::Seq({}(), {}())", self.node_staged(a, sa), self.node_staged(c, sc))
+            }
+            Bd::Branch(cond, y, n) => {
+                let (sy, sn) = match st {
+                    Some(Stage::Branch(x, z, _, _) | Stage::PassBranch(x, z)) => (Some(x.as_ref()), Some(z.as_ref())),
+                    _ => (None, None),
+                };
+                format!("bytes_level::Branch({cond}, {}(), {}())", self.node_staged(y, sy), self.node_staged(n, sn))
+            }
+            Bd::Loop { inputs, parameters, inner, outputs } => {
+                let si = match st { Some(Stage::Loop(x, _, _)) => Some(x.as_ref()), _ => None };
+                format!("bytes_level::Loop({inputs}, {parameters}, {}(), {outputs})", self.node_staged(inner, si))
+            }
+            Bd::Leaf(is) => match st {
+                Some(Stage::Chunk(..)) => format!("bytes_level::Leaf({}())", self.list_staged(is, st)),
+                None if is.len() > PART => format!("bytes_level::Leaf({}())", self.list(is)),
+                _ => b.literal(),
+            },
             _ => b.literal(),
         };
         self.defs.push_str(&format!("fn {name}() → bytes_level::Body {{ {literal} }}\n"));
+        name
+    }
+
+    /// A long leaf's instructions cut according to `Stage::Chunk(k, ...)`.
+    fn list_staged(&mut self, is: &[String], st: Option<&Stage>) -> String {
+        let i = self.fresh();
+        let name = format!("{}_k{}_l{i}", self.p, self.k);
+        let literal = if let Some(Stage::Chunk(k, _, _, rest)) = st && *k > 0 && *k < is.len() {
+            let head = format!("{}_k{}_h{i}", self.p, self.k);
+            self.defs.push_str(&format!("fn {head}() → List<bytes_level::Instr> {{ [{}] }}\n", is[..*k].join(", ")));
+            format!("{head}() ++ {}()", self.list_staged(&is[*k..], Some(rest)))
+        } else {
+            format!("[{}]", is.join(", "))
+        };
+        self.defs.push_str(&format!("fn {name}() → List<bytes_level::Instr> {{ {literal} }}\n"));
         name
     }
 
@@ -1307,9 +1346,11 @@ impl Gen<'_> {
         -> Result<(String, String, In), String> {
         let c = self.common(saves, slots);
         let args = |x: &In| format!("{}, {}, {}, {}, {}", x.prog, x.file, x.frame, x.placement, x.names);
-        let lhs = match ends {
-            None => format!("{name}().emit_by({c}, {})", args(x)),
-            Some(e) => format!("{name}().emit_in({c}, {}, Some({e}))", args(x)),
+        let lhs = match (leaf, ends) {
+            (Some(list), None) => format!("emit_framed_instrs({saves}, {slots}, {}, {}, {}, {list}(), {}, {})",
+                x.prog, x.file, x.frame, x.placement, x.names),
+            (_, None) => format!("{name}().emit_by({c}, {})", args(x)),
+            (_, Some(e)) => format!("{name}().emit_in({c}, {}, Some({e}))", args(x)),
         };
         // The moves heading a branch or a loop, named at their own call.
         let moves = format!("frame_moves({saves}, {slots}, {}, {}, {}, {})", x.prog, x.file, x.frame, x.placement);
@@ -1329,18 +1370,15 @@ impl Gen<'_> {
                 };
                 (self.theorem(format!("{lhs} = Some({ob})"), proof), ob, xb)
             }
-            (Stage::Chunk(s, f, rest), Bd::Leaf(is)) if ends.is_none() => {
-                // The node's list is `head() ++ rest()` (`Gen::list`).
+            (Stage::Chunk(k, s, f, rest), Bd::Leaf(is)) if ends.is_none() => {
+                // The node's list is `head() ++ rest()` (`Gen::list_staged`).
                 let list = leaf.map(str::to_string).unwrap_or_else(|| leaf_list(&self.defs, name));
                 let (head, tail) = split_list(&self.defs, &list)?;
                 let mid = format!("FEmitted({}, {f})", self.emitted(s));
                 let here = self.theorem(format!("emit_framed_instrs({saves}, {slots}, {}, {}, {}, {head}(), {}, {}) = Some({mid})",
                     x.prog, x.file, x.frame, x.placement, x.names), "refl".into());
-                let i = self.fresh();
-                let rest_name = format!("{}_k{}_n{i}", self.p, self.k);
-                self.defs.push_str(&format!("fn {rest_name}() → bytes_level::Body {{ bytes_level::Leaf({tail}()) }}\n"));
                 let xm = self.input(s, f);
-                let (tr, out, xo) = self.framed(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, saves, slots, Some(&tail), None)?;
+                let (tr, out, xo) = self.framed(name, &Bd::Leaf(is[*k..].to_vec()), rest, &xm, saves, slots, Some(&tail), None)?;
                 let proof = format!("emit_framed_instrs_append_of({saves}, {slots}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
                     x.prog, x.file, x.frame, x.placement, x.names);
                 (self.theorem(format!("{lhs} = Some({out})"), proof), out, xo)
@@ -1415,7 +1453,7 @@ fn stage_states<'s>(stage: &'s Stage, out: &mut Vec<&'s St>) {
     match stage {
         Stage::Whole(s, _) => out.push(s),
         Stage::Seq(a, b) => { stage_states(a, out); stage_states(b, out); }
-        Stage::Chunk(s, _, rest) => { out.push(s); stage_states(rest, out); }
+        Stage::Chunk(_, s, _, rest) => { out.push(s); stage_states(rest, out); }
         Stage::Branch(y, n, s, _) => { stage_states(y, out); stage_states(n, out); out.push(s); }
         Stage::Loop(pass, s, _) => { stage_states(pass, out); out.push(s); }
         Stage::PassBranch(y, n) => { stage_states(y, out); stage_states(n, out); }
@@ -1476,7 +1514,7 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
         defs: String::new(), thms: String::new(), next: 0 };
     // The body's definitions again (printed before the routine's literal):
     // the same names, as `Gen::node` numbers them in the same order.
-    let again = staging.node(&parts.whole);
+    let again = staging.node_staged(&parts.whole, Some(&parts.stage));
     if again != whole { return Err(bad("parts")); }
     let printed = std::mem::take(&mut staging.defs);
     let r = format!("{p}_r{k}()");

@@ -1306,20 +1306,58 @@ theorem Instr::emit_grows(self instr: Instr, saves: Nat, prog: Prog, file: File,
     }
 }
 
+theorem fused_step_grows(saves: Nat, prog: Prog, file: File, instr: Instr, rest: List<Instr>, placement: List<Place>, names: Nat):
+    StepGrows(prog, fused_step(saves, prog, file, instr, rest, placement, names)) {
+    match fused_arity(instr, placement) {
+        Arity1 => step_of_grows(prog, 0, instr.emit(saves, prog, file, placement, names), instr.emit_grows(saves, prog, file, placement, names)),
+        Arity2 => match rest {
+            Nil => trivial,
+            Cons(i2, _) => step_of_grows(prog, 1, emit_fused2(saves, prog, file, instr, i2, placement, names),
+                emit_fused2_grows(saves, prog, file, instr, i2, placement, names)),
+        },
+        Arity3 => match rest {
+            Cons(i2, Cons(i3, _)) => step_of_grows(prog, 2, emit_fused3(saves, prog, file, instr, i2, i3, placement, names),
+                emit_fused3_grows(saves, prog, file, instr, i2, i3, placement, names)),
+            _ => trivial,
+        },
+        Arity4 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, _))) => step_of_grows(prog, 3, emit_fused4(saves, prog, file, instr, i2, i3, i4, placement, names),
+                emit_fused4_grows(saves, prog, file, instr, i2, i3, i4, placement, names)),
+            _ => trivial,
+        },
+        Arity5 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, _)))) => step_of_grows(prog, 4, emit_fused5(saves, prog, file, instr, i2, i3, i4, i5, placement, names),
+                emit_fused5_grows(saves, prog, file, instr, i2, i3, i4, i5, placement, names)),
+            _ => trivial,
+        },
+        Arity6 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, Cons(i6, _))))) => step_of_grows(prog, 5, emit_fused6(saves, prog, file, instr, i2, i3, i4, i5, i6, placement, names),
+                emit_fused6_grows(saves, prog, file, instr, i2, i3, i4, i5, i6, placement, names)),
+            _ => trivial,
+        },
+    }
+}
+
+theorem emit_instrs_go_grows(saves: Nat, instrs: List<Instr>): (skip: Nat) → (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
+    Grows(prog, emit_instrs_go(saves, skip, prog, file, instrs, placement, names)) {
+    match instrs {
+        Nil => λ skip prog file placement names => match skip { Zero => prog.within_self(), Succ(_) => trivial },
+        Cons(instr, rest) => λ skip prog file placement names => match skip {
+            Succ(k) => emit_instrs_go_grows(saves, rest, k, prog, file, placement, names),
+            Zero => (match fused_step(saves, prog, file, instr, rest, placement, names) as λ o => StepGrows(prog, o) →
+                Grows(prog, match o { None => None, Some(st) => emit_instrs_go(saves, st.skip, st.emitted.prog, st.emitted.file, rest, st.emitted.placement, st.emitted.names) }) {
+                None => λ _ => trivial,
+                Some(st) => λ grown => grows_trans(prog, st.emitted, grown,
+                    emit_instrs_go(saves, st.skip, st.emitted.prog, st.emitted.file, rest, st.emitted.placement, st.emitted.names),
+                    emit_instrs_go_grows(saves, rest, st.skip, st.emitted.prog, st.emitted.file, st.emitted.placement, st.emitted.names)),
+            })(fused_step_grows(saves, prog, file, instr, rest, placement, names)),
+        },
+    }
+}
+
 theorem emit_instrs_grows(saves: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
     Grows(prog, emit_instrs(saves, prog, file, instrs, placement, names)) {
-    match instrs {
-        Nil => λ prog file placement names => prog.within_self(),
-        Cons(instr, rest) => λ prog file placement names =>
-            (match instr.emit(saves, prog, file, placement, names) as λ e => Grows(prog, e) → Grows(prog, match e {
-                None => None,
-                Some(first) => emit_instrs(saves, first.prog, first.file, rest, first.placement, first.names),
-            }) {
-                None => λ _ => trivial,
-                Some(first) => λ grown => grows_trans(prog, first, grown, emit_instrs(saves, first.prog, first.file, rest, first.placement, first.names),
-                    emit_instrs_grows(saves, rest, first.prog, first.file, first.placement, first.names)),
-            })(instr.emit_grows(saves, prog, file, placement, names)),
-    }
+    emit_instrs_go_grows(saves, instrs, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -1409,30 +1447,37 @@ theorem frame_moves_grows(saves, slots: Nat, placement: List<Place>): (prog: Pro
     }
 }
 
-theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
-    (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)) {
+theorem emit_framed_go_grows(saves, slots: Nat, instrs: List<Instr>): (skip: Nat) → (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_go(saves, slots, skip, prog, file, frame, instrs, placement, names)) {
     match instrs {
-        Nil => λ prog file frame placement names => prog.within_self(),
-        Cons(instr, rest) => λ prog file frame placement names =>
-            (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
+        Nil => λ skip prog file frame placement names => match skip { Zero => prog.within_self(), Succ(_) => trivial },
+        Cons(instr, rest) => λ skip prog file frame placement names => match skip {
+            Succ(k) => emit_framed_go_grows(saves, slots, rest, k, prog, file, frame, placement, names),
+            Zero => (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
                 None => None,
-                Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+                Some(moved) => match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
                     None => None,
-                    Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                    Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
                 },
             }) {
                 None => λ _ => trivial,
-                Some(moved) => λ w => (match instr.emit(saves, moved.prog, moved.file, moved.placement, names) as λ o => Grows(moved.prog, o) →
-                    FramedGrows(prog, match o { None => None, Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names) }) {
+                Some(moved) => λ w => (match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) as λ o => StepGrows(moved.prog, o) →
+                    FramedGrows(prog, match o { None => None, Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names) }) {
                     None => λ _ => trivial,
-                    Some(e) => λ w2 => (match emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names) as λ o =>
-                        FramedGrows(e.prog, o) → FramedGrows(prog, o) {
+                    Some(st) => λ w2 => (match emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names) as λ o =>
+                        FramedGrows(st.emitted.prog, o) → FramedGrows(prog, o) {
                         None => λ _ => trivial,
                         Some(_) => λ w3 => Prog::within_trans(Prog::within_trans(w, w2), w3),
-                    })(emit_framed_instrs_grows(saves, slots, rest, e.prog, e.file, moved.frame, e.placement, e.names)),
-                })(instr.emit_grows(saves, moved.prog, moved.file, moved.placement, names)),
+                    })(emit_framed_go_grows(saves, slots, rest, st.skip, st.emitted.prog, st.emitted.file, moved.frame, st.emitted.placement, st.emitted.names)),
+                })(fused_step_grows(saves, moved.prog, moved.file, instr, rest, moved.placement, names)),
             })(frame_moves_grows(saves, slots, placement, prog, file, frame)),
+        },
     }
+}
+
+theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)) {
+    emit_framed_go_grows(saves, slots, instrs, 0)
 }
 
 theorem framed_as_grows(prog: Prog, out: Option<Emitted>, frame: List<Option<Nat>>, grown: Grows(prog, out)): FramedGrows(prog, framed_as(out, frame)) {
@@ -1632,7 +1677,7 @@ theorem choose_branch_grows(yes_of, no_of: Prog → File → List<Place> → Nat
     saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
     placement: List<Place>, names: Nat, short: List<Nat>):
     FramedGrows(prog, choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short)) {
-    match cmov_branch(saves, file, condition, yes, no, placement) as λ pick =>
+    match cmov_branch_gated(saves, file, condition, yes, no, placement) as λ pick =>
         FramedGrows(prog, match pick { Some(m) => Some(FEmitted(m.emitted(prog, names), frame)),
                                        None => emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) }) {
         Some(m) => prog.within_then(0, Block(m.code)),
@@ -1640,15 +1685,26 @@ theorem choose_branch_grows(yes_of, no_of: Prog → File → List<Place> → Nat
     }
 }
 
-// A leaf: its instructions, or the arena's bump after the moves.
-theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
-    placement: List<Place>, names: Nat): FramedGrows(prog, emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names)) {
-    match leaf_alloc(instrs) as λ o => FramedGrows(prog, emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names)) {
-        None => match selected_update(instrs, file, placement) as λ pick =>
-            FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, pick)) {
+theorem emit_plain_leaf_grows(saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat): FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names,
+        selected_update(instrs, file, placement))) {
+    match selected_update(instrs, file, placement) as λ pick =>
+        FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, pick)) {
             None => match selected_prefetch(saves, instrs, file, placement) as λ ppick =>
                 FramedGrows(prog, emit_plain_leaf_after(saves, slots, prog, file, frame, instrs, placement, names, ppick)) {
-                None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+                None => match selected_prefetch_only(saves, instrs, file, placement) as λ opick =>
+                    FramedGrows(prog, emit_plain_leaf_only(saves, slots, prog, file, frame, instrs, placement, names, opick)) {
+                    None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+                    Some(m) => {
+                        let next = m.prog(prog);
+                        let grows: prog.Within(next) = Exists(2, refl);
+                        (match emit_framed_instrs(saves, slots, next, file, frame, instrs, placement, names) as λ o =>
+                            FramedGrows(next, o) → FramedGrows(prog, o) {
+                            None => λ _ => trivial,
+                            Some(_) => λ w => Prog::within_trans(grows, w),
+                        })(emit_framed_instrs_grows(saves, slots, instrs, next, file, frame, placement, names))
+                    },
+                },
                 Some(m) => {
                     let next = m.prog(prog);
                     let grows: prog.Within(next) = Exists(3, refl);
@@ -1667,6 +1723,19 @@ theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, p
                     Some(_) => λ w => Prog::within_trans(prog.within_then(0, asm_indexed_or(m.op)), w),
                 })(emit_framed_instrs_grows(saves, slots, m.tail, next, file, frame, placement.drop(8), names))
             },
+    }
+}
+
+// A leaf: its instructions, or the arena's bump after the moves.
+theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat): FramedGrows(prog, emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names)) {
+    match leaf_alloc(instrs) as λ o => FramedGrows(prog, emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names)) {
+        None => match is_double_folded(placement) as λ b => FramedGrows(prog, match b {
+            True => emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, selected_update(instrs, file, placement)),
+            False => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        }) {
+            True => emit_plain_leaf_grows(saves, slots, instrs, prog, file, frame, placement, names),
+            False => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
         },
         Some(a) => after_moves_grows(saves, slots, prog, file, frame, placement,
             λ (moved: Moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),

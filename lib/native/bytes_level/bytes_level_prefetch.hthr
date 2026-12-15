@@ -322,3 +322,142 @@ theorem prefetch_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out
             site.moves_trans(stack.writes, prog_len(p1), prog_len(p2), prog_len(p3), MidState, MidState, PostState, step2, step3))
     }⟩
 }
+
+// ---------------------------------------------------------------------------
+// Prefetch-only prelude for a folded indexed word load (e.g. `cmp [rdi+r8*8], rdx; adc r8, r8`)
+//
+// When the load itself is folded into a memory-operand CMP (`[Folded, Folded, Folded, ...]`),
+// pick a free caller-saved scratch register (`file.at(tmp) = None`) and emit only:
+//   mov tmp, index
+//   shl tmp, 3
+//   prefetcht0 [base + tmp*8]
+// leaving `file`, `instrs`, and `placement` completely unchanged for `emit_framed_instrs`.
+
+theorem file_none_write(file: File, values: Valuation(), gprs: Gprs, r: Gpr, word: BitVec(64),
+    empty: file.at(r) = None, before: file.Represents(values, gprs)):
+    file.Represents(values, write_gpr(r, word, gprs)) {
+    ⟨λ query => j(sym(read_gpr_write(r, query, word, gprs)),
+        λ now _ => SlotRep(values, file.at(query), now),
+        match same: r.same(query) as λ b =>
+            SlotRep(values, file.at(query), match b { False => read_gpr(query, gprs), True => word }) {
+            False => before.left(query),
+            True => j(sym(trans(cong_fn<Gpr, Option<Held>>(λ x => file.at(x), sym(r.same_sound(query, same))), empty)),
+                λ s _ => SlotRep(values, s, word), trivial),
+        }), before.right⟩
+}
+
+record PrefetchOnlyMatch(saves: Nat, file: File) {
+    tmp: Gpr,
+    empty: file.at(tmp) = None,
+    apart: tmp.apart(body_kept(saves)).IsTrue(),
+    base: SibBase,
+    index: SibIndex,
+    tmp_sib: SibIndex,
+}
+
+fn PrefetchOnlyMatch::setup({saves: Nat}, {file: File}, self m: PrefetchOnlyMatch(saves, file)) → List<Instruction> {
+    [MovRR(m.tmp, m.index.gpr()), ShiftImm(OpShl, m.tmp, BitVec::ofNat(3))]
+}
+
+fn PrefetchOnlyMatch::prog({saves: Nat}, {file: File}, self m: PrefetchOnlyMatch(saves, file), prog: Prog) → Prog {
+    At(At(prog, 0, Block(m.setup())), 0, asm_prefetch_t0(PrefetchT0(m.base, m.tmp_sib)))
+}
+
+fn find_free_prefetch_tmp(saves: Nat, file: File, base: SibBase, index: SibIndex, cands: List<Gpr>) →
+    Option<PrefetchOnlyMatch(saves, file)> {
+    match cands {
+        Nil => None,
+        Cons(r, rest) => match empty: file.at(r) {
+            Some(_) => find_free_prefetch_tmp(saves, file, base, index, rest),
+            None => match apart: r.apart(body_kept(saves)) {
+                False => find_free_prefetch_tmp(saves, file, base, index, rest),
+                True => match r.sib_index() {
+                    None => find_free_prefetch_tmp(saves, file, base, index, rest),
+                    Some(ts) => Some(PrefetchOnlyMatch(r, empty, is_true_of_eq(r.apart(body_kept(saves)), apart), base, index, ts)),
+                },
+            },
+        },
+    }
+}
+
+fn prefetch_only_request(ps: List<Place>) → Bool {
+    match ps {
+        Cons(Folded, Cons(Folded, Cons(Folded, _))) => True,
+        _ => False,
+    }
+}
+
+fn selected_prefetch_only(saves: Nat, xs: List<Instr>, file: File, ps: List<Place>) →
+    Option<PrefetchOnlyMatch(saves, file)> {
+    match prefetch_only_request(ps) {
+        False => None,
+        True => match xs {
+            Cons(Compute(ShiftLeft(w, scale, index, amt)),
+                Cons(Offset(ptr, base, scale2),
+                    Cons(Load(bytes, view, _, ptr2), tail))) =>
+                match w.same(64) && (amt.same(3) && (scale2.same(scale) && (bytes.same(8) && (view.same(64) && ptr2.same(ptr))))) {
+                    False => None,
+                    True => match tail.drop(24) {
+                        Cons(_, _) => None,
+                        Nil => match tail_has_tree_shift(tail, index) && (!tail_reads_id(tail, scale) && !tail_reads_id(tail, ptr)) {
+                            False => None,
+                            True => match file.find(Held(base, Word)) {
+                                None => None,
+                                Some(a) => match a.register.sib_base() {
+                                    None => None,
+                                    Some(b) => match file.find(Held(index, Word)) {
+                                        None => None,
+                                        Some(x) => match x.register.sib_index() {
+                                            None => None,
+                                            Some(i) => find_free_prefetch_tmp(saves, file, b, i, [R11, R10, Rax, Rcx, Rdx, Rsi, Rdi, R8, R9]),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            _ => None,
+        },
+    }
+}
+
+theorem prefetch_only_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d: Nat, s0: MachineState<M>,
+    prog: Prog, file: File, m: PrefetchOnlyMatch(saves, file), placement: List<Place>, names: Nat, heap: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, True, heap, heap,
+        Emitted(m.prog(prog), file, placement, names)) {
+    let p1 = At(prog, 0, Block(m.setup()));
+    let p2 = m.prog(prog);
+    let Pre = HeapPre<M>(saves, stack, spans, values, d, s0, file, True, heap);
+    let Post = λ (t: MachineState<M>) => file.Represents(values, t.gprs) ∧
+        stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, heap, t);
+    let fits = site.program.laid_out_fits(laid);
+    let grows: prog.Within(p2) = Exists(2, refl);
+    ⟨grows, λ within => {
+        let in2 = within;
+        let in1 = p1.within_before(0, asm_prefetch_t0(PrefetchT0(m.base, m.tmp_sib)), site.program, within);
+        let step1: site.Moves(stack.writes, prog_len(prog), prog_len(p1), Pre, Post) =
+            site.moves_block(stack.writes, fits, in1.witness, prog, 0, m.setup(), in1.proof, refl,
+                λ g mem => (file.Represents(values, g) ∧ True) ∧
+                    (Kept(body_kept(saves), s0.gprs, g) ∧ (stack.WroteIn(d, spans, s0.memory, mem) ∧ Injected<M>(site.data, spans, heap, mem))),
+                λ g mem => file.Represents(values, g) ∧
+                    (Kept(body_kept(saves), s0.gprs, g) ∧ (stack.WroteIn(d, spans, s0.memory, mem) ∧ Injected<M>(site.data, spans, heap, mem))),
+                λ s mem held => {
+                    let s1 = execute_normal(decoded_canonical(MovRR(m.tmp, m.index.gpr())), s);
+                    let w1 = read_gpr(m.index.gpr(), s.gprs);
+                    let w2 = read_gpr(m.tmp, s1.gprs).shift_left(shift_count(BitVec::ofNat(3)));
+                    let rep1 = file_none_write(file, values, s.gprs, m.tmp, w1, m.empty, held.left.left);
+                    let rep2 = file_none_write(file, values, s1.gprs, m.tmp, w2, m.empty, rep1);
+                    let kept1 = kept_trans(body_kept(saves), s0.gprs, s.gprs, s1.gprs, held.right.left,
+                        kept_write(body_kept(saves), m.tmp, w1, s.gprs, m.apart));
+                    let kept2 = kept_trans(body_kept(saves), s0.gprs, s1.gprs, write_gpr(m.tmp, w2, s1.gprs), kept1,
+                        kept_write(body_kept(saves), m.tmp, w2, s1.gprs, m.apart));
+                    ⟨rep2, ⟨kept2, held.right.right⟩⟩
+                });
+        let step2: site.Moves(stack.writes, prog_len(p1), prog_len(p2), Post, Post) =
+            site.moves_prefetch_t0(stack.writes, fits, in2.witness, p1, 0, PrefetchT0(m.base, m.tmp_sib), in2.proof,
+                Post, Post, λ s held => held);
+        site.moves_trans(stack.writes, prog_len(prog), prog_len(p1), prog_len(p2), Pre, Post, Post, step1, step2)
+    }⟩
+}
