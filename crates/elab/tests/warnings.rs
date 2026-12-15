@@ -377,8 +377,7 @@ fn operator_fallback_warns_only_after_a_known_carrier_misses_designation() {
         fn add_b(a: B, b: B) → B { a }
         designation + at B := add_b
         fn fallback(a: A, b: A) → A { a + b }
-        designation + at A := add
-        fn designated(a: A, b: A) → A { a + b }
+        fn designated(a: B, b: B) → B { a + b }
     ";
     assert!(e.check_source(src).is_empty());
     let ws = e
@@ -391,6 +390,22 @@ fn operator_fallback_warns_only_after_a_known_carrier_misses_designation() {
     assert!(ws[0].msg.contains("no designation at `A`"), "{}", ws[0].msg);
     assert!(ws[0].msg.contains("fallback `add`"), "{}", ws[0].msg);
     assert!(ws[0].msg.contains("designation + at A := add"), "{}", ws[0].msg);
+}
+
+#[test]
+fn a_later_designation_prevents_an_operator_fallback_warning() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let src = "
+        inductive A { A0 }
+        inductive B { B0 }
+        fn add(a: A, b: A) → A { a }
+        fn add_b(a: B, b: B) → B { a }
+        designation + at B := add_b
+        fn forward(a: A, b: A) → A { a + b }
+        designation + at A := add
+    ";
+    assert!(e.check_source(src).is_empty());
+    assert!(e.take_warnings().iter().all(|w| w.lint != Lint::OperatorFallback));
 }
 
 #[test]

@@ -696,13 +696,15 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
-            self.pass.import_usage.borrow_mut().reset();
+            // Import usage spans this whole module. Discard only events
+            // from suspended attempts, just as the full checkpoint does.
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
                     self.pass.warnings.borrow().len(),
                     self.pass.omega_reports.borrow().len(),
                     self.pass.omega_failure_reports.borrow().len(),
+                    self.pass.import_usage.borrow().len(),
                     crate::stats::rows_mark(),
                 )
             });
@@ -845,10 +847,11 @@ impl ModulePassMut<'_> {
                 }
                 if let Some(cp) = checkpoint {
                     self.restore_demand_attempt(cp);
-                } else if let Some((w, o, of, rows)) = simple_marks {
+                } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
                     self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.import_usage.borrow_mut().truncate(imports);
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
@@ -3305,13 +3308,15 @@ impl ModulePassMut<'_> {
         loop {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
-            self.pass.import_usage.borrow_mut().reset();
+            // Import usage spans this whole module. Discard only events
+            // from suspended attempts, just as the full checkpoint does.
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
                     self.pass.warnings.borrow().len(),
                     self.pass.omega_reports.borrow().len(),
                     self.pass.omega_failure_reports.borrow().len(),
+                    self.pass.import_usage.borrow().len(),
                     crate::stats::rows_mark(),
                 )
             });
@@ -3446,10 +3451,11 @@ impl ModulePassMut<'_> {
                 }
                 if let Some(cp) = checkpoint {
                     self.restore_demand_attempt(cp);
-                } else if let Some((w, o, of, rows)) = simple_marks {
+                } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
                     self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.import_usage.borrow_mut().truncate(imports);
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
