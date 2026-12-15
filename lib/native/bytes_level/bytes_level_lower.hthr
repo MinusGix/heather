@@ -5275,10 +5275,59 @@ fn Body::Stops(self body: Body, spans: Spans, blocks: Blocks, values: Valuation(
     }
 }
 
+// A framed caller can reuse stack words already at its current RSP.
+// `sent` is the part prepared explicitly. The rest must be recoverable
+// from the caller's protected frame at the CALL itself.
+fn Stack::Completes<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    spans: Spans, values: Valuation(), d, slots: Nat, s0: MachineState<M>, sent, args: List<Nat>) → Type {
+    (count: Nat) → count = sent.drop(6).len() → (s: MachineState<M>) → stack.WroteIn(d + 8 * slots, spans, s0.memory, s.memory) →
+        stack.Passes(words_of(values, sent), argument_registers(), d - 8 * count, s.gprs, s.memory) →
+        stack.Passes(words_of(values, args), argument_registers(), d - 8 * count, s.gprs, s.memory)
+}
+
+theorem Stack::complete_ready<M, S>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    saved: List<Gpr>, spans: Spans, Mem: S → M → Type, values: Valuation(), d, slots: Nat, s0: MachineState<M>,
+    before: S, g0: Gprs, sent, args: List<Nat>, count: Nat, same: count = sent.drop(6).len(), s: MachineState<M>,
+    complete: stack.Completes(spans, values, d, slots, s0, sent, args),
+    held: stack.ArgsReadyBy(saved, spans, Mem, d, slots, s0, before, g0, count, words_of(values, sent), s)):
+    stack.ArgsReadyBy(saved, spans, Mem, d, slots, s0, before, g0, count, words_of(values, args), s) {
+    ⟨held.left, ⟨complete(count, same, s, held.right.right.right.left.left, held.right.left), held.right.right⟩⟩
+}
+
 // A call's code: FunctionIR's (`File::emit_call`, lending no buffers),
 // proved by `File::emit_call_steps_claim` at the ceiling with each CALL by
 // `call_now_step`. Unguarded, the callee's room and the outgoing call area are
 // in the caller's (`fit`); a callee's escape is the caller's (`carries`).
+theorem call_now_emits_sent<M>(saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), rooms: Nat → Nat, bound, avail: Nat, answers: RoutineAnswers(),
+    floored: Bool, spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesReturn<M>(site, stack, spans, rooms, floored, top, bound, answers, spends), c: Ceiling<M>,
+    blocks: Blocks, values: Valuation(), spare: Nat, d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low, room: avail <= d,
+    fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>,
+    fit: rooms(callee) + (24 + 8 * call_extra(arguments)) <= avail,
+    carries: callee + 1 <= bound → (count: Nat) → count <= 2 + call_extra(arguments) → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
+    placement: List<Place>, names: Nat, before, after: Now,
+    sent: List<Nat>, Facts: Type, holds: Facts → Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after),
+    complete: Facts → stack.Completes(spans, values, d, slots, s0, sent, typed_ids(arguments))):
+    MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file,
+        Facts, before, after,
+        file.emit_call_more(call_extra(arguments), slots, prog, callee, sent, call_result(results, spare), call_also(results), placement, names, bound, [], [])) {
+    let deep: (24 + 8 * call_extra(arguments) <= d) = { omega };
+    file.emit_call_steps_claim_kept<M, Now, Io>(call_extra(arguments), call_extra_fits(arguments), saves, slots, site, laid, stack, top, bound, spans, now_in<M>(site.data, spans), NowWorld(),
+        site.ceiling(stack, c), c.count(), 0, now_in_stable<M>(stack, top, spans, loan), values, d, s0, rsp0, fits, under, deep, prog,
+        callee, sent, call_result(results, spare), call_also(results), placement, names, [], [],
+        Facts ∧ c.Under(after), before, after,
+        λ eight slotted below _ count few same moved inputs g0 _ _ kept k at y here resident held => {
+            let h = holds(inputs.left);
+            call_now_step<M>(call_extra(arguments), call_extra_fits(arguments), call_saves(placement), slots, eight, slotted, site, laid, stack,
+                top, spans, loan, rooms, bound, answers, floored, spends, callees, c, values, spare, d, s0, fits, under, moved, callee, deep, below, count, few,
+                { omega }, carries(below, count, few), arguments, results, before, after, h.witness, h.proof.witness,
+                h.proof.proof.left, h.proof.proof.right.left, h.proof.proof.right.right, inputs.right, g0, k, at, λ fl => floor(fl, g0, kept))
+                (y, here, resident, ⟨stack.complete_ready<M, Now>(call_saves(placement), spans, now_in<M>(site.data, spans), values, d, slots, s0,
+                    before, g0, sent, typed_ids(arguments), count, same, y.state, complete(inputs.left), held.left), held.right⟩)
+        })
+}
+
 theorem call_now_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), rooms: Nat → Nat, bound, avail: Nat, answers: RoutineAnswers(),
     floored: Bool, spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesReturn<M>(site, stack, spans, rooms, floored, top, bound, answers, spends), c: Ceiling<M>,
@@ -5291,15 +5340,10 @@ theorem call_now_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.program.l
     MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file,
         Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after), before, after,
         file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], [])) {
-    let deep: (24 + 8 * call_extra(arguments) <= d) = { omega };
-    file.emit_call_steps_claim_kept<M, Now, Io>(call_extra(arguments), call_extra_fits(arguments), saves, slots, site, laid, stack, top, bound, spans, now_in<M>(site.data, spans), NowWorld(),
-        site.ceiling(stack, c), c.count(), 0, now_in_stable<M>(stack, top, spans, loan), values, d, s0, rsp0, fits, under, deep, prog,
-        callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, [], [],
-        Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after) ∧ c.Under(after), before, after,
-        λ eight slotted below _ count few moved facts g0 _ _ kept k at => call_now_step<M>(call_extra(arguments), call_extra_fits(arguments), call_saves(placement), slots, eight, slotted, site, laid, stack,
-            top, spans, loan, rooms, bound, answers, floored, spends, callees, c, values, spare, d, s0, fits, under, moved, callee, deep, below, count, few,
-            { omega }, carries(below, count, few), arguments, results, before, after, facts.left.witness, facts.left.proof.witness,
-            facts.left.proof.proof.left, facts.left.proof.proof.right.left, facts.left.proof.proof.right.right, facts.right, g0, k, at, λ fl => floor(fl, g0, kept)))
+    call_now_emits_sent<M>(saves, slots, site, laid, stack, top, spans, loan, rooms, bound, avail, answers, floored, spends,
+         callees, c, blocks, values, spare, d, s0, rsp0, floor, room, fits, under, prog, file, callee, arguments, results, fit, carries,
+         placement, names, before, after,
+        typed_ids(arguments), Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after), λ h => h, λ _ _ _ _ _ h => h)
 }
 
 // An exit's code: the status, from the register the file says holds it,
@@ -5690,7 +5734,7 @@ theorem guarded_call_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.progr
             let main = file.emit_call_steps_claim_kept<M, Now, Io>(call_extra(arguments), call_extra_fits(arguments), saves, slots, site, laid, stack, top, bound, spans, mem, NowWorld(), kernel, c.count(), 0,
                 now_in_stable<M>(stack, top, spans, loan), values, d, s0, rsp0, fits, under, deep, guarded, callee, typed_ids(arguments),
                 call_result(results, spare), call_also(results), placement, names, [], [], facts, before, after,
-                λ eight slotted below _ count few moved held_facts g0 _ _ kept k at => call_now_step<M>(call_extra(arguments), call_extra_fits(arguments), call_saves(placement), slots, eight, slotted, site, laid,
+                λ eight slotted below _ count few _ moved held_facts g0 _ _ kept k at => call_now_step<M>(call_extra(arguments), call_extra_fits(arguments), call_saves(placement), slots, eight, slotted, site, laid,
                     stack, top, spans, loan, rooms, bound, answers, floored, spends, callees, c, values, spare, d, s0, fits, under, moved, callee, deep, below, count, few,
                     { omega }, carries(below, count, few), arguments, results, before, after, held_facts.left.witness, held_facts.left.proof.witness,
                     held_facts.left.proof.proof.left, held_facts.left.proof.proof.right.left, held_facts.left.proof.proof.right.right, held_facts.right, g0,
@@ -6663,7 +6707,7 @@ fn into_callee<M>(x: Stop, esc: Running<M, Io> → Type, site: Site<M>, stack: S
 
 // A call stopped: the call's code to its CALL, the CALL, counted, and
 // the callee's run, stopped.
-theorem call_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+theorem call_heap_stops_sent<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), rooms: Nat → Nat, bound, avail: Nat, goes: RoutineStops(), least: Nat,
     floored: Bool, spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesStop<M>(x, site, stack, spans, rooms, floored, top, bound, goes, least, spends),
     blocks: Blocks, values: Valuation(), spare: Nat, d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
@@ -6671,13 +6715,13 @@ theorem call_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
     fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>,
     fit: rooms(callee) + (24 + 8 * call_extra(arguments)) <= avail,
     carries: callee + 1 <= bound → (count: Nat) → count <= 2 + call_extra(arguments) → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
-    placement: List<Place>, names: Nat, before: Now):
+    placement: List<Place>, names: Nat, before: Now,
+    sent: List<Nat>, Facts: Type, holds: Facts → Exists<List<Value>>(λ args => (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧ goes(callee, args, before.heap, before.io)),
+    complete: Facts → stack.Completes(spans, values, d, slots, s0, sent, typed_ids(arguments))):
     MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file,
-        Exists<List<Value>>(λ args => (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧ goes(callee, args, before.heap, before.io)),
+        Facts,
         before, 1 + least,
-        file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], [])) {
-    let Facts: Type = Exists<List<Value>>(λ (args: List<Value>) => (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧
-        goes(callee, args, before.heap, before.io));
+        file.emit_call_more(call_extra(arguments), slots, prog, callee, sent, call_result(results, spare), call_also(results), placement, names, bound, [], [])) {
     let mem = now_left<M>(site.data, spans);
     let World = λ (o: Option<Now>) (w: Io) => (o = Some(before)) ∧ NowWorld()(before, w);
     let count = x.ceiling(esc).count();
@@ -6685,9 +6729,12 @@ theorem call_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
     let linux = site.ceiling(stack, x.ceiling(esc));
     let deep: (24 + 8 * call_extra(arguments) <= d) = { omega };
     let chain = file.emit_call_steps_claim_kept<M, Option<Now>, Io>(call_extra(arguments), call_extra_fits(arguments), saves, slots, site, laid, stack, top, bound, spans, mem, World, kernel, 1, 0,
-        now_left_stable<M>(stack, top, spans, loan), values, d, s0, rsp0, fits, under, deep, prog, callee, typed_ids(arguments),
+        now_left_stable<M>(stack, top, spans, loan), values, d, s0, rsp0, fits, under, deep, prog, callee, sent,
         call_result(results, spare), call_also(results), placement, names, [], [], Facts, Some(before), None,
-        λ eight slotted below lends count2 few moved facts g0 rep rsp kept k at u0 here resident held => {
+        λ eight slotted below lends count2 few same moved inputs g0 rep rsp kept k at u0 here resident held => {
+            let facts = holds(inputs);
+            let ready_now = stack.complete_ready<M, Option<Now>>(call_saves(placement), spans, mem, values, d, slots, s0,
+                Some(before), g0, sent, typed_ids(arguments), count2, same, u0.state, complete(inputs), held.left);
             let i = (d - 8 * count2) - 8;
             let low: (rooms(callee) <= i) = { omega };
             let high: (i + 8 <= top) = { omega };
@@ -6718,10 +6765,10 @@ theorem call_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
                             kept_trans(callee_kept(), g0, y.state.gprs, call_near_after(stack.writes, displacement, y.state).gprs, ready.left.right.right.left,
                                 kept_past_rsp(y.state.gprs, push_address(y.state.gprs)))), floor(fl, g0, kept))⟩⟩⟩⟩
                 },
-                λ y t _ _ reached => reached)(Running<M, Io>(u0.state, u0.io), here, resident, held);
+                λ y t _ _ reached => reached)(Running<M, Io>(u0.state, u0.io), here, resident, ⟨ready_now, held.right⟩);
             Exists(u0.state, Exists(0, ⟨refl, Inr(handed)⟩))
         });
-    (match file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], []) as λ o =>
+    (match file.emit_call_more(call_extra(arguments), slots, prog, callee, sent, call_result(results, spare), call_also(results), placement, names, bound, [], []) as λ o =>
         MayEmitClaim<M, Option<Now>, Io>(saves, site, stack, spans, mem, World, kernel, 1, 0, values, d + 8 * slots, s0, prog, file, Facts, Some(before), None, o) →
         MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file, Facts, before, 1 + least, o) {
         None => λ _ => trivial,
@@ -6740,6 +6787,25 @@ theorem call_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
             }
         }⟩,
     })(chain)
+}
+
+theorem call_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), rooms: Nat → Nat, bound, avail: Nat, goes: RoutineStops(), least: Nat,
+    floored: Bool, spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesStop<M>(x, site, stack, spans, rooms, floored, top, bound, goes, least, spends),
+    blocks: Blocks, values: Valuation(), spare: Nat, d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low, room: avail <= d,
+    fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>,
+    fit: rooms(callee) + (24 + 8 * call_extra(arguments)) <= avail,
+    carries: callee + 1 <= bound → (count: Nat) → count <= 2 + call_extra(arguments) → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
+    placement: List<Place>, names: Nat, before: Now):
+    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file,
+        Exists<List<Value>>(λ args => (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧ goes(callee, args, before.heap, before.io)),
+        before, 1 + least,
+        file.emit_call_more(call_extra(arguments), slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], [])) {
+    call_heap_stops_sent<M>(x, esc, saves, slots, site, laid, stack, top, spans, loan, rooms, bound, avail, goes, least, floored, spends,
+         callees, blocks, values, spare, d, s0, rsp0, floor, room, fits, under, prog, file, callee, arguments, results, fit, carries,
+         placement, names, before,
+        typed_ids(arguments), Exists<List<Value>>(λ args => (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧ goes(callee, args, before.heap, before.io)), λ h => h, λ _ _ _ _ _ h => h)
 }
 
 // A guarded call stopped: the guard, spent where the room is short (the

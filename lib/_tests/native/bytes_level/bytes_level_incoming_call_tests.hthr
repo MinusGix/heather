@@ -2,6 +2,7 @@
 // the arity-dependent room check at a recursive call.
 import bytes_level;
 import function_ir;
+import function_ir_lower;
 import function_ir_lower_calls;
 import x86_64;
 import bytes_level_alloc;
@@ -93,5 +94,47 @@ theorem ordered_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: L
 {
     sysv_entry<M>(ordered(), Site<M>(fetch, data, ordered_code(), last, origin), stack, top, spans, blocks, [], [],
         lower_program_tracks<M>(ordered(), ordered().plan().unwrap_or([]), ordered_code(), refl, fetch, data, last, origin, stack, top, spans, blocks),
+        sysv_adapter<M>([], [], refl, refl), refl, refl)
+}
+
+// All words distinct. An ordinary call would need 21 registers at once.
+// Instead the caller's 15 private slots double as the outgoing words.
+fn relay(n: Nat) → Program {
+    let params = List::range(n).map(λ (i: Nat) => word_id(i));
+    let caller = Routine(params, Call(1, params, [word_id(n)]), [word_id(n)]);
+    let callee = Routine(params, Leaf([]), [word_id(n - 1)]);
+    Program([caller, callee])
+}
+
+theorem relay_21(): wide_run(relay(21), 248, List::range(21)) = Returned(20, [], 4096) { refl }
+theorem relay_21_short(): below_floor(wide_run(relay(21), 247, List::range(21))) = True { refl }
+theorem relay_22(): wide_run(relay(22), 264, List::range(22)) = Returned(21, [], 4096) { refl }
+
+fn relay_plan() → List<Place> { relay(21).plan().unwrap_or([]) }
+
+theorem no_call_saves(): relay_plan().take(3) = [Saving(0), CallSlots(15), Spilling(0)] { refl }
+
+theorem clobber_refused():
+    relay(21).lower(relay_plan().update(2, λ _ => Spilling(1))) = None { refl }
+
+// The last two words are in the wrong order. The register-only prefix
+// is no certificate for a call with this stack layout.
+fn reversed() → Program {
+    let ids = List::range(21).map(λ (i: Nat) => word_id(i));
+    let args = ids.take(19) ++ [word_id(20), word_id(19)];
+    let caller = Routine(ids, Call(1, args, [word_id(21)]), [word_id(21)]);
+    let callee = Routine(ids, Leaf([]), [word_id(20)]);
+    Program([caller, callee])
+}
+
+theorem misordered_refused(): reversed().lower(relay_plan()) = None { refl }
+
+fn relay_code() → Prog { relay(21).lower_planned().unwrap_or(Start) }
+theorem relay_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvEntry<M>(relay(21), Site<M>(fetch, data, relay_code(), last, origin), stack, top, spans, blocks, [], [])
+{
+    sysv_entry<M>(relay(21), Site<M>(fetch, data, relay_code(), last, origin), stack, top, spans, blocks, [], [],
+        lower_program_tracks<M>(relay(21), relay_plan(), relay_code(), refl, fetch, data, last, origin, stack, top, spans, blocks),
         sysv_adapter<M>([], [], refl, refl), refl, refl)
 }

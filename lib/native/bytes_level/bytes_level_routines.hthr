@@ -1559,6 +1559,18 @@ theorem emit_call_by_grows(g: CallGuards, slots: Nat, prog: Prog, file: File, ca
     }
 }
 
+theorem emit_frame_call_grows(g: CallGuards, slots: Nat, moved: Moved, callee: Nat, arguments, results: List<Typed>, spare, names, bound: Nat):
+    Grows(moved.prog, emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound)) {
+    match forwardable(g, slots, moved, callee, arguments) as λ bit => Grows(moved.prog, match bit {
+        True => forward_call(moved, callee, arguments, results, spare, names, bound),
+        False => emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement, names, bound),
+    }) {
+        True => moved.file.emit_call_grows_more(call_extra(arguments), 0, moved.prog, callee, typed_ids(arguments).take(6),
+            call_result(results, spare), call_also(results), moved.placement, names, bound, [], []),
+        False => emit_call_by_grows(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement, names, bound),
+    }
+}
+
 theorem emit_loop_by_grows(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>,
     pass_grows: (start: Prog) → (head: File) → (rest: List<Place>) → (e: PassEnds) → Grows(start, pass_of(start, head, rest, e)), saves: Nat, prog: Prog,
     file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>):
@@ -2387,18 +2399,14 @@ theorem Body::emit_in_grows(self body: Body, g: CallGuards, saves, slots: Nat, s
                 Some(_) => None,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => None,
-                    Some(moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
-                        moved.placement, names, bound), moved.frame),
+                    Some(moved) => framed_as(emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound), moved.frame),
                 },
             }) {
             Some(_) => trivial,
             None => after_moves_grows(saves, slots, prog, file, frame, placement,
-                λ (moved: Moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
-                    moved.placement, names, bound), moved.frame),
-                λ moved => framed_as_grows(moved.prog, emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results,
-                    spare, moved.placement, names, bound), moved.frame,
-                    emit_call_by_grows(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement, names,
-                        bound))),
+                λ (moved: Moved) => framed_as(emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound), moved.frame),
+                λ moved => framed_as_grows(moved.prog, emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound), moved.frame,
+                    emit_frame_call_grows(g, slots, moved, callee, arguments, results, spare, names, bound))),
         },
         Loop(inputs, parameters, inner, outputs) => λ prog file frame placement names ends => match ends as λ o => FramedGrows(prog, match o {
                 Some(_) => None,
@@ -2664,6 +2672,21 @@ theorem emit_call_by_plain(g: CallGuards, plain: g.at = [], slots: Nat, prog: Pr
         refl)
 }
 
+theorem emit_frame_call_plain(g: CallGuards, plain: g.at = [], slots: Nat, moved: Moved, callee: Nat, arguments, results: List<Typed>, spare, names, bound: Nat):
+    emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound) =
+        emit_frame_call(CallGuards::none(), slots, moved, callee, arguments, results, spare, names, bound) {
+    let same: (forwardable(g, slots, moved, callee, arguments) = forwardable(CallGuards::none(), slots, moved, callee, arguments)) =
+        cong_fn<List<Nat>, Bool>(λ gs => (16).leb(arguments.len()) && (!among(gs, callee) &&
+            frame_arguments(moved.frame, 0, slots, typed_ids(arguments).drop(6))), plain);
+    let short = forward_call(moved, callee, arguments, results, spare, names, bound);
+    let normal = emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement, names, bound);
+    trans(cong_fn<Bool, Option<Emitted>>(λ b => match b { True => short, False => normal }, same),
+        cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match forwardable(CallGuards::none(), slots, moved, callee, arguments) {
+                True => short, False => o,
+            }, emit_call_by_plain(g, plain, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
+                moved.placement, names, bound)))
+}
+
 // Nodes that agree after every move agree.
 theorem after_moves_ext(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, a, b: Moved → Option<FEmitted>,
     same: (moved: Moved) → a(moved) = b(moved)):
@@ -2807,26 +2830,21 @@ theorem Body::emit_in_plain(self body: Body, g: CallGuards, plain: g.at = [], qu
                 Some(_) => None,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => None,
-                    Some(moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
-                        moved.placement, names, bound), moved.frame),
+                    Some(moved) => framed_as(emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound), moved.frame),
                 },
             }) = (match o as λ _ => Option<FEmitted> {
                 Some(_) => None,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => None,
-                    Some(moved) => framed_as(emit_call_by(CallGuards::none(), frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments,
-                        results, spare, moved.placement, names, bound), moved.frame),
+                    Some(moved) => framed_as(emit_frame_call(CallGuards::none(), slots, moved, callee, arguments, results, spare, names, bound), moved.frame),
                 },
             }) {
             Some(_) => refl,
             None => after_moves_ext(saves, slots, prog, file, frame, placement,
-                λ (moved: Moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
-                    moved.placement, names, bound), moved.frame),
-                λ (moved: Moved) => framed_as(emit_call_by(CallGuards::none(), frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments,
-                    results, spare, moved.placement, names, bound), moved.frame),
+                λ (moved: Moved) => framed_as(emit_frame_call(g, slots, moved, callee, arguments, results, spare, names, bound), moved.frame),
+                λ (moved: Moved) => framed_as(emit_frame_call(CallGuards::none(), slots, moved, callee, arguments, results, spare, names, bound), moved.frame),
                 λ moved => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
-                    emit_call_by_plain(g, plain, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement,
-                        names, bound))),
+                    emit_frame_call_plain(g, plain, slots, moved, callee, arguments, results, spare, names, bound))),
         },
         Loop(inputs, parameters, inner, outputs) => λ saves slots short bound spare prog file frame placement names ends => match ends as λ o => (match o as λ _ => Option<FEmitted> {
                 Some(_) => None,

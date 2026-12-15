@@ -2324,6 +2324,27 @@ fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → O
 // The registers a call writes: RAX and its extra answers'.
 fn call_writes(results: List<Typed>) → List<Gpr> { Cons(Rax, answer_registers().take(call_also(results).len())) }
 
+// A call with more distinct words than fit in the register file can
+// reuse stack arguments already in order. Before slot compaction the
+// seeded words start at the first live slot. Emission independently
+// checks that they landed at RSP and no call saves overlap them.
+fn plan_forward(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
+    match b {
+        Call(callee, arguments, results) => {
+            let slots = st.frame.len();
+            match (16).leb(arguments.len()) && frame_arguments(st.frame, frame_room(st.frame, slots), slots, typed_ids(arguments).drop(6)) {
+                False => None,
+                True => {
+                    let saved <- st.save_clobbered(cx.saves, call_writes(results), k);
+                    let p <- plan_body(cx, saved.file, Call(callee, arguments.take(6), results), unframed(k, saved.frame));
+                    match call_saves(p.places).len().same(0) { True => Some(saved.then(p)), False => None }
+                },
+            }
+        },
+        _ => None,
+    }
+}
+
 // A node emitted whole: what it reads reloaded, a call's clobbered words
 // stored (before a loop, whose pass is planned with registers only and may
 // take any register, every word read after it; before a system call, the
@@ -2332,7 +2353,7 @@ fn call_writes(results: List<Typed>) → List<Gpr> { Cons(Rax, answer_registers(
 // `plan_body` plans it, with what the frame holds not read after it.
 fn top_whole(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     shared<List<Nat>, Option<Top>>(plan_reads(b), λ (reads: List<Nat>) => match st.reload_all(cx, reads, reads, plan_after(k, reads), Nil) {
-        None => None,
+        None => plan_forward(cx, st, b, k),
         Some(ready) => match (match b {
                 Call(_, _, results) => ready.save_clobbered(cx.saves, call_writes(results), k),
                 Loop(_, _, _, _) => ready.save_clobbered(cx.saves, full_pool(cx.saves), k),

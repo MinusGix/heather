@@ -293,8 +293,10 @@ fn Body::refusal_in(self b: Body, g: CallGuards, saves, slots: Nat, short: List<
                 Some(moved) => match g.guards(callee) && !g.need_for(callee, arguments).leb(guard_most()) {
                     True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need_for(callee, arguments))
                         ++ ") does not fit a 32-bit compare",
-                    False => moved.file.call_refusal_at(frame_slots_most(), frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], [])
-                        ++ frame_where(moved.file, moved.frame),
+                    False => (match forwardable(g, slots, moved, callee, arguments) {
+                        True => moved.file.call_refusal_at(0, 0, moved.placement, callee, typed_ids(arguments).take(6), bound, [], []),
+                        False => moved.file.call_refusal_at(frame_slots_most(), frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], []),
+                    }) ++ frame_where(moved.file, moved.frame),
                 },
             },
         },

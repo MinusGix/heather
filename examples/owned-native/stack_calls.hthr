@@ -27,3 +27,9 @@ owned fn relay_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, 
     let sum = f + g + h + i + j + k + l + m + n + o + p + q + r;
     combine_twenty_one(a, b, c, d, e, sum, s, s, s, s, s, s, s, s, s, s, s, s, s, t, u)
 }
+
+// The fifteen stacked words already line up in the caller's private
+// frame, so the helper can read them without a second copy.
+owned fn forward_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u: u64) → u64 {
+    combine_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u)
+}

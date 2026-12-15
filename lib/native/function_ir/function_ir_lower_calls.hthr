@@ -5343,7 +5343,7 @@ theorem File::emit_call_staged_claim_kept<M, S, W>(self file: File, added: Nat, 
     fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 + 8 * added <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
     also: List<Nat>, apart: answer_registers().take(also.len()).clear_of(saved).IsTrue(),
     placement: List<Place>, names: Nat, Facts: Type, before, after: S, few: arguments.drop(6).len() <= 2 + added,
-    step: (count: Nat) → count <= 2 + added → (moved: Prog) → Facts →
+    step: (count: Nat) → count <= 2 + added → count = arguments.drop(6).len() → (moved: Prog) → Facts →
         (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
         asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
         CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, count,
@@ -5388,7 +5388,7 @@ theorem File::emit_call_staged_claim_kept<M, S, W>(self file: File, added: Nat, 
                                 call_emits_claim_kept<M, S, W>(added, capacity, saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep,
                                     prog, file, callee, arguments, result, also, apart, placement, names, sources, few_sources, same, sourced.right,
                                     moves, keeps, both.left, both.right, Facts, before, after,
-                                    step(sources.len(), few_sources, At(call_staged(saved, prog, sources), 0, Block(moves.code))))
+                                    step(sources.len(), few_sources, same, At(call_staged(saved, prog, sources), 0, Block(moves.code))))
                             },
                         },
                 })(move_outputs_keeps<M>(values, ArgumentMove::ports(order), staged, ArgumentMove::registers(order)))
@@ -5411,7 +5411,7 @@ theorem File::emit_call_staged_claim<M, S, W>(self file: File, saved: List<Gpr>,
             words_of(values, arguments), values(64, result), words_of(values, also), moved)):
     MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
         before, after, file.emit_call_staged(saved, file.write(Rsp, None), prog, callee, arguments, result, also, placement, names)) {
-    file.emit_call_staged_claim_kept<M, S, W>(0, (0).leb_sound(call_extra_limit(), trivial), saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, apart, placement, names, Facts, before, after, few, λ count few moved facts g0 rep rsp _ k at => step(count, few, moved, facts, g0, rep, rsp, k, at))
+    file.emit_call_staged_claim_kept<M, S, W>(0, (0).leb_sound(call_extra_limit(), trivial), saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, apart, placement, names, Facts, before, after, few, λ count few _ moved facts g0 rep rsp _ k at => step(count, few, moved, facts, g0, rep, rsp, k, at))
 }
 
 // The call, whatever its CALL is proved against: a callee entered over the
@@ -5423,7 +5423,7 @@ theorem File::emit_call_saving_claim_kept<M, S, W>(self file: File, added: Nat, 
     values: Valuation(), d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
     fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 + 8 * added <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
     also: List<Nat>, placement: List<Place>, names: Nat, counts: List<Nat>, homes: List<Lent>, Facts: Type, before, after: S,
-    step: callee + 1 <= bound → args_lend(homes, lent_count(counts, callee), 0, arguments).IsTrue() → (count: Nat) → count <= 2 + added →
+    step: callee + 1 <= bound → args_lend(homes, lent_count(counts, callee), 0, arguments).IsTrue() → (count: Nat) → count <= 2 + added → count = arguments.drop(6).len() →
         (moved: Prog) → Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
         asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
         CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, count,
@@ -5460,7 +5460,7 @@ theorem File::emit_call_saving_claim<M, S, W>(self file: File, saved: List<Gpr>,
             words_of(values, arguments), values(64, result), words_of(values, also), moved)):
     MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
         before, after, file.emit_call_saving(saved, prog, callee, arguments, result, also, placement, names, bound, counts, homes)) {
-    file.emit_call_saving_claim_kept<M, S, W>(0, (0).leb_sound(call_extra_limit(), trivial), saved, slots, eight, slotted, named, saves, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, placement, names, counts, homes, Facts, before, after, λ below lends count few moved facts g0 rep rsp _ k at => step(below, lends, count, few, moved, facts, g0, rep, rsp, k, at))
+    file.emit_call_saving_claim_kept<M, S, W>(0, (0).leb_sound(call_extra_limit(), trivial), saved, slots, eight, slotted, named, saves, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, placement, names, counts, homes, Facts, before, after, λ below lends count few _ moved facts g0 rep rsp _ k at => step(below, lends, count, few, moved, facts, g0, rep, rsp, k, at))
 }
 
 // The call as the placement has it saved: the list is checked, and the
@@ -5473,7 +5473,7 @@ theorem File::emit_call_steps_claim_kept<M, S, W>(self file: File, added: Nat, c
     fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 + 8 * added <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
     also: List<Nat>, placement: List<Place>, names: Nat, counts: List<Nat>, homes: List<Lent>, Facts: Type, before, after: S,
     step: call_saves(placement).len() <= 8 → call_saves(placement).len() <= slots → callee + 1 <= bound → args_lend(homes, lent_count(counts, callee), 0, arguments).IsTrue() →
-        (count: Nat) → count <= 2 + added →
+        (count: Nat) → count <= 2 + added → count = arguments.drop(6).len() →
         (moved: Prog) → Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
         asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
         CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, call_saves(placement), d, slots, s0, before, after, g0, count,
@@ -5509,7 +5509,7 @@ theorem File::emit_call_steps_claim<M, S, W>(self file: File, saves: Nat, slots:
             words_of(values, arguments), values(64, result), words_of(values, also), moved)):
     MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
         before, after, file.emit_call(slots, prog, callee, arguments, result, also, placement, names, bound, counts, homes)) {
-    file.emit_call_steps_claim_kept<M, S, W>(0, (0).leb_sound(call_extra_limit(), trivial), saves, slots, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, placement, names, counts, homes, Facts, before, after, λ eight slotted below lends count few moved facts g0 rep rsp _ k at => step(eight, slotted, below, lends, count, few, moved, facts, g0, rep, rsp, k, at))
+    file.emit_call_steps_claim_kept<M, S, W>(0, (0).leb_sound(call_extra_limit(), trivial), saves, slots, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, placement, names, counts, homes, Facts, before, after, λ eight slotted below lends count few _ moved facts g0 rep rsp _ k at => step(eight, slotted, below, lends, count, few, moved, facts, g0, rep, rsp, k, at))
 }
 
 theorem File::emit_call_steps_by<M, S>(self file: File, saves: Nat, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
