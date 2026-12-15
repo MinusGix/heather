@@ -554,7 +554,7 @@ fn owned_private_stack_word_has_a_public_source_proof() {
         assert!(asm.contains(claim), "{asm}");
     }
     let cert = std::fs::read_to_string(dir.join("private_word_certificate.hthr")).unwrap();
-    for claim in ["SysvArrayEntry<M>(", "PinnedArrayEntry<M>(", "private_word_source_sysv_entry<M>", "[], 1, 8, 1, ["] {
+    for claim in ["SysvArraysEntry<M>(", "PinnedArraysEntry<M>(", "private_word_source_sysv_entry<M>", "[], 1, [Scratch(8, 1)], ["] {
         assert!(cert.contains(claim), "missing {claim}");
     }
     let driver = dir.join("private.c");
@@ -573,6 +573,52 @@ int main(void) {
     let binary = dir.join("private");
     let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
         .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary).0, Some(0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The hidden pairs occupy registers after a public slice or all six
+// registers. Exercise distinct widths and a displacement above 127.
+#[test]
+fn owned_stack_arrays_keep_scratch_independent() {
+    let dir = scratch("arrays");
+    let file = "lib/_tests/lang/ownership/owned_scratch_tests.hthr";
+    let mut link = Command::new("cc");
+    for (name, layout, room) in [
+        ("two_arrays", "[], 2, [Scratch(1, 16), Scratch(4, 4)]", 48),
+        ("three_arrays", "[], 0, [Scratch(1, 1), Scratch(4, 64), Scratch(8, 2)]", 304),
+    ] {
+        let assembly = dir.join(format!("{name}.s"));
+        compiled_in(file, name, &["--asm", assembly.to_str().unwrap()]);
+        let asm = std::fs::read_to_string(&assembly).unwrap();
+        assert!(asm.contains("stack-array System V entry bytes are certified") && asm.contains(&format!("the shim's {room} ")), "{asm}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains("SysvArraysEntry<M>(") && cert.contains(layout), "{name}");
+        link.arg(assembly);
+    }
+    let driver = dir.join("arrays.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <string.h>
+uint64_t two_arrays(const uint8_t *, uint64_t);
+uint64_t three_arrays(void);
+int main(void) {
+    uint8_t buf[50], saved[50];
+    for (unsigned k = 0; k < 256; ++k) {
+        for (unsigned i = 0; i < sizeof buf; ++i) buf[i] = (k + 37 * i) & 255;
+        memcpy(saved, buf, sizeof buf);
+        for (unsigned n = 0; n <= sizeof buf; ++n) {
+            uint64_t want = 40 + (n ? saved[0] : 1) + (n >= 16 ? saved[15] : 1);
+            if (two_arrays(buf, n) != want || memcmp(buf, saved, sizeof buf) != 0) return 1;
+            if (three_arrays() != 42) return 2;
+        }
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("arrays");
+    let linked = link.args(["-std=c11", "-Wall", "-Wextra", "-Werror"]).arg(driver).arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     assert_eq!(run(&binary).0, Some(0));
     std::fs::remove_dir_all(dir).unwrap();

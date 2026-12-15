@@ -943,7 +943,7 @@ fn compile_in(
                             format!("The program and framed System V entry bytes are certified by {name}."),
                         Some(prefix) if matches!(prefix.frame, image::SysvFrame::Guarded { .. }) =>
                             format!("The program and guarded System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Array { .. }) =>
+                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Arrays { .. }) =>
                             format!("The program and stack-array System V entry bytes are certified by {name}."),
                         Some(_) => format!("The program and direct System V entry bytes are certified by {name}."),
                         None => format!("The program's bytes are certified by {name}; the System V shim around them is outside the proof."),

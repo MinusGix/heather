@@ -232,7 +232,7 @@ fn crc32_with_a_stack_table_links_behind_zlibs_signature() {
     assert_eq!(rotated_byte_loops(&program_bytes(&assembly)).len(), 1);
     assert!(assembly.contains("stack-array System V entry bytes are certified") && assembly.contains("the shim's 1040 "), "{assembly}");
     let cert = std::fs::read_to_string(dir.join("crc32_certificate.hthr")).unwrap();
-    assert!(cert.contains("SysvArrayEntry<M>(") && cert.contains("blocks, [SysvNarrow(0, 4)], 3, 4, 256, ["));
+    assert!(cert.contains("SysvArraysEntry<M>(") && cert.contains("blocks, [SysvNarrow(0, 4)], 3, [Scratch(4, 256)], ["));
     let client = dir.join("client.c");
     std::fs::write(&client, r#"
 #include <stddef.h>
@@ -331,7 +331,7 @@ fn levenshtein_minimum_and_native_byte_distances() {
             let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
             let count = if name == "distance" { 256 } else { 65 };
             assert!(assembly.contains("stack-array System V entry bytes are certified"));
-            assert!(cert.contains("SysvArrayEntry<M>(") && cert.contains(&format!("blocks, [], 4, 8, {count}, [")));
+            assert!(cert.contains("SysvArraysEntry<M>(") && cert.contains(&format!("blocks, [], 4, [Scratch(8, {count})], [")));
         }
         let bytes = program_bytes(&assembly);
         // MOVZX r64, byte [base + index] in both builder arms, the
