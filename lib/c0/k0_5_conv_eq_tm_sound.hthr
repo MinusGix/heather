@@ -106,7 +106,7 @@ theorem cc_lctx_pop_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.da
     st: K05ConvState<M>(site, stack, L, env, Cons(ty, lctx), m, sn),
     h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     hnext: (m1: M) → (st1: K05ConvState<M>(site, stack, L, env, lctx, m1, sn)) →
-        HeapPres(site, stack, ConvWriteDisj<M>(L.core), m, m1) →
+        HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m, m1) →
         HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), f2, rest, henv, m1, post)):
     HStepWrap(site, stack, d, locals, conv_check_spec<M>(site, stack, L), (1 + f2) + 1,
         HSeq(hc_lctx_pop(), rest), henv, m, post) {
@@ -124,7 +124,7 @@ theorem cc_lift_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
     d_ge: 320 <= d, dst_lt: dst < locals, h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     e_lt: e_id < sn.nodes.len(), dec_e: K0ArenaDec(sn.nodes, e_id, ee),
-    hcut_lt: cutoff < Nat::pow(2, 63), hamt_le: amt <= 5,
+    hcut_lt: cutoff < Nat::pow(2, 60), hamt_le: amt <= 5,
     he_e: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, e_ex, 1, BitVec::ofNat(e_id)),
     he_cut: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, cut_ex, 2, BitVec::ofNat(cutoff)),
     he_amt: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, amt_ex, 3, BitVec::ofNat(amt)),
@@ -691,7 +691,7 @@ theorem cc_pi_eta_side_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                        ⟨refl, λ _ => ⟨hc1_lt, Exists(inv.proof.witness, ⟨inv.proof.proof.right.left, Inr(Exists(inv.witness, inv.proof.proof.right.right))⟩)⟩⟩⟩⟩⟩))
                             })
                     },
-                    λ _ => cc_lift_seq(L, rc, sid, 0, 1, e_s, st1, d_ge, dst_lt, trivial, ha0, s_lt, dec_s, trivial, trivial,
+                    λ _ => cc_lift_seq(L, rc, sid, 0, 1, e_s, st1, d_ge, dst_lt, trivial, ha0, s_lt, dec_s, bv60_small_lt_pow60(0, trivial), trivial,
                         λ _ _ => ⟨trivial, ⟨src_lt, sym(ha_src)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                         λ m2 o2 lid hlid_lt _ hdp2 hdec_l => {
                             let hb = henv_set(ha, dst, BitVec::ofNat(lid));
@@ -1357,7 +1357,7 @@ theorem hstep_nat_peel_step<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
     HStepWrap(site, stack, d, 12, conv_check_spec<M>(site, stack, L), 23,
         nat_peel_step_h(), henv, m,
         λ h_next m_next => Exists<Nat>(λ kn => (kn <= k1) ∧ NatLoopInv(site, stack, L, env, lctx, m0, sn0, e_a, e_b, e_ty, kn, h_next, m_next))) {
-    have d_ge128: 128 <= d = Nat::le_trans(128, 1152, d, trivial, Nat::le_trans(1152, 1152 + 384 * (out.sn1.max_depth - out.sn1.depth), d, Nat::le_add_l(1152, 384 * (out.sn1.max_depth - out.sn1.depth)), d_ge));
+    have d_ge160: 160 <= d = Nat::le_trans(160, 1152, d, trivial, Nat::le_trans(1152, 1152 + 384 * (out.sn1.max_depth - out.sn1.depth), d, Nat::le_add_l(1152, 384 * (out.sn1.max_depth - out.sn1.depth)), d_ge));
     cc_spend_fuel_seq(L, rc, out.st1, trivial, trivial, h0,
         λ m1 o1 _ hf_pos _ hfu1 hn1 hd1 => {
             let h_1 = henv_set(henv, 10, BitVec::ofNat(1, n := 64));
@@ -1378,7 +1378,7 @@ theorem hstep_nat_peel_step<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
             have hda1: K0ArenaDec(o1.sn1.nodes, ca, xa) = j(sym(hn1), λ ns _ => K0ArenaDec(ns, ca, xa), dec_a);
             have hdb1: K0ArenaDec(o1.sn1.nodes, cb, xb) = j(sym(hn1), λ ns _ => K0ArenaDec(ns, cb, xb), dec_b);
             hw_if_var_nz(rc, trivial,
-                λ _ => cc_same_leaf_seq(L, rc, ca, cb, xa, xb, o1.st1, d_ge128, trivial, trivial, h1_0, hca1, hcb1, hda1, hdb1,
+                λ _ => cc_same_leaf_seq(L, rc, ca, cb, xa, xb, o1.st1, d_ge160, trivial, trivial, h1_0, hca1, hcb1, hda1, hdb1,
                     ⟨trivial, ⟨trivial, sym(h1_1)⟩⟩, ⟨trivial, ⟨trivial, sym(h1_2)⟩⟩,
                     λ m2 w_sl hp2 hsl => {
                         let h_2 = henv_set(h_1, 10, w_sl);
@@ -1386,7 +1386,7 @@ theorem hstep_nat_peel_step<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                         have h2_1: (h_2(1) = BitVec::ofNat(ca)) = trans(henv_set_other(h_1, 10, 1, w_sl, refl), h1_1);
                         have h2_2: (h_2(2) = BitVec::ofNat(cb)) = trans(henv_set_other(h_1, 10, 2, w_sl, refl), h1_2);
                         have h2_4z: (is_zero_bits(64, h_2(4)) = True) = j(sym(henv_set_other(h_1, 10, 4, w_sl, refl)), λ v _ => is_zero_bits(64, v) = True, h1_4z);
-                        let out2 = conv_out_trans(L, out1, conv_out_of_stack(L, o1.st1, hp2));
+                        let out2 = conv_out_trans(L, out1, conv_out_of_same_leaf(L, o1.st1, hp2));
                         hw_if_var_nz(rc, trivial,
                             λ hnz_sl => {
                                 have heq_x: (xa = xb) = hsl(j(henv_set_same(h_1, 10, w_sl), λ v _ => is_zero_bits(64, v) = False, hnz_sl));
@@ -2729,7 +2729,7 @@ theorem hstep_is_def_eq_pos_w<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
                                                                                         λ herr8 => cc_lift_seq(L, rc, ty_id, 0, 1, K0W(sh, po), o8.st1, d_ge320, trivial, trivial, h8_0,
                                                                                             conv_out_id_lt(o68, ty_id, ty_lt),
                                                                                             j(heq_ty, λ t _ => K0ArenaDec(o8.sn1.nodes, ty_id, t), conv_out_dec_pres(o68, ty_id, e_ty, dec_ty)),
-                                                                                            trivial, trivial, λ _ _ => ⟨trivial, ⟨trivial, sym(h8_3)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
+                                                                                            bv60_small_lt_pow60(0, trivial), trivial, λ _ _ => ⟨trivial, ⟨trivial, sym(h8_3)⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                                             λ m9 o9 lw_id hlw_lt _ hdp9 hdec_lw => {
                                                                                                 let h_9 = henv_set(h_8, 9, BitVec::ofNat(lw_id));
                                                                                                 have h9_0: (h_9(0) = L.core.ctx_ptr) = trans(henv_set_other(h_8, 9, 0, BitVec::ofNat(lw_id), refl), h8_0);
@@ -3412,8 +3412,8 @@ theorem hstep_is_def_eq_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
                         };
                         have hd_conv1: conv_d_budget(r1) <= d =
                             Nat::le_trans(1024 + 384 * r1, 1152 + 384 * r1, d, Nat::add_le_mono_r(384 * r1, 1024, 1152, trivial), hd_1152);
-                        have d_ge128: 128 <= d = Nat::le_trans(128, 1024, d, trivial, Nat::le_trans(1024, conv_d_budget(r1), d, Nat::le_add_l(1024, 384 * r1), hd_conv1));
-                        have d_ge48: 48 <= d = Nat::le_trans(48, 128, d, trivial, d_ge128);
+                        have d_ge160: 160 <= d = Nat::le_trans(160, 1024, d, trivial, Nat::le_trans(1024, conv_d_budget(r1), d, Nat::le_add_l(1024, 384 * r1), hd_conv1));
+                        have d_ge48: 48 <= d = Nat::le_trans(48, 160, d, trivial, d_ge160);
                         hw_if_add_r(rc, fw, 303, 1, ⟨trivial, ⟨trivial, refl⟩⟩,
                             λ _ => hw_mono(rc.spec_weaken,
                                 j(Nat::add_comm(fw + 295, 7), λ x _ => x + 1 <= fw + 303, Nat::le_refl(fw + 303)),
@@ -3441,7 +3441,7 @@ theorem hstep_is_def_eq_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
                                             hw_if_add_r(rc, fw, 291, 1, ⟨trivial, ⟨trivial, refl⟩⟩,
                                                 λ _ => hw_mono(rc.spec_weaken,
                                                     j(Nat::add_comm(fw + 289, 1), λ x _ => x + 1 <= fw + 291, Nat::le_refl(fw + 291)),
-                                                    cc_same_leaf_seq(L, rc, a_id, b_id, e_a, e_b, o2.st1, d_ge128, trivial, trivial, h2_0, ha_lt2, hb_lt2, hda2, hdb2,
+                                                    cc_same_leaf_seq(L, rc, a_id, b_id, e_a, e_b, o2.st1, d_ge160, trivial, trivial, h2_0, ha_lt2, hb_lt2, hda2, hdb2,
                                                         ⟨trivial, ⟨trivial, sym(h2_1)⟩⟩, ⟨trivial, ⟨trivial, sym(h2_2)⟩⟩,
                                                         λ m3 w_sl hp3 hsl => {
                                                             let h_3 = henv_set(h_2, 5, w_sl);
@@ -3450,7 +3450,7 @@ theorem hstep_is_def_eq_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
                                                             have h3_2: (h_3(2) = BitVec::ofNat(b_id)) = trans(henv_set_other(h_2, 5, 2, w_sl, refl), h2_2);
                                                             have h3_3: (h_3(3) = BitVec::ofNat(ty_id)) = trans(henv_set_other(h_2, 5, 3, w_sl, refl), h2_3);
                                                             have h3_4z: (is_zero_bits(64, h_3(4)) = True) = j(sym(henv_set_other(h_2, 5, 4, w_sl, refl)), λ v _ => is_zero_bits(64, v) = True, h2_4z);
-                                                            let o3 = conv_out_trans(L, o2, conv_out_of_stack(L, o2.st1, hp3));
+                                                            let o3 = conv_out_trans(L, o2, conv_out_of_same_leaf(L, o2.st1, hp3));
                                                             hw_if_add_l(rc, 1, fw, 287, ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                 λ hnz_sl => {
                                                                     have heq_ab: (e_a = e_b) = hsl(j(henv_set_same(h_2, 5, w_sl), λ v _ => is_zero_bits(64, v) = False, hnz_sl));

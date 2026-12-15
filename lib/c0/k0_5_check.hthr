@@ -17,16 +17,23 @@ import c0;
 import c0_ir;
 import c0_func;
 import c0_high;
+import c0_high_state;
 import k0_5_core;
 import k0_5_conv;
 import x86_64;
 import x86_64_asm;
 import bitvec;
 import list;
+import logic;
 import nat;
 
 // ---------------------------------------------------------------------------
 // 1. `c0_high` Type-Checking Helpers
+
+// O(1) K0-friendly factored epoch cap `10^12 = 1000000000000`.
+fn k0_5_ep_cap() → Nat {
+    ((10 * (10 * 10)) * (10 * (10 * 10))) * ((10 * (10 * 10)) * (10 * (10 * 10)))
+}
 
 fn hc_infer_sort(dst: Nat, e: HExpr) → HCmd {
     HCall2(dst, LBL_INFER_SORT(), HVar(0), e)
@@ -91,9 +98,17 @@ fn check_hbody() → HCmd {
 
 fn check_fcmd() → FCmd { compile_hfn_body(3, check_hbody(), HVar(3)) }
 
+fn hc_lctx_word(idx_e: HExpr) → HExpr {
+    HLoad(HBin(Add, hc_ctx_load(12), HShiftImm(OpShl, idx_e, BitVec::ofNat(3))))
+}
+
+fn hc_lctx_store(idx_e, val_e: HExpr) → HCmd {
+    HStore(HBin(Add, hc_ctx_load(12), HShiftImm(OpShl, idx_e, BitVec::ofNat(3))), val_e)
+}
+
 // ---------------------------------------------------------------------------
-// 4. Label 32: `k0_5_infer_fn` (`n_args=2, locals=10`) — tags 0..24 (25..39 -> LBL_INFER_HI)
-//    L0=ctx, L1=e, L2=tag, L3=res
+// 4. Label 32: `k0_5_infer_fn` (`n_args=2, locals=12`) — tags 0..24 (25..39 -> LBL_INFER_HI)
+//    L0=ctx, L1=e, L2=tag/hit, L3=res, L4..L9=scratch, L10=cur_ep(0=off), L11=slot_addr
 
 fn infer_leaves_0_9_h() → HCmd {
     // 0 = Var(i)
@@ -135,28 +150,109 @@ fn infer_leaves_0_9_h() → HCmd {
 }
 
 fn infer_10_19_h() → HCmd {
-    // 10(Fst), 11(Snd)
+    // 10(Fst), 11(Snd) — unified `Fst(Snd^k(base))` / `Snd^k(base)` (k < 64) unroller
+    // using re-entrant scratch `lctx[14852..14979]` (populated AFTER `hc_infer(base)`).
     HIfNz(hc_or(hc_eq(HVar(2), h_imm(10)), hc_eq(HVar(2), h_imm(11))),
         hc_seq([
-            hc_load_arena(4, HVar(1), 2), // p
-            hc_infer(5, HVar(4)),
+            HIfNz(hc_eq(HVar(2), h_imm(10)),
+                hc_load_arena(4, HVar(1), 2), // Fst: start at e.c0
+                HSet(4, HVar(1))),            // Snd: start at e
+            HSet(6, h_imm(0)),                // n_snd = 0
+            HSet(7, h_imm(1)),                // cont = 1
+            HWhileNz(hc_and(HVar(7), hc_lt(HVar(6), h_imm(64))), hc_seq([
+                hc_load_arena(8, HVar(4), 0),
+                HIfNz(hc_eq(HVar(8), h_imm(11)),
+                    hc_seq([
+                        hc_load_arena(4, HVar(4), 2),
+                        HSet(6, HBin(Add, HVar(6), h_imm(1))),
+                    ]),
+                    HSet(7, h_imm(0))),
+            ])),
+            // Infer `base` BEFORE touching scratch `lctx[14852..14979]` (100% re-entrant!).
+            hc_infer(5, HVar(4)), // cur_ty
             hc_if_ok(hc_seq([
-                hc_whnf(5, HVar(5), 1),
+                HIfNz(hc_eq(HVar(2), h_imm(10)),
+                    hc_load_arena(4, HVar(1), 2),
+                    HSet(4, HVar(1))),
+                HSet(7, h_imm(0)),
+                HWhileNz(hc_lt(HVar(7), HVar(6)), hc_seq([
+                    hc_load_arena(4, HVar(4), 2),
+                    hc_lctx_store(HBin(Add, HVar(7), h_imm(14852)), HVar(4)),
+                    HSet(7, HBin(Add, HVar(7), h_imm(1))),
+                ])),
+            ])),
+            HSet(7, h_imm(0)), // pend_len = 0 (stored in lctx[14916..14916+pend_len-1])
+            HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(h_imm(0), HVar(6))), hc_seq([
+                HSet(6, HBin(Sub, HVar(6), h_imm(1))),
+                hc_load_arena(8, HVar(5), 0),
+                HIfNz(hc_eq(HVar(8), h_imm(22)),
+                    HNop,
+                    hc_seq([
+                        HSet(8, h_imm(0)),
+                        HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(HVar(8), HVar(7))), hc_seq([
+                            HSet(9, hc_lctx_word(HBin(Add, HVar(8), h_imm(14916)))),
+                            hc_subst_at(5, HVar(5), HBin(Sub, HBin(Sub, HVar(7), h_imm(1)), HVar(8)), HVar(9)),
+                            HSet(8, HBin(Add, HVar(8), h_imm(1))),
+                        ])),
+                        HSet(7, h_imm(0)),
+                        hc_if_ok(hc_whnf(5, HVar(5), 1)),
+                    ])),
                 hc_if_ok(hc_seq([
-                    hc_load_arena(6, HVar(5), 0),
-                    HIfNz(hc_eq(HVar(6), h_imm(22)),
-                        HIfNz(hc_eq(HVar(2), h_imm(10)),
-                            hc_load_arena(3, HVar(5), 2),
-                            hc_seq([
-                                hc_alloc1(6, 10, HVar(4)),
-                                hc_if_ok(hc_seq([
-                                    hc_load_arena(7, HVar(5), 3),
-                                    hc_subst0(3, HVar(7), HVar(6)),
-                                ])),
+                    hc_load_arena(8, HVar(5), 0),
+                    HIfNz(hc_eq(HVar(8), h_imm(22)),
+                        hc_seq([
+                            HSet(8, hc_lctx_word(HBin(Add, HVar(6), h_imm(14852)))),
+                            hc_alloc1(9, 10, HVar(8)),
+                            hc_if_ok(hc_seq([
+                                hc_lctx_store(HBin(Add, HVar(7), h_imm(14916)), HVar(9)),
+                                HSet(7, HBin(Add, HVar(7), h_imm(1))),
+                                hc_load_arena(5, HVar(5), 3),
                             ])),
+                        ]),
                         hc_type_err()),
                 ])),
             ])),
+            hc_if_ok(HIfNz(hc_eq(HVar(2), h_imm(10)),
+                // Fst: ensure final Sigma, extract fst_ty, flush remaining pending substs
+                hc_seq([
+                    hc_load_arena(8, HVar(5), 0),
+                    HIfNz(hc_eq(HVar(8), h_imm(22)),
+                        HNop,
+                        hc_seq([
+                            HSet(8, h_imm(0)),
+                            HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(HVar(8), HVar(7))), hc_seq([
+                                HSet(9, hc_lctx_word(HBin(Add, HVar(8), h_imm(14916)))),
+                                hc_subst_at(5, HVar(5), HBin(Sub, HBin(Sub, HVar(7), h_imm(1)), HVar(8)), HVar(9)),
+                                HSet(8, HBin(Add, HVar(8), h_imm(1))),
+                            ])),
+                            HSet(7, h_imm(0)),
+                            hc_if_ok(hc_whnf(5, HVar(5), 1)),
+                        ])),
+                    hc_if_ok(hc_seq([
+                        hc_load_arena(8, HVar(5), 0),
+                        HIfNz(hc_eq(HVar(8), h_imm(22)),
+                            hc_seq([
+                                hc_load_arena(3, HVar(5), 2),
+                                HSet(8, h_imm(0)),
+                                HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(HVar(8), HVar(7))), hc_seq([
+                                    HSet(9, hc_lctx_word(HBin(Add, HVar(8), h_imm(14916)))),
+                                    hc_subst_at(3, HVar(3), HBin(Sub, HBin(Sub, HVar(7), h_imm(1)), HVar(8)), HVar(9)),
+                                    HSet(8, HBin(Add, HVar(8), h_imm(1))),
+                                ])),
+                            ]),
+                            hc_type_err()),
+                    ])),
+                ]),
+                // Snd: flush remaining pending substs into cur_ty
+                hc_seq([
+                    HSet(3, HVar(5)),
+                    HSet(8, h_imm(0)),
+                    HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(HVar(8), HVar(7))), hc_seq([
+                        HSet(9, hc_lctx_word(HBin(Add, HVar(8), h_imm(14916)))),
+                        hc_subst_at(3, HVar(3), HBin(Sub, HBin(Sub, HVar(7), h_imm(1)), HVar(8)), HVar(9)),
+                        HSet(8, HBin(Add, HVar(8), h_imm(1))),
+                    ])),
+                ]))),
         ]),
     // 12(Succ) — iterative Succ peeling!
     HIfNz(hc_eq(HVar(2), h_imm(12)),
@@ -317,6 +413,54 @@ fn infer_20_24_h() → HCmd {
         ])))
 }
 
+fn infer_cache_sync_h() → HCmd {
+    // Assumes L4 = lctx_len (< 256), L5 = next_ep (< 10^12), L10 = whnf_ep != 0.
+    // Syncs `snap_tys[0..lctx_len-1]` + `ep_at_depth[0..lctx_len]` in `lctx[4098..4611]`,
+    // sets L10 = cur_ep (nonzero), L11 = &lctx[4612 + 3 * (e & 1023)], and on cache hit
+    // sets L3 = cached_ty and L2 = 1.
+    hc_seq([
+        HSet(6, hc_lctx_word(h_imm(4098))),
+        HSet(7, h_imm(0)),
+        HSet(8, HSelectLt(HVar(4), HVar(6), HVar(4), HVar(6))),
+        HSet(9, h_imm(1)),
+        HWhileNz(hc_and(HVar(9), hc_lt(HVar(7), HVar(8))), hc_seq([
+            HSet(6, hc_lctx_word(HVar(7))),
+            HIfNz(hc_eq(HVar(6), hc_lctx_word(HBin(Add, HVar(7), h_imm(4099)))),
+                HSet(7, HBin(Add, HVar(7), h_imm(1))),
+                HSet(9, h_imm(0))),
+        ])),
+        HIfNz(hc_lt(HVar(7), HVar(4)),
+            hc_seq([
+                HWhileNz(hc_lt(HVar(7), HVar(4)), hc_seq([
+                    HSet(8, hc_lctx_word(HVar(7))),
+                    hc_lctx_store(HBin(Add, HVar(7), h_imm(4099)), HVar(8)),
+                    HSet(5, HBin(Add, HVar(5), h_imm(1))),
+                    HSet(7, HBin(Add, HVar(7), h_imm(1))),
+                    hc_lctx_store(HBin(Add, HVar(7), h_imm(4355)), HVar(5)),
+                ])),
+                hc_lctx_store(h_imm(4097), HVar(5)),
+                hc_lctx_store(h_imm(4098), HVar(4)),
+            ]),
+            HNop),
+        HSet(10, hc_lctx_word(HBin(Add, HVar(4), h_imm(4355)))),
+        HSet(11, HBin(And, HVar(1), h_imm(2047))),
+        HSet(11, HBin(Add, HBin(Add, HVar(11), HVar(11)), HVar(11))),
+        HSet(11, HBin(Add, hc_ctx_load(12), HShiftImm(OpShl, HBin(Add, HVar(11), h_imm(4612)), BitVec::ofNat(3)))),
+        HSet(8, HLoad(HVar(11))),
+        HIfNz(hc_eq(HVar(8), HVar(10)),
+            hc_seq([
+                HSet(8, HLoad(HBin(Add, HVar(11), h_imm(8)))),
+                HIfNz(hc_eq(HVar(8), HVar(1)),
+                    hc_seq([
+                        HSet(3, HLoad(HBin(Add, HVar(11), h_imm(16)))),
+                        HSet(2, h_imm(1)),
+                    ]),
+                    HNop),
+            ]),
+            HNop),
+    ])
+}
+
 fn infer_hbody_of(b0, b1, b2: HCmd) → HCmd {
     hc_seq([
         HSet(3, h_imm(0)),
@@ -325,10 +469,36 @@ fn infer_hbody_of(b0, b1, b2: HCmd) → HCmd {
             hc_spend_fuel(4),
             HIfNz(HVar(4), hc_seq([
                 hc_load_arena(2, HVar(1), 0),
-                HIfNz(hc_lt(HVar(2), h_imm(10)), b0,
-                HIfNz(hc_lt(HVar(2), h_imm(20)), b1,
-                HIfNz(hc_lt(HVar(2), h_imm(25)), b2,
-                    HCall3(3, LBL_INFER_HI(), HVar(0), HVar(1), HVar(2))))),
+                HIfNz(hc_lt(HVar(2), h_imm(10)),
+                    b0,
+                    hc_seq([
+                        HSet(10, hc_lctx_word(h_imm(4096))),
+                        HSet(2, h_imm(0)),
+                        HIfNz(HVar(10),
+                            hc_seq([
+                                HSet(4, hc_ctx_load(13)),
+                                HSet(5, hc_lctx_word(h_imm(4097))),
+                                HIfNz(hc_and(hc_lt(HVar(4), h_imm(256)), hc_lt(HVar(5), h_imm(k0_5_ep_cap()))),
+                                    infer_cache_sync_h(),
+                                    HSet(10, h_imm(0))),
+                            ]),
+                            HNop),
+                        HIfNz(HVar(2),
+                            HNop,
+                            hc_seq([
+                                hc_load_arena(2, HVar(1), 0),
+                                HIfNz(hc_lt(HVar(2), h_imm(20)), b1,
+                                HIfNz(hc_lt(HVar(2), h_imm(25)), b2,
+                                    HCall3(3, LBL_INFER_HI(), HVar(0), HVar(1), HVar(2)))),
+                                hc_if_ok(HIfNz(HVar(10),
+                                    hc_seq([
+                                        HStore(HVar(11), HVar(10)),
+                                        HStore(HBin(Add, HVar(11), h_imm(8)), HVar(1)),
+                                        HStore(HBin(Add, HVar(11), h_imm(16)), HVar(3)),
+                                    ]),
+                                    HNop)),
+                            ])),
+                    ])),
             ]), HNop),
             hc_depth_exit(),
         ]), HNop),
@@ -947,6 +1117,16 @@ fn check_env_one_decl_h() → HCmd {
                 hc_ctx_store(18, HShiftImm(OpShl, HVar(1), BitVec::ofNat(6))),
                 hc_ctx_store(9, h_imm(0)),
                 hc_ctx_store(13, h_imm(0)),
+                HSet(11, hc_lctx_word(h_imm(4097))),
+                HIfNz(hc_lt(HVar(11), h_imm(k0_5_ep_cap())),
+                    hc_seq([
+                        HSet(11, HBin(Add, HVar(11), h_imm(1))),
+                        hc_lctx_store(h_imm(4096), HBin(Add, HVar(3), h_imm(1))),
+                        hc_lctx_store(h_imm(4097), HVar(11)),
+                        hc_lctx_store(h_imm(4098), h_imm(0)),
+                        hc_lctx_store(h_imm(4355), HVar(11)),
+                    ]),
+                    hc_lctx_store(h_imm(4096), h_imm(0))),
                 hc_infer_sort(11, HVar(5)),
                 hc_if_ok(HIfNz(HBin(Add, HVar(6), h_imm(1)),
                     hc_check(11, HVar(6), HVar(5)),
@@ -981,6 +1161,11 @@ fn check_env_hbody_of(one: HCmd) → HCmd {
         HStore(HBin(Add, hc_ctx_load(17), h_imm(16)), h_imm(0)),
         HStore(HBin(Add, hc_ctx_load(17), h_imm(24)), h_imm(0)),
         HStore(HBin(Add, hc_ctx_load(17), h_imm(32)), h_imm(0)),
+        HSet(11, h_imm(4096)),
+        HWhileNz(hc_lt(HVar(11), h_imm(13828)), hc_seq([
+            hc_lctx_store(HVar(11), h_imm(0)),
+            HSet(11, HBin(Add, HVar(11), h_imm(1))),
+        ])),
         HWhileNz(hc_lt(HVar(3), HVar(4)), one),
         HSet(11, HLoad(hc_ctx_load(17))),
     ])
@@ -996,7 +1181,7 @@ fn check_env_fcmd() → FCmd { compile_hfn_body(3, check_env_hbody(), HVar(11)) 
 fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
     let r0 = compile_c0_fn(start, LBL_INFER_SORT(), lo, 4, infer_sort_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_CHECK(), r0.next_lbl, 5, check_fcmd());
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_fcmd());
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 12, infer_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, infer_hi_fcmd());
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 9, check_deps_fcmd());
     compile_c0_fn(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 12, check_env_fcmd())
@@ -1012,13 +1197,13 @@ theorem compile_k0_5_check_fits(start: Prog, lo: Nat, h: FillsFit(start, no_fill
     FillsFit(compile_k0_5_check(start, lo).prog, no_fills()) {
     let r0 = compile_c0_fn(start, LBL_INFER_SORT(), lo, 4, infer_sort_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_CHECK(), r0.next_lbl, 5, check_fcmd());
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_fcmd());
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 12, infer_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, infer_hi_fcmd());
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 9, check_deps_fcmd());
     compile_c0_fn_fits(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 12, check_env_fcmd(),
     compile_c0_fn_fits(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 9, check_deps_fcmd(),
     compile_c0_fn_fits(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, infer_hi_fcmd(),
-    compile_c0_fn_fits(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_fcmd(),
+    compile_c0_fn_fits(r1.prog, LBL_INFER(), r1.next_lbl, 12, infer_fcmd(),
     compile_c0_fn_fits(r0.prog, LBL_CHECK(), r0.next_lbl, 5, check_fcmd(),
     compile_c0_fn_fits(start, LBL_INFER_SORT(), lo, 4, infer_sort_fcmd(), h))))))
 }
@@ -1027,7 +1212,7 @@ theorem prog_len_compile_k0_5_check(start: Prog, lo, base: Nat, h_base: prog_len
     prog_len(compile_k0_5_check(start, lo).prog) = base + k0_5_check_size() {
     let r0 = compile_c0_fn(start, LBL_INFER_SORT(), lo, 4, infer_sort_fcmd());
     let r1 = compile_c0_fn(r0.prog, LBL_CHECK(), r0.next_lbl, 5, check_fcmd());
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 10, infer_fcmd());
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER(), r1.next_lbl, 12, infer_fcmd());
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, infer_hi_fcmd());
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 9, check_deps_fcmd());
     let s0 = 27 + fcmd_len(infer_sort_fcmd());
@@ -1038,7 +1223,7 @@ theorem prog_len_compile_k0_5_check(start: Prog, lo, base: Nat, h_base: prog_len
     let s5 = 27 + fcmd_len(check_env_fcmd());
     have e0 = prog_len_c0_fn_chain(start, LBL_INFER_SORT(), lo, 4, base, infer_sort_fcmd(), h_base);
     have e1 = trans(prog_len_c0_fn_chain(r0.prog, LBL_CHECK(), r0.next_lbl, 5, base + s0, check_fcmd(), e0), Nat::add_assoc(base, s0, s1));
-    have e2 = trans(prog_len_c0_fn_chain(r1.prog, LBL_INFER(), r1.next_lbl, 10, base + (s0 + s1), infer_fcmd(), e1), Nat::add_assoc(base, s0 + s1, s2));
+    have e2 = trans(prog_len_c0_fn_chain(r1.prog, LBL_INFER(), r1.next_lbl, 12, base + (s0 + s1), infer_fcmd(), e1), Nat::add_assoc(base, s0 + s1, s2));
     have e3 = trans(prog_len_c0_fn_chain(r2.prog, LBL_INFER_HI(), r2.next_lbl, 15, base + ((s0 + s1) + s2), infer_hi_fcmd(), e2), Nat::add_assoc(base, (s0 + s1) + s2, s3));
     have e4 = trans(prog_len_c0_fn_chain(r3.prog, LBL_CHECK_DEPS(), r3.next_lbl, 9, base + (((s0 + s1) + s2) + s3), check_deps_fcmd(), e3), Nat::add_assoc(base, ((s0 + s1) + s2) + s3, s4));
     trans(prog_len_c0_fn_chain(r4.prog, LBL_CHECK_ENV(), r4.next_lbl, 12, base + ((((s0 + s1) + s2) + s3) + s4), check_env_fcmd(), e4), Nat::add_assoc(base, (((s0 + s1) + s2) + s3) + s4, s5))

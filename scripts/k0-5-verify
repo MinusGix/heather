@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ulimit -c 0
 ulimit -S -t 86400
-export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-8}"
+export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}"
 
 cargo build --release --locked --bin heather --bin k0_check
 (cd crates/core-kernel/lean && lake build k0_lean)
@@ -30,18 +30,20 @@ roots=(
 args=()
 for name in "${roots[@]}"; do args+=(--root "$name"); done
 cert="$out/k0_5.k0"
-"$bin/heather" export-k0 --limits dev,memory=24G,cpu=1800 --cache \
+"$bin/heather" export-k0 --limits dev,memory=36G,cpu=1800 --cache \
   "${args[@]}" -o "$cert" lib/c0/k0_5_start_sound.hthr
 for name in "${roots[@]}"; do
   awk -v name="$name" '$1 == "d" && $2 == name { n++ } END { exit n != 1 }' "$cert" ||
     { echo "expected one declaration named $name" >&2; exit 1; }
 done
 sha256sum "$cert"
-ulimit -v 12582912
+ulimit -v 16777216
 ulimit -s 131072
 # Rust meters reduction and substitution separately; Lean fast mode shares the
 # decoded DAG and memoizes WHNF/inference/conversion. Budget exhaustion is a
 # strict failure.
 echo "Replaying $(grep -c '^d ' "$cert") declarations with Rust and Lean" >&2
-scripts/k0-crosscheck --max-level 3 --rust-fuel 10000000 --rust-subst-limit 128000000 \
-  --lean-parallel --lean-progress --lean-print-slow 15 --lean-fuel 30000000 "$cert"
+scripts/k0-crosscheck --max-level 3 --rust-parallel --rust-jobs 4 \
+  --rust-fuel 10000000 --rust-subst-limit 128000000 \
+  --lean-parallel --lean-jobs "${LEAN_NUM_THREADS}" --lean-progress --lean-print-slow 15 \
+  --lean-fuel 30000000 "$cert"

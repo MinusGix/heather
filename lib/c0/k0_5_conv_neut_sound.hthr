@@ -108,7 +108,7 @@ theorem cc_if_ok_lift_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
     {henv: HEnv()}, {m: M}, {sn: CoreSnap}, cutoff, amt: Nat, ee: K0Expr, {post: HEnv() → M → Type},
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
     d_ge: 320 <= d, dst_lt: dst < locals, h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
-    hcut_lt: cutoff < Nat::pow(2, 63), hamt_le: amt <= 5,
+    hcut_lt: cutoff < Nat::pow(2, 60), hamt_le: amt <= 5,
     harg: sn.err = 0 → Exists<Nat>(λ e_id =>
         (e_id < sn.nodes.len()) ∧ (K0ArenaDec(sn.nodes, e_id, ee) ∧
         ((m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, e_ex, 1, BitVec::ofNat(e_id))))),

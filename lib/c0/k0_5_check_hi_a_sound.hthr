@@ -402,7 +402,7 @@ theorem hstep_infer_25_26<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
                                                     have h5_4: (h_5(4) = BitVec::ofNat(nd.c1)) = trans(henv_set_other(h_3, 6, 4, BitVec::ofNat(nd.c0), refl), h3_4);
                                                     have h5_6: (h_5(6) = BitVec::ofNat(nd.c0)) = henv_set_same(h_3, 6, BitVec::ofNat(nd.c0));
                                                     let st5 = conv_state_of_stack(L, st4, hp5);
-                                                    have hp35 = heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m3, m4, m5, hp4, conv_pres_of_stack(L.core, hp5));
+                                                    have hp35 = heap_pres_trans(site, stack, ConvMetaWriteDisj<M>(L.core), m3, m4, m5, hp4, conv_meta_pres_of_stack(L.core, hp5));
                                                     cc_infer_sort_seq(L, rc, nd.c0, em, st5, hd2, trivial, trivial, h5_0, hc0_lt3, hdec_m3,
                                                         ⟨trivial, ⟨trivial, sym(h5_6)⟩⟩,
                                                         λ m6 o6 w6 hs6 => {
@@ -929,10 +929,10 @@ theorem hstep_infer_25_30<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
 theorem conv_out_of_lctx_push_pop<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {ty: K0Expr}, {lctx: List<K0Expr>},
     {m0, m1, m2, m3: M}, {sn0: CoreSnap},
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m0, m1),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m0, m1),
     ox: K05ConvStepOut<M>(site, stack, L, env, Cons(ty, lctx), m1, sn0, m2),
     st3: K05ConvState<M>(site, stack, L, env, lctx, m3, ox.sn1),
-    hp_pop: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m2, m3)):
+    hp_pop: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m2, m3)):
     K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m3) {
     K05ConvStepOut(
         extra := ox.extra,
@@ -941,8 +941,9 @@ theorem conv_out_of_lctx_push_pop<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
         md_eq := ox.md_eq,
         st1 := st3,
         hp := heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m2, m3,
-            heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m1, m2, hp_push, ox.hp), hp_pop),
+            heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m1, m2, conv_pres_of_meta(L.core, hp_push), ox.hp), conv_pres_of_meta(L.core, hp_pop)),
         meta := ox.meta,
+        ic_pres := infer_cache_pres_wrap_mid(L, lctx_mid_pres_of_meta(L, hp_push), ox.ic_pres, lctx_mid_pres_of_meta(L, hp_pop)),
     )
 }
 
@@ -950,7 +951,7 @@ theorem conv_out_trans_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
     L: K05ConvLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx0, lctx1: List<K0Expr>},
     {m0, m1, m2, m3: M}, {sn0: CoreSnap},
     o1: K05ConvStepOut<M>(site, stack, L, env, lctx0, m0, sn0, m1),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m1, m2),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m1, m2),
     o2: K05ConvStepOut<M>(site, stack, L, env, lctx1, m2, o1.sn1, m3)):
     K05ConvStepOut<M>(site, stack, L, env, lctx1, m0, sn0, m3) {
     K05ConvStepOut(
@@ -961,7 +962,7 @@ theorem conv_out_trans_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
         md_eq := trans(o2.md_eq, o1.md_eq),
         st1 := o2.st1,
         hp := heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m2, m3,
-            heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m1, m2, o1.hp, hp_push), o2.hp),
+            heap_pres_trans(site, stack, ConvWriteDisj<M>(L.core), m0, m1, m2, o1.hp, conv_pres_of_meta(L.core, hp_push)), o2.hp),
         meta := K05ConvStepMeta(
             lo_pres := λ j hj => trans(o2.meta.lo_pres(j, conv_out_id_lt(o1, j, hj)), o1.meta.lo_pres(j, hj)),
             vb_ge := Nat::le_trans(sn0.vb, o1.sn1.vb, o2.sn1.vb, o1.meta.vb_ge, o2.meta.vb_ge),
@@ -970,6 +971,8 @@ theorem conv_out_trans_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
             sfuel_le := Nat::le_trans(o2.sn1.s_fuel, o1.sn1.s_fuel, sn0.s_fuel, o2.meta.sfuel_le, o1.meta.sfuel_le),
             depth_eq := λ h => trans(o2.meta.depth_eq(h), o1.meta.depth_eq(o2.meta.err_mono(h))),
         ),
+        ic_pres := infer_cache_pres_trans(L, o1.ic_pres,
+            infer_cache_pres_wrap_mid(L, lctx_mid_pres_of_meta(L, hp_push), o2.ic_pres, lctx_mid_pres_refl(L, m3))),
     )
 }
 
@@ -978,10 +981,10 @@ theorem conv_out_of_push_pop_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fet
     {m0, m_pre, m1, m2, m3: M}, {sn0, sn1: CoreSnap},
     out_pre: K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m_pre),
     hsn_eq: out_pre.sn1 = sn1,
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m_pre, m1),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m_pre, m1),
     ox: K05ConvStepOut<M>(site, stack, L, env, Cons(ty, lctx), m1, sn1, m2),
     st3: K05ConvState<M>(site, stack, L, env, lctx, m3, ox.sn1),
-    hp_pop: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m2, m3)):
+    hp_pop: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m2, m3)):
     K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m3) {
     let o_pop = conv_out_of_lctx_push_pop(L, hp_push, ox, st3, hp_pop);
     let o_pre: K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m_pre) = out_pre;
@@ -1004,6 +1007,9 @@ theorem conv_out_of_push_pop_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fet
             depth_eq := λ h => trans(ox.meta.depth_eq(h), trans(cong_fn<CoreSnap, Nat>(λ s => s.depth, sym(hsn_eq)),
                 o_pre.meta.depth_eq(j(sym(hsn_eq), λ s _ => s.err = 0, ox.meta.err_mono(h))))),
         ),
+        ic_pres := infer_cache_pres_trans(L,
+            j(hsn_eq, λ s _ => InferCachePres<M>(site, stack, L, env, m0, sn0.nodes, m_pre, s.nodes), o_pre.ic_pres),
+            o_pop.ic_pres),
     )
 }
 
@@ -1096,7 +1102,7 @@ theorem cc_lift_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}
     st: K05ConvState<M>(site, stack, L, env, lctx, m, sn),
     d_ge: 320 <= d, dst_lt: dst < locals, h0_lt: 0 < locals, h0: henv(0) = L.core.ctx_ptr,
     e_lt: e_id < sn.nodes.len(), dec_e: K0ArenaDec(sn.nodes, e_id, ee),
-    hcut_lt: cutoff < Nat::pow(2, 63), hamt_le: amt <= 5,
+    hcut_lt: cutoff < Nat::pow(2, 60), hamt_le: amt <= 5,
     he_e: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, e_ex, 1, BitVec::ofNat(e_id)),
     he_cut: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, cut_ex, 2, BitVec::ofNat(cutoff)),
     he_amt: (m1: M) → HeapPres(site, stack, WordBufDisj(L.core.ctx_ptr, 32), m, m1) → HExprEval(site.data, locals, henv, m1, amt_ex, 3, BitVec::ofNat(amt)),
@@ -1287,7 +1293,7 @@ theorem hstep_infer_31_j_inner<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     em, eb, ee, e_aty, elhs, erhs, eq_ty: K0Expr,
     {henv: HEnv()}, st1: K05ConvState<M>(site, stack, L, env, Cons(e_aty, lctx), m, sn1),
     out_pre: K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m_pre),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m_pre, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m_pre, m),
     hsn_eq: out_pre.sn1 = sn1,
     d_ge: 1152 + 384 * (sn1.max_depth - sn1.depth) <= d,
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(e_id),
@@ -1743,7 +1749,7 @@ theorem hstep_infer_32_elimsq_case<M>({site: Site<M>}, {stack: Stack<M>(site.fet
     em, ec, es, st_ty, src_ty: K0Expr,
     {henv: HEnv()}, st1: K05ConvState<M>(site, stack, L, env, Cons(src_ty, lctx), m, sn1),
     out_pre: K05ConvStepOut<M>(site, stack, L, env, lctx, m0, sn0, m_pre),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m_pre, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m_pre, m),
     hsn_eq: out_pre.sn1 = sn1,
     d_ge: 1152 + 384 * (sn1.max_depth - sn1.depth) <= d,
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(e_id),
@@ -2284,7 +2290,7 @@ theorem hstep_infer_33_elimw_step<M>({site: Site<M>}, {stack: Stack<M>(site.fetc
     {m_pre, m: M}, {sn1: CoreSnap}, e_id, sh_id, po_id, v1_id, m3_id: Nat, nd: K0ArenaNode,
     em, est, eshape, epos, e_ih_ty: K0Expr,
     {henv: HEnv()}, st1: K05ConvState<M>(site, stack, L, env, Cons(e_ih_ty, lctx2), m, sn1),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m_pre, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m_pre, m),
     d_ge: 1152 + 384 * (sn1.max_depth - sn1.depth) <= d,
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(e_id),
     h4: henv(4) = BitVec::ofNat(nd.c2), h6: henv(6) = BitVec::ofNat(sh_id),
@@ -2509,7 +2515,7 @@ theorem hstep_infer_33_elimw_ih<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
     {m_pre, m: M}, {sn1: CoreSnap}, e_id, sh_id, po_id: Nat, nd: K0ArenaNode,
     em, est, eshape, epos, e_f_ty: K0Expr,
     {henv: HEnv()}, st1: K05ConvState<M>(site, stack, L, env, Cons(e_f_ty, lctx1), m, sn1),
-    hp_push: HeapPres(site, stack, ConvWriteDisj<M>(L.core), m_pre, m),
+    hp_push: HeapPres(site, stack, ConvMetaWriteDisj<M>(L.core), m_pre, m),
     d_ge: 1152 + 384 * (sn1.max_depth - sn1.depth) <= d,
     h0: henv(0) = L.core.ctx_ptr, h1: henv(1) = BitVec::ofNat(e_id),
     h4: henv(4) = BitVec::ofNat(nd.c2), h6: henv(6) = BitVec::ofNat(sh_id),
