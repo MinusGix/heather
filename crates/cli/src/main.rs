@@ -58,6 +58,11 @@ mod fmt;
 mod limits;
 mod lift_obj;
 mod audit_obj;
+mod perf_obj;
+mod perf_heatmap;
+mod perf_fit;
+mod perf_sim;
+mod perf_superopt;
 mod native;
 mod owned;
 mod probe;
@@ -318,6 +323,10 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "linked-exports" => native::linked_exports(rest),
         Some((cmd, rest)) if cmd == "lift-obj" => lift_obj::run(rest),
         Some((cmd, rest)) if cmd == "audit-obj" => audit_obj::run(rest),
+        Some((cmd, rest)) if cmd == "perf-obj" => perf_obj::run(rest),
+        Some((cmd, rest)) if cmd == "perf-fit" => perf_fit::run(rest),
+        Some((cmd, rest)) if cmd == "sim-obj" => perf_sim::run(rest),
+        Some((cmd, rest)) if cmd == "superopt-obj" => perf_superopt::run(rest),
         Some((cmd, rest)) if cmd == "export-k0" => heather_cli::export_k0::run(rest),
         Some((cmd, rest)) if cmd == "probe" => probe::run(rest),
         Some((cmd, rest)) if cmd == "web-bundle" => web_bundle::run(rest),
@@ -2369,21 +2378,79 @@ fn check_inspection_modules(
     Ok(())
 }
 
+fn check_inspection_roots(
+    opts: &Opts,
+    root_refs: &[&Path],
+    search: &[PathBuf],
+    path: &str,
+    suffix: &str,
+) -> Result<Elaborator, ExitCode> {
+    let stderr_color = color::stderr_enabled();
+    match loader::load_many(root_refs, search) {
+        Ok(modules) => {
+            let mut elab = Elaborator::with_prelude().map_err(|e| {
+                eprintln!(
+                    "{}: the prelude failed to check: {e}",
+                    color::internal_error_label(stderr_color)
+                );
+                ExitCode::from(2)
+            })?;
+            if let Err((module, errs)) = check_inspection_modules(opts, &mut elab, &modules) {
+                let m = &modules[module];
+                let shown = display_path(&m.path, path);
+                for e in &errs {
+                    eprint!(
+                        "{}",
+                        color::diagnostic(
+                            &e.render_snippet(&m.src, &shown),
+                            color::Severity::Error,
+                            stderr_color,
+                        )
+                    );
+                }
+                eprintln!("\n{shown}: not checked, {suffix}");
+                return Err(ExitCode::from(1));
+            }
+            Ok(elab)
+        }
+        Err(e) if e.code() == "load/import-cycle" => {
+            let cg = loader::load_cyclic_graph(root_refs, search).map_err(|e2| {
+                eprintln!("{}: {}", color::error_label(stderr_color), e2.msg);
+                ExitCode::from(2)
+            })?;
+            let stdlib_dir = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| cwd.join(loader::STDLIB_DIR).canonicalize().ok());
+            let gate: Arc<dyn heather_elab::gate::KernelGate> =
+                Arc::new(heather_cache::Cache::in_process());
+            let mut stderr = std::io::stderr();
+            native::load_cyclic_modules(
+                None,
+                opts.cache.then_some(opts.cache_dir.as_path()),
+                opts.images,
+                opts.kernel_workers,
+                gate,
+                &cg,
+                stdlib_dir.as_deref(),
+                &mut stderr,
+            )
+            .map_err(|msg| {
+                eprintln!("\n{msg}: not checked, {suffix}");
+                ExitCode::from(1)
+            })
+        }
+        Err(e) => {
+            eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
 /// `heather axioms <target> [--json] <root>` checks the import closure and
 /// reports the deterministic shortest path from `target` to every assumption.
 fn axioms(opts: &Opts, target: &str, files: &[String]) -> ExitCode {
     let stderr_color = color::stderr_enabled();
     for path in files {
-        let mut elab = match Elaborator::with_prelude() {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!(
-                    "{}: the prelude failed to check: {e}",
-                    color::internal_error_label(stderr_color)
-                );
-                return ExitCode::from(2);
-            }
-        };
         let root_path = Path::new(path);
         let search = search_for_path(root_path, &opts.search);
         let roots = match roots_for_path(root_path, &search) {
@@ -2394,31 +2461,16 @@ fn axioms(opts: &Opts, target: &str, files: &[String]) -> ExitCode {
             }
         };
         let root_refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
-        let modules = match loader::load_many(&root_refs, &search) {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
-                return ExitCode::from(2);
-            }
+        let elab = match check_inspection_roots(
+            opts,
+            &root_refs,
+            &search,
+            path,
+            "so there is no axiom report",
+        ) {
+            Ok(e) => e,
+            Err(code) => return code,
         };
-        if let Err((module, errs)) =
-            check_inspection_modules(opts, &mut elab, &modules)
-        {
-            let m = &modules[module];
-            let shown = display_path(&m.path, path);
-            for e in &errs {
-                eprint!(
-                    "{}",
-                    color::diagnostic(
-                        &e.render_snippet(&m.src, &shown),
-                        color::Severity::Error,
-                        stderr_color,
-                    )
-                );
-            }
-            eprintln!("\n{shown}: not checked, so there is no axiom report");
-            return ExitCode::from(1);
-        }
         let report = match elab.axiom_report(target) {
             Ok(r) => r,
             Err(msg) => {
@@ -2471,43 +2523,19 @@ fn axioms(opts: &Opts, target: &str, files: &[String]) -> ExitCode {
 /// tool, knowing what a declaration owes and who discharged it before editing
 /// it.
 fn obligations(opts: &Opts, files: &[String]) -> ExitCode {
-    let stderr_color = color::stderr_enabled();
     for path in files {
-        let mut elab = match Elaborator::with_prelude() {
+        let root_path = Path::new(path);
+        let search = search_for_path(root_path, &opts.search);
+        let elab = match check_inspection_roots(
+            opts,
+            &[root_path],
+            &search,
+            path,
+            "so there is nothing to list",
+        ) {
             Ok(e) => e,
-            Err(e) => {
-                eprintln!(
-                    "{}: the prelude failed to check: {e}",
-                    color::internal_error_label(stderr_color)
-                );
-                return ExitCode::from(2);
-            }
+            Err(code) => return code,
         };
-        let modules = match loader::load(Path::new(path), &opts.search) {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
-                return ExitCode::from(2);
-            }
-        };
-        if let Err((module, errs)) =
-            check_inspection_modules(opts, &mut elab, &modules)
-        {
-            let m = &modules[module];
-            let shown = display_path(&m.path, path);
-            for e in &errs {
-                eprint!(
-                    "{}",
-                    color::diagnostic(
-                        &e.render_snippet(&m.src, &shown),
-                        color::Severity::Error,
-                        stderr_color,
-                    )
-                );
-            }
-            eprintln!("\n{shown}: not checked, so there is nothing to list");
-            return ExitCode::from(1);
-        }
         let rows = elab.obligations();
         if opts.json {
             println!("[");

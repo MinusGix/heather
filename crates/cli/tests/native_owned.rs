@@ -479,11 +479,13 @@ fn owned_bit_counts_compile_certify_and_run() {
 }
 
 // Shifts by a variable amount (examples/owned-native/shifts.hthr): one
-// `SHL`/`SHR r, CL` and its fix-up each, zero from the width up at every
+// `SHL`/`SHR r, CL` and its fix-up each (elided when the shift amount is
+// statically known below the word width), zero from the width up at every
 // width as Heather's `shift_left`/`shift_right` are (x86 masks the count);
 // each certified with no axiom and run. `set_byte` is SwissTable's control
-// byte write (lib/std/data/swiss_table.hthr's `owned_set_ctrl_byte`), 83
-// bytes where its constant-shift mux was 260.
+// byte write (lib/std/data/swiss_table.hthr's `owned_set_ctrl_byte`), 43
+// bytes where its guarded shift lowering was 83 and its constant-shift mux
+// was 260.
 #[test]
 fn owned_variable_shifts_compile_certify_and_run() {
     let cases: [(&str, &[&str], &str); 7] = [
@@ -502,7 +504,7 @@ fn owned_variable_shifts_compile_certify_and_run() {
         assert!(stdout.contains(want), "{function} {args:?}: missing `{want}` in:\n{stdout}");
     }
     let stdout = compiled_in(SHIFTS, "set_byte", &["--report", "--run", "--arg", "0", "--arg", "0", "--arg", "0"]);
-    assert!(stdout.contains("planned and lowered: 83 bytes of code"), "{stdout}");
+    assert!(stdout.contains("planned and lowered: 43 bytes of code"), "{stdout}");
 }
 
 // SwissTable shapes (examples/owned-native/swar_table.hthr,

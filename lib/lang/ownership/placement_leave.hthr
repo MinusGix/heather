@@ -712,7 +712,8 @@ theorem lv_cmp_words(tys: Nat → Type, n: Nat, x, y: Dyn(tys), hx: x.code = SWo
             j(sym(Shape::dec_self(SWord(WBits(n)))), λ o _ => (match o as λ _ => BitVec(n) { Inl(e) => Shape::cast(tys, e, yv), Inr(_) => Width::of_nat(WBits(n), 0) }) = yv, refl);
         let r: (g(xv.resize(64), yv.resize(64)) = Dyn::words(tys, Dyn(SWord(WBits(n)), xv), Dyn(SWord(WBits(n)), yv), f)) =
             trans(fg(xv, yv), cong_fn(λ (b: BitVec(n)) => f(WBits(n), xv, b), sym(bk)));
-        r
+        trans(cong_fn(λ (a: BitVec(64)) => g(a, BitVec::ofNat(yv.toNat())), sym(BitVec::resize_eq_ofNat_toNat(n, 64, xv))),
+            trans(cong_fn(λ (b: BitVec(64)) => g(xv.resize(64), b), sym(BitVec::resize_eq_ofNat_toNat(n, 64, yv))), r))
     };
     let step_y = λ (xv: BitVec(n)) => j(sym(hy), λ c _ => (yv: El(tys, c)) →
             g(BitVec::ofNat(Dyn::index(tys, Dyn(SWord(WBits(n)), xv))), BitVec::ofNat(Dyn::index(tys, Dyn(c, yv)))) = Dyn::words(tys, Dyn(SWord(WBits(n)), xv), Dyn(c, yv), f),

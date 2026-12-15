@@ -1,0 +1,1653 @@
+// Instrumented `bytes_level` execution and Layer-1/Layer-2 IR-to-cache bridge
+// (docs/native/performance-models-design.md §2, §7).
+//
+// Functional `bytes_level` semantics (`lib/native/bytes_level/bytes_level.hthr`)
+// stay completely untouched. This module defines:
+//   1. `BlockLayout` mapping logical `bytes_memory::Loc(block, offset)` addresses
+//      to flat byte addresses, with 64-byte block-alignment laws into `perf_trace`,
+//   2. Instrumented `Instr::step_traced`, `run_instrs_traced`, `Body::run_traced`,
+//      `Routine::call_traced`, and `run_traced` emitting `List<TraceEvent>`,
+//   3. Exact zero-axiom erasure theorems (`instr_step_traced_erases`,
+//      `run_instrs_traced_erases`, `loop_run_traced_erases`,
+//      `body_run_traced_erases`, `routine_call_traced_erases`,
+//      `program_run_traced_erases`) proving that trace observation never alters
+//      functional results, memory, IO, fuel exhaustion, exits, or stuckness,
+//   4. Static-to-dynamic memory-op, branch-count, distinct-cache-line, and
+//      fully-associative LRU miss upper bounds over any loop/call-free
+//      `bytes_level::Body` (combining with Mattson's LRU inclusion theorem from
+//      `perf_trace.hthr`).
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import omega;
+import bitvec;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import linux_world;
+import bytes_level::{loop_run};
+import perf_trace;
+
+// ===========================================================================
+// 1. Logical block layout -> flat byte addresses
+
+fn BlockLayout() → Type {
+    Nat → Nat
+}
+
+fn loc_addr(layout: BlockLayout(), loc: Loc) → Nat {
+    layout(loc.block) + loc.offset
+}
+
+fn BlockAligned64(layout: BlockLayout()) → Type {
+    (b: Nat) → layout(b).mod(64) = 0
+}
+
+theorem loc_addr_cache_line64(layout: BlockLayout(), aligned: BlockAligned64(layout), loc: Loc):
+    cache_line64(loc_addr(layout, loc)) = layout(loc.block).div(64) + loc.offset.div(64)
+{
+    let base = layout(loc.block);
+    let qb = base.div(64);
+    let eq_base: (qb * 64 + 0 = base) = rewrite(sym(aligned(loc.block)), base.div_mul_add_mod(64));
+    let qo = loc.offset.div(64);
+    let ro = loc.offset.mod(64);
+    let eq_off: (qo * 64 + ro = loc.offset) = loc.offset.div_mul_add_mod(64);
+    let ro_lt: ro < 64 = loc.offset.mod_lt(64);
+    let parts: ((qb + qo) * 64 + ro = base + loc.offset) = omega(eq_base, eq_off);
+    (base + loc.offset).div_mod_unique(64, qb + qo, ro, parts, ro_lt).left
+}
+
+theorem loc_addr_word_single_line(
+    layout: BlockLayout(),
+    aligned: BlockAligned64(layout),
+    loc: Loc,
+    h_word: loc.offset.mod(8) = 0
+): lines_for_access64(loc_addr(layout, loc), 8) = [layout(loc.block).div(64) + loc.offset.div(64)] {
+    let base = layout(loc.block);
+    let qb = base.div(64);
+    let eq_base: (qb * 64 + 0 = base) = rewrite(sym(aligned(loc.block)), base.div_mul_add_mod(64));
+    let qo = loc.offset.div(8);
+    let eq_off: (qo * 8 + 0 = loc.offset) = rewrite(sym(h_word), loc.offset.div_mul_add_mod(8));
+    let parts: ((qb * 8 + qo) * 8 + 0 = base + loc.offset) = omega(eq_base, eq_off);
+    let h_addr_mod8: (loc_addr(layout, loc).mod(8) = 0) =
+        (base + loc.offset).div_mod_unique(8, qb * 8 + qo, 0, parts, trivial).right;
+    let h_line = lines_for_word8_aligned(loc_addr(layout, loc), h_addr_mod8);
+    let h_cl = loc_addr_cache_line64(layout, aligned, loc);
+    trans(h_line, cong_fn<Nat, List<Nat>>(λ x => [x], h_cl))
+}
+
+// ===========================================================================
+// 2. Option / Ran trace helpers and erasure laws
+
+fn opt_erase<A>(o: Option<Pair<A, List<TraceEvent>>>) → Option<A> {
+    match o {
+        None => None,
+        Some(p) => Some(p.fst),
+    }
+}
+
+fn ran_erase<A>(r: Ran<Pair<A, List<TraceEvent>>>) → Ran<A> {
+    match r {
+        Done(p) => Done(p.fst),
+        Exited(status, io) => Exited(status, io),
+        Going(io) => Going(io),
+        Stuck(io) => Stuck(io),
+    }
+}
+
+fn ran_prepend<A>(prefix: List<TraceEvent>, r: Ran<Pair<A, List<TraceEvent>>>) → Ran<Pair<A, List<TraceEvent>>> {
+    match r {
+        Done(p) => Done(Pair(p.fst, prefix.append(p.snd))),
+        Exited(status, io) => Exited(status, io),
+        Going(io) => Going(io),
+        Stuck(io) => Stuck(io),
+    }
+}
+
+fn ran_append<A>(r: Ran<Pair<A, List<TraceEvent>>>, suffix: List<TraceEvent>) → Ran<Pair<A, List<TraceEvent>>> {
+    match r {
+        Done(p) => Done(Pair(p.fst, p.snd.append(suffix))),
+        Exited(status, io) => Exited(status, io),
+        Going(io) => Going(io),
+        Stuck(io) => Stuck(io),
+    }
+}
+
+fn ran_then_traced<A, B>(
+    r: Ran<Pair<A, List<TraceEvent>>>,
+    k: A → Ran<Pair<B, List<TraceEvent>>>
+) → Ran<Pair<B, List<TraceEvent>>> {
+    match r {
+        Done(p) => ran_prepend(p.snd, k(p.fst)),
+        Exited(status, io) => Exited(status, io),
+        Going(io) => Going(io),
+        Stuck(io) => Stuck(io),
+    }
+}
+
+theorem ran_erase_prepend<A>(prefix: List<TraceEvent>, r: Ran<Pair<A, List<TraceEvent>>>):
+    ran_erase(ran_prepend(prefix, r)) = ran_erase(r)
+{
+    match r {
+        Done(_) => refl,
+        Exited(_, _) => refl,
+        Going(_) => refl,
+        Stuck(_) => refl,
+    }
+}
+
+theorem ran_erase_append<A>(r: Ran<Pair<A, List<TraceEvent>>>, suffix: List<TraceEvent>):
+    ran_erase(ran_append(r, suffix)) = ran_erase(r)
+{
+    match r {
+        Done(_) => refl,
+        Exited(_, _) => refl,
+        Going(_) => refl,
+        Stuck(_) => refl,
+    }
+}
+
+theorem ran_erase_of<A>(o: Option<Pair<A, List<TraceEvent>>>, io: Io):
+    ran_erase(Ran::of(o, io)) = Ran::of(opt_erase(o), io)
+{
+    match o {
+        None => refl,
+        Some(_) => refl,
+    }
+}
+
+theorem ran_erase_then_traced<A, B>(
+    r: Ran<Pair<A, List<TraceEvent>>>,
+    k: A → Ran<Pair<B, List<TraceEvent>>>,
+    k_plain: A → Ran<B>,
+    hk: (a: A) → ran_erase(k(a)) = k_plain(a)
+): ran_erase(ran_then_traced(r, k)) = ran_erase(r).then(k_plain) {
+    match r {
+        Done(p) => trans(ran_erase_prepend(p.snd, k(p.fst)), hk(p.fst)),
+        Exited(_, _) => refl,
+        Going(_) => refl,
+        Stuck(_) => refl,
+    }
+}
+
+theorem ran_erase_of_then<A, B>(
+    o: Option<A>,
+    io: Io,
+    k: A → Ran<Pair<B, List<TraceEvent>>>,
+    k_plain: A → Ran<B>,
+    hk: (a: A) → ran_erase(k(a)) = k_plain(a)
+): ran_erase(Ran::of(o, io).then(k)) = Ran::of(o, io).then(k_plain) {
+    match o {
+        None => refl,
+        Some(a) => hk(a),
+    }
+}
+
+theorem opt_erase_and_then<A, B>(
+    o: Option<A>,
+    k: A → Option<Pair<B, List<TraceEvent>>>,
+    k_plain: A → Option<B>,
+    hk: (a: A) → opt_erase(k(a)) = k_plain(a)
+): opt_erase(o.and_then(k)) = o.and_then(k_plain) {
+    match o {
+        None => refl,
+        Some(a) => hk(a),
+    }
+}
+
+// ===========================================================================
+// 3. Instrumented `bytes_level` execution
+
+fn Instr::step_traced(
+    self instr: Instr,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    c: Config
+) → Option<Pair<Config, List<TraceEvent>>> {
+    match instr {
+        Compute(node) => match node.pure() && node.defined(c.locals.words) {
+            False => None,
+            True => Some(Pair(
+                Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io),
+                [ExecOp(0, 0, OpAlu)]
+            )),
+        },
+        Load(bytes, _, output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            c.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
+                Some(Pair(
+                    Config(c.locals.set_word(output, word_value(x)), c.memory, c.io),
+                    [MemRead(loc_addr(layout, loc), bytes)]
+                )))),
+        Store(bytes, view, place, value) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                .and_then(λ (m: Heap) =>
+                    Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)])))),
+        LoadRef(output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            c.memory.load_ref(loc).and_then(λ (target: Loc) =>
+                Some(Pair(
+                    Config(c.locals.set_ref(output, target), c.memory, c.io),
+                    [MemRead(loc_addr(layout, loc), 8)]
+                )))),
+        StoreRef(place, value) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            c.locals.refs(value).and_then(λ (target: Loc) =>
+                c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ (m: Heap) =>
+                    Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), 8)]))))),
+        Offset(output, place, amount) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            Some(Pair(
+                Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io),
+                [ExecOp(0, 0, OpLea)]
+            ))),
+        Copy(target, source, length) => c.locals.refs(target).and_then(λ (to: Loc) =>
+            c.locals.refs(source).and_then(λ (from: Loc) =>
+                c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ (m: Heap) =>
+                    Some(Pair(
+                        Config(c.locals, m, c.io),
+                        [MemRead(loc_addr(layout, from), c.locals.word(length).toNat()),
+                         MemWrite(loc_addr(layout, to), c.locals.word(length).toNat())]
+                    ))))),
+        Alloc(output, length, fill) => Some(Pair(
+            Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io),
+            [ExecOp(0, 0, OpAlu)]
+        )),
+    }
+}
+
+fn run_instrs_traced(
+    layout: BlockLayout(),
+    blocks: Blocks,
+    instrs: List<Instr>,
+    c: Config
+) → Option<Pair<Config, List<TraceEvent>>> {
+    match instrs {
+        Nil => Some(Pair(c, Nil)),
+        Cons(instr, rest) => instr.step_traced(layout, blocks, c).and_then(λ (p1: Pair<Config, List<TraceEvent>>) =>
+            run_instrs_traced(layout, blocks, rest, p1.fst).and_then(λ (p2: Pair<Config, List<TraceEvent>>) =>
+                Some(Pair(p2.fst, p1.snd.append(p2.snd))))),
+    }
+}
+
+fn CallsTraced() → Type {
+    Nat → List<Value> → Heap → Io → Ran<Pair<Answer, List<TraceEvent>>>
+}
+
+fn loop_pass_traced(
+    step: Nat → Config → Ran<Pair<Config, List<TraceEvent>>>,
+    parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>,
+    fuel: Nat,
+    later: List<Value> → Heap → Io → Ran<Pair<Ended, List<TraceEvent>>>
+) → List<Value> → Heap → Io → Ran<Pair<Ended, List<TraceEvent>>> {
+    λ state m io => Ran::of(pass_locals(parameters, state), io).then(λ (l: Locals) =>
+        ran_then_traced(step(fuel, Config(l, m, io)), λ (after: Config) =>
+            Ran::of(ends(after.locals.words), after.io).then(λ (t: Turn) =>
+                Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) =>
+                    match t.again {
+                        True => ran_prepend([BranchEvent(0, True)], later(more, after.memory, after.io)),
+                        False => Done(Pair(Ended(more, after.memory, after.io), [BranchEvent(0, False)])),
+                    }))))
+}
+
+fn loop_later_traced(
+    step: Nat → Config → Ran<Pair<Config, List<TraceEvent>>>,
+    parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>,
+    fuel: Nat
+) → List<Value> → Heap → Io → Ran<Pair<Ended, List<TraceEvent>>> {
+    match fuel {
+        Zero => λ state m io => Going(io),
+        Succ(rest) => loop_pass_traced(step, parameters, ends, rest, loop_later_traced(step, parameters, ends, rest)),
+    }
+}
+
+fn loop_run_traced(
+    step: Nat → Config → Ran<Pair<Config, List<TraceEvent>>>,
+    parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>,
+    fuel: Nat
+) → List<Value> → Heap → Io → Ran<Pair<Ended, List<TraceEvent>>> {
+    loop_pass_traced(step, parameters, ends, fuel, loop_later_traced(step, parameters, ends, fuel))
+}
+
+fn SysCall::run_traced(self call: SysCall, blocks: Blocks, c: Config) → Ran<Pair<Config, List<TraceEvent>>> {
+    call.run(blocks, c).then(λ (after: Config) => Done(Pair(after, [ExecOp(0, 0, OpSyscall)])))
+}
+
+fn Body::run_traced(
+    self body: Body,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls: CallsTraced(),
+    fuel: Nat,
+    c: Config
+) → Ran<Pair<Config, List<TraceEvent>>> {
+    match body {
+        Leaf(instrs) => Ran::of(run_instrs_traced(layout, blocks, instrs, c), c.io),
+        Seq(first, rest) => ran_then_traced(first.run_traced(layout, blocks, calls, fuel, c), λ (mid: Config) =>
+            rest.run_traced(layout, blocks, calls, fuel, mid)),
+        Branch(condition, yes, no) => match c.locals.words(1, condition).head_bit() {
+            True => ran_prepend([BranchEvent(0, True)], yes.run_traced(layout, blocks, calls, fuel, c)),
+            False => ran_prepend([BranchEvent(0, False)], no.run_traced(layout, blocks, calls, fuel, c)),
+        },
+        Call(callee, arguments, results) => Ran::of(read_values(arguments, c.locals), c.io).then(λ (args: List<Value>) =>
+            ran_prepend([CallEvent(callee)],
+                ran_then_traced(calls(callee, args, c.memory, c.io), λ (answer: Answer) =>
+                    Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) =>
+                        Done(Pair(Config(l, answer.heap, answer.io), [RetEvent(callee)])))))),
+        Loop(inputs, parameters, inner, outputs) => Ran::of(read_values(inputs, c.locals), c.io).then(λ (state: List<Value>) =>
+            ran_then_traced(
+                loop_run_traced(
+                    λ (n: Nat) (pass: Config) => inner.run_traced(layout, blocks, calls, n, pass),
+                    parameters,
+                    λ (w: Valuation()) => inner.turn(w),
+                    fuel,
+                    state,
+                    c.memory,
+                    c.io
+                ),
+                λ (end: Ended) =>
+                    Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) =>
+                        Done(Pair(Config(l, end.memory, end.io), Nil))))),
+        Sys(call) => call.run_traced(blocks, c),
+        Exit(status) => Exited(c.locals.word(status), c.io),
+        Again(_) => Done(Pair(c, Nil)),
+        Leave(_) => Done(Pair(c, Nil)),
+    }
+}
+
+fn Routine::call_traced(
+    self routine: Routine,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls: CallsTraced(),
+    fuel: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+) → Ran<Pair<Answer, List<TraceEvent>>> {
+    Ran::of(bind_values(routine.parameters, args, Locals::empty()), io).then(λ (l: Locals) =>
+        ran_then_traced(routine.body.run_traced(layout, blocks, calls, fuel, Config(l, heap, io)), λ (after: Config) =>
+            Ran::of(read_values(routine.results, after.locals), after.io).then(λ (words: List<Value>) =>
+                Done(Pair(Answer(words, after.memory, after.io), Nil)))))
+}
+
+fn program_calls_traced(routines: List<Routine>, layout: BlockLayout(), blocks: Blocks, fuel: Nat) → CallsTraced() {
+    match fuel {
+        Zero => λ f args heap io => Going(io),
+        Succ(rest) => λ f args heap io => match routines.nth(f) {
+            None => Stuck(io),
+            Some(routine) => routine.call_traced(layout, blocks, program_calls_traced(routines, layout, blocks, rest), rest, args, heap, io),
+        },
+    }
+}
+
+fn run_traced(
+    p: Program,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel, f: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+) → Ran<Pair<Answer, List<TraceEvent>>> {
+    program_calls_traced(p.routines, layout, blocks, fuel, f, args, heap, io)
+}
+
+// ===========================================================================
+// 4. Exact erasure theorems (observer non-interference, zero axioms)
+
+theorem instr_step_traced_erases(instr: Instr, layout: BlockLayout(), blocks: Blocks, c: Config):
+    opt_erase(instr.step_traced(layout, blocks, c)) = instr.step(blocks, c)
+{
+    match instr {
+        Compute(node) => match node.pure() && node.defined(c.locals.words) {
+            False => refl,
+            True => refl,
+        },
+        Load(bytes, _, output, place) =>
+            opt_erase_and_then(
+                c.locals.refs(place),
+                λ loc => c.memory.load(loc, bytes).and_then(λ x =>
+                    Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [MemRead(loc_addr(layout, loc), bytes)]))),
+                λ loc => c.memory.load(loc, bytes).and_then(λ x =>
+                    Some(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io))),
+                λ loc => opt_erase_and_then(
+                    c.memory.load(loc, bytes),
+                    λ x => Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [MemRead(loc_addr(layout, loc), bytes)])),
+                    λ x => Some(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io)),
+                    λ _ => refl
+                )
+            ),
+        Store(bytes, view, place, value) =>
+            opt_erase_and_then(
+                c.locals.refs(place),
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                    .and_then(λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)]))),
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                    .and_then(λ m => Some(Config(c.locals, m, c.io))),
+                λ loc => opt_erase_and_then(
+                    c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+                    λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)])),
+                    λ m => Some(Config(c.locals, m, c.io)),
+                    λ _ => refl
+                )
+            ),
+        LoadRef(output, place) =>
+            opt_erase_and_then(
+                c.locals.refs(place),
+                λ loc => c.memory.load_ref(loc).and_then(λ target =>
+                    Some(Pair(Config(c.locals.set_ref(output, target), c.memory, c.io), [MemRead(loc_addr(layout, loc), 8)]))),
+                λ loc => c.memory.load_ref(loc).and_then(λ target =>
+                    Some(Config(c.locals.set_ref(output, target), c.memory, c.io))),
+                λ loc => opt_erase_and_then(
+                    c.memory.load_ref(loc),
+                    λ target => Some(Pair(Config(c.locals.set_ref(output, target), c.memory, c.io), [MemRead(loc_addr(layout, loc), 8)])),
+                    λ target => Some(Config(c.locals.set_ref(output, target), c.memory, c.io)),
+                    λ _ => refl
+                )
+            ),
+        StoreRef(place, value) =>
+            opt_erase_and_then(
+                c.locals.refs(place),
+                λ loc => c.locals.refs(value).and_then(λ target =>
+                    c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ m =>
+                        Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), 8)])))),
+                λ loc => c.locals.refs(value).and_then(λ target =>
+                    c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ m =>
+                        Some(Config(c.locals, m, c.io)))),
+                λ loc => opt_erase_and_then(
+                    c.locals.refs(value),
+                    λ target => c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ m =>
+                        Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), 8)]))),
+                    λ target => c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ m =>
+                        Some(Config(c.locals, m, c.io))),
+                    λ target => opt_erase_and_then(
+                        c.memory.put(blocks.written, loc, Piece::reference(target)),
+                        λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), 8)])),
+                        λ m => Some(Config(c.locals, m, c.io)),
+                        λ _ => refl
+                    )
+                )
+            ),
+        Offset(output, place, amount) =>
+            opt_erase_and_then(
+                c.locals.refs(place),
+                λ loc => Some(Pair(
+                    Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io),
+                    [ExecOp(0, 0, OpLea)]
+                )),
+                λ loc => Some(Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io)),
+                λ _ => refl
+            ),
+        Copy(target, source, length) =>
+            opt_erase_and_then(
+                c.locals.refs(target),
+                λ to => c.locals.refs(source).and_then(λ from =>
+                    c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ m =>
+                        Some(Pair(
+                            Config(c.locals, m, c.io),
+                            [MemRead(loc_addr(layout, from), c.locals.word(length).toNat()),
+                             MemWrite(loc_addr(layout, to), c.locals.word(length).toNat())]
+                        )))),
+                λ to => c.locals.refs(source).and_then(λ from =>
+                    c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ m =>
+                        Some(Config(c.locals, m, c.io)))),
+                λ to => opt_erase_and_then(
+                    c.locals.refs(source),
+                    λ from => c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ m =>
+                        Some(Pair(
+                            Config(c.locals, m, c.io),
+                            [MemRead(loc_addr(layout, from), c.locals.word(length).toNat()),
+                             MemWrite(loc_addr(layout, to), c.locals.word(length).toNat())]
+                        ))),
+                    λ from => c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ m =>
+                        Some(Config(c.locals, m, c.io))),
+                    λ from => opt_erase_and_then(
+                        c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()),
+                        λ m => Some(Pair(
+                            Config(c.locals, m, c.io),
+                            [MemRead(loc_addr(layout, from), c.locals.word(length).toNat()),
+                             MemWrite(loc_addr(layout, to), c.locals.word(length).toNat())]
+                        )),
+                        λ m => Some(Config(c.locals, m, c.io)),
+                        λ _ => refl
+                    )
+                )
+            ),
+        Alloc(_, _, _) => refl,
+    }
+}
+
+theorem run_instrs_traced_erases(layout: BlockLayout(), blocks: Blocks, instrs: List<Instr>, c: Config):
+    opt_erase(run_instrs_traced(layout, blocks, instrs, c)) = run_instrs(blocks, instrs, c)
+{
+    match instrs {
+        Nil => refl,
+        Cons(instr, rest) => {
+            let h1 = instr_step_traced_erases(instr, layout, blocks, c);
+            match instr.step_traced(layout, blocks, c) as λ o =>
+                opt_erase(o) = instr.step(blocks, c) →
+                opt_erase(o.and_then(λ p1 =>
+                    run_instrs_traced(layout, blocks, rest, p1.fst).and_then(λ p2 =>
+                        Some(Pair(p2.fst, p1.snd.append(p2.snd)))))) =
+                instr.step(blocks, c).and_then(λ after => run_instrs(blocks, rest, after))
+            {
+                None => λ heq => sym(cong_fn<Option<Config>, Option<Config>>(λ x => x.and_then(λ after => run_instrs(blocks, rest, after)), sym(heq))),
+                Some(p1) => λ heq => {
+                    let h_rest = run_instrs_traced_erases(layout, blocks, rest, p1.fst);
+                    let h_lhs = opt_erase_and_then(
+                        run_instrs_traced(layout, blocks, rest, p1.fst),
+                        λ p2 => Some(Pair(p2.fst, p1.snd.append(p2.snd))),
+                        λ p2 => Some(p2.fst),
+                        λ _ => refl
+                    );
+                    let h_opt_id: (run_instrs_traced(layout, blocks, rest, p1.fst).and_then(λ p2 => Some(p2.fst)) =
+                        opt_erase(run_instrs_traced(layout, blocks, rest, p1.fst))) =
+                        match run_instrs_traced(layout, blocks, rest, p1.fst) {
+                            None => refl,
+                            Some(_) => refl,
+                        };
+                    let h_rhs = sym(cong_fn<Option<Config>, Option<Config>>(
+                        λ x => x.and_then(λ after => run_instrs(blocks, rest, after)),
+                        sym(heq)
+                    ));
+                    trans(trans(h_lhs, trans(h_opt_id, h_rest)), h_rhs)
+                },
+            }(h1)
+        },
+    }
+}
+
+theorem syscall_run_traced_erases(call: SysCall, blocks: Blocks, c: Config):
+    ran_erase(call.run_traced(blocks, c)) = call.run(blocks, c)
+{
+    match call.run(blocks, c) as λ r => ran_erase(r.then(λ (after: Config) => Done(Pair(after, [ExecOp(0, 0, OpSyscall)])))) = r {
+        Done(_) => refl,
+        Exited(_, _) => refl,
+        Going(_) => refl,
+        Stuck(_) => refl,
+    }
+}
+
+theorem loop_pass_traced_erases(
+    step_t: Nat → Config → Ran<Pair<Config, List<TraceEvent>>>,
+    step: Nat → Config → Ran<Config>,
+    h_step: (n: Nat) → (c: Config) → ran_erase(step_t(n, c)) = step(n, c),
+    parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>,
+    fuel: Nat,
+    later_t: List<Value> → Heap → Io → Ran<Pair<Ended, List<TraceEvent>>>,
+    later: List<Value> → Heap → Io → Ran<Ended>,
+    h_later: (st: List<Value>) → (m: Heap) → (io: Io) → ran_erase(later_t(st, m, io)) = later(st, m, io),
+    state: List<Value>,
+    m: Heap,
+    io: Io
+): ran_erase(loop_pass_traced(step_t, parameters, ends, fuel, later_t, state, m, io)) =
+   loop_pass(step, parameters, ends, fuel, later, state, m, io)
+{
+    ran_erase_of_then(
+        pass_locals(parameters, state),
+        io,
+        λ l => ran_then_traced(step_t(fuel, Config(l, m, io)), λ after =>
+            Ran::of(ends(after.locals.words), after.io).then(λ t =>
+                Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                    match t.again {
+                        True => ran_prepend([BranchEvent(0, True)], later_t(more, after.memory, after.io)),
+                        False => Done(Pair(Ended(more, after.memory, after.io), [BranchEvent(0, False)])),
+                    }))),
+        λ l => step(fuel, Config(l, m, io)).then(λ after =>
+            Ran::of(ends(after.locals.words), after.io).then(λ t =>
+                Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                    match t.again {
+                        True => later(more, after.memory, after.io),
+                        False => Done(Ended(more, after.memory, after.io)),
+                    }))),
+        λ l => {
+            let h1 = ran_erase_then_traced(
+                step_t(fuel, Config(l, m, io)),
+                λ after => Ran::of(ends(after.locals.words), after.io).then(λ t =>
+                    Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                        match t.again {
+                            True => ran_prepend([BranchEvent(0, True)], later_t(more, after.memory, after.io)),
+                            False => Done(Pair(Ended(more, after.memory, after.io), [BranchEvent(0, False)])),
+                        })),
+                λ after => Ran::of(ends(after.locals.words), after.io).then(λ t =>
+                    Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                        match t.again {
+                            True => later(more, after.memory, after.io),
+                            False => Done(Ended(more, after.memory, after.io)),
+                        })),
+                λ after => ran_erase_of_then(
+                    ends(after.locals.words),
+                    after.io,
+                    λ t => Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                        match t.again {
+                            True => ran_prepend([BranchEvent(0, True)], later_t(more, after.memory, after.io)),
+                            False => Done(Pair(Ended(more, after.memory, after.io), [BranchEvent(0, False)])),
+                        }),
+                    λ t => Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                        match t.again {
+                            True => later(more, after.memory, after.io),
+                            False => Done(Ended(more, after.memory, after.io)),
+                        }),
+                    λ t => ran_erase_of_then(
+                        read_values(t.ids, after.locals),
+                        after.io,
+                        λ more => match t.again {
+                            True => ran_prepend([BranchEvent(0, True)], later_t(more, after.memory, after.io)),
+                            False => Done(Pair(Ended(more, after.memory, after.io), [BranchEvent(0, False)])),
+                        },
+                        λ more => match t.again {
+                            True => later(more, after.memory, after.io),
+                            False => Done(Ended(more, after.memory, after.io)),
+                        },
+                        λ more => match t.again {
+                            True => trans(ran_erase_prepend([BranchEvent(0, True)], later_t(more, after.memory, after.io)),
+                                h_later(more, after.memory, after.io)),
+                            False => refl,
+                        }
+                    )
+                )
+            );
+            trans(h1, cong_fn<Ran<Config>, Ran<Ended>>(
+                λ r => r.then(λ after => Ran::of(ends(after.locals.words), after.io).then(λ t =>
+                    Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                        match t.again {
+                            True => later(more, after.memory, after.io),
+                            False => Done(Ended(more, after.memory, after.io)),
+                        }))),
+                h_step(fuel, Config(l, m, io))
+            ))
+        }
+    )
+}
+
+theorem loop_later_traced_erases(
+    step_t: Nat → Config → Ran<Pair<Config, List<TraceEvent>>>,
+    step: Nat → Config → Ran<Config>,
+    h_step: (n: Nat) → (c: Config) → ran_erase(step_t(n, c)) = step(n, c),
+    parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>,
+    fuel: Nat,
+    state: List<Value>,
+    m: Heap,
+    io: Io
+): ran_erase(loop_later_traced(step_t, parameters, ends, fuel, state, m, io)) =
+   loop_later(step, parameters, ends, fuel, state, m, io)
+{
+    match fuel {
+        Zero => refl,
+        Succ(rest) => loop_pass_traced_erases(
+            step_t,
+            step,
+            h_step,
+            parameters,
+            ends,
+            rest,
+            loop_later_traced(step_t, parameters, ends, rest),
+            loop_later(step, parameters, ends, rest),
+            λ st mp iop => loop_later_traced_erases(step_t, step, h_step, parameters, ends, rest, st, mp, iop),
+            state,
+            m,
+            io
+        ),
+    }
+}
+
+theorem loop_run_traced_erases(
+    step_t: Nat → Config → Ran<Pair<Config, List<TraceEvent>>>,
+    step: Nat → Config → Ran<Config>,
+    h_step: (n: Nat) → (c: Config) → ran_erase(step_t(n, c)) = step(n, c),
+    parameters: List<Typed>,
+    ends: Valuation() → Option<Turn>,
+    fuel: Nat,
+    state: List<Value>,
+    m: Heap,
+    io: Io
+): ran_erase(loop_run_traced(step_t, parameters, ends, fuel, state, m, io)) =
+   loop_run(step, parameters, ends, fuel, state, m, io)
+{
+    loop_pass_traced_erases(
+        step_t,
+        step,
+        h_step,
+        parameters,
+        ends,
+        fuel,
+        loop_later_traced(step_t, parameters, ends, fuel),
+        loop_later(step, parameters, ends, fuel),
+        λ st mp iop => loop_later_traced_erases(step_t, step, h_step, parameters, ends, fuel, st, mp, iop),
+        state,
+        m,
+        io
+    )
+}
+
+theorem body_run_traced_erases(
+    body: Body,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls_t: CallsTraced(),
+    calls: Calls(),
+    h_calls: (g: Nat) → (args: List<Value>) → (h: Heap) → (io: Io) → ran_erase(calls_t(g, args, h, io)) = calls(g, args, h, io),
+    fuel: Nat,
+    c: Config
+): ran_erase(body.run_traced(layout, blocks, calls_t, fuel, c)) = body.run(blocks, calls, fuel, c) {
+    match body {
+        Leaf(instrs) =>
+            trans(
+                ran_erase_of(run_instrs_traced(layout, blocks, instrs, c), c.io),
+                cong_fn<Option<Config>, Ran<Config>>(λ o => Ran::of(o, c.io), run_instrs_traced_erases(layout, blocks, instrs, c))
+            ),
+        Seq(first, rest) => {
+            let h1 = ran_erase_then_traced(
+                first.run_traced(layout, blocks, calls_t, fuel, c),
+                λ mid => rest.run_traced(layout, blocks, calls_t, fuel, mid),
+                λ mid => rest.run(blocks, calls, fuel, mid),
+                λ mid => body_run_traced_erases(rest, layout, blocks, calls_t, calls, h_calls, fuel, mid)
+            );
+            let h_first = body_run_traced_erases(first, layout, blocks, calls_t, calls, h_calls, fuel, c);
+            trans(h1, cong_fn<Ran<Config>, Ran<Config>>(λ r => r.then(λ mid => rest.run(blocks, calls, fuel, mid)), h_first))
+        },
+        Branch(condition, yes, no) => match c.locals.words(1, condition).head_bit() {
+            True => trans(
+                ran_erase_prepend([BranchEvent(0, True)], yes.run_traced(layout, blocks, calls_t, fuel, c)),
+                body_run_traced_erases(yes, layout, blocks, calls_t, calls, h_calls, fuel, c)
+            ),
+            False => trans(
+                ran_erase_prepend([BranchEvent(0, False)], no.run_traced(layout, blocks, calls_t, fuel, c)),
+                body_run_traced_erases(no, layout, blocks, calls_t, calls, h_calls, fuel, c)
+            ),
+        },
+        Call(callee, arguments, results) =>
+            ran_erase_of_then(
+                read_values(arguments, c.locals),
+                c.io,
+                λ args => ran_prepend([CallEvent(callee)],
+                    ran_then_traced(calls_t(callee, args, c.memory, c.io), λ answer =>
+                        Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ l =>
+                            Done(Pair(Config(l, answer.heap, answer.io), [RetEvent(callee)]))))),
+                λ args => calls(callee, args, c.memory, c.io).then(λ answer =>
+                    Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ l =>
+                        Done(Config(l, answer.heap, answer.io)))),
+                λ args => {
+                    let h_pre = ran_erase_prepend<Config>([CallEvent(callee)],
+                        ran_then_traced(calls_t(callee, args, c.memory, c.io), λ answer =>
+                            Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ l =>
+                                Done(Pair(Config(l, answer.heap, answer.io), [RetEvent(callee)])))));
+                    let h_then = ran_erase_then_traced<Answer, Config>(
+                        calls_t(callee, args, c.memory, c.io),
+                        λ answer => Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ l =>
+                            Done(Pair(Config(l, answer.heap, answer.io), [RetEvent(callee)]))),
+                        λ answer => Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ l =>
+                            Done(Config(l, answer.heap, answer.io))),
+                        λ answer => ran_erase_of_then(
+                            bind_values(results, answer.words, c.locals),
+                            answer.io,
+                            λ l => Done(Pair(Config(l, answer.heap, answer.io), [RetEvent(callee)])),
+                            λ l => Done(Config(l, answer.heap, answer.io)),
+                            λ _ => refl
+                        )
+                    );
+                    let h_c = cong_fn<Ran<Answer>, Ran<Config>>(
+                        λ r => r.then(λ answer => Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ l =>
+                            Done(Config(l, answer.heap, answer.io)))),
+                        h_calls(callee, args, c.memory, c.io)
+                    );
+                    trans(h_pre, trans(h_then, h_c))
+                }
+            ),
+        Loop(inputs, parameters, inner, outputs) =>
+            ran_erase_of_then(
+                read_values(inputs, c.locals),
+                c.io,
+                λ state => ran_then_traced(
+                    loop_run_traced(
+                        λ n pass => inner.run_traced(layout, blocks, calls_t, n, pass),
+                        parameters,
+                        λ w => inner.turn(w),
+                        fuel,
+                        state,
+                        c.memory,
+                        c.io
+                    ),
+                    λ end => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ l =>
+                        Done(Pair(Config(l, end.memory, end.io), Nil)))
+                ),
+                λ state => loop_run(
+                    λ n pass => inner.run(blocks, calls, n, pass),
+                    parameters,
+                    λ w => inner.turn(w),
+                    fuel,
+                    state,
+                    c.memory,
+                    c.io
+                ).then(λ end => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ l =>
+                    Done(Config(l, end.memory, end.io)))),
+                λ state => {
+                    let h_then = ran_erase_then_traced<Ended, Config>(
+                        loop_run_traced(
+                            λ n pass => inner.run_traced(layout, blocks, calls_t, n, pass),
+                            parameters,
+                            λ w => inner.turn(w),
+                            fuel,
+                            state,
+                            c.memory,
+                            c.io
+                        ),
+                        λ end => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ l =>
+                            Done(Pair(Config(l, end.memory, end.io), Nil))),
+                        λ end => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ l =>
+                            Done(Config(l, end.memory, end.io))),
+                        λ end => ran_erase_of_then(
+                            bind_values(outputs, end.state, c.locals),
+                            end.io,
+                            λ l => Done(Pair(Config(l, end.memory, end.io), Nil)),
+                            λ l => Done(Config(l, end.memory, end.io)),
+                            λ _ => refl
+                        )
+                    );
+                    let h_loop = loop_run_traced_erases(
+                        λ n pass => inner.run_traced(layout, blocks, calls_t, n, pass),
+                        λ n pass => inner.run(blocks, calls, n, pass),
+                        λ n pass => body_run_traced_erases(inner, layout, blocks, calls_t, calls, h_calls, n, pass),
+                        parameters,
+                        λ w => inner.turn(w),
+                        fuel,
+                        state,
+                        c.memory,
+                        c.io
+                    );
+                    trans(h_then, cong_fn<Ran<Ended>, Ran<Config>>(
+                        λ r => r.then(λ end => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ l =>
+                            Done(Config(l, end.memory, end.io)))),
+                        h_loop
+                    ))
+                }
+            ),
+        Sys(call) => syscall_run_traced_erases(call, blocks, c),
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem routine_call_traced_erases(
+    routine: Routine,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls_t: CallsTraced(),
+    calls: Calls(),
+    h_calls: (g: Nat) → (args: List<Value>) → (h: Heap) → (io: Io) → ran_erase(calls_t(g, args, h, io)) = calls(g, args, h, io),
+    fuel: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+): ran_erase(routine.call_traced(layout, blocks, calls_t, fuel, args, heap, io)) =
+   routine.call(blocks, calls, fuel, args, heap, io)
+{
+    ran_erase_of_then(
+        bind_values(routine.parameters, args, Locals::empty()),
+        io,
+        λ l => ran_then_traced(routine.body.run_traced(layout, blocks, calls_t, fuel, Config(l, heap, io)), λ after =>
+            Ran::of(read_values(routine.results, after.locals), after.io).then(λ words =>
+                Done(Pair(Answer(words, after.memory, after.io), Nil)))),
+        λ l => routine.body.run(blocks, calls, fuel, Config(l, heap, io)).then(λ after =>
+            Ran::of(read_values(routine.results, after.locals), after.io).then(λ words =>
+                Done(Answer(words, after.memory, after.io)))),
+        λ l => {
+            let h_then = ran_erase_then_traced<Config, Answer>(
+                routine.body.run_traced(layout, blocks, calls_t, fuel, Config(l, heap, io)),
+                λ after => Ran::of(read_values(routine.results, after.locals), after.io).then(λ words =>
+                    Done(Pair(Answer(words, after.memory, after.io), Nil))),
+                λ after => Ran::of(read_values(routine.results, after.locals), after.io).then(λ words =>
+                    Done(Answer(words, after.memory, after.io))),
+                λ after => ran_erase_of_then(
+                    read_values(routine.results, after.locals),
+                    after.io,
+                    λ words => Done(Pair(Answer(words, after.memory, after.io), Nil)),
+                    λ words => Done(Answer(words, after.memory, after.io)),
+                    λ _ => refl
+                )
+            );
+            let h_body = body_run_traced_erases(routine.body, layout, blocks, calls_t, calls, h_calls, fuel, Config(l, heap, io));
+            trans(h_then, cong_fn<Ran<Config>, Ran<Answer>>(
+                λ r => r.then(λ after => Ran::of(read_values(routine.results, after.locals), after.io).then(λ words =>
+                    Done(Answer(words, after.memory, after.io)))),
+                h_body
+            ))
+        }
+    )
+}
+
+theorem program_calls_traced_erases(
+    routines: List<Routine>,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel, f: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+): ran_erase(program_calls_traced(routines, layout, blocks, fuel, f, args, heap, io)) =
+   program_calls(routines, blocks, fuel, f, args, heap, io)
+{
+    match fuel {
+        Zero => refl,
+        Succ(rest) => match routines.nth(f) {
+            None => refl,
+            Some(routine) => routine_call_traced_erases(
+                routine,
+                layout,
+                blocks,
+                program_calls_traced(routines, layout, blocks, rest),
+                program_calls(routines, blocks, rest),
+                λ g a h i => program_calls_traced_erases(routines, layout, blocks, rest, g, a, h, i),
+                rest,
+                args,
+                heap,
+                io
+            ),
+        },
+    }
+}
+
+theorem program_run_traced_erases(
+    p: Program,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    fuel, f: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io
+): ran_erase(run_traced(p, layout, blocks, fuel, f, args, heap, io)) =
+   run(p, blocks, fuel, f, args, heap, io)
+{
+    program_calls_traced_erases(p.routines, layout, blocks, fuel, f, args, heap, io)
+}
+
+// ===========================================================================
+// 5. Static-to-dynamic memory-op, branch-count, and cache-line bounds
+
+fn event_mem_count(ev: TraceEvent) → Nat {
+    match ev {
+        ExecOp(_, _, _) => 0,
+        MemRead(_, _) => 1,
+        MemWrite(_, _) => 1,
+        BranchEvent(_, _) => 0,
+        CallEvent(_) => 0,
+        RetEvent(_) => 0,
+    }
+}
+
+fn trace_mem_count(tr: List<TraceEvent>) → Nat {
+    match tr {
+        Nil => 0,
+        Cons(ev, rest) => event_mem_count(ev) + trace_mem_count(rest),
+    }
+}
+
+fn event_branch_count(ev: TraceEvent) → Nat {
+    match ev {
+        ExecOp(_, _, _) => 0,
+        MemRead(_, _) => 0,
+        MemWrite(_, _) => 0,
+        BranchEvent(_, _) => 1,
+        CallEvent(_) => 0,
+        RetEvent(_) => 0,
+    }
+}
+
+fn trace_branch_count(tr: List<TraceEvent>) → Nat {
+    match tr {
+        Nil => 0,
+        Cons(ev, rest) => event_branch_count(ev) + trace_branch_count(rest),
+    }
+}
+
+theorem trace_mem_count_append(a, b: List<TraceEvent>):
+    trace_mem_count(a.append(b)) = trace_mem_count(a) + trace_mem_count(b)
+{
+    match a {
+        Nil => sym(Nat::add_left_zero(trace_mem_count(b))),
+        Cons(ev, rest) => {
+            let ih = trace_mem_count_append(rest, b);
+            trans(
+                cong_fn<Nat, Nat>(λ x => event_mem_count(ev) + x, ih),
+                sym(Nat::add_assoc(event_mem_count(ev), trace_mem_count(rest), trace_mem_count(b)))
+            )
+        },
+    }
+}
+
+theorem trace_branch_count_append(a, b: List<TraceEvent>):
+    trace_branch_count(a.append(b)) = trace_branch_count(a) + trace_branch_count(b)
+{
+    match a {
+        Nil => sym(Nat::add_left_zero(trace_branch_count(b))),
+        Cons(ev, rest) => {
+            let ih = trace_branch_count_append(rest, b);
+            trans(
+                cong_fn<Nat, Nat>(λ x => event_branch_count(ev) + x, ih),
+                sym(Nat::add_assoc(event_branch_count(ev), trace_branch_count(rest), trace_branch_count(b)))
+            )
+        },
+    }
+}
+
+// Every memory access in `tr` stays within a single 64-byte cache line
+// (e.g., all word-aligned 1/2/4/8-byte loads and stores).
+fn EventSingleLine64(ev: TraceEvent) → Type {
+    event_lines64(ev).len() <= event_mem_count(ev)
+}
+
+fn AllSingleLine64(tr: List<TraceEvent>) → Type {
+    match tr {
+        Nil => True,
+        Cons(ev, rest) => EventSingleLine64(ev) ∧ AllSingleLine64(rest),
+    }
+}
+
+theorem trace_lines64_len_le_mem_count(tr: List<TraceEvent>, h: AllSingleLine64(tr)):
+    trace_lines64(tr).len() <= trace_mem_count(tr)
+{
+    match tr {
+        Nil => omega,
+        Cons(ev, rest) => {
+            let h_len = List::len_append(event_lines64(ev), trace_lines64(rest));
+            let h_ev = h.left;
+            let ih = trace_lines64_len_le_mem_count(rest, h.right);
+            omega(h_len, h_ev, ih)
+        },
+    }
+}
+
+// Universal cache-line & Mattson LRU miss cap from any memory-op count bound.
+theorem trace_cache_bounds_of_mem_count(
+    tr: List<TraceEvent>,
+    bound, ways: Nat,
+    h_single: AllSingleLine64(tr),
+    h_mem: trace_mem_count(tr) <= bound,
+    h_ways: bound <= ways
+): (distinct_count(trace_lines64(tr)) <= bound) ∧ (lru_fa_misses(ways, trace_lines64(tr)) <= bound) {
+    let h_lines = trace_lines64_len_le_mem_count(tr, h_single);
+    let h_dist_len = distinct_count_le_len(trace_lines64(tr));
+    let h_dist: distinct_count(trace_lines64(tr)) <= bound = omega(h_dist_len, h_lines, h_mem);
+    let h_fits: distinct_count(trace_lines64(tr)) <= ways = omega(h_dist, h_ways);
+    let h_lru_eq = lru_fa_misses_eq_distinct_of_fits(ways, trace_lines64(tr), h_fits);
+    let h_lru: lru_fa_misses(ways, trace_lines64(tr)) <= bound = omega(h_lru_eq, h_dist);
+    ⟨h_dist, h_lru⟩
+}
+
+// Static structural cost bounds over `bytes_level::Instr` and straight-line/branching `Body`.
+fn Instr::mem_ops(self instr: Instr) → Nat {
+    match instr {
+        Compute(_) => 0,
+        Load(_, _, _, _) => 1,
+        Store(_, _, _, _) => 1,
+        LoadRef(_, _) => 1,
+        StoreRef(_, _) => 1,
+        Offset(_, _, _) => 0,
+        Copy(_, _, _) => 2,
+        Alloc(_, _, _) => 0,
+    }
+}
+
+fn instrs_mem_ops(instrs: List<Instr>) → Nat {
+    match instrs {
+        Nil => 0,
+        Cons(instr, rest) => instr.mem_ops() + instrs_mem_ops(rest),
+    }
+}
+
+// A `Body` with no `Call`, `Loop`, or `Sys` nodes (covers loop-free kernels
+// like `sparse_has`/`sparse_insert` and individual loop-body iterations).
+fn Body::is_straight_region(self body: Body) → Bool {
+    match body {
+        Leaf(_) => True,
+        Seq(first, rest) => first.is_straight_region() && rest.is_straight_region(),
+        Branch(_, yes, no) => yes.is_straight_region() && no.is_straight_region(),
+        Call(_, _, _) => False,
+        Loop(_, _, _, _) => False,
+        Sys(_) => False,
+        Exit(_) => True,
+        Again(_) => True,
+        Leave(_) => True,
+    }
+}
+
+fn Body::max_mem_ops(self body: Body) → Nat {
+    match body {
+        Leaf(instrs) => instrs_mem_ops(instrs),
+        Seq(first, rest) => first.max_mem_ops() + rest.max_mem_ops(),
+        Branch(_, yes, no) => yes.max_mem_ops().max(no.max_mem_ops()),
+        Call(_, _, _) => 0,
+        Loop(_, _, _, _) => 0,
+        Sys(_) => 0,
+        Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
+    }
+}
+
+fn Body::max_branches(self body: Body) → Nat {
+    match body {
+        Leaf(_) => 0,
+        Seq(first, rest) => first.max_branches() + rest.max_branches(),
+        Branch(_, yes, no) => 1 + yes.max_branches().max(no.max_branches()),
+        Call(_, _, _) => 0,
+        Loop(_, _, _, _) => 0,
+        Sys(_) => 0,
+        Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
+    }
+}
+
+theorem opt_and_then_some<A, B>(o: Option<A>, k: A → Option<B>, b: B, h: o.and_then(k) = Some(b)):
+    Exists<A>(λ a => (o = Some(a)) ∧ (k(a) = Some(b)))
+{
+    match o {
+        None => absurd(h),
+        Some(a) => Exists(a, ⟨refl, h⟩),
+    }
+}
+
+theorem opt_some_inj<A>(a, b: A, h: Some<A>(a) = Some<A>(b)): a = b {
+    cong_fn<Option<A>, A>(λ o => match o { None => a, Some(x) => x }, h)
+}
+
+theorem instr_step_traced_counts(
+    instr: Instr,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    c, after: Config,
+    tr: List<TraceEvent>,
+    h: instr.step_traced(layout, blocks, c) = Some(Pair(after, tr))
+): (trace_mem_count(tr) <= instr.mem_ops()) ∧ (trace_branch_count(tr) = 0) {
+    match instr {
+        Compute(node) => match node.pure() && node.defined(c.locals.words) {
+            False => absurd(h),
+            True => {
+                let hp = opt_some_inj(
+                    Pair(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io), [ExecOp(0, 0, OpAlu)]),
+                    Pair(after, tr),
+                    h
+                );
+                let htr: ([ExecOp(0, 0, OpAlu)] = tr) = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+                rewrite sym(htr);
+                ⟨omega, refl⟩
+            },
+        },
+        Load(bytes, _, output, place) => {
+            let e1 = opt_and_then_some(c.locals.refs(place),
+                λ loc => c.memory.load(loc, bytes).and_then(λ x =>
+                    Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [MemRead(loc_addr(layout, loc), bytes)]))),
+                Pair(after, tr), h);
+            let e2 = opt_and_then_some(c.memory.load(e1.witness, bytes),
+                λ x => Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [MemRead(loc_addr(layout, e1.witness), bytes)])),
+                Pair(after, tr), e1.proof.right);
+            let hp = opt_some_inj(
+                Pair(Config(c.locals.set_word(output, word_value(e2.witness)), c.memory, c.io), [MemRead(loc_addr(layout, e1.witness), bytes)]),
+                Pair(after, tr),
+                e2.proof.right
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        Store(bytes, view, place, value) => {
+            let e1 = opt_and_then_some(c.locals.refs(place),
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                    .and_then(λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)]))),
+                Pair(after, tr), h);
+            let e2 = opt_and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+                λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, e1.witness), bytes)])),
+                Pair(after, tr), e1.proof.right);
+            let hp = opt_some_inj(
+                Pair(Config(c.locals, e2.witness, c.io), [MemWrite(loc_addr(layout, e1.witness), bytes)]),
+                Pair(after, tr),
+                e2.proof.right
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        LoadRef(output, place) => {
+            let e1 = opt_and_then_some(c.locals.refs(place),
+                λ loc => c.memory.load_ref(loc).and_then(λ target =>
+                    Some(Pair(Config(c.locals.set_ref(output, target), c.memory, c.io), [MemRead(loc_addr(layout, loc), 8)]))),
+                Pair(after, tr), h);
+            let e2 = opt_and_then_some(c.memory.load_ref(e1.witness),
+                λ target => Some(Pair(Config(c.locals.set_ref(output, target), c.memory, c.io), [MemRead(loc_addr(layout, e1.witness), 8)])),
+                Pair(after, tr), e1.proof.right);
+            let hp = opt_some_inj(
+                Pair(Config(c.locals.set_ref(output, e2.witness), c.memory, c.io), [MemRead(loc_addr(layout, e1.witness), 8)]),
+                Pair(after, tr),
+                e2.proof.right
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        StoreRef(place, value) => {
+            let e1 = opt_and_then_some(c.locals.refs(place),
+                λ loc => c.locals.refs(value).and_then(λ target =>
+                    c.memory.put(blocks.written, loc, Piece::reference(target)).and_then(λ m =>
+                        Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), 8)])))),
+                Pair(after, tr), h);
+            let e2 = opt_and_then_some(c.locals.refs(value),
+                λ target => c.memory.put(blocks.written, e1.witness, Piece::reference(target)).and_then(λ m =>
+                    Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, e1.witness), 8)]))),
+                Pair(after, tr), e1.proof.right);
+            let e3 = opt_and_then_some(c.memory.put(blocks.written, e1.witness, Piece::reference(e2.witness)),
+                λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, e1.witness), 8)])),
+                Pair(after, tr), e2.proof.right);
+            let hp = opt_some_inj(
+                Pair(Config(c.locals, e3.witness, c.io), [MemWrite(loc_addr(layout, e1.witness), 8)]),
+                Pair(after, tr),
+                e3.proof.right
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        Offset(output, place, amount) => {
+            let e1 = opt_and_then_some(c.locals.refs(place),
+                λ loc => Some(Pair(
+                    Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io),
+                    [ExecOp(0, 0, OpLea)]
+                )),
+                Pair(after, tr), h);
+            let hp = opt_some_inj(
+                Pair(
+                    Config(c.locals.set_ref(output, Loc(e1.witness.block, e1.witness.offset + c.locals.word(amount).toNat())), c.memory, c.io),
+                    [ExecOp(0, 0, OpLea)]
+                ),
+                Pair(after, tr),
+                e1.proof.right
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        Copy(target, source, length) => {
+            let e1 = opt_and_then_some(c.locals.refs(target),
+                λ to => c.locals.refs(source).and_then(λ from =>
+                    c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()).and_then(λ m =>
+                        Some(Pair(
+                            Config(c.locals, m, c.io),
+                            [MemRead(loc_addr(layout, from), c.locals.word(length).toNat()),
+                             MemWrite(loc_addr(layout, to), c.locals.word(length).toNat())]
+                        )))),
+                Pair(after, tr), h);
+            let e2 = opt_and_then_some(c.locals.refs(source),
+                λ from => c.memory.copy(blocks.written, e1.witness, from, c.locals.word(length).toNat()).and_then(λ m =>
+                    Some(Pair(
+                        Config(c.locals, m, c.io),
+                        [MemRead(loc_addr(layout, from), c.locals.word(length).toNat()),
+                         MemWrite(loc_addr(layout, e1.witness), c.locals.word(length).toNat())]
+                    ))),
+                Pair(after, tr), e1.proof.right);
+            let e3 = opt_and_then_some(c.memory.copy(blocks.written, e1.witness, e2.witness, c.locals.word(length).toNat()),
+                λ m => Some(Pair(
+                    Config(c.locals, m, c.io),
+                    [MemRead(loc_addr(layout, e2.witness), c.locals.word(length).toNat()),
+                     MemWrite(loc_addr(layout, e1.witness), c.locals.word(length).toNat())]
+                )),
+                Pair(after, tr), e2.proof.right);
+            let hp = opt_some_inj(
+                Pair(
+                    Config(c.locals, e3.witness, c.io),
+                    [MemRead(loc_addr(layout, e2.witness), c.locals.word(length).toNat()),
+                     MemWrite(loc_addr(layout, e1.witness), c.locals.word(length).toNat())]
+                ),
+                Pair(after, tr),
+                e3.proof.right
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        Alloc(output, length, fill) => {
+            let hp = opt_some_inj(
+                Pair(
+                    Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io),
+                    [ExecOp(0, 0, OpAlu)]
+                ),
+                Pair(after, tr),
+                h
+            );
+            let htr = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+    }
+}
+
+theorem run_instrs_traced_counts(
+    layout: BlockLayout(),
+    blocks: Blocks,
+    instrs: List<Instr>,
+    c, after: Config,
+    tr: List<TraceEvent>,
+    h: run_instrs_traced(layout, blocks, instrs, c) = Some(Pair(after, tr))
+): (trace_mem_count(tr) <= instrs_mem_ops(instrs)) ∧ (trace_branch_count(tr) = 0) {
+    match instrs {
+        Nil => {
+            let hp = opt_some_inj(Pair(c, Nil<TraceEvent>), Pair(after, tr), h);
+            let htr: (Nil<TraceEvent> = tr) = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, refl⟩
+        },
+        Cons(instr, rest) => {
+            let e1 = opt_and_then_some(
+                instr.step_traced(layout, blocks, c),
+                λ p1 => run_instrs_traced(layout, blocks, rest, p1.fst).and_then(λ p2 =>
+                    Some(Pair(p2.fst, p1.snd.append(p2.snd)))),
+                Pair(after, tr),
+                h
+            );
+            let p1 = e1.witness;
+            let e2 = opt_and_then_some(
+                run_instrs_traced(layout, blocks, rest, p1.fst),
+                λ p2 => Some(Pair(p2.fst, p1.snd.append(p2.snd))),
+                Pair(after, tr),
+                e1.proof.right
+            );
+            let p2 = e2.witness;
+            let hp = opt_some_inj(Pair(p2.fst, p1.snd.append(p2.snd)), Pair(after, tr), e2.proof.right);
+            let htr: (p1.snd.append(p2.snd) = tr) = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            let h_step = instr_step_traced_counts(instr, layout, blocks, c, p1.fst, p1.snd, e1.proof.left);
+            let h_rest = run_instrs_traced_counts(layout, blocks, rest, p1.fst, p2.fst, p2.snd, e2.proof.left);
+            let h_mem_app = trace_mem_count_append(p1.snd, p2.snd);
+            let h_br_app = trace_branch_count_append(p1.snd, p2.snd);
+            let h_mem_tr: (trace_mem_count(tr) = trace_mem_count(p1.snd) + trace_mem_count(p2.snd)) =
+                trans(cong_fn<List<TraceEvent>, Nat>(λ xs => trace_mem_count(xs), sym(htr)), h_mem_app);
+            let h_br_tr: (trace_branch_count(tr) = trace_branch_count(p1.snd) + trace_branch_count(p2.snd)) =
+                trans(cong_fn<List<TraceEvent>, Nat>(λ xs => trace_branch_count(xs), sym(htr)), h_br_app);
+            ⟨omega(h_mem_tr, h_step.left, h_rest.left), omega(h_br_tr, h_step.right, h_rest.right)⟩
+        },
+    }
+}
+
+theorem ran_prepend_done<A>(
+    prefix: List<TraceEvent>,
+    r: Ran<Pair<A, List<TraceEvent>>>,
+    a: A,
+    tr: List<TraceEvent>,
+    h: ran_prepend(prefix, r) = Done(Pair(a, tr))
+): Exists<List<TraceEvent>>(λ tr0 => (r = Done(Pair(a, tr0))) ∧ (prefix.append(tr0) = tr)) {
+    match r {
+        Done(p) => {
+            let hp = Ran::done_inj<Pair<A, List<TraceEvent>>>(Pair(p.fst, prefix.append(p.snd)), Pair(a, tr), h);
+            let ha: (p.fst = a) = cong_fn<Pair<A, List<TraceEvent>>, A>(λ q => q.fst, hp);
+            let htr: (prefix.append(p.snd) = tr) = cong_fn<Pair<A, List<TraceEvent>>, List<TraceEvent>>(λ q => q.snd, hp);
+            let hr: (Done(p) = Done(Pair(a, p.snd))) =
+                cong_fn<A, Ran<Pair<A, List<TraceEvent>>>>(λ x => Done(Pair(x, p.snd)), ha);
+            Exists(p.snd, ⟨hr, htr⟩)
+        },
+        Exited(_, _) => absurd(h),
+        Going(_) => absurd(h),
+        Stuck(_) => absurd(h),
+    }
+}
+
+theorem ran_then_traced_done<A, B>(
+    r: Ran<Pair<A, List<TraceEvent>>>,
+    k: A → Ran<Pair<B, List<TraceEvent>>>,
+    b: B,
+    tr: List<TraceEvent>,
+    h: ran_then_traced(r, k) = Done(Pair(b, tr))
+): Exists<Pair<A, Pair<List<TraceEvent>, List<TraceEvent>>>>(λ w =>
+    (r = Done(Pair(w.fst, w.snd.fst))) ∧ ((k(w.fst) = Done(Pair(b, w.snd.snd))) ∧ (w.snd.fst.append(w.snd.snd) = tr)))
+{
+    match r {
+        Done(p) => {
+            let ep = ran_prepend_done(p.snd, k(p.fst), b, tr, h);
+            Exists(Pair(p.fst, Pair(p.snd, ep.witness)), ⟨refl, ⟨ep.proof.left, ep.proof.right⟩⟩)
+        },
+        Exited(_, _) => absurd(h),
+        Going(_) => absurd(h),
+        Stuck(_) => absurd(h),
+    }
+}
+
+theorem bool_and_left(a, b: Bool, h: (a && b) = True): a = True {
+    match a {
+        True => refl,
+        False => absurd(h),
+    }
+}
+
+theorem bool_and_right(a, b: Bool, h: (a && b) = True): b = True {
+    match a {
+        True => h,
+        False => absurd(h),
+    }
+}
+
+// Flagship static-to-dynamic IR bound theorem: any straight-line / branching
+// `bytes_level::Body` (no loops, calls, or syscalls) satisfies both its static
+// `max_mem_ops()` and `max_branches()` bounds on every terminating run.
+theorem body_straight_counts_le(
+    body: Body,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls_t: CallsTraced(),
+    fuel: Nat,
+    c, after: Config,
+    tr: List<TraceEvent>,
+    h_straight: body.is_straight_region() = True,
+    h_done: body.run_traced(layout, blocks, calls_t, fuel, c) = Done(Pair(after, tr))
+): (trace_mem_count(tr) <= body.max_mem_ops()) ∧ (trace_branch_count(tr) <= body.max_branches()) {
+    match body {
+        Leaf(instrs) => {
+            let h_some = Ran::of_done(run_instrs_traced(layout, blocks, instrs, c), c.io, Pair(after, tr), h_done);
+            let h_cnt = run_instrs_traced_counts(layout, blocks, instrs, c, after, tr, h_some);
+            ⟨h_cnt.left, omega(h_cnt.right)⟩
+        },
+        Seq(first, rest) => {
+            let hf = bool_and_left(first.is_straight_region(), rest.is_straight_region(), h_straight);
+            let hr = bool_and_right(first.is_straight_region(), rest.is_straight_region(), h_straight);
+            let e = ran_then_traced_done(
+                first.run_traced(layout, blocks, calls_t, fuel, c),
+                λ mid => rest.run_traced(layout, blocks, calls_t, fuel, mid),
+                after,
+                tr,
+                h_done
+            );
+            let mid = e.witness.fst;
+            let tr1 = e.witness.snd.fst;
+            let tr2 = e.witness.snd.snd;
+            let h1 = body_straight_counts_le(first, layout, blocks, calls_t, fuel, c, mid, tr1, hf, e.proof.left);
+            let h2 = body_straight_counts_le(rest, layout, blocks, calls_t, fuel, mid, after, tr2, hr, e.proof.right.left);
+            let h_app_eq = e.proof.right.right;
+            let h_mem = trans(cong_fn<List<TraceEvent>, Nat>(λ xs => trace_mem_count(xs), sym(h_app_eq)), trace_mem_count_append(tr1, tr2));
+            let h_br = trans(cong_fn<List<TraceEvent>, Nat>(λ xs => trace_branch_count(xs), sym(h_app_eq)), trace_branch_count_append(tr1, tr2));
+            ⟨omega(h_mem, h1.left, h2.left), omega(h_br, h1.right, h2.right)⟩
+        },
+        Branch(condition, yes, no) => {
+            let hy = bool_and_left(yes.is_straight_region(), no.is_straight_region(), h_straight);
+            let hn = bool_and_right(yes.is_straight_region(), no.is_straight_region(), h_straight);
+            let h_max_ml = yes.max_mem_ops().le_max_l(no.max_mem_ops());
+            let h_max_mr = yes.max_mem_ops().le_max_r(no.max_mem_ops());
+            let h_max_bl = yes.max_branches().le_max_l(no.max_branches());
+            let h_max_br = yes.max_branches().le_max_r(no.max_branches());
+            match c.locals.words(1, condition).head_bit() as λ bit =>
+                (match bit {
+                    True => ran_prepend([BranchEvent(0, True)], yes.run_traced(layout, blocks, calls_t, fuel, c)),
+                    False => ran_prepend([BranchEvent(0, False)], no.run_traced(layout, blocks, calls_t, fuel, c)),
+                }) = Done(Pair(after, tr)) →
+                (trace_mem_count(tr) <= yes.max_mem_ops().max(no.max_mem_ops())) ∧
+                (trace_branch_count(tr) <= 1 + yes.max_branches().max(no.max_branches()))
+            {
+                True => λ hd => {
+                    let e = ran_prepend_done([BranchEvent(0, True)], yes.run_traced(layout, blocks, calls_t, fuel, c), after, tr, hd);
+                    let h_sub = body_straight_counts_le(yes, layout, blocks, calls_t, fuel, c, after, e.witness, hy, e.proof.left);
+                    let h_tr = e.proof.right;
+                    let h_mem = trans(
+                        cong_fn<List<TraceEvent>, Nat>(λ xs => trace_mem_count(xs), sym(h_tr)),
+                        trans(trace_mem_count_append([BranchEvent(0, True)], e.witness), Nat::add_left_zero(trace_mem_count(e.witness)))
+                    );
+                    let h_br = trans(
+                        cong_fn<List<TraceEvent>, Nat>(λ xs => trace_branch_count(xs), sym(h_tr)),
+                        trace_branch_count_append([BranchEvent(0, True)], e.witness)
+                    );
+                    ⟨omega(h_mem, h_sub.left, h_max_ml), omega(h_br, h_sub.right, h_max_bl)⟩
+                },
+                False => λ hd => {
+                    let e = ran_prepend_done([BranchEvent(0, False)], no.run_traced(layout, blocks, calls_t, fuel, c), after, tr, hd);
+                    let h_sub = body_straight_counts_le(no, layout, blocks, calls_t, fuel, c, after, e.witness, hn, e.proof.left);
+                    let h_tr = e.proof.right;
+                    let h_mem = trans(
+                        cong_fn<List<TraceEvent>, Nat>(λ xs => trace_mem_count(xs), sym(h_tr)),
+                        trans(trace_mem_count_append([BranchEvent(0, False)], e.witness), Nat::add_left_zero(trace_mem_count(e.witness)))
+                    );
+                    let h_br = trans(
+                        cong_fn<List<TraceEvent>, Nat>(λ xs => trace_branch_count(xs), sym(h_tr)),
+                        trace_branch_count_append([BranchEvent(0, False)], e.witness)
+                    );
+                    ⟨omega(h_mem, h_sub.left, h_max_mr), omega(h_br, h_sub.right, h_max_br)⟩
+                },
+            }(h_done)
+        },
+        Call(_, _, _) => absurd(h_straight),
+        Loop(_, _, _, _) => absurd(h_straight),
+        Sys(_) => absurd(h_straight),
+        Exit(_) => absurd(h_done),
+        Again(_) => {
+            let hp = Ran::done_inj<Pair<Config, List<TraceEvent>>>(Pair(c, Nil<TraceEvent>), Pair(after, tr), h_done);
+            let htr: (Nil<TraceEvent> = tr) = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, omega⟩
+        },
+        Leave(_) => {
+            let hp = Ran::done_inj<Pair<Config, List<TraceEvent>>>(Pair(c, Nil<TraceEvent>), Pair(after, tr), h_done);
+            let htr: (Nil<TraceEvent> = tr) = cong_fn<Pair<Config, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+            rewrite sym(htr);
+            ⟨omega, omega⟩
+        },
+    }
+}
+
+// End-to-end `bytes_level::Body` -> `perf_trace` cache-line & Mattson LRU cap!
+theorem body_straight_cache_bounds(
+    body: Body,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls_t: CallsTraced(),
+    fuel: Nat,
+    c, after: Config,
+    tr: List<TraceEvent>,
+    ways: Nat,
+    h_straight: body.is_straight_region() = True,
+    h_done: body.run_traced(layout, blocks, calls_t, fuel, c) = Done(Pair(after, tr)),
+    h_single: AllSingleLine64(tr),
+    h_ways: body.max_mem_ops() <= ways
+): (distinct_count(trace_lines64(tr)) <= body.max_mem_ops()) ∧
+   (lru_fa_misses(ways, trace_lines64(tr)) <= body.max_mem_ops())
+{
+    let h_cnt = body_straight_counts_le(body, layout, blocks, calls_t, fuel, c, after, tr, h_straight, h_done);
+    trace_cache_bounds_of_mem_count(tr, body.max_mem_ops(), ways, h_single, h_cnt.left, h_ways)
+}
+
+theorem routine_straight_counts_le(
+    routine: Routine,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    calls_t: CallsTraced(),
+    fuel: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io,
+    ans: Answer,
+    tr: List<TraceEvent>,
+    h_straight: routine.body.is_straight_region() = True,
+    h_done: routine.call_traced(layout, blocks, calls_t, fuel, args, heap, io) = Done(Pair(ans, tr))
+): (trace_mem_count(tr) <= routine.body.max_mem_ops()) ∧
+   (trace_branch_count(tr) <= routine.body.max_branches())
+{
+    let e1 = Ran::then_done(
+        Ran::of(bind_values(routine.parameters, args, Locals::empty()), io),
+        λ (l: Locals) => ran_then_traced(routine.body.run_traced(layout, blocks, calls_t, fuel, Config(l, heap, io)),
+            λ (after: Config) => Ran::of(read_values(routine.results, after.locals), after.io).then(λ (words: List<Value>) =>
+                Done(Pair(Answer(words, after.memory, after.io), Nil<TraceEvent>)))),
+        Pair(ans, tr),
+        h_done
+    );
+    let e2 = ran_then_traced_done(
+        routine.body.run_traced(layout, blocks, calls_t, fuel, Config(e1.witness, heap, io)),
+        λ (after: Config) => Ran::of(read_values(routine.results, after.locals), after.io).then(λ (words: List<Value>) =>
+            Done(Pair(Answer(words, after.memory, after.io), Nil<TraceEvent>))),
+        ans,
+        tr,
+        e1.proof.right
+    );
+    let after = e2.witness.fst;
+    let tr1 = e2.witness.snd.fst;
+    let tr2 = e2.witness.snd.snd;
+    let e3 = Ran::then_done(
+        Ran::of(read_values(routine.results, after.locals), after.io),
+        λ (words: List<Value>) => Done(Pair(Answer(words, after.memory, after.io), Nil<TraceEvent>)),
+        Pair(ans, tr2),
+        e2.proof.right.left
+    );
+    let hp = Ran::done_inj<Pair<Answer, List<TraceEvent>>>(
+        Pair(Answer(e3.witness, after.memory, after.io), Nil<TraceEvent>),
+        Pair(ans, tr2),
+        e3.proof.right
+    );
+    let htr2: (Nil<TraceEvent> = tr2) = cong_fn<Pair<Answer, List<TraceEvent>>, List<TraceEvent>>(λ p => p.snd, hp);
+    let h_body = body_straight_counts_le(routine.body, layout, blocks, calls_t, fuel, Config(e1.witness, heap, io), after, tr1, h_straight, e2.proof.left);
+    let h_app = e2.proof.right.right;
+    let h_tr_eq: (tr1 = tr) = trans(sym(tr1.append_nil()), trans(cong_fn<List<TraceEvent>, List<TraceEvent>>(λ xs => tr1.append(xs), htr2), h_app));
+    let h_mem = cong_fn<List<TraceEvent>, Nat>(λ xs => trace_mem_count(xs), sym(h_tr_eq));
+    let h_br = cong_fn<List<TraceEvent>, Nat>(λ xs => trace_branch_count(xs), sym(h_tr_eq));
+    ⟨omega(h_mem, h_body.left), omega(h_br, h_body.right)⟩
+}
+
+// End-to-end whole-`Program` entry cache-line, Mattson LRU, and branch bounds!
+theorem program_entry_straight_cache_bounds(
+    p: Program,
+    routine: Routine,
+    layout: BlockLayout(),
+    blocks: Blocks,
+    rest, f: Nat,
+    args: List<Value>,
+    heap: Heap,
+    io: Io,
+    ans: Answer,
+    tr: List<TraceEvent>,
+    ways: Nat,
+    h_nth: p.routines.nth(f) = Some(routine),
+    h_straight: routine.body.is_straight_region() = True,
+    h_done: run_traced(p, layout, blocks, Succ(rest), f, args, heap, io) = Done(Pair(ans, tr)),
+    h_single: AllSingleLine64(tr),
+    h_ways: routine.body.max_mem_ops() <= ways
+): (distinct_count(trace_lines64(tr)) <= routine.body.max_mem_ops()) ∧
+   ((lru_fa_misses(ways, trace_lines64(tr)) <= routine.body.max_mem_ops()) ∧
+    (trace_branch_count(tr) <= routine.body.max_branches()))
+{
+    let h_call: (routine.call_traced(layout, blocks, program_calls_traced(p.routines, layout, blocks, rest), rest, args, heap, io) = Done(Pair(ans, tr))) =
+        trans(
+            sym(cong_fn<Option<Routine>, Ran<Pair<Answer, List<TraceEvent>>>>(
+                λ o => match o {
+                    None => Stuck(io),
+                    Some(r) => r.call_traced(layout, blocks, program_calls_traced(p.routines, layout, blocks, rest), rest, args, heap, io),
+                },
+                h_nth
+            )),
+            h_done
+        );
+    let h_cnt = routine_straight_counts_le(
+        routine, layout, blocks, program_calls_traced(p.routines, layout, blocks, rest), rest, args, heap, io, ans, tr, h_straight, h_call
+    );
+    let h_cache = trace_cache_bounds_of_mem_count(tr, routine.body.max_mem_ops(), ways, h_single, h_cnt.left, h_ways);
+    ⟨h_cache.left, ⟨h_cache.right, h_cnt.right⟩⟩
+}

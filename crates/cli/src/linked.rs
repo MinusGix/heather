@@ -1479,7 +1479,9 @@ mod tests {
             (vec![Layout::Word(8), Layout::Word(4), Layout::Word(1)], vec![WordAbi::Unsigned(8), WordAbi::Unsigned(4), WordAbi::Unsigned(1)]),
         ] {
             let read = OwnedSignature::read(&owned_stated("uf", &params, &results, false), "uf").unwrap();
-            let expected_stack = 56 + if results.len() >= 3 { 8 } else { 0 } + 40;
+            // Unguarded <= 6 word args: 0 shim stack for <= 2 results,
+            // 24 bytes (rbx + sret + ret) for >= 3 results.
+            let expected_stack = if results.len() >= 3 { 24 } else { 0 } + 40;
             assert_eq!(read, OwnedSignature {
                 params: vec![
                     ("parent".into(), OwnedParam::Seq { elem: WordAbi::Unsigned(8), write: true }),
@@ -1693,7 +1695,7 @@ mod tests {
         let text = owned_rs("# comment\nm.hthr\tuf_union\nk.hthr\tscan\n", "", &assembly).unwrap();
         assert!(text.contains("linked!(\"uf_union.s\");\nlinked!(\"scan.s\");\n"), "{text}");
         assert!(text.contains("        pub unsafe fn uf_union(parent: *mut u64, parent_len: u64, n: u64, r#type: u32) -> u64;\n"), "{text}");
-        assert!(text.contains("/// `owned fn uf_union` of `m.hthr`. STACK: 96 bytes.\npub fn uf_union(parent: &mut [u64], n: u64, r#type: u32) -> u64 {"), "{text}");
+        assert!(text.contains("/// `owned fn uf_union` of `m.hthr`. STACK: 40 bytes.\npub fn uf_union(parent: &mut [u64], n: u64, r#type: u32) -> u64 {"), "{text}");
         assert!(text.contains("unsafe { raw::uf_union(parent.as_mut_ptr(), parent.len() as u64, n, r#type) }"), "{text}");
         assert!(text.contains("`parent` is a\n    //   `&mut` borrow"), "{text}");
         assert!(text.contains("pub struct scan_answer {"), "{text}");

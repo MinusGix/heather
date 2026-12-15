@@ -10457,19 +10457,29 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                         False => flat_projection(h).bind(λ ofl => match ofl {
                           Some(mp) => reflect_mut_proj(go, e, mp),
                           None => view(recv_h).bind(λ rv => match rv {
-                            HGlobal(_, rgn, _) => is_owned_decl(rgn).bind(λ is_own => match is_own {
-                              False => unfold(h).bind(λ cu => match cu {
-                                Accepted(u) => reflect_expr(f, e, u),
-                                Refused(_) => reflect_field_read(go, e, recv_h, fname).bind(λ ofr => match ofr {
+                            HGlobal(_, rgn, _) => {
+                              let rbn = base_name(rgn);
+                              let keep_call = is_lifted_loop_name(rgn)
+                                || str_same(rbn, "run") || str_same(rbn, "steps")
+                                || str_same(rbn, "foldl") || str_same(rbn, "for_in");
+                              let skip_unfold <- match keep_call as λ _ => Tac<Bool> {
+                                True => pure(True),
+                                False => is_owned_decl(rgn),
+                              };
+                              match skip_unfold {
+                                False => unfold(h).bind(λ cu => match cu {
+                                  Accepted(u) => reflect_expr(f, e, u),
+                                  Refused(_) => reflect_field_read(go, e, recv_h, fname).bind(λ ofr => match ofr {
+                                    Some(rv1) => pure(rv1),
+                                    None => fail("`owned`: unknown field `" ++ fname ++ "`", []),
+                                  }),
+                                }),
+                                True => reflect_field_read(go, e, recv_h, fname).bind(λ ofr => match ofr {
                                   Some(rv1) => pure(rv1),
                                   None => fail("`owned`: unknown field `" ++ fname ++ "`", []),
                                 }),
-                              }),
-                              True => reflect_field_read(go, e, recv_h, fname).bind(λ ofr => match ofr {
-                                Some(rv1) => pure(rv1),
-                                None => fail("`owned`: unknown field `" ++ fname ++ "`", []),
-                              }),
-                            }),
+                              }
+                            },
                             _ => {
                               let ofr <- reflect_field_read(go, e, recv_h, fname);
                               match ofr {

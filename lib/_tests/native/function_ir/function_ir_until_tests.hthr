@@ -61,7 +61,7 @@ fn countdown_program() → Prog {
         .put(Block([]))
         .label(2)
         .put(Block([MovRI32(Rax, BitVec::ofNat(1)), SubRR(Rdi, Rax)]))
-        .put(Block([CmpRI8(Rdi, BitVec::ofNat(0))])).put(Jcc(NE, 3))
+        .put(Block([TestRR(Rdi, Rdi)])).put(Jcc(NE, 3))
         .put(Block([])).put(Jmp(4))
         .label(3).put(Block([])).put(Jmp(2))
         .label(4)

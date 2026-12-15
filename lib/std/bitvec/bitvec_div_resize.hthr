@@ -44,7 +44,7 @@ theorem BitVec::zero_of_toNat(n: Nat, y: BitVec(n), zero: y.toNat() = 0): y = Bi
 }
 
 theorem BitVec::resize_zero_of_toNat(n, m: Nat, y: BitVec(n), zero: y.toNat() = 0): y.resize(m) = BitVec::zero() {
-    trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := m), zero), BitVec::ofNat_zero(m))
+    trans(BitVec::resize_eq_ofNat_toNat(n, m, y), trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := m), zero), BitVec::ofNat_zero(m)))
 }
 
 // By a divisor that is not zero: the widened pair's values are the narrow
@@ -78,8 +78,9 @@ theorem BitVec::div_values(n, m: Nat, fits: n <= m, x, y: BitVec(n), positive: 0
 // The quotient of the widened words read back is the narrow quotient.
 theorem BitVec::resize_udiv(n, m: Nat, fits: n <= m, x, y: BitVec(n)): (x.resize(m).udiv(y.resize(m))).resize(n) = x.udiv(y) {
     match Nat::lt_or_ge(0, y.toNat()) {
-        Inl(positive) => trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := n), BitVec::div_values(n, m, fits, x, y, positive).quotient),
-            BitVec::ofNat_toNat(n, x.udiv(y))),
+        Inl(positive) => trans(BitVec::resize_eq_ofNat_toNat(m, n, x.resize(m).udiv(y.resize(m))),
+            trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := n), BitVec::div_values(n, m, fits, x, y, positive).quotient),
+                BitVec::ofNat_toNat(n, x.udiv(y)))),
         Inr(le_zero) => {
             let zero: (y.toNat() = 0) = { omega(le_zero) };
             let wide: (x.resize(m).udiv(y.resize(m)) = BitVec::all_ones()) =
@@ -94,8 +95,9 @@ theorem BitVec::resize_udiv(n, m: Nat, fits: n <= m, x, y: BitVec(n)): (x.resize
 // The remainder of the widened words read back is the narrow remainder.
 theorem BitVec::resize_urem(n, m: Nat, fits: n <= m, x, y: BitVec(n)): (x.resize(m).urem(y.resize(m))).resize(n) = x.urem(y) {
     match Nat::lt_or_ge(0, y.toNat()) {
-        Inl(positive) => trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := n), BitVec::div_values(n, m, fits, x, y, positive).remainder),
-            BitVec::ofNat_toNat(n, x.urem(y))),
+        Inl(positive) => trans(BitVec::resize_eq_ofNat_toNat(m, n, x.resize(m).urem(y.resize(m))),
+            trans(cong_fn(λ (v: Nat) => BitVec::ofNat(v, n := n), BitVec::div_values(n, m, fits, x, y, positive).remainder),
+                BitVec::ofNat_toNat(n, x.urem(y)))),
         Inr(le_zero) => {
             let zero: (y.toNat() = 0) = { omega(le_zero) };
             let wide: (x.resize(m).urem(y.resize(m)) = x.resize(m)) =

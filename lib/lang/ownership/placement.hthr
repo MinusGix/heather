@@ -738,9 +738,15 @@ fn SysOp::code(self op: SysOp, tys: Nat → Type, strs: Strs(tys), e: PEnv, next
 }
 
 // A literal's word at its width, read as a natural: the literal modulo
-// 2^bits, computed through the word rather than by `%`, which the kernel
-// runs in time linear in the literal (SHA-256's constants are 32-bit).
-fn lit_word(bits, n: Nat) → Nat { (BitVec::ofNat(n, n := bits)).toNat() }
+// 2^bits, short-circuiting small 64-bit literals directly to avoid nested
+// `BitVec::ofNat(toNat(ofNat(n)))` thunks during K0 replay, and otherwise
+// computed through the word rather than by `%` (SHA-256's constants are 32-bit).
+fn lit_word(bits, n: Nat) → Nat {
+    match bits.same(64) && n.leb(32767) {
+        True => n,
+        False => (BitVec::ofNat(n, n := bits)).toNat(),
+    }
+}
 
 // ---------------------------------------------------------------------------
 // A loop inlined at its call

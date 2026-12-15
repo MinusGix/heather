@@ -2500,6 +2500,7 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
                             let op = *["CountTrailing", "CountLeading", "CountOnes"].get(take()? as usize).ok_or_else(bad)?;
                             format!("BitCount({op}, {}, {})", gpr(take()?)?, gpr(take()?)?)
                         }
+                        28 => format!("Cmov({}, {}, {})", CONDITIONS.get(take()? as usize).ok_or_else(bad)?, gpr(take()?)?, gpr(take()?)?),
                         _ => return Err(bad()),
                     };
                     instructions.push(instruction);

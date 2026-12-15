@@ -1,0 +1,895 @@
+// Verified branchless `CMOVcc` lowering for single-instruction value-select
+// branches (`if cond { a } else { b }` where each arm is a 64-bit `Move` or
+// `Const` writing the same output ID).
+//
+// Lowers `Branch(cond, Leaf([Move/Const]), Leaf([Move/Const]))` directly from
+// `File::branch_test(cond)` into 2–4 straight-line x86-64 instructions ending
+// in `CMOVcc` (zero branches, zero labels, zero axioms):
+//   - Move / Move (coalesced):   `cmp/test; cmovcc dst, other`            (2 insns)
+//   - Move / Move (general):     `cmp/test; mov dst, rn; cmovcc dst, ry`  (3 insns)
+//   - Move / Const:              `cmp/test; mov dst, imm; cmovcc dst, r`  (3 insns)
+//   - Const / Const (scratch):   `cmp/test; mov dst, v2; mov tmp, v1; cmovcc dst, tmp` (4 insns)
+import bytes_memory;
+import bytes_level;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_block;
+import x86_64_kept;
+import x86_64_layout;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_lower;
+import bytes_level_prefetch;
+
+// ---------------------------------------------------------------------------
+// Select-arm recognition
+
+inductive SelectArm {
+    ArmMove(out: Nat, src: Nat),
+    ArmConst(out: Nat, val: Nat),
+}
+
+fn SelectArm::out(self a: SelectArm) → Nat {
+    match a { ArmMove(out, _) => out, ArmConst(out, _) => out }
+}
+
+fn SelectArm::word(self a: SelectArm, values: Valuation()) → BitVec(64) {
+    match a {
+        ArmMove(_, src) => values(64, src),
+        ArmConst(_, val) => BitVec::ofNat(val),
+    }
+}
+
+fn select_arm(body: Body) → Option<SelectArm> {
+    match body {
+        Leaf(instrs) => match instrs {
+            Cons(instr, tail) => match tail {
+                Nil => match instr {
+                    Compute(node) => match node {
+                        Move(w, out, src) => w.same(64).then(Some(ArmMove(out, src))),
+                        Const(w, out, val) => w.same(64).then(Some(ArmConst(out, val))),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                Cons(_, _) => None,
+            },
+            Nil => None,
+        },
+        _ => None,
+    }
+}
+
+theorem select_arm_holds(body: Body, arm: SelectArm, found: select_arm(body) = Some(arm),
+    spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now,
+    h: body.Holds(spans, blocks, values, answers, spare, before, after)):
+    (after = before) ∧ (values(64, arm.out()) = arm.word(values)) {
+    (match body as λ bd => (select_arm(bd) = Some(arm)) → bd.Holds(spans, blocks, values, answers, spare, before, after) →
+        (after = before) ∧ (values(64, arm.out()) = arm.word(values)) {
+        Leaf(instrs) => match instrs as λ is => (select_arm(Leaf(is)) = Some(arm)) →
+            (InstrsHold(spans, blocks, values, is, before.heap, after.heap) ∧ (after.io = before.io)) →
+            (after = before) ∧ (values(64, arm.out()) = arm.word(values)) {
+            Cons(instr, tail) => match tail as λ tl => (select_arm(Leaf(Cons(instr, tl))) = Some(arm)) →
+                (InstrsHold(spans, blocks, values, Cons(instr, tl), before.heap, after.heap) ∧ (after.io = before.io)) →
+                (after = before) ∧ (values(64, arm.out()) = arm.word(values)) {
+                Nil => match instr as λ ins => (select_arm(Leaf([ins])) = Some(arm)) →
+                    (InstrsHold(spans, blocks, values, [ins], before.heap, after.heap) ∧ (after.io = before.io)) →
+                    (after = before) ∧ (values(64, arm.out()) = arm.word(values)) {
+                    Compute(node) => match node as λ nd => (select_arm(Leaf([Compute(nd)])) = Some(arm)) →
+                        (InstrsHold(spans, blocks, values, [Compute(nd)], before.heap, after.heap) ∧ (after.io = before.io)) →
+                        (after = before) ∧ (values(64, arm.out()) = arm.word(values)) {
+                        Move(w, out, src) => λ fnd hh => match hw: w.same(64) {
+                            False => absurd(j(hw, λ b _ => b.then(Some(ArmMove(out, src))) = Some(arm), fnd)),
+                            True => {
+                                let ew: (w = 64) = w.same_sound(64, hw);
+                                let ea: (ArmMove(out, src) = arm) = Option::some_inj(ArmMove(out, src), arm,
+                                    j(hw, λ b _ => b.then(Some(ArmMove(out, src))) = Some(arm), fnd));
+                                let mv = hh.left.proof.left;
+                                let nil_eq = hh.left.proof.right;
+                                let heap_eq: (after.heap = before.heap) = trans(nil_eq, mv.right);
+                                let now_eq: (after = before) =
+                                    match before as λ b0 => (after.heap = b0.heap) → (after.io = b0.io) → after = b0 {
+                                        Now(bh, bio) => match after as λ a0 => (a0.heap = bh) → (a0.io = bio) → a0 = Now(bh, bio) {
+                                            Now(ah, aio) => λ eh eio =>
+                                                j(sym(eh), λ hx _ => Now(hx, aio) = Now(bh, bio), cong_fn(λ (ix: Io) => Now(bh, ix), eio)),
+                                        },
+                                    }(heap_eq, hh.right);
+                                let val_eq: (values(64, out) = values(64, src)) =
+                                    j(ew, λ ww _ => values(ww, out) = values(ww, src), mv.left);
+                                j(ea, λ a _ => (after = before) ∧ (values(64, a.out()) = a.word(values)), ⟨now_eq, val_eq⟩)
+                            },
+                        },
+                        Const(w, out, val) => λ fnd hh => match hw: w.same(64) {
+                            False => absurd(j(hw, λ b _ => b.then(Some(ArmConst(out, val))) = Some(arm), fnd)),
+                            True => {
+                                let ew: (w = 64) = w.same_sound(64, hw);
+                                let ea: (ArmConst(out, val) = arm) = Option::some_inj(ArmConst(out, val), arm,
+                                    j(hw, λ b _ => b.then(Some(ArmConst(out, val))) = Some(arm), fnd));
+                                let cn = hh.left.proof.left;
+                                let nil_eq = hh.left.proof.right;
+                                let heap_eq: (after.heap = before.heap) = trans(nil_eq, cn.right);
+                                let now_eq: (after = before) =
+                                    match before as λ b0 => (after.heap = b0.heap) → (after.io = b0.io) → after = b0 {
+                                        Now(bh, bio) => match after as λ a0 => (a0.heap = bh) → (a0.io = bio) → a0 = Now(bh, bio) {
+                                            Now(ah, aio) => λ eh eio =>
+                                                j(sym(eh), λ hx _ => Now(hx, aio) = Now(bh, bio), cong_fn(λ (ix: Io) => Now(bh, ix), eio)),
+                                        },
+                                    }(heap_eq, hh.right);
+                                let val_eq: (values(64, out) = BitVec::ofNat(val)) =
+                                    j(ew, λ ww _ => values(ww, out) = BitVec::ofNat(val), cn.left);
+                                j(ea, λ a _ => (after = before) ∧ (values(64, a.out()) = a.word(values)), ⟨now_eq, val_eq⟩)
+                            },
+                        },
+                        _ => λ fnd _ => absurd(fnd),
+                    },
+                    _ => λ fnd _ => absurd(fnd),
+                },
+                Cons(_, _) => λ fnd _ => absurd(fnd),
+            },
+            Nil => λ fnd _ => absurd(fnd),
+        },
+        _ => λ fnd _ => absurd(fnd),
+    })(found, h)
+}
+
+theorem select_arm_not_stops(body: Body, arm: SelectArm, found: select_arm(body) = Some(arm),
+    spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(),
+    x: Stop, spare, fuel: Nat, before: Now,
+    stopped: body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before)): False {
+    match body {
+        Leaf(_) => stopped,
+        _ => absurd(found),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Low-level flag & instruction lemmas for CMOV blocks
+
+theorem test_cc_reads(test: Test, neg: Bool):
+    cc_reads(match neg { False => test.cc(), True => test.cc().negate() },
+        test.instruction().defines(DefinedFlags::none())) = True {
+    match test {
+        Nonzero(_) => match neg { False => refl, True => refl },
+        IsZero(_) => match neg { False => refl, True => refl },
+        Compare(cc, _, right) => match right {
+            RightRegister(_) => match neg { False => match cc { _ => refl }, True => match cc { _ => refl } },
+            RightImm8(_) => match neg { False => match cc { _ => refl }, True => match cc { _ => refl } },
+            RightImm32(_) => match neg { False => match cc { _ => refl }, True => match cc { _ => refl } },
+        },
+    }
+}
+
+theorem test_instruction_admitted(test: Test):
+    test.instruction().admitted(DefinedFlags::none()) = True {
+    match test {
+        Nonzero(_) => refl,
+        IsZero(_) => refl,
+        Compare(_, _, right) => match right { RightRegister(_) => refl, RightImm8(_) => refl, RightImm32(_) => refl },
+    }
+}
+
+theorem mov_constant_defines(dst: Gpr, w: BitVec(64), d: DefinedFlags):
+    mov_constant(dst, w).defines(d) = d {
+    match w.resize(32).zero_extend(32).eq_bit(w) as λ b =>
+        (match b { True => MovRI32(dst, w.resize(32)), False => MovRI(dst, w) }).defines(d) = d {
+        True => refl, False => refl,
+    }
+}
+
+theorem mov_constant_admitted(dst: Gpr, w: BitVec(64), d: DefinedFlags):
+    mov_constant(dst, w).admitted(d) = True {
+    match w.resize(32).zero_extend(32).eq_bit(w) as λ b =>
+        (match b { True => MovRI32(dst, w.resize(32)), False => MovRI(dst, w) }).admitted(d) = True {
+        True => refl, False => refl,
+    }
+}
+
+theorem mov_constant_flags<M>(dst: Gpr, w: BitVec(64), s: MachineState<M>):
+    execute_normal(decoded_canonical(mov_constant(dst, w)), s).flags = s.flags {
+    match w.resize(32).zero_extend(32).eq_bit(w) as λ b =>
+        execute_normal(decoded_canonical(match b { True => MovRI32(dst, w.resize(32)), False => MovRI(dst, w) }), s).flags = s.flags {
+        True => refl, False => refl,
+    }
+}
+
+theorem mov_constant_gprs_step<M>(dst: Gpr, w: BitVec(64), s: MachineState<M>):
+    execute_normal(decoded_canonical(mov_constant(dst, w)), s).gprs = write_gpr(dst, w, s.gprs) {
+    mov_constant_gprs<M>(dst, w, s)
+}
+
+fn cmov_cc(test: Test, neg: Bool) → ConditionCode {
+    match neg { False => test.cc(), True => test.cc().negate() }
+}
+
+theorem block_reads_cmov_2(test: Test, neg: Bool, dst, src: Gpr):
+    block_reads([test.instruction(), Cmov(cmov_cc(test, neg), dst, src)], DefinedFlags::none()) = True {
+    let a = test_instruction_admitted(test);
+    let c = test_cc_reads(test, neg);
+    j(sym(a), λ b _ => (b && ((cc_reads(cmov_cc(test, neg), test.instruction().defines(DefinedFlags::none())) && True) && True)) = True,
+        j(sym(c), λ b _ => (True && ((b && True) && True)) = True, refl))
+}
+
+theorem block_reads_cmov_3_mov(test: Test, neg: Bool, dst, init_src, src: Gpr):
+    block_reads([test.instruction(), MovRR(dst, init_src), Cmov(cmov_cc(test, neg), dst, src)], DefinedFlags::none()) = True {
+    let a = test_instruction_admitted(test);
+    let c = test_cc_reads(test, neg);
+    j(sym(a), λ b _ => (b && (True && ((cc_reads(cmov_cc(test, neg), test.instruction().defines(DefinedFlags::none())) && True) && True))) = True,
+        j(sym(c), λ b _ => (True && (True && ((b && True) && True))) = True, refl))
+}
+
+theorem block_reads_cmov_3_imm(test: Test, neg: Bool, r: Gpr, w: BitVec(64), dst, src: Gpr):
+    block_reads([test.instruction(), mov_constant(r, w), Cmov(cmov_cc(test, neg), dst, src)], DefinedFlags::none()) = True {
+    let a = test_instruction_admitted(test);
+    let d1 = test.instruction().defines(DefinedFlags::none());
+    let am = mov_constant_admitted(r, w, d1);
+    let dm = mov_constant_defines(r, w, d1);
+    let c = test_cc_reads(test, neg);
+    j(sym(a), λ b _ => (b && (mov_constant(r, w).admitted(d1) && ((cc_reads(cmov_cc(test, neg), mov_constant(r, w).defines(d1)) && True) && True))) = True,
+        j(sym(am), λ b _ => (True && (b && ((cc_reads(cmov_cc(test, neg), mov_constant(r, w).defines(d1)) && True) && True))) = True,
+            j(sym(dm), λ df _ => (True && (True && ((cc_reads(cmov_cc(test, neg), df) && True) && True))) = True,
+                j(sym(c), λ b _ => (True && (True && ((b && True) && True))) = True, refl))))
+}
+
+theorem block_reads_cmov_4_imm(test: Test, neg: Bool, dst, tmp: Gpr, w2, w1: BitVec(64)):
+    block_reads([test.instruction(), mov_constant(dst, w2), mov_constant(tmp, w1), Cmov(cmov_cc(test, neg), dst, tmp)], DefinedFlags::none()) = True {
+    let a = test_instruction_admitted(test);
+    let d1 = test.instruction().defines(DefinedFlags::none());
+    let am1 = mov_constant_admitted(dst, w2, d1);
+    let dm1 = mov_constant_defines(dst, w2, d1);
+    let am2 = mov_constant_admitted(tmp, w1, d1);
+    let dm2 = mov_constant_defines(tmp, w1, d1);
+    let c = test_cc_reads(test, neg);
+    j(sym(a), λ b _ => (b && (mov_constant(dst, w2).admitted(d1) && (mov_constant(tmp, w1).admitted(mov_constant(dst, w2).defines(d1)) &&
+            ((cc_reads(cmov_cc(test, neg), mov_constant(tmp, w1).defines(mov_constant(dst, w2).defines(d1))) && True) && True)))) = True,
+        j(sym(am1), λ b _ => (True && (b && (mov_constant(tmp, w1).admitted(mov_constant(dst, w2).defines(d1)) &&
+                ((cc_reads(cmov_cc(test, neg), mov_constant(tmp, w1).defines(mov_constant(dst, w2).defines(d1))) && True) && True)))) = True,
+            j(sym(dm1), λ df _ => (True && (True && (mov_constant(tmp, w1).admitted(df) &&
+                    ((cc_reads(cmov_cc(test, neg), mov_constant(tmp, w1).defines(df)) && True) && True)))) = True,
+                j(sym(am2), λ b _ => (True && (True && (b && ((cc_reads(cmov_cc(test, neg), mov_constant(tmp, w1).defines(d1)) && True) && True)))) = True,
+                    j(sym(dm2), λ df _ => (True && (True && (True && ((cc_reads(cmov_cc(test, neg), df) && True) && True)))) = True,
+                        j(sym(c), λ b _ => (True && (True && (True && ((b && True) && True)))) = True, refl))))))
+}
+
+theorem cmov_flag_true<M>(file: File, condition: Nat, tested: Tested(file, condition), values: Valuation(), s: MachineState<M>,
+    rep: file.Represents(values, s.gprs)):
+    condition_holds(tested.test.cc().negate(), execute_normal(decoded_canonical(tested.test.instruction()), s).flags) =
+        values(1, condition).head_bit() {
+    let st = tested.test.steps(s);
+    let eq1: (condition_holds(tested.test.cc(), execute_normal(decoded_canonical(tested.test.instruction()), s).flags) =
+        !values(1, condition).head_bit()) = trans(st.right, tested.selects(values, s.gprs, rep));
+    trans(tested.test.cc().negate_holds(execute_normal(decoded_canonical(tested.test.instruction()), s).flags),
+        trans(cong_fn<Bool, Bool>(λ x => !x, eq1), Bool::not_not(values(1, condition).head_bit())))
+}
+
+theorem cmov_flag_false<M>(file: File, condition: Nat, tested: Tested(file, condition), values: Valuation(), s: MachineState<M>,
+    rep: file.Represents(values, s.gprs)):
+    condition_holds(tested.test.cc(), execute_normal(decoded_canonical(tested.test.instruction()), s).flags) =
+        !values(1, condition).head_bit() {
+    trans(tested.test.steps(s).right, tested.selects(values, s.gprs, rep))
+}
+
+theorem cmov_pick_true(b: Bool, y, n: BitVec(64)):
+    cmov_value(b, y, n) = match b { True => y, False => n } {
+    match b { True => refl, False => refl }
+}
+
+theorem cmov_pick_false(b: Bool, y, n: BitVec(64)):
+    cmov_value(!b, n, y) = match b { True => y, False => n } {
+    match b { True => refl, False => refl }
+}
+
+theorem test_gprs_eq<M>(test: Test, s: MachineState<M>):
+    execute_normal(decoded_canonical(test.instruction()), s).gprs = s.gprs {
+    test.steps(s).left
+}
+
+// ---------------------------------------------------------------------------
+// Checked CMOV branch record & builders
+
+record CmovBranch(saves: Nat, file: File, condition: Nat, yes, no: Body) {
+    out: Nat,
+    yes_arm: SelectArm,
+    no_arm: SelectArm,
+    yes_is: select_arm(yes) = Some(yes_arm),
+    no_is: select_arm(no) = Some(no_arm),
+    yes_out: yes_arm.out() = out,
+    no_out: no_arm.out() = out,
+    code: List<Instruction>,
+    out_file: File,
+    rest: List<Place>,
+    reads: block_reads(code, DefinedFlags::none()) = True,
+    step: (values: Valuation()) → (g0: Gprs) → (s: MachineState<True>) →
+        file.Represents(values, s.gprs) →
+        Kept(body_kept(saves), g0, s.gprs) →
+        (values(64, out) = match values(1, condition).head_bit() { True => yes_arm.word(values), False => no_arm.word(values) }) →
+        out_file.Represents(values, execute_block_normal(code, s).gprs) ∧
+            Kept(body_kept(saves), g0, execute_block_normal(code, s).gprs),
+}
+
+// `execute_block_normal` is polymorphic in memory type `M`, and its GPRs depend
+// only on GPRs and flags (not memory). Transport from `MachineState<Unit>` to
+// any `M`.
+theorem execute_normal_gprs_mem<M>(inst: Instruction, g: Gprs, f: Flags, rip: BitVec(64), mem: M):
+    execute_normal(decoded_canonical(inst), MachineState(g, f, rip, mem)).gprs =
+        execute_normal(decoded_canonical(inst), MachineState(g, f, rip, trivial)).gprs ∧
+    execute_normal(decoded_canonical(inst), MachineState(g, f, rip, mem)).flags =
+        execute_normal(decoded_canonical(inst), MachineState(g, f, rip, trivial)).flags {
+    ⟨refl, refl⟩
+}
+
+theorem execute_block_gprs_mem<M>(code: List<Instruction>):
+    (g: Gprs) → (f: Flags) → (rip: BitVec(64)) → (mem: M) →
+    execute_block_normal(code, MachineState(g, f, rip, mem)).gprs =
+        execute_block_normal(code, MachineState(g, f, rip, trivial)).gprs {
+    match code {
+        Nil => λ _ _ _ _ => refl,
+        Cons(inst, more) => λ g f rip mem => {
+            let s_u = execute_normal(decoded_canonical(inst), MachineState(g, f, rip, trivial));
+            execute_block_gprs_mem<M>(more, s_u.gprs, s_u.flags, s_u.rip, mem)
+        },
+    }
+}
+
+// Helper: build a 2-instruction direct CMOV (`dst` already holds one arm).
+fn mk_cmov_direct(saves: Nat, file: File, condition: Nat, yes, no: Body, rest: List<Place>,
+    out: Nat, ya, na: SelectArm, y_is: select_arm(yes) = Some(ya), n_is: select_arm(no) = Some(na),
+    y_out: ya.out() = out, n_out: na.out() = out,
+    tested: Tested(file, condition), neg: Bool, dst, src: Gpr,
+    apart: dst.apart(body_kept(saves)).IsTrue(),
+    rep_pair: (values: Valuation()) → (g: Gprs) → file.Represents(values, g) →
+        cmov_value(match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() },
+            read_gpr(src, g), read_gpr(dst, g)) =
+            match values(1, condition).head_bit() { True => ya.word(values), False => na.word(values) }) →
+    CmovBranch(saves, file, condition, yes, no) {
+    let cc = cmov_cc(tested.test, neg);
+    let code: List<Instruction> = [tested.test.instruction(), Cmov(cc, dst, src)];
+    let out_file = file.write(dst, Some(Held(out, Word)));
+    CmovBranch(out, ya, na, y_is, n_is, y_out, n_out, code, out_file, rest,
+        block_reads_cmov_2(tested.test, neg, dst, src),
+        λ values g0 s rep kept sel => {
+            let s1 = execute_normal(decoded_canonical(tested.test.instruction()), s);
+            let g1_eq: (s1.gprs = s.gprs) = test_gprs_eq(tested.test, s);
+            let f_eq: (condition_holds(cc, s1.flags) =
+                match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() }) =
+                match neg { False => cmov_flag_false(file, condition, tested, values, s, rep),
+                            True => cmov_flag_true(file, condition, tested, values, s, rep) };
+            let chosen = cmov_value(condition_holds(cc, s1.flags), read_gpr(src, s1.gprs), read_gpr(dst, s1.gprs));
+            let val_eq: (values(64, out) = chosen) =
+                trans(sel, sym(trans(
+                    cong_fn(λ (b: Bool) => cmov_value(b, read_gpr(src, s1.gprs), read_gpr(dst, s1.gprs)), f_eq),
+                    trans(cong_fn(λ (g: Gprs) => cmov_value(match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() },
+                        read_gpr(src, g), read_gpr(dst, g)), g1_eq),
+                        rep_pair(values, s.gprs, rep)))));
+            let rep1: file.Represents(values, s1.gprs) = j(sym(g1_eq), λ g _ => file.Represents(values, g), rep);
+            let kept1: Kept(body_kept(saves), g0, s1.gprs) = j(sym(g1_eq), λ g _ => Kept(body_kept(saves), g0, g), kept);
+            ⟨file.represents_write(values, s1.gprs, dst, Some(Held(out, Word)), chosen, rep1, val_eq),
+             kept_trans(body_kept(saves), g0, s1.gprs, write_gpr(dst, chosen, s1.gprs), kept1,
+                kept_write(body_kept(saves), dst, chosen, s1.gprs, apart))⟩
+        })
+}
+
+// Helper: 3-instruction `[test, MovRR(dst, init_src), Cmov(cc_true, dst, ry)]` (`dst != ry`).
+fn mk_cmov_mov_rr(saves: Nat, file: File, condition: Nat, yes, no: Body, rest: List<Place>,
+    out: Nat, ya, na: SelectArm, y_is: select_arm(yes) = Some(ya), n_is: select_arm(no) = Some(na),
+    y_out: ya.out() = out, n_out: na.out() = out,
+    tested: Tested(file, condition), dst, ry, rn: Gpr,
+    apart: dst.apart(body_kept(saves)).IsTrue(),
+    diff_y: dst.same(ry) = False,
+    ry_rep: (values: Valuation()) → (g: Gprs) → file.Represents(values, g) → ya.word(values) = read_gpr(ry, g),
+    rn_rep: (values: Valuation()) → (g: Gprs) → file.Represents(values, g) → na.word(values) = read_gpr(rn, g)) →
+    CmovBranch(saves, file, condition, yes, no) {
+    let cc = cmov_cc(tested.test, True);
+    let code: List<Instruction> = [tested.test.instruction(), MovRR(dst, rn), Cmov(cc, dst, ry)];
+    let out_file = file.write(dst, Some(Held(out, Word)));
+    CmovBranch(out, ya, na, y_is, n_is, y_out, n_out, code, out_file, rest,
+        block_reads_cmov_3_mov(tested.test, True, dst, rn, ry),
+        λ values g0 s rep kept sel => {
+            let s1 = execute_normal(decoded_canonical(tested.test.instruction()), s);
+            let g1_eq: (s1.gprs = s.gprs) = test_gprs_eq(tested.test, s);
+            let s2 = execute_normal(decoded_canonical(MovRR(dst, rn)), s1);
+            let f_eq: (condition_holds(cc, s1.flags) = values(1, condition).head_bit()) =
+                cmov_flag_true(file, condition, tested, values, s, rep);
+            let w_n = read_gpr(rn, s1.gprs);
+            let rep1: file.Represents(values, s1.gprs) = j(sym(g1_eq), λ g _ => file.Represents(values, g), rep);
+            let kept1: Kept(body_kept(saves), g0, s1.gprs) = j(sym(g1_eq), λ g _ => Kept(body_kept(saves), g0, g), kept);
+            let rep2: file.write(dst, None).Represents(values, s2.gprs) =
+                file.represents_write(values, s1.gprs, dst, None, w_n, rep1, trivial);
+            let kept2: Kept(body_kept(saves), g0, s2.gprs) =
+                kept_trans(body_kept(saves), g0, s1.gprs, s2.gprs, kept1, kept_write(body_kept(saves), dst, w_n, s1.gprs, apart));
+            let ry_s2: (read_gpr(ry, s2.gprs) = ya.word(values)) =
+                trans(read_gpr_write_other(dst, ry, w_n, s1.gprs, diff_y),
+                    trans(cong_fn(λ (g: Gprs) => read_gpr(ry, g), g1_eq), sym(ry_rep(values, s.gprs, rep))));
+            let dst_s2: (read_gpr(dst, s2.gprs) = na.word(values)) =
+                trans(read_gpr_after_write(dst, w_n, s1.gprs),
+                    trans(cong_fn(λ (g: Gprs) => read_gpr(rn, g), g1_eq), sym(rn_rep(values, s.gprs, rep))));
+            let chosen = cmov_value(condition_holds(cc, s2.flags), read_gpr(ry, s2.gprs), read_gpr(dst, s2.gprs));
+            let val_eq: (values(64, out) = chosen) =
+                trans(sel, sym(trans(
+                    cong_fn(λ (b: Bool) => cmov_value(b, read_gpr(ry, s2.gprs), read_gpr(dst, s2.gprs)), f_eq),
+                    trans(rewrite_both(λ (y: BitVec(64)) (n: BitVec(64)) => cmov_value(values(1, condition).head_bit(), y, n), ry_s2, dst_s2),
+                        cmov_pick_true(values(1, condition).head_bit(), ya.word(values), na.word(values))))));
+            ⟨file_write_from_cleared(file, values, s2.gprs, dst, Some(Held(out, Word)), chosen, rep2, val_eq),
+             kept_trans(body_kept(saves), g0, s2.gprs, write_gpr(dst, chosen, s2.gprs), kept2,
+                kept_write(body_kept(saves), dst, chosen, s2.gprs, apart))⟩
+        })
+}
+
+// Helper: 3-instruction `[test, mov_constant(dst, imm), Cmov(cc, dst, src)]` (`dst != src`).
+fn mk_cmov_dst_imm(saves: Nat, file: File, condition: Nat, yes, no: Body, rest: List<Place>,
+    out: Nat, ya, na: SelectArm, y_is: select_arm(yes) = Some(ya), n_is: select_arm(no) = Some(na),
+    y_out: ya.out() = out, n_out: na.out() = out,
+    tested: Tested(file, condition), neg: Bool, dst, src: Gpr, imm: BitVec(64),
+    apart: dst.apart(body_kept(saves)).IsTrue(),
+    diff_src: dst.same(src) = False,
+    pick_eq: (values: Valuation()) → (g: Gprs) → file.Represents(values, g) →
+        cmov_value(match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() },
+            read_gpr(src, g), imm) =
+            match values(1, condition).head_bit() { True => ya.word(values), False => na.word(values) }) →
+    CmovBranch(saves, file, condition, yes, no) {
+    let cc = cmov_cc(tested.test, neg);
+    let code: List<Instruction> = [tested.test.instruction(), mov_constant(dst, imm), Cmov(cc, dst, src)];
+    let out_file = file.write(dst, Some(Held(out, Word)));
+    CmovBranch(out, ya, na, y_is, n_is, y_out, n_out, code, out_file, rest,
+        block_reads_cmov_3_imm(tested.test, neg, dst, imm, dst, src),
+        λ values g0 s rep kept sel => {
+            let s1 = execute_normal(decoded_canonical(tested.test.instruction()), s);
+            let g1_eq: (s1.gprs = s.gprs) = test_gprs_eq(tested.test, s);
+            let s2 = execute_normal(decoded_canonical(mov_constant(dst, imm)), s1);
+            let g2_eq: (s2.gprs = write_gpr(dst, imm, s1.gprs)) = mov_constant_gprs_step(dst, imm, s1);
+            let f2_eq: (s2.flags = s1.flags) = mov_constant_flags(dst, imm, s1);
+            let f_eq: (condition_holds(cc, s2.flags) =
+                match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() }) =
+                trans(cong_fn(λ (fl: Flags) => condition_holds(cc, fl), f2_eq),
+                    match neg { False => cmov_flag_false(file, condition, tested, values, s, rep),
+                                True => cmov_flag_true(file, condition, tested, values, s, rep) });
+            let rep1: file.Represents(values, s1.gprs) = j(sym(g1_eq), λ g _ => file.Represents(values, g), rep);
+            let kept1: Kept(body_kept(saves), g0, s1.gprs) = j(sym(g1_eq), λ g _ => Kept(body_kept(saves), g0, g), kept);
+            let rep2: file.write(dst, None).Represents(values, s2.gprs) =
+                j(sym(g2_eq), λ g _ => file.write(dst, None).Represents(values, g),
+                    file.represents_write(values, s1.gprs, dst, None, imm, rep1, trivial));
+            let kept2: Kept(body_kept(saves), g0, s2.gprs) =
+                j(sym(g2_eq), λ g _ => Kept(body_kept(saves), g0, g),
+                    kept_trans(body_kept(saves), g0, s1.gprs, write_gpr(dst, imm, s1.gprs), kept1,
+                        kept_write(body_kept(saves), dst, imm, s1.gprs, apart)));
+            let src_s2: (read_gpr(src, s2.gprs) = read_gpr(src, s.gprs)) =
+                trans(cong_fn(λ (g: Gprs) => read_gpr(src, g), g2_eq),
+                    trans(read_gpr_write_other(dst, src, imm, s1.gprs, diff_src),
+                        cong_fn(λ (g: Gprs) => read_gpr(src, g), g1_eq)));
+            let dst_s2: (read_gpr(dst, s2.gprs) = imm) =
+                trans(cong_fn(λ (g: Gprs) => read_gpr(dst, g), g2_eq), read_gpr_after_write(dst, imm, s1.gprs));
+            let chosen = cmov_value(condition_holds(cc, s2.flags), read_gpr(src, s2.gprs), read_gpr(dst, s2.gprs));
+            let val_eq: (values(64, out) = chosen) =
+                trans(sel, sym(trans(
+                    cong_fn(λ (b: Bool) => cmov_value(b, read_gpr(src, s2.gprs), read_gpr(dst, s2.gprs)), f_eq),
+                    trans(rewrite_both(λ (a: BitVec(64)) (b: BitVec(64)) =>
+                            cmov_value(match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() }, a, b),
+                            src_s2, dst_s2),
+                        pick_eq(values, s.gprs, rep)))));
+            ⟨file_write_from_cleared(file, values, s2.gprs, dst, Some(Held(out, Word)), chosen, rep2, val_eq),
+             kept_trans(body_kept(saves), g0, s2.gprs, write_gpr(dst, chosen, s2.gprs), kept2,
+                kept_write(body_kept(saves), dst, chosen, s2.gprs, apart))⟩
+        })
+}
+
+// Helper: 3-instruction `[test, mov_constant(tmp, imm), Cmov(cc, dst, tmp)]` (`tmp != dst`, `dst` already holds the other arm).
+fn mk_cmov_tmp_imm(saves: Nat, file: File, condition: Nat, yes, no: Body, rest: List<Place>,
+    out: Nat, ya, na: SelectArm, y_is: select_arm(yes) = Some(ya), n_is: select_arm(no) = Some(na),
+    y_out: ya.out() = out, n_out: na.out() = out,
+    tested: Tested(file, condition), neg: Bool, dst, tmp: Gpr, imm: BitVec(64),
+    apart_d: dst.apart(body_kept(saves)).IsTrue(),
+    apart_t: tmp.apart(body_kept(saves)).IsTrue(),
+    diff_dt: tmp.same(dst) = False,
+    pick_eq: (values: Valuation()) → (g: Gprs) → file.Represents(values, g) →
+        cmov_value(match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() },
+            imm, read_gpr(dst, g)) =
+            match values(1, condition).head_bit() { True => ya.word(values), False => na.word(values) }) →
+    CmovBranch(saves, file, condition, yes, no) {
+    let cc = cmov_cc(tested.test, neg);
+    let code: List<Instruction> = [tested.test.instruction(), mov_constant(tmp, imm), Cmov(cc, dst, tmp)];
+    let out_file = file.write(tmp, None).write(dst, Some(Held(out, Word)));
+    CmovBranch(out, ya, na, y_is, n_is, y_out, n_out, code, out_file, rest,
+        block_reads_cmov_3_imm(tested.test, neg, tmp, imm, dst, tmp),
+        λ values g0 s rep kept sel => {
+            let s1 = execute_normal(decoded_canonical(tested.test.instruction()), s);
+            let g1_eq: (s1.gprs = s.gprs) = test_gprs_eq(tested.test, s);
+            let s2 = execute_normal(decoded_canonical(mov_constant(tmp, imm)), s1);
+            let g2_eq: (s2.gprs = write_gpr(tmp, imm, s1.gprs)) = mov_constant_gprs_step(tmp, imm, s1);
+            let f2_eq: (s2.flags = s1.flags) = mov_constant_flags(tmp, imm, s1);
+            let f_eq: (condition_holds(cc, s2.flags) =
+                match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() }) =
+                trans(cong_fn(λ (fl: Flags) => condition_holds(cc, fl), f2_eq),
+                    match neg { False => cmov_flag_false(file, condition, tested, values, s, rep),
+                                True => cmov_flag_true(file, condition, tested, values, s, rep) });
+            let rep1: file.Represents(values, s1.gprs) = j(sym(g1_eq), λ g _ => file.Represents(values, g), rep);
+            let kept1: Kept(body_kept(saves), g0, s1.gprs) = j(sym(g1_eq), λ g _ => Kept(body_kept(saves), g0, g), kept);
+            let rep2: file.write(tmp, None).Represents(values, s2.gprs) =
+                j(sym(g2_eq), λ g _ => file.write(tmp, None).Represents(values, g),
+                    file.represents_write(values, s1.gprs, tmp, None, imm, rep1, trivial));
+            let kept2: Kept(body_kept(saves), g0, s2.gprs) =
+                j(sym(g2_eq), λ g _ => Kept(body_kept(saves), g0, g),
+                    kept_trans(body_kept(saves), g0, s1.gprs, write_gpr(tmp, imm, s1.gprs), kept1,
+                        kept_write(body_kept(saves), tmp, imm, s1.gprs, apart_t)));
+            let tmp_s2: (read_gpr(tmp, s2.gprs) = imm) =
+                trans(cong_fn(λ (g: Gprs) => read_gpr(tmp, g), g2_eq), read_gpr_after_write(tmp, imm, s1.gprs));
+            let dst_s2: (read_gpr(dst, s2.gprs) = read_gpr(dst, s.gprs)) =
+                trans(cong_fn(λ (g: Gprs) => read_gpr(dst, g), g2_eq),
+                    trans(read_gpr_write_other(tmp, dst, imm, s1.gprs, diff_dt),
+                        cong_fn(λ (g: Gprs) => read_gpr(dst, g), g1_eq)));
+            let chosen = cmov_value(condition_holds(cc, s2.flags), read_gpr(tmp, s2.gprs), read_gpr(dst, s2.gprs));
+            let val_eq: (values(64, out) = chosen) =
+                trans(sel, sym(trans(
+                    cong_fn(λ (b: Bool) => cmov_value(b, read_gpr(tmp, s2.gprs), read_gpr(dst, s2.gprs)), f_eq),
+                    trans(rewrite_both(λ (a: BitVec(64)) (b: BitVec(64)) =>
+                            cmov_value(match neg { False => !values(1, condition).head_bit(), True => values(1, condition).head_bit() }, a, b),
+                            tmp_s2, dst_s2),
+                        pick_eq(values, s.gprs, rep)))));
+            ⟨file.write(tmp, None).represents_write(values, s2.gprs, dst, Some(Held(out, Word)), chosen, rep2, val_eq),
+             kept_trans(body_kept(saves), g0, s2.gprs, write_gpr(dst, chosen, s2.gprs), kept2,
+                kept_write(body_kept(saves), dst, chosen, s2.gprs, apart_d))⟩
+        })
+}
+
+// Helper: 4-instruction `[test, mov_constant(dst, v2), mov_constant(tmp, v1), Cmov(cc_true, dst, tmp)]` (`tmp != dst`).
+fn mk_cmov_const_const(saves: Nat, file: File, condition: Nat, yes, no: Body, rest: List<Place>,
+    out: Nat, ya, na: SelectArm, y_is: select_arm(yes) = Some(ya), n_is: select_arm(no) = Some(na),
+    y_out: ya.out() = out, n_out: na.out() = out,
+    tested: Tested(file, condition), dst, tmp: Gpr, v1, v2: BitVec(64),
+    apart_d: dst.apart(body_kept(saves)).IsTrue(),
+    apart_t: tmp.apart(body_kept(saves)).IsTrue(),
+    diff_dt: tmp.same(dst) = False,
+    y_val: (values: Valuation()) → ya.word(values) = v1,
+    n_val: (values: Valuation()) → na.word(values) = v2) →
+    CmovBranch(saves, file, condition, yes, no) {
+    let cc = cmov_cc(tested.test, True);
+    let code: List<Instruction> = [tested.test.instruction(), mov_constant(dst, v2), mov_constant(tmp, v1), Cmov(cc, dst, tmp)];
+    let out_file = file.write(tmp, None).write(dst, Some(Held(out, Word)));
+    CmovBranch(out, ya, na, y_is, n_is, y_out, n_out, code, out_file, rest,
+        block_reads_cmov_4_imm(tested.test, True, dst, tmp, v2, v1),
+        λ values g0 s rep kept sel => {
+            let s1 = execute_normal(decoded_canonical(tested.test.instruction()), s);
+            let g1_eq: (s1.gprs = s.gprs) = test_gprs_eq(tested.test, s);
+            let s2 = execute_normal(decoded_canonical(mov_constant(dst, v2)), s1);
+            let g2_eq: (s2.gprs = write_gpr(dst, v2, s1.gprs)) = mov_constant_gprs_step(dst, v2, s1);
+            let f2_eq: (s2.flags = s1.flags) = mov_constant_flags(dst, v2, s1);
+            let s3 = execute_normal(decoded_canonical(mov_constant(tmp, v1)), s2);
+            let g3_eq: (s3.gprs = write_gpr(tmp, v1, s2.gprs)) = mov_constant_gprs_step(tmp, v1, s2);
+            let f3_eq: (s3.flags = s1.flags) = trans(mov_constant_flags(tmp, v1, s2), f2_eq);
+            let f_eq: (condition_holds(cc, s3.flags) = values(1, condition).head_bit()) =
+                trans(cong_fn(λ (fl: Flags) => condition_holds(cc, fl), f3_eq),
+                    cmov_flag_true(file, condition, tested, values, s, rep));
+            let rep1: file.Represents(values, s1.gprs) = j(sym(g1_eq), λ g _ => file.Represents(values, g), rep);
+            let kept1: Kept(body_kept(saves), g0, s1.gprs) = j(sym(g1_eq), λ g _ => Kept(body_kept(saves), g0, g), kept);
+            let rep2: file.write(dst, None).Represents(values, s2.gprs) =
+                j(sym(g2_eq), λ g _ => file.write(dst, None).Represents(values, g),
+                    file.represents_write(values, s1.gprs, dst, None, v2, rep1, trivial));
+            let kept2: Kept(body_kept(saves), g0, s2.gprs) =
+                j(sym(g2_eq), λ g _ => Kept(body_kept(saves), g0, g),
+                    kept_trans(body_kept(saves), g0, s1.gprs, write_gpr(dst, v2, s1.gprs), kept1,
+                        kept_write(body_kept(saves), dst, v2, s1.gprs, apart_d)));
+            let rep3: file.write(dst, None).write(tmp, None).Represents(values, s3.gprs) =
+                j(sym(g3_eq), λ g _ => file.write(dst, None).write(tmp, None).Represents(values, g),
+                    file.write(dst, None).represents_write(values, s2.gprs, tmp, None, v1, rep2, trivial));
+            let kept3: Kept(body_kept(saves), g0, s3.gprs) =
+                j(sym(g3_eq), λ g _ => Kept(body_kept(saves), g0, g),
+                    kept_trans(body_kept(saves), g0, s2.gprs, write_gpr(tmp, v1, s2.gprs), kept2,
+                        kept_write(body_kept(saves), tmp, v1, s2.gprs, apart_t)));
+            let tmp_s3: (read_gpr(tmp, s3.gprs) = v1) =
+                trans(cong_fn(λ (g: Gprs) => read_gpr(tmp, g), g3_eq), read_gpr_after_write(tmp, v1, s2.gprs));
+            let dst_s3: (read_gpr(dst, s3.gprs) = v2) =
+                trans(cong_fn(λ (g: Gprs) => read_gpr(dst, g), g3_eq),
+                    trans(read_gpr_write_other(tmp, dst, v1, s2.gprs, diff_dt),
+                        trans(cong_fn(λ (g: Gprs) => read_gpr(dst, g), g2_eq), read_gpr_after_write(dst, v2, s1.gprs))));
+            let chosen = cmov_value(condition_holds(cc, s3.flags), read_gpr(tmp, s3.gprs), read_gpr(dst, s3.gprs));
+            let val_eq: (values(64, out) = chosen) =
+                trans(sel, sym(trans(
+                    cong_fn(λ (b: Bool) => cmov_value(b, read_gpr(tmp, s3.gprs), read_gpr(dst, s3.gprs)), f_eq),
+                    trans(rewrite_both(λ (a: BitVec(64)) (b: BitVec(64)) => cmov_value(values(1, condition).head_bit(), a, b), tmp_s3, dst_s3),
+                        trans(cmov_pick_true(values(1, condition).head_bit(), v1, v2),
+                            match values(1, condition).head_bit() { True => sym(y_val(values)), False => sym(n_val(values)) })))));
+            // `file.write(dst, None).write(tmp, None)` and `file.write(tmp, None).write(dst, None)` agree at every register;
+            // writing `dst` gives `file.write(tmp, None).write(dst, Some(Held(out, Word)))`.
+            let rep_final: out_file.Represents(values, write_gpr(dst, chosen, s3.gprs)) =
+                ⟨λ query => j(sym(file.write(tmp, None).write_at(dst, Some(Held(out, Word)), query)),
+                    λ now _ => SlotRep(values, now, read_gpr(query, write_gpr(dst, chosen, s3.gprs))),
+                    j(sym(read_gpr_write(dst, query, chosen, s3.gprs)),
+                        λ now _ => SlotRep(values, match dst.same(query) { False => file.write(tmp, None).at(query), True => Some(Held(out, Word)) }, now),
+                        match sd: dst.same(query) as λ b =>
+                            SlotRep(values, match b { False => file.write(tmp, None).at(query), True => Some(Held(out, Word)) },
+                                match b { False => read_gpr(query, s3.gprs), True => chosen }) {
+                            True => val_eq,
+                            False => j(sym(file.write(tmp, None).write_at(tmp, None, query)),
+                                λ _ _ => SlotRep(values, file.write(tmp, None).at(query), read_gpr(query, s3.gprs)),
+                                j(trans(file.write(dst, None).write_at(tmp, None, query),
+                                        match st: tmp.same(query) as λ bt =>
+                                            (match bt { False => file.write(dst, None).at(query), True => None }) =
+                                            file.write(tmp, None).at(query) {
+                                            True => sym(trans(file.write_at(tmp, None, query),
+                                                cong_fn<Bool, Option<Held>>(λ x => match x { False => file.at(query), True => None }, st))),
+                                            False => trans(
+                                                trans(file.write_at(dst, None, query),
+                                                    cong_fn<Bool, Option<Held>>(λ x => match x { False => file.at(query), True => None }, sd)),
+                                                sym(trans(file.write_at(tmp, None, query),
+                                                    cong_fn<Bool, Option<Held>>(λ x => match x { False => file.at(query), True => None }, st)))),
+                                        }),
+                                    λ s_at _ => SlotRep(values, s_at, read_gpr(query, s3.gprs)), rep3.left(query))),
+                        })), rep3.right⟩;
+            ⟨rep_final, kept_trans(body_kept(saves), g0, s3.gprs, write_gpr(dst, chosen, s3.gprs), kept3,
+                kept_write(body_kept(saves), dst, chosen, s3.gprs, apart_d))⟩
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Top-level CMOV matcher
+
+fn cmov_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement: List<Place>) →
+    Option<CmovBranch(saves, file, condition, yes, no)> {
+    match y_is: select_arm(yes) {
+        None => None,
+        Some(ya) => match n_is: select_arm(no) {
+            None => None,
+            Some(na) => match eq_out: ya.out().same(na.out()) {
+                False => None,
+                True => {
+                    let out = ya.out();
+                    let n_out: (na.out() = out) = sym(ya.out().same_sound(na.out(), eq_out));
+                    match file.branch_test(condition) {
+                        None => None,
+                        Some(tested) => match placement {
+                            Nil => None,
+                            Cons(p1, tl) => match tl {
+                                Nil => None,
+                                Cons(p2, rest) => match d_ok: p1.destination(saves) {
+                                None => None,
+                                Some(dst) => {
+                                    let apart_d = p1.destination_apart(saves, dst, d_ok);
+                                    (match ya as λ y_arm => (select_arm(yes) = Some(y_arm)) → (y_arm.out() = out) →
+                                        Option<CmovBranch(saves, file, condition, yes, no)> {
+                                        ArmMove(_, y_id) => λ yis yout => match file.find(Held(y_id, Word)) {
+                                            None => None,
+                                            Some(fy) => (match na as λ n_arm => (select_arm(no) = Some(n_arm)) → (n_arm.out() = out) →
+                                                Option<CmovBranch(saves, file, condition, yes, no)> {
+                                                ArmMove(_, n_id) => λ nis nout => match p2.destination(saves) {
+                                                    None => None,
+                                                    Some(dst2) => match dst2.same(dst) {
+                                                        False => None,
+                                                        True => match file.find(Held(n_id, Word)) {
+                                                            None => None,
+                                                            Some(fn_r) => match eq_dn: dst.same(fn_r.register) {
+                                                                True => {
+                                                                    let ed: (dst = fn_r.register) = dst.same_sound(fn_r.register, eq_dn);
+                                                                    Some(mk_cmov_direct(saves, file, condition, yes, no, rest,
+                                                                        out, ArmMove(out, y_id), ArmMove(out, n_id),
+                                                                        j(yout, λ o _ => select_arm(yes) = Some(ArmMove(o, y_id)), yis),
+                                                                        j(nout, λ o _ => select_arm(no) = Some(ArmMove(o, n_id)), nis),
+                                                                        refl, refl, tested, True, dst, fy.register, apart_d,
+                                                                        λ values g rep => trans(
+                                                                            rewrite_both(λ (a: BitVec(64)) (b: BitVec(64)) => cmov_value(values(1, condition).head_bit(), a, b),
+                                                                                sym(fy.at.rep(values, g, rep)),
+                                                                                trans(cong_fn(λ (r: Gpr) => read_gpr(r, g), ed), sym(fn_r.at.rep(values, g, rep)))),
+                                                                            cmov_pick_true(values(1, condition).head_bit(), values(64, y_id), values(64, n_id)))))
+                                                                },
+                                                                False => match eq_dy: dst.same(fy.register) {
+                                                                    True => {
+                                                                        let ed: (dst = fy.register) = dst.same_sound(fy.register, eq_dy);
+                                                                        Some(mk_cmov_direct(saves, file, condition, yes, no, rest,
+                                                                            out, ArmMove(out, y_id), ArmMove(out, n_id),
+                                                                            j(yout, λ o _ => select_arm(yes) = Some(ArmMove(o, y_id)), yis),
+                                                                            j(nout, λ o _ => select_arm(no) = Some(ArmMove(o, n_id)), nis),
+                                                                            refl, refl, tested, False, dst, fn_r.register, apart_d,
+                                                                            λ values g rep => trans(
+                                                                                rewrite_both(λ (a: BitVec(64)) (b: BitVec(64)) => cmov_value(!values(1, condition).head_bit(), a, b),
+                                                                                    sym(fn_r.at.rep(values, g, rep)),
+                                                                                    trans(cong_fn(λ (r: Gpr) => read_gpr(r, g), ed), sym(fy.at.rep(values, g, rep)))),
+                                                                                cmov_pick_false(values(1, condition).head_bit(), values(64, y_id), values(64, n_id)))))
+                                                                    },
+                                                                    False => Some(mk_cmov_mov_rr(saves, file, condition, yes, no, rest,
+                                                                        out, ArmMove(out, y_id), ArmMove(out, n_id),
+                                                                        j(yout, λ o _ => select_arm(yes) = Some(ArmMove(o, y_id)), yis),
+                                                                        j(nout, λ o _ => select_arm(no) = Some(ArmMove(o, n_id)), nis),
+                                                                        refl, refl, tested, dst, fy.register, fn_r.register, apart_d, eq_dy,
+                                                                        λ values g rep => fy.at.rep(values, g, rep),
+                                                                        λ values g rep => fn_r.at.rep(values, g, rep))),
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                                ArmConst(_, v2) => λ nis nout => match eq_dy: dst.same(fy.register) {
+                                                    False => match p2.destination(saves) {
+                                                        None => None,
+                                                        Some(dst2) => match dst2.same(dst) {
+                                                            False => None,
+                                                            True => Some(mk_cmov_dst_imm(saves, file, condition, yes, no, rest,
+                                                                out, ArmMove(out, y_id), ArmConst(out, v2),
+                                                                j(yout, λ o _ => select_arm(yes) = Some(ArmMove(o, y_id)), yis),
+                                                                j(nout, λ o _ => select_arm(no) = Some(ArmConst(o, v2)), nis),
+                                                                refl, refl, tested, True, dst, fy.register, BitVec::ofNat(v2), apart_d, eq_dy,
+                                                                λ values g rep => trans(
+                                                                    cong_fn(λ (a: BitVec(64)) => cmov_value(values(1, condition).head_bit(), a, BitVec::ofNat(v2)),
+                                                                        sym(fy.at.rep(values, g, rep))),
+                                                                    cmov_pick_true(values(1, condition).head_bit(), values(64, y_id), BitVec::ofNat(v2))))),
+                                                        },
+                                                    },
+                                                    True => match t_ok: p2.destination(saves) {
+                                                        None => None,
+                                                        Some(tmp) => match diff_td: tmp.same(dst) {
+                                                            True => None,
+                                                            False => {
+                                                                let ed: (dst = fy.register) = dst.same_sound(fy.register, eq_dy);
+                                                                Some(mk_cmov_tmp_imm(saves, file, condition, yes, no, rest,
+                                                                    out, ArmMove(out, y_id), ArmConst(out, v2),
+                                                                    j(yout, λ o _ => select_arm(yes) = Some(ArmMove(o, y_id)), yis),
+                                                                    j(nout, λ o _ => select_arm(no) = Some(ArmConst(o, v2)), nis),
+                                                                    refl, refl, tested, False, dst, tmp, BitVec::ofNat(v2),
+                                                                    apart_d, p2.destination_apart(saves, tmp, t_ok), diff_td,
+                                                                    λ values g rep => trans(
+                                                                        cong_fn(λ (b: BitVec(64)) => cmov_value(!values(1, condition).head_bit(), BitVec::ofNat(v2), b),
+                                                                            trans(cong_fn(λ (r: Gpr) => read_gpr(r, g), ed), sym(fy.at.rep(values, g, rep)))),
+                                                                        cmov_pick_false(values(1, condition).head_bit(), values(64, y_id), BitVec::ofNat(v2)))))
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            })(n_is, n_out),
+                                        },
+                                        ArmConst(_, v1) => λ yis yout => (match na as λ n_arm => (select_arm(no) = Some(n_arm)) → (n_arm.out() = out) →
+                                            Option<CmovBranch(saves, file, condition, yes, no)> {
+                                            ArmMove(_, n_id) => λ nis nout => match file.find(Held(n_id, Word)) {
+                                                None => None,
+                                                Some(fn_r) => match eq_dn: dst.same(fn_r.register) {
+                                                    False => match p2.destination(saves) {
+                                                        None => None,
+                                                        Some(dst2) => match dst2.same(dst) {
+                                                            False => None,
+                                                            True => Some(mk_cmov_dst_imm(saves, file, condition, yes, no, rest,
+                                                                out, ArmConst(out, v1), ArmMove(out, n_id),
+                                                                j(yout, λ o _ => select_arm(yes) = Some(ArmConst(o, v1)), yis),
+                                                                j(nout, λ o _ => select_arm(no) = Some(ArmMove(o, n_id)), nis),
+                                                                refl, refl, tested, False, dst, fn_r.register, BitVec::ofNat(v1), apart_d, eq_dn,
+                                                                λ values g rep => trans(
+                                                                    cong_fn(λ (a: BitVec(64)) => cmov_value(!values(1, condition).head_bit(), a, BitVec::ofNat(v1)),
+                                                                        sym(fn_r.at.rep(values, g, rep))),
+                                                                    cmov_pick_false(values(1, condition).head_bit(), BitVec::ofNat(v1), values(64, n_id))))),
+                                                        },
+                                                    },
+                                                    True => match t_ok: p2.destination(saves) {
+                                                        None => None,
+                                                        Some(tmp) => match diff_td: tmp.same(dst) {
+                                                            True => None,
+                                                            False => {
+                                                                let ed: (dst = fn_r.register) = dst.same_sound(fn_r.register, eq_dn);
+                                                                Some(mk_cmov_tmp_imm(saves, file, condition, yes, no, rest,
+                                                                    out, ArmConst(out, v1), ArmMove(out, n_id),
+                                                                    j(yout, λ o _ => select_arm(yes) = Some(ArmConst(o, v1)), yis),
+                                                                    j(nout, λ o _ => select_arm(no) = Some(ArmMove(o, n_id)), nis),
+                                                                    refl, refl, tested, True, dst, tmp, BitVec::ofNat(v1),
+                                                                    apart_d, p2.destination_apart(saves, tmp, t_ok), diff_td,
+                                                                    λ values g rep => trans(
+                                                                        cong_fn(λ (b: BitVec(64)) => cmov_value(values(1, condition).head_bit(), BitVec::ofNat(v1), b),
+                                                                            trans(cong_fn(λ (r: Gpr) => read_gpr(r, g), ed), sym(fn_r.at.rep(values, g, rep)))),
+                                                                        cmov_pick_true(values(1, condition).head_bit(), BitVec::ofNat(v1), values(64, n_id)))))
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            ArmConst(_, v2) => λ nis nout => match t_ok: p2.destination(saves) {
+                                                None => None,
+                                                Some(tmp) => match diff_td: tmp.same(dst) {
+                                                    True => None,
+                                                    False => Some(mk_cmov_const_const(saves, file, condition, yes, no, rest,
+                                                        out, ArmConst(out, v1), ArmConst(out, v2),
+                                                        j(yout, λ o _ => select_arm(yes) = Some(ArmConst(o, v1)), yis),
+                                                        j(nout, λ o _ => select_arm(no) = Some(ArmConst(o, v2)), nis),
+                                                        refl, refl, tested, dst, tmp, BitVec::ofNat(v1), BitVec::ofNat(v2),
+                                                        apart_d, p2.destination_apart(saves, tmp, t_ok), diff_td,
+                                                        λ _ => refl, λ _ => refl)),
+                                                },
+                                            },
+                                        })(n_is, n_out),
+                                    })(y_is, refl)
+                                },
+                            },
+                            },
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+fn CmovBranch::emitted({saves: Nat}, {file: File}, {condition: Nat}, {yes, no: Body},
+    self m: CmovBranch(saves, file, condition, yes, no), prog: Prog, names: Nat) → Emitted {
+    Emitted(At(prog, 0, Block(m.code)), m.out_file, m.rest, names)
+}
+
+// ---------------------------------------------------------------------------
+// Soundness theorems
+
+theorem cmov_branch_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare, d: Nat, s0: MachineState<M>,
+    prog: Prog, file: File, condition: Nat, yes, no: Body, names: Nat, before, after: Now,
+    m: CmovBranch(saves, file, condition, yes, no)):
+    EmitsLinux<M>(saves, site, stack, spans, values, d, s0, prog, file,
+        Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after),
+        before, after, m.emitted(prog, names)) {
+    let facts = Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after);
+    let parts = λ (h: facts) =>
+        (match values(1, condition).head_bit() as λ b =>
+            (match b { True => yes.Holds(spans, blocks, values, answers, spare, before, after),
+                       False => no.Holds(spans, blocks, values, answers, spare, before, after) }) →
+            (after = before) ∧ (values(64, m.out) = match b { True => m.yes_arm.word(values), False => m.no_arm.word(values) }) {
+            True => λ hy => {
+                let p = select_arm_holds(yes, m.yes_arm, m.yes_is, spans, blocks, values, answers, spare, before, after, hy);
+                ⟨p.left, j(m.yes_out, λ o _ => values(64, o) = m.yes_arm.word(values), p.right)⟩
+            },
+            False => λ hn => {
+                let p = select_arm_holds(no, m.no_arm, m.no_is, spans, blocks, values, answers, spare, before, after, hn);
+                ⟨p.left, j(m.no_out, λ o _ => values(64, o) = m.no_arm.word(values), p.right)⟩
+            },
+        })(h);
+    let fits = site.program.laid_out_fits(laid);
+    let out = m.emitted(prog, names);
+    let heap_emits: EmitsBy<M, Now>(saves, site, stack, spans, now_in<M>(site.data, spans), values, d, s0, prog, file, facts, before, after, out) =
+        ⟨prog.within_then(0, Block(m.code)), λ within =>
+            site.moves_block(stack.writes, fits, within.witness, prog, 0, m.code, within.proof, m.reads,
+                λ g mem => (file.Represents(values, g) ∧ facts) ∧
+                    (Kept(body_kept(saves), s0.gprs, g) ∧ (stack.WroteIn(d, spans, s0.memory, mem) ∧ now_in<M>(site.data, spans)(before, mem))),
+                λ g mem => m.out_file.Represents(values, g) ∧
+                    (Kept(body_kept(saves), s0.gprs, g) ∧ (stack.WroteIn(d, spans, s0.memory, mem) ∧ now_in<M>(site.data, spans)(after, mem))),
+                λ s mem held => {
+                    let p = parts(held.left.right);
+                    let su = MachineState(s.gprs, s.flags, s.rip, trivial);
+                    let res = m.step(values, s0.gprs, su, held.left.left, held.right.left, p.right);
+                    let geq = execute_block_gprs_mem<M>(m.code, s.gprs, s.flags, s.rip, s.memory);
+                    ⟨j(sym(geq), λ g _ => m.out_file.Represents(values, g), res.left),
+                     ⟨j(sym(geq), λ g _ => Kept(body_kept(saves), s0.gprs, g), res.right),
+                      ⟨held.right.right.left, j(sym(p.left), λ nw _ => now_in<M>(site.data, spans)(nw, mem), held.right.right.right)⟩⟩⟩
+                })⟩;
+    ⟨heap_emits.left, λ within r here resident held => {
+        let p = parts(held.left.left.right);
+        let io_eq: (after.io = before.io) = cong_fn<Now, Io>(λ nw => nw.io, p.left);
+        let zero: (calls_between(before, after) = 0) = {
+            let lens = cong_fn<Io, Nat>(λ w => w.past.len(), io_eq);
+            let count = calls_between_is(before, after);
+            omega
+        };
+        let mv = heap_emits.right(within)(r.state, here, resident, ⟨held.left.left, held.left.right⟩);
+        j(sym(zero), λ k _ => site.Performs(stack.writes, site.linux_kernel(stack),
+                NowPost<M>(saves, site, stack, spans, values, d, s0, prog_len(out.prog), out.file, after), k, 0, r),
+            site.performs_steps(stack.writes, site.linux_kernel(stack), NowPost<M>(saves, site, stack, spans, values, d, s0, prog_len(out.prog), out.file, after),
+                r, mv.witness, mv.proof.left, ⟨⟨mv.proof.right.left, mv.proof.right.right.left⟩,
+                    ⟨mv.proof.right.right.right, ⟨trans(held.right.left, sym(io_eq)), held.right.right⟩⟩⟩))
+    }⟩
+}
+
+theorem cmov_branch_not_stops(saves: Nat, file: File, condition: Nat, yes, no: Body,
+    m: CmovBranch(saves, file, condition, yes, no),
+    spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(),
+    x: Stop, spare, fuel: Nat, before: Now,
+    stopped: Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before)): False {
+    (match values(1, condition).head_bit() as λ b =>
+        (match b { True => yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                   False => no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before) }) → False {
+        True => λ sy => select_arm_not_stops(yes, m.yes_arm, m.yes_is, spans, blocks, values, answers, goes, x, spare, fuel, before, sy),
+        False => λ sn => select_arm_not_stops(no, m.no_arm, m.no_is, spans, blocks, values, answers, goes, x, spare, fuel, before, sn),
+    })(stopped)
+}

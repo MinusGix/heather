@@ -13,6 +13,9 @@ import bytes_level_replay;
 import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
+import bytes_level_branchless;
+import bytes_level_loop_dead;
+import bytes_level_licm;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
@@ -286,34 +289,57 @@ fn Routine::word_lines(self r: Routine, reg: Registry) → List<Nat> {
 // same range inference and rule printer as the two optimizers.
 record Remaining { said: List<Nat>, known: Known }
 
-fn remaining_leaf(xs: List<Instr>, k: Known, choices: Tables) → Remaining {
+fn depth_tag(depth: Nat) → List<Nat> {
+    text("[L") ++ number(depth) ++ text("] ")
+}
+
+fn prefix_missed(depth: Nat, line_bytes: List<Nat>) → List<Nat> {
+    match line_bytes {
+        Nil => [],
+        Cons(c, rest) => match depth {
+            Zero => Cons(c, rest),
+            Succ(_) => text("  ") ++ depth_tag(depth) ++ Cons(c, rest).drop(2),
+        },
+    }
+}
+
+fn unpruned_branch_line(depth, c: Nat, k: Known) → List<Nat> {
+    let fs: List<Fact> = k.facts.map(λ (n: Node) => Is(n));
+    text("  unpruned branch ") ++ depth_tag(depth) ++ text("on ") ++ say_named(fs, c, [10])
+}
+
+fn remaining_leaf(xs: List<Instr>, k: Known, choices: Tables, depth: Nat) → Remaining {
     match xs {
         Nil => Remaining([], k),
         Cons(x, rest) => {
             let next = k.after(x);
-            let later = remaining_leaf(rest, next, choices);
+            let later = remaining_leaf(rest, next, choices, depth);
             match x {
-                Compute(n) => Remaining(node_missed(choices.placed, choices, n, infer_bounds(choices, next.facts).had, later.said), later.known),
+                Compute(n) => {
+                    let here = prefix_missed(depth, node_missed(choices.placed, choices, n, infer_bounds(choices, next.facts).had, []));
+                    Remaining(here ++ later.said, later.known)
+                },
                 _ => later,
             }
         },
     }
 }
 
-fn Body::remaining(self b: Body, k: Known, choices: Tables) → Remaining {
+fn Body::remaining(self b: Body, k: Known, choices: Tables, depth: Nat) → Remaining {
     match b {
-        Leaf(xs) => remaining_leaf(xs, k, choices),
+        Leaf(xs) => remaining_leaf(xs, k, choices, depth),
         Seq(a, rest) => {
-            let first = a.remaining(k, choices);
-            let last = rest.remaining(first.known, choices);
+            let first = a.remaining(k, choices, depth);
+            let last = rest.remaining(first.known, choices, depth);
             Remaining(first.said ++ last.said, last.known)
         },
         Branch(c, yes, no) => {
-            let a = yes.remaining(k.when(c, True), choices);
-            let d = no.remaining(k.when(c, False), choices);
-            Remaining(a.said ++ d.said, a.known.meet(d.known))
+            let br = unpruned_branch_line(depth, c, k);
+            let a = yes.remaining(k.when(c, True), choices, depth);
+            let d = no.remaining(k.when(c, False), choices, depth);
+            Remaining(br ++ (a.said ++ d.said), a.known.meet(d.known))
         },
-        Loop(ins, ps, inner, outs) => Remaining(inner.remaining(k.header(ins, ps, inner), choices).said, k.returned(outs)),
+        Loop(ins, ps, inner, outs) => Remaining(inner.remaining(k.header(ins, ps, inner), choices, depth + 1).said, k.returned(outs)),
         Call(_, _, outs) => Remaining([], k.returned(outs)),
         _ => Remaining([], Known::none()),
     }
@@ -324,7 +350,7 @@ fn rule_misses(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → Li
         False => [],
         True => match replay_words(r, merge, plan, patches := reg.words, table := reg.choices.rules) {
             None => line("  replay unavailable"),
-            Some(done) => match done.body.remaining(Known::none(), reg.choices).said {
+            Some(done) => match done.body.remaining(Known::none(), reg.choices, 0).said {
                 Nil => [],
                 Cons(c, more) => line("  remaining rule patterns after replay") ++ Cons(c, more),
             },
@@ -340,6 +366,30 @@ fn version_line(r: Routine, reg: Registry) → List<Nat> {
     }
 }
 
+fn branchless_line(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → List<Nat> {
+    match merge {
+        False => [],
+        True => match replay_routine(reg.choices.rules, r.patched(reg.words).versioned(), plan) {
+            None => [],
+            Some(done) => {
+                let bl = match done.body.branchless_count() {
+                    Zero => [],
+                    Succ(k) => text("  branchless  folded ") ++ number(Succ(k)) ++ line(" boolean select(s) to setcc/resize"),
+                };
+                let ld = match done.branchless().pruned_loop_outputs_count() {
+                    Zero => [],
+                    Succ(k) => text("  loop_outputs  dropped ") ++ number(Succ(k)) ++ line(" dead loop output(s)"),
+                };
+                let lc = match done.branchless().prune_loop_outputs().hoisted_loop_consts_count() {
+                    Zero => [],
+                    Succ(k) => text("  licm  hoisted ") ++ number(Succ(k)) ++ line(" loop-invariant large constant(s)"),
+                };
+                bl ++ ld ++ lc
+            },
+        },
+    }
+}
+
 fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, allocates: Bool, k: Nat) → List<Nat> {
     match rs {
         Nil => [],
@@ -351,7 +401,7 @@ fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, a
                     True => [],
                     False => r.body.loop_report(reg) ++ base.word_lines(reg) ++ version_line(base, reg),
                 };
-                let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0);
+                let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0) ++ branchless_line(base, !allocates, plan, reg);
                 text("routine ") ++ number(k) ++ [10] ++ (match lines {
                     Nil => line("  no optimizer edits"),
                     _ => lines,

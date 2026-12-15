@@ -1071,7 +1071,7 @@ theorem whnfFast_spec :
           · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hhit; cases hhit
       · rename_i _hhit
         let key : UInt64 := whnfKey (a.hashAt e.toNat) ud
-        let memo0 : WhnfMemo := if memo.size ≥ 16384 then {} else memo
+        let memo0 : WhnfMemo := if memo.size ≥ 262144 then {} else memo
         have hinv0 : WhnfMemoInv env a memo0 := by
           dsimp only [memo0]; split
           · exact whnfMemoInv_empty env a

@@ -90,14 +90,20 @@ rule theorem within_shift(x: u64, n, a, b: Nat, in: x.within(a, b), fits: b * Na
 rule theorem within_narrow(from: Nat, s: BitVec(from)): s.resize(64).within(0, Nat::pow(2, from) - 1) {
     let below: (Succ(s.toNat()) <= Nat::pow(2, from)) = BitVec::toNat_lt_pow(from, s);
     let under: (s.toNat() <= Nat::pow(2, from) - 1) = omega(below);
-    ⟨trivial, Nat::le_trans(s.resize(64).toNat(), s.toNat(), Nat::pow(2, from) - 1, BitVec::toNat_ofNat_le(64, s.toNat()), under)⟩
+    let le: (s.resize(64).toNat() <= s.toNat()) = j(sym(BitVec::resize_eq_ofNat_toNat(from, 64, s)), λ w _ => w.toNat() <= s.toNat(),
+        BitVec::toNat_ofNat_le(64, s.toNat()));
+    ⟨trivial, Nat::le_trans(s.resize(64).toNat(), s.toNat(), Nat::pow(2, from) - 1, le, under)⟩
 }
 
 // A word narrowed and widened again is itself where it was within the
 // narrow width: the two resizes are a move.
 rule theorem narrow_back(s: u64, from, high: Nat, small: s.within(0, high), fits: Succ(high) <= Nat::pow(2, from)): s.resize(from).resize(64) = s {
     let below: (s.toNat() < Nat::pow(2, from)) = Nat::le_trans(Succ(s.toNat()), Succ(high), Nat::pow(2, from), small.right, fits);
-    trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64), BitVec::toNat_ofNat(from, s.toNat(), below)), BitVec::ofNat_toNat(64, s))
+    trans(BitVec::resize_eq_ofNat_toNat(from, 64, s.resize(from)),
+        trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64),
+                trans(cong_fn(λ (z: BitVec(from)) => z.toNat(), BitVec::resize_eq_ofNat_toNat(64, from, s)),
+                    BitVec::toNat_ofNat(from, s.toNat(), below))),
+            BitVec::ofNat_toNat(64, s)))
 }
 
 // An or is at most its operands added, which is exact where they share no
@@ -403,7 +409,8 @@ rule theorem join_or_right(f: BufferNow, i, j, a, b: u64, n, m, sh: Nat, first: 
 rule theorem join_word(f: BufferNow, i, o: u64, w: u32, r: u64, joined: o = f.join(i, 4) << 0, loaded: w = f.word(i),
     widened: r = w.swap_bytes().resize(64)): o = r {
     trans(joined, trans(buffer_join_four(f.all, f.number, i.toNat()),
-        sym(trans(widened, cong_fn(λ (z: u32) => BitVec::ofNat(z.swap_bytes().toNat(), n := 64), loaded)))))
+        sym(trans(widened, trans(BitVec::resize_eq_ofNat_toNat(32, 64, w.swap_bytes()),
+            cong_fn(λ (z: u32) => BitVec::ofNat(z.swap_bytes().toNat(), n := 64), loaded))))))
 }
 
 // ---------------------------------------------------------------------------
@@ -495,7 +502,8 @@ rule theorem mask_after_narrow(a: u64, n, mask: Nat, width: n <= 64, fits: Succ(
     (a.resize(n).resize(64) & BitVec::ofNat(mask)) = (a & BitVec::ofNat(mask)) {
     let b = BitVec::ofNat(mask, n := n);
     let low: (b.resize(64) = BitVec::ofNat(mask)) =
-        cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits));
+        trans(BitVec::resize_eq_ofNat_toNat(n, 64, b),
+            cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits)));
     j(low, λ x _ => a.resize(n).resize(64).band(x) = a.band(x),
         (j(n.sub_add_cancel(64, width), λ w _ => (x: BitVec(w)) → x.resize(n).resize(w).band(b.resize(w)) = x.band(b.resize(w)),
             λ x => masked_resize(n, 64 - n, x, b)))(a))
@@ -567,6 +575,111 @@ theorem carry_column(n: Nat): (e, x: BitVec(n + 1)) → (c: Bool) → CarryColum
 // replace the shift with one XOR and drop dead AND/OR nodes.
 rule theorem masked_add_carries({w: Nat}, e, x: BitVec(w)): (x & (((e & x) + x).bxor(x) | e)) << 1 = ((e & x) + x).bxor(x).bxor(e & x) {
     match w { Zero => refl, Succ(k) => carry_column(k, e, x, False) }
+}
+
+// Where an equality comparison with zero is clear, the word is at least one.
+rule theorem ne_zero_within(x: u64, ne: BitVec::ofBool(x.eq_bit(BitVec::ofNat(0))) = BitVec::ofNat(0)):
+    x.within(1, word_top()) {
+    let clear: (x.eq_bit(BitVec::ofNat(0)) = False) = trans(sym(BitVec::head_bit_ofBool(x.eq_bit(BitVec::ofNat(0)))),
+        trans(cong_fn(λ (w: BitVec(1)) => w.head_bit(), ne), BitVec::head_bit_ofBool(False)));
+    let lt = toNat_sub_one_lt(x, clear);
+    ⟨omega(lt), Range::any_holds(x).right⟩
+}
+
+// Masking any word against `n - 1` produces a value strictly below `n`
+// whenever `n` is known nonzero (e.g. power-of-two table index masking).
+rule theorem below_and_sub_one(x, n: u64, a, b: Nat, nz: n.within(Succ(a), b)):
+    (x & (n - BitVec::ofNat(1))).below(n) = 1 {
+    let one: (BitVec::ofNat(1, n := 64).toNat() = 1) = refl;
+    let sub_nat: ((n - BitVec::ofNat(1)).toNat() = n.toNat() - BitVec::ofNat(1, n := 64).toNat()) =
+        toNat_sub(64, n, BitVec::ofNat(1), omega(nz.left, one));
+    let band_le: ((x & (n - BitVec::ofNat(1))).toNat() <= (n - BitVec::ofNat(1)).toNat()) =
+        BitVec::toNat_band_le_right(64, x, n - BitVec::ofNat(1));
+    bit_of_below(x & (n - BitVec::ofNat(1)), n, omega(nz.left, one, sub_nat, band_le))
+}
+
+rule theorem below_and_sub_one_left(x, n: u64, a, b: Nat, nz: n.within(Succ(a), b)):
+    ((n - BitVec::ofNat(1)) & x).below(n) = 1 {
+    let one: (BitVec::ofNat(1, n := 64).toNat() = 1) = refl;
+    let sub_nat: ((n - BitVec::ofNat(1)).toNat() = n.toNat() - BitVec::ofNat(1, n := 64).toNat()) =
+        toNat_sub(64, n, BitVec::ofNat(1), omega(nz.left, one));
+    let band_le: (((n - BitVec::ofNat(1)) & x).toNat() <= (n - BitVec::ofNat(1)).toNat()) =
+        BitVec::toNat_band_le_left(64, n - BitVec::ofNat(1), x);
+    bit_of_below((n - BitVec::ofNat(1)) & x, n, omega(nz.left, one, sub_nat, band_le))
+}
+
+// Same as `below_and_sub_one` through a carried copy `m = n` (e.g. loop
+// parameter `ng` known equal to `ctrl.len`).
+rule theorem below_and_sub_one_eq(x, m, n: u64, a, b: Nat, eq: m = n, nz: n.within(Succ(a), b)):
+    (x & (m - BitVec::ofNat(1))).below(n) = 1 {
+    j(sym(eq), λ v _ => (x & (v - BitVec::ofNat(1))).below(n) = 1, below_and_sub_one(x, n, a, b, nz))
+}
+
+rule theorem below_and_sub_one_left_eq(x, m, n: u64, a, b: Nat, eq: m = n, nz: n.within(Succ(a), b)):
+    ((m - BitVec::ofNat(1)) & x).below(n) = 1 {
+    j(sym(eq), λ v _ => ((v - BitVec::ofNat(1)) & x).below(n) = 1, below_and_sub_one_left(x, n, a, b, nz))
+}
+
+theorem shl_room_nat(i, cap: u64, sh: Nat, small: sh <= 63, lt: i.below(cap >> sh) = 1):
+    (i << sh).toNat() + Nat::pow(2, sh) <= cap.toNat() {
+    let p = Nat::pow(2, sh);
+    let lt_nat = below_of_bit(i, cap >> sh, lt);
+    let mul1: ((i.toNat() + 1) * p <= (cap >> sh).toNat() * p) = Nat::mul_le_mono_r(p, i.toNat() + 1, (cap >> sh).toNat(), omega(lt_nat));
+    let mul2: ((cap >> sh).toNat() * p <= cap.toNat()) = BitVec::toNat_shift_right_le(64, cap, sh);
+    let one_p: (1 * p = p) = { omega };
+    let dist: ((i.toNat() + 1) * p = i.toNat() * p + p) = trans(Nat::add_mul_distr(i.toNat(), 1, p), cong_fn(λ u => i.toNat() * p + u, one_p));
+    let bound: (i.toNat() * p + p <= cap.toNat()) = Nat::le_trans(i.toNat() * p + p, (cap >> sh).toNat() * p, cap.toNat(), j(dist, λ u _ => u <= (cap >> sh).toNat() * p, mul1), mul2);
+    let cap_lt = BitVec::toNat_lt_pow(64, cap);
+    let shl_eq = BitVec::toNat_shift_left(64, i, sh, omega(bound, cap_lt));
+    omega(shl_eq, bound)
+}
+
+theorem pow2_pos(sh: Nat): 1 <= Nat::pow(2, sh) {
+    match sh {
+        Zero => trivial,
+        Succ(k, ih) => {
+            let step: (Nat::pow(2, Succ(k)) = Nat::pow(2, k) * 2) = refl;
+            omega(ih, step)
+        },
+    }
+}
+
+// One-step strided bounds elimination: `i < (cap >> sh) ∧ sh <= 63 → (i << sh) < cap`.
+rule theorem shl_below_of_lt_shr(i, cap: u64, sh: Nat, small: sh <= 63, lt: i.below(cap >> sh) = 1):
+    (i << sh).below(cap) = 1 {
+    let room = shl_room_nat(i, cap, sh, small, lt);
+    let pos = pow2_pos(sh);
+    bit_of_below(i << sh, cap, omega(room, pos))
+}
+
+// One-step strided offset bounds elimination:
+// `i < (cap >> sh) ∧ sh <= 63 ∧ v + 1 <= 2^sh → ((i << sh) + v) < cap`.
+rule theorem shl_add_below_of_lt_shr(i, cap: u64, sh, v: Nat, small: sh <= 63, fit: v + 1 <= Nat::pow(2, sh),
+    lt: i.below(cap >> sh) = 1):
+    ((i << sh) + BitVec::ofNat(v)).below(cap) = 1 {
+    let room = shl_room_nat(i, cap, sh, small, lt);
+    let sum_eq = sum_is_roomed(i << sh, cap, v, Nat::pow(2, sh), 0, omega(room), omega(fit));
+    bit_of_below((i << sh) + BitVec::ofNat(v), cap, omega(room, fit, sum_eq))
+}
+
+// `l <= r` and `l != r` decides `l < r` (loop-invariant strict inequality
+// encoded via two zero-valued bits).
+rule theorem below_of_le_ne(l, r: u64, le: r.below(l) = 0, ne: BitVec::ofBool(l.eq_bit(r)) = BitVec::ofNat(0)):
+    l.below(r) = 1 {
+    let ge: (l.toNat() <= r.toNat()) = above_of_bit(r, l, le);
+    let clear: (l.eq_bit(r) = False) = trans(sym(BitVec::head_bit_ofBool(l.eq_bit(r))),
+        trans(cong_fn(λ (w: BitVec(1)) => w.head_bit(), ne), BitVec::head_bit_ofBool(False)));
+    let neq: (l.toNat() ≠ r.toNat()) = λ h => absurd(trans(sym(clear),
+        BitVec::eq_bit_of_eq(64, l, r, trans(sym(BitVec::ofNat_toNat(64, l)), trans(cong_fn(λ n => BitVec::ofNat(n, n := 64), h), BitVec::ofNat_toNat(64, r))))));
+    bit_of_below(l, r, Nat::lt_of_le_of_ne(l.toNat(), r.toNat(), ge, neq))
+}
+
+// If `m < n` (encoded via `!(n < m)` and `m != n`), then `(x & m) < n`.
+rule theorem below_and_of_below(x, m, n: u64, le: n.below(m) = 0, ne: BitVec::ofBool(m.eq_bit(n)) = BitVec::ofNat(0)):
+    (x & m).below(n) = 1 {
+    let lt = below_of_bit(m, n, below_of_le_ne(m, n, le, ne));
+    let band_le = BitVec::toNat_band_le_right(64, x, m);
+    bit_of_below(x & m, n, omega(lt, band_le))
 }
 
 // The library's rules, each in its place: a plan's `Derive` steps index
@@ -641,6 +754,17 @@ fn library() → List<RuleEntry> {
         // 46
         xor_or_mask_entry,
         masked_add_carries_entry,
+        // 48
+        ne_zero_within_entry,
+        below_and_sub_one_entry,
+        below_and_sub_one_left_entry,
+        // 51
+        below_and_sub_one_eq_entry,
+        below_and_sub_one_left_eq_entry,
+        shl_below_of_lt_shr_entry,
+        shl_add_below_of_lt_shr_entry,
+        below_of_le_ne_entry,
+        below_and_of_below_entry,
     ]
 }
 
@@ -657,7 +781,9 @@ fn rules() → List<Rule> { entries_rules(library()) }
 fn matchable() → List<Matchable> {
     [add_zero_entry.at(0), below_yes_entry.at(7), below_no_entry.at(8), narrow_back_entry.at(15), or_of_clear_entry.at(36), or_of_set_entry.at(37),
         or_of_set_right_entry.at(38), swap_twice_entry.at(44), mask_after_narrow_entry.at(45),
-        xor_or_mask_entry.at(46), masked_add_carries_entry.at(47)]
+        xor_or_mask_entry.at(46), masked_add_carries_entry.at(47),
+        below_and_sub_one_entry.at(49), below_and_sub_one_left_entry.at(50),
+        below_and_sub_one_eq_entry.at(51), below_and_sub_one_left_eq_entry.at(52)]
 }
 
 // The rules that give the range of the word a node writes, read the same
@@ -681,7 +807,8 @@ fn ranging() → List<Matchable> {
 // node whose bit its premises test, where the walk knows the bit, and
 // narrows the range of the word its conclusion is about.
 fn testing() → List<Matchable> {
-    [below_left_entry.at_test(9), below_right_entry.at_test(10), above_left_entry.at_test(11), above_right_entry.at_test(12)]
+    [below_left_entry.at_test(9), below_right_entry.at_test(10), above_left_entry.at_test(11), above_right_entry.at_test(12),
+        ne_zero_within_entry.at_test(48)]
 }
 
 // ---------------------------------------------------------------------------

@@ -1094,6 +1094,17 @@ pub static NO_OPTIMIZE: Flag = Flag {
     help: "compile without the verified optimizer",
 };
 
+pub static OWNED_EXPLAIN_OPTIMIZER: Flag = Flag {
+    name: "--explain-optimizer",
+    aliases: &[],
+    arity: Arity::Optional(Kind::Text, "all|json"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::Forward,
+    help: "show applied optimizer passes, pass-impact waterfall, and hotspots (`=all` adds rejected candidates; `=json` prints `heather.perf.explain.v1` JSON)",
+};
+
 pub static COMPILE_OWNED: Command = Command {
     name: "owned",
     section: Section::Native,
@@ -1105,7 +1116,7 @@ pub static COMPILE_OWNED: Command = Command {
     min: 2,
     max: Some(2),
     min_unless: &[],
-    flags: &[&OWNED_ELF, &OWNED_ASM, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&OWNED_ELF, &OWNED_ASM, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &OWNED_EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
     examples: &["heather native owned examples/owned-native/arith.hthr gcd --run --arg 12 --arg 18"],
@@ -1151,7 +1162,7 @@ pub static BUILD: Command = Command {
     min: 1,
     max: Some(1),
     min_unless: &[],
-    flags: &[&EMIT, &BUILD_OUT, &OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&EMIT, &BUILD_OUT, &OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &OWNED_EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
     examples: &[
@@ -1174,7 +1185,7 @@ pub static RUN: Command = Command {
     min: 1,
     max: None,
     min_unless: &[],
-    flags: &[&OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &OWNED_EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: true,
     examples: &["heather run examples/owned-native/arith.hthr::gcd -- 12 18"],
@@ -1348,6 +1359,388 @@ pub static AUDIT_OBJ: Command = Command {
     double_dash: false,
     examples: &["heather obj audit sum_bytes.o --tsv"],
     notes: &[],
+};
+
+pub static PERF_PROFILE: Flag = Flag {
+    name: "--cpu",
+    aliases: &[],
+    arity: Arity::Value(Kind::Name, "<name>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "target CPU microarchitecture profile (`zen2`, `zen3`, `zen4`, `skylake`, `icelake`, `alderlake`, `golden-cove`, `sapphire-rapids`, or `unit`; default: `zen3`)",
+};
+
+pub static PERF_PROFILE_FILE: Flag = Flag {
+    name: "--profile-file",
+    aliases: &[],
+    arity: Arity::Value(Kind::Path, "<path.json>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "load calibrated microarchitecture profile overrides from a JSON file",
+};
+
+pub static PERF_MISP_RATE: Flag = Flag {
+    name: "--misp-rate",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<pct>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "conditional branch misprediction rate percentage 0..=100 (default: 50)",
+};
+
+pub static PERF_COMPARE: Flag = Flag {
+    name: "--compare",
+    aliases: &[],
+    arity: Arity::Value(Kind::Path, "<other.o>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "compare predicted core cost side-by-side against a symbol in another object file",
+};
+
+pub static PERF_COMPARE_SYMBOL: Flag = Flag {
+    name: "--compare-symbol",
+    aliases: &[],
+    arity: Arity::Value(Kind::Name, "<symbol>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "symbol name in `--compare`'s object file (defaults to the first symbol)",
+};
+
+pub static PERF_BLOCKS: Flag = Flag {
+    name: "--blocks",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "print per-basic-block cost and bottleneck breakdown",
+};
+
+pub static PERF_JSON: Flag = Flag {
+    name: "--json",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "print predicted core metrics as JSON",
+};
+
+pub static PERF_HEATMAP: Flag = Flag {
+    name: "--heatmap",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "render an instruction-level assembly performance heatmap (side-by-side when `--compare` is given)",
+};
+
+pub static PERF_HEATMAP_JSON: Flag = Flag {
+    name: "--heatmap-json",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "print the instruction-level assembly heatmap as JSON (`heather.perf.heatmap.v1`)",
+};
+
+pub static PERF_HEATMAP_HTML: Flag = Flag {
+    name: "--heatmap-html",
+    aliases: &[],
+    arity: Arity::Value(Kind::File, "<file.html>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Output,
+    daemon: Daemon::None,
+    help: "write a self-contained interactive HTML assembly heatmap presentation to this file",
+};
+
+pub static PERF_OBJ: Command = Command {
+    name: "perf",
+    section: Section::Object,
+    about: "predict x86-64 core latency, port pressure, and loop-branch costs for object code",
+    positionals: &[
+        Positional { name: "<file.o>", help: "the ELF64 x86-64 object file" },
+        Positional { name: "[<symbol>]", help: "a function symbol (default: every function in the object)" },
+    ],
+    min: 1,
+    max: Some(2),
+    min_unless: &[],
+    flags: &[&PERF_PROFILE, &PERF_PROFILE_FILE, &PERF_MISP_RATE, &PERF_COMPARE, &PERF_COMPARE_SYMBOL, &PERF_BLOCKS, &PERF_JSON, &PERF_HEATMAP, &PERF_HEATMAP_JSON, &PERF_HEATMAP_HTML],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather obj perf sparse_has.o sparse_has",
+        "heather obj perf eytzinger_lower_bound.o --cpu zen3 --compare gcc_eytz.o",
+        "heather obj perf eytzinger_lower_bound.o eytzinger_lower_bound --heatmap --heatmap-html eytz.html",
+    ],
+    notes: &[],
+};
+
+pub static PERF_FIT_OUT: Flag = Flag {
+    name: "--out",
+    aliases: &["-o"],
+    arity: Arity::Value(Kind::File, "<path.json>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Output,
+    daemon: Daemon::None,
+    help: "write the calibrated microarchitecture profile JSON to this path",
+};
+
+pub static PERF_FIT_BURSTS: Flag = Flag {
+    name: "--bursts",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<n>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Resources,
+    daemon: Daemon::None,
+    help: "number of short bursts per microbenchmark probe, 5..=200 (default: 40)",
+};
+
+pub static PERF_FIT_QUICK: Flag = Flag {
+    name: "--quick",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Resources,
+    daemon: Daemon::None,
+    help: "use shorter per-burst iteration counts for fast smoke calibration",
+};
+
+pub static PERF_FIT: Command = Command {
+    name: "fit",
+    section: Section::Object,
+    about: "calibrate an x86-64 microarchitecture profile on the local CPU using noise-resistant p5 burst probes",
+    positionals: &[],
+    min: 0,
+    max: Some(0),
+    min_unless: &[],
+    flags: &[&PERF_PROFILE, &PERF_PROFILE_FILE, &PERF_FIT_OUT, &PERF_FIT_BURSTS, &PERF_FIT_QUICK, &PERF_JSON],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather obj fit --cpu zen3 --out host_zen3.json",
+        "heather obj fit --quick --bursts 12 --json",
+    ],
+    notes: &[
+        "Measures instruction latency chains, store-to-load forwarding, L1/L2/L3/DRAM pointer-chasing, and differential branch-mispredict cost via `perf_event_open` (falling back to `RDPRU` / `RDTSCP`).",
+    ],
+};
+
+pub static PERF_SIM_WORKLOAD: Flag = Flag {
+    name: "--workload",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<spec>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "workload driver (`auto`, `eytzinger:<N>`, `eytzinger-sweep`, `stree:<N>`, `stree-sweep`, `sparse:<CAP>`, `uf:<N>`, `swiss:<CAP>`, `swiss-miss:<CAP>`, `rh:<CAP>`, `rh-miss:<CAP>`, or `scan:<LEN>`)",
+};
+
+pub static PERF_SIM_QUERIES: Flag = Flag {
+    name: "--queries",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<n>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Resources,
+    daemon: Daemon::None,
+    help: "number of measured workload calls to simulate and validate (default: 1024)",
+};
+
+pub static PERF_SIM_VALIDATE: Flag = Flag {
+    name: "--validate",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Action,
+    daemon: Daemon::None,
+    help: "link and run the exact same workload on local hardware via `perf_event_open` and compare multi-counter residuals",
+};
+
+pub static PERF_SIM_FIT_OUT: Flag = Flag {
+    name: "--fit-out",
+    aliases: &[],
+    arity: Arity::Value(Kind::File, "<path.json>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Output,
+    daemon: Daemon::None,
+    help: "fit dynamic M_full(theta) parameters against measured multi-counter hardware residuals (implies `--validate`) and write JSON",
+};
+
+pub static PERF_SIM_HOTSPOTS: Flag = Flag {
+    name: "--hotspots",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "print the top dynamic per-PC cycle, cache-miss, and branch-miss hotspots",
+};
+
+pub static PERF_SIM: Command = Command {
+    name: "sim",
+    section: Section::Object,
+    about: "simulate full OoO + cache + MSHR + branch-predictor execution (`M_full`) on x86-64 object code, with optional hardware validation and fitting",
+    positionals: &[
+        Positional { name: "<file.o>", help: "the ELF64 x86-64 object file" },
+        Positional { name: "[<symbol>]", help: "a function symbol (default: first function in the object)" },
+    ],
+    min: 1,
+    max: Some(2),
+    min_unless: &[],
+    flags: &[
+        &PERF_SIM_WORKLOAD, &PERF_SIM_QUERIES, &PERF_PROFILE, &PERF_PROFILE_FILE,
+        &PERF_COMPARE, &PERF_COMPARE_SYMBOL, &PERF_SIM_VALIDATE, &PERF_SIM_FIT_OUT,
+        &PERF_SIM_HOTSPOTS, &PERF_JSON,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather obj sim eytzinger_lower_bound.o eytzinger_lower_bound --workload eytzinger-sweep --compare gcc_ref.o --validate",
+        "heather obj sim sparse_has.o sparse_has --workload sparse:1024 --hotspots",
+    ],
+    notes: &[
+        "Simulates ROB window, per-port reservations, PSF/STLF/4K-aliasing, L1D/L2/L3 LRU caches, MSHRs (MLP), dTLB, stride prefetcher, and tournament branch prediction with speculative dispatch.",
+    ],
+};
+
+pub static SUPEROPT_EXPR: Flag = Flag {
+    name: "--expr",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<expr>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "target bitvector expression over x, y, z (e.g. `x * 9`, `(x & (y - 1)) < y`)",
+};
+
+pub static SUPEROPT_PRESET: Flag = Flag {
+    name: "--preset",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<name>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "run a built-in superoptimizer preset (use `--list-presets` to see all)",
+};
+
+pub static SUPEROPT_LIST_PRESETS: Flag = Flag {
+    name: "--list-presets",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "list built-in exact and abductive superoptimizer presets",
+};
+
+pub static SUPEROPT_WIDTH: Flag = Flag {
+    name: "--width",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<bits>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "bitvector width (`8`, `16`, `32`, or `64`; default `64`)",
+};
+
+pub static SUPEROPT_MAX_LEN: Flag = Flag {
+    name: "--max-len",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<ops>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "maximum candidate operation count in CEGIS enumeration (`1..=4`; default `3`)",
+};
+
+pub static SUPEROPT_ABDUCE: Flag = Flag {
+    name: "--abduce",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "when no cheaper unconditional rewrite exists, abduce the weakest precondition P unlocking a cheaper rewrite",
+};
+
+pub static SUPEROPT_EMIT: Flag = Flag {
+    name: "--emit",
+    aliases: &[],
+    arity: Arity::Value(Kind::File, "<out.hthr>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Output,
+    daemon: Daemon::None,
+    help: "write the synthesized zero-axiom `by bv_decide()` Heather theorem to a file",
+};
+
+pub static SUPEROPT_VERIFY: Flag = Flag {
+    name: "--verify",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Selects,
+    daemon: Daemon::None,
+    help: "kernel-check the synthesized rewrite with `heather check --deny-axioms` (`by bv_decide()`)",
+};
+
+pub static PERF_SUPEROPT: Command = Command {
+    name: "superopt",
+    section: Section::Object,
+    about: "abductive `bv_decide` bitvector superoptimizer scored under `M_core(cpu)` with zero-axiom Heather certificate emission",
+    positionals: &[
+        Positional { name: "[<expr>]", help: "optional positional target expression (or pass `--expr` / `--preset`)" },
+    ],
+    min: 0,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[
+        &SUPEROPT_EXPR, &SUPEROPT_PRESET, &SUPEROPT_LIST_PRESETS, &SUPEROPT_WIDTH,
+        &SUPEROPT_MAX_LEN, &SUPEROPT_ABDUCE, &PERF_PROFILE, &SUPEROPT_EMIT,
+        &SUPEROPT_VERIFY, &CACHE_DIR, &PERF_JSON,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather obj superopt --preset mul_pow2_add --verify",
+        "heather obj superopt --preset abduce_and_lt --abduce --verify",
+        "heather obj superopt --expr '(x >> 3) << 3' --cpu zen3 --verify",
+    ],
+    notes: &[
+        "Enumerates observational-equivalence classes up to `--max-len` ops, ranks strictly cheaper rewrites under `M_core(cpu)`, optionally abduces weakest preconditions, and emits standalone zero-axiom `by bv_decide()` theorems.",
+    ],
 };
 
 pub static K0_SEARCH: Flag = Flag {
@@ -1865,9 +2258,9 @@ pub static NATIVE: Command = group(
 pub static OBJ: Command = group(
     "obj",
     Section::Object,
-    "lift and audit x86-64 object code",
-    &[&LIFT_OBJ, &AUDIT_OBJ],
-    &["heather obj audit sum_bytes.o --tsv"],
+    "lift, audit, model, calibrate, simulate, and superoptimize x86-64 object code",
+    &[&LIFT_OBJ, &AUDIT_OBJ, &PERF_OBJ, &PERF_FIT, &PERF_SIM, &PERF_SUPEROPT],
+    &["heather obj audit sum_bytes.o --tsv", "heather obj perf sparse_has.o sparse_has", "heather obj fit --cpu zen3 --out host_zen3.json", "heather obj sim sparse_has.o --workload sparse:1024", "heather obj superopt --preset mul_pow2_add --verify"],
 );
 
 pub static EXPORT: Command = group(
@@ -1921,6 +2314,10 @@ pub static RENAMED: &[(&str, &[&str])] = &[
     ("linked-exports", &["native", "exports"]),
     ("lift-obj", &["obj", "lift"]),
     ("audit-obj", &["obj", "audit"]),
+    ("perf-obj", &["obj", "perf"]),
+    ("perf-fit", &["obj", "fit"]),
+    ("sim-obj", &["obj", "sim"]),
+    ("superopt-obj", &["obj", "superopt"]),
     ("export-k0", &["export", "k0"]),
     ("web-bundle", &["export", "web"]),
     ("probe", &["dev", "probe"]),

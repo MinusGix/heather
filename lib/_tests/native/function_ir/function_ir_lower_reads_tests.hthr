@@ -771,9 +771,9 @@ fn be_word_program() → Prog {
         .put(Block([MovRR(Rax, Rdx), AddRI8(Rax, b(3))]))
         .put(Block([CmpRR(Rax, Rsi)])).put(Jcc(AE, 4))
         .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rdx)])).put(asm_dword_load(DwordLoad(Rax, Rax))).put(Block([Bswap32(Rax)])).put(Jmp(5))
-        .label(4).put(Block([MovRI32(Rax, BitVec::ofNat(0))]))
+        .label(4).put(Block([XorRR(Rax, Rax)]))
         .label(5).put(Jmp(3))
-        .label(2).put(Block([MovRI32(Rax, BitVec::ofNat(0))]))
+        .label(2).put(Block([XorRR(Rax, Rax)]))
         .label(3)
         .put(Block([])).put(Block([])).put(Ret)
 }
@@ -882,9 +882,9 @@ fn be_put_program() → Prog {
         .put(Block([CmpRR(Rax, Rsi)])).put(Jcc(AE, 4))
         .put(Block([MovRI32(Rax, BitVec::ofNat(1)), Alu32Rex(Mov32, Rcx, Rcx), Bswap32(Rcx), MovRR(R8, Rdi), AddRR(R8, Rdx)]))
         .put(asm_dword_store(DwordStore(R8, Rcx))).put(Jmp(5))
-        .label(4).put(Block([MovRI32(Rax, BitVec::ofNat(0))]))
+        .label(4).put(Block([XorRR(Rax, Rax)]))
         .label(5).put(Jmp(3))
-        .label(2).put(Block([MovRI32(Rax, BitVec::ofNat(0))]))
+        .label(2).put(Block([XorRR(Rax, Rax)]))
         .label(3)
         .put(Block([])).put(Block([])).put(Ret)
 }

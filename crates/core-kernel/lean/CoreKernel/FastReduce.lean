@@ -89,7 +89,7 @@ def whnfFast (env : FastEnv) (a : Arena) (memo : WhnfMemo) (e : NodeId)
     match hit with
     | some w => okFuel (a, w, memo) fuel
     | none =>
-      let memo := if memo.size ≥ 16384 then {} else memo
+      let memo := if memo.size ≥ 262144 then {} else memo
       match fuel with
       | 0 => .error .outOfFuel
       | fuel' + 1 =>

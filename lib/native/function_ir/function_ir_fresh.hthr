@@ -219,7 +219,7 @@ theorem Node::holds_agree(self node: Node, values, other: Valuation(), buffers: 
             sym(cong_fn(λ (x: BitVec(64)) => byte_word(buffer_byte(buffers, buffer, x.toNat())), agree(index, Inr(Inl(refl)), 64))))),
         BufferStore(_, _, _, _) => λ agree h => h,
         Resize(from, to, output, source) => λ agree h => trans(agree(output, Inl(refl), to), trans(h,
-            sym(cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := to), agree(source, Inr(Inl(refl)), from))))),
+            sym(cong_fn(λ (x: BitVec(from)) => x.resize(to), agree(source, Inr(Inl(refl)), from))))),
         SignResize(from, to, output, source) => λ agree h => trans(agree(output, Inl(refl), to), trans(h,
             sym(cong_fn(λ (x: BitVec(from)) => x.sresize(to), agree(source, Inr(Inl(refl)), from))))),
         TableRead(width, output, bits, index, entries) => λ agree h => trans(agree(output, Inl(refl), width), trans(h,

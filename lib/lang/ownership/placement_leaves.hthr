@@ -576,7 +576,8 @@ theorem word_lowers(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: lev
     value_lower(tys, strs, inj, h, Plain(Dyn(SWord(WBits(b)), r))) = Some([x86_64_call_contract::Word(r.resize(64))])
 {
     j(sym(sz), λ q _ => (match q as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat(r.toNat()))]), None => None })
-        = Some([x86_64_call_contract::Word(r.resize(64))]), refl)
+        = Some([x86_64_call_contract::Word(r.resize(64))]),
+        cong_fn(λ (w: BitVec(64)) => Some([x86_64_call_contract::Word(w)]), sym(BitVec::resize_eq_ofNat_toNat(b, 64, r))))
 }
 
 // The level-2 result of an operation at `b` bits, lowered: the operation
@@ -598,8 +599,9 @@ theorem op_lowers(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level
     let vx = dw.witness;
     let bv: BitVec(b) = Dyn::back(tys, SWord(WBits(b)), dy, Width::of_nat(WBits(b), 0));
     let bl: (dy = Dyn(SWord(WBits(b)), bv)) = sym(Dyn::back_like(tys, SWord(WBits(b)), dy, Width::of_nat(WBits(b), 0), Shape::same_of_eq(dy.code, SWord(WBits(b)), ey)));
-    let base: OpLowers(tys, strs, inj, h, b, op, Dyn(SWord(WBits(b)), vx), dy) = OpLowers(x := vx, y := bv, vx := refl,
-        vy := cong_fn(λ (d: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, d), n := 64), bl),
+    let base: OpLowers(tys, strs, inj, h, b, op, Dyn(SWord(WBits(b)), vx), dy) = OpLowers(x := vx, y := bv,
+        vx := sym(BitVec::resize_eq_ofNat_toNat(b, 64, vx)),
+        vy := trans(cong_fn(λ (d: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, d), n := 64), bl), sym(BitVec::resize_eq_ofNat_toNat(b, 64, bv))),
         low := word_lowers(tys, strs, inj, h, b, s, sz, Width::op(WBits(b), op, vx, bv)), code := refl);
     j(sym(dw.proof), λ d _ => OpLowers(tys, strs, inj, h, b, op, d, dy), base)
 }
@@ -1087,14 +1089,14 @@ theorem settle_runs(blocks: Blocks, c: Config, b, src: Nat, r: BitVec(64), at: c
             OpRan(l2 := c.locals, run := refl, agree := Locals::agree_refl(c.locals, src), past := Nat::le_refl(src), word := trans(at, back))
         },
         False => {
-            let v2 = λ (w: Nat) => BitVec::ofNat(ws(64, src).toNat(), n := w);
+            let v2 = λ (w: Nat) => ws(64, src).resize(w);
             let w2 = Valuation::set(ws, src + 1, v2);
-            let v3 = λ (w: Nat) => BitVec::ofNat(w2(b, src + 1).toNat(), n := w);
+            let v3 = λ (w: Nat) => w2(b, src + 1).resize(w);
             let w3 = Valuation::set(w2, src + 1 + 1, v3);
             let a2: Locals::Agree(c.locals, Locals(w2, c.locals.refs), src) = Locals::agree_set(c.locals, src + 1, v2, src, { omega });
             let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), src) = Locals::agree_set(Locals(w2, c.locals.refs), src + 1 + 1, v3, src, { omega });
-            let at3: (w3(64, src + 1 + 1) = BitVec::ofNat(w2(b, src + 1).toNat(), n := 64)) = Valuation::set_here(w2, src + 1 + 1, v3, 64);
-            let at2: (w2(b, src + 1) = BitVec::ofNat(ws(64, src).toNat(), n := b)) = Valuation::set_here(ws, src + 1, v2, b);
+            let at3: (w3(64, src + 1 + 1) = w2(b, src + 1).resize(64)) = Valuation::set_here(w2, src + 1 + 1, v3, 64);
+            let at2: (w2(b, src + 1) = ws(64, src).resize(b)) = Valuation::set_here(ws, src + 1, v2, b);
             OpRan(l2 := Locals(w3, c.locals.refs), run := refl,
                 agree := Locals::agree_trans(c.locals, Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), src, a2, a3),
                 past := Nat::le_succ_r(src, src + 1, Nat::le_succ_r(src, src, Nat::le_refl(src))),
@@ -1128,15 +1130,15 @@ theorem cast_settle_runs(blocks: Blocks, c: Config, b, src, next: Nat, lt: src <
                 word := j(sym(sd), λ x _ => c.locals.word(x) = r.resize(b).resize(64), trans(at, back)))
         },
         False => {
-            let v2 = λ (w: Nat) => BitVec::ofNat(ws(64, src).toNat(), n := w);
+            let v2 = λ (w: Nat) => ws(64, src).resize(w);
             let w2 = Valuation::set(ws, next, v2);
-            let v3 = λ (w: Nat) => BitVec::ofNat(w2(b, next).toNat(), n := w);
+            let v3 = λ (w: Nat) => w2(b, next).resize(w);
             let w3 = Valuation::set(w2, next + 1, v3);
             let a2: Locals::Agree(c.locals, Locals(w2, c.locals.refs), next) = Locals::agree_set(c.locals, next, v2, next, Nat::le_refl(next));
             let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next) =
                 Locals::agree_set(Locals(w2, c.locals.refs), next + 1, v3, next, Nat::le_succ_r(next, next, Nat::le_refl(next)));
-            let at3: (w3(64, next + 1) = BitVec::ofNat(w2(b, next).toNat(), n := 64)) = Valuation::set_here(w2, next + 1, v3, 64);
-            let at2: (w2(b, next) = BitVec::ofNat(ws(64, src).toNat(), n := b)) = Valuation::set_here(ws, next, v2, b);
+            let at3: (w3(64, next + 1) = w2(b, next).resize(64)) = Valuation::set_here(w2, next + 1, v3, 64);
+            let at2: (w2(b, next) = ws(64, src).resize(b)) = Valuation::set_here(ws, next, v2, b);
             let st: (settle(b, src, next) = [Compute(Resize(64, b, next, src)), Compute(Resize(b, 64, next + 1, next))]) =
                 cong_fn(λ (q: Bool) => match q { True => Nil, False => [Compute(Resize(64, b, next, src)), Compute(Resize(b, 64, next + 1, next))] }, h64);
             let sd: (settled(b, src, next) = next + 1) = cong_fn(λ (q: Bool) => match q { True => src, False => next + 1 }, h64);
@@ -1323,13 +1325,15 @@ theorem cast_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: C
         let dw = dyn_word_at(tys, ba, d.code, trans(wsv.code, cv), d.val);
         let x = dw.witness;
         let dx: (d = Dyn(SWord(WBits(ba)), x)) = dw.proof;
-        let reg: (c.locals.word(t.id) = x.resize(64)) = trans(wsv.word, cong_fn(λ (q: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, q), n := 64), dx));
+        let reg: (c.locals.word(t.id) = x.resize(64)) = trans(wsv.word,
+            trans(cong_fn(λ (q: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, q), n := 64), dx), sym(BitVec::resize_eq_ofNat_toNat(ba, 64, x))));
         let lt: (t.id < next) = slot_below(e, next, rel.below, v, sv, gv, t, word_mem(sv, t, wt));
         let cr = cast_settle_runs(blocks, c, bits, t.id, next, lt, x.resize(64), reg);
         let out = settled(bits, t.id, next);
         let cell = Cell::plain(tys, Dyn::cast(tys, WBits(bits), d));
         let cd: (Dyn::cast(tys, WBits(bits), d) = Dyn(SWord(WBits(bits)), x.resize(bits))) =
-            cong_fn(λ (q: Dyn(tys)) => Dyn::cast(tys, WBits(bits), q), dx);
+            trans(cong_fn(λ (q: Dyn(tys)) => Dyn::cast(tys, WBits(bits), q), dx),
+                cong_fn(λ (v: BitVec(bits)) => Dyn(SWord(WBits(bits)), v), sym(BitVec::resize_eq_ofNat_toNat(ba, bits, x))));
         let low: (value_lower(tys, strs, inj, m.heap, Plain(Dyn::cast(tys, WBits(bits), d))) = Some([x86_64_call_contract::Word(x.resize(bits).resize(64))])) =
             trans(cong_fn(λ (q: Dyn(tys)) => value_lower(tys, strs, inj, m.heap, Plain(q)), cd), word_lowers(tys, strs, inj, m.heap, bits, s, sz, x.resize(bits)));
         let settles: (x.resize(64).resize(bits).resize(64) = x.resize(bits).resize(64)) =
@@ -1401,7 +1405,7 @@ theorem table_runs(blocks: Blocks, c: Config, bits: Nat, es: List<Nat>, src, nex
     TableRan(blocks, c, bits, es, src, next, ba, x)
 {
     let ws = c.locals.words;
-    let v2 = λ (w: Nat) => BitVec::ofNat(ws(64, src).toNat(), n := w);
+    let v2 = λ (w: Nat) => ws(64, src).resize(w);
     let w2 = Valuation::set(ws, next, v2);
     let v3 = λ (w: Nat) => BitVec::ofNat(table_entry(es, w2(bits, next).toNat()), n := w);
     let w3 = Valuation::set(w2, next + 1, v3);
@@ -1409,7 +1413,7 @@ theorem table_runs(blocks: Blocks, c: Config, bits: Nat, es: List<Nat>, src, nex
     let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next) =
         Locals::agree_set(Locals(w2, c.locals.refs), next + 1, v3, next, Nat::le_succ_r(next, next, Nat::le_refl(next)));
     let at3: (w3(64, next + 1) = BitVec::ofNat(table_entry(es, w2(bits, next).toNat()), n := 64)) = Valuation::set_here(w2, next + 1, v3, 64);
-    let at2: (w2(bits, next) = BitVec::ofNat(ws(64, src).toNat(), n := bits)) = Valuation::set_here(ws, next, v2, bits);
+    let at2: (w2(bits, next) = ws(64, src).resize(bits)) = Valuation::set_here(ws, next, v2, bits);
     let low: (w2(bits, next) = x.resize(bits)) =
         trans(at2, trans(cong_fn(λ (z: BitVec(64)) => z.resize(bits), at), BitVec::resize_narrowed(bits, 64, fits, x)));
     TableRan(l2 := Locals(w3, c.locals.refs), run := refl,
@@ -1430,12 +1434,16 @@ theorem table_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
         let dw = dyn_word_at(tys, ba, d.code, trans(wsv.code, cv), d.val);
         let x = dw.witness;
         let dx: (d = Dyn(SWord(WBits(ba)), x)) = dw.proof;
-        let reg: (c.locals.word(t.id) = x.resize(64)) = trans(wsv.word, cong_fn(λ (q: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, q), n := 64), dx));
+        let reg: (c.locals.word(t.id) = x.resize(64)) = trans(wsv.word,
+            trans(cong_fn(λ (q: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, q), n := 64), dx), sym(BitVec::resize_eq_ofNat_toNat(ba, 64, x))));
         let lt: (t.id < next) = slot_below(e, next, rel.below, v, sv, gv, t, word_mem(sv, t, wt));
         let tr = table_runs(blocks, c, bits, es, t.id, next, fits, ba, x, reg);
         let y: BitVec(64) = BitVec::ofNat(table_entry(es, x.resize(bits).toNat()));
         let cell = Cell::plain(tys, Dyn::table(tys, bits, es, d));
-        let cd: (Dyn::table(tys, bits, es, d) = Dyn(SWord(WBits(64)), y)) = cong_fn(λ (q: Dyn(tys)) => Dyn::table(tys, bits, es, q), dx);
+        let cd: (Dyn::table(tys, bits, es, d) = Dyn(SWord(WBits(64)), y)) =
+            trans(cong_fn(λ (q: Dyn(tys)) => Dyn::table(tys, bits, es, q), dx),
+                cong_fn(λ (v: BitVec(bits)) => Dyn(SWord(WBits(64)), BitVec::ofNat(table_entry(es, v.toNat()))),
+                    sym(BitVec::resize_eq_ofNat_toNat(ba, bits, x))));
         let low: (value_lower(tys, strs, inj, m.heap, Plain(Dyn::table(tys, bits, es, d))) = Some([x86_64_call_contract::Word(y.resize(64))])) =
             trans(cong_fn(λ (q: Dyn(tys)) => value_lower(tys, strs, inj, m.heap, Plain(q)), cd), word_lowers(tys, strs, inj, m.heap, 64, 8, refl, y));
         let rv: (read_values([word_id(next + 1)], tr.l2) = Some([x86_64_call_contract::Word(y.resize(64))])) =

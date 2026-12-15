@@ -1578,7 +1578,48 @@ theorem compare_selects(values: Valuation(), g: Gprs, op: CompareOp, condition, 
                     j(sym(holds), λ w _ => !op.apply(values(64, left), values(64, right)) = !w.head_bit(), refl)))))
 }
 
-fn File::compare_test(self file: File, condition: Nat, compared: Comparison,
+theorem test_self_eq_zero(x: BitVec(64)): is_zero_bits(64, x.band(x)) = x.eq_bit(BitVec::zero()) {
+    j(sym(BitVec::band_self(64, x)), λ y _ => is_zero_bits(64, y) = x.eq_bit(BitVec::zero()),
+        match eq: x.eq_bit(BitVec::zero()) {
+            True => j(sym(BitVec::eq_of_eq_bit(64, x, BitVec::zero(), eq)), λ y _ => is_zero_bits(64, y) = True, zero_bits_zero(64)),
+            False => match z: is_zero_bits(64, x) {
+                False => refl,
+                True => absurd(trans(sym(eq), j(sym(zero_of_zero_bits(64, x, z)), λ y _ => y.eq_bit(BitVec::zero()) = True, refl))),
+            },
+        })
+}
+
+theorem eq_bit_comm64(a, b: BitVec(64)): a.eq_bit(b) = b.eq_bit(a) {
+    match ab: a.eq_bit(b) {
+        True => sym(j(BitVec::eq_of_eq_bit(64, a, b, ab), λ y _ => y.eq_bit(a) = True, BitVec::eq_bit_self(64, a))),
+        False => match ba: b.eq_bit(a) {
+            False => refl,
+            True => absurd(trans(sym(ab), j(sym(BitVec::eq_of_eq_bit(64, b, a, ba)), λ y _ => a.eq_bit(y) = True, BitVec::eq_bit_self(64, a)))),
+        },
+    }
+}
+
+theorem is_zero_selects(values: Valuation(), g: Gprs, condition, left, right: Nat, a: Gpr,
+    left_rep: values(64, left) = read_gpr(a, g), right_zero: values(64, right) = BitVec::zero(),
+    holds: Same.Holds(values, condition, left, right)):
+    IsZero(a).taken(g) = !values(1, condition).head_bit()
+{
+    let x = read_gpr(a, g);
+    let bit_eq: (values(64, left).eq_bit(values(64, right)) = x.eq_bit(BitVec::zero())) =
+        j(sym(left_rep), λ l _ => l.eq_bit(values(64, right)) = x.eq_bit(BitVec::zero()),
+            j(sym(right_zero), λ r _ => x.eq_bit(r) = x.eq_bit(BitVec::zero()), refl));
+    trans(cong_fn<Bool, Bool>(λ c => !c, test_self_eq_zero(x)),
+        trans(cong_fn<Bool, Bool>(λ c => !c, sym(bit_eq)),
+            j(sym(holds), λ w _ => !values(64, left).eq_bit(values(64, right)) = !w.head_bit(), refl)))
+}
+
+theorem same_holds_comm(values: Valuation(), condition, left, right: Nat,
+    holds: Same.Holds(values, condition, left, right)): Same.Holds(values, condition, right, left)
+{
+    trans(holds, cong_fn(λ (c: Bool) => BitVec::ofBool(c), eq_bit_comm64(values(64, left), values(64, right))))
+}
+
+fn File::compare_test_cmp(self file: File, condition: Nat, compared: Comparison,
     known: known_comparison(file.known, condition) = Some(compared)) → Option<Tested(file, condition)> {
     match file.find(Held(compared.left, Word)) {
         None => None,
@@ -1589,6 +1630,60 @@ fn File::compare_test(self file: File, condition: Nat, compared: Comparison,
                     a.register, b.right, a.at.rep(values, g, represents), b.rep(values, g, represents),
                     known_comparison_holds(values, condition, compared, file.known, known, represents.right)))),
         },
+    }
+}
+
+fn File::compare_test(self file: File, condition: Nat, compared: Comparison,
+    known: known_comparison(file.known, condition) = Some(compared)) → Option<Tested(file, condition)> {
+    match ho: compared.op {
+        Same => {
+            let same_h = λ (values: Valuation()) (holds: KnownHold(values, file.known)) =>
+                j(ho, λ o _ => o.Holds(values, condition, compared.left, compared.right),
+                    known_comparison_holds(values, condition, compared, file.known, known, holds));
+            match hr: known_value(file.known, compared.right) {
+                Some(c) => match h0: c.same(0) {
+                    True => match file.find(Held(compared.left, Word)) {
+                        Some(a) => Some(Tested(IsZero(a.register), λ values g represents =>
+                            is_zero_selects(values, g, condition, compared.left, compared.right, a.register,
+                                a.at.rep(values, g, represents),
+                                trans(known_value_holds(values, compared.right, c, file.known, hr, represents.right),
+                                    cong_fn(λ (n: Nat) => BitVec::ofNat(n), c.same_sound(0, h0))),
+                                same_h(values, represents.right)))),
+                        None => file.compare_test_cmp(condition, compared, known),
+                    },
+                    False => file.compare_test_cmp(condition, compared, known),
+                },
+                None => match hl: known_value(file.known, compared.left) {
+                    Some(c) => match h0: c.same(0) {
+                        True => match file.find(Held(compared.right, Word)) {
+                            Some(b) => Some(Tested(IsZero(b.register), λ values g represents =>
+                                is_zero_selects(values, g, condition, compared.right, compared.left, b.register,
+                                    b.at.rep(values, g, represents),
+                                    trans(known_value_holds(values, compared.left, c, file.known, hl, represents.right),
+                                        cong_fn(λ (n: Nat) => BitVec::ofNat(n), c.same_sound(0, h0))),
+                                    same_holds_comm(values, condition, compared.left, compared.right, same_h(values, represents.right))))),
+                            None => file.compare_test_cmp(condition, compared, known),
+                        },
+                        False => match file.compare_test_cmp(condition, compared, known) {
+                            Some(t) => Some(t),
+                            None => match file.find(Held(compared.right, Word)) {
+                                None => None,
+                                Some(b) => match file.cmp_right(compared.left) {
+                                    None => None,
+                                    Some(a) => Some(Tested(Compare(Same.fails(), b.register, a.right),
+                                        λ values g represents => compare_selects(values, g, Same, condition, compared.right, compared.left,
+                                            b.register, a.right, b.at.rep(values, g, represents), a.rep(values, g, represents),
+                                            same_holds_comm(values, condition, compared.left, compared.right, same_h(values, represents.right))))),
+                                },
+                            },
+                        },
+                    },
+                    None => file.compare_test_cmp(condition, compared, known),
+                },
+            }
+        },
+        Below => file.compare_test_cmp(condition, compared, known),
+        Less => file.compare_test_cmp(condition, compared, known),
     }
 }
 

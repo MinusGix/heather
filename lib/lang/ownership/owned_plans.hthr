@@ -11,6 +11,13 @@ import bytes_level_replay::{replay};
 import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
+// Register default LoopPass (`bytes_level_guards`) and WordPass
+// (`bytes_level_polarity`) entries read via `registered(...)`.
+import bytes_level_guards;
+import bytes_level_polarity;
+import bytes_level_branchless;
+import bytes_level_loop_dead;
+import bytes_level_licm;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import function_ir_rule::{RuleEntry};
@@ -39,9 +46,22 @@ fn stage_input(r: Routine, merge, large: Bool, passes: List<LoopPass> := registe
     }
 }
 
+fn prep_words(r: Routine, merge: Bool, patches: List<WordPass> := registered(WordPass)) → Routine {
+    match merge { True => r.patched(patches).versioned(), False => r }
+}
+
+fn replay_core(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),
+    table: List<Rule> := rules_with(registered(RuleEntry))) → Option<Routine> {
+    replay_routine(table, prep_words(r, merge, patches := patches), plan)
+}
+
+fn post_words(r: Routine, merge: Bool) → Routine {
+    match merge { True => r.branchless().prune_loop_outputs().hoist_loop_consts(), False => r }
+}
+
 fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),
     table: List<Rule> := rules_with(registered(RuleEntry))) → Option<Routine> {
-    replay_routine(table, match merge { True => r.patched(patches).versioned(), False => r }, plan)
+    replay_core(r, merge, plan, patches := patches, table := table).map(λ (done: Routine) => post_words(done, merge))
 }
 
 // The program the plan is for: the placed one, its runs of leaves merged
@@ -56,7 +76,8 @@ fn owned_base(q: Program, merge: Bool, passes: List<LoopPass> := registered(Loop
 // answer.
 fn placed_replayed(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
     o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
-    o.and_then(λ (q: Program) => replay(table, owned_base(q, merge, passes := passes, patches := patches), plans))
+    o.and_then(λ (q: Program) => replay(table, owned_base(q, merge, passes := passes, patches := patches), plans)
+        .map(λ (done: Program) => match merge { True => match q.allocates() { True => done, False => done.branchless().prune_loop_outputs().hoist_loop_consts() }, False => done }))
 }
 
 // Whether a routine's plan edits anything.

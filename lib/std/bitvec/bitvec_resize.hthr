@@ -2,8 +2,9 @@
 // words held zero-extended in a wider one
 // (issues/function-ir-narrow-arithmetic.md).
 //
-// `x.resize(w)` is `ofNat(x.toNat())`: the zero extension where `w` is wider
-// and the low bits where it is narrower, which is FunctionIR's `Resize` node
+// `x.resize(w)` is `widen_bits(w, n, x, False)`: the zero extension where `w`
+// is wider and the low bits where it is narrower (extensionally `ofNat(x.toNat())`,
+// `BitVec::resize_eq_ofNat_toNat`), which is FunctionIR's `Resize` node
 // and the unsigned twin of `sresize`. A compiler that keeps a value of width
 // `n` in a register of width `m` keeps `x.resize(m)` there, and this module
 // is what that costs it per operation:
@@ -30,16 +31,39 @@ import list;
 import logic;
 import nat;
 
-fn BitVec::resize({n: Nat}, self x: BitVec(n), w: Nat) → BitVec(w) { BitVec::ofNat(x.toNat()) }
+fn BitVec::resize({n: Nat}, self x: BitVec(n), w: Nat) → BitVec(w) { BitVec::widen_bits(w, n, x, False) }
 
-theorem BitVec::resize_self(n: Nat, x: BitVec(n)): x.resize(n) = x { BitVec::ofNat_toNat(n, x) }
+theorem BitVec::widen_bits_take_low(s: Bool, n, extra: Nat): (x: BitVec(extra + n)) →
+    BitVec::widen_bits(n, extra + n, x, s) = x.take_low(n, extra)
+{
+    match n {
+        Zero => λ x => refl,
+        Succ(k, ih) => λ x => BitVec::cons_bit_tail_cong(k, x.head_bit(), ih(x.tail_bits())),
+    }
+}
+
+theorem BitVec::resize_self(n: Nat): (x: BitVec(n)) → x.resize(n) = x {
+    match n {
+        Zero => λ x => BitVec::ofNat_toNat(0, x),
+        Succ(k, ih) => λ x => trans(BitVec::cons_bit_tail_cong(k, x.head_bit(), ih(x.tail_bits())), BitVec::cons_head_tail(k, x)),
+    }
+}
 
 theorem BitVec::resize_zero_extend(n, extra: Nat, x: BitVec(n)): x.resize(extra + n) = x.zero_extend(extra) {
-    BitVec::ofNat_toNat_zero_extend(n, extra, x)
+    BitVec::widen_bits_concat(False, extra, n, x)
 }
 
 theorem BitVec::resize_truncate(n, extra: Nat, x: BitVec(extra + n)): x.resize(n) = x.truncate(n, extra) {
-    BitVec::ofNat_toNat_truncate(n, extra, x)
+    BitVec::widen_bits_take_low(False, n, extra, x)
+}
+
+theorem BitVec::resize_eq_ofNat_toNat(n, w: Nat, x: BitVec(n)): x.resize(w) = BitVec::ofNat(x.toNat()) {
+    match n.le_total(w) {
+        Inl(le) => j(n.sub_add_cancel(w, le), λ v _ => x.resize(v) = BitVec::ofNat(x.toNat(), n := v),
+            trans(BitVec::resize_zero_extend(n, w - n, x), sym(BitVec::ofNat_toNat_zero_extend(n, w - n, x)))),
+        Inr(ge) => j(w.sub_add_cancel(n, ge), λ v _ => (y: BitVec(v)) → y.resize(w) = BitVec::ofNat(y.toNat(), n := w),
+            λ y => trans(BitVec::resize_truncate(w, n - w, y), sym(BitVec::ofNat_toNat_truncate(w, n - w, y))))(x),
+    }
 }
 
 // Truncation keeps subtraction, as it keeps addition: the borrow ripples up
@@ -308,23 +332,15 @@ theorem BitVec::zeros_over_toNat(n: Nat, v: BitVec(n), extra: Nat): BitVec::zero
 
 theorem BitVec::zeros_over_resize(n, extra: Nat, v: BitVec(n)): BitVec::zeros_over(n, extra, v) = v.resize(n + extra) {
     trans(sym(BitVec::ofNat_toNat(n + extra, BitVec::zeros_over(n, extra, v))),
-        cong_fn(λ (value: Nat) => BitVec::ofNat(value, n := n + extra), BitVec::zeros_over_toNat(n, v, extra)))
+    trans(cong_fn(λ (value: Nat) => BitVec::ofNat(value, n := n + extra), BitVec::zeros_over_toNat(n, v, extra)),
+        sym(BitVec::resize_eq_ofNat_toNat(n, n + extra, v))))
 }
 
-// A word without its top bit is its value at one bit less. The recursion is
-// `ofNat_toNat`'s.
+// A word without its top bit is its value at one bit less.
 theorem BitVec::resize_init(n: Nat): (u: BitVec(n + 1)) → u.resize(n) = u.init() {
     match n {
         Zero => λ u => refl,
-        Succ(k, ih) => λ u => {
-            let h = u.head_bit();
-            let m = (u.tail_bits()).toNat();
-            BitVec::cons_bit_cong(k, BitVec::odd_bit_digit(h, m),
-                trans(j(BitVec::half_digit(h, m),
-                        λ y _ => BitVec::ofNat(Nat::half(Nat::of_bit(h) + Nat::twice(m)), n := k) = BitVec::ofNat(y), refl),
-                    ih(u.tail_bits())),
-                a := BitVec::odd_bit(Nat::of_bit(h) + Nat::twice(m)), b := h)
-        },
+        Succ(k, ih) => λ u => BitVec::cons_bit_tail_cong(k, u.head_bit(), ih(u.tail_bits())),
     }
 }
 
@@ -338,9 +354,12 @@ theorem BitVec::ofNat_narrowed(n, extra, value: Nat):
 
 theorem BitVec::resize_low_bits(n, extra: Nat): (y: BitVec(n + extra)) → y.resize(n) = BitVec::low_bits(n, extra, y) {
     match extra {
-        Zero => λ y => BitVec::ofNat_toNat(n, y),
-        Succ(k, ih) => λ y => trans(sym(BitVec::ofNat_narrowed(n, k, y.toNat())),
-            trans(cong_fn(λ (z: BitVec(n + k)) => z.resize(n), BitVec::resize_init(n + k, y)), ih(y.init()))),
+        Zero => λ y => BitVec::resize_self(n, y),
+        Succ(k, ih) => λ y => trans(BitVec::resize_eq_ofNat_toNat(n + k + 1, n, y),
+            trans(sym(BitVec::ofNat_narrowed(n, k, y.toNat())),
+            trans(cong_fn(λ (z: BitVec(n + k)) => BitVec::ofNat(z.toNat(), n := n),
+                    trans(sym(BitVec::resize_eq_ofNat_toNat(n + k + 1, n + k, y)), BitVec::resize_init(n + k, y))),
+            trans(sym(BitVec::resize_eq_ofNat_toNat(n + k, n, y.init())), ih(y.init()))))),
     }
 }
 
@@ -510,7 +529,9 @@ theorem BitVec::resize_toNat(n, m: Nat, fits: n <= m, a: BitVec(n)): a.resize(m)
 // Widened and then resized is resized: to its own width that is the word
 // back, to a wider one the wider extension.
 theorem BitVec::resize_widened(n, m: Nat, fits: n <= m, a: BitVec(n), w: Nat): a.resize(m).resize(w) = a.resize(w) {
-    cong_fn(λ (value: Nat) => BitVec::ofNat(value, n := w), BitVec::resize_toNat(n, m, fits, a))
+    trans(BitVec::resize_eq_ofNat_toNat(m, w, a.resize(m)),
+    trans(cong_fn(λ (value: Nat) => BitVec::ofNat(value, n := w), BitVec::resize_toNat(n, m, fits, a)),
+        sym(BitVec::resize_eq_ofNat_toNat(n, w, a))))
 }
 
 theorem BitVec::resize_round_trip(n, m: Nat, fits: n <= m, a: BitVec(n)): a.resize(m).resize(n) = a {
@@ -519,7 +540,11 @@ theorem BitVec::resize_round_trip(n, m: Nat, fits: n <= m, a: BitVec(n)): a.resi
 
 // Narrowed by way of a width between is narrowed.
 theorem BitVec::resize_narrowed(n, m: Nat, fits: n <= m, {k: Nat}, x: BitVec(k)): x.resize(m).resize(n) = x.resize(n) {
-    j(n.le_add(m, fits), λ w _ => x.resize(w).resize(n) = x.resize(n), BitVec::ofNat_narrowed(n, m - n, x.toNat()))
+    trans(BitVec::resize_eq_ofNat_toNat(m, n, x.resize(m)),
+    trans(cong_fn(λ (z: BitVec(m)) => BitVec::ofNat(z.toNat(), n := n), BitVec::resize_eq_ofNat_toNat(k, m, x)),
+    trans(j(n.le_add(m, fits), λ w _ => BitVec::ofNat(BitVec::ofNat(x.toNat(), n := w).toNat(), n := n) = BitVec::ofNat(x.toNat()),
+            BitVec::ofNat_narrowed(n, m - n, x.toNat())),
+        sym(BitVec::resize_eq_ofNat_toNat(k, n, x)))))
 }
 
 // ---------------------------------------------------------------------------

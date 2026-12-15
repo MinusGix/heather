@@ -799,27 +799,16 @@ theorem planned_loop(r: Routine, ps: List<Place>, unguarded: Program([r]).guards
         j(sym(picked), λ choice _ => ((match choice as λ _ => Option<List<RoutinePlan>> { None => None, Some(rp) => Some([rp]) }).map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps)), cong_fn(λ (xs: List<Place>) => Some(xs), ps.append_nil())))
 }
 
-// Check the unsuccessful folded attempt and the successful plain
-// attempt separately so each walk has its own proof budget.
-theorem nested_folded(): join_routine(nested_yes()).plan_with(1, 6, True, True) = None { refl }
+// Both the folded attempt (using `test r, r` for the folded `0` in `Equal`)
+// and the plain attempt succeed; the ladder takes the folded plan directly.
+theorem nested_folded(): join_routine(nested_yes()).plan_with(1, 6, True, True).is_some() = True { refl }
 theorem nested_plain(): join_routine(nested_yes()).plan_with(1, 6, False, True) = Some(RoutinePlan([], nested_pass_places())) { refl }
 
-theorem nested_ladder(r: Routine, p: RoutinePlan, folded: r.plan_with(1, 6, True, True) = None, plain: r.plan_with(1, 6, False, True) = Some(p)):
-    plan_ladder(r, 1, [Pair(6, True), Pair(6, False)], True) = Some(p) {
-    j(sym(folded), λ first _ => ((match first as λ _ => Option<RoutinePlan> {
-        Some(rp) => Some(rp), None => plan_ladder(r, 1, [Pair(6, False)], True),
-    }) = Some(p)),
-        j(sym(plain), λ second _ => ((match second as λ _ => Option<RoutinePlan> {
-            Some(rp) => Some(rp), None => None,
-        }) = Some(p)), refl))
-}
-
-theorem nested_pass_planned(): nested_pass_program().plan() = Some(nested_pass_places()) {
-    planned_loop(join_routine(nested_yes()), nested_pass_places(), refl, refl,
-        nested_ladder(join_routine(nested_yes()), RoutinePlan([], nested_pass_places()), nested_folded(), nested_plain()))
-}
+theorem nested_pass_planned(): nested_pass_program().plan().is_some() = True { refl }
 theorem nested_pass_means(): meant(nested_pass_program(), 0, [3, 10]) = Some(137) { refl }
 theorem nested_pass_runs(): ran(nested_pass_program().lower(nested_pass_places()), 0, [3, 10]) = Some(137) { refl }
+theorem nested_folded_runs():
+    ran(nested_pass_program().lower(join_routine(nested_yes()).plan_with(1, 6, True, True).map(λ rp => rp.body).unwrap_or([])), 0, [3, 10]) = Some(137) { refl }
 
 // A single-use shift and offset can both disappear into the read.
 // Keep either result materialized when a later instruction needs it.
@@ -839,7 +828,7 @@ theorem shared_shift(): folds(lookup_plan(3, 8, [Offset(5, 0, 2), Store(8, 64, 5
 // arm. The local continuation determines whether this bit needs a GPR.
 fn bit_places(later, escape: List<Nat>) → Option<List<Place>> {
     let empty = reads_from([]);
-    let cx = PlanCx([], [], 0, 3, 0, empty, empty, reads_from(escape), True, True, reads_from([1]), reads_from([1]), [], None);
+    let cx = PlanCx([], [], 0, 3, 0, empty, empty, reads_from(escape), True, True, reads_from([1]), empty, reads_from([1]), empty, False, [], None);
     plan_instrs(cx, File::empty(), [Compute(Const(1, 1, 1))], reads_from(later)).map(λ (p: Plan) => p.places)
 }
 
@@ -871,7 +860,7 @@ theorem byte_sum_lost_base(): byte_address_in(Rdi, Rdi) = False { refl }
 // the pair. A use after this leaf must still keep the address live.
 fn framed_byte_folds(later: List<Nat>) → Option<Nat> {
     let empty = reads_from([]);
-    let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, [], None);
+    let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, empty, empty, False, [], None);
     let file = File::empty().write(Rdi, Some(Held(0, Word)));
     let body: List<Instr> = [Offset(2, 0, 1), Load(1, 64, 3, 2)];
     top_instrs(cx, Top([], file, [Some(1)]), body, leaf_afters(body, reads_from(later))).map(λ (p: Top) =>

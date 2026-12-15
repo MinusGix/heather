@@ -17,6 +17,8 @@ import x86_64;
 import x86_64_block;
 import x86_64_kept;
 import bitvec;
+import bitvec_nat;
+import bitvec_shift_nat;
 import bitvec_rotate;
 import bitvec_bytes;
 import bitvec_resize;
@@ -80,6 +82,7 @@ inductive Known {
     Offset(id: Nat, base: Nat, value: Nat),
     SumOf(id: Nat, base: Nat, amount: Nat),
     Scaled(id: Nat, source: Nat, scale: Scale),
+    UnderBound(id: Nat, bound: Nat),
 }
 
 fn Known::Holds(self known: Known, values: Valuation()) → Type {
@@ -91,6 +94,7 @@ fn Known::Holds(self known: Known, values: Valuation()) → Type {
         SumOf(id, base, amount) => values(64, id) = values(64, base).add(values(64, amount)),
         Scaled(id, source, scale) => values(64, id) = values(64, source).shift_left(scale.shift()),
         Offset(id, base, value) => values(64, id) = values(64, base).add(BitVec::ofNat(value)),
+        UnderBound(id, bound) => values(64, id).toNat() < bound,
     }
 }
 
@@ -472,6 +476,7 @@ fn known_value(known: List<Known>, id: Nat) → Option<Nat> {
             SumOf(_, _, _) => known_value(rest, id),
             Scaled(_, _, _) => known_value(rest, id),
             Offset(_, _, _) => known_value(rest, id),
+            UnderBound(_, _) => known_value(rest, id),
         },
     }
 }
@@ -493,6 +498,7 @@ theorem known_value_holds(values: Valuation(), id, value: Nat, known: List<Known
             SumOf(_, _, _) => λ found holds => known_value_holds(values, id, value, rest, found, holds.right),
             Scaled(_, _, _) => λ found holds => known_value_holds(values, id, value, rest, found, holds.right),
             Offset(_, _, _) => λ found holds => known_value_holds(values, id, value, rest, found, holds.right),
+            UnderBound(_, _) => λ found holds => known_value_holds(values, id, value, rest, found, holds.right),
         },
     }
 }
@@ -514,6 +520,7 @@ fn known_comparison(known: List<Known>, id: Nat) → Option<Comparison> {
             SumOf(_, _, _) => known_comparison(rest, id),
             Scaled(_, _, _) => known_comparison(rest, id),
             Offset(_, _, _) => known_comparison(rest, id),
+            UnderBound(_, _) => known_comparison(rest, id),
         },
     }
 }
@@ -536,8 +543,196 @@ theorem known_comparison_holds(values: Valuation(), id: Nat, compared: Compariso
             SumOf(_, _, _) => λ found holds => known_comparison_holds(values, id, compared, rest, found, holds.right),
             Scaled(_, _, _) => λ found holds => known_comparison_holds(values, id, compared, rest, found, holds.right),
             Offset(_, _, _) => λ found holds => known_comparison_holds(values, id, compared, rest, found, holds.right),
+            UnderBound(_, _) => λ found holds => known_comparison_holds(values, id, compared, rest, found, holds.right),
         },
     }
+}
+
+// Strict upper bound known on the unsigned value of `id`.
+fn known_bound(known: List<Known>, id: Nat) → Option<Nat> {
+    match known {
+        Nil => None,
+        Cons(here, rest) => match here {
+            UnderBound(other, bound) => match other.same(id) { False => known_bound(rest, id), True => Some(bound) },
+            _ => known_bound(rest, id),
+        },
+    }
+}
+
+theorem known_bound_holds(values: Valuation(), id, bound: Nat, known: List<Known>):
+    known_bound(known, id) = Some(bound) → KnownHold(values, known) → values(64, id).toNat() < bound
+{
+    match known {
+        Nil => λ absent _ => absurd(absent),
+        Cons(here, rest) => match here {
+            UnderBound(other, b) => match same: other.same(id) {
+                False => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+                True => λ found holds => j(found, λ o _ => o.All(λ (k: Nat) => values(64, id).toNat() < k),
+                    j(other.same_sound(id, same), λ i _ => values(64, i).toNat() < b, holds.left)),
+            },
+            Constant(_, _) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+            Compared(_, _, _, _) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+            Truth(_) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+            Falsity(_) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+            SumOf(_, _, _) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+            Scaled(_, _, _) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+            Offset(_, _, _) => λ found holds => known_bound_holds(values, id, bound, rest, found, holds.right),
+        },
+    }
+}
+
+theorem head_bit_ofBool(b: Bool): BitVec::ofBool(b).head_bit() = b {
+    match b { False => refl, True => refl }
+}
+
+theorem le_64_lt_pow64(k: Nat, le: k <= 64): k < Nat::pow(2, 64) {
+    Nat::le_trans(k + 1, 65, Nat::pow(2, 64), Nat::le_succ_succ(k, 64, le), trivial)
+}
+
+fn known_below64_in(all, rest: List<Known>, id: Nat) → Bool {
+    match rest {
+        Nil => False,
+        Cons(here, more) => match here {
+            UnderBound(other, b) => match other.same(id) && b.leb(64) {
+                True => True,
+                False => known_below64_in(all, more, id),
+            },
+            Truth(bit) => match known_comparison(all, bit) {
+                Some(cmp) => match cmp.op {
+                    Below => match cmp.left.same(id) {
+                        False => known_below64_in(all, more, id),
+                        True => match known_value(all, cmp.right) {
+                            Some(k) => match k.leb(64) { True => True, False => known_below64_in(all, more, id) },
+                            None => known_below64_in(all, more, id),
+                        },
+                    },
+                    _ => known_below64_in(all, more, id),
+                },
+                None => known_below64_in(all, more, id),
+            },
+            Falsity(bit) => match known_comparison(all, bit) {
+                Some(cmp) => match cmp.op {
+                    Below => match cmp.right.same(id) {
+                        False => known_below64_in(all, more, id),
+                        True => match known_value(all, cmp.left) {
+                            Some(k) => match (k + 1).leb(64) { True => True, False => known_below64_in(all, more, id) },
+                            None => known_below64_in(all, more, id),
+                        },
+                    },
+                    _ => known_below64_in(all, more, id),
+                },
+                None => known_below64_in(all, more, id),
+            },
+            _ => known_below64_in(all, more, id),
+        },
+    }
+}
+
+fn known_below64(known: List<Known>, id: Nat) → Bool { known_below64_in(known, known, id) }
+
+theorem known_below64_in_holds(values: Valuation(), id: Nat, all: List<Known>, all_holds: KnownHold(values, all), rest: List<Known>):
+    known_below64_in(all, rest, id) = True → KnownHold(values, rest) → values(64, id).toNat() < 64
+{
+    match rest {
+        Nil => λ no _ => absurd(no),
+        Cons(here, more) => match here {
+            UnderBound(other, b) => match h: other.same(id) && b.leb(64) {
+                True => λ _ holds => {
+                    let parts = Bool::and_true_parts(other.same(id), b.leb(64), h);
+                    let id_lt: (values(64, id).toNat() < b) =
+                        j(other.same_sound(id, parts.left), λ i _ => values(64, i).toNat() < b, holds.left);
+                    Nat::le_trans(values(64, id).toNat() + 1, b, 64, id_lt, b.le_of_leb(64, parts.right))
+                },
+                False => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+            },
+            Truth(bit) => match hc: known_comparison(all, bit) {
+                None => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                Some(cmp) => match ho: cmp.op {
+                    Below => match hs: cmp.left.same(id) {
+                        False => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                        True => match hv: known_value(all, cmp.right) {
+                            None => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                            Some(k) => match hle: k.leb(64) {
+                                False => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                                True => λ _ holds => {
+                                    let cmp_h: cmp.op.Holds(values, bit, cmp.left, cmp.right) =
+                                        known_comparison_holds(values, bit, cmp, all, hc, all_holds);
+                                    let bel_h: Below.Holds(values, bit, cmp.left, cmp.right) =
+                                        j(ho, λ o _ => o.Holds(values, bit, cmp.left, cmp.right), cmp_h);
+                                    let bit_true: (values(64, cmp.left).unsigned_lt_bit(values(64, cmp.right)) = True) =
+                                        trans(sym(head_bit_ofBool(values(64, cmp.left).unsigned_lt_bit(values(64, cmp.right)))),
+                                            trans(sym(cong_fn(λ (v: BitVec(1)) => v.head_bit(), bel_h)), holds.left));
+                                    let r_eq: (values(64, cmp.right) = BitVec::ofNat(k)) =
+                                        known_value_holds(values, cmp.right, k, all, hv, all_holds);
+                                    let lt_bit: (values(64, id).unsigned_lt_bit(BitVec::ofNat(k)) = True) =
+                                        j(cmp.left.same_sound(id, hs), λ i _ => values(64, i).unsigned_lt_bit(BitVec::ofNat(k)) = True,
+                                            j(r_eq, λ w _ => values(64, cmp.left).unsigned_lt_bit(w) = True, bit_true));
+                                    let k_le: (k <= 64) = k.le_of_leb(64, hle);
+                                    let k_val: (BitVec::ofNat(k, n := 64).toNat() = k) =
+                                        BitVec::toNat_ofNat(64, k, le_64_lt_pow64(k, k_le));
+                                    let lt_k: (values(64, id).toNat() < k) =
+                                        j(k_val, λ m _ => values(64, id).toNat() < m,
+                                            BitVec::reflects_lt(64, values(64, id), BitVec::ofNat(k)).left(lt_bit));
+                                    Nat::le_trans(values(64, id).toNat() + 1, k, 64, lt_k, k_le)
+                                },
+                            },
+                        },
+                    },
+                    Less => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                    Same => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                },
+            },
+            Falsity(bit) => match hc: known_comparison(all, bit) {
+                None => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                Some(cmp) => match ho: cmp.op {
+                    Below => match hs: cmp.right.same(id) {
+                        False => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                        True => match hv: known_value(all, cmp.left) {
+                            None => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                            Some(k) => match hlt: (k + 1).leb(64) {
+                                False => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                                True => λ _ holds => {
+                                    let cmp_h: cmp.op.Holds(values, bit, cmp.left, cmp.right) =
+                                        known_comparison_holds(values, bit, cmp, all, hc, all_holds);
+                                    let bel_h: Below.Holds(values, bit, cmp.left, cmp.right) =
+                                        j(ho, λ o _ => o.Holds(values, bit, cmp.left, cmp.right), cmp_h);
+                                    let bit_false: (values(64, cmp.left).unsigned_lt_bit(values(64, cmp.right)) = False) =
+                                        trans(sym(head_bit_ofBool(values(64, cmp.left).unsigned_lt_bit(values(64, cmp.right)))),
+                                            trans(sym(cong_fn(λ (v: BitVec(1)) => v.head_bit(), bel_h)), holds.left));
+                                    let l_eq: (values(64, cmp.left) = BitVec::ofNat(k)) =
+                                        known_value_holds(values, cmp.left, k, all, hv, all_holds);
+                                    let lt_bit: (BitVec::ofNat(k, n := 64).unsigned_lt_bit(values(64, id)) = False) =
+                                        j(cmp.right.same_sound(id, hs), λ i _ => BitVec::ofNat(k, n := 64).unsigned_lt_bit(values(64, i)) = False,
+                                            j(l_eq, λ w _ => w.unsigned_lt_bit(values(64, cmp.right)) = False, bit_false));
+                                    let k_lt: (k < 64) = (k + 1).le_of_leb(64, hlt);
+                                    let k_val: (BitVec::ofNat(k, n := 64).toNat() = k) =
+                                        BitVec::toNat_ofNat(64, k, le_64_lt_pow64(k, Nat::le_of_lt(k, 64, k_lt)));
+                                    let not_lt: ¬(k < values(64, id).toNat()) =
+                                        j(k_val, λ m _ => ¬(m < values(64, id).toNat()),
+                                            BitVec::reflects_lt(64, BitVec::ofNat(k), values(64, id)).right(lt_bit));
+                                    let id_le_k: (values(64, id).toNat() <= k) = Nat::le_of_not_lt(k, values(64, id).toNat(), not_lt);
+                                    Nat::le_trans(values(64, id).toNat() + 1, k + 1, 64, Nat::le_succ_succ(values(64, id).toNat(), k, id_le_k), k_lt)
+                                },
+                            },
+                        },
+                    },
+                    Less => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                    Same => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+                },
+            },
+            Constant(_, _) => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+            Compared(_, _, _, _) => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+            SumOf(_, _, _) => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+            Scaled(_, _, _) => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+            Offset(_, _, _) => λ ok holds => known_below64_in_holds(values, id, all, all_holds, more, ok, holds.right),
+        },
+    }
+}
+
+theorem known_below64_holds(values: Valuation(), id: Nat, known: List<Known>, ok: known_below64(known, id) = True,
+    holds: KnownHold(values, known)): values(64, id).toNat() < 64
+{
+    known_below64_in_holds(values, id, known, holds, known, ok, holds)
 }
 
 // ---------------------------------------------------------------------------
@@ -584,12 +779,41 @@ theorem File::represents_mov_constant<M>(self file: File, values: Valuation(), s
     j(sym(mov_constant_gprs<M>(destination, word, s)), λ g _ => file.Represents(values, g), held)
 }
 
+// A word loaded at flag-dead sites: `XOR r64, r64` (3 bytes, 0-cycle zero
+// idiom on modern x86_64) for zero, else `mov_constant`. `mov_constant` stays
+// flag-preserving for `CMOV` sequences (`bytes_level_cmov.hthr`).
+fn load_constant(destination: Gpr, word: BitVec(64)) → Instruction {
+    match word.eq_bit(BitVec::zero()) {
+        True => XorRR(destination, destination),
+        False => mov_constant(destination, word),
+    }
+}
+
+theorem load_constant_gprs<M>(destination: Gpr, word: BitVec(64), s: MachineState<M>):
+    execute_block_normal([load_constant(destination, word)], s).gprs = write_gpr(destination, word, s.gprs)
+{
+    (match word.eq_bit(BitVec::zero()) as λ b => word.eq_bit(BitVec::zero()) = b →
+        execute_block_normal([match b { True => XorRR(destination, destination), False => mov_constant(destination, word) }], s).gprs =
+            write_gpr(destination, word, s.gprs) {
+        True => λ h0 => cong_fn(λ (w: BitVec(64)) => write_gpr(destination, w, s.gprs),
+            trans(BitVec::xor_self(64, read_gpr(destination, s.gprs)), sym(BitVec::eq_of_eq_bit(64, word, BitVec::zero(), h0)))),
+        False => λ _ => mov_constant_gprs<M>(destination, word, s),
+    })(refl)
+}
+
+theorem File::represents_load_constant<M>(self file: File, values: Valuation(), s: MachineState<M>, destination: Gpr,
+    word: BitVec(64), held: file.Represents(values, write_gpr(destination, word, s.gprs))):
+    file.Represents(values, execute_block_normal([load_constant(destination, word)], s).gprs)
+{
+    j(sym(load_constant_gprs<M>(destination, word, s)), λ g _ => file.Represents(values, g), held)
+}
+
 // A word no register holds but the file knows, loaded: a folded constant
 // that something reads from a register after all.
 fn File::load_known(self file: File, id: Nat, destination: Gpr) → Option<Lowered> {
     match known_value(file.known, id) {
         None => None,
-        Some(value) => Some(Lowered([mov_constant(destination, BitVec::ofNat(value))],
+        Some(value) => Some(Lowered([load_constant(destination, BitVec::ofNat(value))],
             file.write(destination, Some(Held(id, Word))))),
     }
 }
@@ -599,7 +823,7 @@ theorem File::load_known_keeps<M>(self file: File, values: Valuation(), id: Nat,
 {
     (match known: known_value(file.known, id) {
         None => trivial,
-        Some(value) => λ s represents _ => file.write(destination, Some(Held(id, Word))).represents_mov_constant<M>(values, s,
+        Some(value) => λ s represents _ => file.write(destination, Some(Held(id, Word))).represents_load_constant<M>(values, s,
             destination, BitVec::ofNat(value),
             file.represents_write(values, s.gprs, destination, Some(Held(id, Word)), BitVec::ofNat(value),
                 represents, known_value_holds(values, id, value, file.known, known, represents.right))),
@@ -668,6 +892,14 @@ theorem mov_constant_calm(destination: Gpr, word: BitVec(64)): no_divides([mov_c
     })(refl)
 }
 
+theorem load_constant_calm(destination: Gpr, word: BitVec(64)): no_divides([load_constant(destination, word)]) = True {
+    (match word.eq_bit(BitVec::zero()) as λ b => word.eq_bit(BitVec::zero()) = b →
+        no_divides([match b { True => XorRR(destination, destination), False => mov_constant(destination, word) }]) = True {
+        True => λ _ => refl,
+        False => λ _ => mov_constant_calm(destination, word),
+    })(refl)
+}
+
 theorem File::place_from_calm(self file: File, held: Held, destination: Gpr, found: Option<Found(file, held)>):
     file.place_from(held, destination, found).Calm()
 {
@@ -675,7 +907,7 @@ theorem File::place_from_calm(self file: File, held: Held, destination: Gpr, fou
         None => match held.kind {
             Word => match known_value(file.known, held.id) {
                 None => trivial,
-                Some(value) => mov_constant_calm(destination, BitVec::ofNat(value)),
+                Some(value) => load_constant_calm(destination, BitVec::ofNat(value)),
             },
             Bit => trivial, Narrow(_) => trivial, Low(_) => trivial,
         },
@@ -715,6 +947,22 @@ theorem then_option_keeps<M>(values: Valuation(), file: File, facts: Type,
         Some(step) => λ step_keeps => keeps_then<M>(values, file, facts,
             first, step, first_keeps, step_keeps),
     }
+}
+
+fn lowered_know(step: Option<Lowered>, fact: Known) → Option<Lowered> {
+    match step { None => None, Some(l) => Some(Lowered(l.code, l.file.know(fact))) }
+}
+
+theorem lowered_know_keeps<M>(values: Valuation(), file: File, facts: Type, step: Option<Lowered>, fact: Known,
+    derive: (g: Gprs) → file.Represents(values, g) → facts → fact.Holds(values),
+    keeps: MayKeep<M>(values, file, facts, step)):
+    MayKeep<M>(values, file, facts, lowered_know(step, fact))
+{
+    match step as λ o => MayKeep<M>(values, file, facts, o) → MayKeep<M>(values, file, facts, lowered_know(o, fact)) {
+        None => λ _ => trivial,
+        Some(l) => λ k s rep holds => l.file.represents_know(values, execute_block_normal(l.code, s).gprs, fact,
+            k(s, rep, holds), derive(s.gprs, rep, holds)),
+    }(keeps)
 }
 
 // ---------------------------------------------------------------------------
@@ -1059,7 +1307,7 @@ theorem File::bits_keeps<M>(self file: File, values: Valuation(), op: BinaryOp,
 
 // A one-bit constant, zero-extended.
 fn File::bit_constant(self file: File, destination: Gpr, output, value: Nat) → Option<Lowered> {
-    Some(Lowered([mov_constant(destination, BitVec::ofNat(value, n := 1).zero_extend(63))],
+    Some(Lowered([load_constant(destination, BitVec::ofNat(value, n := 1).zero_extend(63))],
         file.write(destination, Some(Held(output, Bit)))))
 }
 
@@ -1068,7 +1316,7 @@ theorem File::bit_constant_keeps<M>(self file: File, values: Valuation(), destin
     MayKeep<M>(values, file, values(1, output) = BitVec::ofNat(value),
         file.bit_constant(destination, output, value))
 {
-    λ s represents holds => file.write(destination, Some(Held(output, Bit))).represents_mov_constant<M>(values, s, destination,
+    λ s represents holds => file.write(destination, Some(Held(output, Bit))).represents_load_constant<M>(values, s, destination,
         BitVec::ofNat(value, n := 1).zero_extend(63),
         file.represents_write(values, s.gprs, destination, Some(Held(output, Bit)),
             BitVec::ofNat(value, n := 1).zero_extend(63), represents,
@@ -1083,7 +1331,7 @@ theorem File::bit_constant_keeps<M>(self file: File, values: Valuation(), destin
 // (`known_value`: an ADD's immediate once the register is gone, a view from
 // its buffer's start, `File::zero`) reads it wherever the placement put it.
 fn File::constant(self file: File, destination: Gpr, output, value: Nat) → Option<Lowered> {
-    Some(Lowered([mov_constant(destination, BitVec::ofNat(value))],
+    Some(Lowered([load_constant(destination, BitVec::ofNat(value))],
         file.write(destination, Some(Held(output, Word))).know(Constant(output, value))))
 }
 
@@ -1093,7 +1341,7 @@ theorem File::constant_keeps<M>(self file: File, values: Valuation(), destinatio
         file.constant(destination, output, value))
 {
     λ s represents holds => file.write(destination, Some(Held(output, Word))).know(Constant(output, value))
-        .represents_mov_constant<M>(values, s, destination, BitVec::ofNat(value),
+        .represents_load_constant<M>(values, s, destination, BitVec::ofNat(value),
         file.write(destination, Some(Held(output, Word))).represents_know(values, write_gpr(destination, BitVec::ofNat(value), s.gprs),
             Constant(output, value),
             file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
@@ -1115,7 +1363,7 @@ fn File::copy_from(self file: File, destination: Gpr, output, source: Nat,
     match found {
         None => match known_value(file.known, source) {
             None => None,
-            Some(value) => Some(Lowered([mov_constant(destination, BitVec::ofNat(value))],
+            Some(value) => Some(Lowered([load_constant(destination, BitVec::ofNat(value))],
                 file.write(destination, Some(Held(output, Word))))),
         },
         Some(here) => Some(file.copy_found(destination, output, source, here, destination.same(here.register))),
@@ -1126,7 +1374,11 @@ fn File::copy_from(self file: File, destination: Gpr, output, source: Nat,
 // (the placement let it die there), a MOV from its register else, and an
 // immediate MOV where only the file knows it.
 fn File::copy(self file: File, destination: Gpr, output, source: Nat) → Option<Lowered> {
-    file.copy_from(destination, output, source, file.find(Held(source, Word)))
+    let base = file.copy_from(destination, output, source, file.find(Held(source, Word)));
+    match known_bound(file.known, source) {
+        None => base,
+        Some(b) => lowered_know(base, UnderBound(output, b)),
+    }
 }
 
 theorem File::copy_found_keeps<M>(self file: File, values: Valuation(), destination: Gpr,
@@ -1154,7 +1406,7 @@ theorem File::copy_from_keeps<M>(self file: File, values: Valuation(), destinati
     match found {
         None => (match known: known_value(file.known, source) {
             None => trivial,
-            Some(value) => λ s represents holds => file.write(destination, Some(Held(output, Word))).represents_mov_constant<M>(values,
+            Some(value) => λ s represents holds => file.write(destination, Some(Held(output, Word))).represents_load_constant<M>(values,
                 s, destination, BitVec::ofNat(value),
                 file.represents_write(values, s.gprs, destination, Some(Held(output, Word)), BitVec::ofNat(value),
                     represents, trans(holds, known_value_holds(values, source, value, file.known, known, represents.right)))),
@@ -1168,8 +1420,14 @@ theorem File::copy_keeps<M>(self file: File, values: Valuation(), destination: G
     MayKeep<M>(values, file, values(64, output) = values(64, source),
         file.copy(destination, output, source))
 {
-    file.copy_from_keeps<M>(values, destination, output, source,
-        file.find(Held(source, Word)))
+    let base_k = file.copy_from_keeps<M>(values, destination, output, source, file.find(Held(source, Word)));
+    match hb: known_bound(file.known, source) {
+        None => base_k,
+        Some(b) => lowered_know_keeps<M>(values, file, values(64, output) = values(64, source),
+            file.copy_from(destination, output, source, file.find(Held(source, Word))), UnderBound(output, b),
+            λ _ rep holds => j(sym(holds), λ w _ => w.toNat() < b, known_bound_holds(values, source, b, file.known, hb, rep.right)),
+            base_k),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1358,16 +1616,178 @@ theorem File::add_known_keeps<M>(self file: File, values: Valuation(), destinati
     }
 }
 
+// ADD of a known 64-bit word (e.g. a negated constant in `File::sub`),
+// operating directly on its bits without round-tripping through unary `Nat`.
+fn add_immediate_bv(destination: Gpr, word: BitVec(64)) → Option<Instruction> {
+    let short = word.take_low(8, 56);
+    match short.sign_extend(56).eq_bit(word) {
+        True => Some(AddRI8(destination, short)),
+        False => {
+            let long = word.take_low(32, 32);
+            match long.sign_extend(32).eq_bit(word) {
+                True => Some(AddRI32(destination, long)),
+                False => None,
+            }
+        },
+    }
+}
+
+fn AddsToBv<M>(destination: Gpr, word: BitVec(64), s: MachineState<M>, instruction: Instruction) → Type {
+    execute_block_normal([instruction], s).gprs =
+        write_gpr(destination, read_gpr(destination, s.gprs).add(word), s.gprs)
+}
+
+theorem add_immediate_bv_adds<M>(destination: Gpr, word: BitVec(64), s: MachineState<M>, instruction: Instruction):
+    add_immediate_bv(destination, word) = Some(instruction) → AddsToBv<M>(destination, word, s, instruction)
+{
+    let short = word.take_low(8, 56);
+    let long = word.take_low(32, 32);
+    (match short.sign_extend(56).eq_bit(word) as λ b => short.sign_extend(56).eq_bit(word) = b →
+        (match b {
+            True => Some(AddRI8(destination, short)),
+            False => match long.sign_extend(32).eq_bit(word) { True => Some(AddRI32(destination, long)), False => None },
+        }) = Some(instruction) → AddsToBv<M>(destination, word, s, instruction) {
+        True => λ fits chosen => j(chosen, λ o _ => o.All(λ (i: Instruction) => AddsToBv<M>(destination, word, s, i)),
+            j(BitVec::eq_of_eq_bit(64, short.sign_extend(56), word, fits),
+                λ w _ => execute_block_normal([AddRI8(destination, short)], s).gprs =
+                    write_gpr(destination, read_gpr(destination, s.gprs).add(w), s.gprs), refl)),
+        False => λ _ => (match fits: long.sign_extend(32).eq_bit(word) {
+            True => λ chosen => j(chosen, λ o _ => o.All(λ (i: Instruction) => AddsToBv<M>(destination, word, s, i)),
+                j(BitVec::eq_of_eq_bit(64, long.sign_extend(32), word, fits),
+                    λ w _ => execute_block_normal([AddRI32(destination, long)], s).gprs =
+                        write_gpr(destination, read_gpr(destination, s.gprs).add(w), s.gprs), refl)),
+            False => λ absent => absurd(absent),
+        }),
+    })(refl)
+}
+
 // A known constant subtracted is its negation added: `SUB` has no form a
 // constant the file knows but holds nowhere takes, `ADD` its immediate.
+// Lower directly on the negated `BitVec(64)` via `add_immediate_bv` so small
+// decrements like `j - 1` never materialize `2^64 - 1` as a unary `Nat`.
 fn neg_value(value: Nat) → Nat { BitVec::ofNat(value, n := 64).neg().toNat() }
 
-fn File::sub(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+fn File::sub_known_imm(self file: File, destination: Gpr, output, operand, value: Nat) → Option<Lowered> {
+    match file.place(Held(operand, Word), destination) {
+        None => None,
+        Some(moved) => match moved.file.found_at(Held(operand, Word), destination) {
+            None => None,
+            Some(_) => match add_immediate_bv(destination, BitVec::ofNat(value, n := 64).neg()) {
+                None => None,
+                Some(instruction) => Some(moved.then(Lowered([instruction],
+                    moved.file.write(destination, Some(Held(output, Word)))))),
+            },
+        },
+    }
+}
+
+fn SubsKnown(values: Valuation(), output, operand, value: Nat) → Type {
+    values(64, output) = values(64, operand).add(BitVec::ofNat(value, n := 64).neg())
+}
+
+theorem sub_known_after<M>(values: Valuation(), moved: Lowered, destination: Gpr, output, operand, value: Nat,
+    here: FoundAt(moved.file, Held(operand, Word), destination), instruction: Instruction,
+    chosen: add_immediate_bv(destination, BitVec::ofNat(value, n := 64).neg()) = Some(instruction)):
+    Keeps<M>(values, moved.file, SubsKnown(values, output, operand, value),
+        Lowered([instruction], moved.file.write(destination, Some(Held(output, Word)))))
+{
+    let word = BitVec::ofNat(value, n := 64).neg();
+    λ s represents holds =>
+        j(sym(add_immediate_bv_adds<M>(destination, word, s, instruction, chosen)),
+            λ gprs _ => moved.file.write(destination, Some(Held(output, Word))).Represents(values, gprs),
+            moved.file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
+                read_gpr(destination, s.gprs).add(word), represents,
+                trans(holds, j(here.rep(values, s.gprs, represents),
+                    λ x _ => values(64, operand).add(word) = x.add(word), refl))))
+}
+
+theorem File::sub_known_imm_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, operand, value: Nat):
+    MayKeep<M>(values, file, SubsKnown(values, output, operand, value), file.sub_known_imm(destination, output, operand, value))
+{
+    let facts = SubsKnown(values, output, operand, value);
+    let word = BitVec::ofNat(value, n := 64).neg();
+    (match file.place(Held(operand, Word), destination) as λ placed => MayKeep<M>(values, file, True, placed) →
+        MayKeep<M>(values, file, facts, match placed {
+            None => None,
+            Some(moved) => match moved.file.found_at(Held(operand, Word), destination) {
+                None => None,
+                Some(_) => match add_immediate_bv(destination, word) {
+                    None => None,
+                    Some(instruction) => Some(moved.then(Lowered([instruction],
+                        moved.file.write(destination, Some(Held(output, Word)))))),
+                },
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(moved) => λ moved_keeps => match moved.file.found_at(Held(operand, Word), destination) {
+            None => trivial,
+            Some(here) => match chosen: add_immediate_bv(destination, word) {
+                None => trivial,
+                Some(instruction) => keeps_then<M>(values, file, facts, moved,
+                    Lowered([instruction], moved.file.write(destination, Some(Held(output, Word)))), moved_keeps,
+                    sub_known_after<M>(values, moved, destination, output, operand, value, here, instruction, chosen)),
+            },
+        },
+    })(file.place_keeps<M>(values, Held(operand, Word), destination))
+}
+
+fn File::sub_known(self file: File, destination: Gpr, output, operand, value: Nat) → Option<Lowered> {
+    match value { Zero => file.copy(destination, output, operand), Succ(_) => file.sub_known_imm(destination, output, operand, value) }
+}
+
+theorem File::sub_known_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, operand, value: Nat):
+    MayKeep<M>(values, file, SubsKnown(values, output, operand, value), file.sub_known(destination, output, operand, value))
+{
+    match value {
+        Zero => keeps_given<M>(values, file, values(64, output) = values(64, operand), SubsKnown(values, output, operand, 0),
+            file.copy(destination, output, operand),
+            λ gprs represents sum => trans(sum, trans(BitVec::add_ofNat_r(64, values(64, operand), 0), BitVec::ofNat_toNat(64, values(64, operand)))),
+            file.copy_keeps<M>(values, destination, output, operand)),
+        Succ(m) => file.sub_known_imm_keeps<M>(values, destination, output, operand, Succ(m)),
+    }
+}
+
+fn File::sub_raw(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
     match file.find(Held(right, Word)) {
         Some(_) => file.binary(OpSub, destination, output, left, right),
         None => match known_value(file.known, right) {
-            Some(value) => file.add_known(destination, output, left, neg_value(value)),
+            Some(value) => file.sub_known(destination, output, left, value),
             None => file.binary(OpSub, destination, output, left, right),
+        },
+    }
+}
+
+theorem File::sub_raw_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, OpSub.Holds(values, output, left, right), file.sub_raw(destination, output, left, right))
+{
+    match file.find(Held(right, Word)) {
+        Some(_) => file.binary_keeps<M>(values, OpSub, destination, output, left, right),
+        None => match known: known_value(file.known, right) {
+            Some(value) => keeps_given<M>(values, file, SubsKnown(values, output, left, value), OpSub.Holds(values, output, left, right),
+                file.sub_known(destination, output, left, value),
+                λ gprs represents diff => trans(diff, trans(
+                    j(known_value_holds(values, right, value, file.known, known, represents.right),
+                        λ c _ => values(64, left).sub(values(64, right)) = values(64, left).sub(c), refl),
+                    BitVec::sub_eq_add_neg(64, values(64, left), BitVec::ofNat(value)))),
+                file.sub_known_keeps<M>(values, destination, output, left, value)),
+            None => file.binary_keeps<M>(values, OpSub, destination, output, left, right),
+        },
+    }
+}
+
+fn File::sub(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    let base = file.sub_raw(destination, output, left, right);
+    match known_value(file.known, left) {
+        None => base,
+        Some(c) => match (c + 1).leb(64) {
+            False => base,
+            True => match known_bound(file.known, right) {
+                None => base,
+                Some(b) => match b.leb(c + 1) {
+                    False => base,
+                    True => lowered_know(base, UnderBound(output, c + 1)),
+                },
+            },
         },
     }
 }
@@ -1375,19 +1795,37 @@ fn File::sub(self file: File, destination: Gpr, output, left, right: Nat) → Op
 theorem File::sub_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
     MayKeep<M>(values, file, OpSub.Holds(values, output, left, right), file.sub(destination, output, left, right))
 {
-    match file.find(Held(right, Word)) {
-        Some(_) => file.binary_keeps<M>(values, OpSub, destination, output, left, right),
-        None => match known: known_value(file.known, right) {
-            Some(value) => keeps_given<M>(values, file, AddsKnown(values, output, left, neg_value(value)), OpSub.Holds(values, output, left, right),
-                file.add_known(destination, output, left, neg_value(value)),
-                λ gprs represents diff => trans(diff, trans(
-                    j(known_value_holds(values, right, value, file.known, known, represents.right),
-                        λ c _ => values(64, left).sub(values(64, right)) = values(64, left).sub(c), refl),
-                    trans(BitVec::sub_eq_add_neg(64, values(64, left), BitVec::ofNat(value)),
-                        @cong(λ (w: BitVec(64)) => values(64, left).add(w), BitVec::ofNat(value, n := 64).neg(), BitVec::ofNat(neg_value(value)),
-                            sym(BitVec::ofNat_toNat(64, BitVec::ofNat(value, n := 64).neg())))))),
-                file.add_known_keeps<M>(values, destination, output, left, neg_value(value))),
-            None => file.binary_keeps<M>(values, OpSub, destination, output, left, right),
+    let base = file.sub_raw(destination, output, left, right);
+    let base_k = file.sub_raw_keeps<M>(values, destination, output, left, right);
+    match hc: known_value(file.known, left) {
+        None => base_k,
+        Some(c) => match hlt: (c + 1).leb(64) {
+            False => base_k,
+            True => match hb: known_bound(file.known, right) {
+                None => base_k,
+                Some(b) => match hle: b.leb(c + 1) {
+                    False => base_k,
+                    True => lowered_know_keeps<M>(values, file, OpSub.Holds(values, output, left, right), base, UnderBound(output, c + 1),
+                        λ _ rep diff => {
+                            let c_lt: (c < 64) = (c + 1).le_of_leb(64, hlt);
+                            let l_eq: (values(64, left) = BitVec::ofNat(c)) = known_value_holds(values, left, c, file.known, hc, rep.right);
+                            let l_val: (values(64, left).toNat() = c) =
+                                trans(cong_fn(λ (w: BitVec(64)) => w.toNat(), l_eq),
+                                    BitVec::toNat_ofNat(64, c, le_64_lt_pow64(c, Nat::le_of_lt(c, 64, c_lt))));
+                            let r_lt: (values(64, right).toNat() < c + 1) =
+                                Nat::le_trans(values(64, right).toNat() + 1, b, c + 1,
+                                    known_bound_holds(values, right, b, file.known, hb, rep.right), b.le_of_leb(c + 1, hle));
+                            let r_le_l: (values(64, right).toNat() <= values(64, left).toNat()) =
+                                j(sym(l_val), λ m _ => values(64, right).toNat() <= m, r_lt);
+                            let d_eq: (values(64, output).toNat() = c - values(64, right).toNat()) =
+                                trans(cong_fn(λ (w: BitVec(64)) => w.toNat(), diff),
+                                    trans(toNat_sub(64, values(64, left), values(64, right), r_le_l),
+                                        cong_fn(λ (m: Nat) => m - values(64, right).toNat(), l_val)));
+                            j(sym(d_eq), λ m _ => m < c + 1,
+                                Nat::le_succ_succ(c - values(64, right).toNat(), c, Nat::sub_le(c, values(64, right).toNat())))
+                        }, base_k),
+                },
+            },
         },
     }
 }
@@ -1471,13 +1909,24 @@ fn SumAddress::prefer({file: File}, {left, right: Nat}, self a: SumAddress(file,
     match a.scale { Times1 => !(d.same(a.base.gpr()) || d.same(a.index)), _ => True }
 }
 
+fn File::sum_address_either(self file: File, left, right: Nat) → Option<SumAddress(file, left, right)> {
+    match file.sum_address(left, right) {
+        Some(a) => Some(a),
+        None => match file.sum_address(right, left) {
+            None => None,
+            Some(a) => Some(SumAddress(a.base, a.index, a.scale, λ v g rep =>
+                trans(BitVec::add_comm(64, v(64, left), v(64, right)), a.reads(v, g, rep)))),
+        },
+    }
+}
+
 // Avoid searching the file for both registers when a coalesced
 // operation already has one operand in place. A folded index is the
 // exception: the shift itself has no register.
 fn File::lea_candidate(self file: File, d: Gpr, left, right: Nat) → Option<SumAddress(file, left, right)> {
     let in_place: Bool = match file.at(d) { Some(h) => h.id.same(left) || h.id.same(right), None => False };
-    let scaled: Bool = match file.known { Cons(Scaled(id, _, _), _) => id.same(right), _ => False };
-    match in_place && !scaled { True => None, False => file.sum_address(left, right) }
+    let scaled: Bool = match file.known { Cons(Scaled(id, _, _), _) => id.same(right) || id.same(left), _ => False };
+    match in_place && !scaled { True => None, False => file.sum_address_either(left, right) }
 }
 
 fn File::add_regs(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
@@ -1625,9 +2074,55 @@ fn File::cleared(self file: File, low: LowByteGpr) → File {
     file.write(low_byte_gpr(low), None)
 }
 
+fn cmp_right_instr(op: CompareOp, left: Gpr, right: CmpRight) → Instruction {
+    match op {
+        Same => match right {
+            RightImm8(imm) => match imm.eq_bit(BitVec::zero()) {
+                True => TestRR(left, left),
+                False => right.compare(left),
+            },
+            _ => right.compare(left),
+        },
+        _ => right.compare(left),
+    }
+}
+
+theorem cmp_test_self_zero(x: BitVec(64)): is_zero_bits(64, x.band(x)) = x.eq_bit(BitVec::zero()) {
+    j(sym(BitVec::band_self(64, x)), λ y _ => is_zero_bits(64, y) = x.eq_bit(BitVec::zero()),
+        match eq: x.eq_bit(BitVec::zero()) {
+            True => j(sym(BitVec::eq_of_eq_bit(64, x, BitVec::zero(), eq)), λ y _ => is_zero_bits(64, y) = True, zero_bits_zero(64)),
+            False => match z: is_zero_bits(64, x) {
+                False => refl,
+                True => absurd(trans(sym(eq), j(sym(zero_of_zero_bits(64, x, z)), λ y _ => y.eq_bit(BitVec::zero()) = True, refl))),
+            },
+        })
+}
+
+theorem cmp_right_executes<M>(op: CompareOp, left: Gpr, right: CmpRight, s: MachineState<M>):
+    execute_normal(decoded_canonical(cmp_right_instr(op, left, right)), s).gprs = s.gprs ∧
+    op.flag(execute_normal(decoded_canonical(cmp_right_instr(op, left, right)), s).flags) =
+        op.flag(sub_flags(read_gpr(left, s.gprs), right.read(s.gprs)))
+{
+    match op {
+        Below => match right { RightRegister(_) => ⟨refl, refl⟩, RightImm8(_) => ⟨refl, refl⟩, RightImm32(_) => ⟨refl, refl⟩ },
+        Less => match right { RightRegister(_) => ⟨refl, refl⟩, RightImm8(_) => ⟨refl, refl⟩, RightImm32(_) => ⟨refl, refl⟩ },
+        Same => match right {
+            RightRegister(_) => ⟨refl, refl⟩,
+            RightImm32(_) => ⟨refl, refl⟩,
+            RightImm8(imm) => match eq: imm.eq_bit(BitVec::zero()) {
+                False => ⟨refl, refl⟩,
+                True => ⟨refl, j(sym(BitVec::eq_of_eq_bit(8, imm, BitVec::zero(), eq)),
+                    λ b _ => is_zero_bits(64, read_gpr(left, s.gprs).band(read_gpr(left, s.gprs))) =
+                        Same.flag(sub_flags(read_gpr(left, s.gprs), b.sign_extend(56))),
+                    trans(cmp_test_self_zero(read_gpr(left, s.gprs)), sym(Same.flag_sub(read_gpr(left, s.gprs), BitVec::zero()))))⟩,
+            },
+        },
+    }
+}
+
 fn File::compare_found(self file: File, op: CompareOp, low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file.cleared(low), Held(left, Word))>,
-    second: Option<Found(file.cleared(low), Held(right, Word))>) → Option<Lowered>
+    second: Option<RightAt(file.cleared(low), right)>) → Option<Lowered>
 {
     match first {
         None => None,
@@ -1635,9 +2130,9 @@ fn File::compare_found(self file: File, op: CompareOp, low: LowByteGpr, output, 
             None => None,
             Some(b) => Some(Lowered(
                 [XorRR(low_byte_gpr(low), low_byte_gpr(low)),
-                 CmpRR(a.register, b.register),
+                 cmp_right_instr(op, a.register, b.right),
                  op.instruction(low)],
-                file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))))),
+                file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))).know(Compared(output, op, left, right)))),
         },
     }
 }
@@ -1649,17 +2144,17 @@ fn File::compare_found(self file: File, op: CompareOp, low: LowByteGpr, output, 
 // longer code, so `compare_with` takes it only where the XOR form has none.
 fn File::compare_over(self file: File, op: CompareOp, low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file, Held(left, Word))>,
-    second: Option<Found(file, Held(right, Word))>) → Option<Lowered>
+    second: Option<RightAt(file, right)>) → Option<Lowered>
 {
     match first {
         None => None,
         Some(a) => match second {
             None => None,
             Some(b) => Some(Lowered(
-                [CmpRR(a.register, b.register),
-                 MovRI(low_byte_gpr(low), BitVec::zero()),
+                [cmp_right_instr(op, a.register, b.right),
+                 MovRI32(low_byte_gpr(low), BitVec::zero()),
                  op.instruction(low)],
-                file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))))),
+                file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))).know(Compared(output, op, left, right)))),
         },
     }
 }
@@ -1671,10 +2166,10 @@ fn File::compare_with(self file: File, op: CompareOp, output, left, right: Nat,
         None => None,
         Some(byte) => match file.compare_found(op, byte, output, left, right,
             file.cleared(byte).find(Held(left, Word)),
-            file.cleared(byte).find(Held(right, Word))) {
+            file.cleared(byte).cmp_right(right)) {
             Some(lowered) => Some(lowered),
             None => file.compare_over(op, byte, output, left, right,
-                file.find(Held(left, Word)), file.find(Held(right, Word))),
+                file.find(Held(left, Word)), file.cmp_right(right)),
         },
     }
 }
@@ -1704,7 +2199,7 @@ theorem compare_written(values: Valuation(), op: CompareOp, output, left, right:
 theorem File::compare_found_keeps<M>(self file: File, values: Valuation(), op: CompareOp,
     low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file.cleared(low), Held(left, Word))>,
-    second: Option<Found(file.cleared(low), Held(right, Word))>):
+    second: Option<RightAt(file.cleared(low), right)>):
     MayKeep<M>(values, file, op.Holds(values, output, left, right),
         file.compare_found(op, low, output, left, right, first, second))
 {
@@ -1715,28 +2210,39 @@ theorem File::compare_found_keeps<M>(self file: File, values: Valuation(), op: C
             Some(b) => λ s represents holds => {
                 let register = low_byte_gpr(low);
                 let zeroing = execute_normal(decoded_canonical(XorRR(register, register)), s);
-                let compared = execute_normal(decoded_canonical(CmpRR(a.register, b.register)), zeroing);
+                let compared = execute_normal(decoded_canonical(cmp_right_instr(op, a.register, b.right)), zeroing);
+                let cmp_ef = cmp_right_executes<M>(op, a.register, b.right, zeroing);
                 let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
                     file.represents_write(values, s.gprs, register, None,
                         read_gpr(register, s.gprs).bxor(read_gpr(register, s.gprs)),
                         represents, trivial);
+                let written: (values(1, output).zero_extend(63) =
+                        condition_byte(op.flag(compared.flags)).concat(read_gpr(register, compared.gprs).drop_low(8, 56))) =
+                    j(sym(cmp_ef.left), λ g _ => values(1, output).zero_extend(63) =
+                            condition_byte(op.flag(compared.flags)).concat(read_gpr(register, g).drop_low(8, 56)),
+                        j(sym(cmp_ef.right), λ fl _ => values(1, output).zero_extend(63) =
+                                condition_byte(fl).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56)),
+                            compare_written(values, op, output, left, right,
+                                read_gpr(a.register, zeroing.gprs),
+                                b.right.read(zeroing.gprs),
+                                read_gpr(register, zeroing.gprs), holds,
+                                a.at.rep(values, zeroing.gprs, zeroed),
+                                b.rep(values, zeroing.gprs, zeroed),
+                                trans(read_gpr_after_write(register,
+                                        read_gpr(register, s.gprs).bxor(read_gpr(register, s.gprs)),
+                                        s.gprs),
+                                    BitVec::xor_self(64, read_gpr(register, s.gprs))))));
                 j(sym(op.executes<M>(low, compared)),
-                    λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).Represents(values, gprs),
-                    file.cleared(low).represents_write(values, zeroing.gprs, register,
-                        Some(Held(output, Bit)),
-                        condition_byte(op.flag(compared.flags)).concat(
-                            read_gpr(register, zeroing.gprs).drop_low(8, 56)),
-                        zeroed,
-                        compare_written(values, op, output, left, right,
-                            read_gpr(a.register, zeroing.gprs),
-                            read_gpr(b.register, zeroing.gprs),
-                            read_gpr(register, zeroing.gprs), holds,
-                            a.at.rep(values, zeroing.gprs, zeroed),
-                            b.at.rep(values, zeroing.gprs, zeroed),
-                            trans(read_gpr_after_write(register,
-                                    read_gpr(register, s.gprs).bxor(read_gpr(register, s.gprs)),
-                                    s.gprs),
-                                BitVec::xor_self(64, read_gpr(register, s.gprs))))))
+                    λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).know(Compared(output, op, left, right)).Represents(values, gprs),
+                    file.cleared(low).write(register, Some(Held(output, Bit))).represents_know(values,
+                        write_gpr(register, condition_byte(op.flag(compared.flags)).concat(read_gpr(register, compared.gprs).drop_low(8, 56)), compared.gprs),
+                        Compared(output, op, left, right),
+                        file.cleared(low).represents_write(values, compared.gprs, register,
+                            Some(Held(output, Bit)),
+                            condition_byte(op.flag(compared.flags)).concat(
+                                read_gpr(register, compared.gprs).drop_low(8, 56)),
+                            j(sym(cmp_ef.left), λ g _ => file.cleared(low).Represents(values, g), zeroed),
+                            written), holds))
             },
         },
     }
@@ -1745,7 +2251,7 @@ theorem File::compare_found_keeps<M>(self file: File, values: Valuation(), op: C
 theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: CompareOp,
     low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file, Held(left, Word))>,
-    second: Option<Found(file, Held(right, Word))>):
+    second: Option<RightAt(file, right)>):
     MayKeep<M>(values, file, op.Holds(values, output, left, right),
         file.compare_over(op, low, output, left, right, first, second))
 {
@@ -1755,24 +2261,33 @@ theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: Co
             None => trivial,
             Some(b) => λ s represents holds => {
                 let register = low_byte_gpr(low);
-                let compared = execute_normal(decoded_canonical(CmpRR(a.register, b.register)), s);
-                let zeroing = execute_normal(decoded_canonical(MovRI(register, BitVec::zero())), compared);
+                let compared = execute_normal(decoded_canonical(cmp_right_instr(op, a.register, b.right)), s);
+                let cmp_ef = cmp_right_executes<M>(op, a.register, b.right, s);
+                let zeroing = execute_normal(decoded_canonical(MovRI32(register, BitVec::zero())), compared);
                 let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
-                    file.represents_write(values, s.gprs, register, None, BitVec::zero(), represents, trivial);
-                j(sym(op.executes<M>(low, zeroing)),
-                    λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).Represents(values, gprs),
-                    file.cleared(low).represents_write(values, zeroing.gprs, register,
-                        Some(Held(output, Bit)),
-                        condition_byte(op.flag(zeroing.flags)).concat(
-                            read_gpr(register, zeroing.gprs).drop_low(8, 56)),
-                        zeroed,
+                    j(sym(cmp_ef.left), λ g _ => file.cleared(low).Represents(values, write_gpr(register, BitVec::zero(n := 32).zero_extend(32), g)),
+                        file.represents_write(values, s.gprs, register, None, BitVec::zero(n := 32).zero_extend(32), represents, trivial));
+                let written: (values(1, output).zero_extend(63) =
+                        condition_byte(op.flag(zeroing.flags)).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56))) =
+                    j(sym(cmp_ef.right), λ fl _ => values(1, output).zero_extend(63) =
+                            condition_byte(fl).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56)),
                         compare_written(values, op, output, left, right,
                             read_gpr(a.register, s.gprs),
-                            read_gpr(b.register, s.gprs),
+                            b.right.read(s.gprs),
                             read_gpr(register, zeroing.gprs), holds,
                             a.at.rep(values, s.gprs, represents),
-                            b.at.rep(values, s.gprs, represents),
-                            read_gpr_after_write(register, BitVec::zero(), s.gprs))))
+                            b.rep(values, s.gprs, represents),
+                            read_gpr_after_write(register, BitVec::zero(n := 32).zero_extend(32), compared.gprs)));
+                j(sym(op.executes<M>(low, zeroing)),
+                    λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).know(Compared(output, op, left, right)).Represents(values, gprs),
+                    file.cleared(low).write(register, Some(Held(output, Bit))).represents_know(values,
+                        write_gpr(register, condition_byte(op.flag(zeroing.flags)).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56)), zeroing.gprs),
+                        Compared(output, op, left, right),
+                        file.cleared(low).represents_write(values, zeroing.gprs, register,
+                            Some(Held(output, Bit)),
+                            condition_byte(op.flag(zeroing.flags)).concat(
+                                read_gpr(register, zeroing.gprs).drop_low(8, 56)),
+                            zeroed, written), holds))
             },
         },
     }
@@ -1788,18 +2303,18 @@ theorem File::compare_with_keeps<M>(self file: File, values: Valuation(), op: Co
         None => trivial,
         Some(byte) => (match file.compare_found(op, byte, output, left, right,
                 file.cleared(byte).find(Held(left, Word)),
-                file.cleared(byte).find(Held(right, Word))) as λ found => MayKeep<M>(values, file, facts, found) →
+                file.cleared(byte).cmp_right(right)) as λ found => MayKeep<M>(values, file, facts, found) →
             MayKeep<M>(values, file, facts, match found {
                 Some(lowered) => Some(lowered),
                 None => file.compare_over(op, byte, output, left, right,
-                    file.find(Held(left, Word)), file.find(Held(right, Word))),
+                    file.find(Held(left, Word)), file.cmp_right(right)),
             }) {
             Some(_) => λ keeps => keeps,
             None => λ _ => file.compare_over_keeps<M>(values, op, byte, output, left, right,
-                file.find(Held(left, Word)), file.find(Held(right, Word))),
+                file.find(Held(left, Word)), file.cmp_right(right)),
         })(file.compare_found_keeps<M>(values, op, byte, output, left, right,
             file.cleared(byte).find(Held(left, Word)),
-            file.cleared(byte).find(Held(right, Word)))),
+            file.cleared(byte).cmp_right(right))),
     }
 }
 
@@ -2038,7 +2553,7 @@ theorem ShiftOp::legalize_sound(self op: ShiftOp, x: BitVec(64), count: Nat):
 fn File::select_shift(self file: File, op: ShiftOp, destination: Gpr, output, value: Nat, legal: ShiftLegal) → Option<Lowered> {
     match legal {
         ShiftsBy(by) => file.shift_by(op, destination, output, value, by),
-        ShiftsToZero => Some(Lowered([mov_constant(destination, BitVec::zero())],
+        ShiftsToZero => Some(Lowered([load_constant(destination, BitVec::zero())],
             file.write(destination, Some(Held(output, Word))))),
     }
 }
@@ -2057,14 +2572,24 @@ theorem File::select_shift_keeps<M>(self file: File, values: Valuation(), op: Sh
             file.shift_by(op, destination, output, value, by),
             λ holds => trans(holds, same),
             file.shift_by_keeps<M>(values, op, destination, output, value, by)),
-        ShiftsToZero => λ zero s represents holds => file.write(destination, Some(Held(output, Word))).represents_mov_constant<M>(
+        ShiftsToZero => λ zero s represents holds => file.write(destination, Some(Held(output, Word))).represents_load_constant<M>(
             values, s, destination, BitVec::zero(), file.represents_write(values, s.gprs, destination,
             Some(Held(output, Word)), BitVec::zero(), represents, trans(holds, zero))),
     })(means)
 }
 
 fn File::shift(self file: File, op: ShiftOp, destination: Gpr, output, value, count: Nat) → Option<Lowered> {
-    file.select_shift(op, destination, output, value, op.legalize(count))
+    let base = file.select_shift(op, destination, output, value, op.legalize(count));
+    match op {
+        OpShl => match known_bound(file.known, value) {
+            None => base,
+            Some(b) => match (b * Nat::pow(2, count)).leb(64) {
+                False => base,
+                True => lowered_know(base, UnderBound(output, b * Nat::pow(2, count))),
+            },
+        },
+        _ => base,
+    }
 }
 
 theorem File::shift_keeps<M>(self file: File, values: Valuation(), op: ShiftOp,
@@ -2072,8 +2597,37 @@ theorem File::shift_keeps<M>(self file: File, values: Valuation(), op: ShiftOp,
     MayKeep<M>(values, file, op.Holds(values, output, value, count),
         file.shift(op, destination, output, value, count))
 {
-    file.select_shift_keeps<M>(values, op, destination, output, value, count, op.legalize(count),
-        op.legalize_sound(values(64, value), count))
+    let base = file.select_shift(op, destination, output, value, op.legalize(count));
+    let base_k = file.select_shift_keeps<M>(values, op, destination, output, value, count, op.legalize(count),
+        op.legalize_sound(values(64, value), count));
+    match op {
+        OpShl => match hb: known_bound(file.known, value) {
+            None => base_k,
+            Some(b) => match hle: (b * Nat::pow(2, count)).leb(64) {
+                False => base_k,
+                True => lowered_know_keeps<M>(values, file, OpShl.Holds(values, output, value, count), base,
+                    UnderBound(output, b * Nat::pow(2, count)),
+                    λ _ rep holds => {
+                        let p = Nat::pow(2, count);
+                        let p_pos: (0 < p) = Nat::pow_pos(a := 2, n := count);
+                        let v_lt: (values(64, value).toNat() < b) = known_bound_holds(values, value, b, file.known, hb, rep.right);
+                        let mul_lt: (values(64, value).toNat() * p < b * p) =
+                            j(p.mul_comm(values(64, value).toNat()), λ l _ => l < b * p,
+                                j(p.mul_comm(b), λ r _ => p * values(64, value).toNat() < r,
+                                    p.mul_lt_mono_l(values(64, value).toNat(), b, p_pos, v_lt)));
+                        let fits: (values(64, value).toNat() * p < Nat::pow(2, 64)) =
+                            Nat::le_trans(values(64, value).toNat() * p + 1, b * p, Nat::pow(2, 64),
+                                mul_lt, Nat::le_of_lt(b * p, Nat::pow(2, 64), le_64_lt_pow64(b * p, (b * p).le_of_leb(64, hle))));
+                        let shl_eq: (values(64, output).toNat() = values(64, value).toNat() * p) =
+                            trans(cong_fn(λ (w: BitVec(64)) => w.toNat(), holds),
+                                BitVec::toNat_shift_left(64, values(64, value), count, fits));
+                        j(sym(shl_eq), λ m _ => m < b * p, mul_lt)
+                    }, base_k),
+            },
+        },
+        OpShr => base_k,
+        OpSar => base_k,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2251,7 +2805,7 @@ fn settle_code(destination: Gpr, width: Nat) → List<Instruction> {
 
 // What the 32-bit move leaves is the low half widened again.
 theorem mov_self32_resize(x: BitVec(64)): mov_self32_value(x) = x.resize(32).resize(64) {
-    trans(cong_fn(λ (y: BitVec(32)) => y.zero_extend(32), sym(BitVec::ofNat_toNat_truncate(32, 32, x))),
+    trans(cong_fn(λ (y: BitVec(32)) => y.zero_extend(32), sym(BitVec::resize_truncate(32, 32, x))),
         sym(BitVec::resize_zero_extend(32, 32, x.resize(32))))
 }
 
@@ -2408,18 +2962,24 @@ theorem LogicOp::immediate_runs<M>(self op: LogicOp, d: Gpr, imm: LogicLiteral):
     }
 }
 
-fn File::logical(self file: File, op: LogicOp, d: Gpr, output, left, right: Nat) → Option<Lowered> {
+theorem LogicOp::commutes_true(self op: LogicOp): op.binary().commutes() = True {
+    match op { LogicAnd => refl, LogicOr => refl, LogicXor => refl }
+}
+
+fn File::logical_raw(self file: File, op: LogicOp, d: Gpr, output, left, right: Nat) → Option<Lowered> {
     match file.logical_operand(right) {
-        None => file.binary(op.binary(), d, output, left, right),
         Some(arg) => file.reshaped([op.immediate(d, arg.imm)], Word, Word, d, output, left),
+        None => match file.logical_operand(left) {
+            Some(arg) => file.reshaped([op.immediate(d, arg.imm)], Word, Word, d, output, right),
+            None => file.binary(op.binary(), d, output, left, right),
+        },
     }
 }
 
-theorem File::logical_keeps<M>(self file: File, values: Valuation(), op: LogicOp, d: Gpr, output, left, right: Nat):
-    MayKeep<M>(values, file, op.binary().Holds(values, output, left, right), file.logical(op, d, output, left, right))
+theorem File::logical_raw_keeps<M>(self file: File, values: Valuation(), op: LogicOp, d: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, op.binary().Holds(values, output, left, right), file.logical_raw(op, d, output, left, right))
 {
     match file.logical_operand(right) {
-        None => file.binary_keeps<M>(values, op.binary(), d, output, left, right),
         Some(arg) => {
             let code: List<Instruction> = [op.immediate(d, arg.imm)];
             let f = λ (a: BitVec(64)) => op.binary().apply(a, arg.imm.word());
@@ -2428,6 +2988,73 @@ theorem File::logical_keeps<M>(self file: File, values: Valuation(), op: LogicOp
                 λ g rep holds x here => binary_written(values, op.binary(), output, left, right, x, arg.imm.word(), holds, here, arg.rep(values, g, rep)),
                 file.reshaped_keeps<M>(values, code, f, Word, Word, d, output, left, op.immediate_runs<M>(d, arg.imm)))
         },
+        None => match file.logical_operand(left) {
+            Some(arg) => {
+                let code: List<Instruction> = [op.immediate(d, arg.imm)];
+                let f = λ (a: BitVec(64)) => op.binary().apply(a, arg.imm.word());
+                keeps_given<M>(values, file, Reshapes(values, Word, Word, output, right, f), op.binary().Holds(values, output, left, right),
+                    file.reshaped(code, Word, Word, d, output, right),
+                    λ g rep holds x here => binary_written(values, op.binary(), output, right, left, x, arg.imm.word(),
+                        op.binary().swap(values, output, left, right, op.commutes_true(), holds), here, arg.rep(values, g, rep)),
+                    file.reshaped_keeps<M>(values, code, f, Word, Word, d, output, right, op.immediate_runs<M>(d, arg.imm)))
+            },
+            None => file.binary_keeps<M>(values, op.binary(), d, output, left, right),
+        },
+    }
+}
+
+fn File::logical(self file: File, op: LogicOp, d: Gpr, output, left, right: Nat) → Option<Lowered> {
+    let base = file.logical_raw(op, d, output, left, right);
+    match op {
+        LogicAnd => match known_value(file.known, right) {
+            Some(m) => match (m + 1).leb(64) { True => lowered_know(base, UnderBound(output, m + 1)), False => base },
+            None => match known_value(file.known, left) {
+                Some(m) => match (m + 1).leb(64) { True => lowered_know(base, UnderBound(output, m + 1)), False => base },
+                None => base,
+            },
+        },
+        _ => base,
+    }
+}
+
+theorem File::logical_keeps<M>(self file: File, values: Valuation(), op: LogicOp, d: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, op.binary().Holds(values, output, left, right), file.logical(op, d, output, left, right))
+{
+    let base = file.logical_raw(op, d, output, left, right);
+    let base_k = file.logical_raw_keeps<M>(values, op, d, output, left, right);
+    match op {
+        LogicAnd => match hr: known_value(file.known, right) {
+            Some(m) => match hle: (m + 1).leb(64) {
+                False => base_k,
+                True => lowered_know_keeps<M>(values, file, OpAnd.Holds(values, output, left, right), base, UnderBound(output, m + 1),
+                    λ _ rep holds => {
+                        let r_eq: (values(64, right) = BitVec::ofNat(m)) = known_value_holds(values, right, m, file.known, hr, rep.right);
+                        let eq: (values(64, output) = values(64, left).band(BitVec::ofNat(m))) =
+                            trans(holds, cong_fn(λ (w: BitVec(64)) => values(64, left).band(w), r_eq));
+                        j(sym(eq), λ w _ => w.toNat() < m + 1,
+                            Nat::le_succ_succ(values(64, left).band(BitVec::ofNat(m)).toNat(), m,
+                                BitVec::toNat_band_ofNat_le(64, values(64, left), m)))
+                    }, base_k),
+            },
+            None => match hl: known_value(file.known, left) {
+                Some(m) => match hle: (m + 1).leb(64) {
+                    False => base_k,
+                    True => lowered_know_keeps<M>(values, file, OpAnd.Holds(values, output, left, right), base, UnderBound(output, m + 1),
+                        λ _ rep holds => {
+                            let l_eq: (values(64, left) = BitVec::ofNat(m)) = known_value_holds(values, left, m, file.known, hl, rep.right);
+                            let eq: (values(64, output) = values(64, right).band(BitVec::ofNat(m))) =
+                                trans(holds, trans(BitVec::band_comm(64, values(64, left), values(64, right)),
+                                    cong_fn(λ (w: BitVec(64)) => values(64, right).band(w), l_eq)));
+                            j(sym(eq), λ w _ => w.toNat() < m + 1,
+                                Nat::le_succ_succ(values(64, right).band(BitVec::ofNat(m)).toNat(), m,
+                                    BitVec::toNat_band_ofNat_le(64, values(64, right), m)))
+                        }, base_k),
+                },
+                None => base_k,
+            },
+        },
+        LogicOr => base_k,
+        LogicXor => base_k,
     }
 }
 
@@ -2704,7 +3331,7 @@ theorem File::narrow_copy_keeps<M>(self file: File, values: Valuation(), width: 
 }
 
 fn File::narrow_constant(self file: File, width: Nat, destination: Gpr, output, value: Nat) → Option<Lowered> {
-    Some(Lowered([mov_constant(destination, BitVec::ofNat(value, n := width).resize(64))],
+    Some(Lowered([load_constant(destination, BitVec::ofNat(value, n := width).resize(64))],
         file.write(destination, Some(Held(output, Narrow(width))))))
 }
 
@@ -2713,7 +3340,7 @@ theorem File::narrow_constant_keeps<M>(self file: File, values: Valuation(), wid
     MayKeep<M>(values, file, values(width, output) = BitVec::ofNat(value),
         file.narrow_constant(width, destination, output, value))
 {
-    λ s represents holds => file.write(destination, Some(Held(output, Narrow(width)))).represents_mov_constant<M>(values, s,
+    λ s represents holds => file.write(destination, Some(Held(output, Narrow(width)))).represents_load_constant<M>(values, s,
         destination, BitVec::ofNat(value, n := width).resize(64),
         file.represents_write(values, s.gprs, destination, Some(Held(output, Narrow(width))),
             BitVec::ofNat(value, n := width).resize(64), represents,
@@ -3391,15 +4018,15 @@ fn File::where(self file: File, id: Nat) → Option<Gpr> {
 }
 
 // An operation at the word: its row, if one is offered for the destination.
-fn File::apply(self file: File, op: Operation, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+fn File::apply_default(self file: File, op: Operation, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
     match op.row(destination, file.where(left), file.where(right), known_value(file.known, right)) {
         None => None,
         Some(row) => file.apply_row(destination, output, left, right, row),
     }
 }
 
-theorem File::apply_keeps<M>(self file: File, values: Valuation(), op: Operation, destination: Gpr, output, left, right: Nat):
-    MayKeep<M>(values, file, op.Holds(values, output, left, right), file.apply(op, destination, output, left, right))
+theorem File::apply_default_keeps<M>(self file: File, values: Valuation(), op: Operation, destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, op.Holds(values, output, left, right), file.apply_default(op, destination, output, left, right))
 {
     (match op.row(destination, file.where(left), file.where(right), known_value(file.known, right)) as λ offered => Row::Offered<M>(offered, op) →
         MayKeep<M>(values, file, op.Holds(values, output, left, right), match offered {
@@ -3411,8 +4038,8 @@ theorem File::apply_keeps<M>(self file: File, values: Valuation(), op: Operation
     })(op.row_computes<M>(destination, file.where(left), file.where(right), known_value(file.known, right)))
 }
 
-theorem File::apply_guards<M>(self file: File, values: Valuation(), op: Operation, destination: Gpr, output, left, right: Nat):
-    MayGuard<M>(values, file, op.Holds(values, output, left, right), file.apply(op, destination, output, left, right))
+theorem File::apply_default_guards<M>(self file: File, values: Valuation(), op: Operation, destination: Gpr, output, left, right: Nat):
+    MayGuard<M>(values, file, op.Holds(values, output, left, right), file.apply_default(op, destination, output, left, right))
 {
     (match op.row(destination, file.where(left), file.where(right), known_value(file.known, right)) as λ offered => Row::Offered<M>(offered, op) →
         MayGuard<M>(values, file, op.Holds(values, output, left, right), match offered {
@@ -3422,6 +4049,244 @@ theorem File::apply_guards<M>(self file: File, values: Valuation(), op: Operatio
         None => λ _ => trivial,
         Some(row) => λ computes => file.apply_row_guards<M>(values, op, destination, output, left, right, row, computes),
     })(op.row_computes<M>(destination, file.where(left), file.where(right), known_value(file.known, right)))
+}
+
+// Single-instruction `SHL/SHR dst, CL` when the shift count is proved < 64.
+// Leaves RCX untouched so consecutive shifts reuse the same count register.
+fn File::run_shift_cl(self file: File, sop: ShiftOp, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match file.found_at(Held(left, Word), destination) {
+        None => None,
+        Some(_) => match file.found_at(Held(right, Word), Rcx) {
+            None => None,
+            Some(_) => Some(Lowered([ShiftCl(sop, destination)], file.write(destination, Some(Held(output, Word))))),
+        },
+    }
+}
+
+theorem File::run_shift_cl_keeps<M>(self file: File, values: Valuation(), op: Operation, sop: ShiftOp, destination: Gpr,
+    output, left, right: Nat,
+    op_eq: (x, y: BitVec(64)) → op.run(x, y) = sop.by(x, y.toNat()),
+    below: values(64, right).toNat() < 64):
+    MayKeep<M>(values, file, op.Holds(values, output, left, right), file.run_shift_cl(sop, destination, output, left, right))
+{
+    match file.found_at(Held(left, Word), destination) {
+        None => trivial,
+        Some(hl) => match file.found_at(Held(right, Word), Rcx) {
+            None => trivial,
+            Some(hr) => λ s rep holds => {
+                let a = read_gpr(destination, s.gprs);
+                let b = read_gpr(Rcx, s.gprs);
+                let l_rep: (values(64, left) = a) = hl.rep(values, s.gprs, rep);
+                let r_rep: (values(64, right) = b) = hr.rep(values, s.gprs, rep);
+                let b_lt: (b.toNat() < 64) = j(r_rep, λ w _ => w.toNat() < 64, below);
+                let eq: (values(64, output) = sop.by(a, cl_count(s.gprs))) =
+                    trans(holds.equation,
+                        trans(op_eq(values(64, left), values(64, right)),
+                            trans(cong_fn(λ (x: BitVec(64)) => sop.by(x, values(64, right).toNat()), l_rep),
+                                trans(cong_fn(λ (y: BitVec(64)) => sop.by(a, y.toNat()), r_rep),
+                                    cong_fn(λ (c: Nat) => sop.by(a, c), sym(Nat::mod_of_lt(b.toNat(), 64, b_lt)))))));
+                file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
+                    sop.by(a, cl_count(s.gprs)), rep, eq)
+            },
+        },
+    }
+}
+
+theorem File::run_shift_cl_calm(self file: File, sop: ShiftOp, destination: Gpr, output, left, right: Nat):
+    file.run_shift_cl(sop, destination, output, left, right).Calm()
+{
+    match file.found_at(Held(left, Word), destination) {
+        None => trivial,
+        Some(_) => match file.found_at(Held(right, Word), Rcx) { None => trivial, Some(_) => refl },
+    }
+}
+
+fn File::apply_shift_below64(self file: File, sop: ShiftOp, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match destination.same(Rcx) {
+        True => None,
+        False => then_step(then_step(file.place(Held(left, Word), destination),
+            λ (placed: File) => placed.place(Held(right, Word), Rcx)),
+            λ (placed: File) => placed.run_shift_cl(sop, destination, output, left, right)),
+    }
+}
+
+theorem File::apply_shift_below64_keeps<M>(self file: File, values: Valuation(), op: Operation, sop: ShiftOp,
+    destination: Gpr, output, left, right: Nat,
+    op_eq: (x, y: BitVec(64)) → op.run(x, y) = sop.by(x, y.toNat()),
+    ok: known_below64(file.known, right) = True):
+    MayKeep<M>(values, file, op.Holds(values, output, left, right),
+        file.apply_shift_below64(sop, destination, output, left, right))
+{
+    match destination.same(Rcx) {
+        True => trivial,
+        False => {
+            let facts = op.Holds(values, output, left, right);
+            let p1 = file.place(Held(left, Word), destination);
+            let p2 = then_step(p1, λ (placed: File) => placed.place(Held(right, Word), Rcx));
+            keeps_given<M>(values, file, (True ∧ True) ∧ (facts ∧ (values(64, right).toNat() < 64)), facts,
+                then_step(p2, λ (placed: File) => placed.run_shift_cl(sop, destination, output, left, right)),
+                λ _ rep holds => ⟨⟨trivial, trivial⟩, ⟨holds, known_below64_holds(values, right, file.known, ok, rep.right)⟩⟩,
+                then_step_keeps<M>(values, file, True ∧ True, facts ∧ (values(64, right).toNat() < 64), p2,
+                    λ (placed: File) => placed.run_shift_cl(sop, destination, output, left, right),
+                    λ (placed: File) => match placed.run_shift_cl(sop, destination, output, left, right) as λ o =>
+                        ((lt: values(64, right).toNat() < 64) → MayKeep<M>(values, placed, facts, o)) →
+                        MayKeep<M>(values, placed, facts ∧ (values(64, right).toNat() < 64), o) {
+                        None => λ _ => trivial,
+                        Some(_) => λ k s rep h => k(h.right, s, rep, h.left),
+                    }(λ lt => placed.run_shift_cl_keeps<M>(values, op, sop, destination, output, left, right, op_eq, lt)),
+                    then_step_keeps<M>(values, file, True, True, p1,
+                        λ (placed: File) => placed.place(Held(right, Word), Rcx),
+                        λ (placed: File) => placed.place_keeps<M>(values, Held(right, Word), Rcx),
+                        file.place_keeps<M>(values, Held(left, Word), destination))))
+        },
+    }
+}
+
+theorem File::apply_shift_below64_guards<M>(self file: File, values: Valuation(), op: Operation, sop: ShiftOp,
+    destination: Gpr, output, left, right: Nat):
+    MayGuard<M>(values, file, op.Holds(values, output, left, right),
+        file.apply_shift_below64(sop, destination, output, left, right))
+{
+    match destination.same(Rcx) {
+        True => trivial,
+        False => {
+            let facts = op.Holds(values, output, left, right);
+            let p1 = file.place(Held(left, Word), destination);
+            let p2 = then_step(p1, λ (placed: File) => placed.place(Held(right, Word), Rcx));
+            let p1_k = file.place_keeps<M>(values, Held(left, Word), destination);
+            let p2_k = then_step_keeps<M>(values, file, True, True, p1,
+                λ (placed: File) => placed.place(Held(right, Word), Rcx),
+                λ (placed: File) => placed.place_keeps<M>(values, Held(right, Word), Rcx), p1_k);
+            let p2_g = then_step_guards<M>(values, file, True, True, p1,
+                λ (placed: File) => placed.place(Held(right, Word), Rcx),
+                λ (placed: File) => calm_may_guard<M>(values, placed, True, placed.place(Held(right, Word), Rcx),
+                    placed.place_calm(Held(right, Word), Rcx)),
+                p1_k, calm_may_guard<M>(values, file, True, p1, file.place_calm(Held(left, Word), destination)));
+            guards_weaken<M>(values, file, (True ∧ True) ∧ facts, facts,
+                then_step(p2, λ (placed: File) => placed.run_shift_cl(sop, destination, output, left, right)),
+                λ holds => ⟨⟨trivial, trivial⟩, holds⟩,
+                then_step_guards<M>(values, file, True ∧ True, facts, p2,
+                    λ (placed: File) => placed.run_shift_cl(sop, destination, output, left, right),
+                    λ (placed: File) => calm_may_guard<M>(values, placed, facts,
+                        placed.run_shift_cl(sop, destination, output, left, right),
+                        placed.run_shift_cl_calm(sop, destination, output, left, right)),
+                    p2_k, p2_g))
+        },
+    }
+}
+
+theorem mul_holds_comm(values: Valuation(), output, left, right: Nat, holds: Mul.Holds(values, output, left, right)):
+    Mul.Holds(values, output, right, left)
+{
+    ⟨holds.needs, trans(holds.equation, BitVec::mul_comm(64, values(64, left), values(64, right)))⟩
+}
+
+fn File::apply(self file: File, op: Operation, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match op {
+        ShlBy => match known_value(file.known, right) {
+            Some(_) => file.apply_default(ShlBy, destination, output, left, right),
+            None => match known_below64(file.known, right) {
+                True => file.apply_shift_below64(OpShl, destination, output, left, right),
+                False => file.apply_default(ShlBy, destination, output, left, right),
+            },
+        },
+        ShrBy => match known_value(file.known, right) {
+            Some(_) => file.apply_default(ShrBy, destination, output, left, right),
+            None => match known_below64(file.known, right) {
+                True => file.apply_shift_below64(OpShr, destination, output, left, right),
+                False => file.apply_default(ShrBy, destination, output, left, right),
+            },
+        },
+        Mul => match known_value(file.known, right) {
+            Some(_) => file.apply_default(Mul, destination, output, left, right),
+            None => match known_value(file.known, left) {
+                Some(c) => match mul_const_foldable(c) {
+                    True => file.apply_default(Mul, destination, output, right, left),
+                    False => file.apply_default(Mul, destination, output, left, right),
+                },
+                None => file.apply_default(Mul, destination, output, left, right),
+            },
+        },
+        _ => file.apply_default(op, destination, output, left, right),
+    }
+}
+
+theorem File::apply_keeps<M>(self file: File, values: Valuation(), op: Operation, destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, op.Holds(values, output, left, right), file.apply(op, destination, output, left, right))
+{
+    match op {
+        ShlBy => match known_value(file.known, right) {
+            Some(_) => file.apply_default_keeps<M>(values, ShlBy, destination, output, left, right),
+            None => match ok: known_below64(file.known, right) {
+                True => file.apply_shift_below64_keeps<M>(values, ShlBy, OpShl, destination, output, left, right, λ _ _ => refl, ok),
+                False => file.apply_default_keeps<M>(values, ShlBy, destination, output, left, right),
+            },
+        },
+        ShrBy => match known_value(file.known, right) {
+            Some(_) => file.apply_default_keeps<M>(values, ShrBy, destination, output, left, right),
+            None => match ok: known_below64(file.known, right) {
+                True => file.apply_shift_below64_keeps<M>(values, ShrBy, OpShr, destination, output, left, right, λ _ _ => refl, ok),
+                False => file.apply_default_keeps<M>(values, ShrBy, destination, output, left, right),
+            },
+        },
+        Mul => match known_value(file.known, right) {
+            Some(_) => file.apply_default_keeps<M>(values, Mul, destination, output, left, right),
+            None => match known_value(file.known, left) {
+                Some(c) => match mul_const_foldable(c) {
+                    True => keeps_weaken<M>(values, file, Mul.Holds(values, output, right, left), Mul.Holds(values, output, left, right),
+                        file.apply_default(Mul, destination, output, right, left),
+                        mul_holds_comm(values, output, left, right),
+                        file.apply_default_keeps<M>(values, Mul, destination, output, right, left)),
+                    False => file.apply_default_keeps<M>(values, Mul, destination, output, left, right),
+                },
+                None => file.apply_default_keeps<M>(values, Mul, destination, output, left, right),
+            },
+        },
+        UDiv => file.apply_default_keeps<M>(values, UDiv, destination, output, left, right),
+        URem => file.apply_default_keeps<M>(values, URem, destination, output, left, right),
+        Ctz => file.apply_default_keeps<M>(values, Ctz, destination, output, left, right),
+        Clz => file.apply_default_keeps<M>(values, Clz, destination, output, left, right),
+        Popcount => file.apply_default_keeps<M>(values, Popcount, destination, output, left, right),
+    }
+}
+
+theorem File::apply_guards<M>(self file: File, values: Valuation(), op: Operation, destination: Gpr, output, left, right: Nat):
+    MayGuard<M>(values, file, op.Holds(values, output, left, right), file.apply(op, destination, output, left, right))
+{
+    match op {
+        ShlBy => match known_value(file.known, right) {
+            Some(_) => file.apply_default_guards<M>(values, ShlBy, destination, output, left, right),
+            None => match known_below64(file.known, right) {
+                True => file.apply_shift_below64_guards<M>(values, ShlBy, OpShl, destination, output, left, right),
+                False => file.apply_default_guards<M>(values, ShlBy, destination, output, left, right),
+            },
+        },
+        ShrBy => match known_value(file.known, right) {
+            Some(_) => file.apply_default_guards<M>(values, ShrBy, destination, output, left, right),
+            None => match known_below64(file.known, right) {
+                True => file.apply_shift_below64_guards<M>(values, ShrBy, OpShr, destination, output, left, right),
+                False => file.apply_default_guards<M>(values, ShrBy, destination, output, left, right),
+            },
+        },
+        Mul => match known_value(file.known, right) {
+            Some(_) => file.apply_default_guards<M>(values, Mul, destination, output, left, right),
+            None => match known_value(file.known, left) {
+                Some(c) => match mul_const_foldable(c) {
+                    True => guards_weaken<M>(values, file, Mul.Holds(values, output, right, left), Mul.Holds(values, output, left, right),
+                        file.apply_default(Mul, destination, output, right, left),
+                        mul_holds_comm(values, output, left, right),
+                        file.apply_default_guards<M>(values, Mul, destination, output, right, left)),
+                    False => file.apply_default_guards<M>(values, Mul, destination, output, left, right),
+                },
+                None => file.apply_default_guards<M>(values, Mul, destination, output, left, right),
+            },
+        },
+        UDiv => file.apply_default_guards<M>(values, UDiv, destination, output, left, right),
+        URem => file.apply_default_guards<M>(values, URem, destination, output, left, right),
+        Ctz => file.apply_default_guards<M>(values, Ctz, destination, output, left, right),
+        Clz => file.apply_default_guards<M>(values, Clz, destination, output, left, right),
+        Popcount => file.apply_default_guards<M>(values, Popcount, destination, output, left, right),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3699,6 +4564,91 @@ fn File::fold_scale(self file: File, output, source, amount: Nat) → Option<Low
     }
 }
 
+fn mul_scale_const(c: Nat) → Option<Scale> {
+    match c.same(2) {
+        True => Some(Times2),
+        False => match c.same(4) {
+            True => Some(Times4),
+            False => match c.same(8) { True => Some(Times8), False => None },
+        },
+    }
+}
+
+theorem mul_scale_const_pow2(c: Nat, sc: Scale, h: mul_scale_const(c) = Some(sc)): Nat::pow(2, sc.shift()) = c {
+    match h2: c.same(2) {
+        True => {
+            let hsc: (Some(Times2) = Some(sc)) = j(h2, λ b _ => (match b {
+                True => Some(Times2),
+                False => match c.same(4) { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } },
+            }) = Some(sc), h);
+            trans(cong_fn(λ (s0: Scale) => Nat::pow(2, s0.shift()), sym(Option::some_inj(Times2, sc, hsc))), sym(c.same_sound(2, h2)))
+        },
+        False => match h4: c.same(4) {
+            True => {
+                let hsc: (Some(Times4) = Some(sc)) = j(h4, λ b4 _ => (match b4 { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } }) = Some(sc),
+                    j(h2, λ b2 _ => (match b2 { True => Some(Times2), False => match c.same(4) { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } } }) = Some(sc), h));
+                trans(cong_fn(λ (s0: Scale) => Nat::pow(2, s0.shift()), sym(Option::some_inj(Times4, sc, hsc))), sym(c.same_sound(4, h4)))
+            },
+            False => match h8: c.same(8) {
+                True => {
+                    let hsc: (Some(Times8) = Some(sc)) = j(h8, λ b8 _ => (match b8 { True => Some(Times8), False => None }) = Some(sc),
+                        j(h4, λ b4 _ => (match b4 { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } }) = Some(sc),
+                            j(h2, λ b2 _ => (match b2 { True => Some(Times2), False => match c.same(4) { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } } }) = Some(sc), h)));
+                    trans(cong_fn(λ (s0: Scale) => Nat::pow(2, s0.shift()), sym(Option::some_inj(Times8, sc, hsc))), sym(c.same_sound(8, h8)))
+                },
+                False => absurd(j(h8, λ b8 _ => (match b8 { True => Some(Times8), False => None }) = Some(sc),
+                    j(h4, λ b4 _ => (match b4 { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } }) = Some(sc),
+                        j(h2, λ b2 _ => (match b2 { True => Some(Times2), False => match c.same(4) { True => Some(Times4), False => match c.same(8) { True => Some(Times8), False => None } } }) = Some(sc), h)))),
+            },
+        },
+    }
+}
+
+fn File::fold_mul_scale(self file: File, output, left, right: Nat) → Option<Lowered> {
+    match known_value(file.known, right) {
+        Some(c) => mul_scale_const(c).map(λ sc => Lowered([], file.know(Scaled(output, left, sc)))),
+        None => match known_value(file.known, left) {
+            Some(c) => mul_scale_const(c).map(λ sc => Lowered([], file.know(Scaled(output, right, sc)))),
+            None => None,
+        },
+    }
+}
+
+theorem File::fold_mul_scale_keeps<M>(self file: File, values: Valuation(), output, left, right: Nat):
+    MayKeep<M>(values, file, Mul.Holds(values, output, left, right), file.fold_mul_scale(output, left, right))
+{
+    match hr: known_value(file.known, right) {
+        Some(c) => match hsc: mul_scale_const(c) {
+            None => trivial,
+            Some(sc) => λ s rep holds => {
+                let r_eq: (values(64, right) = BitVec::ofNat(c)) = known_value_holds(values, right, c, file.known, hr, rep.right);
+                let eq: (values(64, output) = values(64, left).shift_left(sc.shift())) =
+                    trans(holds.equation,
+                        trans(cong_fn(λ (w: BitVec(64)) => values(64, left).mul(w), r_eq),
+                            trans(cong_fn(λ (n: Nat) => values(64, left).mul(BitVec::ofNat(n)), sym(mul_scale_const_pow2(c, sc, hsc))),
+                                sym(shift_left_eq_mul_pow2(values(64, left), sc.shift())))));
+                file.represents_know(values, s.gprs, Scaled(output, left, sc), rep, eq)
+            },
+        },
+        None => match hl: known_value(file.known, left) {
+            Some(c) => match hsc: mul_scale_const(c) {
+                None => trivial,
+                Some(sc) => λ s rep holds => {
+                    let l_eq: (values(64, left) = BitVec::ofNat(c)) = known_value_holds(values, left, c, file.known, hl, rep.right);
+                    let eq: (values(64, output) = values(64, right).shift_left(sc.shift())) =
+                        trans(holds.equation,
+                            trans(BitVec::mul_comm(64, values(64, left), values(64, right)),
+                                trans(cong_fn(λ (w: BitVec(64)) => values(64, right).mul(w), l_eq),
+                                    trans(cong_fn(λ (n: Nat) => values(64, right).mul(BitVec::ofNat(n)), sym(mul_scale_const_pow2(c, sc, hsc))),
+                                        sym(shift_left_eq_mul_pow2(values(64, right), sc.shift()))))));
+                    file.represents_know(values, s.gprs, Scaled(output, right, sc), rep, eq)
+                },
+            },
+            None => trivial,
+        },
+    }
+}
+
 fn Node::fold(self node: Node, file: File) → Option<Lowered> {
     match node {
         Const(width, output, value) => by_width(width, width.eq_dec(64), width.eq_dec(1),
@@ -3711,6 +4661,10 @@ fn Node::fold(self node: Node, file: File) → Option<Lowered> {
             Some(Lowered([], file.know(Compared(output, Same, left, right))))),
         Add(width, output, base, amount) => word_only(width, width.eq_dec(64), Some(Lowered([], file.know(SumOf(output, base, amount))))),
         ShiftLeft(width, output, source, amount) => word_only(width, width.eq_dec(64), file.fold_scale(output, source, amount)),
+        Apply(op, width, output, left, right) => match op {
+            Mul => word_only(width, width.eq_dec(64), file.fold_mul_scale(output, left, right)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -3792,7 +4746,13 @@ theorem Node::fold_keeps<M>(self node: Node, values: Valuation(), file: File):
         WideStore(_, _, _, _, _) => trivial,
         ByteSwap(_, _, _) => trivial,
         RotateRight(_, _, _, _) => trivial,
-        Apply(_, _, _, _, _) => trivial,
+        Apply(op, width, output, left, right) => match op {
+            Mul => word_only_keeps<M>(values, file, width,
+                λ w => NodeHolds(values, Apply(Mul, w, output, left, right)), width.eq_dec(64),
+                file.fold_mul_scale(output, left, right),
+                file.fold_mul_scale_keeps<M>(values, output, left, right)),
+            ShlBy => trivial, ShrBy => trivial, UDiv => trivial, URem => trivial, Ctz => trivial, Clz => trivial, Popcount => trivial,
+        },
     }
 }
 
@@ -3839,6 +4799,18 @@ theorem Node::lower_checked_keeps<M>(self node: Node, values: Valuation(), place
     })(node.lower_at_keeps<M>(values, place, file))
 }
 
+theorem File::fold_mul_scale_calm(self file: File, output, left, right: Nat):
+    file.fold_mul_scale(output, left, right).Calm()
+{
+    match known_value(file.known, right) {
+        Some(c) => match mul_scale_const(c) { None => trivial, Some(_) => refl },
+        None => match known_value(file.known, left) {
+            Some(c) => match mul_scale_const(c) { None => trivial, Some(_) => refl },
+            None => trivial,
+        },
+    }
+}
+
 // An operation's code faults nowhere where its equation holds.
 theorem Node::divides_guards<M>(self node: Node, values: Valuation(), place: Place, file: File):
     node.divides() = True → MayGuard<M>(values, file, NodeHolds(values, node), node.lower_at(place, file))
@@ -3849,7 +4821,14 @@ theorem Node::divides_guards<M>(self node: Node, values: Valuation(), place: Pla
                 λ w => NodeHolds(values, Apply(op, w, output, left, right)), width.eq_dec(64),
                 file.apply(op, destination, output, left, right),
                 file.apply_guards<M>(values, op, destination, output, left, right)),
-            Folded => trivial,
+            Folded => match op {
+                Mul => word_only_guards<M>(values, file, width,
+                    λ w => NodeHolds(values, Apply(Mul, w, output, left, right)), width.eq_dec(64),
+                    file.fold_mul_scale(output, left, right),
+                    calm_may_guard<M>(values, file, Mul.Holds(values, output, left, right),
+                        file.fold_mul_scale(output, left, right), file.fold_mul_scale_calm(output, left, right))),
+                ShlBy => trivial, ShrBy => trivial, UDiv => trivial, URem => trivial, Ctz => trivial, Clz => trivial, Popcount => trivial,
+            },
             Saving(_) => trivial,
             CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
             Spilling(_) => trivial,

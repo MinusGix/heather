@@ -41,8 +41,8 @@ theorem shl_0_code(): code_of(ShiftLeft(64, 1, 0, 0).lower(Rax, in_rdi())) = [Mo
 theorem shl_3_code(): code_of(ShiftLeft(64, 1, 0, 3).lower(Rax, in_rdi())) =
     [MovRR(Rax, Rdi), ShiftImm(OpShl, Rax, BitVec::ofNat(3))] { refl }
 theorem shr_1_code(): code_of(LogicalShiftRight(64, 1, 0, 1).lower(Rax, in_rdi())) = [MovRR(Rax, Rdi), ShiftOne(OpShr, Rax)] { refl }
-theorem shl_64_code(): code_of(ShiftLeft(64, 1, 0, 64).lower(Rax, in_rdi())) = [MovRI32(Rax, BitVec::ofNat(0))] { refl }
-theorem shr_65_code(): code_of(LogicalShiftRight(64, 1, 0, 65).lower(Rax, in_rdi())) = [MovRI32(Rax, BitVec::ofNat(0))] { refl }
+theorem shl_64_code(): code_of(ShiftLeft(64, 1, 0, 64).lower(Rax, in_rdi())) = [XorRR(Rax, Rax)] { refl }
+theorem shr_65_code(): code_of(LogicalShiftRight(64, 1, 0, 65).lower(Rax, in_rdi())) = [XorRR(Rax, Rax)] { refl }
 // Past the width SAR is SAR by 63: one instruction, not a chain.
 theorem sar_65_code(): code_of(ArithmeticShiftRight(64, 1, 0, 65).lower(Rax, in_rdi())) =
     [MovRR(Rax, Rdi), ShiftImm(OpSar, Rax, BitVec::ofNat(63))] { refl }
@@ -97,9 +97,9 @@ fn two_words() → File { File::empty().write(Rdi, Some(Held(0, Word))).write(Rs
 theorem equal_fresh_code(): code_of(Equal(64, 2, 0, 1).lower(Rax, two_words())) =
     [XorRR(Rax, Rax), CmpRR(Rdi, Rsi), SetEqual(Al)] { refl }
 theorem equal_over_left_code(): code_of(Equal(64, 2, 0, 1).lower(Rdi, two_words())) =
-    [CmpRR(Rdi, Rsi), MovRI(Rdi, BitVec::zero()), SetEqual(Dil)] { refl }
+    [CmpRR(Rdi, Rsi), MovRI32(Rdi, BitVec::ofNat(0)), SetEqual(Dil)] { refl }
 theorem below_over_right_code(): code_of(UnsignedLessThan(64, 2, 0, 1).lower(Rsi, two_words())) =
-    [CmpRR(Rdi, Rsi), MovRI(Rsi, BitVec::zero()), SetBelow(Sil)] { refl }
+    [CmpRR(Rdi, Rsi), MovRI32(Rsi, BitVec::ofNat(0)), SetBelow(Sil)] { refl }
 // The operand written over is gone from the file, and the bit is there.
 theorem equal_over_left_file(): (match Equal(64, 2, 0, 1).lower(Rdi, two_words()) { None => None, Some(l) => l.file.at(Rdi) }) =
     Some(Held(2, Bit)) { refl }

@@ -588,6 +588,17 @@ theorem Program::lower_started_arena_of(self p: Program, code: ArenaCode, placem
     })(lowered)
 }
 
+theorem Program::lower_started_arena_of_lower(self p: Program, code: ArenaCode, placement: List<Place>, entry, budget: Nat, program: Prog,
+    lowered: p.lower_arena(code, placement) = Some(program), fits: start_fits(p, program, entry, budget) = True):
+    p.lower_started_arena(code, placement, entry, budget) = Some(Started(program, start_code(program, entry, budget))) {
+    j(sym(lowered), λ o _ => (match o {
+        None => None,
+        Some(prog) => match start_fits(p, prog, entry, budget) { False => None, True => Some(Started(prog, start_code(prog, entry, budget))) },
+    }) = Some(Started(program, start_code(program, entry, budget))),
+        j(sym(fits), λ b _ => (match b { False => None, True => Some(Started(program, start_code(program, entry, budget))) }) =
+            Some(Started(program, start_code(program, entry, budget))), refl))
+}
+
 // The whole program with an arena from the start, for every program
 // `lower_started_arena` takes, its spans' arena the code's: `StartRunsDone`.
 theorem lower_started_arena_runs<M>(p: Program, code: ArenaCode, placement: List<Place>, entry, budget: Nat, started: Started,
