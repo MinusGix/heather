@@ -1,0 +1,29 @@
+// Wide arguments across an internal call. Both relays use the distance
+// between the last two stack words.
+import bitvec;
+import owned;
+
+owned fn combine_nine(a, b, c, d, e, f, g, h, i: u64) → u64 {
+    if h < i {
+        a + b + c + d + e + f + g + (i - h)
+    } else {
+        a + b + c + d + e + f + g + (h - i)
+    }
+}
+
+owned fn relay_nine(a, b, c, d, e, f, g, h, i: u64) → u64 {
+    combine_nine(a, b, c, d, e, f, g, h, i) + a
+}
+
+owned fn combine_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u: u64) → u64 {
+    let sum = a + b + c + d + e + f + g - h + i - j + k - l + m - n + o - p + q - r + s;
+    if t < u { sum + (u - t) } else { sum + (t - u) }
+}
+
+owned fn relay_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u: u64) → u64 {
+    // The planner needs every distinct argument in a register at once.
+    // Exercise all fifteen stack stores by repeating s. The alternating
+    // signs in the helper cancel six pairs and leave one copy of s.
+    let sum = f + g + h + i + j + k + l + m + n + o + p + q + r;
+    combine_twenty_one(a, b, c, d, e, sum, s, s, s, s, s, s, s, s, s, s, s, s, s, t, u)
+}

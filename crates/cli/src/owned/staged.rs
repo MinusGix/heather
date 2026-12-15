@@ -146,9 +146,18 @@ pub(super) fn format_plans(plans: &[RoutinePlanLit]) -> String {
     plans.iter().map(RoutinePlanLit::literal).collect::<Vec<_>>().join(", ")
 }
 
+/// A placed routine as literals, retaining the flattened parameter count
+/// for the caller's stack room calculation.
+pub(super) struct RoutineLit {
+    params: String,
+    body: String,
+    results: String,
+    arity: u64,
+}
+
 /// Everything the staged certificate states.
 pub(super) struct Staging {
-    pub routines: Vec<(String, String, String)>,
+    pub routines: Vec<RoutineLit>,
     pub inputs: Vec<Option<(String, Bd, String)>>,
     pub preps: Vec<Option<(String, Bd, String)>>,
     pub mids: Vec<Option<(String, Bd, String)>>,
@@ -191,11 +200,16 @@ fn sim_reach_round(callees: &[Vec<u64>], set: &[u64]) -> Vec<u64> {
     acc
 }
 
-fn sim_rooms_round(frames: &[u64], callees: &[Vec<u64>], guards: &[Vec<u64>], prev: &[u64]) -> Vec<u64> {
+fn sim_rooms_round(routines: &[RoutineLit], frames: &[u64], callees: &[Vec<u64>], guards: &[Vec<u64>], prev: &[u64]) -> Vec<u64> {
     (0..frames.len()).map(|f| {
         let stop = callees[f].iter()
             .filter(|g| !guards[f].contains(g))
-            .map(|&g| prev.get(g as usize).copied().unwrap_or(0) + 24)
+            .map(|&g| {
+                // Match Body::stop_room and call_extra. Valid calls pass
+                // exactly the callee's parameter count, including repeats.
+                let arity = routines.get(g as usize).map_or(0, |r| r.arity);
+                prev.get(g as usize).copied().unwrap_or(0) + 24 + 8 * arity.saturating_sub(8).min(13)
+            })
             .max().unwrap_or(0);
         frames[f] + stop
     }).collect()
@@ -294,10 +308,11 @@ fn routine(numbers: &[u64]) -> Result<(String, Bd, String), String> {
     Ok((parameters, b, results))
 }
 
-pub(super) fn routines(numbers: &[u64]) -> Result<Vec<(String, String, String)>, String> {
+pub(super) fn routines(numbers: &[u64]) -> Result<Vec<RoutineLit>, String> {
     read_lists(numbers, "routines", |ns| {
         let (params, b, results) = routine(ns)?;
-        Ok((params, b.literal(), results))
+        // The first counted list read by routine is the parameters.
+        Ok(RoutineLit { params, body: b.literal(), results, arity: ns[0] })
     })
 }
 
@@ -1211,7 +1226,7 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
 /// Staged literals for an allocating (`Fresh`) program: the placed+replayed
 /// routines and the lowered `x86_64_asm::Prog` items + byte lengths.
 pub(super) struct ArenaStaging {
-    pub routines: Vec<(String, String, String)>,
+    pub routines: Vec<RoutineLit>,
     pub items: Vec<(u64, String)>,
     pub lens: Vec<u64>,
 }
@@ -1232,7 +1247,7 @@ pub(super) fn arena_state(
         return Err(bad("arena lengths"));
     }
     let mut t = String::new();
-    for (k, (params, body, results)) in s.routines.iter().enumerate() {
+    for (k, RoutineLit { params, body, results, .. }) in s.routines.iter().enumerate() {
         t.push_str(&format!(
             "fn {p}_r{k}() → bytes_level::Routine {{\n    bytes_level::Routine({params}, {body}, {results})\n}}\n"
         ));
@@ -1408,7 +1423,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             t.push_str(&format!("fn {p}_post_{k}_{idx}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
         }
     }
-    for (k, (params, b, results)) in s.routines.iter().enumerate() {
+    for (k, RoutineLit { params, body: b, results, .. }) in s.routines.iter().enumerate() {
         let b = match &defs_by_routine[k] { Some((_, body)) => format!("{body}()"), None => b.clone() };
         bodies.push(defs_by_routine[k].as_ref().map(|(whole, _)| whole.clone()));
         t.push_str(&format!("fn {p}_r{k}() → bytes_level::Routine {{\n    bytes_level::Routine({params}, {b}, {results})\n}}\n"));
@@ -1639,7 +1654,7 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
         // theorems stay O(1) each instead of repeating O(N) suffix literals.
         let mut rounds: Vec<Vec<u64>> = vec![Vec::new()];
         for _ in 0..=n {
-            let next = sim_rooms_round(&s.frames, &s.callees, &guards_vec, rounds.last().unwrap());
+            let next = sim_rooms_round(&s.routines, &s.frames, &s.callees, &guards_vec, rounds.last().unwrap());
             if next == *rounds.last().unwrap() { break; }
             rounds.push(next);
         }
@@ -2123,12 +2138,17 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
     staging.g = g_def.clone();
     staging.short = sh_def;
     let ifo = staging.def("ifo", "Option<function_ir_lower::File>",
-        &format!("input_file(word_ports(typed_ids({r}.parameters)), parameter_registers())"));
+        &format!("input_file(word_ports(entry_ids(typed_ids({r}.parameters))), parameter_registers())"));
     let if_def = staging.def("if", "function_ir_lower::File", &format!("{ifo}.get(trivial)"));
     let op_def = staging.def("op", "x86_64_asm::Prog",
         &format!("function_opened({before}, {k}, {r}.loads(), {}, {})", parts.slots, parts.saves));
     let pb_def = staging.def("pb", "List<function_ir_lower::Place>", &format!("placement_body({rest})"));
-    let x = In { prog: op_def, file: if_def, frame: "[]".to_string(), placement: pb_def, names };
+    // Splitting starts after any stack arguments have been copied. The
+    // closing theorem still takes the original prologue as its input.
+    let seeded = staging.def("seed", "x86_64_asm::Prog",
+        &format!("seeded_prog({op_def}, {}, {}, {r}.seeds())", parts.slots, parts.saves));
+    let frame = staging.def("homes", "List<Option<Nat>>", &format!("seeded_frame({}, {r}.seeds())", parts.slots));
+    let x = In { prog: seeded, file: if_def, frame, placement: pb_def, names };
     let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, &parts.saves.to_string(), &parts.slots.to_string(), None, None)?;
     // Definitions made on the way (hoisted intermediates and long leaf rests) come first.
     let mut made = staging.defs.split_off(printed_len);
@@ -2151,7 +2171,7 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
     // conversion. Computed in the closing as well, a long routine's scope
     // walk put that one theorem past the kernel's budget (wc_c).
     let spare = parts.spare;
-    let closed = staging.theorem(format!("{r}.close_framed({asked}, placement_saves({rest}), {spare}, {}, {}, {fout}) = Some({out})", x.prog, x.file),
+    let closed = staging.theorem(format!("{r}.close_framed({asked}, placement_saves({rest}), {spare}, {op_def}, {}, {fout}) = Some({out})", x.file),
         "refl".into());
     let body = staging.theorem(
         format!("{r}.emit_body_by({g_def}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, {}, {names}) = Some({out})",
@@ -2265,6 +2285,22 @@ impl Scoper<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rooms_charge_stack_words_only_for_unguarded_calls() {
+        let mut words = Vec::new();
+        for arity in [8, 9, 21] {
+            words.extend([4 + 2 * arity, arity]);
+            for id in 0..arity { words.extend([id, 0]); }
+            words.extend([0, 0, 0]); // empty leaf, empty results
+        }
+        let rs = routines(&words).unwrap();
+        let frames = [8, 16, 32];
+        let calls = [vec![1, 2], vec![2], vec![0]];
+        let guards = [vec![2], vec![], vec![]];
+        assert_eq!(sim_rooms_round(&rs, &frames, &calls, &guards, &frames),
+            [8 + 32 + 16, 16 + 128 + 32, 32 + 24 + 8]);
+    }
 
     #[test]
     fn loop_replay_keeps_the_five_header_lists_in_probe_order() {
