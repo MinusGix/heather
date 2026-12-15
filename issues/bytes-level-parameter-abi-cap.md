@@ -69,3 +69,4 @@ Extend this to writable spill frames and call saves, then compose with
 The public System V adapter handles full-width words seven and eight in
 place, plus a narrow seventh on its own private copy. The linked indexed
 heap insertions use the eight-word case. See [[owned-soa-insert-staging]].
+- 2026-12-15: Routine::lower_incoming can now reserve call saves and writable spill slots below RET. The nine-word test makes two calls, returns 90 at 56 bytes and faults at 55. reload_after_both proves the emitted reload under the prior-write bound. General lowering still needs to establish this bound across calls and lift the eight-word cap.

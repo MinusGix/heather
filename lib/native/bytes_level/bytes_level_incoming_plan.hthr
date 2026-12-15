@@ -1,8 +1,7 @@
-// Read-only incoming homes for a frameless routine. The ordinary Top walk
-// can reload a stack argument at any use, including after a nested call.
-// Its frame map here describes caller memory. Slot zero (the return address)
-// holds no id, so the walk cannot reload it. Before replay we refuse every
-// slot store and every call save. No frame allocation is implied by a load.
+// The ordinary Top walk can reload a stack argument at any use, even
+// after a nested call. Frame moves see three areas, low addresses first:
+// call saves, writable local slots, then read-only caller storage starting
+// at the return address. Only the first two contribute to the frame size.
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_frame;
@@ -88,19 +87,9 @@ theorem Stack::incoming_layout<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
      }⟩
 }
 
-// The walk can propose spills into dead slots. Refuse them on replay
-// even when handed a placement independently of the planner. The allowed
-// number of call saves is zero too, since that store would overwrite RET.
-fn incoming_read_only(ps: List<Place>) → Bool {
-    ps.all_bit(λ (p: Place) => match p {
-        Slot(k, _, load) => load && !k.same(0),
-        Spilling(mask) => mask.same(0),
-        Saving(n) => n.same(0),
-        _ => True,
-    })
-}
-
-fn Routine::incoming_plan(self r: Routine, bound: Nat) → Option<List<Place>> {
+// The walk uses virtual local slots below the incoming homes. Its final
+// step will compact those slots and put the call saves below them.
+fn Routine::walk_incoming(self r: Routine, bound, locals: Nat) → Option<List<Place>> {
     let used <- r.scope();
     let ids = typed_ids(r.parameters);
     let file <- incoming_file(ids);
@@ -112,36 +101,112 @@ fn Routine::incoming_plan(self r: Routine, bound: Nat) → Option<List<Place>> {
         NatMap::empty(), NatMap::empty(), NatMap::empty(), True, True, reads_from(plan_hard(whole)), reads_from(plan_mul_reads(whole)),
         reads_from(plan_plain_reads(whole) ++ outs), reads_from(plan_store_bases(whole)), r.body.calls() || !whole.loop_count().leb(1),
         Nil, None, MCorePolicy::zen3(), plan_load_dep(whole, NatMap::empty()), reads_from(plan_loop_reads(whole)));
-    let after <- plan_top(cx, Top([], file, incoming_homes(ids)), whole, live);
+    let after <- plan_top(cx, Top([], file, List::replicate(None<Nat>(), locals) ++ incoming_homes(ids)), whole, live);
     // A result may itself be a stacked parameter with no earlier use.
     let ready <- after.reload_all(cx, outs, outs, live, []);
-    match incoming_read_only(ready.places) { True => Some(ready.places), False => None }
+    Some(ready.places)
 }
 
-// The footprint for frame moves includes the borrowed slots. The actual
-// prologue and epilogue allocate zero words. This is a separate route until
-// the general routine proof distinguishes the two bounds.
-fn Routine::emit_incoming(self r: Routine, before: Prog, k, bound: Nat, ps: List<Place>, names: Nat) → Option<Emitted> {
-    match incoming_read_only(ps) {
+// All frame indices here are physical. The return address at index slots
+// cannot be read as a value. Only the prefix below it is writable.
+record IncomingPlan { slots: Nat, places: List<Place> }
+
+fn incoming_place(slots: Nat, place: Place) → Bool {
+    match place {
+        Slot(k, _, load) => (k + 1).leb(slots) || (load && (slots + 1).leb(k)),
+        Spilling(mask) => masked(saved_registers(), mask).len().leb(slots),
+        Saving(n) => n.same(0),
+        _ => True,
+    }
+}
+
+fn IncomingPlan::allowed(self p: IncomingPlan) → Bool {
+    p.places.all_bit(λ (place: Place) => incoming_place(p.slots, place))
+}
+
+fn incoming_read_only(ps: List<Place>) → Bool { IncomingPlan(0, ps).allowed() }
+
+fn Routine::incoming_plan(self r: Routine, bound: Nat) → Option<List<Place>> {
+    let ps <- r.walk_incoming(bound, 0);
+    match incoming_read_only(ps) { True => Some(ps), False => None }
+}
+
+// A slot below 'boundary' belongs to the walk, each slot above it is an
+// incoming home. Moving a borrowed home does not allocate a writable slot.
+fn incoming_locals(ps: List<Place>, boundary: Nat) → Nat {
+    match ps {
+        Nil => 0,
+        Cons(p, rest) => {
+            let later = incoming_locals(rest, boundary);
+            match p {
+                Slot(k, _, _) => match (k + 1).leb(boundary) { True => (k + 1).max(later), False => later },
+                _ => later,
+            }
+        },
+    }
+}
+
+fn compact_incoming(ps: List<Place>, cap: Nat) → IncomingPlan {
+    let boundary = cap + below_need(ps, 1, deepest(ps));
+    let flat = flatten_slots(ps);
+    let saves = places_spills_used(flat);
+    let slots = saves + incoming_locals(flat, boundary);
+    IncomingPlan(slots, flat.map(λ (p: Place) => match p {
+        Slot(k, r, load) => match (k + 1).leb(boundary) {
+            True => Slot(saves + k, r, load),
+            False => Slot(slots + (k - boundary), r, load),
+        },
+        _ => p,
+    }))
+}
+
+fn Routine::incoming_frame_plan(self r: Routine, bound: Nat) → Option<IncomingPlan> {
+    match r.incoming_plan(bound) {
+        Some(ps) => Some(IncomingPlan(0, ps)),
+        None => {
+            let cap = r.slot_cap();
+            let ps <- r.walk_incoming(bound, cap);
+            let plan = compact_incoming(ps, cap);
+            match plan.slots.leb(cap) && plan.allowed() { True => Some(plan), False => None }
+        },
+    }
+}
+
+// Mark the return address occupied during replay. In particular, even a
+// missing Spilling mask (the ordinary emitter then saves eight registers)
+// cannot make frame_room count the return address as a free call slot.
+// Its id is beyond the routine's spare and cannot be reloaded by a Slot.
+fn incoming_frame(slots, return_id: Nat, ids: List<Nat>) → List<Option<Nat>> {
+    List::replicate(None<Nat>(), slots) ++ Cons(Some(return_id), ids.drop(6).map(λ (id: Nat) => Some(id)))
+}
+
+// Check untrusted placements again. Frame moves can reach the borrowed
+// slots, but the actual prologue and epilogue allocate just plan.slots.
+fn Routine::emit_incoming_frame(self r: Routine, before: Prog, k, bound: Nat, plan: IncomingPlan, names: Nat) → Option<Emitted> {
+    match plan.slots.leb(r.slot_cap()) && plan.allowed() {
         False => None,
         True => {
             let used <- r.scope();
             let ids = typed_ids(r.parameters);
             let file <- incoming_file(ids);
-            let frame = incoming_homes(ids);
             let spare = ids_past(used);
+            let frame = incoming_frame(plan.slots, spare + 1, ids);
             let body <- r.whole(spare).emit_by(CallGuards::none(), 0, frame.len(), [], bound, spare,
-                function_opened(before, k, 0, 0, 0), file, frame, ps, names);
+                function_opened(before, k, 0, plan.slots, 0), file, frame, plan.places, names);
             let moved <- frame_moves(0, frame.len(), body.emitted.prog, body.emitted.file, body.frame, body.emitted.placement);
             match moved.placement {
-                Nil => r.closing(0, 0, spare, Emitted(moved.prog, moved.file, [], body.emitted.names)),
+                Nil => r.closing(plan.slots, 0, spare, Emitted(moved.prog, moved.file, [], body.emitted.names)),
                 Cons(_, _) => None,
             }
         },
     }
 }
 
+fn Routine::emit_incoming(self r: Routine, before: Prog, k, bound: Nat, ps: List<Place>, names: Nat) → Option<Emitted> {
+    r.emit_incoming_frame(before, k, bound, IncomingPlan(0, ps), names)
+}
+
 fn Routine::lower_incoming(self r: Routine, before: Prog, k, bound, names: Nat) → Option<Emitted> {
-    let ps <- r.incoming_plan(bound);
-    r.emit_incoming(before, k, bound, ps, names)
+    let plan <- r.incoming_frame_plan(bound);
+    r.emit_incoming_frame(before, k, bound, plan, names)
 }
