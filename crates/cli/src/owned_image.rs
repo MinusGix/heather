@@ -610,6 +610,7 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SysvFrame {
     Direct,
+    Guarded { budget: u64 },
     Stacked,
     Triple,
     Wide { args: usize, results: usize },
@@ -617,9 +618,13 @@ pub enum SysvFrame {
 
 fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> Option<SysvFrame> {
     let (args, results) = (lowered.parameters.len(), lowered.results.len());
-    if lowered.guarded || !arrays.0.is_empty() || args > MAX_WORDS { return None; }
+    if !arrays.0.is_empty() || args > MAX_WORDS { return None; }
     if narrow.iter().any(|&(i, w)| lowered.parameters.get(i) != Some(&false) || !matches!(w, 1 | 2 | 4)) ||
         narrow.windows(2).any(|pair| pair[0].0 >= pair[1].0) { return None; }
+    if lowered.guarded {
+        return (lowered.entry() == 0 && lowered.budget >= 8 && args <= ARGUMENT_REGISTERS.len() && results <= 2)
+            .then_some(SysvFrame::Guarded { budget: lowered.budget });
+    }
     if results >= 3 {
         if lowered.entry() != 0 || results > 4 || lowered.results.iter().any(|&is_ref| is_ref) { return None; }
         if lowered.parameters == [true, false] && results == 3 && narrow.is_empty() { return Some(SysvFrame::Triple); }
@@ -648,7 +653,7 @@ fn sret_reserve(args: usize) -> usize { 16 * args.saturating_sub(ARGUMENT_REGIST
 pub fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> u64 {
     match shim_frame(lowered, arrays, narrow) {
         Some(SysvFrame::Direct) => return 0,
-        Some(SysvFrame::Triple) => return 16,
+        Some(SysvFrame::Triple | SysvFrame::Guarded { .. }) => return 16,
         Some(SysvFrame::Wide { args, .. }) => return (sret_reserve(args) + 16) as u64,
         Some(SysvFrame::Stacked) => return (stack_reserve(lowered.parameters.len() - ARGUMENT_REGISTERS.len()) + 8) as u64,
         None => {}
@@ -833,7 +838,17 @@ pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(us
         }
         prefix.push(0xc0 | ((reg & 7) << 3) | (reg & 7));
     }
-    if matches!(frame, SysvFrame::Wide { .. } | SysvFrame::Triple) {
+    if let SysvFrame::Guarded { budget } = frame {
+        // x86_64_sysv_guard.guard_frame uses the modeled stack operations
+        // to save RBP. The budget includes the private return address.
+        adjust_rsp(&mut prefix, -8);
+        prefix.extend([0x48, 0x89, 0x6c, 0x24, 0]); // mov [rsp], rbp
+        floor(&mut prefix, budget);
+        prefix.extend([0xe8, 10, 0, 0, 0]); // call past restore and ret
+        prefix.extend([0x48, 0x8b, 0x6c, 0x24, 0]); // mov rbp, [rsp]
+        adjust_rsp(&mut prefix, 8);
+        prefix.push(0xc3);
+    } else if matches!(frame, SysvFrame::Wide { .. } | SysvFrame::Triple) {
         prefix = sret_bytes(lowered.parameters.len(), lowered.results.len(), frame == SysvFrame::Triple, &prefix, &widths)?;
     } else if frame == SysvFrame::Stacked {
         let reserve = stack_reserve(widths.len());
@@ -1128,7 +1143,10 @@ mod tests {
         assert!(prefix(&code).is_none());
         code.labels[0] = 0;
         code.guarded = true;
+        assert_eq!(sysv_prefix(&code, &StackArrays::default(), &ns).unwrap().frame, SysvFrame::Guarded { budget: 4096 });
+        code.budget = 7;
         assert!(prefix(&code).is_none());
+        code.budget = 4096;
         code.guarded = false;
         for words in 7..=8 {
             code.parameters.resize(words, false);
@@ -1187,9 +1205,11 @@ mod tests {
         assert!(!text.contains("jmp ") && !text.contains("call ") && !text.contains("push "), "{text}");
         // Guarded entry saves only `rbp` (certified code already preserves rbx, r12..r15) and sets the floor.
         lowered.guarded = true;
-        let text = assembly("f", &lowered, &[], &[]);
-        assert!(text.contains("\tpush rbp\n\tmovabs rax, 4096\n\tmov rbp, rsp\n\tsub rbp, rax\n\tcall .Lf_entry\n\tpop rbp\n\tret\n"), "{text}");
-        assert!(!text.contains("push rbx") && !text.contains("push r12"), "{text}");
+        let guarded = sysv_prefix(&lowered, &StackArrays::default(), &[]).unwrap();
+        // down_frame in bytes_level_sysv_guard_tests.hthr
+        assert_eq!(guarded.bytes, [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x6c, 0x24, 0, 0x48, 0xb8, 0, 0x10, 0, 0, 0, 0, 0, 0,
+            0x48, 0x89, 0xe5, 0x48, 0x29, 0xc5, 0xe8, 10, 0, 0, 0, 0x48, 0x8b, 0x6c, 0x24, 0, 0x48, 0x83, 0xc4, 8, 0xc3]);
+        assert!(assembly("f", &lowered, &[], &[]).contains("0x48, 0x83, 0xc4, 0x08, 0xc3\n.Lf_program:"));
         assert_eq!(shim_stack(&lowered, &[]), 16);
         // Guarded with 8 words: eighth at +24 (past rbp + ret + seventh), then seventh moved to +24.
         lowered.parameters = vec![false; 8];
@@ -1291,7 +1311,7 @@ mod tests {
             0x48, 0x8b, 0x44, 0x24, 0x20, 0x89, 0xc0, 0x48, 0x89, 0x44, 0x24, 0,
             0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 24, 0xc3,
         ]);
-        // Guarded calls still use the general shim.
+        // Guarded calls with stack words still use the general shim.
         lowered.parameters.push(false);
         lowered.guarded = true;
         let text = assembly("f", &lowered, &ns, &[]);

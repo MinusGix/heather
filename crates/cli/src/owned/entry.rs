@@ -24,7 +24,7 @@ impl Public {
         let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
         let widths = prefix.widths.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
-        let stack = if prefix.frame == SysvFrame::Direct { String::new() }
+        let stack = if prefix.widths.is_empty() || prefix.frame == SysvFrame::Direct { String::new() }
             else { format!(" ++ owned_sysv::narrow_stack([{widths}], 6)") };
         text.push_str(&format!("
 theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}]{stack}) {{ refl }}
@@ -39,6 +39,8 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
                 (("SysvEntry", "sysv_entry"), ("PinnedSysvEntry", "pinned_sysv_entry"),
                     format!("[{ns}], [{code}]"), format!("{p}_sysv_adapter<M>(), {p}_acyclic(), refl"), "")
             }
+            SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), ("PinnedGuardEntry", "pinned_guard_entry"),
+                format!("[{ns}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
             SysvFrame::Stacked => (("SysvManyEntry", "sysv_many_entry"), ("PinnedManyEntry", "pinned_many_entry"),
                 format!("[{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
             SysvFrame::Triple => (("SysvSretEntry", "sysv_sret_entry"), ("PinnedTripleEntry", "pinned_triple_entry"),

@@ -580,13 +580,22 @@ fn owned_kernels_link_from_c() {
                 let cert = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
                 let direct = text.contains("direct System V entry bytes are certified");
                 let framed = text.contains("framed System V entry bytes are certified");
-                assert_eq!(direct || framed, cert.contains("_sysv_entry<M>"), "{text}");
+                let guarded = text.contains("guarded System V entry bytes are certified");
+                assert_eq!(direct || framed || guarded, cert.contains("_sysv_entry<M>"), "{text}");
                 assert_eq!(framed, function == "sum_seven", "{text}");
+                assert_eq!(guarded, function == "sum_down", "{text}");
                 if direct {
                     assert!(cert.contains("_sysv_signature()") && cert.contains("_sysv_adapter<M>()"));
                 } else if framed {
                     assert!(text.contains("the shim's 16 ") && cert.contains("SysvManyEntry<M>"), "{text}");
-                    assert!(cert.contains("[SysvNarrow(0, 1)] ++ [SysvNarrow(6, 1)]"));
+                    // The adapter lists register conversions by index and
+                    // gives a width for every successive stack word.
+                    assert!(cert.lines().any(|line| line.trim_start().starts_with("SysvManyEntry<M>(")
+                        && line.contains("blocks, [SysvNarrow(0, 1)], [1], [0x40,")));
+                } else if guarded {
+                    assert!(text.contains("the shim's 16 ") && cert.contains("SysvGuardEntry<M>"), "{text}");
+                    assert!(cert.contains("sysv_guard_entry<M>(") && cert.contains("blocks, [], 1048576, [0x48, 0x83,"));
+                    assert!(text.contains("sum_down:\n\t.byte 0x48, 0x83, 0xc4, 0xf8"), "{text}");
                 } else {
                     assert!(text.contains("System V shim around them is outside the proof"), "{text}");
                 }
@@ -594,7 +603,6 @@ fn owned_kernels_link_from_c() {
                     assert!(direct && text.contains("min32:\n\t.byte 0x89, 0xff, 0x89, 0xf6\n.Lmin32_program:"), "{text}");
                     assert!(cert.contains("SysvAdapter<M>([SysvNarrow(0, 4), SysvNarrow(1, 4)], [0x89, 0xff, 0x89, 0xf6])"));
                 }
-                if function == "sum_down" { assert!(!direct && !framed, "{text}"); }
                 if function == "axpy_at" {
                     assert!(direct && text.contains("the shim's 0 ") && !text.contains("push qword"), "{text}");
                 }
@@ -655,7 +663,11 @@ static uint64_t lower_prefix_ref(const uint8_t *t, uint64_t len) {
     return k;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "spent")) {
+        (void)sum_down(1000000);
+        return 99;
+    }
     uint8_t text[64], a[64], b[64];
     uint64_t w[16], v[16], z[16], ref[16];
     uint32_t p[16], q[16], pref[16], sched[64], sref[64];
@@ -741,6 +753,9 @@ int main(void) {
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let out = Command::new(&binary).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    // A deliberate exit on exhaustion is distinguishable from a fault.
+    let spent = Command::new(&binary).arg("spent").output().unwrap();
+    assert_eq!(spent.status.code(), Some(139), "{}", spent.status);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
