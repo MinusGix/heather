@@ -265,6 +265,7 @@ fn wide_value(buffers: Buffers(), buffer, index, bytes: Nat, values: Valuation()
 fn Node::reads(self node: Node) → List<Nat> {
     match node {
         Const(_, _, _) => [],
+        ConstWord(_, _, _) => [],
         Move(_, _, source) => [source],
         Add(_, _, left, right) => [left, right],
         Sub(_, _, left, right) => [left, right],
@@ -299,6 +300,7 @@ fn Node::mentions(self node: Node) → List<Nat> { Cons(node_output(node).id, no
 fn Node::value(self node: Node, values: Valuation(), buffers: Buffers() := Nil) → (w: Nat) → BitVec(w) {
     match node {
         Const(_, _, value) => λ w => BitVec::ofNat(value),
+        ConstWord(_, _, word) => λ w => word.resize(w),
         Move(_, _, source) => λ w => values(w, source),
         Add(_, _, left, right) => λ w => values(w, left).add(values(w, right)),
         Sub(_, _, left, right) => λ w => values(w, left).sub(values(w, right)),
@@ -367,6 +369,7 @@ theorem Node::holds_of(self node: Node, values, after: Valuation(), buffers: Buf
     NodeHolds(after, node, buffers := buffers) {
     match node {
         Const(width, _, _) => λ at_output kept _ => at_output(width),
+        ConstWord(width, _, _) => λ at_output kept _ => at_output(width),
         Move(width, _, source) => λ at_output kept _ => trans(at_output(width), sym(kept(width, source, Inl(refl)))),
         Add(width, _, left, right) => λ at_output kept _ => trans(at_output(width), sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.add(y),
             kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))),
@@ -1250,6 +1253,7 @@ theorem Node::value_same_over(self node: Node, buffers: Buffers(), values, other
     (w: Nat) → node.value(other, buffers := buffers)(w) = node.value(values, buffers := buffers)(w) {
     match node {
         Const(_, _, _) => λ w => refl,
+        ConstWord(_, _, _) => λ w => refl,
         Move(_, _, source) => λ w => same(w, source),
         Add(_, _, left, right) => λ w => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), same(w, left), same(w, right)),
         Sub(_, _, left, right) => λ w => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), same(w, left), same(w, right)),

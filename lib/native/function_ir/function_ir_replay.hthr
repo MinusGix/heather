@@ -83,6 +83,7 @@ fn entries_same(xs, ys: List<Nat>) → Bool {
 fn Node::same(self a: Node, b: Node) → Bool {
     match a {
         Const(w, o, v) => match b { Const(w2, o2, v2) => same3(w, o, v, w2, o2, v2), _ => False },
+        ConstWord(w, o, v) => match b { ConstWord(w2, o2, v2) => w.same(w2) && (o.same(o2) && v.eq_bit(v2)), _ => False },
         Move(w, o, s) => match b { Move(w2, o2, s2) => same3(w, o, s, w2, o2, s2), _ => False },
         Add(w, o, l, r) => match b { Add(w2, o2, l2, r2) => same4(w, o, l, r, w2, o2, l2, r2), _ => False },
         Sub(w, o, l, r) => match b { Sub(w2, o2, l2, r2) => same4(w, o, l, r, w2, o2, l2, r2), _ => False },
@@ -140,6 +141,16 @@ theorem entries_same_sound(xs: List<Nat>): (ys: List<Nat>) → entries_same(xs, 
 theorem Node::same_sound(self a: Node): (b: Node) → a.same(b) = True → a = b {
     match a {
         Const(w, o, v) => λ b => match b { Const(w2, o2, v2) => λ h => con3(λ p q r => Const(p, q, r), w, o, v, w2, o2, v2, same3_sound(w, o, v, w2, o2, v2, h)), _ => λ h => absurd(h) },
+        ConstWord(w, o, v) => λ b => match b {
+            ConstWord(w2, o2, v2) => λ h => {
+                let p1 = Bool::and_true_parts(w.same(w2), o.same(o2) && v.eq_bit(v2), h);
+                let p2 = Bool::and_true_parts(o.same(o2), v.eq_bit(v2), p1.right);
+                trans(cong_fn<Nat, Node>(λ p => ConstWord(p, o, v), w.same_sound(w2, p1.left)),
+                    trans(cong_fn<Nat, Node>(λ q => ConstWord(w2, q, v), o.same_sound(o2, p2.left)),
+                        cong_fn<BitVec(64), Node>(λ r => ConstWord(w2, o2, r), BitVec::eq_of_eq_bit(64, v, v2, p2.right))))
+            },
+            _ => λ h => absurd(h),
+        },
         Move(w, o, v) => λ b => match b { Move(w2, o2, v2) => λ h => con3(λ p q r => Move(p, q, r), w, o, v, w2, o2, v2, same3_sound(w, o, v, w2, o2, v2, h)), _ => λ h => absurd(h) },
         Add(w, o, l, r) => λ b => match b { Add(w2, o2, l2, r2) => λ h => con4(λ p q s t => Add(p, q, s, t), w, o, l, r, w2, o2, l2, r2, same4_sound(w, o, l, r, w2, o2, l2, r2, h)), _ => λ h => absurd(h) },
         Sub(w, o, l, r) => λ b => match b { Sub(w2, o2, l2, r2) => λ h => con4(λ p q s t => Sub(p, q, s, t), w, o, l, r, w2, o2, l2, r2, same4_sound(w, o, l, r, w2, o2, l2, r2, h)), _ => λ h => absurd(h) },
@@ -679,6 +690,7 @@ theorem Node::pure_holds(self node: Node, values: Valuation(), before, after: Bu
     node.Runs(values, before, after) → NodeHolds(values, node) {
     match node {
         Const(_, _, _) => λ _ ran => ran.left,
+        ConstWord(_, _, _) => λ _ ran => ran.left,
         Move(_, _, _) => λ _ ran => ran.left,
         Add(_, _, _, _) => λ _ ran => ran.left,
         Sub(_, _, _, _) => λ _ ran => ran.left,
@@ -707,6 +719,7 @@ theorem Node::pure_runs(self node: Node, values: Valuation(), file: Buffers()): 
     NodeHolds(values, node) → node.Runs(values, file, file) {
     match node {
         Const(_, _, _) => λ _ holds => ⟨holds, refl⟩,
+        ConstWord(_, _, _) => λ _ holds => ⟨holds, refl⟩,
         Move(_, _, _) => λ _ holds => ⟨holds, refl⟩,
         Add(_, _, _, _) => λ _ holds => ⟨holds, refl⟩,
         Sub(_, _, _, _) => λ _ holds => ⟨holds, refl⟩,
@@ -923,6 +936,7 @@ theorem Facts::reads_all_same(self facts: Facts, values: Valuation(), held: fact
 fn Node::reading(self node: Node, facts: Facts, a, b: Nat) → Option<Node> {
     match node {
         Const(_, _, _) => None,
+        ConstWord(_, _, _) => None,
         Move(w, o, s) => facts.reads(w, s, a).then(Some(Move(w, o, a))),
         Add(w, o, l, r) => (facts.reads(w, l, a) && facts.reads(w, r, b)).then(Some(Add(w, o, a, b))),
         Sub(w, o, l, r) => (facts.reads(w, l, a) && facts.reads(w, r, b)).then(Some(Sub(w, o, a, b))),
@@ -975,6 +989,7 @@ theorem Node::reading_runs(self node: Node, facts: Facts, values: Valuation(), h
     (new: Node) → node.reading(facts, a, b) = Some(new) → node.Runs(values, before, after) → new.Runs(values, before, after) {
     match node {
         Const(_, _, _) => λ new made ran => absurd(made),
+        ConstWord(_, _, _) => λ new made ran => absurd(made),
         Move(w, o, s) => λ new made ran => {
             let got = facts.reads_one(values, held, w, s, a, Move(w, o, a), new, made);
             j(got.right, λ n _ => n.Runs(values, before, after), ⟨trans(ran.left, got.left), ran.right⟩)
@@ -1094,6 +1109,7 @@ theorem Node::reading_runs(self node: Node, facts: Facts, values: Valuation(), h
 fn Node::at(self node: Node, id: Nat) → Node {
     match node {
         Const(w, _, v) => Const(w, id, v),
+        ConstWord(w, _, word) => ConstWord(w, id, word),
         Move(w, _, s) => Move(w, id, s),
         Add(w, _, l, r) => Add(w, id, l, r),
         Sub(w, _, l, r) => Sub(w, id, l, r),
@@ -1128,6 +1144,7 @@ theorem Node::at_agrees(self node: Node, id: Nat, values: Valuation()): node.pur
     NodeHolds(values, node.as_move(id)) {
     match node {
         Const(_, _, _) => λ _ here there => trans(here, sym(there)),
+        ConstWord(_, _, _) => λ _ here there => trans(here, sym(there)),
         Move(_, _, _) => λ _ here there => trans(here, sym(there)),
         Add(_, _, _, _) => λ _ here there => trans(here, sym(there)),
         Sub(_, _, _, _) => λ _ here there => trans(here, sym(there)),
@@ -1160,13 +1177,14 @@ theorem Node::pure_quiet(self node: Node): node.pure() = True → (!node.stores(
 // The node reading `a` and `b` as `reading` has it, or as it is where it
 // reads nothing.
 fn Node::rereading(self node: Node, facts: Facts, a, b: Nat) → Option<Node> {
-    match node { Const(_, _, _) => Some(node), _ => node.reading(facts, a, b) }
+    match node { Const(_, _, _) => Some(node), ConstWord(_, _, _) => Some(node), _ => node.reading(facts, a, b) }
 }
 
 theorem Node::rereading_runs(self node: Node, facts: Facts, values: Valuation(), held: facts.Hold(values), a, b: Nat, before, after: Buffers()):
     (new: Node) → node.rereading(facts, a, b) = Some(new) → node.Runs(values, before, after) → new.Runs(values, before, after) {
     match node {
         Const(w, o, v) => λ new made ran => j(Option::some_inj(Const(w, o, v), new, made), λ n _ => n.Runs(values, before, after), ran),
+        ConstWord(w, o, word) => λ new made ran => j(Option::some_inj(ConstWord(w, o, word), new, made), λ n _ => n.Runs(values, before, after), ran),
         Move(w, o, s) => λ new made ran => Move(w, o, s).reading_runs(facts, values, held, a, b, before, after, new, made, ran),
         Add(w, o, l, r) => λ new made ran => Add(w, o, l, r).reading_runs(facts, values, held, a, b, before, after, new, made, ran),
         Sub(w, o, l, r) => λ new made ran => Sub(w, o, l, r).reading_runs(facts, values, held, a, b, before, after, new, made, ran),

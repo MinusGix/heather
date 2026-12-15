@@ -28,6 +28,8 @@
 // - Rounds: the views read are computed again over the program the last
 //   round's plan gives, and the edits found again at them, so what a fold
 //   or a forward left unread goes too (`routine_rounds`).
+import bitvec;
+import bitvec_resize;
 import bytes_level::{run, loop_run};
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
@@ -331,8 +333,12 @@ fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, kno
     let recent = Known(known.facts.take(12), None);
     match instr {
         Compute(node) => {
-            let cheap = match node {
+            let cheap: List<Edit> = match node {
                 Const(w, _, v) => match w.same(64) && const_reusable(v) {
+                    True => Cons(Drop, reuse_edits(recent, node)),
+                    False => [Drop],
+                },
+                ConstWord(w, _, word) => match w.same(64) && (!word.resize(32).sresize(64).eq_bit(word)) {
                     True => Cons(Drop, reuse_edits(recent, node)),
                     False => [Drop],
                 },

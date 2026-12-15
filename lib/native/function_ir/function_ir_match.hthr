@@ -52,6 +52,7 @@ fn Node::kind(self node: Node) → Nat {
         ByteSwap(_, _, _) => 20,
         RotateRight(_, _, _, _) => 21,
         Apply(_, _, _, _, _) => 22,
+        ConstWord(_, _, _) => 23,
     }
 }
 
@@ -80,6 +81,7 @@ fn Node::numbers(self node: Node) → List<Nat> {
         ByteSwap(w, o, s) => [w, o, s],
         RotateRight(w, o, v, n) => [w, o, v, n],
         Apply(op, w, o, l, r) => [op.code(), w, o, l, r],
+        ConstWord(w, o, _) => [w, o],
     }
 }
 
@@ -546,6 +548,7 @@ fn Node::writing_to(self node: Node, o: Nat) → Node {
         ByteSwap(w, _, x) => ByteSwap(w, o, x),
         RotateRight(w, _, v, n) => RotateRight(w, o, v, n),
         Apply(op, w, _, l, r) => Apply(op, w, o, l, r),
+        ConstWord(w, _, word) => ConstWord(w, o, word),
     }
 }
 

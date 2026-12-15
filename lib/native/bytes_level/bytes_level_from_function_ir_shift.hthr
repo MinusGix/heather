@@ -76,7 +76,7 @@ theorem shift_node_zero_of(node: Node): shift_node(node, 0) = node {
         ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
         BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
         TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
-        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl, ConstWord(_, _, _) => refl,
     }
 }
 
@@ -158,7 +158,7 @@ theorem run_is(node: Node, values: Valuation(), buffers: Buffers()):
         ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
         BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
         TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
-        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl, ConstWord(_, _, _) => refl,
     }
 }
 
@@ -174,7 +174,7 @@ theorem shift_run_is(node: Node, d: Nat, big: Valuation(), buffers: Buffers()):
         ArithmeticShiftRight(_, _, _, _) => refl, UnsignedLessThan(_, _, _, _) => refl, SignedLessThan(_, _, _, _) => refl, Equal(_, _, _, _) => refl,
         BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl, Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl,
         TableRead(_, _, _, _, _) => refl, WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
-        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl, ConstWord(_, _, _) => refl,
     }
 }
 
@@ -404,7 +404,7 @@ theorem node_known_value(node: Node, known: List<Known>, id: Nat): known_value(n
         ArithmeticShiftRight(_, _, _, _) => refl, BufferLoad(_, _, _) => refl, BufferStore(_, _, _, _) => refl,
         Resize(_, _, _, _) => refl, SignResize(_, _, _, _) => refl, TableRead(_, _, _, _, _) => refl,
         WideLoad(_, _, _, _) => refl, WideStore(_, _, _, _, _) => refl, ByteSwap(_, _, _) => refl,
-        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl,
+        RotateRight(_, _, _, _) => refl, Apply(_, _, _, _, _) => refl, ConstWord(_, _, _) => refl,
     }
 }
 
@@ -421,7 +421,7 @@ theorem const_fact_value(node: Node, values: Valuation(), buffers: Buffers(), v:
         SignedLessThan(_, _, _, _) => λ never => absurd(never), Equal(_, _, _, _) => λ never => absurd(never), BufferLoad(_, _, _) => λ never => absurd(never),
         BufferStore(_, _, _, _) => λ never => absurd(never), Resize(_, _, _, _) => λ never => absurd(never), SignResize(_, _, _, _) => λ never => absurd(never),
         TableRead(_, _, _, _, _) => λ never => absurd(never), WideLoad(_, _, _, _) => λ never => absurd(never), WideStore(_, _, _, _, _) => λ never => absurd(never),
-        ByteSwap(_, _, _) => λ never => absurd(never), RotateRight(_, _, _, _) => λ never => absurd(never), Apply(_, _, _, _, _) => λ never => absurd(never),
+        ByteSwap(_, _, _) => λ never => absurd(never), RotateRight(_, _, _, _) => λ never => absurd(never), Apply(_, _, _, _, _) => λ never => absurd(never), ConstWord(_, _, _) => λ never => absurd(never),
     }
 }
 

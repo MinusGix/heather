@@ -50,6 +50,7 @@ fn raised_ports(ports: Ports, by: Nat) → Ports { Ports(ports.entries.map(λ (p
 fn Node::raised(self node: Node, by: Nat) → Node {
     match node {
         Const(width, output, value) => Const(width, output + by, value),
+        ConstWord(width, output, word) => ConstWord(width, output + by, word),
         Move(width, output, source) => Move(width, output + by, source + by),
         Add(width, output, left, right) => Add(width, output + by, left + by, right + by),
         Sub(width, output, left, right) => Sub(width, output + by, left + by, right + by),
@@ -107,6 +108,7 @@ theorem Node::raised_runs(self node: Node, by: Nat, values: Valuation(), before,
     node.Runs(λ w id => values(w, id + by), before, after) → node.raised(by).Runs(values, before, after) {
     match node {
         Const(_, _, _) => λ ran => ran,
+        ConstWord(_, _, _) => λ ran => ran,
         Move(_, _, _) => λ ran => ran,
         Add(_, _, _, _) => λ ran => ran,
         Sub(_, _, _, _) => λ ran => ran,

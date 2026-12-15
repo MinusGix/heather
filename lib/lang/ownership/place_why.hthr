@@ -88,6 +88,7 @@ fn why_stmt(st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
     match st {
         Op(_, a, _) => match e.get(a) { Some(c) => [1, why_shape_width(c)], None => [10, 0] },
         Stmt::Lit(_, _) => [2, 0],
+        Stmt::WordLit(_, _) => [2, 0],
         Stmt::Read(p) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [3, 0] },
         Stmt::Write(p, _) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [4, 0] },
         Stmt::Back(_, _) => [10, 0],

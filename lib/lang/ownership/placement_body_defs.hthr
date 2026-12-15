@@ -133,6 +133,7 @@ theorem fresh_placed(tys: Nat → Type, strs: Strs(tys), e: PEnv, c: Shape, sn, 
 record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks) {
     op: StageOp(tys, strs, fns, prim, how, call, blocks),
     lit: StageLit(tys, strs, fns, prim, how, call, blocks),
+    word_lit: StageWordLit(tys, strs, fns, prim, how, call, blocks),
     read: StageRead(tys, strs, fns, prim, how, call, blocks),
     write: StageWrite(tys, strs, fns, prim, how, call, blocks),
     back: StageBack(tys, strs, fns, prim, how, call, blocks),

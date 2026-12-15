@@ -24,6 +24,7 @@ import option;
 import list;
 import list_window;
 import bitvec;
+import bitvec_resize;
 import steps;
 import shape;
 import body;
@@ -378,6 +379,43 @@ theorem stage_lit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
             None => λ never => absurd(never),
             Some(sz0) => λ hp3 => j(Option::some_inj(SOut(leaf([Compute(Const(64, next, lit_word(b, n)))]), e.push(PSlot(SWord(WBits(b)), [word_id(next)])), next + 1), o, hp3),
                 λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Stmt::Lit(WBits(b), n), e, next, o2), lit_goal(tys, strs, fns, call, blocks, b, n, sz0, sz, e, next)),
+        })(hp2),
+    })(hp)
+}
+
+theorem word_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, b: Nat, word: BitVec(64), sz0: Nat, sz: (WBits(b)).size() = Some(sz0), e: PEnv, next: Nat):
+    LeafGoal(tys, strs, fns, call, blocks, Stmt::WordLit(WBits(b), word), e, next,
+        SOut(leaf([Compute(ConstWord(64, next, word.resize(b).resize(64)))]), e.push(PSlot(SWord(WBits(b)), [word_id(next)])), next + 1))
+{
+    λ act inj m c rel => {
+        let w64: BitVec(64) = word.resize(b).resize(64);
+        let l2 = Locals(Valuation::set(c.locals.words, next, λ (w: Nat) => w64.resize(w)), c.locals.refs);
+        let cell = Cell::plain(tys, Dyn(SWord(WBits(b)), word.resize(b)));
+        let val_eq: (w64.resize(64) = BitVec::ofNat((word.resize(b)).toNat())) =
+            trans(BitVec::resize_self(64, w64), BitVec::resize_eq_ofNat_toNat(b, 64, word.resize(b)));
+        let read: (read_values([word_id(next)], l2) = Some([x86_64_call_contract::Word(w64.resize(64))])) =
+            cong_fn(λ (x: BitVec(64)) => Some([x86_64_call_contract::Word(x)]), Valuation::set_here(c.locals.words, next, λ (w: Nat) => w64.resize(w), 64));
+        let lowered: (value_lower(tys, strs, inj, m.heap, cell.v) = Some([x86_64_call_contract::Word(w64.resize(64))])) =
+            trans(cong_fn(λ (z: Option<Nat>) => match z as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat((word.resize(b)).toNat()))]), None => None }, sz),
+                cong_fn<BitVec(64), Option<List<x86_64_call_contract::Value>>>(λ k => Some(Cons(x86_64_call_contract::Word(k), Nil)), sym(val_eq)));
+        let sh: SlotHolds(tys, strs, inj, m.heap, PSlot(SWord(WBits(b)), [word_id(next)]), cell, l2) = λ _ =>
+            SlotIs(reads := trans(read, sym(lowered)), lowers := j(sym(lowered), λ x _ => x.is_some() = True, refl), coded := refl);
+        Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => refl, Exists(Config(l2, c.memory, c.io), ⟨refl,
+            step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, l2, Locals::agree_set(c.locals, next, λ (w: Nat) => w64.resize(w), next, { omega }),
+                PSlot(SWord(WBits(b)), [word_id(next)]), cell, next + 1, { omega }, one_below(next), sh, refl, λ _ => refl)⟩)⟩))
+    }
+}
+
+theorem stage_word_lit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks): StageWordLit(tys, strs, fns, prim, how, call, blocks) {
+    λ w word e next o hp => (match w as λ w2 => (Stmt::WordLit(w2, word)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, Stmt::WordLit(w2, word), e, next, o) {
+        WNat => λ hp2 => absurd(hp2),
+        WBits(b) => λ hp2 => (match sz: (WBits(b)).size() as λ z => (match z {
+                    None => None,
+                    Some(_) => Some(SOut(leaf([Compute(ConstWord(64, next, word.resize(b).resize(64)))]), e.push(PSlot(SWord(WBits(b)), [word_id(next)])), next + 1)),
+                }) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, Stmt::WordLit(WBits(b), word), e, next, o) {
+            None => λ never => absurd(never),
+            Some(sz0) => λ hp3 => j(Option::some_inj(SOut(leaf([Compute(ConstWord(64, next, word.resize(b).resize(64)))]), e.push(PSlot(SWord(WBits(b)), [word_id(next)])), next + 1), o, hp3),
+                λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Stmt::WordLit(WBits(b), word), e, next, o2), word_goal(tys, strs, fns, call, blocks, b, word, sz0, sz, e, next)),
         })(hp2),
     })(hp)
 }

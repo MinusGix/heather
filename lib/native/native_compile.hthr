@@ -305,6 +305,7 @@ fn Prog::ports_from(self p: Prog, layout: Layout, out: List<Nat>, ports: List<Po
 fn Node::read_ports(self node: Node) → List<Port> {
     match node {
         Const(_, _, _) => [],
+        ConstWord(_, _, _) => [],
         Move(width, _, source) => [Port(source, width)],
         Add(width, _, left, right) => [Port(left, width), Port(right, width)],
         Sub(width, _, left, right) => [Port(left, width), Port(right, width)],
@@ -951,6 +952,7 @@ fn Prog::byte_node(self p: Prog, layout: Layout, out: List<Nat>, node: Node, nam
 fn Node::renamed(self node: Node, output: Nat) → Node {
     match node {
         Const(width, _, value) => Const(width, output, value),
+        ConstWord(width, _, word) => ConstWord(width, output, word),
         Move(width, _, source) => Move(width, output, source),
         Add(width, _, left, right) => Add(width, output, left, right),
         Sub(width, _, left, right) => Sub(width, output, left, right),

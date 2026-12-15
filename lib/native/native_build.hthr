@@ -423,6 +423,7 @@ fn Val::place(self v: Val, next: Nat) → Placed { v.placed(False, next) }
 fn Node::output_to(self node: Node, dest: Nat) → Node {
     match node {
         Const(width, _, value) => Const(width, dest, value),
+        ConstWord(width, _, word) => ConstWord(width, dest, word),
         Move(width, _, source) => Move(width, dest, source),
         Add(width, _, left, right) => Add(width, dest, left, right),
         Sub(width, _, left, right) => Sub(width, dest, left, right),

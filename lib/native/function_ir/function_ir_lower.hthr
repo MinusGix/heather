@@ -1323,6 +1323,23 @@ theorem File::bit_constant_keeps<M>(self file: File, values: Valuation(), destin
             cong_fn(λ (c: BitVec(1)) => c.zero_extend(63), holds)))
 }
 
+fn File::bit_constant_word(self file: File, destination: Gpr, output: Nat, word: BitVec(64)) → Option<Lowered> {
+    Some(Lowered([load_constant(destination, word.resize(1).zero_extend(63))],
+        file.write(destination, Some(Held(output, Bit)))))
+}
+
+theorem File::bit_constant_word_keeps<M>(self file: File, values: Valuation(), destination: Gpr,
+    output: Nat, word: BitVec(64)):
+    MayKeep<M>(values, file, values(1, output) = word.resize(1),
+        file.bit_constant_word(destination, output, word))
+{
+    λ s represents holds => file.write(destination, Some(Held(output, Bit))).represents_load_constant<M>(values, s, destination,
+        word.resize(1).zero_extend(63),
+        file.represents_write(values, s.gprs, destination, Some(Held(output, Bit)),
+            word.resize(1).zero_extend(63), represents,
+            cong_fn(λ (c: BitVec(1)) => c.zero_extend(63), holds)))
+}
+
 // ---------------------------------------------------------------------------
 // Constants and copies
 
@@ -1346,6 +1363,22 @@ theorem File::constant_keeps<M>(self file: File, values: Valuation(), destinatio
             Constant(output, value),
             file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
                 BitVec::ofNat(value), represents, holds), holds))
+}
+
+fn File::constant_word(self file: File, destination: Gpr, output: Nat, word: BitVec(64)) → Option<Lowered> {
+    Some(Lowered([load_constant(destination, word)],
+        file.write(destination, Some(Held(output, Word)))))
+}
+
+theorem File::constant_word_keeps<M>(self file: File, values: Valuation(), destination: Gpr,
+    output: Nat, word: BitVec(64)):
+    MayKeep<M>(values, file, values(64, output) = word.resize(64),
+        file.constant_word(destination, output, word))
+{
+    λ s represents holds => file.write(destination, Some(Held(output, Word))).represents_load_constant<M>(values, s,
+        destination, word,
+        file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
+            word, represents, trans(holds, BitVec::resize_self(64, word))))
 }
 
 fn File::copy_found(self file: File, destination: Gpr, output, source: Nat, found: Found(file, Held(source, Word)),
@@ -3347,6 +3380,23 @@ theorem File::narrow_constant_keeps<M>(self file: File, values: Valuation(), wid
             cong_fn(λ (c: BitVec(width)) => c.resize(64), holds)))
 }
 
+fn File::narrow_constant_word(self file: File, width: Nat, destination: Gpr, output: Nat, word: BitVec(64)) → Option<Lowered> {
+    Some(Lowered([load_constant(destination, word.resize(width).resize(64))],
+        file.write(destination, Some(Held(output, Narrow(width))))))
+}
+
+theorem File::narrow_constant_word_keeps<M>(self file: File, values: Valuation(), width: Nat, destination: Gpr,
+    output: Nat, word: BitVec(64)):
+    MayKeep<M>(values, file, values(width, output) = word.resize(width),
+        file.narrow_constant_word(width, destination, output, word))
+{
+    λ s represents holds => file.write(destination, Some(Held(output, Narrow(width)))).represents_load_constant<M>(values, s,
+        destination, word.resize(width).resize(64),
+        file.represents_write(values, s.gprs, destination, Some(Held(output, Narrow(width))),
+            word.resize(width).resize(64), represents,
+            cong_fn(λ (c: BitVec(width)) => c.resize(64), holds)))
+}
+
 // A comparison of two registers at the kind the file holds them: the bit
 // is the comparison of whatever words stand for the operands.
 fn Compares(values: Valuation(), from: Kind, op: CompareOp, output, left, right: Nat) → Type {
@@ -4409,6 +4459,9 @@ fn Node::lower(self node: Node, destination: Gpr, file: File) → Option<Lowered
         // An operation by its row, at the word.
         Apply(op, width, output, left, right) => word_only(width, width.eq_dec(64),
             file.apply(op, destination, output, left, right)),
+        ConstWord(width, output, word) => by_width(width, width.eq_dec(64), width.eq_dec(1),
+            file.constant_word(destination, output, word), file.bit_constant_word(destination, output, word),
+            file.narrow_constant_word(width, destination, output, word)),
     }
 }
 
@@ -4519,6 +4572,13 @@ theorem Node::lower_keeps<M>(self node: Node, values: Valuation(), destination: 
             λ w => NodeHolds(values, Apply(op, w, output, left, right)), width.eq_dec(64),
             file.apply(op, destination, output, left, right),
             file.apply_keeps<M>(values, op, destination, output, left, right)),
+        ConstWord(width, output, word) => by_width_keeps<M>(values, file, width,
+            λ w => NodeHolds(values, ConstWord(w, output, word)), width.eq_dec(64), width.eq_dec(1),
+            file.constant_word(destination, output, word), file.bit_constant_word(destination, output, word),
+            file.narrow_constant_word(width, destination, output, word),
+            file.constant_word_keeps<M>(values, destination, output, word),
+            file.bit_constant_word_keeps<M>(values, destination, output, word),
+            λ _ => file.narrow_constant_word_keeps<M>(values, width, destination, output, word)),
     }
 }
 
@@ -4665,6 +4725,7 @@ fn Node::fold(self node: Node, file: File) → Option<Lowered> {
             Mul => word_only(width, width.eq_dec(64), file.fold_mul_scale(output, left, right)),
             _ => None,
         },
+        ConstWord(_, _, _) => None,
         _ => None,
     }
 }
@@ -4753,6 +4814,7 @@ theorem Node::fold_keeps<M>(self node: Node, values: Valuation(), file: File):
                 file.fold_mul_scale_keeps<M>(values, output, left, right)),
             ShlBy => trivial, ShrBy => trivial, UDiv => trivial, URem => trivial, Ctz => trivial, Clz => trivial, Popcount => trivial,
         },
+        ConstWord(_, _, _) => trivial,
     }
 }
 
@@ -5289,6 +5351,7 @@ fn Node::reads(self node: Node) → List<Nat> {
         ByteSwap(_, _, source) => [source],
         RotateRight(_, _, value, _) => [value],
         Apply(_, _, _, left, right) => [left, right],
+        ConstWord(_, _, _) => [],
     }
 }
 

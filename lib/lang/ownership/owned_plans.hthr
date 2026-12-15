@@ -24,6 +24,8 @@ import function_ir_rule::{RuleEntry};
 import function_ir_match::{Learner};
 import bool;
 import list;
+import logic;
+import nat;
 import option;
 
 // Registry defaults are read at the call site, in the module importing
@@ -55,8 +57,34 @@ fn replay_core(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPas
     replay_routine(table, prep_words(r, merge, patches := patches), plan)
 }
 
+fn post_branchless(r: Routine) → Routine { r.branchless() }
+
+fn post_prune(r: Routine) → Routine { r.prune_loop_outputs() }
+
+fn post_hoist(r: Routine) → Routine { r.hoist_loop_consts() }
+
+fn post_hoist_start(r: Routine) → Nat { max_routine_id(r) + 1 }
+
+fn post_hoist_from(r: Routine, start: Nat) → Routine { r.hoist_loop_consts_from(start) }
+
+theorem post_hoist_of(r, out: Routine, start: Nat,
+    hs: post_hoist_start(r) = start,
+    hh: post_hoist_from(r, start) = out):
+    post_hoist(r) = out {
+    r.hoist_loop_consts_of(out, start, hs, hh)
+}
+
 fn post_words(r: Routine, merge: Bool) → Routine {
-    match merge { True => r.branchless().prune_loop_outputs().hoist_loop_consts(), False => r }
+    match merge { True => post_hoist(post_prune(post_branchless(r))), False => r }
+}
+
+theorem post_words_of(r, r1, r2, r3: Routine,
+    h1: post_branchless(r) = r1,
+    h2: post_prune(r1) = r2,
+    h3: post_hoist(r2) = r3):
+    post_words(r, True) = r3 {
+    trans(cong_fn(λ (u: Routine) => post_hoist(post_prune(u)), h1),
+        trans(cong_fn(λ (u: Routine) => post_hoist(u), h2), h3))
 }
 
 fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),

@@ -282,6 +282,7 @@ theorem Node::value_reads(self node: Node, buffers: Buffers(), values, other: Va
     (w: Nat) → node.value(other, buffers := buffers)(w) = node.value(values, buffers := buffers)(w) {
     match node {
         Const(_, _, _) => λ agree w => refl,
+        ConstWord(_, _, _) => λ agree w => refl,
         Move(_, _, source) => λ agree w => agree(w, source, Inl(refl)),
         Add(_, _, left, right) => λ agree w => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), agree(w, left, Inl(refl)),
             agree(w, right, Inr(Inl(refl)))),

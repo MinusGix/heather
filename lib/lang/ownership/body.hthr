@@ -44,6 +44,7 @@ import nat;
 import option;
 import list;
 import bitvec;
+import bitvec_resize;
 import bitvec_rotate;
 import bitvec_div;
 import bitvec_count;
@@ -135,6 +136,9 @@ inductive Stmt {
     // so far (`run.hthr`), so no theorem reads past one; the bytes level runs
     // it (§3.4).
     Sys(op: SysOp),
+    // A literal word carried directly as a `BitVec(64)` (used for large
+    // `>= 32768` literals so K0 never evaluates `BitVec::ofNat` on huge unary `Nat`s).
+    WordLit(w: Width, word: BitVec(64)),
 }
 
 // A join's test, as the source's `if h: a < b` decides it.
@@ -302,6 +306,10 @@ fn Width::op(w: Width, op: Prim, a, b: Word(w)) → Word(w) {
 
 fn Width::of_nat(w: Width, n: Nat) → Word(w) { match w as λ v => Word(v) { WNat => n, WBits(_) => BitVec::ofNat(n) } }
 
+fn Width::of_word(w: Width, word: BitVec(64)) → Word(w) {
+    match w as λ v => Word(v) { WNat => word.toNat(), WBits(b) => word.resize(b) }
+}
+
 fn Width::lt(w: Width, a, b: Word(w)) → Bool {
     (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => decide_bit<x < y>(), WBits(_) => λ x y => decide_bit<x.unsigned_lt(y)>() })(a, b)
 }
@@ -451,6 +459,7 @@ fn Stmt::eval(self s: Stmt, R: Type, tys: Nat → Type, strs: Strs(tys), w: Call
         Call(g, args, n) => k(Env::push_all(tys, e, Dyn::take_n(tys, w(g, args.map(λ x => Env::get(tys, e, x))), n))),
         Death(_) => k(e),
         Sys(_) => k(Env::push(tys, e, Dyn(SWord(WBits(64)), Width::of_nat(WBits(64), 0)))),
+        WordLit(wd, word) => k(Env::push(tys, e, Dyn(SWord(wd), Width::of_word(wd, word)))),
     }
 }
 
@@ -495,7 +504,7 @@ theorem Stmt::eval_is(self s: Stmt, R: Type, tys: Nat → Type, strs: Strs(tys),
 {
     match s as λ x => x.eval(R, tys, strs, w, e, k) = k(x.eval(Env(tys), tys, strs, w, e, λ y => y)) {
         Op(_, _, _) => refl, Lit(_, _) => refl, Read(_) => refl, Write(_, _) => refl, Back(_, _) => refl, Len(_, _) => refl, Cast(_, _) => refl, Table(_, _, _) => refl, View(_, _) => refl,
-        Take(_) => refl, Fresh(_, _, _) => refl, Call(_, _, _) => refl, Death(_) => refl, Sys(_) => refl,
+        Take(_) => refl, Fresh(_, _, _) => refl, Call(_, _, _) => refl, Death(_) => refl, Sys(_) => refl, WordLit(_, _) => refl,
     }
 }
 

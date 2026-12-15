@@ -378,6 +378,21 @@ theorem lit_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
             inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, inv.witness, inv.proof, d, SWord(wd), refl))))
 }
 
+theorem word_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
+    vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, s: CSt, e: Env(tys), m: Mach(tys),
+    me, fuel: Nat, call: Caller(tys), wd: Width, word: BitVec(64),
+    inv: Inv(tys, p.strs, h0, act, vs0, ds0, s, e, m),
+    nx: Next, hv: body::WordLit(wd, word).verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, p.measured(tys, me), s) = Some(nx)):
+    StmtStep(tys, p, h0, act, vs0, ds0, nx.st, body::WordLit(wd, word).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m, me, fuel, call, body::WordLit(wd, word))
+{
+    let d: Dyn(tys) = Dyn(SWord(wd), Width::of_word(wd, word));
+    let eq_st: (s.push(CVar(SWord(wd), KPlain)) = nx.st) = cong_fn(λ (x: Next) => x.st, Option::some_inj(Next(s.push(CVar(SWord(wd), KPlain)), Nil), nx, hv));
+    let m2 = Mach::push(tys, m, Cell::plain(tys, d));
+    StepOk(m2, λ _ => refl, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt), Exists(inv.witness,
+        j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, inv.witness),
+            inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, inv.witness, inv.proof, d, SWord(wd), refl))))
+}
+
 theorem read_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h0: Heap(tys), act: Act,
     vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, s: CSt, e: Env(tys), m: Mach(tys),
     me, fuel: Nat, call: Caller(tys), pl: Place,

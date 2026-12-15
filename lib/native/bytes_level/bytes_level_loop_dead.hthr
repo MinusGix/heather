@@ -443,6 +443,7 @@ theorem Node::value_except(self node: Node, dead: List<Nat>, a, b: Valuation(), 
     node.value(b)(w) = node.value(a)(w) {
     (match node as λ n => n.pure() = True → node_avoids(n, dead) = True → n.value(b)(w) = n.value(a)(w) {
         Const(_, _, _) => λ _ _ => refl,
+        ConstWord(_, _, _) => λ _ _ => refl,
         Move(_, _, source) => λ _ c => agree(w, source, ids_avoid_head(source, Nil, dead, c)),
         Add(_, _, left, right) => λ _ c => eq2_e(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y),
             agree(w, left, ids_avoid_head(left, [right], dead, c)),
@@ -507,6 +508,7 @@ theorem Node::defined_except(self node: Node, dead: List<Nat>, a, b: Valuation()
             agree(width, left, ids_avoid_head(left, [right], dead, c)),
             agree(width, right, ids_avoid_head(right, Nil, dead, ids_avoid_tail(left, [right], dead, c)))),
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Move(_, _, _) => λ _ => refl,
         Add(_, _, _, _) => λ _ => refl,
         Sub(_, _, _, _) => λ _ => refl,
@@ -1141,138 +1143,72 @@ theorem body_turn_avoids(b: Body, dead: List<Nat>):
     }
 }
 
+theorem ConfigExcept::at(P: Config → Type, {dead: List<Nat>}, {a, b: Config}, agree: ConfigExcept(dead, a, b),
+    base: P(Config(b.locals, a.memory, a.io))): P(b) {
+    j(sym(agree.memory), λ m _ => P(Config(b.locals, m, b.io)), j(sym(agree.io), λ o _ => P(Config(b.locals, a.memory, o)), base))
+}
+
+theorem read_landed_except(dead: List<Nat>, blocks: Blocks, c: Config, l: Locals, agree: LocalsExcept(dead, c.locals, l),
+    fd: BitVec(64), loc: Loc, n, result: Nat, answer: ReadResult):
+    RanRelated(config_except(dead), read_landed(blocks, c, fd, loc, n, result, answer),
+        read_landed(blocks, Config(l, c.memory, c.io), fd, loc, n, result, answer)) {
+    match answer {
+        ReadBytes(bytes) => ran_of_same_then(config_except(dead), refl, refl, λ m =>
+            ConfigExcept(agree.set_word(result, word_value(count_word(bytes.take(n).len()))), refl, refl)),
+        ReadFailed(errno) => ran_of_same_then(config_except(dead), refl, refl, λ m =>
+            ConfigExcept(agree.set_word(result, word_value(errno_word(errno))), refl, refl)),
+    }
+}
+
+theorem SysCall::run_except_at(self call: SysCall, dead: List<Nat>, blocks: Blocks,
+    av: (match call { Read(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead),
+                      Write(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead) }) = True,
+    c: Config, l: Locals, agree: LocalsExcept(dead, c.locals, l)):
+    RanRelated(config_except(dead), call.run(blocks, c), call.run(blocks, Config(l, c.memory, c.io))) {
+    let c2 = Config(l, c.memory, c.io);
+    (match call as λ sc => (match sc { Read(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead),
+                                       Write(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead) }) = True →
+        RanRelated(config_except(dead), sc.run(blocks, c), sc.run(blocks, c2)) {
+        Read(fd, buf, len, result) => λ h => {
+            let p = Bool::and_true_parts(avoid_one(fd, dead), avoid_one(len, dead), h);
+            let fd_same: (l.word(fd) = c.locals.word(fd)) = agree.words(64, fd, avoid_one_false(fd, dead, p.left));
+            let len_same: (l.word(len) = c.locals.word(len)) = agree.words(64, len, avoid_one_false(len, dead, p.right));
+            ran_of_same_then(config_except(dead), agree.refs(buf), refl, λ loc => {
+                let n = c.locals.word(len).toNat();
+                let unfolded: RanRelated(config_except(dead), read_into(blocks, c, c.locals.word(fd), loc, n, result),
+                        read_into(blocks, c2, l.word(fd), loc, l.word(len).toNat(), result)) =
+                    rewrite(fd_same, len_same, match c.memory.open(blocks, loc, n) {
+                        False => refl,
+                        True => read_landed_except(dead, blocks, c, l, agree, c.locals.word(fd), loc, n, result, c.io.world(c.io.past, ReadCmd(c.locals.word(fd), n))),
+                    });
+                unfolded
+            })
+        },
+        Write(fd, buf, len, result) => λ h => {
+            let p = Bool::and_true_parts(avoid_one(fd, dead), avoid_one(len, dead), h);
+            let fd_same: (l.word(fd) = c.locals.word(fd)) = agree.words(64, fd, avoid_one_false(fd, dead, p.left));
+            let len_same: (l.word(len) = c.locals.word(len)) = agree.words(64, len, avoid_one_false(len, dead, p.right));
+            ran_of_same_then(config_except(dead), agree.refs(buf), refl, λ loc =>
+                ran_of_same_then(config_except(dead), cong_fn(λ (x: BitVec(64)) => c.memory.read_bytes(loc, x.toNat()), len_same), refl, λ bytes => {
+                    let unfolded: RanRelated(config_except(dead), write_landed(c, c.locals.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes))),
+                            write_landed(c2, l.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(l.word(fd), bytes)))) =
+                        rewrite(fd_same, match c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes)) {
+                            Wrote(count) => ConfigExcept(agree.set_word(result, word_value(count_word(count))), refl, refl),
+                            WriteFailed(errno) => ConfigExcept(agree.set_word(result, word_value(errno_word(errno))), refl, refl),
+                        });
+                    unfolded
+                }))
+        },
+    })(av)
+}
+
 theorem SysCall::run_except(self call: SysCall, dead: List<Nat>, blocks: Blocks,
     av: (match call { Read(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead),
                       Write(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead) }) = True,
     a, b: Config, agree: ConfigExcept(dead, a, b)):
     RanRelated(config_except(dead), call.run(blocks, a), call.run(blocks, b)) {
-    (match call as λ sc => (match sc { Read(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead),
-                                       Write(fd, _, len, _) => avoid_one(fd, dead) && avoid_one(len, dead) }) = True →
-        RanRelated(config_except(dead), sc.run(blocks, a), sc.run(blocks, b)) {
-        Read(fd, buf, len, result) => λ c => {
-            let p = Bool::and_true_parts(avoid_one(fd, dead), avoid_one(len, dead), c);
-            let fdeq = agree.locals.words(64, fd, avoid_one_false(fd, dead, p.left));
-            let leq = agree.locals.words(64, len, avoid_one_false(len, dead, p.right));
-            ran_of_same_then(config_except(dead), agree.locals.refs(buf), agree.io, λ loc => {
-                let open_eq = eq2_e(λ (m: Heap) (x: BitVec(64)) => m.open(blocks, loc, x.toNat()), agree.memory, leq);
-                j(sym(open_eq), λ op _ => RanRelated(config_except(dead),
-                    match a.memory.open(blocks, loc, a.locals.word(len).toNat()) {
-                        False => Stuck(a.io),
-                        True => read_landed(blocks, a, a.locals.word(fd), loc, a.locals.word(len).toNat(), result, a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()))),
-                    },
-                    match op {
-                        False => Stuck(b.io),
-                        True => read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), result, b.io.world(b.io.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()))),
-                    }),
-                    match a.memory.open(blocks, loc, a.locals.word(len).toNat()) as λ op => RanRelated(config_except(dead),
-                        match op {
-                            False => Stuck(a.io),
-                            True => read_landed(blocks, a, a.locals.word(fd), loc, a.locals.word(len).toNat(), result, a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()))),
-                        },
-                        match op {
-                            False => Stuck(b.io),
-                            True => read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), result, b.io.world(b.io.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()))),
-                        }) {
-                        False => agree.io,
-                        True => {
-                            let ans_eq: (b.io.world(b.io.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat())) =
-                                a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()))) =
-                                j(sym(agree.io), λ o _ => o.world(o.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat())) =
-                                    a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat())),
-                                    j(sym(fdeq), λ f _ => a.io.world(a.io.past, ReadCmd(f, b.locals.word(len).toNat())) =
-                                        a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat())),
-                                        j(sym(leq), λ l _ => a.io.world(a.io.past, ReadCmd(a.locals.word(fd), l.toNat())) =
-                                            a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat())), refl)));
-                            j(sym(ans_eq), λ ans _ => RanRelated(config_except(dead),
-                                read_landed(blocks, a, a.locals.word(fd), loc, a.locals.word(len).toNat(), result, a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()))),
-                                read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), result, ans)),
-                                match a.io.world(a.io.past, ReadCmd(a.locals.word(fd), a.locals.word(len).toNat())) as λ ans =>
-                                    RanRelated(config_except(dead),
-                                        read_landed(blocks, a, a.locals.word(fd), loc, a.locals.word(len).toNat(), result, ans),
-                                        read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), result, ans)) {
-                                    ReadBytes(bytes) => {
-                                        let put_eq = eq2_e(λ (m: Heap) (l: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(bytes.take(l.toNat()))), agree.memory, leq);
-                                        let n_eq = cong_fn(λ (l: BitVec(64)) => count_word(bytes.take(l.toNat()).len()), leq);
-                                        let io2_eq: (b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadBytes(bytes)) =
-                                            a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadBytes(bytes))) =
-                                            j(sym(agree.io), λ o _ => o.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadBytes(bytes)) =
-                                                a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadBytes(bytes)),
-                                                j(sym(fdeq), λ f _ => a.io.exchanged(ReadCmd(f, b.locals.word(len).toNat()), ReadBytes(bytes)) =
-                                                    a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadBytes(bytes)),
-                                                    j(sym(leq), λ l _ => a.io.exchanged(ReadCmd(a.locals.word(fd), l.toNat()), ReadBytes(bytes)) =
-                                                        a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadBytes(bytes)), refl)));
-                                        ran_of_same_then(config_except(dead), put_eq, agree.io, λ m => {
-                                            let res: RanRelated(config_except(dead),
-                                                Done(Config(a.locals.set_word(result, word_value(count_word(bytes.take(a.locals.word(len).toNat()).len()))), m,
-                                                    a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadBytes(bytes)))),
-                                                Done(Config(b.locals.set_word(result, word_value(count_word(bytes.take(b.locals.word(len).toNat()).len()))), m,
-                                                    b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadBytes(bytes))))) =
-                                                ConfigExcept(j(sym(n_eq), λ w _ => LocalsExcept(dead, a.locals.set_word(result, word_value(count_word(bytes.take(a.locals.word(len).toNat()).len()))),
-                                                    b.locals.set_word(result, word_value(w))), agree.locals.set_word(result, word_value(count_word(bytes.take(a.locals.word(len).toNat()).len())))),
-                                                    refl, io2_eq);
-                                            res
-                                        })
-                                    },
-                                    ReadFailed(errno) => {
-                                        let put_eq = eq2_e(λ (m: Heap) (l: BitVec(64)) => m.put(blocks.written, loc, Piece::undefined(l.toNat())), agree.memory, leq);
-                                        let io2_eq: (b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadFailed(errno)) =
-                                            a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadFailed(errno))) =
-                                            j(sym(agree.io), λ o _ => o.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadFailed(errno)) =
-                                                a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadFailed(errno)),
-                                                j(sym(fdeq), λ f _ => a.io.exchanged(ReadCmd(f, b.locals.word(len).toNat()), ReadFailed(errno)) =
-                                                    a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadFailed(errno)),
-                                                    j(sym(leq), λ l _ => a.io.exchanged(ReadCmd(a.locals.word(fd), l.toNat()), ReadFailed(errno)) =
-                                                        a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadFailed(errno)), refl)));
-                                        ran_of_same_then(config_except(dead), put_eq, agree.io, λ m => {
-                                            let res: RanRelated(config_except(dead),
-                                                Done(Config(a.locals.set_word(result, word_value(errno_word(errno))), m,
-                                                    a.io.exchanged(ReadCmd(a.locals.word(fd), a.locals.word(len).toNat()), ReadFailed(errno)))),
-                                                Done(Config(b.locals.set_word(result, word_value(errno_word(errno))), m,
-                                                    b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadFailed(errno))))) =
-                                                ConfigExcept(agree.locals.set_word(result, word_value(errno_word(errno))), refl, io2_eq);
-                                            res
-                                        })
-                                    },
-                                })
-                        },
-                    })
-            })
-        },
-        Write(fd, buf, len, result) => λ c => {
-            let p = Bool::and_true_parts(avoid_one(fd, dead), avoid_one(len, dead), c);
-            let fdeq = agree.locals.words(64, fd, avoid_one_false(fd, dead, p.left));
-            let leq = agree.locals.words(64, len, avoid_one_false(len, dead, p.right));
-            ran_of_same_then(config_except(dead), agree.locals.refs(buf), agree.io, λ loc => {
-                let rb_eq = eq2_e(λ (m: Heap) (l: BitVec(64)) => m.read_bytes(loc, l.toNat()), agree.memory, leq);
-                ran_of_same_then(config_except(dead), rb_eq, agree.io, λ bytes => {
-                    let ans_eq: (b.io.world(b.io.past, WriteCmd(b.locals.word(fd), bytes)) =
-                        a.io.world(a.io.past, WriteCmd(a.locals.word(fd), bytes))) =
-                        j(sym(agree.io), λ o _ => o.world(o.past, WriteCmd(b.locals.word(fd), bytes)) =
-                            a.io.world(a.io.past, WriteCmd(a.locals.word(fd), bytes)),
-                            j(sym(fdeq), λ f _ => a.io.world(a.io.past, WriteCmd(f, bytes)) =
-                                a.io.world(a.io.past, WriteCmd(a.locals.word(fd), bytes)), refl));
-                    j(sym(ans_eq), λ ans _ => RanRelated(config_except(dead),
-                        write_landed(a, a.locals.word(fd), bytes, result, a.io.world(a.io.past, WriteCmd(a.locals.word(fd), bytes))),
-                        write_landed(b, b.locals.word(fd), bytes, result, ans)),
-                        match a.io.world(a.io.past, WriteCmd(a.locals.word(fd), bytes)) as λ ans =>
-                            RanRelated(config_except(dead),
-                                write_landed(a, a.locals.word(fd), bytes, result, ans),
-                                write_landed(b, b.locals.word(fd), bytes, result, ans)) {
-                            Wrote(count) => ConfigExcept(agree.locals.set_word(result, word_value(count_word(count))), agree.memory,
-                                j(sym(agree.io), λ o _ => o.exchanged(WriteCmd(b.locals.word(fd), bytes), Wrote(count)) =
-                                    a.io.exchanged(WriteCmd(a.locals.word(fd), bytes), Wrote(count)),
-                                    j(sym(fdeq), λ f _ => a.io.exchanged(WriteCmd(f, bytes), Wrote(count)) =
-                                        a.io.exchanged(WriteCmd(a.locals.word(fd), bytes), Wrote(count)), refl))),
-                            WriteFailed(errno) => ConfigExcept(agree.locals.set_word(result, word_value(errno_word(errno))), agree.memory,
-                                j(sym(agree.io), λ o _ => o.exchanged(WriteCmd(b.locals.word(fd), bytes), WriteFailed(errno)) =
-                                    a.io.exchanged(WriteCmd(a.locals.word(fd), bytes), WriteFailed(errno)),
-                                    j(sym(fdeq), λ f _ => a.io.exchanged(WriteCmd(f, bytes), WriteFailed(errno)) =
-                                        a.io.exchanged(WriteCmd(a.locals.word(fd), bytes), WriteFailed(errno)), refl))),
-                        })
-                })
-            })
-        },
-    })(av)
+    ConfigExcept::at(λ c => RanRelated(config_except(dead), call.run(blocks, a), call.run(blocks, c)), agree,
+        call.run_except_at(dead, blocks, av, a, b.locals, agree.locals))
 }
 
 theorem Body::prune_outputs_run(self body: Body, dead: List<Nat>, blocks: Blocks, calls1, calls2: Calls(),

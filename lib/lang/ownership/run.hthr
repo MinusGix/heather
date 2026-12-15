@@ -401,6 +401,7 @@ fn Stmt::run(self s: Stmt, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
         // Level 2 stops at a world statement with the world so far: a prefix
         // of the history the bytes level reaches, which runs it (§3.4).
         Sys(_) => Going(m.io),
+        WordLit(wd, word) => k(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_word(wd, word))))),
     }
 }
 

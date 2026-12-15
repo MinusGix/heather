@@ -1432,6 +1432,7 @@ fn named(names: NatMap<Nat>, id: Nat) → Nat { match nat_map_get(names, id) { N
 fn Node::renamed(self node: Node, names: NatMap<Nat>, output: Nat) → Node {
     match node {
         Const(w, _, v) => Const(w, output, v),
+        ConstWord(w, _, word) => ConstWord(w, output, word),
         Move(w, _, s) => Move(w, output, named(names, s)),
         Add(w, _, l, r) => Add(w, output, named(names, l), named(names, r)),
         Sub(w, _, l, r) => Sub(w, output, named(names, l), named(names, r)),

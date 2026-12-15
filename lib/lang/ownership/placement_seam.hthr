@@ -540,6 +540,7 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         // An operation on words of any size: a narrow one is settled.
         Op(_, a, _) => e.get(a).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         Stmt::Lit(w, _) => w.size().map(λ _ => [SWord(w)]),
+        Stmt::WordLit(w, _) => w.size().map(λ _ => [SWord(w)]),
         Stmt::Read(p) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         // A sequence written whole would be a typed copy.
         Stmt::Write(p, v) => e.target(tys, strs, p).and_then(λ _ => e.get(v).and_then(λ c => match c.word_size() { Some(_) => Some(Nil), None => None })),
@@ -892,6 +893,9 @@ fn StageOp(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → 
 }
 fn StageLit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
     (w: Width) → (n: Nat) → LeafStage(tys, strs, fns, prim, how, call, blocks, Stmt::Lit(w, n))
+}
+fn StageWordLit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
+    (w: Width) → (word: BitVec(64)) → LeafStage(tys, strs, fns, prim, how, call, blocks, Stmt::WordLit(w, word))
 }
 fn StageRead(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
     (p: body::Place) → LeafStage(tys, strs, fns, prim, how, call, blocks, Stmt::Read(p))

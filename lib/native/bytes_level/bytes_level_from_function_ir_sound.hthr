@@ -318,6 +318,7 @@ theorem pure_form(s: Scope, node: Node, t: Nat, reads: List<Nat>, words: (id: Na
         WideLoad(_, _, _, _) => λ _ no => absurd(no),
         WideStore(_, _, _, _, _) => λ _ no => absurd(no),
         Const(_, _, _) => λ _ _ => refl,
+        ConstWord(_, _, _) => λ _ _ => refl,
         Move(w, o, source) => λ ws _ => j(sym(ws(source, Inl(refl))), λ b _ =>
             (match (match b { True => RefKind, False => WordKind }) { WordKind => Plain([Compute(Move(w, o, source))]),
                 RefKind => match mem_nat(o, reads) { True => Plain([Compute(Const(64, t, 0)), bytes_level::Offset(o, source, t)]), False => Plain([]) } }) =
@@ -584,6 +585,7 @@ theorem node_agrees(blocks: Blocks, s: Scope, node: Node, rest: List<Node>, t: N
         WideLoad(_, _, _, _) => λ _ no _ => absurd(no),
         WideStore(_, _, _, _, _) => λ _ no _ => absurd(no),
         Const(a, b, d) => λ f _ e => pure(Const(a, b, d), refl, f, e),
+        ConstWord(a, b, d) => λ f _ e => pure(ConstWord(a, b, d), refl, f, e),
         Move(a, b, d) => λ f _ e => pure(Move(a, b, d), refl, f, e),
         Add(a, b, d, g) => λ f _ e => pure(Add(a, b, d, g), refl, f, e),
         Sub(a, b, d, g) => λ f _ e => pure(Sub(a, b, d, g), refl, f, e),
@@ -658,6 +660,7 @@ theorem node_refs_words(s: Scope, node: Node, words: (id: Nat) → Mem(id, funct
         Move(w, o, source) => λ ws => j(sym(ws(source, Inl(refl))), λ b _ =>
             (match (match b { True => RefKind, False => WordKind }) { WordKind => s.refs, RefKind => Cons(o, s.refs) }) = s.refs, refl),
         Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
         Add(_, _, _, _) => λ _ => refl,
         Sub(_, _, _, _) => λ _ => refl,
         BitAnd(_, _, _, _) => λ _ => refl,
