@@ -265,6 +265,20 @@ fn a_killed_run_leaves_its_rows_and_what_was_running() {
             panic!("the check ended ({status}) before a declaration was seen running");
         }
         signal("-STOP");
+        // kill(1) can return before the child actually stops. In that
+        // window the item we read can finish and rewrite the open scopes.
+        #[cfg(target_os = "linux")]
+        loop {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+            if status.lines().any(|line| line.starts_with("State:\tT")) {
+                break;
+            }
+            if child.try_wait().unwrap().is_some() || std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("child failed to stop\n{status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let table = std::fs::read_to_string(&tsv).unwrap_or_default();
         let open_scopes = std::fs::read_to_string(&open).unwrap_or_default();
         let running = open_scopes.lines().last().and_then(|l| l.strip_prefix("item\t"));
