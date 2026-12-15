@@ -1617,6 +1617,17 @@ fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
                             // 89 /r to itself is reserved for MovSelf32.
                             out.extend_from_slice(&[rex_w(d, s) & !8, if d == s { 0x8b } else { 0x89 }, modrm(3, s, d)]);
                         }
+                        34 | 35 => {
+                            let d = take_u8(&mut i)?;
+                            let s = take_u8(&mut i)?;
+                            let op = if tag == 34 { 0x11 } else { 0x19 };
+                            out.extend_from_slice(&[rex_w(d, s), op, modrm(3, s, d)]);
+                        }
+                        36 => {
+                            let d = take_u8(&mut i)?;
+                            let imm = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, 2), 0x83, modrm(3, 2, d), imm]);
+                        }
                         30 => {
                             let d = take_u8(&mut i)?;
                             out.extend_from_slice(&[rex_w(d, 2), 0xf7, modrm(3, 2, d)]);

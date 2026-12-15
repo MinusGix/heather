@@ -222,6 +222,8 @@ fn Instruction::written(self instruction: Instruction) → Written {
         MovRI(_, _) => Register,
         AddRR(_, _) => RegisterAndStatus,
         SubRR(_, _) => RegisterAndStatus,
+        AdcRR(_, _) => RegisterAndStatus,
+        SbbRR(_, _) => RegisterAndStatus,
         AndRR(_, _) => RegisterAndStatus,
         OrRR(_, _) => RegisterAndStatus,
         XorRR(_, _) => RegisterAndStatus,
@@ -235,6 +237,7 @@ fn Instruction::written(self instruction: Instruction) → Written {
         LogicRI32(_, _, _) => RegisterAndStatus,
         AddRI8(_, _) => RegisterAndStatus,
         AddRI32(_, _) => RegisterAndStatus,
+        AdcRI8(_, _) => RegisterAndStatus,
         ShiftOne(_, _) => RegisterAndStatus,
         ShiftImm(_, _, _) => RegisterAndStatus,
         // A byte swap leaves the flags.

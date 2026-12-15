@@ -88,6 +88,8 @@ inductive EmittedInstruction {
     EmitWordLoad(load: WordLoad),
     EmitLeaRip(lea: LeaRip),
     EmitIndexedWordLoad(load: IndexedWordLoad),
+    EmitWordCmp(cmp: WordCmp),
+    EmitIndexedWordCmp(cmp: IndexedWordCmp),
     EmitPrefetchT0(prefetch: PrefetchT0),
     EmitIndexedByteLoad(load: IndexedByteLoad),
     EmitDwordLoad(load: DwordLoad),
@@ -103,6 +105,8 @@ fn emitted_bytes(emitted: EmittedInstruction) → List<BitVec(8)> {
         EmitWordLoad(load) => word_load_bytes(load),
         EmitLeaRip(lea) => lea_rip_bytes(lea),
         EmitIndexedWordLoad(load) => indexed_word_load_bytes(load),
+        EmitWordCmp(cmp) => word_cmp_bytes(cmp),
+        EmitIndexedWordCmp(cmp) => indexed_word_cmp_bytes(cmp),
         EmitPrefetchT0(prefetch) => prefetch_t0_bytes(prefetch),
         EmitIndexedByteLoad(load) => indexed_byte_load_bytes(load),
         EmitDwordLoad(load) => dword_load_bytes(load),
@@ -120,6 +124,8 @@ fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction,
         EmitWordLoad(load) => Exists<BitVec(64)>(λ word => WordLoadStep<M>(data, load, word, before, after)),
         EmitLeaRip(lea) => after = lea_rip_after(lea, before),
         EmitIndexedWordLoad(load) => Exists<BitVec(64)>(λ word => IndexedWordLoadStep<M>(data, load, word, before, after)),
+        EmitWordCmp(cmp) => Exists<BitVec(64)>(λ word => WordCmpStep<M>(data, cmp, word, before, after)),
+        EmitIndexedWordCmp(cmp) => Exists<BitVec(64)>(λ word => IndexedWordCmpStep<M>(data, cmp, word, before, after)),
         EmitPrefetchT0(_) => after = prefetch_t0_after(before),
         EmitIndexedByteLoad(load) => Exists<BitVec(8)>(λ byte => IndexedByteLoadStep<M>(data, load, byte, before, after)),
         EmitDwordLoad(load) => Exists<BitVec(32)>(λ dword => DwordLoadStep<M>(data, load, dword, before, after)),
@@ -150,6 +156,10 @@ theorem emitted_exec_same_defined<M>(data: ByteReadAccess<M>, emitted: EmittedIn
         EmitLeaRip(_) => λ a b p q => SameDefinedState::of_equal(trans(p, sym(q))),
         EmitIndexedWordLoad(load) => λ a b p q => SameDefinedState::of_equal(
             indexed_word_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
+        EmitWordCmp(cmp) => λ a b p q => SameDefinedState::of_equal(
+            word_cmp_same(data, cmp, before, a, b, p.witness, q.witness, p.proof, q.proof)),
+        EmitIndexedWordCmp(cmp) => λ a b p q => SameDefinedState::of_equal(
+            indexed_word_cmp_same(data, cmp, before, a, b, p.witness, q.witness, p.proof, q.proof)),
         EmitPrefetchT0(_) => λ a b p q => SameDefinedState::of_equal(trans(p, sym(q))),
         EmitIndexedByteLoad(load) => λ a b p q => SameDefinedState::of_equal(
             indexed_byte_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
@@ -188,6 +198,10 @@ theorem emitted_exec_respects_defined<M>(data: ByteReadAccess<M>, emitted: Emitt
         },
         EmitIndexedWordLoad(load) => λ a b same x y p q =>
             indexed_word_load_respects_defined(data, load, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
+        EmitWordCmp(cmp) => λ a b same x y p q =>
+            word_cmp_respects_defined(data, cmp, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
+        EmitIndexedWordCmp(cmp) => λ a b same x y p q =>
+            indexed_word_cmp_respects_defined(data, cmp, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
         EmitPrefetchT0(_) => λ a b same x y p q => calc {
             x ≈ prefetch_t0_after(a) := SameDefinedState::of_equal(p),
             ≈ prefetch_t0_after(b) := rel_cong(same),

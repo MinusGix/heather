@@ -203,55 +203,72 @@ theorem Routine::emit_by_of(self r: Routine, g: CallGuards, prog: Prog, k, bound
     by cs_grind()
 }
 
+// Depth-1 induction on `head` for `emit_framed_go` append composition.
+theorem emit_framed_go_append_of(saves, slots: Nat, head, tail: List<Instr>):
+    (skip: Nat) → (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (mid: FEmitted) →
+    emit_framed_go(saves, slots, skip, prog, file, frame, head, placement, names) = Some(mid) → (out: Option<FEmitted>) →
+    emit_framed_go(saves, slots, 0, mid.emitted.prog, mid.emitted.file, mid.frame, tail, mid.emitted.placement, mid.emitted.names) = out →
+    emit_framed_go(saves, slots, skip, prog, file, frame, head ++ tail, placement, names) = out {
+    match head {
+        Nil => λ skip prog file frame placement names mid here out after => match skip {
+            Zero => j(sym(Option::some_inj(FEmitted(Emitted(prog, file, placement, names), frame), mid, here)), λ m _ =>
+                emit_framed_go(saves, slots, 0, m.emitted.prog, m.emitted.file, m.frame, tail, m.emitted.placement, m.emitted.names) = out, after),
+            Succ(k) => Option::none_ne_some(mid, here,
+                emit_framed_go(saves, slots, Succ(k), prog, file, frame, [] ++ tail, placement, names) = out),
+        },
+        Cons(instr, rest) => λ skip prog file frame placement names mid here out after => match skip {
+            Succ(k) => emit_framed_go_append_of(saves, slots, rest, tail, k, prog, file, frame, placement, names, mid, here, out, after),
+            Zero => {
+                let opened = λ (o: Option<Moved>) => match o as λ _ => Option<FEmitted> {
+                    None => None,
+                    Some(moved) => match fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
+                        None => None,
+                        Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
+                    },
+                };
+                let whole = λ (o: Option<Moved>) => match o as λ _ => Option<FEmitted> {
+                    None => None,
+                    Some(moved) => match fused_step(saves, moved.prog, moved.file, instr, rest ++ tail, moved.placement, names) {
+                        None => None,
+                        Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest ++ tail, st.emitted.placement, st.emitted.names),
+                    },
+                };
+                match moves: frame_moves(saves, slots, prog, file, frame, placement) {
+                    None => Option::none_ne_some(mid, j(moves, λ o _ => opened(o) = Some(mid), here), whole(None) = out),
+                    Some(moved) => {
+                        let step = j(moves, λ o _ => opened(o) = Some(mid), here);
+                        let emitted = λ (o: Option<FusedStepped>) => match o as λ _ => Option<FEmitted> {
+                            None => None,
+                            Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest, st.emitted.placement, st.emitted.names),
+                        };
+                        let continued = λ (o: Option<FusedStepped>) => match o as λ _ => Option<FEmitted> {
+                            None => None,
+                            Some(st) => emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, moved.frame, rest ++ tail, st.emitted.placement, st.emitted.names),
+                        };
+                        let done: (continued(fused_step(saves, moved.prog, moved.file, instr, rest ++ tail, moved.placement, names)) = out) =
+                            match def: fused_step(saves, moved.prog, moved.file, instr, rest, moved.placement, names) {
+                            None => Option::none_ne_some(mid, j(def, λ o _ => emitted(o) = Some(mid), step),
+                                continued(fused_step(saves, moved.prog, moved.file, instr, rest ++ tail, moved.placement, names)) = out),
+                            Some(st) => j(sym(fused_step_append(saves, moved.prog, moved.file, instr, rest, tail, moved.placement, names, st, def)),
+                                λ o _ => continued(o) = out,
+                                emit_framed_go_append_of(saves, slots, rest, tail, st.skip, st.emitted.prog, st.emitted.file, moved.frame, st.emitted.placement, st.emitted.names, mid,
+                                    j(def, λ o _ => emitted(o) = Some(mid), step), out, after)),
+                        };
+                        j(sym(moves), λ o _ => whole(o) = out, done)
+                    },
+                }
+            },
+        },
+    }
+}
+
 // A leaf's first instructions, then the rest from the state and frame map
 // they leave (a leaf's emission takes no moves after its last instruction).
 theorem emit_framed_instrs_append_of(saves, slots: Nat, head, tail: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>,
     names: Nat, mid: FEmitted, here: emit_framed_instrs(saves, slots, prog, file, frame, head, placement, names) = Some(mid), out: Option<FEmitted>,
     after: emit_framed_instrs(saves, slots, mid.emitted.prog, mid.emitted.file, mid.frame, tail, mid.emitted.placement, mid.emitted.names) = out):
     emit_framed_instrs(saves, slots, prog, file, frame, head ++ tail, placement, names) = out {
-    match head {
-        Nil => j(sym(Option::some_inj(FEmitted(Emitted(prog, file, placement, names), frame), mid, here)), λ m _ =>
-            emit_framed_instrs(saves, slots, m.emitted.prog, m.emitted.file, m.frame, tail, m.emitted.placement, m.emitted.names) = out, after),
-        Cons(instr, rest) => {
-            let opened = λ (o: Option<Moved>) => match o as λ _ => Option<FEmitted> {
-                None => None,
-                Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
-                    None => None,
-                    Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names),
-                },
-            };
-            let whole = λ (o: Option<Moved>) => match o as λ _ => Option<FEmitted> {
-                None => None,
-                Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
-                    None => None,
-                    Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest ++ tail, e.placement, e.names),
-                },
-            };
-            match moves: frame_moves(saves, slots, prog, file, frame, placement) {
-                None => Option::none_ne_some(mid, j(moves, λ o _ => opened(o) = Some(mid), here), whole(None) = out),
-                Some(moved) => {
-                    let step = j(moves, λ o _ => opened(o) = Some(mid), here);
-                    let emitted = λ (o: Option<Emitted>) => match o as λ _ => Option<FEmitted> {
-                        None => None,
-                        Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names),
-                    };
-                    let continued = λ (o: Option<Emitted>) => match o as λ _ => Option<FEmitted> {
-                        None => None,
-                        Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest ++ tail, e.placement, e.names),
-                    };
-                    let done: (continued(instr.emit(saves, moved.prog, moved.file, moved.placement, names)) = out) =
-                        match def: instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
-                        None => Option::none_ne_some(mid, j(def, λ o _ => emitted(o) = Some(mid), step),
-                            continued(instr.emit(saves, moved.prog, moved.file, moved.placement, names)) = out),
-                        Some(e) => j(sym(def), λ o _ => continued(o) = out,
-                            emit_framed_instrs_append_of(saves, slots, rest, tail, e.prog, e.file, moved.frame, e.placement, e.names, mid,
-                                j(def, λ o _ => emitted(o) = Some(mid), step), out, after)),
-                    };
-                    j(sym(moves), λ o _ => whole(o) = out, done)
-                },
-            }
-        },
-    }
+    emit_framed_go_append_of(saves, slots, head, tail, 0, prog, file, frame, placement, names, mid, here, out, after)
 }
 
 // A branch: the moves heading it, its test, its arms from the map after
@@ -259,7 +276,7 @@ theorem emit_framed_instrs_append_of(saves, slots: Nat, head, tail: List<Instr>,
 theorem Body::emit_by_branch_of(condition: Nat, yes, no: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog,
     file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved,
     moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved),
-    ordinary: cmov_branch(saves, moved.file, condition, yes, no, moved.placement) = None,
+    ordinary: cmov_branch_gated(saves, moved.file, condition, yes, no, moved.placement) = None,
     tested: Tested(moved.file, condition),
     test: moved.file.branch_test(condition) = Some(tested), left: FEmitted,
     here: yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
@@ -480,7 +497,24 @@ fn FEmitted::spelled(self e: FEmitted) → List<Nat> { e.emitted.spelled() ++ Co
 
 fn fspelled(o: Option<FEmitted>) → List<Nat> { match o { None => [0], Some(e) => Cons(1, e.spelled()) } }
 
-// A long leaf `limit` instructions at a time (`rounds` bounds the cuts).
+record LeafCut { count: Nat, mid: FEmitted }
+
+// Largest chunk size `k` (`1 <= k <= cap`) for which `emit_framed_instrs`
+// succeeds on `instrs.take(k)` without cutting inside a fused step.
+fn staged_leaf_cut(cap: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names: Nat) → Option<LeafCut> {
+    match cap {
+        Zero => None,
+        Succ(prev) => match emit_framed_instrs(saves, slots, prog, file, frame, instrs.take(cap), placement, names) {
+            Some(mid) => Some(LeafCut(cap, mid)),
+            None => staged_leaf_cut(prev, instrs, saves, slots, prog, file, frame, placement, names),
+        },
+    }
+}
+
+// A long leaf up to `limit` instructions at a time (`rounds` bounds the cuts).
+// Emits tag `2` when cutting at `limit`, or tag `6` followed by `k` when
+// stepping back to avoid cutting inside a multi-instruction fused group.
 fn staged_leaf(rounds: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>,
     names, limit: Nat) → List<Nat> {
     let whole = Cons(0, fspelled(emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)));
@@ -488,10 +522,18 @@ fn staged_leaf(rounds: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog, 
         Zero => whole,
         Succ(r) => match instrs.len().leb(limit) {
             True => whole,
-            False => match emit_framed_instrs(saves, slots, prog, file, frame, instrs.take(limit), placement, names) {
-                None => [9],
-                Some(mid) => Cons(2, Cons(1, mid.spelled()) ++ staged_leaf(r, instrs.drop(limit), saves, slots, mid.emitted.prog, mid.emitted.file, mid.frame,
-                    mid.emitted.placement, mid.emitted.names, limit)),
+            False => match staged_leaf_cut(limit, instrs, saves, slots, prog, file, frame, placement, names) {
+                None => whole,
+                Some(cut) => {
+                    let k = cut.count;
+                    let mid = cut.mid;
+                    let tail = staged_leaf(r, instrs.drop(k), saves, slots, mid.emitted.prog, mid.emitted.file, mid.frame,
+                        mid.emitted.placement, mid.emitted.names, limit);
+                    match k.same(limit) {
+                        True => Cons(2, Cons(1, mid.spelled()) ++ tail),
+                        False => Cons(6, Cons(k, Cons(1, mid.spelled()) ++ tail)),
+                    }
+                },
             },
         },
     }
@@ -510,7 +552,9 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                         mid.emitted.names, ends, limit)),
             },
             Leaf(instrs) => match ends {
-                None => match selected_update(instrs, file, placement).is_some() || selected_prefetch(saves, instrs, file, placement).is_some() {
+                None => match selected_update(instrs, file, placement).is_some()
+                    || (selected_prefetch(saves, instrs, file, placement).is_some()
+                        || selected_prefetch_only(saves, instrs, file, placement).is_some()) {
                     True => whole,
                     False => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
                 },
@@ -521,7 +565,7 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                 Some(moved) => match moved.file.branch_test(condition) {
                     None => [9],
                     Some(tested) => match ends {
-                        None => match cmov_branch(saves, moved.file, condition, yes, no, moved.placement) {
+                        None => match cmov_branch_gated(saves, moved.file, condition, yes, no, moved.placement) {
                             Some(_) => whole,
                             None => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
                                 shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {

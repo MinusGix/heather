@@ -816,6 +816,25 @@ fn cmov_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement:
     }
 }
 
+// Plan-controlled CMOV gate: `cmov_branch_gated` fires only when the planner
+// leads the branch's placement with `Spilling(0)` (zero spill slots, never
+// colliding with ordinary branch placements whose arms are `select_arm` leaves).
+// Omitting `Spilling(0)` forces ordinary branch lowering even for `select_arm`s.
+fn cmov_gate(placement: List<Place>) → Option<List<Place>> {
+    match placement {
+        Cons(Spilling(m), rest) => match m.same(0) { True => Some(rest), False => None },
+        _ => None,
+    }
+}
+
+fn cmov_branch_gated(saves: Nat, file: File, condition: Nat, yes, no: Body, placement: List<Place>) →
+    Option<CmovBranch(saves, file, condition, yes, no)> {
+    match cmov_gate(placement) {
+        None => None,
+        Some(gated) => cmov_branch(saves, file, condition, yes, no, gated),
+    }
+}
+
 fn CmovBranch::emitted({saves: Nat}, {file: File}, {condition: Nat}, {yes, no: Body},
     self m: CmovBranch(saves, file, condition, yes, no), prog: Prog, names: Nat) → Emitted {
     Emitted(At(prog, 0, Block(m.code)), m.out_file, m.rest, names)

@@ -439,6 +439,8 @@ inductive Instruction {
     MovRI(destination: Gpr, immediate: BitVec(64)),
     AddRR(destination: Gpr, source: Gpr),
     SubRR(destination: Gpr, source: Gpr),
+    AdcRR(destination: Gpr, source: Gpr),
+    SbbRR(destination: Gpr, source: Gpr),
     AndRR(destination: Gpr, source: Gpr),
     OrRR(destination: Gpr, source: Gpr),
     XorRR(destination: Gpr, source: Gpr),
@@ -454,6 +456,8 @@ inductive Instruction {
     // (docs/archive/structured-lowering-code-size-design.md §4).
     AddRI8(destination: Gpr, immediate: BitVec(8)),
     AddRI32(destination: Gpr, immediate: BitVec(32)),
+    // ADC of a sign-extended imm8 (REX.W 83 /2 ib), adding CF.
+    AdcRI8(destination: Gpr, immediate: BitVec(8)),
     // SHL, SHR or SAR by one: every flag but AF defined
     // (docs/native/runtime-fn-setups-design.md §16.13, round 3).
     ShiftOne(op: ShiftOp, destination: Gpr),
@@ -951,6 +955,11 @@ fn add_ri32_bytes(destination: Gpr, immediate: BitVec(32)) → List<BitVec(8)> {
         imm32_byte0(immediate), imm32_byte1(immediate), imm32_byte2(immediate), imm32_byte3(immediate)]
 }
 
+// REX.W 83 /2 ib: ADC with a sign-extended imm8, ModRM.reg /2 spelled as RDX.
+fn adc_ri8_bytes(destination: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(destination, Rdx), BitVec::ofNat(0x83), modrm_rr(destination, Rdx), immediate]
+}
+
 // REX.W 83 /7 ib and REX.W 81 /7 id: the compared register is ModRM.r/m,
 // and ModRM.reg holds the /7 that selects CMP, spelled as RDI's code.
 fn cmp_ri8_bytes(left: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
@@ -1375,6 +1384,12 @@ fn canonical_bytes(instruction: Instruction) → List<BitVec(8)> {
         // 29 /r: SUB r64 from r/m64.
         SubRR(destination, source) =>
             rr_bytes(0x29, destination, source),
+        // 11 /r: ADC r64 into r/m64.
+        AdcRR(destination, source) =>
+            rr_bytes(0x11, destination, source),
+        // 19 /r: SBB r64 from r/m64.
+        SbbRR(destination, source) =>
+            rr_bytes(0x19, destination, source),
         // 21 /r: AND r64 into r/m64.
         AndRR(destination, source) =>
             rr_bytes(0x21, destination, source),
@@ -1400,6 +1415,7 @@ fn canonical_bytes(instruction: Instruction) → List<BitVec(8)> {
         LogicRI32(op, d, v) => logic_ri32_bytes(op, d, v),
         AddRI8(destination, immediate) => add_ri8_bytes(destination, immediate),
         AddRI32(destination, immediate) => add_ri32_bytes(destination, immediate),
+        AdcRI8(destination, immediate) => adc_ri8_bytes(destination, immediate),
         ShiftOne(op, destination) => shift_one_bytes(op, destination),
         ShiftImm(op, destination, immediate) => shift_imm_bytes(op, destination, immediate),
         Bswap32(destination) => bswap32_bytes(destination),
@@ -1451,6 +1467,16 @@ fn alternate_sub_bytes(destination, source: Gpr) → List<BitVec(8)> {
     rr_bytes(0x2b, source, destination)
 }
 
+fn alternate_adc_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 13 /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(0x13, source, destination)
+}
+
+fn alternate_sbb_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 1B /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(0x1b, source, destination)
+}
+
 fn alternate_cmp_bytes(left, right: Gpr) → List<BitVec(8)> {
     // 3B /r reverses the two comparison operand roles in ModRM.
     rr_bytes(0x3b, right, left)
@@ -1464,7 +1490,7 @@ fn decoded_rr(instruction: Instruction) → DecodedInstruction {
 fn canonical_length(instruction: Instruction) → Nat {
     match instruction {
         Not64(_) => 3, LogicRI8(_, _, _) => 4, LogicRI32(_, _, _) => 7,
-        MovRI(_, _) => 10, AddRI8(_, _) => 4, AddRI32(_, _) => 7, ShiftImm(_, _, _) => 4, RorRI32(_, _) => 4,
+        MovRI(_, _) => 10, AddRI8(_, _) => 4, AddRI32(_, _) => 7, AdcRI8(_, _) => 4, ShiftImm(_, _, _) => 4, RorRI32(_, _) => 4,
         CmpRI8(_, _) => 4, CmpRI32(_, _) => 7, MovRI32(_, _) => 6, ImulRR(_, _) => 4, BitCount(_, _, _) => 5,
         SetBelow(destination) => setcc_length(destination), SetLess(destination) => setcc_length(destination),
         SetEqual(destination) => setcc_length(destination),
@@ -1497,6 +1523,8 @@ fn canonical_length_valid(instruction: Instruction) →
         MovRI(_, _) => And(trivial, trivial),
         AddRR(_, _) => And(trivial, trivial),
         SubRR(_, _) => And(trivial, trivial),
+        AdcRR(_, _) => And(trivial, trivial),
+        SbbRR(_, _) => And(trivial, trivial),
         AndRR(_, _) => And(trivial, trivial),
         OrRR(_, _) => And(trivial, trivial),
         XorRR(_, _) => And(trivial, trivial),
@@ -1508,6 +1536,7 @@ fn canonical_length_valid(instruction: Instruction) →
         Not64(_) => And(trivial, trivial), LogicRI8(_, _, _) => And(trivial, trivial), LogicRI32(_, _, _) => And(trivial, trivial),
         AddRI8(_, _) => And(trivial, trivial),
         AddRI32(_, _) => And(trivial, trivial),
+        AdcRI8(_, _) => And(trivial, trivial),
         ShiftOne(_, _) => And(trivial, trivial),
         ShiftImm(_, _, _) => And(trivial, trivial),
         Bswap32(_) => And(trivial, trivial),
@@ -1623,6 +1652,12 @@ fn DecodesInstruction(bytes: List<BitVec(8)>, instruction: Instruction) → Type
         SubRR(destination, source) =>
             RrEncoding(bytes, 0x29, destination, source)
             ∨ RrEncoding(bytes, 0x2b, source, destination),
+        AdcRR(destination, source) =>
+            RrEncoding(bytes, 0x11, destination, source)
+            ∨ RrEncoding(bytes, 0x13, source, destination),
+        SbbRR(destination, source) =>
+            RrEncoding(bytes, 0x19, destination, source)
+            ∨ RrEncoding(bytes, 0x1b, source, destination),
         AndRR(destination, source) =>
             RrEncoding(bytes, 0x21, destination, source),
         OrRR(destination, source) =>
@@ -1641,6 +1676,7 @@ fn DecodesInstruction(bytes: List<BitVec(8)>, instruction: Instruction) → Type
         LogicRI32(op, d, v) => bytes = logic_ri32_bytes(op, d, v),
         AddRI8(destination, immediate) => bytes = add_ri8_bytes(destination, immediate),
         AddRI32(destination, immediate) => bytes = add_ri32_bytes(destination, immediate),
+        AdcRI8(destination, immediate) => bytes = adc_ri8_bytes(destination, immediate),
         ShiftOne(op, destination) => bytes = shift_one_bytes(op, destination),
         ShiftImm(op, destination, immediate) => bytes = shift_imm_bytes(op, destination, immediate),
         Bswap32(destination) => bytes = bswap32_bytes(destination),
@@ -2108,7 +2144,39 @@ fn decode_opcode_reference(bytes: List<BitVec(8)>, opcode: Nat) →
                                                     λ op q => RrEncoding(bytes,
                                                         op, found.rm, found.reg),
                                                     found.encoding)))),
-                                            Inr(_) => None,
+                                            Inr(_) => match opcode.eq_dec(0x11) {
+                                                // 11 /r
+                                                Inl(exact) => Some(ByteDecode(
+                                                    instruction := AdcRR(found.rm, found.reg),
+                                                    decoding := Inl(j(exact,
+                                                        λ op q => RrEncoding(bytes, op, found.rm, found.reg),
+                                                        found.encoding)))),
+                                                Inr(_) => match opcode.eq_dec(0x13) {
+                                                    // 13 /r
+                                                    Inl(exact) => Some(ByteDecode(
+                                                        instruction := AdcRR(found.reg, found.rm),
+                                                        decoding := Inr(j(exact,
+                                                            λ op q => RrEncoding(bytes, op, found.rm, found.reg),
+                                                            found.encoding)))),
+                                                    Inr(_) => match opcode.eq_dec(0x19) {
+                                                        // 19 /r
+                                                        Inl(exact) => Some(ByteDecode(
+                                                            instruction := SbbRR(found.rm, found.reg),
+                                                            decoding := Inl(j(exact,
+                                                                λ op q => RrEncoding(bytes, op, found.rm, found.reg),
+                                                                found.encoding)))),
+                                                        Inr(_) => match opcode.eq_dec(0x1b) {
+                                                            // 1B /r
+                                                            Inl(exact) => Some(ByteDecode(
+                                                                instruction := SbbRR(found.reg, found.rm),
+                                                                decoding := Inr(j(exact,
+                                                                    λ op q => RrEncoding(bytes, op, found.rm, found.reg),
+                                                                    found.encoding)))),
+                                                            Inr(_) => None,
+                                                        },
+                                                    },
+                                                },
+                                            },
                                         },
                                     },
                                 },
@@ -2157,6 +2225,8 @@ fn decode_instruction_reference(bytes: List<BitVec(8)>) →
 inductive RrOpcode {
     AddRmReg, AddRegRm,
     SubRmReg, SubRegRm,
+    AdcRmReg, AdcRegRm,
+    SbbRmReg, SbbRegRm,
     AndRmReg, OrRmReg, XorRmReg,
     CmpRmReg, CmpRegRm,
     TestRmReg,
@@ -2167,6 +2237,8 @@ fn rr_opcode_nat(form: RrOpcode) → Nat {
     match form {
         AddRmReg => 1, AddRegRm => 3,
         SubRmReg => 0x29, SubRegRm => 0x2b,
+        AdcRmReg => 0x11, AdcRegRm => 0x13,
+        SbbRmReg => 0x19, SbbRegRm => 0x1b,
         AndRmReg => 0x21, OrRmReg => 0x09, XorRmReg => 0x31,
         CmpRmReg => 0x39, CmpRegRm => 0x3b,
         TestRmReg => 0x85,
@@ -2182,6 +2254,8 @@ fn rr_opcode_instruction(form: RrOpcode, rm, reg: Gpr) → Instruction {
     match form {
         AddRmReg => AddRR(rm, reg), AddRegRm => AddRR(reg, rm),
         SubRmReg => SubRR(rm, reg), SubRegRm => SubRR(reg, rm),
+        AdcRmReg => AdcRR(rm, reg), AdcRegRm => AdcRR(reg, rm),
+        SbbRmReg => SbbRR(rm, reg), SbbRegRm => SbbRR(reg, rm),
         AndRmReg => AndRR(rm, reg),
         OrRmReg => OrRR(rm, reg),
         XorRmReg => XorRR(rm, reg),
@@ -2202,6 +2276,10 @@ fn rr_opcode_entries() →
     Cons(CertifiedEntry(key := BitVec::ofNat(0x03), value := AddRegRm, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x29), value := SubRmReg, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x2b), value := SubRegRm, valid := refl),
+    Cons(CertifiedEntry(key := BitVec::ofNat(0x11), value := AdcRmReg, valid := refl),
+    Cons(CertifiedEntry(key := BitVec::ofNat(0x13), value := AdcRegRm, valid := refl),
+    Cons(CertifiedEntry(key := BitVec::ofNat(0x19), value := SbbRmReg, valid := refl),
+    Cons(CertifiedEntry(key := BitVec::ofNat(0x1b), value := SbbRegRm, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x21), value := AndRmReg, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x09), value := OrRmReg, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x31), value := XorRmReg, valid := refl),
@@ -2210,7 +2288,7 @@ fn rr_opcode_entries() →
     Cons(CertifiedEntry(key := BitVec::ofNat(0x85), value := TestRmReg, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x89), value := MovRmReg, valid := refl),
     Cons(CertifiedEntry(key := BitVec::ofNat(0x8b), value := MovRegRm, valid := refl),
-        Nil))))))))))))
+        Nil))))))))))))))))
 }
 
 fn classify_rr_opcode(byte: BitVec(8)) → Option<RrOpcode> {
@@ -2243,6 +2321,18 @@ fn interpret_rr_opcode(rex, opcode, modrm: BitVec(8),
             decoding := Inl(And(found.rex_exact, And(exact, found.modrm_exact)))),
         SubRegRm => λ exact => ByteDecode(
             instruction := SubRR(found.reg, found.rm),
+            decoding := Inr(And(found.rex_exact, And(exact, found.modrm_exact)))),
+        AdcRmReg => λ exact => ByteDecode(
+            instruction := AdcRR(found.rm, found.reg),
+            decoding := Inl(And(found.rex_exact, And(exact, found.modrm_exact)))),
+        AdcRegRm => λ exact => ByteDecode(
+            instruction := AdcRR(found.reg, found.rm),
+            decoding := Inr(And(found.rex_exact, And(exact, found.modrm_exact)))),
+        SbbRmReg => λ exact => ByteDecode(
+            instruction := SbbRR(found.rm, found.reg),
+            decoding := Inl(And(found.rex_exact, And(exact, found.modrm_exact)))),
+        SbbRegRm => λ exact => ByteDecode(
+            instruction := SbbRR(found.reg, found.rm),
             decoding := Inr(And(found.rex_exact, And(exact, found.modrm_exact)))),
         AndRmReg => λ exact => ByteDecode(
             instruction := AndRR(found.rm, found.reg),
@@ -2351,6 +2441,22 @@ theorem decode_rr_opcode_complete(form: RrOpcode, rm, reg: Gpr):
         SubRegRm => decode_opcode_complete_for(rex_w_rr(rm, reg),
             BitVec::ofNat(0x2b), modrm_rr(rm, reg), rm, reg,
             λ left right => SubRR(right, left),
+            decode_operands_direct_complete(rm, reg), λ found => refl),
+        AdcRmReg => decode_opcode_complete_for(rex_w_rr(rm, reg),
+            BitVec::ofNat(0x11), modrm_rr(rm, reg), rm, reg,
+            λ left right => AdcRR(left, right),
+            decode_operands_direct_complete(rm, reg), λ found => refl),
+        AdcRegRm => decode_opcode_complete_for(rex_w_rr(rm, reg),
+            BitVec::ofNat(0x13), modrm_rr(rm, reg), rm, reg,
+            λ left right => AdcRR(right, left),
+            decode_operands_direct_complete(rm, reg), λ found => refl),
+        SbbRmReg => decode_opcode_complete_for(rex_w_rr(rm, reg),
+            BitVec::ofNat(0x19), modrm_rr(rm, reg), rm, reg,
+            λ left right => SbbRR(left, right),
+            decode_operands_direct_complete(rm, reg), λ found => refl),
+        SbbRegRm => decode_opcode_complete_for(rex_w_rr(rm, reg),
+            BitVec::ofNat(0x1b), modrm_rr(rm, reg), rm, reg,
+            λ left right => SbbRR(right, left),
             decode_operands_direct_complete(rm, reg), λ found => refl),
         AndRmReg => decode_opcode_complete_for(rex_w_rr(rm, reg),
             BitVec::ofNat(0x21), modrm_rr(rm, reg), rm, reg,
@@ -2640,6 +2746,24 @@ fn decode_add_ri_head(rex, opcode, modrm, expected: BitVec(8),
     }
 }
 
+// The same with ModRM.reg /2, which selects ADC.
+fn decode_adc_ri_head(rex, opcode, modrm, expected: BitVec(8),
+    make: Gpr → Instruction) → Option<DecodedInstruction>
+{
+    let destination = gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm),
+        byte_bit2(modrm), byte_bit0(rex));
+    match opcode.eq_dec(expected) {
+        Inr(_) => None,
+        Inl(_) => match rex.eq_dec(rex_w_rr(destination, Rdx)) {
+            Inr(_) => None,
+            Inl(_) => match modrm.eq_dec(modrm_rr(destination, Rdx)) {
+                Inr(_) => None,
+                Inl(_) => Some(decoded_canonical(make(destination))),
+            },
+        },
+    }
+}
+
 // The same with ModRM.reg /7, which selects CMP.
 fn decode_cmp_ri_head(rex, opcode, modrm, expected: BitVec(8),
     make: Gpr → Instruction) → Option<DecodedInstruction>
@@ -2758,11 +2882,14 @@ fn decode_add_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                                 Some(decoded) => Some(decoded),
                                 None => match decode_logic_head(rex, opcode, modrm, BitVec::ofNat(0x83), λ op d => LogicRI8(op, d, b0)) {
                                     Some(decoded) => Some(decoded),
-                                    None => match decode_shift_imm(rex, opcode, modrm, b0) {
+                                    None => match decode_adc_ri_head(rex, opcode, modrm, BitVec::ofNat(0x83), λ d => AdcRI8(d, b0)) {
                                         Some(decoded) => Some(decoded),
-                                        None => match decode_ror32(rex, opcode, modrm, b0) {
+                                        None => match decode_shift_imm(rex, opcode, modrm, b0) {
                                             Some(decoded) => Some(decoded),
-                                            None => decode_imul(rex, opcode, modrm, b0),
+                                            None => match decode_ror32(rex, opcode, modrm, b0) {
+                                                Some(decoded) => Some(decoded),
+                                                None => decode_imul(rex, opcode, modrm, b0),
+                                            },
                                         },
                                     },
                                 },
@@ -3993,6 +4120,13 @@ theorem decode_add_ri8_complete(destination: Gpr, immediate: BitVec(8)):
     }
 }
 
+theorem decode_adc_ri8_complete(destination: Gpr, immediate: BitVec(8)):
+    decode_instruction(adc_ri8_bytes(destination, immediate)) =
+        Some(decoded_canonical(AdcRI8(destination, immediate)))
+{
+    match destination { _ => refl }
+}
+
 theorem decode_shift_imm_complete(op: ShiftOp, destination: Gpr, immediate: BitVec(8)):
     decode_instruction(shift_imm_bytes(op, destination, immediate)) =
         Some(decoded_canonical(ShiftImm(op, destination, immediate)))
@@ -4368,6 +4502,26 @@ theorem decode_instruction_complete(bytes: List<BitVec(8)>,
                 decode_instruction_rr_complete(SubRegRm,
                     source, destination)),
         },
+        AdcRR(destination, source) => λ evidence => match evidence {
+            Inl(encoding) => decode_instruction_of_rr_encoding(bytes, 0x11,
+                destination, source, AdcRR(destination, source), encoding,
+                decode_instruction_rr_complete(AdcRmReg,
+                    destination, source)),
+            Inr(encoding) => decode_instruction_of_rr_encoding(bytes, 0x13,
+                source, destination, AdcRR(destination, source), encoding,
+                decode_instruction_rr_complete(AdcRegRm,
+                    source, destination)),
+        },
+        SbbRR(destination, source) => λ evidence => match evidence {
+            Inl(encoding) => decode_instruction_of_rr_encoding(bytes, 0x19,
+                destination, source, SbbRR(destination, source), encoding,
+                decode_instruction_rr_complete(SbbRmReg,
+                    destination, source)),
+            Inr(encoding) => decode_instruction_of_rr_encoding(bytes, 0x1b,
+                source, destination, SbbRR(destination, source), encoding,
+                decode_instruction_rr_complete(SbbRegRm,
+                    source, destination)),
+        },
         AndRR(destination, source) => λ encoding =>
             decode_instruction_of_rr_encoding(bytes, 0x21, destination, source,
                 AndRR(destination, source), encoding,
@@ -4424,6 +4578,10 @@ theorem decode_instruction_complete(bytes: List<BitVec(8)>,
             j(sym(encoding), λ actual q => decode_instruction(actual) =
                 Some(decoded_canonical(AddRI32(destination, immediate))),
                 decode_add_ri32_complete(destination, immediate)),
+        AdcRI8(destination, immediate) => λ encoding =>
+            j(sym(encoding), λ actual q => decode_instruction(actual) =
+                Some(decoded_canonical(AdcRI8(destination, immediate))),
+                decode_adc_ri8_complete(destination, immediate)),
         ShiftOne(op, destination) => λ encoding =>
             j(sym(encoding), λ actual q => decode_instruction(actual) =
                 Some(decoded_canonical(ShiftOne(op, destination))),
@@ -4575,11 +4733,11 @@ theorem decoded_canonical_length(instruction: Instruction):
 {
     match instruction {
         MovRR(_, _) => refl, MovRI(_, _) => refl,
-        AddRR(_, _) => refl, SubRR(_, _) => refl,
+        AddRR(_, _) => refl, SubRR(_, _) => refl, AdcRR(_, _) => refl, SbbRR(_, _) => refl,
         AndRR(_, _) => refl, OrRR(_, _) => refl, XorRR(_, _) => refl,
         CmpRR(_, _) => refl, SetBelow(_) => refl, SetLess(_) => refl, SetEqual(_) => refl,
         TestRR(_, _) => refl, Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
-        AddRI8(_, _) => refl, AddRI32(_, _) => refl,
+        AddRI8(_, _) => refl, AddRI32(_, _) => refl, AdcRI8(_, _) => refl,
         ShiftOne(_, _) => refl, ShiftImm(_, _, _) => refl, Bswap32(_) => refl,
         CmpRI8(_, _) => refl, CmpRI32(_, _) => refl, MovRI32(_, _) => refl,
         MovSelf32(_) => refl, RorRI32(_, _) => refl,
@@ -4608,6 +4766,8 @@ theorem canonical_encoding_decodes(start: BitVec(64), instruction: Instruction):
         MovRI(_, _) => And(refl, refl),
         AddRR(_, _) => And(Inl(And(refl, And(refl, refl))), refl),
         SubRR(_, _) => And(Inl(And(refl, And(refl, refl))), refl),
+        AdcRR(_, _) => And(Inl(And(refl, And(refl, refl))), refl),
+        SbbRR(_, _) => And(Inl(And(refl, And(refl, refl))), refl),
         AndRR(_, _) => And(And(refl, And(refl, refl)), refl),
         OrRR(_, _) => And(And(refl, And(refl, refl)), refl),
         XorRR(_, _) => And(And(refl, And(refl, refl)), refl),
@@ -4619,6 +4779,7 @@ theorem canonical_encoding_decodes(start: BitVec(64), instruction: Instruction):
         Not64(_) => And(refl, refl), LogicRI8(_, _, _) => And(refl, refl), LogicRI32(_, _, _) => And(refl, refl),
         AddRI8(_, _) => And(refl, refl),
         AddRI32(_, _) => And(refl, refl),
+        AdcRI8(_, _) => And(refl, refl),
         ShiftOne(_, _) => And(refl, refl),
         ShiftImm(_, _, _) => And(refl, refl),
         Bswap32(_) => And(refl, refl),
@@ -4714,6 +4875,26 @@ theorem alternate_sub_encoding_decodes(start: BitVec(64),
     And(Inr(And(refl, And(refl, refl))), refl)
 }
 
+theorem alternate_adc_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        InstructionBytes(start := start,
+            bytes := alternate_adc_bytes(destination, source)),
+        decoded_rr(AdcRR(destination, source)))
+{
+    And(Inr(And(refl, And(refl, refl))), refl)
+}
+
+theorem alternate_sbb_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        InstructionBytes(start := start,
+            bytes := alternate_sbb_bytes(destination, source)),
+        decoded_rr(SbbRR(destination, source)))
+{
+    And(Inr(And(refl, And(refl, refl))), refl)
+}
+
 theorem alternate_cmp_encoding_decodes(start: BitVec(64), left, right: Gpr):
     DecodedAt(
         InstructionBytes(start := start,
@@ -4747,6 +4928,8 @@ theorem canonical_bytes_length(instruction: Instruction):
         MovRI(_, _) => refl,
         AddRR(_, _) => refl,
         SubRR(_, _) => refl,
+        AdcRR(_, _) => refl,
+        SbbRR(_, _) => refl,
         AndRR(_, _) => refl,
         OrRR(_, _) => refl,
         XorRR(_, _) => refl,
@@ -4758,6 +4941,7 @@ theorem canonical_bytes_length(instruction: Instruction):
         Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
         AddRI8(_, _) => refl,
         AddRI32(_, _) => refl,
+        AdcRI8(_, _) => refl,
         ShiftOne(_, _) => refl,
         ShiftImm(_, _, _) => refl,
         Bswap32(_) => refl,
@@ -4844,6 +5028,38 @@ fn sub_flags(left, right: BitVec(64)) → Flags {
         zf := is_zero_bits(64, result),
         sf := result.sign_bit(),
         of := left.signed_overflow_sub(right),
+        defined := DefinedFlags::all(),
+    )
+}
+
+fn adc_flags(left, right: BitVec(64), cin: Bool) → Flags {
+    let result = left.add_bits(right, cin);
+    let low_left = left.take_low(4, 60);
+    let low_right = right.take_low(4, 60);
+    Flags(
+        cf := left.carry_bits(right, cin),
+        pf := xor_bits(8, result.take_low(8, 56)).not(),
+        af := low_left.carry_bits(low_right, cin),
+        zf := is_zero_bits(64, result),
+        sf := result.sign_bit(),
+        of := BitVec::bool_eq(left.sign_bit(), right.sign_bit()) &&
+            !BitVec::bool_eq(result.sign_bit(), left.sign_bit()),
+        defined := DefinedFlags::all(),
+    )
+}
+
+fn sbb_flags(left, right: BitVec(64), bin: Bool) → Flags {
+    let result = left.sub_bits(right, bin);
+    let low_left = left.take_low(4, 60);
+    let low_right = right.take_low(4, 60);
+    Flags(
+        cf := left.borrow_bits(right, bin),
+        pf := xor_bits(8, result.take_low(8, 56)).not(),
+        af := low_left.borrow_bits(low_right, bin),
+        zf := is_zero_bits(64, result),
+        sf := result.sign_bit(),
+        of := !BitVec::bool_eq(left.sign_bit(), right.sign_bit()) &&
+            !BitVec::bool_eq(result.sign_bit(), left.sign_bit()),
         defined := DefinedFlags::all(),
     )
 }
@@ -5068,6 +5284,26 @@ fn execute_sub(destination, source: Gpr, before: Gprs) → RegisterEffect
     )
 }
 
+fn execute_adc(destination, source: Gpr, before: Gprs, cin: Bool) → RegisterEffect
+{
+    let left = read_gpr(destination, before);
+    let right = read_gpr(source, before);
+    RegisterEffect(
+        gprs := write_gpr(destination, left.add_bits(right, cin), before),
+        flags := adc_flags(left, right, cin),
+    )
+}
+
+fn execute_sbb(destination, source: Gpr, before: Gprs, bin: Bool) → RegisterEffect
+{
+    let left = read_gpr(destination, before);
+    let right = read_gpr(source, before);
+    RegisterEffect(
+        gprs := write_gpr(destination, left.sub_bits(right, bin), before),
+        flags := sbb_flags(left, right, bin),
+    )
+}
+
 theorem execute_sub_writes_difference(destination, source: Gpr, before: Gprs):
     read_gpr(destination, execute_sub(destination, source, before).gprs) =
         read_gpr(destination, before).sub(
@@ -5201,6 +5437,16 @@ fn execute_add_immediate(destination: Gpr, immediate: BitVec(64), before: Gprs) 
     RegisterEffect(
         gprs := write_gpr(destination, left.add(immediate), before),
         flags := add_flags(left, immediate),
+    )
+}
+
+// ADC of an immediate already extended to 64 bits.
+fn execute_adc_immediate(destination: Gpr, immediate: BitVec(64), before: Gprs, cin: Bool) → RegisterEffect
+{
+    let left = read_gpr(destination, before);
+    RegisterEffect(
+        gprs := write_gpr(destination, left.add_bits(immediate, cin), before),
+        flags := adc_flags(left, immediate, cin),
     )
 }
 
@@ -5389,6 +5635,8 @@ fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
         ),
         AddRR(destination, source) => execute_add(destination, source, before),
         SubRR(destination, source) => execute_sub(destination, source, before),
+        AdcRR(destination, source) => execute_adc(destination, source, before, flags.cf),
+        SbbRR(destination, source) => execute_sbb(destination, source, before, flags.cf),
         AndRR(destination, source) => execute_and(destination, source, before),
         OrRR(destination, source) => execute_or(destination, source, before),
         XorRR(destination, source) => execute_xor(destination, source, before),
@@ -5409,6 +5657,8 @@ fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
             execute_add_immediate(destination, immediate.sign_extend(56), before),
         AddRI32(destination, immediate) =>
             execute_add_immediate(destination, immediate.sign_extend(32), before),
+        AdcRI8(destination, immediate) =>
+            execute_adc_immediate(destination, immediate.sign_extend(56), before, flags.cf),
         // Canonical representative; `Execute` admits both values of AF.
         ShiftOne(op, destination) => execute_shift_one(op, destination, before, False),
         ShiftImm(op, destination, immediate) =>
@@ -5733,6 +5983,9 @@ theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined) 
 // reads none.
 fn Instruction::reads_defined(self instruction: Instruction, defined: DefinedFlags) → Bool {
     match instruction {
+        AdcRR(_, _) => defined.cf,
+        SbbRR(_, _) => defined.cf,
+        AdcRI8(_, _) => defined.cf,
         SetBelow(_) => defined.cf,
         SetLess(_) => defined.sf && defined.of,
         SetEqual(_) => defined.zf,
@@ -5815,6 +6068,10 @@ theorem erase_register_commute(instruction: Instruction, gprs: Gprs, flags: Flag
         execute_register(form, gprs, flags.erase()) {
         MovRR(_, _) => λ _ => refl, MovRI(_, _) => λ _ => refl,
         AddRR(_, _) => λ _ => refl, SubRR(_, _) => λ _ => refl,
+        AdcRR(d, s) => λ defined => cong_fn(λ (c: Bool) => execute_adc(d, s, gprs, c),
+            sym(keep_defined_true(flags.cf, False, defined))),
+        SbbRR(d, s) => λ defined => cong_fn(λ (c: Bool) => execute_sbb(d, s, gprs, c),
+            sym(keep_defined_true(flags.cf, False, defined))),
         AndRR(_, _) => λ _ => refl, OrRR(_, _) => λ _ => refl, XorRR(_, _) => λ _ => refl,
         CmpRR(_, _) => λ _ => refl,
         SetBelow(d) => λ defined => cong_fn(λ (c: Bool) => RegisterEffect(write_low_byte(d, c, gprs), flags.erase()),
@@ -5828,6 +6085,9 @@ theorem erase_register_commute(instruction: Instruction, gprs: Gprs, flags: Flag
             sym(keep_defined_true(flags.zf, False, defined))),
         TestRR(_, _) => λ _ => refl, Not64(_) => λ _ => refl, LogicRI8(_, _, _) => λ _ => refl, LogicRI32(_, _, _) => λ _ => refl,
         AddRI8(_, _) => λ _ => refl, AddRI32(_, _) => λ _ => refl,
+        AdcRI8(d, immediate) => λ defined => cong_fn(
+            λ (c: Bool) => execute_adc_immediate(d, immediate.sign_extend(56), gprs, c),
+            sym(keep_defined_true(flags.cf, False, defined))),
         ShiftOne(_, _) => λ _ => refl,
         ShiftImm(op, d, immediate) => λ _ => cong_fn(λ (f: Flags) => RegisterEffect(
                 write_gpr(d, op.by(read_gpr(d, gprs), shift_count(immediate)), gprs), f),
@@ -6087,6 +6347,32 @@ theorem alternate_sub_encoding_executes<M>(destination, source: Gpr,
         canonical_execute_normal_is_allowed(SubRR(destination, source), before, refl, refl)))
 }
 
+theorem alternate_adc_encoding_executes<M>(destination, source: Gpr,
+    before: MachineState<M>, reads: before.flags.defined.cf = True):
+    ExecuteAt(
+        InstructionBytes(start := before.rip,
+            bytes := alternate_adc_bytes(destination, source)),
+        decoded_rr(AdcRR(destination, source)), before,
+        Returned(execute_normal(decoded_rr(AdcRR(destination, source)), before)))
+{
+    And(refl, And(
+        alternate_adc_encoding_decodes(before.rip, destination, source),
+        canonical_execute_normal_is_allowed(AdcRR(destination, source), before, reads, refl)))
+}
+
+theorem alternate_sbb_encoding_executes<M>(destination, source: Gpr,
+    before: MachineState<M>, reads: before.flags.defined.cf = True):
+    ExecuteAt(
+        InstructionBytes(start := before.rip,
+            bytes := alternate_sbb_bytes(destination, source)),
+        decoded_rr(SbbRR(destination, source)), before,
+        Returned(execute_normal(decoded_rr(SbbRR(destination, source)), before)))
+{
+    And(refl, And(
+        alternate_sbb_encoding_decodes(before.rip, destination, source),
+        canonical_execute_normal_is_allowed(SbbRR(destination, source), before, reads, refl)))
+}
+
 theorem alternate_cmp_encoding_executes<M>(left, right: Gpr,
     before: MachineState<M>):
     ExecuteAt(
@@ -6235,6 +6521,8 @@ theorem execute_normal_advances_rip<M>(decoded: DecodedInstruction,
         MovRI(_, _) => refl,
         AddRR(_, _) => refl,
         SubRR(_, _) => refl,
+        AdcRR(_, _) => refl,
+        SbbRR(_, _) => refl,
         AndRR(_, _) => refl,
         OrRR(_, _) => refl,
         XorRR(_, _) => refl,
@@ -6246,6 +6534,7 @@ theorem execute_normal_advances_rip<M>(decoded: DecodedInstruction,
         Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
         AddRI8(_, _) => refl,
         AddRI32(_, _) => refl,
+        AdcRI8(_, _) => refl,
         ShiftOne(_, _) => refl,
         ShiftImm(_, _, _) => refl,
         Bswap32(_) => refl,
