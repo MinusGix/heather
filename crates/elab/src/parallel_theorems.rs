@@ -50,7 +50,7 @@ use crate::demand_index::{DemandIndex, ItemId};
 use crate::diagnostics::{ElabError, Warning};
 use crate::dispatch::{Carriers, Operators};
 use crate::interfaces::InterfaceDefs;
-use crate::lifetimes::{DynamicScope, Memos, ModulePass, Policy};
+use crate::lifetimes::{ContainerDecls, DynamicScope, Memos, ModulePass, Policy};
 use crate::module_delta::DeltaEvent;
 use crate::name_lookup::NameLookup;
 use crate::names::{GlobalRegistration, NameKind, Scope, qkey, split_qual};
@@ -98,7 +98,7 @@ pub(crate) struct DeferredLeafTheorem {
     /// Snapshot of `DemandContext` item statuses at deferral time.
     pub(crate) demand_statuses: Vec<Vec<ItemStatus>>,
     /// Snapshot of `container_decls` for forward-reference diagnostics.
-    pub(crate) container_decls: Vec<(String, bool, usize)>,
+    pub(crate) container_decls: ContainerDecls,
     /// Container item cursor for forward-reference diagnostics.
     pub(crate) container_at: usize,
     /// Snapshot of `unfold_refusals` at `world_before`.

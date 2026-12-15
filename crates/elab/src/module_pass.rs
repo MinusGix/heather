@@ -13,6 +13,7 @@ use crate::datarepr::DataReprMut;
 use crate::declarations::DeclarationsMut;
 use crate::diagnostics::{ElabError, Warning};
 use crate::host::HostMut;
+use crate::lifetimes::ContainerDecls;
 use crate::module_delta::{Deltas, DeltasMut};
 use crate::name_lookup::NameLookup;
 use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, surface_module_name};
@@ -40,7 +41,7 @@ struct RetryRollbackState {
     base_psi_len: usize,
     info_len: usize,
     emission_len: usize,
-    container_decls: Vec<(String, bool, usize)>,
+    container_decls: ContainerDecls,
     unfold_refusals: HashMap<String, String>,
     recursions: HashMap<String, (heather_kernel::rc::Rc<Decl>, crate::branch_equations::Recursion)>,
     slice_plan: Option<crate::module_delta::SlicePlan>,
@@ -406,7 +407,7 @@ impl ModulePassMut<'_> {
             }
         }
         self.pass.demand = prev_demand;
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
 
         if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
             let cfg = crate::parallel_theorems::WorkerConfig::capture(
@@ -516,7 +517,7 @@ impl ModulePassMut<'_> {
                     }
                 }
                 self.pass.demand = retry_prev_demand;
-                self.pass.container_decls.borrow_mut().clear();
+                self.pass.container_decls.take();
                 self.pass.kernel_replay.finish();
                 self.pass.kernel_pool.swap_width(prev_kw);
                 self.pass.theorem_workers = prev_thm;
@@ -1174,7 +1175,7 @@ impl ModulePassMut<'_> {
             }
         }
         let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
-        let mut container_decls_per_mod: Vec<Vec<(String, bool, usize)>> = Vec::with_capacity(k);
+        let mut container_decls_per_mod: Vec<ContainerDecls> = Vec::with_capacity(k);
         for file in &files {
             let mut groups = measure_groups(&file.items);
             let mut kinds = vec![GroupKind::Measure; groups.len()];
@@ -1328,7 +1329,7 @@ impl ModulePassMut<'_> {
 
         self.pass.demand = prev_demand;
         self.policy.lint_profile = prev_profile;
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
 
         if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
             let cfg = crate::parallel_theorems::WorkerConfig::capture(
@@ -1487,7 +1488,7 @@ impl ModulePassMut<'_> {
                 }
                 self.pass.demand = retry_prev_demand;
                 self.policy.lint_profile = retry_prev_profile;
-                self.pass.container_decls.borrow_mut().clear();
+                self.pass.container_decls.take();
                 self.pass.kernel_replay.finish();
                 self.pass.kernel_pool.swap_width(prev_kw);
                 self.pass.theorem_workers = prev_thm;
@@ -2003,7 +2004,7 @@ impl ModulePassMut<'_> {
         modules: &[(&str, &str, LintProfile)],
         scopes: &[Scope],
         plans: &[ItemPlan],
-        container_decls_per_mod: &[Vec<(String, bool, usize)>],
+        container_decls_per_mod: &[ContainerDecls],
         lint_sources: &[lint::Source<'_>],
         reexporters_of: &BTreeMap<crate::demand_index::ItemId, Vec<(usize, String, String)>>,
         demand_ctx: &crate::demand::DemandContext,
@@ -3019,7 +3020,7 @@ impl ModulePassMut<'_> {
             }
         }
         self.pass.demand = prev_demand;
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
 
         if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
             let cfg = crate::parallel_theorems::WorkerConfig::capture(
@@ -3126,7 +3127,7 @@ impl ModulePassMut<'_> {
                     );
                 }
                 self.pass.demand = retry_prev_demand;
-                self.pass.container_decls.borrow_mut().clear();
+                self.pass.container_decls.take();
                 self.pass.kernel_replay.finish();
                 self.pass.kernel_pool.swap_width(prev_kw);
                 self.pass.theorem_workers = prev_thm;
@@ -3698,7 +3699,7 @@ impl Elaborator {
 
     /// Clean up per-container state after stepping through a [`ProbeModule`].
     pub fn finish_probe_module(&mut self) {
-        self.pass.container_decls.borrow_mut().clear();
+        self.pass.container_decls.take();
         self.pass.slice_plan = None;
         let _ = self.pass.module_journal.borrow_mut().take();
     }
