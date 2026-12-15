@@ -97,6 +97,22 @@ throwaway work.
 
 ---
 
+## Regression checks after Wave H
+
+For a fast check of a module change, run `scripts/bench-modules --check --samples 1`.
+The [small module benchmark](../../perf/README.md#small-module-edits) separates
+fresh elaboration, replay, kernel checks and conversion queries for direct and
+cyclic imports. Editing the middle theorem should check one declaration even
+as the number of declarations replayed grows. Rechecking unchanged source
+should need no fresh kernel checks.
+
+For correctness, run `scripts/test -p heather-cli --test unified_demand_cache`.
+The [replay tests](package-order-independence-design.md#checking-replay-across-edits)
+compare warm edits with cold checks, including changes that leave kernel
+types unchanged. The loader tests also cover two ways a closure can grow
+unexpectedly. An explicit submodule import must not pull in the parent facade,
+and a cycle in the common prelude must only affect roots that reach it.
+
 ## Dependency Graph
 
 ```text
