@@ -48,10 +48,6 @@ import runtime;
 import runtime_file;
 import native_tool_words;
 import native_tool_words_program;
-import bytes_level::{Program};
-import bytes_level_from_function_ir_write::{WriteComplete};
-import bytes_level_writer_window::{window_program, window_complete};
-import linux_world::{Io};
 
 // The newlines among the span's bytes from `i` to below `count`, added to
 // `acc`. A byte is read under the span's own length word, so one past the
@@ -218,15 +214,6 @@ theorem copy_window_runs(out: List<BitVec(8)>, rest: Buffers(), place, length, a
     program_run(copy_window_program(), Cons(out, rest), copy_window_entry(), [place, length, at, size, from, end])
         = FTm::end_of(rest, copy_window(out, length, rest.span(0), size, from, end)) {
     copy_window::runs_over(out, rest, place, length, at, size, from, end)
-}
-
-// A subview needs a completion proof for references at nonzero
-// offsets. The ordinary counted loops above are checked directly.
-fn copy_window::write_program() → Program { window_program() }
-
-theorem copy_window::write_complete(now: Buffers(), base, len, src, size, from, end: u64, io: Io):
-    WriteComplete(copy_window::write_program(), 1, 2, [True, False], now, [base, len, src, size, from, end], io) {
-    window_complete(now, base, len, src, size, from, end, io)
 }
 
 // ---------------------------------------------------------------------------

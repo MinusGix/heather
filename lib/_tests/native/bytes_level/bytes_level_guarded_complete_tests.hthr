@@ -9,7 +9,8 @@ import option;
 import bytes_level_guarded_program;
 import bytes_level_guarded_counted;
 import bytes_level_count_newlines;
-import bytes_level_writer_loop;
+import bytes_level_from_function_ir::{translate_program};
+import native_tool_spans::{copy_span_program};
 import function_ir;
 import linux_world;
 import bitvec;
@@ -23,6 +24,10 @@ theorem read_newlines(now: Buffers(), base, len, count: u64, io: Io):
 {
     guarded_read(counted_policy(), counted_policy_sound(), newline_program(), 1, 1, now, [base, len, count], io, refl, refl)
 }
+
+// Exercise the real runtime source through translation instead of
+// mirroring the optimized worker and its temporary names by hand.
+fn copy_program() → Program { translate_program(copy_span_program()).unwrap_or(Program([])) }
 
 theorem copy_bytes(now: Buffers(), base, len, src, size, count, i: u64, io: Io):
     WriteComplete(copy_program(), 0, 2, [True, False], now, [base, len, src, size, count, i], io)

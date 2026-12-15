@@ -1566,7 +1566,7 @@ fn {prefix}_rooms_at() → List<Nat> {{ program_rooms_by(program_deepened({prefi
     Err(format!("no number of levels was found to fit {budget} bytes of stack"))
 }
 
-pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module: &str, program: &Shape, supplied: Option<&str>, explain: Explain, out: &mut dyn std::io::Write) -> Result<Compiled, String> {
+pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module: &str, program: &Shape, explain: Explain, out: &mut dyn std::io::Write) -> Result<Compiled, String> {
     let f = program.root;
     let mut imports = String::new();
     for name in IMPORTS { imports.push_str(&format!("import {name};\n")); }
@@ -1585,7 +1585,7 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     // A span outside the completion checker's language keeps the legacy
     // optimizer and placement. An accepted proposal must check in full.
     let mut spans = lent && sret.is_none() && (program.entries.is_empty() || program.marks.is_none());
-    let (definitions, rewriting, placed, mut fork, span_proof) = loop {
+    let (definitions, rewriting, placed, mut fork) = loop {
         let mut trace = Vec::new();
         let (body, rewriting, placed) = if program.optimize {
             let roots: Vec<usize> = std::iter::once(f).chain(program.entries.iter().map(|entry| entry.index)).collect();
@@ -1593,26 +1593,27 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
             (format!("{definitions}{}", made.definitions), made.statements, made.placements)
         } else { (definitions.clone(), String::new(), vec![None; m]) };
         let mut fork = planner(elab, answers, prefix, &probe, &stem, &body, m);
-        let proof = if !spans { None }
-        else if spans::select(&mut fork, &probe, prefix, &stem, program)? { Some(spans::Completion::Guarded) }
-        else if let Some(hooks) = supplied { Some(spans::Completion::Supplied(hooks)) }
-        else {
+        if spans && !spans::select(&mut fork, &probe, prefix, &stem, program)? {
             spans = false;
             continue;
-        };
+        }
         out.write_all(&trace).map_err(|e| e.to_string())?;
-        break (body, rewriting, placed, fork, proof);
+        break (body, rewriting, placed, fork);
     };
-    let shared = span_proof.is_some() || shared::select(&mut fork, &probe, prefix, program)?;
+    let backend = if spans { shared::Backend::Spans } else { shared::select(&mut fork, &probe, prefix, program)? };
+    let shared = backend != shared::Backend::Legacy;
+    let counted = backend == shared::Backend::Counted;
     if !shared && program.arity > 8 {
         return Err(format!("the selected FunctionIR lowering takes at most eight words, got {}", program.arity));
     }
-    let staged = span_proof.is_some();
+    let staged = spans;
     let mut rooms_extra = String::new();
     let definitions = if shared {
-        let extra = if span_proof.is_some() { spans::IMPORTS } else { "" };
+        let mut extra = String::new();
+        if spans || counted { extra.push_str(spans::GUARD_IMPORTS); }
+        if spans { extra.push_str(spans::IMPORTS); }
         imports.push_str(shared::IMPORTS);
-        imports.push_str(extra);
+        imports.push_str(&extra);
         rooms_extra = shared::translated(prefix, &stem);
         let translated = if staged {
             let rows = translation::rows(&mut fork, &probe, prefix, &stem, program, &imports, &rooms_extra)?;
@@ -1832,7 +1833,7 @@ fn {prefix}_lens() → List<Nat> {{ asm_lens({prefix}_code_{last}()) }}
     let mut text = definitions;
     if let Some(plan) = &stages { text.insert_str(0, emission::imports(plan)); }
     text.push_str(&rewriting);
-    if matches!(span_proof, Some(spans::Completion::Guarded)) {
+    if spans || counted {
         text.push_str(&spans::guards(prefix, program));
     }
     // The code is stated as the literal the lowering computes, a function at
@@ -1984,7 +1985,7 @@ theorem {prefix}_returns<M>(machine: Machine<M>{comma}{typed}):
         // them what a store needs (`Loan::writable`, `stored`, `apart`,
         // `keeps`, `keeps_code`). What it promises is the run's ending: the
         // function's word, and the function's span where `span` was.
-        if span_proof.is_some() {
+        if spans {
             text.push_str(&spans::initialized(prefix, &stem, m));
         }
         text.push_str(&format!("
@@ -2030,8 +2031,8 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
             ats = slices.iter().map(|s| format!("{s}.at")).collect::<Vec<_>>().join(", "),
             others = slices[1..].iter().map(|s| format!("{s}.bytes")).collect::<Vec<_>>().join(", "),
             passed = on_slices(&parameters, slices.len(), 1).join(", "),
-            room = room(f), returns = if let Some(hooks) = span_proof {
-            spans::write_returns(prefix, &stem, hooks, f, program.lent.as_ref().unwrap()[f], &parameters.join(", "), call)
+            room = room(f), returns = if spans {
+            spans::write_returns(prefix, &stem, f, program.lent.as_ref().unwrap()[f], &parameters.join(", "), call)
         } else if program.tables.is_some() {
             // The root's row of the tables is `{prefix}_marks`, by evaluation.
             format!("    λ origin last => Ending::returns_marked{through}<M>({programs}, {prefix}_placement(), {prefix}_rooms(), {prefix}_counts(), addresses, {prefix}_tables(), {prefix}_code(),
@@ -2050,9 +2051,9 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
         // `Stack::LentOver` is what the caller owes for the spans: each
         // span's address and length the words passed for it, the call
         // entered below `top`, and the file readable in memory.
-        let proof = if let Some(source) = span_proof {
+        let proof = if spans {
             text.push_str(&spans::initialized(prefix, &stem, m));
-            spans::read_returns(prefix, &stem, source, f, program.lent.as_ref().unwrap()[f], &parameters.join(", "), call)
+            spans::read_returns(prefix, &stem, f, program.lent.as_ref().unwrap()[f], &parameters.join(", "), call)
         } else {
             format!("    λ origin last => compiled_returns_lent{through}<M>({programs}, {prefix}_placement(), {prefix}_rooms(), {prefix}_lending(addresses, now), {prefix}_code(),
         {prefix}_lowers(), {prefix}_evaluable(), {quiet}, machine.fetch, machine.data, last, origin, machine.stack, top, loan, {f}, trivial,{keeps}
@@ -2128,7 +2129,7 @@ theorem {prefix}_returns<M>(machine: Machine<M>{comma}{typed}): {prefix}_code().
 }}
 ", room = room(f)));
     } else if shared {
-        text.push_str(&shared::returns(prefix, program, room(f)));
+        text.push_str(&shared::returns(prefix, program, room(f), counted));
     } else {
         text.push_str(&format!("
 // The code computes the source function (`Prog::Computes`,

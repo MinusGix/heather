@@ -226,6 +226,10 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
                 assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                 assert!(String::from_utf8_lossy(&result.stdout).contains("certified program bytes"), "{file} took the verified lowering");
                 let certificate = std::fs::read_to_string(dir.join(format!("{file}.certificate.hthr"))).unwrap();
+                if matches!(file, "loop_triangle" | "loop_multiply" | "loop_settle" | "loop_anywhere" | "loop_signed") {
+                    assert!(certificate.contains("guarded_word(") && certificate.contains("guard_fuel(")
+                        && certificate.contains("placed_word_computes<M>("), "{file} lost the checked loop path");
+                }
                 let computes = if certificate.contains("placed_word_computes<M>(") {
                     assert!(certificate.contains("_placed()") && certificate.contains("_completes("), "{file}");
                     assert!(!certificate.contains("compiled_computes<M>("), "{file}");

@@ -17,24 +17,32 @@ import bytes_level::{Program, Routine, Typed, ValueKind, program_signatures};
 import linux_world;
 ";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Backend { Legacy, Dag, Counted, Spans }
+
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
-pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<bool, String> {
+pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<Backend, String> {
     if program.lent.is_some() || program.sret.is_some() || program.optimize ||
-        program.leveled || program.flat || !program.entries.is_empty() {
-        return Ok(false);
+        program.leveled || !program.entries.is_empty() {
+        return Ok(Backend::Legacy);
     }
     let module = format!("{probe}_selection");
+    let fallback = if program.rest.is_some() { "[0]".to_string() } else {
+        format!("match guarded_word_candidate({p}_program(), {}, {}) {{ True => [2], False => [0] }}", program.root, program.arity)
+    };
     fork.define(&module, &format!("import {probe};
 import bytes_level_word_complete;
+import bytes_level_shared_candidate;
 import bool;
 import list;
 import nat;
-fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({p}_program()) {{ True => [1], False => [0] }} }}
+fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({p}_program()) {{ True => [1], False => {fallback} }} }}
 "));
     match fork.read(&format!("{module}::{p}_candidate"))?.as_slice() {
-        [1] => Ok(true),
-        [0] => Ok(false),
+        [1] => Ok(Backend::Dag),
+        [2] => Ok(Backend::Counted),
+        [0] => Ok(Backend::Legacy),
         _ => Err("malformed word-program selection".into()),
     }
 }
@@ -93,7 +101,7 @@ theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code())
 ")
 }
 
-pub(super) fn returns(p: &str, program: &Shape, room: u64) -> String {
+pub(super) fn returns(p: &str, program: &Shape, room: u64, counted: bool) -> String {
     let params = arguments(program.params);
     let args = params.join(", ");
     let typed = typed_enums(&params, &program.enums, &program.table);
@@ -101,16 +109,20 @@ pub(super) fn returns(p: &str, program: &Shape, room: u64) -> String {
     let comma = if params.is_empty() { "" } else { ", " };
     let f = program.root;
     let call = &program.answer;
-    // Calls strictly descend in function number. The kernel checks that
-    // this fuel actually suffices on symbolic arguments and every world.
-    let fuel = f + 1;
-    format!("
+    let rows = f + 1;
+    let (fuel, check, complete) = if counted {
+        (format!("guard_fuel({rows})"), String::new(),
+            format!("guarded_word(counted_policy(), counted_policy_sound(), {p}_translated(), {f}, {words}, io, {p}_guarded_{rows}(), refl)"))
+    } else {
+        (rows.to_string(), format!("
 // All paths use total word operations and call only earlier routines.
 theorem {p}_dag(): word_dag({p}_translated()) = True {{ refl }}
-
+"), format!("word_dag_complete({p}_translated(), {f}, {words}, io, {p}_dag(), refl)"))
+    };
+    format!("{check}
 // Termination, one returned word and an unchanged heap and I/O world.
 theorem {p}_completes({typed}{comma}io: Io): WordComplete({p}_translated(), {fuel}, {f}, {words}, io) {{
-    word_dag_complete({p}_translated(), {f}, {words}, io, {p}_dag(), refl)
+    {complete}
 }}
 
 // The assembled program returns the source result and preserves the

@@ -238,6 +238,8 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_guarded_contract", "lib/native/bytes_level/bytes_level_guarded_contract.hthr"),
     ("bytes_level_guarded_values", "lib/native/bytes_level/bytes_level_guarded_values.hthr"),
     ("bytes_level_guarded_calls", "lib/native/bytes_level/bytes_level_guarded_calls.hthr"),
+    ("bytes_level_guarded_windows", "lib/native/bytes_level/bytes_level_guarded_windows.hthr"),
+    ("bytes_level_guarded_lend", "lib/native/bytes_level/bytes_level_guarded_lend.hthr"),
     ("bytes_level_guarded_body", "lib/native/bytes_level/bytes_level_guarded_body.hthr"),
     ("bytes_level_guarded_routine", "lib/native/bytes_level/bytes_level_guarded_routine.hthr"),
     ("bytes_level_guarded_program", "lib/native/bytes_level/bytes_level_guarded_program.hthr"),

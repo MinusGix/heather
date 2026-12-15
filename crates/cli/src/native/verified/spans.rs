@@ -5,17 +5,13 @@
 
 use super::{Reading, Shape};
 
-#[derive(Clone, Copy)]
-pub(super) enum Completion<'a> {
-    Guarded,
-    Supplied(&'a str),
-}
-
 pub(super) const IMPORTS: &str = "import bytes_level_from_function_ir_read;
 import bytes_level_from_function_ir_write;
 import function_ir_initialized;
 import function_ir_determinate_program;
-import bytes_memory::{Blocks};
+";
+
+pub(super) const GUARD_IMPORTS: &str = "import bytes_memory::{Blocks};
 import bytes_level_guarded_program;
 import bytes_level_guarded_counted;
 import bytes_level_guarded_complete;
@@ -94,31 +90,25 @@ pub(super) fn read_agreement(p: &str, stem: &str, f: usize, now: &str, args: &st
         {now}, [{args}], trivial, {answer}, {source})")
 }
 
-pub(super) fn read_returns(p: &str, stem: &str, how: Completion<'_>, f: usize, n: u64, args: &str, answer: &str) -> String {
+pub(super) fn read_returns(p: &str, stem: &str, f: usize, n: u64, args: &str, answer: &str) -> String {
     let agrees = read_agreement(p, stem, f, "now", args, answer, format!("{p}_agrees(now, {args})"));
-    let complete = match how {
-        Completion::Guarded => format!("guarded_read(counted_policy(), counted_policy_sound(),
-            {p}_translated(), {f}, {n}, now, [{args}], io, {p}_guarded_{rows}(), refl)", rows = f + 1),
-        Completion::Supplied(hooks) => format!("{hooks}complete(now, {args}, io)"),
-    };
+    let complete = format!("guarded_read(counted_policy(), counted_policy_sound(),
+            {p}_translated(), {f}, {n}, now, [{args}], io, {p}_guarded_{rows}(), refl)", rows = f + 1);
     format!("    let agrees = {agrees};
     placed_read_counts<M>({stem}_program(), {p}_translated(), {p}_translation(), {p}_fits(), {stem}_quiet(),
         {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, top, addresses, now,
         {p}_counts(), {p}_counts_ok(), loan, {f}, {n}, refl, trivial, trivial, [{args}], {answer}, agrees, λ io => {complete})")
 }
 
-pub(super) fn write_returns(p: &str, stem: &str, how: Completion<'_>, f: usize, n: u64, args: &str, answer: &str) -> String {
+pub(super) fn write_returns(p: &str, stem: &str, f: usize, n: u64, args: &str, answer: &str) -> String {
     let result = format!("{p}_runs(span, rest, {args})");
     let agrees = if p == stem { result } else {
         format!("rewritten_file({p}_program(), {stem}_program(), {f}, {p}_cut_keeps({f}, refl),
         {p}_initialized(), {p}_evaluable(), {p}_defined_everywhere(), Cons(span, rest), [{args}], trivial,
         Ending(word := {answer}.value, buffers := Cons({answer}.after, rest)), {result})")
     };
-    let complete = match how {
-        Completion::Guarded => format!("guarded_write(counted_policy(), counted_policy_sound(),
-            {p}_translated(), {f}, {n}, {p}_marks(), Cons(span, rest), [{args}], io, {p}_guarded_{rows}(), refl)", rows = f + 1),
-        Completion::Supplied(hooks) => format!("{hooks}complete(Cons(span, rest), {args}, io)"),
-    };
+    let complete = format!("guarded_write(counted_policy(), counted_policy_sound(),
+            {p}_translated(), {f}, {n}, {p}_marks(), Cons(span, rest), [{args}], io, {p}_guarded_{rows}(), refl)", rows = f + 1);
     format!("    let agrees = {agrees};
     placed_write_counts<M>({stem}_program(), {p}_translated(), {p}_translation(), {p}_fits(),
         {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, top, addresses, Cons(span, rest), {p}_marks(),

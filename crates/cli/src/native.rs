@@ -1595,15 +1595,7 @@ fn compile_in(
     // of the lowering or its planner, never a reason to certify it another
     // way.
     let mut explain_buf = Vec::new();
-    // A span export can provide completion for its optimized translation.
-    // Method paths use a suffix since Heather allows only one qualifier
-    // within a module. The kernel checks every hook at the actual program.
-    let operation = if shape.marks.is_some() { "write" } else { "read" };
-    let sep = if function.contains("::") { "_" } else { "::" };
-    let variant = if shape.optimize { "" } else { "plain_" };
-    let hooks = format!("{source_name}{sep}{operation}_{variant}");
-    let span_proof = (shape.lent.is_some() && elab.qualified_global(&format!("{hooks}complete")).is_some()).then_some(hooks.as_str());
-    let compiled = verified::compile(&elab, &answers, &prefix, &certificate_module, &shape, span_proof, explain, &mut explain_buf);
+    let compiled = verified::compile(&elab, &answers, &prefix, &certificate_module, &shape, explain, &mut explain_buf);
     if !explain_buf.is_empty() {
         let _ = out.write_all(&explain_buf);
     }
