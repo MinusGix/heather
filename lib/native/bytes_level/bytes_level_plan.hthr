@@ -620,8 +620,12 @@ fn plan_candidates(cx: PlanCx, id: Nat) → List<Gpr> {
     let free = caller.filter(λ (r: Gpr) => reserved.spare(r)) ++ caller.filter(λ (r: Gpr) => !reserved.spare(r));
     let all0 = match crosses && cx.sure { True => kept_pool(cx.saves) ++ free, False => free ++ kept_pool(cx.saves) };
     let all1 = match reads_has(cx.sys, id) { True => sys_last(all0), False => all0 };
-    // R12 and R13 last: a store's base cannot be either (`store_base_plain`).
-    let all = all1.filter(λ (r: Gpr) => store_base_plain(r)) ++ all1.filter(λ (r: Gpr) => !store_base_plain(r));
+    // Only store addresses need a plain base. For other values keep the
+    // save order, since selecting R14 also saves R12 and R13.
+    let all = match reads_has(cx.store_bases, id) {
+        False => all1,
+        True => all1.filter(λ (r: Gpr) => store_base_plain(r)) ++ all1.filter(λ (r: Gpr) => !store_base_plain(r)),
+    };
     let wanted: List<Gpr> = match hint_of(cx.hints, id) {
         None => all,
         Some(w) => match crosses && w.same(Rax) { True => all, False => Cons(w, all.filter(λ (r: Gpr) => !r.same(w))) },
