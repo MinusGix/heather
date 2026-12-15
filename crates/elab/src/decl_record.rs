@@ -205,6 +205,125 @@ impl DeclRecord {
     }
 }
 
+/// The two module-wide pieces surrounding an item's name resolutions.
+/// External candidates still consult the current name tables on every lookup.
+pub(crate) struct ModuleFingerprint {
+    scope: Vec<u8>,
+    registries: Vec<u8>,
+    has_tactic_imports: bool,
+}
+
+fn put_str(buf: &mut Vec<u8>, s: &str) {
+    buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+    buf.extend_from_slice(s.as_bytes());
+}
+
+fn fingerprint_scope(scope: Option<&Scope>) -> Vec<u8> {
+    let mut out = Vec::new();
+    if let Some(scope) = scope {
+        let sb = crate::module_image::encode_interface_scope(scope);
+        out.extend_from_slice(&(sb.len() as u32).to_le_bytes());
+        out.extend_from_slice(&sb);
+        // Qualified-only paths are local to this module and deliberately
+        // absent from its public interface.
+        out.extend_from_slice(&(scope.paths.len() as u32).to_le_bytes());
+        for path in &scope.paths {
+            put_str(&mut out, path);
+        }
+    } else {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    out
+}
+
+fn put_resolution(out: &mut Vec<u8>, outcome: crate::demand_index::LookupOutcome) {
+    use crate::demand_index::LookupOutcome;
+    match outcome {
+        LookupOutcome::Found(e) => {
+            out.push(1);
+            put_str(out, &e.origin.origin_module);
+            out.push(e.origin.kind as u8);
+        }
+        LookupOutcome::Ambiguous(es) => {
+            out.push(2);
+            out.extend_from_slice(&(es.len() as u32).to_le_bytes());
+            for e in es {
+                put_str(out, &e.origin.origin_module);
+                out.push(e.origin.kind as u8);
+            }
+        }
+        LookupOutcome::NeedsPrefixed(ids) => {
+            out.push(3);
+            out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+        }
+        LookupOutcome::NeedsGenerators(mods) => {
+            out.push(4);
+            out.extend_from_slice(&(mods.len() as u32).to_le_bytes());
+        }
+        LookupOutcome::NotFound => out.push(0),
+    }
+}
+
+fn fingerprint_registries(index: &crate::demand_index::DemandIndex, in_mod: usize) -> Vec<u8> {
+    use crate::demand_index::HeadKey;
+    let m = &index.modules[in_mod];
+    let mut out = Vec::new();
+    // Scoped dictionaries override ambient instances, last one wins.
+    // Their order can change without changing any registry head or
+    // the bindings of the previously selected dictionary.
+    out.extend_from_slice(&(m.use_instances.len() as u32).to_le_bytes());
+    for id in &m.use_instances {
+        put_str(&mut out, &index.registries.use_instance_targets[id]);
+    }
+    // Ambient registry head counts in the ordinary and tactic closures.
+    let in_closure = |midx: usize| {
+        m.ordinary_closure.contains(&midx) || m.tactic_closure.contains(&midx)
+    };
+    let put_head = |buf: &mut Vec<u8>, hk: &HeadKey| match hk {
+        HeadKey::Named(s) => {
+            buf.push(1);
+            put_str(buf, s);
+        }
+        HeadKey::Wildcard => buf.push(0),
+    };
+    out.push(0xF1);
+    for ((fk, sym, hk), ids) in &index.registries.designations {
+        let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+        if cnt > 0 {
+            out.push(*fk);
+            put_str(&mut out, sym);
+            put_head(&mut out, hk);
+            out.extend_from_slice(&cnt.to_le_bytes());
+        }
+    }
+    out.push(0xF2);
+    for ((cls, hk), ids) in &index.registries.instances {
+        let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+        if cnt > 0 {
+            put_str(&mut out, cls);
+            put_head(&mut out, hk);
+            out.extend_from_slice(&cnt.to_le_bytes());
+        }
+    }
+    out.push(0xF3);
+    for (hk, ids) in &index.registries.evidence {
+        let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+        if cnt > 0 {
+            put_head(&mut out, hk);
+            out.extend_from_slice(&cnt.to_le_bytes());
+        }
+    }
+    out.push(0xF4);
+    for (hk, ids) in &index.registries.registered {
+        let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+        if cnt > 0 {
+            put_head(&mut out, hk);
+            out.extend_from_slice(&cnt.to_le_bytes());
+        }
+    }
+    out
+}
+
 impl Elaborator {
     /// Collect proposition-only theorem proofs committed at Ψ positions
     /// `>= base_psi` when `keep_proofs_for_export` is active, paired with a
@@ -258,148 +377,71 @@ impl Elaborator {
     /// resolves in the active `DemandIndex`, and the ambient registry heads in
     /// `module`'s closure (independent of line numbers or item indices).
     pub fn item_static_fingerprint(&self, module: &str, source_slice: &str) -> Vec<u8> {
-        use crate::demand_index::{HeadKey, LookupOutcome};
-        let mut out = Vec::new();
-        let put_str = |buf: &mut Vec<u8>, s: &str| {
-            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
-            buf.extend_from_slice(s.as_bytes());
-        };
         let scope = self.names.module_scope(module);
-        if let Some(scope) = scope {
-            let sb = crate::module_image::encode_interface_scope(scope);
-            out.extend_from_slice(&(sb.len() as u32).to_le_bytes());
-            out.extend_from_slice(&sb);
-            // Qualified-only paths are local to this module and deliberately
-            // absent from its public interface.
-            out.extend_from_slice(&(scope.paths.len() as u32).to_le_bytes());
-            for path in &scope.paths {
-                put_str(&mut out, path);
-            }
-        } else {
-            out.extend_from_slice(&0u32.to_le_bytes());
-        }
-        if let Some(demand) = &self.pass.demand
-            && let Some(&in_mod) = demand.index.by_name.get(module)
-        {
-            let idents = module_relocate::source_identifiers(source_slice);
-            let m = &demand.index.modules[in_mod];
-            // An imported facade inside this SCC can pass on aliases from
-            // outside it, even when this module has no external qualifiers.
-            let external = scope.filter(|s| !s.imports.is_empty()
-                || !s.paths.is_empty() || !s.tactics.is_empty());
-            // A bare lookup can still resolve to the same local or imported
-            // name after a facade stops exporting it. Record the route for
-            // qualified references too, using the converged export tables
-            // so this is independent of which items have committed so far.
-            if source_slice.contains("::") && let Some(s) = scope {
-                for via in s.imports.iter().map(|imp| &imp.module)
-                    .chain(&s.paths)
-                    .chain(&s.tactics)
-                {
-                    let Some(&idx) = demand.index.by_name.get(via) else { continue };
-                    let exported = &demand.index.modules[idx].exported;
-                    for ident in &idents {
-                        if let Some(entry) = exported.get(ident) {
-                            put_str(&mut out, via);
-                            put_str(&mut out, ident);
-                            put_str(&mut out, &entry.origin.origin_module);
-                            out.extend_from_slice(&[entry.origin.kind as u8, entry.vis as u8]);
-                        }
-                    }
-                }
-                put_str(&mut out, "");
-            }
-            for ident in &idents {
-                put_str(&mut out, ident);
-                let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))
-                    .unwrap_or_default();
-                out.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
-                for (via, origin, kind, vis) in candidates {
-                    put_str(&mut out, via);
-                    put_str(&mut out, origin);
-                    out.extend_from_slice(&[kind, vis]);
-                }
-                for tac in [false, true] {
-                    match demand.index.resolve_bare_in_mode(in_mod, ident, tac) {
-                        LookupOutcome::Found(e) => {
-                            out.push(1);
-                            put_str(&mut out, &e.origin.origin_module);
-                            out.push(e.origin.kind as u8);
-                        }
-                        LookupOutcome::Ambiguous(es) => {
-                            out.push(2);
-                            out.extend_from_slice(&(es.len() as u32).to_le_bytes());
-                            for e in es {
-                                put_str(&mut out, &e.origin.origin_module);
-                                out.push(e.origin.kind as u8);
-                            }
-                        }
-                        LookupOutcome::NeedsPrefixed(ids) => {
-                            out.push(3);
-                            out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
-                        }
-                        LookupOutcome::NeedsGenerators(mods) => {
-                            out.push(4);
-                            out.extend_from_slice(&(mods.len() as u32).to_le_bytes());
-                        }
-                        LookupOutcome::NotFound => out.push(0),
+        let Some((demand, in_mod)) = self.pass.demand.as_ref()
+            .and_then(|d| Some((d, *d.index.by_name.get(module)?)))
+        else {
+            return fingerprint_scope(scope);
+        };
+        let mut cache = demand.fingerprints.borrow_mut();
+        let fixed = cache.entry(in_mod).or_insert_with(|| ModuleFingerprint {
+            scope: fingerprint_scope(scope),
+            registries: fingerprint_registries(&demand.index, in_mod),
+            has_tactic_imports: demand.index.modules[in_mod].imports.iter().any(|imp| imp.tactic),
+        });
+        // Preserve the exact wire order while borrowing the spelling of each
+        // identifier. Sorting and deduplicating matches source_identifiers.
+        let mut idents: Vec<_> = module_relocate::identifier_runs(source_slice).collect();
+        idents.sort_unstable();
+        idents.dedup();
+        let mut out = Vec::with_capacity(fixed.scope.len() + fixed.registries.len() + 16 * idents.len());
+        out.extend_from_slice(&fixed.scope);
+        // An imported facade inside this SCC can pass on aliases from
+        // outside it, even when this module has no external qualifiers.
+        let external = scope.filter(|s| !s.imports.is_empty()
+            || !s.paths.is_empty() || !s.tactics.is_empty());
+        // A bare lookup can still resolve to the same local or imported
+        // name after a facade stops exporting it. Record the route for
+        // qualified references too, using the converged export tables
+        // so this is independent of which items have committed so far.
+        if source_slice.contains("::") && let Some(s) = scope {
+            for via in s.imports.iter().map(|imp| &imp.module)
+                .chain(&s.paths)
+                .chain(&s.tactics)
+            {
+                let Some(&idx) = demand.index.by_name.get(via) else { continue };
+                let exported = &demand.index.modules[idx].exported;
+                for &ident in &idents {
+                    if let Some(entry) = exported.get(ident) {
+                        put_str(&mut out, via);
+                        put_str(&mut out, ident);
+                        put_str(&mut out, &entry.origin.origin_module);
+                        out.extend_from_slice(&[entry.origin.kind as u8, entry.vis as u8]);
                     }
                 }
             }
-            // Scoped dictionaries override ambient instances, last one wins.
-            // Their order can change without changing any registry head or
-            // the bindings of the previously selected dictionary.
-            out.extend_from_slice(&(m.use_instances.len() as u32).to_le_bytes());
-            for id in &m.use_instances {
-                put_str(&mut out, &demand.index.registries.use_instance_targets[id]);
+            put_str(&mut out, "");
+        }
+        for &ident in &idents {
+            put_str(&mut out, ident);
+            let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))
+                .unwrap_or_default();
+            out.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
+            for (via, origin, kind, vis) in candidates {
+                put_str(&mut out, via);
+                put_str(&mut out, origin);
+                out.extend_from_slice(&[kind, vis]);
             }
-            // Ambient registry head counts in the ordinary and tactic closures.
-            let in_closure = |midx: usize| {
-                m.ordinary_closure.contains(&midx) || m.tactic_closure.contains(&midx)
-            };
-            let put_head = |buf: &mut Vec<u8>, hk: &HeadKey| match hk {
-                HeadKey::Named(s) => {
-                    buf.push(1);
-                    put_str(buf, s);
-                }
-                HeadKey::Wildcard => buf.push(0),
-            };
-            out.push(0xF1);
-            for ((fk, sym, hk), ids) in &demand.index.registries.designations {
-                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
-                if cnt > 0 {
-                    out.push(*fk);
-                    put_str(&mut out, sym);
-                    put_head(&mut out, hk);
-                    out.extend_from_slice(&cnt.to_le_bytes());
-                }
-            }
-            out.push(0xF2);
-            for ((cls, hk), ids) in &demand.index.registries.instances {
-                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
-                if cnt > 0 {
-                    put_str(&mut out, cls);
-                    put_head(&mut out, hk);
-                    out.extend_from_slice(&cnt.to_le_bytes());
-                }
-            }
-            out.push(0xF3);
-            for (hk, ids) in &demand.index.registries.evidence {
-                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
-                if cnt > 0 {
-                    put_head(&mut out, hk);
-                    out.extend_from_slice(&cnt.to_le_bytes());
-                }
-            }
-            out.push(0xF4);
-            for (hk, ids) in &demand.index.registries.registered {
-                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
-                if cnt > 0 {
-                    put_head(&mut out, hk);
-                    out.extend_from_slice(&cnt.to_le_bytes());
-                }
+            let start = out.len();
+            put_resolution(&mut out, demand.index.resolve_bare_in_mode(in_mod, ident, false));
+            if fixed.has_tactic_imports {
+                put_resolution(&mut out, demand.index.resolve_bare_in_mode(in_mod, ident, true));
+            } else {
+                // The mode only changes which in-graph imports participate.
+                out.extend_from_within(start..);
             }
         }
+        out.extend_from_slice(&fixed.registries);
         out
     }
 
@@ -691,3 +733,43 @@ const _: fn() = || {
     assert_send::<DeclRecord>();
     assert_send::<CyclicElabOutcome>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demand::DemandContext;
+    use crate::demand_index::DemandIndex;
+    use heather_syntax::parse_file;
+
+    #[test]
+    fn cached_fingerprints_match_both_lookup_modes_across_module_switches() {
+        let helper = parse_file("fn helper() -> Nat { 1 }").unwrap();
+        let ordinary = parse_file("import support;").unwrap();
+        let tactic = parse_file("import support for tactics;").unwrap();
+        let index = DemandIndex::build(
+            &[("support", &helper), ("ordinary", &ordinary), ("tactic_only", &tactic)], &[],
+        ).unwrap();
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let demand = DemandContext::for_modules(index, &[1, 1, 1]);
+        elab.pass.demand = Some(Rc::clone(&demand));
+        let src = "helper α' helper\0β_1 α' 23";
+        let mut results = Vec::new();
+        for i in [1, 2, 1] {
+            let module = &demand.index.modules[i].name;
+            let mut expected = fingerprint_scope(None);
+            for ident in module_relocate::source_identifiers(src) {
+                put_str(&mut expected, &ident);
+                expected.extend_from_slice(&0u32.to_le_bytes()); // no external candidates
+                for mode in [false, true] {
+                    put_resolution(&mut expected, demand.index.resolve_bare_in_mode(i, &ident, mode));
+                }
+            }
+            expected.extend_from_slice(&fingerprint_registries(&demand.index, i));
+            let actual = elab.item_static_fingerprint(module, src);
+            assert_eq!(actual, expected);
+            results.push(actual);
+        }
+        assert_ne!(results[0], results[1]);
+        assert_eq!(results[0], results[2]);
+    }
+}
