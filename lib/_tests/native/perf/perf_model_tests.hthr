@@ -4,6 +4,7 @@
 //     certificate, and Eytzinger branchy-vs-branchless cost crossover
 //   - `eytzinger_cache_proofs`: Eytzinger cache-line compression & binary-search beat
 //   - `sparse_cache_proofs`: SparseSet (0/1/2/3 lines) & BitTree 9-line working set
+//   - `ds_cache_proofs`: StaticBTree, FenwickTree, RobinHoodMap, SwissTable bounds
 
 import logic;
 import bool;
@@ -11,11 +12,11 @@ import nat;
 import list;
 import bitvec;
 import x86_64;
-import x86_64_asm;
 import perf_trace;
 import x86_64_cost;
 import eytzinger_cache_proofs;
 import sparse_cache_proofs;
+import ds_cache_proofs;
 import bytes_memory;
 import bytes_level;
 import bytes_level_trace;
@@ -180,4 +181,95 @@ theorem test_zen3_speculative_mlp_crossover():
         branchless_step_x100(zen3_calibrated_hierarchy().load_l3_lat, 4)))
 {
     And(zen3_l1_branchless_wins(), And(zen3_l2_branchless_wins(), zen3_l3_speculative_flips()))
+}
+
+// ===========================================================================
+// Layer 1-2 DS cache-line proof checks (`ds_cache_proofs.hthr`, zero axioms!)
+
+// 1. StaticBTree (9-ary / 8-key 64B-aligned nodes):
+//    Concrete 1-line node + symbolic 1-line node & d-level traversal bounds.
+theorem test_static_btree_concrete_node_and_traversal():
+    distinct_count(trace_lines64(stree_node_trace(0, 0))) = 1 ∧
+    (distinct_count(trace_lines64(stree_node_trace(128, 3))) = 1 ∧
+     distinct_count(trace_lines64(stree_traversal_trace(128, 0, [2, 5, 1, 7]))) <= 4)
+{
+    And(refl, And(stree_node_exact_one_cache_line(128, 3, refl),
+        stree_traversal_distinct_lines_le(128, refl, [2, 5, 1, 7], 0)))
+}
+
+theorem test_static_btree_symbolic_bounds(k, node: Nat, branches: List<Nat>, ways: Nat, fits: branches.len() <= ways):
+    distinct_count(trace_lines64(stree_node_trace(k * 64, node))) = 1 ∧
+    (distinct_count(trace_lines64(stree_traversal_trace(k * 64, 0, branches))) <= branches.len() ∧
+     lru_fa_misses(ways, trace_lines64(stree_traversal_trace(k * 64, 0, branches))) <= branches.len())
+{
+    And(stree_node_exact_one_cache_line(k * 64, node, k.mul_mod_self(64)),
+        And(stree_traversal_distinct_lines_le(k * 64, k.mul_mod_self(64), branches, 0),
+            stree_traversal_lru_misses_le(k * 64, k.mul_mod_self(64), branches, ways, fits)))
+}
+
+// 2. FenwickTree (`prefix_sum` popcount/log2 + `add` log2 cache-line bounds):
+//    Concrete `prefix_sum(13)` (`13 = 0b1101`, popcount = 3 -> `[13, 12, 8]`)
+//    and `add(3, 16)` (`[3, 4, 8, 16]`, len = 4 <= log2(16)+1 = 5), plus symbolic exports.
+theorem test_fenwick_concrete_traces():
+    fenwick_prefix_indices(BitVec::ofNat(13, n := 8)).len() = 3 ∧
+    fenwick_add_indices(3, 16).len() = 4
+{
+    And(refl, refl)
+}
+
+theorem test_fenwick_prefix_sum_symbolic(w, k: Nat, i: BitVec(w), nz: i ≠ BitVec::zero(),
+    ways: Nat, fits: nat_log2(i.toNat()) + 1 <= ways):
+    distinct_count(trace_lines64(array_read_trace(k * 64, fenwick_prefix_indices(i)))) <= i.count_ones() ∧
+    (distinct_count(trace_lines64(array_read_trace(k * 64, fenwick_prefix_indices(i)))) <= nat_log2(i.toNat()) + 1 ∧
+     lru_fa_misses(ways, trace_lines64(array_read_trace(k * 64, fenwick_prefix_indices(i)))) <= nat_log2(i.toNat()) + 1)
+{
+    let log_b = fenwick_prefix_sum_log2_bounds(w, k * 64, k.mul_mod_self(64), i, nz, ways, fits);
+    And(fenwick_prefix_sum_cache_bounds(w, k * 64, k.mul_mod_self(64), i).right, log_b.right)
+}
+
+theorem test_fenwick_add_symbolic(k, i, n, ways: Nat, pos: 0 < i, fits: nat_log2(n) + 1 <= ways):
+    fenwick_add_indices(i, n).len() <= nat_log2(n) + 1 ∧
+    (distinct_count(trace_lines64(array_rw_trace(k * 64, fenwick_add_indices(i, n)))) <= nat_log2(n) + 1 ∧
+     lru_fa_misses(ways, trace_lines64(array_rw_trace(k * 64, fenwick_add_indices(i, n)))) <= nat_log2(n) + 1)
+{
+    fenwick_add_cache_bounds(k * 64, k.mul_mod_self(64), i, n, pos, ways, fits)
+}
+
+// 3. RobinHoodMap (unaligned & 64B-aligned contiguous linear probe span bounds):
+//    Concrete 4-slot 16B probe starting at byte 48 (unaligned: 2 lines <= 1+1) vs byte 64 (aligned: 1 line <= 1).
+theorem test_robin_hood_concrete_spans():
+    distinct_count(trace_lines64(linear_probe_trace(48, 16, 4))) = 2 ∧
+    distinct_count(trace_lines64(linear_probe_trace(64, 16, 4))) = 1
+{
+    And(refl, refl)
+}
+
+theorem test_robin_hood_symbolic_bounds(addr, k_al, elem_bytes, k, ways: Nat,
+    fits: (k * elem_bytes + 63).div(64) + 1 <= ways):
+    distinct_count(trace_lines64(linear_probe_trace(addr, elem_bytes, k))) <= (k * elem_bytes + 63).div(64) + 1 ∧
+    (distinct_count(trace_lines64(linear_probe_trace(k_al * 64, elem_bytes, k))) <= (k * elem_bytes + 63).div(64) ∧
+     lru_fa_misses(ways, trace_lines64(linear_probe_trace(addr, elem_bytes, k))) <= (k * elem_bytes + 63).div(64) + 1)
+{
+    And(robin_hood_probe_span_unaligned_le(addr, elem_bytes, k),
+        And(robin_hood_probe_span_aligned_le(k_al * 64, elem_bytes, k, k_al.mul_mod_self(64)),
+            robin_hood_probe_span_lru_unaligned_le(addr, elem_bytes, k, ways, fits)))
+}
+
+// 4. SwissTable (first-group hit: 8B or 16B aligned control group + 1 KV slot <= 2 lines):
+theorem test_swiss_table_concrete_first_group():
+    distinct_count(trace_lines64(swiss_first_group_hit_trace8(0, 64))) = 2 ∧
+    distinct_count(trace_lines64(swiss_first_group_hit_trace16(0, 64))) = 2
+{
+    And(refl, refl)
+}
+
+theorem test_swiss_table_symbolic_bounds(c8, c16, kv, ways: Nat, fits: 2 <= ways):
+    distinct_count(trace_lines64(swiss_first_group_hit_trace8(c8 * 8, kv * 16))) <= 2 ∧
+    (lru_fa_misses(ways, trace_lines64(swiss_first_group_hit_trace8(c8 * 8, kv * 16))) <= 2 ∧
+     (distinct_count(trace_lines64(swiss_first_group_hit_trace16(c16 * 16, kv * 16))) <= 2 ∧
+      lru_fa_misses(ways, trace_lines64(swiss_first_group_hit_trace16(c16 * 16, kv * 16))) <= 2))
+{
+    let b8 = swiss_first_group_hit_8b_bounds(c8 * 8, kv * 16, c8.mul_mod_self(8), kv.mul_mod_self(16), ways, fits);
+    let b16 = swiss_first_group_hit_16b_bounds(c16 * 16, kv * 16, c16.mul_mod_self(16), kv.mul_mod_self(16), ways, fits);
+    And(b8.left, And(b8.right, And(b16.left, b16.right)))
 }

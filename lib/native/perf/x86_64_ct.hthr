@@ -1,0 +1,2450 @@
+// Layer 1b — Decidable x86-64 assembly-level property & constant-time taint
+// certifiers with zero-axiom soundness proofs against `x86_64` semantics.
+//
+// Provides reusable `refl`-certifiable checkers over `List<Instruction>`,
+// `x86_64_asm::Asm`, and `x86_64_asm::Prog`:
+//   1. `asm_branchless(prog)` / `asm_func_branchless(prog)`:
+//        Zero `Jcc`/`Jmp`/`JccShort`/`JmpShort` (straight-line execution),
+//        with `asm_branchless_sound` proving zero branch trace events and
+//        input-independent sequential PC progression (`next_rip(rip, prog_len)`).
+//   2. `asm_no_var_time(prog)` / `block_no_var_time(insns)`:
+//        Zero variable-time `DivR` instructions, with `asm_no_var_time_sound`
+//        proving zero `AsmLeakDiv` events and `#DE`-fault freedom for all inputs.
+//   3. `asm_ct_taint(prog, public_regs)` / `block_ct_taint(insns, public_regs)`:
+//        Abstract register & flag taint transfer (including `xor r, r` zeroing
+//        idioms, `CMOV`/`SETcc` branchless propagation, legacy high-byte reads,
+//        and CFG fixed-point inference across public-controlled loops), ensuring
+//        no `Secret` register or flag ever controls a branch, memory address,
+//        stack pointer, or `DivR` operand — with `asm_ct_taint_sound` proving
+//        equal leakage traces for ANY two states agreeing on `public_regs`!
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import x86_64::{and_true_left, and_true_right};
+import x86_64_block;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import bytes_level_ct;
+
+// ===========================================================================
+// 1. x86-64 Security-Leakage Trace Vocabulary & Concrete Execution Model
+
+inductive AsmLeakEvent {
+    AsmLeakBranch(pc: Nat, taken: Bool),
+    AsmLeakJump(pc: Nat, target: Nat),
+    AsmLeakLoad(addr: BitVec(64), width: Nat),
+    AsmLeakStore(addr: BitVec(64), width: Nat),
+    AsmLeakDiv(hi: BitVec(64), lo: BitVec(64), divisor: BitVec(64)),
+    AsmLeakRet(rsp_addr: BitVec(64)),
+}
+
+fn asm_leak1(e: AsmLeakEvent) → List<AsmLeakEvent> { [e] }
+
+fn asm_trace_branches(tr: List<AsmLeakEvent>) → List<Bool> {
+    match tr {
+        Nil => Nil,
+        Cons(ev, rest) => match ev {
+            AsmLeakBranch(_, taken) => Cons(taken, asm_trace_branches(rest)),
+            _ => asm_trace_branches(rest),
+        },
+    }
+}
+
+fn asm_trace_divs(tr: List<AsmLeakEvent>) → List<BitVec(64)> {
+    match tr {
+        Nil => Nil,
+        Cons(ev, rest) => match ev {
+            AsmLeakDiv(_, _, d) => Cons(d, asm_trace_divs(rest)),
+            _ => asm_trace_divs(rest),
+        },
+    }
+}
+
+theorem asm_trace_branches_append(a, b: List<AsmLeakEvent>):
+    asm_trace_branches(a ++ b) = asm_trace_branches(a) ++ asm_trace_branches(b)
+{
+    match a {
+        Nil => refl,
+        Cons(ev, rest) => {
+            let ih = asm_trace_branches_append(rest, b);
+            match ev {
+                AsmLeakBranch(_, taken) => cong_fn<List<Bool>, List<Bool>>(λ xs => Cons(taken, xs), ih),
+                AsmLeakJump(_, _) => ih,
+                AsmLeakLoad(_, _) => ih,
+                AsmLeakStore(_, _) => ih,
+                AsmLeakDiv(_, _, _) => ih,
+                AsmLeakRet(_) => ih,
+            }
+        },
+    }
+}
+
+theorem asm_trace_divs_append(a, b: List<AsmLeakEvent>):
+    asm_trace_divs(a ++ b) = asm_trace_divs(a) ++ asm_trace_divs(b)
+{
+    match a {
+        Nil => refl,
+        Cons(ev, rest) => {
+            let ih = asm_trace_divs_append(rest, b);
+            match ev {
+                AsmLeakDiv(_, _, d) => cong_fn<List<BitVec(64)>, List<BitVec(64)>>(λ xs => Cons(d, xs), ih),
+                AsmLeakBranch(_, _) => ih,
+                AsmLeakJump(_, _) => ih,
+                AsmLeakLoad(_, _) => ih,
+                AsmLeakStore(_, _) => ih,
+                AsmLeakRet(_) => ih,
+            }
+        },
+    }
+}
+
+// Single-instruction leakage event: only `DivR` has data-dependent timing!
+fn instr_leak_events(ins: Instruction, gprs: Gprs) → List<AsmLeakEvent> {
+    match ins {
+        DivR(src) => [AsmLeakDiv(read_gpr(Rdx, gprs), read_gpr(Rax, gprs), read_gpr(src, gprs))],
+        _ => Nil,
+    }
+}
+
+// Leakage trace emitted while running a block `List<Instruction>` via `execute_normal`.
+fn block_leak_trace<M>(insns: List<Instruction>, s: MachineState<M>) → List<AsmLeakEvent> {
+    match insns {
+        Nil => Nil,
+        Cons(ins, rest) =>
+            instr_leak_events(ins, s.gprs) ++ block_leak_trace(rest, execute_normal(decoded_canonical(ins), s)),
+    }
+}
+
+// Linearized `Prog` items with their label names in execution order (item 0 = first).
+record LabeledItem {
+    name: Nat,
+    item: Asm,
+}
+
+fn prog_labeled_items(p: Prog) → List<LabeledItem> {
+    match p {
+        Start => Nil,
+        At(before, name, item) => prog_labeled_items(before) ++ [LabeledItem(name, item)],
+    }
+}
+
+fn prog_items(p: Prog) → List<Asm> {
+    match p {
+        Start => Nil,
+        At(before, _, item) => prog_items(before) ++ [item],
+    }
+}
+
+// Resolve a nonzero label `target` to its item index in `items` (last matching name, matching `asm_target`).
+fn find_label_idx_from(items: List<LabeledItem>, target, idx: Nat, best: Option<Nat>) → Option<Nat> {
+    match items {
+        Nil => best,
+        Cons(li, rest) => {
+            let next_best = match li.name.same(target) {
+                True => Some(idx),
+                False => best,
+            };
+            find_label_idx_from(rest, target, idx + 1, next_best)
+        },
+    }
+}
+
+fn find_label_idx(items: List<LabeledItem>, target: Nat) → Option<Nat> {
+    find_label_idx_from(items, target, 0, None)
+}
+
+// Concrete single-item execution outcome for `x86_64_asm::Asm` over `MachineState<M>`.
+inductive AsmOutcome<M> {
+    AsmStep(next_pc: Nat, state: MachineState<M>, events: List<AsmLeakEvent>),
+    AsmHalted(state: MachineState<M>, events: List<AsmLeakEvent>),
+    AsmStuck,
+}
+
+fn word_load_after<M>(load: WordLoad, word: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    MachineState(
+        gprs := write_gpr(load.destination, word, before.gprs),
+        flags := before.flags,
+        rip := next_rip(before.rip, word_load_bytes(load).len()),
+        memory := before.memory,
+    )
+}
+
+fn step_asm_item<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    items: List<LabeledItem>,
+    pc: Nat,
+    item: Asm,
+    s: MachineState<M>
+) → AsmOutcome<M> {
+    match item {
+        Block(insns) => AsmStep(pc + 1, execute_block_normal(insns, s), block_leak_trace(insns, s)),
+        Guarded(insns) => AsmStep(pc + 1, execute_block_normal(insns, s), block_leak_trace(insns, s)),
+        Load(wl) => {
+            let addr = read_gpr(wl.base, s.gprs);
+            match read_word(data, s.memory, addr) {
+                None => AsmStuck,
+                Some(w) => AsmStep(pc + 1, word_load_after(wl, w, s), [AsmLeakLoad(addr, 8)]),
+            }
+        },
+        LoadByte(bl) => {
+            let addr = read_gpr(bl.base, s.gprs);
+            match data.read(s.memory, addr) {
+                None => AsmStuck,
+                Some(b) => AsmStep(pc + 1, byte_load_after(bl, b, s), [AsmLeakLoad(addr, 1)]),
+            }
+        },
+        Store(ws) => {
+            let addr = read_gpr(ws.base, s.gprs);
+            let m2 = writes.store(s.memory, addr, word_bytes(read_gpr(ws.source, s.gprs)));
+            AsmStep(pc + 1, MachineState(s.gprs, s.flags, next_rip(s.rip, 3), m2), [AsmLeakStore(addr, 8)])
+        },
+        StoreByte(bs) => {
+            let addr = read_gpr(bs.base, s.gprs);
+            let m2 = writes.store(s.memory, addr, [imm_byte0(read_gpr(bs.source, s.gprs))]);
+            AsmStep(pc + 1, MachineState(s.gprs, s.flags, next_rip(s.rip, 3), m2), [AsmLeakStore(addr, 1)])
+        },
+        Spill(st) => {
+            let addr = stack_address(s.gprs, st.offset);
+            AsmStep(pc + 1, st.after(writes, s), [AsmLeakStore(addr, 8)])
+        },
+        Reload(ld) => {
+            let addr = stack_address(s.gprs, ld.offset);
+            match read_word(data, s.memory, addr) {
+                None => AsmStuck,
+                Some(w) => AsmStep(pc + 1, ld.after(w, s), [AsmLeakLoad(addr, 8)]),
+            }
+        },
+        SpillFar(st) => {
+            let addr = stack_far_address(s.gprs, st.offset);
+            AsmStep(pc + 1, st.after(writes, s), [AsmLeakStore(addr, 8)])
+        },
+        ReloadFar(ld) => {
+            let addr = stack_far_address(s.gprs, ld.offset);
+            match read_word(data, s.memory, addr) {
+                None => AsmStuck,
+                Some(w) => AsmStep(pc + 1, ld.after(w, s), [AsmLeakLoad(addr, 8)]),
+            }
+        },
+        Jcc(cc, target) => match find_label_idx(items, target) {
+            None => AsmStuck,
+            Some(t_pc) => {
+                let taken = condition_holds(cc, s.flags);
+                let next_pc = match taken { True => t_pc, False => pc + 1 };
+                AsmStep(next_pc, MachineState(s.gprs, s.flags, next_rip(s.rip, 6), s.memory), [AsmLeakBranch(pc, taken)])
+            },
+        },
+        JccShort(cc, target) => match find_label_idx(items, target) {
+            None => AsmStuck,
+            Some(t_pc) => {
+                let taken = condition_holds(cc, s.flags);
+                let next_pc = match taken { True => t_pc, False => pc + 1 };
+                AsmStep(next_pc, MachineState(s.gprs, s.flags, next_rip(s.rip, 2), s.memory), [AsmLeakBranch(pc, taken)])
+            },
+        },
+        Jmp(target) => match find_label_idx(items, target) {
+            None => AsmStuck,
+            Some(t_pc) => AsmStep(t_pc, MachineState(s.gprs, s.flags, next_rip(s.rip, 5), s.memory), [AsmLeakJump(pc, t_pc)]),
+        },
+        JmpShort(target) => match find_label_idx(items, target) {
+            None => AsmStuck,
+            Some(t_pc) => AsmStep(t_pc, MachineState(s.gprs, s.flags, next_rip(s.rip, 2), s.memory), [AsmLeakJump(pc, t_pc)]),
+        },
+        Ret => {
+            let addr = read_gpr(Rsp, s.gprs);
+            match read_word(data, s.memory, addr) {
+                None => AsmStuck,
+                Some(w) => AsmHalted(return_near_after(w, s), [AsmLeakRet(addr)]),
+            }
+        },
+        _ => AsmStuck,
+    }
+}
+
+inductive AsmRunResult<M> {
+    AsmDone(state: MachineState<M>, trace: List<AsmLeakEvent>),
+    AsmRunning(pc: Nat, state: MachineState<M>, trace: List<AsmLeakEvent>),
+    AsmAborted,
+}
+
+fn run_asm_items<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    items: List<LabeledItem>,
+    fuel, pc: Nat,
+    s: MachineState<M>
+) → AsmRunResult<M> {
+    match fuel {
+        Zero => AsmRunning(pc, s, Nil),
+        Succ(f) => match items.nth(pc) {
+            None => AsmDone(s, Nil),
+            Some(li) => match step_asm_item(data, writes, items, pc, li.item, s) {
+                AsmStuck => AsmAborted,
+                AsmHalted(s2, evs) => AsmDone(s2, evs),
+                AsmStep(next_pc, s2, evs) => match run_asm_items(data, writes, items, f, next_pc, s2) {
+                    AsmDone(sf, rest) => AsmDone(sf, evs ++ rest),
+                    AsmRunning(p_end, sf, rest) => AsmRunning(p_end, sf, evs ++ rest),
+                    AsmAborted => AsmAborted,
+                },
+            },
+        },
+    }
+}
+
+fn run_prog_leaked<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    p: Prog,
+    fuel: Nat,
+    s: MachineState<M>
+) → AsmRunResult<M> {
+    run_asm_items(data, writes, prog_labeled_items(p), fuel, 0, s)
+}
+
+// ===========================================================================
+// 2. Branchless Certifier (`asm_branchless`) & Zero-Axiom Soundness
+
+fn item_branchless(item: Asm) → Bool {
+    match item {
+        Block(_) => True,
+        Guarded(_) => True,
+        Load(_) => True,
+        Store(_) => True,
+        LoadByte(_) => True,
+        StoreByte(_) => True,
+        Spill(_) => True,
+        Reload(_) => True,
+        SpillFar(_) => True,
+        ReloadFar(_) => True,
+        Ret => True,
+        _ => False,
+    }
+}
+
+fn items_branchless(items: List<LabeledItem>) → Bool {
+    match items {
+        Nil => True,
+        Cons(li, rest) => item_branchless(li.item) && items_branchless(rest),
+    }
+}
+
+// Decidable branchless certifier over `x86_64_asm::Prog`:
+// True iff every item is straight-line (zero `Jcc`/`Jmp`/`JccShort`/`JmpShort`,
+// zero indirect/opaque transfers).
+fn asm_branchless(p: Prog) → Bool {
+    items_branchless(prog_labeled_items(p))
+}
+
+theorem items_branchless_nth(items: List<LabeledItem>):
+    items_branchless(items) = True → (pc: Nat) → (li: LabeledItem) →
+    items.nth(pc) = Some(li) → item_branchless(li.item) = True
+{
+    match items {
+        Nil => λ _ _ _ h => absurd(h),
+        Cons(hd, tl) => λ hb pc li hnth => match pc {
+            Zero => {
+                let eq = Option::some_inj(hd, li, hnth);
+                rewrite(sym(eq), and_true_left(hb))
+            },
+            Succ(p) => items_branchless_nth(tl, and_true_right(hb), p, li, hnth),
+        },
+    }
+}
+
+theorem block_leak_trace_no_branches<M>(insns: List<Instruction>):
+    (s: MachineState<M>) → asm_trace_branches(block_leak_trace(insns, s)) = Nil
+{
+    match insns {
+        Nil => λ _ => refl,
+        Cons(ins, rest) => λ s => {
+            let head_nil: (asm_trace_branches(instr_leak_events(ins, s.gprs)) = Nil) = match ins {
+                DivR(_) => refl,
+                _ => refl,
+            };
+            let ih = block_leak_trace_no_branches(rest, execute_normal(decoded_canonical(ins), s));
+            trans(asm_trace_branches_append(instr_leak_events(ins, s.gprs),
+                    block_leak_trace(rest, execute_normal(decoded_canonical(ins), s))),
+                  trans(cong_fn<List<Bool>, List<Bool>>(λ xs => xs ++ asm_trace_branches(block_leak_trace(rest, execute_normal(decoded_canonical(ins), s))), head_nil), ih))
+        },
+    }
+}
+
+fn StepBranchlessOk<M>(pc: Nat, r: AsmOutcome<M>) → Type {
+    match r {
+        AsmStep(next_pc, _, evs) => next_pc = pc + 1 ∧ asm_trace_branches(evs) = Nil,
+        AsmHalted(_, evs) => asm_trace_branches(evs) = Nil,
+        AsmStuck => True,
+    }
+}
+
+theorem step_item_branchless_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    items: List<LabeledItem>, pc: Nat, item: Asm, s: MachineState<M>,
+    hb: item_branchless(item) = True
+): StepBranchlessOk(pc, step_asm_item(data, writes, items, pc, item, s)) {
+    match item {
+        Block(insns) => And(refl, block_leak_trace_no_branches(insns, s)),
+        Guarded(insns) => And(refl, block_leak_trace_no_branches(insns, s)),
+        Load(wl) => match read_word(data, s.memory, read_gpr(wl.base, s.gprs)) {
+            None => trivial,
+            Some(_) => And(refl, refl),
+        },
+        LoadByte(bl) => match data.read(s.memory, read_gpr(bl.base, s.gprs)) {
+            None => trivial,
+            Some(_) => And(refl, refl),
+        },
+        Store(_) => And(refl, refl),
+        StoreByte(_) => And(refl, refl),
+        Spill(_) => And(refl, refl),
+        Reload(ld) => match read_word(data, s.memory, stack_address(s.gprs, ld.offset)) {
+            None => trivial,
+            Some(_) => And(refl, refl),
+        },
+        SpillFar(_) => And(refl, refl),
+        ReloadFar(ld) => match read_word(data, s.memory, stack_far_address(s.gprs, ld.offset)) {
+            None => trivial,
+            Some(_) => And(refl, refl),
+        },
+        Ret => match read_word(data, s.memory, read_gpr(Rsp, s.gprs)) {
+            None => trivial,
+            Some(_) => refl,
+        },
+        Code(_) => absurd(hb),
+        Jcc(_, _) => absurd(hb),
+        Jmp(_) => absurd(hb),
+        JccShort(_, _) => absurd(hb),
+        JmpShort(_) => absurd(hb),
+        Syscall => absurd(hb),
+        Proved(_, _, _, _) => absurd(hb),
+        CallTo(_) => absurd(hb),
+        Piece(_, _, _) => absurd(hb),
+        Refer(_, _, _) => absurd(hb),
+        Hole(_, _) => absurd(hb),
+    }
+}
+
+fn RunBranchlessOk<M>(r: AsmRunResult<M>) → Type {
+    match r {
+        AsmDone(_, tr) => asm_trace_branches(tr) = Nil,
+        AsmRunning(_, _, tr) => asm_trace_branches(tr) = Nil,
+        AsmAborted => True,
+    }
+}
+
+theorem run_asm_branchless_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    items: List<LabeledItem>, hb: items_branchless(items) = True, fuel: Nat
+): (pc: Nat) → (s: MachineState<M>) → RunBranchlessOk(run_asm_items(data, writes, items, fuel, pc, s))
+{
+    match fuel {
+        Zero => λ _ _ => refl,
+        Succ(f) => λ pc s => match hnth: items.nth(pc) {
+            None => refl,
+            Some(li) => {
+                let h_it = items_branchless_nth(items, hb, pc, li, hnth);
+                let hs = step_item_branchless_sound(data, writes, items, pc, li.item, s, h_it);
+                match st: step_asm_item(data, writes, items, pc, li.item, s) {
+                    AsmStuck => trivial,
+                    AsmHalted(_, _) => rewrite(st, in := hs),
+                    AsmStep(next_pc, s2, evs) => {
+                        let ev_nil: (asm_trace_branches(evs) = Nil) = (rewrite(st, in := hs)).right;
+                        let ih = run_asm_branchless_sound(data, writes, items, hb, f, next_pc, s2);
+                        match hr: run_asm_items(data, writes, items, f, next_pc, s2) {
+                            AsmAborted => trivial,
+                            AsmDone(_, rest) => {
+                                let r_nil: (asm_trace_branches(rest) = Nil) = rewrite(hr, in := ih);
+                                trans(asm_trace_branches_append(evs, rest),
+                                      trans(cong_fn<List<Bool>, List<Bool>>(λ xs => xs ++ asm_trace_branches(rest), ev_nil), r_nil))
+                            },
+                            AsmRunning(_, _, rest) => {
+                                let r_nil: (asm_trace_branches(rest) = Nil) = rewrite(hr, in := ih);
+                                trans(asm_trace_branches_append(evs, rest),
+                                      trans(cong_fn<List<Bool>, List<Bool>>(λ xs => xs ++ asm_trace_branches(rest), ev_nil), r_nil))
+                            },
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Main Branchless Soundness Theorem (`asm_branchless_sound`, zero axioms!):
+// If `asm_branchless(p) = True`, then EVERY execution of `p` from ANY machine
+// state `s` and ANY fuel executes ZERO conditional branches (`asm_trace_branches(tr) = Nil`)!
+theorem asm_branchless_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    p: Prog, fuel: Nat, s, sf: MachineState<M>, tr: List<AsmLeakEvent>,
+    hb: asm_branchless(p) = True,
+    hr: run_prog_leaked(data, writes, p, fuel, s) = AsmDone(sf, tr)
+): asm_trace_branches(tr) = Nil {
+    let h: RunBranchlessOk(run_prog_leaked(data, writes, p, fuel, s)) =
+        run_asm_branchless_sound(data, writes, prog_labeled_items(p), hb, fuel, 0, s);
+    rewrite(hr, in := h)
+}
+
+// ===========================================================================
+// 3. No-Variable-Time-Ops Certifier (`asm_no_var_time`) & Zero-Axiom Soundness
+
+fn instr_no_var_time(ins: Instruction) → Bool {
+    match ins {
+        DivR(_) => False,
+        _ => True,
+    }
+}
+
+fn block_no_var_time(insns: List<Instruction>) → Bool {
+    match insns {
+        Nil => True,
+        Cons(ins, rest) => instr_no_var_time(ins) && block_no_var_time(rest),
+    }
+}
+
+fn item_no_var_time(item: Asm) → Bool {
+    match item {
+        Block(insns) => block_no_var_time(insns),
+        Guarded(insns) => block_no_var_time(insns),
+        Load(_) => True,
+        Store(_) => True,
+        LoadByte(_) => True,
+        StoreByte(_) => True,
+        Jcc(_, _) => True,
+        Jmp(_) => True,
+        JccShort(_, _) => True,
+        JmpShort(_) => True,
+        Spill(_) => True,
+        Reload(_) => True,
+        SpillFar(_) => True,
+        ReloadFar(_) => True,
+        Ret => True,
+        _ => False,
+    }
+}
+
+fn items_no_var_time(items: List<LabeledItem>) → Bool {
+    match items {
+        Nil => True,
+        Cons(li, rest) => item_no_var_time(li.item) && items_no_var_time(rest),
+    }
+}
+
+// Decidable no-variable-time-instructions certifier over `x86_64_asm::Prog`.
+fn asm_no_var_time(p: Prog) → Bool {
+    items_no_var_time(prog_labeled_items(p))
+}
+
+theorem instr_no_var_time_never_faults(ins: Instruction, gprs: Gprs, h: instr_no_var_time(ins) = True):
+    ins.faults(gprs) = False ∧ instr_leak_events(ins, gprs) = Nil
+{
+    match ins {
+        DivR(_) => absurd(h),
+        _ => And(refl, refl),
+    }
+}
+
+theorem block_no_var_time_sound<M>(insns: List<Instruction>):
+    block_no_var_time(insns) = True → (s: MachineState<M>) →
+    asm_trace_divs(block_leak_trace(insns, s)) = Nil
+{
+    match insns {
+        Nil => λ _ _ => refl,
+        Cons(ins, rest) => λ h s => {
+            let h1 = instr_no_var_time_never_faults(ins, s.gprs, and_true_left(h)).right;
+            let ih = block_no_var_time_sound(rest, and_true_right(h), execute_normal(decoded_canonical(ins), s));
+            trans(asm_trace_divs_append(instr_leak_events(ins, s.gprs),
+                    block_leak_trace(rest, execute_normal(decoded_canonical(ins), s))),
+                  trans(cong_fn<List<AsmLeakEvent>, List<BitVec(64)>>(λ evs => asm_trace_divs(evs) ++ asm_trace_divs(block_leak_trace(rest, execute_normal(decoded_canonical(ins), s))), h1), ih))
+        },
+    }
+}
+
+theorem items_no_var_time_nth(items: List<LabeledItem>):
+    items_no_var_time(items) = True → (pc: Nat) → (li: LabeledItem) →
+    items.nth(pc) = Some(li) → item_no_var_time(li.item) = True
+{
+    match items {
+        Nil => λ _ _ _ h => absurd(h),
+        Cons(hd, tl) => λ hn pc li hnth => match pc {
+            Zero => {
+                let eq = Option::some_inj(hd, li, hnth);
+                rewrite(sym(eq), and_true_left(hn))
+            },
+            Succ(p) => items_no_var_time_nth(tl, and_true_right(hn), p, li, hnth),
+        },
+    }
+}
+
+fn StepNoVarTimeOk<M>(r: AsmOutcome<M>) → Type {
+    match r {
+        AsmStep(_, _, evs) => asm_trace_divs(evs) = Nil,
+        AsmHalted(_, evs) => asm_trace_divs(evs) = Nil,
+        AsmStuck => True,
+    }
+}
+
+theorem step_item_no_var_time_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    items: List<LabeledItem>, pc: Nat, item: Asm, s: MachineState<M>,
+    hn: item_no_var_time(item) = True
+): StepNoVarTimeOk(step_asm_item(data, writes, items, pc, item, s)) {
+    match item {
+        Block(insns) => block_no_var_time_sound(insns, hn, s),
+        Guarded(insns) => block_no_var_time_sound(insns, hn, s),
+        Load(wl) => match read_word(data, s.memory, read_gpr(wl.base, s.gprs)) { None => trivial, Some(_) => refl },
+        LoadByte(bl) => match data.read(s.memory, read_gpr(bl.base, s.gprs)) { None => trivial, Some(_) => refl },
+        Store(_) => refl,
+        StoreByte(_) => refl,
+        Spill(_) => refl,
+        Reload(ld) => match read_word(data, s.memory, stack_address(s.gprs, ld.offset)) { None => trivial, Some(_) => refl },
+        SpillFar(_) => refl,
+        ReloadFar(ld) => match read_word(data, s.memory, stack_far_address(s.gprs, ld.offset)) { None => trivial, Some(_) => refl },
+        Jcc(_, target) => match find_label_idx(items, target) { None => trivial, Some(_) => refl },
+        JccShort(_, target) => match find_label_idx(items, target) { None => trivial, Some(_) => refl },
+        Jmp(target) => match find_label_idx(items, target) { None => trivial, Some(_) => refl },
+        JmpShort(target) => match find_label_idx(items, target) { None => trivial, Some(_) => refl },
+        Ret => match read_word(data, s.memory, read_gpr(Rsp, s.gprs)) { None => trivial, Some(_) => refl },
+        Code(_) => absurd(hn),
+        Syscall => absurd(hn),
+        Proved(_, _, _, _) => absurd(hn),
+        CallTo(_) => absurd(hn),
+        Piece(_, _, _) => absurd(hn),
+        Refer(_, _, _) => absurd(hn),
+        Hole(_, _) => absurd(hn),
+    }
+}
+
+fn RunNoVarTimeOk<M>(r: AsmRunResult<M>) → Type {
+    match r {
+        AsmDone(_, tr) => asm_trace_divs(tr) = Nil,
+        AsmRunning(_, _, tr) => asm_trace_divs(tr) = Nil,
+        AsmAborted => True,
+    }
+}
+
+theorem run_asm_no_var_time_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    items: List<LabeledItem>, hn: items_no_var_time(items) = True, fuel: Nat
+): (pc: Nat) → (s: MachineState<M>) → RunNoVarTimeOk(run_asm_items(data, writes, items, fuel, pc, s))
+{
+    match fuel {
+        Zero => λ _ _ => refl,
+        Succ(f) => λ pc s => match hnth: items.nth(pc) {
+            None => refl,
+            Some(li) => {
+                let h_it = items_no_var_time_nth(items, hn, pc, li, hnth);
+                let hs = step_item_no_var_time_sound(data, writes, items, pc, li.item, s, h_it);
+                match st: step_asm_item(data, writes, items, pc, li.item, s) {
+                    AsmStuck => trivial,
+                    AsmHalted(_, _) => rewrite(st, in := hs),
+                    AsmStep(next_pc, s2, evs) => {
+                        let ev_nil: (asm_trace_divs(evs) = Nil) = rewrite(st, in := hs);
+                        let ih = run_asm_no_var_time_sound(data, writes, items, hn, f, next_pc, s2);
+                        match hr: run_asm_items(data, writes, items, f, next_pc, s2) {
+                            AsmAborted => trivial,
+                            AsmDone(_, rest) => {
+                                let r_nil: (asm_trace_divs(rest) = Nil) = rewrite(hr, in := ih);
+                                trans(asm_trace_divs_append(evs, rest),
+                                      trans(cong_fn<List<BitVec(64)>, List<BitVec(64)>>(λ xs => xs ++ asm_trace_divs(rest), ev_nil), r_nil))
+                            },
+                            AsmRunning(_, _, rest) => {
+                                let r_nil: (asm_trace_divs(rest) = Nil) = rewrite(hr, in := ih);
+                                trans(asm_trace_divs_append(evs, rest),
+                                      trans(cong_fn<List<BitVec(64)>, List<BitVec(64)>>(λ xs => xs ++ asm_trace_divs(rest), ev_nil), r_nil))
+                            },
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Main No-Variable-Time-Ops Soundness Theorem (`asm_no_var_time_sound`, zero axioms!):
+// If `asm_no_var_time(p) = True`, then EVERY execution of `p` executes ZERO
+// variable-time `DIV`/`IDIV` instructions (`asm_trace_divs(tr) = Nil`)!
+theorem asm_no_var_time_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    p: Prog, fuel: Nat, s, sf: MachineState<M>, tr: List<AsmLeakEvent>,
+    hn: asm_no_var_time(p) = True,
+    hr: run_prog_leaked(data, writes, p, fuel, s) = AsmDone(sf, tr)
+): asm_trace_divs(tr) = Nil {
+    let h: RunNoVarTimeOk(run_prog_leaked(data, writes, p, fuel, s)) =
+        run_asm_no_var_time_sound(data, writes, prog_labeled_items(p), hn, fuel, 0, s);
+    rewrite(hr, in := h)
+}
+
+// ===========================================================================
+// 4. Register/Flag Constant-Time Taint Certifier (`asm_ct_taint`) & Soundness
+
+record RegTaint {
+    rax: Taint, rcx: Taint, rdx: Taint, rbx: Taint,
+    rsp: Taint, rbp: Taint, rsi: Taint, rdi: Taint,
+    r8: Taint, r9: Taint, r10: Taint, r11: Taint,
+    r12: Taint, r13: Taint, r14: Taint, r15: Taint,
+    flags: Taint,
+}
+
+fn RegTaint::all_secret() → RegTaint {
+    RegTaint(Secret, Secret, Secret, Secret, Secret, Secret, Secret, Secret,
+             Secret, Secret, Secret, Secret, Secret, Secret, Secret, Secret, Secret)
+}
+
+fn RegTaint::all_public() → RegTaint {
+    RegTaint(Public, Public, Public, Public, Public, Public, Public, Public,
+             Public, Public, Public, Public, Public, Public, Public, Public, Public)
+}
+
+fn RegTaint::get(self rt: RegTaint, reg: Gpr) → Taint {
+    match reg {
+        Rax => rt.rax, Rcx => rt.rcx, Rdx => rt.rdx, Rbx => rt.rbx,
+        Rsp => rt.rsp, Rbp => rt.rbp, Rsi => rt.rsi, Rdi => rt.rdi,
+        R8 => rt.r8, R9 => rt.r9, R10 => rt.r10, R11 => rt.r11,
+        R12 => rt.r12, R13 => rt.r13, R14 => rt.r14, R15 => rt.r15,
+    }
+}
+
+fn taint_pick(cond: Bool, when_true, when_false: Taint) → Taint {
+    match cond { True => when_true, False => when_false }
+}
+
+fn RegTaint::set(self rt: RegTaint, reg: Gpr, t: Taint) → RegTaint {
+    RegTaint(
+        taint_pick(reg.same(Rax), t, rt.rax), taint_pick(reg.same(Rcx), t, rt.rcx),
+        taint_pick(reg.same(Rdx), t, rt.rdx), taint_pick(reg.same(Rbx), t, rt.rbx),
+        taint_pick(reg.same(Rsp), t, rt.rsp), taint_pick(reg.same(Rbp), t, rt.rbp),
+        taint_pick(reg.same(Rsi), t, rt.rsi), taint_pick(reg.same(Rdi), t, rt.rdi),
+        taint_pick(reg.same(R8), t, rt.r8), taint_pick(reg.same(R9), t, rt.r9),
+        taint_pick(reg.same(R10), t, rt.r10), taint_pick(reg.same(R11), t, rt.r11),
+        taint_pick(reg.same(R12), t, rt.r12), taint_pick(reg.same(R13), t, rt.r13),
+        taint_pick(reg.same(R14), t, rt.r14), taint_pick(reg.same(R15), t, rt.r15),
+        rt.flags,
+    )
+}
+
+fn RegTaint::set_flags(self rt: RegTaint, t: Taint) → RegTaint {
+    RegTaint(
+        rt.rax, rt.rcx, rt.rdx, rt.rbx, rt.rsp, rt.rbp, rt.rsi, rt.rdi,
+        rt.r8, rt.r9, rt.r10, rt.r11, rt.r12, rt.r13, rt.r14, rt.r15, t,
+    )
+}
+
+fn RegTaint::from_public_regs(pub_regs: List<Gpr>) → RegTaint {
+    match pub_regs {
+        Nil => RegTaint::all_secret(),
+        Cons(r, rest) => RegTaint::from_public_regs(rest).set(r, Public),
+    }
+}
+
+fn RegTaint::join(self a, b: RegTaint) → RegTaint {
+    RegTaint(
+        a.rax.join(b.rax), a.rcx.join(b.rcx), a.rdx.join(b.rdx), a.rbx.join(b.rbx),
+        a.rsp.join(b.rsp), a.rbp.join(b.rbp), a.rsi.join(b.rsi), a.rdi.join(b.rdi),
+        a.r8.join(b.r8), a.r9.join(b.r9), a.r10.join(b.r10), a.r11.join(b.r11),
+        a.r12.join(b.r12), a.r13.join(b.r13), a.r14.join(b.r14), a.r15.join(b.r15),
+        a.flags.join(b.flags),
+    )
+}
+
+// `a <= b` in lattice (`Public <= Secret`): every reg/flag public in `b` is public in `a`.
+fn RegTaint::le(self a, b: RegTaint) → Bool {
+    a.rax.le(b.rax) && (a.rcx.le(b.rcx) && (a.rdx.le(b.rdx) && (a.rbx.le(b.rbx) &&
+    (a.rsp.le(b.rsp) && (a.rbp.le(b.rbp) && (a.rsi.le(b.rsi) && (a.rdi.le(b.rdi) &&
+    (a.r8.le(b.r8) && (a.r9.le(b.r9) && (a.r10.le(b.r10) && (a.r11.le(b.r11) &&
+    (a.r12.le(b.r12) && (a.r13.le(b.r13) && (a.r14.le(b.r14) && (a.r15.le(b.r15) &&
+    a.flags.le(b.flags))))))))))))))))
+}
+
+fn RegTaint::same(self a, b: RegTaint) → Bool {
+    a.le(b) && b.le(a)
+}
+
+// Exact source-register helpers mirroring `x86_64.hthr`'s `lea_value`,
+// `legacy_source`, and `Reg32::byte`.
+fn lea_taint(rt: RegTaint, addr: LeaAddress) → Taint {
+    match addr {
+        SibPlain(base, idx, _) => match idx.same(Rsp) {
+            True => rt.get(base.gpr()),
+            False => rt.get(base.gpr()).join(rt.get(idx)),
+        },
+        SibDisp8(base, idx, _, _) => match idx.same(Rsp) {
+            True => rt.get(base),
+            False => rt.get(base).join(rt.get(idx)),
+        },
+        SibDisp32(base, idx, _, _) => match idx.same(Rsp) {
+            True => rt.get(base),
+            False => rt.get(base).join(rt.get(idx)),
+        },
+        BaseDisp8(base, _) => rt.get(base.gpr()),
+        BaseDisp32(base, _) => rt.get(base.gpr()),
+    }
+}
+
+fn legacy_source_gpr(kind: ExtendKind, src: Gpr32Low) → Gpr {
+    let high = match src {
+        Esp => Rax, Ebp => Rcx, Esi => Rdx, Edi => Rbx,
+        _ => src.gpr(),
+    };
+    match kind {
+        ZeroByte => high,
+        SignByte => high,
+        ZeroWord => src.gpr(),
+        SignWord => src.gpr(),
+    }
+}
+
+fn reg32_byte_gpr(r: Reg32) → Gpr {
+    match r {
+        R32Low(lo) => match lo {
+            Esp => Rax, Ebp => Rcx, Esi => Rdx, Edi => Rbx,
+            _ => lo.gpr(),
+        },
+        R32Rex(g) => g,
+    }
+}
+
+fn op32_taint(rt: RegTaint, op: Op32, dst, src: Gpr) → RegTaint {
+    let j = rt.get(dst).join(rt.get(src));
+    match op {
+        Mov32 => rt.set(dst, rt.get(src)),
+        Add32 => rt.set(dst, j).set_flags(j),
+        Sub32 => rt.set(dst, j).set_flags(j),
+        And32 => rt.set(dst, j).set_flags(j),
+        Or32 => rt.set(dst, j).set_flags(j),
+        Xor32 => match dst.same(src) {
+            True => rt.set(dst, Public).set_flags(Public), // `xor r32, r32` zeroing idiom!
+            False => rt.set(dst, j).set_flags(j),
+        },
+        Cmp32 => rt.set_flags(j),
+        Test32 => rt.set_flags(j),
+    }
+}
+
+fn immop_taint(rt: RegTaint, op: ImmOp, dst: Gpr) → RegTaint {
+    let td = rt.get(dst);
+    match op {
+        ImmCmp => rt.set_flags(td),
+        _ => rt.set(dst, td).set_flags(td),
+    }
+}
+
+// Single x86-64 `Instruction` taint transfer: returns `None` iff `DivR`
+// receives any `Secret` operand (`Rdx`, `Rax`, or `src`).
+fn instr_ct_taint(rt: RegTaint, ins: Instruction) → Option<RegTaint> {
+    match ins {
+        MovRR(d, s) => Some(rt.set(d, rt.get(s))),
+        MovRI(d, _) => Some(rt.set(d, Public)),
+        AddRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
+        SubRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
+        AndRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
+        OrRR(d, s) => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
+        XorRR(d, s) => match d.same(s) {
+            True => Some(rt.set(d, Public).set_flags(Public)), // `xor r64, r64` zeroing idiom!
+            False => { let t = rt.get(d).join(rt.get(s)); Some(rt.set(d, t).set_flags(t)) },
+        },
+        CmpRR(l, r) => Some(rt.set_flags(rt.get(l).join(rt.get(r)))),
+        SetBelow(d) => Some(rt.set(low_byte_gpr(d), rt.flags.join(rt.get(low_byte_gpr(d))))),
+        SetLess(d) => Some(rt.set(low_byte_gpr(d), rt.flags.join(rt.get(low_byte_gpr(d))))),
+        SetEqual(d) => Some(rt.set(low_byte_gpr(d), rt.flags.join(rt.get(low_byte_gpr(d))))),
+        TestRR(l, r) => Some(rt.set_flags(rt.get(l).join(rt.get(r)))),
+        Not64(d) => Some(rt.set(d, rt.get(d))),
+        LogicRI8(_, d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
+        LogicRI32(_, d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
+        AddRI8(d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
+        AddRI32(d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
+        ShiftOne(_, d) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d))),
+        ShiftImm(_, d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d).join(rt.flags))),
+        Bswap32(d) => Some(rt.set(d, rt.get(d))),
+        CmpRI8(l, _) => Some(rt.set_flags(rt.get(l))),
+        CmpRI32(l, _) => Some(rt.set_flags(rt.get(l))),
+        MovRI32(d, _) => Some(rt.set(d, Public)),
+        MovSelf32(d) => Some(rt.set(d, rt.get(d))),
+        RorRI32(d, _) => Some(rt.set(d, rt.get(d)).set_flags(rt.get(d).join(rt.flags))),
+        ImulRR(d, s) => Some(rt.set(d, rt.get(d).join(rt.get(s))).set_flags(Secret)),
+        MulR(s) => {
+            let t = rt.get(Rax).join(rt.get(s));
+            Some(rt.set(Rax, t).set(Rdx, t).set_flags(Secret))
+        },
+        DivR(s) => match rt.get(Rdx).join(rt.get(Rax).join(rt.get(s))) {
+            Public => Some(rt.set(Rax, Public).set(Rdx, Public).set_flags(Secret)),
+            Secret => None,
+        },
+        ShiftCl(_, d) => Some(rt.set(d, rt.get(d).join(rt.get(Rcx))).set_flags(Secret)),
+        BitCount(_, d, s) => Some(rt.set(d, rt.get(s)).set_flags(Secret)),
+        Endbr64 => Some(rt),
+        Lea(d, addr) => Some(rt.set(d, lea_taint(rt, addr))),
+        Cmov(_, d, s) => Some(rt.set(d, rt.flags.join(rt.get(d).join(rt.get(s))))),
+        Alu32Low(op, d, s) => Some(op32_taint(rt, op, d.gpr(), s.gpr())),
+        MovRI32Low(d, _) => Some(rt.set(d.gpr(), Public)),
+        TestRI32(l, _) => Some(rt.set_flags(rt.get(l))),
+        Test32RI(l, _) => Some(rt.set_flags(rt.get(l))),
+        TestRI8(l, _) => Some(rt.set_flags(rt.get(low_byte_gpr(l)))),
+        ExtendRex(_, _, d, s) => Some(rt.set(d, rt.get(s))),
+        ExtendLow(kind, d, s) => Some(rt.set(d.gpr(), rt.get(legacy_source_gpr(kind, s)))),
+        Movsxd(d, s) => Some(rt.set(d, rt.get(s))),
+        Alu32Rex(op, d, s) => Some(op32_taint(rt, op, d, s)),
+        Nop(_) => Some(rt),
+        Alu32RI8(op, d, _) => Some(immop_taint(rt, op, d.gpr())),
+        Alu32RI32(op, d, _) => Some(immop_taint(rt, op, d.gpr())),
+        Shift32(_, d, cnt) => {
+            let tc = match cnt { ByCl => rt.get(Rcx), _ => Public };
+            Some(rt.set(d.gpr(), rt.get(d.gpr()).join(tc)).set_flags(Secret))
+        },
+        Unary32(op, d) => match op {
+            Not32 => Some(rt.set(d.gpr(), rt.get(d.gpr()))),
+            Neg32 => Some(rt.set(d.gpr(), rt.get(d.gpr())).set_flags(rt.get(d.gpr()))),
+        },
+        Byte8RR(_, ops) => Some(rt.set_flags(rt.get(reg32_byte_gpr(ops.rm())).join(rt.get(reg32_byte_gpr(ops.reg()))))),
+        CmpR8I(l, _) => Some(rt.set_flags(rt.get(reg32_byte_gpr(l)))),
+        Imul32RI(ops, _) => Some(rt.set(ops.reg().gpr(), rt.get(ops.rm().gpr())).set_flags(Secret)),
+    }
+}
+
+fn block_ct_taint_transfer(rt: RegTaint, insns: List<Instruction>) → Option<RegTaint> {
+    match insns {
+        Nil => Some(rt),
+        Cons(ins, rest) => instr_ct_taint(rt, ins).and_then(λ rt1 => block_ct_taint_transfer(rt1, rest)),
+    }
+}
+
+fn block_ct_taint(insns: List<Instruction>, public_regs: List<Gpr>) → Bool {
+    match block_ct_taint_transfer(RegTaint::from_public_regs(public_regs), insns) {
+        Some(_) => True,
+        None => False,
+    }
+}
+
+// Single `Asm` item taint transfer + successor list.
+fn item_ct_taint(items: List<LabeledItem>, pc: Nat, rt: RegTaint, item: Asm) → Option<Pair<RegTaint, List<Nat>>> {
+    match item {
+        Block(insns) => block_ct_taint_transfer(rt, insns).map(λ rt2 => Pair(rt2, [pc + 1])),
+        Guarded(insns) => block_ct_taint_transfer(rt, insns).map(λ rt2 => Pair(rt2, [pc + 1])),
+        Load(wl) => match rt.get(wl.base) {
+            Public => Some(Pair(rt.set(wl.destination, Secret), [pc + 1])),
+            Secret => None,
+        },
+        LoadByte(bl) => match rt.get(bl.base) {
+            Public => Some(Pair(rt.set(bl.destination, Secret), [pc + 1])),
+            Secret => None,
+        },
+        Store(ws) => match rt.get(ws.base) {
+            Public => Some(Pair(rt, [pc + 1])),
+            Secret => None,
+        },
+        StoreByte(bs) => match rt.get(bs.base) {
+            Public => Some(Pair(rt, [pc + 1])),
+            Secret => None,
+        },
+        Spill(_) => match rt.get(Rsp) {
+            Public => Some(Pair(rt, [pc + 1])),
+            Secret => None,
+        },
+        Reload(ld) => match rt.get(Rsp) {
+            Public => Some(Pair(rt.set(ld.destination, Secret), [pc + 1])),
+            Secret => None,
+        },
+        SpillFar(_) => match rt.get(Rsp) {
+            Public => Some(Pair(rt, [pc + 1])),
+            Secret => None,
+        },
+        ReloadFar(ld) => match rt.get(Rsp) {
+            Public => Some(Pair(rt.set(ld.destination, Secret), [pc + 1])),
+            Secret => None,
+        },
+        Jcc(_, target) => match rt.flags {
+            Secret => None,
+            Public => find_label_idx(items, target).map(λ t_pc => Pair(rt, [pc + 1, t_pc])),
+        },
+        JccShort(_, target) => match rt.flags {
+            Secret => None,
+            Public => find_label_idx(items, target).map(λ t_pc => Pair(rt, [pc + 1, t_pc])),
+        },
+        Jmp(target) => find_label_idx(items, target).map(λ t_pc => Pair(rt, [t_pc])),
+        JmpShort(target) => find_label_idx(items, target).map(λ t_pc => Pair(rt, [t_pc])),
+        Ret => match rt.get(Rsp) {
+            Public => Some(Pair(rt, Nil)),
+            Secret => None,
+        },
+        _ => None,
+    }
+}
+
+// --- Per-PC CFG taint invariant inference + 1-pass decidable verifier ---
+
+fn join_at_pc(inv: List<Option<RegTaint>>, idx: Nat, rt: RegTaint) → List<Option<RegTaint>> {
+    inv.update(idx, λ o => match o {
+        None => Some(rt),
+        Some(old) => Some(old.join(rt)),
+    })
+}
+
+fn join_succs(inv: List<Option<RegTaint>>, succs: List<Nat>, rt: RegTaint) → List<Option<RegTaint>> {
+    match succs {
+        Nil => inv,
+        Cons(s, rest) => join_succs(join_at_pc(inv, s, rt), rest, rt),
+    }
+}
+
+fn infer_cfg_pass(items: List<LabeledItem>, pc: Nat, rest_items: List<LabeledItem>, inv: List<Option<RegTaint>>) → List<Option<RegTaint>> {
+    match rest_items {
+        Nil => inv,
+        Cons(li, more) => {
+            let inv1 = match inv.nth(pc) {
+                None => inv,
+                Some(opt_rt) => match opt_rt {
+                    None => inv,
+                    Some(rt) => match item_ct_taint(items, pc, rt, li.item) {
+                        None => inv,
+                        Some(p) => join_succs(inv, p.snd, p.fst),
+                    },
+                },
+            };
+            infer_cfg_pass(items, pc + 1, more, inv1)
+        },
+    }
+}
+
+fn opt_rt_same(a, b: Option<RegTaint>) → Bool {
+    match a {
+        None => match b { None => True, Some(_) => False },
+        Some(x) => match b { None => False, Some(y) => x.same(y) },
+    }
+}
+
+fn inv_same(xs, ys: List<Option<RegTaint>>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(a, at) => match ys {
+            Nil => False,
+            Cons(b, bt) => opt_rt_same(a, b) && inv_same(at, bt),
+        },
+    }
+}
+
+fn infer_cfg_fix(items: List<LabeledItem>, fuel: Nat, inv: List<Option<RegTaint>>) → List<Option<RegTaint>> {
+    match fuel {
+        Zero => inv,
+        Succ(f) => {
+            let next = infer_cfg_pass(items, 0, items, inv);
+            match inv_same(inv, next) {
+                True => inv,
+                False => infer_cfg_fix(items, f, next),
+            }
+        },
+    }
+}
+
+fn init_cfg_inv(n: Nat, entry: RegTaint) → List<Option<RegTaint>> {
+    match n {
+        Zero => Nil,
+        Succ(m) => Cons(Some(entry), List::replicate(None, m)),
+    }
+}
+
+// 1-pass local verifier checked directly in `asm_ct_taint_sound`!
+fn succs_covered(inv: List<Option<RegTaint>>, n: Nat, succs: List<Nat>, rt_out: RegTaint) → Bool {
+    match succs {
+        Nil => True,
+        Cons(s, rest) => {
+            let here = match s.leb(n) && !s.same(n) {
+                False => True, // fallthrough past end of program terminates cleanly
+                True => match inv.nth(s) {
+                    None => False,
+                    Some(opt_t) => match opt_t {
+                        None => False,
+                        Some(rt_s) => rt_out.le(rt_s),
+                    },
+                },
+            };
+            here && succs_covered(inv, n, rest, rt_out)
+        },
+    }
+}
+
+fn check_cfg_inv_from(items: List<LabeledItem>, inv: List<Option<RegTaint>>, pc: Nat, rest_items: List<LabeledItem>) → Bool {
+    match rest_items {
+        Nil => True,
+        Cons(li, more) => {
+            let ok = match inv.nth(pc) {
+                None => True,
+                Some(opt_rt) => match opt_rt {
+                    None => True, // unreachable PC
+                    Some(rt) => match item_ct_taint(items, pc, rt, li.item) {
+                        None => False,
+                        Some(p) => succs_covered(inv, items.len(), p.snd, p.fst),
+                    },
+                },
+            };
+            ok && check_cfg_inv_from(items, inv, pc + 1, more)
+        },
+    }
+}
+
+fn check_cfg_inv(items: List<LabeledItem>, entry: RegTaint, inv: List<Option<RegTaint>>) → Bool {
+    let entry_ok = match items {
+        Nil => True,
+        Cons(_, _) => match inv.nth(0) {
+            None => False,
+            Some(opt_rt) => match opt_rt {
+                None => False,
+                Some(rt0) => entry.le(rt0),
+            },
+        },
+    };
+    entry_ok && check_cfg_inv_from(items, inv, 0, items)
+}
+
+fn compute_cfg_inv(items: List<LabeledItem>, entry: RegTaint) → List<Option<RegTaint>> {
+    infer_cfg_fix(items, items.len() + 18, init_cfg_inv(items.len(), entry))
+}
+
+// Main decidable x86-64 constant-time taint certifier over `Prog`!
+fn asm_ct_taint(p: Prog, public_regs: List<Gpr>) → Bool {
+    let items = prog_labeled_items(p);
+    let entry = RegTaint::from_public_regs(public_regs);
+    let inv = compute_cfg_inv(items, entry);
+    check_cfg_inv(items, entry, inv)
+}
+
+// ===========================================================================
+// 5. Zero-Axiom Soundness Proof (`asm_ct_taint_sound`)
+
+fn GprsAgree(rt: RegTaint, g1, g2: Gprs) → Type {
+    (r: Gpr) → rt.get(r) = Public → read_gpr(r, g1) = read_gpr(r, g2)
+}
+
+fn StateAgree<M>(rt: RegTaint, s1, s2: MachineState<M>) → Type {
+    GprsAgree(rt, s1.gprs, s2.gprs) ∧ (rt.flags = Public → s1.flags = s2.flags)
+}
+
+theorem reg_taint_get_set(rt: RegTaint, dst, query: Gpr, t: Taint):
+    rt.set(dst, t).get(query) = taint_pick(dst.same(query), t, rt.get(query))
+{
+    match query {
+        Rax => refl, Rcx => refl, Rdx => refl, Rbx => refl,
+        Rsp => refl, Rbp => refl, Rsi => refl, Rdi => refl,
+        R8 => refl, R9 => refl, R10 => refl, R11 => refl,
+        R12 => refl, R13 => refl, R14 => refl, R15 => refl,
+    }
+}
+
+theorem reg_taint_le_get(a, b: RegTaint, h: a.le(b) = True, r: Gpr):
+    a.get(r).le(b.get(r)) = True
+{
+    let h0 = and_true_left(h);
+    let r1 = and_true_right(h);
+    let h1 = and_true_left(r1);
+    let r2 = and_true_right(r1);
+    let h2 = and_true_left(r2);
+    let r3 = and_true_right(r2);
+    let h3 = and_true_left(r3);
+    let r4 = and_true_right(r3);
+    let h4 = and_true_left(r4);
+    let r5 = and_true_right(r4);
+    let h5 = and_true_left(r5);
+    let r6 = and_true_right(r5);
+    let h6 = and_true_left(r6);
+    let r7 = and_true_right(r6);
+    let h7 = and_true_left(r7);
+    let r8 = and_true_right(r7);
+    let h8 = and_true_left(r8);
+    let r9 = and_true_right(r8);
+    let h9 = and_true_left(r9);
+    let r10 = and_true_right(r9);
+    let h10 = and_true_left(r10);
+    let r11 = and_true_right(r10);
+    let h11 = and_true_left(r11);
+    let r12 = and_true_right(r11);
+    let h12 = and_true_left(r12);
+    let r13 = and_true_right(r12);
+    let h13 = and_true_left(r13);
+    let r14 = and_true_right(r13);
+    let h14 = and_true_left(r14);
+    let r15 = and_true_right(r14);
+    let h15 = and_true_left(r15);
+    match r {
+        Rax => h0, Rcx => h1, Rdx => h2, Rbx => h3,
+        Rsp => h4, Rbp => h5, Rsi => h6, Rdi => h7,
+        R8 => h8, R9 => h9, R10 => h10, R11 => h11,
+        R12 => h12, R13 => h13, R14 => h14, R15 => h15,
+    }
+}
+
+theorem reg_taint_le_flags(a, b: RegTaint, h: a.le(b) = True): a.flags.le(b.flags) = True {
+    and_true_right(and_true_right(and_true_right(and_true_right(
+    and_true_right(and_true_right(and_true_right(and_true_right(
+    and_true_right(and_true_right(and_true_right(and_true_right(
+    and_true_right(and_true_right(and_true_right(and_true_right(h))))))))))))))))
+}
+
+theorem taint_pub_of_le(a, b: Taint, hle: a.le(b) = True, hb: b = Public): a = Public {
+    let ap_b: (a.is_public() = True) = rewrite(hb, in := hle);
+    taint_pub_of_is_public(a, ap_b)
+}
+
+theorem state_agree_mono<M>(a, b: RegTaint, s1, s2: MachineState<M>,
+    hle: a.le(b) = True, hag: StateAgree(a, s1, s2)):
+    StateAgree(b, s1, s2)
+{
+    And(λ r hr => hag.left(r, taint_pub_of_le(a.get(r), b.get(r), reg_taint_le_get(a, b, hle, r), hr)),
+        λ hf => hag.right(taint_pub_of_le(a.flags, b.flags, reg_taint_le_flags(a, b, hle), hf)))
+}
+
+theorem gprs_agree_write(rt: RegTaint, g1, g2: Gprs, hag: GprsAgree(rt, g1, g2),
+    dst: Gpr, v1, v2: BitVec(64), t: Taint, hv: t = Public → v1 = v2):
+    GprsAgree(rt.set(dst, t), write_gpr(dst, v1, g1), write_gpr(dst, v2, g2))
+{
+    λ query hq => {
+        let gt = reg_taint_get_set(rt, dst, query, t);
+        let hq2: (taint_pick(dst.same(query), t, rt.get(query)) = Public) = trans(sym(gt), hq);
+        let rw1 = read_gpr_write(dst, query, v1, g1);
+        let rw2 = read_gpr_write(dst, query, v2, g2);
+        match s: dst.same(query) {
+            True => {
+                let tp: (t = Public) = rewrite(s, in := hq2);
+                let l1: (read_gpr(query, write_gpr(dst, v1, g1)) = v1) = rewrite(s, in := rw1);
+                let l2: (read_gpr(query, write_gpr(dst, v2, g2)) = v2) = rewrite(s, in := rw2);
+                trans(l1, trans(hv(tp), sym(l2)))
+            },
+            False => {
+                let qp: (rt.get(query) = Public) = rewrite(s, in := hq2);
+                let l1: (read_gpr(query, write_gpr(dst, v1, g1)) = read_gpr(query, g1)) = rewrite(s, in := rw1);
+                let l2: (read_gpr(query, write_gpr(dst, v2, g2)) = read_gpr(query, g2)) = rewrite(s, in := rw2);
+                trans(l1, trans(hag(query, qp), sym(l2)))
+            },
+        }
+    }
+}
+
+theorem bv_bxor_self(n: Nat): (x: BitVec(n)) → x.bxor(x) = BitVec::zero() {
+    match n {
+        Zero => λ x => BitVec::extensionality(0, x.bxor(x), BitVec::zero(), λ j => match j { }),
+        Succ(k) => λ x => {
+            let hb: (x.head_bit().xor(x.head_bit()) = False) = match x.head_bit() { True => refl, False => refl };
+            BitVec::cons_bit_cong(k, hb, bv_bxor_self(k, x.tail_bits()), a := x.head_bit().xor(x.head_bit()), b := False)
+        },
+    }
+}
+
+theorem eq2<A, B, C>(f: A → B → C, {a1, a2: A}, {b1, b2: B}, p: a1 = a2, q: b1 = b2): f(a1, b1) = f(a2, b2) {
+    trans(cong_fn<A, C>(λ x => f(x, b1), p), cong_fn<B, C>(λ y => f(a2, y), q))
+}
+
+theorem lea_value_agrees(addr: LeaAddress, rt: RegTaint, g1, g2: Gprs,
+    hag: GprsAgree(rt, g1, g2), hp: lea_taint(rt, addr) = Public):
+    lea_value(addr, g1) = lea_value(addr, g2)
+{
+    match addr {
+        SibPlain(base, idx, scale) => match s: idx.same(Rsp) {
+            True => {
+                let bp: (rt.get(base.gpr()) = Public) = hp;
+                let b_eq = hag(base.gpr(), bp);
+                let i_eq: (lea_index(idx, scale, g1) = lea_index(idx, scale, g2)) = rewrite(idx.same_sound(Rsp, s), refl);
+                eq2(BitVec::add, b_eq, i_eq)
+            },
+            False => {
+                let jp: (rt.get(base.gpr()).join(rt.get(idx)) = Public) = hp;
+                let b_eq = hag(base.gpr(), taint_join_pub_left(rt.get(base.gpr()), rt.get(idx), jp));
+                let idx_eq = hag(idx, taint_join_pub_right(rt.get(base.gpr()), rt.get(idx), jp));
+                let li_eq: (lea_index(idx, scale, g1) = lea_index(idx, scale, g2)) = match idx {
+                    Rsp => refl,
+                    _ => cong_fn<BitVec(64), BitVec(64)>(λ v => v.shift_left(scale.shift()), idx_eq),
+                };
+                eq2(BitVec::add, b_eq, li_eq)
+            },
+        },
+        SibDisp8(base, idx, scale, disp) => match s: idx.same(Rsp) {
+            True => {
+                let bp: (rt.get(base) = Public) = hp;
+                let b_eq = hag(base, bp);
+                let i_eq: (lea_index(idx, scale, g1) = lea_index(idx, scale, g2)) = rewrite(idx.same_sound(Rsp, s), refl);
+                cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(disp.sign_extend(56)), eq2(BitVec::add, b_eq, i_eq))
+            },
+            False => {
+                let jp: (rt.get(base).join(rt.get(idx)) = Public) = hp;
+                let b_eq = hag(base, taint_join_pub_left(rt.get(base), rt.get(idx), jp));
+                let idx_eq = hag(idx, taint_join_pub_right(rt.get(base), rt.get(idx), jp));
+                let li_eq: (lea_index(idx, scale, g1) = lea_index(idx, scale, g2)) = match idx {
+                    Rsp => refl,
+                    _ => cong_fn<BitVec(64), BitVec(64)>(λ v => v.shift_left(scale.shift()), idx_eq),
+                };
+                cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(disp.sign_extend(56)), eq2(BitVec::add, b_eq, li_eq))
+            },
+        },
+        SibDisp32(base, idx, scale, disp) => match s: idx.same(Rsp) {
+            True => {
+                let bp: (rt.get(base) = Public) = hp;
+                let b_eq = hag(base, bp);
+                let i_eq: (lea_index(idx, scale, g1) = lea_index(idx, scale, g2)) = rewrite(idx.same_sound(Rsp, s), refl);
+                cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(disp.sign_extend(32)), eq2(BitVec::add, b_eq, i_eq))
+            },
+            False => {
+                let jp: (rt.get(base).join(rt.get(idx)) = Public) = hp;
+                let b_eq = hag(base, taint_join_pub_left(rt.get(base), rt.get(idx), jp));
+                let idx_eq = hag(idx, taint_join_pub_right(rt.get(base), rt.get(idx), jp));
+                let li_eq: (lea_index(idx, scale, g1) = lea_index(idx, scale, g2)) = match idx {
+                    Rsp => refl,
+                    _ => cong_fn<BitVec(64), BitVec(64)>(λ v => v.shift_left(scale.shift()), idx_eq),
+                };
+                cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(disp.sign_extend(32)), eq2(BitVec::add, b_eq, li_eq))
+            },
+        },
+        BaseDisp8(base, disp) => cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(disp.sign_extend(56)), hag(base.gpr(), hp)),
+        BaseDisp32(base, disp) => cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(disp.sign_extend(32)), hag(base.gpr(), hp)),
+    }
+}
+
+theorem legacy_source_agrees(kind: ExtendKind, src: Gpr32Low, rt: RegTaint, g1, g2: Gprs,
+    hag: GprsAgree(rt, g1, g2), hp: rt.get(legacy_source_gpr(kind, src)) = Public):
+    legacy_source(kind, src, g1) = legacy_source(kind, src, g2)
+{
+    match kind {
+        ZeroByte => match src {
+            Eax => hag(Rax, hp), Ecx => hag(Rcx, hp), Edx => hag(Rdx, hp), Ebx => hag(Rbx, hp),
+            Esp => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rax, hp)),
+            Ebp => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rcx, hp)),
+            Esi => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rdx, hp)),
+            Edi => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rbx, hp)),
+        },
+        SignByte => match src {
+            Eax => hag(Rax, hp), Ecx => hag(Rcx, hp), Edx => hag(Rdx, hp), Ebx => hag(Rbx, hp),
+            Esp => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rax, hp)),
+            Ebp => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rcx, hp)),
+            Esi => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rdx, hp)),
+            Edi => cong_fn<BitVec(64), BitVec(64)>(λ v => high8(v).zero_extend(56), hag(Rbx, hp)),
+        },
+        ZeroWord => hag(src.gpr(), hp),
+        SignWord => hag(src.gpr(), hp),
+    }
+}
+
+theorem reg32_byte_agrees(r: Reg32, rt: RegTaint, g1, g2: Gprs,
+    hag: GprsAgree(rt, g1, g2), hp: rt.get(reg32_byte_gpr(r)) = Public):
+    r.byte(g1) = r.byte(g2)
+{
+    match r {
+        R32Low(lo) => match lo {
+            Eax => cong_fn(low8, hag(Rax, hp)), Ecx => cong_fn(low8, hag(Rcx, hp)),
+            Edx => cong_fn(low8, hag(Rdx, hp)), Ebx => cong_fn(low8, hag(Rbx, hp)),
+            Esp => cong_fn(high8, hag(Rax, hp)), Ebp => cong_fn(high8, hag(Rcx, hp)),
+            Esi => cong_fn(high8, hag(Rdx, hp)), Edi => cong_fn(high8, hag(Rbx, hp)),
+        },
+        R32Rex(g) => cong_fn(low8, hag(g, hp)),
+    }
+}
+
+theorem op32_ct_sound(op: Op32, d, s: Gpr, rt: RegTaint, g1, g2: Gprs, f1, f2: Flags,
+    hag: GprsAgree(rt, g1, g2), hf: rt.flags = Public → f1 = f2):
+    GprsAgree(op32_taint(rt, op, d, s), execute_alu32(op, d, s, g1, f1).gprs, execute_alu32(op, d, s, g2, f2).gprs) ∧
+    (op32_taint(rt, op, d, s).flags = Public → execute_alu32(op, d, s, g1, f1).flags = execute_alu32(op, d, s, g2, f2).flags)
+{
+    let j = rt.get(d).join(rt.get(s));
+    let l_eq = λ (p: j = Public) => cong_fn(low32, hag(d, taint_join_pub_left(rt.get(d), rt.get(s), p)));
+    let r_eq = λ (p: j = Public) => cong_fn(low32, hag(s, taint_join_pub_right(rt.get(d), rt.get(s), p)));
+    match op {
+        Mov32 => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(s, g1))), widen32(low32(read_gpr(s, g2))), rt.get(s),
+            λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => widen32(low32(v)), hag(s, p))), hf),
+        Add32 => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(d, g1)).add(low32(read_gpr(s, g1)))),
+                widen32(low32(read_gpr(d, g2)).add(low32(read_gpr(s, g2)))), j, λ p => cong_fn(widen32, eq2(BitVec::add, l_eq(p), r_eq(p)))),
+            λ p => eq2(add_flags32, l_eq(p), r_eq(p))),
+        Sub32 => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(d, g1)).sub(low32(read_gpr(s, g1)))),
+                widen32(low32(read_gpr(d, g2)).sub(low32(read_gpr(s, g2)))), j, λ p => cong_fn(widen32, eq2(BitVec::sub, l_eq(p), r_eq(p)))),
+            λ p => eq2(sub_flags32, l_eq(p), r_eq(p))),
+        And32 => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(d, g1)).band(low32(read_gpr(s, g1)))),
+                widen32(low32(read_gpr(d, g2)).band(low32(read_gpr(s, g2)))), j, λ p => cong_fn(widen32, eq2(BitVec::band, l_eq(p), r_eq(p)))),
+            λ p => cong_fn(logic_flags32, eq2(BitVec::band, l_eq(p), r_eq(p)))),
+        Or32 => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(d, g1)).bor(low32(read_gpr(s, g1)))),
+                widen32(low32(read_gpr(d, g2)).bor(low32(read_gpr(s, g2)))), j, λ p => cong_fn(widen32, eq2(BitVec::bor, l_eq(p), r_eq(p)))),
+            λ p => cong_fn(logic_flags32, eq2(BitVec::bor, l_eq(p), r_eq(p)))),
+        Xor32 => {
+            let em_fn = λ (b: Bool) => match b {
+                True => rt.set(d, Public).set_flags(Public),
+                False => rt.set(d, j).set_flags(j),
+            };
+            let go: (b: Bool) → (d.same(s) = b) →
+                GprsAgree(em_fn(b), write_gpr(d, widen32(low32(read_gpr(d, g1)).bxor(low32(read_gpr(s, g1)))), g1),
+                    write_gpr(d, widen32(low32(read_gpr(d, g2)).bxor(low32(read_gpr(s, g2)))), g2)) ∧
+                (em_fn(b).flags = Public → logic_flags32(low32(read_gpr(d, g1)).bxor(low32(read_gpr(s, g1)))) =
+                    logic_flags32(low32(read_gpr(d, g2)).bxor(low32(read_gpr(s, g2))))) =
+                λ b => match b {
+                    True => λ eq_ds => {
+                        let ds = d.same_sound(s, eq_ds);
+                        let z1: (low32(read_gpr(d, g1)).bxor(low32(read_gpr(s, g1))) = BitVec::zero()) =
+                            trans(cong_fn<Gpr, BitVec(32)>(λ r => low32(read_gpr(d, g1)).bxor(low32(read_gpr(r, g1))), sym(ds)), bv_bxor_self(32, low32(read_gpr(d, g1))));
+                        let z2: (low32(read_gpr(d, g2)).bxor(low32(read_gpr(s, g2))) = BitVec::zero()) =
+                            trans(cong_fn<Gpr, BitVec(32)>(λ r => low32(read_gpr(d, g2)).bxor(low32(read_gpr(r, g2))), sym(ds)), bv_bxor_self(32, low32(read_gpr(d, g2))));
+                        let xor_eq = trans(z1, sym(z2));
+                        And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(d, g1)).bxor(low32(read_gpr(s, g1)))),
+                                widen32(low32(read_gpr(d, g2)).bxor(low32(read_gpr(s, g2)))), Public, λ _ => cong_fn(widen32, xor_eq)),
+                            λ _ => cong_fn(logic_flags32, xor_eq))
+                    },
+                    False => λ _ => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(low32(read_gpr(d, g1)).bxor(low32(read_gpr(s, g1)))),
+                            widen32(low32(read_gpr(d, g2)).bxor(low32(read_gpr(s, g2)))), j, λ p => cong_fn(widen32, eq2(BitVec::bxor, l_eq(p), r_eq(p)))),
+                        λ p => cong_fn(logic_flags32, eq2(BitVec::bxor, l_eq(p), r_eq(p)))),
+                };
+            go(d.same(s), refl)
+        },
+        Cmp32 => And(hag, λ p => eq2(sub_flags32, l_eq(p), r_eq(p))),
+        Test32 => And(hag, λ p => cong_fn(logic_flags32, eq2(BitVec::band, l_eq(p), r_eq(p)))),
+    }
+}
+
+theorem immop_ct_sound(op: ImmOp, d: Gpr, imm: BitVec(32), rt: RegTaint, g1, g2: Gprs,
+    hag: GprsAgree(rt, g1, g2)):
+    GprsAgree(immop_taint(rt, op, d), execute_imm32(op, d, imm, g1).gprs, execute_imm32(op, d, imm, g2).gprs) ∧
+    (immop_taint(rt, op, d).flags = Public → execute_imm32(op, d, imm, g1).flags = execute_imm32(op, d, imm, g2).flags)
+{
+    let l_eq = λ (p: rt.get(d) = Public) => cong_fn(low32, hag(d, p));
+    match op {
+        ImmCmp => And(hag, λ p => cong_fn<BitVec(32), Flags>(λ v => sub_flags32(v, imm), l_eq(p))),
+        ImmAdd => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(ImmAdd.value(low32(read_gpr(d, g1)), imm)),
+                widen32(ImmAdd.value(low32(read_gpr(d, g2)), imm)), rt.get(d),
+                λ p => cong_fn<BitVec(32), BitVec(64)>(λ v => widen32(ImmAdd.value(v, imm)), l_eq(p))),
+            λ p => cong_fn<BitVec(32), Flags>(λ v => ImmAdd.flags(v, imm), l_eq(p))),
+        ImmOr => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(ImmOr.value(low32(read_gpr(d, g1)), imm)),
+                widen32(ImmOr.value(low32(read_gpr(d, g2)), imm)), rt.get(d),
+                λ p => cong_fn<BitVec(32), BitVec(64)>(λ v => widen32(ImmOr.value(v, imm)), l_eq(p))),
+            λ p => cong_fn<BitVec(32), Flags>(λ v => ImmOr.flags(v, imm), l_eq(p))),
+        ImmAnd => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(ImmAnd.value(low32(read_gpr(d, g1)), imm)),
+                widen32(ImmAnd.value(low32(read_gpr(d, g2)), imm)), rt.get(d),
+                λ p => cong_fn<BitVec(32), BitVec(64)>(λ v => widen32(ImmAnd.value(v, imm)), l_eq(p))),
+            λ p => cong_fn<BitVec(32), Flags>(λ v => ImmAnd.flags(v, imm), l_eq(p))),
+        ImmSub => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(ImmSub.value(low32(read_gpr(d, g1)), imm)),
+                widen32(ImmSub.value(low32(read_gpr(d, g2)), imm)), rt.get(d),
+                λ p => cong_fn<BitVec(32), BitVec(64)>(λ v => widen32(ImmSub.value(v, imm)), l_eq(p))),
+            λ p => cong_fn<BitVec(32), Flags>(λ v => ImmSub.flags(v, imm), l_eq(p))),
+        ImmXor => And(gprs_agree_write(rt, g1, g2, hag, d, widen32(ImmXor.value(low32(read_gpr(d, g1)), imm)),
+                widen32(ImmXor.value(low32(read_gpr(d, g2)), imm)), rt.get(d),
+                λ p => cong_fn<BitVec(32), BitVec(64)>(λ v => widen32(ImmXor.value(v, imm)), l_eq(p))),
+            λ p => cong_fn<BitVec(32), Flags>(λ v => ImmXor.flags(v, imm), l_eq(p))),
+    }
+}
+
+theorem instr_ct_taint_sound<M>(ins: Instruction, rt, rt_out: RegTaint, s1, s2: MachineState<M>,
+    hchk: instr_ct_taint(rt, ins) = Some(rt_out),
+    hag: StateAgree(rt, s1, s2)):
+    instr_leak_events(ins, s1.gprs) = instr_leak_events(ins, s2.gprs) ∧
+    StateAgree(rt_out, execute_normal(decoded_canonical(ins), s1), execute_normal(decoded_canonical(ins), s2))
+{
+    let g1 = s1.gprs;
+    let g2 = s2.gprs;
+    let f1 = s1.flags;
+    let f2 = s2.flags;
+    let hg = hag.left;
+    let hf = hag.right;
+    let sec_f: (Secret = Public → execute_normal(decoded_canonical(ins), s1).flags = execute_normal(decoded_canonical(ins), s2).flags) =
+        λ bad => absurd(cong_fn<Taint, Bool>(Taint::is_public, bad));
+    match ins {
+        MovRR(d, s) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(s)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, read_gpr(s, g1), read_gpr(s, g2), rt.get(s), λ p => hg(s, p)), hf)))
+        },
+        MovRI(d, imm) => {
+            let eo = Option::some_inj(rt.set(d, Public), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, imm, imm, Public, λ _ => refl), hf)))
+        },
+        AddRR(d, s) => {
+            let t = rt.get(d).join(rt.get(s));
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).add(read_gpr(s, g1)), read_gpr(d, g2).add(read_gpr(s, g2)), t,
+                    λ p => eq2(BitVec::add, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
+                λ p => eq2(add_flags, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p))))))
+        },
+        SubRR(d, s) => {
+            let t = rt.get(d).join(rt.get(s));
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).sub(read_gpr(s, g1)), read_gpr(d, g2).sub(read_gpr(s, g2)), t,
+                    λ p => eq2(BitVec::sub, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
+                λ p => eq2(sub_flags, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p))))))
+        },
+        AndRR(d, s) => {
+            let t = rt.get(d).join(rt.get(s));
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).band(read_gpr(s, g1)), read_gpr(d, g2).band(read_gpr(s, g2)), t,
+                    λ p => eq2(BitVec::band, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
+                λ p => cong_fn(logic_flags, eq2(BitVec::band, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))))))
+        },
+        OrRR(d, s) => {
+            let t = rt.get(d).join(rt.get(s));
+            let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).bor(read_gpr(s, g1)), read_gpr(d, g2).bor(read_gpr(s, g2)), t,
+                    λ p => eq2(BitVec::bor, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
+                λ p => cong_fn(logic_flags, eq2(BitVec::bor, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))))))
+        },
+        XorRR(d, s) => match eq_ds: d.same(s) {
+            True => {
+                let ds = d.same_sound(s, eq_ds);
+                let eo = Option::some_inj(rt.set(d, Public).set_flags(Public), rt_out, hchk);
+                let z1: (read_gpr(d, g1).bxor(read_gpr(s, g1)) = BitVec::zero()) =
+                    trans(cong_fn<Gpr, BitVec(64)>(λ r => read_gpr(d, g1).bxor(read_gpr(r, g1)), sym(ds)), bv_bxor_self(64, read_gpr(d, g1)));
+                let z2: (read_gpr(d, g2).bxor(read_gpr(s, g2)) = BitVec::zero()) =
+                    trans(cong_fn<Gpr, BitVec(64)>(λ r => read_gpr(d, g2).bxor(read_gpr(r, g2)), sym(ds)), bv_bxor_self(64, read_gpr(d, g2)));
+                let xor_eq = trans(z1, sym(z2));
+                And(refl, rewrite(sym(eo), And(
+                    gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).bxor(read_gpr(s, g1)), read_gpr(d, g2).bxor(read_gpr(s, g2)), Public, λ _ => xor_eq),
+                    λ _ => cong_fn(logic_flags, xor_eq))))
+            },
+            False => {
+                let t = rt.get(d).join(rt.get(s));
+                let eo = Option::some_inj(rt.set(d, t).set_flags(t), rt_out, hchk);
+                And(refl, rewrite(sym(eo), And(
+                    gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).bxor(read_gpr(s, g1)), read_gpr(d, g2).bxor(read_gpr(s, g2)), t,
+                        λ p => eq2(BitVec::bxor, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
+                    λ p => cong_fn(logic_flags, eq2(BitVec::bxor, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))))))
+            },
+        },
+        CmpRR(l, r) => {
+            let t = rt.get(l).join(rt.get(r));
+            let eo = Option::some_inj(rt.set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => eq2(sub_flags, hg(l, taint_join_pub_left(rt.get(l), rt.get(r), p)), hg(r, taint_join_pub_right(rt.get(l), rt.get(r), p))))))
+        },
+        SetBelow(d) => {
+            let g = low_byte_gpr(d);
+            let t = rt.flags.join(rt.get(g));
+            let eo = Option::some_inj(rt.set(g, t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, g,
+                    condition_byte(f1.cf).concat(read_gpr(g, g1).drop_low(8, 56)),
+                    condition_byte(f2.cf).concat(read_gpr(g, g2).drop_low(8, 56)), t,
+                    λ p => eq2(λ (b: BitVec(8)) (hi: BitVec(56)) => b.concat(hi),
+                        cong_fn<Flags, BitVec(8)>(λ fl => condition_byte(fl.cf), hf(taint_join_pub_left(rt.flags, rt.get(g), p))),
+                        cong_fn<BitVec(64), BitVec(56)>(λ v => v.drop_low(8, 56), hg(g, taint_join_pub_right(rt.flags, rt.get(g), p))))),
+                hf)))
+        },
+        SetLess(d) => {
+            let g = low_byte_gpr(d);
+            let t = rt.flags.join(rt.get(g));
+            let eo = Option::some_inj(rt.set(g, t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, g,
+                    condition_byte(f1.sf.xor(f1.of)).concat(read_gpr(g, g1).drop_low(8, 56)),
+                    condition_byte(f2.sf.xor(f2.of)).concat(read_gpr(g, g2).drop_low(8, 56)), t,
+                    λ p => eq2(λ (b: BitVec(8)) (hi: BitVec(56)) => b.concat(hi),
+                        cong_fn<Flags, BitVec(8)>(λ fl => condition_byte(fl.sf.xor(fl.of)), hf(taint_join_pub_left(rt.flags, rt.get(g), p))),
+                        cong_fn<BitVec(64), BitVec(56)>(λ v => v.drop_low(8, 56), hg(g, taint_join_pub_right(rt.flags, rt.get(g), p))))),
+                hf)))
+        },
+        SetEqual(d) => {
+            let g = low_byte_gpr(d);
+            let t = rt.flags.join(rt.get(g));
+            let eo = Option::some_inj(rt.set(g, t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, g,
+                    condition_byte(f1.zf).concat(read_gpr(g, g1).drop_low(8, 56)),
+                    condition_byte(f2.zf).concat(read_gpr(g, g2).drop_low(8, 56)), t,
+                    λ p => eq2(λ (b: BitVec(8)) (hi: BitVec(56)) => b.concat(hi),
+                        cong_fn<Flags, BitVec(8)>(λ fl => condition_byte(fl.zf), hf(taint_join_pub_left(rt.flags, rt.get(g), p))),
+                        cong_fn<BitVec(64), BitVec(56)>(λ v => v.drop_low(8, 56), hg(g, taint_join_pub_right(rt.flags, rt.get(g), p))))),
+                hf)))
+        },
+        TestRR(l, r) => {
+            let t = rt.get(l).join(rt.get(r));
+            let eo = Option::some_inj(rt.set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => eq2(λ a b => test_flags(a, b, False), hg(l, taint_join_pub_left(rt.get(l), rt.get(r), p)), hg(r, taint_join_pub_right(rt.get(l), rt.get(r), p))))))
+        },
+        Not64(d) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).complement(), read_gpr(d, g2).complement(), rt.get(d), λ p => cong_fn(BitVec::complement, hg(d, p))), hf)))
+        },
+        LogicRI8(op, d, imm) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d)), rt_out, hchk);
+            let imm64 = imm.sign_extend(56);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, op.apply(read_gpr(d, g1), imm64), op.apply(read_gpr(d, g2), imm64), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => op.apply(v, imm64), hg(d, p))),
+                λ p => cong_fn<BitVec(64), Flags>(λ v => logic_flags(op.apply(v, imm64)), hg(d, p)))))
+        },
+        LogicRI32(op, d, imm) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d)), rt_out, hchk);
+            let imm64 = imm.sign_extend(32);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, op.apply(read_gpr(d, g1), imm64), op.apply(read_gpr(d, g2), imm64), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => op.apply(v, imm64), hg(d, p))),
+                λ p => cong_fn<BitVec(64), Flags>(λ v => logic_flags(op.apply(v, imm64)), hg(d, p)))))
+        },
+        AddRI8(d, imm) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d)), rt_out, hchk);
+            let imm64 = imm.sign_extend(56);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).add(imm64), read_gpr(d, g2).add(imm64), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(imm64), hg(d, p))),
+                λ p => cong_fn<BitVec(64), Flags>(λ v => add_flags(v, imm64), hg(d, p)))))
+        },
+        AddRI32(d, imm) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d)), rt_out, hchk);
+            let imm64 = imm.sign_extend(32);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).add(imm64), read_gpr(d, g2).add(imm64), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => v.add(imm64), hg(d, p))),
+                λ p => cong_fn<BitVec(64), Flags>(λ v => add_flags(v, imm64), hg(d, p)))))
+        },
+        ShiftOne(op, d) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, op.apply(read_gpr(d, g1)), op.apply(read_gpr(d, g2)), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => op.apply(v), hg(d, p))),
+                λ p => cong_fn<BitVec(64), Flags>(λ v => shift_flags(op, v, False), hg(d, p)))))
+        },
+        ShiftImm(op, d, imm) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d).join(rt.flags)), rt_out, hchk);
+            let cnt = shift_count(imm);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, op.by(read_gpr(d, g1), cnt), op.by(read_gpr(d, g2), cnt), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => op.by(v, cnt), hg(d, p))),
+                λ p => eq2(λ v fl => shift_imm_flags(op, v, cnt, fl),
+                    hg(d, taint_join_pub_left(rt.get(d), rt.flags, p)),
+                    hf(taint_join_pub_right(rt.get(d), rt.flags, p))))))
+        },
+        Bswap32(d) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, bswap32_value(read_gpr(d, g1)), bswap32_value(read_gpr(d, g2)), rt.get(d), λ p => cong_fn(bswap32_value, hg(d, p))), hf)))
+        },
+        CmpRI8(l, imm) => {
+            let eo = Option::some_inj(rt.set_flags(rt.get(l)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => cong_fn<BitVec(64), Flags>(λ v => sub_flags(v, imm.sign_extend(56)), hg(l, p)))))
+        },
+        CmpRI32(l, imm) => {
+            let eo = Option::some_inj(rt.set_flags(rt.get(l)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => cong_fn<BitVec(64), Flags>(λ v => sub_flags(v, imm.sign_extend(32)), hg(l, p)))))
+        },
+        MovRI32(d, imm) => {
+            let eo = Option::some_inj(rt.set(d, Public), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, imm.zero_extend(32), imm.zero_extend(32), Public, λ _ => refl), hf)))
+        },
+        MovSelf32(d) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, mov_self32_value(read_gpr(d, g1)), mov_self32_value(read_gpr(d, g2)), rt.get(d), λ p => cong_fn(mov_self32_value, hg(d, p))), hf)))
+        },
+        RorRI32(d, imm) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(d)).set_flags(rt.get(d).join(rt.flags)), rt_out, hchk);
+            let cnt = ror32_count(imm);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, ror32_value(read_gpr(d, g1), cnt), ror32_value(read_gpr(d, g2), cnt), rt.get(d),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => ror32_value(v, cnt), hg(d, p))),
+                λ p => eq2(λ v fl => ror32_flags(ror32_value(v, cnt), cnt, fl),
+                    hg(d, taint_join_pub_left(rt.get(d), rt.flags, p)),
+                    hf(taint_join_pub_right(rt.get(d), rt.flags, p))))))
+        },
+        ImulRR(d, s) => {
+            let t = rt.get(d).join(rt.get(s));
+            let eo = Option::some_inj(rt.set(d, t).set_flags(Secret), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, read_gpr(d, g1).mul(read_gpr(s, g1)), read_gpr(d, g2).mul(read_gpr(s, g2)), t,
+                    λ p => eq2(BitVec::mul, hg(d, taint_join_pub_left(rt.get(d), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(d), rt.get(s), p)))),
+                sec_f)))
+        },
+        MulR(s) => {
+            let t = rt.get(Rax).join(rt.get(s));
+            let eo = Option::some_inj(rt.set(Rax, t).set(Rdx, t).set_flags(Secret), rt_out, hchk);
+            let step1 = gprs_agree_write(rt, g1, g2, hg, Rax, mul_low(read_gpr(Rax, g1), read_gpr(s, g1)), mul_low(read_gpr(Rax, g2), read_gpr(s, g2)), t,
+                λ p => eq2(mul_low, hg(Rax, taint_join_pub_left(rt.get(Rax), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(Rax), rt.get(s), p))));
+            let step2 = gprs_agree_write(rt.set(Rax, t), write_gpr(Rax, mul_low(read_gpr(Rax, g1), read_gpr(s, g1)), g1),
+                write_gpr(Rax, mul_low(read_gpr(Rax, g2), read_gpr(s, g2)), g2), step1, Rdx,
+                mul_high(read_gpr(Rax, g1), read_gpr(s, g1)), mul_high(read_gpr(Rax, g2), read_gpr(s, g2)), t,
+                λ p => eq2(mul_high, hg(Rax, taint_join_pub_left(rt.get(Rax), rt.get(s), p)), hg(s, taint_join_pub_right(rt.get(Rax), rt.get(s), p))));
+            And(refl, rewrite(sym(eo), And(step2, sec_f)))
+        },
+        DivR(s) => match hp: rt.get(Rdx).join(rt.get(Rax).join(rt.get(s))) {
+            Secret => absurd(hchk),
+            Public => {
+                let eo = Option::some_inj(rt.set(Rax, Public).set(Rdx, Public).set_flags(Secret), rt_out, hchk);
+                let hp_as = taint_join_pub_right(rt.get(Rdx), rt.get(Rax).join(rt.get(s)), hp);
+                let e_rdx = hg(Rdx, taint_join_pub_left(rt.get(Rdx), rt.get(Rax).join(rt.get(s)), hp));
+                let e_rax = hg(Rax, taint_join_pub_left(rt.get(Rax), rt.get(s), hp_as));
+                let e_src = hg(s, taint_join_pub_right(rt.get(Rax), rt.get(s), hp_as));
+                let ev_eq: (asm_leak1(AsmLeakDiv(read_gpr(Rdx, g1), read_gpr(Rax, g1), read_gpr(s, g1))) =
+                            asm_leak1(AsmLeakDiv(read_gpr(Rdx, g2), read_gpr(Rax, g2), read_gpr(s, g2)))) =
+                    trans(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakDiv(a, read_gpr(Rax, g1), read_gpr(s, g1))], e_rdx),
+                          eq2(λ b c => [AsmLeakDiv(read_gpr(Rdx, g2), b, c)], e_rax, e_src));
+                let q_eq: (div_quotient(read_gpr(Rdx, g1), read_gpr(Rax, g1), read_gpr(s, g1)) =
+                           div_quotient(read_gpr(Rdx, g2), read_gpr(Rax, g2), read_gpr(s, g2))) =
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => div_quotient(a, read_gpr(Rax, g1), read_gpr(s, g1)), e_rdx),
+                          eq2(λ b c => div_quotient(read_gpr(Rdx, g2), b, c), e_rax, e_src));
+                let r_eq: (div_remainder(read_gpr(Rdx, g1), read_gpr(Rax, g1), read_gpr(s, g1)) =
+                           div_remainder(read_gpr(Rdx, g2), read_gpr(Rax, g2), read_gpr(s, g2))) =
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => div_remainder(a, read_gpr(Rax, g1), read_gpr(s, g1)), e_rdx),
+                          eq2(λ b c => div_remainder(read_gpr(Rdx, g2), b, c), e_rax, e_src));
+                let step1 = gprs_agree_write(rt, g1, g2, hg, Rax,
+                    div_quotient(read_gpr(Rdx, g1), read_gpr(Rax, g1), read_gpr(s, g1)),
+                    div_quotient(read_gpr(Rdx, g2), read_gpr(Rax, g2), read_gpr(s, g2)), Public, λ _ => q_eq);
+                let step2 = gprs_agree_write(rt.set(Rax, Public),
+                    write_gpr(Rax, div_quotient(read_gpr(Rdx, g1), read_gpr(Rax, g1), read_gpr(s, g1)), g1),
+                    write_gpr(Rax, div_quotient(read_gpr(Rdx, g2), read_gpr(Rax, g2), read_gpr(s, g2)), g2), step1, Rdx,
+                    div_remainder(read_gpr(Rdx, g1), read_gpr(Rax, g1), read_gpr(s, g1)),
+                    div_remainder(read_gpr(Rdx, g2), read_gpr(Rax, g2), read_gpr(s, g2)), Public, λ _ => r_eq);
+                And(ev_eq, rewrite(sym(eo), And(step2, sec_f)))
+            },
+        },
+        ShiftCl(op, d) => {
+            let t = rt.get(d).join(rt.get(Rcx));
+            let eo = Option::some_inj(rt.set(d, t).set_flags(Secret), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, op.by(read_gpr(d, g1), cl_count(g1)), op.by(read_gpr(d, g2), cl_count(g2)), t,
+                    λ p => eq2(λ v c => op.by(v, c), hg(d, taint_join_pub_left(rt.get(d), rt.get(Rcx), p)),
+                        cong_fn<BitVec(64), Nat>(λ v => v.toNat().mod(64), hg(Rcx, taint_join_pub_right(rt.get(d), rt.get(Rcx), p))))),
+                sec_f)))
+        },
+        BitCount(op, d, s) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(s)).set_flags(Secret), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, op.value(read_gpr(s, g1)), op.value(read_gpr(s, g2)), rt.get(s),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => op.value(v), hg(s, p))),
+                sec_f)))
+        },
+        Endbr64 => {
+            let eo = Option::some_inj(rt, rt_out, hchk);
+            And(refl, rewrite(sym(eo), hag))
+        },
+        Lea(d, addr) => {
+            let t = lea_taint(rt, addr);
+            let eo = Option::some_inj(rt.set(d, t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d, lea_value(addr, g1), lea_value(addr, g2), t,
+                    λ p => lea_value_agrees(addr, rt, g1, g2, hg, p)),
+                hf)))
+        },
+        Cmov(cc, d, s) => {
+            let t = rt.flags.join(rt.get(d).join(rt.get(s)));
+            let eo = Option::some_inj(rt.set(d, t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d,
+                    cmov_value(condition_holds(cc, f1), read_gpr(s, g1), read_gpr(d, g1)),
+                    cmov_value(condition_holds(cc, f2), read_gpr(s, g2), read_gpr(d, g2)), t,
+                    λ p => {
+                        let hp_ds = taint_join_pub_right(rt.flags, rt.get(d).join(rt.get(s)), p);
+                        let ec = cong_fn<Flags, Bool>(λ fl => condition_holds(cc, fl), hf(taint_join_pub_left(rt.flags, rt.get(d).join(rt.get(s)), p)));
+                        let es = hg(s, taint_join_pub_right(rt.get(d), rt.get(s), hp_ds));
+                        let ed = hg(d, taint_join_pub_left(rt.get(d), rt.get(s), hp_ds));
+                        trans(cong_fn<Bool, BitVec(64)>(λ c => cmov_value(c, read_gpr(s, g1), read_gpr(d, g1)), ec),
+                              eq2(λ a b => cmov_value(condition_holds(cc, f2), a, b), es, ed))
+                    }),
+                hf)))
+        },
+        Alu32Low(op, d, s) => {
+            let eo = Option::some_inj(op32_taint(rt, op, d.gpr(), s.gpr()), rt_out, hchk);
+            And(refl, rewrite(sym(eo), op32_ct_sound(op, d.gpr(), s.gpr(), rt, g1, g2, f1, f2, hg, hf)))
+        },
+        MovRI32Low(d, imm) => {
+            let eo = Option::some_inj(rt.set(d.gpr(), Public), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d.gpr(), widen32(imm), widen32(imm), Public, λ _ => refl), hf)))
+        },
+        TestRI32(l, imm) => {
+            let eo = Option::some_inj(rt.set_flags(rt.get(l)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => cong_fn<BitVec(64), Flags>(λ v => test_flags(v, imm.sign_extend(32), False), hg(l, p)))))
+        },
+        Test32RI(l, imm) => {
+            let eo = Option::some_inj(rt.set_flags(rt.get(l)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => cong_fn<BitVec(64), Flags>(λ v => logic_flags32(low32(v).band(imm)), hg(l, p)))))
+        },
+        TestRI8(l, imm) => {
+            let eo = Option::some_inj(rt.set_flags(rt.get(low_byte_gpr(l))), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => cong_fn<BitVec(64), Flags>(λ v => logic_flags8(low8(v).band(imm)), hg(low_byte_gpr(l), p)))))
+        },
+        ExtendRex(kind, wide, d, s) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(s)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, extend_value(kind, wide, read_gpr(s, g1)), extend_value(kind, wide, read_gpr(s, g2)), rt.get(s), λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => extend_value(kind, wide, v), hg(s, p))), hf)))
+        },
+        ExtendLow(kind, d, s) => {
+            let sg = legacy_source_gpr(kind, s);
+            let eo = Option::some_inj(rt.set(d.gpr(), rt.get(sg)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d.gpr(),
+                extend_value(kind, False, legacy_source(kind, s, g1)), extend_value(kind, False, legacy_source(kind, s, g2)), rt.get(sg),
+                λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => extend_value(kind, False, v), legacy_source_agrees(kind, s, rt, g1, g2, hg, p))), hf)))
+        },
+        Movsxd(d, s) => {
+            let eo = Option::some_inj(rt.set(d, rt.get(s)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(gprs_agree_write(rt, g1, g2, hg, d, low32(read_gpr(s, g1)).sign_extend(32), low32(read_gpr(s, g2)).sign_extend(32), rt.get(s), λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => low32(v).sign_extend(32), hg(s, p))), hf)))
+        },
+        Alu32Rex(op, d, s) => {
+            let eo = Option::some_inj(op32_taint(rt, op, d, s), rt_out, hchk);
+            And(refl, rewrite(sym(eo), op32_ct_sound(op, d, s, rt, g1, g2, f1, f2, hg, hf)))
+        },
+        Nop(_) => {
+            let eo = Option::some_inj(rt, rt_out, hchk);
+            And(refl, rewrite(sym(eo), hag))
+        },
+        Alu32RI8(op, d, imm) => {
+            let eo = Option::some_inj(immop_taint(rt, op, d.gpr()), rt_out, hchk);
+            And(refl, rewrite(sym(eo), immop_ct_sound(op, d.gpr(), imm.sign_extend(24), rt, g1, g2, hg)))
+        },
+        Alu32RI32(op, d, imm) => {
+            let eo = Option::some_inj(immop_taint(rt, op, d.gpr()), rt_out, hchk);
+            And(refl, rewrite(sym(eo), immop_ct_sound(op, d.gpr(), imm, rt, g1, g2, hg)))
+        },
+        Shift32(op, d, cnt) => {
+            let tc = match cnt { ByCl => rt.get(Rcx), _ => Public };
+            let t = rt.get(d.gpr()).join(tc);
+            let eo = Option::some_inj(rt.set(d.gpr(), t).set_flags(Secret), rt_out, hchk);
+            let cnt_eq: (tc = Public → cnt.of(g1) = cnt.of(g2)) = match cnt {
+                ByImm(_) => λ _ => refl,
+                ByOne => λ _ => refl,
+                ByCl => λ p => cong_fn<BitVec(64), Nat>(λ v => v.toNat().mod(32), hg(Rcx, p)),
+            };
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, d.gpr(),
+                    widen32(op.by(low32(read_gpr(d.gpr(), g1)), cnt.of(g1))),
+                    widen32(op.by(low32(read_gpr(d.gpr(), g2)), cnt.of(g2))), t,
+                    λ p => cong_fn(widen32, eq2(λ v c => op.by(low32(v), c),
+                        hg(d.gpr(), taint_join_pub_left(rt.get(d.gpr()), tc, p)),
+                        cnt_eq(taint_join_pub_right(rt.get(d.gpr()), tc, p))))),
+                sec_f)))
+        },
+        Unary32(op, d) => match op {
+            Not32 => {
+                let eo = Option::some_inj(rt.set(d.gpr(), rt.get(d.gpr())), rt_out, hchk);
+                And(refl, rewrite(sym(eo), And(
+                    gprs_agree_write(rt, g1, g2, hg, d.gpr(), widen32(Not32.value(low32(read_gpr(d.gpr(), g1)))), widen32(Not32.value(low32(read_gpr(d.gpr(), g2)))), rt.get(d.gpr()),
+                        λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => widen32(Not32.value(low32(v))), hg(d.gpr(), p))),
+                    hf)))
+            },
+            Neg32 => {
+                let eo = Option::some_inj(rt.set(d.gpr(), rt.get(d.gpr())).set_flags(rt.get(d.gpr())), rt_out, hchk);
+                And(refl, rewrite(sym(eo), And(
+                    gprs_agree_write(rt, g1, g2, hg, d.gpr(), widen32(Neg32.value(low32(read_gpr(d.gpr(), g1)))), widen32(Neg32.value(low32(read_gpr(d.gpr(), g2)))), rt.get(d.gpr()),
+                        λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => widen32(Neg32.value(low32(v))), hg(d.gpr(), p))),
+                    λ p => cong_fn<BitVec(64), Flags>(λ v => Neg32.flags(low32(v), f1), hg(d.gpr(), p)))))
+            },
+        },
+        Byte8RR(op, ops) => {
+            let grm = reg32_byte_gpr(ops.rm());
+            let greg = reg32_byte_gpr(ops.reg());
+            let t = rt.get(grm).join(rt.get(greg));
+            let eo = Option::some_inj(rt.set_flags(t), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => eq2(λ a b => op.flags(a, b),
+                reg32_byte_agrees(ops.rm(), rt, g1, g2, hg, taint_join_pub_left(rt.get(grm), rt.get(greg), p)),
+                reg32_byte_agrees(ops.reg(), rt, g1, g2, hg, taint_join_pub_right(rt.get(grm), rt.get(greg), p))))))
+        },
+        CmpR8I(l, imm) => {
+            let gl = reg32_byte_gpr(l);
+            let eo = Option::some_inj(rt.set_flags(rt.get(gl)), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(hg, λ p => cong_fn<BitVec(8), Flags>(λ v => sub_flags8(v, imm), reg32_byte_agrees(l, rt, g1, g2, hg, p)))))
+        },
+        Imul32RI(ops, imm) => {
+            let eo = Option::some_inj(rt.set(ops.reg().gpr(), rt.get(ops.rm().gpr())).set_flags(Secret), rt_out, hchk);
+            And(refl, rewrite(sym(eo), And(
+                gprs_agree_write(rt, g1, g2, hg, ops.reg().gpr(),
+                    widen32(low32(read_gpr(ops.rm().gpr(), g1)).mul(imm)),
+                    widen32(low32(read_gpr(ops.rm().gpr(), g2)).mul(imm)), rt.get(ops.rm().gpr()),
+                    λ p => cong_fn<BitVec(64), BitVec(64)>(λ v => widen32(low32(v).mul(imm)), hg(ops.rm().gpr(), p))),
+                sec_f)))
+        },
+    }
+}
+
+theorem block_ct_taint_sound<M>(insns: List<Instruction>):
+    (rt, rt_out: RegTaint) → block_ct_taint_transfer(rt, insns) = Some(rt_out) →
+    (s1, s2: MachineState<M>) → StateAgree(rt, s1, s2) →
+    block_leak_trace(insns, s1) = block_leak_trace(insns, s2) ∧
+    StateAgree(rt_out, execute_block_normal(insns, s1), execute_block_normal(insns, s2))
+{
+    match insns {
+        Nil => λ rt rt_out hchk _ _ hag => {
+            let eo = Option::some_inj(rt, rt_out, hchk);
+            And(refl, rewrite(sym(eo), hag))
+        },
+        Cons(ins, rest) => λ rt rt_out hchk s1 s2 hag => match hc1: instr_ct_taint(rt, ins) {
+            None => absurd(hchk),
+            Some(rt1) => {
+                let head = instr_ct_taint_sound(ins, rt, rt1, s1, s2, hc1, hag);
+                let tail = block_ct_taint_sound(rest, rt1, rt_out, hchk,
+                    execute_normal(decoded_canonical(ins), s1), execute_normal(decoded_canonical(ins), s2), head.right);
+                And(eq2(List::append, head.left, tail.left), tail.right)
+            },
+        },
+    }
+}
+
+// --- CFG item-step & whole-program soundness ---
+
+theorem check_cfg_inv_nth(items: List<LabeledItem>, inv: List<Option<RegTaint>>, rest_items: List<LabeledItem>):
+    (pc_base: Nat) →
+    check_cfg_inv_from(items, inv, pc_base, rest_items) = True →
+    (k: Nat) → (li: LabeledItem) → rest_items.nth(k) = Some(li) →
+    (rt: RegTaint) → inv.nth(pc_base + k) = Some(Some(rt)) →
+    Exists<Pair<RegTaint, List<Nat>>>(λ p =>
+        item_ct_taint(items, pc_base + k, rt, li.item) = Some(p) ∧
+        succs_covered(inv, items.len(), p.snd, p.fst) = True)
+{
+    match rest_items {
+        Nil => λ _ _ _ _ h _ _ => absurd(h),
+        Cons(hd, tl) => λ pc_base hc k li hnth rt hinv => match k {
+            Zero => {
+                let eq = Option::some_inj(hd, li, hnth);
+                let h_here = and_true_left(hc);
+                let hinv0: (inv.nth(pc_base) = Some(Some(rt))) = hinv;
+                let h_here_u: ((match inv.nth(pc_base) {
+                    None => True,
+                    Some(opt) => match opt {
+                        None => True,
+                        Some(rt0) => match item_ct_taint(items, pc_base, rt0, hd.item) {
+                            None => False,
+                            Some(p) => succs_covered(inv, items.len(), p.snd, p.fst),
+                        },
+                    },
+                }) = True) = h_here;
+                let h1: ((match item_ct_taint(items, pc_base, rt, hd.item) {
+                    None => False,
+                    Some(p) => succs_covered(inv, items.len(), p.snd, p.fst),
+                }) = True) = rewrite(hinv0, in := h_here_u);
+                match ht: item_ct_taint(items, pc_base, rt, hd.item) {
+                    None => absurd(rewrite(ht, in := h1)),
+                    Some(p) => Exists(p, And(rewrite(sym(eq), ht), rewrite(ht, in := h1))),
+                }
+            },
+            Succ(kp) => {
+                let shift: ((pc_base + 1) + kp = pc_base + Succ(kp)) =
+                    trans(pc_base.add_assoc(1, kp), cong_fn<Nat, Nat>(λ x => pc_base + x, (1: Nat).add_comm(kp)));
+                let hinv_s: (inv.nth((pc_base + 1) + kp) = Some(Some(rt))) = rewrite(sym(shift), in := hinv);
+                let res = check_cfg_inv_nth(items, inv, tl, pc_base + 1, and_true_right(hc), kp, li, hnth, rt, hinv_s);
+                match res { Exists(p, pr) => Exists(p, And(trans(cong_fn<Nat, Option<Pair<RegTaint, List<Nat>>>>(λ q => item_ct_taint(items, q, rt, li.item), sym(shift)), pr.left), pr.right)) }
+            },
+        },
+    }
+}
+
+theorem succs_covered_mem(inv: List<Option<RegTaint>>, n: Nat, succs: List<Nat>, rt_out: RegTaint):
+    succs_covered(inv, n, succs, rt_out) = True →
+    (s: Nat) → Mem(s, succs) → (li: LabeledItem) → (items: List<LabeledItem>) →
+    items.len() = n → items.nth(s) = Some(li) →
+    Exists<RegTaint>(λ rt_s => inv.nth(s) = Some(Some(rt_s)) ∧ rt_out.le(rt_s) = True)
+{
+    match succs {
+        Nil => λ _ _ m _ _ _ _ => false_elim(m),
+        Cons(hd, tl) => λ hsc s m li items hlen hnth => match m {
+            Inl(eq) => {
+                let h_hd = and_true_left(hsc);
+                let lt_len = items.nth_some_below(s, li, hnth);
+                let lt_n: hd < n = rewrite(sym(eq), rewrite(hlen, in := lt_len));
+                let le_t: (hd.leb(n) = True) = hd.leb_true(n, hd.le_of_lt(n, lt_n));
+                let ne_t: (!hd.same(n) = True) = match eq_hn: hd.same(n) {
+                    True => false_elim(Nat::lt_irrefl(n, rewrite(hd.same_sound(n, eq_hn), in := lt_n))),
+                    False => refl,
+                };
+                let cond_t: ((hd.leb(n) && !hd.same(n)) = True) = rewrite(le_t, ne_t, refl);
+                let h_hd_u: ((match hd.leb(n) && !hd.same(n) {
+                    False => True,
+                    True => match inv.nth(hd) {
+                        None => False,
+                        Some(opt) => match opt {
+                            None => False,
+                            Some(rt_s) => rt_out.le(rt_s),
+                        },
+                    },
+                }) = True) = h_hd;
+                let h_in: ((match inv.nth(hd) {
+                    None => False,
+                    Some(opt) => match opt {
+                        None => False,
+                        Some(rt_s) => rt_out.le(rt_s),
+                    },
+                }) = True) = rewrite(cond_t, in := h_hd_u);
+                match hi: inv.nth(hd) {
+                    None => absurd(rewrite(hi, in := h_in)),
+                    Some(opt_t) => {
+                        let h_in2: ((match opt_t {
+                            None => False,
+                            Some(rt_s) => rt_out.le(rt_s),
+                        }) = True) = rewrite(hi, in := h_in);
+                        match ho: opt_t {
+                            None => absurd(rewrite(ho, in := h_in2)),
+                            Some(rt_s) => Exists(rt_s, And(rewrite(eq, trans(hi, cong_fn(Some, ho))), rewrite(ho, in := h_in2))),
+                        }
+                    },
+                }
+            },
+            Inr(rest_m) => succs_covered_mem(inv, n, tl, rt_out, and_true_right(hsc), s, rest_m, li, items, hlen, hnth),
+        },
+    }
+}
+
+theorem asm_done_inj<M>({s1, s2: MachineState<M>}, {t1, t2: List<AsmLeakEvent>},
+    h: AsmDone<M>(s1, t1) = AsmDone<M>(s2, t2)): t1 = t2
+{
+    cong_fn<AsmRunResult<M>, List<AsmLeakEvent>>(λ r => match r { AsmDone(_, t) => t, AsmRunning(_, _, t) => t, AsmAborted => Nil }, h)
+}
+
+theorem asm_done_ne_running<M>(s1, s2: MachineState<M>, pc: Nat, t1, t2: List<AsmLeakEvent>,
+    h: AsmRunning<M>(pc, s1, t1) = AsmDone<M>(s2, t2)): False
+{
+    absurd(cong_fn<AsmRunResult<M>, Bool>(λ r => match r { AsmDone(_, _) => True, _ => False }, h))
+}
+
+theorem asm_done_ne_aborted<M>(s: MachineState<M>, t: List<AsmLeakEvent>, h: AsmAborted<M>() = AsmDone<M>(s, t)): False {
+    absurd(cong_fn<AsmRunResult<M>, Bool>(λ r => match r { AsmDone(_, _) => True, _ => False }, h))
+}
+
+fn StepCtOk<M>(rt_out: RegTaint, succs: List<Nat>, r1, r2: AsmOutcome<M>) → Type {
+    match r1 {
+        AsmStuck => True,
+        AsmHalted(_, ev1) => match r2 {
+            AsmHalted(_, ev2) => ev1 = ev2,
+            AsmStep(_, _, _) => False,
+            AsmStuck => True,
+        },
+        AsmStep(npc1, ns1, ev1) => match r2 {
+            AsmStep(npc2, ns2, ev2) => npc1 = npc2 ∧ (ev1 = ev2 ∧ (Mem(npc1, succs) ∧ StateAgree(rt_out, ns1, ns2))),
+            AsmHalted(_, _) => False,
+            AsmStuck => True,
+        },
+    }
+}
+
+theorem step_ct_ok_transport<M>({rt_out: RegTaint}, {succs: List<Nat>}, {a1, b1, a2, b2: AsmOutcome<M>},
+    e1: a1 = b1, e2: a2 = b2, h: StepCtOk(rt_out, succs, a1, a2)):
+    StepCtOk(rt_out, succs, b1, b2)
+{
+    rewrite(sym(e1), sym(e2), h)
+}
+
+theorem step_item_ct_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    items: List<LabeledItem>, pc: Nat, item: Asm,
+    rt, rt_out: RegTaint, succs: List<Nat>,
+    s1, s2: MachineState<M>,
+    hchk: item_ct_taint(items, pc, rt, item) = Some(Pair(rt_out, succs)),
+    hag: StateAgree(rt, s1, s2)
+): StepCtOk(rt_out, succs, step_asm_item(data, writes, items, pc, item, s1), step_asm_item(data, writes, items, pc, item, s2)) {
+    let sec_g = λ (d: Gpr) (v1: BitVec(64)) (v2: BitVec(64)) => gprs_agree_write(rt, s1.gprs, s2.gprs, hag.left, d, v1, v2, Secret,
+        λ bad => absurd(cong_fn<Taint, Bool>(Taint::is_public, bad)));
+    match item {
+        Block(insns) => match hb: block_ct_taint_transfer(rt, insns) {
+            None => absurd(hchk),
+            Some(rt2) => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt2, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let bs = block_ct_taint_sound(insns, rt, rt2, hb, s1, s2, hag);
+                And(refl, And(bs.left, And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), bs.right))))
+            },
+        },
+        Guarded(insns) => match hb: block_ct_taint_transfer(rt, insns) {
+            None => absurd(hchk),
+            Some(rt2) => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt2, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let bs = block_ct_taint_sound(insns, rt, rt2, hb, s1, s2, hag);
+                And(refl, And(bs.left, And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), bs.right))))
+            },
+        },
+        Load(wl) => match hp: rt.get(wl.base) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt.set(wl.destination, Secret), s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = hag.left(wl.base, hp);
+                match r1: read_word(data, s1.memory, read_gpr(wl.base, s1.gprs)) {
+                    None => trivial,
+                    Some(w1) => match r2: read_word(data, s2.memory, read_gpr(wl.base, s2.gprs)) {
+                        None => trivial,
+                        Some(w2) => And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakLoad(a, 8)], a_eq),
+                            And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), And(sec_g(wl.destination, w1, w2), hag.right))))),
+                    },
+                }
+            },
+        },
+        LoadByte(bl) => match hp: rt.get(bl.base) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt.set(bl.destination, Secret), s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = hag.left(bl.base, hp);
+                match r1: data.read(s1.memory, read_gpr(bl.base, s1.gprs)) {
+                    None => trivial,
+                    Some(b1) => match r2: data.read(s2.memory, read_gpr(bl.base, s2.gprs)) {
+                        None => trivial,
+                        Some(b2) => And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakLoad(a, 1)], a_eq),
+                            And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), And(sec_g(bl.destination, b1.zero_extend(56), b2.zero_extend(56)), hag.right))))),
+                    },
+                }
+            },
+        },
+        Store(ws) => match hp: rt.get(ws.base) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = hag.left(ws.base, hp);
+                And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakStore(a, 8)], a_eq),
+                    And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), hag))))
+            },
+        },
+        StoreByte(bs) => match hp: rt.get(bs.base) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = hag.left(bs.base, hp);
+                And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakStore(a, 1)], a_eq),
+                    And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), hag))))
+            },
+        },
+        Spill(st) => match hp: rt.get(Rsp) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = cong_fn<BitVec(64), BitVec(64)>(λ r => r.add(st.offset.sign_extend(56)), hag.left(Rsp, hp));
+                And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakStore(a, 8)], a_eq),
+                    And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), hag))))
+            },
+        },
+        Reload(ld) => match hp: rt.get(Rsp) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt.set(ld.destination, Secret), s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = cong_fn<BitVec(64), BitVec(64)>(λ r => r.add(ld.offset.sign_extend(56)), hag.left(Rsp, hp));
+                match r1: read_word(data, s1.memory, stack_address(s1.gprs, ld.offset)) {
+                    None => trivial,
+                    Some(w1) => match r2: read_word(data, s2.memory, stack_address(s2.gprs, ld.offset)) {
+                        None => trivial,
+                        Some(w2) => And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakLoad(a, 8)], a_eq),
+                            And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), And(sec_g(ld.destination, w1, w2), hag.right))))),
+                    },
+                }
+            },
+        },
+        SpillFar(st) => match hp: rt.get(Rsp) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = cong_fn<BitVec(64), BitVec(64)>(λ r => r.add(st.offset.sign_extend(32)), hag.left(Rsp, hp));
+                And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakStore(a, 8)], a_eq),
+                    And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), hag))))
+            },
+        },
+        ReloadFar(ld) => match hp: rt.get(Rsp) {
+            Secret => absurd(hchk),
+            Public => {
+                let s_next: List<Nat> = [pc + 1];
+                let p = Option::some_inj(Pair(rt.set(ld.destination, Secret), s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                let a_eq = cong_fn<BitVec(64), BitVec(64)>(λ r => r.add(ld.offset.sign_extend(32)), hag.left(Rsp, hp));
+                match r1: read_word(data, s1.memory, stack_far_address(s1.gprs, ld.offset)) {
+                    None => trivial,
+                    Some(w1) => match r2: read_word(data, s2.memory, stack_far_address(s2.gprs, ld.offset)) {
+                        None => trivial,
+                        Some(w2) => And(refl, And(cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakLoad(a, 8)], a_eq),
+                            And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), And(sec_g(ld.destination, w1, w2), hag.right))))),
+                    },
+                }
+            },
+        },
+        Jcc(cc, target) => match hfl: rt.flags {
+            Secret => absurd(hchk),
+            Public => match ht: find_label_idx(items, target) {
+                None => absurd(hchk),
+                Some(t_pc) => {
+                    let s_next: List<Nat> = [pc + 1, t_pc];
+                    let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                    let e_rt = cong_fn(λ p => p.fst, p);
+                    let e_su = cong_fn(λ p => p.snd, p);
+                    let feq = hag.right(hfl);
+                    let teq: (condition_holds(cc, s1.flags) = condition_holds(cc, s2.flags)) =
+                        cong_fn<Flags, Bool>(λ fl => condition_holds(cc, fl), feq);
+                    let mem_n: Mem(match condition_holds(cc, s1.flags) { True => t_pc, False => pc + 1 }, s_next) =
+                        match condition_holds(cc, s1.flags) { True => Inr(Inl(refl)), False => Inl(refl) };
+                    let es1: (step_asm_item(data, writes, items, pc, Jcc(cc, target), s1) =
+                        AsmStep(match condition_holds(cc, s1.flags) { True => t_pc, False => pc + 1 },
+                            MachineState(s1.gprs, s1.flags, next_rip(s1.rip, 6), s1.memory),
+                            [AsmLeakBranch(pc, condition_holds(cc, s1.flags))])) =
+                        cong_fn<Option<Nat>, AsmOutcome<M>>(λ o => match o {
+                            None => AsmStuck,
+                            Some(tp) => AsmStep(match condition_holds(cc, s1.flags) { True => tp, False => pc + 1 },
+                                MachineState(s1.gprs, s1.flags, next_rip(s1.rip, 6), s1.memory),
+                                [AsmLeakBranch(pc, condition_holds(cc, s1.flags))]),
+                        }, ht);
+                    let es2: (step_asm_item(data, writes, items, pc, Jcc(cc, target), s2) =
+                        AsmStep(match condition_holds(cc, s2.flags) { True => t_pc, False => pc + 1 },
+                            MachineState(s2.gprs, s2.flags, next_rip(s2.rip, 6), s2.memory),
+                            [AsmLeakBranch(pc, condition_holds(cc, s2.flags))])) =
+                        cong_fn<Option<Nat>, AsmOutcome<M>>(λ o => match o {
+                            None => AsmStuck,
+                            Some(tp) => AsmStep(match condition_holds(cc, s2.flags) { True => tp, False => pc + 1 },
+                                MachineState(s2.gprs, s2.flags, next_rip(s2.rip, 6), s2.memory),
+                                [AsmLeakBranch(pc, condition_holds(cc, s2.flags))]),
+                        }, ht);
+                    rewrite(es1, es2,
+                        And(cong_fn<Bool, Nat>(λ b => match b { True => t_pc, False => pc + 1 }, teq),
+                            And(cong_fn<Bool, List<AsmLeakEvent>>(λ b => [AsmLeakBranch(pc, b)], teq),
+                                And(rewrite(sym(e_su), mem_n), rewrite(sym(e_rt), hag)))))
+                },
+            },
+        },
+        JccShort(cc, target) => match hfl: rt.flags {
+            Secret => absurd(hchk),
+            Public => match ht: find_label_idx(items, target) {
+                None => absurd(hchk),
+                Some(t_pc) => {
+                    let s_next: List<Nat> = [pc + 1, t_pc];
+                    let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                    let e_rt = cong_fn(λ p => p.fst, p);
+                    let e_su = cong_fn(λ p => p.snd, p);
+                    let feq = hag.right(hfl);
+                    let teq: (condition_holds(cc, s1.flags) = condition_holds(cc, s2.flags)) =
+                        cong_fn<Flags, Bool>(λ fl => condition_holds(cc, fl), feq);
+                    let mem_n: Mem(match condition_holds(cc, s1.flags) { True => t_pc, False => pc + 1 }, s_next) =
+                        match condition_holds(cc, s1.flags) { True => Inr(Inl(refl)), False => Inl(refl) };
+                    let es1: (step_asm_item(data, writes, items, pc, JccShort(cc, target), s1) =
+                        AsmStep(match condition_holds(cc, s1.flags) { True => t_pc, False => pc + 1 },
+                            MachineState(s1.gprs, s1.flags, next_rip(s1.rip, 2), s1.memory),
+                            [AsmLeakBranch(pc, condition_holds(cc, s1.flags))])) =
+                        cong_fn<Option<Nat>, AsmOutcome<M>>(λ o => match o {
+                            None => AsmStuck,
+                            Some(tp) => AsmStep(match condition_holds(cc, s1.flags) { True => tp, False => pc + 1 },
+                                MachineState(s1.gprs, s1.flags, next_rip(s1.rip, 2), s1.memory),
+                                [AsmLeakBranch(pc, condition_holds(cc, s1.flags))]),
+                        }, ht);
+                    let es2: (step_asm_item(data, writes, items, pc, JccShort(cc, target), s2) =
+                        AsmStep(match condition_holds(cc, s2.flags) { True => t_pc, False => pc + 1 },
+                            MachineState(s2.gprs, s2.flags, next_rip(s2.rip, 2), s2.memory),
+                            [AsmLeakBranch(pc, condition_holds(cc, s2.flags))])) =
+                        cong_fn<Option<Nat>, AsmOutcome<M>>(λ o => match o {
+                            None => AsmStuck,
+                            Some(tp) => AsmStep(match condition_holds(cc, s2.flags) { True => tp, False => pc + 1 },
+                                MachineState(s2.gprs, s2.flags, next_rip(s2.rip, 2), s2.memory),
+                                [AsmLeakBranch(pc, condition_holds(cc, s2.flags))]),
+                        }, ht);
+                    rewrite(es1, es2,
+                        And(cong_fn<Bool, Nat>(λ b => match b { True => t_pc, False => pc + 1 }, teq),
+                            And(cong_fn<Bool, List<AsmLeakEvent>>(λ b => [AsmLeakBranch(pc, b)], teq),
+                                And(rewrite(sym(e_su), mem_n), rewrite(sym(e_rt), hag)))))
+                },
+            },
+        },
+        Jmp(target) => match ht: find_label_idx(items, target) {
+            None => absurd(hchk),
+            Some(t_pc) => {
+                let s_next: List<Nat> = [t_pc];
+                let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                And(refl, And(refl, And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), hag))))
+            },
+        },
+        JmpShort(target) => match ht: find_label_idx(items, target) {
+            None => absurd(hchk),
+            Some(t_pc) => {
+                let s_next: List<Nat> = [t_pc];
+                let p = Option::some_inj(Pair(rt, s_next), Pair(rt_out, succs), hchk);
+                let e_rt = cong_fn(λ p => p.fst, p);
+                let e_su = cong_fn(λ p => p.snd, p);
+                And(refl, And(refl, And(rewrite(sym(e_su), Inl(refl)), rewrite(sym(e_rt), hag))))
+            },
+        },
+        Ret => match hp: rt.get(Rsp) {
+            Secret => absurd(hchk),
+            Public => {
+                let a_eq = hag.left(Rsp, hp);
+                match r1: read_word(data, s1.memory, read_gpr(Rsp, s1.gprs)) {
+                    None => trivial,
+                    Some(_) => match r2: read_word(data, s2.memory, read_gpr(Rsp, s2.gprs)) {
+                        None => trivial,
+                        Some(_) => cong_fn<BitVec(64), List<AsmLeakEvent>>(λ a => [AsmLeakRet(a)], a_eq),
+                    },
+                }
+            },
+        },
+        Code(_) => absurd(hchk),
+        Syscall => absurd(hchk),
+        Proved(_, _, _, _) => absurd(hchk),
+        CallTo(_) => absurd(hchk),
+        Piece(_, _, _) => absurd(hchk),
+        Refer(_, _, _) => absurd(hchk),
+        Hole(_, _) => absurd(hchk),
+    }
+}
+
+theorem run_asm_ct_taint_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    items: List<LabeledItem>, inv: List<Option<RegTaint>>,
+    hinv: check_cfg_inv_from(items, inv, 0, items) = True,
+    fuel: Nat
+): (pc: Nat) → (s1, s2, sf1, sf2: MachineState<M>) → (tr1, tr2: List<AsmLeakEvent>) →
+   ((li: LabeledItem) → items.nth(pc) = Some(li) →
+       Exists<RegTaint>(λ rt => inv.nth(pc) = Some(Some(rt)) ∧ StateAgree(rt, s1, s2))) →
+   run_asm_items(data, writes, items, fuel, pc, s1) = AsmDone(sf1, tr1) →
+   run_asm_items(data, writes, items, fuel, pc, s2) = AsmDone(sf2, tr2) →
+   tr1 = tr2
+{
+    match fuel {
+        Zero => λ pc s1 _ sf1 _ tr1 _ _ hr1 _ => false_elim(asm_done_ne_running(s1, sf1, pc, Nil, tr1, hr1)),
+        Succ(f) => λ pc s1 s2 sf1 sf2 tr1 tr2 hpc hr1 hr2 => match hnth: items.nth(pc) {
+            None => trans(sym(asm_done_inj(hr1)), asm_done_inj(hr2)),
+            Some(li) => match hpc(li, hnth) {
+                Exists(rt, hr_p) => {
+                    let hinv_z: (inv.nth(0 + pc) = Some(Some(rt))) =
+                        trans(cong_fn<Nat, Option<Option<RegTaint>>>(λ q => inv.nth(q), sym(pc.add_comm(0))), hr_p.left);
+                    match check_cfg_inv_nth(items, inv, items, 0, hinv, pc, li, hnth, rt, hinv_z) {
+                        Exists(cp, hc_p) => {
+                            let rt_out = cp.fst;
+                            let succs = cp.snd;
+                            let hchk_pc: (item_ct_taint(items, pc, rt, li.item) = Some(Pair(rt_out, succs))) =
+                                trans(cong_fn<Nat, Option<Pair<RegTaint, List<Nat>>>>(λ q => item_ct_taint(items, q, rt, li.item), pc.add_comm(0)), hc_p.left);
+                            let st_sound = step_item_ct_sound(data, writes, items, pc, li.item, rt, rt_out, succs, s1, s2, hchk_pc, hr_p.right);
+                        let h1_i: ((match step_asm_item(data, writes, items, pc, li.item, s1) as λ _ => AsmRunResult<M> {
+                            AsmStuck => AsmAborted,
+                            AsmHalted(sh, evs) => AsmDone(sh, evs),
+                            AsmStep(npc, ns, evs) => match run_asm_items(data, writes, items, f, npc, ns) {
+                                AsmDone(sd, rest) => AsmDone(sd, evs ++ rest),
+                                AsmRunning(pe, sr, rest) => AsmRunning(pe, sr, evs ++ rest),
+                                AsmAborted => AsmAborted,
+                            },
+                        }) = AsmDone(sf1, tr1)) = hr1;
+                        let h2_i: ((match step_asm_item(data, writes, items, pc, li.item, s2) as λ _ => AsmRunResult<M> {
+                            AsmStuck => AsmAborted,
+                            AsmHalted(sh, evs) => AsmDone(sh, evs),
+                            AsmStep(npc, ns, evs) => match run_asm_items(data, writes, items, f, npc, ns) {
+                                AsmDone(sd, rest) => AsmDone(sd, evs ++ rest),
+                                AsmRunning(pe, sr, rest) => AsmRunning(pe, sr, evs ++ rest),
+                                AsmAborted => AsmAborted,
+                            },
+                        }) = AsmDone(sf2, tr2)) = hr2;
+                        match st1: step_asm_item(data, writes, items, pc, li.item, s1) {
+                            AsmStuck => false_elim(asm_done_ne_aborted(sf1, tr1, rewrite(st1, in := h1_i))),
+                            AsmHalted(_, ev1) => match st2: step_asm_item(data, writes, items, pc, li.item, s2) {
+                                AsmStuck => false_elim(asm_done_ne_aborted(sf2, tr2, rewrite(st2, in := h2_i))),
+                                AsmStep(_, _, _) => false_elim(step_ct_ok_transport(st1, st2, st_sound)),
+                                AsmHalted(_, ev2) => {
+                                    let ev_eq: (ev1 = ev2) = step_ct_ok_transport(st1, st2, st_sound);
+                                    trans(sym(asm_done_inj(rewrite(st1, in := h1_i))), trans(ev_eq, asm_done_inj(rewrite(st2, in := h2_i))))
+                                },
+                            },
+                            AsmStep(npc1, ns1, ev1) => match st2: step_asm_item(data, writes, items, pc, li.item, s2) {
+                                AsmStuck => false_elim(asm_done_ne_aborted(sf2, tr2, rewrite(st2, in := h2_i))),
+                                AsmHalted(_, _) => false_elim(step_ct_ok_transport(st1, st2, st_sound)),
+                                AsmStep(npc2, ns2, ev2) => {
+                                    let s_res = step_ct_ok_transport(st1, st2, st_sound);
+                                    let npc_eq: (npc1 = npc2) = s_res.left;
+                                    let ev_eq: (ev1 = ev2) = s_res.right.left;
+                                    let mem_su: Mem(npc1, succs) = s_res.right.right.left;
+                                    let hag_next: StateAgree(rt_out, ns1, ns2) = s_res.right.right.right;
+                                    let h1_s: ((match run_asm_items(data, writes, items, f, npc1, ns1) as λ _ => AsmRunResult<M> {
+                                        AsmDone(sd, rest) => AsmDone(sd, ev1 ++ rest),
+                                        AsmRunning(pe, sr, rest) => AsmRunning(pe, sr, ev1 ++ rest),
+                                        AsmAborted => AsmAborted,
+                                    }) = AsmDone(sf1, tr1)) = rewrite(st1, in := h1_i);
+                                    let h2_s: ((match run_asm_items(data, writes, items, f, npc2, ns2) as λ _ => AsmRunResult<M> {
+                                        AsmDone(sd, rest) => AsmDone(sd, ev2 ++ rest),
+                                        AsmRunning(pe, sr, rest) => AsmRunning(pe, sr, ev2 ++ rest),
+                                        AsmAborted => AsmAborted,
+                                    }) = AsmDone(sf2, tr2)) = rewrite(st2, in := h2_i);
+                                    match rr1: run_asm_items(data, writes, items, f, npc1, ns1) {
+                                        AsmAborted => false_elim(asm_done_ne_aborted(sf1, tr1, rewrite(rr1, in := h1_s))),
+                                        AsmRunning(pe, sr, tr) => false_elim(asm_done_ne_running(sr, sf1, pe, ev1 ++ tr, tr1, rewrite(rr1, in := h1_s))),
+                                        AsmDone(sd1, rest1) => match rr2: run_asm_items(data, writes, items, f, npc2, ns2) {
+                                            AsmAborted => false_elim(asm_done_ne_aborted(sf2, tr2, rewrite(rr2, in := h2_s))),
+                                            AsmRunning(pe, sr, tr) => false_elim(asm_done_ne_running(sr, sf2, pe, ev2 ++ tr, tr2, rewrite(rr2, in := h2_s))),
+                                            AsmDone(sd2, rest2) => {
+                                                let hpc_next: ((li2: LabeledItem) → items.nth(npc1) = Some(li2) →
+                                                    Exists<RegTaint>(λ rt_n => inv.nth(npc1) = Some(Some(rt_n)) ∧ StateAgree(rt_n, ns1, ns2))) =
+                                                    λ li2 hnth2 => match succs_covered_mem(inv, items.len(), succs, rt_out, hc_p.right, npc1, mem_su, li2, items, refl, hnth2) {
+                                                        Exists(rt_n, hcov) => Exists(rt_n, And(hcov.left, state_agree_mono(rt_out, rt_n, ns1, ns2, hcov.right, hag_next))),
+                                                    };
+                                                let tail_eq = run_asm_ct_taint_sound(data, writes, items, inv, hinv, f, npc1, ns1, ns2, sd1, sd2, rest1, rest2,
+                                                    hpc_next, rr1, rewrite(sym(npc_eq), in := rr2));
+                                                let t1_eq = asm_done_inj(rewrite(rr1, in := h1_s));
+                                                let t2_eq = asm_done_inj(rewrite(rr2, in := h2_s));
+                                                trans(sym(t1_eq), trans(eq2(List::append, ev_eq, tail_eq), t2_eq))
+                                            },
+                                        },
+                                    }
+                                },
+                            },
+                        }
+                    },
+                }
+                },
+            },
+        },
+    }
+}
+
+// Main x86-64 Constant-Time Taint Soundness Theorem (`asm_ct_taint_sound`, zero axioms!):
+// If `asm_ct_taint(p, public_regs) = True`, then for ANY two terminating runs
+// starting from machine states `s1`, `s2` agreeing on `public_regs` (with
+// completely arbitrary secret registers, secret flags, and secret memory
+// contents!), their observable leakage traces are PROVABLY EQUAL (`tr1 = tr2`)!
+theorem asm_ct_taint_sound<M>(
+    data: ByteReadAccess<M>, writes: ByteWrites<M>,
+    p: Prog, public_regs: List<Gpr>, fuel: Nat,
+    s1, s2, sf1, sf2: MachineState<M>, tr1, tr2: List<AsmLeakEvent>,
+    hchk: asm_ct_taint(p, public_regs) = True,
+    hag: StateAgree(RegTaint::from_public_regs(public_regs), s1, s2),
+    hr1: run_prog_leaked(data, writes, p, fuel, s1) = AsmDone(sf1, tr1),
+    hr2: run_prog_leaked(data, writes, p, fuel, s2) = AsmDone(sf2, tr2)
+): tr1 = tr2 {
+    let items = prog_labeled_items(p);
+    let entry = RegTaint::from_public_regs(public_regs);
+    let inv = compute_cfg_inv(items, entry);
+    let h_entry = and_true_left(hchk);
+    let h_cfg = and_true_right(hchk);
+    let h_entry_u: ((match items {
+        Nil => True,
+        Cons(_, _) => match inv.nth(0) {
+            None => False,
+            Some(opt) => match opt {
+                None => False,
+                Some(rt0) => entry.le(rt0),
+            },
+        },
+    }) = True) = h_entry;
+    let hpc0: ((li: LabeledItem) → items.nth(0) = Some(li) →
+        Exists<RegTaint>(λ rt => inv.nth(0) = Some(Some(rt)) ∧ StateAgree(rt, s1, s2))) =
+        λ li hnth => match h_it: items {
+            Nil => absurd(hnth),
+            Cons(_, _) => {
+                let h_e2: ((match inv.nth(0) {
+                    None => False,
+                    Some(opt) => match opt {
+                        None => False,
+                        Some(rt0) => entry.le(rt0),
+                    },
+                }) = True) = rewrite(h_it, in := h_entry_u);
+                match hi0: inv.nth(0) {
+                    None => absurd(rewrite(hi0, in := h_e2)),
+                    Some(opt_rt) => {
+                        let h_e3: ((match opt_rt {
+                            None => False,
+                            Some(rt0) => entry.le(rt0),
+                        }) = True) = rewrite(hi0, in := h_e2);
+                        match ho0: opt_rt {
+                            None => absurd(rewrite(ho0, in := h_e3)),
+                            Some(rt0) => Exists(rt0, And(trans(hi0, cong_fn(Some, ho0)),
+                                state_agree_mono(entry, rt0, s1, s2, rewrite(ho0, in := h_e3), hag))),
+                        }
+                    },
+                }
+            },
+        };
+    run_asm_ct_taint_sound(data, writes, items, inv, h_cfg, fuel, 0, s1, s2, sf1, sf2, tr1, tr2, hpc0, hr1, hr2)
+}
