@@ -14,12 +14,15 @@ import option;
 import list;
 import bitvec;
 import bitvec_omega;
-import loop;
 import owned;
 import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin_swiss;
+import owned_pin_trace;
+import owned_pin_access;
+import owned_pin_budget;
 
 // Non-exported local helpers (compiled into each entry point that calls them,
 // keeping exported symbols mutually non-calling for callgrind `--toggle-collect`).
@@ -255,3 +258,7 @@ owned fn swiss_flat_remove(ctrl: &mut List<u64>, kv: List<u64>, key: u64) → u6
 generate prove_spec_total("swiss_flat_get_or", swiss_flat_get_or::program);
 generate prove_spec_total("swiss_flat_insert", swiss_flat_insert::program);
 generate prove_spec_total("swiss_flat_remove", swiss_flat_remove::program);
+
+generate pin_swiss("swiss_flat_get_or", SwissLookup);
+generate pin_swiss("swiss_flat_remove", SwissRemove, helper := "swiss_flat_find_slot");
+generate pin_swiss("swiss_flat_insert", SwissInsert, helper := "swiss_flat_probe_insert");
