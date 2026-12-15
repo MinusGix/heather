@@ -12,8 +12,17 @@ import x86_64_call_contract;
 import bitvec;
 import bool;
 import list;
+import logic;
 import nat;
 import option;
+
+// A multiword callee can be executed in a larger image with a hidden
+// destination slot. This contract requires the number of blocks to be
+// preserved. Translation will account for the value of each byte.
+fn ResultsComplete(p: Program, blocks: Blocks, fuel, entry: Nat, words: List<u64>, now: Buffers(), io: Io) → Type {
+    Exists<List<Value>>(λ vs => Exists<Buffers()>(λ after =>
+        (run(p, blocks, fuel, entry, word_args(words), Heap::of(now), io) = Done(Answer(vs, Heap::of(after), io))) ∧ (after.len() = now.len())))
+}
 
 fn Complete(p: Program, blocks: Blocks, fuel, entry: Nat, args: List<Value>, heap: Heap, io: Io) → Type {
     let r = run(p, blocks, fuel, entry, args, heap, io);

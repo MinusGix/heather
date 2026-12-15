@@ -146,17 +146,26 @@ fn indirect_program(rs: List<Routine>, adapter: Routine) → Program { Program(r
 
 fn earlier_rows(end: Nat) → Nat → Bool { λ k => !(k.same(end)) }
 
+// The real indirect block is writable. A pure callee has no borrowed
+// views, so the checked translation preserves every byte of this block.
+// Completion supplies the exact block count, including an empty slot.
+theorem indirect_slot_kept(after: Buffers(), slot: List<u8>): after.len() = 1 → Heap::of(after).bytes(0) = slot → after = [slot] {
+    match after {
+        Nil => λ no => absurd(no),
+        Cons(bs, rest) => λ count same => eq2(λ (x: List<u8>) (xs: Buffers()) => Cons(x, xs),
+            same, no_result_blocks(rest, Nat::succ_inj(rest.len(), 0, count))),
+    }
+}
+
 theorem indirect_call(last: Function, earlier: List<Function>, rs: List<Routine>, adapter: Routine,
     translated: translate_last_first(Cons(last, earlier), program_counts(Cons(last, earlier))) = Some(rs),
     checked: program_fits(Cons(last, earlier), program_counts(Cons(last, earlier))) = True,
     quiet: program_quiet(Cons(last, earlier)).IsTrue(), plain: lent_count(program_counts(Cons(last, earlier)), earlier.len()) = 0,
-    dag: word_dag_on(indirect_program(rs, adapter), earlier_rows(rs.len())) = True,
-    selected: earlier_rows(rs.len(), earlier.len()) = True,
-    r: Routine, found: (rs ++ [adapter]).nth(earlier.len()) = Some(r), ws: List<u64>, count: ws.len() = r.parameters.len(),
-    first: u64, rest: List<u64>, slot: List<u8>, io: Io,
+    ws: List<u64>, first: u64, rest: List<u64>, slot: List<u8>, io: Io, fuel: Nat,
+    ran: ResultsComplete(indirect_program(rs, adapter), indirect_blocks(), fuel, earlier.len(), ws, [slot], io),
     agrees: program_eval_over([slot], Cons(last, earlier), earlier.len(), ws) = first,
     extra: program_eval_also_over([slot], Cons(last, earlier), ws) = rest):
-    program_calls(rs ++ [adapter], indirect_blocks(), earlier.len() + 1, earlier.len(), word_args(ws), Heap::of([slot]), io) =
+    program_calls(rs ++ [adapter], indirect_blocks(), fuel, earlier.len(), word_args(ws), Heap::of([slot]), io) =
         Done(Answer(word_args(Cons(first, rest)), Heap::of([slot]), io)) {
     let fs = Cons(last, earlier);
     let f = earlier.len();
@@ -166,9 +175,8 @@ theorem indirect_call(last: Function, earlier: List<Function>, rs: List<Routine>
     let h = Heap::of(now);
     let lents = program_counts(fs);
     let tables = program_writes(fs);
-    let fuel = f + 1;
-    let ran = dag_calls(all, earlier_rows(rs.len()), dag, blocks, fuel, f, Nat::le_refl(fuel), selected, r, found, ws, count, h, io);
-    let answer = Answer(word_args(ran.witness), h, io);
+    let after = ran.proof.witness;
+    let answer = Answer(ran.witness, Heap::of(after), io);
     let args = word_args(ws);
     let agree = j(sym(plain), λ n _ => ArgsAgree(n, 0, now, args, ws), refl);
     let small: ((b: Nat) → b < lent_count(lents, f) → buffer_bytes(now, b).len() < Nat::pow(2, 64)) =
@@ -176,12 +184,16 @@ theorem indirect_call(last: Function, earlier: List<Function>, rs: List<Routine>
     let holds = whole_views_hold(lent_count(lents, f), h, now, λ _ => refl, small);
     let disj = whole_views_disjoint(lent_count(lents, f), now, λ b => marked(marks_row(tables, f), b));
     let got = program_calls_agree(blocks, lents, tables, fs, all, rs, translated, program_fits_sound(lents, fs, checked),
-        rs.nth_append_lt([adapter]), fuel, f, Nat::le_refl(fuel), whole_views(now), args, ws, h, now, io, answer, agree, holds, disj, ran.proof.right);
+        rs.nth_append_lt([adapter]), fuel, f, Nat::le_refl(f + 1), whole_views(now), args, ws, h, now, io, answer, agree, holds, disj, ran.proof.proof.left);
     let words: (program_answers_over(now, fs, f, ws) = Cons(first, rest)) =
         trans(program_answers_root(now, last, earlier, ws), eq2(λ (x: u64) (xs: List<u64>) => Cons(x, xs), agrees, extra));
     let ending = trans(program_run_quiet(fs, quiet, now, f, ws), cong_fn(λ xs => Ending::of(xs, now), words));
     let values = trans(got.left, cong_fn(λ (e: Ending) => e.values(), ending));
-    trans(ran.proof.right, cong(values))
+    let frame = got.right.right.left;
+    let kept = Heap::of(after).bytes(0).ext_nth(slot, frame.left(0),
+        λ k _ => frame.right(0, k, λ b lt => false_elim(rewrite(plain, in := lt))));
+    let unchanged = indirect_slot_kept(after, slot, ran.proof.proof.right, kept);
+    trans(ran.proof.proof.left, eq2(λ (vs: List<Value>) (file: Buffers()) => Done(Answer(vs, Heap::of(file), io)), values, unchanged))
 }
 
 fn hidden() → Value { Ref(destination()) }
@@ -227,14 +239,13 @@ fn indirect_answer(words: List<u64>, slot: List<u8>, io: Io) → Answer {
 
 theorem indirect_run(rs: List<Routine>, f: Nat, ps: List<Typed>, ports: List<Nat>, ws, words: List<u64>, slot: List<u8>, io: Io,
     ready: IndirectPorts(ps, ports, ws, words), size: slot.len() = 8 * words.len(), limit: slot.len() <= Nat::pow(2, 64),
-    call: program_calls(rs ++ [indirect_export(f, ps, ports)], indirect_blocks(), f + 1, f, word_args(ws), Heap::of([slot]), io) =
+    fuel: Nat, call: program_calls(rs ++ [indirect_export(f, ps, ports)], indirect_blocks(), fuel, f, word_args(ws), Heap::of([slot]), io) =
         Done(Answer(word_args(words), Heap::of([slot]), io))):
-    (run(indirect_program(rs, indirect_export(f, ps, ports)), indirect_blocks(), f + 2, rs.len(),
+    (run(indirect_program(rs, indirect_export(f, ps, ports)), indirect_blocks(), fuel + 1, rs.len(),
         Cons(hidden(), word_args(ws)), Heap::of([slot]), io) = Done(indirect_answer(words, slot, io))) ∧
     SameLengths([slot], put_words([slot], 0, words)) {
     let adapter = indirect_export(f, ps, ports);
     let all = rs ++ [adapter];
-    let fuel = f + 1;
     let calls = program_calls(all, indirect_blocks(), fuel);
     let h = Heap::of([slot]);
     let l = incoming(ps, ws);
@@ -311,6 +322,32 @@ theorem placed_indirect<M>(p: Program, placement: List<Place>, code: Prog, rooms
 
 // Apply the Store and Call proofs to the position-independent code
 // published for a runtime function and its hidden-result entry.
+theorem placed_sret_at<M>(last: Function, earlier: List<Function>, rs: List<Routine>, ps: List<Typed>, ports: List<Nat>,
+    translated: translate_last_first(Cons(last, earlier), program_counts(Cons(last, earlier))) = Some(rs),
+    checked: program_fits(Cons(last, earlier), program_counts(Cons(last, earlier))) = True,
+    quiet: program_quiet(Cons(last, earlier)).IsTrue(), plain: lent_count(program_counts(Cons(last, earlier)), earlier.len()) = 0,
+    placement: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).Placed(placement, code, rooms),
+    machine: Machine<M>, counts: List<Nat>, ws: List<u64>, first: u64, rest: List<u64>,
+    fuel: Nat, completed: (slot: List<u8>) → (io: Io) →
+        ResultsComplete(indirect_program(rs, indirect_export(earlier.len(), ps, ports)), indirect_blocks(), fuel, earlier.len(), ws, [slot], io),
+    ready: IndirectPorts(ps, ports, ws, Cons(first, rest)),
+    agrees: (slot: List<u8>) → program_eval_over([slot], Cons(last, earlier), earlier.len(), ws) = first,
+    extra: (slot: List<u8>) → program_eval_also_over([slot], Cons(last, earlier), ws) = rest):
+    code.ComputesSret(machine, rs.len(), rooms(rs.len()), counts, ws, Cons(first, rest)) {
+    let f = earlier.len();
+    let adapter = indirect_export(f, ps, ports);
+    let p = indirect_program(rs, adapter);
+    let present = rs.nth_snoc_here(adapter);
+    let here = (rs ++ [adapter]).nth_some_below(rs.len(), adapter, present);
+    placed_indirect<M>(p, placement, code, rooms, placed, machine, rs.len(), here, counts, ws, Cons(first, rest), fuel + 1,
+        λ slot io size limit => {
+            let call = indirect_call(last, earlier, rs, adapter, translated, checked, quiet, plain, ws, first, rest, slot, io, fuel,
+                completed(slot, io), agrees(slot), extra(slot));
+            indirect_run(rs, f, ps, ports, ws, Cons(first, rest), slot, io, ready, size, limit, fuel, call)
+        })
+}
+
 theorem placed_sret<M>(last: Function, earlier: List<Function>, rs: List<Routine>, ps: List<Typed>, ports: List<Nat>,
     translated: translate_last_first(Cons(last, earlier), program_counts(Cons(last, earlier))) = Some(rs),
     checked: program_fits(Cons(last, earlier), program_counts(Cons(last, earlier))) = True,
@@ -326,14 +363,7 @@ theorem placed_sret<M>(last: Function, earlier: List<Function>, rs: List<Routine
     extra: (slot: List<u8>) → program_eval_also_over([slot], Cons(last, earlier), ws) = rest):
     code.ComputesSret(machine, rs.len(), rooms(rs.len()), counts, ws, Cons(first, rest)) {
     let f = earlier.len();
-    let adapter = indirect_export(f, ps, ports);
-    let p = indirect_program(rs, adapter);
-    let present = rs.nth_snoc_here(adapter);
-    let here = (rs ++ [adapter]).nth_some_below(rs.len(), adapter, present);
-    placed_indirect<M>(p, placement, code, rooms, placed, machine, rs.len(), here, counts, ws, Cons(first, rest), f + 2,
-        λ slot io size limit => {
-            let call = indirect_call(last, earlier, rs, adapter, translated, checked, quiet, plain, dag, selected, r, found,
-                ws, count, first, rest, slot, io, agrees(slot), extra(slot));
-            indirect_run(rs, f, ps, ports, ws, Cons(first, rest), slot, io, ready, size, limit, call)
-        })
+    let p = indirect_program(rs, indirect_export(f, ps, ports));
+    placed_sret_at<M>(last, earlier, rs, ps, ports, translated, checked, quiet, plain, placement, code, rooms, placed, machine, counts, ws, first, rest, f + 1,
+        λ slot io => dag_registers(p, earlier_rows(rs.len()), dag, indirect_blocks(), f, selected, r, found, ws, count, [slot], io), ready, agrees, extra)
 }

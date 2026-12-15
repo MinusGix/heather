@@ -27,6 +27,10 @@ fn GuardSound(policy: GuardPolicy()) → Type {
     GuardLoopsRun(policy(t), t.blocks, calls, fuel, now, io)
 }
 
+fn guarded_arity(p: Program, entry, count: Nat) → Bool {
+    match p.routines.nth(entry) { None => False, Some(r) => r.results.len().same(count) }
+}
+
 fn guarded_routine(policy: GuardPolicy(), p: Program, blocks: Blocks, f: Nat) → Bool {
     let t = GuardTable(p.routines, blocks, f);
     t.certifies(policy(t))
@@ -88,7 +92,7 @@ theorem guarded_calls(policy: GuardPolicy(), sound: GuardSound(policy), p: Progr
                 None => Stuck(io),
                 Some(x) => x.call(blocks, calls, guard_fuel(m), args, Heap::of(before), io),
             };
-            j(sym(cong_fn(pick, found)), λ a _ => GuardAnswer(blocks, now.file, io, a), done)
+            j(sym(cong_fn(pick, found)), λ a _ => GuardResults(blocks, now.file, io, r.results.len(), a), done)
         },
     }
 }

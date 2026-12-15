@@ -25,10 +25,6 @@ import logic;
 import nat;
 import option;
 
-fn word_roles(n: Nat) → List<GuardRole> {
-    match n { Zero => [], Succ(k) => Cons(AnyWord, word_roles(k)) }
-}
-
 fn guarded_roles(n: Nat) → Nat → Nat → List<GuardRole> {
     match n {
         Zero => λ _ arity => word_roles(arity),
@@ -42,18 +38,26 @@ fn guarded_signature(p: Program, entry: Nat, fits: Bool) → Option<List<GuardRo
     match fits { False => None, True => p.routines.nth(entry).map(λ r => r.roles()) }
 }
 
-fn GuardedEntry(p: Program, entry, n, arity: Nat) → Type {
-    guarded_signature(p, entry, (n + n).leb(arity)) = Some(guarded_roles(n, 0, arity))
+fn GuardedSignature(p: Program, entry, n, arity, count: Nat) → Type {
+    guarded_signature(p, entry, (n + n).leb(arity) && guarded_arity(p, entry, count)) = Some(guarded_roles(n, 0, arity))
 }
 
-theorem guarded_entry_roles(p: Program, entry, n, arity: Nat, shape: GuardedEntry(p, entry, n, arity)):
-    p.routines.nth(entry).map(λ r => r.roles()) = Some(guarded_roles(n, 0, arity))
+fn GuardedEntry(p: Program, entry, n, arity: Nat) → Type { GuardedSignature(p, entry, n, arity, 1) }
+
+theorem guarded_entry_roles(p: Program, entry, n, arity, count: Nat, shape: GuardedSignature(p, entry, n, arity, count)):
+    (p.routines.nth(entry).map(λ r => r.roles()) = Some(guarded_roles(n, 0, arity))) ∧ (guarded_arity(p, entry, count) = True)
 {
-    let ready: (guarded_signature(p, entry, (n + n).leb(arity)) = Some(guarded_roles(n, 0, arity))) = shape;
-    match eq: (n + n).leb(arity) {
+    let ready: (guarded_signature(p, entry, (n + n).leb(arity) && guarded_arity(p, entry, count)) = Some(guarded_roles(n, 0, arity))) = shape;
+    match eq: (n + n).leb(arity) && guarded_arity(p, entry, count) {
         False => absurd(rewrite(eq, in := ready)),
-        True => rewrite(eq, in := ready),
+        True => ⟨rewrite(eq, in := ready), Bool::and_true_parts((n + n).leb(arity), guarded_arity(p, entry, count), eq).right⟩,
     }
+}
+
+theorem guarded_result_count(p: Program, entry, count: Nat, r: Routine, found: p.routines.nth(entry) = Some(r), ok: guarded_arity(p, entry, count) = True):
+    r.results.len() = count {
+    let test = λ (o: Option<Routine>) => match o { None => False, Some(row) => row.results.len().same(count) };
+    r.results.len().same_sound(count, trans(sym(cong_fn(test, found)), ok))
 }
 
 theorem guarded_words(now: Buffers(), ws: List<u64>): GuardValues(word_roles(ws.len()), GuardSpace::whole(now), 0, word_args(ws)) {
@@ -76,22 +80,34 @@ theorem guarded_inputs(now: Buffers(), n: Nat): (base: Nat) → (ws: List<u64>) 
     }
 }
 
-theorem guarded_answer(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat, blocks: Blocks,
+theorem guarded_results(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n, count: Nat, blocks: Blocks,
     now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, blocks, entry + 1) = True,
-    shape: GuardedEntry(p, entry, n, ws.len()), agree: ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws)):
-    GuardAnswer(blocks, now, io, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io))
+    shape: GuardedSignature(p, entry, n, ws.len(), count), agree: ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws)):
+    GuardResults(blocks, now, io, count, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io))
 {
-    let sizes: GuardHeap(blocks, now, now) = ⟨λ _ => refl, λ _ => refl⟩;
-    let roles = guarded_entry_roles(p, entry, n, ws.len(), shape);
+    let sizes: GuardHeap(blocks, now, now) = ⟨λ _ => refl, ⟨refl, λ _ => refl⟩⟩;
+    let form = guarded_entry_roles(p, entry, n, ws.len(), count, shape);
+    let roles = form.left;
     match found: p.routines.nth(entry) {
         None => absurd(rewrite(found, in := roles)),
         Some(r) => {
             let same = Option::some_inj(r.roles(), guarded_roles(n, 0, ws.len()), rewrite(found, in := roles));
             let call = guarded_calls(policy, sound, p, blocks, io, entry + 1, rows);
-            call(entry, Nat::le_refl(entry + 1), r, found, GuardSpace::whole(now), borrowed_values(n, 0, ws), 0,
-                rewrite(same, guarded_inputs(now, n, 0, ws, agree)), now, sizes)
+            let cnt = guarded_result_count(p, entry, count, r, found, form.right);
+            let done = call(entry, Nat::le_refl(entry + 1), r, found, GuardSpace::whole(now), borrowed_values(n, 0, ws), 0,
+                rewrite(same, guarded_inputs(now, n, 0, ws, agree)), now, sizes);
+            j(cnt, λ k _ => GuardResults(blocks, now, io, k, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io)), done)
         },
     }
+}
+
+theorem guarded_answer(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, n: Nat, blocks: Blocks,
+    now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, blocks, entry + 1) = True,
+    shape: GuardedEntry(p, entry, n, ws.len()), agree: ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws)):
+    GuardAnswer(blocks, now, io, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io))
+{
+    guard_result_single(blocks, now, io, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io),
+        guarded_results(policy, sound, p, entry, n, 1, blocks, now, ws, io, rows, shape, agree))
 }
 
 // A read-only call returns with its entire initial heap. The same
@@ -103,9 +119,16 @@ theorem guarded_read_run(policy: GuardPolicy(), sound: GuardSound(policy), p: Pr
 {
     let blocks = Blocks(λ _ => False);
     let done = guarded_answer(policy, sound, p, entry, n, blocks, now, ws, io, rows, shape, agree);
-    let kept = done.proof.proof.right.right(λ _ => refl);
+    let kept = done.proof.proof.right.right.right(λ _ => refl);
     let result = trans(done.proof.proof.left, cong_fn(λ (after: Buffers()) => Done(Answer([Word(done.witness)], Heap::of(after), io)), kept));
     completed_word(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io, done.witness, result)
+}
+
+theorem guarded_registers(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry, count: Nat,
+    blocks: Blocks, now: Buffers(), ws: List<u64>, io: Io, rows: guarded_program(policy, p, blocks, entry + 1) = True,
+    shape: GuardedSignature(p, entry, 0, ws.len(), count)): ResultsComplete(p, blocks, guard_fuel(entry + 1), entry, ws, now, io) {
+    let done = guarded_results(policy, sound, p, entry, 0, count, blocks, now, ws, io, rows, shape, refl);
+    Exists(done.witness, Exists(done.proof.witness, ⟨done.proof.proof.left, done.proof.proof.right.right.right.left⟩))
 }
 
 theorem guarded_word(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, entry: Nat,

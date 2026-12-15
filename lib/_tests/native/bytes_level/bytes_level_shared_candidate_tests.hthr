@@ -3,6 +3,8 @@
 import bytes_level::{Program};
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_export;
+import bytes_level_from_function_ir_complete;
+import logic;
 import bytes_level_guarded_complete;
 import bytes_level_guarded_counted;
 import bytes_level_guarded_program;
@@ -61,4 +63,13 @@ theorem list_completes(ws: List<u64>, arity: ws.len() = 2, io: Io):
     WordComplete(translated_sum(), guard_fuel(1), 0, ws, io) {
     let shape: GuardedEntry(translated_sum(), 0, 0, 2) = refl;
     guarded_word(counted_policy(), counted_policy_sound(), translated_sum(), 0, ws, io, refl, rewrite(arity, shape))
+}
+
+// The loop returns the accumulated sum and its final counter. It can be
+// called through two result registers, never a scalar signature.
+fn paired_sum() → Program { translate_program(sum_pass([7])).unwrap_or(Program([])) }
+theorem pair_candidate(): guarded_results_candidate(sum_pass([7]), 0, 2, 2) = True { refl }
+theorem pair_not_word(): ¬(GuardedEntry(paired_sum(), 0, 0, 2)) { λ bad => absurd(bad) }
+theorem pair_complete(n, acc: u64, io: Io): ResultsComplete(paired_sum(), Blocks(λ _ => False), guard_fuel(1), 0, [n, acc], [], io) {
+    guarded_registers(counted_policy(), counted_policy_sound(), paired_sum(), 0, 2, Blocks(λ _ => False), [], [n, acc], io, refl, refl)
 }

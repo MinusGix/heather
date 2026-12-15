@@ -42,7 +42,7 @@ fn shared_candidate(f: Function, earlier: List<Function>, counts: List<Nat>) →
 fn guarded_candidate(fs: List<Function>, entry: Nat, blocks: Blocks, labels, optimized: Bool) → Bool {
     match translate_program(fs) {
         None => False,
-        Some(p) => guarded_program(counted_policy(), p, blocks, entry + 1) &&
+        Some(p) => guarded_arity(p, entry, 1) && guarded_program(counted_policy(), p, blocks, entry + 1) &&
             (!labels || unlent_dag(p, program_counts(fs))) &&
             (!optimized || program_initialized(fs)) &&
             program_fits(fs, program_counts(fs)),
@@ -50,16 +50,18 @@ fn guarded_candidate(fs: List<Function>, entry: Nat, blocks: Blocks, labels, opt
 }
 
 // A quiet program with a word entry can use the same counted loops.
-// All routine results, including the entry, must pass the single-word
-// check in guarded_program.
-fn guarded_word_candidate(fs: List<Function>, entry, arity: Nat) → Bool {
+// Calls can return several words. The public result count has to
+// match the entry that the driver will expose.
+fn guarded_results_candidate(fs: List<Function>, entry, arity, count: Nat) → Bool {
     match translate_program(fs) {
         None => False,
         Some(p) => match p.routines.nth(entry) {
             None => False,
-            Some(r) => arity.same(r.parameters.len()) && dag_types(r.parameters) &&
+            Some(r) => r.results.len().same(count) && arity.same(r.parameters.len()) && dag_types(r.parameters) &&
                 program_quiet(fs) && guarded_program(counted_policy(), p, Blocks(λ _ => False), entry + 1) &&
                 program_fits(fs, program_counts(fs)),
         },
     }
 }
+
+fn guarded_word_candidate(fs: List<Function>, entry, arity: Nat) → Bool { guarded_results_candidate(fs, entry, arity, 1) }

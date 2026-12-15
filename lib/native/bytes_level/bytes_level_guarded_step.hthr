@@ -32,7 +32,7 @@ fn CheckedGuards::then(self a: CheckedGuards, b: CheckedGuards) → CheckedGuard
 }
 
 fn GuardHeap(blocks: Blocks, now, after: Buffers()) → Type {
-    SameLengths(now, after) ∧ (((b: Nat) → blocks.written(b) = False) → after = now)
+    SameLengths(now, after) ∧ ((after.len() = now.len()) ∧ (((b: Nat) → blocks.written(b) = False) → after = now))
 }
 
 record GuardStep(s, t: GuardEnv, blocks: Blocks, now: GuardSpace, cap: u64, ins: Instr, l: Locals, before: Buffers(), io: Io) {
@@ -228,10 +228,11 @@ theorem GuardEnv::store_step(self s: GuardEnv, bytes, view, ptr, src: Nat, block
             let writing = λ (loc: Loc) (n: Nat) => heap.put(blocks.written, loc, Piece::plain(low_bytes(n, value)));
             let put = λ (o: Option<Heap>) => o.and_then(λ (m: Heap) => Some(Config(l, m, io)));
             let allowed = trans(cong_fn(blocks.written, same), parts.right);
+            let count = trans(heap.placed_count(a, Piece::plain(low_bytes(1, value))), sizes.right.left);
             let store = trans(cong_fn(writing(a), bytes.same_sound(1, parts.left)), write_ok(blocks, before, a, value, allowed, inside));
             GuardStep(s.keeps_refl(), l, write_byte(before, a, value),
                 trans(cong_fn(λ (o: Option<Loc>) => o.and_then(λ loc => put(writing(loc, bytes))), address.proof.left), cong_fn(put, store)),
-                h, ⟨λ k => trans(write_sizes(before, a, value, inside, k), sizes.left(k)), λ no => absurd(trans(sym(allowed), no(a.block)))⟩)
+                h, ⟨λ k => trans(write_sizes(before, a, value, inside, k), sizes.left(k)), ⟨count, λ no => absurd(trans(sym(allowed), no(a.block)))⟩⟩)
         },
         _ => λ no => absurd(no),
     }
