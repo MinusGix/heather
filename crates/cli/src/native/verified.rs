@@ -33,6 +33,7 @@ use super::answers::{Answers, Reading};
 mod entry;
 mod emission;
 mod indirect;
+mod levels;
 mod shared;
 mod spans;
 mod translation;
@@ -1524,8 +1525,8 @@ pub(crate) fn high_place(m: u64) -> String {
 /// How many levels past the first the recursions of `program` (stated at
 /// one level, [`Shape::leveled`]) run at within `budget` bytes of stack
 /// below its root's return address: the most at which the root's row of the
-/// room table is no more (`program_rooms_by`, a function that calls itself
-/// asking for a frame and a call's words a level). The table is read at one
+/// room table is no more (a function that calls itself asking for a
+/// frame and a call's words a level). The table is read at one
 /// level and at two, as the placement sizes each frame, which gives a level's
 /// bytes; the answer is then read back, since a root over two recursions
 /// asks for the larger row and not their sum.
@@ -1536,15 +1537,23 @@ pub(super) fn levels_within(elab: &Elaborator, answers: &Answers, prefix: &str, 
     let m = program.functions;
     let probe = format!("{module}_levels");
     let mut fork = planner(elab, answers, prefix, &probe, prefix, &definitions, m);
-    let Placed { saves, slots, .. } = legacy_place(&mut fork, &probe, prefix, &vec![None; m], m)?;
     let numbers = |values: &[u64]| values.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    let sized = if levels::selected(&mut fork, &probe, prefix)? {
+        let frames = levels::plan(&mut fork, &probe, prefix, m)?.frames;
+        imports.push_str("import bytes_level_levels_plan;\n");
+        format!("level_rooms(fs, [{}])", numbers(&frames))
+    } else {
+        let Placed { saves, slots, .. } = legacy_place(&mut fork, &probe, prefix, &vec![None; m], m)?;
+        format!("program_rooms_by(fs, λ (f: Nat) => rooms_at([{}], f), λ (f: Nat) => rooms_at([{}], f))",
+            numbers(&slots), numbers(&saves))
+    };
     let mut reads = 0;
     let mut row_at = |fork: &mut Reading, more: u64| -> Result<u64, String> {
         reads += 1;
         let reading = format!("{probe}_rooms_{reads}");
         fork.define(&reading, &format!("{imports}import function_ir_levels;\nimport {probe};
-fn {prefix}_rooms_at() → List<Nat> {{ program_rooms_by(program_deepened({prefix}_program(), {more}), λ (f: Nat) => rooms_at([{}], f), λ (f: Nat) => rooms_at([{}], f)) }}
-", numbers(&slots), numbers(&saves)));
+fn {prefix}_rooms_at() → List<Nat> {{ let fs = program_deepened({prefix}_program(), {more}); {sized} }}
+"));
         let rows = fork.read(&format!("{reading}::{prefix}_rooms_at")).map_err(|e| format!("`{prefix}_rooms_at`: {e}"))?;
         rows.get(program.root).copied().ok_or_else(|| "the program's room table did not read back".to_string())
     };
@@ -1614,10 +1623,13 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
         if spans || counted { extra.push_str(spans::GUARD_IMPORTS); }
         if spans { extra.push_str(spans::IMPORTS); }
         if backend == shared::Backend::Indirect { extra.push_str("import bytes_level_indirect;\n"); }
+        if backend == shared::Backend::Levels { extra.push_str(levels::IMPORTS); }
         imports.push_str(shared::IMPORTS);
         imports.push_str(&extra);
         rooms_extra = if backend == shared::Backend::Indirect {
             indirect::translated(prefix, f - 1, program.arity, sret.unwrap() + 1)
+        } else if backend == shared::Backend::Levels {
+            format!("\nfn {prefix}_translated() → Program {{ level_program({prefix}_program()) }}\n")
         } else { shared::translated(prefix, &stem) };
         let translated = if staged {
             let rows = translation::rows(&mut fork, &probe, prefix, &stem, program, &imports, &rooms_extra)?;
@@ -1638,7 +1650,12 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
         fork.read(&format!("{module}::{prefix}_{item}")).map_err(|e| format!("`{prefix}_{item}`: {e}"));
     let rest = |placement: &[String], left: usize| format!("[{}]", placement[placement.len() - left..].join(", "));
     let numbers = |values: &[u64]| values.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
-    let (mut placement, mut starts_at, table_rooms) = if shared {
+    let mut frames = String::new();
+    let (mut placement, mut starts_at, table_rooms) = if backend == shared::Backend::Levels {
+        let plan = levels::plan(&mut fork, &probe, prefix, m)?;
+        frames = format!("fn {prefix}_frames() → Nat → Nat {{ λ (f: Nat) => rooms_at([{}], f) }}\n", numbers(&plan.frames));
+        (plan.placement, plan.starts, plan.rooms)
+    } else if shared {
         shared::plan(&mut fork, &probe, prefix, &stem, &imports, &rooms_extra, m)?
     } else {
         let Placed { placement, starts_at, saves, slots } = legacy_place(&mut fork, &probe, prefix, &placed, m)?;
@@ -1655,7 +1672,7 @@ fn {prefix}_rooms_read() → List<Nat> {{ program_rooms_by({stem}_program(), λ 
 // The stack each function asks for below its return address: its frame
 // and its callees' rooms below it, checked at each emitted function.
 fn {prefix}_rooms() → Nat → Nat {{ λ (f: Nat) => rooms_at([{}], f) }}
-", numbers(&table_rooms));
+{frames}", numbers(&table_rooms));
     // Function `k`'s code and what the placement has left after it, as the
     // certificate states them and as the next function's read starts from.
     let stated = |placement: &[String], k: usize, items: &[(u64, String)], left: usize| {
@@ -2136,6 +2153,8 @@ theorem {prefix}_returns<M>(machine: Machine<M>{comma}{typed}): {prefix}_code().
 {proof}
 }}
 ", room = room(f)));
+    } else if backend == shared::Backend::Levels {
+        text.push_str(&levels::returns(prefix, program, room(f), &premise, witness));
     } else if shared {
         text.push_str(&shared::returns(prefix, program, room(f), counted));
     } else {

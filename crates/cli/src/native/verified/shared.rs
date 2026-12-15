@@ -18,13 +18,16 @@ import linux_world;
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect }
+pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect, Levels }
 
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
 pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) -> Result<Backend, String> {
-    if (program.lent.is_some() && program.sret.is_none()) || program.optimize || program.leveled || !program.entries.is_empty() {
+    if (program.lent.is_some() && program.sret.is_none()) || program.optimize || !program.entries.is_empty() {
         return Ok(Backend::Legacy);
+    }
+    if program.leveled {
+        return Ok(if super::levels::selected(fork, probe, p)? { Backend::Levels } else { Backend::Legacy });
     }
     let module = format!("{probe}_selection");
     // A fixed-size return slot has no public length word. In this case
@@ -66,6 +69,9 @@ pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], backe
     // Each proof checks one emission and its frame. Name the already
     // proved tail so the next statement need not reduce it again.
     let m = after.len();
+    let (predicate, table, step, cost) = if backend == Backend::Levels {
+        ("LevelCode", "frames", "level_step_as", "refl")
+    } else { ("PlacedFor", "rooms", "placed_step_as", "trivial") };
     let mut more = "refl".to_string();
     let mut steps = String::new();
     for (k, &(_, _, names)) in after.iter().enumerate().rev() {
@@ -75,13 +81,16 @@ pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], backe
             (format!("{p}_code_{}()", k - 1), format!("{p}_rest_{}()", k - 1), after[k - 1].2)
         };
         steps.push_str(&format!("
-theorem {p}_placed_{k}(): PlacedFor({p}_rooms(), {p}_code(), {m}, {p}_translated().routines.drop({k}),
+theorem {p}_placed_{k}(): {predicate}({p}_{table}(), {p}_code(), {m}, {p}_translated().routines.drop({k}),
     {prog}, {k}, {ps}, {labels}) {{
-    placed_step_as({p}_rooms(), {p}_code(), {m}, {p}_translated().routines.at_below({k}, trivial), {p}_translated().routines.drop({next}),
-        {prog}, {k}, {ps}, {labels}, {p}_code_{k}(), {p}_rest_{k}(), {names}, {p}_emits_{k}(), trivial, {more})
+    {step}({p}_{table}(), {p}_code(), {m}, {p}_translated().routines.at_below({k}, trivial), {p}_translated().routines.drop({next}),
+        {prog}, {k}, {ps}, {labels}, {p}_code_{k}(), {p}_rest_{k}(), {names}, {p}_emits_{k}(), {cost}, {more})
 }}
 ", next = k + 1));
         more = format!("{p}_placed_{k}()");
+    }
+    if backend == Backend::Levels {
+        return super::levels::lowering(p, m, &steps, &more);
     }
     let (checked, valid, plain, descending) = if backend == Backend::Spans {
         (String::new(), format!("{p}_rows_checked_0().valid"), format!("{p}_rows_checked_0().plain"), format!("{p}_rows_checked_0().descending"))
@@ -182,6 +191,10 @@ fn {p}_nodes() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
         }
         return Err(diagnostic);
     }
+    placement(&raw, count)
+}
+
+pub(super) fn placement(raw: &[u64], count: usize) -> Result<(Vec<String>, Vec<usize>, Vec<u64>), String> {
     let malformed = "the shared planner returned a malformed frame or placement row";
     let (rooms, mut rows) = raw.split_at_checked(count).ok_or(malformed)?;
     let mut starts = Vec::with_capacity(count);

@@ -628,7 +628,7 @@ fn a_recursion_is_compiled_within_a_stack_budget() {
     // its levels past the first (`rsum::defined_within`); its caller's
     // where its calls stay within them (`rsum_pair::within`).
     let claims: [(&str, &[&str]); 2] = [
-        ("rsum", &["program_deepened(recursion::", "::agrees_within(", "::defined_within(", "within: recursion::rsum::measure(a0) <= 62", "_returns"]),
+        ("rsum", &["program_deepened(recursion::", "::agrees_within(", "::defined_within(", "within: recursion::rsum::measure(a0) <= 63", "_returns"]),
         ("rsum_pair", &["program_deepened(recursion::", "::agrees_within(", "::defined_within(", "within: recursion::rsum_pair::within(61, a0, a1).IsTrue()", "_returns"])];
     for (function, claims) in claims {
         let result = compile(function, "2048", &dir.join(format!("{function}.s")));
@@ -637,6 +637,10 @@ fn a_recursion_is_compiled_within_a_stack_budget() {
         for claim in claims {
             assert!(certificate.contains(claim), "{function}: missing {claim}");
         }
+        for claim in ["LevelPlaced(", "level_step_as(", "level_word_computes<M>(", ".lower_plain("] {
+            assert!(certificate.contains(claim), "{function}: missing {claim}");
+        }
+        assert!(!certificate.contains("compiled_computes<M>("), "{function}: used the legacy machine proof");
         assert!(certificate.contains("_sysv_entry<M>(") && certificate.contains("SysvWord<M>(machine, "));
         assert!(!certificate.contains("_defined_everywhere"), "{function}: a recursion's program is not defined at every word");
     }
@@ -651,7 +655,9 @@ int main(void) {
         if (rsum(n) != n * (n + 1) / 2) return 1;
         if (rsum_pair(n, 19 - n) != n * (n + 1) / 2 + (19 - n) * (20 - n) / 2) return 2;
     }
-    puts("20 depths passed");
+    if (rsum(63) != 2016) return 3;
+    if (rsum_pair(61, 61) != 3782) return 4;
+    puts("20 depths and both budget endpoints passed");
     return 0;
 }
 "#).unwrap();
