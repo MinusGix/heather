@@ -20,6 +20,8 @@ import bytes_level_from_function_ir_sound;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir_shift;
 import sha512_round;
+import sha256_round;
+import sha256_stream;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -266,16 +268,152 @@ fn RunsAsOld(functions: List<Function>, buffers: Buffers(), f: Nat, words: List<
     ((b: Nat) → answer.heap.bytes(b) = buffer_bytes(program_run(functions, buffers, f, words).buffers, b))
 }
 
-// An export's own program: sha512_t1, a word function.
+// The exports' own programs: all twelve fast EXPORTS.tsv programs pass
+// `program_fits` by bare `refl` (zero axioms), and `translated_runs_as_checked`
+// yields `RunsAsOld` for any fuel, function, arguments, and buffers.
 theorem sha512_t1_fits(): program_fits(sha512_t1::program, program_counts(sha512_t1::program)) = True { refl }
 
 theorem sha512_t1_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < sha512_t1::program.len(), args: List<Value>, words: List<BitVec(64)>, heap: Heap,
-    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(sha512_t1::program), f), 0, args, words),
+    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(sha512_t1::program), f), 0, buffers, args, words),
     heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(sha512_t1::program), blocks, fuel, f, args, heap, io) = Done(answer)):
     RunsAsOld(sha512_t1::program, buffers, f, words, answer) {
     translated_runs_as_checked(sha512_t1::program, translated(sha512_t1::program), refl, sha512_t1_fits(), blocks, fuel, f, below, args, words, heap, buffers, io,
         answer, agree, heap_is, ran)
 }
+
+theorem sha512_t2_fits(): program_fits(sha512_t2::program, program_counts(sha512_t2::program)) = True { refl }
+theorem sha512_next_fits(): program_fits(sha512_next::program, program_counts(sha512_next::program)) = True { refl }
+theorem sha256_t1_fits(): program_fits(sha256_t1::program, program_counts(sha256_t1::program)) = True { refl }
+theorem sha256_t2_fits(): program_fits(sha256_t2::program, program_counts(sha256_t2::program)) = True { refl }
+theorem sha256_next_fits(): program_fits(sha256_next::program, program_counts(sha256_next::program)) = True { refl }
+
+// Form 1 (bounded loops) + Form 2 (guarded byte loads) + byte stores:
+// the `native_tool_spans` exports.
+theorem count_newlines_fits(): program_fits(count_newlines::program, program_counts(count_newlines::program)) = True { refl }
+
+theorem count_newlines_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < count_newlines::program.len(), args: List<Value>, words: List<BitVec(64)>,
+    heap: Heap, buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(count_newlines::program), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b),
+    ran: run(translated(count_newlines::program), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(count_newlines::program, buffers, f, words, answer) {
+    translated_runs_as_checked(count_newlines::program, translated(count_newlines::program), refl, count_newlines_fits(), blocks, fuel, f, below, args, words,
+        heap, buffers, io, answer, agree, heap_is, ran)
+}
+
+theorem raise_span_fits(): program_fits(raise_span::program, program_counts(raise_span::program)) = True { refl }
+
+theorem raise_span_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < raise_span::program.len(), args: List<Value>, words: List<BitVec(64)>, heap: Heap,
+    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(raise_span::program), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(raise_span::program), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(raise_span::program, buffers, f, words, answer) {
+    translated_runs_as_checked(raise_span::program, translated(raise_span::program), refl, raise_span_fits(), blocks, fuel, f, below, args, words, heap, buffers,
+        io, answer, agree, heap_is, ran)
+}
+
+theorem raise_letters_fits(): program_fits(List::raise_letters::program, program_counts(List::raise_letters::program)) = True { refl }
+
+theorem copy_span_fits(): program_fits(copy_span::program, program_counts(copy_span::program)) = True { refl }
+
+theorem copy_span_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < copy_span::program.len(), args: List<Value>, words: List<BitVec(64)>, heap: Heap,
+    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(copy_span::program), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(copy_span::program), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(copy_span::program, buffers, f, words, answer) {
+    translated_runs_as_checked(copy_span::program, translated(copy_span::program), refl, copy_span_fits(), blocks, fuel, f, below, args, words, heap, buffers,
+        io, answer, agree, heap_is, ran)
+}
+
+// Form 4 (lends over disjoint sub-views with write-permission checking):
+// `copy_window` lends two sub-views into `copy_span`.
+theorem copy_window_fits(): program_fits(copy_window::program, program_counts(copy_window::program)) = True { refl }
+
+theorem copy_window_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < copy_window::program.len(), args: List<Value>, words: List<BitVec(64)>, heap: Heap,
+    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(copy_window::program), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(copy_window::program), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(copy_window::program, buffers, f, words, answer) {
+    translated_runs_as_checked(copy_window::program, translated(copy_window::program), refl, copy_window_fits(), blocks, fuel, f, below, args, words, heap,
+        buffers, io, answer, agree, heap_is, ran)
+}
+
+// Form 3 (wide 4-byte stores + loop): `Sha256::init`.
+theorem sha256_init_fits(): program_fits(Sha256::init::program, program_counts(Sha256::init::program)) = True { refl }
+
+theorem sha256_init_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < Sha256::init::program.len(), args: List<Value>, words: List<BitVec(64)>, heap: Heap,
+    buffers: Buffers(), io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(Sha256::init::program), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(Sha256::init::program), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(Sha256::init::program, buffers, f, words, answer) {
+    translated_runs_as_checked(Sha256::init::program, translated(Sha256::init::program), refl, sha256_init_fits(), blocks, fuel, f, below, args, words, heap,
+        buffers, io, answer, agree, heap_is, ran)
+}
+
+// Each single-form probe checked by `refl` and instantiated into `RunsAsOld`.
+theorem reads_at_fits(): program_fits(reads_at(), program_counts(reads_at())) = True { refl }
+
+theorem reads_at_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 1, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io,
+    answer: Answer, agree: ArgsAgree(lent_count(program_counts(reads_at()), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(reads_at()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(reads_at(), buffers, f, words, answer) {
+    translated_runs_as_checked(reads_at(), translated(reads_at()), refl, reads_at_fits(), blocks, fuel, f, below, args, words, heap, buffers, io, answer, agree,
+        heap_is, ran)
+}
+
+theorem stores_at_fits(): program_fits(stores_at(), program_counts(stores_at())) = True { refl }
+
+theorem stores_at_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 1, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io,
+    answer: Answer, agree: ArgsAgree(lent_count(program_counts(stores_at()), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(stores_at()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(stores_at(), buffers, f, words, answer) {
+    translated_runs_as_checked(stores_at(), translated(stores_at()), refl, stores_at_fits(), blocks, fuel, f, below, args, words, heap, buffers, io, answer,
+        agree, heap_is, ran)
+}
+
+theorem wide_at_fits(): program_fits(wide_at(), program_counts(wide_at())) = True { refl }
+
+theorem wide_at_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 1, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io,
+    answer: Answer, agree: ArgsAgree(lent_count(program_counts(wide_at()), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(wide_at()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(wide_at(), buffers, f, words, answer) {
+    translated_runs_as_checked(wide_at(), translated(wide_at()), refl, wide_at_fits(), blocks, fuel, f, below, args, words, heap, buffers, io, answer, agree,
+        heap_is, ran)
+}
+
+// Form 1 (constant nonzero-bound loop) + Form 5 (`also` multi-word results).
+fn summing_const() → List<Function> {
+    [Function(parameters := [], body := compose(leaf([Const(64, 0, 4), Const(64, 1, 0)]),
+        Loop([1], 0, [2], 3, leaf([Add(64, 4, 2, 3), Const(1, 5, 0)]), 5, [4], [6], 7)), result := 6, also := [7])]
+}
+
+theorem summing_const_fits(): program_fits(summing_const(), program_counts(summing_const())) = True { refl }
+
+theorem summing_const_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 1, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(),
+    io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(summing_const()), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(summing_const()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(summing_const(), buffers, f, words, answer) {
+    translated_runs_as_checked(summing_const(), translated(summing_const()), refl, summing_const_fits(), blocks, fuel, f, below, args, words, heap, buffers, io,
+        answer, agree, heap_is, ran)
+}
+
+theorem summing_const_word0(): answer_word(run(translated(summing_const()), reading(), 16, 0, [], Heap::of([]), io()), 0) = Some(10) { refl }
+theorem summing_const_word1(): answer_word(run(translated(summing_const()), reading(), 16, 0, [], Heap::of([]), io()), 1) = Some(1) { refl }
+
+// Form 5 (`also` across `Call` and `Function`): caller binds both result words
+// of callee and returns their sum alongside the second word.
+fn calls_also() → List<Function> {
+    [Function(parameters := [0, 1], body := compose(Call(0, [0, 1], 2, [3]), leaf([Add(64, 4, 2, 3)])), result := 4, also := [3]),
+        Function(parameters := [0, 1], body := leaf([Add(64, 2, 0, 1), Sub(64, 3, 0, 1)]), result := 2, also := [3])]
+}
+
+theorem calls_also_fits(): program_fits(calls_also(), program_counts(calls_also())) = True { refl }
+
+theorem calls_also_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 2, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(), io: Io,
+    answer: Answer, agree: ArgsAgree(lent_count(program_counts(calls_also()), f), 0, buffers, args, words),
+    heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(calls_also()), blocks, fuel, f, args, heap, io) = Done(answer)):
+    RunsAsOld(calls_also(), buffers, f, words, answer) {
+    translated_runs_as_checked(calls_also(), translated(calls_also()), refl, calls_also_fits(), blocks, fuel, f, below, args, words, heap, buffers, io, answer,
+        agree, heap_is, ran)
+}
+
+theorem calls_also_word0(): answer_word(run(translated(calls_also()), reading(), 8, 1, [word(5), word(2)], Heap::of([]), io()), 0) = Some(10) { refl }
+theorem calls_also_word1(): answer_word(run(translated(calls_also()), reading(), 8, 1, [word(5), word(2)], Heap::of([]), io()), 1) = Some(3) { refl }
 
 // Two functions: the second calls the first under a comparison's branch.
 fn calls_under_branch() → List<Function> {
@@ -286,7 +424,7 @@ fn calls_under_branch() → List<Function> {
 theorem calls_under_branch_fits(): program_fits(calls_under_branch(), program_counts(calls_under_branch())) = True { refl }
 
 theorem calls_under_branch_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 2, args: List<Value>, words: List<BitVec(64)>, heap: Heap, buffers: Buffers(),
-    io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(calls_under_branch()), f), 0, args, words),
+    io: Io, answer: Answer, agree: ArgsAgree(lent_count(program_counts(calls_under_branch()), f), 0, buffers, args, words),
     heap_is: (b: Nat) → heap.bytes(b) = buffer_bytes(buffers, b), ran: run(translated(calls_under_branch()), blocks, fuel, f, args, heap, io) = Done(answer)):
     RunsAsOld(calls_under_branch(), buffers, f, words, answer) {
     translated_runs_as_checked(calls_under_branch(), translated(calls_under_branch()), refl, calls_under_branch_fits(), blocks, fuel, f, below, args, words, heap,
@@ -296,10 +434,31 @@ theorem calls_under_branch_runs_as_old(blocks: Blocks, fuel, f: Nat, below: f < 
 // And the run itself: 2 + 3 below the bound, read both ways.
 theorem calls_under_branch_new(): answer_word(run(translated(calls_under_branch()), reading(), 8, 1, [word(2), word(3)], Heap::of([]), io()), 0) = Some(5) { refl }
 
-// Control: a program with a loop is not one the check passes yet (the
-// issue's log). (A refused program passes it vacuously: the theorem is
-// about the translation's `Done`s, and a refused program has none.)
+// Negative controls (`program_fits(...) = False` by `refl`):
+// 1. A loop whose bound is a runtime parameter rather than a known nonzero
+//    constant (still blocked by `bytes-level-loop-zero-copy-widths`).
 theorem loop_unfit(): program_fits(summing(), program_counts(summing())) = False { refl }
+
+// 2. A `Lend` passing a read-only (`written := False`) view to a callee that
+//    stores into that buffer: translation succeeds, but `program_fits` refuses
+//    because the old `Lend` would discard the callee's store while the bytes
+//    level commits it to the heap.
+fn lend_readonly_write() → List<Function> {
+    [Function(parameters := [0, 1, 2, 3], body := compose(leaf([Const(64, 4, 0)]),
+            Lend([View(buffer := 0, home := 0, start := 4, end := 1, written := False, base := 5, length := 6)], 0, [2, 3], 7)), result := 7, lent := 1),
+        Function(parameters := [0, 1, 2, 3], body := compose(leaf([UnsignedLessThan(64, 4, 2, 1)]),
+            when(4, leaf([BufferStore(5, 0, 2, 3)]), leaf([Const(64, 5, 0)]))), result := 5, lent := 1)]
+}
+
+theorem lend_readonly_write_translates(): refused(lend_readonly_write()) = False { refl }
+theorem lend_readonly_write_unfit(): program_fits(lend_readonly_write(), program_counts(lend_readonly_write())) = False { refl }
+
+// 3. An `Until` region is not covered by `RegionFits`.
+fn until_loop() → List<Function> {
+    [Function(parameters := [0], body := Until([0], [1], leaf([Const(1, 2, 1)]), 2, [1], [3]), result := 3)]
+}
+
+theorem until_unfit(): program_fits(until_loop(), program_counts(until_loop())) = False { refl }
 
 // The groundwork for loops: summing's pass, read at the offset its
 // translation gives it (the loop at 0 from id 8: `e` = 8 + 11), runs as the
