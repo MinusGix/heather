@@ -11,6 +11,10 @@ import owned_pin;
 import owned_pin_words;
 import bitvec_nat;
 import list_window;
+import logic;
+import bool;
+import spec_world;
+import placement_seam;
 
 owned fn paired_windows(left, right: List<u8>, lo, hi: u64, tag: u8) →
     (a: u64, b: u64, x: &{left[a..b]} List<u8>, y: &{right[a..b]} List<u8>, mark: u64) {
@@ -51,4 +55,19 @@ theorem paired_windows::pin(t: paired_windows::PinInput):
         rewrite(length(t.xs, t.left), length(t.ys, t.right), toNat_sub(64, t.hi, t.lo, t.ordered),
             sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.tag)), refl);
     trans(leaf_denotes(ds, fs, args, refl), sym(src))
+}
+
+theorem paired_windows::pin_pres(t: paired_windows::PinInput):
+    PinPres(paired_windows::schema, owned::program_fns([paired_windows::ir]), paired_windows::pin_args(t)) {
+    let ds = paired_windows::schema;
+    let tys = spec_tys(ds);
+    let fs = owned::program_fns([paired_windows::ir]);
+    let a = paired_windows::pin_args(t);
+    let done: (leaf_ends(ds, fs, a) = True) = refl;
+    let ok = spec_find_least(tys, λ k => spec_ends(tys, spec_strs(ds), funcs_at(fs), spec_dflt(ds), k),
+        0, a, 1, done, spec_bound(), 0, { omega }, leaf_below_bound());
+    let sub = toNat_sub(64, t.hi, t.lo, t.ordered);
+    let left: t.lo.toNat() + (t.hi - t.lo).toNat() <= t.xs.len() = omega(sub, t.ordered, t.left);
+    let right: t.lo.toNat() + (t.hi - t.lo).toNat() <= t.ys.len() = omega(sub, t.ordered, t.right);
+    Exists(1, ⟨refl, ⟨ok.right, ⟨squash(left), ⟨squash(right), trivial⟩⟩⟩⟩)
 }

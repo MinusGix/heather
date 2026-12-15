@@ -8,13 +8,27 @@ import owned_pin;
 import owned_pin_window;
 import spec_auto;
 
+fn field::scan() → WindowScan {
+    WindowScan(owned::program_fns(field::program), 44, field::run, field::run::unfold,
+        λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl)
+}
+
+theorem field::ends(t: ScanInput): ScanEnds(field::scan(), t.xs, t.n) {
+    checked_scan(field::scan(), t, auto_infer_ranks(field::scan().fs), λ _ => refl, refl, refl, refl, refl)
+}
+
+theorem csv_safe(t: ScanInput):
+    PinPres(field::schema, owned::program_fns(field::program), window_args(t.xs, t.n, t.lo)) {
+    let s = field::scan();
+    let access: ScanAccess(s) = ScanAccess(λ _ _ _ => ⟨refl, refl⟩, λ _ _ _ => refl, λ _ _ _ => refl, λ _ _ _ _ h => h,
+        λ _ _ _ _ _ ok good lt => ⟨good, ⟨lt, ⟨squash(ok), trivial⟩⟩⟩, λ _ _ _ _ _ h => h);
+    window_safe(s, access, t, field::ends(t))
+}
+
 theorem csv_agrees(t: ScanInput):
     leaf_world(field::schema, owned::program_fns(field::program), 0, window_args(t.xs, t.n, t.lo)) =
         { let r = field(t.xs, t.n, t.lo); window_out(r.lo, r.hi, r.f) } {
-    let fs = owned::program_fns(field::program);
-    let s = WindowScan(fs, 44, field::run, field::run::unfold,
-        λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ => refl);
-    pin_window(s, t, auto_infer_ranks(fs), λ _ => refl, refl, refl, refl, refl)
+    pin_window(field::scan(), t, field::ends(t))
 }
 
 fn csv_spec(n, lo: u64) → WindowData() {

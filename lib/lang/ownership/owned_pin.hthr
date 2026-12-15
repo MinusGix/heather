@@ -62,6 +62,12 @@ fn leaf_world(ds: List<TypeDesc>, fs: List<Func>) → Callees(spec_tys(ds)) {
     spec_world(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds))
 }
 
+// A pin can restrict its inputs, for example to ordered slice bounds.
+// Prove the very same precondition as owned_spec at that encoder.
+fn PinPres(ds: List<TypeDesc>, fs: List<Func>, args: PinData(ds)) → Type {
+    spec_pres(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), spec_quiet(fs), 0, args)
+}
+
 fn leaf_ends(ds: List<TypeDesc>, fs: List<Func>, args: List<Dyn(spec_tys(ds))>) → Bool {
     spec_ends(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), 1, 0, args)
 }
