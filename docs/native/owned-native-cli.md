@@ -176,6 +176,13 @@ to check the entire frame against the literal bytes. The caller supplies
 the original stack word with arbitrary high bits. These theorems concern
 the reflected entry.
 
+For a slice returning three words, [SysvSretEntry](../../lib/native/bytes_level/bytes_level_sysv_sret.hthr)
+takes the result address in RDI and the slice in RSI and RDX. The caller
+lends a separate writable result span of at least 24 bytes. On normal
+return, the three words occupy offsets 0, 8 and 16 and RAX holds the
+original address. [The linked example](../../lib/_tests/native/bytes_level/bytes_level_sysv_sret_tests.hthr)
+checks minimum, maximum and sum for one concrete input.
+
 For guarded `List<u64>` reads and writes, import `owned_pin` and place
 `generate pin_read("fetch");` or `generate pin_write("store_at");` after
 the corresponding `owned fn`. These generate a separate `::pin` theorem
@@ -197,8 +204,21 @@ recursive step. The source fold and reflected body must both compute the
 named binary operation. The [fold examples](../../lib/_tests/lang/ownership/owned_pin_loop_tests.hthr)
 show a product starting at one, a checksum through the public symbol,
 and rejection of changed operators and seeds. The CLI test
-`owned_public_read_and_fold_agree_with_source` checks the public read and
-checksum in a separate Heather module importing the emitted certificates.
+`owned_public_read_and_fold_agree_with_source` checks the read, checksum and
+mutable histogram in a separate module importing the emitted certificates.
+
+For a read-only list of keys and a mutable word buffer, import
+`owned_pin_mut_loop` and name the operation on the key and old value.
+
+```heather
+fn count_key(_k, old: u64) → u64 { old + 1 }
+generate prove_spec_total("histogram", histogram::program);
+generate pin_updates("histogram", "count_key");
+```
+
+The [histogram and marking proofs](../../lib/_tests/lang/ownership/owned_pin_mut_loop_tests.hthr)
+cover repeated keys and out-of-bounds writes. Both lists must have lengths
+that fit a word. Omitting the caller's write-back breaks the proof.
 [General source agreement](../../issues/owned-fn-source-pin.md) remains open.
 
 A certificate that reaches an axiom is refused (`refuse_assumptions`, as
@@ -408,8 +428,10 @@ The proof boundary depends on the output.
   narrow seventh, a checked frame reserves eight bytes for a normalized
   copy and eight for the private return address. The assembler receives
   the literal bytes of the prefix, including the call and cleanup.
-  Jumps, guards, stack arrays, hidden result pointers and eight-word calls
-  with narrow stacked arguments still require an unverified shim.
+  An unguarded entry at offset zero taking a slice and returning three
+  words uses a checked 16-byte frame for the result pointer and return
+  address. Jumps, guards, stack arrays, other hidden-result shapes and
+  eight-word calls with narrow stacked arguments still use unverified shims.
   The header identifies the proof boundary and gives the C declaration.
   It also states the symbol's signature
   (`# signature:`, Rust-like) and its stack (`# stack:`: the bytes below

@@ -58,11 +58,14 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 
 For `owned fn`, the default claim starts at the reflected program.
 [Source pins](../../lib/lang/ownership/owned_pin.hthr) extend it to guarded
-`List<u64>` reads and writes and [word folds](../../lib/lang/ownership/owned_pin_loop.hthr)
+`List<u64>` reads and writes, [word folds](../../lib/lang/ownership/owned_pin_loop.hthr)
+and [indexed updates](../../lib/lang/ownership/owned_pin_mut_loop.hthr)
 on request. [Direct System V entries](../../lib/native/bytes_level/bytes_level_sysv.hthr)
 cover fall-through at offset zero, including register extensions and up to
 two full-width stack words. A [checked frame](../../lib/native/bytes_level/bytes_level_sysv_frame.hthr)
-also covers a narrow seventh argument on a seven-word entry. Jumps and
+also covers a narrow seventh argument on a seven-word entry. The
+[hidden result pointer proof](../../lib/native/bytes_level/bytes_level_sysv_sret.hthr)
+covers a slice returning three words, including the result stores. Jumps and
 other frame shapes remain outside the proof.
 [Two worked examples](../../lib/_tests/lang/ownership/owned_pin_tests.hthr)
 compose the source pin, `EndToEnd` and the adapter. `SpecTotal` discharges

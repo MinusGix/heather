@@ -18,23 +18,25 @@ Start **R** and **S** together. **B** and **A** can proceed independently.
 
 | Area | Done | Partway done | What remains |
 |---|---|---|---|
-| **R** · [Source reflection](../../issues/owned-fn-source-pin.md) | Guarded reads, writes and word folds agree with source. A wrong seed or operation fails. | `pin_foldl` handles one `u64` accumulator over a list. Authors opt in. | Prove a loop that mutates a caller’s buffer. Reject a changed write. |
-| **S** · [System V](../../lib/native/bytes_level/bytes_level_sysv.hthr) | **76/83** linked owned exports have checked public entries. Full-width words 7 and 8 stay in place. | A [checked frame](../../lib/native/bytes_level/bytes_level_sysv_frame.hthr) handles a narrow seventh word. All seven uncovered exports use a hidden result pointer. | Start with `abi_triple_stats`. Prove shifted arguments, result stores and return of the pointer. |
-| **B** · [One backend](../../issues/bytes-level-translation.md) | The kernel proved **12/17** legacy programs fit the shared backend. [SHA-512 T1](#backend-migration) has a machine proof. | Five larger programs pass the fit test by evaluation only. All 20 export rows still use the legacy backend. | Certify three SHA-256 programs and two scanners. Switch the 20 rows, then retire the old lowering. |
-| **A** · [Stack arguments](../../issues/bytes-level-parameter-abi-cap.md) | A planned **nine-word** call is proved from setup through cleanup. | The new path borrows read-only slots without spills or saved registers. Production still caps calls at **eight** words. | Keep word 9 live through a nested call with writable spills. Integrate with `Program::lower`. |
-| **T** · [Source to public symbol](../../lib/lang/ownership/owned_pin_sysv.hthr) | `fetch`, `store_at` and `checksum` have source-to-symbol proofs. | A [separate client](../../crates/cli/tests/native_owned.rs) combines emitted certificates with source proofs for the read and checksum. | Generate that composition automatically. Report source coverage per symbol, including mutations. |
+| **R** · [Source reflection](../../issues/owned-fn-source-pin.md) | Guarded reads, writes, folds and [indexed updates](../../lib/_tests/lang/ownership/owned_pin_mut_loop_tests.hthr) agree with source. The checker rejects a changed increment and missing write-back. | `pin_updates` needs two word lists, a named operation and a totality proof. | Handle a loop with several live outputs. Infer the operation from the reflected body. |
+| **S** · [System V](../../lib/native/bytes_level/bytes_level_sysv.hthr) | **77/83** linked owned exports have checked entries. [Triple stats](../../lib/_tests/native/bytes_level/bytes_level_sysv_sret_tests.hthr) returns three words through a hidden pointer. | The pointer proof covers one slice. Six adapters remain outside the proof. | Handle four slot-map symbols with stacked arguments, then two ring pushes with four result words. |
+| **B** · [One backend](../../issues/bytes-level-translation.md) | The kernel proved **17/17** programs fit. [SHA-512 T1](#backend-migration) has a machine proof. | All 20 export rows still use the old compiler. The pilot uses more code and stack space. | Preserve the scanner’s extra labels. Check completion, bounds and speed before switching rows. |
+| **A** · [Stack arguments](../../issues/bytes-level-parameter-abi-cap.md) | Word 9 survives two calls with a spill and a saved register. The frameless case has a setup-to-cleanup proof. | The [framed reload](../../lib/_tests/native/bytes_level/bytes_level_incoming_frame_tests.hthr) assumes earlier writes stayed below the return address. Production still caps calls at **eight** words. | Prove the write bound across both calls. Integrate with `Program::lower`. |
+| **T** · [Source to public symbol](../../lib/lang/ownership/owned_pin_sysv.hthr) | `fetch`, `store_at`, `checksum` and `histogram` have source-to-symbol proofs. | A [separate client](../../crates/cli/tests/native_owned.rs) combines emitted certificates with source proofs for the read, checksum and histogram. | Generate that composition automatically and report source coverage per symbol. |
 
 ### What those checks look like
 
-- **R → T** · [Checksum](../../lib/_tests/lang/ownership/owned_pin_loop_tests.hthr) uses
-  `generate pin_foldl("checksum", "BitVec::add", 0);` after `prove_spec_total`.
-  The [write example](../../lib/_tests/lang/ownership/owned_pin_tests.hthr) checks the resulting list.
-- **S** · [`sum_seven`](../../examples/owned-native/kernels.hthr) takes a byte in
-  word 7. The adapter clears its high bits on a private copy. The C test
-  checks the original stack word after return.
-- **A** · The [nested call test](../../lib/_tests/native/bytes_level/bytes_level_incoming_plan_tests.hthr)
-  returns **55 with 40 bytes** and faults with **39**. The general machine
-  proof covers the simpler ninth-word projection.
+- **R → T** · After `prove_spec_total`, use `generate pin_updates("histogram", "count_key");`.
+  For keys `[1, 0, 3, 1]` and counts `[u64::MAX, 4]`, the result is `[0, 6]`.
+  Index 3 is skipped and the first counter wraps.
+- **S** · `abi_triple_stats([10, 3, 25, 7, 15])` writes `(3, 25, 60)` at
+  offsets 0, 8 and 16 and returns the destination address in RAX.
+  The caller supplies a separate writable span of at least 24 bytes.
+  The wrapper uses 16 stack bytes, down from 24.
+- **A** · The [framed call](../../lib/_tests/native/bytes_level/bytes_level_incoming_frame_tests.hthr)
+  saves RDI in slot 0, spills RAX to slot 1 and protects the return address
+  at slot 2. It reloads word 9 from slot 5, returns **90 with 56 bytes**
+  and faults with **55**.
 - **Scope** · The [CLI](../../crates/cli/src/owned.rs) reports which adapter
   bytes it certifies. Rust wrappers, linking, loading and Linux process
   startup are separate claims.
@@ -99,7 +101,7 @@ and 100,000 seeded random inputs.
 
 ### Remaining migration checks
 
-- [ ] Stage fit proofs for `Sha256::compress`, `Sha256::update`, `Sha256::finish`, `scan_token` and `List::scan_tokens`.
+- [x] [Stage fit proofs](../../lib/_tests/native/bytes_level/bytes_level_from_function_ir_staged_tests.hthr) for `Sha256::compress`, `Sha256::update`, `Sha256::finish`, `scan_token` and `List::scan_tokens`. The kernel checks the two halves of the SHA round table separately and rebuilds scanner permissions in groups of up to four routines.
 - [ ] Preserve the scanner’s extra entry labels. Compare behavior, refusal cases, stack bounds and runtime for both backends.
 - [ ] Switch all 20 rows in [EXPORTS.tsv](../../crates/linked/generated/EXPORTS.tsv). Retire the old buffer lowering after its last client migrates. Audit `native_compile*` ELF clients separately.
 
