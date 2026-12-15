@@ -17,18 +17,32 @@ fn {p}_translated() → Program {{
 ", start = inputs + arity)
 }
 
-pub(super) fn checked(p: &str, callee: usize) -> String {
+pub(super) fn checked(p: &str, callee: usize, counted: bool) -> String {
+    let completion = if counted {
+        format!("theorem {p}_pure_guarded(): guarded_program(counted_policy(), {p}_translated(), indirect_blocks(), {}) = True {{ refl }}", callee + 1)
+    } else {
+        format!("theorem {p}_pure_dag(): word_dag_on({p}_translated(), earlier_rows({p}_pure().len())) = True {{ refl }}")
+    };
     format!("
 theorem {p}_translation():
     translate_last_first({p}_first_{callee}(), program_counts({p}_first_{callee}())) = Some({p}_pure()) {{ refl }}
 
 theorem {p}_fits(): program_fits({p}_first_{callee}(), program_counts({p}_first_{callee}())) = True {{ refl }}
 
-theorem {p}_pure_dag(): word_dag_on({p}_translated(), earlier_rows({p}_pure().len())) = True {{ refl }}
+{completion}
 ")
 }
 
-pub(super) fn returns(p: &str, callee: usize, below: &str, ws: &str, first: &str, rest: &str, source: &str, inputs: &str) -> String {
+pub(super) fn returns(p: &str, callee: usize, below: &str, ws: &str, first: &str, rest: &str, source: &str, inputs: &str, guarded: Option<usize>) -> String {
+    if let Some(fields) = guarded {
+        return format!("    placed_sret_at<M>({p}_fn{callee}(), {below}, {p}_pure(), {p}_inputs(), {p}_fields(),
+        {p}_translation(), {p}_fits(), {p}_callees_quiet(), refl, {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(),
+        machine, {p}_counts(), {ws}, {first}, {rest}, guard_fuel({rows}),
+        λ slot io => guarded_registers(counted_policy(), counted_policy_sound(), {p}_translated(), {callee}, {fields},
+            indirect_blocks(), [slot], {ws}, io, {p}_pure_guarded(), refl),
+        ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩, λ slot => {source}::agrees_at({inputs}[slot]), λ slot => {source}::agrees_also_at({inputs}[slot]))",
+            rows = callee + 1);
+    }
     format!("    placed_sret<M>({p}_fn{callee}(), {below}, {p}_pure(), {p}_inputs(), {p}_fields(),
         {p}_translation(), {p}_fits(), {p}_callees_quiet(), refl, {p}_pure_dag(), refl,
         {p}_pure().at_below({callee}, trivial), refl, {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(),

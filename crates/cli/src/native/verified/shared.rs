@@ -18,7 +18,7 @@ import linux_world;
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect, Levels }
+pub(super) enum Backend { Legacy, Dag, Counted, Spans, Indirect { counted: bool }, Levels }
 
 /// Select by the translated instructions, before emitting any routine.
 /// Once selected, a failed emission or proof is a hard error.
@@ -32,10 +32,12 @@ pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) 
     let module = format!("{probe}_selection");
     // A fixed-size return slot has no public length word. In this case
     // check only the pure callee table and append the checked adapter.
-    let callee = if program.sret.is_some() { format!("{p}_first_{}()", program.root - 1) } else { format!("{p}_program()") };
-    let fallback = if program.rest.is_some() { "[0]".to_string() } else {
-        format!("match guarded_word_candidate({p}_program(), {}, {}) {{ True => [2], False => [0] }}", program.root, program.arity)
+    let (callee, entry, count) = if let Some((more, _)) = &program.sret {
+        (format!("{p}_first_{}()", program.root - 1), program.root - 1, more + 1)
+    } else {
+        (format!("{p}_program()"), program.root, if program.rest.is_some() { 2 } else { 1 })
     };
+    let fallback = format!("match guarded_results_candidate({callee}, {entry}, {}, {count}) {{ True => [2], False => [0] }}", program.arity);
     fork.define(&module, &format!("import {probe};
 import bytes_level_word_complete;
 import bytes_level_shared_candidate;
@@ -45,7 +47,8 @@ import nat;
 fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({callee}) {{ True => [1], False => {fallback} }} }}
 "));
     match fork.read(&format!("{module}::{p}_candidate"))?.as_slice() {
-        [1] if program.sret.is_some() => Ok(Backend::Indirect),
+        [1] if program.sret.is_some() => Ok(Backend::Indirect { counted: false }),
+        [2] if program.sret.is_some() => Ok(Backend::Indirect { counted: true }),
         [1] => Ok(Backend::Dag),
         [2] => Ok(Backend::Counted),
         [0] => Ok(Backend::Legacy),
@@ -94,8 +97,8 @@ theorem {p}_placed_{k}(): {predicate}({p}_{table}(), {p}_code(), {m}, {p}_transl
     }
     let (checked, valid, plain, descending) = if backend == Backend::Spans {
         (String::new(), format!("{p}_rows_checked_0().valid"), format!("{p}_rows_checked_0().plain"), format!("{p}_rows_checked_0().descending"))
-    } else if backend == Backend::Indirect {
-        (super::indirect::checked(p, m - 2), "refl".into(), "refl".into(), "refl".into())
+    } else if let Backend::Indirect { counted } = backend {
+        (super::indirect::checked(p, m - 2, counted), "refl".into(), "refl".into(), "refl".into())
     } else {
         (format!("
 theorem {p}_translation(): translate_program({stem}_program()) = Some({p}_translated()) {{ refl }}

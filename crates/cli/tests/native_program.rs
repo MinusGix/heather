@@ -510,6 +510,53 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// The same measured loop is used inside both conventions for records.
+// Its callee returns before the indirect adapter stores into its slot.
+#[test]
+fn measured_loops_return_records() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root.join(format!("target/native-loop-results-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (symbol, proof, entry) in [("summed", "placed_registers_at<M>(", "SysvPair<M>("), ("report", "placed_sret_at<M>(", "SysvIndirect<M>(")] {
+        let _slot = heather_cli::showcase::bounded_compile_slot();
+        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+            .args(["compile-x86", "examples/x86-native/loop_results.hthr", symbol, "-o"]).arg(dir.join(format!("{symbol}.s")))
+            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+            .output().unwrap();
+        assert!(result.status.success(), "{symbol}: {}", String::from_utf8_lossy(&result.stderr));
+        let cert = std::fs::read_to_string(dir.join(format!("{symbol}.certificate.hthr"))).unwrap();
+        for claim in [proof, entry, "guarded_registers(", "guard_fuel(", "CallTo(", "_placed()", "_sysv_entry<M>("] {
+            assert!(cert.contains(claim), "{symbol}: missing {claim}");
+        }
+        assert!(!cert.contains("_defined_everywhere"), "{symbol}: the loop needs a termination proof");
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+typedef struct { uint64_t total, count; } Summed;
+typedef struct { uint64_t seed, total, count; } Report;
+extern Summed summed(uint64_t, uint64_t);
+extern Report report(uint64_t, uint64_t);
+int main(void) {
+    for (uint64_t n = 0; n <= 1024; ++n) {
+        uint64_t seed = UINT64_MAX - n, total = seed + n * (n + 1) / 2;
+        Summed a = summed(n, seed);
+        Report b = report(n, seed);
+        if (a.total != total || a.count != n) return 1;
+        if (b.seed != seed || b.total != total || b.count != n) return 2;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("loop_results");
+    let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(driver).arg(dir.join("summed.s")).arg(dir.join("report.s")).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert!(Command::new(binary).status().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // Records of two words as parameters and as the result
 // (docs/native/runtime-fn-setups-design.md §16.17): `add_wides` takes two
 // `Wide`s, each a word a field (`RecInfo::record_words`), which is how

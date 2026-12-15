@@ -432,11 +432,7 @@ fn {prefix}_counts() → List<Nat> {{ program_counts({prefix}_program()) }}
 fn {prefix}_fn{k}() → Function {{ match {prefix}_first_{k}() {{ Nil => Setup::code_of(None), Cons(function, _) => function }} }}
 ", m - 1 - k));
         }
-        let agreement = format!("{evaluable}
-
-{quiet}
-", evaluable = evaluable_text_over(prefix, &format!("{prefix}_program()"), m, &format!("Cons({}, {source}::arities)", arity + 1), &format!("Cons(0, {prefix}_outs())"), true),
-            quiet = quiet_text_over(&format!("{prefix}_callees"), &format!("{source}::program"), functions));
+        let agreement = quiet_text_over(&format!("{prefix}_callees"), &format!("{source}::program"), functions);
         Shape { functions: m, root: functions, arity, params: arity, definitions, agreement, answer, on: String::new(), lent: Some((0..m).map(|k| u64::from(k == functions)).collect()), marks: None,
             tables: None, entries: Vec::new(), optimize: false, rest: Some(rest), enums: Vec::new(), table, sret: Some((more, source.to_string())), leveled: false, within: None, flat: false }
     }
@@ -1626,13 +1622,13 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     let mut rooms_extra = String::new();
     let definitions = if shared {
         let mut extra = String::new();
-        if spans || counted { extra.push_str(spans::GUARD_IMPORTS); }
+        if spans || counted || matches!(backend, shared::Backend::Indirect { counted: true }) { extra.push_str(spans::GUARD_IMPORTS); }
         if spans { extra.push_str(spans::IMPORTS); }
-        if backend == shared::Backend::Indirect { extra.push_str("import bytes_level_indirect;\n"); }
+        if matches!(backend, shared::Backend::Indirect { .. }) { extra.push_str("import bytes_level_indirect;\n"); }
         if backend == shared::Backend::Levels { extra.push_str(levels::IMPORTS); }
         imports.push_str(shared::IMPORTS);
         imports.push_str(&extra);
-        rooms_extra = if backend == shared::Backend::Indirect {
+        rooms_extra = if matches!(backend, shared::Backend::Indirect { .. }) {
             indirect::translated(prefix, f - 1, program.arity, sret.unwrap() + 1)
         } else if backend == shared::Backend::Levels {
             format!("\nfn {prefix}_translated() → Program {{ level_program({prefix}_program()) }}\n")
@@ -1946,6 +1942,12 @@ theorem {prefix}_laid(): {prefix}_code().laid_out().IsTrue() {{
 }}
 ", last = m - 1, labels = before.2)
         }));
+    // The shared indirect adapter executes the translated callee and
+    // proves completion directly, including loops with a measure.
+    if let (false, Some((_, source))) = (shared, &program.sret) {
+        text.push_str(&evaluable_text_over(prefix, &format!("{prefix}_program()"), m, &format!("Cons({}, {source}::arities)", program.arity + 1),
+            &format!("Cons(0, {prefix}_outs())"), true));
+    }
     text.push_str(&format!("
 {agreement}
 // The published bytes, a piece at a time from the last item: no one
@@ -1989,8 +1991,8 @@ theorem {prefix}_entry_at(): asm_labels({prefix}_code())({label}) = {entry} {{ r
         let below = if callee == 0 { "Nil".to_string() } else { format!("{prefix}_first_{}()", callee - 1) };
         let source = program.sret.as_ref().unwrap().1.as_str();
         let arguments = parameters.join(", ");
-        let proof = if backend == shared::Backend::Indirect {
-            indirect::returns(prefix, callee, &below, &list, call, rest, source, &format!("{arguments}{comma}"))
+        let proof = if let shared::Backend::Indirect { counted } = backend {
+            indirect::returns(prefix, callee, &below, &list, call, rest, source, &format!("{arguments}{comma}"), counted.then_some(more + 1))
         } else { format!("    compiled_computes_sret<M>({prefix}_fn{callee}(), {below}, {arity}, {more}, {prefix}_placement(), {prefix}_rooms(), {prefix}_code(), {prefix}_lowers(),
         {prefix}_evaluable(), {prefix}_callees_quiet(), trivial, {prefix}_defined_everywhere(), machine, {list}, refl, trivial, {call}, {rest}, refl,
         λ b => {source}::agrees_at({arguments}{comma}b), λ b => {source}::agrees_also_at({arguments}{comma}b))", arity = program.arity) };
@@ -2136,7 +2138,13 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
         // for the entire returned list, including the second register.
         let earlier = if f == 0 { "Nil".to_string() } else { format!("{prefix}_first_{}()", f - 1) };
         let arguments = parameters.join(", ");
-        let proof = if shared {
+        let proof = if counted {
+            format!("    placed_registers_at<M>({prefix}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), trivial,
+        {prefix}_placement(), {prefix}_code(), {prefix}_rooms(), {prefix}_placed(), machine, {f}, trivial, trivial, refl,
+        {list}, {call}, {rest}, {prefix}_agrees({arguments}), {prefix}_agrees_also({arguments}), guard_fuel({rows}),
+        λ io => guarded_registers(counted_policy(), counted_policy_sound(), {prefix}_translated(), {f}, 2,
+            {prefix}_blocks(), [], {list}, io, {prefix}_guarded_{rows}(), refl))", rows = f + 1)
+        } else if shared {
             format!("    placed_registers<M>({prefix}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), trivial,
         {prefix}_placement(), {prefix}_code(), {prefix}_rooms(), {prefix}_placed(), machine, {f}, trivial, trivial, refl,
         {list}, {call}, {rest}, {prefix}_agrees({arguments}), {prefix}_agrees_also({arguments}),

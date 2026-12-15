@@ -1,0 +1,23 @@
+import bitvec_nat;
+import nat;
+import runtime;
+
+// Measure the first input. Both public results call the same loop.
+runtime fn accumulate(n, acc: u64) → u64 decreases n.toNat() {
+    match h: n.eq_bit(BitVec::ofNat(0)) {
+        True => acc,
+        False => accumulate(n.sub(BitVec::ofNat(1)), acc.add(n)),
+    }
+    on ?dec1 := bitvec_nat::toNat_sub_one_lt(n, h);
+}
+
+record Summed { total: u64, count: u64 }
+record Report { seed: u64, total: u64, count: u64 }
+
+runtime fn summed(n, seed: u64) → Summed {
+    Summed(accumulate(n, seed), n)
+}
+
+runtime fn report(n, seed: u64) → Report {
+    Report(seed, accumulate(n, seed), n)
+}
