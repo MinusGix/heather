@@ -473,6 +473,16 @@ pub enum OwnedParam {
     Record { fields: Vec<WordAbi>, write: bool },
 }
 
+/// One SoA-flattened record parameter reconstructed from `# soa: <name>(<f0>, ...)`.
+/// Its fields correspond to the contiguous parameter slice
+/// `params[start .. start + fields.len()]`, named `<name>_<field>`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SoaGroup {
+    pub name: String,
+    pub start: usize,
+    pub fields: Vec<String>,
+}
+
 /// What an `owned fn`'s `.s` file states of its symbol: the signature
 /// (`owned_image::signature` at the symbol) and the stack line
 /// (`owned_image::stack_line`), both written by `heather compile-owned
@@ -483,6 +493,8 @@ pub struct OwnedSignature {
     /// Each answer word's ABI: 0..=9 words (0 = void, 1 = RAX, 2 = RAX+RDX,
     /// 3..=9 = System V `sret`).
     pub results: Vec<WordAbi>,
+    /// Optional SoA record parameter groupings stated by `# soa:`.
+    pub soa_groups: Vec<SoaGroup>,
     /// Bytes of stack below the symbol's return address the call takes:
     /// the shim's and the entry's room.
     pub stack: u64,
@@ -697,6 +709,45 @@ impl OwnedSignature {
                 *r = parsed;
             }
         }
+        // Optional `# soa: <g0>(<f0>, ...), ...` grouping metadata emitted for
+        // SoA-flattened record parameters.
+        let mut soa_groups: Vec<SoaGroup> = Vec::new();
+        if let Some(soa_line) = assembly.lines().find_map(|l| l.strip_prefix("# soa: ")) {
+            let mut occupied = vec![false; named.len()];
+            for spec in split_top_level_commas(soa_line) {
+                let (gname, rest) = spec.split_once('(')
+                    .ok_or_else(|| format!("`{symbol}`: malformed `# soa:` group `{spec}`"))?;
+                let gname = gname.trim();
+                let inner = rest.strip_suffix(')')
+                    .ok_or_else(|| format!("`{symbol}`: malformed `# soa:` group `{spec}`"))?;
+                if !identifier(gname) || NOT_RAW.contains(&gname)
+                    || soa_groups.iter().any(|g| g.name == gname)
+                {
+                    return Err(format!("`{symbol}`: `# soa:` group name `{gname}` is invalid or duplicated"));
+                }
+                let fields: Vec<String> = inner.split(',').map(str::trim).filter(|f| !f.is_empty()).map(str::to_string).collect();
+                if fields.is_empty() {
+                    return Err(format!("`{symbol}`: `# soa:` group `{gname}` has no fields"));
+                }
+                for (fi, f) in fields.iter().enumerate() {
+                    if !identifier(f) || NOT_RAW.contains(&f.as_str()) || fields[..fi].iter().any(|earlier| earlier == f) {
+                        return Err(format!("`{symbol}`: `# soa:` group `{gname}` field `{f}` is invalid or duplicated"));
+                    }
+                }
+                let expected: Vec<String> = fields.iter().map(|f| format!("{gname}_{f}")).collect();
+                let start = (0..=named.len().saturating_sub(expected.len()))
+                    .find(|&s| expected.iter().enumerate().all(|(k, exp)| named[s + k].0 == *exp))
+                    .ok_or_else(|| format!("`{symbol}`: `# soa:` group `{gname}` does not match contiguous parameters"))?;
+                for occ in &mut occupied[start..start + expected.len()] {
+                    if *occ {
+                        return Err(format!("`{symbol}`: `# soa:` group `{gname}` overlaps another group"));
+                    }
+                    *occ = true;
+                }
+                soa_groups.push(SoaGroup { name: gname.to_string(), start, fields });
+            }
+            soa_groups.sort_by_key(|g| g.start);
+        }
         let stack_line = assembly.lines().find_map(|line| line.strip_prefix("# stack: ")).ok_or_else(|| missing("stack"))?;
         let stack = stack_line.split(' ').next().and_then(|bytes| bytes.parse().ok()).ok_or_else(|| missing("stack"))?;
         let guarded = match stack_line.rsplit_once("; guarded calls: ") {
@@ -709,7 +760,7 @@ impl OwnedSignature {
             Some(line) if line.starts_with("open") => false,
             _ => return Err(missing("precondition")),
         };
-        Ok(OwnedSignature { params: named, results, stack, guarded, closed })
+        Ok(OwnedSignature { params: named, results, soa_groups, stack, guarded, closed })
     }
 }
 
@@ -978,6 +1029,82 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
     {call}
 }}
 ", taken = taken.join(", ")));
+        if !signature.soa_groups.is_empty() {
+            let mut view_taken = Vec::new();
+            let mut view_passed = Vec::new();
+            for group in &signature.soa_groups {
+                let view_struct = format!("{symbol}_{}", group.name);
+                let members = &signature.params[group.start..group.start + group.fields.len()];
+                let has_lt = members.iter().any(|(_, p)| matches!(p, OwnedParam::Seq { .. }));
+                let all_debug = members.iter().all(|(_, p)| match p {
+                    OwnedParam::Record { fields, .. } => record_naturally_aligned(fields),
+                    _ => true,
+                });
+                let lt = if has_lt { "<'a>" } else { "" };
+                let derive_line = if all_debug { "#[derive(Debug)]\n" } else { "" };
+                wrappers.push_str(&format!(
+                    "\n/// Zero-cost SoA view struct for flattened parameter `{}` of `{symbol}`.\n\
+                     #[allow(non_camel_case_types)]\n{derive_line}pub struct {view_struct}{lt} {{\n",
+                    group.name
+                ));
+                for (field, (raw_name, param)) in group.fields.iter().zip(members.iter()) {
+                    let fname = rust_name(field);
+                    let fty = match param {
+                        OwnedParam::Word(abi) | OwnedParam::WordMut(abi) => abi.param_ty(),
+                        OwnedParam::Seq { elem, write: false } => format!("&'a [{}]", elem.seq_elem_ty()),
+                        OwnedParam::Seq { elem, write: true } => format!("&'a mut [{}]", elem.seq_elem_ty()),
+                        OwnedParam::Record { .. } => format!("{symbol}_{raw_name}"),
+                    };
+                    wrappers.push_str(&format!("    pub {fname}: {fty},\n"));
+                }
+                wrappers.push_str("}\n");
+            }
+            let mut i = 0usize;
+            while i < signature.params.len() {
+                if let Some(group) = signature.soa_groups.iter().find(|g| g.start == i) {
+                    let members = &signature.params[group.start..group.start + group.fields.len()];
+                    let has_lt = members.iter().any(|(_, p)| matches!(p, OwnedParam::Seq { .. }));
+                    let any_write = members.iter().any(|(_, p)| match p {
+                        OwnedParam::WordMut(_) => true,
+                        OwnedParam::Seq { write, .. } | OwnedParam::Record { write, .. } => *write,
+                        OwnedParam::Word(_) => false,
+                    });
+                    let gname = rust_name(&group.name);
+                    let borrow = if any_write { "&mut " } else { "&" };
+                    let lt = if has_lt { "<'_>" } else { "" };
+                    view_taken.push(format!("{gname}: {borrow}{symbol}_{}{lt}", group.name));
+                    for (field, (_, param)) in group.fields.iter().zip(members.iter()) {
+                        let fname = rust_name(field);
+                        let expr = match param {
+                            OwnedParam::Word(_) | OwnedParam::Seq { .. } => format!("{gname}.{fname}"),
+                            OwnedParam::WordMut(_) => format!("&mut {gname}.{fname}"),
+                            OwnedParam::Record { write: false, .. } => format!("&{gname}.{fname}"),
+                            OwnedParam::Record { write: true, .. } => format!("&mut {gname}.{fname}"),
+                        };
+                        view_passed.push(expr);
+                    }
+                    i += group.fields.len();
+                } else {
+                    view_taken.push(taken[i].clone());
+                    view_passed.push(rust_name(&signature.params[i].0));
+                    i += 1;
+                }
+            }
+            let view_call = if signature.closed {
+                format!("{symbol}({})", view_passed.join(", "))
+            } else {
+                format!("unsafe {{ {symbol}({}) }}", view_passed.join(", "))
+            };
+            let view_doc = if signature.closed {
+                format!("/// Ergonomic zero-cost SoA view wrapper for [`{symbol}`].")
+            } else {
+                format!("/// Ergonomic zero-cost SoA view wrapper for [`{symbol}`].\n///\n/// # Safety\n///\n/// Same preconditions as [`{symbol}`].")
+            };
+            wrappers.push_str(&format!(
+                "\n{view_doc}\n#[inline]\npub {unsafety}fn {symbol}_view({view_taken}){answer} {{\n    {view_call}\n}}\n",
+                view_taken = view_taken.join(", "),
+            ));
+        }
     }
     let mut text = String::from("// Generated by `scripts/linked` from `OWNED.tsv` and the signature each
 // assembly file states. Not edited: `crates/cli/tests/linked_exports.rs`
@@ -1490,6 +1617,7 @@ mod tests {
                     ("b".into(), OwnedParam::Word(WordAbi::Unsigned(1))),
                 ],
                 results: words,
+                soa_groups: Vec::new(),
                 stack: expected_stack,
                 guarded: false,
                 closed: true,
@@ -1676,6 +1804,58 @@ mod tests {
         assert!(text.contains("pub fn inc_signed(acc: &mut i64, delta: i64) {"), "{text}");
         assert!(text.contains("raw::inc_signed(*acc as u64, delta as u64)"), "{text}");
         assert!(text.contains("*acc = (answer) as i64;"), "{text}");
+    }
+
+    #[test]
+    fn owned_rs_emits_zero_cost_soa_view_structs_and_wrappers() {
+        use crate::owned_image::{Layout, Mode};
+        let assembly = |symbol: &str| Ok(match symbol {
+            "ring_buf_push_i64" => format!(
+                "{}# abi: (&mut u64, &mut u64, &mut u64, &mut [i64], i64) -> u64\n# soa: rb(head, len, cap, buf)\n",
+                owned_stated(
+                    "ring_buf_push_i64",
+                    &[
+                        owned_param("rb_head", Layout::Word(8), Mode::Write),
+                        owned_param("rb_len", Layout::Word(8), Mode::Write),
+                        owned_param("rb_cap", Layout::Word(8), Mode::Write),
+                        owned_param("rb_buf", Layout::Seq(8), Mode::Write),
+                        owned_param("val", Layout::Word(8), Mode::Read),
+                    ],
+                    &[Layout::Word(8)],
+                    false,
+                )
+            ),
+            "ring_buf_get_u64" => format!(
+                "{}# soa: rb(head, len, cap, buf)\n",
+                owned_stated(
+                    "ring_buf_get_u64",
+                    &[
+                        owned_param("rb_head", Layout::Word(8), Mode::Read),
+                        owned_param("rb_len", Layout::Word(8), Mode::Read),
+                        owned_param("rb_cap", Layout::Word(8), Mode::Read),
+                        owned_param("rb_buf", Layout::Seq(8), Mode::Read),
+                        owned_param("idx", Layout::Word(8), Mode::Read),
+                        owned_param("fallback", Layout::Word(8), Mode::Read),
+                    ],
+                    &[Layout::Word(8)],
+                    false,
+                )
+            ),
+            other => return Err(format!("{other}.s was read")),
+        });
+        let text = owned_rs("m.hthr\tring_buf_push_i64\nm.hthr\tring_buf_get_u64\n", "", &assembly).unwrap();
+        // Flat signatures stay intact alongside the companion view structs and `_view` wrappers.
+        assert!(text.contains("pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64], val: i64) -> u64 {"), "{text}");
+        assert!(text.contains("pub struct ring_buf_push_i64_rb<'a> {\n    pub head: u64,\n    pub len: u64,\n    pub cap: u64,\n    pub buf: &'a mut [i64],\n}"), "{text}");
+        assert!(text.contains("#[inline]\npub fn ring_buf_push_i64_view(rb: &mut ring_buf_push_i64_rb<'_>, val: i64) -> u64 {\n    ring_buf_push_i64(&mut rb.head, &mut rb.len, &mut rb.cap, rb.buf, val)\n}"), "{text}");
+        assert!(text.contains("pub struct ring_buf_get_u64_rb<'a> {\n    pub head: u64,\n    pub len: u64,\n    pub cap: u64,\n    pub buf: &'a [u64],\n}"), "{text}");
+        assert!(text.contains("#[inline]\npub fn ring_buf_get_u64_view(rb: &ring_buf_get_u64_rb<'_>, idx: u64, fallback: u64) -> u64 {\n    ring_buf_get_u64(rb.head, rb.len, rb.cap, rb.buf, idx, fallback)\n}"), "{text}");
+        // Malformed `# soa:` metadata is refused cleanly.
+        let bad = format!(
+            "{}# soa: rb(missing)\n",
+            owned_stated("ring_buf_get_u64", &[owned_param("rb_head", Layout::Word(8), Mode::Read)], &[Layout::Word(8)], false)
+        );
+        assert!(OwnedSignature::read(&bad, "ring_buf_get_u64").unwrap_err().contains("does not match contiguous parameters"));
     }
 
     // A wrapper takes slices where the code takes an address and a count,

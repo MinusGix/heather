@@ -96,13 +96,38 @@ pub(super) enum Stage {
 /// empty where the probe gave none.
 pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub short: Vec<u64>, pub whole: Bd, pub stage: Stage, pub scope: Vec<u64> }
 
+/// Recursive staging tree for `replay_body` returning full `Shaped` (with
+/// `Known`), used when the `first` child of a `Seq` exceeds 35 leaves and is
+/// itself a `Seq` or `Branch`.
+pub(super) enum ShapedTree {
+    Leaf { end_pos: u64, out_known: String },
+    Seq { first: Box<ShapedTree>, rest: Box<ShapedTree> },
+    Branch { cond: u64, yes: Box<ShapedTree>, no: Box<ShapedTree>, out_known: String },
+    Loop { hdr_known: String, inner: Box<ReplayTree>, out_known: String },
+}
+
 /// Recursive staging tree for `replay_routine` (`Seq`, non-pruned `Branch`, and
 /// `Loop` split down to `<= 35`-leaf chunks, lazy on discarded `Known`).
 pub(super) enum ReplayTree {
     Leaf { end_pos: u64 },
     Seq { first_loop: Option<(String, Box<ReplayTree>)>, mid_pos: u64, mid_known: String, rest: Box<ReplayTree> },
+    SeqShaped { first: ShapedTree, rest: Box<ReplayTree> },
     Branch { cond: u64, yes: Box<ReplayTree>, no: Box<ReplayTree> },
     Loop { hdr_known: String, inner: Box<ReplayTree> },
+}
+
+impl ReplayTree {
+    fn uses_shaped(&self) -> bool {
+        match self {
+            ReplayTree::Leaf { .. } => false,
+            ReplayTree::Seq { first_loop, rest, .. } => {
+                first_loop.as_ref().is_some_and(|(_, t)| t.uses_shaped()) || rest.uses_shaped()
+            }
+            ReplayTree::SeqShaped { .. } => true,
+            ReplayTree::Branch { yes, no, .. } => yes.uses_shaped() || no.uses_shaped(),
+            ReplayTree::Loop { inner, .. } => inner.uses_shaped(),
+        }
+    }
 }
 
 /// Everything the staged certificate states.
@@ -277,6 +302,36 @@ fn known_val(r: &mut Reader<'_>) -> Result<String, String> {
     Ok(format!("bytes_level_replay::Known([{}], {stored})", facts.join(", ")))
 }
 
+fn read_shaped_tree(r: &mut Reader<'_>, total: u64) -> Result<ShapedTree, String> {
+    match r.next()? {
+        0 => {
+            let rem = r.next()?;
+            let end_pos = total.checked_sub(rem).ok_or_else(|| bad("replay steps"))?;
+            let out_known = known_val(r)?;
+            Ok(ShapedTree::Leaf { end_pos, out_known })
+        }
+        1 => {
+            let first = Box::new(read_shaped_tree(r, total)?);
+            let rest = Box::new(read_shaped_tree(r, total)?);
+            Ok(ShapedTree::Seq { first, rest })
+        }
+        2 => {
+            let cond = r.next()?;
+            let yes = Box::new(read_shaped_tree(r, total)?);
+            let no = Box::new(read_shaped_tree(r, total)?);
+            let out_known = known_val(r)?;
+            Ok(ShapedTree::Branch { cond, yes, no, out_known })
+        }
+        3 => {
+            let hdr_known = known_val(r)?;
+            let inner = Box::new(read_replay_tree(r, total)?);
+            let out_known = known_val(r)?;
+            Ok(ShapedTree::Loop { hdr_known, inner, out_known })
+        }
+        _ => Err(bad("replay steps")),
+    }
+}
+
 fn read_replay_tree(r: &mut Reader<'_>, total: u64) -> Result<ReplayTree, String> {
     match r.next()? {
         0 => {
@@ -310,6 +365,11 @@ fn read_replay_tree(r: &mut Reader<'_>, total: u64) -> Result<ReplayTree, String
             let mid_known = known_val(r)?;
             let rest = Box::new(read_replay_tree(r, total)?);
             Ok(ReplayTree::Seq { first_loop: Some((hdr_known, inner)), mid_pos, mid_known, rest })
+        }
+        5 => {
+            let first = read_shaped_tree(r, total)?;
+            let rest = Box::new(read_replay_tree(r, total)?);
+            Ok(ReplayTree::SeqShaped { first, rest })
         }
         _ => Err(bad("replay steps")),
     }
@@ -621,6 +681,84 @@ fn emit_staged_replay_run(
         fn leaves_at(&self, pos: u64) -> String {
             if pos == 0 { format!("({}).leaves", self.plan) } else { format!("({}).leaves.drop({pos})", self.plan) }
         }
+        fn emit_shaped(&mut self, p_node: &str, p_bd: &Bd, m_node: &str, pos: u64, k_in: &str, tree: &ShapedTree) -> Result<(u64, String, String), String> {
+            match tree {
+                ShapedTree::Leaf { end_pos, out_known } => {
+                    let i = self.fresh();
+                    let kn = format!("{}_rsk_{}_{i}", self.p, self.k);
+                    self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {out_known} }}\n"));
+                    let thm = format!("{}_rsb_{}_{i}", self.p, self.k);
+                    let l_in = self.leaves_at(pos);
+                    let l_out = self.leaves_at(*end_pos);
+                    self.text.push_str(&format!(
+                        "theorem {thm}(): bytes_level_replay::replay_body(owned_plans::owned_rules(), {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_out}, {kn}())) {{ refl }}\n",
+                        self.live,
+                    ));
+                    Ok((*end_pos, format!("{kn}()"), thm))
+                }
+                ShapedTree::Seq { first, rest } => {
+                    let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
+                    let (pf, pr) = children(self.p_defs, p_node)?;
+                    let (mf, mr) = children(self.m_defs, m_node)?;
+                    let i = self.fresh();
+                    let (mid_pos, mid_k, first_thm) = self.emit_shaped(&pf, bd_first, &mf, pos, k_in, first)?;
+                    let (end_pos, end_k, rest_thm) = self.emit_shaped(&pr, bd_rest, &mr, mid_pos, &mid_k, rest)?;
+                    let cur_thm = format!("{}_rssq_{}_{i}", self.p, self.k);
+                    let l_in = self.leaves_at(pos);
+                    let l_mid = self.leaves_at(mid_pos);
+                    let l_end = self.leaves_at(end_pos);
+                    self.text.push_str(&format!(
+                        "theorem {cur_thm}(): bytes_level_replay::replay_body(owned_plans::owned_rules(), {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_end}, {end_k})) {{\n    {}_replay_seq_of_{}({}, {k_in}, {pf}(), {pr}(), {l_in}, {mf}(), {mr}(), {l_mid}, {l_end}, {mid_k}, {end_k}, {first_thm}(), {rest_thm}())\n}}\n",
+                        self.live, self.p, self.k, self.live,
+                    ));
+                    Ok((end_pos, end_k, cur_thm))
+                }
+                ShapedTree::Branch { cond, yes, no, out_known } => {
+                    let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
+                    let (py, pn) = children(self.p_defs, p_node)?;
+                    let (my, mn) = children(self.m_defs, m_node)?;
+                    let i = self.fresh();
+                    let (yes_end, yes_k, yes_thm) = self.emit_shaped(&py, bd_y, &my, pos, &format!("({k_in}).when({cond}, True)"), yes)?;
+                    let (no_end, no_k, no_thm) = self.emit_shaped(&pn, bd_n, &mn, yes_end, &format!("({k_in}).when({cond}, False)"), no)?;
+                    let kn = format!("{}_rsbk_{}_{i}", self.p, self.k);
+                    self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {out_known} }}\n"));
+                    let cur_thm = format!("{}_rsbr_{}_{i}", self.p, self.k);
+                    let l_in = self.leaves_at(pos);
+                    let l_yes = self.leaves_at(yes_end);
+                    let l_no = self.leaves_at(no_end);
+                    self.text.push_str(&format!(
+                        "theorem {cur_thm}(): bytes_level_replay::replay_body(owned_plans::owned_rules(), {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_no}, {kn}())) {{\n    {}_replay_branch_of_{}({}, {k_in}, {cond}, {py}(), {pn}(), {l_in}, {my}(), {mn}(), {l_yes}, {l_no}, {yes_k}, {no_k}, {kn}(), refl, refl, {yes_thm}(), {no_thm}(), refl)\n}}\n",
+                        self.live, self.p, self.k, self.live,
+                    ));
+                    Ok((no_end, format!("{kn}()"), cur_thm))
+                }
+                ShapedTree::Loop { hdr_known, inner, out_known } => {
+                    let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
+                        return Err(bad("replay steps"));
+                    };
+                    let pi = only_child(self.p_defs, p_node)?;
+                    let mi = only_child(self.m_defs, m_node)?;
+                    let i = self.fresh();
+                    let hkn = format!("{}_rshk_{}_{i}", self.p, self.k);
+                    let hthm = format!("{}_rsh_{}_{i}", self.p, self.k);
+                    self.text.push_str(&format!("fn {hkn}() → bytes_level_replay::Known {{ {hdr_known} }}\n"));
+                    self.text.push_str(&format!(
+                        "theorem {hthm}(): ({k_in}).header({inputs}, {parameters}, {pi}()) = {hkn}() {{ refl }}\n"
+                    ));
+                    let (inner_end, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
+                    let kn = format!("{}_rslk_{}_{i}", self.p, self.k);
+                    self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {out_known} }}\n"));
+                    let cur_thm = format!("{}_rslp_{}_{i}", self.p, self.k);
+                    let l_in = self.leaves_at(pos);
+                    let l_iend = self.leaves_at(inner_end);
+                    self.text.push_str(&format!(
+                        "theorem {cur_thm}(): bytes_level_replay::replay_body(owned_plans::owned_rules(), {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_iend}, {kn}())) {{\n    bytes_level_replay::replay_loop_of(owned_plans::owned_rules(), {}, {k_in}, {inputs}, {parameters}, {pi}(), {outputs}, {l_in}, {hkn}(), {mi}(), {l_iend}, {kn}(), refl, {hthm}(), {inner_thm}(), refl)\n}}\n",
+                        self.live, self.live,
+                    ));
+                    Ok((inner_end, format!("{kn}()"), cur_thm))
+                }
+            }
+        }
         fn emit(&mut self, p_node: &str, p_bd: &Bd, m_node: &str, pos: u64, k_in: &str, tree: &ReplayTree) -> Result<(u64, String), String> {
             match tree {
                 ReplayTree::Leaf { end_pos } => {
@@ -677,6 +815,23 @@ fn emit_staged_replay_run(
                     ));
                     Ok((end_pos, cur_thm))
                 }
+                ReplayTree::SeqShaped { first, rest } => {
+                    let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
+                    let (pf, pr) = children(self.p_defs, p_node)?;
+                    let (mf, mr) = children(self.m_defs, m_node)?;
+                    let i = self.fresh();
+                    let (mid_pos, mid_k, first_thm) = self.emit_shaped(&pf, bd_first, &mf, pos, k_in, first)?;
+                    let (end_pos, rest_thm) = self.emit(&pr, bd_rest, &mr, mid_pos, &mid_k, rest)?;
+                    let cur_thm = format!("{}_rsq_{}_{i}", self.p, self.k);
+                    let l_in = self.leaves_at(pos);
+                    let l_mid = self.leaves_at(mid_pos);
+                    let l_end = self.leaves_at(end_pos);
+                    self.text.push_str(&format!(
+                        "theorem {cur_thm}(): bytes_level_replay::replay_body(owned_plans::owned_rules(), {}, {k_in}, {p_node}(), {l_in}).map(bytes_level_replay::shaped_bl) = Some(bytes_level_replay::BodyLeaves({m_node}(), {l_end})) {{\n    bytes_level_replay::replay_seq_bl_of(owned_plans::owned_rules(), {}, {k_in}, {pf}(), {pr}(), {l_in}, {mf}(), {mr}(), {l_mid}, {l_end}, {mid_k}, {first_thm}(), {rest_thm}())\n}}\n",
+                        self.live, self.live,
+                    ));
+                    Ok((end_pos, cur_thm))
+                }
                 ReplayTree::Branch { cond, yes, no } => {
                     let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
                     let (py, pn) = children(self.p_defs, p_node)?;
@@ -719,6 +874,12 @@ fn emit_staged_replay_run(
                 }
             }
         }
+    }
+    if tree.uses_shaped() {
+        text.push_str(&format!(
+            "theorem {p}_replay_seq_of_{k}(live: bytes_level_agree::Live, known: bytes_level_replay::Known, first, rest: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>, b1, b2: bytes_level::Body, l1, l2: List<List<bytes_level_replay::Edit>>, k1, k2: bytes_level_replay::Known, h1: bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known, first, leaves) = Some(bytes_level_replay::Shaped(b1, l1, k1)), h2: bytes_level_replay::replay_body(owned_plans::owned_rules(), live, k1, rest, l1) = Some(bytes_level_replay::Shaped(b2, l2, k2))): bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known, bytes_level::Seq(first, rest), leaves) = Some(bytes_level_replay::Shaped(bytes_level::Seq(b1, b2), l2, k2)) {{\n    j(sym(h1), λ o _ => o.and_then(λ (a: bytes_level_replay::Shaped) => bytes_level_replay::replay_body(owned_plans::owned_rules(), live, a.known, rest, a.leaves).map(λ (y: bytes_level_replay::Shaped) => bytes_level_replay::Shaped(bytes_level::Seq(a.body, y.body), y.leaves, y.known))) = Some(bytes_level_replay::Shaped(bytes_level::Seq(b1, b2), l2, k2)), j(sym(h2), λ o2 _ => o2.map(λ (y: bytes_level_replay::Shaped) => bytes_level_replay::Shaped(bytes_level::Seq(b1, y.body), y.leaves, y.known)) = Some(bytes_level_replay::Shaped(bytes_level::Seq(b1, b2), l2, k2)), refl))\n}}\n\
+             theorem {p}_replay_branch_of_{k}(live: bytes_level_agree::Live, known: bytes_level_replay::Known, cond: Nat, yes, no: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>, by, bn: bytes_level::Body, l1, l2: List<List<bytes_level_replay::Edit>>, ky, kn, kout: bytes_level_replay::Known, np: bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) = False, lv: live.has(1, cond) = True, hy: bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, True), yes, leaves) = Some(bytes_level_replay::Shaped(by, l1, ky)), hn: bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, False), no, l1) = Some(bytes_level_replay::Shaped(bn, l2, kn)), hm: ky.meet(kn) = kout): bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known, bytes_level::Branch(cond, yes, no), leaves) = Some(bytes_level_replay::Shaped(bytes_level::Branch(cond, by, bn), l2, kout)) {{\n    j(sym(np), λ p _ => (match p {{ True => match yes.has_turns() || no.has_turns() {{ True => None, False => known.selected(owned_plans::owned_rules(), cond, bytes_level_replay::prune_reason(leaves)).and_then(λ (taken: Bool) => match taken {{ True => bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known, yes, bytes_level_replay::rest_edits(leaves)), False => bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known, no, bytes_level_replay::rest_edits(leaves)) }}) }}, False => live.has(1, cond).then(bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, True), yes, leaves).and_then(λ (s: bytes_level_replay::Shaped) => bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, False), no, s.leaves).map(λ (t: bytes_level_replay::Shaped) => bytes_level_replay::Shaped(bytes_level::Branch(cond, s.body, t.body), t.leaves, s.known.meet(t.known))))) }}) = Some(bytes_level_replay::Shaped(bytes_level::Branch(cond, by, bn), l2, kout)), j(sym(lv), λ b _ => (b.then(bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, True), yes, leaves).and_then(λ (s: bytes_level_replay::Shaped) => bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, False), no, s.leaves).map(λ (t: bytes_level_replay::Shaped) => bytes_level_replay::Shaped(bytes_level::Branch(cond, s.body, t.body), t.leaves, s.known.meet(t.known)))))) = Some(bytes_level_replay::Shaped(bytes_level::Branch(cond, by, bn), l2, kout)), j(sym(hy), λ o1 _ => (o1.and_then(λ (s: bytes_level_replay::Shaped) => bytes_level_replay::replay_body(owned_plans::owned_rules(), live, known.when(cond, False), no, s.leaves).map(λ (t: bytes_level_replay::Shaped) => bytes_level_replay::Shaped(bytes_level::Branch(cond, s.body, t.body), t.leaves, s.known.meet(t.known))))) = Some(bytes_level_replay::Shaped(bytes_level::Branch(cond, by, bn), l2, kout)), j(sym(hn), λ o2 _ => (o2.map(λ (t: bytes_level_replay::Shaped) => bytes_level_replay::Shaped(bytes_level::Branch(cond, by, t.body), t.leaves, ky.meet(t.known)))) = Some(bytes_level_replay::Shaped(bytes_level::Branch(cond, by, bn), l2, kout)), cong(hm, f := λ (uk: bytes_level_replay::Known) => Some(bytes_level_replay::Shaped(bytes_level::Branch(cond, by, bn), l2, uk)))))))\n}}\n"
+        ));
     }
     let mut ctx = Ctx { text, p, k, plan, live: format!("({plan}).live"), p_defs, m_defs, next: 0 };
     let (end_pos, root_thm) = ctx.emit(p_root, p_bd, m_root, 0, "bytes_level_replay::Known::none()", tree)?;

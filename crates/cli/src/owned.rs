@@ -905,6 +905,9 @@ fn compile_in(
         if let Some(abi_line) = format_abi_line(visible(&params, &stack), &results, &abi) {
             about.push(format!("abi: {abi_line}"));
         }
+        if let Some(soa_line) = format_soa_line(&names, visible(&params, &stack)) {
+            about.push(format!("soa: {soa_line}"));
+        }
         if !arrays.0.is_empty() {
             about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the certified code fills each before reading it",
                 arrays.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), arrays.carve()));
@@ -1090,6 +1093,66 @@ fn format_abi_line(params: &[Param], results: &[image::Layout], abi: &[u64]) -> 
         _ => format!(" -> ({})", rs.join(", ")),
     };
     Some(format!("({}){ret}", ps.join(", ")))
+}
+
+/// Align original Heather source parameter names (`src`) against flattened IR
+/// parameter names (`flat`) to recover exact SoA-flattened record groups
+/// (`(group_name, [field_0, ...])`). Prefers 1-to-1 matches for unflattened
+/// parameters so unrelated prefix-sharing parameters (`rb`, `rb_extra`) are
+/// never merged.
+fn soa_groups_from_names(src: &[String], flat: &[String]) -> Option<Vec<(String, Vec<String>)>> {
+    if src.is_empty() && flat.is_empty() {
+        return Some(Vec::new());
+    }
+    if src.is_empty() || flat.is_empty() {
+        return None;
+    }
+    let s = &src[0];
+    if flat[0] == *s {
+        if let Some(rest) = soa_groups_from_names(&src[1..], &flat[1..]) {
+            return Some(rest);
+        }
+    }
+    let prefix = format!("{s}_");
+    let max_k = flat
+        .iter()
+        .take_while(|f| f.starts_with(&prefix) && f.len() > prefix.len())
+        .count();
+    for take in (1..=max_k).rev() {
+        if flat.len() - take < src.len() - 1 {
+            continue;
+        }
+        if let Some(mut rest) = soa_groups_from_names(&src[1..], &flat[take..]) {
+            let fields = flat[..take]
+                .iter()
+                .map(|f| f[prefix.len()..].to_string())
+                .collect();
+            let mut out = Vec::with_capacity(rest.len() + 1);
+            out.push((s.clone(), fields));
+            out.append(&mut rest);
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// Format the optional `# soa:` metadata line (`group(f0, f1, ...), ...`)
+/// emitted when one or more source record parameters were SoA-flattened into
+/// field-level IR parameters (`::pnames`).
+fn format_soa_line(source_names: &Option<Vec<String>>, params: &[Param]) -> Option<String> {
+    let src = source_names.as_ref()?;
+    let flat: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+    let groups = soa_groups_from_names(src, &flat)?;
+    if groups.is_empty() {
+        return None;
+    }
+    Some(
+        groups
+            .into_iter()
+            .map(|(g, fs)| format!("{g}({})", fs.join(", ")))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 /// The stack arrays' elements and counts, from the entry's last
@@ -1591,60 +1654,127 @@ fn oc_is_big_loop(b: bytes_level::Body) → Bool {
     }
 }
 
-fn oc_replay_tree(table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
+fn oc_replay_shaped_leaf(table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
+    b: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → List<Nat> {
+    match bytes_level_replay::replay_body(table, live, known, b, leaves) {
+        None => Nil,
+        Some(s) => Cons(0, Cons(s.leaves.len(), oc_spell_known(s.known))),
+    }
+}
+
+fn oc_replay_tree_go(shaped: Bool, table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
     body: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → List<Nat> {
     match body {
-        Seq(first, rest) => match (oc_body_leaves(first) + oc_body_leaves(rest)).leb(35) {
-            True => oc_replay_leaf(table, live, known, Seq(first, rest), leaves),
-            False => match bytes_level_replay::replay_body(table, live, known, first, leaves) {
-                None => Nil,
-                Some(s) => {
-                    let rt = oc_replay_tree(table, live, s.known, rest, s.leaves);
-                    match rt {
-                        Nil => Nil,
-                        Cons(_, _) => match oc_is_big_loop(first) {
-                            False => Cons(1, Cons(s.leaves.len(), oc_spell_known(s.known))) ++ rt,
-                            True => match oc_replay_tree(table, live, known, first, leaves) {
-                                Cons(_, payload) => Cons(4, payload ++ (Cons(s.leaves.len(), oc_spell_known(s.known)) ++ rt)),
-                                Nil => Nil,
+        Seq(first, rest) => match shaped {
+            True => match (oc_body_leaves(first) + oc_body_leaves(rest)).leb(35) {
+                True => oc_replay_shaped_leaf(table, live, known, Seq(first, rest), leaves),
+                False => match bytes_level_replay::replay_body(table, live, known, first, leaves) {
+                    None => Nil,
+                    Some(s) => {
+                        let ft = match oc_body_leaves(first).leb(35) {
+                            True => Cons(0, Cons(s.leaves.len(), oc_spell_known(s.known))),
+                            False => oc_replay_tree_go(True, table, live, known, first, leaves),
+                        };
+                        let rt = oc_replay_tree_go(True, table, live, s.known, rest, s.leaves);
+                        match ft { Nil => Nil, Cons(_, _) => match rt { Nil => Nil, Cons(_, _) => Cons(1, ft ++ rt) } }
+                    },
+                },
+            },
+            False => match (oc_body_leaves(first) + oc_body_leaves(rest)).leb(35) {
+                True => oc_replay_leaf(table, live, known, Seq(first, rest), leaves),
+                False => match bytes_level_replay::replay_body(table, live, known, first, leaves) {
+                    None => Nil,
+                    Some(s) => {
+                        let rt = oc_replay_tree_go(False, table, live, s.known, rest, s.leaves);
+                        match rt {
+                            Nil => Nil,
+                            Cons(_, _) => match oc_body_leaves(first).leb(35) {
+                                True => Cons(1, Cons(s.leaves.len(), oc_spell_known(s.known))) ++ rt,
+                                False => match oc_is_big_loop(first) {
+                                    True => match oc_replay_tree_go(False, table, live, known, first, leaves) {
+                                        Cons(_, payload) => Cons(4, payload ++ (Cons(s.leaves.len(), oc_spell_known(s.known)) ++ rt)),
+                                        Nil => Nil,
+                                    },
+                                    False => match oc_replay_tree_go(True, table, live, known, first, leaves) {
+                                        Nil => Nil,
+                                        Cons(h, t) => Cons(5, Cons(h, t) ++ rt),
+                                    },
+                                },
                             },
+                        }
+                    },
+                },
+            },
+        },
+        Branch(cond, yes, no) => match shaped {
+            True => match (oc_body_leaves(yes) + oc_body_leaves(no)).leb(35) || (bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) || !live.has(1, cond)) {
+                True => oc_replay_shaped_leaf(table, live, known, Branch(cond, yes, no), leaves),
+                False => match bytes_level_replay::replay_body(table, live, known.when(cond, True), yes, leaves) {
+                    None => Nil,
+                    Some(sy) => match bytes_level_replay::replay_body(table, live, known.when(cond, False), no, sy.leaves) {
+                        None => Nil,
+                        Some(sn) => {
+                            let yt = match oc_body_leaves(yes).leb(35) {
+                                True => Cons(0, Cons(sy.leaves.len(), oc_spell_known(sy.known))),
+                                False => oc_replay_tree_go(True, table, live, known.when(cond, True), yes, leaves),
+                            };
+                            let nt = match oc_body_leaves(no).leb(35) {
+                                True => Cons(0, Cons(sn.leaves.len(), oc_spell_known(sn.known))),
+                                False => oc_replay_tree_go(True, table, live, known.when(cond, False), no, sy.leaves),
+                            };
+                            match yt { Nil => Nil, Cons(_, _) => match nt { Nil => Nil, Cons(_, _) => Cons(2, Cons(cond, yt ++ nt ++ oc_spell_known(sy.known.meet(sn.known)))) } }
                         },
-                    }
+                    },
+                },
+            },
+            False => match (oc_body_leaves(yes) + oc_body_leaves(no)).leb(35) || (bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) || !live.has(1, cond)) {
+                True => oc_replay_leaf(table, live, known, Branch(cond, yes, no), leaves),
+                False => match bytes_level_replay::replay_body(table, live, known.when(cond, True), yes, leaves) {
+                    None => Nil,
+                    Some(sy) => {
+                        let yt = match oc_body_leaves(yes).leb(35) {
+                            True => [0, sy.leaves.len()],
+                            False => oc_replay_tree_go(False, table, live, known.when(cond, True), yes, leaves),
+                        };
+                        let nt = oc_replay_tree_go(False, table, live, known.when(cond, False), no, sy.leaves);
+                        match yt {
+                            Nil => Nil,
+                            Cons(_, _) => match nt { Nil => Nil, Cons(_, _) => Cons(2, Cons(cond, yt ++ nt)) },
+                        }
+                    },
                 },
             },
         },
-        Branch(cond, yes, no) => match (oc_body_leaves(yes) + oc_body_leaves(no)).leb(35) || (bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) || !live.has(1, cond)) {
-            True => oc_replay_leaf(table, live, known, Branch(cond, yes, no), leaves),
-            False => match bytes_level_replay::replay_body(table, live, known.when(cond, True), yes, leaves) {
-                None => Nil,
-                Some(sy) => {
-                    let yt = match oc_body_leaves(yes).leb(35) {
-                        True => [0, sy.leaves.len()],
-                        False => oc_replay_tree(table, live, known.when(cond, True), yes, leaves),
-                    };
-                    let nt = oc_replay_tree(table, live, known.when(cond, False), no, sy.leaves);
-                    match yt {
-                        Nil => Nil,
-                        Cons(_, _) => match nt { Nil => Nil, Cons(_, _) => Cons(2, Cons(cond, yt ++ nt)) },
-                    }
+        Loop(ins, ps, inner, outs) => match shaped {
+            True => match oc_body_leaves(inner).leb(35) {
+                True => oc_replay_shaped_leaf(table, live, known, Loop(ins, ps, inner, outs), leaves),
+                False => {
+                    let hk = known.header(ins, ps, inner);
+                    let it = oc_replay_tree_go(False, table, live, hk, inner, leaves);
+                    match it { Nil => Nil, Cons(_, _) => Cons(3, oc_spell_known(hk) ++ it ++ oc_spell_known(known.returned(outs))) }
+                },
+            },
+            False => match oc_body_leaves(inner).leb(35) {
+                True => oc_replay_leaf(table, live, known, Loop(ins, ps, inner, outs), leaves),
+                False => {
+                    let hk = known.header(ins, ps, inner);
+                    let it = oc_replay_tree_go(False, table, live, hk, inner, leaves);
+                    match it { Nil => Nil, Cons(_, _) => Cons(3, oc_spell_known(hk) ++ it) }
                 },
             },
         },
-        Loop(ins, ps, inner, outs) => match oc_body_leaves(inner).leb(35) {
-            True => oc_replay_leaf(table, live, known, Loop(ins, ps, inner, outs), leaves),
-            False => {
-                let hk = known.header(ins, ps, inner);
-                let it = oc_replay_tree(table, live, hk, inner, leaves);
-                match it { Nil => Nil, Cons(_, _) => Cons(3, oc_spell_known(hk) ++ it) }
-            },
-        },
-        Leaf(xs) => oc_replay_leaf(table, live, known, Leaf(xs), leaves),
-        Call(f, a, o) => oc_replay_leaf(table, live, known, Call(f, a, o), leaves),
-        Sys(c) => oc_replay_leaf(table, live, known, Sys(c), leaves),
-        Exit(s) => oc_replay_leaf(table, live, known, Exit(s), leaves),
-        Again(a) => oc_replay_leaf(table, live, known, Again(a), leaves),
-        Leave(l) => oc_replay_leaf(table, live, known, Leave(l), leaves),
+        Leaf(xs) => match shaped { True => oc_replay_shaped_leaf(table, live, known, Leaf(xs), leaves), False => oc_replay_leaf(table, live, known, Leaf(xs), leaves) },
+        Call(f, a, o) => match shaped { True => oc_replay_shaped_leaf(table, live, known, Call(f, a, o), leaves), False => oc_replay_leaf(table, live, known, Call(f, a, o), leaves) },
+        Sys(c) => match shaped { True => oc_replay_shaped_leaf(table, live, known, Sys(c), leaves), False => oc_replay_leaf(table, live, known, Sys(c), leaves) },
+        Exit(s) => match shaped { True => oc_replay_shaped_leaf(table, live, known, Exit(s), leaves), False => oc_replay_leaf(table, live, known, Exit(s), leaves) },
+        Again(a) => match shaped { True => oc_replay_shaped_leaf(table, live, known, Again(a), leaves), False => oc_replay_leaf(table, live, known, Again(a), leaves) },
+        Leave(l) => match shaped { True => oc_replay_shaped_leaf(table, live, known, Leave(l), leaves), False => oc_replay_leaf(table, live, known, Leave(l), leaves) },
     }
+}
+
+fn oc_replay_tree(table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
+    body: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → List<Nat> {
+    oc_replay_tree_go(False, table, live, known, body, leaves)
 }
 
 fn oc_replay_steps_of(rs: List<bytes_level::Routine>, ps: List<bytes_level_replay::RoutinePlan>) → List<Nat> {
@@ -2578,6 +2708,27 @@ mod tests {
         assert_eq!(
             format_abi_line(&params, &[], &[0, 0, 1, 0, 1, 0]),
             Some("(&mut u64, &mut [i64], i64)".to_string())
+        );
+        // `# soa:` recovers exact flattened record groups without merging unrelated prefix names.
+        assert_eq!(
+            format_soa_line(&Some(vec!["rb".into(), "v".into()]), &params),
+            Some("rb(head, buf)".to_string())
+        );
+        let plain = vec![
+            Param { name: "rb".into(), layout: Layout::Word(8), mode: Mode::Read },
+            Param { name: "rb_extra".into(), layout: Layout::Word(8), mode: Mode::Read },
+        ];
+        assert_eq!(format_soa_line(&Some(vec!["rb".into(), "rb_extra".into()]), &plain), None);
+        let multi = vec![
+            Param { name: "a_len".into(), layout: Layout::Word(8), mode: Mode::Write },
+            Param { name: "a_buf".into(), layout: Layout::Seq(8), mode: Mode::Write },
+            Param { name: "b_meta".into(), layout: Layout::Record(vec![8, 8]), mode: Mode::Read },
+            Param { name: "b_vals".into(), layout: Layout::Seq(8), mode: Mode::Read },
+            Param { name: "k".into(), layout: Layout::Word(8), mode: Mode::Read },
+        ];
+        assert_eq!(
+            format_soa_line(&Some(vec!["a".into(), "b".into(), "k".into()]), &multi),
+            Some("a(len, buf), b(meta, vals)".to_string())
         );
     }
 
