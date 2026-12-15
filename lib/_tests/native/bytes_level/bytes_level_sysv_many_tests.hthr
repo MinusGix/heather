@@ -17,8 +17,6 @@ import x86_64_stack;
 import x86_64_asm_runs;
 import x86_64_memory_contract;
 import x86_64_sysv;
-import x86_64_sysv_frame;
-import x86_64_sysv_eight;
 
 theorem last_disp8(): many_load_bytes(15) = [0x48, 0x8b, 0x44, 0x24, 120] { refl }
 theorem first_disp32(): many_load_bytes(16) = [0x48, 0x8b, 0x84, 0x24, 128, 0, 0, 0] { refl }
@@ -33,10 +31,6 @@ theorem far_dispatch(): many_dispatch(many_reserve(16)) = [0xe8, 8, 0, 0, 0, 0x4
 // Both sides of the load and store displacement transition.
 theorem last_store_disp8(): many_store_bytes(15) = [0x48, 0x89, 0x44, 0x24, 120] { refl }
 theorem first_store_disp32(): many_store_bytes(16) = [0x48, 0x89, 0x84, 0x24, 128, 0, 0, 0] { refl }
-
-// Compatibility with the one- and two-slot shims.
-theorem seven_compatible(): sysv_many([], [2]) = sysv_frame([], 2) { refl }
-theorem eight_compatible(): sysv_many([SysvNarrow(2, 4)], [8, 1]) = sysv_eight([SysvNarrow(2, 4)], 8, 1) { refl }
 
 fn nine_bytes() → List<u8> {
     [0x89, 0xd2, 0x48, 0x83, 0xc4, 0xe8,

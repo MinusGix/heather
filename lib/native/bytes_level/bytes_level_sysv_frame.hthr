@@ -1,37 +1,27 @@
-// Public System V entry with a narrow seventh word. The public return
-// address is at i+16, above the copied argument and private return address.
-// Only normal returns run the epilogue. Exits and room escapes have the
-// same contract as the private entry.
+// Transfer an ordinary return from a private call to the public
+// caller after releasing the stack frame.
 import bitvec;
 import bool;
 import list;
 import logic;
 import nat;
 import option;
-import bytes_memory;
-import bytes_level;
-import bytes_level_routines;
-import bytes_level_start;
-import bytes_level_sysv;
 import function_ir_lower_calls;
 import linux_world;
 import x86_64;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_stack;
-import x86_64_store;
 import x86_64_stack_runs;
 import x86_64_kept;
-import x86_64_asm;
 import x86_64_asm_runs;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import x86_64_sysv;
 import x86_64_sysv_frame;
 
-// The seventh- and eighth-word frames differ in how much they reserve
-// and in their stack adjustment. Both return the same private results
-// and protect the caller's memory from the public return address d up.
+// A normal return must preserve the caller's frame from d upwards.
+// An exit or room escape needs no release or public RET.
 theorem Site::frame_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
     s, t: MachineState<M>, i, d: Nat, ret, back: u64, epilogue: List<u8>, close: List<Instruction>,
     above: i <= d,
@@ -65,111 +55,5 @@ theorem Site::frame_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
         Exited(_, _) => λ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
         Going(_) => λ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
         Stuck(_) => λ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
-    }
-}
-
-theorem Site::sysv_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
-    s, t: MachineState<M>, i: Nat, ret, back: u64,
-    loan: Loan<M>(site.fetch, site.data, stack, top, spans), fits: i + 32 <= top,
-    saved: read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret),
-    resident: CodeResident(site.fetch, s.memory, sysv_back(), back),
-    kept: Kept(callee_kept(), s.gprs, t.gprs), wrote: stack.WroteIn(i + 16, spans, s.memory, t.memory),
-    o: Ran<Answer>):
-    (r: Running<M, Io>) → site.Reached(stack, spans, t, i, back, o, r) →
-        Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
-            site.Reached(stack, spans, s, i + 16, ret, o, Running(u, r.io)))
-{
-    site.frame_finish(stack, spans, top, s, t, i, i + 16, ret, back, sysv_back(), sysv_close(), { omega },
-        λ v => stack.sysv_back_steps(v, i, ret), loan, { omega }, saved, resident, kept, wrote, o)
-}
-
-fn sysv_stack_ready(p: Program, program: Prog, regs: List<SysvNarrow>) → Bool {
-    sysv_entry_ready(p, program, regs) && match p.routines {
-        Nil => False,
-        Cons(r, _) => r.parameters.len().same(7) && match r.parameters.nth(6) {
-            None => False,
-            Some(v) => match v.kind { WordKind => True, RefKind => False },
-        },
-    }
-}
-
-fn sysv_stack_valid(regs: List<SysvNarrow>, width: Nat) → Bool {
-    sysv_valid(regs) && (width.same(1) || width.same(2) || width.same(4))
-}
-
-// The normalized words in argument order. Only the low bits of the
-// seventh argument are specified, just as for narrow register arguments.
-fn sysv_stack_words(regs: List<SysvNarrow>, width: Nat, g: Gprs, raw: u64) → List<u64> {
-    sysv_seven(sysv_normalize(regs, g), SysvNarrow(6, width).width().clear(raw))
-}
-
-fn SysvStackEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, width: Nat, bytes: List<u8>) → Type
-{
-    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
-    (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
-    next_rip(s.rip, bytes.len()) = site.origin →
-    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
-    (i: Nat) → read_gpr(Rsp, s.gprs) = stack.at(i + 16) → i + 32 <= top →
-    (raw: u64) → read_word(site.data, s.memory, stack.at(i + 24)) = Some(raw) →
-    lower_values(spans, args) = sysv_stack_words(regs, width, s.gprs, raw) →
-    Injected<M>(site.data, spans, heap, s.memory) →
-    (ret: u64) → read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret) →
-    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
-    site.Tracked(stack, spans, s, i + 16, ret, io, n, run(p, blocks, n, 0, args, heap, io),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n))
-}
-
-theorem sysv_stack_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, width: Nat, bytes: List<u8>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
-    unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_stack_ready(p, site.program, regs) = True,
-    valid: sysv_stack_valid(regs, width) = True, encoded: sysv_frame(regs, width) = bytes):
-    SysvStackEntry<M>(p, site, stack, top, spans, blocks, regs, width, bytes)
-{
-    rewrite sym(encoded);
-    let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(and_true_left(ready)));
-    let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
-    let room = stop_rooms(p.routines);
-    let peak = program_peak(p, blocks);
-    let meaning = program_meaning(p, blocks);
-    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
-        room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
-    λ loan allowed args heap io s base resident i rsp fits raw seventh words inj ret saved enough n answers => {
-        let frame = sysv_frame(regs, width);
-        let code = assemble(no_fills(), site.program, site.last);
-        let pair = resident_split(site.fetch, s.memory, frame, code, s.rip, resident);
-        let front = stack.sysv_frame_steps(s, i, regs, width, raw, and_true_left(valid), pair.left, rsp, omega(fits, loan.room), seventh);
-        let t = front.state;
-        let back = front.back;
-        let x = SysvNarrow(6, width).width().clear(raw);
-        let at = trans(front.target, base);
-        have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, at);
-        have wrote: stack.WroteIn(i + 16, spans, s.memory, t.memory) =
-            rewrite(front.memory, stack.sysv_saved_wrote(spans, s.memory, i, x, back));
-        have program: site.Resident(t.memory) = loan.resident(i + 16, { omega }, code, site.origin, s.memory, t.memory, wrote,
-            rewrite(sym(base), pair.right));
-        let size: (i + 16 <= stack.size) = omega(fits, loan.room);
-        let reads = stack.sysv_saved_reads(s.memory, i, x, back, size);
-        have passed: stack.Passed(lower_values(spans, args), i, t) = {
-            rewrite words;
-            rewrite front.gprs;
-            rewrite front.memory;
-            ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨⟨size, reads.right⟩, trivial⟩⟩⟩⟩⟩⟩⟩
-        };
-        let copy = stack.writes.store(s.memory, stack.at(i + 8), word_bytes(x));
-        let copied = loan.injected_own(heap, s.memory, inj, i + 8, { omega }, x);
-        have injected: Injected<M>(site.data, spans, heap, t.memory) =
-            rewrite(front.memory, loan.injected_own(heap, copy, copied, i, { omega }, back));
-        let claim = body(loan, allowed, 0, has_entry, args, heap, io, t, here, program, i, rewrite(front.gprs, refl), { omega },
-            passed, { omega }, injected, back, rewrite(front.memory, reads.left), λ no => false_elim(no), enough, n, answers);
-        let o = meaning(n, 0, args, heap, io);
-        let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
-        let goal = site.Reached(stack, spans, s, i + 16, ret, o);
-        let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
-            site.sysv_finish(stack, spans, top, s, t, i, ret, back, loan, fits, saved, front.resident, front.kept, wrote, o),
-            claim.witness, going_least(n, o), Running(t, io), claim.proof);
-        Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
-            claim.witness, going_least(n, o), Running(s, io), t, front.steps, done))
     }
 }

@@ -14,7 +14,6 @@ import bytes_level_routines;
 import bytes_level_start;
 import bytes_level_sysv;
 import bytes_level_sysv_frame;
-import bytes_level_sysv_eight;
 import bytes_level_sysv_copy;
 import bytes_level_sysv_many_frame;
 import linux_world;
@@ -52,7 +51,7 @@ fn many_valid(widths: List<Nat>, narrow: Bool) → Bool {
         Nil => narrow,
         Cons(w, rest) => match w.same(8) {
             True => many_valid(rest, narrow),
-            False => eight_narrow(w) && many_valid(rest, True),
+            False => (w.same(1) || w.same(2) || w.same(4)) && many_valid(rest, True),
         },
     }
 }

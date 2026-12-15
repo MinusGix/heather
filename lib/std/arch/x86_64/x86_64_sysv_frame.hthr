@@ -1,7 +1,6 @@
-// The public seventh word can have arbitrary high bits. Preserve its
-// original stack slot. Reserve a private copy, load it through RAX,
-// clear high bits, and CALL with the copy immediately above the new
-// return address. On return release the copy before the public RET.
+// Shared instructions for System V entry frames. The stack adapter
+// may normalize a word through RAX. An indirect result adapter saves
+// the hidden destination in a private slot across the call.
 import bitvec;
 import bitvec_ring;
 import bool;
@@ -16,8 +15,6 @@ import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_store;
 import x86_64_stack;
-import x86_64_kept;
-import x86_64_stack_runs;
 import x86_64_asm;
 import x86_64_asm_runs;
 import x86_64_memory_contract;
@@ -33,17 +30,32 @@ fn SysvWidth::via_rax(self w: SysvWidth) → Instruction {
 
 fn sysv_open() → List<Instruction> { [AddRI8(Rsp, 0xf8)] }
 fn sysv_close() → List<Instruction> { [AddRI8(Rsp, 8)] }
-fn sysv_reload() → StackLoad { StackLoad(Rax, 16) }
-fn sysv_save() → StackStore { StackStore(Rax, 0) }
 fn sysv_back() → List<u8> { canonical_block_bytes(sysv_close()) ++ ReturnNear.bytes() }
-fn sysv_dispatch() → List<u8> { sysv_save().bytes() ++ (CallNear(5).bytes() ++ sysv_back()) }
 
-fn sysv_copy(w: SysvWidth) → List<u8> {
-    canonical_block_bytes(sysv_open()) ++ (sysv_reload().bytes() ++ canonical_block_bytes([w.via_rax()]))
+fn sysv_stack_clear(width: Nat, raw: u64) → u64 {
+    match width.same(8) { True => raw, False => SysvNarrow(0, width).width().clear(raw) }
 }
 
-fn sysv_frame(regs: List<SysvNarrow>, width: Nat) → List<u8> {
-    sysv_prefix(regs) ++ (sysv_copy(SysvNarrow(6, width).width()) ++ sysv_dispatch())
+fn sysv_stack_norm(width: Nat) → List<Instruction> {
+    match width.same(8) { True => [], False => [SysvNarrow(0, width).width().via_rax()] }
+}
+
+theorem sysv_rip_append(pc: u64, xs, ys: List<u8>):
+    next_rip(next_rip(pc, xs.len()), ys.len()) = next_rip(pc, (xs ++ ys).len()) {
+    rewrite(xs.len_append(ys), rip_compose(pc, xs.len(), ys.len()))
+}
+
+theorem sysv_stack_norm_effect<M>(w: Nat, s: MachineState<M>):
+    (block_reads(sysv_stack_norm(w), s.flags.defined) = True) ∧
+    (execute_block_normal(sysv_stack_norm(w), s).gprs = write_gpr(Rax, sysv_stack_clear(w, s.gprs.rax), s.gprs)) {
+    let code = λ (full: Bool) => match full as λ _ => List<Instruction> { True => [], False => [SysvNarrow(0, w).width().via_rax()] };
+    let clear = λ (full: Bool) => match full { True => s.gprs.rax, False => SysvNarrow(0, w).width().clear(s.gprs.rax) };
+    let ok = λ (full: Bool) => (block_reads(code(full), s.flags.defined) = True) ∧
+        (execute_block_normal(code(full), s).gprs = write_gpr(Rax, clear(full), s.gprs));
+    match w.same(8) as λ b => ok(b) {
+        True => ⟨refl, refl⟩,
+        False => match SysvNarrow(0, w).width() { _ => ⟨refl, refl⟩ },
+    }
 }
 
 // The flags of this block need not be preserved. Describe its state
@@ -75,14 +87,6 @@ theorem sysv_open_effect<M>(s: MachineState<M>, low: u64, i: Nat, rsp: read_gpr(
     cong_fn<u64, Gprs>(λ a => write_gpr(Rsp, a, s.gprs), down)
 }
 
-theorem SysvWidth::via_rax_steps<M>(self w: SysvWidth, fetch: FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>,
-    s: MachineState<M>, resident: CodeResident(fetch, s.memory, canonical_block_bytes([w.via_rax()]), s.rip)):
-    MachineSteps(fetch, data, writes, s, sysv_advanced(s, [w.via_rax()], write_gpr(Rax, w.clear(s.gprs.rax), s.gprs)))
-{
-    sysv_advance(fetch, data, writes, s, [w.via_rax()], write_gpr(Rax, w.clear(s.gprs.rax), s.gprs), resident,
-        match w { _ => refl }, match w { _ => refl })
-}
-
 theorem sysv_form<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, form: StackForm,
     s, t: MachineState<M>, resident: CodeResident(fetch, s.memory, form.bytes(), s.rip), runs: form.Executes(data, writes, s, t)):
     MachineSteps(fetch, data, writes, s, t)
@@ -90,83 +94,9 @@ theorem sysv_form<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, writes: Byt
     stack_step_machine(fetch, data, writes, form, s, t, FetchedFrom(resident_readable(fetch, s.memory, form.bytes(), s.rip, resident)), runs)
 }
 
-theorem sysv_copy_rip(w: SysvWidth, pc: u64):
-    next_rip(next_rip(pc, 9), canonical_block_bytes([w.via_rax()]).len()) = next_rip(pc, sysv_copy(w).len())
-{
-    match w { _ => refl }
-}
-
-theorem Stack::sysv_copy_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, w: SysvWidth, raw: u64,
-    resident: CodeResident(fetch, s.memory, sysv_copy(w), s.rip),
-    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 16), fits: i + 32 <= stack.size,
-    seventh: read_word(data, s.memory, stack.at(i + 24)) = Some(raw)):
-    Exists<MachineState<M>>(λ t => MachineSteps(fetch, data, stack.writes, s, t) ∧
-        ((t.gprs = write_gpr(Rax, w.clear(raw), write_gpr(Rsp, stack.at(i + 8), s.gprs))) ∧
-        ((t.memory = s.memory) ∧ (t.rip = next_rip(s.rip, sysv_copy(w).len())))))
-{
-    let clear = canonical_block_bytes([w.via_rax()]);
-    let code = resident_split(fetch, s.memory, canonical_block_bytes(sysv_open()), sysv_reload().bytes() ++ clear, s.rip, resident);
-    let g = write_gpr(Rsp, stack.at(i + 8), s.gprs);
-    let a = sysv_advanced(s, sysv_open(), g);
-    let open = sysv_advance(fetch, data, stack.writes, s, sysv_open(), g, code.left, refl, sysv_open_effect(s, stack.low, i + 8, rsp));
-    let tail = resident_split(fetch, s.memory, sysv_reload().bytes(), clear, a.rip, code.right);
-    let at: (stack_address(a.gprs, 16) = stack.at(i + 24)) = stack.slot_address(i + 8, 2, a.gprs, refl, trivial);
-    let b = sysv_reload().after(raw, a);
-    let load = sysv_form(fetch, data, stack.writes, ReloadWord(sysv_reload()), a, b, tail.left,
-        ⟨rewrite(at, stack.canonical(i + 24, fits)), Exists(raw, ⟨rewrite(at, seventh), refl⟩)⟩);
-    let t = sysv_advanced(b, [w.via_rax()], write_gpr(Rax, w.clear(raw), b.gprs));
-    let norm = w.via_rax_steps(fetch, data, stack.writes, b, tail.right);
-    Exists(t, ⟨machine_steps_trans(fetch, data, stack.writes, s, a, t, open,
-        machine_steps_trans(fetch, data, stack.writes, a, b, t, load, norm)), ⟨refl, ⟨refl, sysv_copy_rip(w, s.rip)⟩⟩⟩)
-}
-
 fn Stack::sysv_saved<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     memory: M, i: Nat, value, back: u64) → M {
     stack.writes.store(stack.writes.store(memory, stack.at(i + 8), word_bytes(value)), stack.at(i), word_bytes(back))
-}
-
-fn Stack::sysv_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat) → MachineState<M> {
-    MachineState(write_gpr(Rsp, stack.at(i), s.gprs), s.flags, next_rip(s.rip, 15),
-        stack.sysv_saved(s.memory, i, s.gprs.rax, next_rip(s.rip, 10)))
-}
-
-// Both checked stack-copy frames use a five-byte epilogue.
-// Keep the instruction steps independent of how much RSP is adjusted.
-theorem Stack::sysv_dispatch_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, epilogue: List<u8>,
-    resident: CodeResident(fetch, s.memory, sysv_save().bytes() ++ (CallNear(5).bytes() ++ epilogue), s.rip),
-    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 8), fits: i + 16 <= stack.size):
-    MachineSteps(fetch, data, stack.writes, s, stack.sysv_called(s, i)) ∧
-    CodeResident(fetch, s.memory, epilogue, next_rip(s.rip, 10))
-{
-    let code = resident_split(fetch, s.memory, sysv_save().bytes(), CallNear(5).bytes() ++ epilogue, s.rip, resident);
-    let at: (stack_address(s.gprs, 0) = stack.at(i + 8)) = stack.slot_address(i + 8, 0, s.gprs, rsp, trivial);
-    let mem = stack.writes.store(s.memory, stack.at(i + 8), word_bytes(s.gprs.rax));
-    let t = MachineState(s.gprs, s.flags, next_rip(s.rip, 5), mem);
-    have same: (t = sysv_save().after(stack.writes, s)) = rewrite(at, refl);
-    let save = sysv_form(fetch, data, stack.writes, SpillWord(sysv_save()), s, t, code.left,
-        ⟨rewrite(at, stack.canonical(i + 8, fits)), ⟨rewrite(at, stack.writable(s.memory, i + 8, fits)), same⟩⟩);
-    let tail = resident_split(fetch, s.memory, CallNear(5).bytes(), epilogue, t.rip, code.right);
-    let push: (push_address(t.gprs) = stack.at(i)) = trans(cong_fn<u64, u64>(λ a => a.sub(8), rsp), push_at(stack.low, i));
-    let lands = near_lands_target(s.rip, 5, 5, 15, Inl(refl));
-    let u = stack.sysv_called(s, i);
-    have eq: (u = call_near_after(stack.writes, 5, t)) = rewrite(push, lands, refl);
-    let room: (i + 8 <= stack.size) = omega;
-    let call = sysv_form(fetch, data, stack.writes, CallNear(5), t, u,
-        stack.keeps_code(s.memory, i + 8, fits, s.gprs.rax, CallNear(5).bytes(), t.rip, tail.left),
-        ⟨rewrite(push, stack.canonical(i, room)), ⟨rewrite(push, stack.writable(mem, i, room)), eq⟩⟩);
-    ⟨machine_steps_trans(fetch, data, stack.writes, s, t, u, save, call), tail.right⟩
-}
-
-theorem Stack::sysv_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, resident: CodeResident(fetch, s.memory, sysv_dispatch(), s.rip),
-    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 8), fits: i + 16 <= stack.size):
-    MachineSteps(fetch, data, stack.writes, s, stack.sysv_called(s, i)) ∧
-    CodeResident(fetch, s.memory, sysv_back(), next_rip(s.rip, 10))
-{
-    stack.sysv_dispatch_steps(s, i, sysv_back(), resident, rsp, fits)
 }
 
 fn Stack::frame_release<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
@@ -205,8 +135,6 @@ theorem Stack::sysv_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     machine_steps_trans(fetch, data, stack.writes, s, t, u, close, back)
 }
 
-fn sysv_seven(g: Gprs, x: u64) → List<u64> { [g.rdi, g.rsi, g.rdx, g.rcx, g.r8, g.r9, x] }
-
 theorem Stack::sysv_saved_reads<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     m: M, i: Nat, x, back: u64, fits: i + 16 <= stack.size):
     (read_word(data, stack.sysv_saved(m, i, x, back), stack.at(i)) = Some(back)) ∧
@@ -226,62 +154,4 @@ theorem Stack::sysv_saved_wrote<M>({fetch: FetchAccess<M>}, {data: ByteReadAcces
     stack.wrote_in_trans(i + 16, spans, m, copy, stack.sysv_saved(m, i, x, back),
         stack.wrote_in_word(i + 16, spans, m, i + 8, Nat::le_refl(i + 16), x),
         stack.wrote_in_word(i + 16, spans, copy, i, { omega }, back))
-}
-
-// Boundary reached by the CALL, with the exact two stores and the
-// epilogue at the return address. The public caller's frame begins at i+16.
-record SysvTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, width: Nat, raw: u64) {
-    state: MachineState<M>,
-    back: u64,
-    steps: MachineSteps(fetch, data, stack.writes, s, state),
-    target: state.rip = next_rip(s.rip, sysv_frame(regs, width).len()),
-    resident: CodeResident(fetch, s.memory, sysv_back(), back),
-    gprs: state.gprs = write_gpr(Rsp, stack.at(i), write_gpr(Rax, SysvNarrow(6, width).width().clear(raw), sysv_normalize(regs, s.gprs))),
-    kept: Kept(callee_kept(), s.gprs, state.gprs),
-    memory: state.memory = stack.sysv_saved(s.memory, i, SysvNarrow(6, width).width().clear(raw), back),
-}
-
-theorem sysv_frame_rip(pc: u64, regs: List<SysvNarrow>, width: Nat):
-    next_rip(next_rip(next_rip(pc, sysv_prefix(regs).len()), sysv_copy(SysvNarrow(6, width).width()).len()), 15)
-        = next_rip(pc, sysv_frame(regs, width).len())
-{
-    let rs = sysv_prefix(regs);
-    let copy = sysv_copy(SysvNarrow(6, width).width());
-    let len: (sysv_frame(regs, width).len() = rs.len() + (copy.len() + 15)) =
-        trans(rs.len_append(copy ++ sysv_dispatch()), cong_fn<Nat, Nat>(λ n => rs.len() + n, copy.len_append(sysv_dispatch())));
-    rewrite len;
-    trans(rip_compose(next_rip(pc, rs.len()), copy.len(), 15), rip_compose(pc, rs.len(), copy.len() + 15))
-}
-
-theorem Stack::sysv_frame_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, width: Nat, raw: u64,
-    valid: sysv_valid(regs) = True, resident: CodeResident(fetch, s.memory, sysv_frame(regs, width), s.rip),
-    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 16), fits: i + 32 <= stack.size,
-    seventh: read_word(data, s.memory, stack.at(i + 24)) = Some(raw)):
-    SysvTransfer<M>(fetch, data, stack, s, i, regs, width, raw)
-{
-    let rs = sysv_prefix(regs);
-    let w = SysvNarrow(6, width).width();
-    let code = resident_split(fetch, s.memory, rs, sysv_copy(w) ++ sysv_dispatch(), s.rip, resident);
-    let adapter = sysv_adapter<M>(regs, rs, valid, refl);
-    let prefix = adapter(fetch, data, stack.writes, s, code.left);
-    let t = sysv_after(regs, rs, s);
-    let pair = resident_split(fetch, s.memory, sysv_copy(w), sysv_dispatch(), t.rip, code.right);
-    let copy = stack.sysv_copy_steps(t, i, w, raw, pair.left, trans(prefix.right.left, rsp), fits, seventh);
-    let r = copy.witness;
-    let g = copy.proof.right.left;
-    let m = copy.proof.right.right.left;
-    let at = copy.proof.right.right.right;
-    let dispatch = stack.sysv_call_steps(r, i, resident_state(fetch, sysv_dispatch(), s.memory,
-        next_rip(t.rip, sysv_copy(w).len()), r, m, at, pair.right), rewrite(g, refl), { omega });
-    let u = stack.sysv_called(r, i);
-    let steps = machine_steps_trans(fetch, data, stack.writes, s, t, u, prefix.left,
-        machine_steps_trans(fetch, data, stack.writes, t, r, u, copy.proof.left, dispatch.left));
-    have target: (u.rip = next_rip(s.rip, sysv_frame(regs, width).len())) =
-        trans(cong_fn<u64, u64>(λ a => next_rip(a, 15), at), sysv_frame_rip(s.rip, regs, width));
-    let back = next_rip(r.rip, 10);
-    let epilogue = rewrite(m, in := dispatch.right);
-    let kept = j(sym(g), λ h _ => Kept(callee_kept(), s.gprs, h), prefix.right.right);
-    SysvTransfer(u, back, steps, target, epilogue, rewrite(g, refl), kept, rewrite(g, m, refl))
 }

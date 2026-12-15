@@ -12,7 +12,7 @@ import x86_64_fetched_code;
 import x86_64_stack;
 import x86_64_memory_contract;
 import x86_64_memory_tiers;
-import x86_64_sysv_eight;
+import x86_64_sysv_frame;
 import function_ir_lower_calls;
 import bytes_level_sysv_slots;
 
@@ -20,7 +20,7 @@ record SysvInput { width: Nat, raw: u64 }
 
 fn many_widths(xs: List<SysvInput>) → List<Nat> { xs.map(λ v => v.width) }
 fn many_raw(xs: List<SysvInput>) → List<u64> { xs.map(λ v => v.raw) }
-fn many_values(xs: List<SysvInput>) → List<u64> { xs.map(λ v => eight_clear(v.width, v.raw)) }
+fn many_values(xs: List<SysvInput>) → List<u64> { xs.map(λ v => sysv_stack_clear(v.width, v.raw)) }
 
 // Emit in one pass, prepending each copy to its continuation.
 fn many_before(widths: List<Nat>, slots, k: Nat, rest: List<u8>) → List<u8> {
@@ -92,9 +92,9 @@ theorem Stack::many_copies<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
                 input.left.left, read, resident);
             let u = stack.many_moved(v, d, src, k, x.width, x.raw);
             let steps = machine_steps_trans(fetch, data, stack.writes, s, v, u, rest.steps, move.left);
-            let loc = trans(cong_fn<u64, u64>(λ pc => next_rip(pc, one.len()), rest.target), eight_rip(s.rip, more, one));
+            let loc = trans(cong_fn<u64, u64>(λ pc => next_rip(pc, one.len()), rest.target), sysv_rip_append(s.rip, more, one));
             let target = trans(move.right, trans(loc, rip_count(s.rip, sym(cong_fn<List<u8>, Nat>(λ bytes => bytes.len(), shape)))));
-            let value = eight_clear(x.width, x.raw);
+            let value = sysv_stack_clear(x.width, x.raw);
             let wrote = stack.wrote_then(limit, s.memory, v.memory, rest.wrote, at, { omega }, value);
             let fits: (at + 8 <= stack.size) = omega;
             let above = stack.store_below(v.memory, at, at + 8, fits, Nat::le_refl(at + 8), value);

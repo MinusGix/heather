@@ -18,7 +18,6 @@ import x86_64_kept;
 import x86_64_memory_contract;
 import x86_64_memory_tiers;
 import x86_64_sysv_frame;
-import x86_64_sysv_eight;
 import function_ir_lower_calls;
 import x86_64_asm_runs;
 import x86_64_sysv_sret;
@@ -230,7 +229,7 @@ theorem Stack::wide_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
     let finish = machine_steps_trans(fetch, data, stack.writes, u, q, t, copies.steps, step);
     let framed = machine_steps_trans(fetch, data, stack.writes, v, u, t, start, finish);
     let steps = machine_steps_trans(fetch, data, stack.writes, s, v, t, prefix, framed);
-    let tail = trans(eight_rip(u.rip, copy, dispatch), trans(eight_rip(v.rip, open, copy ++ dispatch), eight_rip(s.rip, wide_begin(), wide_body(count, four))));
+    let tail = trans(sysv_rip_append(u.rip, copy, dispatch), trans(sysv_rip_append(v.rip, open, copy ++ dispatch), sysv_rip_append(s.rip, wide_begin(), wide_body(count, four))));
     let pc = trans(cong_fn<u64, u64>(λ a => next_rip(a, dispatch.len()), target), tail);
     let back = next_rip(q.rip, 5);
     let wrote = stack.wrote_then(d + 16, s.memory, q.memory, frame, i, { omega }, back);

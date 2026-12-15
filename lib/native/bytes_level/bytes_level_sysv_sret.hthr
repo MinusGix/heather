@@ -177,7 +177,7 @@ theorem Site::sret_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
     }
 }
 
-// As in SysvStackEntry the private frame starts at i, so the caller
+// The private frame starts at i, so the caller
 // supplies 16 bytes of room in addition to the routine's own budget.
 // The hidden destination b is a separate writable span from the slice.
 fn SysvSretEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
