@@ -63,8 +63,8 @@ theorem SretReturned::keeps_byte<M>({site: Site<M>}, {stack: Stack<M>(site.fetch
 }
 
 theorem WideReturned::keeps_byte<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {spans: Spans}, {s: MachineState<M>},
-    {seven, four: Bool}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
-    self ok: WideReturned<M>(site, stack, spans, s, seven, four, i, b, ret, a, r),
+    {count: Nat}, {four: Bool}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
+    self ok: WideReturned<M>(site, stack, spans, s, count, four, i, b, ret, a, r),
     {top: Nat}, loan: Loan<M>(site.fetch, site.data, stack, top, spans), written: spans.written(b) = True,
     fits: wide_capacity(four) <= spans.size(b), c, j: Nat, other: b ≠ c, inside: j < a.heap.bytes(c).len(),
     plain: covered(a.heap.shadow, c, j) = False, defined: a.heap.undefined(c, j) = False):

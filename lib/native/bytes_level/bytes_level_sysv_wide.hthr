@@ -1,5 +1,5 @@
 // System V indirect return for wide calls. The public Stack::WideInput
-// names both incoming stack words where a seventh argument is present.
+// starts with argument six followed by the private stack arguments.
 // All input widths are full, as checked against the reflected signature.
 import bitvec;
 import bool;
@@ -27,6 +27,8 @@ import x86_64_call_contract;
 import x86_64_sysv;
 import x86_64_sysv_frame;
 import x86_64_sysv_wide;
+import bytes_level_sysv_wide_frame;
+import x86_64_memory_tiers;
 
 fn sret_four(rs: List<Typed>) → Bool {
     match rs { Cons(Typed(_, WordKind), tail) => sret_three(tail), _ => False }
@@ -37,12 +39,12 @@ fn wide_results(four: Bool, rs: List<Typed>) → Bool {
 }
 
 fn sysv_wide_ready(p: Program, program: Prog, arity, outputs: Nat) → Bool {
-    asm_labels(program, 1).same(0) && ((1: Nat).leb(p.routines.len()) &&
+    asm_labels(program, 1).same(0) && ((1: Nat).leb(p.routines.len()) && ((arity - 6).leb(256) &&
         match p.routines.nth(0) {
             None => False,
-            Some(r) => ((arity.same(6) || arity.same(7)) && (outputs.same(3) || outputs.same(4)) && r.parameters.len().same(arity)) &&
+            Some(r) => ((6: Nat).leb(arity) && (outputs.same(3) || outputs.same(4)) && r.parameters.len().same(arity)) &&
                 wide_results(outputs.same(4), r.results),
-        })
+        }))
 }
 
 // The public result pointer is distinct from every lent input block.
@@ -101,7 +103,7 @@ theorem wide_shape(p: Program, program: Prog, blocks: Blocks, fuel: Nat, args: L
         Succ(rest) => match found: p.routines.nth(0) {
             None => trivial,
             Some(r) => {
-                let sign = and_true_right(and_true_right(ready));
+                let sign = and_true_right(and_true_right(and_true_right(ready)));
                 let yes = rewrite(found, in := sign);
                 wide_call_shape(r, blocks, program_calls(p.routines, blocks, rest), rest, args, heap, io, outputs.same(4), and_true_right(yes))
             },
@@ -133,15 +135,15 @@ theorem wide_result(a: Answer, spans: Spans, g: Gprs, four: Bool,
 // After the private answer's injected memory, only those words change.
 // The preserved registers and return address refer to the public caller.
 record WideReturned<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
-    seven, four: Bool, i, b: Nat, ret: u64, a: Answer, r: Running<M, Io>) {
+    count: Nat, four: Bool, i, b: Nat, ret: u64, a: Answer, r: Running<M, Io>) {
     result: Gprs,
     words: a.words = wide_values(four, result),
     pc: r.state.rip = ret,
-    rsp: r.state.gprs.rsp = stack.at(wide_base(seven, i) + 24),
+    rsp: r.state.gprs.rsp = stack.at(wide_base(count, i) + 24),
     pointer: r.state.gprs.rax = s.gprs.rdi,
     kept: Kept(callee_kept(), s.gprs, r.state.gprs),
     resident: site.Resident(r.state.memory),
-    wrote: stack.WroteIn(wide_base(seven, i) + 16, spans, s.memory, r.state.memory),
+    wrote: stack.WroteIn(wide_base(count, i) + 16, spans, s.memory, r.state.memory),
     private: M,
     heap: Injected<M>(site.data, spans, a.heap, private),
     exact: r.state.memory = stack.wide_output(four, spans, b, private, result),
@@ -150,10 +152,10 @@ record WideReturned<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), sp
 }
 
 fn Site::WideReached<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>,
-    seven, four: Bool, i, b: Nat, ret: u64, o: Ran<Answer>) → Running<M, Io> → Type {
+    count: Nat, four: Bool, i, b: Nat, ret: u64, o: Ran<Answer>) → Running<M, Io> → Type {
     match o {
-        Done(a) => λ r => WideReturned<M>(site, stack, spans, s, seven, four, i, b, ret, a, r),
-        _ => site.Reached(stack, spans, s, wide_base(seven, i) + 16, ret, o),
+        Done(a) => λ r => WideReturned<M>(site, stack, spans, s, count, four, i, b, ret, a, r),
+        _ => site.Reached(stack, spans, s, wide_base(count, i) + 16, ret, o),
     }
 }
 
@@ -165,33 +167,35 @@ theorem Stack::wide_output_rsp<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
 }
 
 theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
-    s: MachineState<M>, i, b: Nat, ret, x, y: u64, seven, four: Bool,
-    loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_top(seven, i) <= top,
-    saved: read_word(site.data, s.memory, stack.at(wide_base(seven, i) + 16)) = Some(ret),
+    s: MachineState<M>, i, b: Nat, ret, x: u64, xs: List<u64>, four: Bool,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_top(xs.len(), i) <= top,
+    saved: read_word(site.data, s.memory, stack.at(wide_base(xs.len(), i) + 16)) = Some(ret),
     dst: s.gprs.rdi = spans.at(b), written: spans.written(b) = True, fits: wide_capacity(four) <= spans.size(b),
-    resident: CodeResident(site.fetch, s.memory, wide_back(seven, four), wide_resume(s.rip, seven)), o: Ran<Answer>):
+    few: xs.len() <= 256, front: WideTransfer<M>(site.fetch, site.data, stack, s, i, x, xs, four), o: Ran<Answer>):
     WideShape(four, o) → (r: Running<M, Io>) →
-    site.Reached(stack, spans, stack.wide_called(seven, four, s, i, x, y), i, wide_resume(s.rip, seven), o, r) →
+    site.Reached(stack, spans, front.state, i, front.back, o, r) →
     Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
-        site.WideReached(stack, spans, s, seven, four, i, b, ret, o, Running(u, r.io)))
+        site.WideReached(stack, spans, s, xs.len(), four, i, b, ret, o, Running(u, r.io)))
 {
     match o {
         Done(a) => λ shape r h => {
-            let d = wide_base(seven, i);
-            let bounds = wide_bounds(seven, i);
-            let below: (i <= d) = bounds.left;
-            let full: (d + 24 <= top) = omega(bounds.right, room);
+            let count = xs.len();
+            let size = 8 * wide_slots(count);
+            let d = i + size;
+            let high: (d + 32 + 8 * count <= top) = room;
+            let full: (d + 24 <= top) = omega;
             let v = r.state;
-            let t = stack.wide_called(seven, four, s, i, x, y);
-            let frame = stack.wide_frame(s, i, x, y, seven, four, spans);
+            let t = front.state;
+            let frame = stack.wrote_in_own(d + 16, spans, s.memory, t.memory, front.wrote);
             let inside = stack.wrote_in_widen(i, d + 16, { omega }, spans, spans, spans.within_self(), t.memory, v.memory,
                 h.right.right.left.left);
             let stores = stack.wrote_in_trans(d + 16, spans, s.memory, t.memory, v.memory, frame, inside);
-            let code = loan.resident(d + 16, { omega }, wide_back(seven, four), wide_resume(s.rip, seven), s.memory, v.memory, stores, resident);
-            let ptr = stack.wide_pointer(s, i, x, y, seven, four, omega(full, loan.room));
+            let code = loan.resident(d + 16, { omega }, wide_back(size, four), front.back, s.memory, v.memory, stores, front.resident);
+            let ptr = front.pointer;
             let slot = loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, d + 8, { omega }, { omega });
             let pointer = trans(trans(slot, ptr), cong_fn<u64, Option<u64>>(λ z => Some(z), dst));
-            let reload = stack.wide_unstack(v, i, four, seven, h.left.right.right, rewrite(h.left.left, code));
+            let reload = stack.wide_unstack(v, i, four, h.left.right.right, size, omega(wide_sizes(count, few).right),
+                rewrite(h.left.left, code));
             let q = reload.witness;
             let g = reload.proof.right.left;
             let m = reload.proof.right.right.left;
@@ -212,14 +216,14 @@ theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
             let u = stack.sysv_released(p, d, ret);
             let program = loan.resident(d + 16, { omega }, assemble(no_fills(), site.program, site.last), site.origin, v.memory, p.memory,
                 writes, h.left.right.left);
-            let initial = stack.wide_kept(s, i, x, y, seven, four);
+            let initial = front.kept;
             let body = sysv_kept_then(callee_kept(), s.gprs, t.gprs, v.gprs, initial, h.right.left.right);
             let prior = j(sym(g), λ a _ => Kept(callee_kept(), s.gprs, a), body);
             let kept = j(sym(regs), λ a _ => Kept(callee_kept(), s.gprs, a), prior);
             have words: WideWords(site.data, four, p.memory, s.gprs.rdi, v.gprs) =
                 rewrite(mem, dst, loan.wide_words(v.memory, b, v.gprs, written, four, fits));
             let result = wide_result(a, spans, v.gprs, four, h.right.left.left, shape);
-            let out: WideReturned<M>(site, stack, spans, s, seven, four, i, b, ret, a, Running(u, r.io)) =
+            let out: WideReturned<M>(site, stack, spans, s, count, four, i, b, ret, a, Running(u, r.io)) =
                 WideReturned(v.gprs, result, refl, refl, trans(cong_fn(λ (g: Gprs) => g.rax, regs), sym(dst)), kept, program, all, v.memory,
                     h.right.right.left.right, mem, words, h.right.right.right);
             let run = machine_steps_trans(site.fetch, site.data, stack.writes, v, q, p, reload.proof.left, scatter.proof.left);
@@ -233,24 +237,24 @@ theorem Site::wide_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
 
 // i is the offset after CALL, so the public RSP is at wide_base + 16.
 // The loan includes the return address and the caller's argument homes.
-// In the six-word case y is unused and need not have a stack slot.
+// The list xs contains the arguments after word six.
 fn SysvWideEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     arity, outputs: Nat, bytes: List<u8>) → Type
 {
-    let seven = arity.same(7);
     let four = outputs.same(4);
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (xs: List<u64>) → xs.len() = arity - 6 →
     (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
     next_rip(s.rip, bytes.len()) = site.origin →
     CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
-    (i: Nat) → wide_top(seven, i) <= top → (x, y: u64) → stack.WideInput(seven, s, i, x, y) →
-    lower_values(spans, args) = wide_args(seven, s.gprs, x, y) →
+    (i: Nat) → wide_top(xs.len(), i) <= top → (x: u64) → stack.WideInput(s, i, x, xs) →
+    lower_values(spans, args) = wide_args(s.gprs, x, xs) →
     (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → wide_capacity(four) <= spans.size(b) →
     Injected<M>(site.data, spans, heap, s.memory) →
-    (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(seven, i) + 16)) = Some(ret) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(xs.len(), i) + 16)) = Some(ret) →
     routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
-        site.WideReached(stack, spans, s, seven, four, i, b, ret, run(p, blocks, n, 0, args, heap, io)),
+        site.WideReached(stack, spans, s, xs.len(), four, i, b, ret, run(p, blocks, n, 0, args, heap, io)),
         site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks),
             0, args, heap, io, i, n),
         calls, going_least(n, run(p, blocks, n, 0, args, heap, io)), Running(s, io)))
@@ -263,7 +267,6 @@ theorem sysv_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch
     SysvWideEntry<M>(p, site, stack, top, spans, blocks, arity, outputs, bytes)
 {
     rewrite sym(encoded);
-    let seven = arity.same(7);
     let four = outputs.same(4);
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(ready));
     let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(ready)));
@@ -272,36 +275,38 @@ theorem sysv_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch
     let meaning = program_meaning(p, blocks);
     have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
         room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
-    λ loan allowed args heap io s base resident i fits x y input words b _ dst written capacity inj ret saved enough n answers => {
-        let d = wide_base(seven, i);
-        let bounds = wide_bounds(seven, i);
-        let short: (i + 16 <= stack.size) = omega(bounds.left, bounds.right, fits, loan.room);
-        let full: (d + 16 <= top) = omega(bounds.right, fits);
-        let code = assemble(no_fills(), site.program, site.last);
-        let pair = resident_split(site.fetch, s.memory, wide_code(seven, four), code, s.rip, resident);
-        let front = stack.wide_enter(s, i, x, y, seven, four, input, omega(fits, loan.room), pair.left);
-        let t = stack.wide_called(seven, four, s, i, x, y);
-        let back = wide_resume(s.rip, seven);
-        have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, base);
-        let wrote = stack.wide_frame(s, i, x, y, seven, four, spans);
-        have program: site.Resident(t.memory) = loan.resident(d + 16, full, code, site.origin, s.memory, t.memory, wrote,
-            rewrite(sym(base), pair.right));
-        have passed: stack.Passed(lower_values(spans, args), i, t) = rewrite(words, stack.wide_passed(s, i, x, y, seven, four, short));
-        let before = stack.wide_prepared(seven, s, i, x, y).memory;
-        let prior = stack.wide_stable(s, i, x, y, λ m => Injected<M>(site.data, spans, heap, m), seven,
-            loan.stable_injected(d + 16, full, heap), inj);
-        let injected = loan.injected_own(heap, before, prior, i, omega(bounds.left, full), back);
-        let reads = stack.stored(before, i, { omega }, back);
-        let claim = body(loan, allowed, 0, has_entry, args, heap, io, t, here, program, i, refl, { omega },
-            passed, omega(bounds.left, full), injected, back, reads, λ no => false_elim(no), enough, n, answers);
-        let o = run(p, blocks, n, 0, args, heap, io);
-        let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
-        let goal = site.WideReached(stack, spans, s, seven, four, i, b, ret, o);
-        let shape = wide_shape(p, site.program, blocks, n, args, heap, io, arity, outputs, ready);
-        let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
-            site.wide_finish(stack, spans, top, s, i, b, ret, x, y, seven, four, loan, fits, saved, dst, written, capacity,
-                front.right, o, shape), claim.witness, going_least(n, o), Running(t, io), claim.proof);
-        Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
-            claim.witness, going_least(n, o), Running(s, io), t, front.left, done))
+    let bounded = Nat::le_of_leb(arity - 6, 256, and_true_left(and_true_right(and_true_right(ready))));
+    λ loan allowed xs same => {
+        let count = xs.len();
+        let few: (count <= 256) = rewrite(same, bounded);
+        have actual: (sysv_wide_bytes(arity, outputs) = wide_code(count, four)) = rewrite(same, refl);
+        rewrite actual;
+        λ args heap io s base resident i fits x input words b _ dst written capacity inj ret saved enough n answers => {
+            let d = i + wide_reserve(count);
+            let high: (d + 32 + 8 * count <= top) = fits;
+            let full: (d + 16 <= top) = omega;
+            let code = assemble(no_fills(), site.program, site.last);
+            let pair = resident_split(site.fetch, s.memory, wide_code(count, four), code, s.rip, resident);
+            let front = stack.wide_enter(s, i, x, xs, four, input, few, Nat::le_trans(wide_top(count, i), top, stack.size, fits, loan.room), pair.left);
+            let t = front.state;
+            let back = front.back;
+            let at = trans(front.target, base);
+            have here: (t.rip = next_rip(site.origin, asm_labels(site.program, 1))) = trans(at, sym(rip_count(site.origin, offset)));
+            let wrote = stack.wrote_in_own(d + 16, spans, s.memory, t.memory, front.wrote);
+            have program: site.Resident(t.memory) = loan.resident(d + 16, full, code, site.origin, s.memory, t.memory, wrote,
+                rewrite(sym(base), pair.right));
+            let injected = stack.wrote_frame(d + 16, loan.stable_injected(d + 16, full, heap), s.memory, t.memory, front.wrote, inj);
+            let claim = body(loan, allowed, 0, has_entry, args, heap, io, t, here, program, i, front.rsp, omega(full, loan.room),
+                rewrite(words, front.passed), { omega }, injected, back, front.saved, λ no => false_elim(no), enough, n, answers);
+            let o = run(p, blocks, n, 0, args, heap, io);
+            let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
+            let goal = site.WideReached(stack, spans, s, count, four, i, b, ret, o);
+            let shape = wide_shape(p, site.program, blocks, n, args, heap, io, arity, outputs, ready);
+            let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, t, i, back, o), goal, esc,
+                site.wide_finish(stack, spans, top, s, i, b, ret, x, xs, four, loan, fits, saved, dst, written, capacity,
+                    few, front, o, shape), claim.witness, going_least(n, o), Running(t, io), claim.proof);
+            Exists(claim.witness, site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
+                claim.witness, going_least(n, o), Running(s, io), t, front.steps, done))
+        }
     }
 }

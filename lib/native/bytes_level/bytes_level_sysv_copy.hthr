@@ -1,5 +1,5 @@
 // Move the last stack word first. The public words begin one slot
-// above the caller's return address. The private slots start at RSP
+// above the frame and any saved words. The private slots start at RSP
 // before CALL. The argument order is the same in both frames.
 import bitvec;
 import bool;
@@ -52,36 +52,37 @@ theorem many_copy_cons(w: Nat, tail: List<Nat>, slots, k: Nat):
 }
 
 record SysvCopies<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d, slots, k: Nat, xs: List<SysvInput>) {
+    s: MachineState<M>, d, slots, reserved, k: Nat, xs: List<SysvInput>) {
     state: MachineState<M>,
     steps: MachineSteps(fetch, data, stack.writes, s, state),
     target: state.rip = next_rip(s.rip, many_copy(many_widths(xs), slots, k).len()),
     gprs: state.gprs = write_gpr(Rax, state.gprs.rax, s.gprs),
-    wrote: stack.Wrote(d + 8 * slots, s.memory, state.memory),
+    wrote: stack.Wrote(d + 8 * reserved, s.memory, state.memory),
     held: stack.Passes(many_values(xs), [], d + 8 * k, zero_gprs(), state.memory),
 }
 
 theorem Stack::many_copies<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d, slots: Nat, small: slots <= 257, room: d + 8 * slots <= stack.size,
+    s: MachineState<M>, d, slots, reserved: Nat, small: slots <= 258,
+    below_src: reserved <= slots, room: d + 8 * reserved <= stack.size,
     rsp: s.gprs.rsp = stack.at(d), xs: List<SysvInput>):
-    (k: Nat) → k + xs.len() <= slots →
+    (k: Nat) → k + xs.len() <= reserved →
     stack.Passes(many_raw(xs), [], d + 8 * (slots + 1 + k), zero_gprs(), s.memory) →
     CodeResident(fetch, s.memory, many_copy(many_widths(xs), slots, k), s.rip) →
-    SysvCopies<M>(fetch, data, stack, s, d, slots, k, xs)
+    SysvCopies<M>(fetch, data, stack, s, d, slots, reserved, k, xs)
 {
     match xs {
         Nil => λ k _ _ _ => SysvCopies(s, machine_steps_refl(fetch, data, stack.writes, s), refl, refl,
-            stack.wrote_refl(d + 8 * slots, s.memory), trivial),
+            stack.wrote_refl(d + 8 * reserved, s.memory), trivial),
         Cons(x, tail) => λ k below input code => {
             let src = slots + 1 + k;
             let at = d + 8 * k;
-            let limit = d + 8 * slots;
+            let limit = d + 8 * reserved;
             let more = many_copy(many_widths(tail), slots, k + 1);
             let one = many_one(src, k, x.width);
             let shape = many_copy_cons(x.width, many_widths(tail), slots, k);
             let parts = resident_split(fetch, s.memory, more, one, s.rip, rewrite(sym(shape), code));
             let next: (d + 8 * (slots + 1 + (k + 1)) = d + 8 * src + 8) = omega;
-            let rest = stack.many_copies(s, d, slots, small, room, rsp, tail, k + 1, { omega }, rewrite(next, input.right), parts.left);
+            let rest = stack.many_copies(s, d, slots, reserved, small, below_src, room, rsp, tail, k + 1, { omega }, rewrite(next, input.right), parts.left);
             let v = rest.state;
             let unchanged = stack.wrote_unchanged(limit, room, s.memory, v.memory, rest.wrote);
             let read = trans(unchanged(d + 8 * src, { omega }, input.left.left), input.left.right);

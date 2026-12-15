@@ -172,7 +172,8 @@ theorem Stack::many_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
     let rest = resident_split(fetch, s.memory, copy, dispatch, u.rip, pair.right);
     let count_eq: (count = xs.len()) = xs.len_map(λ x => x.width);
     let before: (d + 8 * (slots + 1 + 0) = limit + 8) = omega;
-    let copies = stack.many_copies(u, d, slots, small, high, refl, xs, 0, omega(bound.left, count_eq), rewrite(before, raw), rest.left);
+    let copies = stack.many_copies(u, d, slots, slots, omega(small), Nat::le_refl(slots), high, refl, xs, 0,
+         omega(bound.left, count_eq), rewrite(before, raw), rest.left);
     let q = copies.state;
     let call = CallNear(many_jump(size)).bytes();
     let body = resident_split(fetch, s.memory, call, many_back(size), q.rip, rewrite(copies.target, rest.right));

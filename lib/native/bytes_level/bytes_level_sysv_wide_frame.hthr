@@ -1,0 +1,253 @@
+// Reserve an even number of slots below the saved indirect-result
+// pointer. The stack copies start at public argument seven, after
+// the saved destination, public return address and argument six.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_sysv_frame;
+import x86_64_sysv_eight;
+import function_ir_lower_calls;
+import x86_64_asm_runs;
+import x86_64_sysv_sret;
+import x86_64_sysv_wide;
+import bytes_level_sysv_copy;
+import bytes_level_sysv_many_frame;
+
+fn wide_slots(count: Nat) → Nat { (count + 1).half() + (count + 1).half() }
+fn wide_reserve(count: Nat) → Nat { 8 * wide_slots(count) }
+fn wide_base(count, i: Nat) → Nat { i + wide_reserve(count) }
+fn wide_top(count, i: Nat) → Nat { wide_base(count, i) + 32 + 8 * count }
+
+theorem wide_alignment(count: Nat): 16 + wide_reserve(count) = 16 * ((count + 1).half() + 1) {
+    let size: (wide_reserve(count) = 8 * ((count + 1).half() + (count + 1).half())) = refl;
+    omega
+}
+
+theorem wide_sizes(count: Nat, few: count <= 256): (count <= wide_slots(count)) ∧ (wide_slots(count) <= 256) {
+    let h = count + 1;
+    let low = h.le_succ_half_add();
+    let high = h.half_add_le();
+    have bounds: (count <= h.half() + h.half()) ∧ (h.half() + h.half() <= 256) = ⟨{ omega }, { omega }⟩;
+    bounds
+}
+
+fn wide_words_in(xs: List<u64>) → List<SysvInput> { xs.map(λ x => SysvInput(8, x)) }
+
+theorem wide_words_as(xs: List<u64>):
+    (many_widths(wide_words_in(xs)) = List::replicate(8, xs.len())) ∧
+    ((many_raw(wide_words_in(xs)) = xs) ∧ (many_values(wide_words_in(xs)) = xs))
+{
+    match xs {
+        Nil => ⟨refl, ⟨refl, refl⟩⟩,
+        Cons(x, tail) => {
+            let prior = wide_words_as(tail);
+            ⟨List::cong_cons(8, prior.left), ⟨List::cong_cons(x, prior.right.left), List::cong_cons(x, prior.right.right)⟩⟩
+        },
+    }
+}
+
+fn wide_back(size: Nat, four: Bool) → List<u8> {
+    canonical_block_bytes(frame_closing(size)) ++ (sret_scatter_bytes() ++ wide_fourth(four))
+}
+
+fn wide_jump(size: Nat, four: Bool) → u32 { BitVec::ofNat(wide_back(size, four).len()) }
+fn wide_dispatch(size: Nat, four: Bool) → List<u8> { CallNear(wide_jump(size, four)).bytes() ++ wide_back(size, four) }
+
+fn wide_body(count: Nat, four: Bool) → List<u8> {
+    let size = wide_reserve(count);
+    let copy = many_copy(List::replicate(8, count), wide_slots(count) + 2, 0);
+    canonical_block_bytes(frame_opening(size)) ++ (copy ++ wide_dispatch(size, four))
+}
+
+fn wide_code(count: Nat, four: Bool) → List<u8> { wide_begin() ++ wide_body(count, four) }
+fn sysv_wide_bytes(arity, outputs: Nat) → List<u8> { wide_code(arity - 6, outputs.same(4)) }
+
+theorem wide_lands_at(size: Nat, four, near: Bool):
+    NearLands(0, BitVec::ofNat((canonical_block_bytes([frame_free_at(near, size)]) ++ (sret_scatter_bytes() ++ wide_fourth(four))).len()),
+        (CallNear(0).bytes() ++ (canonical_block_bytes([frame_free_at(near, size)]) ++ (sret_scatter_bytes() ++ wide_fourth(four)))).len())
+{
+    match near { _ => match four { _ => Inl(refl) } }
+}
+
+theorem wide_lands(pc: u64, size: Nat, four: Bool):
+    near_branch_target(pc, 5, wide_jump(size, four)) = next_rip(pc, wide_dispatch(size, four).len()) {
+    near_lands_target(pc, 0, wide_jump(size, four), wide_dispatch(size, four).len(), match size {
+        Zero => match four { _ => Inl(refl) },
+        Succ(k) => wide_lands_at(k + 1, four, (k + 1).leb(120)),
+    })
+}
+
+fn Stack::wide_opened<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, size: Nat) → MachineState<M> {
+    sysv_advanced(s, frame_opening(size), write_gpr(Rsp, stack.at(d), s.gprs))
+}
+
+theorem Stack::wide_open_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, size: Nat):
+    size <= 2056 → s.gprs.rsp = stack.at(d + size) →
+    CodeResident(fetch, s.memory, canonical_block_bytes(frame_opening(size)), s.rip) →
+    MachineSteps(fetch, data, stack.writes, s, stack.wide_opened(s, d, size))
+{
+    match size {
+        Zero => λ _ rsp code => sysv_advance(fetch, data, stack.writes, s, [], write_gpr(Rsp, stack.at(d), s.gprs), code,
+            refl, rewrite(sym(rsp), refl)),
+        Succ(k) => λ small rsp code => stack.many_open_steps(s, d, k + 1, { omega }, small, rsp, code),
+    }
+}
+
+fn Stack::wide_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, size: Nat, four: Bool) → MachineState<M> {
+    MachineState(write_gpr(Rsp, stack.at(i), s.gprs), s.flags, next_rip(s.rip, wide_dispatch(size, four).len()),
+        stack.writes.store(s.memory, stack.at(i), word_bytes(next_rip(s.rip, 5))))
+}
+
+theorem Stack::wide_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, size: Nat, four: Bool, rsp: s.gprs.rsp = stack.at(i + 8), fits: i + 8 <= stack.size,
+    code: CodeResident(fetch, s.memory, CallNear(wide_jump(size, four)).bytes(), s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.wide_called(s, i, size, four))
+{
+    let push: (push_address(s.gprs) = stack.at(i)) = trans(cong_fn<u64, u64>(λ a => a.sub(8), rsp), push_at(stack.low, i));
+    let t = stack.wide_called(s, i, size, four);
+    have eq: (t = call_near_after(stack.writes, wide_jump(size, four), s)) = rewrite(push, wide_lands(s.rip, size, four), refl);
+    sysv_form(fetch, data, stack.writes, CallNear(wide_jump(size, four)), s, t, code,
+        ⟨rewrite(push, stack.canonical(i, fits)), ⟨rewrite(push, stack.writable(s.memory, i, fits)), eq⟩⟩)
+}
+
+// Discard the private arguments after the call. RSP now points to
+// the saved destination, immediately below the public return address.
+theorem Stack::wide_unstack<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, four: Bool, rsp: s.gprs.rsp = stack.at(i + 8), size: Nat):
+    size <= 2056 → CodeResident(fetch, s.memory, wide_back(size, four), s.rip) →
+    Exists<MachineState<M>>(λ t => MachineSteps(fetch, data, stack.writes, s, t) ∧
+        ((t.gprs = write_gpr(Rsp, stack.at(i + size + 8), s.gprs)) ∧ ((t.memory = s.memory) ∧
+        CodeResident(fetch, t.memory, sret_scatter_bytes() ++ wide_fourth(four), t.rip))))
+{
+    match size {
+        Zero => λ _ code => Exists(s, ⟨machine_steps_refl(fetch, data, stack.writes, s),
+            ⟨cong_fn<u64, Gprs>(λ sp => write_gpr(Rsp, sp, s.gprs), rsp), ⟨refl, code⟩⟩⟩),
+        Succ(k) => λ small code => {
+            let n = k + 1;
+            let near = n.leb(120);
+            let tail = sret_scatter_bytes() ++ wide_fourth(four);
+            let pair = resident_split(fetch, s.memory, canonical_block_bytes(many_close(n)), tail, s.rip, code);
+            let g = write_gpr(Rsp, stack.at(i + n + 8), s.gprs);
+            let at: (i + 8 + n = i + n + 8) = omega;
+            let raised = frame_raised(near, n, { omega }, λ h => n.leb_sound(120, h), stack.low, i + 8);
+            let up = trans(cong_fn<u64, u64>(λ a => a.add(frame_raises(near, n)), rsp), trans(raised, rip_count(stack.low, at)));
+            let effect = trans(frame_free_runs(near, n, s), cong_fn<u64, Gprs>(λ a => write_gpr(Rsp, a, s.gprs), up));
+            have reads: (block_reads(many_close(n), s.flags.defined) = True) =
+                match near as λ b => block_reads([frame_free_at(b, n)], s.flags.defined) = True { _ => refl };
+            let close = sysv_advance(fetch, data, stack.writes, s, many_close(n), g, pair.left, reads, effect);
+            Exists(sysv_advanced(s, many_close(n), g), ⟨close, ⟨refl, ⟨refl, pair.right⟩⟩⟩)
+        },
+    }
+}
+
+fn wide_args(g: Gprs, x: u64, xs: List<u64>) → List<u64> { [g.rsi, g.rdx, g.rcx, g.r8, g.r9, x] ++ xs }
+
+fn Stack::WideInput<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x: u64, xs: List<u64>) → Type {
+    let d = wide_base(xs.len(), i);
+    (s.gprs.rsp = stack.at(d + 16)) ∧ ((read_word(data, s.memory, stack.at(d + 24)) = Some(x)) ∧
+        stack.Passes(xs, [], d + 32, zero_gprs(), s.memory))
+}
+
+record WideTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x: u64, xs: List<u64>, four: Bool) {
+    state: MachineState<M>,
+    back: u64,
+    steps: MachineSteps(fetch, data, stack.writes, s, state),
+    target: state.rip = next_rip(s.rip, wide_code(xs.len(), four).len()),
+    rsp: state.gprs.rsp = stack.at(i),
+    resident: CodeResident(fetch, s.memory, wide_back(wide_reserve(xs.len()), four), back),
+    kept: Kept(callee_kept(), s.gprs, state.gprs),
+    wrote: stack.Wrote(wide_base(xs.len(), i) + 16, s.memory, state.memory),
+    passed: stack.Passed(wide_args(s.gprs, x, xs), i, state),
+    saved: read_word(data, state.memory, stack.at(i)) = Some(back),
+    pointer: read_word(data, state.memory, stack.at(wide_base(xs.len(), i) + 8)) = Some(s.gprs.rdi),
+}
+
+theorem Stack::wide_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, x: u64, xs: List<u64>, four: Bool, input: stack.WideInput(s, i, x, xs),
+    few: xs.len() <= 256, room: wide_top(xs.len(), i) <= stack.size,
+    resident: CodeResident(fetch, s.memory, wide_code(xs.len(), four), s.rip)):
+    WideTransfer<M>(fetch, data, stack, s, i, x, xs, four)
+{
+    let count = xs.len();
+    let slots = wide_slots(count);
+    let size = 8 * slots;
+    let d = i + size;
+    let bound = wide_sizes(count, few);
+    let full: (d + 32 + 8 * count <= stack.size) = room;
+    let limit: (d + 16 <= stack.size) = omega;
+    let shift: (d + 8 = i + 8 + size) = omega;
+    let open = canonical_block_bytes(frame_opening(size));
+    let copy = many_copy(List::replicate(8, count), slots + 2, 0);
+    let dispatch = wide_dispatch(size, four);
+    let head = resident_split(fetch, s.memory, wide_begin(), wide_body(count, four), s.rip, resident);
+    let v = stack.wide_six(s, d, x);
+    let prefix = stack.wide_begin_steps(s, d, x, input.left, { omega }, input.right.left, head.left);
+    let pair = resident_split(fetch, s.memory, open, copy ++ dispatch, v.rip, head.right);
+    let start = stack.wide_open_steps(v, i + 8, size, omega(bound.right), rewrite(sym(shift), refl),
+        stack.keeps_code(s.memory, d + 8, limit, s.gprs.rdi, open, v.rip, pair.left));
+    let u = stack.wide_opened(v, i + 8, size);
+    let rest = resident_split(fetch, s.memory, copy, dispatch, u.rip, pair.right);
+    let source: (i + 8 + 8 * (slots + 2 + 1 + 0) = d + 32) = omega;
+    let raw = stack.passes_unchanged(d + 16, s.memory, u.memory,
+        stack.store_below(s.memory, d + 8, d + 16, limit, Nat::le_refl(d + 16), s.gprs.rdi),
+        xs, [], d + 32, zero_gprs(), { omega }, input.right.right);
+    let args = wide_words_in(xs);
+    let equal = wide_words_as(xs);
+    let length: (args.len() = count) = xs.len_map(λ w => SysvInput(8, w));
+    let body = stack.keeps_code(s.memory, d + 8, limit, s.gprs.rdi, copy, u.rip, rest.left);
+    let copies = stack.many_copies(u, i + 8, slots + 2, slots, omega(bound.right), { omega }, { omega }, refl, args, 0,
+        omega(length, bound.left), rewrite(source, equal.right.left, raw), rewrite(equal.left, body));
+    let q = copies.state;
+    have target: (q.rip = next_rip(u.rip, copy.len())) =
+        trans(copies.target, cong_fn<List<Nat>, u64>(λ ws => next_rip(u.rip, many_copy(ws, slots + 2, 0).len()), equal.left));
+    let call = CallNear(wide_jump(size, four)).bytes();
+    let parts = resident_split(fetch, s.memory, call, wide_back(size, four), q.rip, rewrite(target, rest.right));
+    let prior = stack.wrote_store(d + 16, s.memory, d + 8, Nat::le_refl(d + 16), s.gprs.rdi);
+    let frame = stack.wrote_trans(d + 16, s.memory, u.memory, q.memory, prior,
+        stack.wrote_deeper(i + 8 + size, d + 16, { omega }, u.memory, q.memory, copies.wrote));
+    let loaded = stack.wrote_resident(d + 16, limit, call, q.rip, s.memory, q.memory, frame, parts.left);
+    let enough: (i + 8 <= stack.size) = omega;
+    let step = stack.wide_call_steps(q, i, size, four, rewrite(copies.gprs, refl), enough, loaded);
+    let t = stack.wide_called(q, i, size, four);
+    let finish = machine_steps_trans(fetch, data, stack.writes, u, q, t, copies.steps, step);
+    let framed = machine_steps_trans(fetch, data, stack.writes, v, u, t, start, finish);
+    let steps = machine_steps_trans(fetch, data, stack.writes, s, v, t, prefix, framed);
+    let tail = trans(eight_rip(u.rip, copy, dispatch), trans(eight_rip(v.rip, open, copy ++ dispatch), eight_rip(s.rip, wide_begin(), wide_body(count, four))));
+    let pc = trans(cong_fn<u64, u64>(λ a => next_rip(a, dispatch.len()), target), tail);
+    let back = next_rip(q.rip, 5);
+    let wrote = stack.wrote_then(d + 16, s.memory, q.memory, frame, i, { omega }, back);
+    let call_wrote = stack.wrote_then(i + 8 + size, u.memory, q.memory, copies.wrote, i, { omega }, back);
+    let held = stack.wrote_unchanged(i + 8 + size, { omega }, u.memory, t.memory, call_wrote, d + 8, { omega }, limit);
+    let ptr = trans(held, stack.stored(s.memory, d + 8, limit, s.gprs.rdi));
+    let moved = stack.passes_unchanged(i + 8, q.memory, t.memory,
+        stack.store_below(q.memory, i, i + 8, enough, Nat::le_refl(i + 8), back),
+        xs, [], i + 8, zero_gprs(), Nat::le_refl(i + 8), rewrite(equal.right.right, in := copies.held));
+    let last = stack.passes_nil_other(xs, i + 8, zero_gprs(), t.gprs, t.memory, moved);
+    have passed: stack.Passes(wide_args(s.gprs, x, xs), argument_registers(), i + 8, t.gprs, t.memory) = {
+        let eq: (t.gprs = write_gpr(Rsp, stack.at(i), write_gpr(Rax, q.gprs.rax, u.gprs))) =
+            cong_fn<Gprs, Gprs>(λ g => write_gpr(Rsp, stack.at(i), g), copies.gprs);
+        rewrite eq;
+        ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, rewrite(eq, in := last)⟩⟩⟩⟩⟩⟩
+    };
+    let kept = j(sym(copies.gprs), λ g _ => Kept(callee_kept(), s.gprs, write_gpr(Rsp, stack.at(i), g)),
+        ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩);
+    WideTransfer(t, back, steps, pc, refl, parts.right, kept, wrote, passed, stack.stored(q.memory, i, enough, back), ptr)
+}
