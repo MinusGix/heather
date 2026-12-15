@@ -161,7 +161,45 @@ is written beside the first output as `<stem>_certificate.hthr`, and
   the optimized program runs as the placed one (`RunsSame`, from
   `replay_with_sound`), so placement's soundness is the optimized run's. Entered with its room, on arguments
   meeting the precondition, the code returns an answer that lowers the
-  source function's meaning, or it stops spent out of room.
+  reflected program's meaning, or it stops spent out of room.
+
+For a direct `--asm` symbol the certificate also states three theorems.
+`<p>_sysv_signature` derives the narrow argument positions and widths from
+the reflected signature. `<p>_sysv_adapter` checks the literal prefix bytes
+for this table, including an empty prefix. `<p>_sysv_entry` composes that
+adapter with `<p>_tracks`. The caller supplies the resident prefix and program,
+arguments that meet `Stack::Passed` after normalization, the loan, return
+address and room. The loan extends through any stack arguments. For a
+narrow seventh word, the signature proof includes the stacked position
+and `<p>_sysv_entry` uses [SysvStackEntry](../../lib/native/bytes_level/bytes_level_sysv_frame.hthr)
+to check the entire frame against the literal bytes. The caller supplies
+the original stack word with arbitrary high bits. These theorems concern
+the reflected entry.
+
+For guarded `List<u64>` reads and writes, import `owned_pin` and place
+`generate pin_read("fetch");` or `generate pin_write("store_at");` after
+the corresponding `owned fn`. These generate a separate `::pin` theorem
+for lists whose length fits a word. Use `pinned_entry` to combine it with
+`<p>_end_to_end`, then `pinned_sysv_entry` to add the direct adapter.
+See the [source and machine proofs](../../lib/_tests/lang/ownership/owned_pin_tests.hthr)
+and [native integration test](../../crates/cli/tests/native_owned.rs).
+
+For a single accumulator over a `List<u64>`, import `spec_auto` and
+`owned_pin_loop`. Give the operation and initial value after the definition.
+
+```heather
+generate prove_spec_total("checksum", checksum::program);
+generate pin_foldl("checksum", "BitVec::add", 0);
+```
+
+The generated `checksum::pin` uses totality at the entry call and at each
+recursive step. The source fold and reflected body must both compute the
+named binary operation. The [fold examples](../../lib/_tests/lang/ownership/owned_pin_loop_tests.hthr)
+show a product starting at one, a checksum through the public symbol,
+and rejection of changed operators and seeds. The CLI test
+`owned_public_read_and_fold_agree_with_source` checks the public read and
+checksum in a separate Heather module importing the emitted certificates.
+[General source agreement](../../issues/owned-fn-source-pin.md) remains open.
 
 A certificate that reaches an axiom is refused (`refuse_assumptions`, as
 for `compile-x86`). `--no-certify` skips the check and says so on every
@@ -184,7 +222,11 @@ before optimization) or a word pass matches a window during optimization.
    schemas. The check includes the loop stub and allocation decisions.
 2. One theorem `<p>_replay_<k>` checks that `replay_words` applies the
    registered word patches when enabled and replays the plan to the exact
-   optimized routine `<p>_r<k>`.
+   optimized routine `<p>_r<k>`. In a staged loop, the kernel separately
+   checks header candidate discovery, up to three rounds of filtering
+   and the inductiveness of the surviving facts. The
+   [composition proof](../../lib/native/bytes_level/bytes_level_replay.hthr)
+   reconstructs the same `conjecture_header` result from these checks.
 3. `place_replay_one_of` combines each placement equality with the same
    replay theorem. Both schema checks must agree on the input for this
    reuse to type check. The untrusted probe can supply a bad literal,
@@ -208,7 +250,9 @@ a time using [the staging lemmas](../../lib/native/bytes_level/bytes_level_stage
   `emit_framed_instrs_append_of`, `Body::emit_by_branch_of` and
   `Body::emit_by_loop_of` (each after the frame moves heading the node),
   `Routine::emit_of` / `Routine::emit_by_of` and `Routine::emit_body_by_of`
-  around it. A record a step makes on the way (the frame's moves, a
+  around it. For a chunked leaf, `emit_by_plain_leaf_of` checks that no
+  allocation or specialized instruction selection applies before using
+  the append proof. A record a step makes on the way (the frame's moves, a
   branch's test, a loop's entry) is `Option::get` at the step's own call,
   so only the parts' states are literals the probe reads (`oc_parts`,
   `Body::staged`). A [rotated loop](optimizer-design.md#loop-rotation)
@@ -312,7 +356,7 @@ The entry follows the bytes level's convention:
   `compile-owned` runs (issues/owned-fn-long-body-elaboration-cost.md).
 - A narrow word (`u8`, `u16`, `u32`) is read as zero above its width.
   System V leaves those bits unspecified, so the `.s` shim clears them,
-  in the argument register or in the stack copy it pushes. A narrow
+  in the argument register or in a private stack copy. A narrow
   answer comes back zero above its width, as C's `uint32_t` return expects.
 - Element reads and writes are total where the source is, and unchecked
   where the source proves the bound. The total forms, `xs.nth(i).unwrap_or(d)`,
@@ -343,7 +387,7 @@ The entry follows the bytes level's convention:
   a row cost the planner and the certificate more than their size
   (issues/owned-wide-guarded-reads-cost.md).
 
-Everything around the certified bytes is plain Rust, outside the proof:
+The proof boundary depends on the output.
 
 - **ELF** (`--elf`): one R+X segment for the code and one RW segment for
   the argument buffers (16-byte aligned), plus `PT_GNU_STACK`. With the
@@ -356,11 +400,18 @@ Everything around the certified bytes is plain Rust, outside the proof:
   words (eight bytes each, little-endian) and every `&mut` buffer to
   stdout, and exits with the first answer word. `--run` runs the ELF and
   reads the report back by parameter name.
-- **`.s`** (`--asm`): a System V function. It saves RBP, RBX and R12–R15,
-  pushes the caller's seventh and eighth words again above the entry's
-  return address, clears narrow words above their width, sets the floor
-  `--stack` bytes below the stack pointer, and calls the entry. The file states the C declaration; at most two
-  answer words (RAX, RDX). It also states the symbol's signature
+- **`.s`** (`--asm`) exports a System V function. A direct symbol
+  falls through to offset zero with no guard, stack arrays or hidden
+  result pointer, at most eight argument words and at most two result words.
+  Its checked prefix clears the high bits of narrow register arguments.
+  Full-width stack words stay in place. For exactly seven words with a
+  narrow seventh, a checked frame reserves eight bytes for a normalized
+  copy and eight for the private return address. The assembler receives
+  the literal bytes of the prefix, including the call and cleanup.
+  Jumps, guards, stack arrays, hidden result pointers and eight-word calls
+  with narrow stacked arguments still require an unverified shim.
+  The header identifies the proof boundary and gives the C declaration.
+  It also states the symbol's signature
   (`# signature:`, Rust-like) and its stack (`# stack:`: the bytes below
   the return address the call takes, the shim's and the entry's room, and
   whether any call is guarded), which `crates/linked` reads (§7). The
@@ -399,7 +450,7 @@ states `StartRunsDone` (`lower_started_arena_runs`: a run done at a heap
 the arena's prophecy holds of exits with its answer or is spent),
 `LowerArenaTracks`, and the composed `EndToEndArena` (placement_seam.hthr,
 `owned_end_to_end_arena`): at the level-2 specification, the code's answer
-lowers the source function's and is the placed program's at that fuel, and
+lowers the reflected program's answer and agrees with the placed program at that fuel, and
 where the spans' arena lays out that answer's heap (a prophecy a lending
 can choose from it: `Spans::prophesy`) the code returns it or is spent. It
 is checked whole, not staged. Its `<p>_q()` is the placed program `<p>_r()` replayed at the
