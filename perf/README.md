@@ -59,9 +59,12 @@ number of client theorems. Read each group in order.
 | `edit` | Change the middle theorem. Only that theorem should elaborate and face the kernel. |
 | `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
 | `sparse` | Check a new theorem using only the helper, with the verified client also imported. |
+| `shift` | Edit the first theorem, moving every following span. This reads the result of the middle edit. |
+| `seed` | Give all client theorems a shared local function calling the upstream helper. |
+| `fanout` | Replace that function with its equivalent direct implementation. Every caller must elaborate again. |
 
-`decoded` counts all declaration records read from bundles, including
-repeat reads during publication. Compare it with `replayed` to spot work
+`decoded` counts declarations deserialized from bundles, including
+repeated decodes during publication. Compare it with `replayed` to spot work
 spent on unused imports. The JSON also reports bundle and lookup counts.
 `--phases` shows median milliseconds for loading, validating dependencies,
 relocating records, restoring elaborator state and storing bundles. Each
@@ -71,11 +74,19 @@ On `sparse`, the direct case decodes just the helper record. The cycle
 decodes two records regardless of size, one per partner. On `edit` the
 changed theorem misses in the index, so its old body is never decoded. On
 `exact` the whole verified bundle replays, including all client theorems.
-The `module_bytes` JSON field measures all per-module stores on disk after
-each stage. It excludes exact and whole-SCC bundles.
+On `fanout`, the loader still reads and verifies the payloads. The
+dependency slots reject them before any theorem terms are decoded.
+
+The `module_bytes` JSON field measures the per-module stores on disk,
+including patches. The `mod KiB` and `scc KiB` columns report bytes
+published during this stage to per-module stores and to other declaration
+bundles respectively (`module_written` and `bundle_written` in JSON).
+The harness compares file identities and sizes across atomic replacements
+outside the timed check. This measures logical file sizes. Filesystem
+write amplification, verdicts and clean stamps are excluded.
 
 For a before/after comparison, use the same synthetic graphs through
-`scripts/perf ab`. Each interleaved pair runs the complete six-stage
+`scripts/perf ab`. Each interleaved pair runs the complete nine-stage
 sequence with separate caches. The report shows how many records were
 decoded, the per-module storage footprint, and the load, store and total
 time distributions. Treat overlapping times as inconclusive. The replay
@@ -89,7 +100,8 @@ scripts/perf ab --replay
 
 `--check` verifies fresh item rows, kernel checks, replayed declarations,
 module hits, conversion queries, decoded bundles and decoded records at
-each stage. A count change exits nonzero, including an
+each stage. It also bounds per-module publication on the two single-item
+edits at standard sizes. A count change exits nonzero, including an
 improvement that calls for updating the expectation. Item and conversion
 query counts exclude the prelude. The median and range cover the full
 `--timings` run row, including the prelude and cache I/O. They are diagnostic

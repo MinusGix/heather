@@ -19,7 +19,17 @@ WORK = ("items", "checked", "replayed", "modules", "queries", "bundles", "decode
 PHASES = ("load", "validate", "relocate", "restore", "store")
 
 
+def stores(directory):
+    # The publisher replaces files atomically. Compare inode and size
+    # outside the timed check to measure logical publication bytes even
+    # with older binaries that lack dedicated counters.
+    return {p.name: (st.st_ino, st.st_size)
+            for p in (directory / "cache/decl-records").glob("*.hscc")
+            for st in (p.stat(),)}
+
+
 def check(binary, directory, target):
+    before = stores(directory)
     timings = directory / "check.tsv"
     env = {k: v for k, v in os.environ.items() if not k.startswith("HEATHER_")}
     env.update(HEATHER_RUNS="off", HEATHER_MODULE_WORKERS="1")
@@ -38,10 +48,11 @@ def check(binary, directory, target):
     counts = dict(items=len(items), checked=verdict["cache"]["kernel_checked"],
                   replayed=verdict["replayed_items"], modules=verdict["cache"]["modules_replayed"],
                   queries=sum(int(table.value(r, "queries")) for r in items))
-    # Inspect publication size outside the timed check. Whole-SCC bundles
-    # and exact hits use a different codec and are excluded.
-    counts.update(module_bytes=sum(p.stat().st_size for p in
-                                   (directory / "cache/decl-records").glob("mod-*.hscc")),
+    after = stores(directory)
+    written = {name: size for name, (ino, size) in after.items() if before.get(name) != (ino, size)}
+    counts.update(module_bytes=sum(size for name, (_, size) in after.items() if name.startswith("mod-")),
+                  module_written=sum(size for name, size in written.items() if name.startswith("mod-")),
+                  bundle_written=sum(size for name, size in written.items() if not name.startswith("mod-")),
                   bundles=table.cell(run, "decl_bundles_decoded"),
                   decoded=table.cell(run, "decl_records_decoded"),
                   lookups=table.cell(run, "decl_lookups"))
@@ -80,6 +91,17 @@ def sample(binary, cyclic, size):
         (root / "probe.hthr").write_text("import client;\nimport leaf;\n" + theorem(size, size + 1))
         yield "sparse", check(binary, root, "probe.hthr")
 
+        # Move every subsequent span and exercise another edit on top
+        # of the first. Extra spaces guarantee a shift at every size.
+        lines[0] = theorem(0, size + 2).replace("refl", "    refl")
+        yield "shift", client(lines)
+
+        # Keep all theorem sources identical while changing the transparent
+        # helper they mention. Both implementations prove the same facts.
+        uses = [theorem(i, i).replace("inc(", "local_inc(") for i in range(size)]
+        yield "seed", client(["fn local_inc(n: Nat) -> Nat { inc(n) }\n", *uses])
+        yield "fanout", client(["fn local_inc(n: Nat) -> Nat { Succ(n) }\n", *uses])
+
 
 def expected_work(graph, size):
     # Bound useful work independently of the host, including elaboration
@@ -98,6 +120,12 @@ def expected_work(graph, size):
         "edit":   (1, 1, size - 1 + deps, 0, 6, deps + 1, deps + size - 1),
         "exact":  (0, 0, 0, 1, 0, 1, size + deps),
         "sparse": (1, 1, deps, 0, 6, deps, deps),
+        "shift":  (1, 1, size - 1 + deps, 0, 6, deps + 1, deps + size - 1),
+        "seed":   (size + 1, size + 1, deps, 0, 6 * size + 2, deps + 1, deps),
+        # On direct imports the old inc verdicts cover the equivalent
+        # local_inc applications. On the cycle inc used a step indirection.
+        "fanout": (size + 1, size, 0, 0, 6 * size, 1, 0) if graph == "cycle" else (
+                   size + 1, 0, 0, 0, 0, 1, 0),
     }
 
 
@@ -122,7 +150,7 @@ def main():
         binary = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release/heather"
 
     if not args.json:
-        print("graph      size  stage   items checked replayed modules queries decoded   median ms    range ms"
+        print("graph      size  stage   items checked replayed modules queries decoded  mod KiB  scc KiB   median ms    range ms"
               + ("   " + "".join(f"{p:>10}" for p in PHASES) if args.phases else ""))
     failures = []
     for graph in ("direct", "cycle"):
@@ -134,6 +162,12 @@ def main():
                 if args.check:
                     expected = expected_work(graph, size)[stage]
                     actual = tuple(counts[k] for k in WORK)
+                    if stage in ("edit", "shift") and size >= 8:
+                        # One cumulative patch with current spans and up to
+                        # two new payloads. Leave room for codec evolution.
+                        if not 0 < counts["module_written"] <= 4096 + 8 * size:
+                            failures.append(f"{graph}/{size}/{stage}: unexpected module publication "
+                                            f"{counts['module_written']} bytes")
                     if actual != expected:
                         failures.append(f"{graph}/{size}/{stage}: expected {expected}, got {actual}")
                 times = [s[stage][1] for s in samples]
@@ -145,7 +179,8 @@ def main():
                 else:
                     print(f"{graph:<8} {size:6}  {stage:<6} {counts['items']:6} {counts['checked']:7}"
                           f" {counts['replayed']:8} {counts['modules']:7} {counts['queries']:7}"
-                          f" {counts['decoded']:7} {median:11.2f}   {min(times):.2f}–{max(times):.2f}"
+                          f" {counts['decoded']:7} {counts['module_written']/1024:8.1f}"
+                          f" {counts['bundle_written']/1024:8.1f} {median:11.2f}   {min(times):.2f}–{max(times):.2f}"
                           + ("   " + "".join(f"{v:10.3f}" for v in phases.values()) if args.phases else ""))
     if failures:
         raise SystemExit(f"Work changed ({', '.join(WORK)})\n" + "\n".join(failures))

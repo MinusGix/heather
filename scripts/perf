@@ -1394,8 +1394,15 @@ def report_module_samples(cases):
         kib = "→".join(f"{c['module_bytes'] / 1024:7.1f}" for c in (b, a))
         print(f"   {name:21} {b['decoded']:5}→{a['decoded']:5} {kib}   "
               f"{times('load', 7)}   {times('store', 7)}   {times('total', 9)}")
+        if "module_written" in b and (
+            b["module_written"] != a["module_written"] or b["bundle_written"] != a["bundle_written"]
+        ):
+            def written(c):
+                mod, scc = c["module_written"], c["bundle_written"]
+                return f"{mod/1024:.1f} module + {scc/1024:.1f} bundle = {(mod+scc)/1024:.1f} KiB"
+            print(f"     published {written(b)} → {written(a)}")
         for k in sorted(set(a) | set(b)):
-            if k not in ("decoded", "module_bytes") and a.get(k) != b.get(k):
+            if k not in ("decoded", "module_bytes", "module_written", "bundle_written") and a.get(k) != b.get(k):
                 print(f"     {k} {b.get(k)} → {a.get(k)}")
 
 
