@@ -826,9 +826,9 @@ pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", 
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
     "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed", "owned_optimized",
-    "owned_pin", "owned_pin_words", "owned_pin_loop", "owned_pin_mut_loop", "owned_pin_entry"];
+    "owned_pin_entry"];
 pub const OWNED_SYSV_IMPORTS: &[&str] = &["x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
-    "owned_sysv", "owned_pin_sysv", "owned_pin_sret"];
+    "owned_sysv", "owned_pin_sysv", "owned_pin_framed"];
 pub const OWNED_REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
 
 /// The rows of `OWNED.tsv`: `<module>\t<function>`, the function an `owned

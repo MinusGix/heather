@@ -1,0 +1,89 @@
+//! Proofs about a public System V entry and its optional source equality.
+//! Both statements use exactly the frame, widths and bytes published by
+//! the assembler. The kernel checks the encoders and proof at the declared
+//! source signature. Rust never needs to recognize a particular data type.
+
+use super::image::{SysvFrame, SysvPrefix};
+
+const MACHINE: &str = "fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks";
+const ACTUAL: &str = "fetch, data, last, origin, stack, top, spans, blocks";
+
+/// The reflection proof and the source proof have the same machine premises.
+/// Indirect results also require a proof of the shape of the source output.
+struct Public {
+    reflected: (&'static str, &'static str),
+    pinned: (&'static str, &'static str),
+    layout: String,
+    evidence: String,
+    result_check: &'static str,
+}
+
+impl Public {
+    fn new(text: &mut String, p: &str, prefix: &SysvPrefix<'_>) -> Self {
+        let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
+        let widths = prefix.widths.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+        let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
+        let stack = if prefix.frame == SysvFrame::Direct { String::new() }
+            else { format!(" ++ owned_sysv::narrow_stack([{widths}], 6)") };
+        text.push_str(&format!("
+theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}]{stack}) {{ refl }}
+"));
+        let (reflected, pinned, layout, checks, result_check) = match prefix.frame {
+            SysvFrame::Direct => {
+                text.push_str(&format!("
+theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
+    sysv_adapter<M>([{ns}], [{code}], refl, refl)
+}}
+"));
+                (("SysvEntry", "sysv_entry"), ("PinnedSysvEntry", "pinned_sysv_entry"),
+                    format!("[{ns}], [{code}]"), format!("{p}_sysv_adapter<M>(), {p}_acyclic(), refl"), "")
+            }
+            SysvFrame::Stacked => (("SysvManyEntry", "sysv_many_entry"), ("PinnedManyEntry", "pinned_many_entry"),
+                format!("[{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
+            SysvFrame::Triple => (("SysvSretEntry", "sysv_sret_entry"), ("PinnedTripleEntry", "pinned_triple_entry"),
+                format!("[{code}]"), format!("{p}_acyclic(), refl, refl"), ", refl"),
+            SysvFrame::Wide { args, results } => (("SysvWideEntry", "sysv_wide_entry"), ("PinnedWideEntry", "pinned_wide_entry"),
+                format!("{args}, {results}, [{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ", refl"),
+        };
+        Self { reflected, pinned, layout, evidence: checks, result_check }
+    }
+}
+
+pub(super) fn emit(text: &mut String, p: &str, adapter: Option<&SysvPrefix<'_>>, pin: Option<&str>) {
+    let site = format!("{p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks");
+    let public = adapter.map(|prefix| Public::new(text, p, prefix));
+    if let Some(Public { reflected: (claim, proof), layout, evidence, .. }) = &public {
+        text.push_str(&format!("
+theorem {p}_sysv_entry<M>({MACHINE}):
+    {claim}<M>({site}, {layout})
+{{
+    {proof}<M>({site}, {layout},
+        {p}_tracks<M>({ACTUAL}), {evidence})
+}}
+"));
+    }
+
+    let Some(f) = pin else { return };
+    let at = format!("spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds()), spec_quiet({p}_pf())),
+        {site}, {f}::pin_args(a), {f}::pin_result(a)");
+    text.push_str(&format!("
+// Source equality at the declared encoders, including any caller write-back.
+theorem {p}_source_entry<M>(a: {f}::PinInput,
+    {MACHINE}):
+    PinnedEntry<M>({at}) {{
+    pinned_entry<M>({at},
+        {p}_end_to_end<M>({ACTUAL}), {f}::pin(a))
+}}
+"));
+    if let Some(Public { pinned: (claim, proof), layout, evidence, result_check, .. }) = public {
+        text.push_str(&format!("
+theorem {p}_source_sysv_entry<M>(a: {f}::PinInput,
+    {MACHINE}):
+    {claim}<M>({at}, {layout}) {{
+    {proof}<M>({at}, {layout},
+        {p}_source_entry<M>(a, {ACTUAL}), {evidence}{result_check})
+}}
+"));
+    }
+}

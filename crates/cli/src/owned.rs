@@ -50,8 +50,8 @@ use crate::native::{answers::ElfAnswers, load_cyclic_modules, load_prefix_and_mo
 use crate::perf_heatmap::{self, ExplainJsonMeta};
 use crate::perf_obj::{self, CoreProfile};
 
-#[path = "owned/pin.rs"]
-mod pin;
+#[path = "owned/entry.rs"]
+mod entry;
 #[path = "owned/staged.rs"]
 mod staged;
 
@@ -377,9 +377,9 @@ fn compile_in(
     // soundness guarantee (the voucher was minted only after full kernel
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
-    let cached_pin = match answers.get("has_pin") {
-        Some([1]) => Some(true),
+    let cached_pin = match answers.get("source_pin") {
         Some([0]) => Some(false),
+        Some([1]) => Some(true),
         _ => None,
     };
     let mut world: Option<heather_elab::Elaborator> = None;
@@ -430,13 +430,12 @@ fn compile_in(
     };
 
     // Include the public adapter in the certificate text before computing its voucher key.
-    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], results: &[Layout], stack: &[u64], signature: &str, has_pin: bool| {
+    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], stack: &[u64], signature: &str, pinned: bool| {
         let narrow = image::narrow_words(params);
         let adapter = if o.asm.is_some() && !defs.allocates {
             image::sysv_prefix(lowered, &stack_arrays(params, stack)?, &narrow)
         } else { None };
-        let pin = has_pin.then(|| pin::select(&f, params, results)).transpose()?;
-        defs.certificate(&prefix, lowered, signature, &recheck, adapter, pin.as_ref())
+        defs.certificate(&prefix, lowered, signature, &recheck, adapter, pinned.then_some(&f))
     };
 
     let (defs, lowered, params, results, stack, abi, signature, certificate_text, cert_voucher, cert_vouched) =
@@ -461,7 +460,7 @@ fn compile_in(
                     certify: o.certify,
                 };
                 let signature = image::signature(&o.function, visible(&params, &stack), &results);
-                let certificate_text = certificate(&defs, &lowered, &params, &results, &stack, &signature, cached_pin == Some(true))?;
+                let certificate_text = certificate(&defs, &lowered, &params, &stack, &signature, cached_pin.expect("cached source proof flag"))?;
                 let vouchers = crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text);
                 let vouched = crate::native::admits_voucher(gate.as_ref(), vouchers);
                 if vouched_only && !vouched {
@@ -749,9 +748,10 @@ fn compile_in(
             };
             let signature = image::signature(&o.function, visible(&params, &stack), &results);
             let certificate_text = if o.certify {
-                let has_pin = world.as_ref().unwrap().has_global(&format!("{f_key}::pin"));
-                answers.record("has_pin", vec![u64::from(has_pin)]);
-                certificate(&defs, &lowered, &params, &results, &stack, &signature, has_pin)?
+                let elab = world.as_ref().unwrap();
+                let pinned = elab.has_global(&format!("{f_key}::pin"));
+                answers.record("source_pin", vec![u64::from(pinned)]);
+                certificate(&defs, &lowered, &params, &stack, &signature, pinned)?
             } else { String::new() };
             let vouchers = o
                 .certify
@@ -763,9 +763,9 @@ fn compile_in(
     // The stack arrays: the entry's last parameters, which no caller passes.
     let arrays = stack_arrays(&params, &stack)?;
     let source_claim = if certificate_text.contains(&format!("theorem {prefix}_source_sysv_entry<M>")) {
-        Some(format!("source: public System V entry (`{prefix}_source_sysv_entry`)"))
+        Some(format!("source: public System V entry (`{prefix}_source_sysv_entry`) at the declared input and output encoders"))
     } else if certificate_text.contains(&format!("theorem {prefix}_source_entry<M>")) {
-        Some(format!("source: private entry (`{prefix}_source_entry`)"))
+        Some(format!("source: private entry (`{prefix}_source_entry`) at the declared input and output encoders"))
     } else { None };
     let mut params = params;
     for (k, p) in params.iter_mut().rev().take(stack.len()).rev().enumerate() { p.name = format!("stack{k}"); }
@@ -2289,7 +2289,7 @@ fn oc_bundle() → List<Nat> {
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
     fn certificate(&self, p: &str, lowered: &Lowered, signature: &str, recheck: &str,
-        adapter: Option<image::SysvPrefix<'_>>, pin: Option<&pin::Pin>) -> Result<String, String> {
+        adapter: Option<image::SysvPrefix<'_>>, pin: Option<&str>) -> Result<String, String> {
         let bytes = &lowered.bytes;
         let program_len = lowered.program_len;
         let boundary = if adapter.is_some() {
@@ -2397,49 +2397,7 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         fetch, data, last, origin, stack, top, spans, blocks{end_opts})
 }}
 "#));
-        if let Some(prefix) = &adapter {
-            let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
-            let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
-            if prefix.frame != image::SysvFrame::Direct {
-                let widths = prefix.widths.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-                let (claim, proof, shape, checks) = match prefix.frame {
-                    image::SysvFrame::Wide { args, results } =>
-                        ("SysvWideEntry", "sysv_wide_entry", format!("{args}, {results}, [{ns}], [{widths}], "), "refl, refl, refl"),
-                    image::SysvFrame::Stacked =>
-                        ("SysvManyEntry", "sysv_many_entry", format!("[{ns}], [{widths}], "), "refl, refl, refl"),
-                    image::SysvFrame::Triple => ("SysvSretEntry", "sysv_sret_entry", String::new(), "refl, refl"),
-                    image::SysvFrame::Direct => unreachable!(),
-                };
-                text.push_str(&format!(r#"
-theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}] ++ owned_sysv::narrow_stack([{widths}], 6)) {{ refl }}
-
-theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
-    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    {claim}<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, {shape}[{code}])
-{{
-    {proof}<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, {shape}[{code}],
-        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_acyclic(), {checks})
-}}
-"#));
-            } else {
-                text.push_str(&format!(r#"
-theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}]) {{ refl }}
-
-theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
-    sysv_adapter<M>([{ns}], [{code}], refl, refl)
-}}
-
-theorem {p}_sysv_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
-    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    SysvEntry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], [{code}])
-{{
-    sysv_entry<M>({p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks, [{ns}], [{code}],
-        {p}_tracks<M>(fetch, data, last, origin, stack, top, spans, blocks), {p}_sysv_adapter<M>(), {p}_acyclic(), refl)
-}}
-"#));
-            }
-        }
-        if let Some(pin) = pin { text.push_str(&pin.emit(p, adapter.as_ref())); }
+        entry::emit(&mut text, p, adapter.as_ref(), pin);
         if let Some(name) = &self.pres {
             text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
         }
@@ -2475,7 +2433,7 @@ impl Defs<'_> {
 //   placement_seam.hthr) at these bytes, with no hypothesis on the program: at the\n\
 //   level-2 specification `owned_spec` builds for it, where the spans' arena is the\n\
 //   code's, entered with its room at inputs meeting that precondition, the code's\n\
-//   answer lowers the source function's meaning and is the placed program's, and where\n\
+//   answer lowers the reflected program's meaning and is the placed program's, and where\n\
 //   the spans' arena lays out that answer's heap (its prophecy, chosen from that heap:\n\
 //   `Spans::prophesy`) the code returns it, or stops spent. It rests on\n\
 //   `{p}_checks_spec` and `{p}_placed_spec` (the program places and replays to `{p}_q()`\n\

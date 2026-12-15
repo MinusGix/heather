@@ -1,6 +1,7 @@
 // Wide arguments across an internal call. Both relays use the distance
 // between the last two stack words.
 import bitvec;
+import list;
 import owned;
 
 owned fn combine_nine(a, b, c, d, e, f, g, h, i: u64) → u64 {
@@ -32,4 +33,14 @@ owned fn relay_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, 
 // frame, so the helper can read them without a second copy.
 owned fn forward_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u: u64) → u64 {
     combine_twenty_one(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u)
+}
+
+// Nine argument words at entry and seven scalars captured by the lifted
+// loop. Each iteration needs the old accumulator as well as the list item.
+owned fn wide_fold(xs: List<u64>, a, b, c, d, e, f, g: u64) → u64 {
+    let mut acc: u64 = 0;
+    for x in xs {
+        acc := acc + x + a - b + c - d + e - f + g;
+    }
+    acc
 }

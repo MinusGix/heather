@@ -1320,7 +1320,7 @@ theorem public_read<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True),
         abi_read_fetch_q(), Site<M>(access, data, abi_read_fetch_started().program, last, origin), stack, top, spans, blocks,
         read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], []) {
-    abi_read_fetch_source_sysv_entry<M>(xs, i, d, fits, access, data, last, origin, stack, top, spans, blocks)
+    abi_read_fetch_source_sysv_entry<M>(fetch_PinInput(xs, i, d, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
 theorem public_write<M>(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 64),
@@ -1329,7 +1329,7 @@ theorem public_write<M>(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 6
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(replace::schema), abi_read_replace_pf(), spec_dflt(replace::schema), True),
         abi_read_replace_q(), Site<M>(access, data, abi_read_replace_started().program, last, origin), stack, top, spans, blocks,
         read_args(xs, i, v), [write_result(replace(xs, i, v).after)], [], []) {
-    abi_read_replace_source_sysv_entry<M>(xs, i, v, fits, access, data, last, origin, stack, top, spans, blocks)
+    abi_read_replace_source_sysv_entry<M>(replace_PinInput(xs, i, v, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
 theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
@@ -1338,7 +1338,7 @@ theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True),
         abi_read_checksum_q(), Site<M>(access, data, abi_read_checksum_started().program, last, origin), stack, top, spans, blocks,
         fold_args(xs), [owned_pin::read_word(checksum(xs))], [], []) {
-    abi_read_checksum_source_sysv_entry<M>(xs, fits, access, data, last, origin, stack, top, spans, blocks)
+    abi_read_checksum_source_sysv_entry<M>(checksum_PinInput(xs, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
 theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::pow(2, 64), fits: counts.len() < Nat::pow(2, 64),
@@ -1347,7 +1347,7 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True),
         abi_read_histogram_q(), Site<M>(access, data, abi_read_histogram_started().program, last, origin), stack, top, spans, blocks,
         update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], []) {
-    abi_read_histogram_source_sysv_entry<M>(keys, counts, small, fits, access, data, last, origin, stack, top, spans, blocks)
+    abi_read_histogram_source_sysv_entry<M>(histogram_PinInput(keys, counts, small, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 "#).unwrap();
     let _slot = heather_cli::showcase::bounded_compile_slot();
@@ -1368,14 +1368,21 @@ fn owned_stack_arguments_from_c() {
     let mut objects = Vec::new();
     for (function, contract) in [
         ("narrow_eight", "SysvManyEntry"),
+        ("narrow_nine", "SysvManyEntry"),
         ("wide_nine", "SysvEntry"),
         ("wide_nineteen", "SysvEntry"),
         ("narrow_twenty_three", "SysvManyEntry"),
     ] {
         let asm = dir.join(format!("{function}.s"));
         let stdout = compiled_in("examples/owned-native/stack_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
-        assert!(stdout.contains("source: reflected program only"), "{stdout}");
         let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
+        if function == "narrow_nine" {
+            assert!(stdout.contains("source: public System V entry"), "{stdout}");
+            assert!(certificate.contains("PinnedManyEntry<M>("));
+            assert!(certificate.contains("stack_arguments_narrow_nine_source_sysv_entry<M>("));
+        } else {
+            assert!(stdout.contains("source: reflected program only"), "{stdout}");
+        }
         assert!(certificate.contains(&format!("theorem stack_arguments_{function}_sysv_entry<M>")));
         assert!(certificate.contains(&format!("    {contract}<M>(")), "{function}");
         objects.push(asm);
@@ -1386,6 +1393,7 @@ fn owned_stack_arguments_from_c() {
 typedef uint64_t W;
 extern W dirty_eight(W,W,W,W,W,W,W,W);
 extern W wide_nine(W,W,W,W,W,W,W,W,W);
+extern W narrow_nine(W,W,W,W,W,W,W,W,W);
 extern W wide_nineteen(W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W);
 extern W narrow_twenty_three(W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W);
 
@@ -1408,6 +1416,8 @@ int main(void) {
         }
         if (dirty_eight(w[0],2,3,4,5,6,w[6],w[7]) !=
                 (uint8_t)w[0] + UINT64_C(20) + (uint8_t)w[6] - (uint16_t)w[7]) return 1;
+        if (narrow_nine(w[0],2,w[2],4,5,6,w[6],w[7],w[8]) !=
+                w[0] + 17 + (uint32_t)w[2] + (uint16_t)w[6] - w[7] + (uint8_t)w[8]) return 5;
         if (wide_nine(w[0],2,3,4,5,6,w[6],w[7],w[8]) !=
                 w[0] + 20 + w[6] - w[7] + w[8]) return 2;
         if (wide_nineteen(w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],w[8],w[9],
@@ -1432,17 +1442,20 @@ int main(void) {
 #[test]
 fn owned_calls_with_stack_arguments() {
     let dir = scratch("stack-calls");
-    for (name, argc, expected) in [("relay_nine", 9, 30), ("relay_twenty_one", 21, 191), ("forward_twenty_one", 21, 35)] {
+    for (name, argc, expected) in [("relay_nine", 9, 30), ("relay_twenty_one", 21, 191), ("forward_twenty_one", 21, 35),
+        ("wide_fold", 7, 26)] {
         let asm = dir.join(format!("{name}.s"));
         let elf = dir.join(name);
         let mut args = vec!["--asm", asm.to_str().unwrap(), "--elf", elf.to_str().unwrap(), "--report"];
-        if name != "forward_twenty_one" { args.push("--no-optimize"); }
+        if name.starts_with("relay_") { args.push("--no-optimize"); }
+        if name == "wide_fold" { args.extend(["--arg", "1,2,3,4"]); }
         let values: Vec<_> = (1..=argc).map(|n| n.to_string()).collect();
         for value in &values { args.extend(["--arg", value]); }
         let stdout = compiled_in("examples/owned-native/stack_calls.hthr", name, &args);
         assert!(stdout.contains("placed as 2 routines"), "{stdout}");
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
-        assert!(cert.contains("bytes_level::Call(1,") && cert.contains("SysvEntry<M>("), "{name}");
+        let body = if name == "wide_fold" { "bytes_level::Loop(" } else { "bytes_level::Call(1," };
+        assert!(cert.contains(body) && cert.contains("SysvEntry<M>(") && cert.contains("_end_to_end<M>("), "{name}");
         let (status, bytes) = run(&elf);
         assert_eq!(le_words(&bytes, 8), [expected], "{name}: {status:?}");
     }
@@ -1462,9 +1475,14 @@ import nat;
 import option;
 import logic;
 import owned;
+import owned_pin;
 
 owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
-theorem fetch::pin(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64)): True { trivial }
+record Args { xs: List<u64>, i: u64, d: u64 }
+def fetch::PinInput: Type = Args;
+fn fetch::pin_args(a: Args) → PinData(fetch::schema) { read_args(a.xs, a.i, a.d) }
+fn fetch::pin_result(a: Args) → PinData(fetch::schema) { [read_word(fetch(a.xs, a.i, a.d))] }
+theorem fetch::pin(_a: Args): True { trivial }
 "#).unwrap();
     let result = compile_owned_in(path.to_str().unwrap(), "fetch", &["--asm", asm.to_str().unwrap()]);
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -1485,6 +1503,10 @@ fn owned_indirect_results_from_c() {
         compiled_in("examples/owned-native/indirect_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
         let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
         assert!(certificate.contains("SysvWideEntry<M>(") && certificate.contains("owned_sysv::narrow_stack("));
+        if function == "indirect_mixed" {
+            assert!(certificate.contains("PinnedWideEntry<M>("));
+            assert!(certificate.contains("indirect_arguments_indirect_mixed_source_sysv_entry<M>("));
+        }
         objects.push(asm);
     }
     let driver = dir.join("main.c");
