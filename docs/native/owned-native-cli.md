@@ -183,32 +183,52 @@ return, the three words occupy offsets 0, 8 and 16 and RAX holds the
 original address. [The linked example](../../lib/_tests/native/bytes_level/bytes_level_sysv_sret_tests.hthr)
 checks minimum, maximum and sum for one concrete input.
 
-For guarded `List<u64>` reads and writes, import `owned_pin` and place
-`generate pin_read("fetch");` or `generate pin_write("store_at");` after
-the corresponding `owned fn`. These generate a separate `::pin` theorem
-for lists whose length fits a word. Use `pinned_entry` to combine it with
-`<p>_end_to_end`, then `pinned_sysv_entry` to add the direct adapter.
-See the [source and machine proofs](../../lib/_tests/lang/ownership/owned_pin_tests.hthr)
-and [native integration test](../../crates/cli/tests/native_owned.rs).
+**Agreement with the Heather source.** To check a guarded word read,
+import `owned_pin` alongside the ordinary `owned fn` imports and write
 
-For a single accumulator over a `List<u64>`, import `spec_auto` and
-`owned_pin_loop`. Give the operation and initial value after the definition.
+```heather
+owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
+generate pin_read("fetch");
+```
+
+The [generator](../../lib/lang/ownership/owned_pin_inputs.hthr) declares
+`fetch::PinInput`, `fetch::pin_args`, `fetch::pin_result` and `fetch::pin`.
+Given `fits: xs.len() < Nat::pow(2, 64)`, use
+`fetch::pin(fetch_PinInput(xs, i, d, fits))`. Its conclusion reduces to
+
+```heather
+leaf_world(fetch::schema, owned::program_fns([fetch::ir]), 0, read_args(xs, i, d))
+    = [owned_pin::read_word(fetch(xs, i, d))]
+```
+
+For any supported function `f`, the certificate takes `a: f::PinInput`.
+The proof identifies the reflected entry's answer on `f::pin_args(a)`
+with `f::pin_result(a)`. The generated result calls `f` and encodes its
+ordinary results followed by written parameters in declaration order.
+`<p>_source_entry` specializes the machine theorem to that equality.
+Where the public adapter is supported, `<p>_source_sysv_entry` also
+covers the symbol. The machine's lending, room and fuel conditions
+still apply. For a handwritten pin, inspect both encoders to see exactly
+which source values the theorem covers. The [read and write tests](../../lib/_tests/lang/ownership/owned_pin_tests.hthr)
+state the postconditions directly using the source functions.
+
+Use `generate pin_write("store_at");` for a guarded overwrite. For a
+lifted loop, first generate its totality proof. With `spec_auto`,
+`owned_pin`, the corresponding loop module and `owned_pin_auto` imported,
+the [automatic generator](../../lib/lang/ownership/owned_pin_auto.hthr)
+can infer a fold's seed and step, or an indexed update independent of
+the key.
 
 ```heather
 generate prove_spec_total("checksum", checksum::program);
-generate pin_foldl("checksum", "BitVec::add", 0);
+generate pin_auto("checksum", checksum::program);
 ```
 
-The generated `checksum::pin` uses totality at the entry call and at each
-recursive step. The source fold and reflected body must both compute the
-named binary operation. The [fold examples](../../lib/_tests/lang/ownership/owned_pin_loop_tests.hthr)
-show a product starting at one, a checksum through the public symbol,
-and rejection of changed operators and seeds. The CLI test
-`owned_public_read_and_fold_agree_with_source` checks the read, checksum and
-mutable histogram in a separate module importing the emitted certificates.
-
-For a read-only list of keys and a mutable word buffer, import
-`owned_pin_mut_loop` and name the operation on the key and old value.
+Explicit generators remain useful when inference cannot recover the
+operation. The [fold generator](../../lib/lang/ownership/owned_pin_loop.hthr)
+accepts `generate pin_foldl("checksum", "BitVec::add", 0);` in place of
+the last line. For [indexed updates](../../lib/_tests/lang/ownership/owned_pin_mut_loop_tests.hthr)
+import `owned_pin_mut_loop` and name the function of the key and old word.
 
 ```heather
 fn count_key(_k, old: u64) → u64 { old + 1 }
@@ -216,9 +236,16 @@ generate prove_spec_total("histogram", histogram::program);
 generate pin_updates("histogram", "count_key");
 ```
 
-The [histogram and marking proofs](../../lib/_tests/lang/ownership/owned_pin_mut_loop_tests.hthr)
-cover repeated keys and out-of-bounds writes. Both lists must have lengths
-that fit a word. Omitting the caller's write-back breaks the proof.
+Other checked forms include [three accumulators](../../lib/_tests/lang/ownership/owned_pin_stats_tests.hthr)
+for minimum, maximum and sum, [packed byte and word records](../../lib/_tests/lang/ownership/owned_pin_pair_tests.hthr),
+[flat rings](../../lib/_tests/lang/ownership/owned_pin_ring_tests.hthr),
+[slot maps](../../lib/_tests/lang/ownership/owned_pin_slot_tests.hthr),
+[two-buffer sparse sets](../../lib/_tests/lang/ownership/owned_pin_sparse_tests.hthr)
+and [BitTree](../../lib/_tests/lang/ownership/owned_pin_tree_tests.hthr).
+Every list length in these examples must fit a word. Probes select
+candidate proofs. The kernel checks them for arbitrary inputs, including
+short buffers and absent keys. The [inference tests](../../lib/_tests/lang/ownership/owned_pin_auto_tests.hthr)
+reject a changed fold and show how to supply a key-dependent update.
 [General source agreement](../../issues/owned-fn-source-pin.md) remains open.
 
 A certificate that reaches an axiom is refused (`refuse_assumptions`, as

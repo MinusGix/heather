@@ -1,5 +1,5 @@
 ---
-title: owned fn: nothing proves the reflected program is the source function
+title: Extend checked source agreement to every owned function
 status: open
 labels: [ownership,native,soundness,metaprogramming]
 area: heather-in-heather
@@ -8,22 +8,17 @@ created: 2026-12-12
 updated: 2026-12-15
 ---
 
-`compile-owned`'s certificate (`EndToEnd`, `crates/cli/src/owned.rs`) is about
-the **reflected program**. Its `{p}_fs()` literal, at `spec_world`, is each
-reflected `Func`'s own `denote`. No generated theorem states that this program
-means what the Heather source function computes. The reflector
-(`lib/lang/ownership/owned.hthr`) is a `Tac` generator outside the proof, and
-`Prog::Pinned` (`verdict.hthr`) ties the spec world to the IR's own `denote`,
-not to the source.
+`compile-owned` proves `EndToEnd` about the reflected program. The
+reflector in `lib/lang/ownership/owned.hthr` runs outside the proof.
+`Prog::Pinned` in `verdict.hthr` connects the specification world to
+each reflected `Func`'s own `denote`.
 
-So a theorem proved about an `owned fn`'s source, e.g.
-`Regex::native_accepts` about `regex_run` (`lib/std/text/regex/regex_native.hthr`),
-reaches the machine code only through the untrusted reflector. A reflector
-bug, such as reading `xs.nth(i).unwrap_or(d)` with the wrong default or
-dropping a write-back, would leave both theorems true and the binary wrong.
-`docs/native/owned-native-cli.md` (the `<p>_end_to_end` bullet) calls what `EndToEnd` reaches "the
-source function's meaning". That phrase means the reflected program's
-meaning, and a reader can easily take it for the Heather function.
+The [source pin interface](../docs/native/owned-native-cli.md#2-the-certificate)
+adds an opt-in theorem connecting this meaning to a Heather source call.
+For an unpinned function, a source theorem such as `Regex::native_accepts`
+about `regex_run` still relies on the reflector for the step to machine
+code. A changed fallback or dropped write-back can preserve the reflected
+program's type and invalidate that step.
 
 ## What exists
 
@@ -39,20 +34,16 @@ meaning, and a reader can easily take it for the Heather function.
 
 ## Done when
 
-Every `owned fn` publishes `name::pin` (or the certificate carries it): for
-all arguments, the source function's answer is the reflected program's
-meaning read back at the source's types, by conversion where the shapes
-match and by a stated lemma per idiom where they do not. The guarded read's
-`Join` against `nth(i).unwrap_or(d)` is the first idiom needing a lemma,
-because a `convoy` on `i < len` is not a conversion of `unwrap_or` at a
-symbolic `i`. `EndToEnd` composed with the pin is then a theorem about the
-source function. A negative control: a reflector that swaps a guarded
-read's default is refused.
+Every `owned fn` publishes an agreement theorem, or its certificate
+carries one. It relates the source arguments, result and every written
+parameter to the reflected entry on all legal inputs. Source and reflected
+terms can agree by conversion or use a proved lemma, as in [[ownership-pin-after-join]].
+The compiler composes the result with `EndToEnd`. Keep a refusal test for
+a guarded read whose fallback differs from the source.
 
-## Until then
-
-Docs and certificates should say "the reflected program's meaning" where
-they now say the source's.
+Until then, distinguish the reflected program's meaning from the
+source call. For a handwritten pin, the claimed equality is relative to
+its declared argument and result encoders.
 
 ## Log
 
@@ -74,3 +65,13 @@ for a different operator or seed. The CLI integration checks the checksum
 against the emitted optimized certificate. Mutable loops and general
 call graphs remain open.
 - 2026-12-15: Added pin_updates for indexed writes from a list of u64 keys into a mutable list. The histogram_public proof reaches the direct symbol. Tests cover wrapping, repeated keys, bounds, a changed increment and a missing caller write-back. General mutation and automatic composition in the CLI remain open.
+- 2026-12-15: All supported generators now emit a typed `f::PinInput`, `f::pin_args`,
+  `f::pin_result` and a universally checked `f::pin(a)`. The CLI composes
+  that equality with the optimized certificate and supported public
+  adapters. The tests in `lib/_tests/lang/ownership/owned_pin*_tests.hthr`
+  expand the encoders to source expressions. They cover inferred and
+  explicit folds and updates, a three-accumulator loop, packed reads, flat
+  rings, slot maps, sparse sets and BitTree. Rejection cases include a
+  dropped second write-back, a stale-handle fallback and swapped search
+  directions. General call graphs, arbitrary loop bodies and automatic
+  source coverage outside these idioms remain open.
