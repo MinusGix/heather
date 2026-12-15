@@ -1,0 +1,66 @@
+// A routine certificate has three stages: bind the signature, check
+// the body, and read one result. Every check runs on the emitted IR.
+import bytes_level;
+import bytes_level_guarded;
+import bytes_level_guarded_step;
+import bytes_level_guarded_values;
+import bytes_level_guarded_contract;
+import function_ir;
+import function_ir_lower_calls;
+import bytes_level_guarded_calls;
+import linux_world;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import option;
+import bytes_level_guarded_body;
+
+fn GuardTable::routine(self t: GuardTable, loops: GuardLoops(), r: Routine) → Bool {
+    let inputs = GuardEnv::empty().binds(r.parameters, r.roles());
+    let body = t.checked(loops, inputs.post, r.body);
+    inputs.ok && (body.ok && body.post.reads(r.results, [AnyWord]))
+}
+
+fn GuardTable::certifies(self t: GuardTable, loops: GuardLoops()) → Bool {
+    match t.routines.nth(t.limit) { None => False, Some(r) => t.routine(loops, r) }
+}
+
+theorem single_guard_word(now: Buffers(), cap: u64, vs: List<Value>): GuardValues([AnyWord], now, cap, vs) →
+    Exists<u64>(λ w => vs = [Word(w)]) {
+    match vs {
+        Nil => λ no => false_elim(no),
+        Cons(x, xs) => match x {
+            Ref(_) => λ no => false_elim(no.left),
+            Word(w) => match xs {
+                Nil => λ _ => Exists(w, refl),
+                Cons(_, _) => λ no => false_elim(no.right),
+            },
+        },
+    }
+}
+
+theorem GuardTable::routine_answer(self t: GuardTable, loops: GuardLoops(), calls: Calls(), fuel: Nat, now: Buffers(), io: Io,
+    ready: t.Ready(calls, now, io), turns: GuardLoopsRun(loops, t.blocks, calls, fuel, now, io), r: Routine, ok: t.routine(loops, r) = True,
+    args: List<Value>, cap: u64, good: GuardValues(r.roles(), now, cap, args), before: Buffers(), sizes: GuardHeap(t.blocks, now, before)):
+    GuardAnswer(t.blocks, now, io, r.call(t.blocks, calls, fuel, args, Heap::of(before), io)) {
+    let inputs = GuardEnv::empty().binds(r.parameters, r.roles());
+    let body = t.checked(loops, inputs.post, r.body);
+    let a = Bool::and_true_parts(inputs.ok, body.ok && body.post.reads(r.results, [AnyWord]), ok);
+    let b = Bool::and_true_parts(body.ok, body.post.reads(r.results, [AnyWord]), a.right);
+    let init = GuardEnv::empty().bind_good(r.parameters, r.roles(), now, cap, Locals::empty(), args, GuardEnv::holds_empty(now, cap), a.left, good);
+    let ran = t.checked_done(loops, calls, fuel, now, io, ready, turns, inputs.post, r.body, cap, init.m, before, init.holds, sizes, b.left);
+    let result = body.post.read_good(r.results, [AnyWord], now, cap, ran.m, ran.holds, b.right);
+    let scalar = single_guard_word(now, cap, result.values, result.good);
+    let read = trans(result.read, cong_fn(λ (vs: List<Value>) => Some(vs), scalar.proof));
+    let out = λ (o: Option<List<Value>>) (heap: Heap) (world: Io) =>
+        Ran::of(o, world).then(λ vs => Done(Answer(vs, heap, world)));
+    let finish = λ (c: Config) => out(read_values(r.results, c.locals), c.memory, c.io);
+    let run = λ (l: Locals) => r.body.run(t.blocks, calls, fuel, Config(l, Heap::of(before), io)).then(finish);
+    let enter = cong_fn(λ (o: Option<Locals>) => Ran::of(o, io).then(run), init.bound);
+    let done = cong_fn(λ (a: Ran<Config>) => a.then(finish), ran.done);
+    let leave = cong_fn(λ (o: Option<List<Value>>) => out(o, Heap::of(ran.after), io), read);
+    Exists(scalar.witness, Exists(ran.after, ⟨trans(enter, trans(done, leave)), ran.heap⟩))
+}

@@ -1,0 +1,99 @@
+// Prove completion by induction on the number of checked routines.
+// One extra unit of fuel per routine pays for calls to earlier routines.
+// A counted pass has a separate allowance large enough for any u64 cap.
+import bytes_level;
+import bytes_level_guarded_contract;
+import bytes_memory;
+import function_ir;
+import function_ir_lower_calls;
+import bytes_level_guarded_calls;
+import linux_world;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_guarded_body;
+
+import bytes_level_guarded_routine;
+
+fn GuardPolicy() → Type { GuardTable → GuardLoops() }
+
+fn GuardSound(policy: GuardPolicy()) → Type {
+    (t: GuardTable) → (calls: Calls()) → (fuel: Nat) → (now: Buffers()) → (io: Io) → Nat::pow(2, 64) <= fuel → t.Ready(calls, now, io) →
+    GuardLoopsRun(policy(t), t.blocks, calls, fuel, now, io)
+}
+
+fn guarded_routine(policy: GuardPolicy(), p: Program, blocks: Blocks, f: Nat) → Bool {
+    let t = GuardTable(p.routines, blocks, f);
+    t.certifies(policy(t))
+}
+
+fn guarded_program(policy: GuardPolicy(), p: Program, blocks: Blocks, n: Nat) → Bool {
+    match n {
+        Zero => True,
+        Succ(m) => guarded_program(policy, p, blocks, m) && guarded_routine(policy, p, blocks, m),
+    }
+}
+
+theorem guarded_more(policy: GuardPolicy(), p: Program, blocks: Blocks, m: Nat, prefix: guarded_program(policy, p, blocks, m) = True,
+    row: guarded_routine(policy, p, blocks, m) = True): guarded_program(policy, p, blocks, m + 1) = True {
+    Bool::and_true_of(guarded_program(policy, p, blocks, m), guarded_routine(policy, p, blocks, m), prefix, row)
+}
+
+theorem guarded_at(policy: GuardPolicy(), p: Program, blocks: Blocks, n: Nat):
+    guarded_program(policy, p, blocks, n) = True → (f: Nat) → f < n → guarded_routine(policy, p, blocks, f) = True {
+    match n {
+        Zero => λ _ _ no => false_elim(no),
+        Succ(m) => λ checked f below => {
+            let parts = Bool::and_true_parts(guarded_program(policy, p, blocks, m), guarded_routine(policy, p, blocks, m), checked);
+            match eq: f.same(m) {
+                True => j(sym(f.same_sound(m, eq)), λ i _ => guarded_routine(policy, p, blocks, i) = True, parts.right),
+                False => {
+                    let ne = f.ne_of_same(m, eq);
+                    let smaller: (f < m) = omega(below, ne);
+                    guarded_at(policy, p, blocks, m, parts.left, f, smaller)
+                },
+            }
+        },
+    }
+}
+
+theorem GuardTable::present(self t: GuardTable, loops: GuardLoops(), r: Routine, found: t.routines.nth(t.limit) = Some(r),
+    ok: t.certifies(loops) = True): t.routine(loops, r) = True {
+    let check = λ (o: Option<Routine>) => match o { None => False, Some(x) => t.routine(loops, x) };
+    trans(sym(cong_fn(check, found)), ok)
+}
+
+fn guard_fuel(n: Nat) → Nat { Nat::pow(2, 64) + n }
+
+theorem guarded_calls(policy: GuardPolicy(), sound: GuardSound(policy), p: Program, blocks: Blocks, now: Buffers(), io: Io,
+    n: Nat): guarded_program(policy, p, blocks, n) = True →
+    GuardTable(p.routines, blocks, n).Ready(program_calls(p.routines, blocks, guard_fuel(n)), now, io) {
+    match n {
+        Zero => λ _ _ no => false_elim(no),
+        Succ(m) => λ checked f below r found args cap good before sizes => {
+            let t = GuardTable(p.routines, blocks, f);
+            let calls = program_calls(p.routines, blocks, guard_fuel(m));
+            let prefix = Bool::and_true_parts(guarded_program(policy, p, blocks, m), guarded_routine(policy, p, blocks, m), checked).left;
+            let smaller = guarded_calls(policy, sound, p, blocks, now, io, m, prefix);
+            let ready: t.Ready(calls, now, io) = λ i lt => smaller(i, Nat::le_trans(i + 1, f, m, lt, below));
+            let turns = sound(t, calls, guard_fuel(m), now, io, Nat::le_add_l(Nat::pow(2, 64), m), ready);
+            let row = t.present(policy(t), r, found, guarded_at(policy, p, blocks, m + 1, checked, f, below));
+            let done = t.routine_answer(policy(t), calls, guard_fuel(m), now, io, ready, turns, r, row, args, cap, good, before, sizes);
+            let pick = λ (o: Option<Routine>) => match o {
+                None => Stuck(io),
+                Some(x) => x.call(blocks, calls, guard_fuel(m), args, Heap::of(before), io),
+            };
+            j(sym(cong_fn(pick, found)), λ a _ => GuardAnswer(blocks, now, io, a), done)
+        },
+    }
+}
+
+fn no_loops() → GuardPolicy() { λ _ => reject_loops() }
+
+theorem no_loops_sound(): GuardSound(no_loops()) {
+    λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ no => absurd(no)
+}

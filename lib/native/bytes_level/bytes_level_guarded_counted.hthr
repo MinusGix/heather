@@ -1,0 +1,12 @@
+// The bounded loops emitted by FunctionIR may call earlier routines.
+// The pass itself is checked with the loop-free fragment.
+import bytes_level_guarded_body;
+import bytes_level_guarded_calls;
+import bytes_level_guarded_program;
+import bytes_level_guarded_loop;
+
+fn counted_policy() → GuardPolicy() { λ t => counted_loops(t.plain()) }
+
+theorem counted_policy_sound(): GuardSound(counted_policy()) {
+    λ t calls fuel now io steps ready => counted_loops_run(t.plain(), t.blocks, calls, fuel, now, io, steps, t.plain_runs(calls, now, io, ready))
+}
