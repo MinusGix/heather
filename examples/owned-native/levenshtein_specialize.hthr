@@ -31,7 +31,7 @@ fn actuals() → List<Typed> { [ref_id(4), word_id(5), ref_id(2), word_id(3), wo
 
 // This is the hypothesis a caller must supply. The fill and masks
 // calls can change memory but bind no results in the caller.
-fn caller(n: Nat) → Known { Known([Const(64, 5, n)], None).returned([]).returned([]) }
+fn caller(n: Nat) → Known { Known::none().after(Compute(Const(64, 5, n))).returned([]).returned([]) }
 
 fn specialize_scan(n: Nat, r: Routine) → Option<Specialized(caller(n), actuals(), r)> {
     caller(n).specialize(actuals(), r, FixedWord(1, n))
