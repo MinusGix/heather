@@ -1,0 +1,101 @@
+// Call the pins without the generated encoders. The result must
+// expose every updated field of the original, typed source call.
+import poly_soa_containers_native;
+import logic;
+import nat;
+import bitvec;
+import list;
+import sint;
+import body;
+import owned;
+import owned_spec;
+import owned_pin;
+import placement_seam;
+import spec_closed;
+
+fn ValidInput(f: Func, args: PinData(read_schema())) → Type {
+    Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns([f])), 0, args)
+}
+
+theorem read_slot(sm: PolySlotMap<SInt(64)>, h: u64, d: SInt(64),
+    small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns([poly_slotmap_get_i64::ir]), 0,
+      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h), read_word(d.bits)]) =
+      [read_word(poly_slotmap_get_i64(sm, h, d).bits)] {
+    poly_slotmap_get_i64::pin(poly_slotmap_get_i64_PinInput(sm, h, d, small, fits))
+}
+
+theorem alloc_slot(sm: PolySlotMap<SInt(64)>, v: SInt(64),
+    small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns([poly_slotmap_insert_i64::ir]), 0,
+      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(v.bits)]) =
+      { let r = poly_slotmap_insert_i64(sm, v);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals.map(λ x => x.bits))] } {
+    poly_slotmap_insert_i64::pin(poly_slotmap_insert_i64_PinInput(sm, v, small, fits))
+}
+
+theorem release_slot(sm: PolySlotMap<u64>, h: u64,
+    small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns([poly_slotmap_remove_u64::ir]), 0,
+      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(h)]) =
+      { let r = poly_slotmap_remove_u64(sm, h);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] } {
+    poly_slotmap_remove_u64::pin(poly_slotmap_remove_u64_PinInput(sm, h, small, fits))
+}
+
+theorem valid_generation():
+    { let a = poly_slotmap_get_u64_PinInput(PolySlotMap(0x1FFFFFFFF, 1, [3], [42]), 0x100000000, 99, trivial, trivial);
+      ValidInput(poly_slotmap_get_u64::ir, poly_slotmap_get_u64::pin_args(a)) ∧
+      (poly_slotmap_get_u64::pin_result(a) = [read_word(42)]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem signed_value():
+    { let a = poly_slotmap_get_i64_PinInput(PolySlotMap(0x1FFFFFFFF, 1, [1], [-3]), 0, -1, trivial, trivial);
+      ValidInput(poly_slotmap_get_i64::ir, poly_slotmap_get_i64::pin_args(a)) ∧
+      (poly_slotmap_get_i64::pin_result(a) = [read_word(0xFFFFFFFFFFFFFFFD)]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem bump():
+    { let a = poly_slotmap_insert_u64_PinInput(PolySlotMap(0xFFFFFFFF, 0, [0], [0]), 42, trivial, trivial);
+      ValidInput(poly_slotmap_insert_u64::ir, poly_slotmap_insert_u64::pin_args(a)) ∧
+      (poly_slotmap_insert_u64::pin_result(a) = [read_word(0), read_word(0x1FFFFFFFF), read_word(1), write_result([1]), write_result([42])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem reuse():
+    { let a = poly_slotmap_insert_i64_PinInput(PolySlotMap(0x100000000, 0, [0xFFFFFFFF00000002], [7]), -3, trivial, trivial);
+      ValidInput(poly_slotmap_insert_i64::ir, poly_slotmap_insert_i64::pin_args(a)) ∧
+      (poly_slotmap_insert_i64::pin_result(a) = [read_word(0x100000000), read_word(0x1FFFFFFFF), read_word(1), write_result([3]), write_result([0xFFFFFFFFFFFFFFFD])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem push_free():
+    { let a = poly_slotmap_remove_u64_PinInput(PolySlotMap(0x1FFFFFFFF, 1, [1], [7]), 0, trivial, trivial);
+      ValidInput(poly_slotmap_remove_u64::ir, poly_slotmap_remove_u64::pin_args(a)) ∧
+      (poly_slotmap_remove_u64::pin_result(a) = [read_word(1), read_word(0x100000000), read_word(0), write_result([0xFFFFFFFF00000002]), write_result([7])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+theorem refuse_stale():
+    { let a = poly_slotmap_remove_i64_PinInput(PolySlotMap(0x1FFFFFFFF, 1, [3], [-3]), 0, trivial, trivial);
+      ValidInput(poly_slotmap_remove_i64::ir, poly_slotmap_remove_i64::pin_args(a)) ∧
+      (poly_slotmap_remove_i64::pin_result(a) = [read_word(0), read_word(0x1FFFFFFFF), read_word(1), write_result([3]), write_result([0xFFFFFFFFFFFFFFFD])]) } {
+    ⟨⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩, refl⟩
+}
+
+// expect-error: the kernel rejected `ignore_generation` (NotConvertible)
+theorem ignore_generation():
+    poly_slotmap_get_u64::pin_result(poly_slotmap_get_u64_PinInput(PolySlotMap(0x1FFFFFFFF, 1, [3], [42]), 0, 99, trivial, trivial)) =
+        [read_word(42)] { refl }
+
+// expect-error: the kernel rejected `lost_payload` (NotConvertible)
+theorem lost_payload():
+    poly_slotmap_insert_i64::pin_result(poly_slotmap_insert_i64_PinInput(PolySlotMap(0x100000000, 0, [0xFFFFFFFF00000002], [7]), -3, trivial, trivial)) =
+        [read_word(0x100000000), read_word(0x1FFFFFFFF), read_word(1), write_result([3]), write_result([7])] { refl }
+
+// expect-error: the kernel rejected `stale_cursor` (NotConvertible)
+theorem stale_cursor():
+    poly_slotmap_remove_u64::pin_result(poly_slotmap_remove_u64_PinInput(PolySlotMap(0x1FFFFFFFF, 1, [1], [7]), 0, trivial, trivial)) =
+        [read_word(1), read_word(0x1FFFFFFFF), read_word(0), write_result([0xFFFFFFFF00000002]), write_result([7])] { refl }

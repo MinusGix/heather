@@ -46,6 +46,7 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import owned_pin_split_slot;
 
 // ---------------------------------------------------------------------------
 // 1. `PolyRobinHood<K, V>`: tombstone-free Robin Hood hash map (SoA)
@@ -803,6 +804,13 @@ theorem poly_slotmap_remove_i64_pres_total():
 {
     poly_slotmap_remove_u64_pres_total()
 }
+
+generate pin_split_slot("poly_slotmap_get_u64", "PolySlotMap", SplitGet);
+generate pin_split_slot("poly_slotmap_insert_u64", "PolySlotMap", SplitInsert);
+generate pin_split_slot("poly_slotmap_remove_u64", "PolySlotMap", SplitRemove);
+generate pin_split_slot("poly_slotmap_get_i64", "PolySlotMap", SplitGet, signed := True);
+generate pin_split_slot("poly_slotmap_insert_i64", "PolySlotMap", SplitInsert, signed := True);
+generate pin_split_slot("poly_slotmap_remove_i64", "PolySlotMap", SplitRemove, signed := True);
 
 generate prove_spec_total("poly_iheap_insert_u64", poly_iheap_insert_u64::program);
 generate prove_spec_total("poly_iheap_decrease_key_u64", poly_iheap_decrease_key_u64::program);
