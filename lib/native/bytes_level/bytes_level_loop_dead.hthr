@@ -8,6 +8,7 @@
 import bytes_level::{run, loop_run, loop_pass, loop_later};
 import bytes_level_agree;
 import bytes_level_renames;
+import bytes_level_move;
 import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -1439,7 +1440,7 @@ fn Routine::prune_loop_outputs(self r: Routine) → Routine {
 }
 
 fn routines_prune_loop_outputs(rs: List<Routine>) → List<Routine> {
-    match rs { Nil => Nil, Cons(r, rest) => Cons(r.prune_loop_outputs(), routines_prune_loop_outputs(rest)) }
+    map_routines(λ (r: Routine) => r.prune_loop_outputs(), rs)
 }
 
 fn Program::prune_loop_outputs(self p: Program) → Program { Program(routines_prune_loop_outputs(p.routines)) }
@@ -1557,15 +1558,7 @@ theorem Body::prune_outputs_nil(self b: Body): b.prune_outputs(Nil) = b {
 theorem Routine::call_same_calls(self r: Routine, blocks: Blocks, calls1, calls2: Calls(),
     called: CallsAlike(calls1, calls2), fuel: Nat, args: List<Value>, heap: Heap, io: Io):
     RanRelated(answer_same(), r.call(blocks, calls1, fuel, args, heap, io), r.call(blocks, calls2, fuel, args, heap, io)) {
-    ran_of_same_then(answer_same(), refl, refl, λ l =>
-        ran_then(config_except(Nil), answer_same(),
-            j(r.body.prune_outputs_nil(), λ bd _ => RanRelated(config_except(Nil),
-                    r.body.run(blocks, calls1, fuel, Config(l, heap, io)), bd.run(blocks, calls2, fuel, Config(l, heap, io))),
-                r.body.prune_outputs_run(Nil, blocks, calls1, calls2, called, r.body.avoids_nil(), fuel, Config(l, heap, io), Config(l, heap, io),
-                    ConfigExcept::same(Nil, Config(l, heap, io)))),
-            λ after1 after2 h => ran_of_same_then(answer_same(),
-                read_values_except(Nil, r.results, after1.locals, after2.locals, h.locals, typed_avoids_nil(r.results)), h.io,
-                λ _ => rewrite(h.memory, h.io, refl))))
+    routine_call_alike(r, blocks, calls1, calls2, called, fuel, args, heap, io)
 }
 
 theorem Routine::prune_loop_outputs_call(self r: Routine, blocks: Blocks, calls1, calls2: Calls(),
@@ -1605,47 +1598,15 @@ theorem Routine::prune_loop_outputs_call(self r: Routine, blocks: Blocks, calls1
     }
 }
 
-theorem routines_prune_loop_outputs_len(rs: List<Routine>): routines_prune_loop_outputs(rs).len() = rs.len() {
-    match rs { Nil => refl, Cons(_, rest) => cong_fn(λ (k: Nat) => Succ(k), routines_prune_loop_outputs_len(rest)) }
+fn prune_loop_outputs_rstage() → RoutineStage {
+    RoutineStage("loop_outputs", λ (r: Routine) => r.prune_loop_outputs(),
+        λ r blocks calls1 calls2 called fuel args heap io =>
+            r.prune_loop_outputs_call(blocks, calls1, calls2, called, fuel, args, heap, io))
 }
 
-theorem routines_prune_loop_outputs_nth(rs: List<Routine>): (f: Nat) →
-    routines_prune_loop_outputs(rs).nth(f) = rs.nth(f).map(λ (r: Routine) => r.prune_loop_outputs()) {
-    match rs {
-        Nil => λ f => match f { Zero => refl, Succ(_) => refl },
-        Cons(_, rest) => λ f => match f { Zero => refl, Succ(g) => routines_prune_loop_outputs_nth(rest, g) },
-    }
-}
-
-theorem program_prune_loop_outputs_calls(rs: List<Routine>, blocks: Blocks, fuel: Nat):
-    CallsAlike(program_calls(rs, blocks, fuel), program_calls(routines_prune_loop_outputs(rs), blocks, fuel)) {
-    match fuel {
-        Zero => λ _ _ _ _ => refl,
-        Succ(rest) => λ f args m io => {
-            let ih = program_prune_loop_outputs_calls(rs, blocks, rest);
-            j(sym(routines_prune_loop_outputs_nth(rs, f)), λ o _ =>
-                RanRelated(answer_same(),
-                    program_calls(rs, blocks, Succ(rest), f, args, m, io),
-                    match o {
-                        None => Stuck(io),
-                        Some(routine) => routine.call(blocks, program_calls(routines_prune_loop_outputs(rs), blocks, rest), rest, args, m, io),
-                    }),
-                match rs.nth(f) as λ o => RanRelated(answer_same(),
-                    match o { None => Stuck(io), Some(routine) => routine.call(blocks, program_calls(rs, blocks, rest), rest, args, m, io) },
-                    match o.map(λ (r: Routine) => r.prune_loop_outputs()) {
-                        None => Stuck(io),
-                        Some(routine) => routine.call(blocks, program_calls(routines_prune_loop_outputs(rs), blocks, rest), rest, args, m, io),
-                    }) {
-                    None => refl,
-                    Some(routine) => routine.prune_loop_outputs_call(blocks, program_calls(rs, blocks, rest),
-                        program_calls(routines_prune_loop_outputs(rs), blocks, rest), ih, rest, args, m, io),
-                })
-        },
-    }
-}
+fn prune_loop_outputs_stage() → Stage { prune_loop_outputs_rstage().to_stage() }
 
 theorem program_prune_loop_outputs_runs_same(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     run(p.prune_loop_outputs(), blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
-    ran_same_eq(run(p, blocks, fuel, f, args, heap, io), run(p.prune_loop_outputs(), blocks, fuel, f, args, heap, io),
-        program_prune_loop_outputs_calls(p.routines, blocks, fuel, f, args, heap, io))
+    prune_loop_outputs_stage().sound(p).left(blocks, fuel, f, args, heap, io)
 }

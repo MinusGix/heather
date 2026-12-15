@@ -16,6 +16,7 @@ import bytes_level_version;
 import bytes_level_branchless;
 import bytes_level_loop_dead;
 import bytes_level_licm;
+import bytes_level_unroll;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
@@ -366,25 +367,33 @@ fn version_line(r: Routine, reg: Registry) → List<Nat> {
     }
 }
 
-fn branchless_line(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → List<Nat> {
+fn post_stages_line(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → List<Nat> {
     match merge {
         False => [],
         True => match replay_routine(reg.choices.rules, r.patched(reg.words).versioned(), plan) {
             None => [],
-            Some(done) => {
-                let bl = match done.body.branchless_count() {
+            Some(s0) => {
+                let bl = match s0.body.branchless_count() {
                     Zero => [],
                     Succ(k) => text("  branchless  folded ") ++ number(Succ(k)) ++ line(" boolean select(s) to setcc/resize"),
                 };
-                let ld = match done.branchless().pruned_loop_outputs_count() {
+                let s1 = branchless_rstage().apply(s0);
+                let ld = match s1.pruned_loop_outputs_count() {
                     Zero => [],
                     Succ(k) => text("  loop_outputs  dropped ") ++ number(Succ(k)) ++ line(" dead loop output(s)"),
                 };
-                let lc = match done.branchless().prune_loop_outputs().hoisted_loop_consts_count() {
+                let s2 = prune_loop_outputs_rstage().apply(s1);
+                let lc = match s2.hoisted_loop_consts_count() {
                     Zero => [],
-                    Succ(k) => text("  licm  hoisted ") ++ number(Succ(k)) ++ line(" loop-invariant large constant(s)"),
+                    Succ(k) => text("  licm  hoisted ") ++ number(Succ(k)) ++ line(" loop-invariant expression(s)"),
                 };
-                bl ++ ld ++ lc
+                let s3 = licm_rstage().apply(s2);
+                let s4 = unroll_const_eliminate_rstage().apply(s3);
+                let un = match body_loop_count(s3.body) - body_loop_count(s4.body) {
+                    Zero => [],
+                    Succ(k) => text("  unroll  eliminated ") ++ number(Succ(k)) ++ line(" small constant-trip loop(s)"),
+                };
+                bl ++ ld ++ lc ++ un
             },
         },
     }
@@ -401,7 +410,7 @@ fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, a
                     True => [],
                     False => r.body.loop_report(reg) ++ base.word_lines(reg) ++ version_line(base, reg),
                 };
-                let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0) ++ branchless_line(base, !allocates, plan, reg);
+                let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0) ++ post_stages_line(base, !allocates, plan, reg);
                 text("routine ") ++ number(k) ++ [10] ++ (match lines {
                     Nil => line("  no optimizer edits"),
                     _ => lines,

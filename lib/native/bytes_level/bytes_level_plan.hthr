@@ -1397,10 +1397,23 @@ fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed
 fn cmov_arm_coalesce(cx: PlanCx, file: File, arm: SelectArm, out: Nat, after: Reads()) → List<Gpr> {
     match arm {
         ArmConst(_, _) => Nil,
+        ArmAdd(_, _, _) => Nil,
+        ArmShrBy(_, _, _) => Nil,
         ArmMove(_, src) => match reads_has(after, src) || reads_has(cx.calls, out) {
             True => Nil,
             False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, src) && (avoid_of(cx.avoid, out).spare(r) &&
                 match hint_of(cx.hints, out) { None => True, Some(w) => w.same(r) })),
+        },
+    }
+}
+
+fn cmov_tmp_coalesce(cx: PlanCx, file: File, ya, na: SelectArm) → List<Gpr> {
+    match ya {
+        ArmAdd(_, l, _) => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, l)),
+        ArmShrBy(_, a, _) => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, a)),
+        _ => match na {
+            ArmAdd(_, l, _) => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, l)),
+            _ => Nil,
         },
     }
 }
@@ -1412,16 +1425,21 @@ fn mcore_want_cmov(cx: PlanCx, file: File, condition: Nat, ya, na: SelectArm) �
         CmovNever => False,
         CmovAlways => True,
         CmovGated => {
+            let arith_select: Bool = match ya {
+                ArmAdd(_, _, _) => True,
+                ArmShrBy(_, _, _) => True,
+                _ => match na { ArmAdd(_, _, _) => True, ArmShrBy(_, _, _) => True, _ => False },
+            };
             let both_moves: Bool = match ya {
-                ArmMove(_, _) => match na { ArmMove(_, _) => True, ArmConst(_, _) => False },
-                ArmConst(_, _) => False,
+                ArmMove(_, _) => match na { ArmMove(_, _) => True, _ => False },
+                _ => False,
             };
             let load_cond: Bool = reads_has(cx.load_dep, condition) ||
                 match known_comparison(file.known, condition) {
                     None => False,
                     Some(cmp) => reads_has(cx.load_dep, cmp.left) || reads_has(cx.load_dep, cmp.right),
                 };
-            both_moves || load_cond
+            arith_select || (both_moves || load_cond)
         },
     }
 }
@@ -1432,23 +1450,23 @@ fn plan_cmov_scratch(saves: Nat, file: File, condition: Nat, yes, no: Body, dst:
         Cons(tmp, rest) => match !tmp.same(dst) && plan_writable(file, tmp, after, saves) {
             False => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
             True => match cmov_branch_gated(saves, file, condition, yes, no, [Spilling(0), Into(dst), Into(tmp)]) {
-                Some(m) => Some(Plan([Spilling(0), Into(dst), Into(tmp)], m.out_file)),
-                None => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
+                Some(CmovCode(d)) => Some(Plan([Spilling(0), Into(dst), Into(tmp)], d.out_file)),
+                _ => plan_cmov_scratch(saves, file, condition, yes, no, dst, after, rest),
             },
         },
     }
 }
 
-fn plan_cmov_try(saves: Nat, file: File, condition: Nat, yes, no: Body, after: Reads(), cands: List<Gpr>) → Option<Plan> {
+fn plan_cmov_try(saves: Nat, file: File, condition: Nat, yes, no: Body, after: Reads(), cands, tmp_pref: List<Gpr>) → Option<Plan> {
     match cands {
         Nil => None,
         Cons(dst, rest) => match plan_writable(file, dst, after, saves) {
-            False => plan_cmov_try(saves, file, condition, yes, no, after, rest),
+            False => plan_cmov_try(saves, file, condition, yes, no, after, rest, tmp_pref),
             True => match cmov_branch_gated(saves, file, condition, yes, no, [Spilling(0), Into(dst), Into(dst)]) {
-                Some(m) => Some(Plan([Spilling(0), Into(dst), Into(dst)], m.out_file)),
-                None => match plan_cmov_scratch(saves, file, condition, yes, no, dst, after, full_pool(saves)) {
+                Some(CmovCode(d)) => Some(Plan([Spilling(0), Into(dst), Into(dst)], d.out_file)),
+                _ => match plan_cmov_scratch(saves, file, condition, yes, no, dst, after, tmp_pref ++ full_pool(saves)) {
                     Some(p) => Some(p),
-                    None => plan_cmov_try(saves, file, condition, yes, no, after, rest),
+                    None => plan_cmov_try(saves, file, condition, yes, no, after, rest, tmp_pref),
                 },
             },
         },
@@ -1466,9 +1484,105 @@ fn plan_cmov(cx: PlanCx, file: File, condition: Nat, yes, no: Body, after: Reads
                     let out = ya.out();
                     let cands = cmov_arm_coalesce(cx, file, na, out, after) ++
                         (cmov_arm_coalesce(cx, file, ya, out, after) ++ plan_candidates(cx, out));
-                    plan_cmov_try(cx.saves, file, condition, yes, no, after, cands)
+                    let tmp_pref = cmov_tmp_coalesce(cx, file, ya, na);
+                    plan_cmov_try(cx.saves, file, condition, yes, no, after, cands, tmp_pref)
                 },
             },
+        },
+    }
+}
+
+fn plan_shared_exit_try_dst(cx: PlanCx, file: File, condition: Nat, yes, no: Body,
+    d_outer_yes: Bool, d_inner_yes: Bool, arm: ExitArm, a_is: List<Instr>, c2: Nat, b_is: List<Instr>,
+    k: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(dst, rest) => {
+            let out = arm.out();
+            let file1 = file.know(match d_outer_yes { True => Falsity(condition), False => Truth(condition) });
+            let k_b = plan_after(k, plan_reads(Leaf(b_is)));
+            let k_a0 = plan_after(k_b, [c2]);
+            let k_a = match arm { ExitConst(_, _) => k_a0, ExitMove(_, src) => plan_after(k_a0, [src]) };
+            let acx = cx.arm(k);
+            match plan_instrs(acx, file1, a_is, k_a) {
+                None => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                Some(pa) => {
+                    let file2 = pa.file.know(match d_inner_yes { True => Falsity(c2), False => Truth(c2) });
+                    let bcx = acx.hinted(Cons(Pair(out, dst), acx.hints));
+                    match plan_instrs(bcx, file2, b_is, k) {
+                        None => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                        Some(pb) => {
+                            let places: List<Place> = Cons(Spilling(0), Cons(Saving(0), Cons(Into(dst), pa.places ++ pb.places)));
+                            match cmov_branch_gated(cx.saves, file, condition, yes, no, places) {
+                                Some(SharedExit(d)) => match d.emit_by(Start, 0, []) {
+                                    Some(em) => {
+                                        let exit_base = file.meet(pa.file, file.known);
+                                        let exit_file = exit_base.write(dst, Some(Held(out, Word)));
+                                        let joined = Plan(places, em.file);
+                                        match plan_lossless(pb, Plan([], exit_file), joined, k, full_pool(cx.saves)) {
+                                            True => Some(joined),
+                                            False => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                                        }
+                                    },
+                                    None => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                                },
+                                _ => plan_shared_exit_try_dst(cx, file, condition, yes, no, d_outer_yes, d_inner_yes, arm, a_is, c2, b_is, k, rest),
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn plan_shared_exit_orient(cx: PlanCx, file: File, condition: Nat, yes, no: Body, outer_yes_exit: Bool, k: Reads()) → Option<Plan> {
+    let e1_body = match outer_yes_exit { True => yes, False => no };
+    let mid_body = match outer_yes_exit { True => no, False => yes };
+    match exit_arm_of(e1_body) {
+        None => None,
+        Some(arm) => match split_seq_branch(mid_body) {
+            None => None,
+            Some(SeqBranch(a_is, c2, y2, n2)) => {
+                let out = arm.out();
+                let pref_cands: List<Gpr> = match arm {
+                    ExitConst(_, _) => Nil,
+                    ExitMove(_, src) => match reads_has(k, src) || reads_has(cx.calls, out) {
+                        True => Nil,
+                        False => full_pool(cx.saves).filter(λ (r: Gpr) => holds_id(file, r, src)),
+                    },
+                };
+                let cands = pref_cands ++ plan_candidates(cx, out);
+                match exit_arm_of(n2) {
+                    Some(arm2) => match arm2.same(arm) {
+                        True => match body_flat_leaf(y2) {
+                            Some(b_is) => plan_shared_exit_try_dst(cx, file, condition, yes, no, outer_yes_exit, False, arm, a_is, c2, b_is, k, cands),
+                            None => None,
+                        },
+                        False => None,
+                    },
+                    None => match exit_arm_of(y2) {
+                        Some(arm2) => match arm2.same(arm) {
+                            True => match body_flat_leaf(n2) {
+                                Some(b_is) => plan_shared_exit_try_dst(cx, file, condition, yes, no, outer_yes_exit, True, arm, a_is, c2, b_is, k, cands),
+                                None => None,
+                            },
+                            False => None,
+                        },
+                        None => None,
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn plan_shared_exit(cx: PlanCx, file: File, condition: Nat, yes, no: Body, k: Reads()) → Option<Plan> {
+    match file.branch_test(condition) {
+        None => None,
+        Some(_) => match plan_shared_exit_orient(cx, file, condition, yes, no, True, k) {
+            Some(p) => Some(p),
+            None => plan_shared_exit_orient(cx, file, condition, yes, no, False, k),
         },
     }
 }
@@ -1496,21 +1610,24 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                 // then `yes` meeting it.
                 None => match plan_cmov(cx, file, condition, yes, no, k) {
                     Some(p) => Some(p),
-                    None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
-                        match plan_body(acx, file.know(Truth(condition)), yes, k) {
-                            None => Arms(None, False),
-                            Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
+                    None => match plan_shared_exit(cx, file, condition, yes, no, k) {
+                        Some(p) => Some(p),
+                        None => shared<PlanCx, Option<Plan>>(cx.arm(k), λ (acx: PlanCx) => arms_choose(
+                            match plan_body(acx, file.know(Truth(condition)), yes, k) {
                                 None => Arms(None, False),
-                                Some(pn) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                                Some(py) => match plan_body(acx.hinted(hints_from(py.file, k, full_pool(cx.saves))), file.know(Falsity(condition)), no, k) {
+                                    None => Arms(None, False),
+                                    Some(pn) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                                },
                             },
-                        },
-                        λ (_: True) => match plan_body(acx, file.know(Falsity(condition)), no, k) {
-                            None => Arms(None, False),
-                            Some(pn) => match plan_body(acx.hinted(hints_from(pn.file, k, full_pool(cx.saves))), file.know(Truth(condition)), yes, k) {
+                            λ (_: True) => match plan_body(acx, file.know(Falsity(condition)), no, k) {
                                 None => Arms(None, False),
-                                Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
-                            },
-                        })),
+                                Some(pn) => match plan_body(acx.hinted(hints_from(pn.file, k, full_pool(cx.saves))), file.know(Truth(condition)), yes, k) {
+                                    None => Arms(None, False),
+                                    Some(py) => arms_of(file.known, k, full_pool(cx.saves), py, pn),
+                                },
+                            })),
+                    },
                 },
             },
         },
@@ -2557,6 +2674,68 @@ fn places_saves_used(ps: List<Place>) → Nat {
     }
 }
 
+fn plan_has_shared_tail(tails: List<Pair<Body, File>>, target: Body, file: File) → Bool {
+    match tails {
+        Nil => False,
+        Cons(p, rest) => (alpha_match_tail(target, p.fst, p.snd) && file_covers(file, p.snd)) || plan_has_shared_tail(rest, target, file),
+    }
+}
+
+fn plan_shared_pass(cx: PlanCx, file: File, b: Body, tails: List<Pair<Body, File>>) → Option<Plan> {
+    match b {
+        Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, NatMap::empty(), rest, False),
+                cross_before(cx.sys, NatMap::empty(), rest, True)).plain_part(), file, first, plan_after(NatMap::empty(), plan_reads(rest))) {
+            None => None,
+            Some(p) => plan_then(p, plan_shared_pass(cx, p.file, rest, tails)),
+        },
+        Branch(condition, yes, no) => match file.branch_test(condition) {
+            None => None,
+            Some(_) => match plan_has_shared_tail(tails, no, file) {
+                True => plan_shared_pass(cx.arm(NatMap::empty()), file.know(Truth(condition)), yes, tails),
+                False => match plan_has_shared_tail(tails, yes, file) {
+                    True => plan_shared_pass(cx.arm(NatMap::empty()), file.know(Falsity(condition)), no, tails),
+                    False => match body_shares_tail(yes, no) {
+                        True => {
+                            let req = file_restrict(file, body_reads_list(no));
+                            match plan_shared_pass(cx.arm(NatMap::empty()), file.know(Truth(condition)), yes, Cons(Pair(no, req), tails)) {
+                                None => None,
+                                Some(py) => plan_shared_pass(cx.arm(NatMap::empty()), req, no, tails)
+                                    .map(λ (pn: Plan) => Plan(py.places ++ pn.places, pn.file)),
+                            }
+                        },
+                        False => match plan_shared_pass(cx.arm(NatMap::empty()), file.know(Truth(condition)), yes, tails) {
+                            None => None,
+                            Some(py) => plan_shared_pass(cx.arm(NatMap::empty()), file.know(Falsity(condition)), no, tails)
+                                .map(λ (pn: Plan) => Plan(py.places ++ pn.places, pn.file)),
+                        },
+                    },
+                },
+            },
+        },
+        Again(next) => match cx.turns {
+            None => None,
+            Some(t) => emit_turn_by(cx.saves, Start, file, next, t.state, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan([Folded], out.file)),
+        },
+        Leave(done) => match cx.turns {
+            None => None,
+            Some(t) => emit_turn_by(cx.saves, Start, file, done, t.outs, 0, False, Nil, 0, Nil).map(λ (out: Emitted) => Plan([Folded], out.file)),
+        },
+        _ => None,
+    }
+}
+
+fn plan_loop_pass(cx: PlanCx, head: File, inner: Body, rs, os: List<Gpr>) → Option<List<Place>> {
+    let pcx = cx.passing(inner, Turns(rs, os));
+    let threaded: Option<List<Place>> = match inner.size().leb(96) && (inner.local_pass() && (inner.shared_candidate() && body_has_shared_tail(inner))) {
+        False => None,
+        True => plan_shared_pass(pcx, head, inner, Nil).map(λ (p: Plan) => Cons(Spilling(0), p.places)),
+    };
+    match threaded {
+        Some(ps) => Some(ps),
+        None => plan_body(pcx, head, inner, NatMap::empty()).map(λ (p: Plan) => p.places),
+    }
+}
+
 record LoopPlanned { top: Top, used_saves: Nat }
 
 fn plan_loop_at_used(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
@@ -2582,7 +2761,7 @@ fn plan_loop_at_used(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: To
                             None => None,
                             Some(entry) => {
                                 let body_places: Option<List<Place>> = match spill_inner {
-                                    False => plan_body(lcx.passing(inner, Turns(rs, os)), entry.head, inner, NatMap::empty()).map(λ (p: Plan) => p.places),
+                                    False => plan_loop_pass(lcx, entry.head, inner, rs, os),
                                     True => walk(lcx.passing(inner, Turns(rs, os)), Top(Nil, entry.head, Nil)).map(λ (t: Top) => mark_slots(t.places)),
                                 };
                                 match body_places {
@@ -2660,6 +2839,13 @@ fn plan_cmov_top(cx: PlanCx, st: Top, condition: Nat, yes, no: Body, k: Reads())
     }
 }
 
+fn plan_shared_exit_top(cx: PlanCx, st: Top, condition: Nat, yes, no: Body, k: Reads()) → Option<Top> {
+    match st.frame {
+        Nil => plan_shared_exit(cx, st.file, condition, yes, no, k).map(λ (p: Plan) => st.then(p)),
+        Cons(_, _) => None,
+    }
+}
+
 // A body's places at the top level, `k` read after it.
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
@@ -2674,13 +2860,16 @@ fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
         },
         Branch(condition, yes, no) => match plan_cmov_top(cx, st, condition, yes, no, k) {
             Some(done) => Some(done),
-            None => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
-                    λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k,
-                    plan_after(k, plan_reads(Branch(condition, yes, no))), (yes.branch_count() + no.branch_count()).leb(3)) {
+            None => match plan_shared_exit_top(cx, st, condition, yes, no, k) {
                 Some(done) => Some(done),
-                None => match (yes.branch_count() + no.branch_count()).leb(6) {
-                    True => top_whole(cx, st, Branch(condition, yes, no), k),
-                    False => None,
+                None => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
+                        λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k,
+                        plan_after(k, plan_reads(Branch(condition, yes, no))), (yes.branch_count() + no.branch_count()).leb(3)) {
+                    Some(done) => Some(done),
+                    None => match (yes.branch_count() + no.branch_count()).leb(6) {
+                        True => top_whole(cx, st, Branch(condition, yes, no), k),
+                        False => None,
+                    },
                 },
             },
         },
