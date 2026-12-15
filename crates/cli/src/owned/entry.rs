@@ -50,15 +50,26 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
                 format!("[{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ""),
             SysvFrame::Triple => (("SysvSretEntry", "sysv_sret_entry"), ("PinnedTripleEntry", "pinned_triple_entry"),
                 format!("[{code}]"), format!("{p}_acyclic(), refl, refl"), ", refl"),
-            // A view uses exactly the scalar scatter. Its contract records
-            // which words are addresses, so callers can prove window bounds.
-            SysvFrame::Wide { args, .. } if prefix.results.contains(&true) => {
-                let refs = prefix.results.iter().map(|&r| if r { "True" } else { "False" }).collect::<Vec<_>>().join(", ");
-                (("SysvViewEntry", "sysv_view_entry"), ("PinnedViewEntry", "pinned_view_entry"),
-                    format!("{args}, [{refs}], [{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ", refl")
+            // Views share the scatter with scalar returns. The contract
+            // records the positions of addresses in the returned words.
+            SysvFrame::Wide { args, results, budget } => {
+                let views = prefix.results.contains(&true);
+                let signatures = match (budget.is_some(), views) {
+                    (false, false) => (("SysvWideEntry", "sysv_wide_entry"), ("PinnedWideEntry", "pinned_wide_entry")),
+                    (false, true) => (("SysvViewEntry", "sysv_view_entry"), ("PinnedViewEntry", "pinned_view_entry")),
+                    (true, false) => (("SysvGuardWideEntry", "sysv_guard_wide_entry"), ("PinnedGuardWideEntry", "pinned_guard_wide_entry")),
+                    (true, true) => (("SysvGuardViewEntry", "sysv_guard_view_entry"), ("PinnedGuardViewEntry", "pinned_guard_view_entry")),
+                };
+                let out = if views {
+                    let mask = prefix.results.iter().map(|&r| if r { "True" } else { "False" }).collect::<Vec<_>>().join(", ");
+                    format!("[{mask}]")
+                } else { results.to_string() };
+                let (guard, checks) = match budget {
+                    Some(n) => (format!("{n}, "), "refl, refl, refl".into()),
+                    None => (String::new(), format!("{p}_acyclic(), refl, refl, refl")),
+                };
+                (signatures.0, signatures.1, format!("{args}, {out}, [{ns}], [{widths}], {guard}[{code}]"), checks, ", refl")
             }
-            SysvFrame::Wide { args, results } => (("SysvWideEntry", "sysv_wide_entry"), ("PinnedWideEntry", "pinned_wide_entry"),
-                format!("{args}, {results}, [{ns}], [{widths}], [{code}]"), format!("{p}_acyclic(), refl, refl, refl"), ", refl"),
         };
         Self { reflected, pinned, layout, evidence: checks, result_check }
     }

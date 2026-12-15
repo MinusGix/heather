@@ -1791,3 +1791,87 @@ int main(int argc, char **argv) {
     assert_eq!(spent.status.code(), Some(139));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// Saving both RBP and the destination changes the incoming stack offsets.
+// Exercise the compact four-result and the extended borrowed layout.
+#[test]
+fn owned_guarded_indirect_results_from_c() {
+    let dir = scratch("guarded-results");
+    let mut link = Command::new("cc");
+    for (name, entry, room) in [
+        ("guarded_pack", "SysvGuardWideEntry<M>(", 64),
+        ("guarded_part", "SysvGuardViewEntry<M>(", 32),
+    ] {
+        let asm = dir.join(format!("{name}.s"));
+        compiled_in("examples/owned-native/guarded_results.hthr", name, &["--stack", "4096", "--asm", asm.to_str().unwrap()]);
+        let text = std::fs::read_to_string(&asm).unwrap();
+        assert!(text.contains("guarded hidden-result System V entry bytes are certified") &&
+            text.contains(&format!("the shim's {room} ")), "{text}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains(entry) && cert.contains("4096, [0x48, 0x83, 0xc4, 0xf8"), "{name}");
+        if name == "guarded_pack" {
+            assert!(cert.contains("PinnedGuardWideEntry<M>(") && cert.contains("guarded_results_guarded_pack_source_sysv_entry<M>("));
+            assert!(cert.contains("9, 4, [SysvNarrow(0, 1), SysvNarrow(5, 2)], [1, 8, 4], 4096"));
+            assert!(text.contains("precondition: closed"));
+        }
+        link.arg(asm);
+    }
+    let driver = dir.join("guarded.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <string.h>
+typedef uint64_t W;
+struct pack { W x, y, z, t; };
+struct part { W lo, hi, size, addr, len; };
+struct pack *checked_pack(struct pack *, W, W, W, W, W, W, W, W, W);
+struct part guarded_part(const uint8_t *, W, W, W);
+
+// Call with nonzero high bits in narrow words. Verify that the four
+// incoming stack slots and RBP are unchanged before returning to C.
+__asm__(".text\n.globl checked_pack\nchecked_pack:\n"
+        "pushq %rbp\nmovq $12345, %rbp\n"
+        "pushq 40(%rsp)\npushq 40(%rsp)\npushq 40(%rsp)\npushq 40(%rsp)\n"
+        "call guarded_pack\n"
+        "cmpq $12345, %rbp\njne 1f\n"
+        "movq (%rsp), %rcx\ncmpq 48(%rsp), %rcx\njne 1f\n"
+        "movq 8(%rsp), %rcx\ncmpq 56(%rsp), %rcx\njne 1f\n"
+        "movq 16(%rsp), %rcx\ncmpq 64(%rsp), %rcx\njne 1f\n"
+        "movq 24(%rsp), %rcx\ncmpq 72(%rsp), %rcx\njne 1f\n"
+        "addq $32, %rsp\npopq %rbp\nret\n1: ud2\n");
+
+int main(int argc, char **argv) {
+    (void)argv;
+    uint8_t text[16], saved[16];
+    for (unsigned i = 0; i < sizeof text; ++i) text[i] = i * 13 + 7;
+    memcpy(saved, text, sizeof text);
+    for (W k = 0; k < 4096; ++k) {
+        struct { W before; struct pack r; W after; } out;
+        out.before = ~k;
+        out.after = k;
+        W a = ~k, b = 321 * k, c = k * k, d = k + 13, e = ~d;
+        W f = UINT64_C(0xfafafafafafa0000) + 127 * k;
+        W g = UINT64_C(0xdead000000001100) + 3 * k;
+        W n = argc > 1 ? 65536 : k % 8;
+        W i = UINT64_C(0xfffe000000000000) + k * 1733091;
+        struct pack *r = checked_pack(&out.r, a, b, c, d, e, f, g, n, i);
+        if (r != &out.r || out.before != ~k || out.after != k) return 1;
+        if (r->x != (uint8_t)a + b || r->y != c - d || r->z != e + (uint16_t)f ||
+            r->t != (uint8_t)g + n - (uint32_t)i) return 2;
+        W start = (k / 8) % (sizeof text + 1 - n);
+        struct part view = guarded_part(text, sizeof text, start, n);
+        if (view.lo != start || view.hi != start + n || view.len != n || view.size != n ||
+            view.addr != (uintptr_t)(text + start)) return 3;
+        if (memcmp(saved, text, sizeof text) != 0) return 4;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("guarded");
+    let linked = link.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]).arg(&driver)
+        .arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    let spent = Command::new(&binary).arg("spent").output().unwrap();
+    assert_eq!(spent.status.code(), Some(139));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -1,0 +1,104 @@
+// A recursive call makes both entries install a stack floor. The
+// caller passes the sixth and later public words on the stack.
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import list;
+import nat;
+import owned;
+import owned_spec;
+import spec_auto;
+import logic;
+import bool;
+import body;
+import shape;
+import placement_seam;
+import owned_pin;
+import owned_pin_words;
+import owned_pin_model;
+import spec_closed;
+
+owned fn count_down(n: u64) → u64 decreases n.toNat() {
+    if 0 < n { 1 + count_down(n - 1) } else { 0 }
+}
+
+owned fn guarded_pack(a: u8, b, c, d, e: u64, f: u16, g: u8, n: u64, i: u32) → (x: u64, y: u64, z: u64, t: u64) {
+    let k = count_down(n);
+    (a.as_u64() + b, c - d, e + f.as_u64(), g.as_u64() + k - i.as_u64())
+}
+
+generate prove_spec_total("guarded_pack", guarded_pack::program);
+
+owned fn guarded_part(xs: List<u8>, lo, n: u64) → (a: u64, b: u64, part: &{xs[a..b]} List<u8>) {
+    let hi = lo + count_down(n);
+    (lo, hi, xs[lo.toNat()..hi.toNat()])
+}
+
+// Use the same input encoders as the exported signature.
+record PackInput { a: u8, b: u64, c: u64, d: u64, e: u64, f: u16, g: u8, n: u64, i: u32 }
+def guarded_pack::PinInput: Type = PackInput;
+
+fn guarded_pack::pin_args(t: guarded_pack::PinInput) → PinData(guarded_pack::schema) {
+    let tys = spec_tys(guarded_pack::schema);
+    [Dyn(SWord(WBits(8)), t.a), pin_word(tys, t.b), pin_word(tys, t.c), pin_word(tys, t.d), pin_word(tys, t.e),
+        Dyn(SWord(WBits(16)), t.f), Dyn(SWord(WBits(8)), t.g), pin_word(tys, t.n), Dyn(SWord(WBits(32)), t.i)]
+}
+
+fn guarded_pack::pin_result(t: guarded_pack::PinInput) → PinData(guarded_pack::schema) {
+    let tys = spec_tys(guarded_pack::schema);
+    let r = guarded_pack(t.a, t.b, t.c, t.d, t.e, t.f, t.g, t.n, t.i);
+    [pin_word(tys, r.x), pin_word(tys, r.y), pin_word(tys, r.z), pin_word(tys, r.t)]
+}
+
+fn parts() → List<Func> { owned::program_fns(guarded_pack::program) }
+fn word(n: u64) → PinData(guarded_pack::schema) { one_word(guarded_pack::schema, n) }
+fn again(n: u64, rs: PinData(guarded_pack::schema)) → PinData(guarded_pack::schema) {
+    let ds = guarded_pack::schema;
+    (funcs_at(parts(), 1)).denote(spec_tys(ds), spec_strs(ds), λ _ _ => rs, 1, word(n))
+}
+
+theorem advance(n: u64): leaf_world(guarded_pack::schema, parts(), 1, word(n)) =
+    again(n, leaf_world(guarded_pack::schema, parts(), 1, word(n - 1))) {
+    let ds = guarded_pack::schema;
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    checked_calls(ds, parts(), guarded_pack_pres_total(), 1, word(n), ⟨refl, ⟨pos, trivial⟩⟩,
+        λ _ _ => leaf_world(ds, parts(), 1, word(n - 1)), ⟨refl, trivial⟩)
+}
+
+theorem on_step(n, x: u64):
+    again(n, word(x)) = convoy((0: u64).unsigned_lt_bit(n), word(1 + x), word(0)) { refl }
+
+theorem at_zero(rs: PinData(guarded_pack::schema)): again(0, rs) = word(0) { refl }
+
+theorem count_at(n: u64):
+    leaf_world(guarded_pack::schema, parts(), 1, word(n)) = word(count_down(n)) {
+    induct count_down(n) {
+        True => {
+            let yes = (0: u64).unsigned_lt_bit_true(n, h);
+            trans(advance(n), trans(cong_fn(λ rs => again(n, rs), ih),
+                trans(on_step(n, count_down(n - 1)), rewrite(yes, refl))))
+        },
+        False => {
+            let le: ¬(0 < n.toNat()) = h;
+            let zero: (n = 0) = BitVec::toNat_inj(64, omega(le));
+            rewrite(zero, trans(advance(0), at_zero(leaf_world(guarded_pack::schema, parts(), 1, word(0 - 1)))))
+        },
+    }
+}
+
+theorem guarded_pack::pin(t: guarded_pack::PinInput):
+    leaf_world(guarded_pack::schema, parts(), 0, guarded_pack::pin_args(t)) = guarded_pack::pin_result(t) {
+    let ds = guarded_pack::schema;
+    let tys = spec_tys(ds);
+    let args = guarded_pack::pin_args(t);
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(tys, spec_strs(ds), funcs_at(parts()), 0, args) =
+        ⟨refl, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩;
+    let src: (guarded_pack::pin_result(t) =
+        [pin_word(tys, (BitVec::ofNat(t.a.toNat()): u64) + t.b), pin_word(tys, t.c - t.d),
+            pin_word(tys, t.e + BitVec::ofNat(t.f.toNat())), pin_word(tys, (BitVec::ofNat(t.g.toNat()): u64) + count_down(t.n) - BitVec::ofNat(t.i.toNat()))]) =
+        rewrite(sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.a)), sym(BitVec::resize_eq_ofNat_toNat(16, 64, t.f)),
+            sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.g)), sym(BitVec::resize_eq_ofNat_toNat(32, 64, t.i)), refl);
+    trans(checked_calls(ds, parts(), guarded_pack_pres_total(), 0, args, inv, λ _ _ => word(count_down(t.n)),
+        ⟨sym(count_at(t.n)), trivial⟩), sym(src))
+}

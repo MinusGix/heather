@@ -937,6 +937,8 @@ fn compile_in(
                 (Some(cert), true) => {
                     let name = cert.file_name().unwrap_or_default().to_string_lossy();
                     match image::sysv_prefix(&lowered, &arrays, &narrow) {
+                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Wide { budget: Some(_), .. }) =>
+                            format!("The program and guarded hidden-result System V entry bytes are certified by {name}."),
                         Some(prefix) if matches!(prefix.frame, image::SysvFrame::Triple | image::SysvFrame::Wide { .. }) =>
                             format!("The program and hidden-result System V entry bytes are certified by {name}."),
                         Some(prefix) if matches!(prefix.frame, image::SysvFrame::Stacked) =>
