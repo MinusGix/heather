@@ -1368,7 +1368,9 @@ def module_samples(args, before, after):
             print(f"   sampling {graph}/{size}", flush=True)
             for _ in range(args.samples):
                 for side, binary in (("before", before), ("after", after)):
-                    for stage, (counts, total, phases) in bench["sample"](binary.resolve(), graph == "cycle", size):
+                    sequence = bench["sample"](binary.resolve(), graph == "cycle", size,
+                                               instructions=args.instructions, history=args.history)
+                    for stage, (counts, total, phases) in sequence:
                         name = f"{graph}/{size}/{stage}"
                         runs = cases.setdefault(name, {"before": [], "after": []})
                         if runs[side] and runs[side][0]["counts"] != counts:
@@ -1394,6 +1396,10 @@ def report_module_samples(cases):
         kib = "→".join(f"{c['module_bytes'] / 1024:7.1f}" for c in (b, a))
         print(f"   {name:21} {b['decoded']:5}→{a['decoded']:5} {kib}   "
               f"{times('load', 7)}   {times('store', 7)}   {times('total', 9)}")
+        if "instructions" in runs["before"][0]:
+            x, y = ([r["instructions"] for r in runs[side]] for side in ("before", "after"))
+            print(f"     user instructions {med(x)/1e6:.2f}M → {med(y)/1e6:.2f}M "
+                  f"({pct(med(x), med(y))}, {spread_verdict(x, y)})")
         if "module_written" in b and (
             b["module_written"] != a["module_written"] or b["bundle_written"] != a["bundle_written"]
         ):
@@ -1425,6 +1431,8 @@ def cmd_ab(args):
             args.samples = len(runs["before"])
             report_ab(args, runs)
         return
+    if (args.instructions or args.history) and args.mode != "modules":
+        sys.exit("--instructions and --history require --mode modules")
     if args.module_size is not None and (args.mode != "modules" or args.module_size < 2):
         sys.exit("--module-size requires --mode modules and a size of at least 2")
     if args.mode == "modules" and (
@@ -1518,6 +1526,8 @@ def cmd_ab(args):
     load = e["loadavg"][0] if e["loadavg"] else 0.0
     say(f"   {e['source']} {e['host']} {e['cpu']} {e['nproc']} cpus, width {args.workers}, "
         f"mode {args.mode}, {args.samples} interleaved samples, loadavg {e['loadavg']}")
+    if args.mode == "modules":
+        say(f"   buffered timings, user instructions={args.instructions}, extended history={args.history}")
     if load > max(1.0, e["nproc"] * 0.25):
         say(f"   WARNING: 1-minute load average {load:.1f} on {e['nproc']} cpus. Seconds from this "
             f"run are not trustworthy; counters still are. Re-run on a quiet box before quoting a "
@@ -1887,6 +1897,10 @@ def main():
                     help="touch every crate source before each build, so cargo cannot judge a tree fresh that "
                          "it has already built newer artifacts for (always do this on furnace)")
     sp.add_argument("--samples", type=int, default=3, help="interleaved before/after pairs (default 3)")
+    sp.add_argument("--instructions", action="store_true",
+                    help="measure user instructions with Linux perf stat in modules mode")
+    sp.add_argument("--history", action="store_true",
+                    help="include a series of distinct edits through compaction in modules mode")
     sp.add_argument("--module-size", type=int, help="run one size with --mode modules (minimum 2)")
     sp.add_argument("--mode", choices=("cold", "warm", "edit", "bare", "modules"), default="cold",
                     help="cold: an empty cache directory (default); warm: images replayed; edit: one "

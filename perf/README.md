@@ -39,12 +39,25 @@ Rules, so the diary keeps meaning something:
 ```sh
 scripts/bench-modules --check --samples 1 --phases
 scripts/bench-modules --check --json > target/module-samples.jsonl
+scripts/bench-modules --check --history --size 256 --samples 1
+scripts/bench-modules --instructions --size 1024 --samples 3
 ```
 
 The first command is a quick regression check. The second records three
 samples per case by default. Use `--binary PATH` to skip the release build.
 Each sample runs the CLI at width one without a daemon in a temporary
-directory with its own cache. No library warmup is needed.
+directory with its own cache. No library warmup is needed. The harness
+collects the final timings table on stderr using `--timings -`. This avoids
+updating a crash-recovery file at each scope boundary. Remeasure older
+binaries with the same harness before comparing times, especially on
+`cold`, `grow` and `fanout`.
+
+On Linux, `--instructions` runs each check under `perf stat` and requires
+permission to count user-space instructions. The count covers the whole
+process, including startup and formatting the final table. The time column
+covers the CLI run scope. The report gives median millions of instructions
+and the JSON includes raw counts in `instructions` and `samples_instructions`.
+These samples vary slightly and stay outside the deterministic work gate.
 
 The direct import and two-file cycle each run at sizes 8, 64 and 256.
 Use `--size N` to run a single size of at least two.
@@ -60,6 +73,13 @@ number of client theorems. Read each group in order.
 | `exact` | Repeat unchanged. Expect one module hit and no fresh items or kernel checks. |
 | `sparse` | Check a new theorem using only the helper, with the verified client also imported. |
 | `shift` | Edit the first theorem, moving every following span. This reads the result of the middle edit. |
+| `insert` | Prepend a new theorem. Only that theorem should need checking. |
+| `undo-insert` | Restore the shifted version from its exact snapshot. |
+| `branch` | Edit one theorem after undo. Watch bytes published while the live store still has the extra theorem. |
+| `redo-insert` | Recover the version with the extra theorem after branching. |
+| `history-N` | With `--history`, edit a different theorem on the branch each time through the compaction threshold. |
+| `undo-history` | With `--history`, restore the original branch after compaction. |
+| `redo-history` | With `--history`, restore the first edit from that branch after compaction. |
 | `seed` | Give all client theorems a shared local function calling the upstream helper. |
 | `fanout` | Replace that function with its equivalent direct implementation. Every caller must elaborate again. |
 | `undo` | Restore the middle edit after the live module store has been replaced. |
@@ -88,7 +108,11 @@ load time with `base` to see the cost of reading the additional records.
 All four hits must avoid fresh elaboration, kernel checks and publication.
 
 The `module_bytes` JSON field measures the per-module stores on disk,
-including patches. The `mod KiB` and `scc KiB` columns report bytes
+including patches. The `total scc` column tracks all retained declaration
+bundles outside the module stores in KiB (`bundle_bytes` in JSON).
+Use `--history` to see how this grows across ⌊N/4⌋ + 1 distinct edits,
+including the full rewrite when the cumulative patch gets too large.
+The `mod KiB` and `scc KiB` columns report bytes
 published during this stage to per-module stores and to other declaration
 bundles respectively (`module_written` and `bundle_written` in JSON).
 The harness compares file identities and sizes across atomic replacements
@@ -96,22 +120,23 @@ outside the timed check. This measures logical file sizes. Filesystem
 write amplification, verdicts and clean stamps are excluded.
 
 For a before/after comparison, use the same synthetic graphs through
-`scripts/perf ab`. Each interleaved pair runs the complete twelve-stage
+`scripts/perf ab`. Each interleaved pair runs the complete edit
 sequence with separate caches. The report shows how many records were
 decoded, the per-module storage footprint, and the load, store and total
 time distributions. Treat overlapping times as inconclusive. The replay
 file preserves every sample, including the other cache phases.
+Both `--instructions` and `--history` work in modules mode.
 
 ```sh
 scripts/perf ab --mode modules --base REV --only cycle --samples 5
-scripts/perf ab --mode modules --before PATH1 --after PATH2 --module-size 1024
+scripts/perf ab --mode modules --before PATH1 --after PATH2 --module-size 1024 --instructions
 scripts/perf ab --replay
 ```
 
 `--check` verifies fresh item rows, kernel checks, replayed declarations,
 module hits, conversion queries, decoded bundles and decoded records at
 each stage. It also bounds module and exact bundle publication on the
-two single-item edits and verifies zero writes on undo and redo.
+two single-item edits and the first two history edits. Every exact hit must publish zero bytes.
 A count change exits nonzero, including an
 improvement that calls for updating the expectation. Item and conversion
 query counts exclude the prelude. The median and range cover the full

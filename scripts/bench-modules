@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -28,18 +29,25 @@ def stores(directory):
             for st in (p.stat(),)}
 
 
-def check(binary, directory, target):
+def check(binary, directory, target, *, instructions=False):
     before = stores(directory)
     timings = directory / "check.tsv"
     env = {k: v for k, v in os.environ.items() if not k.startswith("HEATHER_")}
     env.update(HEATHER_RUNS="off", HEATHER_MODULE_WORKERS="1")
-    result = subprocess.run(
-        [binary, "check", "--limits", "dev", "--no-daemon", "--kernel-workers", "1",
-         "--cache", "--cache-dir", "cache", "--format", "json", "--timings", timings, target],
-        cwd=directory, env=env, capture_output=True, text=True,
-    )
+    # File timings maintain a crash-recovery sidecar at every scope boundary.
+    # Request the final table on stderr instead. JSON diagnostics go to stdout.
+    cmd = [binary, "check", "--limits", "dev", "--no-daemon", "--kernel-workers", "1",
+           "--cache", "--cache-dir", "cache", "--format", "json", "--timings", "-", target]
+    if instructions:
+        if not shutil.which("perf"):
+            raise SystemExit("--instructions needs Linux perf on PATH")
+        counters = directory / "perf.csv"
+        cmd = ["perf", "stat", "--no-big-num", "-x,", "-e", "instructions:u",
+               "-o", counters, "--", *cmd]
+    result = subprocess.run(cmd, cwd=directory, env=env, capture_output=True, text=True)
     if result.returncode:
         raise SystemExit(f"{target} failed ({result.returncode})\n{result.stdout}{result.stderr}")
+    timings.write_text(result.stderr)
     events = [json.loads(line) for line in result.stdout.splitlines()]
     verdict, = [e for e in events if e["event"] == "verdict"]
     table = Table(timings)
@@ -51,18 +59,31 @@ def check(binary, directory, target):
     after = stores(directory)
     written = {name: size for name, (ino, size) in after.items() if before.get(name) != (ino, size)}
     counts.update(module_bytes=sum(size for name, (_, size) in after.items() if name.startswith("mod-")),
+                  bundle_bytes=sum(size for name, (_, size) in after.items() if not name.startswith("mod-")),
                   module_written=sum(size for name, size in written.items() if name.startswith("mod-")),
                   bundle_written=sum(size for name, size in written.items() if not name.startswith("mod-")),
                   bundles=table.cell(run, "decl_bundles_decoded"),
                   decoded=table.cell(run, "decl_records_decoded"),
                   lookups=table.cell(run, "decl_lookups"))
     phases = {phase: table.value(run, f"decl {phase} ms") for phase in PHASES}
+    if instructions:
+        # Whole-process work varies a little (startup, allocator, ASLR).
+        # Keep it with the samples, separate from deterministic cache counts.
+        rows = [line.split(",") for line in counters.read_text().splitlines()]
+        values = [row[0].strip() for row in rows if len(row) >= 3 and row[2] == "instructions:u"]
+        if len(values) != 1 or not values[0].isdigit() or not int(values[0]):
+            raise SystemExit(f"could not measure user instructions: {counters.read_text()}")
+        phases["instructions"] = int(values[0])
     return counts, table.value(run, "total ms"), phases
 
 
-def sample(binary, cyclic, size):
+def sample(binary, cyclic, size, *, instructions=False, history=False):
     with tempfile.TemporaryDirectory(prefix="heather-modules-") as tmp:
         root = Path(tmp)
+
+        def run(target):
+            return check(binary, root, target, instructions=instructions)
+
         if cyclic:
             (root / "peer.hthr").write_text("import leaf;\nfn step(n: Nat) -> Nat { Succ(n) }\n")
             leaf = "import peer;\nfn inc(n: Nat) -> Nat { step(n) }\n"
@@ -70,11 +91,11 @@ def sample(binary, cyclic, size):
             leaf = "fn inc(n: Nat) -> Nat { Succ(n) }\n"
         leaf += "".join(f"fn unused_{i}() -> Nat {{ {i} }}\n" for i in range(size))
         (root / "leaf.hthr").write_text(leaf)
-        yield "cold", check(binary, root, "leaf.hthr")
+        yield "cold", run("leaf.hthr")
 
         def client(lines):
             (root / "client.hthr").write_text("import leaf;\n" + "".join(lines))
-            return check(binary, root, "client.hthr")
+            return run("client.hthr")
 
         def theorem(i, n):
             return f"theorem use_{i}(): inc({n}) = {n + 1} {{ refl }}\n"
@@ -92,17 +113,39 @@ def sample(binary, cyclic, size):
         lines[middle] = edited
         middle_edit = lines.copy()
         yield "edit", client(lines)
-        yield "exact", check(binary, root, "client.hthr")
+        yield "exact", run("client.hthr")
 
         # An extra, already-verified import is entirely outside this theorem's
         # demand cone. Loading its records would scale with the client size.
         (root / "probe.hthr").write_text("import client;\nimport leaf;\n" + theorem(size, size + 1))
-        yield "sparse", check(binary, root, "probe.hthr")
+        yield "sparse", run("probe.hthr")
 
         # Move every subsequent span and exercise another edit on top
         # of the first. Extra spaces guarantee a shift at every size.
         lines[0] = theorem(0, size + 2).replace("refl", "    refl")
         yield "shift", client(lines)
+
+        # Change the declaration count, undo to a compact snapshot, then
+        # branch from it. Exact hits leave the mutable module store alone.
+        inserted = [theorem(size, size + 3), *lines]
+        yield "insert", client(inserted)
+        yield "undo-insert", client(lines)
+        branch = lines.copy()
+        branch[middle] = theorem(middle, size + 4)
+        yield "branch", client(branch)
+        yield "redo-insert", client(inserted)
+
+        if history:
+            # Cross the quarter-module compaction boundary. Keep every
+            # version distinct so the last lookup tests the original base.
+            changes = branch.copy()
+            for i in range(size // 4 + 1):
+                changes[i] = theorem(i, size + 5 + i)
+                if i == 0:
+                    first_change = changes.copy()
+                yield f"history-{i + 1}", client(changes)
+            yield "undo-history", client(branch)
+            yield "redo-history", client(first_change)
 
         # Keep all theorem sources identical while changing the transparent
         # helper they mention. Both implementations prove the same facts.
@@ -144,6 +187,12 @@ def expected_work(graph, size):
         "redo":   exact(2),
         "sparse": (1, 1, deps, 0, 6, deps, deps),
         "shift":  (1, 1, size - 1 + deps, 0, 6, deps + 1, deps + size - 1),
+        "insert": (1, 1, size + deps, 0, 6, deps + 1, deps + size),
+        "undo-insert": exact(2),
+        "branch": (1, 1, size - 1 + deps, 0, 6, deps + 1, deps + size - 1),
+        "redo-insert": (0, 0, 0, 1, 0, 1, size + 1 + deps),
+        "undo-history": exact(0),
+        "redo-history": exact(1),
         "seed":   (size + 1, size + 1, deps, 0, 6 * size + 2, deps + 1, deps),
         # On direct imports the old inc verdicts cover the equivalent
         # local_inc applications. On the cycle inc used a step indirection.
@@ -155,6 +204,8 @@ def expected_work(graph, size):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify work counts, independent of time")
+    parser.add_argument("--instructions", action="store_true", help="measure user instructions with Linux perf stat")
+    parser.add_argument("--history", action="store_true", help="edit distinct theorems through compaction and undo")
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--size", type=int, help="run one size instead of the standard sweep (minimum 2)")
     parser.add_argument("--binary", type=Path, help="use an existing CLI and skip the release build")
@@ -173,45 +224,53 @@ def main():
         binary = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release/heather"
 
     if not args.json:
-        print("graph      size  stage   items checked replayed modules queries decoded  mod KiB  scc KiB   median ms    range ms"
+        print("graph      size  stage         items checked replayed modules queries decoded  mod KiB  scc KiB total scc   median ms    range ms"
+              + ("   M instr" if args.instructions else "")
               + ("   " + "".join(f"{p:>10}" for p in PHASES) if args.phases else ""))
     failures = []
     for graph in ("direct", "cycle"):
         for size in (args.size,) if args.size else SIZES:
-            samples = [dict(sample(binary, graph == "cycle", size)) for _ in range(args.samples)]
+            samples = [dict(sample(binary, graph == "cycle", size, instructions=args.instructions,
+                                   history=args.history)) for _ in range(args.samples)]
+            expected_stages = expected_work(graph, size)
             for stage, (counts, _, _) in samples[0].items():
                 if any(s[stage][0] != counts for s in samples):
                     raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
                 if args.check:
-                    expected = expected_work(graph, size)[stage]
+                    expected = expected_stages["edit" if stage.startswith("history-") else stage]
                     actual = tuple(counts[k] for k in WORK)
-                    if stage in ("edit", "shift") and size >= 8:
+                    small_edit = stage in ("edit", "shift", "history-1", "history-2")
+                    if small_edit and size >= 8:
                         # One cumulative patch with current spans and up to
                         # two new payloads. Leave room for codec evolution.
                         if not 0 < counts["module_written"] <= 4096 + 8 * size:
                             failures.append(f"{graph}/{size}/{stage}: unexpected module publication "
                                             f"{counts['module_written']} bytes")
-                    if stage in ("edit", "shift") and size >= 16:
+                    if small_edit and size >= 16:
                         if not 0 < counts["bundle_written"] <= 6144:
                             failures.append(f"{graph}/{size}/{stage}: unexpected exact publication "
                                             f"{counts['bundle_written']} bytes")
-                    if stage in ("exact", "undo", "base", "redo") and (
-                        counts["module_written"] or counts["bundle_written"]
-                    ):
+                    if counts["modules"] and (counts["module_written"] or counts["bundle_written"]):
                         failures.append(f"{graph}/{size}/{stage}: exact hit rewrote the cache")
                     if actual != expected:
                         failures.append(f"{graph}/{size}/{stage}: expected {expected}, got {actual}")
                 times = [s[stage][1] for s in samples]
                 median = statistics.median(times)
                 phases = {p: statistics.median(s[stage][2][p] for s in samples) for p in PHASES}
+                extra = {}
+                if args.instructions:
+                    values = [s[stage][2]["instructions"] for s in samples]
+                    extra = dict(instructions=statistics.median(values), samples_instructions=values)
                 if args.json:
                     print(json.dumps(dict(graph=graph, size=size, stage=stage, **counts,
-                                          median_ms=median, samples_ms=times, phases_ms=phases)))
+                                          median_ms=median, samples_ms=times, phases_ms=phases, **extra)))
                 else:
-                    print(f"{graph:<8} {size:6}  {stage:<6} {counts['items']:6} {counts['checked']:7}"
+                    print(f"{graph:<8} {size:6}  {stage:<12} {counts['items']:6} {counts['checked']:7}"
                           f" {counts['replayed']:8} {counts['modules']:7} {counts['queries']:7}"
                           f" {counts['decoded']:7} {counts['module_written']/1024:8.1f}"
-                          f" {counts['bundle_written']/1024:8.1f} {median:11.2f}   {min(times):.2f}–{max(times):.2f}"
+                          f" {counts['bundle_written']/1024:8.1f} {counts['bundle_bytes']/1024:9.1f}"
+                          f" {median:11.2f}   {min(times):.2f}–{max(times):.2f}"
+                          + (f" {extra['instructions']/1e6:9.2f}" if args.instructions else "")
                           + ("   " + "".join(f"{v:10.3f}" for v in phases.values()) if args.phases else ""))
     if failures:
         raise SystemExit(f"Work changed ({', '.join(WORK)})\n" + "\n".join(failures))
