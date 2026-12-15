@@ -35,7 +35,7 @@ fn level_rows(fs: List<Function>, frames, rooms: Nat → Nat) → Bool {
         Nil => True,
         Cons(f, earlier) => {
             let k = earlier.len();
-            level_region(f.body) && (level_body(f.body).level_cost(frames(k), rooms, k, f.levels).leb(rooms(k)) &&
+            level_supported(f) && (level_payload(f).level_cost(frames(k), rooms, k, f.levels).leb(rooms(k)) &&
                 level_rows(earlier, frames, rooms))
         },
     }
@@ -87,8 +87,8 @@ theorem LevelContext::calls<M>(self c: LevelContext<M>, rooms: Nat → Nat, may:
     }
 }
 
-theorem LevelContext::one<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_region(f.body) = True,
-    below: Nat → Nat, may: Callees(), accepted: c.Accepts(below, may), own: Nat, fit: c.frames(k) + level_body(f.body).callee_room(below) <= own,
+theorem LevelContext::one<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_supported(f) = True,
+    below: Nat → Nat, may: Callees(), accepted: c.Accepts(below, may), own: Nat, fit: c.frames(k) + level_payload(f).callee_room(below) <= own,
     ws: List<u64>, result: u64, rest: List<u64>, computed: f.ComputesBoth(may, ws, result, rest)):
     c.AnswerAt(k, own, ws, result, rest) {
     let blocks = Blocks(λ _ => False);
@@ -123,10 +123,10 @@ theorem self_room_other(rooms: Nat → Nat, k, n, j: Nat, ne: ¬(j = k)): self_r
     }
 }
 
-theorem LevelContext::tied<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_region(f.body) = True,
+theorem LevelContext::tied<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_supported(f) = True,
     rooms: Nat → Nat, may: Callees(), accepted: c.Accepts(rooms, may), depth: Nat):
-    c.Accepts(self_rooms(rooms, k, level_body(f.body).at_level(c.frames(k), rooms, k, depth)), f.tied_callees(may, k, depth, [])) {
-    let b = level_body(f.body);
+    c.Accepts(self_rooms(rooms, k, level_payload(f).at_level(c.frames(k), rooms, k, depth)), f.tied_callees(may, k, depth, [])) {
+    let b = level_payload(f);
     let frame = c.frames(k);
     let cost = λ (n: Nat) => b.at_level(frame, rooms, k, n);
     let table = λ (n: Nat) => self_rooms(rooms, k, cost(n));
@@ -140,15 +140,15 @@ theorem LevelContext::tied<M>(self c: LevelContext<M>, k: Nat, f: Function, foun
     }
 }
 
-theorem LevelContext::last<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_region(f.body) = True,
+theorem LevelContext::last<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_supported(f) = True,
     rooms: Nat → Nat, may: Callees(), accepted: c.Accepts(rooms, may), levels: Nat):
-    level_body(f.body).level_cost(c.frames(k), rooms, k, levels) <= rooms(k) →
+    level_payload(f).level_cost(c.frames(k), rooms, k, levels) <= rooms(k) →
     (ws: List<u64>) → (result: u64) → (rest: List<u64>) → f.ComputesBoth(f.callees_at(may, k, levels, []), ws, result, rest) →
         c.AnswerAt(k, rooms(k), ws, result, rest) {
     match levels {
         Zero => λ fit => c.one(k, f, found, checked, rooms, may, accepted, rooms(k), fit),
         Succ(d) => λ fit => {
-            let b = level_body(f.body);
+            let b = level_payload(f);
             let frame = c.frames(k);
             let below = self_rooms(rooms, k, b.at_level(frame, rooms, k, d));
             c.one(k, f, found, checked, below, f.tied_callees(may, k, d, []), c.tied(k, f, found, checked, rooms, may, accepted, d), rooms(k),
@@ -171,8 +171,8 @@ theorem LevelContext::accepts<M>(self c: LevelContext<M>, rooms: Nat → Nat, fs
         Nil => λ _ _ _ _ _ _ never => false_elim(never),
         Cons(f, earlier) => λ ok prefix => {
             let k = earlier.len();
-            let fit = level_body(f.body).level_cost(c.frames(k), rooms, k, f.levels).leb(rooms(k));
-            let pair = Bool::and_true_parts(level_region(f.body), fit && level_rows(earlier, c.frames, rooms), ok);
+            let fit = level_payload(f).level_cost(c.frames(k), rooms, k, f.levels).leb(rooms(k));
+            let pair = Bool::and_true_parts(level_supported(f), fit && level_rows(earlier, c.frames, rooms), ok);
             let rest = Bool::and_true_parts(fit, level_rows(earlier, c.frames, rooms), pair.right);
             let rs = level_routines(earlier);
             let r = level_routine(f);
@@ -180,7 +180,7 @@ theorem LevelContext::accepts<M>(self c: LevelContext<M>, rooms: Nat → Nat, fs
             let earlier_ok = c.accepts(rooms, earlier, rest.right, λ i lt =>
                 trans(prefix(i, Nat::lt_trans(i, k, k + 1, lt, Nat::lt_succ_self(k))), rs.nth_append_below([r], i, rewrite(len, lt))));
             let at = trans(prefix(k, Nat::lt_succ_self(k)), rs.nth_append_at([r], k, len));
-            let paid = Nat::le_of_leb(level_body(f.body).level_cost(c.frames(k), rooms, k, f.levels), rooms(k), rest.left);
+            let paid = Nat::le_of_leb(level_payload(f).level_cost(c.frames(k), rooms, k, f.levels), rooms(k), rest.left);
             c.tie(k, rooms, rooms, program_callees(earlier), earlier_ok, λ _ _ => refl,
                 λ ws result more => f.ComputesBoth(f.callees_at(program_callees(earlier), k, f.levels, []), ws, result, more),
                 c.last(k, f, at, pair.left, rooms, program_callees(earlier), earlier_ok, f.levels, paid))

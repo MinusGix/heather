@@ -10,6 +10,9 @@ import bytes_level_from_function_ir_export::{word_args};
 import bytes_level_from_function_ir_entry::{lower_word_args};
 import bytes_memory;
 import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import bytes_level_levels_loop;
 import linux_world;
 import x86_64_call_contract;
 import x86_64_memory_contract;
@@ -18,6 +21,7 @@ import bool;
 import list;
 import nat;
 import logic;
+import option;
 
 fn level_region(b: StructuredRegion) → Bool {
     match b {
@@ -26,11 +30,19 @@ fn level_region(b: StructuredRegion) → Bool {
         Compose(a, k) => level_region(a) && level_region(k),
         Conditional(_, _, _, _, yes, no) => level_region(yes) && level_region(no),
         function_ir::Call(_, _, _, _) => True,
+        Until(_, _, inner, _, _, _) => level_region(inner),
         _ => False,
     }
 }
 
 fn level_leaf(b: Region) → Body { Leaf(b.nodes.map(Compute)) }
+
+// Recursive entries already carry a source derivation with an exact
+// number of passes. The same witnesses end a plain loop at the first
+// true exit bit, without a second counter or a special wrap case.
+fn level_end(exit: Nat, next: List<Nat>) → Body {
+    Branch(exit, Leave(words_typed(next)), Again(words_typed(next)))
+}
 
 fn level_body(b: StructuredRegion) → Body {
     match b {
@@ -39,12 +51,39 @@ fn level_body(b: StructuredRegion) → Body {
         Compose(a, k) => Seq(level_body(a), level_body(k)),
         Conditional(_, test, _, _, yes, no) => Branch(test, level_body(yes), level_body(no)),
         function_ir::Call(f, args, x, xs) => bytes_level::Call(f, words_typed(args), words_typed(Cons(x, xs))),
+        Until(inputs, params, inner, exit, next, outputs) =>
+            bytes_level::Loop(words_typed(inputs), words_typed(params), Seq(level_body(inner), level_end(exit, next)), words_typed(outputs)),
         _ => Leaf([]),
     }
 }
 
+// A fueled runtime worker is a bounded loop followed by a continuation
+// inspecting its exhausted bit. Both run in a single fresh extension.
+// An ordinary routine, including any measured loops, needs no extension.
+record LevelShape { supported: Bool, body: Body }
+
+fn level_basic(b: StructuredRegion) → LevelShape { LevelShape(level_region(b), level_body(b)) }
+
+fn level_shape(b: StructuredRegion, t: Nat) → LevelShape {
+    match b {
+        Compose(function_ir::Loop(inputs, bound, params, count, inner, exit, next, outputs, exhausted), after) => {
+            let pass = LevelPass(params, count, level_body(inner), exit, next, t);
+            let loop = LevelLoop(inputs, bound, pass, outputs, exhausted);
+            LevelShape((level_region(inner) && level_region(after)) && b.under(t), Seq(loop.full(), level_body(after)))
+        },
+        _ => level_basic(b),
+    }
+}
+
+fn level_supported(f: Function) → Bool {
+    level_shape(f.body, f.top()).supported &&
+        (ids_under(f.parameters, f.top()) && ids_under(Cons(f.result, f.also), f.top()))
+}
+
+fn level_payload(f: Function) → Body { level_shape(f.body, f.top()).body }
+
 fn level_routine(f: Function) → Routine {
-    Routine(words_typed(f.parameters), level_body(f.body), words_typed(Cons(f.result, f.also)))
+    Routine(words_typed(f.parameters), level_payload(f), words_typed(Cons(f.result, f.also)))
 }
 
 fn level_routines(fs: List<Function>) → List<Routine> {
@@ -82,21 +121,64 @@ theorem level_nodes(spans: Spans, blocks: Blocks, v: Valuation(), h: Heap, ns: L
     }
 }
 
-theorem level_holds(spans: Spans, blocks: Blocks, v: Valuation(), may: Callees(), spare: Nat, now: Now, b: StructuredRegion):
+theorem level_passes(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, now: Now,
+    b: StructuredRegion, params: List<Nat>, exit: Nat, next: List<Nat>,
+    step: (v: Valuation()) → StructuredRegionHoldsIn(may, v, b) →
+        level_body(b).Holds(spans, blocks, v, level_answers(may), spare, now, now), passes: Nat):
+    (state, final: List<u64>) → UntilRuns(λ v => StructuredRegionHoldsIn(may, v, b), params, exit, next, passes, state, final) →
+    PassesHold(λ v start end => Seq(level_body(b), level_end(exit, next)).Holds(spans, blocks, v, level_answers(may), spare, start, end),
+        words_typed(params), λ v => level_end(exit, next).turn(v), passes, state, now, final, now)
+{
+    let run = λ (v: Valuation()) => StructuredRegionHoldsIn(may, v, b);
+    let body = Seq(level_body(b), level_end(exit, next));
+    let facts = λ (v: Valuation()) (start: Now) (end: Now) => body.Holds(spans, blocks, v, level_answers(may), spare, start, end);
+    let turn = λ (v: Valuation()) => level_end(exit, next).turn(v);
+    let same = now.io.past.len().le_refl();
+    match passes {
+        Zero => λ _ _ never => false_elim(never),
+        Succ(rest) => λ state final ran => {
+            let v = ran.witness;
+            let ids = λ (xs: List<Nat>) => cong_fn<List<Nat>, List<u64>>(λ ns => words_of(v, ns), level_ids(xs));
+            let end: level_end(exit, next).Holds(spans, blocks, v, level_answers(may), spare, now, now) =
+                match v(1, exit).head_bit() as λ bit => match bit { True => now = now, False => now = now } {
+                    True => refl, False => refl,
+                };
+            let holds: facts(v, now, now) = Exists(now, ⟨⟨step(v, ran.proof.right.left), end⟩, ⟨same, same⟩⟩);
+            Exists(v, ⟨trans(ids(params), ran.proof.left), Exists(now, ⟨holds,
+                (match v(1, exit).head_bit() as λ bit =>
+                    (match bit {
+                        False => UntilRuns(run, params, exit, next, rest, words_of(v, next), final),
+                        True => final = words_of(v, next),
+                    }) →
+                    Exists<Turn>(λ t => ((match bit { True => Some(Turn(False, words_typed(next))), False => Some(Turn(True, words_typed(next))) }) = Some(t)) ∧
+                        match t.again as λ _ => Type {
+                            True => PassesHold(facts, words_typed(params), turn, rest, words_of(v, typed_ids(t.ids)), now, final, now),
+                            False => (final = words_of(v, typed_ids(t.ids))) ∧ (now = now),
+                        }) {
+                    False => λ later => Exists(Turn(True, words_typed(next)), ⟨refl, j(sym(ids(next)), λ ws _ => PassesHold(facts, words_typed(params), turn, rest, ws, now, final, now),
+                        level_passes(spans, blocks, may, spare, now, b, params, exit, next, step, rest, words_of(v, next), final, later))⟩),
+                    True => λ done => Exists(Turn(False, words_typed(next)), ⟨refl, ⟨trans(done, sym(ids(next))), refl⟩⟩),
+                })(ran.proof.right.right)⟩)⟩)
+        },
+    }
+}
+
+theorem level_holds(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, now: Now, b: StructuredRegion):
+    (v: Valuation()) →
     level_region(b) = True → StructuredRegionHoldsIn(may, v, b) →
     level_body(b).Holds(spans, blocks, v, level_answers(may), spare, now, now) {
     let same = now.io.past.len().le_refl();
     match b {
-        Dataflow(a) => λ _ ok => ⟨level_nodes(spans, blocks, v, now.heap, a.nodes, ok), refl⟩,
-        Sequence(a, k) => λ checked ok => Exists(now,
+        Dataflow(a) => λ v _ ok => ⟨level_nodes(spans, blocks, v, now.heap, a.nodes, ok), refl⟩,
+        Sequence(a, k) => λ v checked ok => Exists(now,
             ⟨⟨⟨level_nodes(spans, blocks, v, now.heap, a.nodes, ok.left), refl⟩,
-                level_holds(spans, blocks, v, may, spare, now, k, checked, ok.right)⟩, ⟨same, same⟩⟩),
-        Compose(a, k) => λ checked ok => {
+                level_holds(spans, blocks, may, spare, now, k, v, checked, ok.right)⟩, ⟨same, same⟩⟩),
+        Compose(a, k) => λ v checked ok => {
             let both = Bool::and_true_parts(level_region(a), level_region(k), checked);
-            Exists(now, ⟨⟨level_holds(spans, blocks, v, may, spare, now, a, both.left, ok.left),
-                level_holds(spans, blocks, v, may, spare, now, k, both.right, ok.right)⟩, ⟨same, same⟩⟩)
+            Exists(now, ⟨⟨level_holds(spans, blocks, may, spare, now, a, v, both.left, ok.left),
+                level_holds(spans, blocks, may, spare, now, k, v, both.right, ok.right)⟩, ⟨same, same⟩⟩)
         },
-        Conditional(_, test, _, _, yes, no) => λ checked => {
+        Conditional(_, test, _, _, yes, no) => λ v checked => {
             let both = Bool::and_true_parts(level_region(yes), level_region(no), checked);
             match v(1, test).head_bit() as λ bit =>
                     (match bit { True => StructuredRegionHoldsIn(may, v, yes), False => StructuredRegionHoldsIn(may, v, no) }) →
@@ -104,11 +186,11 @@ theorem level_holds(spans: Spans, blocks: Blocks, v: Valuation(), may: Callees()
                         True => level_body(yes).Holds(spans, blocks, v, level_answers(may), spare, now, now),
                         False => level_body(no).Holds(spans, blocks, v, level_answers(may), spare, now, now),
                     }) {
-                True => level_holds(spans, blocks, v, may, spare, now, yes, both.left),
-                False => level_holds(spans, blocks, v, may, spare, now, no, both.right),
+                True => level_holds(spans, blocks, may, spare, now, yes, v, both.left),
+                False => level_holds(spans, blocks, may, spare, now, no, v, both.right),
             }
         },
-        function_ir::Call(_, args, x, xs) => λ _ ok => {
+        function_ir::Call(_, args, x, xs) => λ v _ ok => {
             let ws = words_of(v, args);
             let result = v(64, x);
             let rest = words_of(v, xs);
@@ -116,21 +198,141 @@ theorem level_holds(spans: Spans, blocks: Blocks, v: Valuation(), may: Callees()
             Exists(word_args(ws), Exists(answer, ⟨Exists(ws, Exists(result, Exists(rest, ⟨ok, ⟨refl, refl⟩⟩))),
                 ⟨⟨level_arg_words(spans, v, args), ⟨⟨refl, level_arg_words(spans, v, xs)⟩, refl⟩⟩, refl⟩⟩))
         },
+        Until(inputs, params, inner, exit, next, outputs) => λ v checked ok => {
+            let step = λ (u: Valuation()) => level_holds(spans, blocks, may, spare, now, inner, u, checked);
+            Exists(ok.witness, rewrite(level_ids(inputs), level_ids(outputs), level_passes(spans, blocks, may, spare, now, inner,
+                params, exit, next, step, ok.witness, words_of(v, inputs), words_of(v, outputs), ok.proof)))
+        },
+        _ => λ _ never => absurd(never),
+    }
+}
+
+// Fresh countdown names cannot change equations over the original
+// loop pass or over the continuation inspecting the exhaustion bit.
+theorem level_nodes_agree(v, u: Valuation(), t: Nat, agree: Valuation::AgreeBelow(v, u, t), ns: List<Node>):
+    nodes_under(ns, t) = True → NodesHold(v, ns) → NodesHold(u, ns) {
+    match ns {
+        Nil => λ _ _ => trivial,
+        Cons(n, rest) => λ low h => {
+            let p = Bool::and_true_parts(ids_under(n.mentions(), t), nodes_under(rest, t), low);
+            ⟨n.holds_agree(v, u, Nil, λ id m => agree(id, ids_under_mem(t, n.mentions(), p.left, id, m)), h.left),
+                level_nodes_agree(v, u, t, agree, rest, p.right, h.right)⟩
+        },
+    }
+}
+
+theorem level_agree(may: Callees(), v, u: Valuation(), t: Nat, agree: Valuation::AgreeBelow(v, u, t), b: StructuredRegion):
+    level_region(b) = True → b.under(t) = True → StructuredRegionHoldsIn(may, v, b) → StructuredRegionHoldsIn(may, u, b) {
+    match b {
+        Dataflow(a) => λ _ => level_nodes_agree(v, u, t, agree, a.nodes),
+        Sequence(a, k) => λ ok low held => {
+            let p = Bool::and_true_parts(nodes_under(a.nodes, t), k.under(t), low);
+            ⟨level_nodes_agree(v, u, t, agree, a.nodes, p.left, held.left), level_agree(may, v, u, t, agree, k, ok, p.right, held.right)⟩
+        },
+        Compose(a, k) => λ ok low held => {
+            let valid = Bool::and_true_parts(level_region(a), level_region(k), ok);
+            let p = Bool::and_true_parts(a.under(t), k.under(t), low);
+            ⟨level_agree(may, v, u, t, agree, a, valid.left, p.left, held.left), level_agree(may, v, u, t, agree, k, valid.right, p.right, held.right)⟩
+        },
+        Conditional(_, test, _, _, yes, no) => λ ok low => {
+            let valid = Bool::and_true_parts(level_region(yes), level_region(no), ok);
+            let p = Bool::and_true_parts((test + 1).leb(t), yes.under(t) && no.under(t), low);
+            let arms = Bool::and_true_parts(yes.under(t), no.under(t), p.right);
+            let choose = λ (w: Valuation()) (bit: Bool) => match bit {
+                True => StructuredRegionHoldsIn(may, w, yes), False => StructuredRegionHoldsIn(may, w, no),
+            };
+            let same: (u(1, test) = v(1, test)) = agree(test, p.left, 1);
+            let result: (choose(v, v(1, test).head_bit()) → choose(u, u(1, test).head_bit())) = rewrite(same,
+                match v(1, test).head_bit() as λ bit => choose(v, bit) → choose(u, bit) {
+                    True => level_agree(may, v, u, t, agree, yes, valid.left, arms.left),
+                    False => level_agree(may, v, u, t, agree, no, valid.right, arms.right),
+                });
+            result
+        },
+        function_ir::Call(f, args, result, also) => λ _ low h => {
+            let p = Bool::and_true_parts(ids_under(Cons(result, args), t), ids_under(also, t), low);
+            let here = ids_under_mem(t, Cons(result, args), p.left);
+            let a = words_agree(args, v, u, λ id m => agree(id, here(id, Inr(m)), 64));
+            let r = agree(result, here(result, Inl(refl)), 64);
+            let rs = words_agree(also, v, u, λ id m => agree(id, ids_under_mem(t, also, p.right, id, m), 64));
+            let done: may(f, words_of(u, args), u(64, result), words_of(u, also)) = rewrite(a, r, rs, h);
+            done
+        },
+        Until(inputs, params, body, exit, next, outputs) => λ _ low h => {
+            let pass = ids_under(Cons(exit, params), t) && (ids_under(next, t) && body.under(t));
+            let p = Bool::and_true_parts(ids_under(inputs, t), ids_under(outputs, t) && pass, low);
+            let out = Bool::and_true_parts(ids_under(outputs, t), pass, p.right);
+            let a = words_agree(inputs, v, u, λ id m => agree(id, ids_under_mem(t, inputs, p.left, id, m), 64));
+            let z = words_agree(outputs, v, u, λ id m => agree(id, ids_under_mem(t, outputs, out.left, id, m), 64));
+            Exists(h.witness, rewrite(a, z, h.proof))
+        },
         _ => λ never => absurd(never),
     }
 }
 
+fn LevelWitness(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, now: Now, v: Valuation(), t: Nat, b: StructuredRegion, s: LevelShape) → Type {
+    s.supported = True → StructuredRegionHoldsIn(may, v, b) → Exists<Valuation()>(λ u =>
+        Valuation::AgreeBelow(v, u, t) ∧ s.body.Holds(spans, blocks, u, level_answers(may), spare, now, now))
+}
+
+theorem level_plain_witness(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, now: Now, v: Valuation(), t: Nat, b: StructuredRegion):
+    LevelWitness(spans, blocks, may, spare, now, v, t, b, level_basic(b)) {
+    λ ok h => Exists(v, ⟨Valuation::agree_below_refl(v, t), level_holds(spans, blocks, may, spare, now, b, v, ok, h)⟩)
+}
+
+theorem level_witness(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, now: Now, v: Valuation(), t: Nat, b: StructuredRegion):
+    LevelWitness(spans, blocks, may, spare, now, v, t, b, level_shape(b, t)) {
+    match b {
+        Compose(function_ir::Loop(inputs, bound, params, count, inner, exit, next, outputs, exhausted), after) => λ ok h => {
+            let pass = LevelPass(params, count, level_body(inner), exit, next, t);
+            let loop = LevelLoop(inputs, bound, pass, outputs, exhausted);
+            let slots = loop.slots(v);
+            let u = level_extra(v, t, slots);
+            let old = function_ir::Loop(inputs, bound, params, count, inner, exit, next, outputs, exhausted);
+            let shape = Bool::and_true_parts(level_region(inner) && level_region(after), old.under(t) && after.under(t), ok);
+            let valid = Bool::and_true_parts(level_region(inner), level_region(after), shape.left);
+            let low = Bool::and_true_parts(old.under(t), after.under(t), shape.right);
+            let header = ids_under(Cons(count, Cons(exit, params)), t);
+            let tail = ids_under(next, t) && inner.under(t);
+            let a = Bool::and_true_parts(ids_under(Cons(bound, Cons(exhausted, inputs)), t), ids_under(outputs, t) && (header && tail), low.left);
+            let z = Bool::and_true_parts(ids_under(outputs, t), header && tail, a.right);
+            let params_ok = Bool::and_true_parts(header, tail, z.right);
+            let body_ok = Bool::and_true_parts(ids_under(next, t), inner.under(t), params_ok.right);
+            let P = λ (w: Valuation()) => StructuredRegionHoldsIn(may, w, inner);
+            let step = λ (w: Valuation()) (p: P(w)) (slot: Valuation()) => {
+                let x = level_extra(w, t, slot);
+                level_holds(spans, blocks, may, spare, now, inner, x, valid.left,
+                    level_agree(may, w, x, t, level_keeps(w, t, slot), inner, valid.left, body_ok.right, p))
+            };
+            let held = loop.holds(spans, blocks, level_answers(may), spare, now, P, params_ok.left, body_ok.left, a.left, z.left, step, v, h.left);
+            let kept = level_keeps(v, t, slots);
+            let end = level_holds(spans, blocks, may, spare, now, after, u, valid.right,
+                level_agree(may, v, u, t, kept, after, valid.right, low.right, h.right));
+            let same = now.io.past.len().le_refl();
+            Exists(u, ⟨kept, Exists(now, ⟨⟨held, end⟩, ⟨same, same⟩⟩)⟩)
+        },
+        _ => level_plain_witness(spans, blocks, may, spare, now, v, t, b),
+    }
+}
 theorem level_facts(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, f: Function, ws: List<u64>, result: u64,
-    rest: List<u64>, heap: Heap, io: Io, checked: level_region(f.body) = True, computed: f.ComputesBoth(may, ws, result, rest)):
+    rest: List<u64>, heap: Heap, io: Io, checked: level_supported(f) = True, computed: f.ComputesBoth(may, ws, result, rest)):
     RoutineFacts(level_routine(f), blocks, level_answers(may), spans, spare, word_args(ws), heap, io,
         Answer(word_args(Cons(result, rest)), heap, io)) {
     let v = computed.witness;
     let now = Now(heap, io);
     let same = io.past.len().le_refl();
     let p = computed.proof;
-    let holds = level_holds(spans, blocks, v, may, spare, now, f.body, checked, p.right.left);
-    RoutineFacts(v, Exists(now, ⟨⟨holds, ⟨refl, refl⟩⟩, ⟨same, same⟩⟩),
-        trans(cong_fn<List<u64>, List<u64>>(λ words => lower_values(spans, word_args(words)), sym(p.left)), level_arg_words(spans, v, f.parameters)),
-        sym(p.right.right.left),
-        trans(cong_fn<List<u64>, List<u64>>(λ words => lower_values(spans, word_args(words)), sym(p.right.right.right)), level_arg_words(spans, v, f.also)))
+    let t = f.top();
+    let ok = Bool::and_true_parts(level_shape(f.body, t).supported, ids_under(f.parameters, t) && ids_under(Cons(f.result, f.also), t), checked);
+    let ids = Bool::and_true_parts(ids_under(f.parameters, t), ids_under(Cons(f.result, f.also), t), ok.right);
+    let out = Bool::and_true_parts((f.result + 1).leb(t), ids_under(f.also, t), ids.right);
+    let made = level_witness(spans, blocks, may, spare, now, v, t, f.body, ok.left, p.right.left);
+    let u = made.witness;
+    let agree = made.proof.left;
+    let args = words_agree(f.parameters, v, u, λ id m => agree(id, ids_under_mem(t, f.parameters, ids.left, id, m), 64));
+    let more = words_agree(f.also, v, u, λ id m => agree(id, ids_under_mem(t, f.also, out.right, id, m), 64));
+    RoutineFacts(u, Exists(now, ⟨⟨made.proof.right, ⟨refl, refl⟩⟩, ⟨same, same⟩⟩),
+        trans(cong_fn<List<u64>, List<u64>>(λ words => lower_values(spans, word_args(words)), sym(trans(args, p.left))), level_arg_words(spans, u, f.parameters)),
+        sym(trans(agree(f.result, out.left, 64), p.right.right.left)),
+        trans(cong_fn<List<u64>, List<u64>>(λ words => lower_values(spans, word_args(words)), sym(trans(more, p.right.right.right))), level_arg_words(spans, u, f.also)))
 }

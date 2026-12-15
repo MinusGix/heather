@@ -14,7 +14,7 @@ import list;
 fn level_candidate(fs: List<Function>) → Bool {
     match fs {
         Nil => True,
-        Cons(f, earlier) => level_region(f.body) && level_candidate(earlier),
+        Cons(f, earlier) => level_supported(f) && level_candidate(earlier),
     }
 }
 
@@ -37,7 +37,7 @@ fn level_rooms(fs: List<Function>, frames: List<Nat>) → List<Nat> {
         Cons(f, earlier) => {
             let k = earlier.len();
             let rooms = level_rooms(earlier, frames);
-            rooms ++ [level_body(f.body).level_cost(rooms_at(frames, k), room_table(rooms), k, f.levels)]
+            rooms ++ [level_payload(f).level_cost(rooms_at(frames, k), room_table(rooms), k, f.levels)]
         },
     }
 }

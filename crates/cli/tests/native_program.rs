@@ -689,9 +689,10 @@ fn a_recursion_is_compiled_within_a_stack_budget() {
     // The recursion's certificate is stated where its measure is at most
     // its levels past the first (`rsum::defined_within`); its caller's
     // where its calls stay within them (`rsum_pair::within`).
-    let claims: [(&str, &[&str]); 2] = [
+    let claims: [(&str, &[&str]); 3] = [
         ("rsum", &["program_deepened(recursion::", "::agrees_within(", "::defined_within(", "within: recursion::rsum::measure(a0) <= 63", "_returns"]),
-        ("rsum_pair", &["program_deepened(recursion::", "::agrees_within(", "::defined_within(", "within: recursion::rsum_pair::within(61, a0, a1).IsTrue()", "_returns"])];
+        ("rsum_pair", &["program_deepened(recursion::", "::agrees_within(", "::defined_within(", "within: recursion::rsum_pair::within(61, a0, a1).IsTrue()", "_returns"]),
+        ("rsum_loops", &["program_deepened(recursion::", "::agrees_where(", "defined: program_defined(", "_returns"])];
     for (function, claims) in claims {
         let result = compile(function, "2048", &dir.join(format!("{function}.s")));
         assert!(result.status.success(), "{function}: {}", String::from_utf8_lossy(&result.stderr));
@@ -712,6 +713,19 @@ fn a_recursion_is_compiled_within_a_stack_budget() {
 #include <stdio.h>
 extern uint64_t rsum(uint64_t);
 extern uint64_t rsum_pair(uint64_t, uint64_t);
+extern uint64_t rsum_loops(uint64_t, uint64_t);
+static int loop_ok(uint64_t n, uint64_t passes) {
+    const uint64_t fuel = passes;
+    uint64_t m = n;
+    uint64_t expected = n * (n + 1);
+    while (passes && m) {
+        expected += m--;
+        --passes;
+    }
+    // A pass entering with m == 0 leaves immediately. Otherwise
+    // exhaustion contributes one even when m reached zero just now.
+    return rsum_loops(n, fuel) == expected + !passes;
+}
 int main(void) {
     for (uint64_t n = 0; n < 20; ++n) {
         if (rsum(n) != n * (n + 1) / 2) return 1;
@@ -719,13 +733,17 @@ int main(void) {
     }
     if (rsum(63) != 2016) return 3;
     if (rsum_pair(61, 61) != 3782) return 4;
-    puts("20 depths and both budget endpoints passed");
+    for (uint64_t n = 0; n < 20; ++n) {
+        for (uint64_t k = 0; k < 22; ++k) if (!loop_ok(n, k)) return 5;
+        if (!loop_ok(n, UINT64_MAX)) return 6;
+    }
+    puts("20 depths, both budget endpoints and 460 loop inputs passed");
     return 0;
 }
 "#).unwrap();
     let binary = dir.join("recursion");
     let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-        .arg(&driver).arg(dir.join("rsum.s")).arg(dir.join("rsum_pair.s")).arg("-o").arg(&binary).output().unwrap();
+        .arg(&driver).arg(dir.join("rsum.s")).arg(dir.join("rsum_pair.s")).arg(dir.join("rsum_loops.s")).arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let run = Command::new(&binary).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));

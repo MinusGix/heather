@@ -253,6 +253,7 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_scope_staged", "lib/native/bytes_level/bytes_level_scope_staged.hthr"),
     ("bytes_level_guarded_complete", "lib/native/bytes_level/bytes_level_guarded_complete.hthr"),
     ("bytes_level_indirect", "lib/native/bytes_level/bytes_level_indirect.hthr"),
+    ("bytes_level_levels_loop", "lib/native/bytes_level/bytes_level_levels_loop.hthr"),
     ("bytes_level_levels", "lib/native/bytes_level/bytes_level_levels.hthr"),
     ("bytes_level_levels_cost", "lib/native/bytes_level/bytes_level_levels_cost.hthr"),
     ("bytes_level_levels_plan", "lib/native/bytes_level/bytes_level_levels_plan.hthr"),

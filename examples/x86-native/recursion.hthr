@@ -31,3 +31,28 @@ runtime fn rsum_pair(a, b: u64) → u64 { rsum(a).add(rsum(b)) }
 
 // Given `more` levels past the first, both arguments are at most `more`.
 theorem rsum_pair_within(more: Nat, a, b: u64): rsum_pair::within(more, a, b) = (a.toNat().leb(more) && (b.toNat().leb(more) && True)) { refl }
+
+// A single exported caller can reach both a recursive call and loops.
+// Explicit fuel is observable here. An exhausted call adds one, while a
+// pass that sees zero leaves with the accumulator unchanged.
+runtime fn limited(fuel: Nat, n, acc: u64) → u64 {
+    match fuel {
+        Zero => acc.add(BitVec::ofNat(1)),
+        Succ(k) => match n.eq_bit(BitVec::ofNat(0)) {
+            True => acc,
+            False => limited(k, n.sub(BitVec::ofNat(1)), acc.add(n)),
+        },
+    }
+}
+
+runtime fn measured(n, acc: u64) → u64 decreases n.toNat() {
+    match h: n.eq_bit(BitVec::ofNat(0)) {
+        True => acc,
+        False => measured(n.sub(BitVec::ofNat(1)), acc.add(n)),
+    }
+    on ?dec1 := bitvec_nat::toNat_sub_one_lt(n, h);
+}
+
+runtime fn rsum_loops(n, passes: u64) → u64 {
+    rsum(n).add(measured(n, BitVec::ofNat(0))).add(limited(passes.toNat(), n, BitVec::ofNat(0)))
+}
