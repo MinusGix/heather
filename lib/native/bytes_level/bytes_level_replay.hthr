@@ -5729,11 +5729,16 @@ fn force_bool<B>(b: Bool, k: Bool → B) → B {
     match b { True => k(True), False => k(False) }
 }
 
-fn conjecture_header_with(k: Known, inputs, ps: List<Typed>, body: Body, origs: List<Pair<Nat, Nat>>, has_shr, has_nz: Bool) → List<HeaderFact> {
-    force_list<Pair<Nat, Nat>, List<HeaderFact>>(body.carried_filter(ps, origs), λ carried_raw =>
-    force_list<Pair<Nat, Nat>, List<HeaderFact>>(body.preserves_filter(carried_raw), λ carried_rel =>
-    force_list<Pair<Nat, Nat>, List<HeaderFact>>(dedup_origins(carried_rel, Nil), λ dedup_carried =>
-    force_list<Rel, List<HeaderFact>>(norm_rel_list(k.facts, k.rels), λ nrs => {
+// Candidate generation traverses the loop to find relations. Filtering
+// traverses it again at the proposed invariant. Keep the boundary visible
+// so each traversal can have its own checked certificate.
+record HeaderCandidates { base: List<HeaderFact>, step: List<HeaderFact> }
+
+fn header_candidates_with(k: Known, inputs, ps: List<Typed>, body: Body, origs: List<Pair<Nat, Nat>>, has_shr, has_nz: Bool) → HeaderCandidates {
+    force_list<Pair<Nat, Nat>, HeaderCandidates>(body.carried_filter(ps, origs), λ carried_raw =>
+    force_list<Pair<Nat, Nat>, HeaderCandidates>(body.preserves_filter(carried_raw), λ carried_rel =>
+    force_list<Pair<Nat, Nat>, HeaderCandidates>(dedup_origins(carried_rel, Nil), λ dedup_carried =>
+    force_list<Rel, HeaderCandidates>(norm_rel_list(k.facts, k.rels), λ nrs => {
         let carried = carried_raw.filter(λ (p: Pair<Nat, Nat>) => origin_interesting(k.facts, origs, has_shr, has_nz, p));
         let nz_carried = match has_nz {
             True => dedup_origins(carried.filter(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd)), Nil).take(2),
@@ -5750,9 +5755,9 @@ fn conjecture_header_with(k: Known, inputs, ps: List<Typed>, body: Body, origs: 
             },
         };
         let carried_hrels = (conjecture_carried_rels(nrs, dedup_carried, dedup_carried) ++ conjecture_eq_rels(nrs, Nil, carried_rel)).take(6);
-        force_list<HeaderFact, List<HeaderFact>>((p1.fst ++ (nz_and_below ++ carried_hrels)).take(8), λ base_carried => {
+        force_list<HeaderFact, HeaderCandidates>((p1.fst ++ (nz_and_below ++ carried_hrels)).take(8), λ base_carried => {
             let varying = origs.filter(λ (p: Pair<Nat, Nat>) => !carried_rel.any_bit(λ (q: Pair<Nat, Nat>) => q.fst.same(p.fst)));
-            let step_found: List<HeaderFact> = match body.tail_branches(16).is_some() {
+            let step: List<HeaderFact> = match body.tail_branches(16).is_some() {
                 False => Nil,
                 True => {
                     let rel_cands: List<HeaderFact> = match nrs {
@@ -5773,43 +5778,81 @@ fn conjecture_header_with(k: Known, inputs, ps: List<Typed>, body: Body, origs: 
                                 .take(6)
                         },
                     };
-                    let raw_cands: List<HeaderFact> = (eq_step_cands ++ rel_cands).take(8);
-                    force_list<HeaderFact, List<HeaderFact>>(raw_cands, λ step_cands => match step_cands {
-                        Nil => Nil,
-                        Cons(_, _) => force_list<Rel, List<HeaderFact>>(header_rels(base_carried), λ pin_rels => {
-                            let run_filter = λ (cands: List<HeaderFact>) => match header_rels(cands) {
-                                Nil => body.filter_at_ends(header_known(base_carried ++ cands), ps, cands),
-                                Cons(_, _) => body.filter_at_ends_induct(pin_rels, header_known(base_carried ++ cands), ps, cands),
-                            };
-                            force_list<HeaderFact, List<HeaderFact>>(run_filter(step_cands), λ r1 =>
-                                match r1.len().same(step_cands.len()) {
-                                    True => r1,
-                                    False => {
-                                        let weak = weaken_dropped_strict(step_cands, r1);
-                                        force_list<HeaderFact, List<HeaderFact>>((r1 ++ weak).take(8), λ pool => match pool {
-                                            Nil => Nil,
-                                            Cons(_, _) => force_list<HeaderFact, List<HeaderFact>>(run_filter(pool), λ r2 =>
-                                                match r2.len().same(pool.len()) {
-                                                    True => r2,
-                                                    False => run_filter(r2),
-                                                }),
-                                        })
-                                    },
-                                })
-                        }),
-                    })
+                    (eq_step_cands ++ rel_cands).take(8)
                 },
             };
-            (base_carried ++ step_found).take(10)
+            HeaderCandidates(base_carried, step)
         })
     }))))
 }
 
+fn header_candidates(k: Known, inputs, ps: List<Typed>, body: Body) → HeaderCandidates {
+    force_list<Pair<Nat, Nat>, HeaderCandidates>(param_origins(k, ps, inputs, ps), λ origs =>
+    force_bool<HeaderCandidates>(facts_has_shr(k.facts) && body.has_shl(), λ has_shr =>
+    force_bool<HeaderCandidates>(facts_has_zero_bit(k.facts) && (body.has_bitand() && origs.any_bit(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd))), λ has_nz =>
+        header_candidates_with(k, inputs, ps, body, origs, has_shr, has_nz))))
+}
+
+// Each round traverses the body at most once. If a strict relation
+// fails the first round, try its weaker form together with the survivors.
+// A final round checks survivors without the discarded assumptions.
+fn header_filter(ps: List<Typed>, body: Body, base, pool: List<HeaderFact>) → List<HeaderFact> {
+    match pool {
+        Nil => Nil,
+        Cons(_, _) => match header_rels(pool) {
+            Nil => body.filter_at_ends(header_known(base ++ pool), ps, pool),
+            Cons(_, _) => body.filter_at_ends_induct(header_rels(base), header_known(base ++ pool), ps, pool),
+        },
+    }
+}
+
+fn HeaderCandidates::retry(self cs: HeaderCandidates, first: List<HeaderFact>) → List<HeaderFact> {
+    (first ++ weaken_dropped_strict(cs.step, first)).take(8)
+}
+
+fn header_second(ps: List<Typed>, body: Body, cs: HeaderCandidates, first: List<HeaderFact>) → List<HeaderFact> {
+    match first.len().same(cs.step.len()) {
+        True => first,
+        False => header_filter(ps, body, cs.base, cs.retry(first)),
+    }
+}
+
+fn header_finish(ps: List<Typed>, body: Body, cs: HeaderCandidates, first, second: List<HeaderFact>) → List<HeaderFact> {
+    let kept = match first.len().same(cs.step.len()) || second.len().same(cs.retry(first).len()) {
+        True => second,
+        False => header_filter(ps, body, cs.base, second),
+    };
+    (cs.base ++ kept).take(10)
+}
+
+fn filter_header(ps: List<Typed>, body: Body, cs: HeaderCandidates) → List<HeaderFact> {
+    force_list<HeaderFact, List<HeaderFact>>(header_filter(ps, body, cs.base, cs.step), λ first =>
+        force_list<HeaderFact, List<HeaderFact>>(header_second(ps, body, cs, first), λ second =>
+            header_finish(ps, body, cs, first, second)))
+}
+
 fn conjecture_header(k: Known, inputs, ps: List<Typed>, body: Body) → List<HeaderFact> {
-    force_list<Pair<Nat, Nat>, List<HeaderFact>>(param_origins(k, ps, inputs, ps), λ origs =>
-    force_bool<List<HeaderFact>>(facts_has_shr(k.facts) && body.has_shl(), λ has_shr =>
-    force_bool<List<HeaderFact>>(facts_has_zero_bit(k.facts) && (body.has_bitand() && origs.any_bit(λ (p: Pair<Nat, Nat>) => has_nonzero_fact(k.facts, p.snd))), λ has_nz =>
-        conjecture_header_with(k, inputs, ps, body, origs, has_shr, has_nz))))
+    filter_header(ps, body, header_candidates(k, inputs, ps, body))
+}
+
+// A certificate supplies the candidates and two intermediate lists.
+// Neither the discovered facts nor the result of a round is trusted.
+theorem conjecture_header_of_rounds(k: Known, inputs, ps: List<Typed>, body: Body, cs: HeaderCandidates,
+    first, second, fs: List<HeaderFact>, found: header_candidates(k, inputs, ps, body) = cs,
+    round1: header_filter(ps, body, cs.base, cs.step) = first,
+    round2: header_second(ps, body, cs, first) = second,
+    done: header_finish(ps, body, cs, first, second) = fs):
+    conjecture_header(k, inputs, ps, body) = fs {
+    let finish = λ (ys: List<HeaderFact>) => header_finish(ps, body, cs, first, ys);
+    let next = λ (xs: List<HeaderFact>) => force_list<HeaderFact, List<HeaderFact>>(header_second(ps, body, cs, xs),
+        λ ys => header_finish(ps, body, cs, xs, ys));
+    have last: (next(first) = fs) =
+        trans(force_list_eq<HeaderFact, List<HeaderFact>>(header_second(ps, body, cs, first), finish),
+            trans(cong_fn(finish, round2), done));
+    have checked: (filter_header(ps, body, cs) = fs) =
+        trans(force_list_eq<HeaderFact, List<HeaderFact>>(header_filter(ps, body, cs.base, cs.step), next),
+            trans(cong_fn(next, round1), last));
+    trans(cong_fn(λ (c: HeaderCandidates) => filter_header(ps, body, c), found), checked)
 }
 
 fn with_forced_facts(fs: List<HeaderFact>, k: List<HeaderFact> → Known) → Known {

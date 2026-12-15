@@ -647,6 +647,17 @@ theorem carried_constant(): before_call().header([word_id(0)], [word_id(6)], Aga
 theorem changed_constant(): before_call().header([word_id(0)], [word_id(6)], Seq(Leaf([Compute(Const(64, 6, 7))]), Again([word_id(6)]))) =
     Known::none() { refl }
 
+// A shift leaves one fewer justified constant after each round. Keeping
+// the second round's answer would assume word 0 is still nine even when
+// the unknown fourth word has reached it.
+fn shift_ps() → List<Typed> { [word_id(0), word_id(1), word_id(2)] }
+fn shift_again() → Body { Again([word_id(1), word_id(2), word_id(3)]) }
+fn shift_pool() → HeaderCandidates { HeaderCandidates([], [HConst(0, 9), HConst(1, 9), HConst(2, 9)]) }
+
+theorem shift_first(): header_filter(shift_ps(), shift_again(), [], shift_pool().step) = [HConst(0, 9), HConst(1, 9)] { refl }
+theorem shift_second(): header_second(shift_ps(), shift_again(), shift_pool(), [HConst(0, 9), HConst(1, 9)]) = [HConst(0, 9)] { refl }
+theorem shift_finish(): filter_header(shift_ps(), shift_again(), shift_pool()) = [] { refl }
+
 // Two call sites ask for a specialized retest. Only one passes
 // the same word twice. Replaying its plan at the other must fail.
 fn compare_args() → Routine {

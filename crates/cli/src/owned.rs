@@ -1772,7 +1772,9 @@ fn oc_replay_leaf_chunked_res(table: List<function_ir_replay::Rule>, live: bytes
 }
 
 // Single-pass staged replay tree + final `Shaped` output: each leaf runs
-// `replay_body` once instead of O(depth) times.
+// `replay_body` once instead of O(depth) times. A loop (tag 3) records the
+// candidate lists, both intermediate rounds and the final header facts,
+// then the checked knowledge and subtree. See staged::HeaderRounds.
 fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
     body: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → Option<OcReplayRes> {
     match body {
@@ -1808,12 +1810,17 @@ fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live:
         Loop(ins, ps, inner, outs) => match live.covers(bytes_level_agree::word_views(ins)) && live.covers(inner.turn_views()) {
             False => None,
             True => {
-                let hfs = bytes_level_replay::conjecture_header(known, ins, ps, inner);
+                let cs = bytes_level_replay::header_candidates(known, ins, ps, inner);
+                let first = bytes_level_replay::header_filter(ps, inner, cs.base, cs.step);
+                let second = bytes_level_replay::header_second(ps, inner, cs, first);
+                let hfs = bytes_level_replay::header_finish(ps, inner, cs, first, second);
                 let hk = bytes_level_replay::header_use(known, ins, ps, inner, hfs);
                 match oc_replay_tree_res(False, table, live, hk, inner, leaves) {
                     None => None,
                     Some(ri) => Some(OcReplayRes(
-                        Cons(3, oc_spell_header_facts(hfs, oc_spell_known(hk) ++ ri.tree)),
+                        Cons(3, oc_spell_header_facts(cs.base, oc_spell_header_facts(cs.step,
+                            oc_spell_header_facts(first, oc_spell_header_facts(second,
+                            oc_spell_header_facts(hfs, oc_spell_known(hk) ++ ri.tree)))))),
                         bytes_level_replay::Shaped(bytes_level::Loop(ins, ps, ri.out.body, outs), ri.out.leaves, known.returned(outs)))),
                 }
             },

@@ -103,6 +103,17 @@ pub(super) struct LeafChunksData {
     pub final_ys: Vec<String>,
 }
 
+/// Untrusted loop-header witnesses, in the order spelled by oc_replay_tree_res.
+/// Discovery and each pass over the loop get separate conversion budgets.
+pub(super) struct HeaderRounds {
+    base: String,
+    step: String,
+    first: String,
+    second: String,
+    facts: String,
+    known: String,
+}
+
 /// Recursive staging tree for `replay_routine` (`Seq`, non-pruned `Branch`,
 /// `Loop`, and long `Leaf`s split down to `<= 20`-leaf / `<= 16`-instr chunks
 /// and individual loops, lazy on discarded `Known`).
@@ -112,7 +123,7 @@ pub(super) enum ReplayTree {
     Seq { first: Box<ReplayTree>, mid_pos: u64, mid_known: String, rest: Box<ReplayTree> },
     Branch { cond: u64, yes: Box<ReplayTree>, no: Box<ReplayTree> },
     BranchShaped { cond: u64, yes_pos: u64, yes_known: String, yes: Box<ReplayTree>, no_pos: u64, no_known: String, no: Box<ReplayTree> },
-    Loop { hdr_facts: String, hdr_known: String, inner: Box<ReplayTree> },
+    Loop { header: Box<HeaderRounds>, inner: Box<ReplayTree> },
 }
 
 /// One routine's optimizer plan (`RoutinePlan`), kept structured so staged
@@ -412,10 +423,16 @@ fn read_replay_tree(r: &mut Reader<'_>, total: u64) -> Result<ReplayTree, String
             Ok(ReplayTree::Branch { cond, yes, no })
         }
         3 => {
-            let hdr_facts = header_facts_val(r)?;
-            let hdr_known = known_val(r)?;
+            let header = Box::new(HeaderRounds {
+                base: header_facts_val(r)?,
+                step: header_facts_val(r)?,
+                first: header_facts_val(r)?,
+                second: header_facts_val(r)?,
+                facts: header_facts_val(r)?,
+                known: known_val(r)?,
+            });
             let inner = Box::new(read_replay_tree(r, total)?);
-            Ok(ReplayTree::Loop { hdr_facts, hdr_known, inner })
+            Ok(ReplayTree::Loop { header, inner })
         }
         4 => {
             let cond = r.next()?;
@@ -854,9 +871,9 @@ fn emit_staged_replay_run(
             inputs: &str,
             parameters: &str,
             pi: &str,
-            hdr_facts: &str,
-            hdr_known: &str,
+            header: &HeaderRounds,
         ) -> (String, String) {
+            let HeaderRounds { base, step, first, second, facts: hdr_facts, known: hdr_known } = header;
             let hfn = format!("{}_rhf_{}_{i}", self.p, self.k);
             let hkn = format!("{}_rhk_{}_{i}", self.p, self.k);
             let hcthm = format!("{}_rhc_{}_{i}", self.p, self.k);
@@ -865,7 +882,18 @@ fn emit_staged_replay_run(
             self.text.push_str(&format!("fn {hfn}() → List<bytes_level_replay::HeaderFact> {{ {hdr_facts} }}\n"));
             self.text.push_str(&format!("fn {hkn}() → bytes_level_replay::Known {{ {hdr_known} }}\n"));
             self.text.push_str(&format!(
-                "theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {parameters}, {pi}()) = {hfn}() {{ refl }}\n"
+                "fn {hcthm}_cs() → bytes_level_replay::HeaderCandidates {{ bytes_level_replay::HeaderCandidates({base}, {step}) }}
+fn {hcthm}_first() → List<bytes_level_replay::HeaderFact> {{ {first} }}
+fn {hcthm}_second() → List<bytes_level_replay::HeaderFact> {{ {second} }}
+theorem {hcthm}_found(): bytes_level_replay::header_candidates({k_in}, {inputs}, {parameters}, {pi}()) = {hcthm}_cs() {{ refl }}
+theorem {hcthm}_one(): bytes_level_replay::header_filter({parameters}, {pi}(), {hcthm}_cs().base, {hcthm}_cs().step) = {hcthm}_first() {{ refl }}
+theorem {hcthm}_two(): bytes_level_replay::header_second({parameters}, {pi}(), {hcthm}_cs(), {hcthm}_first()) = {hcthm}_second() {{ refl }}
+theorem {hcthm}_done(): bytes_level_replay::header_finish({parameters}, {pi}(), {hcthm}_cs(), {hcthm}_first(), {hcthm}_second()) = {hfn}() {{ refl }}
+theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {parameters}, {pi}()) = {hfn}() {{
+    bytes_level_replay::conjecture_header_of_rounds({k_in}, {inputs}, {parameters}, {pi}(), {hcthm}_cs(), {hcthm}_first(), {hcthm}_second(), {hfn}(),
+        {hcthm}_found(), {hcthm}_one(), {hcthm}_two(), {hcthm}_done())
+}}
+"
             ));
             self.text.push_str(&format!(
                 "theorem {huthm}(): bytes_level_replay::header_use({k_in}, {inputs}, {parameters}, {pi}(), {hfn}()) = {hkn}() {{ refl }}\n"
@@ -944,14 +972,14 @@ fn emit_staged_replay_run(
                     ));
                     Ok(cur_thm)
                 }
-                ReplayTree::Loop { hdr_facts, hdr_known, inner } => {
+                ReplayTree::Loop { header, inner } => {
                     let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
                         return Err(bad("replay steps"));
                     };
                     let pi = only_child(self.p_defs, p_node)?;
                     let mi = only_child(self.m_defs, m_node)?;
                     let i = self.fresh();
-                    let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, hdr_facts, hdr_known);
+                    let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
                     let (inner_end, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
                     if inner_end != out_pos { return Err(bad("replay steps")); }
                     let cur_thm = format!("{}_rlps_{}_{i}", self.p, self.k);
@@ -1148,14 +1176,14 @@ fn emit_staged_replay_run(
                     ));
                     Ok((no_end, cur_thm))
                 }
-                ReplayTree::Loop { hdr_facts, hdr_known, inner } => {
+                ReplayTree::Loop { header, inner } => {
                     let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
                         return Err(bad("replay steps"));
                     };
                     let pi = only_child(self.p_defs, p_node)?;
                     let mi = only_child(self.m_defs, m_node)?;
                     let i = self.fresh();
-                    let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, hdr_facts, hdr_known);
+                    let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
                     let (end_pos, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
                     let cur_thm = format!("{}_rlp_{}_{i}", self.p, self.k);
                     let l_in = self.leaves_at(pos);
@@ -1914,6 +1942,11 @@ impl Gen<'_> {
                 let (tr, out, xo) = self.framed(name, &Bd::Leaf(is[*k..].to_vec()), rest, &xm, saves, slots, Some(&tail), None)?;
                 let proof = format!("emit_framed_instrs_append_of({saves}, {slots}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
                     x.prog, x.file, x.frame, x.placement, x.names);
+                // Only the outer list passes through the leaf dispatcher. Prove
+                // that choice separately from the conversion of the append.
+                let proof = if leaf.is_none() {
+                    format!("emit_by_plain_leaf_of({c}, {}, {list}(), refl, refl, refl, refl, Some({out}), {proof})", args(x))
+                } else { proof };
                 (self.theorem(format!("{lhs} = Some({out})"), proof), out, xo)
             }
             (Stage::Branch(sy, sn, s, f), Bd::Branch(cond, by, bn)) if ends.is_none() => {
@@ -2232,6 +2265,26 @@ impl Scoper<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loop_replay_keeps_the_five_header_lists_in_probe_order() {
+        let mut words = vec![0, 1, 3]; // payload length, one leaf, Loop
+        for i in 0..5 {
+            words.extend([1, 1, i, 9]); // [HConst(i, 9)]
+        }
+        words.extend([0, 0, 0, 0, 0, 0]); // Known::none(), Leaf with nothing left
+        words[0] = (words.len() - 1) as u64;
+        let steps = replay_steps(&words, 1).unwrap();
+        let [Some(ReplayTree::Loop { header, inner })] = steps.as_slice() else { panic!("expected loop") };
+        for (i, facts) in [&header.base, &header.step, &header.first, &header.second, &header.facts].iter().enumerate() {
+            assert_eq!(facts.as_str(), format!("[bytes_level_replay::HConst({i}, 9)]"));
+        }
+        assert!(matches!(**inner, ReplayTree::Leaf { end_pos: 1 }));
+        // An old probe with only the final list cannot supply the rounds.
+        words.drain(3..19);
+        words[0] = (words.len() - 1) as u64;
+        assert!(replay_steps(&words, 1).is_err());
+    }
 
     #[test]
     fn hoisted_plans_chain_leaves_without_duplication() {
