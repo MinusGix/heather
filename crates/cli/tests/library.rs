@@ -225,9 +225,8 @@ fn imports_are_read_by_name() {
 /// `lib/` and of `lib/_tests`. One process for all of
 /// `lib/` would be one elaboration of the whole library under a single CPU
 /// rail, which a cold image store (a fresh box, a kernel edit) takes nearly
-/// all of; a folder at a time keeps each child well inside it. A module file
-/// directly in one of the split directories would belong to no folder, so
-/// there are none.
+/// all of; a folder at a time keeps each child well inside it. Files directly in a
+/// split directory (the std facade and its test) get their own check.
 fn gate_folders() -> Vec<PathBuf> {
     let root = root();
     let dirs = |dir: &Path| -> Vec<PathBuf> {
@@ -243,17 +242,14 @@ fn gate_folders() -> Vec<PathBuf> {
     // so it splits the same way: one cold process for all of it ran into the
     // rail on a fresh box (2026-10-25).
     let split = ["lib", "lib/std", TESTS_DIR, "lib/_tests/std"];
-    for dir in split {
-        let loose: Vec<PathBuf> = std::fs::read_dir(root.join(dir)).expect("read lib")
-            .map(|e| e.expect("entry").path())
-            .filter(|p| p.extension().is_some_and(|x| x == "hthr") && !p.with_extension("").is_dir())
-            .collect();
-        assert!(loose.is_empty(), "modules directly in {dir}: {loose:?}; give them a folder");
-    }
     let mut folders = Vec::new();
     for dir in split {
         folders.extend(dirs(&root.join(dir)).into_iter().filter(|p| !split.iter().any(|s| p.ends_with(s))));
+        folders.extend(std::fs::read_dir(root.join(dir)).expect("read lib")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "hthr") && !p.with_extension("").is_dir()));
     }
+    folders.sort();
     folders.into_iter().map(|p| p.strip_prefix(&root).expect("under the root").to_path_buf()).collect()
 }
 
@@ -264,10 +260,13 @@ fn gate_folders() -> Vec<PathBuf> {
 fn gate_folders_and_world_cover_package_roots() {
     let folders = gate_folders();
     assert!(folders.iter().any(|f| f == Path::new("lib/std/parser")));
+    assert!(folders.contains(&PathBuf::from("lib/std/std.hthr")));
+    assert!(folders.contains(&PathBuf::from("lib/_tests/std/facades_tests.hthr")));
     assert!(folders.iter().any(|f| f == Path::new("lib/kernel_model")));
     let root = root();
     let world_folders = heather_cli::world::folders(&root.join("lib")).unwrap_or_else(|e| panic!("world folders: {}", e.msg));
     assert!(world_folders.iter().any(|f| f == &root.join("lib/std/parser")));
+    assert!(world_folders.contains(&root.join("lib/std/std.hthr")));
     assert!(world_folders.iter().any(|f| f == &root.join("lib/kernel_model")));
     assert!(!world_folders.iter().any(|f| f == &root.join("lib") || f == &root.join("lib/std")));
 }
@@ -361,7 +360,7 @@ fn every_library_module_checks() {
                 cmd.arg("check");
                 images_flags(&mut cmd);
                 let pkg_root = folder.with_extension("hthr");
-                let has_pkg_root = root.join(&pkg_root).is_file();
+                let has_pkg_root = pkg_root != folder && root.join(&pkg_root).is_file();
                 if has_pkg_root {
                     cmd.arg(&pkg_root);
                 }
