@@ -1,0 +1,148 @@
+// A node equation and the initialized operand widths determine both
+// its executable result and the file of bytes left by a store.
+import function_ir;
+import function_ir_operation;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_run;
+import function_ir_initialized;
+import function_ir_initialized_values;
+import bitvec;
+import bitvec_bytes;
+import bitvec_rotate;
+import bitvec_resize;
+import bool;
+import list;
+import logic;
+import nat;
+
+theorem Widths::read(self s: Widths, v, live: Valuation(), agree: s.Agree(v, live), x, w: Nat, known: s.knows(x, w) = True):
+    v(w, x) = live(w, x) {
+    agree(x, w, s.known(x, w, known))
+}
+
+theorem Node::determined(self n: Node, s: Widths, v, live: Valuation(), before, after: Buffers(), agree: s.Agree(v, live)):
+    n.initialized(s) = True → n.Runs(v, before, after) →
+        (v(node_output(n).width, node_output(n).id) = n.run_value(live, before, node_output(n).width)) ∧
+        (after = n.run(live, before).buffers) {
+    let read = λ (x: Nat) (w: Nat) (h: s.knows(x, w) = True) => s.read(v, live, agree, x, w, h);
+    match n {
+        Const(_, _, _) => λ _ ran => ran,
+        ConstWord(_, _, _) => λ _ ran => ran,
+        Move(w, _, x) => λ ok ran => ⟨trans(ran.left, read(x, w, ok)), ran.right⟩,
+        Add(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        Sub(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        BitAnd(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.band(y), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        BitOr(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bor(y), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        BitXor(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bxor(y), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        Apply(op, w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left.equation, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => op.run(x, y), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        UnsignedLessThan(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => BitVec::ofBool(x.unsigned_lt_bit(y)), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        SignedLessThan(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => BitVec::ofBool(x.signed_lt_bit(y)), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        Equal(w, _, x, y) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(x, w), s.knows(y, w), ok);
+            ⟨trans(ran.left, eq2(λ (x: BitVec(w)) (y: BitVec(w)) => BitVec::ofBool(x.eq_bit(y)), read(x, w, parts.left), read(y, w, parts.right))), ran.right⟩
+        },
+        ShiftLeft(w, _, x, d) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.shift_left(d), read(x, w, ok))), ran.right⟩,
+        LogicalShiftRight(w, _, x, d) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.shift_right(d), read(x, w, ok))), ran.right⟩,
+        ArithmeticShiftRight(w, _, x, d) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.arithmetic_shift_right(d), read(x, w, ok))), ran.right⟩,
+        RotateRight(w, _, x, d) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.rotr(d), read(x, w, ok))), ran.right⟩,
+        Resize(w, to, _, x) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.resize(to), read(x, w, ok))), ran.right⟩,
+        SignResize(w, to, _, x) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.sresize(to), read(x, w, ok))), ran.right⟩,
+        ByteSwap(w, _, x) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => x.swap_bytes(), read(x, w, ok))), ran.right⟩,
+        TableRead(to, _, w, x, entries) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: BitVec(w)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := to), read(x, w, ok))), ran.right⟩,
+        BufferLoad(_, b, i) => λ ok ran =>
+            ⟨trans(ran.left, cong_fn(λ (x: u64) => byte_word(buffer_byte(before, b, x.toNat())), read(i, 64, ok))), ran.right⟩,
+        WideLoad(n, _, b, i) => λ ok ran => {
+            let value = λ (x: u64) => buffer_word(before, b, x.toNat(), n);
+            ⟨trans(ran.left, trans(cong_fn(value, read(i, 64, ok)), sym(BitVec::ofNat_toNat(8 * n, value(live(64, i)))))), ran.right⟩
+        },
+        BufferStore(_, b, i, x) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(i, 64), s.knows(x, 64), ok);
+            let at = read(i, 64, parts.left);
+            let store = λ (index: u64) (value: u64) => store_byte(before, b, index.toNat(), low_byte(value));
+            let file = trans(ran.left, eq2(store, at, read(x, 64, parts.right)));
+            let result = λ (bs: Buffers()) (index: u64) => byte_word(buffer_byte(bs, b, index.toNat()));
+            ⟨trans(ran.right, eq2(result, file, at)), file⟩
+        },
+        WideStore(n, _, b, i, x) => λ ok ran => {
+            let parts = Bool::and_true_parts(s.knows(i, 64), s.knows(x, 8 * n), ok);
+            let at = read(i, 64, parts.left);
+            let store = λ (index: u64) (value: BitVec(8 * n)) => store_word(before, b, index.toNat(), n, value);
+            let file = trans(ran.left, eq2(store, at, read(x, 8 * n, parts.right)));
+            let result = λ (bs: Buffers()) (index: u64) => buffer_word(bs, b, index.toNat(), n);
+            let word = result(store(live(64, i), live(8 * n, x)), live(64, i));
+            ⟨trans(ran.right, trans(eq2(result, file, at), sym(BitVec::ofNat_toNat(8 * n, word)))), file⟩
+        },
+    }
+}
+
+fn Widths::Reflects(self s: Widths, v: Valuation(), actual: State, after: Buffers()) → Type {
+    s.Agree(v, actual.values) ∧ (after = actual.buffers)
+}
+
+theorem nodes_keep(nodes: List<Node>): (s: Widths) → node_widths(nodes, s).valid = True → node_widths(nodes, s).after.Keeps(s) {
+    match nodes {
+        Nil => λ _ _ _ _ h => h,
+        Cons(n, rest) => λ s ok => {
+            let p = node_output(n);
+            let next = s.put(p.id, p.width);
+            let both = Bool::and_true_parts(n.initialized(s) && s.can_set(p.id, p.width), node_widths(rest, next).valid, ok);
+            let first = s.keeps_put(p.id, p.width, Bool::and_true_split(both.left).right);
+            let later = nodes_keep(rest, next, both.right);
+            λ id w old => later(id, w, first(id, w, old))
+        },
+    }
+}
+
+theorem nodes_determined(nodes: List<Node>, v: Valuation()):
+    (s: Widths) → (live: Valuation()) → (before, after: Buffers()) →
+        node_widths(nodes, s).valid = True → s.Agree(v, live) → NodesRun(nodes, v, before, after) →
+        node_widths(nodes, s).after.Reflects(v, run_nodes(nodes, live, before), after) {
+    match nodes {
+        Nil => λ _ _ _ _ _ agree ran => ⟨agree, ran⟩,
+        Cons(n, rest) => λ s live before after ok agree ran => {
+            let p = node_output(n);
+            let next = s.put(p.id, p.width);
+            let both = Bool::and_true_parts(n.initialized(s) && s.can_set(p.id, p.width), node_widths(rest, next).valid, ok);
+            let checked = n.determined(s, v, live, before, ran.witness, agree, Bool::and_true_split(both.left).left, ran.proof.left);
+            let a = n.run(live, before);
+            let written = s.put_agree(v, live, p.id, p.width, agree, n.run_value(live, before), checked.left);
+            let held: next.Agree(v, a.values) = rewrite(n.run_values(live, before), written);
+            let later = nodes_determined(rest, v, next, a.values, a.buffers, after, both.right, held, rewrite(sym(checked.right), ran.proof.right));
+            later
+        },
+    }
+}

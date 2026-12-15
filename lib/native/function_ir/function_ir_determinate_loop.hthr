@@ -1,0 +1,93 @@
+// The relational loop can choose a different valuation on each pass.
+// Agreement is needed at the incoming words and counter, then again at
+// the outgoing words and exit bit. No unrolling or fuel guess is used.
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_initialized;
+import function_ir_initialized_values;
+import function_ir_determinate_nodes;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+
+fn PassRelation() → Type<1> { Valuation() → Buffers() → Buffers() → Type }
+
+fn StepFn() → Type { Valuation() → Buffers() → State }
+
+fn LoopTail() → Type { List<u64> → Buffers() → LoopState }
+
+fn DeterminedPass(pass: PassRelation(), step: StepFn(), params: List<Nat>, count: Nat, ready: Widths) → Type {
+    (v, live: Valuation()) → (before, after: Buffers()) → loop_widths(params, count).Agree(v, live) →
+        pass(v, before, after) → ready.Reflects(v, step(live, before), after)
+}
+
+fn DeterminedLoop(pass: PassRelation(), params: List<Nat>, count, exit: Nat, next: List<Nat>, n: Nat, run: LoopTail()) → Type {
+    (state, final: List<u64>) → (exhausted: Bool) → (before, after: Buffers()) →
+        LoopRunsOver(pass, params, count, exit, next, n, state, final, exhausted, before, after) →
+        LoopState(LoopEnd(final, exhausted), after) = run(state, before)
+}
+
+fn leave_or_continue(later: LoopTail(), done: Bool, state: List<u64>, bs: Buffers()) → LoopState {
+    match done { True => LoopState(LoopEnd(state, False), bs), False => later(state, bs) }
+}
+
+theorem loop_result(state, final: List<u64>, done, exhausted: Bool, before, after: Buffers(),
+    same: final = state, flag: exhausted = done, file: after = before):
+    LoopState(LoopEnd(final, exhausted), after) = LoopState(LoopEnd(state, done), before) {
+    let words = eq2(λ (xs: List<u64>) (b: Bool) => LoopEnd(xs, b), same, flag);
+    eq2(λ (end: LoopEnd) (bs: Buffers()) => LoopState(end, bs), words, file)
+}
+
+theorem determined_next(pass: PassRelation(), params: List<Nat>, count, exit: Nat, next: List<Nat>, n: Nat, later: LoopTail(),
+    ih: DeterminedLoop(pass, params, count, exit, next, n, later), done: Bool, state, final: List<u64>, exhausted: Bool,
+    mid, after: Buffers()):
+    (match done as λ _ => Type {
+        False => LoopRunsOver(pass, params, count, exit, next, n, state, final, exhausted, mid, after),
+        True => (final = state) ∧ ((exhausted = False) ∧ (after = mid)),
+    }) → LoopState(LoopEnd(final, exhausted), after) = leave_or_continue(later, done, state, mid) {
+    match done {
+        False => ih(state, final, exhausted, mid, after),
+        True => λ h => loop_result(state, final, False, exhausted, mid, after, h.left, h.right.left, h.right.right),
+    }
+}
+
+theorem pass_entered(params: List<Nat>, count, n: Nat, state: List<u64>, v: Valuation(), words: words_of(v, params) = state,
+    counter: v(64, count) = BitVec::ofNat(n)):
+    loop_widths(params, count).Agree(v, pass_valuation(params, count, n, state)) {
+    let k = word_value(BitVec::ofNat(n));
+    let live = Valuation::set(Valuation::zero(), count, k);
+    let empty = Widths::empty_agree(v, Valuation::zero());
+    let set = Widths::empty().put_agree(v, Valuation::zero(), count, 64, empty, k, counter);
+    let bound = Widths::empty().put(count, 64).bind_agree(v, live, set, params);
+    rewrite(sym(words), bound)
+}
+
+theorem loop_determined(pass: PassRelation(), step: StepFn(), params: List<Nat>, count, exit: Nat, next: List<Nat>, ready: Widths,
+    body: DeterminedPass(pass, step, params, count, ready), out: ready.words(next) = True, bit: ready.knows(exit, 1) = True, n: Nat):
+    DeterminedLoop(pass, params, count, exit, next, n, loop_run(step, params, count, exit, next, n)) {
+    match n {
+        Zero => λ state final exhausted before after h => loop_result(state, final, True, exhausted, before, after, h.left, h.right.left, h.right.right),
+        Succ(rest) => λ state final exhausted before after h => {
+            let v = h.witness;
+            let mid = h.proof.witness;
+            let facts = h.proof.proof;
+            let live = pass_valuation(params, count, rest + 1, state);
+            let agree = pass_entered(params, count, rest + 1, state, v, facts.left, facts.right.left);
+            let ran = body(v, live, before, mid, agree, facts.right.right.left);
+            let actual = step(live, before);
+            let done = v(1, exit).head_bit();
+            let same = ready.read_words(v, actual.values, ran.left, next, out);
+            let flag = cong_fn(λ (w: BitVec(1)) => w.head_bit(), ready.read(v, actual.values, ran.left, exit, 1, bit));
+            let later = loop_run(step, params, count, exit, next, rest);
+            let ih = loop_determined(pass, step, params, count, exit, next, ready, body, out, bit, rest);
+            let result = determined_next(pass, params, count, exit, next, rest, later, ih, done, words_of(v, next), final, exhausted, mid, after, facts.right.right.right);
+            let retag = cong_fn(λ (b: Bool) => leave_or_continue(later, b, words_of(v, next), mid), flag);
+            let finish = eq2(leave_or_continue(later, actual.values(1, exit).head_bit()), same, ran.right);
+            trans(result, trans(retag, finish))
+        },
+    }
+}

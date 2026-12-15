@@ -1,0 +1,66 @@
+// An unconstrained result admits any relational witness but the
+// executable evaluator defaults to zero. Only the definition of seven
+// passes the initialization check (function_ir_eval_rewrites_tests).
+import function_ir;
+import function_ir_determinate_program;
+import function_ir_stage;
+import function_ir_run;
+import logic;
+import function_ir_initialized;
+import bool;
+import list;
+
+fn returning(ns: List<Node>) → List<Function> {
+    [Function([], Dataflow(Region(Ports([]), ns, Ports([]))), 0)]
+}
+
+theorem defined_result(): program_initialized(returning([Const(64, 0, 7)])) = True { refl }
+theorem missing_result(): program_initialized(returning([])) = False { refl }
+theorem missing_input(): program_initialized(returning([Move(64, 0, 1)])) = False { refl }
+theorem wrong_width(): program_initialized(returning([Const(32, 1, 7), Move(64, 0, 1)])) = False { refl }
+theorem resized(): program_initialized(returning([Const(32, 1, 7), Resize(32, 64, 0, 1)])) = True { refl }
+theorem repeated(): program_initialized(returning([Const(64, 0, 7), Const(64, 0, 7)])) = True { refl }
+
+fn joined(other: List<Node>) → Function {
+    let check = Dataflow(Region(Ports([]), [UnsignedLessThan(64, 1, 0, 0)], Ports([])));
+    let arms = Conditional(Ports([]), 1, Ports([]), Ports([Port(2, 64)]),
+        Dataflow(Region(Ports([]), [Move(64, 2, 0)], Ports([]))), Dataflow(Region(Ports([]), other, Ports([]))));
+    Function([0], Compose(check, arms), 2)
+}
+
+theorem both_arms(): joined([Const(64, 2, 4)]).initialized() = True { refl }
+theorem missing_arm(): joined([]).initialized() = False { refl }
+theorem narrow_arm(): joined([Const(8, 2, 4)]).initialized() = False { refl }
+
+// Dropping a dead definition still determines every observed output.
+fn with_dead() → List<Function> { returning([Const(64, 1, 11), Const(64, 0, 7)]) }
+fn without_dead() → List<Function> { returning([Const(64, 0, 7)]) }
+
+theorem erase_dead(): ProgramRewrites(with_dead(), without_dead(), 0) {
+    λ before args result rest after ran => {
+        let nodes = ran.proof.right.left;
+        let step = nodes.proof.right;
+        Exists(ran.witness, ⟨ran.proof.left, ⟨rewrite(sym(nodes.proof.left.right), step), ran.proof.right.right⟩⟩)
+    }
+}
+
+theorem executable_result(now: Buffers()):
+    program_run(with_dead(), now, 0, []) = program_run(without_dead(), now, 0, []) {
+    rewritten_run(with_dead(), without_dead(), 0, erase_dead(), refl, trivial, now, [], trivial, trivial)
+}
+
+fn counted(exit: Nat) → Function {
+    let step = Dataflow(Region(Ports([]), [UnsignedLessThan(64, 4, 2, 3), BufferStore(5, 0, 2, 3)], Ports([])));
+    let loop = Loop([1], 0, [2], 3, step, exit, [5], [6], 7);
+    Function([0, 1], loop, 6)
+}
+
+theorem loop_store(): counted(4).initialized() = True { refl }
+theorem wrong_exit(): counted(5).initialized() = False { refl }
+
+fn window(end: Nat) → Function {
+    Function([0, 1, 2, 3], Lend([View(0, 0, 2, end, True, 4, 5)], 0, [], 6), 6, lent := 1)
+}
+
+theorem view_ends(): window(3).initialized() = True { refl }
+theorem unknown_end(): window(7).initialized() = False { refl }

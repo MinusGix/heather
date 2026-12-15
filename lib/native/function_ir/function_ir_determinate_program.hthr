@@ -1,0 +1,85 @@
+// The missing direction for an initialized target. Every relational
+// execution gives the word, further results and full file that program_run
+// computes. A proof of ProgramRewrites thus transfers the source run
+// without replaying each optimization in a second semantics.
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_run;
+import function_ir_stage;
+import function_ir_initialized;
+import function_ir_initialized_values;
+import function_ir_determinate_nodes;
+import function_ir_determinate;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+
+theorem function_determined(f: Function, effects: Effects(), call: Writers(), previous: CallsDetermined(effects, call),
+    before: Buffers(), k: Nat, args: List<u64>, word: u64, rest: List<u64>, after: Buffers(), ready: f.initialized() = True,
+    ran: f.RunsBoth(f.effects_at(effects, k, f.levels), args, word, rest, before, after)):
+    f.run(f.writers_at(call, k, f.levels), args, before) = Ending(word, after, rest := rest) {
+    match f.levels {
+        Succ(_) => absurd(ready),
+        Zero => {
+            let v = ran.witness;
+            let facts = ran.proof;
+            let entry = Widths::empty().bind(f.parameters);
+            let out = region_widths(f.body, entry);
+            let checked = Bool::and_true_parts(out.valid, out.after.words(Cons(f.result, f.also)), ready);
+            let live = Valuation::bind(Valuation::zero(), f.parameters, args);
+            let bound = Widths::empty().bind_agree(v, Valuation::zero(), Widths::empty_agree(v, Valuation::zero()), f.parameters);
+            let held: entry.Agree(v, live) = j(facts.left, λ xs _ => entry.Agree(v, Valuation::bind(Valuation::zero(), f.parameters, xs)), bound);
+            let done = region_determined(effects, call, previous, f.body, entry, v, live, before, after, checked.left, held, facts.right.left);
+            let end = f.body.run(call, live, before);
+            let results = Bool::and_true_parts(out.after.knows(f.result, 64), out.after.words(f.also), checked.right);
+            let one = out.after.read(v, end.values, done.left, f.result, 64, results.left);
+            let more = out.after.read_words(v, end.values, done.left, f.also, results.right);
+            let first = trans(sym(one), facts.right.right.left);
+            let others = trans(sym(more), facts.right.right.right);
+            let value = eq2(λ (w: u64) (xs: List<u64>) => Ending(w, end.buffers, rest := xs), first, others);
+            trans(value, cong_fn(λ (bs: Buffers()) => Ending(word, bs, rest := rest), sym(done.right)))
+        },
+    }
+}
+
+theorem program_determined(fs: List<Function>): program_initialized(fs) = True → CallsDetermined(program_effects(fs), program_run(fs)) {
+    match fs {
+        Nil => λ _ _ _ _ _ _ _ never => false_elim(never),
+        Cons(f, earlier) => λ checked before k args word rest after => {
+            let parts = Bool::and_true_parts(f.initialized(), program_initialized(earlier), checked);
+            let below = program_determined(earlier, parts.right);
+            match k.eq_dec(earlier.len()) as λ d =>
+                (match d as λ _ => Type {
+                    Inl(_) => f.RunsBoth(f.effects_at(program_effects(earlier), earlier.len(), f.levels), args, word, rest, before, after),
+                    Inr(_) => program_effects(earlier, before, k, args, word, rest, after),
+                }) → (match d as λ _ => Ending {
+                    Inl(_) => f.run(program_last_writers(f, earlier), args, before),
+                    Inr(_) => program_run(earlier, before, k, args),
+                }) = Ending(word, after, rest := rest) {
+                Inl(_) => λ ran => function_determined(f, program_effects(earlier), program_run(earlier), below, before, earlier.len(), args, word, rest,
+                    after, parts.left, ran),
+                Inr(_) => below(before, k, args, word, rest, after),
+            }
+        },
+    }
+}
+
+theorem determined_run(fs: List<Function>, initialized: program_initialized(fs) = True, now: Buffers(), f: Nat, ws: List<u64>, result: Ending,
+    ran: program_effects(fs, now, f, ws, result.word, result.rest, result.buffers)):
+    program_run(fs, now, f, ws) = result {
+    match result { Ending(word, after, rest) => program_determined(fs, initialized, now, f, ws, word, rest, after, ran) }
+}
+
+theorem rewritten_run(source, cut: List<Function>, f: Nat, rewrites: ProgramRewrites(source, cut, f),
+    initialized: program_initialized(cut) = True, ok: program_evaluable(source).IsTrue(), now: Buffers(), ws: List<u64>,
+    arity: arity_fits(program_arity(source, f), ws.len()).IsTrue(), defined: program_run_defined(source, now, f, ws).IsTrue()):
+    program_run(source, now, f, ws) = program_run(cut, now, f, ws) {
+    let old = program_run(source, now, f, ws);
+    let ran = program_run_effects(source, ok, now, f, ws, arity, defined);
+    let moved = rewrites(now, ws, old.word, old.rest, old.buffers, ran);
+    sym(determined_run(cut, initialized, now, f, ws, old, moved))
+}
