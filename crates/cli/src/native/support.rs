@@ -25,7 +25,7 @@ const CWD_SENTINELS: &[&str] = &[
 // imports, in import order (issues/function-ir-verified-lowering.md, round 4).
 // Generated from the imports: edit the roots on the marker, then run
 // `scripts/lib-closures --fix` (issues/grind-closure-cost.md).
-// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_eval_rewrites function_ir_sysv_spans bytes_level_placed_staged
+// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_eval_rewrites function_ir_sysv_spans bytes_level_placed_staged function_ir_sysv_results bytes_level_word_complete bytes_level_from_function_ir_write bytes_level_descending
 pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("logic", "lib/std/core/logic.hthr"),
     ("bool", "lib/std/core/bool.hthr"),
@@ -219,6 +219,10 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_patch", "lib/native/bytes_level/bytes_level_patch.hthr"),
     ("bytes_level_staged", "lib/native/bytes_level/bytes_level_staged.hthr"),
     ("bytes_level_placed_staged", "lib/native/bytes_level/bytes_level_placed_staged.hthr"),
+    ("function_ir_sysv_results", "lib/native/function_ir/function_ir_sysv_results.hthr"),
+    ("bytes_level_word_complete", "lib/native/bytes_level/bytes_level_word_complete.hthr"),
+    ("bytes_level_from_function_ir_write", "lib/native/bytes_level/bytes_level_from_function_ir_write.hthr"),
+    ("bytes_level_descending", "lib/native/bytes_level/bytes_level_descending.hthr"),
 ];
 
 pub(super) struct LoadedSupport {

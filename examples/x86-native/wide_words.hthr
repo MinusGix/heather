@@ -20,3 +20,13 @@ runtime fn mix_nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s:
 runtime fn nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s: BitVec(64)) → BitVec(64) {
     mix_nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s)
 }
+
+// Both arms and both stack arguments are checked symbolically.
+runtime fn choose(x, y: BitVec(64)) → BitVec(64) {
+    if x.unsigned_lt_bit(y) { y } else { x }
+}
+
+runtime fn branch_nine(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) {
+    let picked = choose(h, i);
+    if a.unsigned_lt_bit(b) { picked.add(c).add(d) } else { picked.add(e).add(f).add(g) }
+}

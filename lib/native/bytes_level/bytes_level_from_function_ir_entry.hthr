@@ -92,33 +92,3 @@ theorem placed_word_computes<M>(functions: List<Function>, p: Program, translate
             Answer([x86_64_call_contract::Word(result)], Heap::of([]), io), ran)
     })
 }
-
-// Selection for the first cutover. Only straight-line calls and total
-// word computations are expected to reduce at arbitrary inputs. This is
-// a hint for the driver. The proof requires WordComplete independently.
-fn word_instructions(xs: List<Instr>) → Bool {
-    match xs {
-        Nil => True,
-        Cons(i, rest) => match i { Compute(n) => n.total() && word_instructions(rest), _ => False },
-    }
-}
-
-fn word_body(b: Body) → Bool {
-    match b {
-        Leaf(xs) => word_instructions(xs),
-        Seq(a, z) => word_body(a) && word_body(z),
-        Call(_, _, _) => True,
-        _ => False,
-    }
-}
-
-fn word_routines(rs: List<Routine>) → Bool {
-    match rs { Nil => True, Cons(r, rest) => word_body(r.body) && word_routines(rest) }
-}
-
-fn word_candidate(fs: List<Function>) → Bool {
-    match translate_program(fs) {
-        None => False,
-        Some(p) => word_routines(p.routines) && program_fits(fs, program_counts(fs)) && program_quiet(fs),
-    }
-}

@@ -1594,12 +1594,15 @@ fn compile_in(
     // of the lowering or its planner, never a reason to certify it another
     // way.
     let mut explain_buf = Vec::new();
-    // A read-only export may publish a proof of completion for its
-    // optimized translation. The kernel checks both the translation and
-    // that proof at the actual source arguments.
-    let read_source = (shape.optimize && shape.lent.is_some() && shape.marks.is_none() && shape.entries.is_empty()
-        && published("read_program")).then_some(source_name.as_str());
-    let compiled = verified::compile(&elab, &answers, &prefix, &certificate_module, &shape, read_source, explain, &mut explain_buf);
+    // A span export can provide completion for its optimized translation.
+    // Method paths use a suffix since Heather allows only one qualifier
+    // within a module. The kernel checks every hook at the actual program.
+    let operation = if shape.marks.is_some() { "write" } else { "read" };
+    let sep = if function.contains("::") { "_" } else { "::" };
+    let hooks = format!("{source_name}{sep}{operation}_");
+    let span_proof = (shape.optimize && shape.lent.is_some() && shape.entries.is_empty()
+        && elab.qualified_global(&format!("{hooks}program")).is_some()).then_some(hooks.as_str());
+    let compiled = verified::compile(&elab, &answers, &prefix, &certificate_module, &shape, span_proof, explain, &mut explain_buf);
     if !explain_buf.is_empty() {
         let _ = out.write_all(&explain_buf);
     }
@@ -1996,6 +1999,8 @@ fn program_assembly(exported: &[(String, heather_cli::linked::Signature, usize)]
     let root = &exported[0].0;
     let abi = match certificate.matches("_sysv_entry<M>(").count() {
         0 => "the platform ABI around it is outside the proof",
+        1 if certificate.contains("SysvIndirect<M>") => "verified System V hidden-result entry",
+        1 if certificate.contains("SysvPair<M>") => "verified System V two-word result",
         1 if certificate.contains("SysvSpans<M>") => "verified System V span entry",
         n if n == exported.len() && certificate.contains("SysvSpans<M>") => "verified System V span and word entries",
         n if n == exported.len() => "verified System V word entry",

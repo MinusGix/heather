@@ -288,7 +288,7 @@ fn a_record_of_two_words_is_returned_in_rax_and_rdx() {
     let text = std::fs::read_to_string(&assembly).unwrap();
     assert!(text.contains("# signature: add_wide(word, word) -> word, word"), "{text}");
     let certificate = std::fs::read_to_string(dir.join("two_words.certificate.hthr")).unwrap();
-    for claim in ["_code().ComputesBoth(machine, ", "compiled_computes_both<M>(", "::agrees_also(", ".low, [", ".high])"] {
+    for claim in ["SysvPair<M>(machine, ", "sysv_pair<M>(", "_code().ComputesBoth(machine, ", "compiled_computes_both<M>(", "::agrees_also(", ".low, [", ".high])"] {
         assert!(certificate.contains(claim), "missing {claim}");
     }
     let driver = dir.join("main.c");
@@ -349,7 +349,7 @@ fn an_enum_is_passed_and_returned_as_its_tag_word() {
     let text = std::fs::read_to_string(&assembly).unwrap();
     assert!(text.contains("# signature: tok_settle(word, word) -> word"), "{text}");
     let certificate = std::fs::read_to_string(dir.join("enum_tag.certificate.hthr")).unwrap();
-    for claim in ["a0: RecInfo::enum_at(enum_tag::tok_settle::world.tys, 0)", "RecInfo::enum_words(enum_tag::tok_settle::world.tys, 0, a0) ++ [a1]",
+    for claim in ["SysvWord<M>(machine, ", "a0: RecInfo::enum_at(enum_tag::tok_settle::world.tys, 0)", "RecInfo::enum_words(enum_tag::tok_settle::world.tys, 0, a0) ++ [a1]",
         "RecInfo::enum_word(enum_tag::tok_settle::world.tys, 0, enum_tag::tok_settle(a0, a1))", "_code().Computes(machine, "] {
         assert!(certificate.contains(claim), "missing {claim}");
     }
@@ -405,7 +405,7 @@ fn an_enum_with_a_field_is_returned_in_rax_and_rdx() {
     let text = std::fs::read_to_string(&assembly).unwrap();
     assert!(text.contains("# signature: sub_checked(word, word) -> word, word"), "{text}");
     let certificate = std::fs::read_to_string(dir.join("enum_payload.certificate.hthr")).unwrap();
-    for claim in ["_code().ComputesBoth(machine, ", "::agrees_also(", "RecInfo::enum_word(enum_payload::sub_checked::world.tys, 0, enum_payload::sub_checked(a0, a1))",
+    for claim in ["SysvPair<M>(machine, ", "sysv_pair<M>(", "_code().ComputesBoth(machine, ", "::agrees_also(", "RecInfo::enum_word(enum_payload::sub_checked::world.tys, 0, enum_payload::sub_checked(a0, a1))",
         "RecInfo::enum_rest(enum_payload::sub_checked::world.tys, 0, enum_payload::sub_checked(a0, a1))"] {
         assert!(certificate.contains(claim), "missing {claim}");
     }
@@ -466,7 +466,7 @@ fn an_enum_with_a_field_is_passed_as_its_words() {
     let text = std::fs::read_to_string(&assembly).unwrap();
     assert!(text.contains("# signature: diff_or(word, word, word) -> word"), "{text}");
     let certificate = std::fs::read_to_string(dir.join("enum_payload.certificate.hthr")).unwrap();
-    for claim in ["a0: RecInfo::enum_at(enum_payload::diff_or::world.tys, 0), a1: BitVec(64)",
+    for claim in ["SysvWord<M>(machine, ", "a0: RecInfo::enum_at(enum_payload::diff_or::world.tys, 0), a1: BitVec(64)",
         "RecInfo::enum_words(enum_payload::diff_or::world.tys, 0, a0) ++ [a1]", "_code().Computes(machine, "] {
         assert!(certificate.contains(claim), "missing {claim}");
     }
@@ -517,7 +517,7 @@ fn records_of_two_words_are_passed_and_returned() {
         .output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let certificate = std::fs::read_to_string(dir.join("two_words.certificate.hthr")).unwrap();
-    for claim in ["a0: RecInfo::record_at(two_words::add_wides::world.tys, 0), a1: RecInfo::record_at(two_words::add_wides::world.tys, 0)",
+    for claim in ["SysvPair<M>(machine, ", "a0: RecInfo::record_at(two_words::add_wides::world.tys, 0), a1: RecInfo::record_at(two_words::add_wides::world.tys, 0)",
         "RecInfo::record_words(two_words::add_wides::world.tys, 0, a0) ++ RecInfo::record_words(two_words::add_wides::world.tys, 0, a1)",
         "_code().ComputesBoth(machine, "] {
         assert!(certificate.contains(claim), "missing {claim}");
@@ -570,7 +570,7 @@ fn a_record_of_three_words_is_returned_through_memory() {
         let text = std::fs::read_to_string(&assembly).unwrap();
         assert!(text.contains(&format!("-> [word; {words}] in memory")), "{text}");
         let certificate = std::fs::read_to_string(dir.join(format!("{symbol}.certificate.hthr"))).unwrap();
-        for claim in ["_code().ComputesSret(machine, ", "compiled_computes_sret<M>(", "::agrees_at(", "::agrees_also_at(", "lower_program_sized_emitted("] {
+        for claim in ["SysvIndirect<M>(machine, ", "sysv_indirect<M>(", "_code().ComputesSret(machine, ", "compiled_computes_sret<M>(", "::agrees_at(", "::agrees_also_at(", "lower_program_sized_emitted("] {
             assert!(certificate.contains(claim), "missing {claim}");
         }
     }
@@ -633,6 +633,7 @@ fn a_recursion_is_compiled_within_a_stack_budget() {
         for claim in claims {
             assert!(certificate.contains(claim), "{function}: missing {claim}");
         }
+        assert!(certificate.contains("_sysv_entry<M>(") && certificate.contains("SysvWord<M>(machine, "));
         assert!(!certificate.contains("_defined_everywhere"), "{function}: a recursion's program is not defined at every word");
     }
     let driver = dir.join("main.c");
@@ -886,7 +887,7 @@ fn wide_word_calls_use_the_shared_planner() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = root.join(format!("target/native-wide-words-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for (symbol, arity) in [("nine", 9), ("nineteen", 19)] {
+    for (symbol, arity) in [("nine", 9), ("nineteen", 19), ("branch_nine", 9)] {
         let assembly = dir.join(format!("{symbol}.s"));
         let _slot = heather_cli::showcase::bounded_compile_slot();
         let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
@@ -898,7 +899,7 @@ fn wide_word_calls_use_the_shared_planner() {
         assert_eq!(signature.kinds, vec![Kind::Word; arity]);
         assert_eq!(signature.results, 1);
         let certificate = std::fs::read_to_string(dir.join(format!("{symbol}.certificate.hthr"))).unwrap();
-        for claim in ["_translation()", "_placed()", "_lowers()", "CallTo(1)", "_completes(", "_agrees(",
+        for claim in ["_translation()", "_placed()", "_lowers()", "CallTo(1)", "word_dag_complete(", "_completes(", "_agrees(",
             "placed_word_computes<M>(", "_bytes()", "_entry_at()", "_sysv_entry<M>("] {
             assert!(certificate.contains(claim), "{symbol}: missing {claim}");
         }
@@ -913,6 +914,7 @@ fn wide_word_calls_use_the_shared_planner() {
     std::fs::write(&driver, r#"
 #include <stdint.h>
 #include <stdio.h>
+extern uint64_t branch_nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t nineteen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -928,6 +930,9 @@ int main(void) {
         for (unsigned j = 1; j < 7; j += 2) expect = (expect - x[j]) ^ x[j + 1];
         uint64_t a = nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]);
         if (a != ((expect - x[8]) ^ x[7]) + x[8]) { printf("nine failed at %u\n", t); return 1; }
+        uint64_t picked = x[7] < x[8] ? x[8] : x[7];
+        uint64_t c = branch_nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]);
+        if (c != picked + (x[0] < x[1] ? x[2] + x[3] : x[4] + x[5] + x[6])) return 3;
         for (unsigned j = 7; j < 19; j += 2) expect = (expect - x[j]) ^ x[j + 1];
         uint64_t b = nineteen(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9],
                               x[10], x[11], x[12], x[13], x[14], x[15], x[16], x[17], x[18]);
@@ -938,7 +943,7 @@ int main(void) {
 "#).unwrap();
     let binary = dir.join("driver");
     let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"])
-        .arg(driver).arg(dir.join("nine.s")).arg(dir.join("nineteen.s")).arg("-o").arg(&binary).output().unwrap();
+        .arg(driver).arg(dir.join("nine.s")).arg(dir.join("nineteen.s")).arg(dir.join("branch_nine.s")).arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let run = Command::new(binary).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
@@ -960,11 +965,10 @@ import runtime;
 runtime fn narrow(a, b, c, d, e, f, g, h: BitVec(64), i: BitVec(8)) → BitVec(64) {
     a.add(i.zero_extend(56))
 }
-runtime fn branched(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) {
-    match a.unsigned_lt_bit(i) { True => a, False => i }
-}
+record PairResult { first: BitVec(64), last: BitVec(64) }
+runtime fn pair(a, b, c, d, e, f, g, h, i: BitVec(64)) → PairResult { PairResult(a, i) }
 "#).unwrap();
-    for (symbol, reason) in [("narrow", "full-width words"), ("branched", "at most eight words, got 9")] {
+    for (symbol, reason) in [("narrow", "full-width words"), ("pair", "full-width words")] {
         let assembly = dir.join(format!("{symbol}.s"));
         let _slot = heather_cli::showcase::bounded_compile_slot();
         let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)

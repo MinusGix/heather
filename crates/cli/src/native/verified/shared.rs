@@ -6,10 +6,12 @@ use super::{Reading, Shape, arguments, binders, curried, typed};
 
 pub(super) const IMPORTS: &str = "import bytes_level_from_function_ir_entry;
 import bytes_level_from_function_ir_export;
+import bytes_level_word_complete;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import bytes_level_placed;
 import bytes_level_placed_staged;
+import bytes_level_descending;
 import bytes_level_routines;
 import bytes_level::{Program};
 import linux_world;
@@ -24,11 +26,11 @@ pub(super) fn select(fork: &mut Reading, probe: &str, p: &str, program: &Shape) 
     }
     let module = format!("{probe}_selection");
     fork.define(&module, &format!("import {probe};
-import bytes_level_from_function_ir_entry;
+import bytes_level_word_complete;
 import bool;
 import list;
 import nat;
-fn {p}_candidate() → List<Nat> {{ match word_candidate({p}_program()) {{ True => [1], False => [0] }} }}
+fn {p}_candidate() → List<Nat> {{ match word_dag_candidate({p}_program()) {{ True => [1], False => [0] }} }}
 "));
     match fork.read(&format!("{module}::{p}_candidate"))?.as_slice() {
         [1] => Ok(true),
@@ -80,7 +82,7 @@ theorem {p}_placed(): {p}_translated().Placed({p}_placement(), {p}_code(), {p}_r
 }}
 
 theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code()) {{
-    {p}_translated().lower_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), refl, refl)
+    {p}_translated().lower_descending_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), refl)
 }}
 ")
 }
@@ -96,8 +98,13 @@ pub(super) fn returns(p: &str, program: &Shape, room: u64) -> String {
     // this fuel actually suffices on symbolic arguments and every world.
     let fuel = f + 1;
     format!("
+// All paths use total word operations and call only earlier routines.
+theorem {p}_dag(): word_dag({p}_translated()) = True {{ refl }}
+
 // Termination, one returned word and an unchanged heap and I/O world.
-theorem {p}_completes({typed}{comma}io: Io): WordComplete({p}_translated(), {fuel}, {f}, [{args}], io) {{ refl }}
+theorem {p}_completes({typed}{comma}io: Io): WordComplete({p}_translated(), {fuel}, {f}, [{args}], io) {{
+    word_dag_complete({p}_translated(), {f}, [{args}], io, {p}_dag(), refl)
+}}
 
 // The assembled program returns the source result and preserves the
 // callee-saved registers and all memory above its own frame.
@@ -116,16 +123,45 @@ theorem {p}_implements<M>(machine: Machine<M>): {p}_code().Implements(machine, {
 // Each routine contributes one checked room and one length-prefixed
 // row of tagged places. This is the same place encoding as compile-owned.
 // Jump relaxation happens after reading the row, before certification.
-pub(super) fn plan(fork: &mut Reading, probe: &str, p: &str, imports: &str, translated: &str, count: usize)
+pub(super) fn plan(fork: &mut Reading, probe: &str, p: &str, stem: &str, imports: &str, translated: &str, count: usize)
     -> Result<(Vec<String>, Vec<usize>, Vec<u64>), String> {
     let module = format!("{probe}_plan");
     fork.define(&module, &format!("{imports}import {probe};
 import bytes_level_shared_plan;
+import bytes_level_plan;
 {translated}
 fn {p}_plan() → List<Nat> {{ planned_placement({p}_translated()) }}
+fn {p}_failure() → List<Nat> {{ {p}_translated().plan_fail() }}
 "));
     let raw = fork.read(&format!("{module}::{p}_plan"))?;
-    if raw.is_empty() { return Err("the shared planner refused the translated routines".into()); }
+    if raw.is_empty() {
+        // Identify the failed row using the actual guarded plan. The
+        // FunctionIR report locates unsupported operations in source order.
+        let mut diagnostic = String::from("the verified lowering refused this program during register planning");
+        let failed = fork.read(&format!("{module}::{p}_failure"))?;
+        if let [k] = failed.as_slice() {
+            let why = format!("{probe}_planning_refusal");
+            let text = format!("{imports}import {probe};
+import {module};
+import function_ir_refusal;
+import bytes_level_refusal;
+import utf8;
+fn {p}_reason() → List<Nat> {{ bytes_numbers(utf8::encode({p}_translated().plan_refusal())) }}
+fn {p}_location() → List<Nat> {{ {stem}_fn{k}().refusal_bytes({k}, {count}, program_counts({stem}_program()), program_room_planned({stem}_program())) }}
+fn {p}_nodes() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
+");
+            fork.define(&why, &text);
+            let mut said = |item: &str| fork.read(&format!("{why}::{p}_{item}")).ok()
+                .map(|raw| String::from_utf8_lossy(&raw.iter().map(|&b| b as u8).collect::<Vec<_>>()).into_owned());
+            diagnostic.push_str(&format!(": its function {k} of {count}, callees first"));
+            if let Some(s) = said("reason") { diagnostic.push_str(&format!("\nProgram::plan: {s}")); }
+            if let Some(s) = said("location").filter(|s| !s.starts_with("nothing")) {
+                diagnostic.push_str(&format!("\nFunctionIR placement: {s}"));
+            }
+            if let Some(s) = said("nodes") { diagnostic.push_str(&format!("\n  the function's nodes, values by their ids: {s}")); }
+        }
+        return Err(diagnostic);
+    }
     let malformed = "the shared planner returned a malformed frame or placement row";
     let (rooms, mut rows) = raw.split_at_checked(count).ok_or(malformed)?;
     let mut starts = Vec::with_capacity(count);
