@@ -1,0 +1,40 @@
+// An executable loop observes the next state, exit bit and buffer
+// writes. The two passes can use different temporary names internally.
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writer_rewrites;
+import bitvec;
+import list;
+import bool;
+import nat;
+
+record Turn { state: List<u64>, leave: Bool, buffers: Buffers() }
+
+fn observed(s: State, exit: Nat, next: List<Nat>) → Turn {
+    Turn(words_of(s.values, next), s.values(1, exit).head_bit(), s.buffers)
+}
+
+theorem loop_run_same(before, after: Runner(), parameters: List<Nat>, count, exit: Nat, next: List<Nat>,
+    same: (v: Valuation()) → (bs: Buffers()) → observed(before(v, bs), exit, next) = observed(after(v, bs), exit, next),
+    left: Nat):
+    (state: List<u64>) → (bs: Buffers()) →
+        loop_run(before, parameters, count, exit, next, left, state, bs) = loop_run(after, parameters, count, exit, next, left, state, bs) {
+    match left {
+        Zero => λ _ _ => refl,
+        Succ(rest) => λ state bs => {
+            let v = pass_valuation(parameters, count, rest + 1, state);
+            let out = observed(after(v, bs), exit, next);
+            let more = λ (t: Turn) => match t.leave {
+                False => loop_run(before, parameters, count, exit, next, rest, t.state, t.buffers),
+                True => LoopState(LoopEnd(t.state, False), t.buffers),
+            };
+            let shared = λ (bit: Bool) (end: LoopState) => match bit {
+                False => end,
+                True => LoopState(LoopEnd(out.state, False), out.buffers),
+            };
+            trans(cong_fn(more, same(v, bs)),
+                cong_fn(shared(out.leave), loop_run_same(before, after, parameters, count, exit, next, same, rest, out.state, out.buffers)))
+        },
+    }
+}
