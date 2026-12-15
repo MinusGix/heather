@@ -1,0 +1,22 @@
+import runtime;
+
+// The caller swaps its last two stack words and reads the ninth after
+// the call. The alternating operations make the argument order matter.
+runtime fn mix_nine(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) {
+    a.sub(b).bxor(c).sub(d).bxor(e).sub(f).bxor(g).sub(h).bxor(i)
+}
+
+runtime fn nine(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) {
+    mix_nine(a, b, c, d, e, f, g, i, h).add(i)
+}
+
+// Thirteen stack words. Their order lets the caller reuse its private
+// argument slots at the call, even with more words than registers.
+runtime fn mix_nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s: BitVec(64)) → BitVec(64) {
+    let head = a.sub(b).bxor(c).sub(d).bxor(e).sub(f).bxor(g).sub(h).bxor(i);
+    head.sub(j).bxor(k).sub(l).bxor(m).sub(n).bxor(o).sub(p).bxor(q).sub(r).bxor(s)
+}
+
+runtime fn nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s: BitVec(64)) → BitVec(64) {
+    mix_nineteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s)
+}

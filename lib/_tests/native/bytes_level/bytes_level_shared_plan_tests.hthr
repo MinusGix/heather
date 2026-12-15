@@ -1,0 +1,8 @@
+import bytes_level_shared_plan;
+import function_ir_lower;
+import x86_64;
+import list;
+import bool;
+
+theorem distinguish_spill(): place_codes([CallSlots(9), Spilling(0), Slot(255, R11, True)]) = [3, 9, 4, 0, 6, 255, 11, 1] { refl }
+theorem max_frame(): place_codes([Saving(6), CallSlots(256), Short(33), Into(R10), Folded]) = [2, 6, 3, 256, 5, 33, 0, 10, 1] { refl }

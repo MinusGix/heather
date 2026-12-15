@@ -876,6 +876,108 @@ fn main() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// An ordinary System V caller supplies three or thirteen stack words.
+// Each export calls a helper, so the same layout is tested at an internal
+// call as well. The larger call must reuse the ordered incoming slots.
+#[test]
+fn wide_word_calls_use_the_shared_planner() {
+    use heather_cli::linked::{Kind, Signature};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root.join(format!("target/native-wide-words-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (symbol, arity) in [("nine", 9), ("nineteen", 19)] {
+        let assembly = dir.join(format!("{symbol}.s"));
+        let _slot = heather_cli::showcase::bounded_compile_slot();
+        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+            .args(["compile-x86", "examples/x86-native/wide_words.hthr", symbol, "-o"]).arg(&assembly)
+            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+            .output().unwrap();
+        assert!(result.status.success(), "{symbol}: {}", String::from_utf8_lossy(&result.stderr));
+        let signature = Signature::read(&std::fs::read_to_string(&assembly).unwrap(), symbol).unwrap();
+        assert_eq!(signature.kinds, vec![Kind::Word; arity]);
+        assert_eq!(signature.results, 1);
+        let certificate = std::fs::read_to_string(dir.join(format!("{symbol}.certificate.hthr"))).unwrap();
+        for claim in ["_translation()", "_placed()", "_lowers()", "CallTo(1)", "_completes(", "_agrees(",
+            "placed_word_computes<M>(", "_bytes()", "_entry_at()", "_sysv_entry<M>("] {
+            assert!(certificate.contains(claim), "{symbol}: missing {claim}");
+        }
+        let args = (0..arity).map(|i| format!("a{i}")).collect::<Vec<_>>().join(", ");
+        let contract = format!(", {}, [{args}], wide_words::{symbol}({args})", signature.stack);
+        assert!(certificate.lines().any(|line| line.trim_start().starts_with("SysvWord<M>(") && line.contains(&contract)),
+            "{symbol}: missing {contract} at the System V entry");
+        assert!(!certificate.contains("compiled_computes<M>("), "{symbol}");
+        if arity == 19 { assert!(certificate.contains("CallSlots(13), Spilling(0)")); }
+    }
+    let driver = dir.join("driver.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+extern uint64_t nine(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t nineteen(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                         uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+int main(void) {
+    uint64_t state = 1;
+    for (unsigned t = 0; t < 10000; ++t) {
+        uint64_t x[19];
+        for (unsigned j = 0; j < 19; ++j) {
+            state = state * UINT64_C(6364136223846793005) + 1;
+            x[j] = t < 19 ? (j == t ? UINT64_MAX : 0) : state;
+        }
+        uint64_t expect = x[0];
+        for (unsigned j = 1; j < 7; j += 2) expect = (expect - x[j]) ^ x[j + 1];
+        uint64_t a = nine(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]);
+        if (a != ((expect - x[8]) ^ x[7]) + x[8]) { printf("nine failed at %u\n", t); return 1; }
+        for (unsigned j = 7; j < 19; j += 2) expect = (expect - x[j]) ^ x[j + 1];
+        uint64_t b = nineteen(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9],
+                              x[10], x[11], x[12], x[13], x[14], x[15], x[16], x[17], x[18]);
+        if (b != expect) { printf("nineteen failed at %u\n", t); return 2; }
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("driver");
+    let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"])
+        .arg(driver).arg(dir.join("nine.s")).arg(dir.join("nineteen.s")).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let run = Command::new(binary).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// More than eight argument words require a scalar full-width signature
+// and a body supported by the shared lowering. Neither unsupported form
+// can fall back to the legacy FunctionIR planner.
+#[test]
+fn unsupported_wide_exports_are_refused() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root.join(format!("target/native-wide-limits-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("wide_limits.hthr");
+    std::fs::write(&source, r#"
+import runtime;
+runtime fn narrow(a, b, c, d, e, f, g, h: BitVec(64), i: BitVec(8)) → BitVec(64) {
+    a.add(i.zero_extend(56))
+}
+runtime fn branched(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) {
+    match a.unsigned_lt_bit(i) { True => a, False => i }
+}
+"#).unwrap();
+    for (symbol, reason) in [("narrow", "full-width words"), ("branched", "at most eight words, got 9")] {
+        let assembly = dir.join(format!("{symbol}.s"));
+        let _slot = heather_cli::showcase::bounded_compile_slot();
+        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+            .arg("compile-x86").arg(&source).args([symbol, "-o"]).arg(&assembly)
+            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+            .output().unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success() && error.contains(reason), "{symbol}: {error}");
+        assert!(!assembly.exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // A loop that is not a `runtime fn` is refused, naming the marker: the Rust
 // reflector no longer compiles loops (what a `runtime fn` loop refuses is
 // `lib/_tests/native/runtime/runtime_tests.hthr`'s to probe).

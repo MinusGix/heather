@@ -2,10 +2,12 @@
 //! (issues/function-ir-verified-lowering.md, round 4).
 //!
 //! The function and the functions it calls are reflected into a FunctionIR
-//! program. Straight-line word exports go through `Program::lower` and
-//! `placed_word_computes` (see `words`). The remaining programs use
-//! `function_ir_compile`:
-//! the program lowered by `lower_program` with the heuristic's placement,
+//! program. Word exports and reads with a checked completion proof can
+//! use `Program::lower` with a placement and stack table checked one
+//! routine at a time. See `words` and `reads`.
+//!
+//! The remaining programs use `function_ir_compile`. The program is
+//! lowered by `lower_program` with the heuristic's placement,
 //! evaluable (checked by `program_scan_at`, one pass over each function
 //! against a table of the functions' arities, and
 //! `program_scan_at_evaluable`; issues/function-ir-evaluable-quadratic.md),
@@ -28,6 +30,7 @@ use heather_elab::{Elaborator, function_ir_source};
 
 use super::answers::{Answers, Reading};
 
+mod reads;
 mod words;
 
 /// Describe the same checked certificate on fresh and memoized builds.
@@ -61,7 +64,7 @@ const IMPORTS: &[&str] = &["function_ir", "function_ir_eval", "function_ir_lower
 
 /// What a program that is lent buffers needs besides: that it stores into
 /// none, and the laws its buffers are lent under.
-const LENT_IMPORTS: &[&str] = &["function_ir_writes", "function_ir_lower_reads", "x86_64_memory_contract", "function_ir_state", "function_ir_borrows"];
+const LENT_IMPORTS: &[&str] = &["function_ir_writes", "function_ir_lower_reads", "x86_64_memory_contract", "function_ir_state", "function_ir_borrows", "function_ir_sysv_spans"];
 
 /// And what one that stores into them needs: the run of a program over a
 /// file, and the ending the generator states it with.
@@ -640,7 +643,7 @@ fn runtime_shape_of(elab: &Elaborator, prefix: &str, owner: &str, source: &str, 
     // where it is defined (`{source}::agrees_where`).
     let leveled = elab.qualified_global(&format!("{source}::agrees_where")).is_some();
     match numbers[..] {
-        [_, arity, ..] if arity > 8 => Err(format!("`{source}` takes {arity} words{}: compile-x86 passes at most eight, six in registers and two on the stack",
+        [_, arity, ..] if arity > 8 && lent => Err(format!("`{source}` takes {arity} words{}: compile-x86 passes at most eight, six in registers and two on the stack",
             if lent { ", an address and a length for each span among them" } else { "" })),
         [functions, params, ref both @ ..] if functions >= 1 && !lent && both.len() == 2 * params as usize + 5 => {
             let (widths, codes) = both.split_at(params as usize + 1);
@@ -658,8 +661,11 @@ fn runtime_shape_of(elab: &Elaborator, prefix: &str, owner: &str, source: &str, 
                 return Err(format!("`{source}` takes or returns a record with two narrow fields side by side: a C structure of them packs both \
                     into one register, where compile-x86 passes a word a field (docs/native/runtime-fn-setups-design.md §16.18)"));
             }
-            if arity > 8 {
-                return Err(format!("`{source}` takes {arity} words: compile-x86 passes at most eight, six in registers and two on the stack"));
+            if arity > 8 && (also != 0 || leveled || widths.iter().any(|&n| n != 64) || codes.iter().any(|&n| n != 0)) {
+                return Err(format!("`{source}` takes {arity} words: more than eight requires a straight-line function of full-width words"));
+            }
+            if arity > heather_cli::owned_image::MAX_WORDS as u64 {
+                return Err(format!("`{source}` takes {arity} words, exceeding the private frame limit of {}", heather_cli::owned_image::MAX_WORDS));
             }
             // A C caller is handed RAX and RDX: a record of more words is
             // returned through memory, by an export of its own (§16.20),
@@ -1398,16 +1404,37 @@ theorem {prefix}_cut_keeps(f: Nat, alive: f.among({prefix}_opt_live()) = True): 
 /// A program's functions planned: the placement, where each function's
 /// starts in it, and what each asks to save and how many call slots, which
 /// size its frame.
-struct Placed<'a> {
-    fork: Reading<'a>,
+/// Decode a proposal from bytes_level_shared_plan. The kernel replays the
+/// emitted instructions at the stated placement in either driver.
+pub(crate) fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
+    let gpr = |n: u64| GPRS.get(n as usize).copied().ok_or_else(|| format!("the plan names register {n}"));
+    let mut places = Vec::new();
+    let mut at = codes;
+    while let Some((&tag, rest)) = at.split_first() {
+        let (place, rest) = match (tag, rest) {
+            (0, [r, rest @ ..]) => (format!("Into({})", gpr(*r)?), rest),
+            (1, rest) => ("Folded".to_string(), rest),
+            (2, [n, rest @ ..]) => (format!("Saving({n})"), rest),
+            (3, [n, rest @ ..]) => (format!("CallSlots({n})"), rest),
+            (4, [m, rest @ ..]) => (format!("Spilling({m})"), rest),
+            (5, [n, rest @ ..]) => (format!("Short({n})"), rest),
+            (6, [k, r, load, rest @ ..]) => (format!("Slot({k}, {}, {})", gpr(*r)?, if *load == 1 { "True" } else { "False" }), rest),
+            _ => return Err(format!("the plan's codes do not read as places at {at:?}")),
+        };
+        places.push(place);
+        at = rest;
+    }
+    Ok(places)
+}
+
+struct Placed {
     placement: Vec<String>,
     starts_at: Vec<usize>,
     saves: Vec<u64>,
     slots: Vec<u64>,
 }
 
-fn place<'a>(elab: &'a Elaborator, answers: &'a Answers, prefix: &str, probe: &str, stem: &str, definitions: &str, placed: &[Option<Vec<u64>>], m: usize)
-    -> Result<Placed<'a>, String> {
+fn planner<'a>(elab: &Elaborator, answers: &'a Answers, prefix: &str, probe: &str, stem: &str, definitions: &str, m: usize) -> Reading<'a> {
     // Evaluated on a fork, which only defines: the certificate's statements
     // are the session's to check. A function at a time, each read from the
     // literals the reads before it gave: every read is an evaluation of its
@@ -1431,6 +1458,10 @@ fn {prefix}_top_lens(p: Prog, d: Nat, after: List<Nat>) → List<Nat> {{
     let mut fork = Reading::new(elab, answers);
     let first = format!("{definitions}{plans}");
     fork.define(probe, &first);
+    fork
+}
+
+fn legacy_place(fork: &mut Reading, probe: &str, prefix: &str, placed: &[Option<Vec<u64>>], m: usize) -> Result<Placed, String> {
     let read = |fork: &mut Reading, module: &str, item: &str|
         fork.read(&format!("{module}::{prefix}_{item}")).map_err(|e| format!("`{prefix}_{item}`: {e}"));
     let mut placement = Vec::new();
@@ -1442,7 +1473,7 @@ fn {prefix}_top_lens(p: Prog, d: Nat, after: List<Nat>) → List<Nat> {{
     let (mut saves, mut slots) = (Vec::new(), Vec::new());
     for k in 0..m {
         // The optimizer's question already planned a function it kept.
-        let planned = match &placed[k] { Some(places) => places.clone(), None => read(&mut fork, probe, &format!("plan_{k}"))? };
+        let planned = match &placed[k] { Some(places) => places.clone(), None => read(fork, probe, &format!("plan_{k}"))? };
         starts_at.push(placement.len());
         // `[Saving(s)]? [CallSlots(n)]?` heads the placement.
         let saving = planned.first().filter(|&&n| (17..24).contains(&n)).map(|&n| n - 17);
@@ -1462,7 +1493,7 @@ fn {prefix}_top_lens(p: Prog, d: Nat, after: List<Nat>) → List<Nat> {{
             });
         }
     }
-    Ok(Placed { fork, placement, starts_at, saves, slots })
+    Ok(Placed { placement, starts_at, saves, slots })
 }
 
 /// A place numbered 289 and above (`Place::number`): a short label at even
@@ -1491,7 +1522,8 @@ pub(super) fn levels_within(elab: &Elaborator, answers: &Answers, prefix: &str, 
     let definitions = format!("{imports}{}", program.definitions);
     let m = program.functions;
     let probe = format!("{module}_levels");
-    let Placed { mut fork, saves, slots, .. } = place(elab, answers, prefix, &probe, prefix, &definitions, &vec![None; m], m)?;
+    let mut fork = planner(elab, answers, prefix, &probe, prefix, &definitions, m);
+    let Placed { saves, slots, .. } = legacy_place(&mut fork, &probe, prefix, &vec![None; m], m)?;
     let numbers = |values: &[u64]| values.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     let mut reads = 0;
     let mut row_at = |fork: &mut Reading, more: u64| -> Result<u64, String> {
@@ -1522,7 +1554,7 @@ fn {prefix}_rooms_at() → List<Nat> {{ program_rooms_by(program_deepened({prefi
     Err(format!("no number of levels was found to fit {budget} bytes of stack"))
 }
 
-pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module: &str, program: &Shape, explain: Explain, out: &mut dyn std::io::Write) -> Result<Compiled, String> {
+pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module: &str, program: &Shape, read_source: Option<&str>, explain: Explain, out: &mut dyn std::io::Write) -> Result<Compiled, String> {
     let f = program.root;
     let mut imports = String::new();
     for name in IMPORTS { imports.push_str(&format!("import {name};\n")); }
@@ -1545,13 +1577,18 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     // An export through memory is the root, lent its structure by its
     // address alone, and emitted by `emit_any` (`lower_program_sized`).
     let sret = program.sret.as_ref().map(|(more, _)| *more);
-    let Placed { mut fork, mut placement, mut starts_at, saves, slots } = place(elab, answers, prefix, &probe, &stem, &definitions, &placed, m)?;
-    let shared = words::select(&mut fork, &probe, prefix, program)?;
+    let mut fork = planner(elab, answers, prefix, &probe, &stem, &definitions, m);
+    let shared = read_source.is_some() || words::select(&mut fork, &probe, prefix, program)?;
+    if !shared && program.arity > 8 {
+        return Err(format!("the selected FunctionIR lowering takes at most eight words, got {}", program.arity));
+    }
     let mut rooms_extra = String::new();
     let definitions = if shared {
+        let extra = if read_source.is_some() { reads::IMPORTS } else { "" };
         imports.push_str(words::IMPORTS);
-        rooms_extra = words::translated(prefix);
-        format!("{}{definitions}{rooms_extra}", words::IMPORTS)
+        imports.push_str(extra);
+        rooms_extra = words::translated(prefix, &stem);
+        format!("{}{extra}{definitions}{rooms_extra}", words::IMPORTS)
     } else { definitions };
     let emit = |prog: &str, k: usize, places: &str, names: u64| if shared {
         words::emit(prefix, m, prog, k, places, names)
@@ -1565,22 +1602,23 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     let read = |fork: &mut Reading, module: &str, item: &str|
         fork.read(&format!("{module}::{prefix}_{item}")).map_err(|e| format!("`{prefix}_{item}`: {e}"));
     let rest = |placement: &[String], left: usize| format!("[{}]", placement[placement.len() - left..].join(", "));
-    // The room table the code is lowered under: each function's frame as
-    // its placement sizes it, and its callees' rooms below
-    // (`program_rooms_by`). The lowering checks it a function at a time
-    // (`Function::roomy`); the certificate states it as a literal.
-    let reading_rooms = format!("{probe}_rooms");
     let numbers = |values: &[u64]| values.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
-    fork.define(&reading_rooms, &format!("{imports}import {probe};
+    let (mut placement, mut starts_at, table_rooms) = if shared {
+        words::plan(&mut fork, &probe, prefix, &imports, &rooms_extra, m)?
+    } else {
+        let Placed { placement, starts_at, saves, slots } = legacy_place(&mut fork, &probe, prefix, &placed, m)?;
+        let reading_rooms = format!("{probe}_rooms");
+        fork.define(&reading_rooms, &format!("{imports}import {probe};
 fn {prefix}_rooms_read() → List<Nat> {{ program_rooms_by({stem}_program(), λ (f: Nat) => rooms_at([{}], f), λ (f: Nat) => rooms_at([{}], f)) }}
 ", numbers(&slots), numbers(&saves)));
-    let table_rooms = read(&mut fork, &reading_rooms, "rooms_read")?;
-    if table_rooms.len() != m { return Err("the program's room table did not read back".into()); }
+        let rooms = read(&mut fork, &reading_rooms, "rooms_read")?;
+        if rooms.len() != m { return Err("the program's room table did not read back".into()); }
+        (placement, starts_at, rooms)
+    };
     let room = |function: usize| table_rooms[function];
     let rooms_definition = format!("
 // The stack each function asks for below its return address: its frame
-// and its callees' rooms below it (`program_rooms_by`), checked by the
-// lowering a function at a time (`Function::roomy`).
+// and its callees' rooms below it, checked at each emitted function.
 fn {prefix}_rooms() → Nat → Nat {{ λ (f: Nat) => rooms_at([{}], f) }}
 ", numbers(&table_rooms));
     // Function `k`'s code and what the placement has left after it, as the
@@ -1757,9 +1795,7 @@ fn {prefix}_placement() → List<Place> {{ {} }}
     // each function's code the cut it ends at.
     text.push_str(&super::emission::code(prefix, &items, &cuts));
     let mut before = ("Start".to_string(), format!("{prefix}_placement()"), m as u64);
-    // The shared backend checks the whole walk with Program::Placed.
-    let legacy_steps = if shared { &[][..] } else { &after[..] };
-    for (k, &(count, left, names)) in legacy_steps.iter().enumerate() {
+    for (k, &(count, left, names)) in after.iter().enumerate() {
         text.push_str(&format!("
 fn {prefix}_code_{k}() → Prog {{ {prefix}_at_{count}() }}
 
@@ -1783,7 +1819,7 @@ theorem {prefix}_emits_{k}(): EmitsAs({emitted}, {prefix}_code_{k}(), {prefix}_r
     refl
 }}
 ", emitted = emit(&before.0, k, &before.1, before.2)));
-        if alone { before = (format!("{prefix}_code_{k}()"), format!("{prefix}_rest_{k}()"), names); continue; }
+        if alone || shared { before = (format!("{prefix}_code_{k}()"), format!("{prefix}_rest_{k}()"), names); continue; }
         text.push_str(&format!("
 theorem {prefix}_emitted_{k}(): EmitsAs({functions}, {prefix}_code_{k}(), {prefix}_rest_{k}(), {names}) {{
     {next}{prog}, {places}, {labels}, {started},
@@ -1807,7 +1843,7 @@ theorem {prefix}_laid(): {prefix}_code().laid_out().IsTrue() {{
 
 {lowers}", count = items.len(), layout = super::labels::layout(prefix, &offsets, &cuts),
         lowers = if shared {
-            words::lowering(prefix, m)
+            words::lowering(prefix, &stem, &after)
         } else if sret.is_some() {
             // The functions before the root, then the root alone.
             let earlier = after[f - 1].2;
@@ -1942,6 +1978,15 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
         // `Stack::LentOver` is what the caller owes for the spans: each
         // span's address and length the words passed for it, the call
         // entered below `top`, and the file readable in memory.
+        let proof = if let Some(source) = read_source {
+            text.push_str(&reads::kept(prefix, &stem));
+            reads::returns(prefix, &stem, source, f, &parameters.join(", "), call)
+        } else {
+            format!("    λ origin last => compiled_returns_lent{through}<M>({programs}, {prefix}_placement(), {prefix}_rooms(), {prefix}_lending(addresses, now), {prefix}_code(),
+        {prefix}_lowers(), {prefix}_evaluable(), {quiet}, machine.fetch, machine.data, last, origin, machine.stack, top, loan, {f}, trivial,{keeps}
+        {list}, trivial, now, program_total_defined({prefix}_program(), now, {prefix}_defined_everywhere(), {f}, {list}), {call},
+        {prefix}_agrees(now{comma}{arguments}))", arguments = parameters.join(", "), keeps = keeps(f))
+        };
         text.push_str(&format!("
 // The code computes the source function over its spans
 // (`Prog::ComputesOver`, function_ir_correct): called at its label with
@@ -1959,10 +2004,7 @@ theorem {prefix}_returns_over<M>(machine: Machine<M>, top: Nat, addresses: List<
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, {prefix}_lending(addresses, now).spans()){comma}{typed}):
     {prefix}_code().ComputesOver(machine, top, {prefix}_lending(addresses, now), {f}, {room}, {list}, now,
         Ending(word := {call}, buffers := now)) {{
-    λ origin last => compiled_returns_lent{through}<M>({programs}, {prefix}_placement(), {prefix}_rooms(), {prefix}_lending(addresses, now), {prefix}_code(),
-        {prefix}_lowers(), {prefix}_evaluable(), {quiet}, machine.fetch, machine.data, last, origin, machine.stack, top, loan, {f}, trivial,{keeps}
-        {list}, trivial, now, program_total_defined({prefix}_program(), now, {prefix}_defined_everywhere(), {f}, {list}), {call},
-        {prefix}_agrees(now{comma}{arguments}))
+{proof}
 }}
 
 // The same read as the function's signature (`Prog::ComputesOn`,
@@ -1982,7 +2024,7 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
             left = slices.iter().map(|s| format!("{s}.bytes")).collect::<Vec<_>>().join(", "),
             ats = slices.iter().map(|s| format!("{s}.at")).collect::<Vec<_>>().join(", "),
             passed = on_slices(&parameters, slices.len(), 1).join(", "),
-            room = room(f), arguments = parameters.join(", "), keeps = keeps(f)));
+            room = room(f)));
     } else if let Some(rest) = &program.rest {
         // A record of two words: its first field in RAX and its second in
         // RDX, the System V return of such a structure. The program is
@@ -2050,6 +2092,23 @@ theorem {prefix}_implements<M>(machine: Machine<M>): {prefix}_code().Implements(
 }}
 ", room = room(f), arguments = parameters.join(", "), arity = parameters.len(), spec = curried(call, &parameters),
                 binders = binders(&parameters)) } else { String::new() }));
+    }
+    // A loan is two System V words. Keep the same borrows and buffers
+    // as the source-level slice theorem, including a writer's new bytes.
+    if lent && sret.is_none() {
+        let args = slices.iter().chain(&words).cloned().collect::<Vec<_>>().join(", ");
+        let (answer, leaves) = if program.marks.is_some() {
+            (format!("{}.value", program.on), format!("Borrow::left([{borrows}], {}.after)", program.on))
+        } else {
+            (program.on.clone(), format!("Borrow::bytes([{borrows}])"))
+        };
+        text.push_str(&format!("
+theorem {prefix}_sysv_entry<M>(machine: Machine<M>, {slices}: Slice{comma_words}{typed_words}):
+    SysvSpans<M>(machine, {prefix}_upto_0(), {entry}, {room}, [{borrows}], [{words}], {answer}, {leaves}) {{
+    sysv_spans<M>({prefix}_code(), machine, {f}, {prefix}_upto_0(), {entry}, {room}, [{borrows}], [{words}], {answer}, {leaves},
+        {prefix}_bytes(), {prefix}_entry_at(), {prefix}_returns<M>(machine, {args}))
+}}
+", room = room(f), slices = slices.join(", "), words = words.join(", "), comma_words = if words.is_empty() { "" } else { ", " }));
     }
     // Relate each word export to the actual byte string at its own offset.
     // The root and the additional symbols share the code and byte proof.

@@ -29,10 +29,11 @@
 //! every level-2 specification of the program that places to the same
 //! program (`placement_sound::spec_end_to_end`).
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
-//! The System V proof covers direct entries and the private copy for a
-//! narrow seventh argument, plus a slice returning three words through a
-//! hidden pointer. Jumps, other frames, ELF headers, the argument
-//! prelude and `--report` remain outside the proof.
+//! System V certificates cover direct entries, private copies of narrow
+//! stacked arguments and three- or four-word results via a hidden pointer.
+//! A published source pin adds an assertion at the source signature.
+//! Guarded entries, carved arrays, ELF headers, the argument prelude
+//! and `--report` remain outside the System V proof.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -44,7 +45,7 @@ use heather_cli::loader;
 use heather_elab::{function_ir_source, Elaborator, LintProfile};
 
 use crate::color;
-use crate::native::verified::spelled_text;
+use crate::native::verified::{places_literal, spelled_text};
 use crate::native::{answers::ElfAnswers, load_cyclic_modules, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 use crate::perf_heatmap::{self, ExplainJsonMeta};
 use crate::perf_obj::{self, CoreProfile};
@@ -1446,10 +1447,7 @@ fn ocr_text(s: String) → List<Nat> { function_ir_refusal::bytes_numbers(utf8::
 fn ocr_why() → List<Nat> { ocr_text(ocr_q().lower_planned_refusal()) }
 // The first routine the planner refuses (the lowering's report names its
 // routine itself), and its body as the report reads ids.
-fn ocr_at(rs: List<bytes_level::Routine>, bound, most, k: Nat) → Nat {
-    match rs { Nil => 0, Cons(r, rest) => match r.plan(bound, most) { None => k, Some(_) => ocr_at(rest, bound, most, k + 1) } }
-}
-fn ocr_routine() → Nat { ocr_at(ocr_q().routines, ocr_q().routines.len(), match ocr_q().guards() { True => 5, False => 6 }, 0) }
+fn ocr_routine() → Nat { match ocr_q().plan_fail() { Nil => 0, Cons(k, _) => k } }
 fn ocr_routines() → List<Nat> { [ocr_routine()] }
 fn ocr_body() → List<Nat> {
     ocr_text(match ocr_q().routines.nth(ocr_routine()) { None => "", Some(r) => r.body.shown() })
@@ -1577,12 +1575,6 @@ fn oc_lower_started(q: bytes_level::Program, ps: List<function_ir_lower::Place>)
 fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
 fn oc_pack(xs, rest: List<Nat>) → List<Nat> { Cons(xs.len(), xs ++ rest) }
 
-// The first routine the plan refuses.
-// `most`: the callee-saved registers a routine may save (`Program::plan_parts`).
-fn oc_plan_fail(rs: List<bytes_level::Routine>, bound, most, k: Nat) → List<Nat> {
-    match rs { Nil => Nil, Cons(r, rest) => match r.plan(bound, most) { None => [k], Some(_) => oc_plan_fail(rest, bound, most, k + 1) } }
-}
-
 fn oc_arities(rs: List<bytes_level::Routine>) → List<Nat> { rs.map(λ (r: bytes_level::Routine) => r.parameters.len()) }
 
 // Why placement refused: `place_why`'s fragment fault (counted), each
@@ -1646,18 +1638,6 @@ fn oc_params_of(ds: List<owned::TypeDesc>, fs: List<body::Func>) → List<Nat> {
         Some(f) => Cons(f.sig.params.len(), oc_param_codes(strs, f.sig.params)) ++ Cons(f.sig.results.len(), oc_result_codes(strs, f.sig.results)),
     }
 }
-
-// The plan, place by place: `[0, r]` `Into`, `[1]` `Folded`, `[2, n]`
-// `Saving`, `[3, n]` `CallSlots`, `[4, mask]` `Spilling`, `[5, name]`
-// `Short`, `[6, k, r, load]` `Slot` (`r` a register's index).
-fn oc_place(q: function_ir_lower::Place) → List<Nat> {
-    match q {
-        Into(r) => [0, r.index()], Folded => [1], Saving(n) => [2, n], CallSlots(n) => [3, n], Spilling(m) => [4, m], Short(n) => [5, n],
-        Slot(k, r, load) => [6, k, r.index(), oc_bool(load)],
-    }
-}
-
-fn oc_place_codes(ps: List<function_ir_lower::Place>) → List<Nat> { match ps { Nil => Nil, Cons(q, rest) => oc_place(q) ++ oc_place_codes(rest) } }
 
 fn oc_body_leaves(b: bytes_level::Body) → Nat {
     match b {
@@ -2202,7 +2182,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
             let params = oc_params_of(ds, fs);
             let start_bs = oc_start_bytes_fast(total_len, entry_off, oc_budget());
             let bytes = oc_bytes_fast(fast.items, lbls, 0, start_bs).map(λ (b: BitVec(8)) => b.toNat());
-            let places = oc_place_codes(fast.ps);
+            let places = bytes_level_shared_plan::place_codes(fast.ps);
             let plans_read = owned_plans::plans_numbers(plans);
             let tail: List<Nat> = match oc_certify() {
                 False => Nil,
@@ -2239,7 +2219,7 @@ fn oc_bundle() → List<Nat> {
         None => Cons(1, oc_place_report(ds, fs)),
         Some(q) => match q.allocates() {
             True => match q.plan() {
-                None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), match q.guards() { True => 5, False => 6 }, 0) ++ oc_arities(q.routines)),
+                None => Cons(2, q.plan_fail() ++ oc_arities(q.routines)),
                 Some(ps) =>
                     shared(program_guards(q.routines), λ guards =>
                     shared(room_table(rooms_rounds(q.routines, guards, q.routines.len() + 1)), λ rooms =>
@@ -2258,7 +2238,7 @@ fn oc_bundle() → List<Nat> {
                             let kinds = oc_kinds_of(q);
                             let params = oc_params_of(ds, fs);
                             let bytes = assemble(no_fills(), started.program, started.start).map(λ (b: BitVec(8)) => b.toNat());
-                            let places = oc_place_codes(ps);
+                            let places = bytes_level_shared_plan::place_codes(ps);
                             let plans_read = owned_plans::plans_numbers(plans);
                             let tail: List<Nat> = match oc_certify() {
                                 False => Nil,
@@ -2271,7 +2251,7 @@ fn oc_bundle() → List<Nat> {
                     }))),
             },
             False => match q.plan_parts() {
-                None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), match q.guards() { True => 5, False => 6 }, 0) ++ oc_arities(q.routines)),
+                None => Cons(2, q.plan_fail() ++ oc_arities(q.routines)),
                 Some(parts) =>
                     shared(q.routines.len(), λ nr =>
                     shared(program_guards(q.routines), λ guards =>
@@ -2550,31 +2530,6 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
 "#));
         Ok(text)
     }
-}
-
-/// The lowering's reads, put together and held to each other: the entry's
-/// words must be its source parameters' layouts, in order.
-/// The probe's plan (`oc_places`) as the certificate's literal.
-fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
-    const GPRS: [&str; 16] = ["Rax", "Rcx", "Rdx", "Rbx", "Rsp", "Rbp", "Rsi", "Rdi", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"];
-    let gpr = |n: u64| GPRS.get(n as usize).copied().ok_or_else(|| format!("the plan names register {n}"));
-    let mut places = Vec::new();
-    let mut at = codes;
-    while let Some((&tag, rest)) = at.split_first() {
-        let (place, rest) = match (tag, rest) {
-            (0, [r, rest @ ..]) => (format!("Into({})", gpr(*r)?), rest),
-            (1, rest) => ("Folded".to_string(), rest),
-            (2, [n, rest @ ..]) => (format!("Saving({n})"), rest),
-            (3, [n, rest @ ..]) => (format!("CallSlots({n})"), rest),
-            (4, [m, rest @ ..]) => (format!("Spilling({m})"), rest),
-            (5, [n, rest @ ..]) => (format!("Short({n})"), rest),
-            (6, [k, r, load, rest @ ..]) => (format!("Slot({k}, {}, {})", gpr(*r)?, if *load == 1 { "True" } else { "False" }), rest),
-            _ => return Err(format!("the plan's codes do not read as places at {at:?}")),
-        };
-        places.push(place);
-        at = rest;
-    }
-    Ok(places)
 }
 
 /// The probe's optimizer plan (`oc_plans_read`, owned_plans::plans_numbers)

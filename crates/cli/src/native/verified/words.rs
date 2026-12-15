@@ -1,5 +1,5 @@
-//! Straight-line word programs use the same Routine::emit and Program::lower
-//! as compile-owned. Function::plan is just a proposal for the placement.
+//! Translated word and slice programs use the same Routine::emit and Program::lower
+//! as compile-owned. The shared planner proposes a frame and placement.
 //! Neither the choice of backend nor the extracted placement is trusted.
 
 use super::{Reading, Shape, arguments, binders, curried, typed};
@@ -9,6 +9,7 @@ import bytes_level_from_function_ir_export;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import bytes_level_placed;
+import bytes_level_placed_staged;
 import bytes_level_routines;
 import bytes_level::{Program};
 import linux_world;
@@ -36,9 +37,9 @@ fn {p}_candidate() → List<Nat> {{ match word_candidate({p}_program()) {{ True 
     }
 }
 
-pub(super) fn translated(p: &str) -> String {
+pub(super) fn translated(p: &str, stem: &str) -> String {
     format!("
-fn {p}_translated() → Program {{ translate_program({p}_program()).unwrap_or(Program([])) }}
+fn {p}_translated() → Program {{ translate_program({stem}_program()).unwrap_or(Program([])) }}
 ")
 }
 
@@ -48,19 +49,38 @@ pub(super) fn emit(p: &str, m: usize, prog: &str, k: usize, places: &str, names:
     }})")
 }
 
-pub(super) fn lowering(p: &str, m: usize) -> String {
-    // A comparison per emitted frame. The last equality pins the end of
-    // the placement walk to the literal used for layout and assembly.
-    let frames = format!("{}refl{}", "⟨trivial, ".repeat(m), "⟩".repeat(m));
+pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)]) -> String {
+    // Each proof checks one emission and its frame. Name the already
+    // proved tail so the next statement need not reduce it again.
+    let m = after.len();
+    let mut more = "refl".to_string();
+    let mut steps = String::new();
+    for (k, &(_, _, names)) in after.iter().enumerate().rev() {
+        let (prog, ps, labels) = if k == 0 {
+            ("Start".to_string(), format!("{p}_placement()"), m as u64)
+        } else {
+            (format!("{p}_code_{}()", k - 1), format!("{p}_rest_{}()", k - 1), after[k - 1].2)
+        };
+        steps.push_str(&format!("
+theorem {p}_placed_{k}(): PlacedFor({p}_rooms(), {p}_code(), {m}, {p}_translated().routines.drop({k}),
+    {prog}, {k}, {ps}, {labels}) {{
+    placed_step_as({p}_rooms(), {p}_code(), {m}, {p}_translated().routines.at_below({k}, trivial), {p}_translated().routines.drop({next}),
+        {prog}, {k}, {ps}, {labels}, {p}_code_{k}(), {p}_rest_{k}(), {names}, {p}_emits_{k}(), trivial, {more})
+}}
+", next = k + 1));
+        more = format!("{p}_placed_{k}()");
+    }
     format!("
-theorem {p}_translation(): translate_program({p}_program()) = Some({p}_translated()) {{ refl }}
+theorem {p}_translation(): translate_program({stem}_program()) = Some({p}_translated()) {{ refl }}
 
-theorem {p}_fits(): program_fits({p}_program(), program_counts({p}_program())) = True {{ refl }}
-
-theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code()) {{ refl }}
-
+theorem {p}_fits(): program_fits({stem}_program(), program_counts({stem}_program())) = True {{ refl }}
+{steps}
 theorem {p}_placed(): {p}_translated().Placed({p}_placement(), {p}_code(), {p}_rooms()) {{
-    ⟨refl, ⟨refl, ⟨eq_true_of_is_true({p}_code().laid_out(), {p}_laid()), {frames}⟩⟩⟩
+    ⟨refl, ⟨refl, ⟨eq_true_of_is_true({p}_code().laid_out(), {p}_laid()), {more}⟩⟩⟩
+}}
+
+theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code()) {{
+    {p}_translated().lower_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), refl, refl)
 }}
 ")
 }
@@ -91,4 +111,32 @@ theorem {p}_implements<M>(machine: Machine<M>): {p}_code().Implements(machine, {
     {binders}{p}_returns<M>(machine{comma}{args})
 }}
 ", arity = params.len(), spec = curried(call, &params), binders = binders(&params))
+}
+
+// Each routine contributes one checked room and one length-prefixed
+// row of tagged places. This is the same place encoding as compile-owned.
+// Jump relaxation happens after reading the row, before certification.
+pub(super) fn plan(fork: &mut Reading, probe: &str, p: &str, imports: &str, translated: &str, count: usize)
+    -> Result<(Vec<String>, Vec<usize>, Vec<u64>), String> {
+    let module = format!("{probe}_plan");
+    fork.define(&module, &format!("{imports}import {probe};
+import bytes_level_shared_plan;
+{translated}
+fn {p}_plan() → List<Nat> {{ planned_placement({p}_translated()) }}
+"));
+    let raw = fork.read(&format!("{module}::{p}_plan"))?;
+    if raw.is_empty() { return Err("the shared planner refused the translated routines".into()); }
+    let malformed = "the shared planner returned a malformed frame or placement row";
+    let (rooms, mut rows) = raw.split_at_checked(count).ok_or(malformed)?;
+    let mut starts = Vec::with_capacity(count);
+    let mut placement = Vec::new();
+    for _ in 0..count {
+        let (&len, tail) = rows.split_first().ok_or(malformed)?;
+        let (row, rest) = tail.split_at_checked(usize::try_from(len).map_err(|_| malformed)?).ok_or(malformed)?;
+        starts.push(placement.len());
+        placement.extend(super::places_literal(row)?);
+        rows = rest;
+    }
+    if !rows.is_empty() { return Err(malformed.into()); }
+    Ok((placement, starts, rooms.to_vec()))
 }

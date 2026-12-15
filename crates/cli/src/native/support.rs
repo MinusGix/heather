@@ -25,7 +25,7 @@ const CWD_SENTINELS: &[&str] = &[
 // imports, in import order (issues/function-ir-verified-lowering.md, round 4).
 // Generated from the imports: edit the roots on the marker, then run
 // `scripts/lib-closures --fix` (issues/grind-closure-cost.md).
-// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal
+// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_eval_rewrites function_ir_sysv_spans bytes_level_placed_staged
 pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("logic", "lib/std/core/logic.hthr"),
     ("bool", "lib/std/core/bool.hthr"),
@@ -189,6 +189,9 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("function_ir_pass", "lib/native/function_ir/function_ir_pass.hthr"),
     ("bytes_level_from_function_ir_shift", "lib/native/bytes_level/bytes_level_from_function_ir_shift.hthr"),
     ("bytes_level_from_function_ir_mem", "lib/native/bytes_level/bytes_level_from_function_ir_mem.hthr"),
+    ("bytes_level_loop_dead", "lib/native/bytes_level/bytes_level_loop_dead.hthr"),
+    ("bytes_level_licm", "lib/native/bytes_level/bytes_level_licm.hthr"),
+    ("bytes_level_from_function_ir_copies", "lib/native/bytes_level/bytes_level_from_function_ir_copies.hthr"),
     ("bytes_level_from_function_ir_sound", "lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr"),
     ("bytes_level_from_function_ir_fits", "lib/native/bytes_level/bytes_level_from_function_ir_fits.hthr"),
     ("bytes_level_from_function_ir_export", "lib/native/bytes_level/bytes_level_from_function_ir_export.hthr"),
@@ -197,6 +200,25 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("function_ir_sysv", "lib/native/function_ir/function_ir_sysv.hthr"),
     ("bytes_level_plan", "lib/native/bytes_level/bytes_level_plan.hthr"),
     ("bytes_level_refusal", "lib/native/bytes_level/bytes_level_refusal.hthr"),
+    ("bytes_level_shared_plan", "lib/native/bytes_level/bytes_level_shared_plan.hthr"),
+    ("bytes_level_from_function_ir_complete", "lib/native/bytes_level/bytes_level_from_function_ir_complete.hthr"),
+    ("bytes_level_from_function_ir_read", "lib/native/bytes_level/bytes_level_from_function_ir_read.hthr"),
+    ("function_ir_eval_rewrites", "lib/native/function_ir/function_ir_eval_rewrites.hthr"),
+    ("function_ir_sysv_spans", "lib/native/function_ir/function_ir_sysv_spans.hthr"),
+    ("call_system", "lib/std/itree/call_system.hthr"),
+    ("linux_x86_64_sim", "lib/std/os/linux/linux_x86_64_sim.hthr"),
+    ("bytes_level_whole", "lib/native/bytes_level/bytes_level_whole.hthr"),
+    ("bytes_level_start", "lib/native/bytes_level/bytes_level_start.hthr"),
+    ("bytes_level_rels", "lib/native/bytes_level/bytes_level_rels.hthr"),
+    ("lrat", "lib/std/tactic/lrat.hthr"),
+    ("bitblast", "lib/std/tactic/bitblast.hthr"),
+    ("bv_normalize", "lib/std/tactic/bv_normalize.hthr"),
+    ("bv_decide", "lib/std/tactic/bv_decide.hthr"),
+    ("bytes_level_replay", "lib/native/bytes_level/bytes_level_replay.hthr"),
+    ("bytes_level_search", "lib/native/bytes_level/bytes_level_search.hthr"),
+    ("bytes_level_patch", "lib/native/bytes_level/bytes_level_patch.hthr"),
+    ("bytes_level_staged", "lib/native/bytes_level/bytes_level_staged.hthr"),
+    ("bytes_level_placed_staged", "lib/native/bytes_level/bytes_level_placed_staged.hthr"),
 ];
 
 pub(super) struct LoadedSupport {

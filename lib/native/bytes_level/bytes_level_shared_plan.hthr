@@ -1,0 +1,58 @@
+// Untrusted proposals read by the native drivers. A CallSlots value
+// can now exceed eight, so a tagged stream distinguishes it from a spill.
+// Certificates carry the actual Place values and check each emission.
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_routines;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64;
+import list;
+import nat;
+import bool;
+import option;
+
+fn place_code(q: Place) → List<Nat> {
+    match q {
+        Into(r) => [0, r.index()],
+        Folded => [1],
+        Saving(n) => [2, n],
+        CallSlots(n) => [3, n],
+        Spilling(m) => [4, m],
+        Short(n) => [5, n],
+        Slot(k, r, load) => [6, k, r.index(), match load { True => 1, False => 0 }],
+    }
+}
+
+fn place_codes(ps: List<Place>) → List<Nat> {
+    match ps { Nil => Nil, Cons(q, rest) => place_code(q) ++ place_codes(rest) }
+}
+
+// Size a proposed table at the frames of the actual placements. Lower
+// routines precede their callers. PlacedFor independently checks every
+// bound, so even a backwards edge to a missing room is checked.
+fn placed_rooms(rs: List<Routine>) → List<RoutinePlan> → List<Nat> → List<Nat> {
+    match rs {
+        Nil => λ _ rooms => rooms,
+        Cons(r, tail) => λ plans rooms => match plans {
+            Nil => [],
+            Cons(x, more) => {
+                let ps = x.placed([]);
+                let depth = r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(room_table(rooms));
+                placed_rooms(tail, more, rooms ++ [depth])
+            },
+        },
+    }
+}
+
+fn placement_row(p: RoutinePlan) → List<Nat> {
+    let row = place_codes(p.placed([]));
+    Cons(row.len(), row)
+}
+
+fn planned_placement(p: Program) → List<Nat> {
+    match p.plan_parts() {
+        None => [],
+        Some(plans) => placed_rooms(p.routines, plans, []) ++ plans.foldr(λ (row: RoutinePlan) (rest: List<Nat>) => placement_row(row) ++ rest, []),
+    }
+}
