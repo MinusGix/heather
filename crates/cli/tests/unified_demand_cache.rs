@@ -1044,15 +1044,19 @@ fn daemon_rejects_a_stale_call_after_a_resident_hit_and_accepts_repair() {
 #[cfg(unix)]
 #[test]
 fn facade_edits_agree_with_cold_checks() {
-    for topology in ["direct", "upstream-cycle", "client-cycle", "facade-cycle", "shadowed-path"] {
+    for topology in [
+        "direct", "upstream-cycle", "client-cycle", "facade-cycle", "shadowed-path", "internal-path",
+    ] {
         let root = scratch_dir("facade");
         let sock = root.join("d.sock");
         let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
         let write = |name: &str, src: &str| std::fs::write(root.join(format!("{name}.hthr")), src).unwrap();
         let import_peer = "import peer;\n";
         let edge = |where_| if topology == where_ { import_peer } else { "" };
-        write("base", &format!("{}fn val() -> Nat {{ 7 }}\n", edge("upstream-cycle")));
-        write("other", "fn val() -> Nat { 8 }\n");
+        let internal = topology == "internal-path";
+        let back = if internal { "import client;\n" } else { "" };
+        write("base", &format!("{back}{}fn val() -> Nat {{ 7 }}\n", edge("upstream-cycle")));
+        write("other", &format!("{back}fn val() -> Nat {{ 8 }}\n"));
         if matches!(topology, "upstream-cycle" | "client-cycle") {
             let back = if topology == "client-cycle" { "client" } else { "base" };
             write("peer", &format!("import {back};\nfn marker() -> Nat {{ 0 }}\n"));
@@ -1066,7 +1070,12 @@ fn facade_edits_agree_with_cold_checks() {
             write("facade", &format!("{back}{src}"));
         };
         write_facade(good);
-        let (local, call) = if topology == "shadowed-path" {
+        // Keep base::val live independently of the alias. The qualified
+        // call can become invalid even when both its binding and the bare
+        // name resolution are unchanged.
+        let (local, call) = if internal {
+            ("import base as b;\nfn val() -> Nat { 9 }\nfn keeper() -> Nat { b::val() }\n", "facade::val")
+        } else if topology == "shadowed-path" {
             ("fn val() -> Nat { 9 }\n", "facade::val")
         } else {
             ("", "val")
@@ -1082,7 +1091,9 @@ fn facade_edits_agree_with_cold_checks() {
             }
         };
         for daemon in [false, true] {
-            let warmup: &[&str] = if mixed {
+            let warmup: &[&str] = if internal {
+                &["client.hthr", "client.hthr"]
+            } else if mixed {
                 &["base.hthr", "other.hthr", "client.hthr", "client.hthr"]
             } else {
                 &["facade.hthr", "client.hthr", "client.hthr"]
@@ -1098,12 +1109,13 @@ fn facade_edits_agree_with_cold_checks() {
             ("export import other;\nexport import base;\n", "resolve/unbound"),
         ].into_iter().enumerate() {
             write_facade(facade);
-            let cold = run_check(&root, &root.join(format!("cold-{step}")), &["--kernel-workers", "1"], "client.hthr");
             let error = format!("error[{reason}]");
-            assert!(cold.status.code() == Some(1) && String::from_utf8_lossy(&cold.stderr).contains(&error),
-                "{topology} {facade:?} cold: {cold:?}");
-            for extra in ["", "fn extra() -> Nat { 3 }\n"] {
+            for (edit, extra) in ["", "fn extra() -> Nat { 3 }\n"].into_iter().enumerate() {
                 client(extra);
+                let store = root.join(format!("cold-{step}-{edit}"));
+                let cold = run_check(&root, &store, &["--kernel-workers", "1"], "client.hthr");
+                assert!(cold.status.code() == Some(1) && String::from_utf8_lossy(&cold.stderr).contains(&error),
+                    "{topology} {facade:?} extra={extra:?} cold: {cold:?}");
                 for daemon in [false, true] {
                     let out = check(daemon, "client.hthr");
                     assert!(out.status.code() == cold.status.code() && String::from_utf8_lossy(&out.stderr).contains(&error),

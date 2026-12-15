@@ -244,6 +244,28 @@ impl Elaborator {
             // outside it, even when this module has no external qualifiers.
             let external = scope.filter(|s| !s.imports.is_empty()
                 || !s.paths.is_empty() || !s.tactics.is_empty());
+            // A bare lookup can still resolve to the same local or imported
+            // name after a facade stops exporting it. Record the route for
+            // qualified references too, using the converged export tables
+            // so this is independent of which items have committed so far.
+            if source_slice.contains("::") && let Some(s) = scope {
+                for via in s.imports.iter().map(|imp| &imp.module)
+                    .chain(&s.paths)
+                    .chain(&s.tactics)
+                {
+                    let Some(&idx) = demand.index.by_name.get(via) else { continue };
+                    let exported = &demand.index.modules[idx].exported;
+                    for ident in &idents {
+                        if let Some(entry) = exported.get(ident) {
+                            put_str(&mut out, via);
+                            put_str(&mut out, ident);
+                            put_str(&mut out, &entry.origin.origin_module);
+                            out.extend_from_slice(&[entry.origin.kind as u8, entry.vis as u8]);
+                        }
+                    }
+                }
+                put_str(&mut out, "");
+            }
             for ident in &idents {
                 put_str(&mut out, ident);
                 let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))

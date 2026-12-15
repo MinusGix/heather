@@ -388,9 +388,17 @@ A facade can change its reexports without adding a single kernel binding.
 After an exact miss, the declaration fingerprint checks the external origins
 visible through those imports as well as the symbols in the current demand
 index. A facade in the same cycle may expose a declaration from outside
-it, including one whose bare name is shadowed in the client.
+it, including one whose bare name is shadowed in the client. When the
+origin is also in the cycle, qualified calls depend on the facade's
+export table even if another import keeps the same definition available.
 `facade_edits_agree_with_cold_checks` exercises both paths with a
 removed, redirected or ambiguous export, then restores the original facade.
+
+The CLI and language server open per-module bundles on the first lookup
+in that module. A second language server pass can reuse those decoded
+records with a fresh binding index. For the cost of an unused import and
+the remaining cost of decoding a whole module, see the
+[small module benchmark](../../perf/README.md#small-module-edits).
 
 The static fingerprint includes the ordered targets of `use instance` in
 the declaring module. Swapping two directives can change which dictionary
