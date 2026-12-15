@@ -1,0 +1,98 @@
+// The public word x and both hidden arguments go on the private
+// stack. The pin quantifies over the scratch word before the fill.
+import bitvec;
+import nat;
+import list;
+import option;
+import shape;
+import body;
+import owned;
+import owned_stack;
+import owned_spec;
+import spec_world;
+import placement_seam;
+import placement;
+import owned_pin;
+import owned_pin_entry;
+import bytes_level_sysv_array_frame;
+import owned_pin_array_stack;
+import bytes_level;
+import bytes_level_routines;
+import x86_64;
+import bytes_memory;
+import function_ir_lower;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import owned_pin_returned;
+import spec_auto;
+import spec_closed;
+
+owned fn stack_word(a, b, c, d, e, f, x: u64) → u64 {
+    let mut t = List::on_stack(x, 1);
+    t.nth(0).unwrap_or(0) + a + b + c + d + e + f
+}
+
+fn stack_fs() → List<Func> { owned::program_fns(stack_word::program) }
+generate prove_spec_total("stack_word", stack_word::program);
+
+record StackInput { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, x: u64, old: u64 }
+def stack_word::PinInput: Type = StackInput;
+fn stack_word::pin_args(a: StackInput) → List<Dyn(read_tys())> {
+    [owned_pin::read_word(a.a), owned_pin::read_word(a.b), owned_pin::read_word(a.c), owned_pin::read_word(a.d),
+        owned_pin::read_word(a.e), owned_pin::read_word(a.f), owned_pin::read_word(a.x), write_result([a.old])]
+}
+fn stack_word::pin_result(a: StackInput) → List<Dyn(read_tys())> {
+    [owned_pin::read_word(stack_word(a.a, a.b, a.c, a.d, a.e, a.f, a.x)), write_result([a.x])]
+}
+
+theorem stack_word::pin(a: StackInput):
+    leaf_world(stack_word::schema, stack_fs(), 0, stack_word::pin_args(a)) = stack_word::pin_result(a) { refl }
+
+fn placed_stack() → Program { place_program(stack_word::schema, stack_word::program).unwrap_or(Program([])) }
+// A concrete private plan keeps certificate checking independent of
+// the allocator. The lowerer validates every assignment.
+fn stack_plan() → List<function_ir_lower::Place> {
+    [Saving(0), CallSlots(9), Short(5), Short(4), Slot(7, R10, True), Slot(8, R11, True), Slot(6, Rax, True), Spilling(63),
+        Into(R10), Slot(8, R11, True), Folded, Into(R10), Slot(7, R11, True), Into(R11), Into(R10), Into(R10), Folded,
+        Into(R10), Into(R10), Into(R10), Into(R10), Into(R10), Into(R10), Into(R10), Into(Rax),
+        Short(7), Short(11), Short(10), Short(6), Folded, Into(Rdx), Into(Rsi), Into(Rdi), Into(Rcx), Into(R8),
+        Into(Rdx), Into(Rsi), Into(Rdi), Into(Rcx), Into(R8), Folded, Folded, Folded, Into(R9), Into(Rax), Folded, Into(Rdi), Into(Rcx), Folded, Into(Rdi),
+        Into(Rcx), Folded, Into(R8), Folded, Folded, Folded, Folded]
+}
+fn stack_code() → Prog { placed_stack().lower(stack_plan()).unwrap_or(Start) }
+fn stack_prefix() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xc8, 0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 16,
+        0x48, 0x89, 0xe0, 0x48, 0x81, 0xc0, 32, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8b, 0x44, 0x24, 64, 0x48, 0x89, 0x44, 0x24, 0,
+        0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 56, 0xc3]
+}
+
+theorem stack_checks(): spec_checks_below(spec_tys(stack_word::schema), spec_strs(stack_word::schema),
+    funcs_at(stack_fs()), spec_quiet(stack_fs()), stack_fs().len()) = True { refl }
+theorem stack_placed(): place(spec_tys(stack_word::schema), spec_strs(stack_word::schema), λ _ => False, stack_fs()) = Some(placed_stack()) { refl }
+theorem stack_lowered(): placed_stack().lower(stack_plan()) = Some(stack_code()) { refl }
+
+theorem stack_public<M>(a: StackInput, access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedArrayStackEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(stack_word::schema), stack_fs(), spec_dflt(stack_word::schema), True),
+        placed_stack(), Site<M>(access, data, stack_code(), last, origin), stack, top, spans, blocks, stack_word::pin_args(a),
+        stack_word::pin_result(a), [], [8], 7, [Scratch(8, 1)], stack_prefix())
+{
+    let p = spec_prog(read_tys(), spec_strs(stack_word::schema), stack_fs(), spec_dflt(stack_word::schema), True);
+    let site = Site<M>(access, data, stack_code(), last, origin);
+    let code = owned_end_to_end<M>(stack_word::schema, stack_fs(), stack_checks(), placed_stack(), stack_placed(), stack_plan(), stack_code(),
+        stack_lowered(), access, data, last, origin, stack, top, spans, blocks);
+    let pin = pinned_entry<M>(read_tys(), p, placed_stack(), site, stack, top, spans, blocks, stack_word::pin_args(a),
+        stack_word::pin_result(a), code, stack_word::pin(a));
+    pinned_array_stack_entry<M>(read_tys(), p, placed_stack(), site, stack, top, spans, blocks, stack_word::pin_args(a),
+        stack_word::pin_result(a), [], [8], 7, [Scratch(8, 1)], stack_prefix(), pin, refl, refl, refl, refl)
+}
+
+// The hidden write-back occupies no result register.
+theorem only_sum(a: StackInput):
+    source_returns(read_tys(), stack_word::ir.sig, stack_word::pin_result(a)) =
+        [owned_pin::read_word(stack_word(a.a, a.b, a.c, a.d, a.e, a.f, a.x))] { refl }

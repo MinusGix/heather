@@ -65,8 +65,8 @@ fn Stack::many_opened<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, sel
     sysv_advanced(s, many_open(size), write_gpr(Rsp, stack.at(d), s.gprs))
 }
 
-theorem Stack::many_open_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, d, size: Nat, pos: 0 < size, small: size <= 4104,
+theorem Stack::many_open_steps_bounded<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, size: Nat, pos: 0 < size, small: size <= 6152,
     rsp: s.gprs.rsp = stack.at(d + size), code: CodeResident(fetch, s.memory, canonical_block_bytes(many_open(size)), s.rip)):
     MachineSteps(fetch, data, stack.writes, s, stack.many_opened(s, d, size))
 {
@@ -77,6 +77,14 @@ theorem Stack::many_open_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     have reads: (block_reads(many_open(size), s.flags.defined) = True) =
         match near as λ b => block_reads([frame_allocate_at(b, size)], s.flags.defined) = True { _ => refl };
     sysv_advance(fetch, data, stack.writes, s, many_open(size), write_gpr(Rsp, stack.at(d), s.gprs), code, reads, effect)
+}
+
+theorem Stack::many_open_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, d, size: Nat, pos: 0 < size, small: size <= 4104,
+    rsp: s.gprs.rsp = stack.at(d + size), code: CodeResident(fetch, s.memory, canonical_block_bytes(many_open(size)), s.rip)):
+    MachineSteps(fetch, data, stack.writes, s, stack.many_opened(s, d, size))
+{
+    stack.many_open_steps_bounded(s, d, size, pos, { omega }, rsp, code)
 }
 
 fn Stack::many_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
@@ -97,8 +105,8 @@ theorem Stack::many_call_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
         ⟨rewrite(push, stack.canonical(i, fits)), ⟨rewrite(push, stack.writable(s.memory, i, fits)), eq⟩⟩)
 }
 
-theorem Stack::many_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    s: MachineState<M>, i, size: Nat, ret: u64, small: size <= 4104, code: CodeResident(fetch, s.memory, many_back(size), s.rip),
+theorem Stack::many_back_steps_bounded<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, size: Nat, ret: u64, small: size <= 6152, code: CodeResident(fetch, s.memory, many_back(size), s.rip),
     rsp: s.gprs.rsp = stack.at(i + 8), fits: i + 8 + size + 8 <= stack.size,
     saved: read_word(data, s.memory, stack.at(i + 8 + size)) = Some(ret)):
     MachineSteps(fetch, data, stack.writes, s, stack.frame_release(s, i + 8 + size, ret, many_close(size)))
@@ -118,6 +126,15 @@ theorem Stack::many_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess
     let back = sysv_form(fetch, data, stack.writes, ReturnNear, t, u, pair.right,
         ⟨stack.canonical(d, fits), Exists(ret, ⟨saved, stack.frame_return(s, d, ret, many_close(size))⟩)⟩);
     machine_steps_trans(fetch, data, stack.writes, s, t, u, close, back)
+}
+
+theorem Stack::many_back_steps<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i, size: Nat, ret: u64, small: size <= 4104, code: CodeResident(fetch, s.memory, many_back(size), s.rip),
+    rsp: s.gprs.rsp = stack.at(i + 8), fits: i + 8 + size + 8 <= stack.size,
+    saved: read_word(data, s.memory, stack.at(i + 8 + size)) = Some(ret)):
+    MachineSteps(fetch, data, stack.writes, s, stack.frame_release(s, i + 8 + size, ret, many_close(size)))
+{
+    stack.many_back_steps_bounded(s, i, size, ret, { omega }, code, rsp, fits, saved)
 }
 
 fn many_args(regs: List<SysvNarrow>, gprs: Gprs, xs: List<SysvInput>) → List<u64> {
