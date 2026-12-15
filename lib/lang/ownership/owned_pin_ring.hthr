@@ -1,0 +1,246 @@
+// Source pins for a flat circular buffer. The two cursor words live in
+// the same allocation as the data. Every guard and both stores are
+// checked even for a malformed cursor or a buffer shorter than its cap.
+import tactic;
+import string;
+import owned_spec;
+import owned_pin;
+import owned_pin_loop;
+import body;
+import shape;
+import placement_seam;
+import spec_closed;
+import list;
+import list_words;
+import option;
+import logic;
+import bool;
+import nat;
+import bitvec;
+
+fn mut_result(m: Mutated<List<u64>, u64>) → List<Dyn(read_tys())> { [read_word(m.value), write_result(m.after)] }
+
+// Short-circuit disjunction is reflected into a word flag. Keep the
+// source condition and the reflected flag separate, and relate them for
+// every combination of the four tests.
+fn invalid_flag(a, b, c, d: Bool) → u64 {
+    convoy(a, 1, convoy(b, 1, convoy(c, convoy(d, 1, 0), 1)))
+}
+
+fn invalid(xs: List<u64>, cap: u64) → Bool {
+    let upper: u64 = 268435456;
+    invalid_flag(cap.eq_bit(0), upper.unsigned_lt_bit(cap), (cap & (cap - 1)).eq_bit(0), xs.len_u64().unsigned_lt_bit(cap + 2)).eq_bit(1)
+}
+
+fn rejected(xs: List<u64>, c: u64) → Bool {
+    c == 0 || 0x10000000 < c || (c & (c - 1)) != 0 || xs.len_u64() < c + 2
+}
+
+theorem valid_test(a, b, c, d: Bool): invalid_flag(a, b, c, d).eq_bit(1) = (a || b || !c || d) {
+    match a {
+        True => refl,
+        False => match b {
+            True => refl,
+            False => match c { False => refl, True => match d { False => refl, True => refl } },
+        },
+    }
+}
+
+theorem invalid_agrees(xs: List<u64>, c: u64): invalid(xs, c) = rejected(xs, c) {
+    let limit: u64 = 0x10000000;
+    valid_test(c.eq_bit(0), limit.unsigned_lt_bit(c), (c & (c - 1)).eq_bit(0), xs.len_u64().unsigned_lt_bit(c + 2))
+}
+
+// The second guard reads the length after the first update.
+theorem two_stores(xs: List<u64>, i, v, j, w: u64, fits: xs.len() < Nat::pow(2, 64)):
+    guarded_store(guarded_store(xs, i, v), j, w) = xs.update(i.toNat(), λ _ => v).update(j.toNat(), λ _ => w) {
+    let fst = guarded_store_agrees(xs, i, v, fits);
+    let xs2 = xs.update(i.toNat(), λ _ => v);
+    let snd = guarded_store_agrees(xs2, j, w, rewrite(xs.len_update(i.toNat(), λ _ => v), fits));
+    trans(cong(fst), snd)
+}
+
+theorem mut_if(p: Bool, yes, no: Mutated<List<u64>, u64>):
+    convoy(p, mut_result(yes), mut_result(no)) = mut_result(if p { yes } else { no }) {
+    match p { True => refl, False => refl }
+}
+
+theorem mut_unless(p: Bool, yes, no: Mutated<List<u64>, u64>):
+    convoy(p, mut_result(yes), mut_result(no)) = mut_result(if !p { no } else { yes }) {
+    match p { True => refl, False => refl }
+}
+
+// Push returns a status and writes the payload before the length.
+fn push_answer(xs: List<u64>, c, v: u64) → List<Dyn(read_tys())> {
+    let n = guarded(xs, c + 1, c);
+    let t = (guarded(xs, c, 0) + n) & (c - 1);
+    let updated = guarded_store(guarded_store(xs, t, v), c + 1, n + 1);
+    let z: List<Dyn(read_tys())> = [read_word(0), write_result(xs)];
+    convoy(invalid(xs, c), z, convoy(n.unsigned_lt_bit(c), [read_word(1), write_result(updated)], z))
+}
+
+fn push_src(xs: List<u64>, c, v: u64) → Mutated<List<u64>, u64> {
+    let n = xs.nth((c + 1).toNat()).unwrap_or(c);
+    let t = (xs.nth(c.toNat()).unwrap_or(0) + n) & (c - 1);
+    let updated = xs.update(t.toNat(), λ _ => v).update((c + 1).toNat(), λ _ => n + 1);
+    let z = Mutated(xs, (0: u64));
+    if rejected(xs, c) { z } else { if !(n < c) { z } else { Mutated(updated, 1) } }
+}
+
+theorem push_agrees(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    push_answer(xs, c, v) = mut_result(push_src(xs, c, v)) {
+    let n = xs.nth((c + 1).toNat()).unwrap_or(c);
+    let t = (xs.nth(c.toNat()).unwrap_or(0) + n) & (c - 1);
+    let updated = xs.update(t.toNat(), λ _ => v).update((c + 1).toNat(), λ _ => n + 1);
+    let z = Mutated(xs, (0: u64));
+    let win = Mutated(updated, (1: u64));
+    let end = if !(n < c) { z } else { win };
+    let full = mut_unless(n.unsigned_lt_bit(c), win, z);
+    let final = mut_if(rejected(xs, c), z, end);
+    let tail = cong_fn(λ (r: List<Dyn(read_tys())>) => convoy(rejected(xs, c), mut_result(z), r), full);
+    let out = λ (k: u64) (ys: List<u64>) => convoy(k.unsigned_lt_bit(c), [read_word(1), write_result(ys)], mut_result(z));
+    let store = λ (k: u64) (head: u64) => out(k, guarded_store(guarded_store(xs, (head + k) & (c - 1), v), c + 1, k + 1));
+    let a = cong_fn(λ (k: u64) => store(k, guarded(xs, c, 0)), guarded_agrees(xs, c + 1, c, fits));
+    let b = cong_fn(λ (head: u64) => store(n, head), guarded_agrees(xs, c, 0, fits));
+    let d = cong_fn(λ (ys: List<u64>) => out(n, ys), two_stores(xs, t, v, c + 1, n + 1, fits));
+    let start = cong_fn(λ (flag: Bool) => convoy(flag, mut_result(z), store(guarded(xs, c + 1, c), guarded(xs, c, 0))), invalid_agrees(xs, c));
+    let work = cong_fn(λ (r: List<Dyn(read_tys())>) => convoy(rejected(xs, c), mut_result(z), r), trans(a, trans(b, d)));
+    trans(start, trans(work, trans(tail, final)))
+}
+
+// Pop reads the result before writing the new head and length.
+fn pop_answer(xs: List<u64>, c, v: u64) → List<Dyn(read_tys())> {
+    let n = guarded(xs, c + 1, 0);
+    let i = guarded(xs, c, 0) & (c - 1);
+    let value = guarded(xs, i, v);
+    let updated = guarded_store(guarded_store(xs, c, (i + 1) & (c - 1)), c + 1, n - 1);
+    let z: List<Dyn(read_tys())> = [read_word(v), write_result(xs)];
+    convoy(invalid(xs, c), z, convoy(n.eq_bit(0), z, [read_word(value), write_result(updated)]))
+}
+
+fn pop_src(xs: List<u64>, c, v: u64) → Mutated<List<u64>, u64> {
+    let n = xs.nth((c + 1).toNat()).unwrap_or(0);
+    let i = xs.nth(c.toNat()).unwrap_or(0) & (c - 1);
+    let value = xs.nth(i.toNat()).unwrap_or(v);
+    let updated = xs.update(c.toNat(), λ _ => (i + 1) & (c - 1)).update((c + 1).toNat(), λ _ => n - 1);
+    let z = Mutated(xs, v);
+    if rejected(xs, c) { z } else { if n == 0 { z } else { Mutated(updated, value) } }
+}
+
+theorem pop_agrees(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    pop_answer(xs, c, v) = mut_result(pop_src(xs, c, v)) {
+    let n = xs.nth((c + 1).toNat()).unwrap_or(0);
+    let i = xs.nth(c.toNat()).unwrap_or(0) & (c - 1);
+    let value = xs.nth(i.toNat()).unwrap_or(v);
+    let updated = xs.update(c.toNat(), λ _ => (i + 1) & (c - 1)).update((c + 1).toNat(), λ _ => n - 1);
+    let z = Mutated(xs, v);
+    let win = Mutated(updated, value);
+    let end = if n == 0 { z } else { win };
+    let done = mut_if(rejected(xs, c), z, end);
+    let empty = mut_if(n.eq_bit(0), z, win);
+    let out = λ (k: u64) (x: u64) (ys: List<u64>) => convoy(k.eq_bit(0), mut_result(z), [read_word(x), write_result(ys)]);
+    let stored = λ (k: u64) (slot: u64) => guarded_store(guarded_store(xs, c, (slot + 1) & (c - 1)), c + 1, k - 1);
+    let read = λ (k: u64) (slot: u64) => out(k, guarded(xs, slot, v), stored(k, slot));
+    let hg = guarded(xs, c, 0) & (c - 1);
+    let start = cong_fn(λ (flag: Bool) => convoy(flag, mut_result(z), read(guarded(xs, c + 1, 0), hg)), invalid_agrees(xs, c));
+    let a = cong_fn(λ (k: u64) => read(k, hg), guarded_agrees(xs, c + 1, 0, fits));
+    let b = cong_fn(λ (h: u64) => read(n, h & (c - 1)), guarded_agrees(xs, c, 0, fits));
+    let d = cong_fn(λ (x: u64) => out(n, x, stored(n, i)), guarded_agrees(xs, i, v, fits));
+    let e = cong_fn(λ (ys: List<u64>) => out(n, value, ys), two_stores(xs, c, (i + 1) & (c - 1), c + 1, n - 1, fits));
+    let steps = trans(a, trans(b, trans(d, trans(e, empty))));
+    trans(start, trans(cong_fn(λ (r: List<Dyn(read_tys())>) => convoy(rejected(xs, c), mut_result(z), r), steps), done))
+}
+
+// Peek uses the caller's fallback on all three failure paths.
+fn peek_args(xs: List<u64>, c, i, d: u64) → List<Dyn(read_tys())> {
+    [write_result(xs), read_word(c), read_word(i), read_word(d)]
+}
+
+fn peek_answer(xs: List<u64>, c, i, d: u64) → List<Dyn(read_tys())> {
+    let n = guarded(xs, c + 1, 0);
+    let slot = (guarded(xs, c, 0) + i) & (c - 1);
+    let value = guarded(xs, slot, d);
+    convoy(invalid(xs, c), [read_word(d)], convoy(i.unsigned_lt_bit(n), [read_word(value)], [read_word(d)]))
+}
+
+fn peek_src(xs: List<u64>, c, i, d: u64) → u64 {
+    let n = xs.nth((c + 1).toNat()).unwrap_or(0);
+    let slot = (xs.nth(c.toNat()).unwrap_or(0) + i) & (c - 1);
+    if rejected(xs, c) { d } else { if !(i < n) { d } else { xs.nth(slot.toNat()).unwrap_or(d) } }
+}
+
+theorem peek_if(b, has: Bool, v, d: u64):
+    convoy<List<Dyn(read_tys())>>(b, [read_word(d)], convoy(has, [read_word(v)], [read_word(d)])) =
+        [read_word(if b { d } else { if !has { d } else { v } })] {
+    match b { True => refl, False => match has { True => refl, False => refl } }
+}
+
+theorem peek_agrees(xs: List<u64>, c, i, d: u64, fits: xs.len() < Nat::pow(2, 64)):
+    peek_answer(xs, c, i, d) = [read_word(peek_src(xs, c, i, d))] {
+    let n = xs.nth((c + 1).toNat()).unwrap_or(0);
+    let slot = (xs.nth(c.toNat()).unwrap_or(0) + i) & (c - 1);
+    let actual = xs.nth(slot.toNat()).unwrap_or(d);
+    let out = λ (flag: Bool) (k: u64) (v: u64) => convoy<List<Dyn(read_tys())>>(flag, [read_word(d)], convoy(i.unsigned_lt_bit(k), [read_word(v)], [read_word(d)]));
+    let look = λ (head: u64) => guarded(xs, (head + i) & (c - 1), d);
+    let vg = look(guarded(xs, c, 0));
+    let a = cong_fn(λ (flag: Bool) => out(flag, guarded(xs, c + 1, 0), vg), invalid_agrees(xs, c));
+    let b = cong_fn(λ (k: u64) => out(rejected(xs, c), k, vg), guarded_agrees(xs, c + 1, 0, fits));
+    let get = trans(cong_fn(look, guarded_agrees(xs, c, 0, fits)), guarded_agrees(xs, slot, d, fits));
+    let e = cong_fn(λ (x: u64) => out(rejected(xs, c), n, x), get);
+    trans(a, trans(b, trans(e, peek_if(rejected(xs, c), i.unsigned_lt_bit(n), actual, d))))
+}
+
+// Discharge the typed entry once. The generated proof checks the source
+// call and the reflected function by conversion against separate normal
+// forms. The agreement above bridges the guarded and unguarded accesses.
+theorem ring_mut_pin(fs: List<Func>, total: FoldTotal(fs), xs: List<u64>, c, v: u64,
+    fits: xs.len() < Nat::pow(2, 64), source, expected: Mutated<List<u64>, u64>, answer: List<Dyn(read_tys())>,
+    src: source = expected, agrees: answer = mut_result(expected),
+    coded: Dyn::Coded(read_tys(), read_args(xs, c, v), (funcs_at(fs, 0)).sig.params),
+    body_eq: (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 0, read_args(xs, c, v)) = answer):
+    leaf_world(read_schema(), fs, 0, read_args(xs, c, v)) = mut_result(source) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, read_args(xs, c, v)) = ⟨coded, ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, read_args(xs, c, v), inv);
+    trans(start, trans(body_eq, trans(agrees, cong_fn(mut_result, sym(src)))))
+}
+
+theorem ring_peek_pin(fs: List<Func>, total: FoldTotal(fs), xs: List<u64>, c, i, d: u64,
+    fits: xs.len() < Nat::pow(2, 64), source: u64, src: source = peek_src(xs, c, i, d),
+    coded: Dyn::Coded(read_tys(), peek_args(xs, c, i, d), (funcs_at(fs, 0)).sig.params),
+    body_eq: (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), leaf_world(read_schema(), fs), 0, peek_args(xs, c, i, d)) = peek_answer(xs, c, i, d)):
+    leaf_world(read_schema(), fs, 0, peek_args(xs, c, i, d)) = [read_word(source)] {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, peek_args(xs, c, i, d)) = ⟨coded, ⟨fits, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, peek_args(xs, c, i, d), inv);
+    trans(start, trans(body_eq, trans(peek_agrees(xs, c, i, d, fits), rewrite(src, refl))))
+}
+
+fn pin_ring_mut(name, op: String) → Tac<List<Decl>> {
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let args = name ++ "::pin_args";
+    let source = name ++ "(xs, c, v)";
+    let thm = name ++ "::pin";
+    let mode = "owned_pin_ring::" ++ op;
+    pure([
+        source_decl(args, "fn " ++ args ++ "(xs: List<u64>, c, v: u64) → List<shape::Dyn(owned_pin::read_tys())> { owned_pin::read_args(xs, c, v) }"),
+        source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)): " ++
+            "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, " ++ args ++ "(xs, c, v)) = " ++
+            "[owned_pin::read_word(" ++ source ++ ".value), owned_pin::write_result(" ++ source ++ ".after)] { " ++
+            "owned_pin_ring::ring_mut_pin(" ++ fs ++ ", " ++ name ++ "_pres_total(), xs, c, v, fits, " ++ source ++ ", " ++ mode ++ "_src(xs, c, v), " ++
+            mode ++ "_answer(xs, c, v), refl, " ++ mode ++ "_agrees(xs, c, v, fits), refl, refl) }"),
+    ])
+}
+
+fn pin_ring_peek(name: String) → Tac<List<Decl>> {
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let args = name ++ "::pin_args";
+    let source = name ++ "(xs, c, i, d)";
+    let thm = name ++ "::pin";
+    pure([
+        source_decl(args, "fn " ++ args ++ "(xs: List<u64>, c, i, d: u64) → List<shape::Dyn(owned_pin::read_tys())> { owned_pin_ring::peek_args(xs, c, i, d) }"),
+        source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, c, i, d: u64, fits: xs.len() < Nat::pow(2, 64)): " ++
+            "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, " ++ args ++ "(xs, c, i, d)) = [owned_pin::read_word(" ++ source ++ ")] { " ++
+            "owned_pin_ring::ring_peek_pin(" ++ fs ++ ", " ++ name ++ "_pres_total(), xs, c, i, d, fits, " ++ source ++ ", refl, refl, refl) }"),
+    ])
+}

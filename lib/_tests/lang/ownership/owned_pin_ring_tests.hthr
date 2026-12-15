@@ -1,0 +1,53 @@
+// These use the actual linked exports. The args and source projections
+// are the same ones the owned certificate uses.
+import ring_buffer_native;
+import bitvec;
+import list;
+import nat;
+import owned;
+import owned_pin;
+import owned_pin_ring;
+import owned_pin_auto;
+import shape;
+import body;
+import owned_pin_loop;
+
+theorem push_result(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_push::schema, owned::program_fns([ring_push::ir]), 0, read_args(xs, c, v)) =
+        [read_word(ring_push(xs, c, v).value), write_result(ring_push(xs, c, v).after)] {
+    ring_push::pin(xs, c, v, fits)
+}
+
+theorem pop_result(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_pop_or::schema, owned::program_fns([ring_pop_or::ir]), 0, read_args(xs, c, v)) =
+        [read_word(ring_pop_or(xs, c, v).value), write_result(ring_pop_or(xs, c, v).after)] {
+    ring_pop_or::pin(xs, c, v, fits)
+}
+
+theorem peek_result(xs: List<u64>, c, i, d: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(ring_peek_or::schema, owned::program_fns([ring_peek_or::ir]), 0, peek_args(xs, c, i, d)) =
+        [read_word(ring_peek_or(xs, c, i, d))] {
+    ring_peek_or::pin(xs, c, i, d, fits)
+}
+
+// A candidate selected by the probe still has to reflect the write-back.
+// Here the status word agrees at every input but both updates are lost.
+fn lost_write(xs: List<u64>, c, v: u64) → Mutated<List<u64>, u64> { Mutated(xs, ring_push(xs, c, v).value) }
+def lost_write::schema: List<TypeDesc> = ring_push::schema;
+def lost_write::ir: Func = ring_push::ir;
+theorem lost_write_pres_total(): FoldTotal(owned::program_fns([lost_write::ir])) { ring_push_pres_total() }
+// expect-error: the kernel rejected `lost_write::pin` (NotConvertible)
+generate pin_auto("lost_write", [lost_write::ir]);
+
+// In-bounds reads still agree, while the fallback has changed.
+fn lost_fallback(xs: List<u64>, c, i, d: u64) → u64 { ring_peek_or(xs, c, i, d + 1) }
+def lost_fallback::schema: List<TypeDesc> = ring_peek_or::schema;
+def lost_fallback::ir: Func = ring_peek_or::ir;
+theorem lost_fallback_pres_total(): FoldTotal(owned::program_fns([lost_fallback::ir])) { ring_peek_or_pres_total() }
+// expect-error: the kernel rejected `lost_fallback::pin` (NotConvertible)
+generate pin_auto("lost_fallback", [lost_fallback::ir]);
+
+// Matching the argument count alone is insufficient.
+owned fn four_words(a, b, c, d: u64) → u64 { a + b + c + d }
+// expect-error: pin_auto: unsupported entry signature or routine count
+generate pin_auto("four_words", [four_words::ir]);

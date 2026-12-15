@@ -21,6 +21,10 @@ import bitvec_omega;
 import loop;
 import owned;
 import owned_spec;
+import owned_pin;
+import owned_pin_ring;
+import owned_pin_auto;
+import shape;
 import spec_closed;
 import spec_auto;
 import list_words;
@@ -107,3 +111,8 @@ theorem ring_peek_or_pres_total():
     let rs = auto_infer_ranks(fs);
     auto_spec_total(ring_peek_or::schema, fs, rs, refl, refl, refl)
 }
+
+// Check the caller-visible status or result and the entire written buffer.
+generate pin_auto("ring_push", [ring_push::ir]);
+generate pin_auto("ring_pop_or", [ring_pop_or::ir]);
+generate pin_auto("ring_peek_or", [ring_peek_or::ir]);

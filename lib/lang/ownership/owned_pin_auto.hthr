@@ -11,6 +11,7 @@ import string;
 import tactic;
 import shape;
 import body;
+import verdict;
 import owned;
 import owned_spec;
 import placement_seam;
@@ -18,6 +19,7 @@ import owned_pin;
 import owned_pin_loop;
 import owned_pin_mut_loop;
 import owned_pin_stats;
+import owned_pin_ring;
 
 // Project the accumulator passed to the loop. A missing or ill-coded
 // candidate must still satisfy the same universal equations.
@@ -45,6 +47,22 @@ fn infer_change(fs: List<Func>, _key, old: u64) → u64 {
     Dyn::back(read_tys(), SNamed(0), ys.nth(0).unwrap_or(write_result([])), []).nth(0).unwrap_or(0)
 }
 
+// A valid two-slot ring with one element. Pushing returns success,
+// popping returns the old head. This only chooses a candidate. The
+// generated proof checks the return and both writes at arbitrary inputs.
+fn infer_ring(name: String, fs: List<Func>) → Tac<List<Decl>> {
+    let args = read_args([7, 0, 0, 1], 2, 42);
+    let ans = (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), probe_acc(), 0, args);
+    let first = probe_word(ans);
+    if first.eq_bit(1) {
+        pin_ring_mut(name, "push")
+    } else if first.eq_bit(7) {
+        pin_ring_mut(name, "pop")
+    } else {
+        fail("pin_auto: unrecognized mutable word result", [])
+    }
+}
+
 fn pin_auto(name: String, prog: List<Func>) → Tac<List<Decl>> {
     let fs = owned::program_fns(prog);
     let args = "owned::program_fns(" ++ name ++ "::program)";
@@ -55,8 +73,12 @@ fn pin_auto(name: String, prog: List<Func>) → Tac<List<Decl>> {
         pin_stats(name)
     } else if fs.len().same(2) && sig.params.len().same(2) && sig.results.len().same(0) {
         pin_updates(name, "owned_pin_auto::infer_change(" ++ args ++ ")")
-    } else if fs.len().same(1) && sig.params.len().same(3) && sig.results.len().same(1) {
-        pin_read(name)
+    } else if fs.len().same(1) && Dyn::coded(read_tys(), read_args([], 0, 0), sig.params) &&
+        Dyn::coded(read_tys(), [read_word(0)], sig.res_params()) {
+        if sig.written().len().same(0) { pin_read(name) } else { infer_ring(name, fs) }
+    } else if fs.len().same(1) && Dyn::coded(read_tys(), peek_args([], 0, 0, 0), sig.params) &&
+        Dyn::coded(read_tys(), [read_word(0)], sig.res_params()) && sig.written().len().same(0) {
+        pin_ring_peek(name)
     } else if fs.len().same(1) && sig.params.len().same(3) && sig.results.len().same(0) {
         pin_write(name)
     } else {
