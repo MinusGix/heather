@@ -78,7 +78,7 @@ fn var_name(idx: u8) -> &'static str {
 }
 
 impl Expr {
-    fn is_bool(&self) -> bool {
+    pub(crate) fn is_bool(&self) -> bool {
         matches!(self, Expr::Bin(op, _, _) if op.is_bool_out())
     }
 
@@ -112,7 +112,7 @@ impl Expr {
         }
     }
 
-    fn collect_vars(&self, out: &mut BTreeSet<u8>) {
+    pub(crate) fn collect_vars(&self, out: &mut BTreeSet<u8>) {
         match self {
             Expr::Var(i) => { out.insert(*i); }
             Expr::Const(_) => {}
@@ -156,7 +156,7 @@ impl Expr {
         }
     }
 
-    fn fmt_readable(&self, width: u8) -> String {
+    pub(crate) fn fmt_readable(&self, width: u8) -> String {
         let mask = width_mask(width);
         match self {
             Expr::Var(i) => var_name(*i).to_string(),
@@ -183,7 +183,7 @@ impl Expr {
     }
 
     /// Format as a Heather `BitVec(W)` term suitable for `by bv_decide()`.
-    fn fmt_heather(&self, width: u8) -> String {
+    pub(crate) fn fmt_heather(&self, width: u8) -> String {
         let mask = width_mask(width);
         let ty = heather_ty(width);
         match self {
@@ -1114,7 +1114,7 @@ pub(crate) fn emit_heather_theorem(
     out
 }
 
-fn verify_theorem_file(path: &Path, cache_dir: Option<&str>) -> Result<(), String> {
+pub(crate) fn verify_theorem_file(path: &Path, cache_dir: Option<&str>) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("finding current heather binary: {e}"))?;
     let mut cmd = Command::new(exe);
     cmd.arg("check")
@@ -1141,7 +1141,7 @@ fn verify_theorem_file(path: &Path, cache_dir: Option<&str>) -> Result<(), Strin
 // ===========================================================================
 // 6. Terminal & JSON Presentation
 
-fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for ch in s.chars() {
         match ch {
