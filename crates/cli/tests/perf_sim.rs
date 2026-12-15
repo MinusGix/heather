@@ -48,7 +48,7 @@ fn perf_sim_runs_heather_kernels_and_reports_counters() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("perf-sim: eytzinger_lower_bound"), "stdout:\n{stdout}");
     assert!(stdout.contains("top dynamic PC hotspots:"), "stdout:\n{stdout}");
-    assert!(stdout.contains("setcc"), "expected branchless setcc hotspot:\n{stdout}");
+    assert!(stdout.contains("adc"), "expected branchless carry-flag adc hotspot:\n{stdout}");
 
     // 2. `sparse_has.s` with `--profile-file profiles/llvm/alderlake.json --json`.
     let sparse_o = dir.join("sparse.o");

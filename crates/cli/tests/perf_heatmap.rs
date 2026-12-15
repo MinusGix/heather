@@ -51,11 +51,10 @@ fn perf_obj_heatmap_terminal_on_eytzinger() {
     assert!(stdout.contains("CRIT"), "missing critical-path marker:\n{stdout}");
     assert!(stdout.contains("0 spills"), "eytzinger_lower_bound should have 0 spills:\n{stdout}");
     assert!(stdout.contains("BR"), "missing branch marker:\n{stdout}");
-    assert!(stdout.contains("mov r10, [rdi + r8*8]"), "missing indexed load disasm:\n{stdout}");
-    assert!(stdout.contains("cmp r10, rdx"), "missing cmp disasm:\n{stdout}");
-    assert!(stdout.contains("setb r10b"), "missing branchless setb disasm:\n{stdout}");
+    assert!(stdout.contains("cmp [rdi + r8*8], rdx"), "missing fused indexed-cmp disasm:\n{stdout}");
+    assert!(stdout.contains("adc r8, r8"), "missing carry-flag adc disasm:\n{stdout}");
     assert!(stdout.contains("tzcnt rcx, rcx"), "missing tzcnt disasm:\n{stdout}");
-    assert!(stdout.contains("shr rdx, cl"), "missing guarded shift disasm:\n{stdout}");
+    assert!(stdout.contains("shr rsi, cl"), "missing guarded shift disasm:\n{stdout}");
     assert!(stdout.contains('█'), "missing heat bar blocks:\n{stdout}");
 
     // Also confirm `SPILL` marker rendering on a multi-register routine (`swiss_flat_get_or.s`).
@@ -93,7 +92,7 @@ fn perf_obj_heatmap_json_schema_v1() {
     assert_eq!(doc["misp_rate_pct"], 50);
     assert_eq!(doc["symbol"], "eytzinger_lower_bound");
     assert_eq!(doc["summary"]["full_coverage"], true);
-    assert_eq!(doc["summary"]["critical_path_cyc"], 15);
+    assert_eq!(doc["summary"]["critical_path_cyc"], 13);
     assert_eq!(doc["summary"]["spills"], 0);
     assert!(doc["summary"]["loop_count"].as_u64().unwrap() >= 1);
 
@@ -106,8 +105,8 @@ fn perf_obj_heatmap_json_schema_v1() {
 
     let mut any_crit = false;
     let mut any_non_crit = false;
-    let mut saw_indexed_load = false;
-    let mut saw_inner_setb = false;
+    let mut saw_indexed_cmp = false;
+    let mut saw_inner_adc = false;
     let mut saw_loop_jcc = false;
     for insn in insns {
         assert!(insn["offset"].is_u64());
@@ -127,15 +126,15 @@ fn perf_obj_heatmap_json_schema_v1() {
         assert!((0.0..=1.0).contains(&h_norm), "heat_norm out of range: {h_norm}");
 
         let dis = insn["disasm"].as_str().unwrap();
-        if dis == "mov r10, [rdi + r8*8]" {
-            saw_indexed_load = true;
+        if dis == "cmp [rdi + r8*8], rdx" {
+            saw_indexed_cmp = true;
             assert_eq!(insn["loop_depth"], 1);
-            assert_eq!(insn["latency"], 4);
+            assert_eq!(insn["latency"], 5);
             assert_eq!(insn["on_critical_path"], true);
-            assert_eq!(insn["ports"], serde_json::json!(["LD"]));
+            assert_eq!(insn["ports"], serde_json::json!(["ALU", "LD"]));
         }
-        if dis == "setb r10b" {
-            saw_inner_setb = true;
+        if dis == "adc r8, r8" {
+            saw_inner_adc = true;
             assert_eq!(insn["is_cond_branch"], false);
             assert_eq!(insn["loop_depth"], 1);
         }
@@ -145,8 +144,8 @@ fn perf_obj_heatmap_json_schema_v1() {
         }
     }
     assert!(any_crit && any_non_crit, "expected selective DAG critical-path marking");
-    assert!(saw_indexed_load, "expected `mov r10, [rdi + r8*8]` in instructions");
-    assert!(saw_inner_setb, "expected branchless `setb r10b` in loop instructions");
+    assert!(saw_indexed_cmp, "expected fused `cmp [rdi + r8*8], rdx` in instructions");
+    assert!(saw_inner_adc, "expected branchless carry `adc r8, r8` in loop instructions");
     assert!(saw_loop_jcc, "expected conditional loop branch in instructions");
 
     let _ = std::fs::remove_dir_all(&dir);

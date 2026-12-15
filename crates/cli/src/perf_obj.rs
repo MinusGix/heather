@@ -974,18 +974,20 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
         });
     }
 
-    // ALU reg/mem ops: ADD(00..03), OR(08..0B), AND(20..23), SUB(28..2B), XOR(30..33), CMP(38..3B), TEST(84..85)
+    // ALU reg/mem ops: ADD(00..03), OR(08..0B), ADC(10..13), SBB(18..1B), AND(20..23), SUB(28..2B), XOR(30..33), CMP(38..3B), TEST(84..85)
     let alu_class = match op {
-        0x00 | 0x01 | 0x02 | 0x03 => Some(("add", false, false, (op & 2) != 0, (op & 1) == 0)),
-        0x08 | 0x09 | 0x0a | 0x0b => Some(("or", false, false, (op & 2) != 0, (op & 1) == 0)),
-        0x20 | 0x21 | 0x22 | 0x23 => Some(("and", false, false, (op & 2) != 0, (op & 1) == 0)),
-        0x28 | 0x29 | 0x2a | 0x2b => Some(("sub", false, true, (op & 2) != 0, (op & 1) == 0)),
-        0x30 | 0x31 | 0x32 | 0x33 => Some(("xor", false, true, (op & 2) != 0, (op & 1) == 0)),
-        0x38 | 0x39 | 0x3a | 0x3b => Some(("cmp", true, false, (op & 2) != 0, (op & 1) == 0)),
-        0x84 | 0x85 => Some(("test", true, false, false, (op & 1) == 0)),
+        0x00 | 0x01 | 0x02 | 0x03 => Some(("add", false, false, false, (op & 2) != 0, (op & 1) == 0)),
+        0x08 | 0x09 | 0x0a | 0x0b => Some(("or", false, false, false, (op & 2) != 0, (op & 1) == 0)),
+        0x10 | 0x11 | 0x12 | 0x13 => Some(("adc", false, false, true, (op & 2) != 0, (op & 1) == 0)),
+        0x18 | 0x19 | 0x1a | 0x1b => Some(("sbb", false, false, true, (op & 2) != 0, (op & 1) == 0)),
+        0x20 | 0x21 | 0x22 | 0x23 => Some(("and", false, false, false, (op & 2) != 0, (op & 1) == 0)),
+        0x28 | 0x29 | 0x2a | 0x2b => Some(("sub", false, true, false, (op & 2) != 0, (op & 1) == 0)),
+        0x30 | 0x31 | 0x32 | 0x33 => Some(("xor", false, true, false, (op & 2) != 0, (op & 1) == 0)),
+        0x38 | 0x39 | 0x3a | 0x3b => Some(("cmp", true, false, false, (op & 2) != 0, (op & 1) == 0)),
+        0x84 | 0x85 => Some(("test", true, false, false, false, (op & 1) == 0)),
         _ => None,
     };
-    if let Some((mnem, flags_only, zero_capable, dst_is_reg, byte_op)) = alu_class {
+    if let Some((mnem, flags_only, zero_capable, reads_flags, dst_is_reg, byte_op)) = alu_class {
         let info = parse_modrm(rest, rex_r, rex_x, rex_b)?;
         let len = pos + 1 + info.modrm_len;
         if info.is_reg {
@@ -1002,7 +1004,7 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
                 });
             }
             let writes = if flags_only { vec![] } else { vec![dst] };
-            return Some(make_alu(offset, len, mnem, disasm, p.alu_lat, vec![dst, src], writes, false, true));
+            return Some(make_alu(offset, len, mnem, disasm, p.alu_lat, vec![dst, src], writes, reads_flags, true));
         } else if dst_is_reg || flags_only {
             let mut reads = mem_addr_reads(&info);
             reads.push(info.reg_field);
@@ -1017,7 +1019,7 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
             return Some(DecodedOp {
                 offset, len, mnemonic: mnem, disasm, flow: ControlFlow::Fallthrough,
                 latency: p.load_l1_lat + p.alu_lat, uops: 2, alu_work: 1, load_work: 1, store_work: 0, branch_work: 0, mul_work: 0, div_work: 0,
-                reads, writes, reads_flags: false, writes_flags: true,
+                reads, writes, reads_flags, writes_flags: true,
                 is_spill: is_rsp_slot(&info), is_branch: false, is_load: true, is_store: false,
             });
         } else {
@@ -1028,15 +1030,15 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
             return Some(DecodedOp {
                 offset, len, mnemonic: mnem, disasm, flow: ControlFlow::Fallthrough,
                 latency: p.load_l1_lat + p.alu_lat + p.store_lat, uops: 3, alu_work: 1, load_work: 1, store_work: 1, branch_work: 0, mul_work: 0, div_work: 0,
-                reads, writes: vec![], reads_flags: false, writes_flags: true,
+                reads, writes: vec![], reads_flags, writes_flags: true,
                 is_spill: is_rsp_slot(&info), is_branch: false, is_load: true, is_store: true,
             });
         }
     }
 
-    // Immediate ALU accumulator forms: 05/0D/25/2D/35/3D/A9 id, 3C/A8 ib
-    if matches!(op, 0x05 | 0x0d | 0x25 | 0x2d | 0x35 | 0x3d | 0xa9 | 0x3c | 0xa8) {
-        let byte_op = matches!(op, 0x3c | 0xa8);
+    // Immediate ALU accumulator forms: 05/0D/15/1D/25/2D/35/3D/A9 id, 14/1C/3C/A8 ib
+    if matches!(op, 0x05 | 0x0d | 0x14 | 0x15 | 0x1c | 0x1d | 0x25 | 0x2d | 0x35 | 0x3d | 0xa9 | 0x3c | 0xa8) {
+        let byte_op = matches!(op, 0x14 | 0x1c | 0x3c | 0xa8);
         let imm_len = if byte_op { 1 } else if has_66 { 2 } else { 4 };
         let imm = if byte_op {
             fmt_imm_u64(read_imm_u64(rest, imm_len)?)
@@ -1045,15 +1047,16 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
         } else {
             fmt_imm_u64(read_imm_u64(rest, imm_len)?)
         };
-        let (mnem, flags_only) = match op {
-            0x05 => ("add", false), 0x0d => ("or", false), 0x25 => ("and", false),
-            0x2d => ("sub", false), 0x35 => ("xor", false),
-            0x3d | 0x3c => ("cmp", true), _ => ("test", true),
+        let (mnem, flags_only, reads_flags) = match op {
+            0x05 => ("add", false, false), 0x0d => ("or", false, false),
+            0x14 | 0x15 => ("adc", false, true), 0x1c | 0x1d => ("sbb", false, true),
+            0x25 => ("and", false, false), 0x2d => ("sub", false, false), 0x35 => ("xor", false, false),
+            0x3d | 0x3c => ("cmp", true, false), _ => ("test", true, false),
         };
         let rname = reg_sized(RAX, rex_w, has_66, byte_op, has_rex);
         let disasm = format!("{mnem} {rname}, {imm}");
         let writes = if flags_only { vec![] } else { vec![RAX] };
-        return Some(make_alu(offset, pos + 1 + imm_len, mnem, disasm, p.alu_lat, vec![RAX], writes, false, true));
+        return Some(make_alu(offset, pos + 1 + imm_len, mnem, disasm, p.alu_lat, vec![RAX], writes, reads_flags, true));
     }
 
     // Immediate ALU ModRM forms: 80 /d ib, 81 /d id, 83 /d ib
@@ -1064,10 +1067,12 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
         let len = pos + 1 + info.modrm_len + imm_len;
         if b.len() < len { return None; }
         let digit = info.reg_field & 7;
-        let (mnem, flags_only) = match digit {
-            0 => ("add", false), 1 => ("or", false), 4 => ("and", false),
-            5 => ("sub", false), 6 => ("xor", false), 7 => ("cmp", true),
-            _ => ("alu", false),
+        let (mnem, flags_only, reads_flags) = match digit {
+            0 => ("add", false, false), 1 => ("or", false, false),
+            2 => ("adc", false, true), 3 => ("sbb", false, true),
+            4 => ("and", false, false), 5 => ("sub", false, false),
+            6 => ("xor", false, false), 7 => ("cmp", true, false),
+            _ => ("alu", false, false),
         };
         let imm_slice = &rest[info.modrm_len..];
         let imm = if op == 0x83 || (op == 0x81 && rex_w) {
@@ -1079,13 +1084,13 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
             let writes = if flags_only { vec![] } else { vec![info.rm_reg] };
             let rname = reg_sized(info.rm_reg, rex_w, has_66, byte_op, has_rex);
             let disasm = format!("{mnem} {rname}, {imm}");
-            return Some(make_alu(offset, len, mnem, disasm, p.alu_lat, vec![info.rm_reg], writes, false, true));
+            return Some(make_alu(offset, len, mnem, disasm, p.alu_lat, vec![info.rm_reg], writes, reads_flags, true));
         } else if flags_only {
             let disasm = format!("{mnem} {}, {imm}", fmt_mem(&info, Some(size_ptr(rex_w, has_66, byte_op))));
             return Some(DecodedOp {
                 offset, len, mnemonic: mnem, disasm, flow: ControlFlow::Fallthrough,
                 latency: p.load_l1_lat + p.alu_lat, uops: 2, alu_work: 1, load_work: 1, store_work: 0, branch_work: 0, mul_work: 0, div_work: 0,
-                reads: mem_addr_reads(&info), writes: vec![], reads_flags: false, writes_flags: true,
+                reads: mem_addr_reads(&info), writes: vec![], reads_flags, writes_flags: true,
                 is_spill: is_rsp_slot(&info), is_branch: false, is_load: true, is_store: false,
             });
         } else {
@@ -1093,7 +1098,7 @@ pub(crate) fn decode_op(bytes: &[u8], offset: usize, p: &CoreProfile) -> Option<
             return Some(DecodedOp {
                 offset, len, mnemonic: mnem, disasm, flow: ControlFlow::Fallthrough,
                 latency: p.load_l1_lat + p.alu_lat + p.store_lat, uops: 3, alu_work: 1, load_work: 1, store_work: 1, branch_work: 0, mul_work: 0, div_work: 0,
-                reads: mem_addr_reads(&info), writes: vec![], reads_flags: false, writes_flags: true,
+                reads: mem_addr_reads(&info), writes: vec![], reads_flags, writes_flags: true,
                 is_spill: is_rsp_slot(&info), is_branch: false, is_load: true, is_store: true,
             });
         }
@@ -2222,5 +2227,32 @@ mod tests {
         assert_eq!(rep.ops[3].disasm, "prefetcht0 [rdi + r8*8]");
         assert_eq!(rep.ops[3].reads, vec![7, 8]);
         assert!(rep.ops[3].writes.is_empty());
+    }
+
+    #[test]
+    fn perf_obj_decodes_adc_and_sbb_with_flags_dep() {
+        let code: [u8; 15] = [
+            0x4a, 0x39, 0x14, 0xc7,                         // cmp [rdi + r8*8], rdx
+            0x4d, 0x11, 0xc0,                               // adc r8, r8
+            0x48, 0x19, 0xc0,                               // sbb rax, rax
+            0x48, 0x83, 0xd0, 0x01,                         // adc rax, 1
+            0xc3,                                           // ret
+        ];
+        let p = CoreProfile::zen3();
+        let rep = analyze_bytes("probe.o", "f", &code, &p, 50);
+        assert!(rep.gray_offset.is_none(), "expected full decode, gray={:?}", rep.gray_offset);
+        assert_eq!(rep.decoded_bytes, code.len());
+        assert_eq!(rep.ops[0].disasm, "cmp [rdi + r8*8], rdx");
+        assert!(rep.ops[0].writes_flags);
+        assert_eq!(rep.ops[1].mnemonic, "adc");
+        assert_eq!(rep.ops[1].disasm, "adc r8, r8");
+        assert!(rep.ops[1].reads_flags && rep.ops[1].writes_flags);
+        assert_eq!(rep.ops[2].mnemonic, "sbb");
+        assert_eq!(rep.ops[2].disasm, "sbb rax, rax");
+        assert!(rep.ops[2].reads_flags && rep.ops[2].writes_flags);
+        assert_eq!(rep.ops[2].latency, p.alu_lat, "sbb r,r depends on CF and is not zero-latency");
+        assert_eq!(rep.ops[3].mnemonic, "adc");
+        assert_eq!(rep.ops[3].disasm, "adc rax, 1");
+        assert!(rep.ops[3].reads_flags && rep.ops[3].writes_flags);
     }
 }
