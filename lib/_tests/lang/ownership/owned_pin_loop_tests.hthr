@@ -42,7 +42,7 @@ generate pin_foldl("checksum", "BitVec::add", 0);
 
 theorem checksum_fold(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)):
     leaf_world(checksum::schema, owned::program_fns(checksum::program), 0, fold_args(xs)) = [owned_pin::read_word(xs.foldl(λ a x => a + x, 0))] {
-    checksum::pin(xs, fits)
+    checksum::pin(checksum_PinInput(xs, fits))
 }
 
 // The real loop is called from routine zero, then inlined by placement.
@@ -65,7 +65,7 @@ theorem checksum_public<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
     let code = owned_end_to_end<M>(checksum::schema, sum_fs(), refl, sum_placed(), refl, sum_places(), sum_code(), refl,
         access, data, last, origin, stack, top, spans, blocks);
     let pin = pinned_entry<M>(read_tys(), p, sum_placed(), site, stack, top, spans, blocks, fold_args(xs), out,
-        code, checksum::pin(xs, fits));
+        code, checksum::pin(checksum_PinInput(xs, fits)));
     pinned_sysv_entry<M>(read_tys(), p, sum_placed(), site, stack, top, spans, blocks, fold_args(xs), out, [], [],
         pin, sysv_adapter<M>([], [], refl, refl), refl, refl)
 }

@@ -7,6 +7,7 @@ import bool;
 import list;
 import string;
 import tactic;
+import owned_pin_inputs;
 import owned;
 import owned_spec;
 import owned_pin;
@@ -32,18 +33,12 @@ fn pin_pair_with(name, ctor, op: String) → Tac<List<Decl>> {
     let ds = name ++ "::schema";
     let fs = "owned::program_fns([" ++ name ++ "::ir])";
     let tys = "owned_spec::spec_tys(" ++ ds ++ ")";
-    let args = name ++ "::pin_args";
-    let result = name ++ "::pin_result";
-    let thm = name ++ "::pin";
-    let argv = args ++ "(x, y)";
-    let value = result ++ "(x, y)";
-    pure([
-        source_decl(args, "fn " ++ args ++ "(x: u8, y: u64) → List<shape::Dyn(" ++ tys ++ ")> { [shape::Dyn(shape::SNamed(0), ⟨x, ⟨y, trivial⟩⟩)] }"),
-        source_decl(result, "fn " ++ result ++ "(x: u8, y: u64) → u64 { " ++ name ++ "(" ++ ctor ++ "(x, y)) }"),
-        source_decl(thm, "theorem " ++ thm ++ "(x: u8, y: u64): " ++
-            "owned_pin::leaf_world(" ++ ds ++ ", " ++ fs ++ ", 0, " ++ argv ++ ") = [owned_pin_words::pin_word(" ++ tys ++ ", " ++ value ++ ")] { " ++
-            "owned_pin_pair::pair_agrees(" ++ ds ++ ", " ++ fs ++ ", " ++ argv ++ ", " ++ op ++ ", x, y, " ++ value ++ ", refl, refl, refl) }"),
-    ])
+    let fields = "x: u8, y: u64";
+    let inputs = "[shape::Dyn(shape::SNamed(0), ⟨a.x, ⟨a.y, trivial⟩⟩)]";
+    let call = name ++ "(" ++ ctor ++ "(a.x, a.y))";
+    let proof = "owned_pin_pair::pair_agrees(" ++ ds ++ ", " ++ fs ++ ", " ++ name ++ "::pin_args(a), " ++ op ++
+        ", a.x, a.y, " ++ call ++ ", refl, refl, refl)";
+    pin_decls(name, fs, fields, inputs, call, "[owned_pin_words::pin_word(" ++ tys ++ ", r)]", proof)
 }
 
 fn pin_pair(name, ctor: String) → Tac<List<Decl>> {

@@ -12,7 +12,6 @@ import bitvec;
 import owned;
 import owned_spec;
 import owned_pin;
-import shape;
 import owned_pin_sparse;
 import owned_pin_auto;
 import spec_closed;

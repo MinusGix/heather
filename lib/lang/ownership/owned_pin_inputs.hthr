@@ -6,13 +6,24 @@ import list;
 import bool;
 import tactic;
 
-inductive BufferLayout { BufferIndex, BufferUpdate, BufferLookup, SparseIndex }
-
-fn typed_pin(name: String, layout: BufferLayout, mutates: Bool, proof: String) → Tac<List<Decl>> {
+fn pin_decls(name, fs, fields, inputs, call, outputs, proof: String) → Tac<List<Decl>> {
     let ty = name ++ "::PinInput";
     let args = name ++ "::pin_args";
     let result = name ++ "::pin_result";
     let thm = name ++ "::pin";
+    let sig = "(a: " ++ ty ++ ") → owned_pin::PinData(" ++ name ++ "::schema)";
+    pure([
+        source_decl(ty, "record " ++ name ++ "_PinInput { " ++ fields ++ " } def " ++ ty ++ ": Type = " ++ name ++ "_PinInput;"),
+        source_decl(args, "fn " ++ args ++ sig ++ " { " ++ inputs ++ " }"),
+        source_decl(result, "fn " ++ result ++ sig ++ " { let r = " ++ call ++ "; " ++ outputs ++ " }"),
+        source_decl(thm, "theorem " ++ thm ++ "(a: " ++ ty ++ "): owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, " ++
+            args ++ "(a)) = " ++ result ++ "(a) { " ++ proof ++ " }"),
+    ])
+}
+
+inductive BufferLayout { BufferIndex, BufferUpdate, BufferLookup, SparseIndex }
+
+fn typed_pin(name: String, layout: BufferLayout, mutates: Bool, proof: String) → Tac<List<Decl>> {
     let fields: String = match layout {
         BufferIndex => "xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)",
         BufferUpdate => "xs: List<u64>, cap: u64, value: u64, fits: xs.len() < Nat::pow(2, 64)",
@@ -38,12 +49,5 @@ fn typed_pin(name: String, layout: BufferLayout, mutates: Bool, proof: String) �
             _ => "[owned_pin::read_word(r.value), owned_pin::write_result(r.after)]",
         },
     };
-    let sig = "(a: " ++ ty ++ ") → List<shape::Dyn(owned_pin::read_tys())>";
-    pure([
-        source_decl(ty, "record " ++ name ++ "_PinInput { " ++ fields ++ " } def " ++ ty ++ ": Type = " ++ name ++ "_PinInput;"),
-        source_decl(args, "fn " ++ args ++ sig ++ " { " ++ inputs ++ " }"),
-        source_decl(result, "fn " ++ result ++ sig ++ " { let r = " ++ call ++ "; " ++ outputs ++ " }"),
-        source_decl(thm, "theorem " ++ thm ++ "(a: " ++ ty ++ "): owned_pin::leaf_world(" ++ name ++ "::schema, owned::program_fns([" ++ name ++ "::ir]), 0, " ++
-            args ++ "(a)) = " ++ result ++ "(a) { " ++ proof ++ " }"),
-    ])
+    pin_decls(name, "owned::program_fns([" ++ name ++ "::ir])", fields, inputs, call, outputs, proof)
 }

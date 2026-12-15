@@ -58,7 +58,7 @@ theorem histogram_public<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
     let code = owned_end_to_end<M>(histogram::schema, hist_fs(), refl, hist_placed(), refl, hist_places(), hist_code(), refl,
         access, data, last, origin, stack, top, spans, blocks);
     let pin = pinned_entry<M>(read_tys(), p, hist_placed(), site, stack, top, spans, blocks, update_args(keys, counts), out,
-        code, histogram::pin(keys, counts, small, fits));
+        code, histogram::pin(histogram_PinInput(keys, counts, small, fits)));
     pinned_sysv_entry<M>(read_tys(), p, hist_placed(), site, stack, top, spans, blocks, update_args(keys, counts), out, [], [],
         pin, sysv_adapter<M>([], [], refl, refl), refl, refl)
 }

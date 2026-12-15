@@ -8,7 +8,6 @@ import owned_pin_slot;
 import owned_pin_auto;
 import owned_pin_loop;
 import body;
-import shape;
 import bitvec;
 import list;
 import nat;

@@ -33,7 +33,7 @@ generate pin_read("fetch");
 theorem fetch_pinned(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64)):
     (spec_prog(spec_tys(fetch::schema), spec_strs(fetch::schema), owned::program_fns([fetch::ir]), spec_dflt(fetch::schema), True)).w(0, read_args(xs, i, d))
         = [owned_pin::read_word(xs.nth(i.toNat()).unwrap_or(d))] {
-    fetch::pin(xs, i, d, fits)
+    fetch::pin(fetch_PinInput(xs, i, d, fits))
 }
 
 // The lowered entry, with the source function itself in the conclusion.
@@ -54,7 +54,7 @@ theorem fetch_entry<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64
         read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))],
         owned_end_to_end<M>(fetch::schema, fetch_fs(), refl, fetch_placed(), refl, fetch_places(), fetch_code(), refl,
             access, data, last, origin, stack, top, spans, blocks),
-        fetch::pin(xs, i, d, fits))
+        fetch::pin(fetch_PinInput(xs, i, d, fits)))
 }
 
 // Four register words, no narrow arguments or hidden result pointer.
@@ -80,7 +80,7 @@ generate pin_write("store_at");
 theorem store_pinned(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 64)):
     (spec_prog(spec_tys(store_at::schema), spec_strs(store_at::schema), owned::program_fns([store_at::ir]), spec_dflt(store_at::schema), True)).w(0, read_args(xs, i, v))
         = [write_result(xs.update(i.toNat(), λ _ => v))] {
-    store_at::pin(xs, i, v, fits)
+    store_at::pin(store_at_PinInput(xs, i, v, fits))
 }
 
 // The written parameter in the result must read back as the source
@@ -103,7 +103,7 @@ theorem store_public<M>(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 6
     let code = owned_end_to_end<M>(store_at::schema, store_fs(), refl, store_placed(), refl, store_places(), store_code(), refl,
         access, data, last, origin, stack, top, spans, blocks);
     let pin = pinned_entry<M>(read_tys(), p, store_placed(), site, stack, top, spans, blocks, read_args(xs, i, v), out,
-        code, store_at::pin(xs, i, v, fits));
+        code, store_at::pin(store_at_PinInput(xs, i, v, fits)));
     pinned_sysv_entry<M>(read_tys(), p, store_placed(), site, stack, top, spans, blocks, read_args(xs, i, v), out, [], [],
         pin, sysv_adapter<M>([], [], refl, refl), refl, refl)
 }

@@ -18,6 +18,7 @@ import placement_seam;
 import owned_pin;
 import owned_pin_loop;
 import tactic;
+import owned_pin_inputs;
 import string;
 
 record Stats { lo: u64, hi: u64, sum: u64 }
@@ -166,7 +167,6 @@ theorem pin_stats_entry<A>(fs: List<Func>, total: FoldTotal(fs), run: StatsRun()
 // proof. The loop's local names and the source tuple's field names are
 // specific to the min/max/sum idiom. Neither is read from the IR.
 fn pin_stats(name: String) → Tac<List<Decl>> {
-    let thm = name ++ "::pin";
     let args = "(xs, xs.len_u64(), s.lo, s.hi, s.sum, i)";
     let unfold = name ++ "::run::unfold" ++ args;
     let state = "owned_pin_stats::StatsState(owned_pin_stats::Stats(r.lo, r.hi, r.sum), r.i)";
@@ -174,15 +174,13 @@ fn pin_stats(name: String) → Tac<List<Decl>> {
     let inner = "match q: s.hi.unsigned_lt_bit(x) { True => " ++ branch ++ ", False => " ++ branch ++ " }";
     let fs = "owned::program_fns(" ++ name ++ "::program)";
     let out = "[owned_pin::read_word(r.min_v), owned_pin::read_word(r.max_v), owned_pin::read_word(r.sum_v)]";
-    let source = name ++ "(xs)";
-    pure([source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)): " ++
-        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin_loop::fold_args(xs)) = " ++
-        "[owned_pin::read_word(" ++ source ++ ".min_v), owned_pin::read_word(" ++ source ++ ".max_v), owned_pin::read_word(" ++ source ++ ".sum_v)] { " ++
-        "let run: owned_pin_stats::StatsRun() = λ xs s i => { let r = " ++ name ++ "::run" ++ args ++ "; " ++ state ++ " }; " ++
+    let source = name ++ "(a.xs)";
+    let proof = "let run: owned_pin_stats::StatsRun() = λ xs s i => { let r = " ++ name ++ "::run" ++ args ++ "; " ++ state ++ " }; " ++
         "have more: owned_pin_stats::StatsContinue(run) = λ xs s i go => { " ++
         "let x = xs.nth(i.toNat()).unwrap_or(0); let h = rewrite(go, in := " ++ unfold ++ "); " ++
         "match p: x.unsigned_lt_bit(s.lo) { True => " ++ inner ++ ", False => " ++ inner ++ " } }; " ++
         "have done: owned_pin_stats::StatsStop(run) = λ xs s i end => cong_fn(λ r => " ++ state ++ ", rewrite(end, in := " ++ unfold ++ ")); " ++
-        "owned_pin_stats::pin_stats_entry(" ++ fs ++ ", " ++ name ++ "_pres_total(), run, more, done, xs, fits, " ++ source ++
-        ", λ a b c => (a, b, c), λ r => " ++ out ++ ", refl, λ _ _ _ => refl, refl, λ _ _ _ => refl, λ _ _ => refl, λ _ _ _ _ => refl) }")])
+        "owned_pin_stats::pin_stats_entry(" ++ fs ++ ", " ++ name ++ "_pres_total(), run, more, done, a.xs, a.fits, " ++ source ++
+        ", λ a b c => (a, b, c), λ r => " ++ out ++ ", refl, λ _ _ _ => refl, refl, λ _ _ _ => refl, λ _ _ => refl, λ _ _ _ _ => refl)";
+    pin_decls(name, fs, "xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)", "owned_pin_loop::fold_args(a.xs)", source, out, proof)
 }

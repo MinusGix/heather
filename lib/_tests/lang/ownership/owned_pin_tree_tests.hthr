@@ -7,7 +7,6 @@ import owned_pin_access;
 import owned_pin_tree;
 import owned_pin_auto;
 import owned_pin_loop;
-import shape;
 import body;
 import list;
 import nat;

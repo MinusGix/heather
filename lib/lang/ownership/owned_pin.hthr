@@ -20,6 +20,10 @@ import spec_world;
 import placement_seam;
 import string;
 import tactic;
+import owned_pin_inputs;
+
+// The generated encoders use the schema of the actual source declaration.
+fn PinData(ds: List<TypeDesc>) → Type { List<Dyn(spec_tys(ds))> }
 
 fn read_schema() → List<TypeDesc> { [DList(SWord(WBits(64)))] }
 
@@ -94,12 +98,11 @@ theorem pin_guarded(fs: List<Func>, xs: List<u64>, i, d, source: u64,
 }
 
 fn pin_read(name: String) → Tac<List<Decl>> {
-    let thm = name ++ "::pin";
     let fs = "owned::program_fns([" ++ name ++ "::ir])";
-    let call = name ++ "(xs, i, d)";
-    pure([source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64)): " ++
-        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin::read_args(xs, i, d)) = [owned_pin::read_word(" ++ call ++ ")] " ++
-        "{ owned_pin::pin_guarded(" ++ fs ++ ", xs, i, d, " ++ call ++ ", fits, refl, refl, refl) }")])
+    let call = name ++ "(a.xs, a.i, a.d)";
+    let proof = "owned_pin::pin_guarded(" ++ fs ++ ", a.xs, a.i, a.d, " ++ call ++ ", a.fits, refl, refl, refl)";
+    pin_decls(name, fs, "xs: List<u64>, i: u64, d: u64, fits: xs.len() < Nat::pow(2, 64)",
+        "owned_pin::read_args(a.xs, a.i, a.d)", call, "[owned_pin::read_word(r)]", proof)
 }
 
 // A total write leaves the sequence unchanged out of bounds. The
@@ -133,10 +136,9 @@ theorem pin_guarded_store(fs: List<Func>, xs: List<u64>, i, v: u64, after: List<
 }
 
 fn pin_write(name: String) → Tac<List<Decl>> {
-    let thm = name ++ "::pin";
     let fs = "owned::program_fns([" ++ name ++ "::ir])";
-    let call = name ++ "(xs, i, v).after";
-    pure([source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 64)): " ++
-        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin::read_args(xs, i, v)) = [owned_pin::write_result(" ++ call ++ ")] " ++
-        "{ owned_pin::pin_guarded_store(" ++ fs ++ ", xs, i, v, " ++ call ++ ", fits, refl, refl, refl) }")])
+    let call = name ++ "(a.xs, a.i, a.v)";
+    let proof = "owned_pin::pin_guarded_store(" ++ fs ++ ", a.xs, a.i, a.v, " ++ call ++ ".after, a.fits, refl, refl, refl)";
+    pin_decls(name, fs, "xs: List<u64>, i: u64, v: u64, fits: xs.len() < Nat::pow(2, 64)",
+        "owned_pin::read_args(a.xs, a.i, a.v)", call, "[owned_pin::write_result(r.after)]", proof)
 }

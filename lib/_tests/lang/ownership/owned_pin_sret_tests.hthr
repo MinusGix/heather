@@ -45,7 +45,7 @@ theorem stats_public<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), access:
     let code = owned_end_to_end<M>(abi_triple_stats::schema, stats_fs(), refl, stats(), refl, stats_plan(), stats_code(), refl,
         access, data, last, origin, stack, top, spans, blocks);
     let pin = pinned_entry<M>(read_tys(), p, stats(), site, stack, top, spans, blocks, fold_args(xs), out,
-        code, abi_triple_stats::pin(xs, fits));
+        code, abi_triple_stats::pin(abi_triple_stats_PinInput(xs, fits)));
     pinned_sret_entry<M>(read_tys(), p, stats(), site, stack, top, spans, blocks, fold_args(xs),
         r.min_v, r.max_v, r.sum_v, sysv_sret_bytes(), pin, refl, refl, refl, refl, refl)
 }

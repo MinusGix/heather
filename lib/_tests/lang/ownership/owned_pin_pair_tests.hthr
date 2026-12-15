@@ -33,15 +33,15 @@ theorem packed_signature(): narrow_params(abi_packed_read::schema, [abi_packed_r
 theorem poly_signature(): narrow_params(poly_slot_read_u8_u64::schema, [poly_slot_read_u8_u64::ir]) = Some([]) { refl }
 
 theorem packed_value(x: u8, y: u64):
-    leaf_world(abi_packed_read::schema, owned::program_fns([abi_packed_read::ir]), 0, abi_packed_read::pin_args(x, y)) =
+    leaf_world(abi_packed_read::schema, owned::program_fns([abi_packed_read::ir]), 0, abi_packed_read::pin_args(abi_packed_read_PinInput(x, y))) =
         [pin_word(spec_tys(abi_packed_read::schema), abi_packed_read(PackedHdr(x, y)))] {
-    abi_packed_read::pin(x, y)
+    abi_packed_read::pin(abi_packed_read_PinInput(x, y))
 }
 
 theorem slot_value(x: u8, y: u64):
-    leaf_world(poly_slot_read_u8_u64::schema, owned::program_fns([poly_slot_read_u8_u64::ir]), 0, poly_slot_read_u8_u64::pin_args(x, y)) =
+    leaf_world(poly_slot_read_u8_u64::schema, owned::program_fns([poly_slot_read_u8_u64::ir]), 0, poly_slot_read_u8_u64::pin_args(poly_slot_read_u8_u64_PinInput(x, y))) =
         [pin_word(spec_tys(poly_slot_read_u8_u64::schema), poly_slot_read_u8_u64(PolyPairSlot(x, y)))] {
-    poly_slot_read_u8_u64::pin(x, y)
+    poly_slot_read_u8_u64::pin(poly_slot_read_u8_u64_PinInput(x, y))
 }
 
 // A record is one reference argument. The caller has no narrow word
@@ -55,18 +55,18 @@ theorem packed_public<M>(x: u8, y: u64, access: FetchAccess<M>, data: ByteReadAc
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(spec_tys(abi_packed_read::schema),
         spec_prog(spec_tys(abi_packed_read::schema), spec_strs(abi_packed_read::schema), packed_fs(), spec_dflt(abi_packed_read::schema), True),
-        packed_placed(), Site<M>(access, data, packed_code(), last, origin), stack, top, spans, blocks, abi_packed_read::pin_args(x, y),
+        packed_placed(), Site<M>(access, data, packed_code(), last, origin), stack, top, spans, blocks, abi_packed_read::pin_args(abi_packed_read_PinInput(x, y)),
         [pin_word(spec_tys(abi_packed_read::schema), abi_packed_read(PackedHdr(x, y)))], [], []) {
     let ds = abi_packed_read::schema;
     let tys = spec_tys(ds);
     let p = spec_prog(tys, spec_strs(ds), packed_fs(), spec_dflt(ds), True);
     let site = Site<M>(access, data, packed_code(), last, origin);
-    let out: List<Dyn(tys)> = [pin_word(tys, abi_packed_read::pin_result(x, y))];
+    let out: List<Dyn(tys)> = abi_packed_read::pin_result(abi_packed_read_PinInput(x, y));
     let code = owned_end_to_end<M>(ds, packed_fs(), refl, packed_placed(), refl, packed_plan(), packed_code(), refl,
         access, data, last, origin, stack, top, spans, blocks);
-    let pin = pinned_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, abi_packed_read::pin_args(x, y), out,
-        code, abi_packed_read::pin(x, y));
-    pinned_sysv_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, abi_packed_read::pin_args(x, y), out, [], [],
+    let pin = pinned_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, abi_packed_read::pin_args(abi_packed_read_PinInput(x, y)), out,
+        code, abi_packed_read::pin(abi_packed_read_PinInput(x, y)));
+    pinned_sysv_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, abi_packed_read::pin_args(abi_packed_read_PinInput(x, y)), out, [], [],
         pin, sysv_adapter<M>([], [], refl, refl), refl, refl)
 }
 

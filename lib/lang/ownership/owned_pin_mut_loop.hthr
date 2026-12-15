@@ -18,6 +18,7 @@ import placement_seam;
 import spec_closed;
 import string;
 import tactic;
+import owned_pin_inputs;
 
 fn update_args(keys, dst: List<u64>) → List<Dyn(read_tys())> {
     [Dyn(SNamed(0), keys), Dyn(SNamed(0), dst)]
@@ -136,11 +137,10 @@ theorem pin_update_loop(fs: List<Func>, f: u64 → u64 → u64, total: FoldTotal
 // After prove_spec_total, give the source function's name and a named
 // word function computing the new value from the key and previous value.
 fn pin_updates(name, op: String) → Tac<List<Decl>> {
-    let thm = name ++ "::pin";
     let fs = "owned::program_fns(" ++ name ++ "::program)";
-    let result = name ++ "(keys, dst).after";
-    pure([source_decl(thm, "theorem " ++ thm ++ "(keys, dst: List<u64>, small: keys.len() < Nat::pow(2, 64), fits: dst.len() < Nat::pow(2, 64)): " ++
-        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin_mut_loop::update_args(keys, dst)) = [owned_pin::write_result(" ++ result ++ ")] " ++
-        "{ owned_pin_mut_loop::pin_update_loop(" ++ fs ++ ", " ++ op ++ ", " ++ name ++ "_pres_total(), keys, dst, small, fits, " ++
-        result ++ ", refl, ⟨refl, refl⟩, λ _ _ _ => refl, λ _ _ _ _ => refl) }")])
+    let call = name ++ "(a.keys, a.dst)";
+    let proof = "owned_pin_mut_loop::pin_update_loop(" ++ fs ++ ", " ++ op ++ ", " ++ name ++ "_pres_total(), a.keys, a.dst, a.small, a.fits, " ++
+        call ++ ".after, refl, ⟨refl, refl⟩, λ _ _ _ => refl, λ _ _ _ _ => refl)";
+    pin_decls(name, fs, "keys: List<u64>, dst: List<u64>, small: keys.len() < Nat::pow(2, 64), fits: dst.len() < Nat::pow(2, 64)",
+        "owned_pin_mut_loop::update_args(a.keys, a.dst)", call, "[owned_pin::write_result(r.after)]", proof)
 }

@@ -6,7 +6,6 @@ import owned_pin_auto;
 import owned;
 import owned_pin;
 import owned_pin_loop;
-import shape;
 import body;
 import bitvec;
 import list;

@@ -28,7 +28,6 @@ import owned_pin;
 import owned_pin_access;
 import owned_pin_slot;
 import owned_pin_auto;
-import shape;
 import spec_closed;
 import spec_auto;
 import list_words;

@@ -20,6 +20,7 @@ import spec_closed;
 import spec_world;
 import spec_auto;
 import tactic;
+import owned_pin_inputs;
 import string;
 
 // A generated totality theorem lets us unfold any call in the same
@@ -125,11 +126,9 @@ theorem pin_fold(fs: List<Func>, step: u64 → u64 → u64, z: u64, total: FoldT
 // a Heather function of two words. Both the source fold and the actual
 // loop body must compute that operation at symbolic inputs.
 fn pin_foldl(name, step: String, seed: Nat) → Tac<List<Decl>> {
-    let thm = name ++ "::pin";
     let fs = "owned::program_fns(" ++ name ++ "::program)";
-    let call = name ++ "(xs)";
-    pure([source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)): " ++
-        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin_loop::fold_args(xs)) = [owned_pin::read_word(" ++ call ++ ")] " ++
-        "{ owned_pin_loop::pin_fold(" ++ fs ++ ", " ++ step ++ ", " ++ spec_auto::sa_nat_str(seed) ++ ", " ++ name ++ "_pres_total(), xs, fits, " ++
-        call ++ ", refl, refl, λ _ _ _ => refl, λ _ _ => refl, λ _ _ _ _ => refl) }")])
+    let call = name ++ "(a.xs)";
+    let proof = "owned_pin_loop::pin_fold(" ++ fs ++ ", " ++ step ++ ", " ++ spec_auto::sa_nat_str(seed) ++ ", " ++ name ++ "_pres_total(), a.xs, a.fits, " ++
+        call ++ ", refl, refl, λ _ _ _ => refl, λ _ _ => refl, λ _ _ _ _ => refl)";
+    pin_decls(name, fs, "xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)", "owned_pin_loop::fold_args(a.xs)", call, "[owned_pin::read_word(r)]", proof)
 }

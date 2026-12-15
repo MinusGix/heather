@@ -14,7 +14,7 @@ import body;
 theorem linked_stats_agree(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)):
     leaf_world(abi_triple_stats::schema, owned::program_fns(abi_triple_stats::program), 0, fold_args(xs)) =
         [read_word(abi_triple_stats(xs).min_v), read_word(abi_triple_stats(xs).max_v), read_word(abi_triple_stats(xs).sum_v)] {
-    abi_triple_stats::pin(xs, fits)
+    abi_triple_stats::pin(abi_triple_stats_PinInput(xs, fits))
 }
 
 // Reverse just the reflected results. The type remains three words,
