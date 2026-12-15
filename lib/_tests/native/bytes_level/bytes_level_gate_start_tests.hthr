@@ -9,7 +9,7 @@ import bytes_level_routines;
 import bytes_level_guard_tests::{prog_items, halt_code};
 import bytes_level_start;
 import bytes_level_start_tests::{mach_start};
-import bytes_level_compare::{translated_deep};
+import bytes_level_compare::{Translated, translated_deep};
 import function_ir::{Function};
 import function_ir_lower;
 import list;
@@ -21,8 +21,8 @@ import option;
 // routine and its return address); otherwise the machine's halt
 // (`halt_code`: [0, status, low] exited, the reserved status 139 where
 // spent; [1, …] returned; [2, …] a fault; [3] out of steps).
-fn start_report(functions: List<Function>, placement: List<function_ir_lower::Place>, budget, argument: Nat) → List<Nat> {
-    match translated_deep(functions, placement) {
+fn start_translated(program: Option<Translated>, budget, argument: Nat) → List<Nat> {
+    match program {
         None => [9],
         Some(t) => {
             let entry = t.program.routines.len() - 1;
@@ -32,4 +32,8 @@ fn start_report(functions: List<Function>, placement: List<function_ir_lower::Pl
             }
         },
     }
+}
+
+fn start_report(functions: List<Function>, placement: List<function_ir_lower::Place>, budget, argument: Nat) → List<Nat> {
+    start_translated(translated_deep(functions, placement), budget, argument)
 }

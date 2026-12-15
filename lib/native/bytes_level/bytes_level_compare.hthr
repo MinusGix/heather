@@ -363,6 +363,41 @@ fn first_refused(prog: Prog, routines: List<Routine>, k, bound: Nat, placement: 
     }
 }
 
+// Once the production compiler uses Program::lower, its placement
+// belongs to the translated instructions. Reconstruct the FunctionIR
+// baseline independently, with its own registers, stack and short jumps.
+fn legacy_short_plan(functions: List<Function>, pairs: List<Pair<Nat, Nat>>) → List<Place> {
+    match functions {
+        Nil => [],
+        Cons(f, earlier) => {
+            let ps = f.plan();
+            let hints = shorts_of(pairs, earlier.len()).map(λ (n: Nat) => Short(n));
+            legacy_short_plan(earlier, pairs) ++ header_of(ps) ++ hints ++ placement_body(ps)
+        },
+    }
+}
+
+fn legacy_baseline(functions: List<Function>, counts: List<Nat>) → Option<Prog> {
+    let rooms = program_room_planned(functions);
+    match lower_program_roomed(functions, plan_program(functions), counts, rooms) {
+        None => None,
+        Some(near) => {
+            let hints = short_pairs(near, functions.len(), functions.len());
+            lower_program_roomed(functions, legacy_short_plan(functions, hints), counts, rooms)
+        },
+    }
+}
+
+fn report_codes(before, after: Prog) → List<Nat> {
+    let old = prog_bytes(before);
+    let new = prog_bytes(after);
+    let at = first_difference(old, new, 0);
+    match old.len().same(new.len()) && at.same(old.len()) {
+        True => [5, old.len()],
+        False => [6, old.len(), new.len(), at],
+    }
+}
+
 // The report, a list of numbers the script words:
 // - [0]: the translation refused the program.
 // - [1]: the placement's translation failed.
@@ -382,14 +417,7 @@ fn compare_report_of(translated: Option<Program>, functions: List<Function>, pla
                 False => [2, first_invalid(program_signatures(p.routines), p.routines, 0)],
                 True => match p.lower(places) {
                     None => [3, first_refused(Start, p.routines, 0, p.routines.len(), places, p.routines.len())],
-                    Some(lowered) => {
-                        let old = prog_bytes(code);
-                        let new = prog_bytes(lowered);
-                        match old.len().same(new.len()) && first_difference(old, new, 0).same(old.len()) {
-                            True => [5, old.len()],
-                            False => [6, old.len(), new.len(), first_difference(old, new, 0)],
-                        }
-                    },
+                    Some(lowered) => report_codes(code, lowered),
                 },
             },
         },
@@ -574,6 +602,10 @@ fn refusal_of(functions: List<Function>, placement: List<Place>) → List<Nat> {
 
 fn starts(p: Prog, k, n: Nat) → List<Nat> { match n { Zero => [], Succ(m) => Cons(asm_labels(p)(k + 1), starts(p, k + 1, m)) } }
 
+fn code_pair(old, new: Prog, count: Nat) → List<List<Nat>> {
+    [prog_bytes(old), prog_bytes(new), prog_starts(old, count), prog_starts(new, count)]
+}
+
 fn both_codes_of(translated: Option<Program>, functions: List<Function>, placement: List<Place>, code: Prog) → List<List<Nat>> {
     match translated {
         None => [],
@@ -581,7 +613,7 @@ fn both_codes_of(translated: Option<Program>, functions: List<Function>, placeme
             None => [],
             Some(places) => match p.lower(places) {
                 None => [],
-                Some(lowered) => [prog_bytes(code), prog_bytes(lowered), prog_starts(code, functions.len()), prog_starts(lowered, functions.len())],
+                Some(lowered) => code_pair(code, lowered, functions.len()),
             },
         },
     }
