@@ -1,0 +1,136 @@
+// Scalar recursive functions. Read the source's existing leveled witness
+// directly as the facts used by the shared bytes-level emitter. A call
+// beyond the allowed level has no witness. The machine need not implement
+// the source evaluator's placeholder answer on undefined inputs.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_routines;
+import bytes_level_from_function_ir::{words_typed};
+import bytes_level_from_function_ir_export::{word_args};
+import bytes_level_from_function_ir_entry::{lower_word_args};
+import bytes_memory;
+import function_ir;
+import linux_world;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import bitvec;
+import bool;
+import list;
+import nat;
+import logic;
+
+fn level_region(b: StructuredRegion) → Bool {
+    match b {
+        Dataflow(_) => True,
+        Sequence(_, k) => level_region(k),
+        Compose(a, k) => level_region(a) && level_region(k),
+        Conditional(_, _, _, _, yes, no) => level_region(yes) && level_region(no),
+        function_ir::Call(_, _, _, _) => True,
+        _ => False,
+    }
+}
+
+fn level_leaf(b: Region) → Body { Leaf(b.nodes.map(Compute)) }
+
+fn level_body(b: StructuredRegion) → Body {
+    match b {
+        Dataflow(a) => level_leaf(a),
+        Sequence(a, k) => Seq(level_leaf(a), level_body(k)),
+        Compose(a, k) => Seq(level_body(a), level_body(k)),
+        Conditional(_, test, _, _, yes, no) => Branch(test, level_body(yes), level_body(no)),
+        function_ir::Call(f, args, x, xs) => bytes_level::Call(f, words_typed(args), words_typed(Cons(x, xs))),
+        _ => Leaf([]),
+    }
+}
+
+fn level_routine(f: Function) → Routine {
+    Routine(words_typed(f.parameters), level_body(f.body), words_typed(Cons(f.result, f.also)))
+}
+
+fn level_routines(fs: List<Function>) → List<Routine> {
+    match fs { Nil => [], Cons(f, earlier) => level_routines(earlier) ++ [level_routine(f)] }
+}
+
+fn level_program(fs: List<Function>) → Program { Program(level_routines(fs)) }
+
+fn level_words(ws: List<u64>, rest: List<u64>, result: u64, args: List<Value>, heap: Heap, io: Io, a: Answer) → Type {
+    (args = word_args(ws)) ∧ (a = Answer(word_args(Cons(result, rest)), heap, io))
+}
+
+fn level_answers(may: Callees()) → RoutineAnswers() {
+    λ f args heap io a => Exists<List<u64>>(λ ws => Exists<u64>(λ result => Exists<List<u64>>(λ rest =>
+        may(f, ws, result, rest) ∧ level_words(ws, rest, result, args, heap, io, a))))
+}
+
+theorem level_ids(ids: List<Nat>): typed_ids(words_typed(ids)) = ids {
+    match ids {
+        Nil => refl,
+        Cons(x, rest) => cong_fn<List<Nat>, List<Nat>>(λ xs => Cons(x, xs), level_ids(rest)),
+    }
+}
+
+theorem level_arg_words(spans: Spans, v: Valuation(), ids: List<Nat>):
+    lower_values(spans, word_args(words_of(v, ids))) = words_of(v, typed_ids(words_typed(ids))) {
+    trans(lower_word_args(spans, words_of(v, ids)), cong_fn<List<Nat>, List<u64>>(λ xs => words_of(v, xs), sym(level_ids(ids))))
+}
+
+theorem level_nodes(spans: Spans, blocks: Blocks, v: Valuation(), h: Heap, ns: List<Node>):
+    NodesHold(v, ns) → InstrsHold(spans, blocks, v, ns.map(Compute), h, h) {
+    match ns {
+        Nil => λ _ => refl,
+        Cons(_, rest) => λ ok => Exists(h, ⟨⟨ok.left, refl⟩, level_nodes(spans, blocks, v, h, rest, ok.right)⟩),
+    }
+}
+
+theorem level_holds(spans: Spans, blocks: Blocks, v: Valuation(), may: Callees(), spare: Nat, now: Now, b: StructuredRegion):
+    level_region(b) = True → StructuredRegionHoldsIn(may, v, b) →
+    level_body(b).Holds(spans, blocks, v, level_answers(may), spare, now, now) {
+    let same = now.io.past.len().le_refl();
+    match b {
+        Dataflow(a) => λ _ ok => ⟨level_nodes(spans, blocks, v, now.heap, a.nodes, ok), refl⟩,
+        Sequence(a, k) => λ checked ok => Exists(now,
+            ⟨⟨⟨level_nodes(spans, blocks, v, now.heap, a.nodes, ok.left), refl⟩,
+                level_holds(spans, blocks, v, may, spare, now, k, checked, ok.right)⟩, ⟨same, same⟩⟩),
+        Compose(a, k) => λ checked ok => {
+            let both = Bool::and_true_parts(level_region(a), level_region(k), checked);
+            Exists(now, ⟨⟨level_holds(spans, blocks, v, may, spare, now, a, both.left, ok.left),
+                level_holds(spans, blocks, v, may, spare, now, k, both.right, ok.right)⟩, ⟨same, same⟩⟩)
+        },
+        Conditional(_, test, _, _, yes, no) => λ checked => {
+            let both = Bool::and_true_parts(level_region(yes), level_region(no), checked);
+            match v(1, test).head_bit() as λ bit =>
+                    (match bit { True => StructuredRegionHoldsIn(may, v, yes), False => StructuredRegionHoldsIn(may, v, no) }) →
+                    (match bit {
+                        True => level_body(yes).Holds(spans, blocks, v, level_answers(may), spare, now, now),
+                        False => level_body(no).Holds(spans, blocks, v, level_answers(may), spare, now, now),
+                    }) {
+                True => level_holds(spans, blocks, v, may, spare, now, yes, both.left),
+                False => level_holds(spans, blocks, v, may, spare, now, no, both.right),
+            }
+        },
+        function_ir::Call(_, args, x, xs) => λ _ ok => {
+            let ws = words_of(v, args);
+            let result = v(64, x);
+            let rest = words_of(v, xs);
+            let answer = Answer(word_args(Cons(result, rest)), now.heap, now.io);
+            Exists(word_args(ws), Exists(answer, ⟨Exists(ws, Exists(result, Exists(rest, ⟨ok, ⟨refl, refl⟩⟩))),
+                ⟨⟨level_arg_words(spans, v, args), ⟨⟨refl, level_arg_words(spans, v, xs)⟩, refl⟩⟩, refl⟩⟩))
+        },
+        _ => λ never => absurd(never),
+    }
+}
+
+theorem level_facts(spans: Spans, blocks: Blocks, may: Callees(), spare: Nat, f: Function, ws: List<u64>, result: u64,
+    rest: List<u64>, heap: Heap, io: Io, checked: level_region(f.body) = True, computed: f.ComputesBoth(may, ws, result, rest)):
+    RoutineFacts(level_routine(f), blocks, level_answers(may), spans, spare, word_args(ws), heap, io,
+        Answer(word_args(Cons(result, rest)), heap, io)) {
+    let v = computed.witness;
+    let now = Now(heap, io);
+    let same = io.past.len().le_refl();
+    let p = computed.proof;
+    let holds = level_holds(spans, blocks, v, may, spare, now, f.body, checked, p.right.left);
+    RoutineFacts(v, Exists(now, ⟨⟨holds, ⟨refl, refl⟩⟩, ⟨same, same⟩⟩),
+        trans(cong_fn<List<u64>, List<u64>>(λ words => lower_values(spans, word_args(words)), sym(p.left)), level_arg_words(spans, v, f.parameters)),
+        sym(p.right.right.left),
+        trans(cong_fn<List<u64>, List<u64>>(λ words => lower_values(spans, word_args(words)), sym(p.right.right.right)), level_arg_words(spans, v, f.also)))
+}

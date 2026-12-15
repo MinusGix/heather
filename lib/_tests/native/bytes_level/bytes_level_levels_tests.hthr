@@ -1,0 +1,55 @@
+// Exercise the leveled proof with an unguarded recursive label. The
+// nonzero case takes a second level and passes zero to the same code.
+import bytes_level_levels_plan;
+import bytes_level_levels;
+import bytes_level_levels_entry;
+import bytes_level_levels_return;
+import bytes_level_plan;
+import bytes_level_routines;
+import function_ir;
+import function_ir_eval;
+import function_ir_correct;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64_asm;
+import x86_64;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn nodes(ns: List<Node>) → Region { Region(Ports([]), ns, Ports([])) }
+
+fn recurse(depth: Nat) → Function {
+    let test = nodes([Const(64, 1, 0), Equal(64, 2, 0, 1)]);
+    let body = Sequence(test, Conditional(Ports([]), 2, Ports([]), Ports([Port(3, 64)]),
+        Dataflow(nodes([Const(64, 3, 7)])), function_ir::Call(0, [1], 3, [])));
+    Function([0], body, 3, levels := depth)
+}
+fn pair(depth: Nat) → List<Function> { [Function([0], function_ir::Call(0, [0], 1, []), 1), recurse(depth)] }
+fn proposed_places() → List<Place> { placed_parts(level_planning(level_program(pair(2))).parts().unwrap_or([]), [], 0) }
+
+// No saves or spill slots. Each nested call costs 24 bytes.
+fn frames(_: Nat) → Nat { 0 }
+fn rooms(k: Nat) → Nat { rooms_at([48, 72], k) }
+fn ps() → List<Place> { [CallSlots(0), Folded, Folded, Into(Rax), Spilling(0), CallSlots(0), Spilling(0)] }
+fn code() → Prog { level_program(pair(2)).lower_plain(ps()).unwrap_or(Start) }
+
+theorem chosen(): level_candidate(pair(2)) = True { refl }
+theorem proposed(): proposed_places() = ps() { refl }
+theorem proposed_room(): level_rooms(pair(2), [0, 0]) = [48, 72] { refl }
+theorem nested_short(): level_rows(pair(2), frames, λ k => rooms_at([47, 72], k)) = False { refl }
+theorem caller_short(): level_rows(pair(2), frames, λ k => rooms_at([48, 71], k)) = False { refl }
+theorem deeper_short(): level_rows(pair(3), frames, rooms) = False { refl }
+theorem single_level(): program_defined(pair(1), 1, [3]) = False { refl }
+theorem two_levels(): program_defined(pair(2), 1, [3]) = True { refl }
+theorem two_levels_answer(): program_eval(pair(2), 1, [3]) = 7 { refl }
+
+theorem placed(): LevelPlaced(pair(2), ps(), code(), frames, rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩
+}
+theorem returns<M>(machine: Machine<M>): code().Computes(machine, 1, 72, [3], 7) {
+    level_word_computes<M>(pair(2), ps(), code(), frames, rooms, placed(), machine, 1, [3], 7, trivial, trivial, refl, trivial, refl)
+}

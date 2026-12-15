@@ -1,0 +1,249 @@
+// The machine proof of leveled recursion. Bind a recursive entry back to
+// the same label at each depth. Only the proof's call table changes.
+import bytes_level;
+import bytes_level_placed_staged;
+import bytes_level_staged;
+import function_ir_lower_structured;
+import function_ir_compile;
+import function_ir_lower_calls;
+import function_ir_lower;
+import bytes_level_lower;
+import bytes_level_levels;
+import bytes_level_levels_emit;
+import bytes_level_levels_cost;
+import bytes_level_routines;
+import bytes_level_from_function_ir_export::{word_args};
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import linux_world;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import x86_64_stack;
+import bitvec;
+import bool;
+import list;
+import list_window;
+import nat;
+import option;
+import logic;
+
+fn level_rows(fs: List<Function>, frames, rooms: Nat → Nat) → Bool {
+    match fs {
+        Nil => True,
+        Cons(f, earlier) => {
+            let k = earlier.len();
+            level_region(f.body) && (level_body(f.body).level_cost(frames(k), rooms, k, f.levels).leb(rooms(k)) &&
+                level_rows(earlier, frames, rooms))
+        },
+    }
+}
+
+fn LevelPlaced(fs: List<Function>, ps: List<Place>, code: Prog, frames, rooms: Nat → Nat) → Type {
+    let rs = level_routines(fs);
+    (level_rows(fs, frames, rooms) = True) ∧ ((code.laid_out() = True) ∧
+        LevelCode(frames, code, rs.len(), rs, Start, 0, ps, rs.len()))
+}
+
+record LevelContext<M> {
+    site: Site<M>,
+    stack: Stack<M>(site.fetch, site.data),
+    top: Nat,
+    spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans),
+    lent: Blocks(λ _ => False).Lent(spans),
+    rs: List<Routine>,
+    ps: List<Place>,
+    frames: Nat → Nat,
+    laid: site.program.laid_out() = True,
+    code: LevelCode(frames, site.program, rs.len(), rs, Start, 0, ps, rs.len()),
+}
+
+fn LevelContext::AnswerAt<M>(self c: LevelContext<M>, k, own: Nat, ws: List<u64>, result: u64, rest: List<u64>) → Type {
+    (h: Heap) → (io: Io) → LevelReturn<M>(c.site, c.stack, c.spans, c.top, k, own, asm_labels(c.site.program, k + 1), word_args(ws),
+        h, io, Answer(word_args(Cons(result, rest)), h, io))
+}
+
+fn LevelContext::Accepts<M>(self c: LevelContext<M>, rooms: Nat → Nat, may: Callees()) → Type {
+    (k: Nat) → (ws: List<u64>) → (result: u64) → (rest: List<u64>) → may(k, ws, result, rest) →
+        c.AnswerAt(k, rooms(k), ws, result, rest)
+}
+
+theorem level_extends(may: Callees()): AnswersExtend(level_answers(may)) {
+    λ f args h io a ok => {
+        let same = ok.proof.proof.proof.right.right;
+        rewrite(same, extends_refl(io.past))
+    }
+}
+
+theorem LevelContext::calls<M>(self c: LevelContext<M>, rooms: Nat → Nat, may: Callees(), accepted: c.Accepts(rooms, may)):
+    CalleesReturn<M>(c.site, c.stack, c.spans, rooms, False, c.top, c.rs.len(), level_answers(may), spends_at<M>(c.site, c.stack, None, rooms)) {
+    λ k _ args h io a ok => {
+        let same = ok.proof.proof.proof.right;
+        let returns = accepted(k, ok.witness, ok.proof.witness, ok.proof.proof.witness, ok.proof.proof.proof.left, h, io);
+        rewrite(same.left, same.right, returns)
+    }
+}
+
+theorem LevelContext::one<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_region(f.body) = True,
+    below: Nat → Nat, may: Callees(), accepted: c.Accepts(below, may), own: Nat, fit: c.frames(k) + level_body(f.body).callee_room(below) <= own,
+    ws: List<u64>, result: u64, rest: List<u64>, computed: f.ComputesBoth(may, ws, result, rest)):
+    c.AnswerAt(k, own, ws, result, rest) {
+    let blocks = Blocks(λ _ => False);
+    let ready = level_ready<M>(c.site, Bool::is_true_of_eq(c.laid), c.stack, c.top, c.spans, c.loan, blocks, c.lent, below, level_answers(may),
+        c.frames, c.rs.len(), c.rs, Start, 0, c.ps, c.rs.len(), c.code);
+    let at = ready.right(k, level_routine(f), found, k, omega);
+    λ h io => at(own, fit, level_extends(may), c.calls(below, may, accepted), word_args(ws), h, io, Answer(word_args(Cons(result, rest)), h, io),
+        λ spare => level_facts(c.spans, blocks, may, spare, f, ws, result, rest, h, io, checked, computed))
+}
+
+theorem LevelContext::tie<M>(self c: LevelContext<M>, k: Nat, rooms, target: Nat → Nat, may: Callees(), accepted: c.Accepts(rooms, may),
+    others: (j: Nat) → ¬(j = k) → target(j) = rooms(j), own: List<u64> → u64 → List<u64> → Type,
+    top: (ws: List<u64>) → (result: u64) → (rest: List<u64>) → own(ws, result, rest) → c.AnswerAt(k, target(k), ws, result, rest)):
+    c.Accepts(target, tie_callees(may, k, own)) {
+    λ j ws result rest => match j.eq_dec(k) {
+        Inl(eq) => λ ok => rewrite(eq, top(ws, result, rest, ok)),
+        Inr(ne) => λ ok => rewrite(others(j, ne), accepted(j, ws, result, rest, ok)),
+    }
+}
+
+theorem self_room_here(rooms: Nat → Nat, k, n: Nat): self_rooms(rooms, k, n, k) = n {
+    match k.eq_dec(k) {
+        Inl(_) => refl,
+        Inr(ne) => false_elim(ne(refl)),
+    }
+}
+
+theorem self_room_other(rooms: Nat → Nat, k, n, j: Nat, ne: ¬(j = k)): self_rooms(rooms, k, n, j) = rooms(j) {
+    match j.eq_dec(k) {
+        Inl(eq) => false_elim(ne(eq)),
+        Inr(_) => refl,
+    }
+}
+
+theorem LevelContext::tied<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_region(f.body) = True,
+    rooms: Nat → Nat, may: Callees(), accepted: c.Accepts(rooms, may), depth: Nat):
+    c.Accepts(self_rooms(rooms, k, level_body(f.body).at_level(c.frames(k), rooms, k, depth)), f.tied_callees(may, k, depth, [])) {
+    let b = level_body(f.body);
+    let frame = c.frames(k);
+    let cost = λ (n: Nat) => b.at_level(frame, rooms, k, n);
+    let table = λ (n: Nat) => self_rooms(rooms, k, cost(n));
+    match depth {
+        Zero => c.tie(k, rooms, table(0), may, accepted, self_room_other(rooms, k, cost(0)), f.level_computes(may, k, 0, []),
+            λ _ _ _ never => false_elim(never)),
+        Succ(d) => c.tie(k, rooms, table(d + 1), may, accepted, self_room_other(rooms, k, cost(d + 1)), f.level_computes(may, k, d + 1, []),
+            λ ws result rest computed => j(sym(self_room_here(rooms, k, cost(d + 1))), λ n _ => c.AnswerAt(k, n, ws, result, rest),
+                c.one(k, f, found, checked, table(d), f.tied_callees(may, k, d, []), c.tied(k, f, found, checked, rooms, may, accepted, d),
+                    cost(d + 1), b.level_fits(frame, rooms, k, d), ws, result, rest, computed))),
+    }
+}
+
+theorem LevelContext::last<M>(self c: LevelContext<M>, k: Nat, f: Function, found: c.rs.nth(k) = Some(level_routine(f)), checked: level_region(f.body) = True,
+    rooms: Nat → Nat, may: Callees(), accepted: c.Accepts(rooms, may), levels: Nat):
+    level_body(f.body).level_cost(c.frames(k), rooms, k, levels) <= rooms(k) →
+    (ws: List<u64>) → (result: u64) → (rest: List<u64>) → f.ComputesBoth(f.callees_at(may, k, levels, []), ws, result, rest) →
+        c.AnswerAt(k, rooms(k), ws, result, rest) {
+    match levels {
+        Zero => λ fit => c.one(k, f, found, checked, rooms, may, accepted, rooms(k), fit),
+        Succ(d) => λ fit => {
+            let b = level_body(f.body);
+            let frame = c.frames(k);
+            let below = self_rooms(rooms, k, b.at_level(frame, rooms, k, d));
+            c.one(k, f, found, checked, below, f.tied_callees(may, k, d, []), c.tied(k, f, found, checked, rooms, may, accepted, d), rooms(k),
+                Nat::le_trans(frame + b.callee_room(below), b.at_level(frame, rooms, k, d + 1), rooms(k), b.level_fits(frame, rooms, k, d), fit))
+        },
+    }
+}
+
+theorem level_count(fs: List<Function>): level_routines(fs).len() = fs.len() {
+    match fs {
+        Nil => refl,
+        Cons(f, earlier) => trans(level_routines(earlier).len_append([level_routine(f)]), Nat::cong_succ(level_count(earlier))),
+    }
+}
+
+theorem LevelContext::accepts<M>(self c: LevelContext<M>, rooms: Nat → Nat, fs: List<Function>):
+    level_rows(fs, c.frames, rooms) = True → ((i: Nat) → i < fs.len() → c.rs.nth(i) = level_routines(fs).nth(i)) →
+    c.Accepts(rooms, program_callees(fs)) {
+    match fs {
+        Nil => λ _ _ _ _ _ _ never => false_elim(never),
+        Cons(f, earlier) => λ ok prefix => {
+            let k = earlier.len();
+            let fit = level_body(f.body).level_cost(c.frames(k), rooms, k, f.levels).leb(rooms(k));
+            let pair = Bool::and_true_parts(level_region(f.body), fit && level_rows(earlier, c.frames, rooms), ok);
+            let rest = Bool::and_true_parts(fit, level_rows(earlier, c.frames, rooms), pair.right);
+            let rs = level_routines(earlier);
+            let r = level_routine(f);
+            let len = level_count(earlier);
+            let earlier_ok = c.accepts(rooms, earlier, rest.right, λ i lt =>
+                trans(prefix(i, Nat::lt_trans(i, k, k + 1, lt, Nat::lt_succ_self(k))), rs.nth_append_below([r], i, rewrite(len, lt))));
+            let at = trans(prefix(k, Nat::lt_succ_self(k)), rs.nth_append_at([r], k, len));
+            let paid = Nat::le_of_leb(level_body(f.body).level_cost(c.frames(k), rooms, k, f.levels), rooms(k), rest.left);
+            c.tie(k, rooms, rooms, program_callees(earlier), earlier_ok, λ _ _ => refl,
+                λ ws result more => f.ComputesBoth(f.callees_at(program_callees(earlier), k, f.levels, []), ws, result, more),
+                c.last(k, f, at, pair.left, rooms, program_callees(earlier), earlier_ok, f.levels, paid))
+        },
+    }
+}
+
+// Split the emission proof at routine boundaries.
+theorem level_start(p: Program, ps: List<Place>, code: Prog, frames: Nat → Nat, bound: Nat,
+    size: p.routines.len() = bound, checked: LevelCode(frames, code, bound, p.routines.drop(0), Start, 0, ps, bound)):
+    LevelCode(frames, code, p.routines.len(), p.routines, Start, 0, ps, p.routines.len()) {
+    rewrite(size, sym(p.routines.drop_zero()), checked)
+}
+
+theorem level_step_as(frames: Nat → Nat, code: Prog, bound: Nat, r: Routine, rest: List<Routine>,
+    prog: Prog, k: Nat, ps: List<Place>, names: Nat, next_prog: Prog, next_ps: List<Place>, next_names: Nat,
+    emitted: EmitsAs(r.emit(prog, k, bound, ps, names), next_prog, next_ps, next_names),
+    paid: r.frame(r.asked(ps), placement_saves(ps)) = frames(k),
+    more: LevelCode(frames, code, bound, rest, next_prog, k + 1, next_ps, next_names)):
+    LevelCode(frames, code, bound, Cons(r, rest), prog, k, ps, names)
+{
+    (match r.emit(prog, k, bound, ps, names) as λ o =>
+        EmitsAs(o, next_prog, next_ps, next_names) →
+        match o as λ _ => Type {
+            None => False,
+            Some(out) => (r.frame(r.asked(ps), placement_saves(ps)) = frames(k)) ∧
+                LevelCode(frames, code, bound, rest, out.prog, k + 1, out.placement, out.names),
+        } {
+        None => λ h => Option::none_ne_some(Emission(next_prog, next_ps, next_names), h, False),
+        Some(out) => λ h => {
+            let same = out.emits_as(next_prog, next_ps, next_names, h);
+            ⟨paid, rewrite(same.left, same.right.left, same.right.right, more)⟩
+        },
+    })(emitted)
+}
+
+theorem level_emission_code(frames: Nat → Nat, code: Prog, bound: Nat, rs: List<Routine>):
+    (prog: Prog) → (k: Nat) → (ps: List<Place>) → (names: Nat) →
+    LevelCode(frames, code, bound, rs, prog, k, ps, names) →
+    EmitsCode(emit_routines(prog, rs, k, bound, ps, names), code)
+{
+    match rs {
+        Nil => λ prog _ ps names same => Exists(ps, Exists(names, rewrite(same, refl))),
+        Cons(r, rest) => λ prog k ps names =>
+            match here: r.emit(prog, k, bound, ps, names) {
+                None => λ never => false_elim(never),
+                Some(out) => λ fit => {
+                    let tail = level_emission_code(frames, code, bound, rest, out.prog, k + 1, out.placement, out.names, fit.right);
+                    let left = tail.witness;
+                    let fresh = tail.proof.witness;
+                    Exists(left, Exists(fresh,
+                        emit_routines_cons_of(prog, r, rest, k, bound, ps, names, out, here,
+                            Some(Emitted(code, File::empty(), left, fresh)), tail.proof.proof)))
+                },
+            },
+    }
+}
+
+theorem level_lowers(fs: List<Function>, ps: List<Place>, code: Prog, frames, rooms: Nat → Nat,
+    placed: LevelPlaced(fs, ps, code, frames, rooms), valid: level_program(fs).valid() = True):
+    level_program(fs).lower_plain(ps) = Some(code) {
+    let p = level_program(fs);
+    let n = p.routines.len();
+    let out = level_emission_code(frames, code, n, p.routines, Start, 0, ps, n, placed.right.right);
+    p.lower_plain_emitted(ps, code, out.witness, out.proof.witness, valid, out.proof.proof, placed.right.left)
+}

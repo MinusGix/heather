@@ -1,0 +1,227 @@
+// The ordinary unguarded emitter, under a level-specific entry room.
+// Callers and callees may use different rooms for the same recursive
+// function. The per-level relation determines which calls have answers.
+import bytes_memory;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_incoming_entry;
+import bytes_level_incoming_body;
+import bytes_level_alloc;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_stack;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import linux_world;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_routines;
+import bytes_level_placed;
+
+fn LevelReturn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top, k, own, entry: Nat,
+    args: List<Value>, heap: Heap, io: Io, a: Answer) → Type {
+    let c = λ (i: Nat) => Ceiling<M>(spends_at<M>(site, stack, None, λ _ => own)(k, i), a.io);
+    (i: Nat) → site.ReturnsClaim(stack, site.ceiling(stack, c(i)), c(i).count(), 0, entry,
+            λ (j: Nat) (s: Running<M, Io>) => RoutinePreNow<M>(site, stack, spans, λ _ => own, top, k, args, heap, io)(j, s) ∧
+                ((j = i) ∧ stack.Floored(False, s.state.gprs)),
+            RoutinePostNow<M>(site, stack, spans, a))
+}
+
+fn LevelAt<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat, blocks: Blocks, bound, k: Nat, r: Routine,
+    frame, entry: Nat, below: Nat → Nat, answers: RoutineAnswers()) → Type {
+    (own: Nat) → frame + r.body.callee_room(below) <= own →
+        AnswersExtend(answers) →
+        CalleesReturn<M>(site, stack, spans, below, False, top, bound, answers, spends_at<M>(site, stack, None, below)) →
+        (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) →
+        ((spare: Nat) → RoutineFacts(r, blocks, answers, spans, spare, args, heap, io, a)) →
+        LevelReturn<M>(site, stack, spans, top, k, own, entry, args, heap, io, a)
+}
+
+fn LevelEmitted<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat, blocks: Blocks, bound, k: Nat, r: Routine,
+    asked, saves: Nat, prog: Prog, below: Nat → Nat, answers: RoutineAnswers(), out: Option<Emitted>) → Type {
+    out.All(λ (emitted: Emitted) => At(prog, k + 1, Block([])).Within(emitted.prog) ∧
+        (emitted.prog.Within(site.program) →
+            LevelAt<M>(site, stack, spans, top, blocks, bound, k, r, r.frame(asked, saves), prog_len(prog), below, answers)))
+}
+
+theorem level_returns<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
+    lent: blocks.Lent(spans), below: Nat → Nat, answers: RoutineAnswers(), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
+    emitted: r.whole(spare).emit_entry(r.seeds(), guards_for([], below, 0, None, k), saves, r.slots(asked), short, bound, spare,
+        function_opened(prog, k, r.loads(), r.slots(asked), saves), file, placement, names) = Some(body),
+    moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
+    placed: moves.file.outputs_check(r.outs(spare), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
+    few: r.loads() <= 2, within: At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret).Within(site.program)):
+    LevelAt<M>(site, stack, spans, top, blocks, bound, k, r, r.frame(asked, saves), prog_len(prog), below, answers) {
+    let closed = function_closed(body.prog, moves.code, r.slots(asked), saves);
+    let g = guards_for([], below, 0, None, k);
+    λ own fit grows callees args heap io a facts i0 => {
+        let c = Ceiling<M>(spends_at<M>(site, stack, None, λ _ => own)(k, i0), a.io);
+        let price = r.placed_room(below, own, bound, asked, saves, fit);
+        let room = λ (f: Nat) (cap: Nat) => match cap { Zero => below(f), Succ(_) => own };
+        site.returns_by_claim(stack, site.ceiling(stack, c), site.program.laid_out_fits(laid), prog_len(prog), within.witness, closed, 0, within.proof,
+            c.count(), 0,
+            λ (j: Nat) (s: Running<M, Io>) => RoutinePreNow<M>(site, stack, spans, λ _ => own, top, k, args, heap, io)(j, s) ∧
+                ((j = i0) ∧ stack.Floored(False, s.state.gprs)),
+            RoutinePostNow<M>(site, stack, spans, a),
+            λ s0 i ret => routine_body<M>(r, spare, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, λ _ => own, False,
+                λ never => false_elim(never), λ callee guarded => false_elim(unguarded_never(g, refl, callee, guarded)),
+                λ callee guarded => false_elim(unguarded_never(g, refl, callee, guarded)), arena_laid_quiet<M>(site, spans, g, refl),
+                room, k, bound, 1, price.left, price.right(1), prog, file, placement, names, body, emitted, moves, keeps, placed, leaves,
+                entered, few, closed.within_before(0, Ret, site.program, within), answers, grows, λ f _ _ _ _ _ => below(f).le_refl(),
+                callees, args, heap, io, a, facts(spare), s0, i, ret, i0))
+    }
+}
+
+theorem Routine::level_closing<M>(self r: Routine, used: List<Nat>, asked, saves: Nat,
+    short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), below: Nat → Nat, answers: RoutineAnswers(), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
+    emitted: r.whole(ids_past(used)).emit_entry(r.seeds(), guards_for([], below, 0, None, k), saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+        file, placement, names) = Some(body),
+    grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog),
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
+    few: r.loads() <= 2):
+    LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, asked, saves, prog, below, answers, r.closing(asked, saves, ids_past(used), body)) {
+    let outs = r.outs(ids_past(used));
+    let grown: At(prog, k + 1, Block([])).Within(body.prog) = Prog::within_trans(label_opened(prog, k, r.loads(), r.slots(asked), saves), grew);
+    (match body.file.move_answers(outs, result_registers()) as λ moved => ((values: Valuation()) → MayKeep<M>(values, body.file, True, moved)) →
+        LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, asked, saves, prog, below, answers, match moved {
+            None => None,
+            Some(moves) => match moves.file.outputs_check(outs, result_registers()) && leaves_all(moves.code, body_kept(saves)) {
+                False => None,
+                True => Some(Emitted(At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret), File::empty(), body.placement, body.names)),
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(moves) => λ keeps =>
+            (match moves.file.outputs_check(outs, result_registers()) && leaves_all(moves.code, body_kept(saves)) as λ c =>
+                (c.IsTrue() → moves.file.outputs_check(outs, result_registers()).IsTrue() ∧ leaves_all(moves.code, body_kept(saves)).IsTrue()) →
+                LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, asked, saves, prog, below, answers, match c {
+                    False => None,
+                    True => Some(Emitted(At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret), File::empty(), body.placement, body.names)),
+                }) {
+                False => λ _ => trivial,
+                True => λ parts => {
+                    let checked = parts(trivial);
+                    ⟨Prog::within_trans(grown, closed_within(body.prog, moves.code, r.slots(asked), saves)),
+                     λ within => level_returns<M>(r, ids_past(used), asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent,
+                         below, answers, k, bound, prog, file, placement, names, body, emitted, moves, keeps, checked.left, checked.right, entered, few, within)⟩
+                },
+            })(λ ok => Bool::is_true_and(moves.file.outputs_check(outs, result_registers()), leaves_all(moves.code, body_kept(saves)), ok)),
+    })(λ values => move_answers_keeps<M>(values, outs, body.file, result_registers()))
+}
+
+theorem Routine::level_emission<M>(self r: Routine, used: List<Nat>, asked, saves: Nat,
+    short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), below: Nat → Nat, answers: RoutineAnswers(), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat,
+    entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers(), g) → file.Represents(values, g),
+    few: r.loads() <= 2):
+    LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, asked, saves, prog, below, answers,
+        r.emit_body_by(guards_for([], below, 0, None, k), asked, saves, short, prog, k, bound, ids_past(used), file, placement, names)) {
+    let spare = ids_past(used);
+    let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
+    (match r.whole(spare).emit_entry(r.seeds(), guards_for([], below, 0, None, k), saves, r.slots(asked), short, bound, spare, opened, file, placement, names) as λ e =>
+        (r.whole(spare).emit_entry(r.seeds(), guards_for([], below, 0, None, k), saves, r.slots(asked), short, bound, spare, opened, file, placement, names) = e) → Grows(opened, e) →
+        LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, asked, saves, prog, below, answers,
+            match e { None => None, Some(body) => r.closing(asked, saves, spare, body) }) {
+        None => λ _ _ => trivial,
+        Some(body) => λ emitted grown => r.level_closing<M>(used, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, below, answers, k, bound, prog, file, placement, names, body, emitted, grown, entered, few),
+    })(refl, r.whole(spare).emit_entry_grows(r.seeds(), guards_for([], below, 0, None, k), saves, r.slots(asked), short, bound, spare, opened, file, placement, names))
+}
+
+theorem Routine::emit_level<M>(self r: Routine, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
+    lent: blocks.Lent(spans), below: Nat → Nat, answers: RoutineAnswers(), k, bound: Nat,
+    prog: Prog, placement: List<Place>, names: Nat):
+    LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, r.asked(placement), placement_saves(placement), prog, below, answers, r.emit(prog, k, bound, placement, names)) {
+    let saves = placement_saves(placement);
+    let asked = r.asked(placement);
+    let short = placement_short(placement);
+    let ins = word_ports(entry_ids(typed_ids(r.parameters)));
+    match r.scope() {
+        None => trivial,
+        Some(used) => (match input_file(ins, parameter_registers()) as λ entry =>
+            ((values: Valuation()) → (g: Gprs) → PortsAt(values, ins, parameter_registers(), g) → entry.All(λ (file: File) => file.Represents(values, g))) →
+            entry.All(λ (_: File) => ins.len() <= parameter_registers().len()) →
+            LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, r.asked(placement), placement_saves(placement), prog, below, answers, match entry {
+                None => None,
+                Some(file) => r.emit_body(asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement), names),
+            }) {
+            None => λ _ _ => trivial,
+            Some(file) => λ entered fits => j(r.emit_body_plain(guards_for([], below, 0, None, k), refl, refl, asked, saves, short, prog, k, bound, ids_past(used), file, placement_body(placement),
+                    names), λ o _ => LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, r.asked(placement), placement_saves(placement), prog, below, answers, o),
+                r.level_emission<M>(used, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, below, answers, k, bound, prog, file, placement_body(placement),
+                    names, entered, r.loads_few(fits))),
+        })(λ values g placed => input_file_represents(values, g, ins, parameter_registers(), placed), input_file_fits(ins, parameter_registers())),
+    }
+}
+
+// Check each frame against its actual placement, in machine order.
+// The code equality at the end pins every byte and every label.
+fn LevelCode(frames: Nat → Nat, code: Prog, bound: Nat, rs: List<Routine>) → Prog → Nat → List<Place> → Nat → Type {
+    match rs {
+        Nil => λ prog _ _ _ => prog = code,
+        Cons(r, rest) => λ prog k ps names => match r.emit(prog, k, bound, ps, names) {
+            None => False,
+            Some(out) => (r.frame(r.asked(ps), placement_saves(ps)) = frames(k)) ∧
+                LevelCode(frames, code, bound, rest, out.prog, k + 1, out.placement, out.names),
+        },
+    }
+}
+
+fn LevelReady<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat, blocks: Blocks, bound: Nat, frames: Nat → Nat,
+    rs: List<Routine>, k: Nat, below: Nat → Nat, answers: RoutineAnswers()) → Type {
+    (f: Nat) → (r: Routine) → rs.nth(f) = Some(r) → (j: Nat) → k + f = j →
+        LevelAt<M>(site, stack, spans, top, blocks, bound, j, r, frames(j), asm_labels(site.program, j + 1), below, answers)
+}
+
+theorem level_ready<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), below: Nat → Nat, answers: RoutineAnswers(),
+    frames: Nat → Nat, bound: Nat, rs: List<Routine>):
+    (prog: Prog) → (k: Nat) → (ps: List<Place>) → (names: Nat) →
+    LevelCode(frames, site.program, bound, rs, prog, k, ps, names) →
+    prog.Within(site.program) ∧ LevelReady<M>(site, stack, spans, top, blocks, bound, frames, rs, k, below, answers)
+{
+    match rs {
+        Nil => λ prog k ps names same => ⟨rewrite(same, site.program.within_self()), λ f r never => absurd(never)⟩,
+        Cons(r, rest) => λ prog k ps names => {
+            let asked = r.asked(ps);
+            let saves = placement_saves(ps);
+            (match r.emit(prog, k, bound, ps, names) as λ o =>
+                LevelEmitted<M>(site, stack, spans, top, blocks, bound, k, r, asked, saves, prog, below, answers, o) →
+                (match o as λ _ => Type { None => False, Some(out) => (r.frame(asked, saves) = frames(k)) ∧
+                    LevelCode(frames, site.program, bound, rest, out.prog, k + 1, out.placement, out.names) }) →
+                prog.Within(site.program) ∧ LevelReady<M>(site, stack, spans, top, blocks, bound, frames, Cons(r, rest), k, below, answers) {
+                None => λ _ never => false_elim(never),
+                Some(out) => λ one fit => {
+                    let more = level_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, below, answers, frames, bound, rest,
+                        out.prog, k + 1, out.placement, out.names, fit.right);
+                    let within = Prog::within_trans(one.left, more.left);
+                    let label: (asm_labels(site.program, k + 1) = prog_len(prog)) = label_target(within.witness, site.program, prog, k, Block([]),
+                        site.program.laid_out_unique(laid), within.proof);
+                    let ready: LevelAt<M>(site, stack, spans, top, blocks, bound, k, r, frames(k), asm_labels(site.program, k + 1), below, answers) =
+                        rewrite(label, sym(fit.left), one.right(more.left));
+                    ⟨Prog::within_trans(prog.within_then(k + 1, Block([])), within), λ f => match f {
+                        Zero => λ x eq j at => {
+                            let index: (j = k) = { omega };
+                            rewrite(index, sym(Option::some_inj(r, x, eq)), ready)
+                        },
+                        Succ(h) => λ x eq j at => more.right(h, x, eq, j, { omega }),
+                    }⟩
+                },
+            })(r.emit_level<M>(site, laid, stack, top, spans, loan, blocks, lent, below, answers, k, bound, prog, ps, names))
+        },
+    }
+}

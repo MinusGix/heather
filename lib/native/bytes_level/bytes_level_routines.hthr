@@ -856,11 +856,13 @@ theorem routine_closes<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
 // depth (`room`) is not there. The ceiling is the answer's world, and its
 // escape names the entry `i0` the claim is made for (`i` is it, by the
 // pre).
+// A cyclic static call table cannot pay for itself. The entry at the
+// current level may provide more room than each callee receives below.
 theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
-    lent: blocks.Lent(spans), g: CallGuards, floored: Bool, few_saves: floored.IsTrue() → saves <= 5,
+    lent: blocks.Lent(spans), g: CallGuards, entry_rooms: Nat → Nat, floored: Bool, few_saves: floored.IsTrue() → saves <= 5,
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), arena_laid: ArenaLaid<M>(site, spans, g.arena, g.stop),
-    room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
+    room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, entry_rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
     emitted: r.whole(spare).emit_entry(r.seeds(), g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
@@ -877,7 +879,7 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     site.Claims(stack.writes, site.ceiling(stack, Ceiling<M>(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i0), a.io)),
         Ceiling<M>(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i0), a.io).count(), 0, prog_len(prog),
         λ (s: Running<M, Io>) => (s = s0) ∧ ((read_gpr(Rsp, s0.state.gprs) = stack.at(i)) ∧ ((i + 8 <= stack.size) ∧
-            ((RoutinePreNow<M>(site, stack, spans, g.rooms, top, k, args, heap, io)(i, s0) ∧ ((i = i0) ∧ stack.Floored(floored, s0.state.gprs))) ∧
+            ((RoutinePreNow<M>(site, stack, spans, entry_rooms, top, k, args, heap, io)(i, s0) ∧ ((i = i0) ∧ stack.Floored(floored, s0.state.gprs))) ∧
                 read_word(site.data, s0.state.memory, stack.at(i)) = Some(ret)))),
         site.Arrived(prog_len(function_closed(body.prog, moves.code, r.slots(asked), saves)), λ (t: Running<M, Io>) =>
             (read_gpr(Rsp, t.state.gprs) = stack.at(i)) ∧ ((read_word(site.data, t.state.memory, stack.at(i)) = Some(ret)) ∧
@@ -891,17 +893,17 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
         let world: (s0.io = io) = worlds.left;
         let size = r.frame(asked, saves);
         let d = i - size;
-        let entry: (g.rooms(k) <= i) = pre.left.right;
-        let back: (d + size = i) = Nat::sub_add_cancel(size, i, Nat::le_trans(size, g.rooms(k), i, roomy.left, entry));
+        let entry: (entry_rooms(k) <= i) = pre.left.right;
+        let back: (d + size = i) = Nat::sub_add_cancel(size, i, Nat::le_trans(size, entry_rooms(k), i, roomy.left, entry));
         let below: (i + 8 <= top) = pre.right.left;
-        let room_d: (g.rooms(k) - size <= d) = { omega };
+        let room_d: (entry_rooms(k) - size <= d) = { omega };
         let fits: (d + size <= stack.size) = { omega };
         let under: ((d + size) + 8 <= top) = { omega };
         let at_back: (stack.at(d + size) = stack.at(i)) = cong_fn<Nat, BitVec(64)>(λ n => stack.at(n), back);
         let above: (i + 8 = (d + size) + 8) = { omega };
         let framed: (size <= room(k, cap)) = deeply.left;
         let ran_code = routine_runs<M>(r, spare, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored, few_saves, guarding,
-            stopping, k, bound, g.rooms(k) - size, rooms_below(room, cap), room(k, cap) - size, answers, grows,
+            stopping, k, bound, entry_rooms(k) - size, rooms_below(room, cap), room(k, cap) - size, answers, grows,
             spends_at<M>(site, stack, g.arena, rooms_below(room, cap)), callees, c, prog, file, placement, names, body, emitted, moves, keeps, placed, leaves,
             entered, few, roomy.right, deeply.right.right, within, facts.values, s0.state, d, trans(held.right.left, sym(at_back)), room_d, fits, under,
             entry_pre.right.right,
@@ -978,7 +980,7 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
             λ (j: Nat) (s: Running<M, Io>) => RoutinePreNow<M>(site, stack, spans, g.rooms, top, k, args, heap, io)(j, s) ∧
                 ((j = i0) ∧ stack.Floored(floored, s.state.gprs)),
             RoutinePostNow<M>(site, stack, spans, a),
-            λ s0 i ret => routine_body<M>(r, ids_past(used), asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored, few_saves,
+            λ s0 i ret => routine_body<M>(r, ids_past(used), asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, g.rooms, floored, few_saves,
                 guarding, stopping, arena_laid, room, k, bound, cap, roomy, deeply(cap), prog, file, placement, names, body, emitted, moves, keeps, placed, leaves,
                 entered, few, closed.within_before(0, Ret, site.program, within), peak_answers(spans, alloc, calls, peaks, cap),
                 λ f args2 heap2 io2 a2 answered => extends(f, args2, heap2, io2, a2, answered.left),

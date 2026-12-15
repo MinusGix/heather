@@ -1,0 +1,91 @@
+// One depth budget per recursion. All calls to other routines must fit
+// at the innermost level. Each further level adds the actual frame and
+// the largest outgoing argument area. The cost does not unfold the body
+// or emit another copy of it at each level.
+import bytes_level;
+import bytes_level_lower;
+import function_ir_lower_calls::{self_rooms};
+import bool;
+import nat;
+
+fn Body::level_base(self b: Body, frame: Nat, rooms: Nat → Nat, k: Nat) → Nat {
+    frame + b.callee_room(self_rooms(rooms, k, 0))
+}
+
+fn Body::level_step(self b: Body, frame: Nat) → Nat {
+    frame + b.callee_room(λ _ => 0)
+}
+
+fn Body::at_level(self b: Body, frame: Nat, rooms: Nat → Nat, k, depth: Nat) → Nat {
+    match depth {
+        Zero => 0,
+        Succ(d) => b.level_base(frame, rooms, k) + b.level_step(frame) * d,
+    }
+}
+
+fn Body::level_cost(self b: Body, frame: Nat, rooms: Nat → Nat, k, levels: Nat) → Nat {
+    match levels {
+        Zero => frame + b.callee_room(rooms),
+        Succ(n) => b.at_level(frame, rooms, k, n + 1),
+    }
+}
+
+theorem Body::level_allocation(self b: Body, rooms: Nat → Nat, k, added, cap: Nat):
+    b.callee_room(self_rooms(rooms, k, 0)) <= cap →
+    b.callee_room(λ _ => 0) + added <= cap →
+    b.callee_room(self_rooms(rooms, k, added)) <= cap {
+    let base = self_rooms(rooms, k, 0);
+    let raised = self_rooms(rooms, k, added);
+    let zero = λ (_: Nat) => 0;
+    match b {
+        Seq(a, z) => λ small large => {
+            let sb: (a.callee_room(base).max(z.callee_room(base)) <= cap) = small;
+            let lg: (a.callee_room(zero).max(z.callee_room(zero)) + added <= cap) = large;
+            let ab = a.callee_room(base).le_max_l(z.callee_room(base));
+            let zb = a.callee_room(base).le_max_r(z.callee_room(base));
+            let az = a.callee_room(zero).le_max_l(z.callee_room(zero));
+            let zz = a.callee_room(zero).le_max_r(z.callee_room(zero));
+            a.callee_room(raised).max_le(z.callee_room(raised), cap,
+                a.level_allocation(rooms, k, added, cap, omega(ab, sb), omega(az, lg)),
+                z.level_allocation(rooms, k, added, cap, omega(zb, sb), omega(zz, lg)))
+        },
+        Branch(_, a, z) => λ small large => {
+            let sb: (a.callee_room(base).max(z.callee_room(base)) <= cap) = small;
+            let lg: (a.callee_room(zero).max(z.callee_room(zero)) + added <= cap) = large;
+            let ab = a.callee_room(base).le_max_l(z.callee_room(base));
+            let zb = a.callee_room(base).le_max_r(z.callee_room(base));
+            let az = a.callee_room(zero).le_max_l(z.callee_room(zero));
+            let zz = a.callee_room(zero).le_max_r(z.callee_room(zero));
+            a.callee_room(raised).max_le(z.callee_room(raised), cap,
+                a.level_allocation(rooms, k, added, cap, omega(ab, sb), omega(az, lg)),
+                z.level_allocation(rooms, k, added, cap, omega(zb, sb), omega(zz, lg)))
+        },
+        Call(callee, args, _) => {
+            let out = 24 + 8 * call_extra(args);
+            match callee.eq_dec(k) as λ d =>
+                (match d { Inl(_) => 0, Inr(_) => rooms(callee) }) + out <= cap → (0 + out) + added <= cap →
+                (match d { Inl(_) => added, Inr(_) => rooms(callee) }) + out <= cap {
+                Inl(_) => λ _ large => { omega },
+                Inr(_) => λ small _ => small,
+            }
+        },
+        Loop(_, _, inner, _) => inner.level_allocation(rooms, k, added, cap),
+        _ => λ small _ => small,
+    }
+}
+
+theorem Body::level_fits(self b: Body, frame: Nat, rooms: Nat → Nat, k, d: Nat):
+    frame + b.callee_room(self_rooms(rooms, k, b.at_level(frame, rooms, k, d))) <= b.at_level(frame, rooms, k, d + 1) {
+    match d {
+        Zero => b.level_base(frame, rooms, k).le_refl(),
+        Succ(n) => {
+            let first = b.callee_room(self_rooms(rooms, k, 0));
+            let last = b.callee_room(λ _ => 0);
+            let own = frame + first + ((frame + last) * n + (frame + last));
+            let prev = frame + first + (frame + last) * n;
+            let fit = b.level_allocation(rooms, k, prev, own - frame, omega, omega);
+            let cost: (frame + b.callee_room(self_rooms(rooms, k, prev)) <= own) = omega(fit);
+            cost
+        },
+    }
+}
