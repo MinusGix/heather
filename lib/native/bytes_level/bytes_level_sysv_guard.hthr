@@ -1,0 +1,151 @@
+// A guarded register-only entry receives its private return address at
+// budget - 8. The extra slot directly above the budget holds the caller's
+// frame pointer. A room escape still describes the private call.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_memory;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_routines;
+import bytes_level_start;
+import bytes_level_sysv;
+import function_ir_lower_calls;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_store;
+import x86_64_stack_runs;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+import x86_64_sysv_guard;
+
+fn sysv_guard_ready(p: Program, program: Prog, regs: List<SysvNarrow>, budget: Nat) → Bool {
+    sysv_entry_ready(p, program, regs) && ((8: Nat).leb(budget) && sysv_stack_bytes(p).same(0))
+}
+
+fn SysvGuardEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    regs: List<SysvNarrow>, budget: Nat, bytes: List<u8>) → Type {
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    s.gprs.rsp = stack.at(budget + 8) → budget + 16 <= top →
+    ArgsIn(lower_values(spans, args), argument_registers(), sysv_normalize(regs, s.gprs)) →
+    Injected<M>(site.data, spans, heap, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(budget + 8)) = Some(ret) →
+    routine_rooms(p.routines, 0) <= budget - 8 → (n: Nat) → io.Answerable() →
+    site.Tracked(stack, spans, s, budget + 8, ret, io, n, run(p, blocks, n, 0, args, heap, io),
+        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, budget - 8, n))
+}
+
+theorem Site::guard_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
+    s: MachineState<M>, i: Nat, ret: u64, loan: Loan<M>(site.fetch, site.data, stack, top, spans),
+    fits: i + 24 <= top, saved: read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret),
+    resident: CodeResident(site.fetch, s.memory, guard_back(), next_rip(s.rip, 30)), o: Ran<Answer>):
+    (r: Running<M, Io>) → site.Reached(stack, spans, stack.guard_called(s, i), i, next_rip(s.rip, 30), o, r) →
+        Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, stack.writes, r.state, u) ∧
+            site.Reached(stack, spans, s, i + 16, ret, o, Running(u, r.io)))
+{
+    match o {
+        Done(a) => λ r h => {
+            let t = stack.guard_called(s, i);
+            let v = r.state;
+            let d = i + 16;
+            let back = next_rip(s.rip, 30);
+            let old = s.gprs.rbp;
+            let u = stack.sysv_released(guard_restore().after(old, v), i, ret);
+            let inside = stack.wrote_in_widen(i, d, { omega }, spans, spans, spans.within_self(), t.memory, v.memory,
+                h.right.right.left.left);
+            let stores = stack.wrote_in_trans(d, spans, s.memory, t.memory, v.memory,
+                stack.sysv_saved_wrote(spans, s.memory, i, old, back), inside);
+            let code = loan.resident(d, { omega }, guard_back(), back, s.memory, v.memory, stores, resident);
+            let addr = loan.unchanged(d, s.memory, v.memory, stores, d, Nat::le_refl(d), { omega });
+            let slot = loan.unchanged(i, t.memory, v.memory, h.right.right.left.left, i + 8, { omega }, { omega });
+            let values = stack.sysv_saved_reads(s.memory, i, old, back, omega(fits, loan.room));
+            let run = stack.guard_leave(v, i, ret, old, rewrite(h.left.left, code), h.left.right.right,
+                omega(fits, loan.room), trans(addr, saved), trans(slot, values.right));
+            let words = lower_values(spans, a.words);
+            let rs = Cons(Rax, answer_registers());
+            let result = args_after_write(words, rs, write_gpr(Rbp, old, v.gprs), Rsp, stack.at(d + 8), trivial,
+                args_after_write(words, rs, v.gprs, Rbp, old, trivial, h.right.left.left));
+            let kept = h.right.left.right;
+            Exists(u, ⟨run, ⟨⟨refl, ⟨h.left.right.left, refl⟩⟩, ⟨⟨result, ⟨kept.left, ⟨refl, kept.right.right⟩⟩⟩,
+                ⟨⟨stores, h.right.right.left.right⟩, h.right.right.right⟩⟩⟩⟩)
+        },
+        Exited(_, _) => λ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+        Going(_) => λ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+        Stuck(_) => λ r h => Exists(r.state, ⟨machine_steps_refl(site.fetch, site.data, stack.writes, r.state), h⟩),
+    }
+}
+
+theorem sysv_guard_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    regs: List<SysvNarrow>, budget: Nat, bytes: List<u8>,
+    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    ready: sysv_guard_ready(p, site.program, regs, budget) = True, valid: sysv_valid(regs) = True,
+    encoded: sysv_guard(regs, budget) = bytes): SysvGuardEntry<M>(p, site, stack, top, spans, blocks, regs, budget, bytes)
+{
+    rewrite sym(encoded);
+    let prefix = sysv_prefix(regs);
+    let frame = guard_frame(budget);
+    let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(and_true_left(ready)));
+    let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
+    let minimum = Nat::le_of_leb(8, budget, and_true_left(and_true_right(ready)));
+    let i = budget - 8;
+    have count: (i + 8 = budget) = omega;
+    have index: (i + 16 = budget + 8) = omega;
+    λ loan allowed args heap io s base resident rsp fits passed inj ret saved enough n answers => {
+        let code = assemble(no_fills(), site.program, site.last);
+        let pair = resident_split(site.fetch, s.memory, sysv_guard(regs, budget), code, s.rip, resident);
+        let lead = resident_split(site.fetch, s.memory, prefix, frame, s.rip, pair.left);
+        let run_prefix = sysv_adapter<M>(regs, prefix, valid, refl, site.fetch, site.data, stack.writes, s, lead.left);
+        let a = sysv_after(regs, prefix, s);
+        let d = i + 16;
+        let back = next_rip(a.rip, 30);
+        let room: (i + 24 <= top) = omega;
+        let inside: (i + 16 <= stack.size) = omega(room, loan.room);
+        let length = BitVec::toNat_ofNat(64, i + 8, omega(stack.offset_small(i, { omega }), pow2_47_add8_le_pow2_64()));
+        let low = trans(sym(BitVec::iter_sub_eq_sub(64, stack.at(i + 8), BitVec::ofNat(i + 8))),
+            trans(cong_fn<Nat, u64>(λ k => stack.at(i + 8).iterate_decrement(k), length), BitVec::iterate_add_sub_cancel(64, i + 8, stack.low)));
+        let start = stack.guard_enter(a, i, rewrite(count, lead.right), trans(run_prefix.right.left, rewrite(index, rsp)), inside, low);
+        let u = stack.guard_called(a, i);
+        let wrote = stack.sysv_saved_wrote(spans, a.memory, i, a.gprs.rbp, back);
+        let dest = trans(sysv_rip_append(s.rip, prefix, frame), base);
+        have here: (u.rip = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, dest);
+        have program: site.Resident(u.memory) = loan.resident(d, { omega }, code, site.origin, a.memory, u.memory, wrote,
+            rewrite(sym(base), pair.right));
+        let copy = stack.writes.store(a.memory, stack.at(i + 8), word_bytes(a.gprs.rbp));
+        let copied = loan.injected_own(heap, a.memory, inj, i + 8, { omega }, a.gprs.rbp);
+        let injected = loan.injected_own(heap, copy, copied, i, { omega }, back);
+        let ws = lower_values(spans, args);
+        let rs = argument_registers();
+        let held = args_after_write(ws, rs, a.gprs, Rsp, stack.at(i), trivial, passed);
+        let pushed = write_gpr(Rsp, stack.at(i), a.gprs);
+        let moved = args_after_write(ws, rs, pushed, Rax, BitVec::ofNat(i + 8), trivial, held);
+        let filled = args_after_write(ws, rs, write_gpr(Rax, BitVec::ofNat(i + 8), pushed), Rbp, stack.low, trivial, moved);
+        let private = stack.passes_of_args(ws, rs, i + 8, u.gprs, u.memory, filled);
+        let values = stack.sysv_saved_reads(a.memory, i, a.gprs.rbp, back, inside);
+        let claim = tracks(loan, allowed, 0, has_entry, args, heap, io, u, here, program, i, refl, { omega }, private,
+            { omega }, injected, back, values.left, λ _ => refl, enough, n, answers);
+        let o = run(p, blocks, n, 0, args, heap, io);
+        let esc = site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n);
+        let goal = site.Reached(stack, spans, a, d, ret, o);
+        let finish = site.guard_finish(stack, spans, top, a, i, ret, loan, room, rewrite(index, saved), start.right, o);
+        let done = site.performs_or_then_steps(stack.writes, site.linux_kernel(stack), site.Reached(stack, spans, u, i, back, o), goal, esc,
+            finish, claim.witness, going_least(n, o), Running(u, io), claim.proof);
+        let whole = site.performs_or_after(stack.writes, site.linux_kernel(stack), goal, esc,
+            claim.witness, going_least(n, o), Running(a, io), u, start.left, done);
+        let public = site.sysv_tracked(stack, spans, regs, prefix, s, d, ret, io, n, o, esc, run_prefix.left,
+            run_prefix.right.right, Exists(claim.witness, whole));
+        rewrite(sym(index), public)
+    }
+}

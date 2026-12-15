@@ -1,0 +1,95 @@
+// Calls that may reach a guarded edge keep the stack floor in RBP.
+// Save the caller's value above the private return address, install
+// the floor, and restore the saved value before the public RET.
+import bitvec;
+import list;
+import logic;
+import nat;
+import option;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_asm_runs;
+import x86_64_sysv;
+import x86_64_sysv_frame;
+
+fn guard_save() → StackStore { StackStore(Rbp, 0) }
+fn guard_restore() → StackLoad { StackLoad(Rbp, 0) }
+fn guard_floor(budget: Nat) → List<Instruction> { [MovRI(Rax, BitVec::ofNat(budget)), MovRR(Rbp, Rsp), SubRR(Rbp, Rax)] }
+
+fn guard_back() → List<u8> { guard_restore().bytes() ++ sysv_back() }
+fn guard_frame(budget: Nat) → List<u8> {
+    canonical_block_bytes(sysv_open()) ++ guard_save().bytes() ++ canonical_block_bytes(guard_floor(budget)) ++
+        CallNear(10).bytes() ++ guard_back()
+}
+fn sysv_guard(regs: List<SysvNarrow>, budget: Nat) → List<u8> { sysv_prefix(regs) ++ guard_frame(budget) }
+
+fn Stack::guard_called<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat) → MachineState<M> {
+    let g = write_gpr(Rbp, stack.low, write_gpr(Rax, BitVec::ofNat(i + 8), write_gpr(Rsp, stack.at(i), s.gprs)));
+    let a = sysv_advanced(s, sysv_open(), write_gpr(Rsp, stack.at(i + 8), s.gprs));
+    MachineState(g, execute_block_normal(guard_floor(i + 8), a).flags, next_rip(s.rip, 40),
+        stack.sysv_saved(s.memory, i, s.gprs.rbp, next_rip(s.rip, 30)))
+}
+
+theorem Stack::guard_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, resident: CodeResident(fetch, s.memory, guard_frame(i + 8), s.rip),
+    rsp: read_gpr(Rsp, s.gprs) = stack.at(i + 16), fits: i + 16 <= stack.size,
+    low: stack.at(i + 8).sub(BitVec::ofNat(i + 8)) = stack.low):
+    MachineSteps(fetch, data, stack.writes, s, stack.guard_called(s, i)) ∧
+    CodeResident(fetch, s.memory, guard_back(), next_rip(s.rip, 30))
+{
+    let floor = guard_floor(i + 8);
+    let branch = CallNear(10).bytes() ++ guard_back();
+    let tail = canonical_block_bytes(floor) ++ branch;
+    let head = resident_split(fetch, s.memory, canonical_block_bytes(sysv_open()), guard_save().bytes() ++ tail, s.rip, resident);
+    let g = write_gpr(Rsp, stack.at(i + 8), s.gprs);
+    let a = sysv_advanced(s, sysv_open(), g);
+    let open = sysv_advance(fetch, data, stack.writes, s, sysv_open(), g, head.left, refl, sysv_open_effect(s, stack.low, i + 8, rsp));
+    let code = resident_split(fetch, s.memory, guard_save().bytes(), tail, a.rip, head.right);
+    let at: (stack_address(a.gprs, 0) = stack.at(i + 8)) = stack.slot_address(i + 8, 0, g, refl, trivial);
+    let mem = stack.writes.store(s.memory, stack.at(i + 8), word_bytes(s.gprs.rbp));
+    let t = MachineState(g, a.flags, next_rip(a.rip, 5), mem);
+    have same: (t = guard_save().after(stack.writes, a)) = rewrite(at, refl);
+    let save = sysv_form(fetch, data, stack.writes, SpillWord(guard_save()), a, t, code.left,
+        ⟨rewrite(at, stack.canonical(i + 8, fits)), ⟨rewrite(at, stack.writable(s.memory, i + 8, fits)), same⟩⟩);
+    let moves = resident_split(fetch, s.memory, canonical_block_bytes(floor), branch, t.rip, code.right);
+    let h = write_gpr(Rbp, stack.low, write_gpr(Rax, BitVec::ofNat(i + 8), g));
+    let v = sysv_advanced(t, floor, h);
+    let set = sysv_advance(fetch, data, stack.writes, t, floor, h,
+        stack.keeps_code(s.memory, i + 8, fits, s.gprs.rbp, canonical_block_bytes(floor), t.rip, moves.left), refl,
+        cong_fn<u64, Gprs>(λ x => write_gpr(Rbp, x, write_gpr(Rax, BitVec::ofNat(i + 8), g)), low));
+    let last = resident_split(fetch, s.memory, CallNear(10).bytes(), guard_back(), v.rip, moves.right);
+    let push: (push_address(v.gprs) = stack.at(i)) = push_at(stack.low, i);
+    let lands = near_lands_target(s.rip, 25, 10, 40, Inl(refl));
+    let u = stack.guard_called(s, i);
+    have eq: (u = call_near_after(stack.writes, 10, v)) = rewrite(push, lands, refl);
+    let room: (i + 8 <= stack.size) = omega;
+    let call = sysv_form(fetch, data, stack.writes, CallNear(10), v, u,
+        stack.keeps_code(s.memory, i + 8, fits, s.gprs.rbp, CallNear(10).bytes(), v.rip, last.left),
+        ⟨rewrite(push, stack.canonical(i, room)), ⟨rewrite(push, stack.writable(v.memory, i, room)), eq⟩⟩);
+    ⟨machine_steps_trans(fetch, data, stack.writes, s, a, u, open,
+        machine_steps_trans(fetch, data, stack.writes, a, t, u, save,
+            machine_steps_trans(fetch, data, stack.writes, t, v, u, set, call))), last.right⟩
+}
+
+theorem Stack::guard_leave<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    s: MachineState<M>, i: Nat, ret, old: u64, resident: CodeResident(fetch, s.memory, guard_back(), s.rip),
+    rsp: s.gprs.rsp = stack.at(i + 8), fits: i + 24 <= stack.size,
+    saved: read_word(data, s.memory, stack.at(i + 16)) = Some(ret),
+    slot: read_word(data, s.memory, stack.at(i + 8)) = Some(old)):
+    MachineSteps(fetch, data, stack.writes, s, stack.sysv_released(guard_restore().after(old, s), i, ret))
+{
+    let code = resident_split(fetch, s.memory, guard_restore().bytes(), sysv_back(), s.rip, resident);
+    let at = stack.slot_address(i + 8, 0, s.gprs, rsp, trivial);
+    let a = guard_restore().after(old, s);
+    let load = sysv_form(fetch, data, stack.writes, ReloadWord(guard_restore()), s, a, code.left,
+        ⟨rewrite(at, stack.canonical(i + 8, { omega })), Exists(old, ⟨rewrite(at, slot), refl⟩)⟩);
+    machine_steps_trans(fetch, data, stack.writes, s, a, stack.sysv_released(a, i, ret), load,
+        stack.sysv_back_steps(a, i, ret, code.right, rsp, fits, saved))
+}

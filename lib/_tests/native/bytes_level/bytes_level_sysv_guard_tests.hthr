@@ -1,0 +1,57 @@
+// down recursively calls routine zero. The guard can terminate the
+// process with status 139, or return normally with the caller's RBP.
+import bytes_level;
+import bytes_memory;
+import bytes_level_routines;
+import bytes_level_routines_tests;
+import bytes_level_sysv_guard;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_sysv;
+import x86_64_sysv_guard;
+import bitvec;
+import list;
+import logic;
+import nat;
+import option;
+import bool;
+
+fn down_code() → Prog { down_program().lower(down_places()).unwrap_or(Start) }
+
+theorem down_ready(): any_guard(program_guards(down_program().routines)) = True { refl }
+theorem lowered_down(): down_program().lower(down_places()) = Some(down_code()) { refl }
+
+// MOVABS installs 4096; the CALL skips the restore and the RET.
+fn down_frame() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x6c, 0x24, 0, 0x48, 0xb8, 0, 0x10, 0, 0, 0, 0, 0, 0,
+        0x48, 0x89, 0xe5, 0x48, 0x29, 0xc5, 0xe8, 10, 0, 0, 0, 0x48, 0x8b, 0x6c, 0x24, 0, 0x48, 0x83, 0xc4, 8, 0xc3]
+}
+
+theorem guarded_down<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvGuardEntry<M>(down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks,
+        [SysvNarrow(0, 1)], 4096, [0x40, 0x0f, 0xb6, 0xff] ++ down_frame())
+{
+    let ns: List<SysvNarrow> = [SysvNarrow(0, 1)];
+    let bytes: List<u8> = [0x40, 0x0f, 0xb6, 0xff] ++ down_frame();
+    sysv_guard_entry<M>(down_program(), Site<M>(fetch, data, down_code(), last, origin), stack, top, spans, blocks, ns, 4096, bytes,
+        lower_program_tracks<M>(down_program(), down_places(), down_code(), lowered_down(), fetch, data, last, origin, stack, top, spans, blocks),
+        refl, refl, refl)
+}
+
+theorem wrong_guard_budget(): ¬(sysv_guard([], 4097) = down_frame()) {
+    λ bad => {
+        let immediate = cong_fn<List<u8>, Option<u8>>(λ xs => xs.nth(11), bad);
+        BitVec::ne_of_eq_bit(8, 1, 0, refl, Option::some_inj<u8>(1, 0, immediate))
+    }
+}
+
+theorem missing_return_slot(): sysv_guard_ready(down_program(), down_code(), [], 7) = False { refl }
+
+theorem stacked_guard_refused():
+    sysv_guard_ready(Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), word_id(6)],
+        Leaf([]), [])]), down_code(), [], 4096) = False { refl }
