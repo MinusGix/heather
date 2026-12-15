@@ -23,6 +23,9 @@ import verdict;
 import placement_seam;
 import owned;
 import owned_spec;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_stats;
 import spec_world;
 import spec_closed;
 import spec_auto;
@@ -265,6 +268,9 @@ theorem abi_triple_stats_pres_total():
     let rs = auto_infer_ranks(fs);
     auto_spec_total(abi_triple_stats::schema, fs, rs, refl, refl, refl)
 }
+
+// Checks both the lifted loop's four locals and the three returned words.
+generate pin_stats("abi_triple_stats");
 
 theorem abi_i64_axpy_sum_pres_total():
     SpecTotal(spec_tys(abi_i64_axpy_sum::schema), spec_strs(abi_i64_axpy_sum::schema), owned::program_fns(abi_i64_axpy_sum::program), spec_dflt(abi_i64_axpy_sum::schema))

@@ -1,0 +1,188 @@
+// A loop with three word accumulators and a word index. The entry
+// returns three words and the lifted routine returns four. Both the
+// binding order and the projections back to the source are checked.
+import bool;
+import logic;
+import nat;
+import list;
+import list_words;
+import option;
+import bitvec;
+import bitvec_nat;
+import shape;
+import body;
+import verdict;
+import spec_closed;
+import owned_spec;
+import placement_seam;
+import owned_pin;
+import owned_pin_loop;
+import tactic;
+import string;
+
+record Stats { lo: u64, hi: u64, sum: u64 }
+record StatsState { acc: Stats, i: u64 }
+
+fn stats_words(s: Stats) → List<Dyn(read_tys())> {
+    [read_word(s.lo), read_word(s.hi), read_word(s.sum)]
+}
+
+fn stats_state(s: StatsState) → List<Dyn(read_tys())> {
+    [read_word(s.acc.lo), read_word(s.acc.hi), read_word(s.acc.sum), read_word(s.i)]
+}
+
+fn stats_args(xs: List<u64>, s: Stats, i: u64) → List<Dyn(read_tys())> {
+    [Dyn(SNamed(0), xs), read_word(xs.len_u64()), read_word(s.lo), read_word(s.hi), read_word(s.sum), read_word(i)]
+}
+
+fn stats_next(s: Stats, x: u64) → Stats {
+    Stats(convoy(x.unsigned_lt_bit(s.lo), x, s.lo), convoy(s.hi.unsigned_lt_bit(x), x, s.hi), s.sum + x)
+}
+
+fn StatsRun() → Type { List<u64> → Stats → u64 → StatsState }
+
+fn StatsContinue(run: StatsRun()) → Type {
+    (xs: List<u64>) → (s: Stats) → (i: u64) → i.unsigned_lt_bit(xs.len_u64()) = True →
+    run(xs, s, i) = run(xs, Stats(
+        convoy(xs.nth(i.toNat()).unwrap_or(0).unsigned_lt_bit(s.lo), xs.nth(i.toNat()).unwrap_or(0), s.lo),
+        convoy(s.hi.unsigned_lt_bit(xs.nth(i.toNat()).unwrap_or(0)), xs.nth(i.toNat()).unwrap_or(0), s.hi),
+        s.sum + xs.nth(i.toNat()).unwrap_or(0)), i + 1)
+}
+
+fn StatsStop(run: StatsRun()) → Type {
+    (xs: List<u64>) → (s: Stats) → (i: u64) → i.unsigned_lt_bit(xs.len_u64()) = False →
+    run(xs, s, i) = StatsState(s, i)
+}
+
+fn StatsStep(fs: List<Func>) → Type {
+    (w: Callees(read_tys())) → (xs: List<u64>) → (s: Stats) → (i: u64) →
+    (funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), w, 1, stats_args(xs, s, i)) =
+        convoy(i.unsigned_lt_bit(xs.len_u64()), w(1, stats_args(xs, stats_next(s, guarded(xs, i, 0)), i + 1)),
+            stats_state(StatsState(s, i)))
+}
+
+fn StatsCoded(fs: List<Func>) → Type {
+    (xs: List<u64>) → (s: Stats) → (i: u64) →
+    Dyn::coded(read_tys(), stats_args(xs, s, i), (funcs_at(fs, 1)).sig.params) = True
+}
+
+theorem stats_unroll(fs: List<Func>, total: FoldTotal(fs), coded: StatsCoded(fs), body: StatsStep(fs),
+    xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), s: Stats, i: u64):
+    leaf_world(read_schema(), fs, 1, stats_args(xs, s, i)) =
+        convoy(i.unsigned_lt_bit(xs.len_u64()),
+            leaf_world(read_schema(), fs, 1, stats_args(xs, stats_next(s, xs.nth(i.toNat()).unwrap_or(0)), i + 1)),
+            stats_state(StatsState(s, i))) {
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 1, stats_args(xs, s, i)) =
+        ⟨coded(xs, s, i), ⟨fits, ⟨pos, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 1, stats_args(xs, s, i), inv);
+    let h = body(leaf_world(read_schema(), fs), xs, s, i);
+    trans(start, trans(h, rewrite(guarded_agrees(xs, i, 0, fits), refl)))
+}
+
+// A loop with enough remaining iterations agrees with the four fields
+// of the lifted Heather state, including the final index.
+theorem stats_loop(fs: List<Func>, total: FoldTotal(fs), coded: StatsCoded(fs), body: StatsStep(fs),
+    run: StatsRun(), more: StatsContinue(run), done: StatsStop(run),
+    xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), remaining: Nat):
+    (s: Stats) → (i: u64) → xs.len() <= i.toNat() + remaining →
+    leaf_world(read_schema(), fs, 1, stats_args(xs, s, i)) = stats_state(run(xs, s, i)) {
+    match remaining {
+        Zero => λ s i bound => {
+            let len = xs.len_u64_toNat(fits);
+            let end: ¬(i.toNat() < xs.len_u64().toNat()) = λ h => { omega(h, len, bound) };
+            let test: (i.unsigned_lt_bit(xs.len_u64()) = False) = decide_bit_of_not<i.unsigned_lt(xs.len_u64())>(end);
+            let step = stats_unroll(fs, total, coded, body, xs, fits, s, i);
+            trans(rewrite(test, in := step), cong_fn(stats_state, sym(done(xs, s, i, test))))
+        },
+        Succ(k) => λ s i bound => {
+            let step = stats_unroll(fs, total, coded, body, xs, fits, s, i);
+            match test: i.unsigned_lt_bit(xs.len_u64()) {
+                False => trans(rewrite(test, in := step), cong_fn(stats_state, sym(done(xs, s, i, test)))),
+                True => {
+                    let inside: (i.toNat() < xs.len_u64().toNat()) = decide_bit_true<i.unsigned_lt(xs.len_u64())>(test);
+                    let len = xs.len_u64_toNat(fits);
+                    let inc: ((i + 1).toNat() = i.toNat() + 1) = toNat_add(64, i, 1, omega(inside, len, fits));
+                    let next = stats_next(s, xs.nth(i.toNat()).unwrap_or(0));
+                    let ih = stats_loop(fs, total, coded, body, run, more, done, xs, fits, k, next, i + 1, omega(bound, inc));
+                    trans(rewrite(test, in := step), trans(ih, cong_fn(stats_state, sym(more(xs, s, i, test)))))
+                },
+            }
+        },
+    }
+}
+
+fn repeat_word(x: u64) → Stats { Stats(x, x, x) }
+
+// The caller binds four outputs and returns the first three in order.
+fn stats_return(xs: List<u64>, v: u64, rs: List<Dyn(read_tys())>) → List<Dyn(read_tys())> {
+    let tys = read_tys();
+    let n = read_word(xs.len_u64());
+    let e: Env(tys) = Env(fold_args(xs), [read_word(1), read_word(v), n, read_word(0), read_word(0), n]);
+    let a = Env::push_all(tys, e, Dyn::take_n(tys, rs, 4));
+    [Env::get(tys, a, Loc(3)), Env::get(tys, a, Loc(2)), Env::get(tys, a, Loc(1))]
+}
+
+fn StatsCall(fs: List<Func>) → Type {
+    (w: Callees(read_tys())) → (xs: List<u64>) →
+    (funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), w, 0, fold_args(xs)) =
+        convoy(xs.len_u64().eq_bit(0), stats_words(repeat_word(0)),
+            stats_return(xs, guarded(xs, 0, 0), w(1, stats_args(xs, repeat_word(guarded(xs, 0, 0)), 1))))
+}
+
+fn stats_result(run: StatsRun(), xs: List<u64>) → Stats {
+    run(xs, repeat_word(xs.nth(0).unwrap_or(0)), 1).acc
+}
+
+// Return tuples have a declaration-specific record type. Compare their
+// projections using the constructor rather than naming that private type.
+theorem stats_source<A>(source: A, empty: Bool, result: Stats, pack: u64 → u64 → u64 → A, read: A → List<Dyn(read_tys())>,
+    src: source = (if empty { pack(0, 0, 0) } else { pack(result.lo, result.hi, result.sum) }),
+    proj: (a, b, c: u64) → read(pack(a, b, c)) = stats_words(Stats(a, b, c))):
+    read(source) = convoy(empty, stats_words(repeat_word(0)), stats_words(result)) {
+    rewrite src;
+    match empty { True => proj(0, 0, 0), False => proj(result.lo, result.hi, result.sum) }
+}
+
+theorem pin_stats_entry<A>(fs: List<Func>, total: FoldTotal(fs), run: StatsRun(), more: StatsContinue(run), done: StatsStop(run),
+    xs: List<u64>, fits: xs.len() < Nat::pow(2, 64), source: A, pack: u64 → u64 → u64 → A, read: A → List<Dyn(read_tys())>,
+    src: source = (if xs.len_u64().eq_bit(0) { pack(0, 0, 0) } else {
+        let r = stats_result(run, xs);
+        pack(r.lo, r.hi, r.sum)
+    }),
+    proj: (a, b, c: u64) → read(pack(a, b, c)) = stats_words(Stats(a, b, c)),
+    entry: Dyn::Coded(read_tys(), fold_args(xs), (funcs_at(fs, 0)).sig.params), coded: StatsCoded(fs),
+    call: StatsCall(fs), body: StatsStep(fs)):
+    leaf_world(read_schema(), fs, 0, fold_args(xs)) = read(source) {
+    let inv: Inv(read_tys(), spec_strs(read_schema()), funcs_at(fs), 0, fold_args(xs)) = ⟨entry, ⟨fits, trivial⟩⟩;
+    let start = total_denotes(read_schema(), fs, total, 0, fold_args(xs), inv);
+    let first = xs.nth(0).unwrap_or(0);
+    let result = stats_loop(fs, total, coded, body, run, more, done, xs, fits, xs.len(), repeat_word(first), 1, { omega });
+    let eq = stats_source(source, xs.len_u64().eq_bit(0), stats_result(run, xs), pack, read, src, proj);
+    trans(start, trans(call(leaf_world(read_schema(), fs), xs), rewrite(guarded_agrees(xs, 0, 0, fits), result, sym(eq))))
+}
+
+// A direct client supplies the name of the lifted loop and its totality
+// proof. The loop's local names and the source tuple's field names are
+// specific to the min/max/sum idiom. Neither is read from the IR.
+fn pin_stats(name: String) → Tac<List<Decl>> {
+    let thm = name ++ "::pin";
+    let args = "(xs, xs.len_u64(), s.lo, s.hi, s.sum, i)";
+    let unfold = name ++ "::run::unfold" ++ args;
+    let state = "owned_pin_stats::StatsState(owned_pin_stats::Stats(r.lo, r.hi, r.sum), r.i)";
+    let branch = "cong(rewrite(p, q, in := h))";
+    let inner = "match q: s.hi.unsigned_lt_bit(x) { True => " ++ branch ++ ", False => " ++ branch ++ " }";
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let out = "[owned_pin::read_word(r.min_v), owned_pin::read_word(r.max_v), owned_pin::read_word(r.sum_v)]";
+    let source = name ++ "(xs)";
+    pure([source_decl(thm, "theorem " ++ thm ++ "(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64)): " ++
+        "owned_pin::leaf_world(" ++ name ++ "::schema, " ++ fs ++ ", 0, owned_pin_loop::fold_args(xs)) = " ++
+        "[owned_pin::read_word(" ++ source ++ ".min_v), owned_pin::read_word(" ++ source ++ ".max_v), owned_pin::read_word(" ++ source ++ ".sum_v)] { " ++
+        "let run: owned_pin_stats::StatsRun() = λ xs s i => { let r = " ++ name ++ "::run" ++ args ++ "; " ++ state ++ " }; " ++
+        "have more: owned_pin_stats::StatsContinue(run) = λ xs s i go => { " ++
+        "let x = xs.nth(i.toNat()).unwrap_or(0); let h = rewrite(go, in := " ++ unfold ++ "); " ++
+        "match p: x.unsigned_lt_bit(s.lo) { True => " ++ inner ++ ", False => " ++ inner ++ " } }; " ++
+        "have done: owned_pin_stats::StatsStop(run) = λ xs s i end => cong_fn(λ r => " ++ state ++ ", rewrite(end, in := " ++ unfold ++ ")); " ++
+        "owned_pin_stats::pin_stats_entry(" ++ fs ++ ", " ++ name ++ "_pres_total(), run, more, done, xs, fits, " ++ source ++
+        ", λ a b c => (a, b, c), λ r => " ++ out ++ ", refl, λ _ _ _ => refl, refl, λ _ _ _ => refl, λ _ _ => refl, λ _ _ _ _ => refl) }")])
+}

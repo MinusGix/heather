@@ -1,0 +1,76 @@
+import bool;
+import bitvec;
+import nat;
+import option;
+import list;
+import body;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_mut_loop;
+import owned_pin_auto;
+
+owned fn digest(xs: List<u64>) → u64 {
+    let mut a: u64 = 17;
+    for x in xs {
+        a := a * 33 + x;
+    }
+    a
+}
+
+generate prove_spec_total("digest", digest::program);
+generate pin_auto("digest", digest::program);
+
+owned fn count_keys(keys: List<u64>, counts: &mut List<u64>) {
+    for k in keys {
+        let old = counts.nth(k.toNat()).unwrap_or(0);
+        counts[k.toNat()] := old + 1;
+    }
+}
+
+generate prove_spec_total("count_keys", count_keys::program);
+generate pin_auto("count_keys", count_keys::program);
+
+owned fn lookup(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
+generate pin_auto("lookup", [lookup::ir]);
+
+owned fn replace(xs: &mut List<u64>, i, v: u64) { xs[i.toNat()] := v; }
+generate pin_auto("replace", [replace::ir]);
+
+// Inference proposes the mirrored operator. A changed operator that
+// is perfectly well-typed still has to agree with the source.
+owned fn changed_digest(xs: List<u64>) → u64 {
+    let mut a: u64 = 17;
+    for x in xs {
+        a := a + x;
+    }
+    a
+}
+
+fn mismatched_digest(xs: List<u64>) → u64 { digest(xs) }
+def mismatched_digest::schema: List<TypeDesc> = changed_digest::schema;
+def mismatched_digest::program: List<Func> = changed_digest::program;
+generate prove_spec_total("mismatched_digest", mismatched_digest::program);
+// expect-error: the kernel rejected `mismatched_digest::pin` (NotConvertible)
+generate pin_auto("mismatched_digest", mismatched_digest::program);
+
+// Sampling at key zero cannot infer this operation. Its explicit pin
+// still works at arbitrary keys, including out-of-range keys.
+owned fn stamp(keys: List<u64>, dst: &mut List<u64>) {
+    for k in keys {
+        dst[k.toNat()] := k + 1;
+    }
+}
+
+generate prove_spec_total("stamp", stamp::program);
+// expect-error: the kernel rejected `stamp::pin` (NotConvertible)
+generate pin_auto("stamp", stamp::program);
+fn stamp_key(k, _old: u64) → u64 { k + 1 }
+generate pin_updates("stamp", "stamp_key");
+
+owned fn twice(v: u64) → u64 { v + v }
+// expect-error: pin_auto: unsupported entry signature or routine count
+generate pin_auto("twice", [twice::ir]);

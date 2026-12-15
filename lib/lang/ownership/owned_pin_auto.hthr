@@ -1,0 +1,65 @@
+// Infer a candidate operation by observing the arguments of a lifted
+// loop's next call. The candidates are only hints. Each generated proof
+// still checks the entire source, entry and step for arbitrary inputs,
+// including an arbitrary callee world and arbitrary loop index.
+import bool;
+import list;
+import nat;
+import bitvec;
+import option;
+import string;
+import tactic;
+import shape;
+import body;
+import owned;
+import owned_spec;
+import placement_seam;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_mut_loop;
+import owned_pin_stats;
+
+// Project the accumulator passed to the loop. A missing or ill-coded
+// candidate must still satisfy the same universal equations.
+fn probe_acc() → Callees(read_tys()) {
+    λ _ args => [args.nth(1).unwrap_or(read_word(0))]
+}
+
+fn probe_word(rs: List<Dyn(read_tys())>) → u64 {
+    Dyn::back(read_tys(), SWord(WBits(64)), rs.nth(0).unwrap_or(read_word(0)), 0)
+}
+
+fn infer_seed(fs: List<Func>) → u64 {
+    probe_word((funcs_at(fs, 0)).denote(read_tys(), spec_strs(read_schema()), probe_acc(), 0, fold_args([])))
+}
+
+fn infer_step(fs: List<Func>, a, x: u64) → u64 {
+    probe_word((funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), probe_acc(), 1, read_args([x], a, 0)))
+}
+
+// A one-word buffer makes both guards reduce while keeping its previous
+// value symbolic. This recovers operations independent of the key. For a
+// key-dependent update, supply the operation explicitly to pin_updates.
+fn infer_change(fs: List<Func>, _key, old: u64) → u64 {
+    let ys = (funcs_at(fs, 1)).denote(read_tys(), spec_strs(read_schema()), probe_acc(), 1, update_state([0], [old], 0));
+    Dyn::back(read_tys(), SNamed(0), ys.nth(0).unwrap_or(write_result([])), []).nth(0).unwrap_or(0)
+}
+
+fn pin_auto(name: String, prog: List<Func>) → Tac<List<Decl>> {
+    let fs = owned::program_fns(prog);
+    let args = "owned::program_fns(" ++ name ++ "::program)";
+    let sig = (funcs_at(fs, 0)).sig;
+    if fs.len().same(2) && sig.params.len().same(1) && sig.results.len().same(1) {
+        pin_foldl(name, "owned_pin_auto::infer_step(" ++ args ++ ")", infer_seed(fs).toNat())
+    } else if fs.len().same(2) && sig.params.len().same(1) && sig.results.len().same(3) {
+        pin_stats(name)
+    } else if fs.len().same(2) && sig.params.len().same(2) && sig.results.len().same(0) {
+        pin_updates(name, "owned_pin_auto::infer_change(" ++ args ++ ")")
+    } else if fs.len().same(1) && sig.params.len().same(3) && sig.results.len().same(1) {
+        pin_read(name)
+    } else if fs.len().same(1) && sig.params.len().same(3) && sig.results.len().same(0) {
+        pin_write(name)
+    } else {
+        fail("pin_auto: unsupported entry signature or routine count", [])
+    }
+}
