@@ -1642,14 +1642,17 @@ theorem fetch::pin(_a: Args): True { trivial }
 fn owned_indirect_results_from_c() {
     let dir = scratch("indirect");
     let mut objects = Vec::new();
-    for function in ["indirect_five", "indirect_nine", "indirect_mixed"] {
+    for function in ["indirect_five", "indirect_nine", "indirect_mixed", "indirect_all"] {
         let asm = dir.join(format!("{function}.s"));
         compiled_in("examples/owned-native/indirect_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
         let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
-        assert!(certificate.contains("SysvWideEntry<M>(") && certificate.contains("owned_sysv::narrow_stack("));
-        if function == "indirect_mixed" {
+        assert!(certificate.contains("SysvWideEntry<M>("));
+        if matches!(function, "indirect_mixed" | "indirect_nine") {
+            assert!(certificate.contains("owned_sysv::narrow_stack("));
+        }
+        if matches!(function, "indirect_mixed" | "indirect_all") {
             assert!(certificate.contains("PinnedWideEntry<M>("));
-            assert!(certificate.contains("indirect_arguments_indirect_mixed_source_sysv_entry<M>("));
+            assert!(certificate.contains(&format!("indirect_arguments_{function}_source_sysv_entry<M>(")));
         }
         objects.push(asm);
     }
@@ -1663,6 +1666,8 @@ extern Quad indirect_nine(W,W,W,W,W,W,W,W,W);
 // The actual ABI takes a result pointer in RDI and returns it in RAX.
 // Declare that directly to inspect it and supply dirty high bits.
 extern Quad *indirect_mixed(Quad *,W,W,W,W,W,W,W,W,W);
+typedef struct { W word[9]; } Nine;
+extern Nine *indirect_all(Nine *,W,W);
 
 int main(void) {
     W z = UINT64_C(0x8c3f49227e198d63);
@@ -1679,6 +1684,14 @@ int main(void) {
         q = buf.dst;
         if (q.x != (W)(uint8_t)a + (uint16_t)f || q.y != (W)2 + (uint8_t)g
                 || q.z != 3+h || q.w != 4+e+(uint32_t)i) return 5;
+        struct { W before; Nine dst; W after; } all = { a, {{0}}, i };
+        W saved = e;
+        __asm__ volatile ("" : "+b"(saved));
+        if (indirect_all(&all.dst, f, h) != &all.dst) return 6;
+        __asm__ volatile ("" : "+b"(saved));
+        if (saved != e || all.before != a || all.after != i) return 7;
+        if (all.dst.word[0] != f || all.dst.word[1] != h) return 8;
+        for (W k = 2; k < 9; ++k) if (all.dst.word[k] != k) return 9;
     }
     return 0;
 }

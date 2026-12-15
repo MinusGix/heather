@@ -52,3 +52,29 @@ theorem indirect_mixed::pin(t: indirect_mixed::PinInput):
             sym(BitVec::resize_eq_ofNat_toNat(8, 64, t.g)), sym(BitVec::resize_eq_ofNat_toNat(32, 64, t.i)), refl);
     trans(leaf_denotes(ds, fs, args, refl), sym(source))
 }
+
+// Every private return register is live, including RDI, R10 and R11.
+// The public destination has to survive the call in a separate slot.
+owned fn indirect_all(a, b: u64) → (r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, r5: u64, r6: u64, r7: u64, r8: u64) {
+    (a, b, 2, 3, 4, 5, 6, 7, 8)
+}
+
+record AllInput { a: u64, b: u64 }
+def indirect_all::PinInput: Type = AllInput;
+
+fn indirect_all::pin_args(t: indirect_all::PinInput) → List<Dyn(spec_tys(indirect_all::schema))> {
+    let tys = spec_tys(indirect_all::schema);
+    [pin_word(tys, t.a), pin_word(tys, t.b)]
+}
+
+fn indirect_all::pin_result(t: indirect_all::PinInput) → List<Dyn(spec_tys(indirect_all::schema))> {
+    let tys = spec_tys(indirect_all::schema);
+    let r = indirect_all(t.a, t.b);
+    [pin_word(tys, r.r0), pin_word(tys, r.r1), pin_word(tys, r.r2), pin_word(tys, r.r3), pin_word(tys, r.r4),
+        pin_word(tys, r.r5), pin_word(tys, r.r6), pin_word(tys, r.r7), pin_word(tys, r.r8)]
+}
+
+theorem indirect_all::pin(t: indirect_all::PinInput):
+    leaf_world(indirect_all::schema, owned::program_fns([indirect_all::ir]), 0, indirect_all::pin_args(t)) = indirect_all::pin_result(t) {
+    leaf_denotes(indirect_all::schema, owned::program_fns([indirect_all::ir]), indirect_all::pin_args(t), refl)
+}

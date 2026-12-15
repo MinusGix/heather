@@ -641,7 +641,7 @@ fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -
         // Three metadata words followed by a borrowed address and length.
         if lowered.parameters == [true, false, false, false] && narrow.is_empty()
             && lowered.results == [false, false, false, true, false] { return Some(SysvFrame::View); }
-        if results > 4 || lowered.results.iter().any(|&is_ref| is_ref) { return None; }
+        if results > RESULT_REGISTERS.len() || lowered.results.iter().any(|&is_ref| is_ref) { return None; }
         if lowered.parameters == [true, false] && results == 3 && narrow.is_empty() { return Some(SysvFrame::Triple); }
         return Some(SysvFrame::Wide { args, results });
     }
@@ -784,21 +784,44 @@ fn sret_bytes(args: usize, results: usize, frame: SysvFrame, registers: &[u8], w
         adjust_rsp(&mut bytes, -(reserve as i32));
         copy_arguments(&mut bytes, reserve + 24, widths)?;
     }
-    let call = bytes.len();
-    bytes.extend([0xe8, 0, 0, 0, 0]);
-    if reserve != 0 { adjust_rsp(&mut bytes, reserve as i32); }
-    // The fifth return register, RDI, is about to become the store cursor.
-    if frame == SysvFrame::View { bytes.extend([0x49, 0x89, 0xfa]); } // R10 := RDI
-    bytes.extend([
-        0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83,
-        0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f,
-    ]);
-    if results >= 4 { bytes.extend([0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37]); }
-    if frame == SysvFrame::View { bytes.extend([0x48, 0x83, 0xc7, 8, 0x4c, 0x89, 0x17]); }
-    bytes.extend([0x48, 0x83, 0xc4, 8, 0xc3]);
-    let offset = (bytes.len() - call - 5) as i32;
-    bytes[call + 1..call + 5].copy_from_slice(&offset.to_le_bytes());
+    let mut back = Vec::new();
+    if reserve != 0 { adjust_rsp(&mut back, reserve as i32); }
+    if matches!(frame, SysvFrame::Wide { results: 5.., .. }) {
+        scatter_results(&mut back, results);
+    } else {
+        // A view keeps its fifth word in R10 while RDI becomes the cursor.
+        if frame == SysvFrame::View { back.extend([0x49, 0x89, 0xfa]); }
+        back.extend([
+            0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8, 0x48, 0x83,
+            0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f,
+        ]);
+        if results >= 4 { back.extend([0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x37]); }
+        if frame == SysvFrame::View { back.extend([0x48, 0x83, 0xc7, 8, 0x4c, 0x89, 0x17]); }
+        adjust_rsp(&mut back, 8);
+        back.push(0xc3);
+    }
+    call_past(&mut bytes, &back);
     Some(bytes)
+}
+
+// All nine caller-saved registers may hold results. Reuse one word of
+// the released frame to preserve RBX while it walks the destination.
+// The System V return value in RAX must remain the original address.
+fn scatter_results(bytes: &mut Vec<u8>, results: usize) {
+    adjust_rsp(bytes, -8);
+    bytes.extend([
+        0x48, 0x89, 0x5c, 0x24, 0, // mov [rsp], rbx
+        0x48, 0x8b, 0x5c, 0x24, 8, // mov rbx, [rsp+8]
+        0x48, 0x89, 0x03,          // mov [rbx], rax
+        0x48, 0x89, 0xd8,          // mov rax, rbx
+    ]);
+    for &reg in &RESULT_REGISTERS[1..results] {
+        bytes.extend([0x48, 0x83, 0xc3, 8]);
+        bytes.extend([0x48 | ((reg >> 3) << 2), 0x89, ((reg & 7) << 3) | 3]);
+    }
+    bytes.extend([0x48, 0x8b, 0x5c, 0x24, 0]); // mov rbx, [rsp]
+    adjust_rsp(bytes, 16);
+    bytes.push(0xc3);
 }
 
 // The same short and long encodings as frame_allocate, frame_free and
@@ -896,12 +919,17 @@ pub fn sysv_prefix<'a>(lowered: &Lowered, arrays: &StackArrays, narrow: &'a [(us
 }
 
 // The private code follows the release sequence and RET.
+fn call_past(prefix: &mut Vec<u8>, back: &[u8]) {
+    prefix.push(0xe8);
+    prefix.extend((back.len() as i32).to_le_bytes());
+    prefix.extend_from_slice(back);
+}
+
 fn call_and_release(prefix: &mut Vec<u8>, reserve: i32) {
     let mut back = Vec::new();
     adjust_rsp(&mut back, reserve);
     back.push(0xc3);
-    prefix.extend([0xe8, back.len() as u8, 0, 0, 0]);
-    prefix.extend(back);
+    call_past(prefix, &back);
 }
 
 /// A register's name at a width, by x86 register number.
@@ -1499,8 +1527,30 @@ mod tests {
     }
 
     #[test]
-    fn the_fallback_shim_implements_system_v_sret_for_larger_results() {
-        // 5 results, 7 input words (unguarded: saves only rbx + sret + ret = 24 B
+    fn all_private_result_registers_have_checked_stack_frames() {
+        let mut code = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 9],
+            results: vec![], budget: 4096, guarded: false, room: 64 };
+        let arrays = StackArrays::default();
+        let narrow = [(5, 1), (7, 2)];
+        for results in 5..=RESULT_REGISTERS.len() {
+            code.results = vec![false; results];
+            let prefix = sysv_prefix(&code, &arrays, &narrow).unwrap();
+            assert_eq!(prefix.frame, SysvFrame::Wide { args: 9, results });
+            assert_eq!(prefix.widths, [8, 2, 8]);
+            let back = 4 + 30 + 7 * (results - 1);
+            let call = prefix.bytes.len() - back - 5;
+            assert_eq!(&prefix.bytes[call..call+5], &[0xe8, back as u8, 0, 0, 0]);
+            assert!(prefix.bytes.ends_with(&[0x48, 0x8b, 0x5c, 0x24, 0, 0x48, 0x83, 0xc4, 16, 0xc3]));
+            assert_eq!(shim_stack(&code, &narrow), 48);
+        }
+        code.results.push(false);
+        assert!(sysv_prefix(&code, &arrays, &narrow).is_none());
+    }
+
+    #[test]
+    fn the_fallback_shim_implements_system_v_sret_for_borrowed_results() {
+        // 5 results including a reference outside the checked view shape,
+        // 7 input words (unguarded: saves only rbx + sret + ret = 24 B
         // below caller stack: word 6 pushed from [rsp + 32], word 5 loaded from
         // [rsp + 32] after push).
         let lowered = Lowered {
@@ -1508,7 +1558,7 @@ mod tests {
             program_len: 1,
             labels: vec![0],
             parameters: vec![false; 7],
-            results: vec![false; 5],
+            results: vec![false, false, false, true, false],
             budget: 4096,
             guarded: false,
             room: 64,
