@@ -32,10 +32,10 @@ fn GuardSpace::whole(file: Buffers()) → GuardSpace {
 }
 
 // CountWord remembers the synthetic pass counter while checking its body.
-inductive GuardRole { AnyWord, CountWord, LoanBase(b: Nat), LoanLength(b: Nat), ByteAddress(b: Nat) }
+inductive GuardRole { AnyWord, CountWord, LoanBase(b: Nat), LoanLength(b: Nat), ByteAddress(b: Nat, bytes: Nat) }
 
 fn GuardRole::kind(self r: GuardRole) → ValueKind {
-    match r { LoanBase(_) => RefKind, ByteAddress(_) => RefKind, _ => WordKind }
+    match r { LoanBase(_) => RefKind, ByteAddress(_, _) => RefKind, _ => WordKind }
 }
 
 fn GuardRole::free(self r: GuardRole) → Bool { match r { AnyWord => True, _ => False } }
@@ -45,8 +45,8 @@ fn GuardRole::Accepts(self r: GuardRole, now: GuardSpace, cap: u64, x: Value) �
         AnyWord => match x { Word(_) => True, Ref(_) => False },
         CountWord => match x { Word(w) => w = cap, Ref(_) => False },
         LoanBase(b) => match x { Word(_) => False, Ref(a) => a = Loc(b, now.offset(b)) },
-        LoanLength(b) => match x { Word(w) => w.toNat() = now.width(b), Ref(_) => False },
-        ByteAddress(b) => match x { Word(_) => False, Ref(a) => a.block = b ∧ a.offset < Heap::of(now.file).bytes(b).len() },
+        LoanLength(b) => match x { Word(w) => (w.toNat() = now.width(b)) ∧ (w.toNat() <= Nat::pow(2, 47)), Ref(_) => False },
+        ByteAddress(b, bytes) => match x { Word(_) => False, Ref(a) => a.block = b ∧ a.offset + bytes <= Heap::of(now.file).bytes(b).len() },
     }
 }
 

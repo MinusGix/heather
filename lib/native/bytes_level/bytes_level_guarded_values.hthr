@@ -30,7 +30,7 @@ fn GuardRole::matches(self r: GuardRole, a: GuardRole) → Bool {
         CountWord => match a { CountWord => True, _ => False },
         LoanBase(b) => match a { LoanBase(k) => k.same(b), _ => False },
         LoanLength(b) => a.is_length(b),
-        ByteAddress(b) => match a { ByteAddress(k) => k.same(b), _ => False },
+        ByteAddress(b, bytes) => match a { ByteAddress(k, n) => k.same(b) && n.same(bytes), _ => False },
     }
 }
 
@@ -84,8 +84,9 @@ theorem match_role_at(r, a: GuardRole, id: Nat, now: GuardSpace, cap: u64, l: Lo
             _ => λ no => absurd(no),
         },
         LoanLength(b) => λ eq => j(a.is_length_sound(b, eq), λ q _ => q.At(id, now, cap, l), h),
-        ByteAddress(b) => match same: a as λ q => ByteAddress(b).matches(q) = True → ByteAddress(b).At(id, now, cap, l) {
-            ByteAddress(k) => λ e => j(trans(same, cong_fn(λ (x: Nat) => ByteAddress(x), k.same_sound(b, e))),
+        ByteAddress(b, bytes) => match same: a as λ q => ByteAddress(b, bytes).matches(q) = True → ByteAddress(b, bytes).At(id, now, cap, l) {
+            ByteAddress(k, n) => λ e => j(trans(same, eq2(λ (x: Nat) (y: Nat) => ByteAddress(x, y),
+                k.same_sound(b, Bool::and_true_split(e).left), n.same_sound(bytes, Bool::and_true_split(e).right))),
                 λ q _ => q.At(id, now, cap, l), h),
             _ => λ no => absurd(no),
         },
@@ -130,12 +131,12 @@ theorem GuardRole::accepted_kind(self r: GuardRole, now: GuardSpace, cap: u64, x
     match x {
         Word(_) => match r {
             LoanBase(_) => λ no => false_elim(no),
-            ByteAddress(_) => λ no => false_elim(no),
+            ByteAddress(_, _) => λ no => false_elim(no),
             _ => λ _ => refl,
         },
         Ref(_) => match r {
             LoanBase(_) => λ _ => refl,
-            ByteAddress(_) => λ _ => refl,
+            ByteAddress(_, _) => λ _ => refl,
             _ => λ no => false_elim(no),
         },
     }

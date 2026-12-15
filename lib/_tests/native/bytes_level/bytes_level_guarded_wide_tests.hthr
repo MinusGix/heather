@@ -1,0 +1,41 @@
+// A last-byte comparison alone can wrap. A first-byte comparison
+// alone need not leave room for the other bytes of a wide access.
+import bytes_level_from_function_ir_write;
+import bytes_level;
+import bytes_level_guarded_complete;
+import bytes_level_guarded_program;
+import bytes_level_guarded_counted;
+import function_ir;
+import linux_world;
+import bitvec;
+import list;
+import bool;
+import logic;
+
+fn transfer(bytes, read, last, first_check, last_check: Nat) → Program {
+    let nodes = Leaf([Compute(Const(64, 4, last)), Compute(Add(64, 5, 2, 4)), Compute(UnsignedLessThan(64, 6, first_check, 1)),
+        Compute(UnsignedLessThan(64, 7, last_check, 1))]);
+    let put = Leaf([Offset(8, 0, 2), Store(bytes, 64, 8, 3), Load(read, 64, 9, 8)]);
+    let body = Seq(nodes, Branch(6, Branch(7, put, Leaf([])), Leaf([])));
+    Program([Routine([ref_id(0), word_id(1), word_id(2), word_id(3)], body, [word_id(3)])])
+}
+
+fn accepts(bytes, read, last, first_check, last_check: Nat, write: Bool) → Bool {
+    guarded_program(counted_policy(), transfer(bytes, read, last, first_check, last_check), Blocks(λ _ => write), 1)
+}
+
+theorem two_bytes(): accepts(2, 2, 1, 2, 5, True) = True { refl }
+theorem eight_bytes(): accepts(8, 8, 7, 2, 5, True) = True { refl }
+theorem no_first(): accepts(4, 4, 3, 5, 5, True) = False { refl }
+theorem no_last(): accepts(4, 4, 3, 2, 2, True) = False { refl }
+theorem short_window(): accepts(4, 4, 2, 2, 5, True) = False { refl }
+theorem wrong_read(): accepts(4, 8, 3, 2, 5, True) = False { refl }
+theorem wrong_permission(): accepts(4, 4, 3, 2, 5, False) = False { refl }
+theorem odd_width(): accepts(3, 3, 2, 2, 5, True) = False { refl }
+
+theorem four_bytes(now: Buffers(), base, len, i, x: u64, io: Io):
+    WriteComplete(transfer(4, 4, 3, 2, 5), 0, 1, [True], now, [base, len, i, x], io)
+{
+    guarded_write(counted_policy(), counted_policy_sound(), transfer(4, 4, 3, 2, 5), 0, 1, [True], now, [base, len, i, x], io,
+        refl, refl)
+}

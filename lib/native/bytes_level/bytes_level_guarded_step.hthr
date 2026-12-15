@@ -4,6 +4,7 @@
 import bytes_level;
 import bytes_level_writer;
 import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_mem;
 import bytes_level_from_function_ir_shift;
 import bytes_memory;
 import function_ir;
@@ -100,11 +101,11 @@ fn GuardEnv::has_bound(self s: GuardEnv, b, i: Nat) → Bool {
 }
 
 theorem length_at(id, b: Nat, now: GuardSpace, cap: u64, l: Locals, h: LoanLength(b).At(id, now, cap, l)):
-    l.word(id).toNat() = now.width(b) {
+    (l.word(id).toNat() = now.width(b)) ∧ (l.word(id).toNat() <= Nat::pow(2, 47)) {
     (match h.witness as λ x => (l.read(word_id(id)) = Some(x) ∧ LoanLength(b).Accepts(now, cap, x)) →
-        l.word(id).toNat() = now.width(b) {
-        Word(w) => λ e => trans(cong_fn(λ (v: Value) => match v { Word(y) => y.toNat(), Ref(_) => 0 },
-            Option::some_inj(Word(l.word(id)), Word(w), e.left)), e.right),
+        (l.word(id).toNat() = now.width(b)) ∧ (l.word(id).toNat() <= Nat::pow(2, 47)) {
+        Word(w) => λ e => j(sym(Option::some_inj(Word(l.word(id)), Word(w), e.left)),
+            λ v _ => LoanLength(b).Accepts(now, cap, v), e.right),
         Ref(_) => λ e => false_elim(e.right),
     })(h.proof)
 }
@@ -125,80 +126,130 @@ theorem base_at(id, b: Nat, now: GuardSpace, cap: u64, l: Locals, h: LoanBase(b)
     })(h.proof)
 }
 
-theorem address_at(id, b: Nat, now: GuardSpace, cap: u64, l: Locals, h: ByteAddress(b).At(id, now, cap, l)):
-    Exists<Loc>(λ a => l.refs(id) = Some(a) ∧ (a.block = b ∧ a.offset < Heap::of(now.file).bytes(b).len())) {
-    (match h.witness as λ x => (l.read(ref_id(id)) = Some(x) ∧ ByteAddress(b).Accepts(now, cap, x)) →
-        Exists<Loc>(λ a => l.refs(id) = Some(a) ∧ (a.block = b ∧ a.offset < Heap::of(now.file).bytes(b).len())) {
+theorem address_at(id, b, bytes: Nat, now: GuardSpace, cap: u64, l: Locals, h: ByteAddress(b, bytes).At(id, now, cap, l)):
+    Exists<Loc>(λ a => l.refs(id) = Some(a) ∧ (a.block = b ∧ a.offset + bytes <= Heap::of(now.file).bytes(b).len())) {
+    (match h.witness as λ x => (l.read(ref_id(id)) = Some(x) ∧ ByteAddress(b, bytes).Accepts(now, cap, x)) →
+        Exists<Loc>(λ a => l.refs(id) = Some(a) ∧ (a.block = b ∧ a.offset + bytes <= Heap::of(now.file).bytes(b).len())) {
         Word(_) => λ e => false_elim(e.right),
         Ref(a) => λ e => Exists(a, ⟨ref_at(id, l, a, e.left), e.right⟩),
     })(h.proof)
 }
 
-theorem GuardEnv::inside(self s: GuardEnv, b, i: Nat, now: GuardSpace, cap: u64, l: Locals, h: s.Holds(now, cap, l),
-    ok: s.has_bound(b, i) = True): l.word(i).toNat() < now.width(b) {
-    let len = length_id(s.pins, b);
-    let parts = Bool::and_true_parts(s.role(len).is_length(b), known_bounded(s.known, s.known, i, len), ok);
-    let length = length_at(len, b, now, cap, l, j(s.role(len).is_length_sound(b, parts.left), λ r _ => r.At(len, now, cap, l), h.left(len)));
-    let tested = known_bounded_sound(l.words, s.known, i, len, h.right, s.known, Bool::is_true_of_eq(parts.right), h.right);
-    j(length, λ k _ => l.word(i).toNat() < k, tested)
+// The first byte establishes that the index is below a canonical
+// span length. A comparison at the last byte then cannot wrap.
+fn GuardEnv::range(self s: GuardEnv, b, i, bytes: Nat) → Bool {
+    s.has_bound(b, i) && match bytes {
+        Succ(Zero) => True,
+        _ => wide_bytes(bytes) && known_span(s.known, s.known, i, length_id(s.pins, b), bytes - 1),
+    }
 }
 
-fn GuardEnv::offset_for(self s: GuardEnv, ptr, i: Nat, role: GuardRole) → CheckedGuards {
+theorem GuardEnv::inside(self s: GuardEnv, b, i, bytes: Nat, now: GuardSpace, cap: u64, l: Locals, h: s.Holds(now, cap, l),
+    ok: s.range(b, i, bytes) = True): l.word(i).toNat() + bytes <= now.width(b) {
+    let len = length_id(s.pins, b);
+    let span = λ (n: Nat) => wide_bytes(n) && known_span(s.known, s.known, i, len, n - 1);
+    let range = Bool::and_true_parts(s.has_bound(b, i), match bytes { Succ(Zero) => True, _ => span(bytes) }, ok);
+    let parts = Bool::and_true_parts(s.role(len).is_length(b), known_bounded(s.known, s.known, i, len), range.left);
+    let length = length_at(len, b, now, cap, l, j(s.role(len).is_length_sound(b, parts.left), λ r _ => r.At(len, now, cap, l), h.left(len)));
+    let tested: (l.word(i).toNat() < l.word(len).toNat()) =
+        known_bounded_sound(l.words, s.known, i, len, h.right, s.known, Bool::is_true_of_eq(parts.right), h.right);
+    let wide = λ (n: Nat) (check: span(n) = True) => {
+        let found = Bool::and_true_parts(wide_bytes(n), known_span(s.known, s.known, i, len, n - 1), check);
+        let size: (1 <= n ∧ n <= 8) = match Bool::or_true_parts(n.same(1), n.same(2) || (n.same(4) || n.same(8)), found.left) {
+            Inl(a) => rewrite(n.same_sound(1, a), ⟨trivial, trivial⟩),
+            Inr(b) => match Bool::or_true_parts(n.same(2), n.same(4) || n.same(8), b) {
+                Inl(a) => rewrite(n.same_sound(2, a), ⟨trivial, trivial⟩),
+                Inr(b) => match Bool::or_true_parts(n.same(4), n.same(8), b) {
+                    Inl(a) => rewrite(n.same_sound(4, a), ⟨trivial, trivial⟩),
+                    Inr(a) => rewrite(n.same_sound(8, a), ⟨trivial, trivial⟩),
+                },
+            },
+        };
+        let nowrap: (l.word(i).toNat() + (n - 1) < Nat::pow(2, 64)) = omega(tested, length.right, size.right);
+        let last: (l.word(i).toNat() + (n - 1) < l.word(len).toNat()) =
+            known_span_sound(l.words, s.known, i, len, n - 1, h.right, nowrap, s.known, Bool::is_true_of_eq(found.right), h.right);
+        let fits: (l.word(i).toNat() + n <= now.width(b)) = omega(last, size.left, length.left);
+        fits
+    };
+    (match bytes as λ n => (match n { Succ(Zero) => True, _ => span(n) }) = True → l.word(i).toNat() + n <= now.width(b) {
+        Zero => wide(0),
+        Succ(n) => match n as λ k => (match k { Zero => True, Succ(_) => span(k + 1) }) = True → l.word(i).toNat() + (k + 1) <= now.width(b) {
+            Zero => λ _ => rewrite(sym(length.left), tested),
+            Succ(k) => wide(k + 2),
+        },
+    })(range.right)
+}
+
+fn GuardEnv::offset_for(self s: GuardEnv, ptr, i, bytes: Nat, role: GuardRole) → CheckedGuards {
     match role {
-        LoanBase(b) => CheckedGuards(s.role(ptr).free() && s.has_bound(b, i), s.pin(ptr, ByteAddress(b))),
+        LoanBase(b) => CheckedGuards(s.role(ptr).free() && s.range(b, i, bytes), s.pin(ptr, ByteAddress(b, bytes))),
         _ => s.reject(),
     }
 }
 
-fn GuardEnv::offset(self s: GuardEnv, ptr, base, i: Nat) → CheckedGuards {
-    s.offset_for(ptr, i, s.role(base))
+fn GuardEnv::offset(self s: GuardEnv, ptr, base, i, bytes: Nat) → CheckedGuards {
+    s.offset_for(ptr, i, bytes, s.role(base))
 }
 
-theorem GuardEnv::offset_step(self s: GuardEnv, ptr, base, i: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
+theorem GuardEnv::offset_step(self s: GuardEnv, ptr, base, i, bytes: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
     before: Buffers(), io: Io, h: s.Holds(now, cap, l), sizes: GuardHeap(blocks, now.file, before)):
-    s.offset(ptr, base, i).ok = True → GuardStep(s, s.offset(ptr, base, i).post, blocks, now, cap, Offset(ptr, base, i), l, before, io) {
-    match eq: s.role(base) as λ role => s.offset_for(ptr, i, role).ok = True →
-        GuardStep(s, s.offset_for(ptr, i, role).post, blocks, now, cap, Offset(ptr, base, i), l, before, io) {
+    s.offset(ptr, base, i, bytes).ok = True → GuardStep(s, s.offset(ptr, base, i, bytes).post, blocks, now, cap, Offset(ptr, base, i), l, before, io) {
+    match eq: s.role(base) as λ role => s.offset_for(ptr, i, bytes, role).ok = True →
+        GuardStep(s, s.offset_for(ptr, i, bytes, role).post, blocks, now, cap, Offset(ptr, base, i), l, before, io) {
         LoanBase(b) => λ ok => {
-            let parts = Bool::and_true_parts(s.role(ptr).free(), s.has_bound(b, i), ok);
+            let parts = Bool::and_true_parts(s.role(ptr).free(), s.range(b, i, bytes), ok);
             let src = base_at(base, b, now, cap, l, j(eq, λ r _ => r.At(base, now, cap, l), h.left(base)));
             let v = ByteView(Loc(b, now.offset(b)), 0);
             let a = v.address(l.word(i));
             let m = l.set_ref(ptr, a);
             let e: (m.refs(ptr) = Some(a)) = cong_fn(λ (same: Bool) => match same { True => Some(a), False => l.refs(ptr) }, ptr.same_self());
-            let bounded = s.inside(b, i, now, cap, l, h, parts.right);
+            let bounded = s.inside(b, i, bytes, now, cap, l, h, parts.right);
             let fits = now.fits(b);
-            let loc: (now.offset(b) + l.word(i).toNat() < Heap::of(now.file).bytes(b).len()) = omega(bounded, fits);
-            let pin: ByteAddress(b).At(ptr, now, cap, m) = Exists(Ref(a), ⟨cong_fn(λ (o: Option<Loc>) => o.map(λ z => Ref(z)), e), ⟨refl, loc⟩⟩);
-            GuardStep(s.pin_keeps(ptr, ByteAddress(b), parts.left), m, before,
+            let loc: (now.offset(b) + l.word(i).toNat() + bytes <= Heap::of(now.file).bytes(b).len()) = omega(bounded, fits);
+            let pin: ByteAddress(b, bytes).At(ptr, now, cap, m) = Exists(Ref(a), ⟨cong_fn(λ (o: Option<Loc>) => o.map(λ z => Ref(z)), e), ⟨refl, loc⟩⟩);
+            GuardStep(s.pin_keeps(ptr, ByteAddress(b, bytes), parts.left), m, before,
                 address_step(blocks, before, io, l, base, i, ptr, v, l.word(i), src, refl),
-                s.pin_holds(ptr, ByteAddress(b), now, cap, m, s.set_ref(ptr, a, now, cap, l, h, parts.left), pin), sizes)
+                s.pin_holds(ptr, ByteAddress(b, bytes), now, cap, m, s.set_ref(ptr, a, now, cap, l, h, parts.left), pin), sizes)
         },
         _ => λ no => absurd(no),
     }
 }
 
+theorem guarded_load(now: Buffers(), loc: Loc, n: Nat, inside: loc.offset + n <= Heap::of(now).bytes(loc.block).len()):
+    Heap::of(now).load(loc, n) = Some(word_of_bytes(Heap::of(now).piece(loc, n).bytes)) {
+    let h = Heap::of(now);
+    let fitted: (h.fits(loc, n) = True) = cong_fn(λ (b: Bool) => b && True, Nat::leb_true(loc.offset + n, h.bytes(loc.block).len(), inside));
+    let take: (h.take(loc, n) = Some(h.piece(loc, n))) =
+        cong_fn(λ (b: Bool) => match b { True => Some(h.piece(loc, n)), False => None }, fitted);
+    let defined = h.none_set_flags_at(loc.block, n, loc.offset, λ _ _ => refl);
+    let read: (h.read_bytes(loc, n) = Some(h.piece(loc, n).bytes)) =
+        trans(cong_fn(λ (p: Option<Piece>) => match p { Some(piece) => piece.plain_bytes(), None => None }, take),
+            cong_fn(λ (b: Bool) => match b { True => Some(h.piece(loc, n).bytes), False => None }, defined));
+    cong_fn(λ (bs: Option<List<u8>>) => match bs { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }, read)
+}
+
 fn GuardEnv::load_ok(self s: GuardEnv, bytes, dst, ptr: Nat) → Bool {
-    match s.role(ptr) { ByteAddress(_) => bytes.same(1) && s.fresh(dst), _ => False }
+    match s.role(ptr) { ByteAddress(_, n) => bytes.same(n) && s.fresh(dst), _ => False }
 }
 
 theorem GuardEnv::load_step(self s: GuardEnv, bytes, view, dst, ptr: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
     before: Buffers(), io: Io, h: s.Holds(now, cap, l), sizes: GuardHeap(blocks, now.file, before)):
     s.load_ok(bytes, dst, ptr) = True → GuardStep(s, s, blocks, now, cap, Load(bytes, view, dst, ptr), l, before, io) {
-    match eq: s.role(ptr) as λ role => (match role { ByteAddress(b) => bytes.same(1) && s.fresh(dst), _ => False }) = True →
+    match eq: s.role(ptr) as λ role => (match role { ByteAddress(b, n) => bytes.same(n) && s.fresh(dst), _ => False }) = True →
         GuardStep(s, s, blocks, now, cap, Load(bytes, view, dst, ptr), l, before, io) {
-        ByteAddress(b) => λ ok => {
-            let parts = Bool::and_true_parts(bytes.same(1), s.fresh(dst), ok);
-            let address = address_at(ptr, b, now, cap, l, j(eq, λ r _ => r.At(ptr, now, cap, l), h.left(ptr)));
+        ByteAddress(b, n) => λ ok => {
+            let parts = Bool::and_true_parts(bytes.same(n), s.fresh(dst), ok);
+            let address = address_at(ptr, b, n, now, cap, l, j(eq, λ r _ => r.At(ptr, now, cap, l), h.left(ptr)));
             let a = address.witness;
             let same = address.proof.right.left;
             let room = trans(sizes.left(a.block), cong_fn(λ (k: Nat) => Heap::of(now.file).bytes(k).len(), same));
-            let inside: (a.offset < Heap::of(before).bytes(a.block).len()) = rewrite(room, address.proof.right.right);
-            let value = read_byte(before, a);
+            let inside: (a.offset + bytes <= Heap::of(before).bytes(a.block).len()) =
+                rewrite(room, bytes.same_sound(n, parts.left), address.proof.right.right);
+            let value = word_of_bytes(Heap::of(before).piece(a, bytes).bytes);
             let m = l.set_word(dst, word_value(value));
             let heap = Heap::of(before);
             let read = λ (o: Option<u64>) => o.and_then(λ (w: u64) => Some(Config(l.set_word(dst, word_value(w)), heap, io)));
-            let load = trans(cong_fn(λ (n: Nat) => heap.load(a, n), bytes.same_sound(1, parts.left)), span_byte(before, a.block, a.offset, inside));
+            let load = guarded_load(before, a, bytes, inside);
             GuardStep(s.keeps_refl(), m, before,
                 trans(cong_fn(λ (o: Option<Loc>) => o.and_then(λ loc => read(heap.load(loc, bytes))), address.proof.left), cong_fn(read, load)),
                 s.set_word(dst, word_value(value), now, cap, l, h, parts.right), sizes)
@@ -208,52 +259,64 @@ theorem GuardEnv::load_step(self s: GuardEnv, bytes, view, dst, ptr: Nat, blocks
 }
 
 fn GuardEnv::store_ok(self s: GuardEnv, blocks: Blocks, bytes, ptr: Nat) → Bool {
-    match s.role(ptr) { ByteAddress(b) => bytes.same(1) && blocks.written(b), _ => False }
+    match s.role(ptr) { ByteAddress(b, n) => (bytes.same(n) && wide_bytes(bytes)) && blocks.written(b), _ => False }
 }
 
 theorem GuardEnv::store_step(self s: GuardEnv, bytes, view, ptr, src: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
     before: Buffers(), io: Io, h: s.Holds(now, cap, l), sizes: GuardHeap(blocks, now.file, before)):
     s.store_ok(blocks, bytes, ptr) = True → GuardStep(s, s, blocks, now, cap, Store(bytes, view, ptr, src), l, before, io) {
-    match eq: s.role(ptr) as λ role => (match role { ByteAddress(b) => bytes.same(1) && blocks.written(b), _ => False }) = True →
+    match eq: s.role(ptr) as λ role => (match role { ByteAddress(b, n) => (bytes.same(n) && wide_bytes(bytes)) && blocks.written(b), _ => False }) = True →
         GuardStep(s, s, blocks, now, cap, Store(bytes, view, ptr, src), l, before, io) {
-        ByteAddress(b) => λ ok => {
-            let parts = Bool::and_true_parts(bytes.same(1), blocks.written(b), ok);
-            let address = address_at(ptr, b, now, cap, l, j(eq, λ r _ => r.At(ptr, now, cap, l), h.left(ptr)));
+        ByteAddress(b, n) => λ ok => {
+            let parts = Bool::and_true_parts(bytes.same(n) && wide_bytes(bytes), blocks.written(b), ok);
+            let address = address_at(ptr, b, n, now, cap, l, j(eq, λ r _ => r.At(ptr, now, cap, l), h.left(ptr)));
             let a = address.witness;
             let same = address.proof.right.left;
             let room = trans(sizes.left(a.block), cong_fn(λ (k: Nat) => Heap::of(now.file).bytes(k).len(), same));
-            let inside: (a.offset < Heap::of(before).bytes(a.block).len()) = rewrite(room, address.proof.right.right);
+            let width = Bool::and_true_split(parts.left);
+            let inside: (a.offset + bytes <= Heap::of(before).bytes(a.block).len()) =
+                rewrite(room, bytes.same_sound(n, width.left), address.proof.right.right);
             let value = l.view(view, src);
             let heap = Heap::of(before);
             let writing = λ (loc: Loc) (n: Nat) => heap.put(blocks.written, loc, Piece::plain(low_bytes(n, value)));
             let put = λ (o: Option<Heap>) => o.and_then(λ (m: Heap) => Some(Config(l, m, io)));
             let allowed = trans(cong_fn(blocks.written, same), parts.right);
-            let count = trans(heap.placed_count(a, Piece::plain(low_bytes(1, value))), sizes.right.left);
-            let store = trans(cong_fn(writing(a), bytes.same_sound(1, parts.left)), write_ok(blocks, before, a, value, allowed, inside));
-            GuardStep(s.keeps_refl(), l, write_byte(before, a, value),
+            let p = Piece::plain(low_bytes(bytes, value));
+            let length: (p.bytes.len() = bytes) = low_bytes_len_wide(bytes, value, width.right);
+            let space: (a.offset + p.bytes.len() <= heap.bytes(a.block).len()) = rewrite(length, inside);
+            let count = trans(heap.placed_count(a, p), sizes.right.left);
+            let fits = cong_fn(λ (z: Bool) => z && True, Nat::leb_true(a.offset + p.bytes.len(), heap.bytes(a.block).len(), space));
+            let store = heap.put_of(blocks.written, a, p, allowed, fits);
+            GuardStep(s.keeps_refl(), l, heap.placed(a, p).blocks,
                 trans(cong_fn(λ (o: Option<Loc>) => o.and_then(λ loc => put(writing(loc, bytes))), address.proof.left), cong_fn(put, store)),
-                h, ⟨λ k => trans(write_sizes(before, a, value, inside, k), sizes.left(k)), ⟨count, λ no => absurd(trans(sym(allowed), no(a.block)))⟩⟩)
+                h, ⟨λ k => trans(heap.placed_len(a, p, space, k), sizes.left(k)), ⟨count, λ no => absurd(trans(sym(allowed), no(a.block)))⟩⟩)
         },
         _ => λ no => absurd(no),
     }
 }
 
-fn GuardEnv::instruction(self s: GuardEnv, blocks: Blocks, ins: Instr) → CheckedGuards {
+// Only ask for a last-byte comparison where an access needs it.
+// The consuming instruction checks the exact width again.
+fn guarded_width(rest: List<Instr>) → Nat {
+    match rest { Cons(Load(n, _, _, _), _) => n, Cons(Store(n, _, _, _), _) => n, _ => 1 }
+}
+
+fn GuardEnv::instruction(self s: GuardEnv, blocks: Blocks, ins: Instr, rest: List<Instr>) → CheckedGuards {
     match ins {
         Compute(n) => s.compute(n),
-        Offset(ptr, base, i) => s.offset(ptr, base, i),
+        Offset(ptr, base, i) => s.offset(ptr, base, i, guarded_width(rest)),
         Load(bytes, _, dst, ptr) => CheckedGuards(s.load_ok(bytes, dst, ptr), s),
         Store(bytes, _, ptr, _) => CheckedGuards(s.store_ok(blocks, bytes, ptr), s),
         _ => s.reject(),
     }
 }
 
-theorem GuardEnv::step(self s: GuardEnv, blocks: Blocks, ins: Instr, now: GuardSpace, cap: u64, l: Locals,
+theorem GuardEnv::step(self s: GuardEnv, blocks: Blocks, ins: Instr, rest: List<Instr>, now: GuardSpace, cap: u64, l: Locals,
     before: Buffers(), io: Io, h: s.Holds(now, cap, l), sizes: GuardHeap(blocks, now.file, before)):
-    s.instruction(blocks, ins).ok = True → GuardStep(s, s.instruction(blocks, ins).post, blocks, now, cap, ins, l, before, io) {
+    s.instruction(blocks, ins, rest).ok = True → GuardStep(s, s.instruction(blocks, ins, rest).post, blocks, now, cap, ins, l, before, io) {
     match ins {
         Compute(n) => λ ok => s.compute_step(n, blocks, now, cap, l, before, io, h, sizes, ok),
-        Offset(ptr, base, i) => s.offset_step(ptr, base, i, blocks, now, cap, l, before, io, h, sizes),
+        Offset(ptr, base, i) => s.offset_step(ptr, base, i, guarded_width(rest), blocks, now, cap, l, before, io, h, sizes),
         Load(bytes, view, dst, ptr) => s.load_step(bytes, view, dst, ptr, blocks, now, cap, l, before, io, h, sizes),
         Store(bytes, view, ptr, src) => s.store_step(bytes, view, ptr, src, blocks, now, cap, l, before, io, h, sizes),
         _ => λ no => absurd(no),

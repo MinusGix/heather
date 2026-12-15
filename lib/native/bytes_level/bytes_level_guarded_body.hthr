@@ -23,7 +23,7 @@ fn GuardEnv::instructions(self s: GuardEnv, blocks: Blocks, ins: List<Instr>) 鈫
     match ins {
         Nil => CheckedGuards(True, s),
         Cons(i, rest) => {
-            let first = s.instruction(blocks, i);
+            let first = s.instruction(blocks, i, rest);
             first.then(first.post.instructions(blocks, rest))
         },
     }
@@ -54,10 +54,10 @@ theorem GuardEnv::instructions_done(self s: GuardEnv, blocks: Blocks, ins: List<
     match ins {
         Nil => 位 l before h sizes _ => GuardDone(l, before, refl, h, s.keeps_refl(), sizes),
         Cons(i, rest) => 位 l before h sizes ok => {
-            let a = s.instruction(blocks, i);
+            let a = s.instruction(blocks, i, rest);
             let b = a.post.instructions(blocks, rest);
             let parts = Bool::and_true_parts(a.ok, b.ok, ok);
-            let head = s.step(blocks, i, now, cap, l, before, io, h, sizes, parts.left);
+            let head = s.step(blocks, i, rest, now, cap, l, before, io, h, sizes, parts.left);
             let tail = a.post.instructions_done(blocks, rest, calls, fuel, now, cap, io, head.m, head.after, head.holds, head.lengths, parts.right);
             let ran = cong_fn(位 (o: Option<Config>) => Ran::of(o.and_then(位 c => run_instrs(blocks, rest, c)), io), head.done);
             GuardDone(tail.m, tail.after, trans(ran, tail.done), tail.holds, b.post.keeps_trans(a.post, s, tail.kept, head.keeps), tail.heap)

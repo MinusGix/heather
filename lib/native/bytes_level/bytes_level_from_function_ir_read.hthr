@@ -92,8 +92,14 @@ theorem translated_read_answer(functions: List<Function>, p: Program, translated
 // A source can supply this witness for a translated read-only routine.
 // Fuel is existential. The theorem may use facts about the lengths of
 // the spans but has no access to their physical addresses or placement.
+// The machine loan bounds each public span by the canonical address
+// range. Completion uses this to rule out a wrapping last-byte test.
+fn SpanRoom(now: Buffers(), n: Nat) → Type {
+    (b: Nat) → b < n → Heap::of(now).bytes(b).len() <= Nat::pow(2, 47)
+}
+
 fn ReadComplete(p: Program, entry, n: Nat, now: Buffers(), ws: List<u64>, io: Io) → Type {
-    ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws) →
+    SpanRoom(now, n) → ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws) →
     Exists<Nat>(λ fuel => Complete(p, Blocks(λ _ => False), fuel, entry, borrowed_values(n, 0, ws), Heap::of(now), io))
 }
 
@@ -177,7 +183,7 @@ theorem placed_read_computes<M>(functions: List<Function>, p: Program, translate
     let lending = Lending::reading(program_counts(functions), addresses, now);
     let args = borrowed_values(lent_count(program_counts(functions), entry), 0, ws);
     placed_span_computes<M>(p, ps, code, rooms, placed, machine, top, lending, loan, entry, present, ws, result, now, λ io agree => {
-        let done = completed(io, agree);
+        let done = completed(io, λ b _ => { let same: (lending.spans().size(b) = Heap::of(now).bytes(b).len()) = refl; omega(loan.canonical(b), same) }, agree);
         let ran = translated_read_answer(functions, p, translated, checked, quiet, done.witness, entry, below, now, ws, args, io,
             agree, done.proof, result, evaluates);
         Exists(done.witness, Exists(now, ⟨ran, ⟨λ _ => refl, λ _ => refl⟩⟩))

@@ -28,7 +28,7 @@ import nat;
 import option;
 
 fn WriteComplete(p: Program, entry, n: Nat, marks: List<Bool>, now: Buffers(), ws: List<u64>, io: Io) → Type {
-    ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws) →
+    SpanRoom(now, n) → ArgsAgree(n, 0, now, borrowed_values(n, 0, ws), ws) →
     Exists<Nat>(λ fuel => Exists<u64>(λ w => Exists<Buffers()>(λ after =>
         run(p, Blocks(λ b => marked(marks, b)), fuel, entry, borrowed_values(n, 0, ws), Heap::of(now), io) =
             Done(Answer([x86_64_call_contract::Word(w)], Heap::of(after), io)))))
@@ -50,7 +50,7 @@ theorem placed_write_computes<M>(functions: List<Function>, p: Program, translat
     let args = borrowed_values(lent_count(program_counts(functions), entry), 0, ws);
     let blocks = Blocks(λ b => marked(marks, b));
     placed_span_computes<M>(p, ps, code, rooms, placed, machine, top, lending, loan, entry, present, ws, result, after, λ io inputs => {
-        let done = completed(io, inputs);
+        let done = completed(io, λ b _ => { let same: (lending.spans().size(b) = Heap::of(now).bytes(b).len()) = refl; omega(loan.canonical(b), same) }, inputs);
         let fuel = done.witness;
         let word = done.proof.witness;
         let final = done.proof.proof.witness;
