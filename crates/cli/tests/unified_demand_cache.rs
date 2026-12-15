@@ -891,3 +891,148 @@ fn tier2_bind_carrier_and_param_record_replay_cleanly_from_cache() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A warm edit must refuse the same theorem as an independent cold build.
+/// Prewarm the import separately to exercise demand records on the first
+/// client check. Repeat over an upstream SCC to cover both replay plans.
+fn assert_edit_refused(tag: &str, original: &str, edited: &str, reason: &str) {
+    for cyclic in [false, true] {
+        let root = scratch_dir(tag);
+        let cache = root.join("cache");
+        let prefix = if cyclic { "import peer;\n" } else { "" };
+        std::fs::write(root.join("base.hthr"), format!("{prefix}fn seed() -> Nat {{ 2 }}\n")).unwrap();
+        if cyclic {
+            std::fs::write(root.join("peer.hthr"), "import base;\nfn copy() -> Nat { seed() }\n").unwrap();
+        }
+        let write_client = |body: &str| {
+            std::fs::write(root.join("client.hthr"), format!("import base;\n{body}\n")).unwrap();
+        };
+        write_client(original);
+        for file in ["base.hthr", "client.hthr"] {
+            let out = run_check(&root, &cache, &[], file);
+            assert!(out.status.success(), "{tag} cyclic={cyclic} {file}: {out:?}");
+        }
+        let hit = run_check(&root, &cache, &[], "client.hthr");
+        assert!(
+            hit.status.success() && String::from_utf8_lossy(&hit.stdout).contains("1 semantic module replayed"),
+            "{tag} cyclic={cyclic} expected an exact demand hit: {hit:?}"
+        );
+        write_client(edited);
+        for store in [root.join("cold"), cache] {
+            let out = run_check(&root, &store, &[], "client.hthr");
+            assert!(
+                out.status.code() == Some(1) && String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{tag} cyclic={cyclic} {store:?}: expected {reason}, got {out:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[test]
+fn replay_cannot_substitute_a_sibling_with_the_old_body() {
+    let src = "fn twin() -> Nat { 7 }\n\
+               fn actual() -> Nat { 7 }\n\
+               theorem verify(): actual() = 7 { refl }";
+    assert_edit_refused("twin", src, &src.replace("actual() -> Nat { 7", "actual() -> Nat { 8"),
+        "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_rechecks_callers_after_a_default_changes() {
+    let src = "fn actual(n: Nat := 7) -> Nat { n }\n\
+               theorem verify(): actual() = 7 { refl }";
+    assert_edit_refused("default", src, &src.replace(":= 7", ":= 8"), "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_rechecks_named_arguments_after_a_parameter_rename() {
+    let src = "fn actual(n: Nat) -> Nat { n }\n\
+               theorem verify(): actual(n := 7) = 7 { refl }";
+    assert_edit_refused("rename", src, &src.replace("n: Nat) -> Nat { n", "k: Nat) -> Nat { k"),
+        "no parameter named `n`");
+}
+
+#[test]
+fn replay_respects_the_order_of_scoped_instances() {
+    let src = "class Show<A> { show: A -> Nat }\n\
+               fn render<A>(a: A, s: Show<A> := infer) -> Nat { s.show(a) }\n\
+               def alt: Show<Nat> = Show(show := fun (n: Nat) => 7);\n\
+               def second: Show<Nat> = Show(show := fun (n: Nat) => 8);\n\
+               use instance alt;\nuse instance second;\n\
+               theorem verify(): render(2) = 8 { refl }";
+    let edited = src.replace("use instance alt;\nuse instance second;",
+                             "use instance second;\nuse instance alt;");
+    assert_edit_refused("scoped", src, &edited, "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_revalidates_a_scoped_instance_target() {
+    let dictionary = "def alt: Show<Nat> = Show(show := fun (n: Nat) => 7);";
+    let src = format!("class Show<A> {{ show: A -> Nat }}\n{dictionary}\nuse instance alt;");
+    let edited = src.replace(dictionary, "def alt: Nat = 7;");
+    assert_edit_refused("invalid-instance", &src, &edited,
+        "requires a declaration returning a class dictionary");
+}
+
+#[test]
+fn cyclic_exact_hit_depends_on_an_imported_default() {
+    // Only client is targeted, so it must be checked with peer as a whole
+    // SCC. The upstream kernel binding is identical across the edit.
+    let root = scratch_dir("scc-default");
+    let cache = root.join("cache");
+    let set_default = |n| {
+        std::fs::write(root.join("base.hthr"),
+            format!("fn actual(n: Nat := {n}) -> Nat {{ n }}\n")).unwrap();
+    };
+    set_default(7);
+    std::fs::write(root.join("peer.hthr"), "import client;\nfn demo() -> Nat { 10 }\n").unwrap();
+    std::fs::write(root.join("client.hthr"),
+        "import base;\nimport peer;\ntheorem verify(): actual() = 7 { refl }\n").unwrap();
+    for warm in [false, true] {
+        let out = run_check(&root, &cache, &["--kernel-workers", "1"], "client.hthr");
+        assert!(out.status.success(), "{out:?}");
+        if warm {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("3 semantic modules replayed"),
+                "expected an exact hit over the whole closure: {out:?}");
+        }
+    }
+    set_default(8);
+    let out = run_check(&root, &cache, &["--kernel-workers", "1"], "client.hthr");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("error[conv/mismatch]") && err.contains("actual(n := 8)"), "{out:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_rejects_a_stale_call_after_a_resident_hit_and_accepts_repair() {
+    let root = scratch_dir("hot-edit");
+    let sock = root.join("heather.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+    let check = |file| run_daemon_check(&root, &sock, &cache, &[], file);
+    std::fs::write(root.join("base.hthr"), "fn seed() -> Nat { 7 }\n").unwrap();
+    let write_client = |default, claimed| {
+        std::fs::write(root.join("client.hthr"), format!(
+            "import base;\nfn actual(n: Nat := {default}) -> Nat {{ n }}\n\
+             theorem verify(): actual() = {claimed} {{ refl }}\n"
+        )).unwrap();
+    };
+    write_client(7, 7);
+    for file in ["base.hthr", "client.hthr"] {
+        let out = check(file);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let hit = check("client.hthr");
+    assert!(hit.status.success() && String::from_utf8_lossy(&hit.stdout).contains("resident"),
+        "expected a daemon hit: {hit:?}");
+    write_client(8, 7);
+    let out = check("client.hthr");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("error[conv/mismatch]"), "{out:?}");
+    write_client(8, 8);
+    let repaired = check("client.hthr");
+    assert!(repaired.status.success(), "{repaired:?}");
+}

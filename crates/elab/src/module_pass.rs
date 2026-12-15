@@ -2089,7 +2089,11 @@ impl ModulePassMut<'_> {
             // all of its referenced upstream bindings are present in Ψ with
             // matching content hashes (also fires on retry after a cross-file
             // demand commits its dependencies!).
-            if let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
+            // A UseInstance event stores only names, so its dependency slots
+            // cannot tell whether the target still returns a class dictionary.
+            // Resolve the directive again on edits, including forward targets.
+            if !matches!(item, Item::UseInstance(_))
+                && let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
                 && let Some((cached, dep_map)) = prov.lookup(self, &canon_names[mod_idx], src_key)
             {
                 let psi_mark = self.psi.bindings.len();

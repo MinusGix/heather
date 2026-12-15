@@ -191,6 +191,8 @@ pub struct RegistryHeadIndex {
     /// `Parent<T>`), without polluting direct `instances` buckets or inverting
     /// in-progress parent instances.
     pub class_subclasses: BTreeMap<String, BTreeSet<String>>,
+    /// Written targets for the ordered `ModuleIndex::use_instances` list.
+    pub use_instance_targets: BTreeMap<ItemId, String>,
     /// Declared class leaf name of each `Item::Instance` item.
     pub instance_class: BTreeMap<ItemId, String>,
     /// `instance C<T, …>` by `(class_leaf, arg0_head_or_wildcard)`.
@@ -1803,8 +1805,9 @@ fn index_item(
         Item::Generate(_) => {
             generators.push(id);
         }
-        Item::UseInstance(_) => {
+        Item::UseInstance(u) => {
             use_instances.push(id);
+            registries.use_instance_targets.insert(id, u.target.clone());
         }
         Item::Import(_) => {}
     }

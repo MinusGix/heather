@@ -185,6 +185,24 @@ impl Elaborator {
         (proofs, true)
     }
 
+    /// The call-site contract that the kernel binding erases. In particular,
+    /// changing a parameter name or default can change an unchanged caller.
+    /// Keep spans and bodies out so moving a declaration or changing an
+    /// opaque proof does not invalidate its clients.
+    pub fn decl_call_signature(&self, key: &str) -> Vec<u8> {
+        let mut bytes = self.names.global_unnoted(key)
+            .map(|info| crate::module_image::encode_interface_signature(&info.params, None))
+            .unwrap_or_default();
+        if let Some((module, name)) = crate::names::split_qual(key)
+            && let Some((_, vis)) = self.names.visibility_in(module, name)
+        {
+            bytes.push(vis as u8);
+        } else {
+            bytes.push(0xff);
+        }
+        bytes
+    }
+
     /// Deterministic fingerprint of the static name/registry environment seen
     /// by an item `source_slice` in `module` during demand-driven elaboration:
     /// covers `module`'s entry `Scope`, how every identifier in `source_slice`
@@ -237,8 +255,15 @@ impl Elaborator {
                     }
                 }
             }
-            // Ambient registry head counts in `module`'s ordinary + tactic closures.
             let m = &demand.index.modules[in_mod];
+            // Scoped dictionaries override ambient instances, last one wins.
+            // Their order can change without changing any registry head or
+            // the bindings of the previously selected dictionary.
+            out.extend_from_slice(&(m.use_instances.len() as u32).to_le_bytes());
+            for id in &m.use_instances {
+                put_str(&mut out, &demand.index.registries.use_instance_targets[id]);
+            }
+            // Ambient registry head counts in the ordinary and tactic closures.
             let in_closure = |midx: usize| {
                 m.ordinary_closure.contains(&midx) || m.tactic_closure.contains(&midx)
             };

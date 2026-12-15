@@ -27,12 +27,12 @@ use crate::module_image::{
 };
 use crate::sha256::{Sha256, hex, sha256};
 
-const MAGIC: &[u8; 8] = b"HTHSCC\0\x02";
-const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x01";
+const MAGIC: &[u8; 8] = b"HTHSCC\0\x03";
+const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x02";
 const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
 const DOMAIN_SCC_ID: &[u8] = b"heather/scc-id/1\0";
-const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/1\0";
+const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/2\0";
 const DOMAIN_MODULE_RECORDS: &[u8] = b"heather/decl-module-records/1\0";
 const DOMAIN_CLEAN_STAMP_INTERFACE: &[u8] = b"heather/decl-clean-stamp-interface/1\0";
 const MAX_CACHED_MODULE_RECORDS: usize = 4096;
@@ -59,6 +59,10 @@ pub struct DepSlot {
 pub struct PsiHashIndex {
     slots: Vec<PrefixSlot>,
     memo: DigestMemo,
+    // Keep the kernel Merkle slots untouched: materializing a prefix in
+    // multiple syncs must produce the same hashes as doing it all at once.
+    // Only the replay identities include the surface call signature.
+    replay_hashes: Vec<(Option<Hash>, Option<Hash>)>,
     by_hash: BTreeMap<Hash, usize>,
     by_key_and_hash: BTreeMap<(String, Hash), usize>,
     opaque_slots: Vec<PrefixSlot>,
@@ -80,6 +84,7 @@ impl PsiHashIndex {
         if self.slots.len() > len {
             // Ψ was rolled back; reset to stay consistent.
             self.slots.clear();
+            self.replay_hashes.clear();
             self.by_hash.clear();
             self.by_key_and_hash.clear();
             self.opaque_slots.clear();
@@ -110,53 +115,60 @@ impl PsiHashIndex {
         );
         for pos in start..len {
             let key = elab.global_key_at(pos);
-            if let Some(h) = self.slots[pos].to_option() {
-                self.by_hash.entry(h).or_insert(pos);
-                if let Some(k) = key {
-                    self.by_key_and_hash
-                        .entry((k.to_string(), h))
-                        .or_insert(pos);
+            let mut full = self.slots[pos].to_option();
+            let mut opaque = self.opaque_slots[pos].to_option();
+            if let Some(k) = key {
+                let mut prefix = Sha256::new();
+                prefix.update(b"heather/decl-call/1\0");
+                prefix.update(&elab.decl_call_signature(k));
+                let with_signature = |hash: Hash| {
+                    let mut h = prefix.clone();
+                    h.update(&hash);
+                    h.finish()
+                };
+                full = full.map(with_signature);
+                opaque = opaque.map(with_signature);
+                if let Some(h) = full {
+                    self.by_key_and_hash.entry((k.to_string(), h)).or_insert(pos);
+                }
+                if let Some(h) = opaque {
+                    self.by_key_and_opaque_hash.entry((k.to_string(), h)).or_insert(pos);
+                }
+            } else {
+                if let Some(h) = full {
+                    self.by_hash.entry(h).or_insert(pos);
+                }
+                if let Some(h) = opaque {
+                    self.by_opaque_hash.entry(h).or_insert(pos);
                 }
             }
-            if let Some(h) = self.opaque_slots[pos].to_option() {
-                self.by_opaque_hash.entry(h).or_insert(pos);
-                if let Some(k) = key {
-                    self.by_key_and_opaque_hash
-                        .entry((k.to_string(), h))
-                        .or_insert(pos);
-                }
-            }
+            self.replay_hashes.push((full, opaque));
         }
     }
 
-    /// Full Merkle interface hash of Ψ binding at `pos`, if materialized and non-poisoned.
+    /// Full replay identity of Ψ binding at `pos`, if materialized and non-poisoned.
     pub fn hash_at(&self, pos: usize) -> Option<Hash> {
-        self.slots.get(pos).copied().and_then(PrefixSlot::to_option)
+        self.replay_hashes.get(pos)?.0
     }
 
-    /// Interface-opaque Merkle hash of Ψ binding at `pos` (counting `interface fn`
-    /// bindings by signature alone, without their bodies).
+    /// Replay identity counting an `interface fn` by signature alone.
     pub fn opaque_hash_at(&self, pos: usize) -> Option<Hash> {
-        self.opaque_slots.get(pos).copied().and_then(PrefixSlot::to_option)
+        self.replay_hashes.get(pos)?.1
     }
 
-    /// Find the Ψ position in the current world matching `slot`.
+    /// A named dependency must still resolve to that same global. A sibling
+    /// with the old body can otherwise stand in for an edited (or still
+    /// undemanded) function, silently changing the theorem being checked.
     pub fn find_counterpart(&self, slot: &DepSlot) -> Option<usize> {
-        if slot.observe_body {
-            if let Some(key) = &slot.global_key
-                && let Some(&pos) = self.by_key_and_hash.get(&(key.clone(), slot.hash))
-            {
-                return Some(pos);
-            }
-            self.by_hash.get(&slot.hash).copied()
+        let (named, anonymous) = if slot.observe_body {
+            (&self.by_key_and_hash, &self.by_hash)
         } else {
-            if let Some(key) = &slot.global_key
-                && let Some(&pos) = self.by_key_and_opaque_hash.get(&(key.clone(), slot.hash))
-            {
-                return Some(pos);
-            }
-            self.by_opaque_hash.get(&slot.hash).copied()
-        }
+            (&self.by_key_and_opaque_hash, &self.by_opaque_hash)
+        };
+        match &slot.global_key {
+            Some(key) => named.get(&(key.clone(), slot.hash)),
+            None => anonymous.get(&slot.hash),
+        }.copied()
     }
 
     /// Deterministic digest of all binding hashes currently in `elab.psi()`
@@ -166,8 +178,8 @@ impl PsiHashIndex {
         let mut h = Sha256::new();
         h.update(DOMAIN_WORLD_DIGEST);
         h.update(&(self.slots.len() as u64).to_le_bytes());
-        for (pos, slot) in self.slots.iter().enumerate() {
-            match slot.to_option() {
+        for (pos, &(full, _)) in self.replay_hashes.iter().enumerate() {
+            match full {
                 Some(bh) => {
                     h.update(&[1]);
                     h.update(&bh);

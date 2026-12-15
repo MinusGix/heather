@@ -373,6 +373,25 @@ invalidation**, and **lazy umbrella loading (#2 Tier B,
      `.hmi` module images throughout Stage 1 while the demand-driven elaborator
      lands and stabilizes; Stage 2 introduces `DeclRecord` caching cleanly.
 
+### Checking replay across edits
+
+A named dependency must match its qualified name, kernel hash and call
+signature. Only unnamed bindings can relocate by hash alone. Two functions
+can have equal bodies today and diverge after an edit. Even when the kernel
+binding stays equal, renaming a parameter or changing a default can change
+what an unchanged caller means. The replay signature includes parameter
+metadata and visibility. It excludes source positions and proof bodies.
+The same signature participates in the upstream digest for whole SCC hits.
+
+The static fingerprint includes the ordered targets of `use instance` in
+the declaring module. Swapping two directives can change which dictionary
+wins. Incremental checks resolve each directive again because its recorded
+event names the dictionary without recording a kernel dependency on its type.
+
+`crates/cli/tests/unified_demand_cache.rs` compares edited and fresh
+refusals. [The small module benchmark](../../perf/README.md#small-module-edits)
+checks the complementary case where replay should keep working.
+
 ---
 
 ## 9. Staged implementation plan
