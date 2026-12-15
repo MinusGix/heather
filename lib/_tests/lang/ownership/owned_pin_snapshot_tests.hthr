@@ -1,0 +1,26 @@
+import snapshot_native;
+import list;
+import nat;
+import bitvec;
+import owned;
+import owned_pin;
+import owned_spec;
+import shape;
+import body;
+import placement_seam;
+import spec_closed;
+
+theorem snapshot_exact(xs: List<u64>, out, f: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(snapshot_order::schema, owned::program_fns(snapshot_order::program), 0, [write_result(xs), read_word(out), read_word(f)]) =
+        { let y = snapshot_order(xs, out, f); [read_word(y.value), write_result(y.after)] } {
+    snapshot_order::pin(snapshot_order_PinInput(xs, out, f, fits))
+}
+
+// Root 0 points at node 3 twice. Node 3 points to itself. Output starts at 9.
+fn shared(f: u64) → snapshot_order::PinInput { snapshot_order_PinInput([6, 8, 0, 8, 9, 0, 3, 3, 3, 0], 9, f, trivial) }
+theorem legal(): Inv(spec_tys(snapshot_order::schema), spec_strs(snapshot_order::schema), funcs_at(owned::program_fns(snapshot_order::program)), 0,
+    snapshot_order::pin_args(shared(5))) { ⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩ }
+theorem once(): snapshot_order::pin_result(shared(5)) = [read_word(10), write_result([8, 8, 0, 9, 9, 1, 3, 3, 3, 3])] { refl }
+theorem exhausted(): snapshot_order::pin_result(shared(2)) = [read_word(0), write_result([7, 8, 0, 9, 9, 1, 3, 3, 3, 0])] { refl }
+// expect-error: the kernel rejected `forgot_parent` (NotConvertible)
+theorem forgot_parent(): snapshot_order::pin_result(shared(5)) = [read_word(10), write_result([8, 8, 0, 9, 9, 0, 3, 3, 3, 3])] { refl }

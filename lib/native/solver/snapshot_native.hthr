@@ -11,12 +11,18 @@ import option;
 import list;
 import bitvec;
 import bitvec_omega;
-import loop;
 import owned;
 import owned_spec;
 import spec_closed;
 import spec_auto;
 import list_words;
+import string;
+import tactic;
+import grind;
+import owned_pin;
+import owned_pin_trace;
+import owned_pin_access;
+import owned_pin_budget;
 
 // Append each real node's header to the output on the way back up.
 // Each step consumes an edge or finishes a node including the virtual
@@ -52,3 +58,99 @@ owned fn snapshot_order(buf: &mut List<u64>, out, budget: u64) → u64 {
 }
 
 generate prove_spec_total("snapshot_order", snapshot_order::program);
+
+// The lifted DFS has no generated unfolding equation. Expose its
+// measured recursor and compare its two back edges with direct calls.
+// A separate equality for the node projection keeps all readings of
+// the same child coherent when splitting the joined (buffer, node).
+fn snapshot_equation() → Tac<List<Decl>> {
+    pure([
+        source_decl("snapshot_predecessor",
+            "theorem snapshot_predecessor(f:u64,{xs:List<u64>},{i:u64},{c:u64},{a:u64},{p:(f-1).toNat()<f.toNat()}): " ++
+            "snapshot_order::run::rec(f.toNat(),xs,f-1,i,c,a,p)=snapshot_order::run(xs,f-1,i,c,a) { " ++
+            "decreased<snapshot_order::State>(f,λ k q=>snapshot_order::run::rec(k,xs,f-1,i,c,a,q),p) " ++
+            "} "),
+        source_decl("snapshot_same_node",
+            "theorem snapshot_same_node(f:u64,{xs:List<u64>},{i,j:u64},{c:u64},{a:u64},{p:(f-1).toNat()<f.toNat()},eq:i=j): " ++
+            "snapshot_order::run::rec(f.toNat(),xs,f-1,i,c,a,p)=snapshot_order::run(xs,f-1,j,c,a) { " ++
+            "rewrite eq; snapshot_predecessor(f) " ++
+            "} "),
+        source_decl("snapshot_next_call",
+            "theorem snapshot_next_call(xs:List<u64>,f,i,c,a:u64): " ++
+            "snapshot_order::run::body(f.toNat(),snapshot_order::run::rec(f.toNat()),xs,f,i,c,a,Nat::lt_succ_self(f.toNat()))= " ++
+            "snapshot_order::run::body(f.toNat(),λ ys k m z v _=>snapshot_order::run(ys,k,m,z,v),xs,f,i,c,a,Nat::lt_succ_self(f.toNat())){ " ++
+            "split_all; all_goals { snapshot_same_node(f,{ split_all; all_goals { by grind() } }) } " ++
+            "} "),
+    ])
+}
+
+generate snapshot_equation();
+
+record snapshot_Visit { buf: List<u64>, node: u64, cursor: u64, answer: u64, fits: buf.len() < Nat::pow(2, 64) }
+
+fn snapshot_visit_args(s: snapshot_Visit, f: u64) → BudgetData() {
+    [write_result(s.buf), read_word(f), read_word(s.node), read_word(s.cursor), read_word(s.answer)]
+}
+fn snapshot_done(s: snapshot_Visit, f: u64) → snapshot_order::State { (s.buf, f, s.node, s.cursor, s.answer) }
+fn snapshot_encode(r: snapshot_order::State) → BudgetData() { [read_word(r.fuel), read_word(r.node), read_word(r.cursor), read_word(r.answer), write_result(r.buf)] }
+fn snapshot_Valid(r: snapshot_order::State) → Type { True }
+
+fn snapshot_back(s: snapshot_Visit, f: u64, cur: u64, snapshot_link: Paired<Mutated<List<u64>, u64>>, fits: snapshot_link.src.after.len() < Nat::pow(2, 64)) →
+    LoopTrace<snapshot_Visit, snapshot_order::State>(λ t => snapshot_visit_args(t, f - 1), snapshot_encode, snapshot_Valid) {
+    let args: Mutated<List<u64>, u64> → BudgetData() = λ r => [write_result(r.after), read_word(f - 1), read_word(r.value), read_word(cur), read_word(s.answer)];
+    let next = snapshot_Visit(snapshot_link.src.after, snapshot_link.src.value, cur, s.answer, fits);
+    again_at(λ t => snapshot_visit_args(t, f - 1), snapshot_encode, snapshot_Valid, args(snapshot_link.ir), next, cong_fn(args, snapshot_link.same))
+}
+fn snapshot_link(b: BufferPair, i: Paired<u64>) → Paired<Mutated<List<u64>, u64>> {
+    together<List<u64>, u64, Mutated<List<u64>, u64>>(b.value, i, λ xs n => Mutated(xs, n))
+}
+
+// Both the parent read on descent and the link read on ascent
+// must see the preceding write, including when locations alias.
+fn snapshot_visit(s: snapshot_Visit, f: u64) → LoopTrace<snapshot_Visit, snapshot_order::State>(λ t => snapshot_visit_args(t, f - 1), snapshot_encode, snapshot_Valid) {
+    let b = initial(s.buf, s.fits);
+    let next = b.load(fixed(s.node), 0);
+    let stop = b.load(fixed(s.node + 1), 0);
+    let child = b.load(next, 0);
+    let moved = b.store(fixed(s.node), through(next, λ v => v + 1));
+    let field = through(child, λ c => c + 2);
+    let fresh = through(moved.load(field, 0), λ n => n.eq_bit(0));
+    let marked = moved.store(field, fixed(s.node + 1));
+    let joined = chosen(fresh, snapshot_link(marked, child), snapshot_link(moved, fixed(s.node)));
+    let fits: ((flag: Bool) → (if flag {snapshot_link(marked, child).src} else {snapshot_link(moved, fixed(s.node)).src}).after.len() < Nat::pow(2, 64)) =
+        λ flag => match flag {True => marked.fits, False => moved.fits};
+    let down = snapshot_back(s, f, s.cursor, joined, fits(fresh.src));
+    let out = b.store(fixed(s.cursor), fixed(s.node));
+    let parent = through(out.load(fixed(s.node + 2), 0), λ n => n - 1);
+    let up = snapshot_back(s, f, s.cursor + 1, snapshot_link(out, parent), out.fits);
+    let args: snapshot_Visit → BudgetData() = λ t => snapshot_visit_args(t, f - 1);
+    let finished: snapshot_order::State = (s.buf, f, s.node, s.cursor, s.cursor);
+    let exit = stop_at(args, snapshot_encode, snapshot_Valid, returned(snapshot_encode, fixed(finished)), trivial);
+    let leave = branch_at(args, snapshot_encode, snapshot_Valid, fixed(s.node.eq_bit(0)), exit, up);
+    branch_at(args, snapshot_encode, snapshot_Valid, together(next, stop, λ n e => n.unsigned_lt_bit(e)), down, leave)
+}
+
+theorem snapshot_agrees(xs: List<u64>, out, f: u64, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(read_schema(), owned::program_fns(snapshot_order::program), 0, read_args(xs, out, f)) =
+        mut_result(snapshot_order(xs, out, f)) {
+    let fs = owned::program_fns(snapshot_order::program);
+    let total = snapshot_order_pres_total();
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let run: snapshot_Visit → u64 → snapshot_order::State = λ s k => snapshot_order::run(s.buf, k, s.node, s.cursor, s.answer);
+    let init = snapshot_Visit(xs, 0, out, 0, fits);
+    let h = traced_run(fs, total, 1, snapshot_visit_args, run, snapshot_done, snapshot_encode, snapshot_Valid, snapshot_visit,
+        λ s _ => ⟨refl, ⟨s.fits, ⟨pos, ⟨pos, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩⟩⟩, λ _ _ => trivial,
+        λ s k => snapshot_next_call(s.buf, k, s.node, s.cursor, s.answer), λ _ _ _ => refl, init, f);
+    checked_caller(fs, total, 0, read_args(xs, out, f), snapshot_encode(run(init, f)), ⟨refl, ⟨fits, ⟨pos, ⟨pos, trivial⟩⟩⟩⟩, ⟨sym(h.left), trivial⟩)
+}
+
+record snapshot_order_PinInput { buf: List<u64>, out: u64, budget: u64, fits: buf.len() < Nat::pow(2, 64) }
+def snapshot_order::PinInput: Type = snapshot_order_PinInput;
+fn snapshot_order::pin_args(a: snapshot_order::PinInput) → PinData(snapshot_order::schema) { read_args(a.buf, a.out, a.budget) }
+fn snapshot_order::pin_result(a: snapshot_order::PinInput) → PinData(snapshot_order::schema) {
+    mut_result(snapshot_order(a.buf, a.out, a.budget))
+}
+theorem snapshot_order::pin(a: snapshot_order::PinInput):
+    leaf_world(snapshot_order::schema, owned::program_fns(snapshot_order::program), 0, snapshot_order::pin_args(a)) = snapshot_order::pin_result(a) {
+    snapshot_agrees(a.buf, a.out, a.budget, a.fits)
+}
