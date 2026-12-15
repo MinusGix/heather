@@ -1817,7 +1817,7 @@ fn File::loop_exit(self file: File, saves: Nat, registers: LoopRegisters, count,
 // Whether the jumps to label `name` take their short form: the hint's
 // (`placement_short`), untrusted, since the landing check refuses a short
 // jump out of a byte's reach.
-fn shorts(short: List<Nat>, name: Nat) → Bool { match short { Nil => False, Cons(n, rest) => asm_same(n, name) || shorts(rest, name) } }
+fn shorts(short: List<Nat>, name: Nat) → Bool { match short { Nil => False, Cons(n, rest) => n.same(name) || shorts(rest, name) } }
 
 // The loop's code from the head (the four labels after `names`), each jump
 // in the form `short` says for its label.
