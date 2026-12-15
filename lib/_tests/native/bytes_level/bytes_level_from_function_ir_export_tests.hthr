@@ -2,9 +2,12 @@
 // sha512_t1 is routine 2. It calls routines 0 and 1, so two units of
 // semantic fuel suffice at every input. The exported result is stated at
 // the source function, independently of the translation and optimizer.
-// This is a parallel certificate. The checked-in linked assembly is still
-// produced by compile-x86 on the legacy path.
+// The two placements below give the optimizer pilot and the production
+// bound for the same source and entry contract.
 import bytes_level_from_function_ir_export;
+import bytes_level_from_function_ir_entry;
+import bytes_level_placed;
+import function_ir_correct;
 import bytes_level;
 import bytes_level_plan;
 import bytes_level_search;
@@ -111,4 +114,35 @@ theorem assembled(): assemble(no_fills(), code(), []) = certified_bytes() { refl
 // bytes. It depends on the lowered program, independently of the literals.
 fn sha512_t1_artifact() → List<Nat> {
     Cons(asm_labels(code(), 3), assemble(no_fills(), code(), []).map(λ (v: u8) => v.toNat()))
+}
+
+// The production placement for this program needs only 80 bytes, including
+// the two calls. Compare the general stop_rooms bound above.
+fn original_places() → List<Place> { plan_program(sha512_t1::program) }
+
+fn placed_code() → Prog { p().lower(original_places()).unwrap_or(Start) }
+
+fn placed_rooms() → Nat → Nat { λ (f: Nat) => rooms_at([0, 0, 80], f) }
+
+theorem placed_label(): asm_labels(placed_code(), 3) = 84 { refl }
+
+theorem placed_lowers(): p().lower(original_places()) = Some(placed_code()) { refl }
+
+theorem checked_rooms(): p().Placed(original_places(), placed_code(), placed_rooms()) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨trivial, refl⟩⟩⟩⟩⟩⟩
+}
+
+theorem returns<M>(machine: Machine<M>, h, e, f, g, k, w: u64):
+    placed_code().Computes(machine, 2, 80, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w))
+{
+    placed_word_computes<M>(sha512_t1::program, p(), tr(), fit(), trivial, original_places(), placed_code(), placed_rooms(),
+        checked_rooms(), machine, 2, 2, trivial, trivial, refl, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w),
+        sha512_t1::agrees(h, e, f, g, k, w), completes(h, e, f, g, k, w))
+}
+
+// The frame is 56 bytes and a call needs 24 more even for a leaf with
+// no frame. Taking one byte away cannot certify this placement.
+theorem short_table_refused():
+    ¬p().Placed(original_places(), placed_code(), λ (f: Nat) => rooms_at([0, 0, 79], f)) {
+    λ short => short.right.right.right.right.right.left
 }

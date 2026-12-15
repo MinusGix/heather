@@ -1,0 +1,182 @@
+// Placement-specific stack bounds for acyclic programs. The general
+// stop_rooms table budgets the largest legal frame at every depth. For
+// an emitted library function we can check a smaller, constant table.
+// Each row must pay for the actual frame and every call below it, at the
+// places left by the previous routine. All calls are unguarded.
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_lower;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_stack_runs;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn constant_rooms(rooms: Nat → Nat) → Nat → Nat → Nat { λ (f: Nat) (_: Nat) => rooms(f) }
+
+// With no guards, the ordinary and depth-indexed call budgets coincide.
+theorem Body::plain_room(self b: Body, rooms: Nat → Nat): b.stop_room([], rooms) = b.callee_room(rooms) {
+    match b {
+        Leaf(_) => refl,
+        Seq(a, z) => cong_args(Nat::max, a.plain_room(rooms), z.plain_room(rooms)),
+        Branch(_, a, z) => cong_args(Nat::max, a.plain_room(rooms), z.plain_room(rooms)),
+        Call(_, _, _) => refl,
+        Loop(_, _, inner, _) => inner.plain_room(rooms),
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem Body::fits_at_zero(self b: Body, rooms: Nat → Nat, bound, avail: Nat):
+    b.Fits(rooms, bound, avail) → b.Fits(λ _ => 0, bound, avail) {
+    match b {
+        Leaf(_) => λ _ => trivial,
+        Seq(a, z) => λ fits => ⟨a.fits_at_zero(rooms, bound, avail, fits.left), z.fits_at_zero(rooms, bound, avail, fits.right)⟩,
+        Branch(_, a, z) => λ fits => ⟨a.fits_at_zero(rooms, bound, avail, fits.left), z.fits_at_zero(rooms, bound, avail, fits.right)⟩,
+        Call(_, _, _) => λ fits below => { let enough = fits(below); omega },
+        Loop(_, _, inner, _) => inner.fits_at_zero(rooms, bound, avail),
+        Sys(_) => λ _ => trivial,
+        Exit(_) => λ _ => trivial,
+        Again(_) => λ _ => trivial,
+        Leave(_) => λ _ => trivial,
+    }
+}
+
+theorem Routine::placed_room(self r: Routine, rooms: Nat → Nat, own, bound, asked, saves: Nat,
+    enough: r.frame(asked, saves) + r.body.callee_room(rooms) <= own):
+    r.RoomyBy(guards_for([], rooms, 0, None, 0), own, bound, asked, saves) ∧
+    ((cap: Nat) → r.Roomy(rooms_below(constant_rooms(rooms), cap), own, bound, asked, saves))
+{
+    let frame = r.frame(asked, saves);
+    let inside: (frame <= own) = { omega };
+    let below: (r.body.callee_room(rooms) <= own - frame) = { omega };
+    let plain = r.body.plain_room(rooms);
+    let by = r.body.fits_by_more([], rooms, bound, r.body.stop_room([], rooms), own - frame,
+        rewrite(plain, below), r.body.stop_fits([], rooms, bound));
+    let fits = r.body.fits_more(rooms, bound, r.body.callee_room(rooms), own - frame, below, r.body.callee_fits(rooms, bound));
+    let call: (r.body.calls().IsTrue() → frame + 24 <= own) = λ c => { let le = r.body.callee_room_calls(rooms, c); omega };
+    ⟨⟨inside, by⟩, λ cap => match cap {
+        Zero => ⟨inside, ⟨call, r.body.fits_at_zero(rooms, bound, own - frame, fits)⟩⟩,
+        Succ(_) => ⟨inside, ⟨call, fits⟩⟩,
+    }⟩
+}
+
+// The same emission as Program::lower_plain, with one extra comparison
+// per routine. Even an empty suffix must end at the claimed code.
+fn PlacedFor(rooms: Nat → Nat, code: Prog, bound: Nat, rs: List<Routine>) → Prog → Nat → List<Place> → Nat → Type {
+    match rs {
+        Nil => λ prog _ _ _ => prog = code,
+        Cons(r, rest) => λ prog k ps names => match r.emit(prog, k, bound, ps, names) {
+            None => False,
+            Some(out) => (r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms) <= rooms(k)) ∧
+                PlacedFor(rooms, code, bound, rest, out.prog, k + 1, out.placement, out.names),
+        },
+    }
+}
+
+fn Program::Placed(self p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat) → Type {
+    (p.valid() = True) ∧ ((p.allocates() = False) ∧ ((code.laid_out() = True) ∧
+        PlacedFor(rooms, code, p.routines.len(), p.routines, Start, 0, ps, p.routines.len())))
+}
+
+fn ReadyFrom<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, rooms: Nat → Nat, top: Nat, blocks: Blocks, bound: Nat,
+    rs: List<Routine>, k: Nat) → Type {
+    (f: Nat) → (r: Routine) → rs.nth(f) = Some(r) → (j: Nat) → k + f = j →
+        RoutineAt<M>(site, stack, spans, guards_for([], rooms, 0, None, j), False, constant_rooms(rooms), top, blocks, bound, j, r,
+            asm_labels(site.program, j + 1))
+}
+
+theorem placed_ready<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), rooms: Nat → Nat,
+    sigs: Nat → Option<Signature>, bound: Nat, rs: List<Routine>):
+    (prog: Prog) → (k: Nat) → (ps: List<Place>) → (names: Nat) → routines_valid(sigs, rs) = True →
+    PlacedFor(rooms, site.program, bound, rs, prog, k, ps, names) →
+    prog.Within(site.program) ∧ (Scoped::all(rs) ∧ ReadyFrom<M>(site, stack, spans, rooms, top, blocks, bound, rs, k))
+{
+    match rs {
+        Nil => λ prog k ps names _ same => ⟨rewrite(same, site.program.within_self()), ⟨trivial, λ f r never => absurd(never)⟩⟩,
+        Cons(r, rest) => λ prog k ps names valid => {
+            let g = guards_for([], rooms, 0, None, k);
+            let asked = r.asked(ps);
+            let saves = placement_saves(ps);
+            let parts = Bool::and_true_parts(r.valid(sigs), routines_valid(sigs, rest), valid);
+            (match r.emit(prog, k, bound, ps, names) as λ o =>
+                (r.emit(prog, k, bound, ps, names) = o) →
+                MayRoutineReturn<M>(site, stack, spans, g, False, constant_rooms(rooms), top, blocks, sigs, k, bound, r, asked, saves, prog, o) →
+                (match o as λ _ => Type { None => False, Some(out) => (r.frame(asked, saves) + r.body.callee_room(rooms) <= rooms(k)) ∧
+                    PlacedFor(rooms, site.program, bound, rest, out.prog, k + 1, out.placement, out.names) }) →
+                prog.Within(site.program) ∧ (Scoped::all(Cons(r, rest)) ∧ ReadyFrom<M>(site, stack, spans, rooms, top, blocks, bound, Cons(r, rest), k)) {
+                None => λ _ _ never => false_elim(never),
+                Some(out) => λ emitted one fit => {
+                    let more = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, sigs, bound, rest,
+                        out.prog, k + 1, out.placement, out.names, parts.right, fit.right);
+                    let within = Prog::within_trans(one.left, more.left);
+                    let label: (asm_labels(site.program, k + 1) = prog_len(prog)) = label_target(within.witness, site.program, prog, k, Block([]),
+                        site.program.laid_out_unique(laid), within.proof);
+                    let price = r.placed_room(rooms, rooms(k), bound, asked, saves, fit.left);
+                    let ready: RoutineAt<M>(site, stack, spans, g, False, constant_rooms(rooms), top, blocks, bound, k, r, asm_labels(site.program, k + 1)) =
+                        rewrite(label, one.right(more.left, parts.left, price.left, price.right).left);
+                    ⟨Prog::within_trans(prog.within_then(k + 1, Block([])), within),
+                     ⟨⟨r.emit_scoped(prog, k, bound, ps, names, out, emitted), more.right.left⟩, λ f => match f {
+                        Zero => λ x eq j at => {
+                            let index: (j = k) = { omega };
+                            rewrite(index, sym(Option::some_inj(r, x, eq)), ready)
+                        },
+                        Succ(h) => λ x eq j at => more.right.right(h, x, eq, j, { omega }),
+                     }⟩⟩
+                },
+            })(refl, r.emit_returns<M>(sigs, site, laid, stack, top, spans, loan, blocks, lent, g, refl, refl, constant_rooms(rooms),
+                λ f _ => rooms(f).le_refl(), k, bound, prog, ps, names))
+        },
+    }
+}
+
+// A completed semantic run at the checked table yields an actual return.
+// There is no escape through a stack guard when the caller supplies the
+// advertised room, independent of the run's fuel and call depth.
+theorem placed_done<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.Placed(ps, site.program, rooms),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
+    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
+        rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
+        site.Tracked(stack, spans, s, i, ret, io, n, Done(a), λ (_: Running<M, Io>) => False))
+{
+    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy answerable n a ran => {
+        let laid = is_true_of_eq(site.program.laid_out(), placed.right.right.left);
+        let all = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, program_signatures(p.routines), p.routines.len(),
+            p.routines, Start, 0, ps, p.routines.len(), placed.left, placed.right.right.right);
+        let peak = run_peak(p, blocks, n, f, args, heap, io);
+        let pre: RoutinePre<M>(site, stack, spans, rooms, top, f, args, heap, i, s) = ⟨⟨passed, roomy⟩, ⟨high, injected⟩⟩;
+        let entry: RoutinePreNow<M>(site, stack, spans, rooms, top, f, args, heap, io, i, Running<M, Io>(s, io)) ∧ ((i = i) ∧ stack.Floored(False, s.gprs)) =
+            ⟨⟨pre, ⟨refl, answerable⟩⟩, ⟨refl, floor⟩⟩;
+        let c = Ceiling<M>(spends_at<M>(site, stack, None, rooms, f, i), a.io);
+        let returns = ready_returns<M>(site, stack, spans, [], rooms, 0, None, False, constant_rooms(rooms), top, blocks, p.routines, all.right.left,
+            λ g r nth => all.right.right(g, r, nth, g, { omega }), False, λ h => absurd(trans(sym(placed.right.left), h)),
+            n, peak, f, below, args, heap, io, a, ⟨ran, ⟨(peak + 1).le_refl(), λ e => absurd(e)⟩⟩, i);
+        let goal = λ (t: Running<M, Io>) => (t.state.rip = ret) ∧ (site.Resident(t.state.memory) ∧ ((read_gpr(Rsp, t.state.gprs) = stack.at(i + 8)) ∧
+            RoutinePostNow<M>(site, stack, spans, a, i, Running<M, Io>(s, io), t)));
+        let out = site.performs_or_of_escaping(stack.writes, site.linux_kernel(stack), goal, c.Esc(), c.count(), 0, Running<M, Io>(s, io),
+            returns(Running<M, Io>(s, io), here, resident, i, rsp, inside, entry, ret, saved));
+        Exists(c.count(), site.performs_or_weaken(stack.writes, site.linux_kernel(stack), goal,
+            λ (r: Running<M, Io>) => site.Returned(stack, spans, s, i, ret, a, r), c.Esc(), λ (_: Running<M, Io>) => False,
+            λ t g => {
+                let post = g.right.right.right.left;
+                ⟨⟨g.left, ⟨g.right.left, g.right.right.left⟩⟩,
+                 ⟨⟨answered_args(lower_values(spans, a.words), t.state.gprs, post.left), post.right.left⟩,
+                  ⟨⟨post.right.right.left, post.right.right.right⟩, g.right.right.right.right.left⟩⟩⟩
+            }, λ _ escape => escape.left.right(roomy), c.count(), 0, Running<M, Io>(s, io), out))
+    }
+}
