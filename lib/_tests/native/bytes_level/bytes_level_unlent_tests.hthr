@@ -1,0 +1,81 @@
+// Closed scalar entries can sit on either side of an unrelated
+// borrowing routine in an image.
+import bool;
+import nat;
+import function_ir_lower;
+import function_ir_correct;
+import bytes_level_placed;
+import x86_64_asm;
+import list;
+import bytes_level;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_staged;
+import bytes_level_from_function_ir_export;
+import function_ir_lower_calls;
+import linux_world;
+import bitvec;
+import option;
+import bytes_level_word_complete;
+import bytes_level_word_complete_tests;
+import bytes_level_translation_staged;
+import bytes_level_unlent;
+
+fn row(b: Body) → Routine { Routine([word_id(0)], b, [word_id(0)]) }
+fn image(k: Nat) → Program {
+    Program([row(Leaf([])), row(Leaf([Load(8, 64, 1, 0)])), row(Call(k, [word_id(0)], [word_id(1)]))])
+}
+
+theorem skips_buffer(): unlent_dag(image(0), [0, 1, 0]) = True { refl }
+theorem enters_after_buffer(): unlent_entry(image(0), [0, 1, 0], 2, 1) = True { refl }
+theorem entering_buffer(): unlent_entry(image(0), [0, 1, 0], 1, 1) = False { refl }
+theorem calls_buffer(): unlent_dag(image(1), [0, 1, 0]) = False { refl }
+theorem hidden_load(): unlent_dag(image(0), [0, 0, 0]) = False { refl }
+
+fn row_zero() → Routine { translated_row(branch_nine::program.at_below(1, trivial), 0, [0, 0]) }
+fn row_one() → Routine { translated_row(branch_nine::program.at_below(0, trivial), 1, [0, 0]) }
+
+theorem staged(): branched() = Program([row_zero(), row_one()]) { refl }
+theorem both(): TranslatedRows(branch_nine::program, [0, 0], [row_zero(), row_one()]) {
+    let f = branch_nine::program.at_below(1, trivial);
+    let g = branch_nine::program.at_below(0, trivial);
+    let first = translate_next(f, [], [0, 0], [], row_zero(), refl, refl);
+    translate_next(g, [f], [0, 0], [row_zero()], row_one(), first, refl)
+}
+
+fn pair() → Program { Program([row_zero(), row_one()]) }
+fn table() → FitProgram { FitProgram(branch_nine::program, [0, 0], [[], []]) }
+theorem counts(): program_counts(branch_nine::program) = [0, 0] { table().checked_counts(refl, refl) }
+
+theorem translated_pair(): translate_program(branch_nine::program) = Some(pair()) {
+    translate_rows(branch_nine::program, [0, 0], [row_zero(), row_one()], counts(), both())
+}
+
+theorem checked_pair(): CheckedRows(pair(), scalar_rows([0, 0]), 0, pair().routines) {
+    let take = scalar_rows([0, 0]);
+    let last = check_row(pair(), take, 1, row_one(), [], refl, refl, refl, refl, check_end(pair(), take, 2));
+    check_row(pair(), take, 0, row_zero(), [row_one()], refl, refl, refl, refl, last)
+}
+
+theorem pair_graph(): unlent_dag(pair(), program_counts(branch_nine::program)) = True {
+    unlent_dag_counts(branch_nine::program, pair(), [0, 0], counts(), checked_pair().dag)
+}
+
+theorem late_call(x: u64, io: Io): WordComplete(image(0), 3, 2, [x], io) {
+    word_dag_on_complete(image(0), scalar_rows([0, 1, 0]), 2, [x], io, skips_buffer(), refl, refl)
+}
+
+theorem first_header(): translated_header(branch_nine::program.at_below(1, trivial), 0, [0, 0], row_zero().parameters, row_zero().results) = row_zero() {
+    refl
+}
+
+theorem no_header(): translated_headers(Program([])) = [] { refl }
+
+theorem picked<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: pair().Placed(ps, code, rooms), x, y, z: u64):
+    code.Computes(machine, 1, rooms(1), [x, y, 1, 2, 3, 4, 5, 6, z], branch_nine(x, y, 1, 2, 3, 4, 5, 6, z))
+{
+    placed_unlent_computes<M>(branch_nine::program, branch_nine::program, pair(), translated_pair(), refl, trivial,
+        ps, code, rooms, placed, machine, 1, trivial, trivial, [x, y, 1, 2, 3, 4, 5, 6, z], branch_nine(x, y, 1, 2, 3, 4, 5, 6, z),
+        branch_nine::agrees(x, y, 1, 2, 3, 4, 5, 6, z), refl, pair_graph(),
+        unlent_entry_counts(branch_nine::program, pair(), [0, 0], 1, 9, counts(), refl))
+}

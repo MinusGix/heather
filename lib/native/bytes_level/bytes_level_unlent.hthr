@@ -1,0 +1,81 @@
+// Public scalar labels in a read-only program. The completion checker
+// ignores rows that borrow memory. It rejects an unlent row if any
+// call from it leaves the closed scalar subgraph.
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_descending;
+import bytes_level_placed;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_entry;
+import function_ir;
+import function_ir_correct;
+import function_ir_eval;
+import function_ir_eval_rewrites;
+import function_ir_writes;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64_asm;
+import bytes_level_word_complete;
+
+fn scalar_rows(counts: List<Nat>) → Nat → Bool { λ f => lent_count(counts, f).same(0) }
+
+fn unlent_dag(p: Program, counts: List<Nat>) → Bool { word_dag_on(p, scalar_rows(counts)) }
+
+fn unlent_entry(p: Program, counts: List<Nat>, f, n: Nat) → Bool {
+    scalar_rows(counts, f) && word_dag_entry(p, f, n)
+}
+
+theorem placed_unlent_computes<M>(source, cut: List<Function>, p: Program, translated: translate_program(cut) = Some(p),
+    checked: program_fits(cut, program_counts(cut)) = True, quiet: program_quiet(cut).IsTrue(),
+    ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms), machine: Machine<M>,
+    f: Nat, below: f < cut.len(), present: f + 1 <= p.routines.len(), ws: List<u64>, result: u64,
+    agrees: program_eval(source, f, ws) = result, kept: EvalRewrites(source, cut),
+    dag: unlent_dag(p, program_counts(cut)) = True, entry: unlent_entry(p, program_counts(cut), f, ws.len()) = True):
+    code.Computes(machine, f, rooms(f), ws, result)
+{
+    let count = program_counts(cut);
+    let parts = Bool::and_true_split(entry);
+    let plain = lent_count(count, f).same_sound(0, parts.left);
+    let after = eval_rewrites_over(source, cut, kept, [], f, ws, result, agrees);
+    placed_word_computes<M>(cut, p, translated, checked, quiet, ps, code, rooms, placed, machine, f + 1, f, below, present, plain,
+        ws, result, after, λ io => word_dag_on_complete(p, scalar_rows(count), f, ws, io, dag, parts.left, parts.right))
+}
+
+// Reuse the per-routine check for all the whole-program properties
+// consulted by a shared export. An empty selection asks only for
+// validity, allocation freedom and descent.
+record CheckedRows(p: Program, selected: Nat → Bool, k: Nat, rest: List<Routine>) {
+    valid: routines_valid(program_signatures(p.routines), rest) = True,
+    plain: routines_allocate(rest) = False,
+    descending: descend_from(rest, k) = True,
+    dag: dag_rows(p.routines, selected, k, rest) = True,
+}
+
+theorem check_end(p: Program, selected: Nat → Bool, k: Nat): CheckedRows(p, selected, k, []) {
+    CheckedRows(refl, refl, refl, refl)
+}
+
+theorem check_row(p: Program, selected: Nat → Bool, k: Nat, r: Routine, rest: List<Routine>,
+    valid: r.valid(program_signatures(p.routines)) = True, plain: r.body.allocates() = False,
+    lower: ids_past(r.body.callees()).leb(k) = True, dag: dag_routine(p.routines, selected, k, r) = True,
+    tail: CheckedRows(p, selected, k + 1, rest)):
+    CheckedRows(p, selected, k, Cons(r, rest))
+{
+    let sigs = program_signatures(p.routines);
+    CheckedRows(Bool::and_true_of(r.valid(sigs), routines_valid(sigs, rest), valid, tail.valid),
+        Bool::or_false_of(r.body.allocates(), routines_allocate(rest), plain, tail.plain),
+        Bool::and_true_of(ids_past(r.body.callees()).leb(k), descend_from(rest, k + 1), lower, tail.descending),
+        Bool::and_true_of(dag_routine(p.routines, selected, k, r), dag_rows(p.routines, selected, k + 1, rest), dag, tail.dag))
+}
+
+theorem unlent_dag_counts(fs: List<Function>, p: Program, counts: List<Nat>, same: program_counts(fs) = counts,
+    dag: unlent_dag(p, counts) = True): unlent_dag(p, program_counts(fs)) = True { rewrite(same, dag) }
+
+theorem unlent_entry_counts(fs: List<Function>, p: Program, counts: List<Nat>, f, n: Nat, same: program_counts(fs) = counts,
+    ok: unlent_entry(p, counts, f, n) = True): unlent_entry(p, program_counts(fs), f, n) = True { rewrite(same, ok) }

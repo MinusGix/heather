@@ -36,36 +36,44 @@ fn dag_leaf(xs: List<Instr>) → Bool {
     }
 }
 
-fn dag_call(rs: List<Routine>, k, f: Nat, args, outs: List<Typed>) → Bool {
-    (f + 1).leb(k) && ((dag_types(args) && dag_types(outs)) &&
+fn dag_call(rs: List<Routine>, selected: Nat → Bool, k, f: Nat, args, outs: List<Typed>) → Bool {
+    ((f + 1).leb(k) && selected(f)) && ((dag_types(args) && dag_types(outs)) &&
         match rs.nth(f) {
             None => False,
             Some(r) => args.len().same(r.parameters.len()) && outs.len().same(r.results.len()),
         })
 }
 
-fn dag_body(rs: List<Routine>, k: Nat, b: Body) → Bool {
+fn dag_body(rs: List<Routine>, selected: Nat → Bool, k: Nat, b: Body) → Bool {
     match b {
         Leaf(xs) => dag_leaf(xs),
-        Seq(a, z) => dag_body(rs, k, a) && dag_body(rs, k, z),
-        Branch(_, yes, no) => dag_body(rs, k, yes) && dag_body(rs, k, no),
-        Call(f, args, outs) => dag_call(rs, k, f, args, outs),
+        Seq(a, z) => dag_body(rs, selected, k, a) && dag_body(rs, selected, k, z),
+        Branch(_, yes, no) => dag_body(rs, selected, k, yes) && dag_body(rs, selected, k, no),
+        Call(f, args, outs) => dag_call(rs, selected, k, f, args, outs),
         _ => False,
     }
 }
 
-fn dag_routine(rs: List<Routine>, k: Nat, r: Routine) → Bool {
-    (dag_types(r.parameters) && dag_types(r.results)) && dag_body(rs, k, r.body)
-}
-
-fn dag_rows(rs: List<Routine>, k: Nat, todo: List<Routine>) → Bool {
-    match todo {
-        Nil => True,
-        Cons(r, rest) => dag_routine(rs, k, r) && dag_rows(rs, k + 1, rest),
+fn dag_routine(rs: List<Routine>, selected: Nat → Bool, k: Nat, r: Routine) → Bool {
+    match selected(k) {
+        True => (dag_types(r.parameters) && dag_types(r.results)) && dag_body(rs, selected, k, r.body),
+        False => True,
     }
 }
 
-fn word_dag(p: Program) → Bool { dag_rows(p.routines, 0, p.routines) }
+fn dag_rows(rs: List<Routine>, selected: Nat → Bool, k: Nat, todo: List<Routine>) → Bool {
+    match todo {
+        Nil => True,
+        Cons(r, rest) => dag_routine(rs, selected, k, r) && dag_rows(rs, selected, k + 1, rest),
+    }
+}
+
+// A shared image can contain memory or loop routines outside the
+// entries being certified here. Selected routines may call only
+// selected routines, so their subgraph is self-contained.
+fn word_dag_on(p: Program, selected: Nat → Bool) → Bool { dag_rows(p.routines, selected, 0, p.routines) }
+
+fn word_dag(p: Program) → Bool { word_dag_on(p, λ _ => True) }
 
 fn word_dag_entry(p: Program, f, arity: Nat) → Bool {
     match p.routines.nth(f) {
@@ -84,8 +92,8 @@ fn word_dag_candidate(fs: List<Function>) → Bool {
     }
 }
 
-theorem dag_at(rs: List<Routine>, todo: List<Routine>):
-    (k, f: Nat) → (r: Routine) → dag_rows(rs, k, todo) = True → todo.nth(f) = Some(r) → dag_routine(rs, k + f, r) = True
+theorem dag_at(rs: List<Routine>, selected: Nat → Bool, todo: List<Routine>):
+    (k, f: Nat) → (r: Routine) → dag_rows(rs, selected, k, todo) = True → todo.nth(f) = Some(r) → dag_routine(rs, selected, k + f, r) = True
 {
     match todo {
         Nil => λ _ _ _ _ bad => absurd(bad),
@@ -96,7 +104,7 @@ theorem dag_at(rs: List<Routine>, todo: List<Routine>):
             },
             Succ(j) => λ found => {
                 let index: (k + (j + 1) = k + 1 + j) = omega;
-                rewrite(index, dag_at(rs, rest, k + 1, j, r, and_true_right(checked), found))
+                rewrite(index, dag_at(rs, selected, rest, k + 1, j, r, and_true_right(checked), found))
             },
         },
     }
@@ -163,8 +171,8 @@ theorem dag_leaf_done(blocks: Blocks, xs: List<Instr>):
 
 // The induction hypothesis supplies the exact number of word results
 // for every earlier routine, on any input of its arity.
-fn DagCalls(rs: List<Routine>, calls: Calls(), bound: Nat) → Type {
-    (f: Nat) → f < bound → (r: Routine) → rs.nth(f) = Some(r) →
+fn DagCalls(rs: List<Routine>, selected: Nat → Bool, calls: Calls(), bound: Nat) → Type {
+    (f: Nat) → f < bound → selected(f) = True → (r: Routine) → rs.nth(f) = Some(r) →
     (ws: List<u64>) → ws.len() = r.parameters.len() → (heap: Heap) → (io: Io) →
     Exists<List<u64>>(λ outs => (outs.len() = r.results.len()) ∧
         (calls(f, word_args(ws), heap, io) = Done(Answer(word_args(outs), heap, io))))
@@ -174,11 +182,11 @@ fn DagDone(blocks: Blocks, calls: Calls(), fuel: Nat, body: Body, c: Config) →
     Exists<Locals>(λ m => body.run(blocks, calls, fuel, c) = Done(Config(m, c.memory, c.io)))
 }
 
-theorem dag_call_done(rs: List<Routine>, k, f: Nat, args, outs: List<Typed>, blocks: Blocks, calls: Calls(), fuel: Nat,
-    earlier: DagCalls(rs, calls, fuel), bound: k <= fuel, c: Config, ok: dag_call(rs, k, f, args, outs) = True):
+theorem dag_call_done(rs: List<Routine>, selected: Nat → Bool, k, f: Nat, args, outs: List<Typed>, blocks: Blocks, calls: Calls(), fuel: Nat,
+    earlier: DagCalls(rs, selected, calls, fuel), bound: k <= fuel, c: Config, ok: dag_call(rs, selected, k, f, args, outs) = True):
     DagDone(blocks, calls, fuel, Body::Call(f, args, outs), c)
 {
-    let step = Nat::le_of_leb(f + 1, k, and_true_left(ok));
+    let step = Nat::le_of_leb(f + 1, k, and_true_left(and_true_left(ok)));
     let typed = and_true_left(and_true_right(ok));
     let sizes = and_true_right(and_true_right(ok));
     match found: rs.nth(f) {
@@ -188,7 +196,7 @@ theorem dag_call_done(rs: List<Routine>, k, f: Nat, args, outs: List<Typed>, blo
             let ws = dag_words(args, c.locals);
             let read = dag_read(args, c.locals, and_true_left(typed));
             let count = trans(args.len_map(λ v => c.locals.word(v.id)), args.len().same_sound(r.parameters.len(), and_true_left(match_args)));
-            let answered = earlier(f, omega(step, bound), r, found, ws, count, c.memory, c.io);
+            let answered = earlier(f, omega(step, bound), and_true_right(and_true_left(ok)), r, found, ws, count, c.memory, c.io);
             let values = answered.witness;
             let arity = outs.len().same_sound(r.results.len(), and_true_right(match_args));
             let bound_out = dag_bind(outs, values, c.locals, and_true_right(typed), trans(answered.proof.left, sym(arity)));
@@ -203,9 +211,9 @@ theorem dag_call_done(rs: List<Routine>, k, f: Nat, args, outs: List<Typed>, blo
     }
 }
 
-theorem dag_body_done(rs: List<Routine>, k: Nat, blocks: Blocks, calls: Calls(), fuel: Nat,
-    earlier: DagCalls(rs, calls, fuel), bound: k <= fuel, body: Body):
-    (c: Config) → dag_body(rs, k, body) = True → DagDone(blocks, calls, fuel, body, c)
+theorem dag_body_done(rs: List<Routine>, selected: Nat → Bool, k: Nat, blocks: Blocks, calls: Calls(), fuel: Nat,
+    earlier: DagCalls(rs, selected, calls, fuel), bound: k <= fuel, body: Body):
+    (c: Config) → dag_body(rs, selected, k, body) = True → DagDone(blocks, calls, fuel, body, c)
 {
     match body {
         Leaf(xs) => λ c ok => {
@@ -213,9 +221,9 @@ theorem dag_body_done(rs: List<Routine>, k: Nat, blocks: Blocks, calls: Calls(),
             Exists(done.witness, cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), done.proof))
         },
         Seq(a, z) => λ c ok => {
-            let first = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, a, c, and_true_left(ok));
+            let first = dag_body_done(rs, selected, k, blocks, calls, fuel, earlier, bound, a, c, and_true_left(ok));
             let mid = Config(first.witness, c.memory, c.io);
-            let last = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, z, mid, and_true_right(ok));
+            let last = dag_body_done(rs, selected, k, blocks, calls, fuel, earlier, bound, z, mid, and_true_right(ok));
             let then = λ (x: Ran<Config>) => x.then(λ d => z.run(blocks, calls, fuel, d));
             Exists(last.witness, trans(cong_fn(then, first.proof), last.proof))
         },
@@ -226,16 +234,16 @@ theorem dag_body_done(rs: List<Routine>, k: Nat, blocks: Blocks, calls: Calls(),
             };
             match arm: c.locals.words(1, cond).head_bit() {
                 True => {
-                    let done = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, yes, c, and_true_left(ok));
+                    let done = dag_body_done(rs, selected, k, blocks, calls, fuel, earlier, bound, yes, c, and_true_left(ok));
                     Exists(done.witness, trans(cong_fn(choose, arm), done.proof))
                 },
                 False => {
-                    let done = dag_body_done(rs, k, blocks, calls, fuel, earlier, bound, no, c, and_true_right(ok));
+                    let done = dag_body_done(rs, selected, k, blocks, calls, fuel, earlier, bound, no, c, and_true_right(ok));
                     Exists(done.witness, trans(cong_fn(choose, arm), done.proof))
                 },
             }
         },
-        Call(f, args, outs) => λ c ok => dag_call_done(rs, k, f, args, outs, blocks, calls, fuel, earlier, bound, c, ok),
+        Call(f, args, outs) => λ c ok => dag_call_done(rs, selected, k, f, args, outs, blocks, calls, fuel, earlier, bound, c, ok),
         _ => λ _ bad => absurd(bad),
     }
 }
@@ -243,19 +251,23 @@ theorem dag_body_done(rs: List<Routine>, k: Nat, blocks: Blocks, calls: Calls(),
 // The call at f spends one unit, leaving enough for every child since
 // the checker requires strictly decreasing routine indices. A sequence
 // reuses the same remaining fuel for both of its subtrees.
-theorem dag_calls(rs: List<Routine>, checked: dag_rows(rs, 0, rs) = True, blocks: Blocks, fuel: Nat):
-    DagCalls(rs, program_calls(rs, blocks, fuel), fuel)
+theorem dag_calls(rs: List<Routine>, selected: Nat → Bool, checked: dag_rows(rs, selected, 0, rs) = True, blocks: Blocks, fuel: Nat):
+    DagCalls(rs, selected, program_calls(rs, blocks, fuel), fuel)
 {
     match fuel {
         Zero => λ f below => false_elim(below),
-        Succ(n) => λ f below r found ws count heap io => {
+        Succ(n) => λ f below chosen r found ws count heap io => {
             let calls = program_calls(rs, blocks, n);
-            let earlier = dag_calls(rs, checked, blocks, n);
+            let earlier = dag_calls(rs, selected, checked, blocks, n);
             let index: (0 + f = f) = omega;
-            let ok = rewrite(index, in := dag_at(rs, rs, 0, f, r, checked, found));
+            let good: ((match selected(f) {
+                True => (dag_types(r.parameters) && dag_types(r.results)) && dag_body(rs, selected, f, r.body),
+                False => True,
+            }) = True) = rewrite(index, in := dag_at(rs, selected, rs, 0, f, r, checked, found));
+            let ok = rewrite(chosen, in := good);
             let typed = and_true_left(ok);
             let start = dag_bind(r.parameters, ws, Locals::empty(), and_true_left(typed), count);
-            let ran = dag_body_done(rs, f, blocks, calls, n, earlier, omega(below), r.body,
+            let ran = dag_body_done(rs, selected, f, blocks, calls, n, earlier, omega(below), r.body,
                 Config(start.witness, heap, io), and_true_right(ok));
             let values = dag_words(r.results, ran.witness);
             let read = dag_read(r.results, ran.witness, and_true_right(typed));
@@ -300,14 +312,21 @@ theorem dag_entry_found(p: Program, f, arity: Nat, entry: word_dag_entry(p, f, a
     }
 }
 
-theorem word_dag_complete(p: Program, f: Nat, ws: List<u64>, io: Io,
-    checked: word_dag(p) = True, entry: word_dag_entry(p, f, ws.len()) = True):
+theorem word_dag_on_complete(p: Program, selected: Nat → Bool, f: Nat, ws: List<u64>, io: Io,
+    checked: word_dag_on(p, selected) = True, chosen: selected(f) = True, entry: word_dag_entry(p, f, ws.len()) = True):
     WordComplete(p, f + 1, f, ws, io)
 {
     let ready = dag_entry_found(p, f, ws.len(), entry);
-    let call = dag_calls(p.routines, checked, Blocks(λ _ => False), f + 1, f, Nat::le_refl(f + 1), ready.witness, ready.proof.left,
+    let call = dag_calls(p.routines, selected, checked, Blocks(λ _ => False), f + 1, f, Nat::le_refl(f + 1), chosen, ready.witness, ready.proof.left,
         ws, ready.proof.right.left, Heap::of([]), io);
     let end = λ (o: Ran<Answer>) => word_return(word_result(o), io);
     let same = dag_single(call.witness, io, trans(call.proof.left, ready.proof.right.right));
     trans(call.proof.right, trans(same, sym(cong_fn(end, call.proof.right))))
+}
+
+theorem word_dag_complete(p: Program, f: Nat, ws: List<u64>, io: Io,
+    checked: word_dag(p) = True, entry: word_dag_entry(p, f, ws.len()) = True):
+    WordComplete(p, f + 1, f, ws, io)
+{
+    word_dag_on_complete(p, λ _ => True, f, ws, io, checked, refl, entry)
 }
