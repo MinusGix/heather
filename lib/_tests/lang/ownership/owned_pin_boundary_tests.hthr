@@ -1,0 +1,86 @@
+// The compiler composes a theorem at the chosen encoders. Each of these
+// handwritten pins has that type. The independent checks explain why the
+// pin alone cannot establish source coverage on actual arguments.
+import bitvec;
+import bool;
+import body;
+import logic;
+import list;
+import nat;
+import option;
+import owned;
+import owned_pin;
+import owned_spec;
+import shape;
+import verdict;
+
+owned fn empty_domain(x: u64) → u64 { x }
+
+def empty_domain::PinInput: Type = False;
+fn empty_domain::pin_args(_a: empty_domain::PinInput) → PinData(empty_domain::schema) { [Dyn(SWord(WBits(64)), 0)] }
+fn empty_domain::pin_result(_a: empty_domain::PinInput) → PinData(empty_domain::schema) { [Dyn(SWord(WBits(64)), 17)] }
+
+theorem empty_domain::pin(a: empty_domain::PinInput):
+    leaf_world(empty_domain::schema, owned::program_fns([empty_domain::ir]), 0, empty_domain::pin_args(a)) = empty_domain::pin_result(a) {
+    false_elim(a)
+}
+
+theorem empty_has_no_input(): ¬empty_domain::PinInput { λ a => a }
+
+owned fn missing_argument(x: u64) → u64 { x }
+
+def missing_argument::PinInput: Type = u64;
+fn missing_argument::pin_args(_a: missing_argument::PinInput) → PinData(missing_argument::schema) { [] }
+fn missing_argument::pin_result(a: missing_argument::PinInput) → PinData(missing_argument::schema) {
+    leaf_world(missing_argument::schema, owned::program_fns([missing_argument::ir]), 0, missing_argument::pin_args(a))
+}
+
+theorem missing_argument::pin(a: missing_argument::PinInput):
+    leaf_world(missing_argument::schema, owned::program_fns([missing_argument::ir]), 0, missing_argument::pin_args(a)) = missing_argument::pin_result(a) {
+    refl
+}
+
+theorem missing_cannot_enter(a: missing_argument::PinInput):
+    ¬Dyn::Coded(spec_tys(missing_argument::schema), missing_argument::pin_args(a), missing_argument::ir.sig.params) {
+    λ h => absurd(h)
+}
+
+// Pair a changed reflected body with an unchanged source. A pin that
+// simply restates the reflected answer can still have well-coded inputs.
+owned fn increased(x: u64) → u64 { x + 1 }
+
+fn unchanged(x: u64) → u64 { x }
+def unchanged::schema: List<TypeDesc> = increased::schema;
+def unchanged::ir: Func = increased::ir;
+def unchanged::PinInput: Type = u64;
+fn unchanged::pin_args(a: unchanged::PinInput) → PinData(unchanged::schema) { [Dyn(SWord(WBits(64)), a)] }
+fn unchanged::pin_result(a: unchanged::PinInput) → PinData(unchanged::schema) {
+    leaf_world(unchanged::schema, owned::program_fns([unchanged::ir]), 0, unchanged::pin_args(a))
+}
+
+theorem unchanged::pin(a: unchanged::PinInput):
+    leaf_world(unchanged::schema, owned::program_fns([unchanged::ir]), 0, unchanged::pin_args(a)) = unchanged::pin_result(a) {
+    refl
+}
+
+theorem coded_zero(): Dyn::Coded(spec_tys(unchanged::schema), unchanged::pin_args(0), unchanged::ir.sig.params) { refl }
+
+theorem changed_result(): ¬(unchanged::pin_result(0) = [Dyn(SWord(WBits(64)), unchanged(0))]) {
+    let ds = unchanged::schema;
+    let fs = owned::program_fns([unchanged::ir]);
+    let tys = spec_tys(ds);
+    let actual: (unchanged::pin_result(0) = [Dyn(SWord(WBits(64)), 1)]) = leaf_denotes(ds, fs, unchanged::pin_args(0), refl);
+    λ eq => {
+        let read: PinData(ds) → Nat = λ out => Dyn::index(tys, out.nth(0).unwrap_or(Dyn(SWord(WBits(64)), 0)));
+        let no: (1 = 0) = cong_fn(read, trans(sym(actual), eq));
+        absurd(no)
+    }
+}
+
+// A client specifying the uncompromised source operation rejects this body.
+// expect-error: the kernel rejected `source_check` (NotConvertible)
+theorem source_check(x: u64):
+    leaf_world(unchanged::schema, owned::program_fns([unchanged::ir]), 0, unchanged::pin_args(x)) =
+        [Dyn(SWord(WBits(64)), unchanged(x))] {
+    trans(leaf_denotes(unchanged::schema, owned::program_fns([unchanged::ir]), unchanged::pin_args(x), refl), refl)
+}

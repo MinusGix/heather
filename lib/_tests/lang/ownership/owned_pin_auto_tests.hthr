@@ -74,3 +74,10 @@ generate pin_updates("stamp", "stamp_key");
 owned fn twice(v: u64) → u64 { v + v }
 // expect-error: pin_auto: unsupported entry signature or routine count
 generate pin_auto("twice", [twice::ir]);
+
+// Concrete generated arguments exercise the input bounds as well as the
+// source projection. Both repeated writes must survive the invocation.
+theorem lookup_example(): lookup::pin_result(lookup_PinInput([7], 1, 19, trivial)) = [read_word(19)] { refl }
+theorem replace_example(): replace::pin_result(replace_PinInput([7], 0, 19, trivial)) = [write_result([19])] { refl }
+theorem digest_example(): digest::pin_result(digest_PinInput([1], trivial)) = [read_word(562)] { refl }
+theorem count_example(): count_keys::pin_result(count_keys_PinInput([0, 0], [7], trivial, trivial)) = [write_result([9])] { refl }
