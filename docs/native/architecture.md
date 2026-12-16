@@ -1,6 +1,6 @@
 # Native Compiler Architecture (Current State)
 
-Last updated: **2026-12-15** (`305b040ac`). See the [priority graph and parallel work](priorities.md).
+Updated **2026-12-16**. See the [priority graph and parallel work](priorities.md).
 
 A one-page map of Heather's **actual** native compilation pipelines today,
 replacing the need to piece together state across the 40 historical design
@@ -12,17 +12,17 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 ## 1. The Stack at a Glance
 
 ```text
-   (A) Primary Path: `owned fn`                        (B) Legacy Path: `runtime fn` (converging onto bytes_level)
+   (A) Primary Path: `owned fn`                        (B) `runtime fn` (all linked programs share lowering)
    ────────────────────────────                        ───────────────────────────────────────────────────────────
    owned fn (lib/lang/ownership/owned.hthr)            runtime fn (lib/native/runtime/)
      │ reflect → Body / Stmt (level 1 meaning)           │ reflect → FunctionIR
      ▼                                                   ▼
    checker.hthr (zero-axiom check_sound → level 2)     function_ir_replay / optimize (plan replayer + RuleEntry)
      │                                                   │
-     ▼                                                   ├──► (old) function_ir_lower ──► x86/ELF / crates/linked
-   placement.hthr (zero-axiom placement_sound)           │       (being retired: issues/bytes-level-translation.md)
+     ▼                                                   ├──► function_ir_reference ──► differential tests
+   placement.hthr (zero-axiom placement_sound)           │
      │                                                   │
-     │             ┌── bytes_level_from_function_ir ◄────┘  (fits all 17 linked programs)
+     │             ┌── bytes_level_from_function_ir ◄────┘  (17/17 linked programs)
      ▼             ▼
    ┌────────────────────────────────────────────────────────────────────────────┐
    │  CANONICAL IR: `bytes_level` (`lib/native/bytes_level/`)                   │
@@ -56,26 +56,60 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 
 ## 2. Native artifacts and proof boundaries
 
-For `owned fn`, the default claim starts at the reflected program.
-[Source pins](../../lib/lang/ownership/owned_pin.hthr) extend it to guarded
-`List<u64>` reads and writes, [word folds](../../lib/lang/ownership/owned_pin_loop.hthr)
-and [indexed updates](../../lib/lang/ownership/owned_pin_mut_loop.hthr)
-on request. [Direct System V entries](../../lib/native/bytes_level/bytes_level_sysv.hthr)
-cover fall-through at offset zero, including register extensions and up to
-two full-width stack words. A [checked frame](../../lib/native/bytes_level/bytes_level_sysv_frame.hthr)
-also covers a narrow seventh argument on a seven-word entry. The
-[hidden result pointer proof](../../lib/native/bytes_level/bytes_level_sysv_sret.hthr)
-covers a slice returning three words, including the result stores. Jumps and
-other frame shapes remain outside the proof.
-[Two worked examples](../../lib/_tests/lang/ownership/owned_pin_tests.hthr)
-compose the source pin, `EndToEnd` and the adapter. `SpecTotal` discharges
-the reflected preconditions. Functional properties such as map lookup laws
-require their own proofs.
+The two front ends reach the same machine model. They make different
+claims about their source.
+
+- **Owned functions** · `EndToEnd` starts at the reflected program. A
+  [source proof](../../lib/lang/ownership/owned_pin_auto.hthr) checks the
+  result and write-back at declared input and output encoders. The CLI
+  [composes the proof](../../crates/cli/src/owned/entry.rs) with the actual
+  placement, optimizer replay and public adapter. `SpecTotal` discharges
+  the reflected preconditions. All 83 linked owned exports supply both
+  proofs. A [separate client test](../../crates/cli/tests/linked_exports.rs)
+  checks for an equation that spells out the source call independently.
+  Higher-level properties such as map laws require their own proofs.
+- **Runtime functions** · The generator proves an evaluation or file
+  update equation at the source function. For each linked program the kernel
+  also checks translation, completion, placement, code and public labels.
+  An optimization must [preserve the executable result](../../lib/native/function_ir/function_ir_eval_rewrites.hthr).
+  A [writer](../../lib/native/bytes_level/bytes_level_from_function_ir_write.hthr)
+  must preserve the sizes of all buffers and agree on every byte.
+- **System V** · All 83 linked owned exports have checked public adapters.
+  These include [direct entry](../../lib/native/bytes_level/bytes_level_sysv.hthr),
+  [normalized stack arguments](../../lib/native/bytes_level/bytes_level_sysv_many.hthr)
+  and [three to nine scalar results](../../lib/native/bytes_level/bytes_level_sysv_wide.hthr).
+  The compiler also checks [guarded calls](../../lib/native/bytes_level/bytes_level_sysv_guard.hthr)
+  with [private arrays and stack words](../../lib/native/bytes_level/bytes_level_sysv_array_stack.hthr),
+  including [hidden destinations](../../lib/native/bytes_level/bytes_level_sysv_array_wide.hthr)
+  and [mixed borrowed results](../../lib/native/bytes_level/bytes_level_sysv_view.hthr).
+  [Window pins](../../lib/lang/ownership/owned_pin_window.hthr) relate the
+  returned bounds and implicit lengths to source slices. Reading through
+  a returned address requires a live loan. A [borrowed record](../../lib/_tests/lang/ownership/owned_record_view_tests.hthr)
+  returns one address with no length. The source pin checks both fields,
+  the adapter proof checks the address slot, and a [held-loan proof](../../lib/_tests/native/bytes_level/bytes_level_sysv_view_tests.hthr)
+  lets a caller read the original bytes under the lending conditions.
+  The compiler emits the same adapter bytes the certificate checks.
+  For unguarded calls, the [placed frame proof](../../lib/native/bytes_level/bytes_level_placed.hthr)
+  accounts for the selected private frame and its callees. The caller
+  still supplies the entire argument area. [Incoming loads](../../lib/native/bytes_level/bytes_level_incoming_copy.hthr)
+  skip unused words. The Rust generator rejects uncertified assembly
+  and inconsistent stack headers. Runtime entries have separate
+  [offset and memory contracts](../../lib/native/function_ir/function_ir_sysv_spans.hthr).
+  Assembly, linking and loading remain assumptions.
+- [One-word normalization](../../lib/native/bytes_level/bytes_level_packed.hthr)
+  preserves runs for programs that pass the live-width check. Projection
+  is a proof step and adds no machine instructions. The evaluator still
+  uses `Valuation` with multiple views per local.
+- [Checked copy selection](../../lib/native/bytes_level/bytes_level_copy_select.hthr)
+  and [execution](../../lib/native/bytes_level/bytes_level_copy_run.hthr)
+  cover a scoped computation followed by a 16-byte copy. The proof derives
+  the source window from the input and checks readability before choosing
+  the transfer. Arbitrary `Copy` instructions still fail lowering.
 
 | Surface / Artifact | Location | Verified Chain |
 |---|---|---|
-| **Linked Rust exports (`owned fn`)** | `crates/linked/generated/OWNED.tsv`, `owned.rs` (`uf_find`, `uf_union`) | `owned fn` → `placement` → `bytes_level` → `EndToEnd` + closed-form `SpecTotal` (`spec_closed.hthr`); safe Rust wrappers emitted only when `<p>_pres_total` is kernel-checked. |
-| **Linked Rust exports (`runtime fn`)** | `crates/linked/generated/EXPORTS.tsv`, `exports.rs` (`sha256_*`, `sha512_*`, `scan_token`, `scan_tokens`, span helpers) | `runtime fn` → `FunctionIR` + plan-replayer optimizer → x86 `.s`. All 20 entries across 17 programs also translate and lower via `bytes_level_from_function_ir.hthr`. |
+| **Linked Rust exports (`owned fn`)** | `crates/linked/generated/OWNED.tsv`, `owned.rs` (`uf_find`, `uf_union`) | `owned fn` → `placement` → `bytes_level` → `EndToEnd` → `_source_sysv_entry` at the public bytes. A safe wrapper also requires `_pres_total` (`SpecTotal`). |
+| **Linked Rust exports (`runtime fn`)** | `crates/linked/generated/EXPORTS.tsv`, `exports.rs` (`sha256_*`, `sha512_*`, `scan_token`, `scan_tokens`, span helpers) | `runtime fn` → `FunctionIR` + plan-replayer optimizer → x86 `.s`. All 17 linked programs go through `Program::lower`. Certificates cover 20 public System V labels, including all four labels on the reader scanner. |
 | **Drop-in C `.o` replacements** | `examples/owned-native/dropin.hthr` (`memchr8`), `nested.hthr` (`sort_u64`), `crates/cli/tests/native_dropin.rs` | `compile-owned --asm` → GNU `as` → `.o` linked behind libc's `memchr` signature (20k differential tests + `qsort` comparison). |
 | **Foreign `.o` lifting & Mode 1 equivalence** | `crates/cli/src/lift_obj.rs`, `examples/owned-native/{mode1,mode1_loop}.hthr`, `crates/cli/tests/native_lift_obj.rs` | Real Ubuntu default-flag `gcc -O2` leaves & byte-scan loops lifted & checked through `assemble` by `refl`; straight-line Mode 1 (`max_u64` via `by bv_decide()` + auto counterexample) and looping Mode 1 (`sum_bytes` via `x86_64_loop_runs.hthr`). |
 | **Imperative `owned fn` kernels & Linux ELF filters** | `examples/owned-native/{arith,filters,kernels,nested,records}.hthr` | Loops (`while`/`for`, auto-`decreases`), `xs[i]` auto-bounds, `/`/`%`, `.as_u8()` casts, flat enums, `match`, packed `List<Tok>`, `wc_c` / `cat` / `untab` static ELFs. |
@@ -85,7 +119,7 @@ require their own proofs.
 
 ## 3. Settled Direction & Where to Read Deeper
 
-- **Shared backend** — the [translation theorem and checks](../../issues/bytes-level-translation.md) cover the linked corpus. Production `compile-x86` still uses FunctionIR lowering. Migrate those exports before simplifying [local widths](../../issues/bytes-level-single-width-locals.md).
+- **Shared backend** — the [translation theorem and checks](../../issues/bytes-level-translation.md) cover the linked corpus. Both CLI compilers and ELF workers, including manual placements, lower through `bytes_level`. The [optional reference compiler](../../lib/native/function_ir/reference/README.md) supplies old plans to the [comparison harness](../../scripts/bytes-level-compare). The production loader excludes it. [Local widths](../../issues/bytes-level-single-width-locals.md) are the next simplification.
 - **Dynamic allocation** — `Fresh`, arena lowering and `EndToEndArena` support [vector growth and rehash demos](../../lib/native/data/poly_arena_containers_native.hthr). Reusable growth operations and general rehash preservation remain open.
 - **Deep-dive living specs (authoritative):**
   - Principles: [`docs/compilation-vision.md`](../compilation-vision.md)
