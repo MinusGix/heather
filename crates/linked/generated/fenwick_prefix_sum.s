@@ -3,7 +3,7 @@
 # signature: fenwick_prefix_sum(tree: &[u64], idx: u64) -> u64
 # C: uint64_t fenwick_prefix_sum(const uint64_t *tree, uint64_t tree_len, uint64_t idx);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 360 bytes below the return address (the shim's 0 and the entry's room 360); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`fenwick_native_fenwick_prefix_sum_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`fenwick_native_fenwick_prefix_sum_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

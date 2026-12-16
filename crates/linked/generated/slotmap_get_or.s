@@ -3,7 +3,7 @@
 # signature: slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64
 # C: uint64_t slotmap_get_or(const uint64_t *buf, uint64_t buf_len, uint64_t cap, uint64_t handle, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 408 bytes below the return address (the shim's 0 and the entry's room 408); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`slot_map_native_slotmap_get_or_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`slot_map_native_slotmap_get_or_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

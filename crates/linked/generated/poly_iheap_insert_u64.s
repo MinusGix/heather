@@ -3,7 +3,7 @@
 # signature: poly_iheap_insert_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, key: u64) -> u64
 # C: uint64_t poly_iheap_insert_u64(uint64_t *h_heap, uint64_t h_heap_len, uint64_t *h_pos, uint64_t h_pos_len, uint64_t *h_keys, uint64_t h_keys_len, uint64_t id, uint64_t key);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 2096 bytes below the return address (the shim's 0 and the entry's room 2096); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 104 bytes below the return address (the shim's 0 and the entry's room 104); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_soa_containers_native_poly_iheap_insert_u64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`poly_soa_containers_native_poly_iheap_insert_u64_source_sysv_entry`) at the declared input and output encoders
 # soa: h(heap, pos, keys)

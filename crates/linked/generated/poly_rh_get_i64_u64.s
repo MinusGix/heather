@@ -3,7 +3,7 @@
 # signature: poly_rh_get_i64_u64(t_dists: &[u64], t_keys: &[u64], t_vals: &[u64], key: u64, fallback: u64) -> u64
 # C: uint64_t poly_rh_get_i64_u64(const uint64_t *t_dists, uint64_t t_dists_len, const uint64_t *t_keys, uint64_t t_keys_len, const uint64_t *t_vals, uint64_t t_vals_len, uint64_t key, uint64_t fallback);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 816 bytes below the return address (the shim's 0 and the entry's room 816); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 40 bytes below the return address (the shim's 0 and the entry's room 40); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_soa_containers_native_poly_rh_get_i64_u64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`poly_soa_containers_native_poly_rh_get_i64_u64_source_sysv_entry`) at the declared input and output encoders
 # abi: (&[u64], &[i64], &[u64], i64, u64) -> u64

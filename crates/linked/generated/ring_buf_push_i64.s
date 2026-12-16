@@ -3,7 +3,7 @@
 # signature: ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [u64], val: u64) -> u64
 # C: struct ring_buf_push_i64_answer { uint64_t w0, w1, w2, w3; } ring_buf_push_i64(uint64_t rb_head, uint64_t rb_len, uint64_t rb_cap, uint64_t *rb_buf, uint64_t rb_buf_len, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 752 bytes below the return address (the shim's 16 and the entry's room 736); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 16 bytes below the return address (the shim's 16 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_containers_native_ring_buf_push_i64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`poly_containers_native_ring_buf_push_i64_source_sysv_entry`) at the declared input and output encoders
 # abi: (&mut u64, &mut u64, &mut u64, &mut [i64], i64) -> u64

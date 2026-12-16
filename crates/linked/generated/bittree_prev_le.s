@@ -3,7 +3,7 @@
 # signature: bittree_prev_le(buf: &[u64], x: u64) -> u64
 # C: uint64_t bittree_prev_le(const uint64_t *buf, uint64_t buf_len, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 672 bytes below the return address (the shim's 0 and the entry's room 672); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 8 bytes below the return address (the shim's 0 and the entry's room 8); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`bit_tree_native_bittree_prev_le_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`bit_tree_native_bittree_prev_le_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

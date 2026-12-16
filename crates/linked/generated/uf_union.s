@@ -3,7 +3,7 @@
 # signature: uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64
 # C: uint64_t uf_union(uint64_t *parent, uint64_t parent_len, uint64_t n, uint64_t a, uint64_t b);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 648 bytes below the return address (the shim's 0 and the entry's room 648); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 64 bytes below the return address (the shim's 0 and the entry's room 64); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`owned_union_find_tests_uf_union_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`owned_union_find_tests_uf_union_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

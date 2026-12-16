@@ -3,7 +3,7 @@
 # signature: snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64
 # C: uint64_t snapshot_order(uint64_t *buf, uint64_t buf_len, uint64_t out, uint64_t budget);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 912 bytes below the return address (the shim's 0 and the entry's room 912); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`snapshot_native_snapshot_order_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`snapshot_native_snapshot_order_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

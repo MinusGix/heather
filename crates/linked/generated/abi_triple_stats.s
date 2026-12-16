@@ -3,7 +3,7 @@
 # signature: abi_triple_stats(xs: &[u64]) -> (u64, u64, u64)
 # C: struct abi_triple_stats_answer { uint64_t w0, w1, w2; } abi_triple_stats(const uint64_t *xs, uint64_t xs_len);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 384 bytes below the return address (the shim's 16 and the entry's room 368); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 16 bytes below the return address (the shim's 16 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`linked_abi_demo_abi_triple_stats_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`linked_abi_demo_abi_triple_stats_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

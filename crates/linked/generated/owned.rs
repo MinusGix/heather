@@ -429,7 +429,7 @@ mod raw {
     }
 }
 
-/// `owned fn uf_find` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 352 bytes.
+/// `owned fn uf_find` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 0 bytes.
 pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -454,7 +454,7 @@ pub fn uf_find(parent: &mut [u64], n: u64, start: u64) -> u64 {
     unsafe { raw::uf_find(parent.as_mut_ptr(), parent.len() as u64, n, start) }
 }
 
-/// `owned fn uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 648 bytes.
+/// `owned fn uf_union` of `lib/_tests/lang/ownership/owned_union_find_tests.hthr`. STACK: 64 bytes.
 pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -479,7 +479,7 @@ pub fn uf_union(parent: &mut [u64], n: u64, a: u64, b: u64) -> u64 {
     unsafe { raw::uf_union(parent.as_mut_ptr(), parent.len() as u64, n, a, b) }
 }
 
-/// `owned fn cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 6056 bytes.
+/// `owned fn cc_solve` of `lib/native/solver/cc_native.hthr`. STACK: 536 bytes.
 pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -504,7 +504,7 @@ pub fn cc_solve(buf: &mut [u64], mode: u64) -> u64 {
     unsafe { raw::cc_solve(buf.as_mut_ptr(), buf.len() as u64, mode) }
 }
 
-/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 5648 bytes.
+/// `owned fn cutsat_solve` of `lib/native/solver/cutsat_native.hthr`. STACK: 728 bytes.
 pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -529,7 +529,7 @@ pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64
     unsafe { raw::cutsat_solve(buf.as_mut_ptr(), buf.len() as u64, n_vars, max_rows, max_rounds) }
 }
 
-/// `owned fn snapshot_order` of `lib/native/solver/snapshot_native.hthr`. STACK: 912 bytes.
+/// `owned fn snapshot_order` of `lib/native/solver/snapshot_native.hthr`. STACK: 0 bytes.
 pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -554,7 +554,7 @@ pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
     unsafe { raw::snapshot_order(buf.as_mut_ptr(), buf.len() as u64, out, budget) }
 }
 
-/// `owned fn lex_escape_step` of `lib/lang/lexer/lexer_escape.hthr`. STACK: 1000 bytes.
+/// `owned fn lex_escape_step` of `lib/lang/lexer/lexer_escape.hthr`. STACK: 64 bytes.
 pub fn lex_escape_step(state: u64, b: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -571,7 +571,7 @@ pub fn lex_escape_step(state: u64, b: u64) -> u64 {
     unsafe { raw::lex_escape_step(state, b) }
 }
 
-/// `owned fn lex_numeral` of `lib/lang/lexer/lexer_numeral.hthr`. STACK: 2040 bytes.
+/// `owned fn lex_numeral` of `lib/lang/lexer/lexer_numeral.hthr`. STACK: 208 bytes.
 pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -596,7 +596,7 @@ pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
     unsafe { raw::lex_numeral(out.as_mut_ptr(), out.len() as u64, text.as_ptr(), text.len() as u64) }
 }
 
-/// `owned fn lex_slot` of `lib/lang/lexer/lexer_slot.hthr`. STACK: 448 bytes.
+/// `owned fn lex_slot` of `lib/lang/lexer/lexer_slot.hthr`. STACK: 0 bytes.
 pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -620,7 +620,7 @@ pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     (answer.first as u64, answer.second as u64)
 }
 
-/// `owned fn eytzinger_lower_bound` of `lib/native/data/eytzinger_native.hthr`. STACK: 368 bytes.
+/// `owned fn eytzinger_lower_bound` of `lib/native/data/eytzinger_native.hthr`. STACK: 0 bytes.
 pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -641,7 +641,7 @@ pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
     unsafe { raw::eytzinger_lower_bound(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn eytzinger_has` of `lib/native/data/eytzinger_native.hthr`. STACK: 448 bytes.
+/// `owned fn eytzinger_has` of `lib/native/data/eytzinger_native.hthr`. STACK: 24 bytes.
 pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -662,7 +662,7 @@ pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
     unsafe { raw::eytzinger_has(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn sparse_has` of `lib/native/data/sparse_native.hthr`. STACK: 112 bytes.
+/// `owned fn sparse_has` of `lib/native/data/sparse_native.hthr`. STACK: 0 bytes.
 pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -683,7 +683,7 @@ pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
     unsafe { raw::sparse_has(dense.as_ptr(), dense.len() as u64, sparse.as_ptr(), sparse.len() as u64, n, x) }
 }
 
-/// `owned fn sparse_insert` of `lib/native/data/sparse_native.hthr`. STACK: 336 bytes.
+/// `owned fn sparse_insert` of `lib/native/data/sparse_native.hthr`. STACK: 0 bytes.
 pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -708,7 +708,7 @@ pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u
     unsafe { raw::sparse_insert(dense.as_mut_ptr(), dense.len() as u64, sparse.as_mut_ptr(), sparse.len() as u64, n, x) }
 }
 
-/// `owned fn sparse_remove` of `lib/native/data/sparse_native.hthr`. STACK: 336 bytes.
+/// `owned fn sparse_remove` of `lib/native/data/sparse_native.hthr`. STACK: 0 bytes.
 pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -733,7 +733,7 @@ pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u
     unsafe { raw::sparse_remove(dense.as_mut_ptr(), dense.len() as u64, sparse.as_mut_ptr(), sparse.len() as u64, n, x) }
 }
 
-/// `owned fn swiss_flat_get_or` of `lib/native/data/swiss_native.hthr`. STACK: 1000 bytes.
+/// `owned fn swiss_flat_get_or` of `lib/native/data/swiss_native.hthr`. STACK: 80 bytes.
 pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -754,7 +754,7 @@ pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u
     unsafe { raw::swiss_flat_get_or(ctrl.as_ptr(), ctrl.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
 }
 
-/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 2072 bytes.
+/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 192 bytes.
 pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -779,7 +779,7 @@ pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u6
     unsafe { raw::swiss_flat_insert(ctrl.as_mut_ptr(), ctrl.len() as u64, kv.as_mut_ptr(), kv.len() as u64, empties, key, val) }
 }
 
-/// `owned fn swiss_flat_remove` of `lib/native/data/swiss_native.hthr`. STACK: 1424 bytes.
+/// `owned fn swiss_flat_remove` of `lib/native/data/swiss_native.hthr`. STACK: 104 bytes.
 pub fn swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -804,7 +804,7 @@ pub fn swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64 {
     unsafe { raw::swiss_flat_remove(ctrl.as_mut_ptr(), ctrl.len() as u64, kv.as_ptr(), kv.len() as u64, key) }
 }
 
-/// `owned fn fenwick_add` of `lib/native/data/fenwick_native.hthr`. STACK: 440 bytes.
+/// `owned fn fenwick_add` of `lib/native/data/fenwick_native.hthr`. STACK: 0 bytes.
 pub fn fenwick_add(tree: &mut [u64], idx: u64, delta: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -829,7 +829,7 @@ pub fn fenwick_add(tree: &mut [u64], idx: u64, delta: u64) -> u64 {
     unsafe { raw::fenwick_add(tree.as_mut_ptr(), tree.len() as u64, idx, delta) }
 }
 
-/// `owned fn fenwick_prefix_sum` of `lib/native/data/fenwick_native.hthr`. STACK: 360 bytes.
+/// `owned fn fenwick_prefix_sum` of `lib/native/data/fenwick_native.hthr`. STACK: 0 bytes.
 pub fn fenwick_prefix_sum(tree: &[u64], idx: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -850,7 +850,7 @@ pub fn fenwick_prefix_sum(tree: &[u64], idx: u64) -> u64 {
     unsafe { raw::fenwick_prefix_sum(tree.as_ptr(), tree.len() as u64, idx) }
 }
 
-/// `owned fn fenwick_lower_bound` of `lib/native/data/fenwick_native.hthr`. STACK: 504 bytes.
+/// `owned fn fenwick_lower_bound` of `lib/native/data/fenwick_native.hthr`. STACK: 16 bytes.
 pub fn fenwick_lower_bound(tree: &[u64], target: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -871,7 +871,7 @@ pub fn fenwick_lower_bound(tree: &[u64], target: u64) -> u64 {
     unsafe { raw::fenwick_lower_bound(tree.as_ptr(), tree.len() as u64, target) }
 }
 
-/// `owned fn bittree_insert` of `lib/native/data/bit_tree_native.hthr`. STACK: 528 bytes.
+/// `owned fn bittree_insert` of `lib/native/data/bit_tree_native.hthr`. STACK: 8 bytes.
 pub fn bittree_insert(buf: &mut [u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -896,7 +896,7 @@ pub fn bittree_insert(buf: &mut [u64], x: u64) -> u64 {
     unsafe { raw::bittree_insert(buf.as_mut_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn bittree_remove` of `lib/native/data/bit_tree_native.hthr`. STACK: 600 bytes.
+/// `owned fn bittree_remove` of `lib/native/data/bit_tree_native.hthr`. STACK: 8 bytes.
 pub fn bittree_remove(buf: &mut [u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -921,7 +921,7 @@ pub fn bittree_remove(buf: &mut [u64], x: u64) -> u64 {
     unsafe { raw::bittree_remove(buf.as_mut_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn bittree_next_ge` of `lib/native/data/bit_tree_native.hthr`. STACK: 616 bytes.
+/// `owned fn bittree_next_ge` of `lib/native/data/bit_tree_native.hthr`. STACK: 8 bytes.
 pub fn bittree_next_ge(buf: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -942,7 +942,7 @@ pub fn bittree_next_ge(buf: &[u64], x: u64) -> u64 {
     unsafe { raw::bittree_next_ge(buf.as_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn bittree_prev_le` of `lib/native/data/bit_tree_native.hthr`. STACK: 672 bytes.
+/// `owned fn bittree_prev_le` of `lib/native/data/bit_tree_native.hthr`. STACK: 8 bytes.
 pub fn bittree_prev_le(buf: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -963,7 +963,7 @@ pub fn bittree_prev_le(buf: &[u64], x: u64) -> u64 {
     unsafe { raw::bittree_prev_le(buf.as_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn rh_get_or` of `lib/native/data/robin_hood_native.hthr`. STACK: 664 bytes.
+/// `owned fn rh_get_or` of `lib/native/data/robin_hood_native.hthr`. STACK: 24 bytes.
 pub fn rh_get_or(meta: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -984,7 +984,7 @@ pub fn rh_get_or(meta: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
     unsafe { raw::rh_get_or(meta.as_ptr(), meta.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
 }
 
-/// `owned fn rh_insert` of `lib/native/data/robin_hood_native.hthr`. STACK: 2088 bytes.
+/// `owned fn rh_insert` of `lib/native/data/robin_hood_native.hthr`. STACK: 104 bytes.
 pub fn rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1009,7 +1009,7 @@ pub fn rh_insert(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64, val: u64
     unsafe { raw::rh_insert(meta.as_mut_ptr(), meta.len() as u64, kv.as_mut_ptr(), kv.len() as u64, size, key, val) }
 }
 
-/// `owned fn rh_remove` of `lib/native/data/robin_hood_native.hthr`. STACK: 1400 bytes.
+/// `owned fn rh_remove` of `lib/native/data/robin_hood_native.hthr`. STACK: 72 bytes.
 pub fn rh_remove(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1034,7 +1034,7 @@ pub fn rh_remove(meta: &mut [u64], kv: &mut [u64], size: u64, key: u64) -> u64 {
     unsafe { raw::rh_remove(meta.as_mut_ptr(), meta.len() as u64, kv.as_mut_ptr(), kv.len() as u64, size, key) }
 }
 
-/// `owned fn iheap_insert` of `lib/native/data/indexed_heap_native.hthr`. STACK: 2064 bytes.
+/// `owned fn iheap_insert` of `lib/native/data/indexed_heap_native.hthr`. STACK: 80 bytes.
 pub fn iheap_insert(buf: &mut [u64], cap: u64, size: u64, key: u64, prio: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1059,7 +1059,7 @@ pub fn iheap_insert(buf: &mut [u64], cap: u64, size: u64, key: u64, prio: u64) -
     unsafe { raw::iheap_insert(buf.as_mut_ptr(), buf.len() as u64, cap, size, key, prio) }
 }
 
-/// `owned fn iheap_decrease_key` of `lib/native/data/indexed_heap_native.hthr`. STACK: 1288 bytes.
+/// `owned fn iheap_decrease_key` of `lib/native/data/indexed_heap_native.hthr`. STACK: 72 bytes.
 pub fn iheap_decrease_key(buf: &mut [u64], cap: u64, size: u64, key: u64, new_prio: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1084,7 +1084,7 @@ pub fn iheap_decrease_key(buf: &mut [u64], cap: u64, size: u64, key: u64, new_pr
     unsafe { raw::iheap_decrease_key(buf.as_mut_ptr(), buf.len() as u64, cap, size, key, new_prio) }
 }
 
-/// `owned fn iheap_pop_min` of `lib/native/data/indexed_heap_native.hthr`. STACK: 1632 bytes.
+/// `owned fn iheap_pop_min` of `lib/native/data/indexed_heap_native.hthr`. STACK: 88 bytes.
 pub fn iheap_pop_min(buf: &mut [u64], cap: u64, size: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1109,7 +1109,7 @@ pub fn iheap_pop_min(buf: &mut [u64], cap: u64, size: u64) -> u64 {
     unsafe { raw::iheap_pop_min(buf.as_mut_ptr(), buf.len() as u64, cap, size) }
 }
 
-/// `owned fn segtree_sum_set` of `lib/native/data/segtree_native.hthr`. STACK: 528 bytes.
+/// `owned fn segtree_sum_set` of `lib/native/data/segtree_native.hthr`. STACK: 0 bytes.
 pub fn segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1134,7 +1134,7 @@ pub fn segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     unsafe { raw::segtree_sum_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
 }
 
-/// `owned fn segtree_sum_query` of `lib/native/data/segtree_native.hthr`. STACK: 584 bytes.
+/// `owned fn segtree_sum_query` of `lib/native/data/segtree_native.hthr`. STACK: 0 bytes.
 pub fn segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1155,7 +1155,7 @@ pub fn segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
     unsafe { raw::segtree_sum_query(tree.as_ptr(), tree.len() as u64, l, r) }
 }
 
-/// `owned fn segtree_min_set` of `lib/native/data/segtree_native.hthr`. STACK: 544 bytes.
+/// `owned fn segtree_min_set` of `lib/native/data/segtree_native.hthr`. STACK: 0 bytes.
 pub fn segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1180,7 +1180,7 @@ pub fn segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     unsafe { raw::segtree_min_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
 }
 
-/// `owned fn segtree_min_query` of `lib/native/data/segtree_native.hthr`. STACK: 632 bytes.
+/// `owned fn segtree_min_query` of `lib/native/data/segtree_native.hthr`. STACK: 0 bytes.
 pub fn segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1201,7 +1201,7 @@ pub fn segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     unsafe { raw::segtree_min_query(tree.as_ptr(), tree.len() as u64, l, r) }
 }
 
-/// `owned fn stree_lower_bound` of `lib/native/data/static_btree_native.hthr`. STACK: 872 bytes.
+/// `owned fn stree_lower_bound` of `lib/native/data/static_btree_native.hthr`. STACK: 8 bytes.
 pub fn stree_lower_bound(buf: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1222,7 +1222,7 @@ pub fn stree_lower_bound(buf: &[u64], x: u64) -> u64 {
     unsafe { raw::stree_lower_bound(buf.as_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn stree_has` of `lib/native/data/static_btree_native.hthr`. STACK: 920 bytes.
+/// `owned fn stree_has` of `lib/native/data/static_btree_native.hthr`. STACK: 32 bytes.
 pub fn stree_has(buf: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1243,7 +1243,7 @@ pub fn stree_has(buf: &[u64], x: u64) -> u64 {
     unsafe { raw::stree_has(buf.as_ptr(), buf.len() as u64, x) }
 }
 
-/// `owned fn xor8_has` of `lib/native/data/xor_filter_native.hthr`. STACK: 632 bytes.
+/// `owned fn xor8_has` of `lib/native/data/xor_filter_native.hthr`. STACK: 0 bytes.
 pub fn xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1264,7 +1264,7 @@ pub fn xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64 {
     unsafe { raw::xor8_has(fps.as_ptr(), fps.len() as u64, block_len, seed, x) }
 }
 
-/// `owned fn slotmap_insert` of `lib/native/data/slot_map_native.hthr`. STACK: 1120 bytes.
+/// `owned fn slotmap_insert` of `lib/native/data/slot_map_native.hthr`. STACK: 0 bytes.
 pub fn slotmap_insert(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1289,7 +1289,7 @@ pub fn slotmap_insert(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     unsafe { raw::slotmap_insert(buf.as_mut_ptr(), buf.len() as u64, cap, val) }
 }
 
-/// `owned fn slotmap_get_or` of `lib/native/data/slot_map_native.hthr`. STACK: 408 bytes.
+/// `owned fn slotmap_get_or` of `lib/native/data/slot_map_native.hthr`. STACK: 0 bytes.
 pub fn slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1310,7 +1310,7 @@ pub fn slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64 
     unsafe { raw::slotmap_get_or(buf.as_ptr(), buf.len() as u64, cap, handle, fallback) }
 }
 
-/// `owned fn slotmap_remove` of `lib/native/data/slot_map_native.hthr`. STACK: 696 bytes.
+/// `owned fn slotmap_remove` of `lib/native/data/slot_map_native.hthr`. STACK: 0 bytes.
 pub fn slotmap_remove(buf: &mut [u64], cap: u64, handle: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1335,7 +1335,7 @@ pub fn slotmap_remove(buf: &mut [u64], cap: u64, handle: u64) -> u64 {
     unsafe { raw::slotmap_remove(buf.as_mut_ptr(), buf.len() as u64, cap, handle) }
 }
 
-/// `owned fn ring_push` of `lib/native/data/ring_buffer_native.hthr`. STACK: 600 bytes.
+/// `owned fn ring_push` of `lib/native/data/ring_buffer_native.hthr`. STACK: 0 bytes.
 pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1360,7 +1360,7 @@ pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
     unsafe { raw::ring_push(buf.as_mut_ptr(), buf.len() as u64, cap, val) }
 }
 
-/// `owned fn ring_pop_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 680 bytes.
+/// `owned fn ring_pop_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 0 bytes.
 pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1385,7 +1385,7 @@ pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
     unsafe { raw::ring_pop_or(buf.as_mut_ptr(), buf.len() as u64, cap, fallback) }
 }
 
-/// `owned fn ring_peek_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 480 bytes.
+/// `owned fn ring_peek_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 0 bytes.
 pub fn ring_peek_or(buf: &[u64], cap: u64, idx: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1416,7 +1416,7 @@ pub struct abi_ring_push_cur {
     pub f2: u64,
 }
 
-/// `owned fn abi_ring_push` of `lib/native/data/linked_abi_demo.hthr`. STACK: 360 bytes.
+/// `owned fn abi_ring_push` of `lib/native/data/linked_abi_demo.hthr`. STACK: 0 bytes.
 pub fn abi_ring_push(cur: &mut abi_ring_push_cur, buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1453,7 +1453,7 @@ pub struct abi_packed_read_hdr {
     pub f1: u64,
 }
 
-/// `owned fn abi_packed_read` of `lib/native/data/linked_abi_demo.hthr`. STACK: 48 bytes.
+/// `owned fn abi_packed_read` of `lib/native/data/linked_abi_demo.hthr`. STACK: 0 bytes.
 pub fn abi_packed_read(hdr: &abi_packed_read_hdr) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1473,7 +1473,7 @@ pub fn abi_packed_read(hdr: &abi_packed_read_hdr) -> u64 {
     unsafe { raw::abi_packed_read((hdr as *const abi_packed_read_hdr).cast::<u8>()) }
 }
 
-/// `owned fn abi_triple_stats` of `lib/native/data/linked_abi_demo.hthr`. STACK: 384 bytes.
+/// `owned fn abi_triple_stats` of `lib/native/data/linked_abi_demo.hthr`. STACK: 16 bytes.
 pub fn abi_triple_stats(xs: &[u64]) -> (u64, u64, u64) {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1497,7 +1497,7 @@ pub fn abi_triple_stats(xs: &[u64]) -> (u64, u64, u64) {
     (answer.w0 as u64, answer.w1 as u64, answer.w2 as u64)
 }
 
-/// `owned fn abi_i64_axpy_sum` of `lib/native/data/linked_abi_demo.hthr`. STACK: 112 bytes.
+/// `owned fn abi_i64_axpy_sum` of `lib/native/data/linked_abi_demo.hthr`. STACK: 0 bytes.
 pub fn abi_i64_axpy_sum(xs: &[i64], scale: i64, bias: i64) -> i64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1518,7 +1518,7 @@ pub fn abi_i64_axpy_sum(xs: &[i64], scale: i64, bias: i64) -> i64 {
     (unsafe { raw::abi_i64_axpy_sum(xs.as_ptr() as *const u64, xs.len() as u64, scale as u64, bias as u64) }) as i64
 }
 
-/// `owned fn abi_opt_nz_first` of `lib/native/data/linked_abi_demo.hthr`. STACK: 112 bytes.
+/// `owned fn abi_opt_nz_first` of `lib/native/data/linked_abi_demo.hthr`. STACK: 0 bytes.
 pub fn abi_opt_nz_first(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1539,7 +1539,7 @@ pub fn abi_opt_nz_first(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> 
     { let raw_v = unsafe { raw::abi_opt_nz_first(xs.as_ptr(), xs.len() as u64, match fallback { None => 0, Some(v) => v.get() }) }; if raw_v == 0u64 { None } else { Some(raw_v) } }
 }
 
-/// `owned fn poly_segtree_sum_set` of `lib/native/data/poly_data_native.hthr`. STACK: 616 bytes.
+/// `owned fn poly_segtree_sum_set` of `lib/native/data/poly_data_native.hthr`. STACK: 8 bytes.
 pub fn poly_segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1564,7 +1564,7 @@ pub fn poly_segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     unsafe { raw::poly_segtree_sum_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
 }
 
-/// `owned fn poly_segtree_sum_query` of `lib/native/data/poly_data_native.hthr`. STACK: 616 bytes.
+/// `owned fn poly_segtree_sum_query` of `lib/native/data/poly_data_native.hthr`. STACK: 0 bytes.
 pub fn poly_segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1585,7 +1585,7 @@ pub fn poly_segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
     unsafe { raw::poly_segtree_sum_query(tree.as_ptr(), tree.len() as u64, l, r) }
 }
 
-/// `owned fn poly_segtree_min_set` of `lib/native/data/poly_data_native.hthr`. STACK: 648 bytes.
+/// `owned fn poly_segtree_min_set` of `lib/native/data/poly_data_native.hthr`. STACK: 8 bytes.
 pub fn poly_segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1610,7 +1610,7 @@ pub fn poly_segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     unsafe { raw::poly_segtree_min_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
 }
 
-/// `owned fn poly_segtree_min_query` of `lib/native/data/poly_data_native.hthr`. STACK: 808 bytes.
+/// `owned fn poly_segtree_min_query` of `lib/native/data/poly_data_native.hthr`. STACK: 0 bytes.
 pub fn poly_segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1631,7 +1631,7 @@ pub fn poly_segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     unsafe { raw::poly_segtree_min_query(tree.as_ptr(), tree.len() as u64, l, r) }
 }
 
-/// `owned fn poly_segtree_i64_set` of `lib/native/data/poly_data_native.hthr`. STACK: 616 bytes.
+/// `owned fn poly_segtree_i64_set` of `lib/native/data/poly_data_native.hthr`. STACK: 8 bytes.
 pub fn poly_segtree_i64_set(tree: &mut [i64], idx: u64, val: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1656,7 +1656,7 @@ pub fn poly_segtree_i64_set(tree: &mut [i64], idx: u64, val: i64) -> u64 {
     unsafe { raw::poly_segtree_i64_set(tree.as_mut_ptr() as *mut u64, tree.len() as u64, idx, val as u64) }
 }
 
-/// `owned fn poly_segtree_i64_query` of `lib/native/data/poly_data_native.hthr`. STACK: 616 bytes.
+/// `owned fn poly_segtree_i64_query` of `lib/native/data/poly_data_native.hthr`. STACK: 0 bytes.
 pub fn poly_segtree_i64_query(tree: &[i64], l: u64, r: u64) -> i64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1677,7 +1677,7 @@ pub fn poly_segtree_i64_query(tree: &[i64], l: u64, r: u64) -> i64 {
     (unsafe { raw::poly_segtree_i64_query(tree.as_ptr() as *const u64, tree.len() as u64, l, r) }) as i64
 }
 
-/// `owned fn poly_eytz_lb_u64` of `lib/native/data/poly_data_native.hthr`. STACK: 368 bytes.
+/// `owned fn poly_eytz_lb_u64` of `lib/native/data/poly_data_native.hthr`. STACK: 0 bytes.
 pub fn poly_eytz_lb_u64(a: &[u64], x: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1698,7 +1698,7 @@ pub fn poly_eytz_lb_u64(a: &[u64], x: u64) -> u64 {
     unsafe { raw::poly_eytz_lb_u64(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn poly_eytz_lb_u32` of `lib/native/data/poly_data_native.hthr`. STACK: 368 bytes.
+/// `owned fn poly_eytz_lb_u32` of `lib/native/data/poly_data_native.hthr`. STACK: 0 bytes.
 pub fn poly_eytz_lb_u32(a: &[u32], x: u32) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1719,7 +1719,7 @@ pub fn poly_eytz_lb_u32(a: &[u32], x: u32) -> u64 {
     unsafe { raw::poly_eytz_lb_u32(a.as_ptr(), a.len() as u64, x) }
 }
 
-/// `owned fn poly_eytz_lb_i64` of `lib/native/data/poly_data_native.hthr`. STACK: 368 bytes.
+/// `owned fn poly_eytz_lb_i64` of `lib/native/data/poly_data_native.hthr`. STACK: 0 bytes.
 pub fn poly_eytz_lb_i64(a: &[i64], x: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1749,7 +1749,7 @@ pub struct poly_slot_read_u8_u64_s {
     pub f1: u64,
 }
 
-/// `owned fn poly_slot_read_u8_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 48 bytes.
+/// `owned fn poly_slot_read_u8_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_slot_read_u8_u64(s: &poly_slot_read_u8_u64_s) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1778,7 +1778,7 @@ pub struct poly_slot_add_i64_s {
     pub f1: i64,
 }
 
-/// `owned fn poly_slot_add_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 48 bytes.
+/// `owned fn poly_slot_add_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_slot_add_i64(s: &mut poly_slot_add_i64_s, delta: i64) -> i64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1812,7 +1812,7 @@ pub struct poly_ring_push_u64_cur {
     pub f2: u64,
 }
 
-/// `owned fn poly_ring_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 608 bytes.
+/// `owned fn poly_ring_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_ring_push_u64(cur: &mut poly_ring_push_u64_cur, buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1850,7 +1850,7 @@ pub struct poly_ring_push_i64_cur {
     pub f2: u64,
 }
 
-/// `owned fn poly_ring_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 608 bytes.
+/// `owned fn poly_ring_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_ring_push_i64(cur: &mut poly_ring_push_i64_cur, buf: &mut [i64], val: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1878,7 +1878,7 @@ pub fn poly_ring_push_i64(cur: &mut poly_ring_push_i64_cur, buf: &mut [i64], val
     unsafe { raw::poly_ring_push_i64((cur as *mut poly_ring_push_i64_cur).cast::<u8>(), buf.as_mut_ptr() as *mut u64, buf.len() as u64, val as u64) }
 }
 
-/// `owned fn poly_opt_first_nz64` of `lib/native/data/poly_containers_native.hthr`. STACK: 312 bytes.
+/// `owned fn poly_opt_first_nz64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_opt_first_nz64(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1899,7 +1899,7 @@ pub fn poly_opt_first_nz64(xs: &[u64], fallback: Option<core::num::NonZeroU64>) 
     { let raw_v = unsafe { raw::poly_opt_first_nz64(xs.as_ptr(), xs.len() as u64, match fallback { None => 0, Some(v) => v.get() }) }; if raw_v == 0u64 { None } else { Some(raw_v) } }
 }
 
-/// `owned fn ring_buf_get_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 296 bytes.
+/// `owned fn ring_buf_get_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn ring_buf_get_u64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[u64], idx: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1936,7 +1936,7 @@ pub fn ring_buf_get_u64_view(rb: &ring_buf_get_u64_rb<'_>, idx: u64, fallback: u
     ring_buf_get_u64(rb.head, rb.len, rb.cap, rb.buf, idx, fallback)
 }
 
-/// `owned fn ring_buf_get_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 296 bytes.
+/// `owned fn ring_buf_get_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 0 bytes.
 pub fn ring_buf_get_i64(rb_head: u64, rb_len: u64, rb_cap: u64, rb_buf: &[i64], idx: u64, fallback: i64) -> i64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -1973,7 +1973,7 @@ pub fn ring_buf_get_i64_view(rb: &ring_buf_get_i64_rb<'_>, idx: u64, fallback: i
     ring_buf_get_i64(rb.head, rb.len, rb.cap, rb.buf, idx, fallback)
 }
 
-/// `owned fn ring_buf_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 752 bytes.
+/// `owned fn ring_buf_push_u64` of `lib/native/data/poly_containers_native.hthr`. STACK: 16 bytes.
 pub fn ring_buf_push_u64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [u64], val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2018,7 +2018,7 @@ pub fn ring_buf_push_u64_view(rb: &mut ring_buf_push_u64_rb<'_>, val: u64) -> u6
     ring_buf_push_u64(&mut rb.head, &mut rb.len, &mut rb.cap, rb.buf, val)
 }
 
-/// `owned fn ring_buf_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 752 bytes.
+/// `owned fn ring_buf_push_i64` of `lib/native/data/poly_containers_native.hthr`. STACK: 16 bytes.
 pub fn ring_buf_push_i64(rb_head: &mut u64, rb_len: &mut u64, rb_cap: &mut u64, rb_buf: &mut [i64], val: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2063,7 +2063,7 @@ pub fn ring_buf_push_i64_view(rb: &mut ring_buf_push_i64_rb<'_>, val: i64) -> u6
     ring_buf_push_i64(&mut rb.head, &mut rb.len, &mut rb.cap, rb.buf, val)
 }
 
-/// `owned fn poly_rh_get_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 816 bytes.
+/// `owned fn poly_rh_get_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 40 bytes.
 pub fn poly_rh_get_u64_i64(t_dists: &[u64], t_keys: &[u64], t_vals: &[i64], key: u64, fallback: i64) -> i64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2099,7 +2099,7 @@ pub fn poly_rh_get_u64_i64_view(t: &poly_rh_get_u64_i64_t<'_>, key: u64, fallbac
     poly_rh_get_u64_i64(t.dists, t.keys, t.vals, key, fallback)
 }
 
-/// `owned fn poly_rh_insert_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+/// `owned fn poly_rh_insert_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 264 bytes.
 pub fn poly_rh_insert_u64_i64(t_dists: &mut [u64], t_keys: &mut [u64], t_vals: &mut [i64], key: u64, val: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2139,7 +2139,7 @@ pub fn poly_rh_insert_u64_i64_view(t: &mut poly_rh_insert_u64_i64_t<'_>, key: u6
     poly_rh_insert_u64_i64(t.dists, t.keys, t.vals, key, val)
 }
 
-/// `owned fn poly_rh_remove_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1744 bytes.
+/// `owned fn poly_rh_remove_u64_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 104 bytes.
 pub fn poly_rh_remove_u64_i64(t_dists: &mut [u64], t_keys: &mut [u64], t_vals: &mut [i64], key: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2179,7 +2179,7 @@ pub fn poly_rh_remove_u64_i64_view(t: &mut poly_rh_remove_u64_i64_t<'_>, key: u6
     poly_rh_remove_u64_i64(t.dists, t.keys, t.vals, key)
 }
 
-/// `owned fn poly_rh_get_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 816 bytes.
+/// `owned fn poly_rh_get_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 40 bytes.
 pub fn poly_rh_get_i64_u64(t_dists: &[u64], t_keys: &[i64], t_vals: &[u64], key: i64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2215,7 +2215,7 @@ pub fn poly_rh_get_i64_u64_view(t: &poly_rh_get_i64_u64_t<'_>, key: i64, fallbac
     poly_rh_get_i64_u64(t.dists, t.keys, t.vals, key, fallback)
 }
 
-/// `owned fn poly_rh_insert_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+/// `owned fn poly_rh_insert_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 264 bytes.
 pub fn poly_rh_insert_i64_u64(t_dists: &mut [u64], t_keys: &mut [i64], t_vals: &mut [u64], key: i64, val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2255,7 +2255,7 @@ pub fn poly_rh_insert_i64_u64_view(t: &mut poly_rh_insert_i64_u64_t<'_>, key: i6
     poly_rh_insert_i64_u64(t.dists, t.keys, t.vals, key, val)
 }
 
-/// `owned fn poly_rh_remove_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1744 bytes.
+/// `owned fn poly_rh_remove_i64_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 104 bytes.
 pub fn poly_rh_remove_i64_u64(t_dists: &mut [u64], t_keys: &mut [i64], t_vals: &mut [u64], key: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2295,7 +2295,7 @@ pub fn poly_rh_remove_i64_u64_view(t: &mut poly_rh_remove_i64_u64_t<'_>, key: i6
     poly_rh_remove_i64_u64(t.dists, t.keys, t.vals, key)
 }
 
-/// `owned fn poly_slotmap_get_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 384 bytes.
+/// `owned fn poly_slotmap_get_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_slotmap_get_u64(sm_cursor: u64, sm_len: u64, sm_ctrl: &[u64], sm_vals: &[u64], handle: u64, fallback: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2332,7 +2332,7 @@ pub fn poly_slotmap_get_u64_view(sm: &poly_slotmap_get_u64_sm<'_>, handle: u64, 
     poly_slotmap_get_u64(sm.cursor, sm.len, sm.ctrl, sm.vals, handle, fallback)
 }
 
-/// `owned fn poly_slotmap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1056 bytes.
+/// `owned fn poly_slotmap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 40 bytes.
 pub fn poly_slotmap_insert_u64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], val: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2376,7 +2376,7 @@ pub fn poly_slotmap_insert_u64_view(sm: &mut poly_slotmap_insert_u64_sm<'_>, val
     poly_slotmap_insert_u64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, val)
 }
 
-/// `owned fn poly_slotmap_remove_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 840 bytes.
+/// `owned fn poly_slotmap_remove_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 32 bytes.
 pub fn poly_slotmap_remove_u64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], handle: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2420,7 +2420,7 @@ pub fn poly_slotmap_remove_u64_view(sm: &mut poly_slotmap_remove_u64_sm<'_>, han
     poly_slotmap_remove_u64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, handle)
 }
 
-/// `owned fn poly_slotmap_get_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 384 bytes.
+/// `owned fn poly_slotmap_get_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 0 bytes.
 pub fn poly_slotmap_get_i64(sm_cursor: u64, sm_len: u64, sm_ctrl: &[u64], sm_vals: &[i64], handle: u64, fallback: i64) -> i64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2457,7 +2457,7 @@ pub fn poly_slotmap_get_i64_view(sm: &poly_slotmap_get_i64_sm<'_>, handle: u64, 
     poly_slotmap_get_i64(sm.cursor, sm.len, sm.ctrl, sm.vals, handle, fallback)
 }
 
-/// `owned fn poly_slotmap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1056 bytes.
+/// `owned fn poly_slotmap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 40 bytes.
 pub fn poly_slotmap_insert_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [i64], val: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2501,7 +2501,7 @@ pub fn poly_slotmap_insert_i64_view(sm: &mut poly_slotmap_insert_i64_sm<'_>, val
     poly_slotmap_insert_i64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, val)
 }
 
-/// `owned fn poly_slotmap_remove_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 840 bytes.
+/// `owned fn poly_slotmap_remove_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 32 bytes.
 pub fn poly_slotmap_remove_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [i64], handle: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2545,7 +2545,7 @@ pub fn poly_slotmap_remove_i64_view(sm: &mut poly_slotmap_remove_i64_sm<'_>, han
     poly_slotmap_remove_i64(&mut sm.cursor, &mut sm.len, sm.ctrl, sm.vals, handle)
 }
 
-/// `owned fn poly_iheap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+/// `owned fn poly_iheap_insert_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 104 bytes.
 pub fn poly_iheap_insert_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, key: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2585,7 +2585,7 @@ pub fn poly_iheap_insert_u64_view(h: &mut poly_iheap_insert_u64_h<'_>, id: u64, 
     poly_iheap_insert_u64(h.heap, h.pos, h.keys, id, key)
 }
 
-/// `owned fn poly_iheap_decrease_key_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1920 bytes.
+/// `owned fn poly_iheap_decrease_key_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 96 bytes.
 pub fn poly_iheap_decrease_key_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64], id: u64, new_key: u64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2625,7 +2625,7 @@ pub fn poly_iheap_decrease_key_u64_view(h: &mut poly_iheap_decrease_key_u64_h<'_
     poly_iheap_decrease_key_u64(h.heap, h.pos, h.keys, id, new_key)
 }
 
-/// `owned fn poly_iheap_pop_min_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+/// `owned fn poly_iheap_pop_min_u64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 128 bytes.
 pub fn poly_iheap_pop_min_u64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [u64]) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2665,7 +2665,7 @@ pub fn poly_iheap_pop_min_u64_view(h: &mut poly_iheap_pop_min_u64_h<'_>) -> u64 
     poly_iheap_pop_min_u64(h.heap, h.pos, h.keys)
 }
 
-/// `owned fn poly_iheap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+/// `owned fn poly_iheap_insert_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 104 bytes.
 pub fn poly_iheap_insert_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, key: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2705,7 +2705,7 @@ pub fn poly_iheap_insert_i64_view(h: &mut poly_iheap_insert_i64_h<'_>, id: u64, 
     poly_iheap_insert_i64(h.heap, h.pos, h.keys, id, key)
 }
 
-/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 1920 bytes.
+/// `owned fn poly_iheap_decrease_key_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 96 bytes.
 pub fn poly_iheap_decrease_key_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64], id: u64, new_key: i64) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):
@@ -2745,7 +2745,7 @@ pub fn poly_iheap_decrease_key_i64_view(h: &mut poly_iheap_decrease_key_i64_h<'_
     poly_iheap_decrease_key_i64(h.heap, h.pos, h.keys, id, new_key)
 }
 
-/// `owned fn poly_iheap_pop_min_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 2096 bytes.
+/// `owned fn poly_iheap_pop_min_i64` of `lib/native/data/poly_soa_containers_native.hthr`. STACK: 128 bytes.
 pub fn poly_iheap_pop_min_i64(h_heap: &mut [u64], h_pos: &mut [u64], h_keys: &mut [i64]) -> u64 {
     // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
     // covers the program it calls):

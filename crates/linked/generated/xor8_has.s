@@ -3,7 +3,7 @@
 # signature: xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64
 # C: uint64_t xor8_has(const uint8_t *fps, uint64_t fps_len, uint64_t block_len, uint64_t seed, uint64_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 632 bytes below the return address (the shim's 0 and the entry's room 632); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`xor_filter_native_xor8_has_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`xor_filter_native_xor8_has_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

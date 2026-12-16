@@ -3,7 +3,7 @@
 # signature: swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64
 # C: uint64_t swiss_flat_remove(uint64_t *ctrl, uint64_t ctrl_len, const uint64_t *kv, uint64_t kv_len, uint64_t key);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 1424 bytes below the return address (the shim's 0 and the entry's room 1424); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 104 bytes below the return address (the shim's 0 and the entry's room 104); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`swiss_native_swiss_flat_remove_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`swiss_native_swiss_flat_remove_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

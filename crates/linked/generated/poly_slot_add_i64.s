@@ -3,7 +3,7 @@
 # signature: poly_slot_add_i64(s: &mut {u64, u64}, delta: u64) -> u64
 # C: uint64_t poly_slot_add_i64(void *s, uint64_t delta);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 48 bytes below the return address (the shim's 0 and the entry's room 48); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_containers_native_poly_slot_add_i64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`poly_containers_native_poly_slot_add_i64_source_sysv_entry`) at the declared input and output encoders
 # abi: (&mut {u64, i64}, i64) -> i64

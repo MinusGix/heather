@@ -3,7 +3,7 @@
 # signature: lex_escape_step(state: u64, b: u64) -> u64
 # C: uint64_t lex_escape_step(uint64_t state, uint64_t b);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 1000 bytes below the return address (the shim's 0 and the entry's room 1000); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 64 bytes below the return address (the shim's 0 and the entry's room 64); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`lexer_escape_lex_escape_step_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`lexer_escape_lex_escape_step_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

@@ -3,7 +3,7 @@
 # signature: poly_eytz_lb_u32(a: &[u32], x: u32) -> u64
 # C: uint64_t poly_eytz_lb_u32(const uint32_t *a, uint64_t a_len, uint32_t x);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 368 bytes below the return address (the shim's 0 and the entry's room 368); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_data_native_poly_eytz_lb_u32_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`poly_data_native_poly_eytz_lb_u32_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

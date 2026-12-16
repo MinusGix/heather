@@ -3,7 +3,7 @@
 # signature: poly_slotmap_insert_i64(sm_cursor: &mut u64, sm_len: &mut u64, sm_ctrl: &mut [u64], sm_vals: &mut [u64], val: u64) -> u64
 # C: struct poly_slotmap_insert_i64_answer { uint64_t w0, w1, w2; } poly_slotmap_insert_i64(uint64_t sm_cursor, uint64_t sm_len, uint64_t *sm_ctrl, uint64_t sm_ctrl_len, uint64_t *sm_vals, uint64_t sm_vals_len, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 1056 bytes below the return address (the shim's 32 and the entry's room 1024); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 40 bytes below the return address (the shim's 32 and the entry's room 8); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`poly_soa_containers_native_poly_slotmap_insert_i64_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`poly_soa_containers_native_poly_slotmap_insert_i64_source_sysv_entry`) at the declared input and output encoders
 # abi: (&mut u64, &mut u64, &mut [u64], &mut [i64], i64) -> u64

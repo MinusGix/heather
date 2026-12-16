@@ -3,7 +3,7 @@
 # signature: abi_packed_read(hdr: &{u8, u64}) -> u64
 # C: uint64_t abi_packed_read(const void *hdr);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 48 bytes below the return address (the shim's 0 and the entry's room 48); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`linked_abi_demo_abi_packed_read_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`linked_abi_demo_abi_packed_read_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

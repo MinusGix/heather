@@ -3,7 +3,7 @@
 # signature: swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u64, val: u64) -> u64
 # C: uint64_t swiss_flat_insert(uint64_t *ctrl, uint64_t ctrl_len, uint64_t *kv, uint64_t kv_len, uint64_t empties, uint64_t key, uint64_t val);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 2072 bytes below the return address (the shim's 0 and the entry's room 2072); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 192 bytes below the return address (the shim's 0 and the entry's room 192); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`swiss_native_swiss_flat_insert_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`swiss_native_swiss_flat_insert_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

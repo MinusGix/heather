@@ -3,7 +3,7 @@
 # signature: uf_find(parent: &mut [u64], n: u64, start: u64) -> u64
 # C: uint64_t uf_find(uint64_t *parent, uint64_t parent_len, uint64_t n, uint64_t start);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 352 bytes below the return address (the shim's 0 and the entry's room 352); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 0 bytes below the return address (the shim's 0 and the entry's room 0); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`owned_union_find_tests_uf_find_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`owned_union_find_tests_uf_find_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

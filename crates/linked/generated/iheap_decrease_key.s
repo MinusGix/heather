@@ -3,7 +3,7 @@
 # signature: iheap_decrease_key(buf: &mut [u64], cap: u64, size: u64, key: u64, new_prio: u64) -> u64
 # C: uint64_t iheap_decrease_key(uint64_t *buf, uint64_t buf_len, uint64_t cap, uint64_t size, uint64_t key, uint64_t new_prio);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 1288 bytes below the return address (the shim's 0 and the entry's room 1288); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 72 bytes below the return address (the shim's 0 and the entry's room 72); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`indexed_heap_native_iheap_decrease_key_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`indexed_heap_native_iheap_decrease_key_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix

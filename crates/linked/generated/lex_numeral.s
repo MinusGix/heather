@@ -3,7 +3,7 @@
 # signature: lex_numeral(out: &mut [u64], text: &[u8]) -> u64
 # C: uint64_t lex_numeral(uint64_t *out, uint64_t out_len, const uint8_t *text, uint64_t text_len);
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
-# stack: 2040 bytes below the return address (the shim's 0 and the entry's room 2040); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# stack: 208 bytes below the return address (the shim's 0 and the entry's room 208); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`lexer_numeral_lex_numeral_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
 # source: public System V entry (`lexer_numeral_lex_numeral_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix
