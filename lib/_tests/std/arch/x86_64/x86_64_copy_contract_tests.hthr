@@ -1,0 +1,117 @@
+// Snapshot semantics for overlapping ranges, references and undefined bytes.
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import x86_64_memory_contract;
+import x86_64_copy_contract;
+import x86_64_copy_word;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn first(b: Nat) → Bool { b.same(0) }
+fn spans(n: Nat) → Spans { Spans(λ _ => 0, λ b => if first(b) { n } else { 0 }, first, None) }
+fn data() → ByteReadAccess<List<u8>> { ByteReadAccess(λ xs a => xs.nth(a.toNat())) }
+
+// A record consisting of two references and eight bytes of payload,
+// one undefined. Shift it one word to the right. The second reference
+// must still refer to its original target after the first overwrites it.
+fn record_heap() → Heap {
+    Heap([List::replicate(0, 32)], [Pointer(0, 0, Loc(0, 4)), Pointer(0, 8, Loc(0, 20))], undefine([], 0, 17))
+}
+fn shifted() → Heap { record_heap().placed(Loc(0, 8), record_heap().piece(Loc(0, 0), 24)) }
+
+theorem shifted_ok(): record_heap().copy(first, Loc(0, 8), Loc(0, 0), 24) = Some(shifted()) { refl }
+theorem shifted_first(): shifted().load_ref(Loc(0, 8)) = Some(Loc(0, 4)) { refl }
+theorem shifted_second(): shifted().load_ref(Loc(0, 16)) = Some(Loc(0, 20)) { refl }
+theorem old_first(): shifted().load_ref(Loc(0, 0)) = Some(Loc(0, 4)) { refl }
+theorem shifted_undefined(): shifted().undefined(0, 25) = True { refl }
+theorem cleared_old_flag(): shifted().undefined(0, 17) = False { refl }
+
+theorem record_copy<M>(reads: ByteReadAccess<M>, before, after: M,
+    inj: Injected<M>(reads, spans(32), record_heap(), before),
+    copy: SpanCopy<M>(reads, spans(32), before, after, Loc(0, 8), Loc(0, 0), 24)):
+    Injected<M>(reads, spans(32), shifted(), after) {
+    copy.injected(record_heap(), inj, shifted(), first, shifted_ok())
+}
+
+theorem clipped_source(): record_heap().copy(first, Loc(0, 24), Loc(0, 1), 8) = None { refl }
+theorem clipped_destination(): record_heap().copy(first, Loc(0, 1), Loc(0, 24), 8) = None { refl }
+theorem short_destination(): record_heap().copy(first, Loc(0, 25), Loc(0, 8), 8) = None { refl }
+theorem empty_at_end(): record_heap().copy(first, Loc(0, 32), Loc(0, 32), 0) = Some(record_heap()) { refl }
+
+// A destructive forward loop would reread the byte just overwritten.
+theorem clobbered(): ¬SpanCopy<List<u8>>(data(), spans(4), [1, 2, 3, 4], [1, 1, 1, 1], Loc(0, 1), Loc(0, 0), 3) {
+    λ copy => {
+        let wrong: ((1: u8) = 2) = Option::some_inj(1, 2, copy.moved(1, trivial));
+        let nat: ((1: Nat) = 2) = cong_fn(λ x => x.toNat(), wrong);
+        omega(nat)
+    }
+}
+
+// A logically undefined range can be injected even into memory that
+// refuses the very first byte. A load is not justified by that fact.
+fn undefined_word() → Heap { Heap([List::replicate(0, 8)], [], [List::replicate(True, 8)]) }
+theorem absent(): Injected<List<u8>>(data(), spans(8), undefined_word(), []) {
+    Injected(
+        sizes := λ b => match b { Zero => trivial, Succ(_) => trivial },
+        bytes := λ b i => match b {
+            Zero => λ short _ defined => {
+                let flag: (undefined_word().undefined(0, i) = True) =
+                    j(sym(List::nth_replicate(True, 8, i, short)), λ o _ => (match o { None => False, Some(b) => b }) = True, refl);
+                absurd(trans(sym(flag), defined))
+            },
+            Succ(_) => λ short _ _ => { let bad: (i < 0) = short; false_elim(omega(bad)) },
+        },
+        refs := trivial,
+        arena := trivial,
+    )
+}
+theorem no_snapshot(value: u64): ¬Snapshot(data(), spans(8), [], Loc(0, 0), word_bytes(value)) {
+    λ reads => absurd(reads(0, trivial))
+}
+theorem no_physical_read(): read_word(data(), [], 0) = None { refl }
+
+// The concrete implementation loads before writing. The destination
+// may begin one byte into the source.
+theorem load_before_store(): assemble(no_fills(), copy_word(Start), []) = [0x48, 0x8b, 0x06, 0x48, 0x89, 0x07] { refl }
+fn plain_heap() → Heap { Heap([[1, 2, 3, 4, 5, 6, 7, 8, 9]], [], []) }
+fn shifted_bytes() → Heap { Heap([[1, 1, 2, 3, 4, 5, 6, 7, 8]], [], []) }
+theorem shift_by_one(): plain_heap().copy(first, Loc(0, 1), Loc(0, 0), 8) = Some(shifted_bytes()) { refl }
+
+theorem machine_copy<M>(fetch: FetchAccess<M>, reads: ByteReadAccess<M>, origin: u64,
+    stack: Stack<M>(fetch, reads), top: Nat, loan: Loan<M>(fetch, reads, stack, top, spans(9)), s: MachineState<M>,
+    to: s.gprs.rdi = 1, from: s.gprs.rsi = 0, inj: Injected<M>(reads, spans(9), plain_heap(), s.memory)):
+    Site<M>(fetch, reads, copy_word(Start), [], origin).Moves(stack.writes, 0, 6, λ a => a = s,
+        λ b => (b = copy_after(stack.writes, 0x0807060504030201, s)) ∧ Injected<M>(reads, spans(9), shifted_bytes(), b.memory)) {
+    let site = Site<M>(fetch, reads, copy_word(Start), [], origin);
+    site.moves_copy_word(stack, top, spans(9), loan, copy_word(Start).no_holes_fit(trivial), 0, Start, refl,
+        Loc(0, 1), Loc(0, 0), plain_heap(), shifted_bytes(),
+        s, 0x0807060504030201, to, from, inj, shift_by_one(), inj.snapshot(Loc(0, 0), word_bytes(0x0807060504030201), refl))
+}
+
+// Copy the second pointer to another eight-byte slot. Unlike a plain
+// read, this must transfer address 20 even though the heap holds zeros.
+fn copied_ref() → Heap { record_heap().placed(Loc(0, 24), Piece::reference(Loc(0, 20))) }
+theorem pointer_snapshot<M>(reads: ByteReadAccess<M>, mem: M, inj: Injected<M>(reads, spans(32), record_heap(), mem)):
+    Snapshot(reads, spans(32), mem, Loc(0, 8), word_bytes(20)) {
+    snapshot_word(reads, spans(32), mem, Loc(0, 8), 20, inj.ref_read(Loc(0, 8), Loc(0, 20), refl).right)
+}
+
+theorem machine_reference<M>(fetch: FetchAccess<M>, reads: ByteReadAccess<M>, origin: u64,
+    stack: Stack<M>(fetch, reads), top: Nat, loan: Loan<M>(fetch, reads, stack, top, spans(32)), s: MachineState<M>,
+    to: s.gprs.rdi = 24, from: s.gprs.rsi = 8, inj: Injected<M>(reads, spans(32), record_heap(), s.memory)):
+    Site<M>(fetch, reads, copy_word(Start), [], origin).Moves(stack.writes, 0, 6, λ a => a = s,
+        λ b => (b = copy_after(stack.writes, 20, s)) ∧ Injected<M>(reads, spans(32), copied_ref(), b.memory)) {
+    let site = Site<M>(fetch, reads, copy_word(Start), [], origin);
+    site.moves_copy_word(stack, top, spans(32), loan, copy_word(Start).no_holes_fit(trivial), 0, Start, refl,
+        Loc(0, 24), Loc(0, 8), record_heap(), copied_ref(), s, 20, to, from, inj, refl, pointer_snapshot(reads, s.memory, inj))
+}

@@ -5,7 +5,7 @@ labels: [native,x86,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-16
 ---
 
 The contract's injection lemmas are per machine store today: `Loan::store_injected` for plain bytes and `Loan::store_ref_injected` for one reference (`lib/std/arch/x86_64/x86_64_memory_contract.hthr`), while every heap operation is now a read or a write of a `Piece` (`Heap::piece`, `Heap::placed`; [[bytes-level-on-the-contract]]). The bytes level's typed `Copy` puts a piece holding any number of references, so its lowering needs the general lemma.
@@ -28,3 +28,4 @@ One injection lemma per primitive (take, put), the per-store lemmas their instan
 ## Log
 
 - 2026-11-25: [[bytes-level-lowering]] round 1 needs this lemma for the typed copy (`Instr::Copy`), and stopped at the leaves that do not: `Instr::emit` refuses a copy, and the copy's lowering is [[bytes-level-copy-and-halfwords]], waiting on this. The other nodes cite the per-store lemmas (`Loan::store_injected`, `store_ref_injected`) and the reads as they are.
+- 2026-12-16: The copy-specific theorem `SpanCopy::injected` transports the old source bytes and each whole reference using the original injection. It also preserves undefined flags and the arena. It requires no global pairwise-disjoint shadow invariant. `x86_64_copy_contract_tests` instantiates it for a shifted two-reference record and `Site::moves_copy_word` transfers a whole reference through the actual x86 instructions. This addresses the snapshot case of [[bytes-level-copy-and-halfwords]]. The general piece insertion and extraction API remains open.

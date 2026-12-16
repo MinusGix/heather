@@ -1,0 +1,304 @@
+// A typed copy takes a snapshot. Read the destination in the new
+// memory and compare it to the source in the OLD memory, even for
+// overlapping windows. A separate machine proof must justify the loads.
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_memory_contract;
+import bitvec;
+import bool;
+import list;
+import list_window;
+import logic;
+import nat;
+import option;
+
+record SpanCopy<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: Nat) {
+    moved: (t: Nat) → t < n →
+        data.read(after, spans.byte(dst.block, dst.offset + t)) = data.read(before, spans.byte(src.block, src.offset + t)),
+    kept: (c, i: Nat) → i < spans.size(c) →
+        ((dst.block ≠ c) ∨ ((i < dst.offset) ∨ (dst.offset + n <= i))) →
+        data.read(after, spans.byte(c, i)) = data.read(before, spans.byte(c, i))
+}
+
+theorem same_word_bytes(got, old: Nat → Option<u8>, same: (t: Nat) → t < 8 → got(t) = old(t)):
+    word_of_reads(got(0), got(1), got(2), got(3), got(4), got(5), got(6), got(7)) =
+    word_of_reads(old(0), old(1), old(2), old(3), old(4), old(5), old(6), old(7)) {
+    rewrite(same(0, trivial), same(1, trivial), same(2, trivial), same(3, trivial),
+        same(4, trivial), same(5, trivial), same(6, trivial), same(7, trivial), refl)
+}
+
+theorem relocated_word<M>(data: ByteReadAccess<M>, after, before: M, a, b: u64,
+    same: (t: Nat) → t < 8 → data.read(after, next_rip(a, t)) = data.read(before, next_rip(b, t))):
+    read_word(data, after, a) = read_word(data, before, b) {
+    let got = λ (t: Nat) => data.read(after, next_rip(a, t));
+    let old = λ (t: Nat) => data.read(before, next_rip(b, t));
+    same_word_bytes(got, old, same)
+}
+
+theorem within_bounds(e: Pointer, src: Loc, n: Nat, inside: e.within(src.block, src.offset, n) = True):
+    (e.block = src.block) ∧ ((src.offset <= e.at) ∧ (e.at + 8 <= src.offset + n)) {
+    let parts = Bool::and_true_parts(e.block.same(src.block), src.offset.leb(e.at) && (e.at + 8).leb(src.offset + n), inside);
+    let range = Bool::and_true_parts(src.offset.leb(e.at), (e.at + 8).leb(src.offset + n), parts.right);
+    ⟨e.block.same_sound(src.block, parts.left), ⟨Nat::le_of_leb_eq(src.offset, e.at, range.left),
+        Nat::le_of_leb_eq(e.at + 8, src.offset + n, range.right)⟩⟩
+}
+
+fn moved_pointers(sh: List<Pointer>, dst, src: Loc, n: Nat) → List<Pointer> {
+    pointers_of(slots_within(sh, src.block, src.offset, n), dst.block, dst.offset)
+}
+
+// A reference in the snapshot remains a reference to the same target.
+// Its offset moves with the copied window.
+theorem SpanCopy::reference<M>({data: ByteReadAccess<M>}, {spans: Spans}, {before, after: M}, {dst, src: Loc}, {n: Nat},
+    self copy: SpanCopy<M>(data, spans, before, after, dst, src, n), fits: dst.offset + n <= spans.size(dst.block), e: Pointer,
+    held: e.Held(data, spans, before), inside: e.within(src.block, src.offset, n) = True):
+    Pointer(dst.block, dst.offset + (e.at - src.offset), e.target).Held(data, spans, after) {
+    let info = within_bounds(e, src, n, inside);
+    let low = info.right.left;
+    let high = info.right.right;
+    let off = e.at - src.offset;
+    let same = λ (t: Nat) (short: t < 8) => {
+        let add: (dst.offset + off + t = dst.offset + (off + t)) = omega();
+        let sub: (e.at + t = src.offset + (off + t)) = omega(low);
+        let d: (next_rip(spans.byte(dst.block, dst.offset + off), t) = spans.byte(dst.block, dst.offset + (off + t))) =
+            trans(rip_compose(spans.at(dst.block), dst.offset + off, t), cong(add));
+        let s: (next_rip(spans.byte(e.block, e.at), t) = spans.byte(src.block, src.offset + (off + t))) =
+            trans(rip_compose(spans.at(e.block), e.at, t),
+                trans(cong_fn(λ b => spans.byte(b, e.at + t), info.left), cong(sub)));
+        trans(cong_fn(λ a => data.read(after, a), d),
+            trans(copy.moved(off + t, omega(low, high, short)), cong_fn(λ a => data.read(before, a), sym(s))))
+    };
+    ⟨omega(fits, low, high), trans(relocated_word(data, after, before, spans.byte(dst.block, dst.offset + off),
+        spans.byte(e.block, e.at), same), held.right)⟩
+}
+
+theorem SpanCopy::references<M>({data: ByteReadAccess<M>}, {spans: Spans}, {before, after: M}, {dst, src: Loc}, {n: Nat},
+    self copy: SpanCopy<M>(data, spans, before, after, dst, src, n), fits: dst.offset + n <= spans.size(dst.block), sh: List<Pointer>):
+    Every(sh, λ e => e.Held(data, spans, before)) → Every(moved_pointers(sh, dst, src, n), λ e => e.Held(data, spans, after)) {
+    match sh {
+        Nil => λ _ => trivial,
+        Cons(e, rest) => λ held => {
+            let tail = copy.references(fits, rest, held.right);
+            match inside: e.within(src.block, src.offset, n) {
+                False => tail,
+                True => ⟨copy.reference(fits, e, held.left, inside), tail⟩,
+            }
+        },
+    }
+}
+
+theorem uncovered_tail(head, tail: List<Pointer>, c, i: Nat):
+    covered(head ++ tail, c, i) = False → covered(tail, c, i) = False {
+    match head {
+        Nil => λ none => none,
+        Cons(e, rest) => λ none => uncovered_tail(rest, tail, c, i,
+            Bool::or_false_parts(e.covers(c, i), covered(rest ++ tail, c, i), none).right),
+    }
+}
+
+theorem uncovered_source(dst, src: Loc, n, t: Nat, short: t < n, tail, sh: List<Pointer>):
+    cut(sh, src.block, src.offset, n) = False →
+    covered(moved_pointers(sh, dst, src, n) ++ tail, dst.block, dst.offset + t) = False →
+    covered(sh, src.block, src.offset + t) = False {
+    match sh {
+        Nil => λ _ _ => refl,
+        Cons(e, rest) => λ uncut => {
+            let parts = Bool::or_false_parts(e.cuts(src.block, src.offset, n), cut(rest, src.block, src.offset, n), uncut);
+            let ih = uncovered_source(dst, src, n, t, short, tail, rest, parts.right);
+            let next = λ (no: e.covers(src.block, src.offset + t) = False) (none: covered(moved_pointers(rest, dst, src, n) ++ tail,
+                dst.block, dst.offset + t) = False) =>
+                Bool::or_false_of(e.covers(src.block, src.offset + t), covered(rest, src.block, src.offset + t), no, ih(none));
+            match inside: e.within(src.block, src.offset, n) {
+                False => λ none => {
+                    let no: (e.covers(src.block, src.offset + t) = False) = match h: e.covers(src.block, src.offset + t) {
+                        False => refl,
+                        True => absurd(trans(sym(inside), e.within_of(src.block, src.offset, n, parts.left,
+                            e.covers_overlaps(src.block, src.offset, n, t, short, h)))),
+                    };
+                    next(no, none)
+                },
+                True => λ none => {
+                    let p = Pointer(dst.block, dst.offset + (e.at - src.offset), e.target);
+                    let both = Bool::or_false_parts(p.covers(dst.block, dst.offset + t),
+                        covered(moved_pointers(rest, dst, src, n) ++ tail, dst.block, dst.offset + t), none);
+                    let low = within_bounds(e, src, n, inside).right.left;
+                    let no: (e.covers(src.block, src.offset + t) = False) = match h: e.covers(src.block, src.offset + t) {
+                        False => refl,
+                        True => {
+                            let q = Bool::and_true_parts(e.block.same(src.block), e.at.leb(src.offset + t) && (src.offset + t + 1).leb(e.at + 8), h);
+                            let range = Bool::and_true_parts(e.at.leb(src.offset + t), (src.offset + t + 1).leb(e.at + 8), q.right);
+                            let l = Nat::le_of_leb_eq(e.at, src.offset + t, range.left);
+                            let r = Nat::le_of_leb_eq(src.offset + t + 1, e.at + 8, range.right);
+                            false_elim(match p.uncovers(dst.block, dst.offset + t, both.left) {
+                                Inl(ne) => ne(refl),
+                                Inr(order) => match order { Inl(a) => omega(a, l, low), Inr(b) => omega(b, r, low) },
+                            })
+                        },
+                    };
+                    next(no, both.right)
+                },
+            }
+        },
+    }
+}
+
+theorem SpanCopy::keeps_references<M>({data: ByteReadAccess<M>}, {spans: Spans}, {before, after: M}, {dst, src: Loc}, {n: Nat},
+    self copy: SpanCopy<M>(data, spans, before, after, dst, src, n), sh: List<Pointer>, held: Every(sh, λ e => e.Held(data, spans, before))):
+    Every(cleared(sh, dst.block, dst.offset, n), λ e => e.Held(data, spans, after)) {
+    let b = dst.block;
+    let k = dst.offset;
+    every_map(λ e => e.Held(data, spans, before) ∧ (e.overlaps(b, k, n) = False), λ e => e.Held(data, spans, after),
+        λ e both => {
+            let side = e.apart_of(b, k, n, both.right);
+            ⟨both.left.left, trans(read_word_agree(data, after, before, spans.byte(e.block, e.at), λ t short =>
+                rewrite(rip_compose(spans.at(e.block), e.at, t),
+                    copy.kept(e.block, e.at + t, omega(short, both.left.left), match side {
+                        Inl(differs) => Inl(differs),
+                        Inr(order) => Inr(match order { Inl(below) => Inl(omega(below, short)), Inr(above) => Inr(omega(above)) }),
+                    }))), both.left.right)⟩
+        }, cleared(sh, b, k, n),
+        every_both(λ e => e.Held(data, spans, before), λ e => e.overlaps(b, k, n) = False, cleared(sh, b, k, n),
+            every_cleared(λ e => e.Held(data, spans, before), b, k, n, sh, held), every_cleared_apart(b, k, n, sh)))
+}
+
+// No slots can be taken in an empty window, including at the end of
+// a block. Neither a byte read nor a strictly interior address is needed.
+theorem empty_slots(src: Loc, n: Nat, zero: n = 0, sh: List<Pointer>): slots_within(sh, src.block, src.offset, n) = Nil {
+    match sh {
+        Nil => refl,
+        Cons(e, rest) => match inside: e.within(src.block, src.offset, n) {
+            False => empty_slots(src, n, zero, rest),
+            True => {
+                let range = within_bounds(e, src, n, inside).right;
+                false_elim(omega(range, zero))
+            },
+        },
+    }
+}
+
+record CopyFits(h: Heap, dst, src: Loc, n: Nat) {
+    source: src.offset + n <= h.bytes(src.block).len(),
+    uncut: cut(h.shadow, src.block, src.offset, n) = False,
+    len: h.piece(src, n).bytes.len() = n,
+    target: dst.offset + h.piece(src, n).bytes.len() <= h.bytes(dst.block).len(),
+    clear: Every(h.shadow, λ e => e.cuts(dst.block, dst.offset, h.piece(src, n).bytes.len()) = False)
+}
+
+theorem Heap::copy_fits(self h: Heap, written: Nat → Bool, dst, src: Loc, n: Nat, out: Heap,
+    ok: h.copy(written, dst, src, n) = Some(out)):
+    CopyFits(h, dst, src, n) ∧ ((written(dst.block) = True) ∧ (h.placed(dst, h.piece(src, n)) = out)) {
+    let p = h.piece(src, n);
+    let ops = h.copy_some(written, dst, src, n, out, ok);
+    let take = h.take_some(src, n, p, ops.left).left;
+    let put = h.put_some(written, dst, p, out, ops.right);
+    let source = h.fits_parts(src, n, take).left;
+    let uncut = Bool::false_of_not_true(Bool::and_true_parts((src.offset + n).leb(h.bytes(src.block).len()),
+        !cut(h.shadow, src.block, src.offset, n), take).right);
+    let len: (p.bytes.len() = n) = trans(h.bytes(src.block).len_window(src.offset, src.offset + n, omega(), source), omega());
+    let target = h.fits_parts(dst, p.bytes.len(), put.right.left);
+    ⟨CopyFits(source, uncut, len, target.left, target.right), ⟨put.left, put.right.right⟩⟩
+}
+
+theorem SpanCopy::inside<M>({data: ByteReadAccess<M>}, {spans: Spans}, {before, after: M}, {dst, src: Loc}, {n: Nat},
+    self copy: SpanCopy<M>(data, spans, before, after, dst, src, n), h: Heap, inj: Injected<M>(data, spans, h, before),
+    fits: CopyFits(h, dst, src, n), t: Nat, short: t < n,
+    none: covered(h.placed(dst, h.piece(src, n)).shadow, dst.block, dst.offset + t) = False,
+    defined: h.placed(dst, h.piece(src, n)).undefined(dst.block, dst.offset + t) = False):
+    data.read(after, spans.byte(dst.block, dst.offset + t)) = h.placed(dst, h.piece(src, n)).bytes(dst.block).nth(dst.offset + t) {
+    let p = h.piece(src, n);
+    let tail = cleared(h.shadow, dst.block, dst.offset, p.bytes.len());
+    let plain = uncovered_source(dst, src, n, t, short, tail, h.shadow, fits.uncut, none);
+    let in_piece: (t < p.bytes.len()) = omega(short, fits.len);
+    let flag = trans(h.placed_undefined_inside(dst, p, t, in_piece), h.flags_at_at(src.block, n, src.offset, t, short));
+    let read = inj.bytes(src.block, src.offset + t, omega(fits.source, short), plain, trans(sym(flag), defined));
+    let plus: (t + src.offset = src.offset + t) = omega();
+    let same = trans(h.bytes(src.block).nth_window(src.offset, src.offset + n, t, omega(short)),
+        cong_fn(λ i => h.bytes(src.block).nth(i), plus));
+    trans(copy.moved(t, short), trans(read, sym(trans(h.placed_inside(dst, p, fits.target, t, in_piece), same))))
+}
+
+theorem SpanCopy::bytes<M>({data: ByteReadAccess<M>}, {spans: Spans}, {before, after: M}, {dst, src: Loc}, {n: Nat},
+    self copy: SpanCopy<M>(data, spans, before, after, dst, src, n), h: Heap, inj: Injected<M>(data, spans, h, before),
+    fits: CopyFits(h, dst, src, n), c, i: Nat, short_now: i < h.placed(dst, h.piece(src, n)).bytes(c).len()):
+    covered(h.placed(dst, h.piece(src, n)).shadow, c, i) = False →
+    h.placed(dst, h.piece(src, n)).undefined(c, i) = False →
+    data.read(after, spans.byte(c, i)) = h.placed(dst, h.piece(src, n)).bytes(c).nth(i) {
+    let p = h.piece(src, n);
+    let out = h.placed(dst, p);
+    let b = dst.block;
+    let k = dst.offset;
+    let l = p.bytes.len();
+    let short_heap: (i < h.bytes(c).len()) = rewrite(sym(h.placed_len(dst, p, fits.target, c)), short_now);
+    let short: (i < spans.size(c)) = Nat::le_trans(i + 1, h.bytes(c).len(), spans.size(c), short_heap, inj.sizes(c));
+    let claim = λ (a: Nat) (t: Nat) => covered(out.shadow, a, t) = False → out.undefined(a, t) = False →
+        data.read(after, spans.byte(a, t)) = out.bytes(a).nth(t);
+    let kept: (((b ≠ c) ∨ ((i < k) ∨ (k + l <= i))) → claim(c, i)) = λ outside none defined => {
+        let tail = uncovered_tail(moved_pointers(h.shadow, dst, src, n), cleared(h.shadow, b, k, l), c, i, none);
+        let old: (covered(h.shadow, c, i) = False) = match uncovered_after_clearing(b, k, l, c, i, h.shadow, fits.clear, tail) {
+            Inl(stored) => match outside {
+                Inl(differs) => false_elim(differs(sym(stored.left))),
+                Inr(side) => match side {
+                    Inl(below) => false_elim(omega(below, stored.right)),
+                    Inr(above) => false_elim(omega(above, stored.right)),
+                },
+            },
+            Inr(ok) => ok,
+        };
+        trans(copy.kept(c, i, short, rewrite(sym(fits.len), outside)),
+            trans(inj.bytes(c, i, short_heap, old, trans(sym(h.placed_undefined_outside(dst, p, c, i, outside)), defined)),
+                sym(h.placed_outside(dst, p, fits.target, c, i, outside))))
+    };
+    match b.eq_dec(c) {
+        Inr(differs) => kept(Inl(differs)),
+        Inl(same) => match i.lt_or_ge(k) {
+            Inl(below) => kept(Inr(Inl(below))),
+            Inr(from) => match i.lt_or_ge(k + l) {
+                Inr(past) => kept(Inr(Inr(past))),
+                Inl(within) => {
+                    let t = i - k;
+                    let at: (k + t = i) = omega(from);
+                    rewrite(sym(same), sym(at), copy.inside(h, inj, fits, t, omega(from, within, fits.len)))
+                },
+            },
+        },
+    }
+}
+
+// No assumption of disjoint ranges, a pointer-free snapshot, or a
+// canonical shadow. All bytes outside the destination must be framed,
+// including the not-yet-allocated part of any arena.
+theorem SpanCopy::injected<M>({data: ByteReadAccess<M>}, {spans: Spans}, {before, after: M}, {dst, src: Loc}, {n: Nat},
+    self copy: SpanCopy<M>(data, spans, before, after, dst, src, n), h: Heap, inj: Injected<M>(data, spans, h, before),
+    out: Heap, written: Nat → Bool, ok: h.copy(written, dst, src, n) = Some(out)): Injected<M>(data, spans, out, after) {
+    let parts = h.copy_fits(written, dst, src, n, out, ok);
+    let fits = parts.left;
+    let p = h.piece(src, n);
+    let b = dst.block;
+    let k = dst.offset;
+    let l = p.bytes.len();
+    let span_fits: (k + n <= spans.size(b)) = omega(fits.target, fits.len, inj.sizes(b));
+    let slots: SlotsInside(p) = match l.lt_or_ge(1) {
+        Inl(zero) => Inl(empty_slots(src, n, omega(zero, fits.len), h.shadow)),
+        Inr(any) => Inr(any),
+    };
+    let refs = λ (e: Pointer) => e.Held(data, spans, after);
+    let kept: Every(cleared(h.shadow, b, k, l), refs) = rewrite(fits.len, copy.keeps_references(h.shadow, inj.refs));
+    let area = arena_in_moved(data, spans, spans.arena, h, before, inj.arena, h.placed(dst, p), after,
+        h.placed_count(dst, p), λ bd => h.placed_bounded(dst, p, fits.target, slots, bd),
+        λ c j low short => copy.kept(c, j, short, match n.lt_or_ge(1) {
+            Inl(zero) => Inr(match j.lt_or_ge(k) { Inl(lt) => Inl(lt), Inr(ge) => Inr(omega(zero, ge)) }),
+            Inr(any) => {
+                let used = h.has_block(b, k, l, fits.target, omega(any, fits.len));
+                Inl(λ same => false_elim(omega(used, low, same)))
+            },
+        }));
+    let placed: Injected<M>(data, spans, h.placed(dst, p), after) = Injected(
+        sizes := λ c => rewrite(h.placed_len(dst, p, fits.target, c), inj.sizes(c)),
+        bytes := λ c i short => copy.bytes(h, inj, fits, c, i, short),
+        refs := every_append(refs, moved_pointers(h.shadow, dst, src, n), cleared(h.shadow, b, k, l),
+            copy.references(span_fits, h.shadow, inj.refs), kept),
+        arena := area,
+    );
+    rewrite(sym(parts.right.right), placed)
+}
