@@ -143,6 +143,50 @@ fn source_arguments(args: &[Expr], names: &[&str]) -> bool {
     fields == names
 }
 
+// The only extra assumptions admitted by the linked clients are length
+// bounds on the actual sequence inputs. A false premise, a tighter bound
+// or even a bound on another field would weaken an otherwise exact proof.
+type Sequence<'a> = (&'a str, Option<&'a str>);
+
+fn sequence_path(e: &Expr) -> Option<Sequence<'_>> {
+    match &e.kind {
+        ExprKind::Var(name) => Some((name, None)),
+        ExprKind::Dot { recv, name, tyargs, args: None, named } if tyargs.is_empty() && named.is_empty() =>
+            Some((variable(recv)?, Some(name))),
+        _ => None,
+    }
+}
+
+fn encoded_sequence(cell: &Expr) -> Option<Sequence<'_>> {
+    let value = match call(cell)? {
+        ("write_result", [value]) => value,
+        ("Dyn", [shape, value]) if matches!(call(shape), Some(("SNamed", [_]))) => value,
+        _ => return None,
+    };
+    // Mapping signed bits or option encodings preserves length.
+    match &value.kind {
+        ExprKind::Dot { recv, name, args: Some(args), named, .. }
+            if name == "map" && args.len() == 1 && named.is_empty() => sequence_path(recv),
+        _ => sequence_path(value),
+    }
+}
+
+fn bounded_sequence(ty: &TyKind) -> Option<Sequence<'_>> {
+    let TyKind::OfExpr(e) = ty else { return None };
+    let ExprKind::App { head, args, named, .. } = &e.kind else { return None };
+    if !matches!(&head.kind, ExprKind::OpSymbol { symbol, .. } if symbol == "<") || !named.is_empty() { return None; }
+    let [len, bound] = args.as_slice() else { return None };
+    let ExprKind::Dot { recv, name, tyargs, args: Some(args), named } = &len.kind else { return None };
+    if name != "len" || !tyargs.is_empty() || !args.is_empty() || !named.is_empty() { return None; }
+    let ("Nat::pow", [base, width]) = call(bound)? else { return None };
+    if !matches!(&base.kind, ExprKind::Num(n) if n.as_u64() == Some(2))
+        || !matches!(&width.kind, ExprKind::Num(n) if n.as_u64() == Some(64))
+    {
+        return None;
+    }
+    sequence_path(recv)
+}
+
 fn source_client(decl: &mut Decl) -> Option<String> {
     if decl.kind != DeclKind::Theorem || decl.params.is_empty() { return None; }
     let TyKind::OfExpr(statement) = &mut decl.result.kind else { return None };
@@ -170,7 +214,7 @@ fn source_client(decl: &mut Decl) -> Option<String> {
     // Each column still needs an external input, in declaration order.
     let mut used = Vec::new();
     let ExprKind::CollectionLit(inputs) = &mut actual.kind else { return None };
-    for cell in inputs {
+    for cell in inputs.iter_mut() {
         let mut found = false;
         if !all_nodes(cell, &mut |e| {
             if let Some(name) = variable(e)
@@ -183,6 +227,13 @@ fn source_client(decl: &mut Decl) -> Option<String> {
         }) || !found { return None; }
     }
     if used.is_empty() || !params.starts_with(&used) { return None; }
+    let mut sequences = inputs.iter().filter_map(encoded_sequence).collect::<Vec<_>>();
+    for premise in &decl.params[used.len()..] {
+        let path = bounded_sequence(&premise.ty.kind)?;
+        let index = sequences.iter().position(|&input| input == path)?;
+        sequences.swap_remove(index);
+    }
+    if !sequences.is_empty() { return None; }
 
     // A let-bound source call alone says nothing about the result. Require
     // every output, including write-back, to mention that result or the
@@ -259,6 +310,35 @@ fn source_coverage_requires_an_independent_positive_statement() {
     }
     let weak = "theorem erased(x: Nat): leaf_world(x) = keep(x) { keep::pin(x) }";
     assert!(source_clients("old world equation", weak).is_empty());
+}
+
+#[test]
+fn source_coverage_requires_bounds_on_the_encoded_sequences() {
+    let original = r#"
+        theorem direct(t: Table, key: Nat, room: t.data.len() < Nat::pow(2, 64)):
+            PinClient(lookup::schema, owned::program_fns([lookup::ir]), lookup::pin_args, lookup::pin_result,
+                lookup_PinInput(t, key, room), [write_result(t.data), read_word(key)], [word(lookup(t, key))]) {
+            PinClient(refl, refl, allowed, lookup::pin(lookup_PinInput(t, key, room)))
+        }
+    "#;
+    assert_eq!(source_clients("field", original), ["lookup"]);
+    let bound = "t.data.len() < Nat::pow(2, 64)";
+    let mapped = original.replace("write_result(t.data)", "Dyn(SNamed(0), t.data.map(encode))")
+        .replace("room", "h").replace(bound, "t.data.len()<Nat::pow(2,64)");
+    assert_eq!(source_clients("mapped", &mapped), ["lookup"]);
+    for after in [
+        "False", "Nat", "t.data.len() = 0", "t.data.len() < 0", "t.data.len() <= Nat::pow(2, 64)",
+        "t.data.len() = Nat::pow(2, 64)", "Nat::pow(2, 64) <= t.data.len()", "t.data.take(1).len() < Nat::pow(2, 64)",
+        "t.data.len() < Nat::pow(2, 63)", "t.data.len() < Nat::pow(2, 65)", "t.data.len() < Nat::pow(1, 64)",
+        "t.hidden.len() < Nat::pow(2, 64)", "key.len() < Nat::pow(2, 64)", "other.len() < Nat::pow(2, 64)",
+        "t.data.len() + 1 < Nat::pow(2, 64)",
+    ] {
+        assert!(source_clients("mutated", &original.replace(bound, after)).is_empty(), "accepted {after}");
+    }
+    let extra = original.replace("room: ", "extra, room: ").replace("key, room)", "key, extra, room)");
+    assert!(source_clients("duplicate", &extra).is_empty());
+    let missing = original.replace(&format!(", room: {bound}"), "").replace("key, room)", "key)");
+    assert!(source_clients("missing", &missing).is_empty());
 }
 
 #[test]
