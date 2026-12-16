@@ -114,7 +114,10 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   preserve loop state on zero trips. [Scalar execution](../lib/native/bytes_level/bytes_level_words.hthr)
   stores one word per local. [Width inference and explicit casts](../lib/native/bytes_level/bytes_level_widths.hthr)
   support [whole-program equivalence](../lib/native/bytes_level/bytes_level_words_sound.hthr)
-  for checked programs. Runtime exports check widths per routine.
+  for checked programs. [Default runs and call depths](../lib/native/bytes_level/bytes_level.hthr)
+  use scalar locals when the check passes. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
+  preserve narrow reads of whole words and can retain both views of a
+  right shift. Runtime exports check widths per routine.
   [Leaves](../lib/native/bytes_level/bytes_level_words_leaf.hthr),
   [branches, loops and calls](../lib/native/bytes_level/bytes_level_words_body.hthr)
   and [stopped runs](../lib/native/bytes_level/bytes_level_words_stop.hthr)

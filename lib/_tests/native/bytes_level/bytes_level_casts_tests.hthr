@@ -1,0 +1,98 @@
+// Producer regressions. The two uses of id 1 need different answers.
+// Keeping the wide result lets us check both orders in one run.
+import bytes_level::{run};
+import bytes_level_casts;
+import bytes_level_widths;
+import bytes_level_from_function_ir;
+import bytes_memory;
+import function_ir;
+import function_ir_operation;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import logic;
+import option;
+
+fn block(ns: List<Node>) → StructuredRegion { Dataflow(Region(Ports([]), ns, Ports([]))) }
+
+fn two_reads() → Function {
+    Function([0], block([LogicalShiftRight(64, 1, 0, 4), Resize(8, 64, 2, 1)]), 2, also := [1])
+}
+
+theorem two_widths(): two_reads().explicit_reads() =
+    Function([0], block([LogicalShiftRight(64, 1, 0, 4), Resize(64, 8, 3, 0), LogicalShiftRight(8, 4, 3, 4),
+        Resize(8, 64, 2, 4)]), 2, also := [1]) { refl }
+
+fn translated(f: Function) → Program { translate_program([f]).unwrap_or(Program([])) }
+
+theorem needs_cast(): translated(two_reads()).explicit_widths() = False { refl }
+
+theorem both_checked(): translate_words([two_reads()]).is_some() = True { refl }
+
+theorem both_results(io: Io):
+    run(translated(two_reads().explicit_reads()), Blocks(λ _ => False), 1, 0, [Word(256)], Heap::of([]), io) =
+        Done(Answer([Word(0), Word(16)], Heap::of([]), io)) { refl }
+
+theorem both_same(x: BitVec(64), blocks: Blocks, heap: Heap, io: Io):
+    run(translated(two_reads().explicit_reads()), blocks, 1, 0, [Word(x)], heap, io) =
+        run(translated(two_reads()), blocks, 1, 0, [Word(x)], heap, io) {
+    rewrite(run_eq_views(translated(two_reads().explicit_reads()), blocks, 1, 0, [Word(x)], heap, io),
+        run_eq_views(translated(two_reads()), blocks, 1, 0, [Word(x)], heap, io),
+        cong_fn(λ (v: BitVec(8)) => Ran::Done(Answer([Word(v.shift_right(4).resize(64)), Word(x.shift_right(4))], heap, io)),
+            sym(word_value_resize(x, 8))))
+}
+
+theorem call_cast(): Function([0], Compose(Call(0, [0], 1, [20]), block([SignResize(8, 64, 2, 20)])), 2).explicit_reads() =
+    Function([0], Compose(Call(0, [0], 1, [20]), block([Resize(64, 8, 21, 20), SignResize(8, 64, 2, 21)])), 2) { refl }
+
+theorem separate_temps(): Function([0], block([Resize(8, 64, 1, 0), SignResize(32, 64, 2, 0)]), 2, also := [7]).explicit_reads() =
+    Function([0], block([Resize(64, 8, 8, 0), Resize(8, 64, 1, 8), Resize(64, 32, 9, 0), SignResize(32, 64, 2, 9)]),
+        2, also := [7]) { refl }
+
+// A destructive shift loses access to its input. An arbitrary Compute
+// at another width is likewise insufficient evidence for conversion.
+theorem overwritten(): translate_words([Function([0], block([LogicalShiftRight(64, 0, 0, 4), Resize(8, 64, 2, 0)]), 2)]) = None { refl }
+
+theorem unresolved(): translate_words([Function([0], block([ByteSwap(64, 1, 0), Resize(8, 64, 2, 1)]), 2)]) = None { refl }
+
+// A comparison reads the operand width before writing its one-bit
+// result. Both operands here use the same local.
+theorem compare_once(): Function([0], block([Equal(8, 1, 0, 0), Resize(1, 64, 2, 1)]), 2).explicit_reads() =
+    Function([0], block([Resize(64, 8, 3, 0), Equal(8, 1, 3, 3), Resize(1, 64, 2, 1)]), 2) { refl }
+
+fn divide() → Function { Function([0, 1], block([Apply(UDiv, 8, 2, 0, 1), Resize(8, 64, 3, 2)]), 3) }
+
+theorem division_widths(): translate_words([divide()]).is_some() = True { refl }
+
+theorem check_low_byte(io: Io):
+    run(translated(divide().explicit_reads()), Blocks(λ _ => False), 1, 0, [Word(10), Word(256)], Heap::of([]), io) = Stuck(io) { refl }
+
+theorem byte_load(): Function([0], block([BufferLoad(1, 0, 0), SignResize(8, 64, 2, 1)]), 2).explicit_reads() =
+    Function([0], block([BufferLoad(1, 0, 0), Resize(64, 8, 3, 1), SignResize(8, 64, 2, 3)]), 2) { refl }
+
+theorem store_index_unchanged(): Function([0], block([WideStore(4, 1, 0, 0, 0)]), 1).explicit_reads() =
+    Function([0], block([Resize(64, 32, 2, 0), WideStore(4, 1, 0, 0, 2)]), 1) { refl }
+
+fn joined() → Function {
+    let arms = Conditional(Ports([]), 1, Ports([]), Ports([]), block([]), block([ByteSwap(64, 0, 0)]));
+    Function([0], Compose(arms, block([Resize(8, 64, 2, 0)])), 2)
+}
+
+theorem one_arm_shadows(): joined().explicit_reads() = joined() { refl }
+
+fn word_test() → Function {
+    Function([0], Conditional(Ports([]), 0, Ports([]), Ports([]), block([Const(64, 1, 9)]), block([Const(64, 1, 7)])), 1)
+}
+
+theorem condition_checked(): translate_words([word_test()]).is_some() = True { refl }
+
+theorem test_low_bit(io: Io):
+    run(translated(word_test().explicit_reads()), Blocks(λ _ => False), 1, 0, [Word(2)], Heap::of([]), io) =
+        Done(Answer([Word(7)], Heap::of([]), io)) { refl }
+
+theorem loop_test_in_pass(): Function([0], Until([0], [1], block([]), 1, [1], [2]), 2).explicit_reads() =
+    Function([0], Until([0], [1], Compose(block([]), block([Resize(64, 1, 3, 1)])), 3, [1], [2]), 2) { refl }
