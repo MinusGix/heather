@@ -84,13 +84,19 @@ pub struct PsiHashIndex {
     // Keep the kernel Merkle slots untouched: materializing a prefix in
     // multiple syncs must produce the same hashes as doing it all at once.
     // Only the replay identities include the surface call signature.
-    replay_hashes: Vec<(Option<Hash>, Option<Hash>)>,
+    replay_hashes: Vec<ReplayIdentity>,
     by_hash: BTreeMap<Hash, usize>,
     by_key_and_hash: BTreeMap<(String, Hash), usize>,
     opaque_slots: Vec<PrefixSlot>,
     opaque_memo: DigestMemo,
     by_opaque_hash: BTreeMap<Hash, usize>,
     by_key_and_opaque_hash: BTreeMap<(String, Hash), usize>,
+}
+
+struct ReplayIdentity {
+    full: Option<Hash>,
+    opaque: Option<Hash>,
+    anonymous: bool,
 }
 
 impl PsiHashIndex {
@@ -164,18 +170,18 @@ impl PsiHashIndex {
                     self.by_opaque_hash.entry(h).or_insert(pos);
                 }
             }
-            self.replay_hashes.push((full, opaque));
+            self.replay_hashes.push(ReplayIdentity { full, opaque, anonymous: key.is_none() });
         }
     }
 
     /// Full replay identity of Ψ binding at `pos`, if materialized and non-poisoned.
     pub fn hash_at(&self, pos: usize) -> Option<Hash> {
-        self.replay_hashes.get(pos)?.0
+        self.replay_hashes.get(pos)?.full
     }
 
     /// Replay identity counting an `interface fn` by signature alone.
     pub fn opaque_hash_at(&self, pos: usize) -> Option<Hash> {
-        self.replay_hashes.get(pos)?.1
+        self.replay_hashes.get(pos)?.opaque
     }
 
     /// A named dependency must still resolve to that same global. A sibling
@@ -189,7 +195,19 @@ impl PsiHashIndex {
         };
         match &slot.global_key {
             Some(key) => named.get(&(key.clone(), slot.hash)),
-            None => anonymous.get(&slot.hash),
+            None => {
+                // Identical anonymous bindings can occur several times.
+                // Collapsing their positions changes references inside an
+                // opened proof, even during an exact replay. Prefer the
+                // original position only when it is still a valid match.
+                if let Some(id) = self.replay_hashes.get(slot.old_abs)
+                    && id.anonymous
+                    && (if slot.observe_body { id.full } else { id.opaque }) == Some(slot.hash)
+                {
+                    return Some(slot.old_abs);
+                }
+                anonymous.get(&slot.hash)
+            }
         }.copied()
     }
 
@@ -205,7 +223,7 @@ impl PsiHashIndex {
         }
         h.update(&0u64.to_le_bytes());
         h.update(&(self.slots.len() as u64).to_le_bytes());
-        for (pos, &(full, _)) in self.replay_hashes.iter().enumerate() {
+        for (pos, &ReplayIdentity { full, .. }) in self.replay_hashes.iter().enumerate() {
             match full {
                 Some(bh) => {
                     h.update(&[1]);
@@ -1200,6 +1218,31 @@ fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleIm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anonymous_matches_preserve_duplicate_positions_only_while_valid() {
+        let mut index = PsiHashIndex::new();
+        let full = [1; 32];
+        let opaque = [2; 32];
+        index.by_hash.insert(full, 0);
+        index.by_opaque_hash.insert(opaque, 0);
+        for anonymous in [true, true, false] {
+            index.replay_hashes.push(ReplayIdentity { full: Some(full), opaque: Some(opaque), anonymous });
+        }
+        for (observe_body, hash) in [(true, full), (false, opaque)] {
+            let mut slot = DepSlot {
+                old_abs: 1, global_key: None, owner_hint: None, hash, observe_body,
+            };
+            assert_eq!(index.find_counterpart(&slot), Some(1));
+            slot.old_abs = 2; // now named
+            assert_eq!(index.find_counterpart(&slot), Some(0));
+            slot.old_abs = 3; // gone
+            assert_eq!(index.find_counterpart(&slot), Some(0));
+            slot.old_abs = 1;
+            slot.hash = [3; 32];
+            assert_eq!(index.find_counterpart(&slot), None);
+        }
+    }
 
     const M_NAT: &str = r#"
 import m_list;

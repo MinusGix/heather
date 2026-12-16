@@ -73,3 +73,11 @@ gone.
   module. Only named measured functions prefetch the helpers. The set is
   part of the static fingerprint, so adding a use cannot replay a record
   that lacks the principle. The induction query count returned to baseline.
+- 2026-12-16: The demand pass then completed but an exact snapshot still missed with
+  `OpenedProofChanged` at `swiss_scan_group_spec`. Two anonymous bindings
+  had the same hash. The index always chose the first, relocating a proof
+  reference from position 5669 to 5665 even in the original world. For
+  an anonymous slot, replay now prefers its old position when it is still
+  anonymous and matches the required full or opaque hash. A moved binding
+  can still use the hash index. This recovered all 3,913 records of the
+  failing snapshot with the opened-proof comparison unchanged.

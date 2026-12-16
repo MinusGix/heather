@@ -429,8 +429,11 @@ Anonymous bindings, such as intermediates emitted by an inductive, can
 carry the key of the declaration that produced them. Publication derives
 these hints from the binding ranges of records in the same capture.
 The key only suggests what to try first. The anonymous binding still
-has to match by hash. If every missing slot lacks a key, lookup misses
-without decoding the terms.
+has to match by hash. When several bindings match, prefer the original
+position if it is still anonymous and has the required hash. Otherwise
+the first match can change references inside an opened proof even on
+exact replay. If every missing slot lacks a key, lookup misses without
+decoding the terms.
 
 Per-module payloads use slot tag 2 for an anonymous binding with an owner.
 Readers still accept tag 0 without an owner and tag 1 for a named binding.
