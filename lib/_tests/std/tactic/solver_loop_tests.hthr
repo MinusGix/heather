@@ -130,6 +130,23 @@ fn seek(limit, fallback, fuel, i: Nat) → Nat {
 theorem seek_valid(limit, fallback, fuel, i: Nat, init: Seen(fallback, limit)):
     Seen(seek(limit, fallback, fuel, i), limit) { by verify_loop() }
 
+// The step receives Seen(i, limit) from the contract. The changed
+// premise asks for it through another definition.
+fn WasSeen(i, limit: Nat) → Type { Seen(i, limit) }
+
+fn latest(limit, fuel, i, best: Nat) → Nat {
+    match fuel {
+        Zero => best,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => latest(limit, k, i + 1, i),
+            Inr(_) => best,
+        },
+    }
+}
+
+theorem latest_valid(limit, fuel, i, best: Nat, init: WasSeen(best, limit)):
+    Seen(latest(limit, fuel, i, best), limit) { by verify_loop() }
+
 // A second test supplies an independent fact on the step. An equivalence
 // transfers its negation. A one-way implication cannot be inverted.
 record Marked(i, n: Nat) { le: i <= n }
@@ -171,5 +188,33 @@ theorem skip_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j,
 // expect-error: verify_loop: missing prefix evidence
 theorem no_converse(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j, limit)):
     Skipped(skip(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(partial))])
+}
+
+// This branch supplies the premise of the one-way field directly.
+fn keep(limit, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => i,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => match i.le_dec(limit) {
+                Inl(_) => keep(limit, k, i + 1),
+                Inr(_) => i,
+            },
+            Inr(_) => i,
+        },
+    }
+}
+fn Kept(n, limit: Nat) → Type { (j: Nat) → j < n → Marked(j, limit) }
+
+theorem keep_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Marked(j, limit)):
+    Kept(keep(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(partial))])
+}
+
+// On the recursive path of skip the field has the right conclusion
+// but the test establishes the opposite of its premise.
+// expect-error: verify_loop: missing prefix evidence
+theorem no_forward_premise(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Marked(j, limit)):
+    Kept(skip(limit, fuel, i), limit) {
     by verify_loop(contracts := [ContractRule(name_of(score), name_of(partial))])
 }

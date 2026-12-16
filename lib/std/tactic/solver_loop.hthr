@@ -87,7 +87,7 @@ priv fn observe_call(g: GoalInfo, op: GlobalRef, name: String, call: Handle, fac
             let pattern <- as_type(call_pattern(stmt.binders, c.handle)).or_fail("verify_loop: ");
             let target <- as_type(Equation(Hd(call), Hd(call))).or_fail("verify_loop: ");
             let slots <- match_conclusion(pattern, target).or_fail("verify_loop: cannot match " ++ name ++ ": ");
-            let prove = step_premise(g.target, facts, loop_arith(facts));
+            let prove = step_premise(g.target, facts, loop_arith(facts), prefer_head := True);
             let p <- complete(apply_slots(slots, Global(rule), ty, g.locals, prove, []));
             project_pair(p)
         },
@@ -212,24 +212,29 @@ priv fn branch_rule(g: GoalInfo, name: String) → Tac<Expr> {
     }
 }
 
-priv fn extend_invariant(g: GoalInfo, facts: List<TypedProof>) → Tac<Expr> {
+priv fn extend_invariant(g: GoalInfo, facts, links: List<TypedProof>) → Tac<Expr> {
     let rule <- branch_rule(g, "loop::extend_prefix");
     let reason = goal().bind(λ t => {
         match <- attempt(field_premise(facts, t)) {
             Done(p) => pure(p),
             Failed(_, _) => match <- attempt(reflexivity()) {
                 Done(p) => pure(p),
-                Failed(_, _) => fail("verify_loop: missing prefix evidence", [At(Hd(t.target), Tried("extend_prefix", "required premise"))]),
+                // A one-way contract field can supply the current entry
+                // when its domain is known in this branch.
+                Failed(_, _) => match <- apply_matching(links, t, goal().bind(λ sub => field_premise(facts, sub))) {
+                    Some(p) => pure(p),
+                    None => fail("verify_loop: missing prefix evidence", [At(Hd(t.target), Tried("extend_prefix", "required premise"))]),
+                },
             },
         }
     });
     complete(apply(rule, reason))
 }
 
-priv fn changed_premise(r: LoopRule, facts: List<TypedProof>) → Tac<Expr> {
+priv fn changed_premise(r: LoopRule, facts, links: List<TypedProof>) → Tac<Expr> {
     let g <- goal();
     match <- view(g.target) {
-        HPi(_) => match r.order { Nil => extend_invariant(g, facts), _ => ordered_exclusion(r.order, facts) },
+        HPi(_) => match r.order { Nil => extend_invariant(g, facts, links), _ => ordered_exclusion(r.order, facts) },
         _ => loop_arith(facts),
     }
 }
@@ -459,7 +464,7 @@ priv fn fill_result(depth: Nat, facts: List<TypedProof>) → Tac<Expr> {
                 },
                 _ => missing,
             }
-        }),
+        }, prefer_head := True),
     }
 }
 
@@ -569,7 +574,7 @@ priv fn verify_exit(b: InductionBranch, r: LoopRule, guard: LoopGuard, g: GoalIn
     };
     match guard.facts ++ rules {
         Nil => end,
-        _ => first_of([step_premise(g.target, guard.facts, direct), end]),
+        _ => first_of([step_premise(g.target, guard.facts, direct, prefer_head := True), end]),
     }
 }
 
@@ -588,7 +593,7 @@ priv fn verify_step(b: InductionBranch, ih: LocalInfo, r: LoopRule, guard: LoopG
     let facts = step ++ obs ++ guard.facts;
     match b.premises {
         Nil => first_of([exact(Local(ih.ref)), loop_arith(Cons(TypedProof(Local(ih.ref), ih.ty), facts))]),
-        _ => complete(apply(Local(ih.ref), step_premise(g.target, facts, changed_premise(r, facts)))),
+        _ => complete(apply(Local(ih.ref), step_premise(g.target, facts, changed_premise(r, facts, guard.links), prefer_head := True))),
     }
 }
 
