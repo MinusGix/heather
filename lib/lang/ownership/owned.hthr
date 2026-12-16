@@ -10851,6 +10851,16 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                 }),
                               }
                             },
+                            // A specialized dictionary may lack a visible global
+                            // name here. Reduce its projection before trying to
+                            // reflect the entire dictionary as a runtime record.
+                            HOther => unfold(h).bind(λ cu => match cu {
+                              Accepted(u) => reflect_expr(f, e, u),
+                              Refused(why) => reflect_field_read(go, e, recv_h, fname).bind(λ ofr => match ofr {
+                                Some(rv1) => pure(rv1),
+                                None => fail("`owned`: unknown field `" ++ fname ++ "` (" ++ why ++ ")", []),
+                              }),
+                            }),
                             _ => {
                               let ofr <- reflect_field_read(go, e, recv_h, fname);
                               match ofr {

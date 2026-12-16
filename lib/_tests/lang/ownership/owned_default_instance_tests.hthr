@@ -1,0 +1,8 @@
+// The instance is first used in a different module from the owned
+// specialization, as when checking several container modules together.
+import algebra;
+import bitvec;
+
+fn chosen_default<T: Default>() → T { T.default }
+fn prior_value() → u64 { chosen_default() }
+theorem prior_is_zero(): prior_value() = 0 { refl }
