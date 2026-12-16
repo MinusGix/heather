@@ -243,10 +243,23 @@ if (( $# > 0 )); then
   rm -f "$rewritten_args"
   set -- "${rewritten[@]}"
 fi
+# Use the focused test's Cargo profile for its warmups. A debug
+# warmup during a release run both rebuilds the compiler and retires
+# the suite's release daemon on the first binary identity check.
+WARMUP_FLAGS=("${CARGO_FLAGS[@]}")
+profile_arg=false
 for a in "$@"; do
   if [[ "$a" == -- ]]; then
     HAS_LIBTEST_SEPARATOR=true
     break
+  elif $profile_arg; then
+    WARMUP_FLAGS+=("$a")
+    profile_arg=false
+  else
+    case "$a" in
+      --release|-r|--profile=*) WARMUP_FLAGS+=("$a") ;;
+      --profile) WARMUP_FLAGS+=("$a"); profile_arg=true ;;
+    esac
   fi
 done
 
@@ -299,7 +312,7 @@ else
   fi
   cargo test "${CARGO_FLAGS[@]}" "${BUILD_ARGS[@]}" --no-run --quiet
   if [[ "$requested" == *"--test native"* ]]; then
-    cargo build "${CARGO_FLAGS[@]}" -p heather-cli --bin heather --quiet --message-format=json > "$manifest"
+    cargo build "${WARMUP_FLAGS[@]}" -p heather-cli --bin heather --quiet --message-format=json > "$manifest"
   fi
 fi
 compile_seconds=$((SECONDS - compile_started))
@@ -361,12 +374,12 @@ semantic_warmup() {
     )
     return
   fi
-  cargo test "${CARGO_FLAGS[@]}" -p heather-elab --test "$target" --no-run --quiet
+  cargo test "${WARMUP_FLAGS[@]}" -p heather-elab --test "$target" --no-run --quiet
   (
     ulimit -v 6291456
     ulimit -t 300
     RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1 \
-      cargo test "${CARGO_FLAGS[@]}" -p heather-elab --test "$target" -- --format terse "$@"
+      cargo test "${WARMUP_FLAGS[@]}" -p heather-elab --test "$target" -- --format terse "$@"
   )
 }
 
@@ -401,11 +414,11 @@ parser_warmup() {
 # (`PREREQUISITES` in run-test-targets.mjs), so the gate runs once, beside
 # the targets that do not read its store.
 cli_images_warmup() {
-  cargo test "${CARGO_FLAGS[@]}" -p heather-cli --test library --no-run --quiet
+  cargo test "${WARMUP_FLAGS[@]}" -p heather-cli --test library --no-run --quiet
   (
     ulimit -v 6291456
     ulimit -t 300
-    cargo test "${CARGO_FLAGS[@]}" -p heather-cli --test library -- --exact every_library_module_checks --format terse > /dev/null
+    cargo test "${WARMUP_FLAGS[@]}" -p heather-cli --test library -- --exact every_library_module_checks --format terse > /dev/null
   ) || echo "cli image warmup did not finish; the library gate reports why"
 }
 
