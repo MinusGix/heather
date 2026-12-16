@@ -1213,9 +1213,12 @@ theorem emit_load_grows(prog: Prog, file: File, view, output, place: Nat, destin
     Grows(prog, emit_load(prog, file, view, output, place, destination, base, bytes, later, names)) {
     match bytes.same(1) {
         True => prog.within_then(0, LoadByte(ByteLoad(destination, base))),
-        False => match bytes.same(4) {
-            True => prog.within_then(0, asm_dword_load(DwordLoad(destination, base))),
-            False => match bytes.same(8) { True => prog.within_then(0, Load(WordLoad(destination, base))), False => trivial },
+        False => match bytes.same(2) {
+            True => prog.within_then(0, asm_half_load(HalfLoad(destination, base))),
+            False => match bytes.same(4) {
+                True => prog.within_then(0, asm_dword_load(DwordLoad(destination, base))),
+                False => match bytes.same(8) { True => prog.within_then(0, Load(WordLoad(destination, base))), False => trivial },
+            },
         },
     }
 }
@@ -1226,9 +1229,12 @@ theorem emit_store_grows(prog: Prog, file: File, base, source: Gpr, bytes: Nat, 
         False => trivial,
         True => match bytes.same(1) {
             True => prog.within_then(0, StoreByte(ByteStore(base, source))),
-            False => match bytes.same(4) {
-                True => prog.within_then(0, asm_dword_store(DwordStore(base, source))),
-                False => match bytes.same(8) { True => prog.within_then(0, asm_word_store(WordStore(base, source))), False => trivial },
+            False => match bytes.same(2) {
+                True => prog.within_then(0, asm_half_store(HalfStore(base, source))),
+                False => match bytes.same(4) {
+                    True => prog.within_then(0, asm_dword_store(DwordStore(base, source))),
+                    False => match bytes.same(8) { True => prog.within_then(0, asm_word_store(WordStore(base, source))), False => trivial },
+                },
             },
         },
     }

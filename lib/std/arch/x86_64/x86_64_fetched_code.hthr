@@ -92,6 +92,7 @@ inductive EmittedInstruction {
     EmitIndexedWordCmp(cmp: IndexedWordCmp),
     EmitPrefetchT0(prefetch: PrefetchT0),
     EmitIndexedByteLoad(load: IndexedByteLoad),
+    EmitHalfLoad(load: HalfLoad),
     EmitDwordLoad(load: DwordLoad),
     EmitShort(control: ShortControl),
     EmitNear(control: NearControl),
@@ -109,6 +110,7 @@ fn emitted_bytes(emitted: EmittedInstruction) → List<BitVec(8)> {
         EmitIndexedWordCmp(cmp) => indexed_word_cmp_bytes(cmp),
         EmitPrefetchT0(prefetch) => prefetch_t0_bytes(prefetch),
         EmitIndexedByteLoad(load) => indexed_byte_load_bytes(load),
+        EmitHalfLoad(load) => half_load_bytes(load),
         EmitDwordLoad(load) => dword_load_bytes(load),
         EmitShort(control) => short_control_bytes(control),
         EmitNear(control) => near_control_bytes(control),
@@ -128,6 +130,7 @@ fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction,
         EmitIndexedWordCmp(cmp) => Exists<BitVec(64)>(λ word => IndexedWordCmpStep<M>(data, cmp, word, before, after)),
         EmitPrefetchT0(_) => after = prefetch_t0_after(before),
         EmitIndexedByteLoad(load) => Exists<BitVec(8)>(λ byte => IndexedByteLoadStep<M>(data, load, byte, before, after)),
+        EmitHalfLoad(load) => Exists<BitVec(16)>(λ half => HalfLoadStep<M>(data, load, half, before, after)),
         EmitDwordLoad(load) => Exists<BitVec(32)>(λ dword => DwordLoadStep<M>(data, load, dword, before, after)),
         EmitShort(control) => control.reads_defined(before.flags.defined) = True ∧ after = execute_short_control(control, before),
         EmitNear(control) => control.reads_defined(before.flags.defined) = True ∧ after = execute_near_control(control, before),
@@ -163,6 +166,8 @@ theorem emitted_exec_same_defined<M>(data: ByteReadAccess<M>, emitted: EmittedIn
         EmitPrefetchT0(_) => λ a b p q => SameDefinedState::of_equal(trans(p, sym(q))),
         EmitIndexedByteLoad(load) => λ a b p q => SameDefinedState::of_equal(
             indexed_byte_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
+        EmitHalfLoad(load) => λ a b p q => SameDefinedState::of_equal(
+            half_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
         EmitDwordLoad(load) => λ a b p q => SameDefinedState::of_equal(
             dword_load_same(data, load, before, a, b, p.witness, q.witness, p.proof, q.proof)),
         EmitShort(control) => λ a b p q => SameDefinedState::of_equal(trans(p.right, sym(q.right))),
@@ -209,6 +214,8 @@ theorem emitted_exec_respects_defined<M>(data: ByteReadAccess<M>, emitted: Emitt
         },
         EmitIndexedByteLoad(load) => λ a b same x y p q =>
             indexed_byte_load_respects_defined(data, load, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
+        EmitHalfLoad(load) => λ a b same x y p q =>
+            half_load_respects_defined(data, load, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
         EmitDwordLoad(load) => λ a b same x y p q =>
             dword_load_respects_defined(data, load, a, b, x, y, p.witness, q.witness, same, p.proof, q.proof),
         EmitShort(control) => λ a b same x y p q => calc {

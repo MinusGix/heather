@@ -1,5 +1,5 @@
-// Normal-path byte and word loads from a base or an indexed address.
-// Intel SDM Vol. 2B, MOVZX: REX.W + 0F B6 /r. The canonical subset uses
+// Normal-path byte, halfword and word loads from a base or an indexed address.
+// Intel SDM Vol. 2B, MOVZX: REX.W + 0F B6 or 0F B7 /r. The canonical subset uses
 // zero displacement, no segment override, and low canonical addresses.
 // A Some result grants an actual byte read; absent/denied accesses have no
 // normal step. This is neither a page-table model nor an instruction fetch.
@@ -21,15 +21,16 @@ fn byte_load_displaced(base: Gpr) → Bool {
 fn byte_load_sib(base: Gpr) → Bool {
     match base { Rsp => True, R12 => True, _ => False }
 }
-fn byte_load_bytes(load: ByteLoad) → List<BitVec(8)> {
-    List::append<BitVec(8)>([rex_w_rr(load.base, load.destination), BitVec::ofNat(0x0f), BitVec::ofNat(0xb6),
-        byte_from_fields(gpr_bit0(load.base), gpr_bit1(load.base), gpr_bit2(load.base),
-            gpr_bit0(load.destination), gpr_bit1(load.destination), gpr_bit2(load.destination),
-            byte_load_displaced(load.base), False)],
+fn movzx_load_bytes(destination, base: Gpr, opcode: BitVec(8)) → List<BitVec(8)> {
+    List::append<BitVec(8)>([rex_w_rr(base, destination), BitVec::ofNat(0x0f), opcode,
+        byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base),
+            gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination),
+            byte_load_displaced(base), False)],
         List::append<BitVec(8)>(
-            match byte_load_sib(load.base) { True => [BitVec::ofNat(0x24)], False => [] },
-            match byte_load_displaced(load.base) { True => [BitVec::ofNat(0)], False => [] }))
+            match byte_load_sib(base) { True => [BitVec::ofNat(0x24)], False => [] },
+            match byte_load_displaced(base) { True => [BitVec::ofNat(0)], False => [] }))
 }
+fn byte_load_bytes(load: ByteLoad) → List<BitVec(8)> { movzx_load_bytes(load.destination, load.base, 0xb6) }
 // Exact canonical decoding coverage. Other memory operand encodings are not
 // claimed; corrupt prefixes, ModRM/SIB bytes, or lengths fail this equality.
 fn ByteLoadDecodes(bytes: List<BitVec(8)>, load: ByteLoad) → Type {
@@ -208,6 +209,76 @@ theorem word_load_result<M>(load: WordLoad, word: BitVec(64), before: MachineSta
     read_gpr(load.destination, word_load_after(load, word, before).gprs) = word {
     read_gpr_after_write(load.destination, word, before.gprs)
 }
+// MOVZX r64, word [base] (REX.W 0F B7 /r). Both bytes are required,
+// including at the last canonical address. Neither read may wrap.
+record HalfLoad { destination: Gpr, base: Gpr }
+
+fn half_load_bytes(load: HalfLoad) → List<BitVec(8)> { movzx_load_bytes(load.destination, load.base, 0xb7) }
+
+fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> {
+    access.read(memory, address).and_then(λ lo => access.read(memory, next_rip(address, 1)).map(λ hi => lo.concat(hi)))
+}
+
+theorem half_of_two<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64), lo, hi: BitVec(8),
+    left: access.read(memory, address) = Some(lo), right: access.read(memory, next_rip(address, 1)) = Some(hi)):
+    read_half(access, memory, address) = Some(lo.concat(hi))
+{
+    let result = Some(lo.concat(hi));
+    have got: (access.read(memory, next_rip(address, 1)).map(λ x => lo.concat(x)) = result) = rewrite(right, refl);
+    j(sym(left), λ first _ => first.and_then(λ x => access.read(memory, next_rip(address, 1)).map(λ y => x.concat(y))) = result, got)
+}
+
+fn half_load_after<M>(load: HalfLoad, half: BitVec(16), before: MachineState<M>) → MachineState<M> {
+    MachineState(gprs := write_gpr(load.destination, half.zero_extend(48), before.gprs),
+        flags := before.flags, rip := next_rip(before.rip, half_load_bytes(load).len()), memory := before.memory)
+}
+record HalfLoadStep<M>(access: ByteReadAccess<M>, load: HalfLoad, half: BitVec(16),
+    before, after: MachineState<M>) {
+    canonical: read_gpr(load.base, before.gprs).toNat() + 2 <= Nat::pow(2, 47),
+    present: read_half(access, before.memory, read_gpr(load.base, before.gprs)) = Some(half),
+    execution: after = half_load_after(load, half, before),
+}
+
+theorem half_load_same<M>(access: ByteReadAccess<M>, load: HalfLoad,
+    before, first, second: MachineState<M>, left, right: BitVec(16),
+    left_step: HalfLoadStep<M>(access, load, left, before, first),
+    right_step: HalfLoadStep<M>(access, load, right, before, second)):
+    first = second {
+    let half = Option::some_inj(left, right, trans(sym(left_step.present), right_step.present));
+    trans(left_step.execution,
+        trans(cong_fn(λ value => half_load_after(load, value, before), half), sym(right_step.execution)))
+}
+
+evidence theorem half_load_after_respects_defined<M>({load: HalfLoad}, {half: BitVec(16)}):
+    PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, half_load_after<M>(load, half)) {
+    same_defined_respects(half_load_after<M>(load, half), λ state => refl)
+}
+
+theorem half_load_respects_defined<M>(access: ByteReadAccess<M>, load: HalfLoad,
+    before_left, before_right, after_left, after_right: MachineState<M>,
+    left_half, right_half: BitVec(16), before_same: SameDefinedState<M>(before_left, before_right),
+    left: HalfLoadStep<M>(access, load, left_half, before_left, after_left),
+    right: HalfLoadStep<M>(access, load, right_half, before_right, after_right)):
+    SameDefinedState<M>(after_left, after_right) {
+    let address = cong_fn(λ (gprs: Gprs) => read_gpr(load.base, gprs), SameDefinedState::gprs(before_same));
+    let read_same = trans(
+        cong_fn(λ (memory: M) => read_half(access, memory, read_gpr(load.base, before_left.gprs)), SameDefinedState::memory(before_same)),
+        cong_fn(λ (at: BitVec(64)) => read_half(access, before_right.memory, at), address));
+    let half = Option::some_inj(left_half, right_half, trans(sym(left.present), trans(read_same, right.present)));
+    calc {
+        after_left ≈ half_load_after(load, left_half, before_left) := SameDefinedState::of_equal(left.execution),
+        ≈ half_load_after(load, left_half, before_right) := rel_cong(before_same),
+        ≈ half_load_after(load, right_half, before_right) :=
+            SameDefinedState::of_equal(cong_fn(λ value => half_load_after(load, value, before_right), half)),
+        ≈ after_right := SameDefinedState::of_equal(sym(right.execution)),
+    }
+}
+
+theorem half_load_result<M>(load: HalfLoad, half: BitVec(16), before: MachineState<M>):
+    read_gpr(load.destination, half_load_after(load, half, before).gprs) = half.zero_extend(48) {
+    read_gpr_after_write(load.destination, half.zero_extend(48), before.gprs)
+}
+
 // Normal-path MOV r32, dword [base] (Intel SDM Vol. 2B, MOV: 8B /r without
 // REX.W), over the word load's ModRM/SIB/displacement subset. Its four
 // bytes are read low first, and the 32-bit destination's upper half is

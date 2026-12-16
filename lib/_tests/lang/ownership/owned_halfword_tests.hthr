@@ -1,0 +1,37 @@
+// Element 64 starts at byte 128. Replacing element zero must leave
+// it intact, and both loads must zero-extend before addition.
+import bitvec;
+import list;
+import nat;
+import option;
+import owned;
+import owned_stack;
+
+owned fn half_table(h: u16) → u64 {
+    let mut t = List::on_stack(h, 65);
+    t[0] := 1;
+    (t.nth(64).unwrap_or(0)).as_u64() + (t.nth(0).unwrap_or(0)).as_u64()
+}
+
+theorem table_size(): half_table::stack = [65] { refl }
+theorem high_bit(): half_table(0x8000) = 32769 { refl }
+theorem carry(): half_table(0xffff) = 65536 { refl }
+theorem placed(): owned::place_prog_ok(half_table::schema, half_table::program) = True { half_table::placed }
+
+// A borrowed buffer can end exactly at the accessed halfword. Keep
+// both the read and the write under the same bound.
+owned fn half_replace(xs: &mut List<u16>, i: u64, x: u16) → u64 {
+    if i.toNat() < xs.len() {
+        let old = xs.nth(i.toNat()).unwrap_or(0);
+        xs[i] := x;
+        old.as_u64()
+    } else {
+        0
+    }
+}
+
+theorem old_high(): half_replace([1, 0xfedc], 1, 0x1234).value = 0xfedc { refl }
+theorem last_written(): half_replace([1, 0xfedc], 1, 0x1234).after = [1, 0x1234] { refl }
+theorem out_of_bounds(): half_replace([1, 2], 2, 3).after = [1, 2] { refl }
+theorem empty(): half_replace([], 0, 3).value = 0 { refl }
+theorem replace_placed(): owned::place_ok(half_replace::schema, half_replace::ir) = True { half_replace::placed }

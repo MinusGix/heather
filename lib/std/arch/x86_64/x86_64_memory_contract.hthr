@@ -55,7 +55,7 @@
 //   `Loan::store_injected` for a store of any width, the pointer store
 //   `Loan::store_ref_injected` (the same store, the shadow telling), and
 //   `Injected::reads` for a read of plain bytes of any width with its cases
-//   at the machine's (`byte_read`, `dword_read`, `word_read`) and a
+//   at the machine's (`byte_read`, `half_read`, `dword_read`, `word_read`) and a
 //   reference's load (`ref_read`).
 // - The System V definitions a call contract needs (`argument_registers`,
 //   `ArgsIn`, `Stack::Passed`, `callee_kept`, `answer_registers`). The
@@ -2334,6 +2334,18 @@ theorem Injected::byte_read<M>({data: ByteReadAccess<M>}, {spans: Spans}, {heap:
     (loc.offset + 1 <= spans.size(loc.block)) ∧ (data.read(memory, loc.address(spans)) = Some(byte_at(bytes, 0))) {
     let got = inj.reads(loc, 1, bytes, read);
     ⟨got.left, trans(got.right(0, trivial), byte_at_nth(bytes, 0, omega(heap.read_bytes_len(loc, 1, bytes, read))))⟩
+}
+
+// a halfword,
+theorem Injected::half_read<M>({data: ByteReadAccess<M>}, {spans: Spans}, {heap: Heap}, {memory: M}, self inj: Injected<M>(data, spans, heap, memory),
+    loc: Loc, bytes: List<BitVec(8)>, read: heap.read_bytes(loc, 2) = Some(bytes)):
+    (loc.offset + 2 <= spans.size(loc.block)) ∧
+        (read_half(data, memory, loc.address(spans)) = Some(byte_at(bytes, 0).concat(byte_at(bytes, 1)))) {
+    let got = inj.reads(loc, 2, bytes, read);
+    let len = heap.read_bytes_len(loc, 2, bytes, read);
+    ⟨got.left, half_of_two(data, memory, loc.address(spans), byte_at(bytes, 0), byte_at(bytes, 1),
+        trans(got.right(0, trivial), byte_at_nth(bytes, 0, omega(len))),
+        trans(got.right(1, trivial), byte_at_nth(bytes, 1, omega(len))))⟩
 }
 
 // a doubleword,

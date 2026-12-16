@@ -18,7 +18,7 @@
 //   memory node's take or put at the reference's location. Each memory node
 //   lowers to one instruction through the register holding the reference's
 //   address, proved from the contract's lemma for its operation at its width
-//   (`Injected::byte_read`, `dword_read`, `word_read`, `ref_read`;
+//   (`Injected::byte_read`, `half_read`, `dword_read`, `word_read`, `ref_read`;
 //   `Loan::store_injected`, `store_ref_injected`) and the node's site fact,
 //   which is its meaning being defined.
 import bytes_memory;
@@ -67,6 +67,12 @@ theorem word_of_few(bytes: List<BitVec(8)>, few: bytes.len() <= 4):
     word_of_bytes(bytes) = imm32_from_bytes(byte_at(bytes, 0), byte_at(bytes, 1), byte_at(bytes, 2), byte_at(bytes, 3)).zero_extend(32) {
     let z = λ (k: Nat) (low: 4 <= k) => byte_at_past(bytes, k, omega(few, low));
     rewrite(z(4, trivial), z(5, trivial), z(6, trivial), z(7, trivial), refl)
+}
+
+// MOVZX reads the low byte first and clears the higher 48 bits.
+theorem word_of_two(bytes: List<BitVec(8)>, len: bytes.len() = 2):
+    word_of_bytes(bytes) = byte_at(bytes, 0).concat(byte_at(bytes, 1)).zero_extend(48) {
+    rewrite(word_of_few(bytes, omega(len)), byte_at_past(bytes, 2, omega(len)), byte_at_past(bytes, 3, omega(len)), refl)
 }
 
 // Four bytes: `MOV r32`.
@@ -424,6 +430,38 @@ theorem load_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
         })⟩
 }
 
+// Two bytes loaded: `MOVZX destination, word [base]`.
+theorem load_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, view, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
+    apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 2, view, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    let load = HalfLoad(destination, base);
+    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
+    let facts = Loads(spans, values, heap, 2, view, output, place);
+    ⟨prog.within_then(0, asm_half_load(load)),
+     λ within => site.moves_half_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => out_file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, heap, t),
+        λ s held => {
+            let loads = held.left.right;
+            let loc = loads.witness;
+            let bytes = loads.proof.right.witness;
+            let read = loads.proof.right.proof.left;
+            let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
+            let got = inj.half_read(loc, bytes, read);
+            let at = Loads::at<M>(spans, values, heap, place, file, base, found, s.gprs, held.left.left, loc, loads.proof.left);
+            let half = byte_at(bytes, 0).concat(byte_at(bytes, 1));
+            Exists(half, ⟨j(sym(at), λ x _ => x.toNat() + 2 <= Nat::pow(2, 47), loan.below(loc, 2, got.left)),
+                ⟨j(sym(at), λ x _ => read_half(site.data, s.memory, x) = Some(half), got.right),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), half.zero_extend(48),
+                    apart, s, s.flags, next_rip(s.rip, half_load_bytes(load).len()), held.left.left, held.right,
+                    j(word_of_two(bytes, heap.read_bytes_len(loc, 2, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                        loads.proof.right.proof.right))⟩⟩)
+        })⟩
+}
+
 // Four bytes loaded: `MOV destination32, dword [base]`.
 theorem load_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
@@ -736,6 +774,37 @@ theorem store_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
         })⟩
 }
 
+// Two bytes stored: `MOV word [base], source16`.
+theorem store_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
+    s0: MachineState<M>, prog: Prog, file: File, view, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
+    at_value: FoundAt(file, Held(value, view_kind(view)), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 2, view, place, value), heap, after,
+        Emitted(At(prog, 0, asm_half_store(HalfStore(base, source))), file, placement, names)) {
+    let store = HalfStore(base, source);
+    let facts = Stores(spans, values, blocks, heap, after, 2, view, place, value);
+    ⟨prog.within_then(0, asm_half_store(store)),
+     λ within => site.moves_half_store(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after, t),
+        λ s held resident => {
+            let stores = held.left.right;
+            let loc = stores.witness;
+            let at = Loads::at<M>(spans, values, heap, place, file, base, at_place, s.gprs, held.left.left, loc, stores.proof.left);
+            let word: (view_word(values, view, value) = read_gpr(source, s.gprs)) =
+                view_word_held(values, view, value, read_gpr(source, s.gprs), at_value.rep(values, s.gprs, held.left.left));
+            let rip = next_rip(s.rip, 4);
+            let goal = λ (x: BitVec(64)) (w: BitVec(64)) => stack.writes.writable(s.memory, x, 2) ∧
+                (site.Resident(stack.writes.store(s.memory, x, low_bytes(2, w))) ∧
+                    (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
+                        MachineState(s.gprs, s.flags, rip, stack.writes.store(s.memory, x, low_bytes(2, w))))));
+            let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, loc,
+                low_bytes(2, view_word(values, view, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
+            let done: goal(loc.address(spans), view_word(values, view, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, view_word(values, view, value)), done))⟩
+        })⟩
+}
+
 // Four bytes stored: `MOV dword [base], source32`.
 theorem store_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
@@ -957,17 +1026,16 @@ fn MayEmitHeap<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.da
     MayEmitBy<M, Heap>(saves, site, stack, spans, heap_in<M>(site.data, spans), values, d, s0, prog, file, facts, before, after, out)
 }
 
-// A load at its width: one byte, four or eight; any other is refused (a
-// two-byte load waits for the machine's `MOVZX r, word`).
+// A load reads exactly one, two, four or eight bytes.
 fn emit_load(prog: Prog, file: File, view, output, place: Nat, destination, base: Gpr, bytes: Nat, later: List<Place>, names: Nat) → Option<Emitted> {
+    let out = λ (item: Asm) => Some(Emitted(At(prog, 0, item), file.write(destination, Some(Held(output, view_kind(view)))), later, names));
     match bytes.same(1) {
-        True => Some(Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
-        False => match bytes.same(4) {
-            True => Some(Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), later,
-                names)),
-            False => match bytes.same(8) {
-                True => Some(Emitted(At(prog, 0, Load(WordLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
-                False => None,
+        True => out(LoadByte(ByteLoad(destination, base))),
+        False => match bytes.same(2) {
+            True => out(asm_half_load(HalfLoad(destination, base))),
+            False => match bytes.same(4) {
+                True => out(asm_dword_load(DwordLoad(destination, base))),
+                False => match bytes.same(8) { True => out(Load(WordLoad(destination, base))), False => None },
             },
         },
     }
@@ -984,43 +1052,27 @@ theorem emit_load_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
         (emits: EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, n, view, output, place), heap, heap, out)) =>
         j(sym(bytes.same_sound(n, e)), λ k _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, k, view, output, place),
             heap, heap, out), emits);
-    (match bytes.same(1) as λ v => bytes.same(1) = v → MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-            Loads(spans, values, heap, bytes, view, output, place), heap, heap, match v {
-                True => Some(Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), out_file, later, names)),
-                False => match bytes.same(4) {
-                    True => Some(Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), out_file, later, names)),
-                    False => match bytes.same(8) {
-                        True => Some(Emitted(At(prog, 0, Load(WordLoad(destination, base))), out_file, later, names)),
-                        False => None,
-                    },
+    match one: bytes.same(1) {
+        True => at(1, one, Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), out_file, later, names),
+            load_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                found, apart, later, names, heap)),
+        False => match two: bytes.same(2) {
+            True => at(2, two, Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), out_file, later, names),
+                load_half_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                    found, apart, later, names, heap)),
+            False => match four: bytes.same(4) {
+                True => at(4, four, Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), out_file, later, names),
+                    load_dword_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                        found, apart, later, names, heap)),
+                False => match eight: bytes.same(8) {
+                    True => at(8, eight, Emitted(At(prog, 0, Load(WordLoad(destination, base))), out_file, later, names),
+                        load_word_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                            found, apart, later, names, heap)),
+                    False => trivial,
                 },
-            }) {
-        True => λ e => at(1, e, Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), out_file, later, names),
-            load_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination, found, apart,
-                later, names, heap)),
-        False => λ _ => (match bytes.same(4) as λ v => bytes.same(4) = v → MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-                Loads(spans, values, heap, bytes, view, output, place), heap, heap, match v {
-                    True => Some(Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), out_file, later, names)),
-                    False => match bytes.same(8) {
-                        True => Some(Emitted(At(prog, 0, Load(WordLoad(destination, base))), out_file, later, names)),
-                        False => None,
-                    },
-                }) {
-            True => λ e => at(4, e, Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), out_file, later, names),
-                load_dword_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination, found, apart,
-                    later, names, heap)),
-            False => λ _ => (match bytes.same(8) as λ v => bytes.same(8) = v → MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-                    Loads(spans, values, heap, bytes, view, output, place), heap, heap, match v {
-                        True => Some(Emitted(At(prog, 0, Load(WordLoad(destination, base))), out_file, later, names)),
-                        False => None,
-                    }) {
-                True => λ e => at(8, e, Emitted(At(prog, 0, Load(WordLoad(destination, base))), out_file, later, names),
-                    load_word_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination, found,
-                        apart, later, names, heap)),
-                False => λ _ => trivial,
-            })(refl),
-        })(refl),
-    })(refl)
+            },
+        },
+    }
 }
 
 // A store at its width, through a base the encoding takes plainly.
@@ -1029,11 +1081,14 @@ fn emit_store(prog: Prog, file: File, base, source: Gpr, bytes: Nat, later: List
         False => None,
         True => match bytes.same(1) {
             True => Some(Emitted(At(prog, 0, StoreByte(ByteStore(base, source))), file, later, names)),
-            False => match bytes.same(4) {
-                True => Some(Emitted(At(prog, 0, asm_dword_store(DwordStore(base, source))), file, later, names)),
-                False => match bytes.same(8) {
-                    True => Some(Emitted(At(prog, 0, asm_word_store(WordStore(base, source))), file, later, names)),
-                    False => None,
+            False => match bytes.same(2) {
+                True => Some(Emitted(At(prog, 0, asm_half_store(HalfStore(base, source))), file, later, names)),
+                False => match bytes.same(4) {
+                    True => Some(Emitted(At(prog, 0, asm_dword_store(DwordStore(base, source))), file, later, names)),
+                    False => match bytes.same(8) {
+                        True => Some(Emitted(At(prog, 0, asm_word_store(WordStore(base, source))), file, later, names)),
+                        False => None,
+                    },
                 },
             },
         },
@@ -1057,15 +1112,20 @@ theorem emit_store_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
             True => at(1, one, Emitted(At(prog, 0, StoreByte(ByteStore(base, source))), file, later, names),
                 store_byte_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
                     at_place, at_value, plain, later, names, heap, after)),
-            False => match four: bytes.same(4) {
-                True => at(4, four, Emitted(At(prog, 0, asm_dword_store(DwordStore(base, source))), file, later, names),
-                    store_dword_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
+            False => match two: bytes.same(2) {
+                True => at(2, two, Emitted(At(prog, 0, asm_half_store(HalfStore(base, source))), file, later, names),
+                    store_half_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
                         at_place, at_value, plain, later, names, heap, after)),
-                False => match eight: bytes.same(8) {
-                    True => at(8, eight, Emitted(At(prog, 0, asm_word_store(WordStore(base, source))), file, later, names),
-                        store_word_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base,
-                            source, at_place, at_value, plain, later, names, heap, after)),
-                    False => trivial,
+                False => match four: bytes.same(4) {
+                    True => at(4, four, Emitted(At(prog, 0, asm_dword_store(DwordStore(base, source))), file, later, names),
+                        store_dword_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
+                            at_place, at_value, plain, later, names, heap, after)),
+                    False => match eight: bytes.same(8) {
+                        True => at(8, eight, Emitted(At(prog, 0, asm_word_store(WordStore(base, source))), file, later, names),
+                            store_word_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base,
+                                source, at_place, at_value, plain, later, names, heap, after)),
+                        False => trivial,
+                    },
                 },
             },
         },
