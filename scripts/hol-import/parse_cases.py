@@ -10,6 +10,14 @@ which of the upstream harness's agreement predicates it is checked by
   fp      fp_agrees             the same with a starting MXCSR and the tables below
   avx     avx_agrees            upper YMM halves and FS/GS bases, default processor
   avx_fp  avx_fp_agrees         one step, starting MXCSR, the tables below
+  x87     x87_agrees            x87 state before and after; the state is compared after a fault too
+  mmx     mmx_agrees            the same record, with the MXCSR expected afterwards
+  x87_slice5  x87_slice5_agrees the same, under the processor record the case names
+
+An x87 case's `cpu` is `CpuFault` (the default processor) or `profile`: a
+`CpuX87` record of what one processor returned for the transcendental
+instructions, partial remainders and save-image fields. The profile itself
+is not carried over, so those cases are not replayed.
 
 The output also carries the reciprocal tables of `fp_test_cpu`, which record
 what the observed processor returns for RCPPS and RSQRTPS.
@@ -20,10 +28,20 @@ HEX = r'0x([0-9a-fA-F]+)w'
 CORPORA = [('x86ExecCases[0-9]*Script.sml', 'exec'), ('x86FpCases[0-9]*Script.sml', 'fp'),
            ('x86AvxFpCases[0-9]*Script.sml', 'avx_fp'), ('x86FmaCases[0-9]*Script.sml', 'avx_fp'),
            ('x86F16cCases[0-9]*Script.sml', 'avx_fp'), ('x86AvxCases[0-9]*Script.sml', 'avx'),
-           ('x86GatherCases[0-9]*Script.sml', 'avx')]
+           ('x86GatherCases[0-9]*Script.sml', 'avx'), ('x86X87Cases[0-9]*Script.sml', 'x87'),
+           ('x86MmxCases[0-9]*Script.sml', 'mmx'), ('x86X87Slice5Cases[0-9]*Script.sml', 'x87_slice5')]
+KINDS = ('exec', 'fp', 'avx_fp', 'avx', 'x87', 'mmx', 'x87_slice5')
+X87_KINDS = ('x87', 'mmx', 'x87_slice5')
 
 def words(s):
     return [int(x, 16) for x in re.findall(HEX, s)]
+
+def spell_out(body):
+    """A window written `(bytes_of_num n v)`, the n little-endian bytes of v, as the list it stands for."""
+    def one(m):
+        n, v = int(m.group(1)), int(m.group(2), 0)
+        return '[' + '; '.join('0x%xw' % ((v >> (8 * i)) & 0xff) for i in range(n)) + ']'
+    return re.sub(r'\(bytes_of_num (\d+)\s+(0x[0-9a-fA-F]+|\d+)\)', one, body)
 
 def parse_exec(case, body):
     """The exec_case at the end of every kind of case."""
@@ -64,6 +82,7 @@ def parse_file(path, kind):
     pat = re.compile(r'\(\* ([^\n]*?) \*\)\nDefinition (\w+)_def\[nocompute\]:\n\s*\w+ : (\w+) =\s*(.*?)\nEnd', re.S)
     for m in pat.finditer(text):
         name, ident, ty, body = m.groups()
+        body = spell_out(body)
         assert ty == kind + '_case', (ident, ty)
         case = {'name': name, 'id': ident, 'file': os.path.basename(path), 'kind': kind}
         if kind in ('fp', 'avx_fp'):
@@ -78,8 +97,26 @@ def parse_file(path, kind):
                 case['ymmh_after'] = words(p.group(4))
                 case['fs_after'], case['gs_after'] = int(p.group(5), 16), int(p.group(6), 16)
             body = body[p.end():]
+        if kind in X87_KINDS:
+            # x87_snapshot # x87_snapshot # mask # rip # mxcsr # exec_case, behind the kind's own fields
+            head = {'x87': r'\(', 'mmx': r'\(' + HEX + r',\s*\(',
+                    'x87_slice5': r'\((CpuFault|CpuX87 <\|.*?save_mxcsr_mask := [^|]*\|>),\s*' + HEX + r',\s*\('}[kind]
+            num = r'(0x[0-9a-fA-F]+|\d+)w'          # a case that faults records `([], 0w, 0w, 0w)` afterwards
+            snap = r'\(\[([^\]]*)\],\s*' + num + r',\s*' + num + r',\s*' + num + r'\)'
+            p = re.match(head + snap + r',\s*' + snap + r',\s*' + num + r',\s*' + num + r',\s*' + num + r',\s*', body, re.S)
+            g = list(p.groups())
+            case['cpu'] = 'CpuFault'
+            if kind == 'x87_slice5': case['cpu'] = 'CpuFault' if g.pop(0) == 'CpuFault' else 'profile'
+            expected = int(g.pop(0), 16) if kind != 'x87' else None
+            case['st'], case['st_after'] = words(g[0]), words(g[4])
+            case['fcw'], case['fsw'], case['tags'] = (int(x, 0) for x in g[1:4])
+            case['fcw_after'], case['fsw_after'], case['tags_after'] = (int(x, 0) for x in g[5:8])
+            case['x87_mask'], case['x87_rip'], case['mxcsr'] = (int(x, 0) for x in g[8:11])
+            case['mxcsr_after'] = case['mxcsr'] if expected is None else expected
+            assert len(case['st']) == 8 and len(case['st_after']) in (0, 8), ident
+            body = body[p.end():]
         parse_exec(case, body)
-        assert ('ymmh_after' in case) == (case['outcome'] == 'reached') or kind in ('exec', 'fp'), ident
+        assert ('ymmh_after' in case) == (case['outcome'] == 'reached') or kind in ('exec', 'fp') + X87_KINDS, ident
         out.append(case)
     return out
 
@@ -103,7 +140,9 @@ if __name__ == '__main__':
     assert len({c['id'] for c in cases}) == len(cases)
     rcp, rsqrt = tables(os.path.join(src, 'x86TestHarnessScript.sml'))
     json.dump({'cases': cases, 'rcp': rcp, 'rsqrt': rsqrt}, open(dst, 'w'))
-    for kind in ('exec', 'fp', 'avx_fp', 'avx'):
+    for kind in KINDS:
         sel = [c for c in cases if c['kind'] == kind]
-        print('%-6s %5d cases; %d reached, %d faulted' % (kind, len(sel), sum(c['outcome'] == 'reached' for c in sel),
-                                                         sum(c['outcome'] != 'reached' for c in sel)))
+        note = ''
+        if kind in X87_KINDS: note = '; %d under a recorded processor profile' % sum(c['cpu'] == 'profile' for c in sel)
+        print('%-10s %5d cases; %d reached, %d faulted%s' % (kind, len(sel), sum(c['outcome'] == 'reached' for c in sel),
+                                                             sum(c['outcome'] != 'reached' for c in sel), note))

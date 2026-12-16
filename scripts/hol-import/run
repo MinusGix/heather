@@ -19,11 +19,13 @@
 #       Run it after `dump` and before committing; --names lists everything.
 #   run replay <workdir>                Heather and git. Fetches x86-hol at the
 #       commit the dump names and evaluates its hardware observations on the
-#       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx;
-#       default all), RANGE="first end" the cases from first up to but not
-#       including end, CHUNK the cases per file, JOBS the parallelism, LIMITS
-#       the rails of each evaluation (default dev,cpu=900). A file that
-#       already has an output is not run again: delete its .out to rerun it.
+#       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx,
+#       x87,mmx,x87_slice5; default all), RANGE="first end" the cases from
+#       first up to but not including end, CHUNK the cases per file, JOBS the
+#       parallelism, LIMITS the rails of each evaluation (default
+#       dev,cpu=900). A file that already has an output is not run again:
+#       delete its .out to rerun it. A replay of everything (no CORPUS, no
+#       RANGE) writes its counts to vendor/sequent-isa/replay.tsv.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -136,9 +138,36 @@ case $tier in
     py "$here/parse_cases.py" "$W/x86-hol/tests" "$W/x86/cases.json"
     py "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${CORPUS:-all} ${RANGE:-}
     # Untrusted evaluation; the evaluator's step budget is per file, hence the small files.
-    (cd "$repo" && ls "$W"/x86/replay/replay_*.hthr | while read -r f; do [ -s "${f%.hthr}.out" ] || echo "$f"; done |
-      xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$3" -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V" "${LIMITS:-dev,cpu=900}")
-    py "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
+    evaluate() {    # <parallelism> <limits>: every file that has no output yet
+      (cd "$repo" && ls "$W"/x86/replay/replay_*.hthr | while read -r f; do [ -s "${f%.hthr}.out" ] || echo "$f"; done |
+        xargs -P "$1" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$3" -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V" "$2")
+    }
+    # A floating-point case can take the whole memory rail, and JOBS of them at once more than the
+    # machine has. So the first pass gives each evaluation an equal share of the memory now free,
+    # and the files that share was too small for run again, one at a time, under the rail asked for.
+    # (The rail is taken to be dev's 8 GiB; a LIMITS that names its own memory rail is used as it is.)
+    limits=${LIMITS:-dev,cpu=900}
+    evaluate_all() {
+      local share mark
+      share=$(awk -v jobs="$JOBS" '/^MemAvailable:/ { print int($2 / 1024 / jobs) }' /proc/meminfo)
+      case $limits in *memory=*) share= ;; esac
+      if [ "$JOBS" -gt 1 ] && [ "${share:-8192}" -lt 8192 ]; then
+        mark=$(mktemp)
+        evaluate "$JOBS" "$limits,memory=${share}M"
+        { find "$W/x86/replay" -name 'replay_*.out' -newer "$mark" -exec grep -l '^error\[rail/memory\]' {} + || true; } | xargs -r rm -f
+        rm -f "$mark"
+        evaluate 1 "$limits"
+      else
+        evaluate "$JOBS" "$limits"
+      fi
+    }
+    evaluate_all
+    # A case that exhausts the evaluator takes the rest of its file with it: such files' cases get a
+    # file each and run again.
+    py "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" --split
+    evaluate_all
+    record=(); [ -n "${CORPUS:-}${RANGE:-}" ] || record=(--record "$V/replay.tsv" "$rev")
+    py "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${record[@]+"${record[@]}"}
     ;;
-  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

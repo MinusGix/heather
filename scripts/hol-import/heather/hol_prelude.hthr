@@ -70,7 +70,6 @@ fn h_eq_list<A>(eq: A → A → Bool, a: List<A>, b: List<A>) → Bool {
     }: Bool)
 }
 
-
 fn h_abs_diff(a: Nat, b: Nat) → Nat { (if a.leb(b) { b.sub(a) } else { a.sub(b) }: Nat) }
 // INT_MINw: only the top bit set.
 fn h_int_min(n: Nat) → BitVec(n) { (BitVec::one(): BitVec(n)).shift_left(n.pred()) }

@@ -20,6 +20,7 @@ root).
 |---|---|---|
 | `dump/x86.sexp.xz`, `dump/arm64.sexp.xz` | Every datatype and definition of the ISA theories, and of the HOL4 library theories they use, with full types. Its first lines name the commits it was taken from. | `scripts/hol-import/run dump` (needs HOL4) |
 | `x86isa.hthr`, `arm64isa.hthr` | The Heather modules. Their headers repeat the source commits. | `scripts/hol-import/run translate` (needs Python) |
+| `replay.tsv` | What the last whole hardware replay of `x86isa.hthr` found: per kind of observation how many agree, differ or give no result, and the instructions without a result with the cause. | `scripts/hol-import/run replay` (needs Heather and git) |
 | `LICENSE` | The upstream notices, verbatim. | by hand |
 
 Nothing here is edited by hand. The hand-written part of the translation
@@ -40,7 +41,9 @@ Heather's own files under Heather's licence.
   and `translate` fails if anything else is missing.
 - Hardware observations (x86-hol's `tests/`) are not checked in. `run
   replay` fetches them at the commit the dump names; that needs git and
-  Heather, not HOL4.
+  Heather, not HOL4. Its counts are checked in (`replay.tsv`), so what the
+  model has agreed with a processor on is read here and not from a figure
+  quoted elsewhere.
 
 ## Using and checking
 
@@ -84,7 +87,7 @@ scripts/hol-import/run check
 scripts/hol-import/run replay /path/outside/the/repo
 ```
 
-and commit the new dumps and modules together. `drift` says what the new
+and commit the new dumps, modules and `replay.tsv` together. `drift` says what the new
 dumps changed against the checked-in ones (datatypes, constructors, record
 fields and definitions, per theory), which is the readable form of the
 diff: the modules have one line per definition. A bump that changes the
