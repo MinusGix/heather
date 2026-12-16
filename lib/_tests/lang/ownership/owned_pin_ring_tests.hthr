@@ -6,6 +6,7 @@ import list;
 import nat;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_ring;
 import owned_pin_access;
 import owned_pin_auto;
@@ -13,21 +14,30 @@ import body;
 import owned_pin_loop;
 
 theorem push_result(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(ring_push::schema, owned::program_fns([ring_push::ir]), 0, read_args(xs, c, v)) =
-        [read_word(ring_push(xs, c, v).value), write_result(ring_push(xs, c, v).after)] {
-    ring_push::pin(ring_push_PinInput(xs, c, v, fits))
+    PinClient(ring_push::schema, owned::program_fns([ring_push::ir]),
+        ring_push::pin_args, ring_push::pin_result, ring_push_PinInput(xs, c, v, fits),
+        [write_result(xs), read_word(c), read_word(v)],
+        [read_word(ring_push(xs, c, v).value), write_result(ring_push(xs, c, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        ring_push::pin(ring_push_PinInput(xs, c, v, fits)))
 }
 
 theorem pop_result(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(ring_pop_or::schema, owned::program_fns([ring_pop_or::ir]), 0, read_args(xs, c, v)) =
-        [read_word(ring_pop_or(xs, c, v).value), write_result(ring_pop_or(xs, c, v).after)] {
-    ring_pop_or::pin(ring_pop_or_PinInput(xs, c, v, fits))
+    PinClient(ring_pop_or::schema, owned::program_fns([ring_pop_or::ir]),
+        ring_pop_or::pin_args, ring_pop_or::pin_result, ring_pop_or_PinInput(xs, c, v, fits),
+        [write_result(xs), read_word(c), read_word(v)],
+        [read_word(ring_pop_or(xs, c, v).value), write_result(ring_pop_or(xs, c, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        ring_pop_or::pin(ring_pop_or_PinInput(xs, c, v, fits)))
 }
 
 theorem peek_result(xs: List<u64>, c, i, d: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(ring_peek_or::schema, owned::program_fns([ring_peek_or::ir]), 0, peek_args(xs, c, i, d)) =
-        [read_word(ring_peek_or(xs, c, i, d))] {
-    ring_peek_or::pin(ring_peek_or_PinInput(xs, c, i, d, fits))
+    PinClient(ring_peek_or::schema, owned::program_fns([ring_peek_or::ir]),
+        ring_peek_or::pin_args, ring_peek_or::pin_result, ring_peek_or_PinInput(xs, c, i, d, fits),
+        [write_result(xs), read_word(c), read_word(i), read_word(d)],
+        [read_word(ring_peek_or(xs, c, i, d))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        ring_peek_or::pin(ring_peek_or_PinInput(xs, c, i, d, fits)))
 }
 
 // A candidate selected by the probe still has to reflect the write-back.

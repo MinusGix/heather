@@ -11,6 +11,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -19,23 +20,30 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 }
 
 theorem flat(xs: List<u64>, cap, size: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(iheap_pop_min::program), 0, [write_result(xs), read_word(cap), read_word(size)]) =
-        { let r = iheap_pop_min(xs, cap, size); [read_word(r.value), write_result(r.after)] } {
-    iheap_pop_min::pin(iheap_pop_min_PinInput(xs, cap, size, fits))
+    PinClient(iheap_pop_min::schema, owned::program_fns(iheap_pop_min::program),
+        iheap_pop_min::pin_args, iheap_pop_min::pin_result, iheap_pop_min_PinInput(xs, cap, size, fits),
+        [write_result(xs), read_word(cap), read_word(size)],
+        { let r = iheap_pop_min(xs, cap, size); [read_word(r.value), write_result(r.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        iheap_pop_min::pin(iheap_pop_min_PinInput(xs, cap, size, fits)))
 }
 
 theorem split_unsigned(h: PolyIHeap<u64>, ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_iheap_pop_min_u64::program), 0,
-        [write_result(h.heap), write_result(h.pos), write_result(h.keys)]) =
-        { let r = poly_iheap_pop_min_u64(h); [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] } {
-    poly_iheap_pop_min_u64::pin(poly_iheap_pop_min_u64_PinInput(h, ids, pos, keys))
+    PinClient(poly_iheap_pop_min_u64::schema, owned::program_fns(poly_iheap_pop_min_u64::program),
+        poly_iheap_pop_min_u64::pin_args, poly_iheap_pop_min_u64::pin_result, poly_iheap_pop_min_u64_PinInput(h, ids, pos, keys),
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys)],
+        { let r = poly_iheap_pop_min_u64(h); [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ids, ⟨pos, ⟨keys, trivial⟩⟩⟩⟩,
+        poly_iheap_pop_min_u64::pin(poly_iheap_pop_min_u64_PinInput(h, ids, pos, keys)))
 }
 
 theorem split_signed(h: PolyIHeap<SInt(64)>, ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_iheap_pop_min_i64::program), 0,
-        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits))]) =
-        { let r = poly_iheap_pop_min_i64(h); [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] } {
-    poly_iheap_pop_min_i64::pin(poly_iheap_pop_min_i64_PinInput(h, ids, pos, keys))
+    PinClient(poly_iheap_pop_min_i64::schema, owned::program_fns(poly_iheap_pop_min_i64::program),
+        poly_iheap_pop_min_i64::pin_args, poly_iheap_pop_min_i64::pin_result, poly_iheap_pop_min_i64_PinInput(h, ids, pos, keys),
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits))],
+        { let r = poly_iheap_pop_min_i64(h); [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ids, ⟨pos, ⟨mapped_fits(h.keys, λ x => x.bits, keys), trivial⟩⟩⟩⟩,
+        poly_iheap_pop_min_i64::pin(poly_iheap_pop_min_i64_PinInput(h, ids, pos, keys)))
 }
 
 fn tied() → iheap_pop_min::PinInput {

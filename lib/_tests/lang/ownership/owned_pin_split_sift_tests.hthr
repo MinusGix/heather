@@ -10,6 +10,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -19,11 +20,13 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 
 theorem insert_u64(h: PolyIHeap<u64>, id: u64, key: u64,
     ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_iheap_insert_u64::program), 0,
-        [write_result(h.heap), write_result(h.pos), write_result(h.keys), read_word(id), read_word(key)]) =
+    PinClient(poly_iheap_insert_u64::schema, owned::program_fns(poly_iheap_insert_u64::program),
+        poly_iheap_insert_u64::pin_args, poly_iheap_insert_u64::pin_result, poly_iheap_insert_u64_PinInput(h, id, key, ids, pos, keys),
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys), read_word(id), read_word(key)],
         { let r = poly_iheap_insert_u64(h, id, key);
-          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] } {
-    poly_iheap_insert_u64::pin(poly_iheap_insert_u64_PinInput(h, id, key, ids, pos, keys))
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ids, ⟨pos, ⟨keys, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_iheap_insert_u64::pin(poly_iheap_insert_u64_PinInput(h, id, key, ids, pos, keys)))
 }
 
 theorem insert_u64_example():
@@ -35,11 +38,13 @@ theorem insert_u64_example():
 
 theorem decrease_key_u64(h: PolyIHeap<u64>, id: u64, key: u64,
     ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_iheap_decrease_key_u64::program), 0,
-        [write_result(h.heap), write_result(h.pos), write_result(h.keys), read_word(id), read_word(key)]) =
+    PinClient(poly_iheap_decrease_key_u64::schema, owned::program_fns(poly_iheap_decrease_key_u64::program),
+        poly_iheap_decrease_key_u64::pin_args, poly_iheap_decrease_key_u64::pin_result, poly_iheap_decrease_key_u64_PinInput(h, id, key, ids, pos, keys),
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys), read_word(id), read_word(key)],
         { let r = poly_iheap_decrease_key_u64(h, id, key);
-          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] } {
-    poly_iheap_decrease_key_u64::pin(poly_iheap_decrease_key_u64_PinInput(h, id, key, ids, pos, keys))
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ids, ⟨pos, ⟨keys, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_iheap_decrease_key_u64::pin(poly_iheap_decrease_key_u64_PinInput(h, id, key, ids, pos, keys)))
 }
 
 theorem decrease_key_u64_example():
@@ -51,11 +56,13 @@ theorem decrease_key_u64_example():
 
 theorem insert_i64(h: PolyIHeap<SInt(64)>, id: u64, key: SInt(64),
     ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_iheap_insert_i64::program), 0,
-        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits)), read_word(id), read_word(key.bits)]) =
+    PinClient(poly_iheap_insert_i64::schema, owned::program_fns(poly_iheap_insert_i64::program),
+        poly_iheap_insert_i64::pin_args, poly_iheap_insert_i64::pin_result, poly_iheap_insert_i64_PinInput(h, id, key, ids, pos, keys),
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits)), read_word(id), read_word(key.bits)],
         { let r = poly_iheap_insert_i64(h, id, key);
-          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] } {
-    poly_iheap_insert_i64::pin(poly_iheap_insert_i64_PinInput(h, id, key, ids, pos, keys))
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ids, ⟨pos, ⟨mapped_fits(h.keys, λ x => x.bits, keys), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_iheap_insert_i64::pin(poly_iheap_insert_i64_PinInput(h, id, key, ids, pos, keys)))
 }
 
 theorem insert_i64_example():
@@ -67,11 +74,13 @@ theorem insert_i64_example():
 
 theorem decrease_key_i64(h: PolyIHeap<SInt(64)>, id: u64, key: SInt(64),
     ids: h.heap.len() < Nat::pow(2, 64), pos: h.pos.len() < Nat::pow(2, 64), keys: h.keys.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_iheap_decrease_key_i64::program), 0,
-        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits)), read_word(id), read_word(key.bits)]) =
+    PinClient(poly_iheap_decrease_key_i64::schema, owned::program_fns(poly_iheap_decrease_key_i64::program),
+        poly_iheap_decrease_key_i64::pin_args, poly_iheap_decrease_key_i64::pin_result, poly_iheap_decrease_key_i64_PinInput(h, id, key, ids, pos, keys),
+        [write_result(h.heap), write_result(h.pos), write_result(h.keys.map(λ x => x.bits)), read_word(id), read_word(key.bits)],
         { let r = poly_iheap_decrease_key_i64(h, id, key);
-          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] } {
-    poly_iheap_decrease_key_i64::pin(poly_iheap_decrease_key_i64_PinInput(h, id, key, ids, pos, keys))
+          [read_word(r.value), write_result(r.after.heap), write_result(r.after.pos), write_result(r.after.keys.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ids, ⟨pos, ⟨mapped_fits(h.keys, λ x => x.bits, keys), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_iheap_decrease_key_i64::pin(poly_iheap_decrease_key_i64_PinInput(h, id, key, ids, pos, keys)))
 }
 
 theorem decrease_key_i64_example():

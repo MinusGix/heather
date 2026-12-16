@@ -9,6 +9,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -17,17 +18,21 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 }
 
 theorem insert(m, kv: List<u64>, size, key, val: u64, small: m.len() < Nat::pow(2, 64), fits: kv.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(rh_insert::program), 0,
-        [write_result(m), write_result(kv), read_word(size), read_word(key), read_word(val)]) =
-        { let r = rh_insert(m, kv, size, key, val); [read_word(r.value), write_result(r.meta), write_result(r.kv)] } {
-    rh_insert::pin(rh_insert_PinInput(m, kv, size, key, val, small, fits))
+    PinClient(rh_insert::schema, owned::program_fns(rh_insert::program),
+        rh_insert::pin_args, rh_insert::pin_result, rh_insert_PinInput(m, kv, size, key, val, small, fits),
+        [write_result(m), write_result(kv), read_word(size), read_word(key), read_word(val)],
+        { let r = rh_insert(m, kv, size, key, val); [read_word(r.value), write_result(r.meta), write_result(r.kv)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        rh_insert::pin(rh_insert_PinInput(m, kv, size, key, val, small, fits)))
 }
 
 theorem remove(m, kv: List<u64>, size, key: u64, small: m.len() < Nat::pow(2, 64), fits: kv.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(rh_remove::program), 0,
-        [write_result(m), write_result(kv), read_word(size), read_word(key)]) =
-        { let r = rh_remove(m, kv, size, key); [read_word(r.value), write_result(r.meta), write_result(r.kv)] } {
-    rh_remove::pin(rh_remove_PinInput(m, kv, size, key, small, fits))
+    PinClient(rh_remove::schema, owned::program_fns(rh_remove::program),
+        rh_remove::pin_args, rh_remove::pin_result, rh_remove_PinInput(m, kv, size, key, small, fits),
+        [write_result(m), write_result(kv), read_word(size), read_word(key)],
+        { let r = rh_remove(m, kv, size, key); [read_word(r.value), write_result(r.meta), write_result(r.kv)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        rh_remove::pin(rh_remove_PinInput(m, kv, size, key, small, fits)))
 }
 
 fn insertion() → rh_insert::PinInput {

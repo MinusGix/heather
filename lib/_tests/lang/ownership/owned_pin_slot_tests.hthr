@@ -3,6 +3,7 @@
 import slot_map_native;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_access;
 import owned_pin_slot;
 import owned_pin_auto;
@@ -13,21 +14,30 @@ import list;
 import nat;
 
 theorem lookup_result(xs: List<u64>, c, h, d: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(slotmap_get_or::schema, owned::program_fns([slotmap_get_or::ir]), 0, peek_args(xs, c, h, d)) =
-        [read_word(slotmap_get_or(xs, c, h, d))] {
-    slotmap_get_or::pin(slotmap_get_or_PinInput(xs, c, h, d, fits))
+    PinClient(slotmap_get_or::schema, owned::program_fns([slotmap_get_or::ir]),
+        slotmap_get_or::pin_args, slotmap_get_or::pin_result, slotmap_get_or_PinInput(xs, c, h, d, fits),
+        [write_result(xs), read_word(c), read_word(h), read_word(d)],
+        [read_word(slotmap_get_or(xs, c, h, d))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        slotmap_get_or::pin(slotmap_get_or_PinInput(xs, c, h, d, fits)))
 }
 
 theorem remove_result(xs: List<u64>, c, h: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(slotmap_remove::schema, owned::program_fns([slotmap_remove::ir]), 0, read_args(xs, c, h)) =
-        [read_word(slotmap_remove(xs, c, h).value), write_result(slotmap_remove(xs, c, h).after)] {
-    slotmap_remove::pin(slotmap_remove_PinInput(xs, c, h, fits))
+    PinClient(slotmap_remove::schema, owned::program_fns([slotmap_remove::ir]),
+        slotmap_remove::pin_args, slotmap_remove::pin_result, slotmap_remove_PinInput(xs, c, h, fits),
+        [write_result(xs), read_word(c), read_word(h)],
+        [read_word(slotmap_remove(xs, c, h).value), write_result(slotmap_remove(xs, c, h).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        slotmap_remove::pin(slotmap_remove_PinInput(xs, c, h, fits)))
 }
 
 theorem insert_result(xs: List<u64>, c, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(slotmap_insert::schema, owned::program_fns([slotmap_insert::ir]), 0, read_args(xs, c, v)) =
-        [read_word(slotmap_insert(xs, c, v).value), write_result(slotmap_insert(xs, c, v).after)] {
-    slotmap_insert::pin(slotmap_insert_PinInput(xs, c, v, fits))
+    PinClient(slotmap_insert::schema, owned::program_fns([slotmap_insert::ir]),
+        slotmap_insert::pin_args, slotmap_insert::pin_result, slotmap_insert_PinInput(xs, c, v, fits),
+        [write_result(xs), read_word(c), read_word(v)],
+        [read_word(slotmap_insert(xs, c, v).value), write_result(slotmap_insert(xs, c, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        slotmap_insert::pin(slotmap_insert_PinInput(xs, c, v, fits)))
 }
 
 // The probe sees the same live value. A different stale-handle fallback

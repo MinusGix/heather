@@ -4,6 +4,7 @@ import nat;
 import bitvec;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_spec;
 import shape;
 import body;
@@ -11,9 +12,12 @@ import placement_seam;
 import spec_closed;
 
 theorem snapshot_exact(xs: List<u64>, out, f: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(snapshot_order::schema, owned::program_fns(snapshot_order::program), 0, [write_result(xs), read_word(out), read_word(f)]) =
-        { let y = snapshot_order(xs, out, f); [read_word(y.value), write_result(y.after)] } {
-    snapshot_order::pin(snapshot_order_PinInput(xs, out, f, fits))
+    PinClient(snapshot_order::schema, owned::program_fns(snapshot_order::program),
+        snapshot_order::pin_args, snapshot_order::pin_result, snapshot_order_PinInput(xs, out, f, fits),
+        [write_result(xs), read_word(out), read_word(f)],
+        { let y = snapshot_order(xs, out, f); [read_word(y.value), write_result(y.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        snapshot_order::pin(snapshot_order_PinInput(xs, out, f, fits)))
 }
 
 // Root 0 points at node 3 twice. Node 3 points to itself. Output starts at 9.

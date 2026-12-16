@@ -1,0 +1,26 @@
+// An entry can ignore some inputs. In that case two invocations of its
+// world may be definitionally equal with distinct argument lists.
+// Match both lists directly, before asking for the behavior on them.
+import list;
+import nat;
+import body;
+import owned;
+import owned_pin;
+import owned_spec;
+import placement_seam;
+import spec_closed;
+
+record PinClient<A>(ds: List<TypeDesc>, fs: List<Func>, encode, result: A → PinData(ds), a: A,
+    args, out: PinData(ds)) {
+    inputs: encode(a) = args,
+    outputs: result(a) = out,
+    allowed: Inv(spec_tys(ds), spec_strs(ds), funcs_at(fs), 0, args),
+    source: leaf_world(ds, fs, 0, args) = out,
+}
+
+// The inherited length bound still applies when exposing the bits
+// of a signed word or encoding an optional value.
+theorem mapped_fits<A, B>(xs: List<A>, f: A → B, fits: xs.len() < Nat::pow(2, 64)):
+    xs.map(f).len() < Nat::pow(2, 64) {
+    rewrite(xs.len_map(f), fits)
+}

@@ -6,6 +6,7 @@ import nat;
 import bitvec;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_layout;
 import owned_spec;
 import shape;
@@ -14,10 +15,12 @@ import placement_seam;
 import spec_closed;
 
 theorem cutsat_exact(xs: List<u64>, vars, rows, rounds: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(cutsat_solve::schema, owned::program_fns(cutsat_solve::program), 0,
-        [write_result(xs), read_word(vars), read_word(rows), read_word(rounds)]) =
-        { let r = cutsat_solve(xs, vars, rows, rounds); [read_word(r.value), write_result(r.after)] } {
-    cutsat_solve::pin(cutsat_solve_PinInput(xs, vars, rows, rounds, fits))
+    PinClient(cutsat_solve::schema, owned::program_fns(cutsat_solve::program),
+        cutsat_solve::pin_args, cutsat_solve::pin_result, cutsat_solve_PinInput(xs, vars, rows, rounds, fits),
+        [write_result(xs), read_word(vars), read_word(rows), read_word(rounds)],
+        { let r = cutsat_solve(xs, vars, rows, rounds); [read_word(r.value), write_result(r.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        cutsat_solve::pin(cutsat_solve_PinInput(xs, vars, rows, rounds, fits)))
 }
 
 // The original nested name literal exceeded the tactic host's expression

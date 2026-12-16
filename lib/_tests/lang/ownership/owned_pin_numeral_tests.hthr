@@ -4,6 +4,7 @@ import bitvec;
 import nat;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_model;
 import owned_spec;
 import shape;
@@ -12,9 +13,12 @@ import placement_seam;
 import spec_closed;
 
 theorem numeral_exact(out: List<u64>, xs: List<u8>, ofit: out.len() < Nat::pow(2, 64), xfit: xs.len() < Nat::pow(2, 64)):
-    leaf_world(lex_numeral::schema, owned::program_fns(lex_numeral::program), 0, [Dyn(SNamed(0), out), Dyn(SNamed(1), xs)]) =
-        { let y = lex_numeral(out, xs); [as_word(lex_numeral::schema, y.value), Dyn(SNamed(0), y.after)] } {
-    lex_numeral::pin(lex_numeral_PinInput(out, xs, ofit, xfit))
+    PinClient(lex_numeral::schema, owned::program_fns(lex_numeral::program),
+        lex_numeral::pin_args, lex_numeral::pin_result, lex_numeral_PinInput(out, xs, ofit, xfit),
+        [Dyn(SNamed(0), out), Dyn(SNamed(1), xs)],
+        { let y = lex_numeral(out, xs); [as_word(lex_numeral::schema, y.value), Dyn(SNamed(0), y.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨ofit, ⟨xfit, trivial⟩⟩⟩,
+        lex_numeral::pin(lex_numeral_PinInput(out, xs, ofit, xfit)))
 }
 
 // 1.2e-3 has an effective exponent of -4 and a mantissa of 12.

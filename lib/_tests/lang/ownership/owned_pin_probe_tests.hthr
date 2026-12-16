@@ -11,6 +11,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -19,26 +20,32 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 }
 
 theorem flat_lookup(meta, kv: List<u64>, k, d: u64, small: meta.len() < Nat::pow(2, 64), fits: kv.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(rh_get_or::program), 0,
-        [write_result(meta), write_result(kv), read_word(k), read_word(d)]) =
-        [read_word(rh_get_or(meta, kv, k, d))] {
-    rh_get_or::pin(rh_get_or_PinInput(meta, kv, k, d, small, fits))
+    PinClient(rh_get_or::schema, owned::program_fns(rh_get_or::program),
+        rh_get_or::pin_args, rh_get_or::pin_result, rh_get_or_PinInput(meta, kv, k, d, small, fits),
+        [write_result(meta), write_result(kv), read_word(k), read_word(d)],
+        [read_word(rh_get_or(meta, kv, k, d))]) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        rh_get_or::pin(rh_get_or_PinInput(meta, kv, k, d, small, fits)))
 }
 
 theorem signed_value(t: PolyRobinHood<u64, SInt(64)>, k: u64, d: SInt(64),
     small: t.dists.len() < Nat::pow(2, 64), keys: t.keys.len() < Nat::pow(2, 64), vals: t.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_rh_get_u64_i64::program), 0,
-        [write_result(t.dists), write_result(t.keys), write_result(t.vals.map(λ x => x.bits)), read_word(k), read_word(d.bits)]) =
-        [read_word(poly_rh_get_u64_i64(t, k, d).bits)] {
-    poly_rh_get_u64_i64::pin(poly_rh_get_u64_i64_PinInput(t, k, d, small, keys, vals))
+    PinClient(poly_rh_get_u64_i64::schema, owned::program_fns(poly_rh_get_u64_i64::program),
+        poly_rh_get_u64_i64::pin_args, poly_rh_get_u64_i64::pin_result, poly_rh_get_u64_i64_PinInput(t, k, d, small, keys, vals),
+        [write_result(t.dists), write_result(t.keys), write_result(t.vals.map(λ x => x.bits)), read_word(k), read_word(d.bits)],
+        [read_word(poly_rh_get_u64_i64(t, k, d).bits)]) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨keys, ⟨mapped_fits(t.vals, λ x => x.bits, vals), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_rh_get_u64_i64::pin(poly_rh_get_u64_i64_PinInput(t, k, d, small, keys, vals)))
 }
 
 theorem signed_key(t: PolyRobinHood<SInt(64), u64>, k: SInt(64), d: u64,
     small: t.dists.len() < Nat::pow(2, 64), keys: t.keys.len() < Nat::pow(2, 64), vals: t.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_rh_get_i64_u64::program), 0,
-        [write_result(t.dists), write_result(t.keys.map(λ x => x.bits)), write_result(t.vals), read_word(k.bits), read_word(d)]) =
-        [read_word(poly_rh_get_i64_u64(t, k, d))] {
-    poly_rh_get_i64_u64::pin(poly_rh_get_i64_u64_PinInput(t, k, d, small, keys, vals))
+    PinClient(poly_rh_get_i64_u64::schema, owned::program_fns(poly_rh_get_i64_u64::program),
+        poly_rh_get_i64_u64::pin_args, poly_rh_get_i64_u64::pin_result, poly_rh_get_i64_u64_PinInput(t, k, d, small, keys, vals),
+        [write_result(t.dists), write_result(t.keys.map(λ x => x.bits)), write_result(t.vals), read_word(k.bits), read_word(d)],
+        [read_word(poly_rh_get_i64_u64(t, k, d))]) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨mapped_fits(t.keys, λ x => x.bits, keys), ⟨vals, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_rh_get_i64_u64::pin(poly_rh_get_i64_u64_PinInput(t, k, d, small, keys, vals)))
 }
 
 // Both 0 and 1 hash to slot zero in a two-slot table. A probe must

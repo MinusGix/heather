@@ -9,19 +9,26 @@ import bitvec;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
 theorem lower_pin(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(stree_lower_bound::program), 0, [write_result(xs), read_word(x)]) =
-        [read_word(stree_lower_bound(xs, x))] {
-    stree_lower_bound::pin(stree_lower_bound_PinInput(xs, x, fits))
+    PinClient(stree_lower_bound::schema, owned::program_fns(stree_lower_bound::program),
+        stree_lower_bound::pin_args, stree_lower_bound::pin_result, stree_lower_bound_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(stree_lower_bound(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        stree_lower_bound::pin(stree_lower_bound_PinInput(xs, x, fits)))
 }
 
 theorem has_pin(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(stree_has::program), 0, [write_result(xs), read_word(x)]) =
-        [read_word(stree_has(xs, x))] {
-    stree_has::pin(stree_has_PinInput(xs, x, fits))
+    PinClient(stree_has::schema, owned::program_fns(stree_has::program),
+        stree_has::pin_args, stree_has::pin_result, stree_has_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(stree_has(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        stree_has::pin(stree_has_PinInput(xs, x, fits)))
 }
 
 fn sample() → List<u64> { [9, 10, 11, 12, 13, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8] }

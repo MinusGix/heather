@@ -4,6 +4,7 @@ import nat;
 import bitvec;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_spec;
 import shape;
 import body;
@@ -11,9 +12,12 @@ import placement_seam;
 import spec_closed;
 
 theorem solver_exact(xs: List<u64>, mode: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(cc_solve::schema, owned::program_fns(cc_solve::program), 0, [write_result(xs), read_word(mode)]) =
-        { let y = cc_solve(xs, mode); [read_word(y.value), write_result(y.after)] } {
-    cc_solve::pin(cc_solve_PinInput(xs, mode, fits))
+    PinClient(cc_solve::schema, owned::program_fns(cc_solve::program),
+        cc_solve::pin_args, cc_solve::pin_result, cc_solve_PinInput(xs, mode, fits),
+        [write_result(xs), read_word(mode)],
+        { let y = cc_solve(xs, mode); [read_word(y.value), write_result(y.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        cc_solve::pin(cc_solve_PinInput(xs, mode, fits)))
 }
 
 // Node 0 is its own representative. There is one input equation 0 = 0

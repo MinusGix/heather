@@ -10,6 +10,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -19,11 +20,13 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 
 theorem insert_u64_i64(t: PolyRobinHood<u64, SInt(64)>, key: u64, val: SInt(64),
     small: t.dists.len() < Nat::pow(2, 64), keys: t.keys.len() < Nat::pow(2, 64), vals: t.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_rh_insert_u64_i64::program), 0,
-        [write_result(t.dists), write_result(t.keys), write_result(t.vals.map(λ x => x.bits)), read_word(key), read_word(val.bits)]) =
+    PinClient(poly_rh_insert_u64_i64::schema, owned::program_fns(poly_rh_insert_u64_i64::program),
+        poly_rh_insert_u64_i64::pin_args, poly_rh_insert_u64_i64::pin_result, poly_rh_insert_u64_i64_PinInput(t, key, val, small, keys, vals),
+        [write_result(t.dists), write_result(t.keys), write_result(t.vals.map(λ x => x.bits)), read_word(key), read_word(val.bits)],
         { let r = poly_rh_insert_u64_i64(t, key, val);
-          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys), write_result(r.after.vals.map(λ x => x.bits))] } {
-    poly_rh_insert_u64_i64::pin(poly_rh_insert_u64_i64_PinInput(t, key, val, small, keys, vals))
+          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys), write_result(r.after.vals.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨keys, ⟨mapped_fits(t.vals, λ x => x.bits, vals), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_rh_insert_u64_i64::pin(poly_rh_insert_u64_i64_PinInput(t, key, val, small, keys, vals)))
 }
 
 fn case_insert_u64_i64() → poly_rh_insert_u64_i64::PinInput {
@@ -42,11 +45,13 @@ theorem wrong_insert_u64_i64():
 
 theorem remove_u64_i64(t: PolyRobinHood<u64, SInt(64)>, key: u64,
     small: t.dists.len() < Nat::pow(2, 64), keys: t.keys.len() < Nat::pow(2, 64), vals: t.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_rh_remove_u64_i64::program), 0,
-        [write_result(t.dists), write_result(t.keys), write_result(t.vals.map(λ x => x.bits)), read_word(key)]) =
+    PinClient(poly_rh_remove_u64_i64::schema, owned::program_fns(poly_rh_remove_u64_i64::program),
+        poly_rh_remove_u64_i64::pin_args, poly_rh_remove_u64_i64::pin_result, poly_rh_remove_u64_i64_PinInput(t, key, small, keys, vals),
+        [write_result(t.dists), write_result(t.keys), write_result(t.vals.map(λ x => x.bits)), read_word(key)],
         { let r = poly_rh_remove_u64_i64(t, key);
-          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys), write_result(r.after.vals.map(λ x => x.bits))] } {
-    poly_rh_remove_u64_i64::pin(poly_rh_remove_u64_i64_PinInput(t, key, small, keys, vals))
+          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys), write_result(r.after.vals.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨keys, ⟨mapped_fits(t.vals, λ x => x.bits, vals), ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        poly_rh_remove_u64_i64::pin(poly_rh_remove_u64_i64_PinInput(t, key, small, keys, vals)))
 }
 
 fn case_remove_u64_i64() → poly_rh_remove_u64_i64::PinInput {
@@ -65,11 +70,13 @@ theorem wrong_remove_u64_i64():
 
 theorem insert_i64_u64(t: PolyRobinHood<SInt(64), u64>, key: SInt(64), val: u64,
     small: t.dists.len() < Nat::pow(2, 64), keys: t.keys.len() < Nat::pow(2, 64), vals: t.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_rh_insert_i64_u64::program), 0,
-        [write_result(t.dists), write_result(t.keys.map(λ x => x.bits)), write_result(t.vals), read_word(key.bits), read_word(val)]) =
+    PinClient(poly_rh_insert_i64_u64::schema, owned::program_fns(poly_rh_insert_i64_u64::program),
+        poly_rh_insert_i64_u64::pin_args, poly_rh_insert_i64_u64::pin_result, poly_rh_insert_i64_u64_PinInput(t, key, val, small, keys, vals),
+        [write_result(t.dists), write_result(t.keys.map(λ x => x.bits)), write_result(t.vals), read_word(key.bits), read_word(val)],
         { let r = poly_rh_insert_i64_u64(t, key, val);
-          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys.map(λ x => x.bits)), write_result(r.after.vals)] } {
-    poly_rh_insert_i64_u64::pin(poly_rh_insert_i64_u64_PinInput(t, key, val, small, keys, vals))
+          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys.map(λ x => x.bits)), write_result(r.after.vals)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨mapped_fits(t.keys, λ x => x.bits, keys), ⟨vals, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_rh_insert_i64_u64::pin(poly_rh_insert_i64_u64_PinInput(t, key, val, small, keys, vals)))
 }
 
 fn case_insert_i64_u64() → poly_rh_insert_i64_u64::PinInput {
@@ -88,11 +95,13 @@ theorem wrong_insert_i64_u64():
 
 theorem remove_i64_u64(t: PolyRobinHood<SInt(64), u64>, key: SInt(64),
     small: t.dists.len() < Nat::pow(2, 64), keys: t.keys.len() < Nat::pow(2, 64), vals: t.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_rh_remove_i64_u64::program), 0,
-        [write_result(t.dists), write_result(t.keys.map(λ x => x.bits)), write_result(t.vals), read_word(key.bits)]) =
+    PinClient(poly_rh_remove_i64_u64::schema, owned::program_fns(poly_rh_remove_i64_u64::program),
+        poly_rh_remove_i64_u64::pin_args, poly_rh_remove_i64_u64::pin_result, poly_rh_remove_i64_u64_PinInput(t, key, small, keys, vals),
+        [write_result(t.dists), write_result(t.keys.map(λ x => x.bits)), write_result(t.vals), read_word(key.bits)],
         { let r = poly_rh_remove_i64_u64(t, key);
-          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys.map(λ x => x.bits)), write_result(r.after.vals)] } {
-    poly_rh_remove_i64_u64::pin(poly_rh_remove_i64_u64_PinInput(t, key, small, keys, vals))
+          [read_word(r.value), write_result(r.after.dists), write_result(r.after.keys.map(λ x => x.bits)), write_result(r.after.vals)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨small, ⟨mapped_fits(t.keys, λ x => x.bits, keys), ⟨vals, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        poly_rh_remove_i64_u64::pin(poly_rh_remove_i64_u64_PinInput(t, key, small, keys, vals)))
 }
 
 fn case_remove_i64_u64() → poly_rh_remove_i64_u64::PinInput {

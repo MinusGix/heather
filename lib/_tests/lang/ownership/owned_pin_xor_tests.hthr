@@ -1,6 +1,7 @@
 import xor_filter_native;
 import owned_pin_xor;
 import owned_pin;
+import owned_pin_client;
 import owned;
 import owned_spec;
 import spec_closed;
@@ -12,10 +13,12 @@ import list;
 import bitvec;
 
 theorem agrees(fps: List<u8>, block_len, seed, x: u64, fits: fps.len() < Nat::pow(2, 64)):
-    leaf_world(xor8_has::schema, owned::program_fns([xor8_has::ir]), 0,
-        [Dyn(SNamed(0), fps), word(block_len), word(seed), word(x)]) =
-    [word(xor8_has(fps, block_len, seed, x))] {
-    xor8_has::pin(xor8_has_PinInput(fps, block_len, seed, x, fits))
+    PinClient(xor8_has::schema, owned::program_fns([xor8_has::ir]),
+        xor8_has::pin_args, xor8_has::pin_result, xor8_has_PinInput(fps, block_len, seed, x, fits),
+        [Dyn(SNamed(0), fps), word(block_len), word(seed), word(x)],
+        [word(xor8_has(fps, block_len, seed, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        xor8_has::pin(xor8_has_PinInput(fps, block_len, seed, x, fits)))
 }
 
 // At x=42 and seed=13 the indices are 1, 7 and 11. Their bytes

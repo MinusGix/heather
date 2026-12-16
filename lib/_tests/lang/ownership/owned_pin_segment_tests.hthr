@@ -9,6 +9,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 import segtree_native;
@@ -19,9 +20,12 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 }
 
 theorem segtree_sum_set_entry(xs: List<u64>, idx: u64, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(segtree_sum_set::program), 0, read_args(xs, idx, v)) =
-        [read_word(segtree_sum_set(xs, idx, v).value), write_result(segtree_sum_set(xs, idx, v).after)] {
-    segtree_sum_set::pin(segtree_sum_set_PinInput(xs, idx, v, fits))
+    PinClient(segtree_sum_set::schema, owned::program_fns(segtree_sum_set::program),
+        segtree_sum_set::pin_args, segtree_sum_set::pin_result, segtree_sum_set_PinInput(xs, idx, v, fits),
+        [write_result(xs), read_word(idx), read_word(v)],
+        [read_word(segtree_sum_set(xs, idx, v).value), write_result(segtree_sum_set(xs, idx, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        segtree_sum_set::pin(segtree_sum_set_PinInput(xs, idx, v, fits)))
 }
 
 theorem segtree_sum_set_example():
@@ -32,9 +36,12 @@ theorem segtree_sum_set_example():
 }
 
 theorem segtree_min_set_entry(xs: List<u64>, idx: u64, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(segtree_min_set::program), 0, read_args(xs, idx, v)) =
-        [read_word(segtree_min_set(xs, idx, v).value), write_result(segtree_min_set(xs, idx, v).after)] {
-    segtree_min_set::pin(segtree_min_set_PinInput(xs, idx, v, fits))
+    PinClient(segtree_min_set::schema, owned::program_fns(segtree_min_set::program),
+        segtree_min_set::pin_args, segtree_min_set::pin_result, segtree_min_set_PinInput(xs, idx, v, fits),
+        [write_result(xs), read_word(idx), read_word(v)],
+        [read_word(segtree_min_set(xs, idx, v).value), write_result(segtree_min_set(xs, idx, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        segtree_min_set::pin(segtree_min_set_PinInput(xs, idx, v, fits)))
 }
 
 theorem segtree_min_set_example():
@@ -45,9 +52,12 @@ theorem segtree_min_set_example():
 }
 
 theorem poly_segtree_sum_set_entry(xs: List<u64>, idx: u64, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_segtree_sum_set::program), 0, read_args(xs, idx, v)) =
-        [read_word(poly_segtree_sum_set(xs, idx, v).value), write_result(poly_segtree_sum_set(xs, idx, v).after)] {
-    poly_segtree_sum_set::pin(poly_segtree_sum_set_PinInput(xs, idx, v, fits))
+    PinClient(poly_segtree_sum_set::schema, owned::program_fns(poly_segtree_sum_set::program),
+        poly_segtree_sum_set::pin_args, poly_segtree_sum_set::pin_result, poly_segtree_sum_set_PinInput(xs, idx, v, fits),
+        [write_result(xs), read_word(idx), read_word(v)],
+        [read_word(poly_segtree_sum_set(xs, idx, v).value), write_result(poly_segtree_sum_set(xs, idx, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        poly_segtree_sum_set::pin(poly_segtree_sum_set_PinInput(xs, idx, v, fits)))
 }
 
 theorem poly_segtree_sum_set_example():
@@ -58,9 +68,12 @@ theorem poly_segtree_sum_set_example():
 }
 
 theorem poly_segtree_min_set_entry(xs: List<u64>, idx: u64, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_segtree_min_set::program), 0, read_args(xs, idx, v)) =
-        [read_word(poly_segtree_min_set(xs, idx, v).value), write_result(poly_segtree_min_set(xs, idx, v).after)] {
-    poly_segtree_min_set::pin(poly_segtree_min_set_PinInput(xs, idx, v, fits))
+    PinClient(poly_segtree_min_set::schema, owned::program_fns(poly_segtree_min_set::program),
+        poly_segtree_min_set::pin_args, poly_segtree_min_set::pin_result, poly_segtree_min_set_PinInput(xs, idx, v, fits),
+        [write_result(xs), read_word(idx), read_word(v)],
+        [read_word(poly_segtree_min_set(xs, idx, v).value), write_result(poly_segtree_min_set(xs, idx, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        poly_segtree_min_set::pin(poly_segtree_min_set_PinInput(xs, idx, v, fits)))
 }
 
 theorem poly_segtree_min_set_example():
@@ -71,9 +84,12 @@ theorem poly_segtree_min_set_example():
 }
 
 theorem poly_segtree_i64_set_entry(xs: List<SInt(64)>, idx: u64, v: SInt(64), fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_segtree_i64_set::program), 0, read_args(xs.map(λ x => x.bits), idx, v.bits)) =
-        [read_word(poly_segtree_i64_set(xs, idx, v).value), write_result(poly_segtree_i64_set(xs, idx, v).after.map(λ x => x.bits))] {
-    poly_segtree_i64_set::pin(poly_segtree_i64_set_PinInput(xs, idx, v, fits))
+    PinClient(poly_segtree_i64_set::schema, owned::program_fns(poly_segtree_i64_set::program),
+        poly_segtree_i64_set::pin_args, poly_segtree_i64_set::pin_result, poly_segtree_i64_set_PinInput(xs, idx, v, fits),
+        [write_result(xs.map(λ x => x.bits)), read_word(idx), read_word(v.bits)],
+        [read_word(poly_segtree_i64_set(xs, idx, v).value), write_result(poly_segtree_i64_set(xs, idx, v).after.map(λ x => x.bits))]) {
+    PinClient(refl, refl, ⟨refl, ⟨mapped_fits(xs, λ x => x.bits, fits), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        poly_segtree_i64_set::pin(poly_segtree_i64_set_PinInput(xs, idx, v, fits)))
 }
 
 theorem poly_segtree_i64_set_example():
@@ -89,9 +105,12 @@ theorem stale_root(): segtree_sum_set::pin_result(segtree_sum_set_PinInput([0, 7
     [read_word(1), write_result([0, 7, 8, 5])] { refl }
 
 theorem segtree_sum_query_entry(xs: List<u64>, l, r: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(segtree_sum_query::program), 0, read_args(xs, l, r)) =
-        [read_word(segtree_sum_query(xs, l, r))] {
-    segtree_sum_query::pin(segtree_sum_query_PinInput(xs, l, r, fits))
+    PinClient(segtree_sum_query::schema, owned::program_fns(segtree_sum_query::program),
+        segtree_sum_query::pin_args, segtree_sum_query::pin_result, segtree_sum_query_PinInput(xs, l, r, fits),
+        [write_result(xs), read_word(l), read_word(r)],
+        [read_word(segtree_sum_query(xs, l, r))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        segtree_sum_query::pin(segtree_sum_query_PinInput(xs, l, r, fits)))
 }
 
 theorem segtree_sum_query_example():
@@ -102,9 +121,12 @@ theorem segtree_sum_query_example():
 }
 
 theorem segtree_min_query_entry(xs: List<u64>, l, r: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(segtree_min_query::program), 0, read_args(xs, l, r)) =
-        [read_word(segtree_min_query(xs, l, r))] {
-    segtree_min_query::pin(segtree_min_query_PinInput(xs, l, r, fits))
+    PinClient(segtree_min_query::schema, owned::program_fns(segtree_min_query::program),
+        segtree_min_query::pin_args, segtree_min_query::pin_result, segtree_min_query_PinInput(xs, l, r, fits),
+        [write_result(xs), read_word(l), read_word(r)],
+        [read_word(segtree_min_query(xs, l, r))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        segtree_min_query::pin(segtree_min_query_PinInput(xs, l, r, fits)))
 }
 
 theorem segtree_min_query_example():
@@ -115,9 +137,12 @@ theorem segtree_min_query_example():
 }
 
 theorem poly_segtree_sum_query_entry(xs: List<u64>, l, r: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_segtree_sum_query::program), 0, read_args(xs, l, r)) =
-        [read_word(poly_segtree_sum_query(xs, l, r))] {
-    poly_segtree_sum_query::pin(poly_segtree_sum_query_PinInput(xs, l, r, fits))
+    PinClient(poly_segtree_sum_query::schema, owned::program_fns(poly_segtree_sum_query::program),
+        poly_segtree_sum_query::pin_args, poly_segtree_sum_query::pin_result, poly_segtree_sum_query_PinInput(xs, l, r, fits),
+        [write_result(xs), read_word(l), read_word(r)],
+        [read_word(poly_segtree_sum_query(xs, l, r))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        poly_segtree_sum_query::pin(poly_segtree_sum_query_PinInput(xs, l, r, fits)))
 }
 
 theorem poly_segtree_sum_query_example():
@@ -128,9 +153,12 @@ theorem poly_segtree_sum_query_example():
 }
 
 theorem poly_segtree_min_query_entry(xs: List<u64>, l, r: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_segtree_min_query::program), 0, read_args(xs, l, r)) =
-        [read_word(poly_segtree_min_query(xs, l, r))] {
-    poly_segtree_min_query::pin(poly_segtree_min_query_PinInput(xs, l, r, fits))
+    PinClient(poly_segtree_min_query::schema, owned::program_fns(poly_segtree_min_query::program),
+        poly_segtree_min_query::pin_args, poly_segtree_min_query::pin_result, poly_segtree_min_query_PinInput(xs, l, r, fits),
+        [write_result(xs), read_word(l), read_word(r)],
+        [read_word(poly_segtree_min_query(xs, l, r))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        poly_segtree_min_query::pin(poly_segtree_min_query_PinInput(xs, l, r, fits)))
 }
 
 theorem poly_segtree_min_query_example():
@@ -141,9 +169,12 @@ theorem poly_segtree_min_query_example():
 }
 
 theorem poly_segtree_i64_query_entry(xs: List<SInt(64)>, l, r: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_segtree_i64_query::program), 0, read_args(xs.map(λ x => x.bits), l, r)) =
-        [read_word(poly_segtree_i64_query(xs, l, r).bits)] {
-    poly_segtree_i64_query::pin(poly_segtree_i64_query_PinInput(xs, l, r, fits))
+    PinClient(poly_segtree_i64_query::schema, owned::program_fns(poly_segtree_i64_query::program),
+        poly_segtree_i64_query::pin_args, poly_segtree_i64_query::pin_result, poly_segtree_i64_query_PinInput(xs, l, r, fits),
+        [write_result(xs.map(λ x => x.bits)), read_word(l), read_word(r)],
+        [read_word(poly_segtree_i64_query(xs, l, r).bits)]) {
+    PinClient(refl, refl, ⟨refl, ⟨mapped_fits(xs, λ x => x.bits, fits), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        poly_segtree_i64_query::pin(poly_segtree_i64_query_PinInput(xs, l, r, fits)))
 }
 
 theorem poly_segtree_i64_query_example():

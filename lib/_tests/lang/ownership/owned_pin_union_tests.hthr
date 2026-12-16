@@ -2,6 +2,7 @@
 // writes survive, including when the order of the two finds reverses.
 import owned_union_find_tests;
 import owned_pin;
+import owned_pin_client;
 import owned;
 import owned_spec;
 import spec_closed;
@@ -12,14 +13,20 @@ import list;
 import nat;
 
 theorem find_agrees(p: List<u64>, n, a: u64, fits: p.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(uf_find::program), 0, [write_result(p), read_word(n), read_word(a)]) =
-        { let r = uf_find(p, n, a); [read_word(r.value), write_result(r.after)] } {
-    uf_find::pin(uf_find_PinInput(p, n, a, fits))
+    PinClient(uf_find::schema, owned::program_fns(uf_find::program),
+        uf_find::pin_args, uf_find::pin_result, uf_find_PinInput(p, n, a, fits),
+        [write_result(p), read_word(n), read_word(a)],
+        { let r = uf_find(p, n, a); [read_word(r.value), write_result(r.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        uf_find::pin(uf_find_PinInput(p, n, a, fits)))
 }
 theorem union_agrees(p: List<u64>, n, a, b: u64, fits: p.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(uf_union::program), 0, [write_result(p), read_word(n), read_word(a), read_word(b)]) =
-        { let r = uf_union(p, n, a, b); [read_word(r.value), write_result(r.after)] } {
-    uf_union::pin(uf_union_PinInput(p, n, a, b, fits))
+    PinClient(uf_union::schema, owned::program_fns(uf_union::program),
+        uf_union::pin_args, uf_union::pin_result, uf_union_PinInput(p, n, a, b, fits),
+        [write_result(p), read_word(n), read_word(a), read_word(b)],
+        { let r = uf_union(p, n, a, b); [read_word(r.value), write_result(r.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        uf_union::pin(uf_union_PinInput(p, n, a, b, fits)))
 }
 
 fn forest() → List<u64> { [1, 2, 2, 4, 5, 5] }

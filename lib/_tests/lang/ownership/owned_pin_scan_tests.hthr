@@ -3,6 +3,7 @@
 import linked_abi_demo;
 import poly_containers_native;
 import owned_pin;
+import owned_pin_client;
 import owned;
 import owned_spec;
 import body;
@@ -17,9 +18,12 @@ import logic;
 import word_repr;
 
 theorem signed_scan(xs: List<SInt(64)>, scale, bias: SInt(64), fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(abi_i64_axpy_sum::program), 0, [write_result(xs.map(λ x => x.bits)), read_word(scale.bits), read_word(bias.bits)]) =
-        [read_word(abi_i64_axpy_sum(xs, scale, bias).bits)] {
-    abi_i64_axpy_sum::pin(abi_i64_axpy_sum_PinInput(xs, scale, bias, fits))
+    PinClient(abi_i64_axpy_sum::schema, owned::program_fns(abi_i64_axpy_sum::program),
+        abi_i64_axpy_sum::pin_args, abi_i64_axpy_sum::pin_result, abi_i64_axpy_sum_PinInput(xs, scale, bias, fits),
+        [write_result(xs.map(λ x => x.bits)), read_word(scale.bits), read_word(bias.bits)],
+        [read_word(abi_i64_axpy_sum(xs, scale, bias).bits)]) {
+    PinClient(refl, refl, ⟨refl, ⟨mapped_fits(xs, λ x => x.bits, fits), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        abi_i64_axpy_sum::pin(abi_i64_axpy_sum_PinInput(xs, scale, bias, fits)))
 }
 fn signed_case() → abi_i64_axpy_sum::PinInput { abi_i64_axpy_sum_PinInput([4, -2, 1], -3, 1, trivial) }
 theorem valid_signed(): Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns(abi_i64_axpy_sum::program)), 0, abi_i64_axpy_sum::pin_args(signed_case())) {
@@ -34,10 +38,12 @@ theorem lost_bias(): abi_i64_axpy_sum::pin_result(signed_case()) = [read_word(0x
 
 // Backward search distinguishes the fallback, first hit and later hit.
 theorem backward_pin(xs: List<Option<AbiNonZero64>>, d: Option<AbiNonZero64>, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(abi_opt_nz_first::program), 0,
-        [write_result(xs.map(AbiNonZero64::option_repr().encode)), read_word(AbiNonZero64::option_repr().encode(d))]) =
-        [read_word(AbiNonZero64::option_repr().encode(abi_opt_nz_first(xs, d)))] {
-    abi_opt_nz_first::pin(abi_opt_nz_first_PinInput(xs, d, fits))
+    PinClient(abi_opt_nz_first::schema, owned::program_fns(abi_opt_nz_first::program),
+        abi_opt_nz_first::pin_args, abi_opt_nz_first::pin_result, abi_opt_nz_first_PinInput(xs, d, fits),
+        [write_result(xs.map(AbiNonZero64::option_repr().encode)), read_word(AbiNonZero64::option_repr().encode(d))],
+        [read_word(AbiNonZero64::option_repr().encode(abi_opt_nz_first(xs, d)))]) {
+    PinClient(refl, refl, ⟨refl, ⟨mapped_fits(xs, AbiNonZero64::option_repr().encode, fits), ⟨trivial, trivial⟩⟩⟩,
+        abi_opt_nz_first::pin(abi_opt_nz_first_PinInput(xs, d, fits)))
 }
 fn backward_case() → abi_opt_nz_first::PinInput {
     let a = AbiNonZero64(7, squash(BitVec::ne_of_eq_bit(64, 7, 0, refl)));
@@ -57,10 +63,12 @@ theorem backward_last(): abi_opt_nz_first::pin_result(backward_case()) = [read_w
 
 // Forward search distinguishes the fallback, first hit and later hit.
 theorem forward_pin(xs: List<Option<PolyNonZero64>>, d: Option<PolyNonZero64>, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(poly_opt_first_nz64::program), 0,
-        [write_result(xs.map(PolyNonZero64::option_repr().encode)), read_word(PolyNonZero64::option_repr().encode(d))]) =
-        [read_word(PolyNonZero64::option_repr().encode(poly_opt_first_nz64(xs, d)))] {
-    poly_opt_first_nz64::pin(poly_opt_first_nz64_PinInput(xs, d, fits))
+    PinClient(poly_opt_first_nz64::schema, owned::program_fns(poly_opt_first_nz64::program),
+        poly_opt_first_nz64::pin_args, poly_opt_first_nz64::pin_result, poly_opt_first_nz64_PinInput(xs, d, fits),
+        [write_result(xs.map(PolyNonZero64::option_repr().encode)), read_word(PolyNonZero64::option_repr().encode(d))],
+        [read_word(PolyNonZero64::option_repr().encode(poly_opt_first_nz64(xs, d)))]) {
+    PinClient(refl, refl, ⟨refl, ⟨mapped_fits(xs, PolyNonZero64::option_repr().encode, fits), ⟨trivial, trivial⟩⟩⟩,
+        poly_opt_first_nz64::pin(poly_opt_first_nz64_PinInput(xs, d, fits)))
 }
 fn forward_case() → poly_opt_first_nz64::PinInput {
     let a = PolyNonZero64(7, squash(BitVec::ne_of_eq_bit(64, 7, 0, refl)));

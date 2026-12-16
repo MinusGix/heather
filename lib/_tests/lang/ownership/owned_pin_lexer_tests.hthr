@@ -5,6 +5,7 @@ import nat;
 import bitvec;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_model;
 import owned_spec;
 import shape;
@@ -13,15 +14,20 @@ import placement_seam;
 import spec_closed;
 
 theorem step_exact(state, b: u64):
-    leaf_world(lex_escape_step::schema, owned::program_fns(lex_escape_step::program), 0,
-        [as_word(lex_escape_step::schema, state), as_word(lex_escape_step::schema, b)]) =
-        [as_word(lex_escape_step::schema, lex_escape_step(state, b))] {
-    lex_escape_step::pin(lex_escape_step_PinInput(state, b))
+    PinClient(lex_escape_step::schema, owned::program_fns(lex_escape_step::program),
+        lex_escape_step::pin_args, lex_escape_step::pin_result, lex_escape_step_PinInput(state, b),
+        [as_word(lex_escape_step::schema, state), as_word(lex_escape_step::schema, b)],
+        [as_word(lex_escape_step::schema, lex_escape_step(state, b))]) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩,
+        lex_escape_step::pin(lex_escape_step_PinInput(state, b)))
 }
 theorem slot_exact(text: List<u8>, fits: text.len() < Nat::pow(2, 64)):
-    leaf_world(lex_slot::schema, owned::program_fns(lex_slot::program), 0, [Dyn(SNamed(0), text)]) =
-        { let r = lex_slot(text); [as_word(lex_slot::schema, r.index), as_word(lex_slot::schema, r.error_end)] } {
-    lex_slot::pin(lex_slot_PinInput(text, fits))
+    PinClient(lex_slot::schema, owned::program_fns(lex_slot::program),
+        lex_slot::pin_args, lex_slot::pin_result, lex_slot_PinInput(text, fits),
+        [Dyn(SNamed(0), text)],
+        { let r = lex_slot(text); [as_word(lex_slot::schema, r.index), as_word(lex_slot::schema, r.error_end)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, trivial⟩⟩,
+        lex_slot::pin(lex_slot_PinInput(text, fits)))
 }
 
 fn example() → lex_slot::PinInput { lex_slot_PinInput([194, 183, 226, 130, 132, 226, 130, 130], trivial) }

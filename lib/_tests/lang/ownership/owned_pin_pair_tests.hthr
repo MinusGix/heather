@@ -24,6 +24,7 @@ import spec_world;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_words;
 import owned_pin_pair;
 import linked_abi_demo;
@@ -34,17 +35,21 @@ theorem packed_signature(): narrow_params(abi_packed_read::schema, [abi_packed_r
 theorem poly_signature(): narrow_params(poly_slot_read_u8_u64::schema, [poly_slot_read_u8_u64::ir]) = Some([]) { refl }
 
 theorem packed_value(x: u8, y: u64):
-    leaf_world(abi_packed_read::schema, owned::program_fns([abi_packed_read::ir]), 0,
-        [Dyn(SNamed(0), ⟨x, ⟨y, trivial⟩⟩)]) =
-        [Dyn(SWord(WBits(64)), abi_packed_read(PackedHdr(x, y)))] {
-    abi_packed_read::pin(abi_packed_read_PinInput(x, y))
+    PinClient(abi_packed_read::schema, owned::program_fns([abi_packed_read::ir]),
+        abi_packed_read::pin_args, abi_packed_read::pin_result, abi_packed_read_PinInput(x, y),
+        [Dyn(SNamed(0), ⟨x, ⟨y, trivial⟩⟩)],
+        [Dyn(SWord(WBits(64)), abi_packed_read(PackedHdr(x, y)))]) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, trivial⟩⟩,
+        abi_packed_read::pin(abi_packed_read_PinInput(x, y)))
 }
 
 theorem slot_value(x: u8, y: u64):
-    leaf_world(poly_slot_read_u8_u64::schema, owned::program_fns([poly_slot_read_u8_u64::ir]), 0,
-        [Dyn(SNamed(0), ⟨x, ⟨y, trivial⟩⟩)]) =
-        [Dyn(SWord(WBits(64)), poly_slot_read_u8_u64(PolyPairSlot(x, y)))] {
-    poly_slot_read_u8_u64::pin(poly_slot_read_u8_u64_PinInput(x, y))
+    PinClient(poly_slot_read_u8_u64::schema, owned::program_fns([poly_slot_read_u8_u64::ir]),
+        poly_slot_read_u8_u64::pin_args, poly_slot_read_u8_u64::pin_result, poly_slot_read_u8_u64_PinInput(x, y),
+        [Dyn(SNamed(0), ⟨x, ⟨y, trivial⟩⟩)],
+        [Dyn(SWord(WBits(64)), poly_slot_read_u8_u64(PolyPairSlot(x, y)))]) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, trivial⟩⟩,
+        poly_slot_read_u8_u64::pin(poly_slot_read_u8_u64_PinInput(x, y)))
 }
 
 // A record is one reference argument. The caller has no narrow word
@@ -68,7 +73,7 @@ theorem packed_public<M>(x: u8, y: u64, access: FetchAccess<M>, data: ByteReadAc
     let out: List<Dyn(tys)> = [pin_word(tys, abi_packed_read(PackedHdr(x, y)))];
     let code = owned_end_to_end<M>(ds, packed_fs(), refl, packed_placed(), refl, packed_plan(), packed_code(), refl,
         access, data, last, origin, stack, top, spans, blocks);
-    let pin = pinned_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, args, out, code, packed_value(x, y));
+    let pin = pinned_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, args, out, code, packed_value(x, y).source);
     pinned_sysv_entry<M>(tys, p, packed_placed(), site, stack, top, spans, blocks, args, out, [], [],
         pin, sysv_adapter<M>([], [], refl, refl), refl, refl)
 }
@@ -83,11 +88,13 @@ def skipped_byte::ir: Func = word_only::ir;
 generate pin_pair("skipped_byte", "PackedHdr");
 
 theorem updated_slot(key: u64, old, delta: SInt(64)):
-    leaf_world(poly_slot_add_i64::schema, owned::program_fns([poly_slot_add_i64::ir]), 0,
-        [Dyn(SNamed(0), ⟨key, ⟨old.bits, trivial⟩⟩), Dyn(SWord(WBits(64)), delta.bits)]) =
+    PinClient(poly_slot_add_i64::schema, owned::program_fns([poly_slot_add_i64::ir]),
+        poly_slot_add_i64::pin_args, poly_slot_add_i64::pin_result, poly_slot_add_i64_PinInput(key, old, delta),
+        [Dyn(SNamed(0), ⟨key, ⟨old.bits, trivial⟩⟩), Dyn(SWord(WBits(64)), delta.bits)],
         { let r = poly_slot_add_i64(PolyPairSlot(key, old), delta);
-          [Dyn(SWord(WBits(64)), r.value.bits), Dyn(SNamed(0), ⟨r.after.key, ⟨r.after.val.bits, trivial⟩⟩)] } {
-    poly_slot_add_i64::pin(poly_slot_add_i64_PinInput(key, old, delta))
+          [Dyn(SWord(WBits(64)), r.value.bits), Dyn(SNamed(0), ⟨r.after.key, ⟨r.after.val.bits, trivial⟩⟩)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, trivial⟩⟩⟩,
+        poly_slot_add_i64::pin(poly_slot_add_i64_PinInput(key, old, delta)))
 }
 
 // The result and new value are still right. An unrelated key write is visible.

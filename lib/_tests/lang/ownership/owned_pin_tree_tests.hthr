@@ -3,6 +3,7 @@
 import bit_tree_native;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_access;
 import owned_pin_tree;
 import owned_pin_auto;
@@ -14,27 +15,39 @@ import bool;
 import bitvec;
 
 theorem insert_result(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(bittree_insert::schema, owned::program_fns([bittree_insert::ir]), 0, [write_result(xs), read_word(x)]) =
-        [read_word(bittree_insert(xs, x).value), write_result(bittree_insert(xs, x).after)] {
-    bittree_insert::pin(bittree_insert_PinInput(xs, x, fits))
+    PinClient(bittree_insert::schema, owned::program_fns([bittree_insert::ir]),
+        bittree_insert::pin_args, bittree_insert::pin_result, bittree_insert_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(bittree_insert(xs, x).value), write_result(bittree_insert(xs, x).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        bittree_insert::pin(bittree_insert_PinInput(xs, x, fits)))
 }
 
-theorem remove_result(a: bittree_remove::PinInput):
-    leaf_world(bittree_remove::schema, owned::program_fns([bittree_remove::ir]), 0, [write_result(a.xs), read_word(a.x)]) =
-        [read_word(bittree_remove(a.xs, a.x).value), write_result(bittree_remove(a.xs, a.x).after)] {
-    bittree_remove::pin(a)
+theorem remove_result(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    PinClient(bittree_remove::schema, owned::program_fns([bittree_remove::ir]),
+        bittree_remove::pin_args, bittree_remove::pin_result, bittree_remove_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(bittree_remove(xs, x).value), write_result(bittree_remove(xs, x).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        bittree_remove::pin(bittree_remove_PinInput(xs, x, fits)))
 }
 
-theorem successor_result(a: bittree_next_ge::PinInput):
-    leaf_world(bittree_next_ge::schema, owned::program_fns([bittree_next_ge::ir]), 0, [write_result(a.xs), read_word(a.x)]) =
-        [read_word(bittree_next_ge(a.xs, a.x))] {
-    bittree_next_ge::pin(a)
+theorem successor_result(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    PinClient(bittree_next_ge::schema, owned::program_fns([bittree_next_ge::ir]),
+        bittree_next_ge::pin_args, bittree_next_ge::pin_result, bittree_next_ge_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(bittree_next_ge(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        bittree_next_ge::pin(bittree_next_ge_PinInput(xs, x, fits)))
 }
 
-theorem predecessor_result(a: bittree_prev_le::PinInput):
-    leaf_world(bittree_prev_le::schema, owned::program_fns([bittree_prev_le::ir]), 0, [write_result(a.xs), read_word(a.x)]) =
-        [read_word(bittree_prev_le(a.xs, a.x))] {
-    bittree_prev_le::pin(a)
+theorem predecessor_result(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
+    PinClient(bittree_prev_le::schema, owned::program_fns([bittree_prev_le::ir]),
+        bittree_prev_le::pin_args, bittree_prev_le::pin_result, bittree_prev_le_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(bittree_prev_le(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        bittree_prev_le::pin(bittree_prev_le_PinInput(xs, x, fits)))
 }
 
 // The count is correct, but replacing the summary word must be refused.

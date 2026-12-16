@@ -6,15 +6,19 @@ import owned;
 import owned_spec;
 import spec_closed;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import owned_pin_budget;
 import owned_pin_eytzinger;
 import eytzinger_native;
 
 theorem lower_entry(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(eytzinger_lower_bound::program), 0, [write_result(xs), read_word(x)]) =
-        [read_word(eytzinger_lower_bound(xs, x))] {
-    eytzinger_lower_bound::pin(eytzinger_lower_bound_PinInput(xs, x, fits))
+    PinClient(eytzinger_lower_bound::schema, owned::program_fns(eytzinger_lower_bound::program),
+        eytzinger_lower_bound::pin_args, eytzinger_lower_bound::pin_result, eytzinger_lower_bound_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(eytzinger_lower_bound(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        eytzinger_lower_bound::pin(eytzinger_lower_bound_PinInput(xs, x, fits)))
 }
 
 theorem lower_input(): Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns(eytzinger_lower_bound::program)), 0,
@@ -23,9 +27,12 @@ theorem lower_input(): Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned:
 }
 
 theorem has_entry(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(eytzinger_has::program), 0, [write_result(xs), read_word(x)]) =
-        [read_word(eytzinger_has(xs, x))] {
-    eytzinger_has::pin(eytzinger_has_PinInput(xs, x, fits))
+    PinClient(eytzinger_has::schema, owned::program_fns(eytzinger_has::program),
+        eytzinger_has::pin_args, eytzinger_has::pin_result, eytzinger_has_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(eytzinger_has(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        eytzinger_has::pin(eytzinger_has_PinInput(xs, x, fits)))
 }
 
 theorem has_input(): Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns(eytzinger_has::program)), 0,

@@ -1,4 +1,4 @@
-// Call the pins without the generated encoders. The result must
+// Spell out each encoded list independently. The result must
 // expose every updated field of the original, typed source call.
 import poly_soa_containers_native;
 import logic;
@@ -10,6 +10,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -19,54 +20,66 @@ fn ValidInput(f: Func, args: PinData(read_schema())) → Type {
 
 theorem read_unsigned_slot(sm: PolySlotMap<u64>, h, d: u64,
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
-    leaf_world(poly_slotmap_get_u64::schema, owned::program_fns([poly_slotmap_get_u64::ir]), 0,
-      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(h), read_word(d)]) =
-      [read_word(poly_slotmap_get_u64(sm, h, d))] {
-    poly_slotmap_get_u64::pin(poly_slotmap_get_u64_PinInput(sm, h, d, small, fits))
+    PinClient(poly_slotmap_get_u64::schema, owned::program_fns([poly_slotmap_get_u64::ir]),
+        poly_slotmap_get_u64::pin_args, poly_slotmap_get_u64::pin_result, poly_slotmap_get_u64_PinInput(sm, h, d, small, fits),
+        [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(h), read_word(d)],
+        [read_word(poly_slotmap_get_u64(sm, h, d))]) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨small, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩⟩,
+        poly_slotmap_get_u64::pin(poly_slotmap_get_u64_PinInput(sm, h, d, small, fits)))
 }
 
 theorem read_slot(sm: PolySlotMap<SInt(64)>, h: u64, d: SInt(64),
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns([poly_slotmap_get_i64::ir]), 0,
-      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h), read_word(d.bits)]) =
-      [read_word(poly_slotmap_get_i64(sm, h, d).bits)] {
-    poly_slotmap_get_i64::pin(poly_slotmap_get_i64_PinInput(sm, h, d, small, fits))
+    PinClient(poly_slotmap_get_i64::schema, owned::program_fns([poly_slotmap_get_i64::ir]),
+        poly_slotmap_get_i64::pin_args, poly_slotmap_get_i64::pin_result, poly_slotmap_get_i64_PinInput(sm, h, d, small, fits),
+        [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h), read_word(d.bits)],
+        [read_word(poly_slotmap_get_i64(sm, h, d).bits)]) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨small, ⟨mapped_fits(sm.vals, λ x => x.bits, fits), ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩⟩,
+        poly_slotmap_get_i64::pin(poly_slotmap_get_i64_PinInput(sm, h, d, small, fits)))
 }
 
 theorem alloc_unsigned_slot(sm: PolySlotMap<u64>, v: u64,
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
-    leaf_world(poly_slotmap_insert_u64::schema, owned::program_fns([poly_slotmap_insert_u64::ir]), 0,
-      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(v)]) =
-      { let r = poly_slotmap_insert_u64(sm, v);
-        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] } {
-    poly_slotmap_insert_u64::pin(poly_slotmap_insert_u64_PinInput(sm, v, small, fits))
+    PinClient(poly_slotmap_insert_u64::schema, owned::program_fns([poly_slotmap_insert_u64::ir]),
+        poly_slotmap_insert_u64::pin_args, poly_slotmap_insert_u64::pin_result, poly_slotmap_insert_u64_PinInput(sm, v, small, fits),
+        [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(v)],
+        { let r = poly_slotmap_insert_u64(sm, v);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨small, ⟨fits, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_slotmap_insert_u64::pin(poly_slotmap_insert_u64_PinInput(sm, v, small, fits)))
 }
 
 theorem alloc_slot(sm: PolySlotMap<SInt(64)>, v: SInt(64),
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns([poly_slotmap_insert_i64::ir]), 0,
-      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(v.bits)]) =
-      { let r = poly_slotmap_insert_i64(sm, v);
-        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals.map(λ x => x.bits))] } {
-    poly_slotmap_insert_i64::pin(poly_slotmap_insert_i64_PinInput(sm, v, small, fits))
+    PinClient(poly_slotmap_insert_i64::schema, owned::program_fns([poly_slotmap_insert_i64::ir]),
+        poly_slotmap_insert_i64::pin_args, poly_slotmap_insert_i64::pin_result, poly_slotmap_insert_i64_PinInput(sm, v, small, fits),
+        [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(v.bits)],
+        { let r = poly_slotmap_insert_i64(sm, v);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨small, ⟨mapped_fits(sm.vals, λ x => x.bits, fits), ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_slotmap_insert_i64::pin(poly_slotmap_insert_i64_PinInput(sm, v, small, fits)))
 }
 
 theorem release_slot(sm: PolySlotMap<u64>, h: u64,
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns([poly_slotmap_remove_u64::ir]), 0,
-      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(h)]) =
-      { let r = poly_slotmap_remove_u64(sm, h);
-        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] } {
-    poly_slotmap_remove_u64::pin(poly_slotmap_remove_u64_PinInput(sm, h, small, fits))
+    PinClient(poly_slotmap_remove_u64::schema, owned::program_fns([poly_slotmap_remove_u64::ir]),
+        poly_slotmap_remove_u64::pin_args, poly_slotmap_remove_u64::pin_result, poly_slotmap_remove_u64_PinInput(sm, h, small, fits),
+        [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(h)],
+        { let r = poly_slotmap_remove_u64(sm, h);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨small, ⟨fits, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_slotmap_remove_u64::pin(poly_slotmap_remove_u64_PinInput(sm, h, small, fits)))
 }
 
 theorem release_signed_slot(sm: PolySlotMap<SInt(64)>, h: u64,
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
-    leaf_world(poly_slotmap_remove_i64::schema, owned::program_fns([poly_slotmap_remove_i64::ir]), 0,
-      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h)]) =
-      { let r = poly_slotmap_remove_i64(sm, h);
-        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals.map(λ x => x.bits))] } {
-    poly_slotmap_remove_i64::pin(poly_slotmap_remove_i64_PinInput(sm, h, small, fits))
+    PinClient(poly_slotmap_remove_i64::schema, owned::program_fns([poly_slotmap_remove_i64::ir]),
+        poly_slotmap_remove_i64::pin_args, poly_slotmap_remove_i64::pin_result, poly_slotmap_remove_i64_PinInput(sm, h, small, fits),
+        [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h)],
+        { let r = poly_slotmap_remove_i64(sm, h);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals.map(λ x => x.bits))] }) {
+    PinClient(refl, refl, ⟨refl, ⟨trivial, ⟨trivial, ⟨small, ⟨mapped_fits(sm.vals, λ x => x.bits, fits), ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        poly_slotmap_remove_i64::pin(poly_slotmap_remove_i64_PinInput(sm, h, small, fits)))
 }
 
 theorem valid_generation():

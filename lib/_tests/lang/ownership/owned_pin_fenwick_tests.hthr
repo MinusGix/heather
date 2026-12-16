@@ -10,25 +10,35 @@ import shape;
 import placement_seam;
 import owned;
 import owned_pin;
+import owned_pin_client;
 import owned_pin_fenwick;
 import fenwick_native;
 
 theorem prefix_entry(xs: List<u64>, idx: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(fenwick_prefix_sum::program), 0, prefix_inputs(xs, idx)) =
-        [read_word(fenwick_prefix_sum(xs, idx))] {
-    fenwick_prefix_sum::pin(fenwick_prefix_sum_PinInput(xs, idx, fits))
+    PinClient(fenwick_prefix_sum::schema, owned::program_fns(fenwick_prefix_sum::program),
+        fenwick_prefix_sum::pin_args, fenwick_prefix_sum::pin_result, fenwick_prefix_sum_PinInput(xs, idx, fits),
+        [write_result(xs), read_word(idx)],
+        [read_word(fenwick_prefix_sum(xs, idx))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        fenwick_prefix_sum::pin(fenwick_prefix_sum_PinInput(xs, idx, fits)))
 }
 
 theorem point_entry(xs: List<u64>, idx, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(fenwick_add::program), 0, read_args(xs, idx, v)) =
-        [read_word(fenwick_add(xs, idx, v).value), write_result(fenwick_add(xs, idx, v).after)] {
-    fenwick_add::pin(fenwick_add_PinInput(xs, idx, v, fits))
+    PinClient(fenwick_add::schema, owned::program_fns(fenwick_add::program),
+        fenwick_add::pin_args, fenwick_add::pin_result, fenwick_add_PinInput(xs, idx, v, fits),
+        [write_result(xs), read_word(idx), read_word(v)],
+        [read_word(fenwick_add(xs, idx, v).value), write_result(fenwick_add(xs, idx, v).after)]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩,
+        fenwick_add::pin(fenwick_add_PinInput(xs, idx, v, fits)))
 }
 
 theorem lift_entry(xs: List<u64>, x: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(fenwick_lower_bound::program), 0, prefix_inputs(xs, x)) =
-        [read_word(fenwick_lower_bound(xs, x))] {
-    fenwick_lower_bound::pin(fenwick_lower_bound_PinInput(xs, x, fits))
+    PinClient(fenwick_lower_bound::schema, owned::program_fns(fenwick_lower_bound::program),
+        fenwick_lower_bound::pin_args, fenwick_lower_bound::pin_result, fenwick_lower_bound_PinInput(xs, x, fits),
+        [write_result(xs), read_word(x)],
+        [read_word(fenwick_lower_bound(xs, x))]) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, trivial⟩⟩⟩,
+        fenwick_lower_bound::pin(fenwick_lower_bound_PinInput(xs, x, fits)))
 }
 
 // Keeping the success flag while discarding the mutation changes the result.

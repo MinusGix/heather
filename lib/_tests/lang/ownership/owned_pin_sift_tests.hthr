@@ -10,6 +10,7 @@ import body;
 import owned;
 import owned_spec;
 import owned_pin;
+import owned_pin_client;
 import placement_seam;
 import spec_closed;
 
@@ -18,15 +19,21 @@ fn ValidInput(p: List<Func>, args: PinData(read_schema())) → Type {
 }
 
 theorem insert(xs: List<u64>, cap, size, k, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(iheap_insert::program), 0, [write_result(xs), read_word(cap), read_word(size), read_word(k), read_word(v)]) =
-        { let r = iheap_insert(xs, cap, size, k, v); [read_word(r.value), write_result(r.after)] } {
-    iheap_insert::pin(iheap_insert_PinInput(xs, cap, size, k, v, fits))
+    PinClient(iheap_insert::schema, owned::program_fns(iheap_insert::program),
+        iheap_insert::pin_args, iheap_insert::pin_result, iheap_insert_PinInput(xs, cap, size, k, v, fits),
+        [write_result(xs), read_word(cap), read_word(size), read_word(k), read_word(v)],
+        { let r = iheap_insert(xs, cap, size, k, v); [read_word(r.value), write_result(r.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        iheap_insert::pin(iheap_insert_PinInput(xs, cap, size, k, v, fits)))
 }
 
 theorem decrease(xs: List<u64>, cap, size, k, v: u64, fits: xs.len() < Nat::pow(2, 64)):
-    leaf_world(read_schema(), owned::program_fns(iheap_decrease_key::program), 0, [write_result(xs), read_word(cap), read_word(size), read_word(k), read_word(v)]) =
-        { let r = iheap_decrease_key(xs, cap, size, k, v); [read_word(r.value), write_result(r.after)] } {
-    iheap_decrease_key::pin(iheap_decrease_key_PinInput(xs, cap, size, k, v, fits))
+    PinClient(iheap_decrease_key::schema, owned::program_fns(iheap_decrease_key::program),
+        iheap_decrease_key::pin_args, iheap_decrease_key::pin_result, iheap_decrease_key_PinInput(xs, cap, size, k, v, fits),
+        [write_result(xs), read_word(cap), read_word(size), read_word(k), read_word(v)],
+        { let r = iheap_decrease_key(xs, cap, size, k, v); [read_word(r.value), write_result(r.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩⟩,
+        iheap_decrease_key::pin(iheap_decrease_key_PinInput(xs, cap, size, k, v, fits)))
 }
 
 fn start() → List<u64> { [0, 1, 2, 0, 5, 7, 6, 0, 0, 1, 2, 4] }
