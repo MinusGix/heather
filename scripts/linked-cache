@@ -1,0 +1,19 @@
+# Common inputs to scripts/linked and scripts/bytes-level-compare.
+# These tools certify this checkout. A user-installed support library or
+# a stale import image would not be covered by the file hashes below.
+export HEATHER_LIB_DIR="$PWD/lib"
+unset HEATHER_SEMANTIC_IMAGES
+
+compiler_hash() { sha256sum "$heather" | cut -d' ' -f1; }
+support_digest() {
+  grep -oE '"lib/[^"]+\.hthr"' crates/cli/src/native/support.rs | tr -d '"' | xargs sha256sum | sha256sum | cut -d' ' -f1
+}
+
+# Preserve the key of an existing checked compile, including the row's
+# other labels and the lowering support files loaded at run time.
+linked_x86_key() {
+  local module=$1 function=$2 symbol=$3 entries=$4 closure=$5
+  printf '%s\n%s\n%s\t%s\t%s\n%s\n%s\n%s\n' "$binary_hash" "$support_hash" \
+    "$module" "$function" "$symbol" "$entries" "$closure" "${HEATHER_OPTIMIZE:-}" |
+    sha256sum | cut -d' ' -f1
+}

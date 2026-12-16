@@ -6,7 +6,7 @@
 # then the Rust
 # declarations of them all, `generated/exports.rs` and `generated/owned.rs`,
 # from the tables and the signature each assembly file states
-# (`heather linked-exports`), and the
+# (`heather native exports`), and the
 # constants of `generated/CONSTANTS.tsv`, `generated/constants.rs`, from the
 # `def` each row names.
 #
@@ -36,14 +36,21 @@
 # (issues/scripts-linked-rebuild-cost.md). Its key is the binary's hash,
 # the native support library's hash (loaded at run time from `lib/`), the row,
 # the entries compiled with it, and every library file in the module's import closure, path and content
-# (`scripts/lib-closures --files`, the loader's reading of the imports); the
+# (`scripts/lib-closures --hashes`, the loader's reading of the imports); the
 # value is the `.s` a compile with a checked certificate wrote, stored under
 # `${HEATHER_CACHE_DIR:-target}/linked-exports`. Only a checked compile is
-# stored, so a hit is a certificate that was checked for exactly these
-# inputs. HEATHER_LINKED_NO_CACHE=1 compiles every row anyway.
+# stored. The x86 exports keep their checked certificate alongside the
+# assembly so scripts/bytes-level-compare can read the very same program.
+# HEATHER_LINKED_NO_CACHE=1 compiles every row anyway.
+# HEATHER_LINKED_JOBS sets the number of concurrent compilers (default 4).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+jobs="${HEATHER_LINKED_JOBS:-4}"
+if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+  echo "scripts/linked: HEATHER_LINKED_JOBS must be a positive integer" >&2
+  exit 2
+fi
 check=false
 profile=release
 owned_only=false
@@ -72,54 +79,35 @@ mkdir -p "$memo" target
 work=$(mktemp -d "target/linked.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-binary_hash=$(sha256sum "$heather" | cut -d' ' -f1)
-support_hash=$(grep -oE '"lib/[^"]+\.hthr"' crates/cli/src/native/support.rs | tr -d '"' | xargs sha256sum | sha256sum | cut -d' ' -f1)
+. scripts/linked-cache
+binary_hash=$(compiler_hash)
+support_hash=$(support_digest)
 # The rows that have a file, as the compiler reads the table
-# (`heather linked-exports --rows`): the module, the function as Heather
+# (`heather native exports --rows`): the module, the function as Heather
 # names it (a method by its path), the symbol that is its label and its
 # file's stem, and the entries compiled with it as `--entry` names them.
-rows=$("$heather" linked-exports "$generated" --rows)
-declare -A function_of entries_of
-
-# The key of every row; the misses go to the compiler.
-declare -A key closure_of
-misses=()
+rows=$("$heather" native exports "$generated" --rows)
+declare -A module_of function_of entries_of owned_function group_of
+symbols=()
 while IFS=$'\t' read -r module function symbol entries; do
   $owned_only && continue
+  symbols+=("$symbol")
+  module_of[$symbol]=$module
   function_of[$symbol]=$function
   entries_of[$symbol]=$entries
-  if [[ -z "${closure_of[$module]:-}" ]]; then
-    stem=$(basename "$module" .hthr)
-    closure_of[$module]=$(scripts/lib-closures --files "$stem" | xargs sha256sum | sha256sum | cut -d' ' -f1)
-  fi
-  key[$symbol]=$(printf '%s\n%s\n%s\t%s\t%s\n%s\n%s\n%s\n' "$binary_hash" "$support_hash" "$module" "$function" "$symbol" "$entries" "${closure_of[$module]}" "${HEATHER_OPTIMIZE:-}" |
-                 sha256sum | cut -d' ' -f1)
-  if [[ -n "${HEATHER_LINKED_NO_CACHE:-}" || ! -f "$memo/${key[$symbol]}.s" ]]; then
-    misses+=("$module"$'\t'"$symbol")
-  fi
+  group_of[$symbol]=$(basename "$module" .hthr)
 done <<< "$rows"
 
-# The `owned fn` rows (`generated/OWNED.tsv`, `heather linked-exports
-# --owned-rows`): the module, the function, the symbol, and the modules
-# `compile-owned` loads besides (the bytes level, the certificate's
-# theorems), whose closure is in the key with the module's.
-owned_rows=$("$heather" linked-exports "$generated" --owned-rows)
-declare -A owned_function owned_closure
+# An owned export depends on its source and the certificate imports
+# returned by the compiler, including when several exports share them.
+owned_rows=$("$heather" native exports "$generated" --owned-rows)
 while IFS=$'\t' read -r module function symbol imports; do
   [[ -z "$symbol" ]] && continue
   (( ${#selected[@]} == 0 )) || [[ -n "${selected[$symbol]:-}" ]] || continue
+  symbols+=("$symbol")
+  module_of[$symbol]=$module
   owned_function[$symbol]=$function
-  stem=$(basename "$module" .hthr)
-  # Several exports share a source module and the same certificate imports.
-  group="$module $imports"
-  if [[ -z "${owned_closure[$group]:-}" ]]; then
-    owned_closure[$group]=$(scripts/lib-closures --files "$stem" $imports | xargs sha256sum | sha256sum | cut -d' ' -f1)
-  fi
-  closure=${owned_closure[$group]}
-  key[$symbol]=$(printf 'owned\n%s\n%s\t%s\t%s\n%s\n' "$binary_hash" "$module" "$function" "$symbol" "$closure" | sha256sum | cut -d' ' -f1)
-  if [[ -n "${HEATHER_LINKED_NO_CACHE:-}" || ! -f "$memo/${key[$symbol]}.s" ]]; then
-    misses+=("$module"$'\t'"$symbol")
-  fi
+  group_of[$symbol]="$(basename "$module" .hthr) $imports"
 done <<< "$owned_rows"
 
 for symbol in "${!selected[@]}"; do
@@ -129,7 +117,30 @@ for symbol in "${!selected[@]}"; do
   fi
 done
 
-# One compiler per program, four at a time: a program costs a certificate.
+# Resolve the graph once. Keep a distinct closure hash per set of roots
+# and the exact existing memo format for each compiler path.
+declare -A key closure_of
+misses=()
+if (( ${#symbols[@]} )); then
+  printf '%s\n' "${group_of[@]}" | scripts/lib-closures --hashes > "$work/closures"
+  while IFS=$'\t' read -r group digest; do
+    closure_of[$group]=$digest
+  done < "$work/closures"
+fi
+for symbol in "${symbols[@]}"; do
+  module=${module_of[$symbol]}
+  closure=${closure_of[${group_of[$symbol]}]}
+  if [[ -n "${owned_function[$symbol]:-}" ]]; then
+    key[$symbol]=$(printf 'owned\n%s\n%s\t%s\t%s\n%s\n' "$binary_hash" "$module" "${owned_function[$symbol]}" "$symbol" "$closure" | sha256sum | cut -d' ' -f1)
+  else
+    key[$symbol]=$(linked_x86_key "$module" "${function_of[$symbol]}" "$symbol" "${entries_of[$symbol]}" "$closure")
+  fi
+  if [[ -n "${HEATHER_LINKED_NO_CACHE:-}" || ! -f "$memo/${key[$symbol]}.s" ]]; then
+    misses+=("$module"$'\t'"$symbol")
+  fi
+done
+
+# Each program has its own checked certificate.
 compile() {
   local module=$1 function=$2 symbol=$3 key=$4
   shift 4
@@ -137,8 +148,7 @@ compile() {
   for entry in "$@"; do entries+=(--entry "$entry"); done
   "$heather" compile-x86 "$module" "$function" --limits dev,cpu=1500 --symbol "$symbol" "${entries[@]}" -o "$work/$symbol.s" --cache-dir "$store" > "$work/$symbol.log" 2>&1 ||
     { cat "$work/$symbol.log" >&2; echo "scripts/linked: compile-x86 $module $function failed" >&2; return 1; }
-  # Published under the key only once whole: a killed run leaves no hit.
-  cp "$work/$symbol.s" "$memo/$key.s.partial" && mv "$memo/$key.s.partial" "$memo/$key.s"
+  mv "$work/$symbol.s" "$work/$key.s"
 }
 # An `owned fn` row: `compile-owned --asm`, its certificate checked (and
 # written beside, in the scratch directory: the gate recompiles, so it is
@@ -147,11 +157,12 @@ compile_owned() {
   local module=$1 function=$2 symbol=$3 key=$4
   "$heather" compile-owned "$module" "$function" --limits dev,cpu=1500 --symbol "$symbol" --asm "$work/$symbol.s" --cache-dir "$store" > "$work/$symbol.log" 2>&1 ||
     { cat "$work/$symbol.log" >&2; echo "scripts/linked: compile-owned $module $function failed" >&2; return 1; }
-  cp "$work/$symbol.s" "$memo/$key.s.partial" && mv "$memo/$key.s.partial" "$memo/$key.s"
+  mv "$work/$symbol.s" "$work/$key.s"
 }
 export -f compile compile_owned
-export heather store work memo
+export heather store work
 if (( ${#misses[@]} > 0 )); then
+  rc=0
   for row in "${misses[@]}"; do
     IFS=$'\t' read -r module symbol <<< "$row"
     # No blank ends a line: `xargs -L` would join it to the next.
@@ -160,7 +171,32 @@ if (( ${#misses[@]} > 0 )); then
     else
       printf 'compile\t%s\t%s\t%s\t%s%s\n' "$module" "${function_of[$symbol]}" "$symbol" "${key[$symbol]}" "${entries_of[$symbol]:+ ${entries_of[$symbol]}}"
     fi
-  done | xargs -P 4 -L 1 bash -c '"$@"' run
+  done | xargs -P "$jobs" -L 1 bash -c '"$@"' run || rc=$?
+
+  # A long run can overlap edits or a compiler rebuild. Do not publish
+  # fresh assembly under an obsolete closure key. A failed row still
+  # leaves other certified rows usable on retry if the inputs are stable.
+  printf '%s\n' "${group_of[@]}" | scripts/lib-closures --hashes > "$work/recheck"
+  if ! cmp -s "$work/closures" "$work/recheck" ||
+     [[ "$(compiler_hash)" != "$binary_hash" || "$(support_digest)" != "$support_hash" ||
+        "$("$heather" native exports "$generated" --rows)" != "$rows" ||
+        "$("$heather" native exports "$generated" --owned-rows)" != "$owned_rows" ]]; then
+    echo "scripts/linked: compiler, library or export table changed during generation. Rerun against the current inputs." >&2
+    exit 1
+  fi
+  for symbol in "${symbols[@]}"; do
+    digest=${key[$symbol]}
+    [[ -f "$work/$digest.s" ]] || continue
+    # The memo can live on a different filesystem. Rename a complete
+    # file there, with a distinct staging name for concurrent runs.
+    if [[ -z "${owned_function[$symbol]:-}" ]]; then
+      cp "$work/$symbol.certificate.hthr" "$memo/$digest.certificate.partial.$$"
+      mv "$memo/$digest.certificate.partial.$$" "$memo/$digest.certificate.hthr"
+    fi
+    cp "$work/$digest.s" "$memo/$digest.s.partial.$$"
+    mv "$memo/$digest.s.partial.$$" "$memo/$digest.s"
+  done
+  (( rc == 0 )) || exit "$rc"
 fi
 
 stale=0
@@ -168,7 +204,7 @@ while IFS=$'\t' read -r module function symbol entries; do
   [[ -n "${key[$symbol]:-}" ]] || continue
   emitted="$memo/${key[$symbol]}.s"
   how=cached
-  [[ -f "$work/$symbol.s" ]] && { emitted="$work/$symbol.s"; how=compiled; }
+  [[ -f "$work/${key[$symbol]}.s" ]] && how=compiled
   if cmp -s "$emitted" "$generated/$symbol.s"; then
     echo "$symbol: unchanged ($how)"
   elif $check; then
@@ -196,8 +232,8 @@ done
 # The declarations follow the assembly on disk: after a rewrite, the new
 # files; under `--check`, the ones the check just compared.
 if $check; then
-  "$heather" linked-exports "$generated" --check || stale=1
+  "$heather" native exports "$generated" --check || stale=1
 else
-  "$heather" linked-exports "$generated"
+  "$heather" native exports "$generated"
 fi
 exit $stale

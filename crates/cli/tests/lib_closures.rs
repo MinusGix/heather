@@ -281,3 +281,36 @@ fn cyclic_closure_matches_lib_closures_script() {
         "expected canonical SCC order [frame, nucleus] at tail"
     );
 }
+
+/// One request per distinct set of roots, using the exact path and content
+/// of every dependency in loader order. This is the original linked cache
+/// format, including the second hash over the list of sha256sum lines.
+#[test]
+fn linked_batch_hashes_match_independent_loader_walks() {
+    use heather_cache::sha256::{hex, sha256};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let root = showcase::repo_root();
+    let lib = root.join("lib");
+    let mut files = Vec::new();
+    hthr_files(&lib, &mut files);
+    let groups = ["nat", "list nat", "real_fn", "owned_pin_layout"];
+    let mut expected = String::new();
+    for group in groups {
+        let names = group.split_whitespace().collect::<Vec<_>>();
+        let mut lines = String::new();
+        for (_, path) in closure(&lib, &files, &names, &[]) {
+            let hash = hex(&sha256(&std::fs::read(&path).unwrap()));
+            lines.push_str(&format!("{hash}  {}\n", path.strip_prefix(&root).unwrap().display()));
+        }
+        expected.push_str(&format!("{group}\t{}\n", hex(&sha256(lines.as_bytes()))));
+    }
+    let mut child = Command::new(root.join("scripts/lib-closures"))
+        .arg("--hashes").current_dir(&root)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    writeln!(child.stdin.take().unwrap(), "{}\nlist nat", groups.join("\n")).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}

@@ -32,8 +32,9 @@
 # evaluation is capped (`--limits dev`). It runs in no test lane: a full run
 # compiles every export (minutes each, its certificate checked), so it is run
 # by hand, after a change to the translation or to either lowering. A row's
-# certificate is reused while the binary, the row and the module's import
-# closure are unchanged (the key `scripts/linked` uses).
+# certificate is reused while the binary, the runtime support library, the
+# row, the optimization flag and the module's import closure are unchanged
+# (the key `scripts/linked` uses).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -43,8 +44,9 @@ out="${HEATHER_COMPARE_DIR:-target/bytes-level-compare}"
 store="${HEATHER_CACHE_DIR:-target}/native-images"
 generated=crates/linked/generated
 mkdir -p "$out"
-binary_hash=$(sha256sum "$heather" | cut -d' ' -f1)
-rows=$("$heather" linked-exports "$generated" --rows)
+memo="${HEATHER_CACHE_DIR:-target}/linked-exports"
+. scripts/linked-cache
+rows=$("$heather" native exports "$generated" --rows)
 
 compile_only=false
 gates=false
@@ -96,38 +98,84 @@ want() {
   return 1
 }
 
-# Stage 1: the published compile, its certificate kept under its key.
+# Stage 1: the published compile. A scripts/linked run may already have
+# checked the exact program. Keep the memo read-only from this diagnostic.
 compile() {
   local module=$1 function=$2 symbol=$3 key=$4
   shift 4
   local dir="$out/$symbol" entries=()
   for entry in "$@"; do entries+=(--entry "$entry"); done
-  if [[ -f "$dir/key" && $(cat "$dir/key") == "$key" && -f "$dir/$symbol.certificate.hthr" ]]; then
+  if [[ -f "$dir/key" && $(cat "$dir/key") == "$key" &&
+        -f "$dir/$symbol.s" && -f "$dir/$symbol.certificate.hthr" ]]; then
     echo "$symbol: certificate reused"
     return 0
   fi
   rm -rf "$dir" && mkdir -p "$dir"
+  if [[ -f "$memo/$key.s" && -f "$memo/$key.certificate.hthr" ]]; then
+    cp "$memo/$key.s" "$dir/$symbol.s" &&
+      cp "$memo/$key.certificate.hthr" "$dir/$symbol.certificate.hthr" || return 1
+    echo "$symbol: certificate from scripts/linked"
+    return 0
+  fi
   "$heather" compile-x86 "$module" "$function" --limits dev,cpu=1500 --symbol "$symbol" "${entries[@]}" -o "$dir/$symbol.s" \
     --cache-dir "$store" > "$dir/compile.log" 2>&1 ||
     { tail -5 "$dir/compile.log" >&2; echo "$symbol: compile-x86 failed" >&2; return 1; }
-  echo "$key" > "$dir/key"
   echo "$symbol: compiled"
 }
 export -f compile
-export heather store out
+export heather store out memo
 
-jobs=()
-while IFS=$'\t' read -r module function symbol entries; do
-  want "$symbol" || continue
-  stem=$(basename "$module" .hthr)
-  # A program outside lib/ (a gate's example) is keyed by its own text and
-  # the library's.
-  closure=$({ scripts/lib-closures --files "$stem" 2>/dev/null || { echo "$module"; find lib -name '*.hthr' | sort; }; } | xargs sha256sum | sha256sum | cut -d' ' -f1)
-  key=$(printf '%s\n%s\t%s\t%s\n%s\n%s\n%s\n' "$binary_hash" "$module" "$function" "$symbol" "$entries" "$closure" "${HEATHER_OPTIMIZE:-}" |
-        sha256sum | cut -d' ' -f1)
-  jobs+=("$module"$'\t'"$function"$'\t'"$symbol"$'\t'"$key${entries:+ $entries}")
-done <<< "$rows"
-printf '%s\n' "${jobs[@]}" | tr '\t' ' ' | xargs -P "${HEATHER_COMPARE_JOBS:-3}" -L 1 bash -c 'compile "$@"' compile
+# Resolve all selected roots together, with the same order and support
+# library as scripts/linked. Examples outside lib/ depend on the whole
+# library and their own source.
+jobs() {
+  local binary_hash support_hash module function symbol entries stem closure key
+  local -A closure_of=()
+  binary_hash=$(compiler_hash)
+  support_hash=$(support_digest)
+  if ! $gates; then
+    while IFS=$'\t' read -r module function symbol entries; do
+      want "$symbol" || continue
+      basename "$module" .hthr
+    done <<< "$rows" | scripts/lib-closures --hashes > "$work/closures"
+    while IFS=$'\t' read -r stem closure; do
+      closure_of[$stem]=$closure
+    done < "$work/closures"
+  fi
+  while IFS=$'\t' read -r module function symbol entries; do
+    want "$symbol" || continue
+    if $gates; then
+      closure=$({ echo "$module"; find lib -name '*.hthr' | sort; } | xargs sha256sum | sha256sum | cut -d' ' -f1)
+    else
+      stem=$(basename "$module" .hthr)
+      closure=${closure_of[$stem]}
+    fi
+    key=$(linked_x86_key "$module" "$function" "$symbol" "$entries" "$closure")
+    printf '%s\t%s\t%s\t%s%s\n' "$module" "$function" "$symbol" "$key" "${entries:+ $entries}"
+  done <<< "$rows"
+}
+work=$(mktemp -d "$out/jobs.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+jobs > "$work/before"
+if [[ ! -s "$work/before" ]]; then
+  echo "scripts/bytes-level-compare: no matching programs" >&2
+  exit 2
+fi
+rc=0
+xargs -P "${HEATHER_COMPARE_JOBS:-3}" -L 1 bash -c 'compile "$@"' compile < "$work/before" || rc=$?
+jobs > "$work/after"
+if ! cmp -s "$work/before" "$work/after" ||
+   { ! $gates && [[ "$("$heather" native exports "$generated" --rows)" != "$rows" ]]; }; then
+  echo "scripts/bytes-level-compare: inputs changed during compilation. Rerun against the current inputs." >&2
+  exit 1
+fi
+while read -r module function symbol key entries; do
+  dir="$out/$symbol"
+  if [[ -f "$dir/$symbol.s" && -f "$dir/$symbol.certificate.hthr" ]]; then
+    echo "$key" > "$dir/key"
+  fi
+done < "$work/before"
+(( rc == 0 )) || exit "$rc"
 $compile_only && exit 0
 
 # Stage 2: each certificate's definitions as a module of their own

@@ -26,6 +26,7 @@ library gate's without tying `lib/` edits to Rust recompilation.
     scripts/lib-closures            # list the stale lists and orphans; exit 1 if any
     scripts/lib-closures --fix      # rewrite the stale lists in place
     scripts/lib-closures --show ROOT… [minus ROOT…]   # print a closure
+    scripts/lib-closures --hashes < groups   # one set of space-separated roots per line
     scripts/lib-closures --files ROOT…   # the closure's files, common prelude included
 
 Imports are read with a line pattern, not the parser; `cargo test -p
@@ -41,6 +42,7 @@ the end of the suite; here it costs the seconds the import graph does, and
 """
 
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -433,14 +435,42 @@ def entries(lib, file, spec, indent):
     return out
 
 
+def closure_hashes(lib, groups):
+    """The ordered sha256sum list used by scripts/linked, hashed again.
+    A batch shares the library graph and reads each module digest once.
+    Only the files in a group's own closure contribute to its key.
+    """
+    digests = {}
+    seen = set()
+    for group in groups:
+        group = group.rstrip("\n")
+        if group in seen:
+            continue
+        if not group.strip() or "\t" in group:
+            raise SystemExit("lib-closures: expected space-separated roots, one group per line")
+        seen.add(group)
+        closure = hashlib.sha256()
+        for name in lib.walk(group.split(), lib.imports):
+            if name not in digests:
+                path = lib.path(name)
+                sha = hashlib.sha256(path.read_bytes()).hexdigest()
+                digests[name] = f"{sha}  {path.relative_to(ROOT)}\n".encode()
+            closure.update(digests[name])
+        print(f"{group}\t{closure.hexdigest()}")
+
+
 def main():
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 4000))
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--fix", action="store_true", help="rewrite the stale lists in place")
     ap.add_argument("--show", nargs="+", metavar="ROOT", help="print the closure of ROOT… [minus ROOT…]")
     ap.add_argument("--files", nargs="+", metavar="ROOT", help="print the files of ROOT…'s closure, the common prelude's included, one per line")
+    ap.add_argument("--hashes", action="store_true", help="hash each line of roots from stdin for scripts/linked")
     args = ap.parse_args()
     lib = Library()
+    if args.hashes:
+        closure_hashes(lib, sys.stdin)
+        return 0
     if args.files:
         for name in lib.walk(args.files, lib.imports):
             print(lib.path(name).relative_to(ROOT))
