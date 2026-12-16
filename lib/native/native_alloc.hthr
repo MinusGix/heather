@@ -84,7 +84,7 @@ fn Home::in_pool(self home: Home) → Bool {
 // `f`'s room at entry `f`: a choice the function compiler checks
 // (`Function::roomy`), from which the stack a call of a function needs is
 // read. Empty, the table no placement exceeds is used (`Homes::room_table`).
-record Homes { of: List<Home>, loops: List<List<Nat>>, places: List<Place> := [], pins: List<Home> := [], rooms: List<Nat> := [] }
+record Homes { of: List<Home>, loops: List<List<Nat>>, places: List<Place> := [], pins: List<Home> := [], rooms: List<Nat> := [], shared: Bool := False }
 
 // A procedure's placement: its body's words' homes and loop sets, the
 // registers it pins, and how many words its frame has. Each body has its
@@ -98,7 +98,7 @@ fn List::frame(self bodies: List<Frame>, index: Nat) → Frame {
 }
 
 // The frame's homes, with the functions' values where the program has them.
-fn Frame::homes(self frame: Frame, places: List<Place>, rooms: List<Nat>) → Homes { Homes(frame.of, frame.loops, places, frame.pins, rooms) }
+fn Frame::homes(self frame: Frame, places: List<Place>, rooms: List<Nat>) → Homes { Homes(frame.of, frame.loops, places, frame.pins, rooms, False) }
 
 fn Homes::loop_set(self homes: Homes, again: Nat) → List<Nat> {
     match homes.loops.nth(again) { None => [], Some(set) => set }
@@ -665,8 +665,8 @@ fn Homes::slots(src: Source) → Homes { Homes([], src.loop_sets(src.closure_fue
 // The same homes with `places` for the values of the functions the regions
 // call (`Prog::links`, native_compile): a proposal like the homes, checked
 // by the functions' lowering.
-fn Homes::placed(self homes: Homes, places: List<Place>) → Homes { Homes(homes.of, homes.loops, places, homes.pins, homes.rooms) }
-fn Homes::roomed(self homes: Homes, rooms: List<Nat>) → Homes { Homes(homes.of, homes.loops, homes.places, homes.pins, rooms) }
+fn Homes::placed(self homes: Homes, places: List<Place>) → Homes { Homes(homes.of, homes.loops, places, homes.pins, homes.rooms, homes.shared) }
+fn Homes::roomed(self homes: Homes, rooms: List<Nat>) → Homes { Homes(homes.of, homes.loops, homes.places, homes.pins, rooms, homes.shared) }
 
 // A procedure's body passes the check under `homes`, from its results, and
 // its parameters are apart from what is live as it starts: its entry
@@ -921,7 +921,7 @@ fn List::home_put(self of: List<Home>, id: Nat, home: Home, at: Nat) → List<Ho
     }
 }
 
-fn Homes::set(self homes: Homes, id: Nat, home: Home) → Homes { Homes(homes.of.home_put(id, home, 0), homes.loops, homes.places, homes.pins, homes.rooms) }
+fn Homes::set(self homes: Homes, id: Nat, home: Home) → Homes { Homes(homes.of.home_put(id, home, 0), homes.loops, homes.places, homes.pins, homes.rooms, homes.shared) }
 
 // Of a frame's `left` words from word `at`, how many are in slots and
 // among `used`: the slots the frame needs.

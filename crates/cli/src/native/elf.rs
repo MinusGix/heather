@@ -39,11 +39,11 @@
 //!
 //! A source that calls functions (`Source.functions`, a builder's `program`)
 //! has them compiled into the same file by the function compiler, after the
-//! program's own code (`Prog::links`, native_compile,
+//! program's own code (`Prog::link_with`, native_compile,
 //! docs/native/native-one-compiler-design.md §2.2): the literal spells each
-//! function, the homes carry where their values go (`plan_program`'s
-//! heuristic, run once here and checked by the lowering), and the functions'
-//! lowering onto the program is one statement (`<source>_elf_deep`).
+//! function, the homes carry where their values go (`link_proposal`'s
+//! heuristic, run once here and checked by the lowering), and `<source>_elf_deep`
+//! checks the complete linked suffix from the proofs for its functions.
 //!
 //! The read-back evaluates the emission alone, not `Source::compile`: the
 //! layout check is quadratic in the program, and a read keeps every value it
@@ -193,14 +193,13 @@ struct LazyElfFork<'a, 'b> {
     err: &'a mut dyn std::io::Write,
     fork: Option<Elaborator>,
     probes_loaded: bool,
-    rooms_loaded: bool,
     parts_loaded: Option<String>,
     read_loaded: bool,
 }
 
 impl<'a, 'b> LazyElfFork<'a, 'b> {
     fn new(world: &'a mut LazyWorld<'b>, err: &'a mut dyn std::io::Write) -> Self {
-        Self { world, err, fork: None, probes_loaded: false, rooms_loaded: false, parts_loaded: None, read_loaded: false }
+        Self { world, err, fork: None, probes_loaded: false, parts_loaded: None, read_loaded: false }
     }
 
     fn fork_base(&mut self) -> Result<Elaborator, String> {
@@ -215,16 +214,6 @@ impl<'a, 'b> LazyElfFork<'a, 'b> {
         if !self.probes_loaded {
             f.elab_module_source(probe, probes).map_err(|e| e.render(probes))?;
             self.probes_loaded = true;
-        }
-        Ok(f)
-    }
-
-    fn ensure_rooms(&mut self, probe: &str, probes: &str, reading: &str, text: &str) -> Result<&mut Elaborator, String> {
-        self.ensure_probes(probe, probes)?;
-        let f = self.fork.as_mut().unwrap();
-        if !self.rooms_loaded {
-            f.elab_module_source(reading, text).map_err(|e| e.render(text))?;
-            self.rooms_loaded = true;
         }
         Ok(f)
     }
@@ -494,10 +483,7 @@ fn {p}_frames_spelled() → List<Nat> {{ {src}().bodies().frames_spelled() }}
 fn {p}_lowered_spelled() → List<Nat> {{ {src}().spelled() }}
 fn {p}_first() → List<Nat> {{ [{src}().main_names(), {src}().procedures.len(), {src}().functions.len()] }}
 fn {p}_bodies() → List<Nat> {{ {src}().procedures.procedures_shapes({src}().main_end_names()) }}
-fn {p}_place_number(place: Place) → Nat {{ match place {{ Into(register) => register.index(), Folded => 16, Saving(count) => 17 + count, CallSlots(count) => 24 + count, Spilling(mask) => 33 + mask, Short(name) => 289 + 2 * name, Slot(index, register, load) => 290 + 2 * (32 * index + 2 * register.index() + match load {{ True => 1, False => 0 }}) }} }}
-fn {p}_plan_row(plan: List<Place>) → List<Nat> {{ Cons(plan.len(), plan.map({p}_place_number)) }}
-fn {p}_plans(functions: List<Function>) → List<Nat> {{ match functions {{ Nil => [], Cons(last, earlier) => {p}_plans(earlier) ++ {p}_plan_row(last.plan()) }} }}
-fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
+fn {p}_places() → List<Nat> {{ link_proposal({src}().functions) }}
 ");
     let mut lazy = LazyElfFork::new(&mut world, err);
     let numbers = |fork: &Elaborator, module: &str, name: &str| {
@@ -536,47 +522,18 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
     let shape_nums = read_probe(&mut lazy, &mut elf_answers, "shape", &format!("{p}_shape"))?;
     let plan = emission::plan(p, &format!("{src}().main"), &entry, &layout, &shape_nums,
         first, (procedures > 0 || functions > 0).then_some(emission::CallsOf { src: &src, homes: &homes, shapes: &bodies, functions: usize::try_from(functions).map_err(|_| format!("`{symbol}`'s functions did not read back"))? }))?;
-    let (places, rooms) = if functions == 0 { (None, None) } else {
-        let rows = read_probe(&mut lazy, &mut elf_answers, "places", &format!("{p}_places"))?;
-        let malformed = || format!("`{symbol}`'s functions' placement did not read back");
-        let (mut places, mut slots, mut saves) = (Vec::new(), Vec::new(), Vec::new());
-        let mut at = &rows[..];
-        while let Some((&len, more)) = at.split_first() {
-            let len = usize::try_from(len).ok().filter(|&l| l <= more.len()).ok_or_else(malformed)?;
-            let plan = &more[..len];
-            let saving = plan.first().filter(|&&n| (17..24).contains(&n)).map(|n| n - 17);
-            let after = &plan[usize::from(saving.is_some())..];
-            saves.push(saving.unwrap_or(0));
-            slots.push(after.first().filter(|&&n| (24..33).contains(&n)).map_or(8, |n| n - 24));
-            for &n in plan {
-                places.push(match n {
-                    16 => "Folded".to_string(),
-                    n if n >= 289 => verified::high_place(n - 289),
-                    n if n >= 33 => format!("Spilling({})", n - 33),
-                    n if n >= 24 => format!("CallSlots({})", n - 24),
-                    n if n >= 17 => format!("Saving({})", n - 17),
-                    n => verified::GPRS.get(n as usize).map(|gpr| format!("Into({gpr})")).ok_or_else(malformed)?,
-                });
-            }
-            at = &more[len..];
-        }
-        let list = |values: &[u64]| values.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
-        let table = if let Some(cached) = elf_answers.get("rooms") {
-            cached.to_vec()
-        } else {
-            let reading = format!("{p}_rooms_probe");
-            let text = format!("import {root};\n{imports}import {probe};\nfn {p}_rooms() → List<Nat> {{ program_rooms_by({src}().functions, λ (f: Nat) => rooms_at([{}], f), λ (f: Nat) => rooms_at([{}], f)) }}\n",
-                list(&slots), list(&saves));
-            let f = lazy.ensure_rooms(&probe, &probes, &reading, &text)?;
-            let table = numbers(f, &reading, &format!("{p}_rooms"))?;
-            elf_answers.record("rooms", table.clone());
-            table
+    let (places, rooms, worker_starts) = if functions == 0 { (None, None, None) } else {
+        let raw = read_probe(&mut lazy, &mut elf_answers, "link_plan", &format!("{p}_places"))?;
+        let Some((&kind @ (0 | 1), rows)) = raw.split_first() else {
+            return Err(format!("`{symbol}`'s function emitter did not read back"));
         };
-        (Some(format!("[{}]", places.join(", "))), Some(format!("[{}]", list(&table))))
+        let (places, starts, rooms) = verified::placement(rows, functions as usize)?;
+        let table = rooms.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+        (Some(format!("[{}]", places.join(", "))), Some(format!("[{table}]")), (kind == 1).then_some(starts))
     };
     let build_parts_state = |spelled: &[u64]| -> Result<(String, String), String> {
         let homes_def = format!("fn {homes} → Homes {{ {} }}\n{}fn {layout} → Layout {{ {} }}\n{}",
-            homes_literal(spelled, places.as_deref(), rooms.as_deref()).ok_or_else(|| format!("`{symbol}`'s homes did not read back"))?,
+            homes_literal(spelled, places.as_deref(), rooms.as_deref(), worker_starts.is_some()).ok_or_else(|| format!("`{symbol}`'s homes did not read back"))?,
             frames_literal(&frames, &homes, &frames_spelled).ok_or_else(|| format!("`{symbol}`'s procedures' placements did not read back"))?,
             layout_literal(&src, &homes, &frames, &sizes, spelled).ok_or_else(|| format!("`{symbol}`'s layout did not read back"))?,
             body_layouts(p, &src, &homes, &frames, &layout, &sizes, &frames_spelled).ok_or_else(|| format!("`{symbol}`'s procedures' layouts did not read back"))?);
@@ -744,7 +701,7 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
     let mut plan = plan;
     plan.text = emission::live_literals(p, &plan.text, &sets)?;
     let emission::Stated { theorems: statements, items, lens, mut cuts, spans, calls } = emission::state(p, &entry, &layout, plan, &plain, readings, shapes.as_deref().map(|shapes| emission::Inits { src: &src, homes: &homes, frames: &frames, shapes }),
-        emission::Checks { src: &src, homes: &homes, frames: &frames, sets: &live_sets })?;
+        emission::Checks { src: &src, homes: &homes, frames: &frames, sets: &live_sets, shared: worker_starts.as_deref() })?;
     let length = lens.iter().sum::<u64>() as usize;
     let from = match stack { StackFrom::System => "FromSystem", StackFrom::Segment => "FromSegment" };
     let enter_code = format!("{src}().entry_bytes({from}, {homes}, {frames})");
@@ -1184,7 +1141,7 @@ fn refused(symbol: &str, why: &[u64]) -> String {
         14 => format!("the call of procedure {first} does not fit: no such procedure, other counts of arguments or results than it takes, more than six, a word past the slots, more saved words than slots, or a result not apart from what is live after it"),
         15 => format!("procedure {first} does not compile (`Procedure::code`)"),
         16 => format!("the call of function {first} does not fit: no such function, another count of arguments than it takes after the homes of the buffers it is lent, more than six registers with them, a word past the slots, or more buffers lent than the source has"),
-        17 => "the functions it calls do not link (`Prog::links`): they are not evaluable, they are not placeless (an answer could depend on where a lent buffer lies), no rows of marks hold of them (a function stores through a view it was lent to read, `program_rowed`), or the function compiler refused them with its own placement of their values".into(),
+        17 => "the functions it calls do not link (`Prog::link_with`): they are not evaluable, they are not placeless (an answer could depend on where a lent buffer lies), no rows of marks hold of them (a function stores through a view it was lent to read, `program_rowed`), or the function compiler refused them with its own placement of their values".into(),
         18 => format!("the call of function {first} returns {second} words past its first, and a statement keeps only the first (docs/native/runtime-fn-setups-design.md §16.17)"),
         _ => format!("reason {reason} ({first}, {second})"),
     };
@@ -1196,7 +1153,7 @@ fn refused(symbol: &str, why: &[u64]) -> String {
 /// many words have one, each (0 its slot, which for `main` is the one of its
 /// own number; `k + 1` register `k`), then each loop's set, its length first. With `rooms`, the functions' room table; with `places`, where the values of the
 /// functions the source calls go.
-fn homes_literal(numbers: &[u64], places: Option<&str>, rooms: Option<&str>) -> Option<String> {
+fn homes_literal(numbers: &[u64], places: Option<&str>, rooms: Option<&str>, shared: bool) -> Option<String> {
     let (&count, rest) = numbers.split_first()?;
     let count = usize::try_from(count).ok().filter(|&c| c <= rest.len())?;
     let of: Vec<String> = rest[..count].iter().enumerate().map(|(id, &h)| if h == 0 { format!("InSlot({id})") } else { format!("InReg({})", h - 1) }).collect();
@@ -1209,7 +1166,8 @@ fn homes_literal(numbers: &[u64], places: Option<&str>, rooms: Option<&str>) -> 
     }
     let places = places.map(|places| format!(", places := {places}")).unwrap_or_default();
     let rooms = rooms.map(|rooms| format!(", rooms := {rooms}")).unwrap_or_default();
-    Some(format!("Homes([{}], [{}]{places}{rooms})", of.join(", "), sets.join(", ")))
+    let shared = if shared { ", shared := True" } else { "" };
+    Some(format!("Homes([{}], [{}]{places}{rooms}{shared})", of.join(", "), sets.join(", ")))
 }
 
 /// One procedure's placement as `List::frames_spelled` (native_alloc) spells
@@ -1300,7 +1258,7 @@ fn body_layouts(p: &str, src: &str, homes: &str, frames: &str, layout: &str, siz
     for (i, f) in frames_read(numbers)?.iter().enumerate() {
         let (pool, taken) = pools(&used_registers(&homes_as_spelled(f.of), f.pins));
         let name = emission::body_layout(p, i);
-        text.push_str(&format!("fn {name} → Layout {{ Layout({LOW}, {reserved}, {}, [{capacities}], Homes([{}], {homes}.loops, {homes}.places, [{}], {homes}.rooms), [{pool}], [{taken}], \
+        text.push_str(&format!("fn {name} → Layout {{ Layout({LOW}, {reserved}, {}, [{capacities}], Homes([{}], {homes}.loops, {homes}.places, [{}], {homes}.rooms, False), [{pool}], [{taken}], \
             {src}().procedures, {src}().functions, {frames}, {src}().procedures.performed_by({i}), {src}().procedures.called_by({i}), \
             {src}().procedures.checks(), {src}().procedures.ranks({src}().procedures.checks()), {src}().procedures.ranks({src}().procedures.checks()).deep_at({i})) }}\n\
             theorem {p}_layout_b{i}_is(): {name} = {layout}.body({i}) {{ refl }}\n", f.words, homes_list(f.of), pins_list(f.pins)));

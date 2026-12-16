@@ -47,6 +47,12 @@ fn write_program(module: &str, symbol: &str, output: &Path, both_allocators: boo
     let result = cmd.output().unwrap();
     assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     assert!(!output.with_extension("certificate.unchecked.hthr").exists(), "no unchecked certificate is left");
+    if matches!(symbol, "raised_twice" | "raised_sum" | "tr_upper::source" | "ascii_check::source" | "ascii_say::source"
+        | "wc_l_called_tool" | "tail_c7_window_tool") {
+        let certificate = std::fs::read_to_string(output.with_extension("certificate.hthr")).unwrap();
+        assert!(certificate.contains(".link_with_of("));
+        assert!(certificate.contains("shared := True") && certificate.contains(".link_shared_of("));
+    }
 }
 
 fn scratch(name: &str) -> PathBuf {

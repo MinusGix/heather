@@ -70,6 +70,7 @@
 import native_source;
 import span_set;
 import native_alloc;
+import bytes_level_link::{link_program};
 import native_structured;
 import function_ir;
 import function_ir_operation;
@@ -1922,6 +1923,19 @@ theorem Prog::links_of(self p: Prog, functions: List<Function>, places: List<Pla
     }(linkable, emitted)
 }
 
+// A proposed placement identifies the emitter it came from. The
+// shared suffix keeps all existing checks for effectful callers, then
+// checks translation, completion and the actual stack table.
+fn Prog::link_with(self base: Prog, shared: Bool, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat) → Option<Prog> {
+    match shared {
+        False => base.links(fs, ps, rooms, names),
+        True => match program_linkable(fs) {
+            False => None,
+            True => link_program(base, fs, ps, table_room(rooms), names),
+        },
+    }
+}
+
 // A source with procedures or functions: its ranks checked
 // (`Source::ranked`), then `main` naming its labels past theirs and the
 // shared exit's, then exit 0, each procedure, the shared exit, and the
@@ -1935,7 +1949,7 @@ fn Source::compile_calls(self src: Source, low: BitVec(64), homes: Homes, bodies
             Some(c) => match src.procedures.procedures_code(then(then(c.prog, Block([MovRI(Rdi, BitVec::ofNat(0)), MovRI(Rax, BitVec::ofNat(60))])), Syscall),
                     layout, 0, c.names) {
                 None => None,
-                Some(d) => match d.prog.deep_exit(layout).links(src.functions, homes.places, homes.room_table(src.functions), d.names) {
+                Some(d) => match d.prog.deep_exit(layout).link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), d.names) {
                     None => None,
                     Some(whole) => match whole.laid_out() { False => None, True => Some(whole) },
                 },
@@ -2235,7 +2249,7 @@ fn Source::refusal(self src: Source, low: BitVec(64), homes: Homes, bodies: List
             False => [0, 5, 12, 0, 0],
             True => match src.procedures.procedures_refusal(src.layout(low, homes, bodies), 0) {
                 Cons(reason, details) => Cons(0, Cons(5, Cons(reason, details))),
-                Nil => match Start.links(src.functions, homes.places, homes.room_table(src.functions), 0) {
+                Nil => match Start.link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), 0) {
                     None => [0, 5, 17, 0, 0],
                     Some(_) => match src.compile(low, homes, bodies) { None => [0, 5, 9, 0, 0], Some(_) => [] },
                 },

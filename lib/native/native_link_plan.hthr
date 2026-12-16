@@ -1,0 +1,160 @@
+// The ELF driver's untrusted proposal. Use the same tagged placement
+// format even for the reference emitter. The explicit selector travels
+// in Homes, so a shared certificate cannot fall back when replayed.
+import native_compile;
+import bytes_level;
+import bytes_level_from_function_ir_fits;
+import bytes_level_guarded_counted;
+import bytes_level_guarded_program;
+import bytes_memory;
+import bytes_level_routines;
+import bytes_level_lower;
+import function_ir_lower_structured;
+import nat;
+import bytes_level_link;
+import bytes_level_shared_plan;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower;
+import function_ir_lower_calls;
+import function_ir_placeless;
+import function_ir_rows;
+import x86_64_asm;
+import bool;
+import list;
+import logic;
+import option;
+
+fn reference_rows(fs: List<Function>) → List<Nat> {
+    match fs {
+        Nil => [],
+        Cons(f, earlier) => {
+            let row = place_codes(f.plan());
+            reference_rows(earlier) ++ Cons(row.len(), row)
+        },
+    }
+}
+
+fn reference_proposal(fs: List<Function>) → List<Nat> { Cons(0, program_rooms_planned(fs) ++ reference_rows(fs)) }
+
+fn link_proposal(fs: List<Function>) → List<Nat> {
+    match translate_program(fs) {
+        None => reference_proposal(fs),
+        Some(p) => match linked_checks(fs, p) {
+            False => reference_proposal(fs),
+            True => match planned_placement(p) {
+                Nil => reference_proposal(fs),
+                Cons(room, rest) => Cons(1, Cons(room, rest)),
+            },
+        },
+    }
+}
+
+// Split out emission so that replay pays for each linkability check
+// separately. The checked result is still the ordinary compile equation.
+fn Prog::link_emission(self base: Prog, shared: Bool, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat) → Option<Prog> {
+    match shared {
+        False => emit_functions_after_lent(base, fs, ps, names, program_counts(fs), table_room(rooms)).map(λ out => out.prog),
+        True => link_program(base, fs, ps, table_room(rooms), names),
+    }
+}
+
+theorem Prog::link_with_of(self base: Prog, shared: Bool, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat, code: Prog,
+    evaluable: program_evaluable(fs).IsTrue(), placeless: program_placeless(fs).IsTrue(), rowed: program_rowed(fs).IsTrue(),
+    total: program_total(fs).IsTrue()):
+    base.link_emission(shared, fs, ps, rooms, names) = Some(code) → base.link_with(shared, fs, ps, rooms, names) = Some(code) {
+    match shared {
+        False => λ out => base.links_of(fs, ps, rooms, names, code, evaluable, placeless, rowed, total, out),
+        True => λ out => {
+            let linked = Bool::and_true_of((program_evaluable(fs) && program_placeless(fs)) && program_rowed(fs), program_total(fs),
+                Bool::and_true_of(program_evaluable(fs) && program_placeless(fs), program_rowed(fs),
+                    Bool::and_true_of(program_evaluable(fs), program_placeless(fs),
+                        eq_true_of_is_true(program_evaluable(fs), evaluable), eq_true_of_is_true(program_placeless(fs), placeless)),
+                    eq_true_of_is_true(program_rowed(fs), rowed)), eq_true_of_is_true(program_total(fs), total));
+            j(sym(linked), λ b _ => (match b { False => None, True => link_program(base, fs, ps, table_room(rooms), names) }) = Some(code), out)
+        },
+    }
+}
+
+// Keep validity, source agreement and completion in separate kernel
+// declarations. Each check uses the actual translation, and the suffix
+// must match the bytes following the prefix built by the caller.
+fn workers_of(fs: List<Function>) → Program { match translate_program(fs) { None => Program([]), Some(p) => p } }
+
+fn LinkFits(fs: List<Function>) → Type { program_fits(fs, program_counts(fs)) = True }
+fn LinkValid(fs: List<Function>) → Type { workers_of(fs).valid() = True }
+fn LinkStatic(fs: List<Function>) → Type { (!workers_of(fs).allocates()) = True }
+fn LinkRoles(fs: List<Function>) → Type { linked_signatures(fs, workers_of(fs), fs.len()) = True }
+fn LinkGuarded(fs: List<Function>) → Type { guarded_program(counted_policy(), workers_of(fs), Blocks(λ _ => True), fs.len()) = True }
+
+fn LinkTranslation(fs: List<Function>) → Type { translate_program(fs) = Some(workers_of(fs)) }
+
+record WorkerState { base: Prog, ps: List<Place>, names: Nat }
+
+fn worker_step(rooms: Nat → Nat, bound: Nat, rs: List<Routine>, k: Nat, at: WorkerState) → Option<WorkerState> {
+    match rs {
+        Nil => None,
+        Cons(r, _) => match (r.frame(r.asked(at.ps), placement_saves(at.ps)) + r.body.callee_room(rooms)).leb(rooms(k)) {
+            False => None,
+            True => match r.emit(at.base, k, bound, at.ps, at.names) {
+                None => None,
+                Some(out) => Some(WorkerState(out.prog, out.placement, out.names)),
+            },
+        },
+    }
+}
+
+fn WorkerState::Step(self at: WorkerState, fs: List<Function>, rooms: List<Nat>, k: Nat, next: WorkerState) → Type {
+    let rs = workers_of(fs).routines;
+    worker_step(table_room(rooms), rs.len(), rs.drop(k), k, at) = Some(next)
+}
+
+fn WorkerState::Suffix(self at: WorkerState, fs: List<Function>, rooms: List<Nat>, k: Nat, code: Prog) → Type {
+    let rs = workers_of(fs).routines;
+    emit_suffix(table_room(rooms), rs.len(), rs.drop(k), at.base, k, at.ps, at.names) = Some(code)
+}
+
+theorem worker_then(rooms: Nat → Nat, bound, k: Nat, rs: List<Routine>, at, next: WorkerState, code: Prog):
+    worker_step(rooms, bound, rs, k, at) = Some(next) →
+    emit_suffix(rooms, bound, rs.drop(1), next.base, k + 1, next.ps, next.names) = Some(code) →
+    emit_suffix(rooms, bound, rs, at.base, k, at.ps, at.names) = Some(code) {
+    match rs {
+        Nil => λ bad => absurd(bad),
+        Cons(r, tail) => λ step rest => {
+            cases step as ok, done(out);
+            let more = λ (o: Option<Emitted>) => match o { None => None, Some(e) => emit_suffix(rooms, bound, tail, e.prog, k + 1, e.placement, e.names) };
+            let rest_ok = j(tail.drop_zero(), λ rs _ => emit_suffix(rooms, bound, rs, out.prog, k + 1, out.placement, out.names) = Some(code), rest);
+            j(sym(ok), λ b _ => (match b { False => None, True => more(r.emit(at.base, k, bound, at.ps, at.names)) }) = Some(code),
+                j(sym(done), λ o _ => more(o) = Some(code), rest_ok))
+        },
+    }
+}
+
+theorem WorkerState::suffix_of(self at: WorkerState, fs: List<Function>, rooms: List<Nat>, k: Nat, next: WorkerState, code: Prog,
+    step: at.Step(fs, rooms, k, next), rest: next.Suffix(fs, rooms, k + 1, code)): at.Suffix(fs, rooms, k, code) {
+    let rs = workers_of(fs).routines;
+    worker_then(table_room(rooms), rs.len(), k, rs.drop(k), at, next, code, step,
+        j(rs.drop_succ(k), λ tail _ => emit_suffix(table_room(rooms), rs.len(), tail, next.base, k + 1, next.ps, next.names) = Some(code), rest))
+}
+
+theorem Prog::link_shared_of(self base: Prog, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat, code: Prog,
+    translated: LinkTranslation(fs), fits: LinkFits(fs), valid: LinkValid(fs), fixed: LinkStatic(fs), roles: LinkRoles(fs), guarded: LinkGuarded(fs),
+    emitted: WorkerState(base, ps, names).Suffix(fs, rooms, 0, code)): base.link_emission(True, fs, ps, rooms, names) = Some(code) {
+    let p = workers_of(fs);
+    let safe = linked_signatures(fs, p, fs.len()) && guarded_program(counted_policy(), p, Blocks(λ _ => True), fs.len());
+    let have = Bool::and_true_of(linked_signatures(fs, p, fs.len()), guarded_program(counted_policy(), p, Blocks(λ _ => True), fs.len()), roles, guarded);
+    let ok: (linked_checks(fs, p) = True) = Bool::and_true_of(program_fits(fs, program_counts(fs)), p.valid() && (!p.allocates() && safe), fits,
+        Bool::and_true_of(p.valid(), !p.allocates() && safe, valid, Bool::and_true_of(!p.allocates(), safe, fixed, have)));
+    let part: (emit_suffix(table_room(rooms), p.routines.len(), p.routines, base, 0, ps, names) = Some(code)) =
+        j(p.routines.drop_zero(), λ rs _ => emit_suffix(table_room(rooms), p.routines.len(), rs, base, 0, ps, names) = Some(code), emitted);
+    j(sym(translated), λ t _ => (match t {
+        None => None,
+        Some(q) => match linked_checks(fs, q) {
+            False => None,
+            True => emit_suffix(table_room(rooms), q.routines.len(), q.routines, base, 0, ps, names),
+        },
+    }) = Some(code), j(sym(ok), λ b _ => (match b {
+        False => None, True => emit_suffix(table_room(rooms), p.routines.len(), p.routines, base, 0, ps, names),
+    }) = Some(code), part))
+}

@@ -1387,17 +1387,7 @@ fn {prefix}_top_lens(p: Prog, d: Nat, after: List<Nat>) → List<Nat> {{
     fork
 }
 
-/// A place numbered 289 and above (`Place::number`): a short label at even
-/// offsets, a bytes-level frame move at odd ones.
-pub(crate) fn high_place(m: u64) -> String {
-    if m % 2 == 0 {
-        return format!("Short({})", m / 2);
-    }
-    let code = m / 2;
-    let load = if code % 2 == 1 { "True" } else { "False" };
-    let register = GPRS.get(((code / 2) % 16) as usize).copied().unwrap_or("Rax");
-    format!("Slot({}, {register}, {load})", code / 32)
-}
+pub(super) use shared::placement;
 
 /// How many levels past the first the recursions of `program` (stated at
 /// one level, [`Shape::leveled`]) run at within `budget` bytes of stack

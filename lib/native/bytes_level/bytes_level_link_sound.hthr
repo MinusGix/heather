@@ -1,0 +1,177 @@
+// A linked suffix computes each FunctionIR entry over all buffers
+// lent by the enclosing program. No property of one concrete prefix
+// or of one particular invocation is assumed.
+import bytes_level_link;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_routines;
+import bytes_level_placed;
+import bytes_level_from_function_ir;
+import bytes_level_from_function_ir_fits;
+import bytes_level_from_function_ir_sound;
+import bytes_level_from_function_ir_read;
+import bytes_level_guarded;
+import bytes_level_guarded_step;
+import bytes_level_guarded_calls;
+import bytes_level_guarded_complete;
+import bytes_level_guarded_counted;
+import bytes_level_guarded_program;
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower;
+import function_ir_lower_calls;
+import function_ir_run;
+import function_ir_correct;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem entry_role_ok(a, b: GuardRole): entry_role(a, b) = True → a = b {
+    match a {
+        AnyWord => match b { AnyWord => λ _ => refl, _ => λ bad => absurd(bad) },
+        LoanBase(i) => match b {
+            LoanBase(k) => λ h => cong_fn(λ n => LoanBase(n), sym(k.same_sound(i, h))),
+            _ => λ bad => absurd(bad),
+        },
+        LoanLength(i) => match b {
+            LoanLength(k) => λ h => cong_fn(λ n => LoanLength(n), sym(k.same_sound(i, h))),
+            _ => λ bad => absurd(bad),
+        },
+        _ => λ bad => absurd(bad),
+    }
+}
+
+theorem entry_roles_ok(xs: List<GuardRole>): (ys: List<GuardRole>) → entry_roles(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => match ys { Nil => λ _ => refl, Cons(_, _) => λ bad => absurd(bad) },
+        Cons(x, tail) => λ ys => match ys {
+            Nil => λ bad => absurd(bad),
+            Cons(y, more) => λ h => {
+                let parts = Bool::and_true_parts(entry_role(x, y), entry_roles(tail, more), h);
+                cong_args(λ (r: GuardRole) (rs: List<GuardRole>) => Cons(r, rs), entry_role_ok(x, y, parts.left), entry_roles_ok(tail, more, parts.right))
+            },
+        },
+    }
+}
+
+theorem linked_at(fs: List<Function>, p: Program, n: Nat):
+    linked_signatures(fs, p, n) = True → (k: Nat) → k < n → linked_signature(fs, p, k) = True {
+    match n {
+        Zero => λ _ _ no => false_elim(no),
+        Succ(m) => λ checked k below => {
+            let parts = Bool::and_true_parts(linked_signatures(fs, p, m), linked_signature(fs, p, m), checked);
+            match eq: k.same(m) {
+                True => j(sym(k.same_sound(m, eq)), λ i _ => linked_signature(fs, p, i) = True, parts.right),
+                False => linked_at(fs, p, m, parts.left, k, omega(below, k.ne_of_same(m, eq))),
+            }
+        },
+    }
+}
+
+theorem linked_entry(fs: List<Function>, p: Program, k, n: Nat, checked: linked_signature(fs, p, k) = True,
+    arity: arity_fits(program_arity(fs, k), n).IsTrue()):
+    Exists<Routine>(λ r => (p.routines.nth(k) = Some(r)) ∧ (guarded_roles(lent_count(program_counts(fs), k), 0, n) = r.roles())) {
+    cases checked as ar(args), at(found);
+    let exact: (args = n) = args.matches_eq(n, rewrite(ar, in := arity));
+    Exists(found, ⟨refl, j(exact, λ m _ => guarded_roles(lent_count(program_counts(fs), k), 0, m) = found.roles(),
+        entry_roles_ok(guarded_roles(lent_count(program_counts(fs), k), 0, args), found.roles(), checked))⟩)
+}
+
+theorem emit_suffix_placed(rooms: Nat → Nat, bound: Nat, rs: List<Routine>):
+    (base: Prog) → (k: Nat) → (ps: List<Place>) → (names: Nat) → (code: Prog) →
+    emit_suffix(rooms, bound, rs, base, k, ps, names) = Some(code) → PlacedFor(rooms, code, bound, rs, base, k, ps, names) {
+    match rs {
+        Nil => λ base _ _ _ code h => Option::some_inj(base, code, h),
+        Cons(r, tail) => λ base k ps names code h => {
+            let need = r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms);
+            cases h as ok, out(done);
+            j(sym(out), λ o _ => match o as λ _ => Type { None => False, Some(e) => (need <= rooms(k)) ∧ PlacedFor(rooms, code, bound, tail, e.prog, k + 1, e.placement, e.names) }, ⟨Nat::le_of_leb(need, rooms(k), ok), emit_suffix_placed(rooms, bound, tail, done.prog, k + 1,
+                done.placement, done.names, code, h)⟩)
+        },
+    }
+}
+
+// The checked result, suitable for either prefix preservation or a
+// call to one of the linked labels.
+record EstablishedLink(base: Prog, fs: List<Function>, ps: List<Place>, rooms: Nat → Nat, names: Nat, code: Prog) {
+    p: Program,
+    translated: translate_program(fs) = Some(p),
+    fits: program_fits(fs, program_counts(fs)) = True,
+    placed: p.PlacedAfter(base, names, ps, code, rooms),
+    signatures: linked_signatures(fs, p, fs.len()) = True,
+    guarded: guarded_program(counted_policy(), p, Blocks(λ _ => True), fs.len()) = True,
+}
+
+theorem link_checked(base: Prog, fs: List<Function>, ps: List<Place>, rooms: Nat → Nat, names: Nat, code: Prog,
+    linked: link_program(base, fs, ps, rooms, names) = Some(code), laid: code.laid_out().IsTrue()):
+    EstablishedLink(base, fs, ps, rooms, names, code) {
+    cases linked as translated(p), ready;
+    let signatures = linked_signatures(fs, p, fs.len());
+    let rows = guarded_program(counted_policy(), p, Blocks(λ _ => True), fs.len());
+    let first = Bool::and_true_parts(program_fits(fs, program_counts(fs)), p.valid() && (!p.allocates() && (signatures && rows)), ready);
+    let valid = Bool::and_true_parts(p.valid(), !p.allocates() && (signatures && rows), first.right);
+    let plain = Bool::and_true_parts(!p.allocates(), signatures && rows, valid.right);
+    let guards = Bool::and_true_parts(signatures, rows, plain.right);
+    let out = emit_suffix_placed(rooms, p.routines.len(), p.routines, base, 0, ps, names, code, linked);
+    EstablishedLink(p, refl, first.left, ⟨valid.left, ⟨Bool::not_true_split(plain.left), ⟨eq_true_of_is_true(code.laid_out(), laid), out⟩⟩⟩, guards.left, guards.right)
+}
+
+theorem linked_prefix<M>(base: Prog, fs: List<Function>, ps: List<Place>, rooms: Nat → Nat, names: Nat, site: Site<M>,
+    stack: Stack<M>(site.fetch, site.data), linked: link_program(base, fs, ps, rooms, names) = Some(site.program),
+    laid: site.program.laid_out().IsTrue()): base.Within(site.program) {
+    let q = link_checked(base, fs, ps, rooms, names, site.program, linked, laid);
+    let rs = q.p.routines;
+    let plain = Blocks(λ _ => False);
+    placed_ready<M>(site, laid, stack, stack.size, Lending::none().spans(), stack.loan_nothing(), plain, λ _ no => no, rooms,
+        program_signatures(rs), rs.len(), rs, base, 0, ps, names, q.placed.left, q.placed.right.right.right).left
+}
+
+fn full_loan(fs: List<Function>, addresses: List<u64>, now: Buffers()) → Lending {
+    Lending(program_counts(fs), addresses, now, λ _ => True)
+}
+
+theorem linked_function<M>(base: Prog, fs: List<Function>, ps: List<Place>, rooms: Nat → Nat, names: Nat, code: Prog,
+    linked: link_program(base, fs, ps, rooms, names) = Some(code), laid: code.laid_out().IsTrue(),
+    machine: Machine<M>, addresses: List<u64>, now: Buffers(),
+    loan: Loan<M>(machine.fetch, machine.data, machine.stack, machine.stack.size, full_loan(fs, addresses, now).spans()),
+    k: Nat, below: k < fs.len(), ws: List<u64>, arity: arity_fits(program_arity(fs, k), ws.len()).IsTrue()):
+    code.ComputesOver(machine, machine.stack.size, full_loan(fs, addresses, now), k, rooms(k), ws, now, program_run(fs, now, k, ws)) {
+    let q = link_checked(base, fs, ps, rooms, names, code, linked, laid);
+    let p = q.p;
+    let lending = full_loan(fs, addresses, now);
+    let n = lent_count(program_counts(fs), k);
+    let selected = linked_entry(fs, p, k, ws.len(), linked_at(fs, p, fs.len(), q.signatures, k, below), arity);
+    let r = selected.witness;
+    let present = p.routines.nth_some_below(k, r, selected.proof.left);
+    let args = borrowed_values(n, 0, ws);
+    let blocks = Blocks(λ _ => True);
+    let room: SpanRoom(now, n) = λ b _ => {
+        let same: (lending.spans().size(b) = Heap::of(now).bytes(b).len()) = refl;
+        omega(loan.canonical(b), same)
+    };
+    let ran = program_run(fs, now, k, ws);
+    placed_span_after<M>(p, base, names, ps, code, rooms, q.placed, machine, machine.stack.size, lending, loan, k,
+        present, ws, ran.word, ran.buffers, ran.rest, λ io agree => {
+            let sizes: GuardHeap(blocks, now, now) = ⟨λ _ => refl, ⟨refl, λ _ => refl⟩⟩;
+            let call = guarded_calls(counted_policy(), counted_policy_sound(), p, blocks, io, fs.len(), q.guarded);
+            let done = call(k, below, r, selected.proof.left, GuardSpace::whole(now), args, 0,
+                rewrite(sym(selected.proof.right), guarded_inputs(now, n, 0, ws, λ i lt => room(i, omega(lt)), agree)), now, ⟨sizes, λ _ write => write⟩);
+            let values = done.witness;
+            let final = done.proof.witness;
+            let exact = done.proof.proof.left;
+            let fuel = guard_fuel(fs.len());
+            let old = translated_runs_with_sizes(fs, p, q.translated, program_fits_sound(program_counts(fs), fs, q.fits), blocks, fuel, k,
+                below, args, ws, Heap::of(now), now, io, Answer(values, Heap::of(final), io), agree, λ _ => refl, exact);
+            let eq = cong_fn(λ (vs: List<Value>) => Done(Answer(vs, Heap::of(final), io)), old.left);
+            Exists(fuel, Exists(final, ⟨trans(exact, eq), old.right⟩))
+        })
+}

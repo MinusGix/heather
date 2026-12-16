@@ -313,6 +313,9 @@ fn a_function_lending_a_view_runs() {
     let binary = dir.join("view_program");
     let result = write_elf(PROBES, "view_program", &binary);
     assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    let certificate = std::fs::read_to_string(binary.with_extension("certificate.hthr")).unwrap();
+    assert!(certificate.contains(".link_with_of("));
+    assert!(certificate.contains("shared := True") && certificate.contains(".link_shared_of("));
     let (code, out) = run(&binary, b"", Stdio::piped());
     assert_eq!((code, out.len()), (Some(88), 0), "the byte stored through the view comes back");
     let output = dir.join("view_program_read");

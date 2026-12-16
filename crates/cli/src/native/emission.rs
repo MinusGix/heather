@@ -120,7 +120,7 @@ pub(super) struct Plan { pub text: String, pub reads: Vec<String>, pub whole: Ve
 
 /// A source with procedures or functions: each procedure's way in, its
 /// body's parts and its way out, read after the exit, then the shared exit,
-/// then the functions' code (`Prog::links`) when it has any.
+/// then the functions' code (`Prog::link_with`) when it has any.
 struct Calls { src: String, homes: String, bodies: Vec<Body>, deep: usize, functions: Option<usize>, count: usize }
 
 /// What `plan` takes of such a source: its spelling and its homes', its
@@ -191,7 +191,7 @@ pub(super) fn plan(p: &str, source: &str, entry: &str, layout: &str, shape: &[u6
             }
             let deep = planner.read("deep", format!("Start.deep_exit({layout})"));
             let count = functions;
-            let functions = (count > 0).then(|| planner.read("functions", format!("Start.links({src}().functions, {homes}.places, {homes}.room_table({src}().functions), {after}).unwrap_or(Start)")));
+            let functions = (count > 0).then(|| planner.read("functions", format!("Start.link_with({homes}.shared, {src}().functions, {homes}.places, {homes}.room_table({src}().functions), {after}).unwrap_or(Start)")));
             Some(Calls { src: src.to_string(), homes: homes.to_string(), bodies, deep, functions, count })
         }
     };
@@ -310,8 +310,8 @@ pub(super) struct Stated { pub theorems: String, pub items: Vec<(u64, String)>, 
 /// `Procedure::code_of` from its parts, joined by
 /// `List::procedures_code_of`) and the label name after them, and
 /// `{p}_deep` (the shared exit after them, and then the functions linked,
-/// is `{p}_code()`; the functions' lowering is that one statement, so a
-/// function is as large as one declaration's fuel lowers).
+/// is `{p}_code()`; the function suffix is checked one label
+/// at a time for shared workers).
 pub(super) struct CallsStated { pub main: String, pub names: u64, pub procedures: String, pub after: u64 }
 
 /// A read's program, spelled at `Start`, where its items are in the
@@ -403,7 +403,11 @@ pub(super) fn state(p: &str, entry: &str, layout: &str, plan: Plan, plain: &[u64
             }
             writer.theorems.push_str(&format!("theorem {p}_procedures(): {src}().procedures.procedures_code({}, {layout}, 0, {names}) = Some(Compiled({end}, {last})) {{ {p}_pl_0() }}\n\
 ", writer.program(from)));
-            writer.theorems.push_str(&deep_text(p, src, homes, layout, &end, last, *count));
+            if let Some(starts) = checks.shared {
+                let staged = shared_link_text(&mut writer, src, homes, last, starts, &items, exited)?;
+                writer.theorems.push_str(&staged);
+            }
+            writer.theorems.push_str(&deep_text(p, src, homes, layout, &end, last, *count, checks.shared.is_some()));
             Some(CallsStated { main: writer.program(main), names, procedures: end, after: last })
         }
     };
@@ -507,7 +511,7 @@ pub(crate) fn code(p: &str, items: &[(u64, String)], cuts: &BTreeSet<usize>) -> 
 /// native_compile_correct): the source, the homes, and
 /// `Source::checked_spelled`'s read, each statement's `out` and the set
 /// `Stmt::checked` finds before it, in preorder.
-pub(super) struct Checks<'a> { pub src: &'a str, pub homes: &'a str, pub frames: &'a str, pub sets: &'a [u64] }
+pub(super) struct Checks<'a> { pub src: &'a str, pub homes: &'a str, pub frames: &'a str, pub sets: &'a [u64], pub shared: Option<&'a [usize]> }
 
 impl Checks<'_> {
     /// `{p}_ck_{id}` for each part, and `{p}_allocation_is`, that the
@@ -713,26 +717,67 @@ impl Writer<'_> {
     }
 }
 
+/// State at the function labels. The label numbers and placement row
+/// offsets are hints only. Each Step checks the prefix code, room,
+/// remaining placement and next fresh name against the emitter.
+fn shared_link_text(writer: &mut Writer<'_>, src: &str, homes: &str, last: u64, starts: &[usize], items: &[(u64, String)], exited: usize) -> Result<String, String> {
+    let p = writer.p;
+    let fs = format!("{src}().functions");
+    let rooms = format!("{homes}.room_table({fs})");
+    let mut text = String::new();
+    let checks = ["Translation", "Fits", "Valid", "Static", "Roles", "Guarded"];
+    for check in checks {
+        text.push_str(&format!("theorem {p}_link_{check}(): Link{check}({fs}) {{ refl }}\n"));
+    }
+    let mut k = 0;
+    let mut names = last;
+    for (i, &(label, _)) in items.iter().enumerate().skip(exited) {
+        if label == k as u64 + 1 {
+            let Some(offset) = starts.get(k) else { return Err(out_of_order()); };
+            writer.cuts.insert(i);
+            text.push_str(&format!("fn {p}_worker_{k}() → WorkerState {{ WorkerState({}, {homes}.places.drop({offset}), {names}) }}\n", writer.program(i)));
+            k += 1;
+        }
+        names = names.max(label);
+    }
+    if k != starts.len() || k == 0 { return Err(out_of_order()); }
+    for i in (0..k).rev() {
+        let at = format!("{p}_worker_{i}()");
+        let proof = if i + 1 == k {
+            "refl".to_string()
+        } else {
+            let next = format!("{p}_worker_{}()", i + 1);
+            text.push_str(&format!("theorem {p}_step_{i}(): {at}.Step({fs}, {rooms}, {i}, {next}) {{ refl }}\n"));
+            format!("{at}.suffix_of({fs}, {rooms}, {i}, {next}, {p}_code(), {p}_step_{i}(), {p}_suffix_{}())", i + 1)
+        };
+        text.push_str(&format!("theorem {p}_suffix_{i}(): {at}.Suffix({fs}, {rooms}, {i}, {p}_code()) {{ {proof} }}\n"));
+    }
+    Ok(text)
+}
+
 /// `{p}_deep`: the shared exit, then the functions linked, is the code.
-/// `Prog::links` checks the functions linkable and emits them; each check
-/// is its own declaration (`Prog::links_of`), and evaluability a function at
+/// `Prog::link_with` checks the functions linkable and emits them; each check
+/// is its own declaration (`Prog::link_with_of`), and evaluability a function at
 /// a time (`verified::evaluable_text_over`), so the kernel's
 /// per-declaration fuel pays for the largest function and not for all of
 /// them at once.
-fn deep_text(p: &str, src: &str, homes: &str, layout: &str, end: &str, last: u64, count: usize) -> String {
+fn deep_text(p: &str, src: &str, homes: &str, layout: &str, end: &str, last: u64, count: usize, shared: bool) -> String {
     let functions = format!("{src}().functions");
     let exit = format!("{end}.deep_exit({layout})");
     if count == 0 {
-        return format!("theorem {p}_deep(): {exit}.links({functions}, {homes}.places, {homes}.room_table({functions}), {last}) = Some({p}_code()) {{ refl }}\n");
+        return format!("theorem {p}_deep(): {exit}.link_with({homes}.shared, {functions}, {homes}.places, {homes}.room_table({functions}), {last}) = Some({p}_code()) {{ refl }}\n");
     }
     let evaluable = super::verified::evaluable_text_over(p, &functions, count, &format!("{functions}.map(λ (f: Function) => f.parameters.len())"),
         &format!("{functions}.map(λ (f: Function) => f.also.len())"), true);
+    let linked = if shared {
+        format!("{exit}.link_shared_of({functions}, {homes}.places, {homes}.room_table({functions}), {last}, {p}_code(), {p}_link_Translation(), {p}_link_Fits(), {p}_link_Valid(), {p}_link_Static(), {p}_link_Roles(), {p}_link_Guarded(), {p}_suffix_0())")
+    } else { "refl".to_string() };
     format!("{evaluable}
 theorem {p}_placeless(): program_placeless({functions}).IsTrue() {{ trivial }}
 theorem {p}_rowed(): program_rowed({functions}).IsTrue() {{ trivial }}
-theorem {p}_linked(): emit_functions_after_lent({exit}, {functions}, {homes}.places, {last}, program_counts({functions}), table_room({homes}.room_table({functions}))).map(λ out => out.prog) = Some({p}_code()) {{ refl }}
-theorem {p}_deep(): {exit}.links({functions}, {homes}.places, {homes}.room_table({functions}), {last}) = Some({p}_code()) {{
-    {exit}.links_of({functions}, {homes}.places, {homes}.room_table({functions}), {last}, {p}_code(), {p}_evaluable(), {p}_placeless(), {p}_rowed(), {p}_defined_everywhere(), {p}_linked())
+theorem {p}_linked(): {exit}.link_emission({homes}.shared, {functions}, {homes}.places, {homes}.room_table({functions}), {last}) = Some({p}_code()) {{ {linked} }}
+theorem {p}_deep(): {exit}.link_with({homes}.shared, {functions}, {homes}.places, {homes}.room_table({functions}), {last}) = Some({p}_code()) {{
+    {exit}.link_with_of({homes}.shared, {functions}, {homes}.places, {homes}.room_table({functions}), {last}, {p}_code(), {p}_evaluable(), {p}_placeless(), {p}_rowed(), {p}_defined_everywhere(), {p}_linked())
 }}
 ")
 }

@@ -1,0 +1,24 @@
+// A nonempty prefix, a scalar call, a checked table and a corrupted
+// room claim. In particular an empty frame does not pay for its CALL.
+import native_link_plan;
+import native_compile;
+import function_ir;
+import function_ir_lower_calls;
+import x86_64_asm;
+import list;
+import bool;
+import option;
+import logic;
+
+fn workers() → List<Function> {
+    [Function([0], Call(0, [0], 1, []), 1), Function([0], Dataflow(Region(Ports([]), [], Ports([]))), 0)]
+}
+
+fn suffixed(rooms: List<Nat>) → Bool {
+    let base = At(Start, 3, Block([]));
+    base.link_with(True, workers(), plan_program(workers()), rooms, 3).is_some()
+}
+
+theorem shared_selected(): link_proposal(workers()).nth(0) = Some(1) { refl }
+theorem prefix_ok(): suffixed([0, 128]) = True { refl }
+theorem missing_room(): suffixed([0, 0]) = False { refl }

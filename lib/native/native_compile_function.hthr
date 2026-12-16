@@ -49,6 +49,9 @@ import native_compile_structured;
 import native_compile_bytes;
 import native_compile_perform;
 import function_ir;
+import function_ir_correct;
+import bytes_level_link::{link_program};
+import bytes_level_link_sound::{full_loan, linked_function, linked_prefix};
 import function_ir_eval;
 import function_ir_writes;
 import function_ir_state;
@@ -348,21 +351,18 @@ fn Target::Answered(self t: Target, call: Writers()) → Type {
             t.Left(held, program_lent(t.functions, f), call(held, f, words)))
 }
 
-// What emitting the functions proves (`Site::CallsOver`, at every address,
-// over every buffers and under every loan of them that lets each function
-// write what its row marks) answers calls as the program states them
-// (`program_writers`), the functions evaluable and placeless: at the
-// placed homes the function returns the word its run computes and leaves
-// the file its run computes (`program_run_effects`), which are the run's
-// at the stated homes (`program_run_placeless`). The program lends every
-// buffer to write, which is every row's.
-theorem Target::answers_of(self t: Target, evaluable: program_evaluable(t.functions).IsTrue(), placeless: program_placeless(t.functions).IsTrue(),
-    total: program_total(t.functions).IsTrue(), calls: (addresses: List<BitVec(64)>) → (buffers: Buffers()) → (written: Nat → Bool) → (top: Nat) →
-        ((f: Nat) → (b: Nat) → marked(marks_row(program_rows(t.functions), f), b).IsTrue() → written(b) = True) →
-        Loan<X86Memory(t.r.profile)>(t.io().fetch, t.io().data, t.stack, top,
-            Lending(program_counts(t.functions), addresses, buffers, written).spans()) →
-        t.site().CallsOver(t.stack, program_effects(t.functions), table_room(t.homes.room_table(t.functions)), t.functions.len(),
-            Lending(program_counts(t.functions), addresses, buffers, written), top)): t.Answered(program_writers(t.functions)) {
+// A statement calls the worker at its label with the given homes.
+// Both emitters owe exactly this result for the same function run.
+fn Target::Workers(self t: Target) → Type {
+    (addresses: List<BitVec(64)>) → (now: Buffers()) →
+    Loan<X86Memory(t.r.profile)>(t.io().fetch, t.io().data, t.stack, t.stack.size, full_loan(t.functions, addresses, now).spans()) →
+    (f: Nat) → f < t.functions.len() → (ws: List<BitVec(64)>) → arity_fits(program_arity(t.functions, f), ws.len()).IsTrue() →
+    t.program.ReturnsOver<X86Memory(t.r.profile)>(Machine(t.io().fetch, t.io().data, t.stack), t.origin, [], t.stack.size,
+        full_loan(t.functions, addresses, now), f, table_room(t.homes.room_table(t.functions), f), ws, now, program_run(t.functions, now, f, ws))
+}
+
+theorem Target::answers_by(self t: Target, placeless: program_placeless(t.functions).IsTrue(), worker: t.Workers()):
+    t.Answered(program_writers(t.functions)) {
     λ held f below words fits s0 at0 resident i0 rsp room called0 ret saved => {
         let sized = called0.right.right.right;
         let in_memory = called0.right.right.left;
@@ -381,16 +381,37 @@ theorem Target::answers_of(self t: Target, evaluable: program_evaluable(t.functi
             j(sym(program_counts_lent(t.functions, f, below)), λ c _ => ArgsLent(c, 0, passed, placed_addresses(at, 0, k), lent),
                 args_lent_first(at, size, held, words, k, sized));
         let loan = t.loan(held, k, sized, λ b => in_memory(b).right.left);
-        let runs: program_effects(t.functions)(lent, f, passed, ran.word, ran.rest, ran.buffers) =
-            program_run_effects(t.functions, evaluable, lent, f, passed, fit, program_total_run_defined(t.functions, total, lent, f, passed));
-        let answered = calls(placed_addresses(at, 0, k), lent, λ (_: Nat) => True, t.stack.size, λ f b _ => refl, loan, f, below, passed, ran.word, ran.rest, lent,
-            ran.buffers, s0, at0, resident, i0, rsp, room, ⟨⟨called0.left, ⟨runs, called0.right.left⟩⟩, ⟨args, ⟨room, in_memory⟩⟩⟩, ret, saved);
+        let answered = worker(placed_addresses(at, 0, k), lent, loan, f, below, passed, fit, s0, at0, resident, i0, rsp, room,
+            ⟨⟨called0.left, called0.right.left⟩, ⟨args, ⟨room, in_memory⟩⟩⟩, ret, saved);
         let u = answered.witness;
         let left: t.Left(held, k, program_writers(t.functions)(held, f, words))(i0, s0, u) =
             j(same, λ r _ => t.Left(held, k, Ending(r.word, relent(k, r.buffers, held)))(i0, s0, u),
                 Exists(ran.buffers, ⟨refl, answered.proof.right.right.right.right.left⟩));
         Exists(u, ⟨answered.proof.left, ⟨answered.proof.right.left, ⟨answered.proof.right.right.left, ⟨answered.proof.right.right.right.left, left⟩⟩⟩⟩)
     }
+}
+
+// What emitting the functions proves (`Site::CallsOver`, at every address,
+// over every buffers and under every loan of them that lets each function
+// write what its row marks) answers calls as the program states them
+// (`program_writers`), the functions evaluable and placeless: at the
+// placed homes the function returns the word its run computes and leaves
+// the file its run computes (`program_run_effects`), which are the run's
+// at the stated homes (`program_run_placeless`). The program lends every
+// buffer to write, which is every row's.
+theorem Target::answers_of(self t: Target, evaluable: program_evaluable(t.functions).IsTrue(), placeless: program_placeless(t.functions).IsTrue(),
+    total: program_total(t.functions).IsTrue(), calls: (addresses: List<BitVec(64)>) → (buffers: Buffers()) → (written: Nat → Bool) → (top: Nat) →
+        ((f: Nat) → (b: Nat) → marked(marks_row(program_rows(t.functions), f), b).IsTrue() → written(b) = True) →
+        Loan<X86Memory(t.r.profile)>(t.io().fetch, t.io().data, t.stack, top,
+            Lending(program_counts(t.functions), addresses, buffers, written).spans()) →
+        t.site().CallsOver(t.stack, program_effects(t.functions), table_room(t.homes.room_table(t.functions)), t.functions.len(),
+            Lending(program_counts(t.functions), addresses, buffers, written), top)): t.Answered(program_writers(t.functions)) {
+    t.answers_by(placeless, λ addresses lent loan f below passed fit s0 at0 resident i0 rsp room pre ret saved => {
+        let ran = program_run(t.functions, lent, f, passed);
+        let runs = program_run_effects(t.functions, evaluable, lent, f, passed, fit, program_total_run_defined(t.functions, total, lent, f, passed));
+        calls(addresses, lent, λ (_: Nat) => True, t.stack.size, λ _ _ _ => refl, loan, f, below, passed, ran.word, ran.rest, lent,
+            ran.buffers, s0, at0, resident, i0, rsp, room, ⟨⟨pre.left.left, ⟨runs, pre.left.right⟩⟩, pre.right⟩, ret, saved)
+    })
 }
 
 // With no functions there is no call to answer.
@@ -1058,5 +1079,43 @@ theorem Target::functions_run(self t: Target, call: Writers(), answers: t.Answer
             t.Lends(callee), λ (_: List<BitVec(64)>) (_: Env) => Ret(trivial), function_answer(call, callee),
             t.function_performs(call, answers, callee, below, listed), ⟨arity, ⟨omega(words_len, few), has⟩⟩, λ (_: True) => tree,
             λ _ => t.goes_weaken(taken, λ s h => ⟨h.left, trans(cong_fn<BitVec(64), Env>(λ x => left.set_word(result, x), h.right.left), sym(mean_eq))⟩))
+    }
+}
+
+// Read either checked suffix under the caller's actual stack. The
+// shared case obtains prefix preservation from placed_ready.
+theorem Prog::link_with_grows<M>(self base: Prog, shared: Bool, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat,
+    program: Prog, laid: program.laid_out().IsTrue(), machine: Machine<M>):
+    base.link_with(shared, fs, ps, rooms, names) = Some(program) → base.Within(program) {
+    match shared {
+        False => base.links_grows(ps, rooms, names, program, fs),
+        True => λ emitted => {
+            cases emitted as checked;
+            linked_prefix<M>(base, fs, ps, table_room(rooms), names, Site(machine.fetch, machine.data, program, [], BitVec::zero()),
+                machine.stack, emitted, laid)
+        },
+    }
+}
+
+theorem Target::linked_answers(self t: Target, shared: Bool, base: Prog, names: Nat):
+    base.link_with(shared, t.functions, t.homes.places, t.homes.room_table(t.functions), names) = Some(t.program) →
+    t.Answered(program_writers(t.functions)) {
+    let ps = t.homes.places;
+    let rooms = t.homes.room_table(t.functions);
+    let fs = t.functions;
+    match shared {
+        False => λ emitted => {
+            let meets = base.links_calls<X86Memory(t.r.profile)>(ps, rooms, names, t.program, t.site(), t.laid, t.stack,
+                t.program.within_self(), fs, emitted);
+            t.answers_of(known, known, known, meets.right)
+        },
+        True => λ emitted => {
+            cases emitted as checked;
+            let holds = Bool::is_true_of_eq(checked);
+            let machine = Machine<X86Memory(t.r.profile)>(t.io().fetch, t.io().data, t.stack);
+            t.answers_by(known, λ addresses now loan f below ws fits =>
+                linked_function<X86Memory(t.r.profile)>(base, fs, ps, table_room(rooms), names, t.program, emitted, t.laid,
+                    machine, addresses, now, loan, f, below, ws, fits, t.origin, []))
+        },
     }
 }

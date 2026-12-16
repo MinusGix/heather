@@ -212,7 +212,7 @@ fn {p}_nodes() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
     placement(&raw, count)
 }
 
-pub(super) fn placement(raw: &[u64], count: usize) -> Result<(Vec<String>, Vec<usize>, Vec<u64>), String> {
+pub(crate) fn placement(raw: &[u64], count: usize) -> Result<(Vec<String>, Vec<usize>, Vec<u64>), String> {
     let malformed = "the shared planner returned a malformed frame or placement row";
     let (rooms, mut rows) = raw.split_at_checked(count).ok_or(malformed)?;
     let mut starts = Vec::with_capacity(count);
