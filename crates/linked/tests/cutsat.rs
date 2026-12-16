@@ -100,3 +100,35 @@ fn cutsat_sat_falls_back() {
     ]);
     assert!(solve_buffer(2, &words).is_none());
 }
+
+// The constant row in owned_pin_cutsat_tests.hthr. Zero rounds leave
+// the input alone. An early contradiction retains the original proof id.
+#[test]
+fn cutsat_source_example_returns_the_leaf_and_buffer() {
+    let input = [0u64, 0, 0, 0, 0, 8, 1, 13, 1, 7, 0, 0, 1];
+    let mut untouched = input;
+    assert_eq!(heather_linked::cutsat::solve_words(&mut untouched, 0, 1, 0), 0);
+    assert_eq!(untouched, input);
+    for rounds in [1, 2, 64] {
+        let mut words = input;
+        assert_eq!(heather_linked::cutsat::solve_words(&mut words, 0, 1, rounds), 1);
+        assert_eq!(words, [1, 1, 7, 0, 0, 8, 1, 13, 1, 7, 0, 0, 1]);
+    }
+}
+
+#[test]
+fn cutsat_oversized_factors_stop_before_publishing_a_proof() {
+    // The raw word API accepts coefficients beyond the tactic's bound.
+    // (0, -1) satisfies both rows. Multiplying by the full 64-bit factors
+    // would wrap the x and y terms to zero and leave a false contradiction.
+    let mut words = pack_rows(2, &[
+        (1, 0, 0, 0, 1, &[4_294_967_305, 455_475_162_366_840_377]),
+        (1, 1, 0, 0, 0, &[-4_294_967_287, 1_594_163_068_045_332_025]),
+    ]);
+    // Leave space for one more row and its six-word proof step.
+    words[7] = 8 + 3 * 7;
+    words.resize(words[7] as usize + 6, 0);
+    let input = words.clone();
+    assert_eq!(heather_linked::cutsat::solve_words(&mut words, 2, 3, 64), 3);
+    assert_eq!(words, input);
+}

@@ -260,3 +260,26 @@ fn cc_solve_flat_roundtrip() {
         other => panic!("expected Sat, got {other:?}"),
     }
 }
+
+// Same one-node equation as owned_pin_cc_tests.hthr. Check all words,
+// including the work queue, in both modes of the public entry.
+#[test]
+fn cc_source_example_keeps_the_full_buffer() {
+    let mut input = [0u64; 43];
+    input[1] = 1;
+    input[2] = 1;
+    input[9] = 8;
+    input[13] = 36;
+    input[15..18].copy_from_slice(&[41, 1, 1]);
+    let mut expected = input;
+    expected[9] = 0;
+    let mut explain = input;
+    assert_eq!(heather_linked::cc::solve_words(&mut explain, 1), 0);
+    assert_eq!(explain, expected);
+
+    expected[0] = 1;
+    expected[18..20].copy_from_slice(&[1, 1]);
+    expected[38] = 1;
+    assert_eq!(heather_linked::cc::solve_words(&mut input, 0), 1);
+    assert_eq!(input, expected);
+}
