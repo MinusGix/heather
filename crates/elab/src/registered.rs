@@ -183,11 +183,24 @@ impl Registered<'_> {
         if BUILTIN_NAMES.contains(&written) && self.lookup_global(written).is_none() {
             return Some(written.to_string());
         }
-        if let Some(key) = NameLookup(self).key_of_kinds(written, &[crate::names::NameKind::Inductive]) {
-            return Some(crate::names::display_key(&key));
+        let key = match NameLookup(self).key_of_kinds(written, &[crate::names::NameKind::Inductive]) {
+            Some(key) => key,
+            None => {
+                let key = self.key_of(written)?;
+                self.global_abs(&key)?;
+                key
+            }
+        };
+        let shown = crate::names::display_key(&key);
+        // A lifted loop is stored as `f#run`. Lookup and Resolve take
+        // identifiers, so return its designated path (`m::f::run`) when
+        // that path resolves back to this exact declaration.
+        if shown.contains('#') {
+            let path = self.display_paths(&shown);
+            if path != shown && self.key_of(&path).as_ref() == Some(&key) {
+                return Some(path);
+            }
         }
-        let key = self.key_of(written)?;
-        self.global_abs(&key)?;
-        Some(crate::names::display_key(&key))
+        Some(shown)
     }
 }

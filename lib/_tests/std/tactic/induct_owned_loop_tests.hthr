@@ -11,9 +11,11 @@ import bool;
 import nat;
 import option;
 import list;
+import list_words;
 import bitvec;
 import bitvec_omega;
 import loop;
+import string;
 import tactics;
 import owned;
 
@@ -108,6 +110,24 @@ theorem lets_scan_le(s: List<u64>, c, n, i: u64, h0: i <= n): lets_scan::run(s, 
         },
         False => h0,
     }
+}
+
+// Registrations must be able to look up a generated runner by the same
+// source path the user wrote. Its internal name contains a reserved '#'.
+priv fn check_runner(name: String) → Tac<Expr> {
+    let op <- lookup(name).or_fail("runner lookup: ");
+    let expected <- lookup("lets_scan::run").or_fail("source path: ");
+    match op.id.same(expected.id) {
+        True => {
+            let term <- resolve(name).or_fail("runner resolve: ");
+            pure(Hd(term))
+        },
+        False => fail("runner resolves to another declaration", []),
+    }
+}
+
+theorem runner_name(): (s: List<u64>) → (c, n, i: u64) → u64 {
+    by check_runner(name_of(lets_scan::run))
 }
 
 // A test over a `let` read twice (`cap`, inlined as a shared `let`) once made
