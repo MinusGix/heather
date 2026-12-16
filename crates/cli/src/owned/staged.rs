@@ -119,7 +119,10 @@ pub(super) struct Staging {
     pub places: Vec<String>,
     pub plans: Vec<RoutinePlanLit>,
     pub callees: Vec<Vec<u64>>,
+    /// Worst-case frames used by the process start and guard checks.
     pub frames: Vec<u64>,
+    /// Selected frames before accounting for callees.
+    pub actual: Vec<u64>,
 }
 
 /// A program with a cycle: its guards and room table as literals, and the
@@ -156,10 +159,10 @@ fn sim_rooms_round(routines: &[RoutineLit], frames: &[u64], callees: &[Vec<u64>]
                 // exactly the callee's parameter count, including repeats.
                 let arity = routines.get(g as usize).map_or(0, |r| r.arity);
                 let extra = arity.min(super::image::MAX_WORDS as u64).saturating_sub(8);
-                prev.get(g as usize).copied().unwrap_or(0) + 24 + 8 * extra
+                prev.get(g as usize).copied().unwrap_or(0).saturating_add(24 + 8 * extra)
             })
             .max().unwrap_or(0);
-        frames[f] + stop
+        frames[f].saturating_add(stop)
     }).collect()
 }
 
@@ -410,6 +413,27 @@ pub(super) fn lists(numbers: &[u64]) -> Result<Vec<Vec<u64>>, String> {
 // The statements
 
 impl Staging {
+    /// Evaluate the same call graph as the conservative room proposal,
+    /// seeded by the selected frames. The kernel independently checks
+    /// each frame and every outgoing call with PlacedFor.
+    pub(super) fn placed_rooms(&self) -> Result<Vec<u64>, String> {
+        let n = self.routines.len();
+        if self.cyclic.is_some() || n == 0 || self.actual.len() != n || self.frames.len() != n || self.callees.len() != n
+            || self.actual.iter().zip(&self.frames).any(|(chosen, cap)| chosen > cap)
+            || self.callees.iter().flatten().any(|&g| g >= n as u64)
+        {
+            return Err(bad("public frames"));
+        }
+        let guards = vec![Vec::new(); n];
+        let mut rooms = self.actual.clone();
+        for _ in 0..n {
+            let next = sim_rooms_round(&self.routines, &self.actual, &self.callees, &guards, &rooms);
+            if next == rooms { return Ok(rooms); }
+            rooms = next;
+        }
+        Err(bad("public room table"))
+    }
+
     pub(super) fn compact_placement(&self) -> bool {
         self.routines.len() <= 4 && self.inputs.iter().all(Option::is_none)
     }
@@ -1041,7 +1065,7 @@ theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().s
 /// `{p}_placed`, `{p}_lowers`, `{p}_lowered` and `{p}_bytes` the rest of the
 /// certificate names. `bytes` are the program's and the start's, as
 /// written; `program_len` where the start begins.
-pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budget: u64) -> Result<String, String> {
+pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budget: u64, public: Option<&[u64]>) -> Result<String, String> {
     let n = s.routines.len();
     let mut t = String::new();
     // Hoist plans and registry tables once for non-compact certificates so
@@ -1420,6 +1444,38 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
         t.push_str(&format!("theorem {p}_code_len(): prog_len({p}_code()) = {length} {{ {p}_table().checked_len({p}_code(), {count}, {length}, {p}_checked_{count}()) }}\n"));
         t.push_str(&format!("theorem {p}_entry_off(): asm_target({p}_code(), 0 + 1) = {eoff} {{ trans({p}_table().target_of({p}_code(), {length}, {p}_checked_{count}(), 0, trivial), refl) }}\n"));
         staged_code_len_off = Some((length, eoff));
+    }
+    // Use the very same routine emissions as the main lowering proof.
+    // The tail is named so a large routine is never unfolded again.
+    if let Some(rooms) = public {
+        if rooms.len() != n || s.cyclic.is_some() { return Err(bad("placed room table")); }
+        t.push_str(&format!("fn {p}_entry_rooms(k: Nat) → Nat {{ room_table([{}])(k) }}\n", join(rooms)));
+        let mut more = "refl".to_string();
+        let table = format!("{p}_entry_rooms");
+        for k in (0..n).rev() {
+            let before = at(starts[k]);
+            let after = at(ends[k]);
+            let (ps, next_ps) = (&rests[k], &rests[k + 1]);
+            let (names, next_names) = (names_before(k), names_before(k + 1));
+            let next = k + 1;
+            let room = rooms[k];
+            t.push_str(&format!("
+theorem {p}_paid_{k}(): PlacedFor({table}, {p}_code(), {n}, {p}_rs_{k}(), {before}, {k}, {ps}, {names}) {{
+    placed_step_as({table}, {p}_code(), {n}, {p}_r{k}(), {p}_rs_{next}(), {before}, {k}, {ps}, {names},
+        {after}, {next_ps}, {next_names},
+        staged_emits({p}_q(), {k}, {p}_r{k}(), refl, {before}, {n}, {ps}, {names},
+            {after}, {next_ps}, {next_names}, {p}_emits_{k}()),
+        Nat::le_refl({room}), {more})
+}}
+"));
+            more = format!("{p}_paid_{k}()");
+        }
+        let no_alloc = if n <= 4 { "refl".to_string() } else { format!("{p}_noalloc_0()") };
+        t.push_str(&format!("
+theorem {p}_checked_placement(): {p}_q().Placed({p}_ps(), {p}_code(), {table}) {{
+    ⟨{p}_valids_0(), ⟨{no_alloc}, ⟨{p}_laid(), {more}⟩⟩⟩
+}}
+"));
     }
     t.push_str(&format!("fn {p}_started() → Started {{ Started({p}_code(), start_code({p}_code(), 0, {p}_budget())) }}\n"));
     if let (Some(rm_final), Some((plen, eoff))) = (staged_rooms_final, staged_code_len_off) {

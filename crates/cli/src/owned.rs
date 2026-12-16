@@ -287,8 +287,10 @@ fn cached_owned_reads(
     let parts = staged::parts(answers.get("oc_parts")?, routines.len()).ok()?;
     let callees = staged::lists(answers.get("oc_callees")?).ok()?;
     let frames = answers.get("oc_frames")?.to_vec();
+    let actual = answers.get("oc_actual_frames")?.to_vec();
+    if [frames.len(), actual.len(), callees.len()].iter().any(|&n| n != routines.len()) { return None; }
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
-    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts, post_chains, replay_steps, emits, parts, cyclic, places, plans, callees, frames };
+    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts, post_chains, replay_steps, emits, parts, cyclic, places, plans, callees, frames, actual };
     // Empty is an explicit answer. A missing field could change the public
     // signature (for example by exposing a private array as an argument).
     let eff_names = match answers.get("oc_pnames")? {
@@ -576,6 +578,7 @@ fn compile_in(
                     let raw_callees = take(&mut pos, "oc_callees")?;
                     let callees = staged::lists(&raw_callees)?;
                     let frames = take(&mut pos, "oc_frames")?;
+                    let actual = take(&mut pos, "oc_actual_frames")?;
                     let (cyclic, raw_cyclic) = match layout.get(2) {
                         Some(&1) => {
                             let raw_stop = take(&mut pos, "oc_stop")?;
@@ -587,7 +590,7 @@ fn compile_in(
                         }
                         _ => (None, None),
                     };
-                    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts: post2_starts.clone(), post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames: frames.clone() };
+                    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts: post2_starts.clone(), post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames: frames.clone(), actual: actual.clone() };
                     let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &eff_names)?;
                     answers.record("has_program", vec![u64::from(has_program)]);
                     answers.record("oc_layout", layout);
@@ -608,6 +611,7 @@ fn compile_in(
                     answers.record("oc_parts", raw_parts);
                     answers.record("oc_callees", raw_callees);
                     answers.record("oc_frames", frames);
+                    answers.record("oc_actual_frames", actual);
                     answers.record("oc_plans", raw_plans);
                     if let Some((raw_stop, raw_guards, rooms)) = raw_cyclic {
                         answers.record("oc_stop", raw_stop);
@@ -750,10 +754,16 @@ fn compile_in(
             }
             let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
                 .ok_or_else(|| format!("`{}` answers more than {} words: the `.s` shim does not say that", o.function, image::RESULT_REGISTERS.len()))?;
-            let adapter = image::sysv_prefix(&lowered, &arrays, &narrow).ok_or_else(|| format!(
+            let mut adapter = image::sysv_prefix(&lowered, &arrays, &narrow).ok_or_else(|| format!(
                 "`{symbol}` has no supported System V adapter (private entry offset {}, {} input words, {} result words, {} scratch arrays)",
                 lowered.labels.first().map_or_else(|| "missing".to_string(), usize::to_string),
                 lowered.parameters.len(), lowered.results.len(), arrays.0.len()))?;
+            // The process start and the guarded adapters retain their
+            // original bounds. Unguarded C calls use the selected frames.
+            if o.certify && !lowered.guarded {
+                let stage = defs.staging.as_ref().ok_or("missing public placement")?;
+                adapter.placed_rooms = Some(stage.placed_rooms()?);
+            }
             Some((path, &symbol, declaration, adapter))
         }
     };
@@ -892,6 +902,8 @@ fn compile_in(
         }
         let claims = if defs.allocates {
             "placed, replayed at its plan to a program that runs the same, lowered at its arena with its start, the bytes, `StartRunsDone`, `LowerArenaTracks` and `EndToEndArena` at them"
+        } else if asm.as_ref().is_some_and(|(_, _, _, a)| a.placed_rooms.is_some()) {
+            "placed, lowered with its start, the bytes, `StartRuns`, `SysvTracks` at the selected frames and `EndToEnd` at them"
         } else {
             "placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them"
         };
@@ -2085,7 +2097,7 @@ fn oc_emit_fast(q: bytes_level::Program, nr: Nat, cyclic: Bool, guards: List<Lis
 }
 
 fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_level::Program, plans: List<bytes_level_replay::RoutinePlan>,
-    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, init_names: Nat, fast: OcFast) → List<Nat> {
+    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, init_names: Nat, placement: List<bytes_level_plan::RoutinePlan>, fast: OcFast) → List<Nat> {
     shared(λ (name: Nat) => (nat_map_get(fast.scan.labels, name)).unwrap_or(0), λ lbls =>
     shared(lbls(1), λ entry_off =>
     shared(fast.scan.total, λ total_len =>
@@ -2109,6 +2121,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
                     let callees_out = q.routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) =>
                         shared(r.body.callees(), λ cs => Cons(cs.len(), cs) ++ acc), Nil);
                     let frames_out = q.routines.map(λ (r: bytes_level::Routine) => r.frame(r.slot_cap(), 6));
+                    let actual = bytes_level_shared_plan::placement_frames(q.routines, placement);
                     let cyc_tail: List<Nat> = match cyclic {
                         False => Nil,
                         True => shared(Start.stopped_at(nr + 1), λ sp =>
@@ -2118,7 +2131,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
                                     oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
                     };
                     shared(oc_replay_pack(placed, plans), λ rp =>
-                    oc_pack(routines, oc_pack(rp.inputs, oc_pack(rp.preps, oc_pack(rp.mids, oc_pack(rp.post1s, oc_pack(rp.post2s, oc_pack(rp.post2_starts, oc_pack(rp.post_as, oc_pack(rp.steps, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail))))))))))))))
+                    oc_pack(routines, oc_pack(rp.inputs, oc_pack(rp.preps, oc_pack(rp.mids, oc_pack(rp.post1s, oc_pack(rp.post2s, oc_pack(rp.post2_starts, oc_pack(rp.post_as, oc_pack(rp.steps, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, oc_pack(actual, cyc_tail)))))))))))))))
                 },
             };
             Cons(0, Cons(0, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
@@ -2183,13 +2196,13 @@ fn oc_bundle() → List<Nat> {
                                 Some(near) =>
                                     shared(short_pairs(near.prog, nr, init_names), λ pairs =>
                                     match pairs.is_empty() {
-                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
+                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
                                         False => match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, pairs, 0), init_names) {
                                             Some(sh) => match sh.ok {
-                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, sh),
-                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
+                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, sh),
+                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
                                             },
-                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
+                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
                                         },
                                     }),
                             }),
@@ -2230,8 +2243,8 @@ fn oc_bundle() → List<Nat> {
 // - `{p}_bytes`: the program's and the start code's bytes are the literal written.\n\
 // - `{p}_runs`: the whole process from the start code meets the program's meaning or\n\
 //   stops spent (`lower_started_runs`, `Site::StartRuns`).\n\
-// - `{p}_tracks`: every routine meets its meaning at its label (`lower_program_tracks`,\n\
-//   `LowerProgramSpends`): what a caller of the `.s` file's entry relies on.\n\
+// - `{p}_tracks`: every routine meets its meaning at its label, with room for its\n\
+//   frame and the calls below it. Process startup has a separate stack budget.\n\
 // - `{p}_end_to_end`: the composed `EndToEnd` (placement_seam.hthr) at these bytes, with no\n\
 //   hypothesis on the program: at the level-2 specification `owned_spec` builds for it\n\
 //   (owned_spec.hthr, spec_world.hthr: the data-carrying schema `spec_strs`, lawful and laid\n\
@@ -2262,7 +2275,25 @@ fn oc_bundle() → List<Nat> {
         } else {
             text.push_str(&format!("fn {p}_merge() → Bool {{ {} }}\n", if self.optimize { "True" } else { "False" }));
         }
-        text.push_str(&staged::state(p, staging, bytes, program_len, self.budget)?);
+        let public = adapter.and_then(|a| a.placed_rooms.as_deref());
+        text.push_str(&staged::state(p, staging, bytes, program_len, self.budget, public)?);
+        // The placed table tightens the public call without changing
+        // the conservative standalone start or the guarded stop rule.
+        let site = format!("Site<M>(fetch, data, {p}_started().program, last, origin)");
+        let machine = "fetch, data, last, origin, stack, top, spans, blocks";
+        let (tracks, tracks_proof, room_opts) = if public.is_some() {
+            (
+                format!("SysvTracks<M>({p}_q(), {site}, stack, top, spans, blocks, {p}_entry_rooms, constant_rooms({p}_entry_rooms))"),
+                format!("rewrite({p}_acyclic(), placed_tracks<M>({p}_q(), {p}_ps(), {site}, {p}_entry_rooms, {p}_checked_placement(), stack, top, spans, blocks))"),
+                format!(", rooms := {p}_entry_rooms, depth := constant_rooms({p}_entry_rooms)"),
+            )
+        } else {
+            (
+                format!("LowerProgramSpends<M>({p}_q(), {p}_started().program, {machine})"),
+                format!("lower_program_tracks<M>({p}_q(), {p}_ps(), {p}_started().program, {p}_lowers(), {machine})"),
+                String::new(),
+            )
+        };
         let n = staging.routines.len();
         text.push_str(&format!(r#"
 theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
@@ -2273,8 +2304,8 @@ theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<B
 }}
 
 theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
-    top: Nat, spans: Spans, blocks: Blocks): LowerProgramSpends<M>({p}_q(), {p}_started().program, fetch, data, last, origin, stack, top, spans, blocks) {{
-    lower_program_tracks<M>({p}_q(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
+    top: Nat, spans: Spans, blocks: Blocks): {tracks} {{
+    {tracks_proof}
 }}
 "#));
         if staging.compact_placement() {
@@ -2304,16 +2335,24 @@ theorem {p}_placed_spec(): owned_plans::placed_replayed(place(spec_tys({p}_ds())
         } else {
             format!(", passes := {p}_passes(), patches := {p}_patches(), table := {p}_rules()")
         };
+        let checked = format!("{p}_ds(), {p}_pf(), {p}_checks_spec(), {p}_merge(), {p}_plans(), {p}_q(), {p}_placed_spec()");
+        let end = if public.is_some() {
+            format!("owned_end_to_end_tracked<M>({checked},
+        {site}, stack, top, spans, blocks, {p}_entry_rooms, constant_rooms({p}_entry_rooms),
+        {p}_tracks<M>({machine}){end_opts})")
+        } else {
+            format!("owned_end_to_end_replayed<M>({checked}, {p}_ps(), {p}_started().program, {p}_lowers(),
+        {machine}{end_opts})")
+        };
         text.push_str(&format!(r#"
 theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     top: Nat, spans: Spans, blocks: Blocks):
     EndToEnd<M>(spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds()), spec_quiet({p}_pf())), {p}_q(),
-        Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks) {{
-    owned_end_to_end_replayed<M>({p}_ds(), {p}_pf(), {p}_checks_spec(), {p}_merge(), {p}_plans(), {p}_q(), {p}_placed_spec(), {p}_ps(), {p}_started().program, {p}_lowers(),
-        fetch, data, last, origin, stack, top, spans, blocks{end_opts})
+        {site}, stack, top, spans, blocks{room_opts}) {{
+    {end}
 }}
 "#));
-        entry::emit(&mut text, p, adapter, pin);
+        entry::emit(&mut text, p, adapter, pin, &room_opts);
         if let Some(name) = &self.pres {
             text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
         }

@@ -28,6 +28,21 @@ fn place_codes(ps: List<Place>) → List<Nat> {
     match ps { Nil => Nil, Cons(q, rest) => place_code(q) ++ place_codes(rest) }
 }
 
+// Owned and runtime proposals both need the frame of the selected
+// placement. Short labels affect the code layout alone.
+fn placement_frames(rs: List<Routine>) → List<RoutinePlan> → List<Nat> {
+    match rs {
+        Nil => λ _ => [],
+        Cons(r, rest) => λ plans => match plans {
+            Nil => [],
+            Cons(x, more) => {
+                let ps = x.placed([]);
+                Cons(r.frame(r.asked(ps), placement_saves(ps)), placement_frames(rest, more))
+            },
+        },
+    }
+}
+
 // Size a proposed table at the frames of the actual placements. Lower
 // routines precede their callers. PlacedFor independently checks every
 // bound, so even a backwards edge to a missing room is checked.

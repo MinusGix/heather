@@ -734,6 +734,8 @@ pub struct SysvPrefix<'a> {
     /// Each returned word is either a scalar or the address of a view.
     pub results: &'a [bool],
     pub frame: SysvFrame,
+    /// The checked public frame table when the adapter uses placed_tracks.
+    pub placed_rooms: Option<Vec<u64>>,
     pub arrays: StackArrays,
     /// One width per copied public stack word, including full-width ones.
     pub widths: Vec<u8>,
@@ -978,7 +980,7 @@ pub fn sysv_prefix<'a>(lowered: &'a Lowered, arrays: &StackArrays, narrow: &'a [
         copy_arguments(&mut prefix, reserve + 8, &widths)?;
         call_and_release(&mut prefix, reserve as i32);
     }
-    Some(SysvPrefix { lowered, registers, results: &lowered.results, frame, arrays: arrays.clone(), widths, bytes: prefix })
+    Some(SysvPrefix { lowered, registers, results: &lowered.results, frame, arrays: arrays.clone(), widths, bytes: prefix, placed_rooms: None })
 }
 
 // The private code follows the release sequence and RET.
@@ -1023,8 +1025,9 @@ impl SysvPrefix<'_> {
             "none".to_string()
         };
         let shim = self.stack_bytes();
+        let room = self.placed_rooms.as_ref().and_then(|rs| rs.first()).copied().unwrap_or(self.lowered.room);
         format!("stack: {} bytes below the return address (the shim's {} and the entry's room {}); the floor {} bytes below the stack pointer; guarded calls: {guarded}",
-            shim + self.lowered.room, shim, self.lowered.room, self.lowered.budget)
+            shim + room, shim, room, self.lowered.budget)
     }
 
     /// The same adapter and program as the public entry theorem. The

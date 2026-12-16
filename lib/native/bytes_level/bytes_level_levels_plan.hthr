@@ -18,19 +18,6 @@ fn level_candidate(fs: List<Function>) → Bool {
     }
 }
 
-fn level_frames(rs: List<Routine>) → List<RoutinePlan> → List<Nat> {
-    match rs {
-        Nil => λ _ => [],
-        Cons(r, rest) => λ plans => match plans {
-            Nil => [],
-            Cons(x, more) => {
-                let ps = x.placed([]);
-                Cons(r.frame(r.asked(ps), placement_saves(ps)), level_frames(rest, more))
-            },
-        },
-    }
-}
-
 fn level_rooms(fs: List<Function>, frames: List<Nat>) → List<Nat> {
     match fs {
         Nil => [],
@@ -53,7 +40,7 @@ fn level_proposal(fs: List<Function>) → List<Nat> {
     match level_planning(p) {
         PlanFailed(_) => [],
         PlansFound(plans) => {
-            let frames = level_frames(p.routines, plans);
+            let frames = placement_frames(p.routines, plans);
             frames ++ level_rooms(fs, frames) ++ plans.foldr(λ (row: RoutinePlan) (rest: List<Nat>) => placement_row(row) ++ rest, [])
         },
     }

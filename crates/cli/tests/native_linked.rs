@@ -116,6 +116,16 @@ fn linked_exports_are_what_the_compiler_emits() {
                         "{symbol} lost its source header");
                     assert!(emitted.lines().any(|l| l.starts_with("# precondition: closed ")),
                         "{symbol} no longer proves its precondition for all well-coded inputs");
+                    // The public source and entry theorems must use the
+                    // same checked frame table as the assembly header.
+                    let sig = heather_cli::linked::OwnedSignature::read(&emitted, &symbol).unwrap();
+                    assert!(!sig.guarded, "{symbol} can exit its caller");
+                    let table = cert.lines().find_map(|line| line.split_once("_entry_rooms(k: Nat) → Nat { room_table(["))
+                        .unwrap_or_else(|| panic!("{symbol} lost its public room table")).1;
+                    let first: u64 = table.split([',', ']']).next().unwrap().parse().unwrap();
+                    assert_eq!(first, sig.entry_room, "{symbol} claims a different frame in the header");
+                    assert!(cert.contains("placed_tracks<M>(") && cert.contains("owned_end_to_end_tracked<M>("),
+                        "{symbol} lost the proof of its public stack bound");
                 } else {
                     let cert = std::fs::read_to_string(output.join(format!("{symbol}.certificate.hthr"))).unwrap();
                     let labels = 1 + args.iter().filter(|a| *a == "--entry").count();

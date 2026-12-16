@@ -94,16 +94,16 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
     }
 }
 
-pub(super) fn emit(text: &mut String, p: &str, adapter: Option<&SysvPrefix<'_>>, pin: Option<(&str, bool)>) {
+pub(super) fn emit(text: &mut String, p: &str, adapter: Option<&SysvPrefix<'_>>, pin: Option<(&str, bool)>, rooms: &str) {
     let site = format!("{p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks");
     let public = adapter.map(|prefix| Public::new(text, p, prefix));
     if let Some(Public { reflected: (claim, proof), layout, evidence, .. }) = &public {
         text.push_str(&format!("
 theorem {p}_sysv_entry<M>({MACHINE}):
-    {claim}<M>({site}, {layout})
+    {claim}<M>({site}, {layout}{rooms})
 {{
     {proof}<M>({site}, {layout},
-        {p}_tracks<M>({ACTUAL}), {evidence})
+        {p}_tracks<M>({ACTUAL}), {evidence}{rooms})
 }}
 "));
     }
@@ -124,18 +124,18 @@ theorem {p}_source_pres(a: {f}::PinInput):
 // Source equality at the declared encoders, including any caller write-back.
 theorem {p}_source_entry<M>(a: {f}::PinInput,
     {MACHINE}):
-    PinnedEntry<M>({at}) {{
+    PinnedEntry<M>({at}{rooms}) {{
     pinned_entry<M>({at},
-        {p}_end_to_end<M>({ACTUAL}), {f}::pin(a))
+        {p}_end_to_end<M>({ACTUAL}), {f}::pin(a){rooms})
 }}
 "));
     if let Some(Public { pinned: (claim, proof), layout, evidence, result_check, .. }) = public {
         text.push_str(&format!("
 theorem {p}_source_sysv_entry<M>(a: {f}::PinInput,
     {MACHINE}):
-    {claim}<M>({at}, {layout}) {{
+    {claim}<M>({at}, {layout}{rooms}) {{
     {proof}<M>({at}, {layout},
-        {p}_source_entry<M>(a, {ACTUAL}), {evidence}{result_check})
+        {p}_source_entry<M>(a, {ACTUAL}), {evidence}{result_check}{rooms})
 }}
 "));
     }

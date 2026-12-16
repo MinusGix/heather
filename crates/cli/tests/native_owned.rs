@@ -1867,6 +1867,9 @@ fn owned_stack_arguments_from_c() {
             assert!(stdout.contains("source: public System V entry"), "{stdout}");
             assert!(certificate.contains("PinnedManyEntry<M>("));
             assert!(certificate.contains("stack_arguments_narrow_nine_source_sysv_entry<M>("));
+            let text = std::fs::read_to_string(&asm).unwrap();
+            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, function).unwrap().stack, 56);
+            assert!(certificate.contains("rooms := stack_arguments_narrow_nine_entry_rooms"));
         } else {
             assert!(stdout.contains("source: reflected program only"), "{stdout}");
         }
@@ -1949,10 +1952,12 @@ fn owned_last_stack_slot_from_c() {
         declarations.push('\n');
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
         assert!(cert.contains(&format!("theorem boundary_{name}_sysv_entry<M>(")));
-        // The header gives a conservative bound. The placement records
-        // exactly the private frame used by this projection.
-        let homes = if name == "last_arg" { bound - 6 } else { 3 };
-        assert!(cert.contains(&format!("CallSlots({homes}), Slot({},", homes - 1)), "{name}");
+        // The caller passes 262 words in both cases. Just one word is
+        // live, even when the live word occupies the very last slot.
+        assert_eq!((signature.entry_room, signature.stack), (8, 8), "{name}");
+        assert!(cert.contains(&format!("rooms := boundary_{name}_entry_rooms")));
+        assert!(cert.contains("placed_tracks<M>(") && cert.contains("placed_step_as("));
+        assert!(cert.contains("CallSlots(1), Slot(0,"), "{name}");
         command.arg(asm);
     }
     let asm = dir.join("one_too_many.s");
@@ -2005,6 +2010,15 @@ fn owned_calls_with_stack_arguments() {
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
         let body = if name == "wide_fold" { "bytes_level::Loop(" } else { "bytes_level::Call(1," };
         assert!(cert.contains(body) && cert.contains("SysvEntry<M>(") && cert.contains("_end_to_end<M>("), "{name}");
+        assert!(cert.contains("SysvTracks<M>(") && cert.contains("owned_end_to_end_tracked<M>("), "{name}");
+        assert_eq!(cert.matches("placed_step_as(").count(), 2, "{name}");
+        if name == "relay_nine" {
+            // Include the callee and the ninth outgoing word, even if
+            // fewer slots would suffice for the outer frame in isolation.
+            assert!(cert.contains("room_table([88, 24])"));
+            let text = std::fs::read_to_string(&asm).unwrap();
+            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, name).unwrap().stack, 88);
+        }
         let (status, bytes) = run(&elf);
         assert_eq!(le_words(&bytes, 8), [expected], "{name}: {status:?}");
     }
@@ -2054,6 +2068,11 @@ fn owned_indirect_results_from_c() {
         assert!(certificate.contains("SysvWideEntry<M>("));
         if matches!(function, "indirect_mixed" | "indirect_nine") {
             assert!(certificate.contains("owned_sysv::narrow_stack("));
+        }
+        if function == "indirect_mixed" {
+            let text = std::fs::read_to_string(&asm).unwrap();
+            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, function).unwrap().stack, 72);
+            assert!(certificate.contains("rooms := indirect_arguments_indirect_mixed_entry_rooms"));
         }
         if matches!(function, "indirect_mixed" | "indirect_all") {
             assert!(certificate.contains("PinnedWideEntry<M>("));
@@ -2119,6 +2138,8 @@ fn owned_guarded_stack_arguments_from_c() {
     compiled_in("examples/owned-native/stack_arguments.hthr", "guarded_nine",
         &["--stack", "4096", "--asm", asm.to_str().unwrap()]);
     let cert = std::fs::read_to_string(dir.join("guarded_nine_certificate.hthr")).unwrap();
+    // Guarded calls still track the floor and the conservative bound.
+    assert!(cert.contains("lower_program_tracks<M>(") && !cert.contains("_entry_rooms("));
     assert!(cert.contains("SysvGuardEntry<M>(") && cert.contains("owned_sysv::narrow_stack([1, 8, 2], 6)"));
     assert!(cert.contains("[SysvNarrow(0, 1)], [1, 8, 2], 4096, [0x40,"));
     let text = std::fs::read_to_string(&asm).unwrap();

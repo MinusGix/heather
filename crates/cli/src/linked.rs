@@ -501,6 +501,8 @@ pub struct OwnedSignature {
     /// Bytes of stack below the symbol's return address the call takes:
     /// the shim's and the entry's room.
     pub stack: u64,
+    /// Room for the private program, before adding the adapter frame.
+    pub entry_room: u64,
     /// Whether some call of the program is guarded, and so may exit the
     /// process when the room above the floor is spent.
     pub guarded: bool,
@@ -609,8 +611,16 @@ impl OwnedSignature {
     /// by `move`, an answer that is a view, or more than nine answer words.
     pub fn read(assembly: &str, symbol: &str) -> Result<OwnedSignature, String> {
         let missing = |what: &str| format!("the assembly read for `{symbol}` states no {what}: it is not what `heather compile-owned --asm` writes (run scripts/linked)");
-        let line = assembly.lines().find_map(|line| line.strip_prefix("# signature: ").and_then(|rest| rest.strip_prefix(symbol))
-            .and_then(|rest| rest.strip_prefix('('))).ok_or_else(|| missing("signature"))?;
+        // One owned program has one public label. Never pick the first
+        // of two conflicting safety claims for a Rust wrapper.
+        let field = |key: &str| {
+            let mut lines = assembly.lines().filter_map(|line| line.strip_prefix(key));
+            let value = lines.next();
+            if lines.next().is_some() { return Err(format!("`{symbol}`: duplicate `{}`", key.trim())); }
+            Ok(value)
+        };
+        let line = field("# signature: ")?.and_then(|s| s.strip_prefix(symbol))
+            .and_then(|s| s.strip_prefix('(')).ok_or_else(|| missing("signature"))?;
         // `(…) -> u64`, `(…) -> (u64, u32)`, or `(…)` with no answer: no
         // parameter's type holds a parenthesis.
         let (params, answer) = match line.split_once(") -> ") {
@@ -667,7 +677,7 @@ impl OwnedSignature {
         // Optional `# abi: (<p0>, ...) -> <r>` overlay emitted for `SInt(w)`
         // and niche-packed `Option` signatures: refine `WordAbi` while holding
         // every byte width and borrow mode to `# signature:`.
-        if let Some(abi_line) = assembly.lines().find_map(|l| l.strip_prefix("# abi: ")) {
+        if let Some(abi_line) = field("# abi: ")? {
             let abi_rest = abi_line.strip_prefix('(').ok_or_else(|| format!("`{symbol}`: malformed `# abi:` line"))?;
             let (abi_params, abi_ans) = match abi_rest.split_once(") -> ") {
                 Some((ps, ans)) => (ps, ans.strip_prefix('(').and_then(|p| p.strip_suffix(')')).unwrap_or(ans)),
@@ -754,7 +764,7 @@ impl OwnedSignature {
         // Optional `# soa: <g0>(<f0>, ...), ...` grouping metadata emitted for
         // SoA-flattened record parameters.
         let mut soa_groups: Vec<SoaGroup> = Vec::new();
-        if let Some(soa_line) = assembly.lines().find_map(|l| l.strip_prefix("# soa: ")) {
+        if let Some(soa_line) = field("# soa: ")? {
             let mut occupied = vec![false; named.len()];
             for spec in split_top_level_commas(soa_line) {
                 let (gname, rest) = spec.split_once('(')
@@ -790,19 +800,30 @@ impl OwnedSignature {
             }
             soa_groups.sort_by_key(|g| g.start);
         }
-        let stack_line = assembly.lines().find_map(|line| line.strip_prefix("# stack: ")).ok_or_else(|| missing("stack"))?;
-        let stack = stack_line.split(' ').next().and_then(|bytes| bytes.parse().ok()).ok_or_else(|| missing("stack"))?;
-        let guarded = match stack_line.rsplit_once("; guarded calls: ") {
-            Some((_, "none")) => false,
-            Some(_) => true,
-            None => return Err(missing("stack")),
+        let bad_stack = || missing("stack");
+        let line = field("# stack: ")?.ok_or_else(bad_stack)?;
+        let (total, line) = line.split_once(" bytes below the return address (the shim's ").ok_or_else(bad_stack)?;
+        let (shim, line) = line.split_once(" and the entry's room ").ok_or_else(bad_stack)?;
+        let (room, line) = line.split_once("); the floor ").ok_or_else(bad_stack)?;
+        let (budget, guard) = line.split_once(" bytes below the stack pointer; guarded calls: ").ok_or_else(bad_stack)?;
+        let number = |s: &str| s.parse::<u64>().map_err(|_| bad_stack());
+        let stack = number(total)?;
+        let entry_room = number(room)?;
+        if number(shim)?.checked_add(entry_room) != Some(stack) {
+            return Err(format!("`{symbol}`: inconsistent stack bound, the shim and entry must sum to {stack}"));
+        }
+        number(budget)?;
+        let guarded = match guard {
+            "none" => false,
+            s if s.starts_with("some, ") => true,
+            _ => return Err(bad_stack()),
         };
-        let closed = match assembly.lines().find_map(|line| line.strip_prefix("# precondition: ")) {
-            Some(line) if line.starts_with("closed ") => true,
-            Some(line) if line.starts_with("open") => false,
+        let closed = match field("# precondition: ")? {
+            Some(line) if line.starts_with("closed (") => true,
+            Some(line) if line.starts_with("open: ") || line.starts_with("open ") => false,
             _ => return Err(missing("precondition")),
         };
-        Ok(OwnedSignature { params: named, results, soa_groups, stack, guarded, closed })
+        Ok(OwnedSignature { params: named, results, soa_groups, stack, entry_room, guarded, closed })
     }
 }
 
@@ -827,7 +848,7 @@ pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", 
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
     "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed", "owned_optimized",
     "owned_pin_entry"];
-pub const OWNED_SYSV_IMPORTS: &[&str] = &["x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
+pub const OWNED_SYSV_IMPORTS: &[&str] = &["bytes_level_placed", "bytes_level_placed_staged", "x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
     "bytes_level_sysv_guard", "bytes_level_sysv_array", "bytes_level_sysv_array_frame", "bytes_level_sysv_view", "owned_sysv", "owned_pin_sysv", "owned_pin_framed", "owned_pin_guard", "owned_pin_array", "owned_pin_view",
     "bytes_level_sysv_guard_wide", "owned_pin_guard_wide", "bytes_level_sysv_array_stack", "owned_pin_array_stack",
     "bytes_level_sysv_guard_array", "owned_pin_guard_array", "bytes_level_sysv_array_wide", "owned_pin_array_wide"];
@@ -1704,6 +1725,7 @@ mod tests {
                 results: words,
                 soa_groups: Vec::new(),
                 stack: expected_stack,
+                entry_room: 40,
                 guarded: false,
                 closed: true,
             });
@@ -1999,6 +2021,25 @@ mod tests {
             owned_stated("ring_buf_get_u64", &[owned_param("rb_head", Layout::Word(8), Mode::Read)], &[Layout::Word(8)], false)
         );
         assert!(OwnedSignature::read(&bad, "ring_buf_get_u64").unwrap_err().contains("does not match contiguous parameters"));
+    }
+
+    #[test]
+    fn checked_headers_have_unambiguous_bounds_and_preconditions() {
+        let checked = owned_stated("f", &[], &[], false);
+        for key in ["# signature: ", "# stack: ", "# precondition: "] {
+            let line = checked.lines().find(|s| s.starts_with(key)).unwrap();
+            let bad = checked.replace(line, &format!("{line}\n{line}"));
+            assert!(OwnedSignature::read(&bad, "f").unwrap_err().contains("duplicate"));
+        }
+        for (before, after) in [
+            ("room 40", "room 39"),
+            ("shim's 0", "shim's 18446744073709551615"),
+            ("guarded calls: none", "guarded calls: "),
+            ("closed (", "unchecked ("),
+        ] {
+            let changed = checked.replace(before, after);
+            assert!(OwnedSignature::read(&changed, "f").is_err(), "accepted {after}");
+        }
     }
 
     #[test]
