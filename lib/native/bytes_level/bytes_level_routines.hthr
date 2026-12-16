@@ -980,11 +980,13 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
 // not there.
 fn RoutineAt<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, floored: Bool, room: Nat → Nat → Nat, top: Nat,
     blocks: Blocks, bound, k: Nat, r: Routine, entry: Nat) → Type {
-    (calls: Calls()) → (peaks: Peaks()) → (fuel: Nat) → (cap: Nat) → (alloc: Bool) → (r.body.allocates() = True → alloc = True) →
+    // The code uses the register and body facts. Each evaluator proves
+    // them at the scope and signatures checked by this emission.
+    (calls: Calls()) → (peaks: Peaks()) → (cap: Nat) → (alloc: Bool) →
         CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, peak_answers(spans, alloc, calls, peaks, cap), spends_at<M>(site, stack, g.arena, rooms_below(room, cap))) →
-        HistoryGrows(calls) → HistoryExtends(calls) → KeepsGrowing(calls) → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) →
-        r.call(blocks, calls, fuel, args, heap, io) = Done(a) → r.peak(blocks, calls, peaks, fuel, args, heap, io) <= cap →
-        (alloc = True → ArenaConsistent(spans, spans.arena, a.heap)) → (i: Nat) →
+        HistoryExtends(calls) → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) →
+        ((sigs: Nat → Option<Signature>) → (used: List<Nat>) → r.valid(sigs) = True → r.scope() = Some(used) →
+            RoutineFacts(r, blocks, peak_answers(spans, alloc, calls, peaks, cap), spans, ids_past(used), args, heap, io, a)) → (i: Nat) →
         site.ReturnsClaim(stack, site.ceiling(stack, Ceiling<M>(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i), a.io)),
             Ceiling<M>(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i), a.io).count(), 0, entry,
             λ (j: Nat) (s: Running<M, Io>) => RoutinePreNow<M>(site, stack, spans, g.rooms, top, k, args, heap, io)(j, s) ∧
@@ -1008,7 +1010,7 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
     few: r.loads() <= 2, within: At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret).Within(site.program)):
     RoutineAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog)) {
     let closed = function_closed(body.prog, moves.code, r.slots(asked), saves);
-    λ calls peaks fuel cap alloc sub callees grows extends kg args heap io a ran peaked con i0 => {
+    λ calls peaks cap alloc callees extends args heap io a facts i0 => {
         let c = Ceiling<M>(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i0), a.io);
         site.returns_by_claim(stack, site.ceiling(stack, c), site.program.laid_out_fits(laid), prog_len(prog), within.witness, closed, 0, within.proof,
             c.count(), 0,
@@ -1020,9 +1022,7 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
                 entered, few, closed.within_before(0, Ret, site.program, within), peak_answers(spans, alloc, calls, peaks, cap),
                 λ f args2 heap2 io2 a2 answered => extends(f, args2, heap2, io2, a2, answered.left),
                 λ f args2 heap2 io2 a2 answered => rooms_below_over(room, g.rooms, over, cap, f, peaks(f, args2, heap2, io2), answered.right.left),
-                callees, args, heap, io, a, r.facts(blocks, calls, fuel, sigs, spans, args, heap, io, a, used, valid, scope, peaks, cap, grows, kg, alloc, sub, ran, peaked,
-                    con),
-                s0, i, ret, i0))
+                callees, args, heap, io, a, facts(sigs, used, valid, scope), s0, i, ret, i0))
     }
 }
 
@@ -1055,6 +1055,12 @@ theorem routine_stopped(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, a
     }
 }
 
+fn RoutineStopFacts(r: Routine, blocks: Blocks, spans: Spans, args: List<Value>, heap: Heap, io: Io, x: Stop,
+    spare, fuel: Nat, answers: RoutineAnswers(), goes: RoutineStops()) → Type {
+    Exists<Valuation()>(λ v => (lower_values(spans, args) = words_of(v, typed_ids(r.parameters))) ∧
+        r.whole(spare).Stops(spans, blocks, v, answers, goes, x, spare, fuel, Now(heap, io)))
+}
+
 // The going facts its code is proved under, at the valuation its locals
 // show where its body went on.
 theorem Routine::stops_facts(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans, args: List<Value>,
@@ -1062,9 +1068,8 @@ theorem Routine::stops_facts(self r: Routine, blocks: Blocks, calls: Calls(), fu
     grows: HistoryGrows(calls), keeps: KeepsGrowing(calls), alloc: Bool, sub: r.body.allocates() = True → alloc = True,
     every: alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h), ran: r.call(blocks, calls, fuel, args, heap, io).stopped() = Some(x),
     peaked: r.peak(blocks, calls, peaks, fuel, args, heap, io) <= cap):
-    Exists<Valuation()>(λ v => (lower_values(spans, args) = words_of(v, typed_ids(r.parameters))) ∧
-        r.whole(ids_past(used)).Stops(spans, blocks, v, peak_answers(spans, alloc, calls, peaks, cap), peak_stops(x, calls, peaks, cap), x, ids_past(used), fuel,
-            Now(heap, io))) {
+    RoutineStopFacts(r, blocks, spans, args, heap, io, x, ids_past(used), fuel, peak_answers(spans, alloc, calls, peaks, cap),
+        peak_stops(x, calls, peaks, cap)) {
     let spare = ids_past(used);
     let absent: (Mem(spare, used) → False) = unlisted_absent(used, spare, unlisted_above(used, spare, spare.le_refl()));
     let going = routine_stopped(r, blocks, calls, fuel, args, heap, io, x, ran);
@@ -1198,14 +1203,16 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
 // where its room by depth is not there.
 fn RoutineStopsAt<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, floored: Bool, room: Nat → Nat → Nat,
     top: Nat, blocks: Blocks, bound, k: Nat, r: Routine, entry: Nat) → Type {
-    (calls: Calls()) → (peaks: Peaks()) → (fuel: Nat) → (cap: Nat) → (alloc: Bool) → (r.body.allocates() = True → alloc = True) →
+    (calls: Calls()) → (peaks: Peaks()) → (fuel: Nat) → (cap: Nat) → (alloc: Bool) →
         CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, peak_answers(spans, alloc, calls, peaks, cap), spends_at<M>(site, stack, g.arena, rooms_below(room, cap))) →
-        HistoryGrows(calls) → HistoryExtends(calls) → StopsExtend(calls) → KeepsGrowing(calls) → (alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h)) →
+        HistoryExtends(calls) → StopsExtend(calls) →
         (x: Stop) → (least: Nat) →
         CalleesStop<M>(x, site, stack, spans, g.rooms, floored, top, bound, peak_stops(x, calls, peaks, cap), least,
             spends_at<M>(site, stack, g.arena, rooms_below(room, cap))) → x.least(fuel) <= 1 + least →
-        (args: List<Value>) → (heap: Heap) → (io: Io) → r.call(blocks, calls, fuel, args, heap, io).stopped() = Some(x) →
-        r.peak(blocks, calls, peaks, fuel, args, heap, io) <= cap → (i: Nat) →
+        (args: List<Value>) → (heap: Heap) → (io: Io) →
+        ((sigs: Nat → Option<Signature>) → (used: List<Nat>) → r.valid(sigs) = True → r.scope() = Some(used) →
+            RoutineStopFacts(r, blocks, spans, args, heap, io, x, ids_past(used), fuel, peak_answers(spans, alloc, calls, peaks, cap),
+                peak_stops(x, calls, peaks, cap))) → (i: Nat) →
         site.EntersClaim(stack, site.ceiling(stack, x.ceiling(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i))),
             x.ceiling(spends_at<M>(site, stack, g.arena, λ (h: Nat) => room(h, cap))(k, i)).count(), x.least(fuel), entry,
             λ (j: Nat) (s: Running<M, Io>) => RoutinePreNow<M>(site, stack, spans, g.rooms, top, k, args, heap, io)(j, s) ∧
@@ -1228,8 +1235,8 @@ theorem routine_stops_at<M>(r: Routine, sigs: Nat → Option<Signature>, used: L
     few: r.loads() <= 2, within: At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret).Within(site.program)):
     RoutineStopsAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog)) {
     let closed = function_closed(body.prog, moves.code, r.slots(asked), saves);
-    λ calls peaks fuel cap alloc sub callees grows extends stops kg every x least callees_stop covered args heap io ran peaked i0 => {
-        let got = r.stops_facts(blocks, calls, fuel, sigs, spans, args, heap, io, x, used, valid, scope, peaks, cap, grows, kg, alloc, sub, every, ran, peaked);
+    λ calls peaks fuel cap alloc callees extends stops x least callees_stop covered args heap io facts i0 => {
+        let got = facts(sigs, used, valid, scope);
         routine_stops<M>(x, r, ids_past(used), asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g, floored, few_saves, guarding,
             stopping, arena_laid, room, k, bound, cap, roomy, deeply(cap), prog, file, placement, names, body, emitted, grew, moves, entered, few,
             closed.within_before(0, Ret, site.program, within), peak_answers(spans, alloc, calls, peaks, cap),
@@ -3512,8 +3519,10 @@ theorem ready_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), 
                 Some(r) => λ nth ran peaked => {
                     let q = r.peak(blocks, calls, peaks, n, args, heap, io);
                     let within: (q <= cap) = Nat::le_of_succ_succ(q, cap, peaked);
-                    ready(f, r, nth)(calls, peaks, n, cap, alloc, λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), callees, program_grows(routines, blocks, scoped, n), program_extends(routines, blocks, scoped, n),
-                        program_grows_heap(routines, blocks, n), args, heap, io, a, ran, within, answered.right.right, i)
+                    ready(f, r, nth)(calls, peaks, cap, alloc, callees, program_extends(routines, blocks, scoped, n), args, heap, io, a,
+                        λ sigs used valid scope => r.facts(blocks, calls, n, sigs, spans, args, heap, io, a, used, valid, scope, peaks, cap,
+                            program_grows(routines, blocks, scoped, n), program_grows_heap(routines, blocks, n), alloc,
+                            λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), ran, within, answered.right.right), i)
                 },
             })(refl, answered.left, answered.right.left)
         },
@@ -3591,8 +3600,11 @@ theorem ready_stops<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), sp
                 Some(r) => λ nth ran peaked => {
                     let q = r.peak(blocks, calls, peaks, n, args, heap, io);
                     let within: (q <= cap) = Nat::le_of_succ_succ(q, cap, peaked);
-                    ready(f, r, nth).right(calls, peaks, n, cap, alloc, λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), callees, program_grows(routines, blocks, scoped, n), program_extends(routines, blocks, scoped, n),
-                        program_stop_extends(routines, blocks, scoped, n), program_grows_heap(routines, blocks, n), every, x, x.least(n.pred()), callees_stop, x.least_pred(n), args, heap, io, ran, within, i)
+                    ready(f, r, nth).right(calls, peaks, n, cap, alloc, callees, program_extends(routines, blocks, scoped, n),
+                        program_stop_extends(routines, blocks, scoped, n), x, x.least(n.pred()), callees_stop, x.least_pred(n), args, heap, io,
+                        λ sigs used valid scope => r.stops_facts(blocks, calls, n, sigs, spans, args, heap, io, x, used, valid, scope, peaks, cap,
+                            program_grows(routines, blocks, scoped, n), program_grows_heap(routines, blocks, n), alloc,
+                            λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), every, ran, within), i)
                 },
             })(refl, stopped.left, stopped.right)
         },
