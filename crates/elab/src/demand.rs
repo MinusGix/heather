@@ -121,8 +121,12 @@ impl DemandContext {
             .iter()
             .map(|&n| vec![ItemStatus::Unvisited; n])
             .collect();
+        Self::resume(Arc::new(index), statuses)
+    }
+
+    pub(crate) fn resume(index: Arc<DemandIndex>, statuses: Vec<Vec<ItemStatus>>) -> Rc<Self> {
         Rc::new(Self {
-            index: Arc::new(index),
+            index,
             fingerprints: RefCell::default(),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
@@ -148,15 +152,7 @@ impl DemandContext {
         label: String,
         span: Span,
     ) -> Rc<Self> {
-        let ctx = Rc::new(Self {
-            index,
-            fingerprints: RefCell::default(),
-            statuses: RefCell::new(statuses),
-            stack: RefCell::new(Vec::new()),
-            pending: RefCell::new(None),
-            pending_generators: RefCell::new(Vec::new()),
-            paused: Cell::new(0),
-        });
+        let ctx = Self::resume(index, statuses);
         ctx.push_active(&[active_id], label, span);
         ctx
     }

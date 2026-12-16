@@ -1159,6 +1159,77 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
 
 #[cfg(unix)]
 #[test]
+fn resident_proof_edits_resume_only_the_verified_prefix() {
+    let root = scratch_dir("proof");
+    let sock = root.join("d.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+    let mut base = String::from("import peer;\nfn f0() -> Nat { 7 }\n");
+    for i in 1..10 {
+        base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
+    }
+    std::fs::write(root.join("base.hthr"), &base).unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
+    let mut client = String::from("import base;\n");
+    for i in 0..20 {
+        client.push_str(&format!("theorem good{i}(): f9() = 7 {{ refl }}\n"));
+    }
+    client.push_str("theorem later(): f9() = 7 { good15() }\n");
+    let check = |proof: &str, ok: bool| {
+        let src = client.replace("good15(): f9() = 7 { refl }", &format!("good15(): f9() = 7 {{ {proof} }}"));
+        std::fs::write(root.join("client.hthr"), src).unwrap();
+        let out = run_daemon_check(&root, &sock, &cache,
+            &["--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
+        assert_eq!(out.status.code(), Some(if ok { 0 } else { 1 }), "{out:?}");
+        std::fs::read_to_string(root.join("proof.tsv")).unwrap()
+    };
+    let count = |log: &str, name: &str| {
+        let col = log.lines().find(|l| l.starts_with("scope\t")).unwrap()
+            .split('\t').position(|s| s == name).unwrap();
+        log.lines().find(|l| l.starts_with("run\t")).unwrap()
+            .split('\t').nth(col).unwrap().parse::<usize>().unwrap()
+    };
+    check("refl", true);
+    check("refl", true);
+    let first = check("good0()", true);
+    assert!(count(&first, "decl_lookups") >= 25, "{first}");
+    for body in ["good1()", "missing_proof", "good10()"] {
+        let result = check(body, body != "missing_proof");
+        assert_eq!(fresh_items(&result, "client"), ["good15"]);
+        assert_eq!(count(&result, "decl_records_decoded"), 0);
+        assert!(count(&result, "decl_lookups") <= 5, "{result}");
+    }
+    // A different process can consume the compact snapshot under the
+    // same key. No part of the daemon checkpoint is required on disk.
+    let disk = run_check(&root, &cache, &[], "client.hthr");
+    assert!(disk.status.success() && String::from_utf8_lossy(&disk.stdout)
+        .contains("1 semantic module replayed"), "{disk:?}");
+    // A forward reference is fine. A cycle through an erased proof
+    // must fail both with and without the checkpoint.
+    check("good16()", true);
+    check("later()", false);
+    for store in [&cache, &root.join("cold")] {
+        let out = run_check(&root, store, &[], "client.hthr");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("cyclic dependency"), "{out:?}");
+    }
+    check("good2()", true);
+    // Moving to another theorem must never resume past it.
+    let earlier = client.replace("good1(): f9() = 7 { refl }", "good1(): f9() = 7 { absent }");
+    std::fs::write(root.join("client.hthr"), earlier).unwrap();
+    let out = run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("absent"), "{out:?}");
+    check("good4()", true);
+    // A changed dependency must invalidate the whole resident prefix.
+    std::fs::write(root.join("base.hthr"), base.replace("{ 7 }", "{ 8 }")).unwrap();
+    check("good3()", false);
+    std::fs::write(root.join("base.hthr"), base).unwrap();
+    check("good3()", true);
+}
+
+#[cfg(unix)]
+#[test]
 fn resident_cyclic_checks_revalidate_source_and_resolution() {
     let root = scratch_dir("hot-cycle");
     let sock = root.join("heather.sock");

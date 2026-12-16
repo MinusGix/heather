@@ -159,15 +159,27 @@ outside fresh kernel checks, such as decoding and relocating records.
 scripts/bench-modules --real induct --check --phases --timings-dir target/replay
 scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,body ms,type ms,queries'
 scripts/bench-modules --real all --check --json > target/library-edits.jsonl
+scripts/bench-modules --real swiss --resident --check --json > target/resident-edits.jsonl
 scripts/perf ab --mode modules --only induct --base REV --samples 1
 ```
 
 Each sample starts a fresh cache in a temporary directory and edits a
-copy of the named file. Imports come from the checkout. The CLI runs
+copy of the named file. Imports come from the checkout. By default the CLI runs
 without a daemon, with one worker each for modules, theorems and kernel
 checks. These runs default to one sample because the cold closures take
 minutes. Use `--samples` for independent repetitions. The optional
 `--timings-dir` saves the raw tables for one sample.
+
+With `--resident`, cold and prime still populate the disk cache locally.
+A private daemon handles the remaining stages. The first changed body
+builds the checkpoint. The second changes the proof again and exercises
+the checkpoint. The benchmark verifies which process served the check.
+`replayed` includes records inherited from the prefix. Use `lookups` and
+`decoded` in JSON to see the work the daemon actually did. For induction
+and SwissTable, the second edit has a suffix lookup budget and the broken
+edit must reach the diagnostic with zero lookups. Timings cover the
+daemon's run row, including file-based instrumentation. They exclude
+client startup and transport.
 
 For a release comparison, give `scripts/perf ab` the exact case name
 with `--only`. Each binary seeds its own cache. A single pair also saves

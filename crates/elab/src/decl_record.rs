@@ -99,6 +99,8 @@ pub struct CyclicElabOutcome {
     pub elaborated_items: usize,
 }
 
+pub use crate::module_pass::ProofPrefix;
+
 /// Lookup hook supplying cached [`DeclRecord`]s during demand-driven
 /// elaboration (`docs/language/package-order-independence-design.md` §8).
 ///
@@ -126,6 +128,14 @@ pub trait DeclReplayProvider {
     fn proof_edit(&self) -> Option<(&[DeclRecord], usize, isize)> {
         None
     }
+
+    /// Optional single-entry resident cache, scoped to the exact same
+    /// verified base bundle and edited theorem as `proof_edit`.
+    fn proof_prefix(&mut self) -> Option<&mut Option<ProofPrefix>> { None }
+
+    /// Save or restore the provider's binding index in lockstep with the
+    /// elaborator's committed world. A new ordered pass always starts empty.
+    fn checkpoint_bindings(&mut self, _restore: bool) {}
 
     /// Validate a scheduled record against the live binding identities.
     fn lookup_ordered(

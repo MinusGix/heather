@@ -7241,6 +7241,7 @@ fn single_proof_edit(old: &str, new: &str) -> Option<(usize, isize)> {
 
 /// Verified plan for unified demand-first `DeclRecord` replay over a cyclic
 /// module graph (`docs/language/modules-and-demand-roadmap.md` Waves B1 + F5).
+#[derive(Clone)]
 pub struct CyclicDemandReplayPlan {
     pub exact_key: heather_cache::decl_cache::SccCacheKey,
     pub ordered_indices: Vec<usize>,
@@ -7250,6 +7251,44 @@ pub struct CyclicDemandReplayPlan {
     meaning_check: bool,
     tactic_only_upstream: Vec<usize>,
     target_scc_keys: Vec<(Vec<usize>, ModuleCacheKey)>,
+    single_target_deps: Option<ModuleDependencyIdentity>,
+}
+
+impl CyclicDemandReplayPlan {
+    /// A validated daemon graph can keep its upstream identities across
+    /// edits to one leaf. Recompute both source-dependent keys. The caller
+    /// has matched every lint profile and the canonical store.
+    pub fn for_leaf_edit(
+        &self,
+        previous: &crate::loader::CyclicGraph,
+        current: &crate::loader::CyclicGraph,
+        target: usize,
+        profile: LintProfile,
+    ) -> Option<Self> {
+        let deps = self.single_target_deps.as_ref()?;
+        let before = &previous.graph.modules;
+        let after = &current.graph.modules;
+        if self.ordered_targets.len() != 1 || self.ordered_indices[self.ordered_targets[0]] != target
+            || before.len() != after.len() || previous.sccs != current.sccs
+            || previous.graph.imports != current.graph.imports
+            || !before.iter().zip(after).enumerate().all(|(i, (a, b))|
+                a.name == b.name && a.path == b.path && (i == target || a.src == b.src))
+        {
+            return None;
+        }
+        let m = &after[target];
+        if before[target].src == m.src { return Some(self.clone()); }
+        if !supports_cyclic_demand(&m.src)
+            || tactic_imports_of(&m.name, &m.src) != tactic_imports_of(&m.name, &before[target].src)
+        {
+            return None;
+        }
+        let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+            &[(&m.name, &m.src, profile)], &self.upstream_digest, self.review, self.meaning_check,
+        );
+        let key = ModuleCacheKey::for_source(&m.name, &m.src, deps, profile);
+        Some(Self { exact_key, target_scc_keys: vec![(vec![target], key)], ..self.clone() })
+    }
 }
 
 /// Partition `cyclic` into its maximal acyclic prefix (singleton SCCs whose
@@ -7272,14 +7311,11 @@ pub fn cyclic_acyclic_prefix(cyclic: &crate::loader::CyclicGraph) -> (Vec<bool>,
     (is_acyclic, acyclic_order)
 }
 
-/// Canonical `ModuleCacheKey` for an SCC in a cyclic module graph, given the
-/// verified clean hashes of all earlier SCCs' modules.
-pub fn cyclic_scc_clean_key(
+fn cyclic_scc_deps(
     cyclic: &crate::loader::CyclicGraph,
-    lint_profiles: &[LintProfile],
     scc: &[usize],
     identities: &[Option<[u8; 32]>],
-) -> Option<ModuleCacheKey> {
+) -> Option<ModuleDependencyIdentity> {
     let mut ext: Vec<usize> = Vec::new();
     for &i in scc {
         for &d in &cyclic.graph.imports[i] {
@@ -7301,7 +7337,18 @@ pub fn cyclic_scc_clean_key(
         hasher.update(&h);
         dep_ids.push(hasher.finish());
     }
-    let deps = ModuleDependencyIdentity::new(dep_ids);
+    Some(ModuleDependencyIdentity::new(dep_ids))
+}
+
+/// Canonical `ModuleCacheKey` for an SCC in a cyclic module graph, given the
+/// verified clean hashes of all earlier SCCs' modules.
+pub fn cyclic_scc_clean_key(
+    cyclic: &crate::loader::CyclicGraph,
+    lint_profiles: &[LintProfile],
+    scc: &[usize],
+    identities: &[Option<[u8; 32]>],
+) -> Option<ModuleCacheKey> {
+    let deps = cyclic_scc_deps(cyclic, scc, identities)?;
     let mut members: Vec<usize> = scc.to_vec();
     members.sort_by(|&a, &b| cyclic.graph.modules[a].name.cmp(&cyclic.graph.modules[b].name));
     if members.len() == 1 {
@@ -7394,6 +7441,15 @@ pub fn probe_cyclic_clean_closure(
     identities
 }
 
+fn supports_cyclic_demand(src: &str) -> bool {
+    // `generate` items rely on the `tactic` protocol being registered via
+    // topological module loading (even when reached transitively through a
+    // helper like `derive`), so targets containing `generate` stay on the
+    // topological SCC replay path.
+    heather_syntax::parse_file(src).is_ok_and(|file|
+        !file.items.iter().any(|it| matches!(it, heather_syntax::Item::Generate(_))))
+}
+
 /// Probe whether unified demand-first `DeclRecord` replay applies to a cyclic
 /// module graph (for example, any client over a cyclic `common` closure or
 /// cyclic facade like `std`, `data`, `analysis`, `locale`): every upstream
@@ -7412,21 +7468,8 @@ pub fn plan_cyclic_demand_replay(
     if target_indices.is_empty() {
         return None;
     }
-    // `generate` items rely on the `tactic` protocol being registered via
-    // topological module loading (even when reached transitively through a
-    // helper like `derive`), so targets containing `generate` stay on the
-    // topological SCC replay path.
-    for &i in target_indices {
-        let Ok(file) = heather_syntax::parse_file(&cyclic.graph.modules[i].src) else {
-            return None;
-        };
-        if file
-            .items
-            .iter()
-            .any(|it| matches!(it, heather_syntax::Item::Generate(_)))
-        {
-            return None;
-        }
+    if target_indices.iter().any(|&i| !supports_cyclic_demand(&cyclic.graph.modules[i].src)) {
+        return None;
     }
     // Every SCC touching a target must consist solely of targets so we never
     // skip elaborating a cyclic partner of an edited target.
@@ -7507,6 +7550,10 @@ pub fn plan_cyclic_demand_replay(
 
     // Precompute clean-stamp keys for target SCCs whose dependencies are all
     // already known (chained through earlier target SCCs in topological order).
+    let single_target_deps = match target_indices {
+        [_] => cyclic_scc_deps(cyclic, target_indices, &identities),
+        _ => None,
+    };
     let mut stamp_identities = identities;
     let mut target_scc_keys = Vec::new();
     for scc in &cyclic.sccs {
@@ -7530,6 +7577,7 @@ pub fn plan_cyclic_demand_replay(
         meaning_check,
         tactic_only_upstream,
         target_scc_keys,
+        single_target_deps,
     })
 }
 
@@ -7545,6 +7593,19 @@ pub fn run_cyclic_demand_replay(
     cyclic: &crate::loader::CyclicGraph,
     lint_profiles: &[LintProfile],
     plan: &CyclicDemandReplayPlan,
+) -> DemandCheckOutcome {
+    run_resident_cyclic_demand_replay(elab, cache_dir, freshness, cyclic, lint_profiles, plan, None)
+}
+
+/// As above, optionally retaining one verified prefix across daemon requests.
+pub fn run_resident_cyclic_demand_replay(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    cyclic: &crate::loader::CyclicGraph,
+    lint_profiles: &[LintProfile],
+    plan: &CyclicDemandReplayPlan,
+    resident: Option<&mut heather_cache::decl_cache::ResidentProof>,
 ) -> DemandCheckOutcome {
     let n = cyclic.graph.modules.len();
     let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
@@ -7609,6 +7670,7 @@ pub fn run_cyclic_demand_replay(
     // prefix only for a verified change inside a single theorem body.
     if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
         let (module, src, profile) = all_specs[*ord];
+        if let Some(slot) = resident { provider.retain_prefix(slot); }
         provider.prepare_proof_edit(module, src, |old, expected| {
             let key = heather_cache::decl_cache::SccCacheKey::compute(
                 &[(module, old, profile)], &plan.upstream_digest, false, false,
