@@ -286,3 +286,36 @@ fn still_the_repr(r: List<Tok>) -> List<Tok> {{ ListTok::abs(r) }}
 "
     ));
 }
+
+#[test]
+fn generated_names_restrict_only_the_declaring_module() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("representation", BIN_REPR).expect("repr");
+    e.elab_module_source("ordinary", "fn BinNat_spec_rec() → Nat { 7 }").expect("ordinary name");
+    e.elab_module_source("facade", "export import ordinary;").expect("export ordinary name");
+    e.elab_module_source("client", "import facade; theorem seven(): BinNat_spec_rec() = 7 { refl }")
+        .expect("the unrelated repr cannot reserve an ordinary spelling");
+    let image = e.semantic_image();
+    for name in ["BinNat_spec_rec", "representation::BinNat_spec_rec"] {
+        let src = format!("import representation; fn p() → Nat {{ {name}(Nat, Zero, λ a b => Succ(b), Zero) }}");
+        let msg = image.elaborator().elab_module_source("forged", &src)
+            .expect_err("the minted spelling remains inaccessible").render(&src);
+        assert!(msg.contains("write `BinNat::spec_rec`"), "{msg}");
+    }
+    for alias in ["BinNat::spec_rec", "ordinary::BinNat::spec_rec"] {
+        let src = format!("import ordinary; theorem wrong(): {alias}() = 7 {{ refl }}");
+        image.elaborator().elab_module_source("wrong", &src)
+            .expect_err("the ordinary declaration cannot inherit another module's alias");
+    }
+    let mut both = image.elaborator();
+    both.elab_module_source("both", "import ordinary; import representation;")
+        .expect("import both declarations");
+    assert_eq!(both.qualified_global("BinNat::spec_rec").as_deref(), Some("representation::BinNat_spec_rec"));
+    assert_eq!(both.qualified_global("ordinary::BinNat_spec_rec").as_deref(), Some("ordinary::BinNat_spec_rec"));
+    assert_eq!(both.qualified_global("ordinary::BinNat::spec_rec"), None);
+    assert_eq!(both.qualified_global("representation::BinNat_spec_rec"), None);
+    let src = "export representation::{BinNat_spec_rec};";
+    let msg = image.elaborator().elab_module_source("leak", src)
+        .expect_err("no re-export of a minted spelling").render(src);
+    assert!(msg.contains("write `BinNat::spec_rec`"), "{msg}");
+}

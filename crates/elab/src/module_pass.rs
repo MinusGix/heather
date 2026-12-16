@@ -1746,7 +1746,7 @@ impl ModulePassMut<'_> {
                     self.names
                         .visible_from(&imp_module)
                         .into_iter()
-                        .filter(|n| !n.contains('#') && self.access_refusal(n).is_none())
+                        .filter(|n| !n.contains('#') && self.export_refusal(&imp_module, n).is_none())
                         .map(|n| (n, imp.module_span))
                         .collect()
                 } else {
@@ -1754,7 +1754,7 @@ impl ModulePassMut<'_> {
                 };
                 for (n, nspan) in imp.listed.iter().chain(&whole) {
                     if imp.reexport
-                        && let Some(why) = self.access_refusal(n)
+                        && let Some(why) = self.export_refusal(&imp_module, n)
                     {
                         return err(why, *nspan);
                     }
@@ -1874,7 +1874,7 @@ impl ModulePassMut<'_> {
                 // Explicit in-SCC re-export: check access refusal and conflict
                 // with own local declaration; aliases publish when origins commit.
                 for (n, nspan) in &imp.listed {
-                    if let Some(why) = self.access_refusal(n) {
+                    if let Some(why) = self.export_refusal(&imp_module, n) {
                         return err(why, *nspan);
                     }
                     if demand_index.modules[mod_idx].local.contains_key(n) {
@@ -1962,7 +1962,7 @@ impl ModulePassMut<'_> {
                             .into_iter()
                             .filter(|n| {
                                 !n.contains('#')
-                                    && self.access_refusal(n).is_none()
+                                    && self.export_refusal(src_name, n).is_none()
                                     && !demand_index.modules[mod_idx].local.contains_key(n)
                             })
                             .collect()
@@ -2737,13 +2737,13 @@ impl ModulePassMut<'_> {
             // generated ones the access regime keeps unwritable.
             let whole: Vec<(String, Span)> = if imp.whole {
                 self.names.visible_from(&imp_module).into_iter()
-                    .filter(|n| !n.contains('#') && self.access_refusal(n).is_none())
+                    .filter(|n| !n.contains('#') && self.export_refusal(&imp_module, n).is_none())
                     .map(|n| (n, imp.module_span)).collect()
             } else {
                 Vec::new()
             };
             for (n, nspan) in imp.listed.iter().chain(&whole) {
-                if imp.reexport && let Some(why) = self.access_refusal(n) {
+                if imp.reexport && let Some(why) = self.export_refusal(&imp_module, n) {
                     return err(why, *nspan);
                 }
                 if !self.names.declares(&imp_module, n) {

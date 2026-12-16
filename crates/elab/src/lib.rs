@@ -3106,23 +3106,19 @@ impl Elaborator {
     /// Resolve a written name to the module that declares it, by the §4
     /// regime. Every table lookup below goes through this.
     fn resolve_name(&self, name: &str) -> NameRes {
-        // A generated name written in user source, and an access path naming
-        // no declaration, are refused *here* — before anything can report them
-        // as unknown, since "unknown" is exactly the wrong thing to say about
-        // a name that exists and is not the surface
-        // (docs/native/repr-access-spellings-design.md §6).
-        if let Some(msg) = self.access_refusal(name) {
-            return NameRes::Restricted(msg);
+        let declared = NameLookup(self).resolve_declared(name);
+        if let NameRes::Found(module) = &declared {
+            let key = names::qkey(module, self.names.resolved_base(module, name));
+            if let Some(msg) = self.access_refusal(&key, name) {
+                return NameRes::Restricted(msg);
+            }
+            return declared;
         }
         // `f::unfold` is the unfolding equation's designed spelling; the
         // equation is still declared as `f_unfold`, which stays a deprecated
         // spelling of it (docs/language/recursion/decreases-unfolding-design.md §2). A function
         // that declares a member `unfold` of its own keeps it.
         if let Some(base) = name.strip_suffix("::unfold") && self.access_alias(name).is_none() {
-            let declared = NameLookup(self).resolve_declared(name);
-            if matches!(declared, NameRes::Found(_)) {
-                return declared;
-            }
             return self.resolve_name(&format!("{base}_unfold"));
         }
         // A companion the walk declined to generate: say which body shape
@@ -3130,10 +3126,6 @@ impl Elaborator {
         // "unknown name" — or "no member `step`" — is the wrong thing to say
         // about an equation the reader is right to expect. A name the module
         // declared itself is not one.
-        let declared = NameLookup(self).resolve_declared(name);
-        if matches!(declared, NameRes::Found(_)) {
-            return declared;
-        }
         if let Some(why) = self.pass.unfold_refusals.borrow().get(name) {
             // A reason that already names the document that explains it — a
             // group's, `docs/language/recursion/mutual-recursion-design.md` §6 — points there
@@ -3164,9 +3156,7 @@ impl Elaborator {
         // module made, for different declarations of one name: say so, since
         // "neither imported nor in scope" is wrong about a name two modules
         // declare (docs/tactics/functional-induction-design.md §6).
-        if let Some(target) = self.access_alias(name)
-            && let NameRes::Ambiguous(modules) = NameLookup(self).resolve_declared(target)
-        {
+        if let Err(modules) = NameLookup(self).access_key(name, None, names::ANY_KIND) {
             let list = modules.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(" and ");
             return NameRes::Restricted(format!(
                 "`{name}` is ambiguous: {list} each generate it, for different declarations of the name"

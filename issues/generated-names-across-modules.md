@@ -1,6 +1,6 @@
 ---
 title: Checking independent modules together rejects generated helpers with the same local name
-status: open
+status: closed
 labels: [frontend,elaboration]
 area: language
 created: 2026-12-16
@@ -60,3 +60,25 @@ warm. Keep the rejection of user-written internal names from
 [[unnameable-generated-names]] and the public spelling rules from
 [[repr-access-spellings]]. Renaming the library examples would hide
 the problem.
+
+## Log
+
+- 2026-12-16: The refusal was keyed by the spelling alone. As soon as one module
+  finished its recursive family, its refusal for `count_down#obl_1` also
+  applied to references inside another module's family under construction.
+  Resolve the declaration first and check its qualified key. Validate a
+  re-export against its origin, since the importing scope is still being
+  built. Replaying an access event uses the module scope restored by the
+  existing image format.
+
+  Aliases also need their declaring module. A nested branch of `Walk`
+  and a branch of a method `Walk::Yes` can both be called
+  `Walk::Yes::True`, with different minted names. Both qualified spellings
+  must work and importing both leaves the bare spelling ambiguous. Conversely,
+  an ordinary declaration named `BinNat_spec_rec` cannot inherit the alias
+  `BinNat::spec_rec` from an unrelated representation.
+
+  [Image regressions](../crates/elab/tests/semantic_image.rs) exercise both
+  module orders, including loading one module from an encoded image and
+  elaborating the other from source. [Access controls](../crates/elab/tests/repr_access.rs)
+  cover the representation, ordinary names, imports and re-exports.

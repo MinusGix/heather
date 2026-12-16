@@ -2219,7 +2219,7 @@ impl Speller<'_> {
             // Designed paths are not module-qualified.
             let declared = NameLookup(self.el).global_declared_name_at(abs)?;
             let designed = self.el.display_paths(&declared);
-            let back = self.el.access_alias(&designed) == Some(declared.as_str());
+            let back = self.el.access_alias_in(self.el.global_module_at(abs)?, &designed) == Some(declared.as_str());
             if designed.contains('#') || !back {
                 return None;
             }

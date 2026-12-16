@@ -25,6 +25,7 @@
 //! will need at the lexer once minted names carry its marker.
 
 use crate::Elaborator;
+use crate::names::{qkey, split_qual};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use crate::module_delta::Deltas;
@@ -42,9 +43,12 @@ enum Restriction {
 
 #[derive(Clone, Default)]
 pub(crate) struct AccessTable {
-    /// Designed path → the declaration it names.
-    alias: HashMap<String, String>,
-    /// Minted name → why it is refused.
+    /// Designed path → the qualified keys it may name. Different modules
+    /// can give their own declarations the same designed and minted names.
+    alias: HashMap<String, Vec<String>>,
+    /// Qualified declaration key → why its minted spelling is refused.
+    /// The current module is restored before replaying access events, so
+    /// a replay records the same keys as a fresh elaboration.
     restricted: HashMap<String, Restriction>,
     /// Minted → designed, in insertion order.
     display: Vec<(String, String)>,
@@ -58,6 +62,13 @@ pub(crate) struct AccessTable {
 }
 
 impl AccessTable {
+    fn add_alias(&mut self, designed: &str, key: String) {
+        let keys = self.alias.entry(designed.to_string()).or_default();
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+
     fn sorted_display(&self) -> &[(String, String)] {
         self.display_sorted.get_or_init(|| {
             let mut sorted = self.display.clone();
@@ -71,18 +82,14 @@ impl Elaborator {
     /// Record a designed access path and the declaration it resolves to. The
     /// minted name becomes unspellable in user source at the same moment.
     pub(crate) fn designate_access(&mut self, designed: &str, minted: &str) {
-        // Designated again by another module for the same minted name: the
-        // registry already says so, and the event is recorded for this
-        // module's own image.
-        let again = self.access_alias(designed) == Some(minted);
+        // The display spelling is shared. The permission and the image
+        // event belong to this module even if the spelling is already known.
+        let again = self.access_targets(designed).iter()
+            .any(|key| split_qual(key).is_some_and(|(_, name)| name == minted));
+        let key = qkey(self.names.module(), minted);
         let access = self.representations.access_mut();
-        access
-            .alias
-            .insert(designed.to_string(), minted.to_string());
-        access.restricted.insert(
-            minted.to_string(),
-            Restriction::Designed(designed.to_string()),
-        );
+        access.add_alias(designed, key.clone());
+        access.restricted.insert(key, Restriction::Designed(designed.to_string()));
         if !again {
             access
                 .display
@@ -108,32 +115,42 @@ impl Elaborator {
     /// `f#found_N`, which its obligations' `omega` spells back). Designated
     /// for good with [`Self::designate_access`] once nothing writes it.
     pub(crate) fn alias_access(&mut self, designed: &str, minted: &str) {
+        let key = qkey(self.names.module(), minted);
         let access = self.representations.access_mut();
-        if access.alias.insert(designed.to_string(), minted.to_string()).is_none() {
+        if !access.alias.contains_key(designed) {
             access.display.push((minted.to_string(), designed.to_string()));
             access.display_sorted = OnceLock::new();
         }
+        access.add_alias(designed, key);
     }
 
     /// Record a generated name with no designed spelling (design §3.3).
     pub(crate) fn internal_access(&mut self, minted: &str, of: &str) {
+        let key = qkey(self.names.module(), minted);
         self.representations
             .access_mut()
             .restricted
-            .insert(minted.to_string(), Restriction::Internal(of.to_string()));
+            .insert(key, Restriction::Internal(of.to_string()));
         Deltas(self).record_module_event(|| crate::module_delta::DeltaEvent::InternalAccess {
             minted: minted.to_string(),
             owner: of.to_string(),
         });
     }
 
-    /// The declaration a designed path names, if this is one.
-    pub(crate) fn access_alias<'a>(&'a self, name: &str) -> Option<&'a str> {
-        self.representations
-            .access()
-            .alias
-            .get(name)
-            .map(String::as_str)
+    /// Construction and replay consult only the current module's entries.
+    /// In two different modules, `Walk::Yes::True` can mean either the
+    /// nested branch `Walk#Yes#True` or a method's branch `Walk::Yes#True`.
+    pub(crate) fn access_alias(&self, name: &str) -> Option<&str> {
+        self.access_alias_in(self.names.module(), name)
+    }
+
+    pub(crate) fn access_alias_in(&self, module: &str, name: &str) -> Option<&str> {
+        self.access_targets(name).iter().filter_map(|k| split_qual(k))
+            .find_map(|(owner, minted)| (owner == module).then_some(minted))
+    }
+
+    pub(crate) fn access_targets(&self, name: &str) -> &[String] {
+        self.representations.access().alias.get(name).map_or(&[], Vec::as_slice)
     }
 
     /// Every designed path under `prefix`, with the rest of its path and the
@@ -143,21 +160,33 @@ impl Elaborator {
         let mut found: Vec<(String, String)> = self.representations
             .access()
             .alias
-            .iter()
-            .filter_map(|(k, v)| k.strip_prefix(prefix).map(|rest| (rest.to_string(), v.clone())))
+            .keys()
+            .filter_map(|path| {
+                let rest = path.strip_prefix(prefix)?;
+                Some((rest.to_string(), self.access_alias(path)?.to_string()))
+            })
             .collect();
         found.sort();
         found
     }
 
-    /// The refusal for a name written in user source, if it is one. `None` in
-    /// generated mode, where the minted names are what the text says.
-    pub(crate) fn access_refusal(&self, name: &str) -> Option<String> {
+    /// Imports are validated before the importing scope is active. Check the
+    /// declaration being exported, independently of the previous scope.
+    pub(crate) fn export_refusal(&self, module: &str, name: &str) -> Option<String> {
+        let origin = self.names.origin(module, name).unwrap_or(module);
+        self.access_refusal(&qkey(origin, name), name)
+    }
+
+    /// Check the resolved declaration, not the spelling in isolation. While
+    /// elaborating a recursive body we still write its own `f#obl_1`; only
+    /// after that body is complete does its module designate the spelling.
+    /// A different module completing its own `f` cannot close this window.
+    pub(crate) fn access_refusal(&self, key: &str, name: &str) -> Option<String> {
         if self.in_generated() {
             return None;
         }
         let access = self.representations.access();
-        match access.restricted.get(name)? {
+        match access.restricted.get(key)? {
             Restriction::Designed(d) => Some(format!(
                 "`{name}` is a generated name and is not part of the surface — write \
                  `{d}` (docs/native/repr-access-spellings-design.md §2)"

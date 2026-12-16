@@ -555,11 +555,11 @@ impl Partial<'_> {
             return false;
         }
         let Some(key) = self.key_of(name) else { return false };
-        let base = key.split_once("::").map_or(key.as_str(), |(_, base)| base);
+        let Some((module, base)) = key.split_once("::") else { return false };
         let minted = format!("{base}#body");
         self.names.global(&format!("{key}#body")).is_some()
-            && self.access_alias(&format!("{base}::body")) == Some(minted.as_str())
-            && self.access_alias(&format!("{base}::rec")).is_none()
+            && self.access_alias_in(module, &format!("{base}::body")) == Some(minted.as_str())
+            && self.access_alias_in(module, &format!("{base}::rec")).is_none()
     }
 
     /// The refusal of a call to `f` where something other than a

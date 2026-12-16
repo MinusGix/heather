@@ -273,9 +273,6 @@ impl NameLookup<'_> {
     /// See [`Elaborator::lookup_inductive`] for the one restricted caller and why
     /// the restriction is licensed there and nowhere else.
     pub(crate) fn key_of_kinds(&self, name: &str, kinds: &[NameKind]) -> Option<String> {
-        if self.access_refusal(name).is_some() {
-            return None;
-        }
         // A registered instance's global, by its key: generated, unwritable
         // (`#`), and reachable wherever its instance is, which is the whole
         // run's closure (docs/infrastructure/module-dag-design.md §2) and not only the
@@ -290,31 +287,23 @@ impl NameLookup<'_> {
                 .global(name)
                 .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
         {
+            if self.access_refusal(name, name).is_some() {
+                return None;
+            }
             if let Some((module, base)) = split_qual(name) {
                 self.record_import_reached_name(module, base, name);
             }
             return Some(name.to_string());
         }
         if let Some(k) = self.key_of_declared_kinds(name, kinds) {
-            return Some(k);
+            return self.access_refusal(&k, name).is_none().then_some(k);
         }
-        // The alias, strictly as a fallback. Its target is resolved through
-        // `key_of_declared` and not `key_of`, because the target's own name is
-        // the one the surface refuses — that is what the alias is for.
-        if let Some(target) = self.access_alias(name) {
-            // A generated target under a type's member, declared by this
-            // module (`WordMap::shift_at#induct#found_1`, a found proof's
-            // alias), by its key where its qualifier does not reach it (a
-            // `decreases` query's scope).
-            return self.key_of_declared_kinds(target, kinds).or_else(|| {
-                let own = format!("{}::{target}", self.names.module());
-                (target.contains('#')
-                    && self
-                        .names
-                        .global(&own)
-                        .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit)))
-                    .then_some(own)
-            });
+        // A designed spelling is a fallback, never a second reading of
+        // a name that already resolved.
+        match self.access_key(name, None, kinds) {
+            Ok(None) => {}
+            Ok(key) => return key,
+            Err(_) => return None,
         }
         // `f::unfold`, the unfolding equation's designed spelling, is the
         // declared `f_unfold` (docs/language/recursion/decreases-unfolding-design.md §2), which
@@ -330,18 +319,60 @@ impl NameLookup<'_> {
         while let Some((head, tail)) = cursor.split_once("::") {
             let prefix_len = name.len() - cursor.len() + head.len();
             let mod_part = &name[..prefix_len];
-            if let Some(target) = self.access_alias(tail) {
+            if !self.access_targets(tail).is_empty() {
                 let canon = crate::names::canonical_module_name(mod_part);
-                if let Some(k) = self.key_of_declared_kinds(&format!("{canon}::{target}"), kinds) {
+                if let Some(k) = self.access_key(tail, Some(&canon), kinds).ok()? {
                     return Some(k);
                 }
-                if let Some(k) = self.key_of_declared_kinds(&format!("{mod_part}::{target}"), kinds) {
+                if canon != mod_part
+                    && let Some(k) = self.access_key(tail, Some(mod_part), kinds).ok()?
+                {
                     return Some(k);
                 }
             }
             cursor = tail;
         }
         None
+    }
+
+    /// Resolve a designed spelling through the ordinary scope and ambiguity
+    /// rules for its minted names. An unrelated declaration of the same name
+    /// cannot acquire the alias. Two different minted names reaching the
+    /// same path are ambiguous too, unless a local declaration wins.
+    pub(crate) fn access_key(
+        &self, path: &str, prefix: Option<&str>, kinds: &[NameKind],
+    ) -> Result<Option<String>, Vec<String>> {
+        let mut found = None;
+        let mut origins = Vec::new();
+        for key in self.access_targets(path) {
+            let Some((module, minted)) = split_qual(key) else { continue };
+            let qualified = prefix.map(|p| qkey(p, minted));
+            let written = qualified.as_deref().unwrap_or(minted);
+            match self.resolve_declared_kinds(written, kinds) {
+                NameRes::Found(m) if m == module && self.names.resolved_base(&m, written) == minted => {}
+                // The minted spelling may also be an ordinary declaration
+                // in another import. Count only origins granting this path,
+                // rechecking the qualified reference for visibility.
+                NameRes::Ambiguous(modules) if modules.iter().any(|m| self.names.origin(m, minted) == Some(module))
+                    && matches!(self.resolve_declared_kinds(key, kinds), NameRes::Found(m) if m == module) => {}
+                // A query for a local found proof under a type member can
+                // be in a scope where the qualifier does not reach it.
+                _ if prefix.is_none() && module == self.names.module() && minted.contains('#')
+                    && self.names.global(key).is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit)) => {}
+                _ => continue,
+            }
+            if prefix.is_none() && module == self.names.module() {
+                return Ok(Some(key.clone()));
+            }
+            origins.push(module.to_string());
+            found = Some(key.clone());
+        }
+        if origins.len() > 1 {
+            origins.sort();
+            origins.dedup();
+            return Err(origins);
+        }
+        Ok(found)
     }
 
     fn key_of_declared_kinds(&self, name: &str, kinds: &[NameKind]) -> Option<String> {
@@ -438,6 +469,11 @@ impl NameLookup<'_> {
         Ok(Some(out))
     }
 
+    fn is_generated_member(&self, name: &str) -> bool {
+        self.key_of_declared_kinds(name, names::ANY_KIND)
+            .is_some_and(|k| self.access_refusal(&k, name).is_some())
+    }
+
     /// Expected-type (introduction-shaped) member resolution in checking
     /// position (`issues/type-owned-namespaces.md`,
     /// `docs/language/modules-design.md` §8): when a bare unqualified name
@@ -516,7 +552,7 @@ impl NameLookup<'_> {
                     return Err(self.name_miss(&member, String::new(), head_span));
                 }
                 NameRes::Restricted(msg) => {
-                    if self.access_refusal(&member).is_none() {
+                    if !self.is_generated_member(&member) {
                         restricted.get_or_insert(msg);
                     }
                 }
@@ -548,7 +584,7 @@ impl NameLookup<'_> {
                                 return Err(self.name_miss(&mod_qualified, String::new(), head_span));
                             }
                             NameRes::Restricted(msg) => {
-                                if self.access_refusal(&mod_qualified).is_none() {
+                                if !self.is_generated_member(&mod_qualified) {
                                     restricted.get_or_insert(msg);
                                 }
                             }

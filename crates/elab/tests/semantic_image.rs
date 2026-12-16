@@ -372,3 +372,88 @@ theorem near_again(): pick(spin(3)) { near() }
     assert_eq!(kept, 1, "only `near_again`, whose statement is `Nat`, keeps its proof");
     assert!(steps < 1 << 14, "{steps} evaluator steps: `spin(1000000)` ran");
 }
+
+/// A completed module restricts its own helpers. It must not restrict the
+/// references inside a different module's still-under-construction family,
+/// even when the first module was loaded from an image.
+#[test]
+fn generated_names_are_local_across_module_images() {
+    use heather_elab::{ModuleDelta, ModuleImageLimits};
+    let base = support::semantic_test_base(&[
+        ("logic", LOGIC),
+        ("bool", BOOL),
+        ("nat", include_str!("../../../lib/std/num/nat.hthr")),
+        ("option", include_str!("../../../lib/std/core/option.hthr")),
+        ("pair", include_str!("../../../lib/std/core/pair.hthr")),
+        ("list", include_str!("../../../lib/std/data/list.hthr")),
+    ]).semantic_image();
+    let deps = ModuleDependencyIdentity::new(vec![[42; 32]]);
+    let source = r#"
+import logic; import bool; import nat; import list;
+fn count_down(n: Nat) → Nat decreases n {
+    match n { Zero => 0, Succ(k) => count_down(k) }
+    on ?dec1 := nat::Nat::lt_succ_self(k);
+}
+theorem count_down_lit(): count_down(3) = 0 { refl }
+fn first_big(c: Bool, xs: List<Nat>) → Nat {
+    if c { return 1; }
+    for x in xs {
+        if 10 <= x { return x }
+    }
+    0
+}
+theorem first_big_found(): first_big(False, [3, 12, 40]) = 12 { refl }
+"#;
+    // One public path can also have two different minted spellings.
+    let left = format!("{source}{}", r#"
+inductive Choice { Yes, No }
+fn Walk(x: Choice, y: Bool) → Nat {
+    match x { Yes => if y { 1 } else { 2 }, No => 3 }
+}
+theorem nested(): Walk::Yes::True = Walk::Yes::True { refl }
+"#);
+    let right = format!("{source}{}", r#"
+record Walk { x: Nat }
+fn Walk::Yes(y: Bool) → Nat { if y { 1 } else { 2 } }
+theorem nested(): Walk::Yes::True = Walk::Yes::True { refl }
+"#);
+    let source_for = |name| if name == "left" { left.as_str() } else { right.as_str() };
+    for (a, b) in [("left", "right"), ("right", "left")] {
+        let mut cold = base.elaborator();
+        let mut warm = base.elaborator();
+        for name in [a, b] {
+            let source = source_for(name);
+            let prefix = cold.psi().clone();
+            let delta = cold.elab_module_delta(name, source, deps.clone())
+                .unwrap_or_else(|err| panic!("{name}: {}", err.render(source)));
+            let image = ModuleDelta::from_image_bytes(
+                &delta.to_image_bytes(), prefix, ModuleImageLimits::default(),
+            ).expect("decode generated access paths");
+            warm.replay_module_delta(&image, &deps).expect("replay generated access paths");
+            if name == a {
+                let mut mixed = warm.semantic_image().elaborator();
+                mixed.elab_module_source(b, source_for(b))
+                    .unwrap_or_else(|err| panic!("fresh {b} after replay: {}", err.render(source_for(b))));
+            }
+        }
+        let client = r#"
+import left; import right;
+fn keep(l: left::first_big::State, r: right::first_big::State) → left::first_big::State { l }
+"#;
+        for e in [&mut cold, &mut warm] {
+            e.elab_module_source("client", client)
+                .unwrap_or_else(|err| panic!("{}", err.render(client)));
+            for module in [a, b] {
+                let key = format!("{module}::count_down#obl_1");
+                let alias = format!("{module}::count_down::obl_1");
+                assert_eq!(e.qualified_global(&alias).as_ref(), Some(&key));
+                assert_eq!(e.qualified_global(&key), None);
+            }
+            assert_eq!(e.qualified_global("left::Walk::Yes::True").as_deref(), Some("left::Walk#Yes#True"));
+            assert_eq!(e.qualified_global("right::Walk::Yes::True").as_deref(), Some("right::Walk::Yes#True"));
+            assert_eq!(e.qualified_global("Walk::Yes::True"), None, "ambiguous path");
+            let forged = "import left; fn leak(n: Nat) → Nat { left::count_down#obl_1(n) }";
+            e.elab_module_source("forged", forged).expect_err("internal names stay unspellable");
+        }
+    }
+}

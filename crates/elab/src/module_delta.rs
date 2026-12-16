@@ -1785,10 +1785,8 @@ impl Deltas<'_> {
                     }) => Some("representation"),
             DeltaEvent::Impl { repr, op, .. }
                 if self.representations.has_impl(repr, op) => Some("implementation"),
-            // Two modules may designate one spelling for one minted name
-            // (`apps::Nil` for `apps#Nil` of two modules' `apps`): the name
-            // the minted spelling then resolves to is the module's in scope,
-            // as any name is, so only a different minted name conflicts.
+            // The same path in another module can name a different
+            // generated declaration. Only this module's own path conflicts.
             DeltaEvent::Access { designed, minted }
                 if self.access_alias(designed).is_some_and(|m| m != minted) => Some("designed-access"),
             DeltaEvent::Meta { module, name, slot, .. }

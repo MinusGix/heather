@@ -518,7 +518,7 @@ impl DeclarationsMut<'_> {
     /// docs/language/loop-combinator-design.md §4).
     fn cases_only(&self, module: &str, base: &str) -> Option<(Rc<Decl>, branch_equations::Recursion)> {
         // A designed name (`f::step`) stands for its minted declaration.
-        let minted = self.access_alias(base).map(str::to_string);
+        let minted = self.access_alias_in(module, base).map(str::to_string);
         let base = minted.as_deref().unwrap_or(base);
         self.names.surface_decl_in(module, base).filter(|f| {
             f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)
