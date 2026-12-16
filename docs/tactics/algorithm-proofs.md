@@ -1057,8 +1057,12 @@ of laws with the same tactic.
 * `prepare` derives a record of common facts from an invariant record.
   Both probes use `swiss_valid_geom`. A `ContractRule` for the scanner
   selects its hit or miss result from the test in this branch. The
-  equivalence for EMPTY also transports a negative test. The implication
-  from EMPTY to availability works only in its stated direction.
+  equivalence for EMPTY also transports a negative test. The tested
+  proposition can appear on either side of an equivalence. The tactic
+  first tries tests with a matching outer predicate. If the branch
+  still needs evidence, it retries with conversion so a predicate alias
+  can match. The implication from EMPTY to availability works only in
+  its stated direction.
 * `step` supplies the exact increment and the next group. With
   `import loop;`, [`extend_prefix`](../../lib/std/core/loop.hthr) uses
   the increment, old prefix and current evidence for each changed

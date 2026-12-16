@@ -234,6 +234,21 @@ record Evidence(i, n, value: Nat) {
 theorem evidence(i, n: Nat): Evidence(i, n, score(i, n)) {
     Evidence(λ h => Seen(h), λ h s => h(s.ok), Iff(λ h => Marked(h), λ m => m.le))
 }
+// The test may appear on the right of a contract equivalence.
+record Reversed(i, n, value: Nat, test: Type) {
+    yes: value <= n → Seen(i, n),
+    no: ¬(value <= n) → ¬Seen(i, n),
+    marked: Marked(i, n) ↔ test,
+}
+theorem reversed_evidence(i, n: Nat): Reversed(i, n, score(i, n), i <= n) {
+    let e = evidence(i, n);
+    Reversed(e.yes, e.no, iff_sym(e.marked))
+}
+// An alias changes the head seen by the index. Conversion still applies.
+fn InRange(i, n: Nat) → Type { i <= n }
+theorem named_evidence(i, n: Nat): Reversed(i, n, score(i, n), InRange(i, n)) {
+    reversed_evidence(i, n)
+}
 record Partial(i, n, value: Nat) {
     yes: value <= n → Seen(i, n),
     no: ¬(value <= n) → ¬Seen(i, n),
@@ -261,6 +276,16 @@ theorem skip_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j,
     by verify_loop(contracts := [ContractRule(name_of(score), name_of(evidence))])
 }
 
+theorem skip_reversed(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j, limit)):
+    Skipped(skip(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(reversed_evidence))])
+}
+
+theorem skip_named(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j, limit)):
+    Skipped(skip(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(named_evidence))])
+}
+
 // expect-error: verify_loop: missing prefix evidence
 theorem no_converse(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j, limit)):
     Skipped(skip(limit, fuel, i), limit) {
@@ -285,6 +310,11 @@ fn Kept(n, limit: Nat) → Type { (j: Nat) → j < n → Marked(j, limit) }
 theorem keep_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Marked(j, limit)):
     Kept(keep(limit, fuel, i), limit) {
     by verify_loop(contracts := [ContractRule(name_of(score), name_of(partial))])
+}
+
+theorem keep_reversed(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Marked(j, limit)):
+    Kept(keep(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(reversed_evidence))])
 }
 
 // On the recursive path of skip the field has the right conclusion

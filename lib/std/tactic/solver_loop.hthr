@@ -322,50 +322,104 @@ priv fn loop_exit(depth: Nat, b: InductionBranch, r: LoopRule, guard: LoopGuard)
     }
 }
 
-// Apply an equivalence in either polarity, but only from an actual test
-// on this path. An implication remains available in its stated direction.
-priv fn iff_consequences(e: Expr, path: List<LocalInfo>) → Tac<List<TypedProof>> {
-    let fs <- fields(e).or_fail("verify_loop: ");
-    match fs.fields {
-        Cons(mp, _) => {
-            let ty <- infer(Hd(mp.term)).or_fail("verify_loop: ");
-            match <- view(ty) {
-                HPi(t) => collect_facts<LocalInfo, TypedProof>(path, λ l => match <- defeq(Hd(l.ty), Hd(t)) as λ _ => Tac<List<TypedProof>> {
-                    True => prepare_proofs([App(Hd(mp.term), Local(l.ref))]),
-                    False => pure([]),
-                }),
-                _ => fail("verify_loop: expected an implication", []),
-            }
-        },
-        _ => fail("verify_loop: empty equivalence", []),
+// A reverted record or disjunction may have a structural representation
+// in the snapshot. Keep opaque heads eligible for a conversion check.
+priv fn plausible(x: Head, y: SHead) → Bool {
+    match x {
+        HEq(_, _) => match y { SEq => True, _ => False },
+        HPi(_) => match y { SPi => True, _ => False },
+        HLocal(f, _) => match y { SLocal(g) => f.id.same(g.id), _ => False },
+        HGlobal(f, _, _) => match y { SGlobal(g, _) => f.id.same(g.id), SOpaque => True, _ => False },
+        _ => False,
     }
 }
 
-priv fn branch_contract(b: InductionBranch, rules: List<ContractRule>, g: GoalInfo) → Tac<LoopGuard> {
+// A test of the negation may appear as Not(P) or P → False. Both
+// have P as the single visible argument. Check the whole type by
+// conversion before using a candidate, including the codomain.
+priv fn likely_test(s: SnapInfo, i: Nat, want: Head, negative: Bool) → Bool {
+    match s.entry(i) {
+        Refused(_) => True,
+        Accepted(n) => match negative {
+            False => plausible(want, n.head),
+            True => match n.args {
+                Cons(j, Nil) => match s.entry(j) {
+                    Refused(_) => True,
+                    Accepted(t) => plausible(want, t.head),
+                },
+                _ => False,
+            },
+        },
+    }
+}
+
+// For an equivalence, either side may have been tested. A one-way
+// implication never reaches this function.
+priv fn iff_side(s: SnapInfo, path: List<SnapLocal>, f: Expr, x: Handle, reverse, full: Bool) → Tac<List<TypedProof>> {
+    let want <- view(x);
+    let test = λ (negative: Bool) (eq: Expr) (domain: Expr) =>
+        collect_facts<SnapLocal, TypedProof>(path.filter(λ l => full || likely_test(s, l.ty, want, negative)), λ l =>
+            match <- defeq(Hd(l.local.ty), domain) as λ _ => Tac<List<TypedProof>> {
+                False => pure([]),
+                True => {
+                    let fs <- fields(eq).or_fail("verify_loop: ");
+                    match fs.fields {
+                        Cons(mp, Cons(mpr, Nil)) => {
+                            let dir = match reverse as λ _ => FieldProj { True => mpr, False => mp };
+                            prepare_proofs([App(Hd(dir.term), Local(l.local.ref))])
+                        },
+                        _ => fail("verify_loop: expected an equivalence", []),
+                    }
+                },
+            });
+    let ps <- test(False, f, Hd(x));
+    let neg <- quote_term(logic::iff_not_congr($f));
+    let domain <- quote_term(logic::Not(${Hd(x)}));
+    let ns <- test(True, neg, domain);
+    pure(ps ++ ns)
+}
+
+priv record LoopIff { proof: Expr, left: Handle, right: Handle }
+
+priv fn branch_contract(b: InductionBranch, rules: List<ContractRule>, g: GoalInfo, use: LoopGuard → Tac<Expr>) → Tac<Expr> {
     let s <- snapshot_for(g, 2, 512).or_fail("verify_loop: ");
     let path = s.locals.filter(λ l => b.path.any_bit(λ x => x.ref.id.same(l.local.ref.id)));
     let seen <- collect_facts(path, λ l => pure(test_calls(s, l.ty, Local(l.local.ref))).or_fail("verify_loop: "));
     match <- find_contract(rules, seen) {
-        None => pure(LoopGuard([], [])),
+        None => use(LoopGuard([], [])),
         Some(plan) => {
             let p <- use_contract(plan, s);
             let fs <- fields(p).or_fail("verify_loop: ");
             let fields <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
             let result <- contract_outcome(plan, fields);
             let tests <- prepare_proofs([result]);
-            let extra <- collect_facts<TypedProof, TypedProof>(fields, λ f => {
+            let pairs <- collect_facts<TypedProof, LoopIff>(fields, λ f => {
                 let v <- view(f.ty);
-                match called(v, "Iff") as λ _ => Tac<List<TypedProof>> {
-                    False => pure([]),
-                    True => {
-                        let pos <- iff_consequences(f.proof, b.path);
-                        let neg <- quote_term(logic::iff_not_congr(${f.proof}));
-                        let ns <- iff_consequences(neg, b.path);
-                        pure(pos ++ ns)
+                pure(match head_args(v) as λ _ => List<LoopIff> {
+                    Cons(a, Cons(c, Nil)) => match called(v, "Iff") {
+                        True => [LoopIff(f.proof, a, c)],
+                        False => [],
                     },
-                }
+                    _ => [],
+                })
             });
-            pure(LoopGuard(tests ++ extra, fields))
+            // Limit conversion to matching heads first. If this branch
+            // needs an alias, restore the attempt and consider every test.
+            let prove = λ (full: Bool) => {
+                let extra <- collect_facts<LoopIff, TypedProof>(pairs, λ p => {
+                    let ps <- iff_side(s, path, p.proof, p.left, False, full);
+                    let qs <- iff_side(s, path, p.proof, p.right, True, full);
+                    pure(ps ++ qs)
+                });
+                use(LoopGuard(tests ++ extra, fields))
+            };
+            match pairs {
+                Nil => use(LoopGuard(tests, fields)),
+                _ => match <- attempt(prove(False)) {
+                    Done(p) => pure(p),
+                    Failed(_, _) => prove(True),
+                },
+            }
         },
     }
 }
@@ -393,18 +447,6 @@ priv fn loop_candidates(g: GoalInfo, facts: List<TypedProof>) → Tac<List<LoopC
     let known = facts ++ g.locals.map(λ l => TypedProof(Local(l.ref), l.ty));
     let s <- snapshot_at(g.target, known.map(λ p => p.ty), 1, 512).or_fail("verify_loop: ");
     pure(index_facts(s, known, s.roots)).or_fail("verify_loop: ")
-}
-
-// A reverted record or disjunction may have a structural representation
-// in the snapshot. Keep opaque heads eligible for a conversion check.
-priv fn plausible(x: Head, y: SHead) → Bool {
-    match x {
-        HEq(_, _) => match y { SEq => True, _ => False },
-        HPi(_) => match y { SPi => True, _ => False },
-        HLocal(f, _) => match y { SLocal(g) => f.id.same(g.id), _ => False },
-        HGlobal(f, _, _) => match y { SGlobal(g, _) => f.id.same(g.id), SOpaque => True, _ => False },
-        _ => False,
-    }
 }
 
 priv fn match_loop_arg(h, pattern: Handle, candidates: List<LoopCandidate>) → Tac<Bool> {
@@ -684,14 +726,14 @@ priv fn verify_step(b: InductionBranch, ih: LocalInfo, r: LoopRule, guard: LoopG
 
 priv fn loop_branch(b: InductionBranch, r: LoopRule, contracts: List<ContractRule>) → Tac<Expr> {
     let g <- goal();
-    let guard <- match contracts {
-        Nil => pure(LoopGuard([], [])),
-        _ => branch_contract(b, contracts, g),
-    };
-    match b.hypotheses {
+    let use = λ (guard: LoopGuard) => match b.hypotheses as λ _ => Tac<Expr> {
         Nil => verify_exit(b, r, guard, g),
         Cons(ih, Nil) => verify_step(b, ih, r, guard, g),
         _ => fail("verify_loop: multiple recursive calls", []),
+    };
+    match contracts {
+        Nil => use(LoopGuard([], [])),
+        _ => branch_contract(b, contracts, g, use),
     }
 }
 
