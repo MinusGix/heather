@@ -32,7 +32,7 @@ import solver_laws;
 import solver_push_inv for tactics;
 import solver_elementary::{elementary, write_inputs, balances};
 // Clients constructing a result can also omit its preservation proof.
-import solver_transition::{DecisionRule, preserve};
+import solver_transition::{DecisionRule, advance, preserve};
 import solver_write::{EvidenceRule, WriteRule, write_fact};
 import solver_witness::{witness};
 import solver_observation::{ObservationRule, preserve_iff};
@@ -996,7 +996,8 @@ theorem swiss_find_slot_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
         True::False::False => {
             let step_lt: (step.toNat() < Nat::pow(2, m)) = { rewrite sym(ng_nat); h };
             let adv = probe_advance_next(m, ctrl, h1, g, step, v.fits, geom.mask_eq, h_g, step_lt);
-            ih(h_found, { omega }, adv.right, extend_prefix(adv.left, h_prev, by outcome()))
+            let miss = by outcome();
+            by advance(ih, hints := [extend_prefix(adv.left, h_prev, miss)])
         },
         False => {
             let done = Nat::le_of_not_lt(step.toNat(), ctrl.len_u64().toNat(), h);
@@ -1245,10 +1246,8 @@ theorem swiss_probe_insert_run_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEn
             let scan = by contract();
             let nrv = next_res_valid(m, ctrl, key, g, step, res, v.fits, geom, step_lt, h_g, h_res, h_no_emp);
             let adv = probe_advance_next(m, ctrl, h1, g, step, v.fits, geom.mask_eq, h_g, step_lt);
-            let s1_nat = adv.left;
-            ih(nrv.left, { omega }, adv.right,
-                extend_prefix(s1_nat, h_prev, scan.on_miss(h2)),
-                extend_prefix(s1_nat, h_no_emp, λ emp => h3(scan.empty.mpr(emp))))
+            by advance(ih, hints := [extend_prefix(adv.left, h_prev, scan.on_miss(h2)),
+                extend_prefix(adv.left, h_no_emp, λ emp => h3(scan.empty.mpr(emp)))])
         },
         False => {
             let done = Nat::le_of_not_lt(step.toNat(), ctrl.len_u64().toNat(), h);
@@ -1379,9 +1378,9 @@ theorem slot_key_written(slots: List<SwissEntry>, idx: Nat, key, val: u64, lt: i
 theorem ctrl_count_delta(ctrl: List<u64>, g, l: Nat, tag: u64,
     gl: g < ctrl.len(), ll: l < 8, fit: (tag & 0xff) = tag):
     (list_count_full(ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag))) +
-        byte_is_full(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
+        byte_is_full(ctrl_byte_at(ctrl, g, l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
     (list_count_empty(ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag))) +
-        byte_is_empty(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_empty(ctrl) + byte_is_empty(tag))
+        byte_is_empty(ctrl_byte_at(ctrl, g, l)) = list_count_empty(ctrl) + byte_is_empty(tag))
 {
     let w = ctrl_at(ctrl, g);
     let v = set_ctrl_byte(w, BitVec::ofNat(l), tag);
@@ -1412,7 +1411,8 @@ register def swiss_put_facts: WriteRule = WriteRule(name_of(List::put), [
     name_of(slot_key_preserved), name_of(slot_at_put_other_lane),
 ], facts := [name_of(ctrl_count_delta), name_of(ctrl_byte_at_put_same), name_of(slot_key_written), name_of(slot_value_written),
     name_of(vacant_after_write), name_of(ctrl_byte_at_put_other), name_of(key_at_write)],
-    prepare := [name_of(vacant_after_write), name_of(valid_ctrl_put_byte)]);
+    prepare := [name_of(vacant_after_write), name_of(valid_ctrl_put_byte)], changes := [name_of(ctrl_count_delta)],
+    classify := [name_of(byte_is_empty_of_ne), name_of(byte_is_full_of_ge), name_of(byte_is_full_of_lt)]);
 
 // Keep the write-first argument order for callers specializing this
 // law explicitly. The shared defaults below use the original theorem.
@@ -1667,8 +1667,7 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
         ctrl_count_delta(ctrl, g0, l0, 0x80, g0_lt_ctrl, l0_lt, refl).left);
     let len1_nat = toNat_sub(64, len_u, 1, pos);
     have effects = by write_inputs(ctrl2,
-        targets := [remove_next_len(len_u, code).toNat() + 1 = len_u.toNat(),
-            remove_next_emp(empties_u, code).toNat() = empties_u.toNat() + byte_is_empty(tag)],
+        result := (RemoveResultSpec(m, ctrl, slots, len_u, empties_u, key, ctrl2, code): Type),
         hints := [v.valid_ctrl, e1_nat, len1_nat]);
     let ⟨tag_ff, tag_ge_80, tag_valid, len_step, emp_step⟩ = effects;
     have cw: CtrlWrite(ctrl, ctrl2, g0, l0, tag) = CtrlWrite();

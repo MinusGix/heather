@@ -493,3 +493,31 @@ fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096
     derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
     within_requests(budget, frame_auto(rules := rules, derives := derives, sources := sources, decisions := decisions, derive_fields := derive_fields))
 }
+
+// A loop's induction hypothesis often takes separate premises instead of
+// a record. Keep unchanged premises, then use the current branch's facts
+// and arithmetic for the changed ones. Do not split on the next state.
+priv fn step_premise(facts: List<TypedProof>) → Tac<Expr> {
+    let g <- goal();
+    let s <- snapshot_for(g, 0, 512).or_fail("advance: ");
+    match s.locals.find(λ l => l.ty.same(s.target)) {
+        Some(l) => pure(Local(l.local.ref)),
+        None => match <- attempt(field_premise(facts, GoalInfo(g.target, []))) {
+            Done(p) => pure(p),
+            Failed(_, _) => match <- arith_at(g.target, facts.map(λ f => f.proof)) {
+                Accepted(p) => pure(Hd(p)),
+                Refused(why) => fail("advance: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", why))]),
+            },
+        },
+    }
+}
+
+fn advance(step: Expr, hints: List<Expr> := [], budget: Nat := 256) → Tac<Expr> {
+    within_requests(budget, {
+        let g <- goal();
+        let s <- snapshot_for(g, 1, 512).or_fail("advance: ");
+        let projected <- evidence_fields(s, [EvidenceRule("logic::And")]);
+        let given <- prepare_proofs(hints);
+        complete(apply(step, step_premise(given ++ projected)))
+    })
+}

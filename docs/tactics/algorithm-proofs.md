@@ -18,13 +18,13 @@ for development. They do not gate CI.
 
 | Theorem | T10 | Current | Goal | What it tests |
 |---|---:|---:|---:|---|
-| `swiss_find_slot_run_spec` | 63 | 31 | 10 | Interpret scan outcomes, extend a visited prefix |
-| `swiss_probe_insert_run_spec` | 83 | 36 | 15 | Preserve a candidate and two independent prefixes |
+| `swiss_find_slot_run_spec` | 63 | 32 | 10 | Interpret scan outcomes, extend a visited prefix |
+| `swiss_probe_insert_run_spec` | 83 | 34 | 15 | Preserve a candidate and two independent prefixes |
 | `swiss_commit_insert_spec` | 85 | 27 | 15 | Evaluate guards from a prior call's postcondition |
 | `swiss_insert_fresh_valid` | 69 | 35 | 15 | Compose writes, observations, membership and counters |
-| `swiss_remove_present_valid` | 85 | 38 | 15 | Preserve the probe invariant across conditional deletion |
-| [`bsearch_fuel_spec`](../../lib/std/data/sorted_vec.hthr) | 41 | 41 | 10 | Transfer to a shrinking interval and sortedness |
-| **Body lines** | **426** | **208** | **80** | |
+| `swiss_remove_present_valid` | 85 | 37 | 15 | Preserve the probe invariant across conditional deletion |
+| [`bsearch_fuel_spec`](../../lib/std/data/sorted_vec.hthr) | 41 | 27 | 10 | Transfer to a shrinking interval and sortedness |
+| **Body lines** | **426** | **192** | **80** | |
 
 The original estimate of roughly 440 lines included some signatures and
 comments. Count nonblank code lines inside each outer pair of braces.
@@ -48,7 +48,10 @@ saved ten more body lines and added ten lines of counting laws.
 [Inferring counter updates](#inferring-counter-updates) removes those laws
 and saves another eleven body lines. [Sharing a write decision](#sharing-a-write-decision)
 adds one body line and two lines of registration and defaults.
-**Net saving is 152 code lines** across the three benchmark modules, 135 before counting
+[Return inference](#inferring-return-equations) and
+[branch steps](#advancing-an-invariant-in-one-branch) remove sixteen body
+lines and add two lines of registration and imports.
+**Net saving is 166 code lines** across the three benchmark modules, 149 before counting
 the transfer. General tactics,
 the host API and tests are outside that count. The script charges every
 change outside the six bodies in those files, including unrelated edits.
@@ -129,7 +132,7 @@ and excludes the key at every earlier step. Functional induction on
 Before this experiment both loops repeated the same seven-line miss
 argument on their stop and advance paths. Both also expanded the evidence
 behind the hit. The two bodies had 100 local bindings and 40 explicit
-`omega` calls. They now have 33 and 5 respectively.
+`omega` calls. They now have 33 and 3 respectively.
 
 ### Checked building blocks
 
@@ -844,8 +847,103 @@ the ambiguity. Conversion supplies the trailing `+ 0` when needed.
 
 The pair fell from 3,687,756 to 2,712,997 evaluation steps (26.4%)
 and from 10,324 to 9,970 requests. Insertion pays a small cost to
-check for reuse. Removal still spells out the two equations so the
+check for reuse. At this stage removal still spelled out the two equations so the
 scheduler can see them before it constructs the write.
+
+## Inferring return equations
+
+Removal now supplies the result type once. A forward `have` has local
+evidence but no expected type, so it cannot read the enclosing result.
+
+```heather
+have effects = by write_inputs(ctrl2,
+    result := (RemoveResultSpec(m, ctrl, slots, len_u, empties_u, key, ctrl2, code): Type),
+    hints := [v.valid_ctrl, e1_nat, len1_nat]);
+```
+
+The [write registration](../../lib/std/data/swiss_table.hthr) names
+`ctrl_count_delta` in `changes` and three byte laws in `classify`.
+The theorem now writes the old byte as `ctrl_byte_at(ctrl, g, l)`,
+definitionally equal to the previous expression. This gives the
+classifier the same term as the local full-lane and nonempty proofs.
+[The planner](../../lib/std/tactic/solver_elementary.hthr) matches the
+concrete write in a single change equation or a pair. It reads only the
+specialized conclusion. At this point the tag premises are still goals.
+Projecting the count proof itself would require solving them first.
+
+For each direct result field with a single constructor and a unique
+prior instance, the planner compares corresponding equations using the
+same observation matcher as `balances`. The change theorem and any
+classifier it uses must have their premises available locally or
+scheduled as write inputs. The old lane contributes one full byte and
+zero empty bytes. The new tag contributes zero full bytes, and its empty
+contribution stays symbolic. Dropping trailing zeros recovers the two
+equations shown above. They follow the write inputs in field order,
+before any explicit `targets`. The scheduler proves them together.
+Cancellation during preservation still requires the actual count proof.
+
+[Independent tests](../../lib/_tests/std/tactic/solver_elementary_tests.hthr)
+check one split for the write and none for preservation. They also
+exercise a reversed law and reject a wrong observation, an unscheduled
+premise, competing sources or changes, and an incorrect return value.
+
+The `write_inputs` call grew from 471 to 746 host requests out of its
+1,500 budget, with one `Cases` request in each version. These are counts
+for that call alone. The selective benchmark could not isolate the
+declaration on this checkout. Instead, we checked separate copies of
+the old and new SwissTable sources with the same updated tactic library,
+one kernel worker and `--deny-axioms`. We matched the tactic profile to
+the byte span of the call in each file.
+
+## Advancing an invariant in one branch
+
+A recursive call can take its invariant as separate premises. In that
+case [`advance`](../../lib/std/tactic/solver_transition.hthr) applies a
+given induction hypothesis or specialized recursive theorem. It compares
+each required type with local types by snapshot identity, then tries
+explicit hints and projections of local conjunctions by conversion.
+Arithmetic gets the remaining obligations. Each call reads its own
+branch and has a 256-request budget. A failure identifies the missing
+premise. [Tests](../../lib/_tests/std/tactic/solver_transition_tests.hthr)
+cover a fixed prefix, a changed index, an insufficient bound and the
+budget.
+
+In lookup, the sentinel carries over and the two parts of
+`probe_advance_next` provide the exact increment and next group.
+Insertion also picks up the unconditional candidate guarantee from
+`next_res_valid`. Both still supply the prefix extensions. The calls
+to `advance` took 36 and 56 requests respectively, with no splits.
+Binding the miss first keeps the elaborator from running `outcome()`
+twice while inferring the hint.
+
+```heather
+let miss = by outcome();
+by advance(ih, hints := [extend_prefix(adv.left, h_prev, miss)])
+```
+
+In [binary search](../../lib/std/data/sorted_vec.hthr), the branch that
+moves the lower bound ends in
+
+```heather
+by advance(bsearch_fuel_spec(xs, hs, target, f, mid + 1, hi))
+```
+
+The upper exclusion carries over. The new lower exclusion follows from
+the branch's comparison and `sorted_mono_le`, still proved explicitly.
+The two projections of `half2_bounds` join the existing bounds
+and the branch test to prove the interval and fuel obligations. The opposite branch exchanges the roles of the exclusions.
+`cs_grind()` handles both exits. Using direct arithmetic hints
+and the definitional equality of `i < mid + 1` and `i <= mid` also
+shortens the two monotonicity arguments. The body fell from 41 to 27
+lines, 1,130 to 849 compact characters and 12 to 3 explicit `omega` calls.
+
+In a direct trial on the original statement, both `auto_induct()` and
+`auto_induct_with` given `half2_bounds`, `list_nth_of_at_sq` and
+`sorted_mono_le` reached the 10,000-request limit. Applying the
+recursive theorem with only the smaller fuel also failed to recover
+the two interval endpoints from the reduced goal. A driver should
+retain the call before reduction and separate branch discovery from
+proving the obligations at that call.
 
 ## Next experiments
 
@@ -857,19 +955,15 @@ A successful driver should eventually allow a proof as short as
    Derive facts only as demanded by a conclusion or invariant. Reuse a
    plan across sibling arms and instantiate it in each arm's scope.
    Never reuse evidence containing another arm's binders.
-2. **Compare the required and prior invariants.** Observe which
-   parameters changed. Carry fixed facts, apply exact advancement,
-   extend quantified prefixes and use local arithmetic on the remaining
-   bounds. Keep the candidate update abstract. The target is four outer
-   paths per probe loop regardless of nested candidate decisions.
-3. **Infer the return equations.** Use the result fields and the type
-   of the write's count law to predict the steps needed by preservation
-   before constructing the write. Remove both explicit targets while
-   retaining one split and measuring the cost of the extra inference.
-4. **Test transfer.** Keep binary search as an independent case. Moving
-   a bound by half an interval needs sorted monotonicity. The same
-   driver should accept that theorem and re-establish the remaining
-   interval and fuel obligations without SwissTable knowledge.
+2. **Infer prefix extensions.** Given the exact increment, match each
+   changed prefix with its old predicate and demand the fact at the
+   current index. Keep the candidate update abstract. Check that both
+   probes still have four outer paths.
+3. **Select the induction step.** Use the recursive call and the
+   specialized hypothesis to supply `advance` automatically. Test
+   transfer by synthesizing the changed exclusion in binary search
+   from the midpoint read and the appropriate direction of sorted
+   monotonicity. Reject a wrong endpoint or a missing sortedness proof.
 
 Build these operations in Heather on the [existing scoped queries and
 planning APIs](compositional-automation.md#planning-from-one-snapshot).
