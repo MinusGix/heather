@@ -61,7 +61,17 @@ impl std::ops::DerefMut for DeclarationsMut<'_> {
     }
 }
 
+impl Declarations<'_> {
+    pub(crate) fn unfold_refusal(&self, name: &str) -> Option<String> {
+        self.pass.unfold_refusals.borrow().get(&qkey(self.names.module(), name)).cloned()
+    }
+}
+
 impl DeclarationsMut<'_> {
+    fn record_unfold_refusal(&mut self, name: &str, why: String) {
+        self.pass.unfold_refusals.borrow_mut().insert(qkey(self.names.module(), name), why);
+    }
+
     /// A declaration an `instance` synthesizes: its qualified name is the
     /// instance's, not a member of a type or function, so its body names no
     /// siblings (docs/language/sections-design.md §6).
@@ -85,8 +95,9 @@ impl DeclarationsMut<'_> {
                 // proved about by induction, and the generators' are large.
                 // One lowered by a measure was recorded by that route.
                 if branch_equations::recursive(decl, &self_name) {
-                    if decl.kind == DeclKind::Fn && !me.pass.recursions.borrow().contains_key(&decl.name) {
-                        me.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Structural));
+                    if decl.kind == DeclKind::Fn {
+                        me.pass.recursions.borrow_mut().entry(qkey(me.names.module(), &decl.name))
+                            .or_insert_with(|| (Rc::new(decl.clone()), branch_equations::Recursion::Structural));
                     }
                 } else {
                     DeclarationsMut(me).elab_branch_equations(decl, branch_equations::Recursion::None, true);
@@ -127,7 +138,7 @@ impl DeclarationsMut<'_> {
             let module = missing.split("::").next().unwrap_or(missing);
             let why = format!("`{missing}` is not reached from this module: `import {module};`");
             for name in branch_equations::head_names(decl) {
-                self.pass.unfold_refusals.borrow_mut().entry(name).or_insert_with(|| why.clone());
+                self.pass.unfold_refusals.borrow_mut().entry(qkey(self.names.module(), &name)).or_insert_with(|| why.clone());
             }
             return None;
         }
@@ -222,7 +233,7 @@ impl DeclarationsMut<'_> {
                     }
                     if let Some((names, why)) = refused_results.take() {
                         for name in names.into_iter().filter(|n| !equations.iter().any(|eq| &eq.designed == n)) {
-                            self.pass.unfold_refusals.borrow_mut().insert(name, why.clone());
+                            self.record_unfold_refusal(&name, why.clone());
                         }
                     }
                     return Some(equations);
@@ -243,7 +254,7 @@ impl DeclarationsMut<'_> {
             }
         }
         for name in branch_equations::head_names(decl) {
-            self.pass.unfold_refusals.borrow_mut().insert(name, why.clone());
+            self.record_unfold_refusal(&name, why.clone());
         }
         None
     }
@@ -430,7 +441,12 @@ impl DeclarationsMut<'_> {
                 push_uniq(&mut heads, v);
             }
             if !dot_methods.is_empty() {
-                let own_recs: Vec<String> = self.pass.recursions.borrow().keys().cloned().collect();
+                let mut own_recs: Vec<String> = self.pass.recursions.borrow().keys()
+                    .filter_map(|key| split_qual(key))
+                    .filter(|(module, _)| *module == self.names.module())
+                    .map(|(_, name)| name.to_string())
+                    .collect();
+                own_recs.sort();
                 for m in &dot_methods {
                     for rec in &own_recs {
                         if rec.rsplit("::").next() == Some(m.as_str()) {
@@ -449,7 +465,7 @@ impl DeclarationsMut<'_> {
         for head in heads {
             let designed = format!("{head}::induct");
             let lookup = NameLookup(self);
-            if lookup.key_of_kinds(&designed, crate::names::ANY_KIND).is_some() || self.pass.unfold_refusals.borrow().contains_key(&designed) {
+            if lookup.key_of_kinds(&designed, crate::names::ANY_KIND).is_some() || Declarations(self).unfold_refusal(&designed).is_some() {
                 continue;
             }
             let Some((module, base)) = lookup.key_of_kinds(&head, crate::names::ANY_KIND)
@@ -461,7 +477,7 @@ impl DeclarationsMut<'_> {
             // importer builds the principle from it, as the function's own
             // module would have.
             let recorded = if module == self.names.module() {
-                self.pass.recursions.borrow().get(&base).cloned().or_else(|| {
+                self.pass.recursions.borrow().get(&qkey(&module, &base)).cloned().or_else(|| {
                     uses_auto_induct.then(|| {
                         self.names.surface_decl_in(&module, &base).filter(|f| {
                             f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)
@@ -483,22 +499,23 @@ impl DeclarationsMut<'_> {
                 continue;
             }
             let Some((function, recursion)) = recorded else {
-                self.pass.unfold_refusals.borrow_mut().insert(designed, format!("`{head}` is not a recursive function whose body is a tree of tests"));
+                self.record_unfold_refusal(&designed, format!("`{head}` is not a recursive function whose body is a tree of tests"));
                 continue;
             };
             let owner = function.name.rsplit_once("::").map(|(owner, _)| owner.to_string());
-            self.scoped(|s| &mut s.member_owner, owner, |me| DeclarationsMut(me).elab_recursion_equations(&function, recursion));
+            self.scoped(|s| &mut s.member_owner, owner, |me| {
+                me.scoped(|s| &mut s.recursion_prefix, Some(format!("{}#", function.name)), |me| {
+                    DeclarationsMut(me).elab_recursion_equations(&function, recursion)
+                })
+            });
             // Asked for under a designed name (a loop's `f::step`), the
             // principle is reached under that name too.
             let built = format!("{}::induct", function.name);
             if built != designed {
                 if let Some(target) = self.access_alias(&built).map(str::to_string) {
                     self.designate_access(&designed, &target);
-                } else {
-                    let why = self.pass.unfold_refusals.borrow().get(&built).cloned();
-                    if let Some(why) = why {
-                        self.pass.unfold_refusals.borrow_mut().insert(designed.clone(), why);
-                    }
+                } else if let Some(why) = Declarations(self).unfold_refusal(&built) {
+                    self.record_unfold_refusal(&designed, why);
                 }
             }
         }
@@ -530,7 +547,7 @@ impl DeclarationsMut<'_> {
                     &normalized
                 }
                 Err(e) => {
-                    self.pass.unfold_refusals.borrow_mut().insert(designed, e.to_string());
+                    self.record_unfold_refusal(&designed, e.to_string());
                     return;
                 }
             }
@@ -540,16 +557,16 @@ impl DeclarationsMut<'_> {
         let Some(equations) = self.elab_branch_equations(decl, recursion, false) else {
             let why = branch_equations::head_names(decl)
                 .first()
-                .and_then(|n| self.pass.unfold_refusals.borrow().get(n).cloned())
+                .and_then(|n| Declarations(self).unfold_refusal(n))
                 .unwrap_or_else(|| "the body has no branch equations".to_string());
-            self.pass.unfold_refusals.borrow_mut().insert(designed, format!("its branch equations were not built: {why}"));
+            self.record_unfold_refusal(&designed, format!("its branch equations were not built: {why}"));
             return;
         };
         let principle = match function_induction::induct(decl, &self_name, &equations, recursion) {
             Ok(p) => p,
             Err(why) => {
                 self.designate_equations(&equations);
-                self.pass.unfold_refusals.borrow_mut().insert(designed, why);
+                self.record_unfold_refusal(&designed, why);
                 return;
             }
         };
@@ -577,7 +594,7 @@ impl DeclarationsMut<'_> {
             Ok(()) if self.access_alias(&designed).is_none_or(|m| m == principle.name) => self.designate_access(&designed, &principle.name),
             Ok(()) => {}
             Err(e) => {
-                self.pass.unfold_refusals.borrow_mut().insert(designed, e.to_string());
+                self.record_unfold_refusal(&designed, e.to_string());
             }
         }
     }
@@ -1061,7 +1078,7 @@ impl DeclarationsMut<'_> {
             let unfold = measure::unfold_name(&decl.name);
             let r = self.session_transaction(|me| {
                 DeclarationsMut(me).elab_measure_decl(&by_measure)?;
-                match me.pass.unfold_refusals.borrow().get(&unfold) {
+                match Declarations(me).unfold_refusal(&unfold) {
                     Some(why) if needs_unfold => err(
                         format!(
                             "it gave `{}` no unfolding equation, which a recursion of this shape needs: {why}",
@@ -1140,10 +1157,7 @@ impl DeclarationsMut<'_> {
         let mut unfold = meaning::meaning_decl(decl, proof);
         unfold.name = measure::unfold_name(&decl.name);
         if let Err(e) = self.elab_decl_one(&unfold, None) {
-            self.pass.unfold_refusals.borrow_mut().insert(
-                unfold.name.clone(),
-                format!("the generated `{}` was refused ({e})", unfold.name),
-            );
+            self.record_unfold_refusal(&unfold.name, format!("the generated `{}` was refused ({e})", unfold.name));
         }
         true
     }
@@ -1469,7 +1483,7 @@ impl DeclarationsMut<'_> {
         if let Some(unfold) = &family.unfold
             && let Err(e) = self.elab_decl_one(unfold, None)
         {
-            self.pass.unfold_refusals.borrow_mut().insert(unfold.name.clone(), format!("the generated `{}` was refused ({e})", unfold.name));
+            self.record_unfold_refusal(&unfold.name, format!("the generated `{}` was refused ({e})", unfold.name));
         }
         // Designated last: the generated parts above are spelled with the
         // minted names, which a designation takes out of the surface.
@@ -1512,7 +1526,7 @@ impl DeclarationsMut<'_> {
             self.elab_decl(part)?;
         }
         if let Err(e) = self.elab_decl_one(&family.unfold, None) {
-            self.pass.unfold_refusals.borrow_mut().insert(family.unfold.name.clone(), format!("the generated `{}` was refused ({e})", family.unfold.name));
+            self.record_unfold_refusal(&family.unfold.name, format!("the generated `{}` was refused ({e})", family.unfold.name));
         }
         for (designed, minted) in &family.designations {
             self.designate_access(designed, minted);
@@ -1525,7 +1539,9 @@ impl DeclarationsMut<'_> {
     /// `f` — elaborated in order. Each member is an ordinary declaration
     /// checked the ordinary way, so nothing the generator writes is trusted.
     fn elab_measure_decl(&mut self, decl: &Decl) -> R<()> {
-        self.elab_measure_decl_as(decl, true)
+        self.scoped(|s| &mut s.recursion_prefix, Some(format!("{}#", decl.name)), |me| {
+            DeclarationsMut(me).elab_measure_decl_as(decl, true)
+        })
     }
 
     /// `companions: false` builds the recursion alone, with no unfolding
@@ -1669,8 +1685,8 @@ impl DeclarationsMut<'_> {
         let mut lifted = true;
         for part in &family.obligations {
             if let Err(why) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                self.pass.unfold_refusals.borrow_mut().insert(
-                    measure::unfold_name(&decl.name),
+                self.record_unfold_refusal(
+                    &measure::unfold_name(&decl.name),
                     format!("the lifted `{}` was refused ({why})", part.decl.name),
                 );
                 lifted = false;
@@ -1702,15 +1718,13 @@ impl DeclarationsMut<'_> {
             };
             match comp_res {
                 Err(why) => {
-                    self.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
+                    self.record_unfold_refusal(&unfold, why);
                 }
                 Ok(parts) => {
                     let mut built = true;
                     for part in parts {
                         if let Err(e) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                            self.pass.unfold_refusals
-                                .borrow_mut()
-                                .insert(unfold.clone(), format!("the generated `{}` was refused ({e})", part.decl.name));
+                            self.record_unfold_refusal(&unfold, format!("the generated `{}` was refused ({e})", part.decl.name));
                             built = false;
                             break;
                         }
@@ -1735,7 +1749,7 @@ impl DeclarationsMut<'_> {
                         // along it; a structural recursion's are built on
                         // demand (`demand_principles`).
                         if decl.kind == DeclKind::Fn {
-                            self.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
+                            self.pass.recursions.borrow_mut().insert(qkey(self.names.module(), &decl.name), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
                             self.elab_recursion_equations(decl, branch_equations::Recursion::Measure);
                         }
                     }
@@ -1747,12 +1761,12 @@ impl DeclarationsMut<'_> {
         // one reports why `f_unfold` was not built, not that `f` is not a
         // recursion (issues/decreases-on-block-let-no-unfold.md).
         if companions && decl.kind == DeclKind::Fn {
-            let refused = self.pass.unfold_refusals.borrow().get(&unfold).cloned();
+            let refused = Declarations(self).unfold_refusal(&unfold);
             if let Some(why) = refused {
                 let why = format!("its unfolding `{unfold}` was not built: {why}");
                 let mut refusals = self.pass.unfold_refusals.borrow_mut();
                 for name in branch_equations::head_names(decl).into_iter().chain([format!("{}::induct", decl.name)]) {
-                    refusals.entry(name).or_insert_with(|| why.clone());
+                    refusals.entry(qkey(self.names.module(), &name)).or_insert_with(|| why.clone());
                 }
             }
         }
@@ -1858,7 +1872,7 @@ impl DeclarationsMut<'_> {
         let designed = [format!("{}::step", decl.name), format!("{}::done", decl.name)];
         let refuse = |this: &mut Self, why: String| {
             for n in &designed {
-                this.pass.unfold_refusals.borrow_mut().insert(n.clone(), why.clone());
+                this.record_unfold_refusal(n, why.clone());
             }
         };
         if let Some(missing) = needs.iter().find(|n| !matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_))) {
@@ -1989,11 +2003,11 @@ impl DeclarationsMut<'_> {
         let record_refusal = |this: &mut Self, d: &Decl, why: String| {
             let unfold = measure::unfold_name(&d.name);
             let mut refusals = this.pass.unfold_refusals.borrow_mut();
-            refusals.insert(unfold.clone(), why.clone());
+            refusals.insert(qkey(this.names.module(), &unfold), why.clone());
             if d.kind == DeclKind::Fn {
                 let branch_why = format!("its unfolding `{unfold}` was not built: {why}");
                 for name in branch_equations::head_names(d) {
-                    refusals.entry(name).or_insert_with(|| branch_why.clone());
+                    refusals.entry(qkey(this.names.module(), &name)).or_insert_with(|| branch_why.clone());
                 }
             }
         };

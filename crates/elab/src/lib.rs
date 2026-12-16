@@ -3134,7 +3134,7 @@ impl Elaborator {
         if matches!(declared, NameRes::Found(_)) {
             return declared;
         }
-        if let Some(why) = self.pass.unfold_refusals.borrow().get(name) {
+        if let Some(why) = Declarations(self).unfold_refusal(name) {
             // A reason that already names the document that explains it — a
             // group's, `docs/language/recursion/mutual-recursion-design.md` §6 — points there
             // instead.

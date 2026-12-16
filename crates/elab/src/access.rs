@@ -157,7 +157,18 @@ impl Elaborator {
             return None;
         }
         let access = self.representations.access();
-        match access.restricted.get(name)? {
+        let restriction = access.restricted.get(name)?;
+        // Restrictions record surface spellings across the whole session.
+        // A sibling may already have designated e.g. `f#Zero` or `f#obl_1`.
+        // While building our own family we can still cite its checked parts
+        // by their minted names. Keep every other restriction in force.
+        if matches!(restriction, Restriction::Designed(_))
+            && self.scope.recursion_prefix.as_deref().is_some_and(|prefix| name.starts_with(prefix))
+            && self.names.global(&crate::names::qkey(self.names.module(), name)).is_some()
+        {
+            return None;
+        }
+        match restriction {
             Restriction::Designed(d) => Some(format!(
                 "`{name}` is a generated name and is not part of the surface — write \
                  `{d}` (docs/native/repr-access-spellings-design.md §2)"
