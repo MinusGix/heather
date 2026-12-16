@@ -137,3 +137,18 @@ substantial elaboration before the first demand snapshot exists.
   opaque interfaces while tracking actual proof openings, registrations,
   source positions and import usage. A first edit still builds the prefix
   and priming SwissTable still incurs 5,390 suspensions.
+- 2026-12-16: The daemon retains the verified suffix for repeated simple applications
+  in one opaque theorem. The first edit must establish an ordered copy of
+  every other record. The next proof checks in isolation, with fallback for
+  new demands, changed interfaces or import usage, and later proof openings.
+  JSON errors use the declaration already identified by the checkpoint.
+
+  The release solver_induct resident sequence checked the second proof
+  once with zero declaration lookups and decodes, now required by
+  scripts/bench-modules. It took 5.6 ms in the daemon. A broken proof
+  took 3.7 ms, with no writes. A new process replayed the compact snapshot.
+  Three runs of twelve further fresh edits per run (increasing the depth
+  of nested sym pairs) had an 8.0 ms daemon median, with 29 of 36 below
+  10 ms. Separate uninstrumented CLI runs had an 11.0 ms median including
+  startup and transport. The first edit still built the checkpoint in
+  621 ms. Target first-edit setup, latency variation and tactic work next.

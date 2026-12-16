@@ -184,8 +184,11 @@ def check_real_work(case, stage, counts, *, resident=False):
             yield f"published {written} bytes (limit 3 MiB)"
     if resident and case in ("swiss", "induct"):
         if stage == "edit2":
-            # The new proof may pull in a previously unused tactic.
-            limits.update(decoded=1, lookups=650 if case == "swiss" else 450)
+            # Only SwissTable may pull in a previously unused tactic.
+            if case == "swiss":
+                limits.update(decoded=1, lookups=650)
+            else:
+                limits.update(decoded=0, lookups=0)
         if stage == "broken":
             limits.update(decoded=0, lookups=0)
     if (repeat or stage == "broken") and written:
