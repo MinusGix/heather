@@ -78,3 +78,16 @@ owned fn guarded_stack_array(a, b, c, d, e, n: u64, x: u8) → u64 {
 
 theorem guarded_array_value(): guarded_array(8) = 16 { refl }
 theorem guarded_stack_array_value(): guarded_stack_array(1, 2, 3, 4, 5, 6, 7) = 28 { refl }
+
+// The hidden pointer shifts f to the public stack. Recover it past a
+// carve larger than 127 bytes before clearing its upper bits.
+record ArrayPack { first: u64, second: u64, last: u64, byte: u64, half: u64 }
+
+owned fn guarded_array_pack(a, b, c, d, n: u64, f: u8, g: u16) → ArrayPack {
+    let mut t = List::on_stack(d, 17);
+    let total = a + b;
+    let depth = array_depth(n);
+    ArrayPack(total, c + depth, t.nth(16).unwrap_or(0), f.as_u64(), g.as_u64())
+}
+
+theorem guarded_array_pack_value(): guarded_array_pack(1, 2, 3, 4, 5, 6, 7) = ArrayPack(3, 8, 4, 6, 7) { refl }

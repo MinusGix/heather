@@ -24,6 +24,12 @@ impl Public {
         let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
         let widths = prefix.widths.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
+        let scratch = prefix.arrays.iter().map(|(elem, n)| format!("Scratch({elem}, {n})")).collect::<Vec<_>>().join(", ");
+        let views = prefix.results.contains(&true);
+        let output = |results: usize| if views {
+            let mask = prefix.results.iter().map(|&r| if r { "True" } else { "False" }).collect::<Vec<_>>().join(", ");
+            format!("[{mask}]")
+        } else { results.to_string() };
         let stack = if prefix.widths.is_empty() || prefix.frame == SysvFrame::Direct { String::new() }
             else { format!(" ++ owned_sysv::narrow_stack([{widths}], 6)") };
         text.push_str(&format!("
@@ -42,7 +48,6 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
             SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), ("PinnedGuardEntry", "pinned_guard_entry"),
                 format!("[{ns}], [{widths}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
             SysvFrame::Arrays { args } | SysvFrame::ArrayStack { args, .. } => {
-                let scratch = prefix.arrays.iter().map(|(elem, n)| format!("Scratch({elem}, {n})")).collect::<Vec<_>>().join(", ");
                 match prefix.frame {
                     SysvFrame::ArrayStack { budget: Some(n), .. } =>
                         (("SysvGuardArrayEntry", "sysv_guard_array_entry"), ("PinnedGuardArrayEntry", "pinned_guard_array_entry"),
@@ -60,18 +65,24 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
                 format!("[{code}]"), format!("{p}_acyclic(), refl, refl"), ", refl"),
             // Views share the scatter with scalar returns. The contract
             // records the positions of addresses in the returned words.
+            SysvFrame::ArrayWide { args, results, budget } => {
+                let signatures = if views {
+                    (("SysvArrayViewEntry", "sysv_array_view_entry"), ("PinnedArrayViewEntry", "pinned_array_view_entry"))
+                } else {
+                    (("SysvArrayWideEntry", "sysv_array_wide_entry"), ("PinnedArrayWideEntry", "pinned_array_wide_entry"))
+                };
+                let out = output(results);
+                (signatures.0, signatures.1, format!("[{ns}], [{widths}], {args}, [{scratch}], {out}, {budget}, [{code}]"),
+                    "refl, refl, refl".into(), ", refl")
+            }
             SysvFrame::Wide { args, results, budget } => {
-                let views = prefix.results.contains(&true);
                 let signatures = match (budget.is_some(), views) {
                     (false, false) => (("SysvWideEntry", "sysv_wide_entry"), ("PinnedWideEntry", "pinned_wide_entry")),
                     (false, true) => (("SysvViewEntry", "sysv_view_entry"), ("PinnedViewEntry", "pinned_view_entry")),
                     (true, false) => (("SysvGuardWideEntry", "sysv_guard_wide_entry"), ("PinnedGuardWideEntry", "pinned_guard_wide_entry")),
                     (true, true) => (("SysvGuardViewEntry", "sysv_guard_view_entry"), ("PinnedGuardViewEntry", "pinned_guard_view_entry")),
                 };
-                let out = if views {
-                    let mask = prefix.results.iter().map(|&r| if r { "True" } else { "False" }).collect::<Vec<_>>().join(", ");
-                    format!("[{mask}]")
-                } else { results.to_string() };
+                let out = output(results);
                 let (guard, checks) = match budget {
                     Some(n) => (format!("{n}, "), "refl, refl, refl".into()),
                     None => (String::new(), format!("{p}_acyclic(), refl, refl, refl")),

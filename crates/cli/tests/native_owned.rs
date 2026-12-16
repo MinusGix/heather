@@ -718,6 +718,72 @@ int main(int argc, char **argv) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// Exercise both forms of the hidden destination. The sixth word in
+// guarded_array_pack is narrow and starts past a 144-byte carve.
+#[test]
+fn owned_indirect_stack_arrays_from_c() {
+    let dir = scratch("indirect-arrays");
+    let mut link = Command::new("cc");
+    for (file, name, claim, layout, room) in [
+        ("owned_pin_array_wide_tests", "private_triple", "PinnedArrayWideEntry", "[], [], 1, [Scratch(8, 1)], 3, 4096", 48),
+        ("owned_stack_tuple_tests", "scratch_window", "PinnedArrayViewEntry",
+            "[], [], 4, [Scratch(8, 1)], [False, False, False, True, False], 4096", 48),
+        ("owned_scratch_tests", "guarded_array_pack", "SysvArrayWideEntry", "[SysvNarrow(5, 1)], [2], 7, [Scratch(8, 17)], 5, 4096", 208),
+    ] {
+        let assembly = dir.join(format!("{name}.s"));
+        let file = format!("lib/_tests/lang/ownership/{file}.hthr");
+        let out = compiled_in(&file, name, &["--stack", "4096", "--asm", assembly.to_str().unwrap()]);
+        let asm = std::fs::read_to_string(&assembly).unwrap();
+        assert!(asm.contains("stack-array hidden-result System V entry bytes are certified") && asm.contains(&format!("the shim's {room} ")), "{asm}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains(&format!("{claim}<M>(")) && cert.contains(layout), "{name}");
+        if claim.starts_with("Pinned") { assert!(out.contains("source: public System V entry"), "{out}"); }
+        link.arg(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+typedef uint64_t W;
+struct triple { W a, b, c; };
+struct triple private_triple(W);
+struct part { W lo, hi, size, addr, len; };
+struct part scratch_window(const uint8_t *, W, W, W);
+struct pack { W a, b, c, d, e; };
+// Spell out the hidden pointer to check RAX and the adjacent canaries.
+struct pack *guarded_array_pack(struct pack *, W, W, W, W, W, W, W);
+int main(int argc, char **argv) {
+    (void)argv;
+    struct { W before; struct pack p; W after; } out;
+    if (argc > 1) { guarded_array_pack(&out.p,1,2,3,4,10000,6,7); return 7; }
+    W x = 0;
+    for (W i = 0; i < 4096; ++i) {
+        x = x * UINT64_C(6364136223846793005) + 1;
+        struct triple t = private_triple(x);
+        if (t.a != x || t.b != 1 || t.c != 2) return 1;
+        W n = i % 13, f = ~x, g = x >> 11;
+        out.before = x; out.after = ~x;
+        struct pack *r = guarded_array_pack(&out.p,x,2,3,i,n,f,g);
+        if (r != &out.p || out.before != x || out.after != ~x) return 2;
+        if (r->a != x+2 || r->b != 3+n || r->c != i || r->d != (uint8_t)f || r->e != (uint16_t)g) return 3;
+    }
+    const uint8_t xs[39] = {9,42,67,1};
+    for (W lo = 0; lo <= sizeof xs; ++lo) {
+        for (W hi = lo; hi <= sizeof xs; ++hi) {
+            struct part r = scratch_window(xs, sizeof xs, lo, hi);
+            if (r.lo != lo || r.hi != hi || r.size != hi-lo || r.len != hi-lo || r.addr != (uintptr_t)(xs+lo)) return 4;
+        }
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = link.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]).arg(driver).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    assert_eq!(Command::new(&binary).arg("spent").output().unwrap().status.code(), Some(139));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn owned_rejects_an_unrelated_source_precondition() {
     let dir = scratch("bad-pres");
