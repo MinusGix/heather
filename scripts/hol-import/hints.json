@@ -9,5 +9,9 @@
  },
  "fuel": {
   "Mult$**": "(9: Nat)"
+ },
+ "left_out": {
+  "x86Isa$x86_next": "a specification relation: it compares machine states that hold functions",
+  "binary_ieee$float_value": "a datatype over HOL's real numbers; the three predicates that use it are overridden"
  }
 }

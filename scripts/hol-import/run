@@ -3,7 +3,7 @@
 # Sequent's HOL4 ISA theories. See README.md here, vendor/sequent-isa/README.md
 # and issues/hol-generated-isa-models.md.
 #
-# Three tiers, by what each needs:
+# The tiers, by what each needs:
 #
 #   run dump <workdir> [x86] [arm64]    HOL4. Builds the toolchain and the
 #       theories under <workdir> (outside the repository) and writes the typed
@@ -13,6 +13,10 @@
 #       dumps into vendor/sequent-isa/*.hthr. --check writes nothing and fails
 #       if the checked-in modules are not what the dumps translate to.
 #   run check [x86] [arm64]             Heather. Kernel-checks the modules.
+#   run drift [<ref>] [x86] [arm64]     Python and git. What the dumps in the
+#       working tree changed against the ones checked in at <ref> (default
+#       HEAD): datatypes, constructors, fields and definitions, per theory.
+#       Run it after `dump` and before committing; --names lists everything.
 #   run replay <workdir>                Heather and git. Fetches x86-hol at the
 #       commit the dump names and evaluates its hardware observations on the
 #       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx;
@@ -110,6 +114,18 @@ case $tier in
       (cd "$repo" && "$HEATHER" check "$V/$(module "$t").hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
     done
     ;;
+  drift)
+    ref=HEAD names=
+    while [ $# -gt 0 ]; do
+      case $1 in x86|arm64) break;; --names) names=--names;; *) ref=$1;; esac; shift
+    done
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    for t in $(targets "$@"); do
+      git -C "$repo" show "$ref:vendor/sequent-isa/dump/$t.sexp.xz" > "$tmp/$t.sexp.xz"
+      echo "=== $t: $ref against the working tree"
+      py "$here/drift.py" "$tmp/$t.sexp.xz" "$V/dump/$t.sexp.xz" $names
+    done
+    ;;
   replay)
     W=$(workdir "$1"); shift
     rev=$(dump_source "$V/dump/x86.sexp.xz" SequentAI/x86-hol)
@@ -124,5 +140,5 @@ case $tier in
       xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$3" -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V" "${LIMITS:-dev,cpu=900}")
     py "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
     ;;
-  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

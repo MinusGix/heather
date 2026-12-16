@@ -3,7 +3,8 @@
 usage: python3 -I hol2hthr.py <dump.sexp[.xz]>[,<dump>...] <theory>[,<theory>...] <out.hthr>
            [--lib theory,...]      theories whose definitions are translated only when something needs them
            [--types-only theory,...]  theories that contribute datatypes but no definitions
-           [--hints file.json]     decreases measures, fuel counters and hand-written overrides
+           [--hints file.json]     decreases measures, fuel counters, hand-written overrides, and the
+                                   definitions and datatypes that are left out on purpose (left_out)
            [--only name,...]       translate just these definitions and what they need
            [--extern module]       definitions of the --lib theories live in that Heather module; import it
            [--stub]                emit a default-valued stub for a definition that does not translate
@@ -1104,6 +1105,16 @@ def main():
     for c, w in stubbed.items(): reasons['stub: ' + w] += 1
     for why, n in reasons.most_common(40):
         print('  %4d  %s' % (n, why))
+
+    # What is left out has to be listed (hints.json, left_out), so that an upstream bump which adds a
+    # construct the mapping lacks stops here and does not quietly write a smaller module.
+    listed = hints.get('left_out', {})
+    missing = dict(failed); missing.update(dt_failed)
+    unlisted = sorted(c for c in missing if c not in listed)
+    stale = sorted(c for c in listed if c not in missing and (c in emitted or c in closed))
+    for c in unlisted: print('left out and not listed in left_out: %s (%s)' % (c, missing[c]), file=sys.stderr)
+    for c in stale: print('listed in left_out, and it translates: %s' % c, file=sys.stderr)
+    if (unlisted or stale) and not stub and only is None: raise SystemExit(1)
 
 if __name__ == '__main__':
     main()
