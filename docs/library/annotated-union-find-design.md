@@ -413,14 +413,65 @@ emitted binary application snapshot. The translation itself is covered
 by [tests](../../lib/_tests/std/tactic/egraph_conflict_tests.hthr).
 The optional adapter keeps the tactic dependencies out of the data modules.
 
+## Milestone 7 · Competing rewrites and incremental extraction
+
+Import [`egraph_search`](../../lib/std/data/egraph_search.hthr) and call
+`g.search(eq, rules, guards, weight, root, fuel)` to compare one-step
+alternatives. Each candidate starts at `g` with the same fuel budget.
+For pattern rules, `g.search_matches` enumerates matches once and lets an
+instantiator skip a match or produce a candidate. For example, this
+compares all matches of `f(x) → x` with operator 3 representing `f`.
+
+```heather
+fn simplify(g: EGraph<Nat, Nat>, guards: List<UfEdge<Nat>>, root: Nat) → EGraph<Nat, Nat> {
+    let p = Pattern<Nat>([PVar(0), POp(3, [0])], 1, 1);
+    let test = λ (q: Nat) (op: Nat) (s: Subst) => if q.same(op) { Some(s) } else { None };
+    let result: ESearch<Nat, Nat, Nat> = g.search_matches(Nat::same, test, p,
+        λ m => m.replace_by(0, m.root), guards, λ _ => 1, root, 8);
+    result.finish()
+}
+```
+
+`result.winner()` returns the rule, its rebuilt graph and both finite
+terms. Only closed, guard-preserving improvements compete. The first
+lowest-cost offer wins. `finish()` returns the winning graph or the
+unchanged base. All decisions stay available in input order, so callers
+can use `result.trial(i)` to request a minimal conflict for a blocked
+sibling after selecting the winner. This retains the successful and
+blocked snapshots for as long as the search result is live.
+
+The [incremental extractor](../../lib/std/data/egraph_incremental_extract.hthr)
+builds the base table once per search. For each branch it reads the new
+merge-log suffix, transfers old choices to the final representatives and
+queues fresh nodes and parents of merged classes. Even when a surviving
+class keeps its cost, the other class's parents may benefit. Subsequent
+waves revisit parents only on a strict decrease or a newly available
+term. A node appears at most once per wave. If work remains at the wave
+limit, the full extractor supplies the price.
+
+In the [seven-node example](../../lib/_tests/std/data/egraph_search_tests.hthr)
+two safe rewrites reduce the root from 22 to 12 and 6 respectively. The
+first branch visits four nodes during incremental extraction. Full
+extraction visits 49. These counts exclude the shared base table, graph
+rebuilding, guard scans and queue maintenance.
+
+`search_complete` proves that every improving preview yields a winner at
+least as cheap. `search_winner` ties that winner to a submitted rule and
+the corresponding closed, safe rebuild. `winner_sound` proves that the
+committed graph and both extracted terms preserve meaning given a valid
+winning rewrite. Only the winning allocation needs a denotation.
+Incremental and full prices are compared on every live class in regression
+tests. General equality of their costs and global extraction optimality
+remain open proof obligations. Equal-cost trees may differ.
+
 ## Next milestones
 
-### 7 · Search across rewrites
+### 8 · Repeated search and learned conflicts
 
-Compare competing matches from a shared base and measure how much of
-the extraction table can be reused across branches. A later SAT client
-can push a decision level, learn a clause from a disequality conflict
-and backjump using the same evidence.
+Carry the winning price table across successive searches and prove cost
+agreement with full extraction. A later SAT client can push a decision
+level, learn a clause from a disequality conflict and backjump using the
+same evidence.
 
 ## Specialization and cost
 

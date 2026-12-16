@@ -5,6 +5,7 @@ import nat_map;
 import egraph;
 import backtrack_union_find;
 import egraph_rewrite;
+import egraph_search;
 import egraph_conflict;
 import cc_dag_sound;
 
@@ -45,3 +46,15 @@ theorem invalid_child(): encode_nodes([ENode(0, [0])], Nat::same,
 
 theorem no_core(): EGraph::try_rewrite<Nat, Nat, Nat>(base(), Nat::same, ERewrite(1, Reuse(0), 13),
     [UfEdge(2, 6, 8)], λ _ => 1, 6, 8).minimal_conflict(Nat::same) = None { refl }
+
+// A sibling's successful allocation cannot change the losing trial's
+// snapshot or its original justification indices.
+fn siblings() → ESearch<Nat, Nat, Nat> {
+    base().search(Nat::same, [ERewrite(0, Reuse(1), 42), ERewrite(6, MakeNode(9, []), 43)],
+        [UfEdge(7, 6, 99)], λ _ => 1, 6, 8)
+}
+theorem sibling_won(): siblings().winner().map(λ x => x.rule.reason) = Some(43) { refl }
+theorem losing_core(): (match siblings().trial(0) {
+    None => None,
+    Some(t) => t.minimal_conflict(Nat::same).map(λ c => c.assumptions()),
+}) = Some([UfEdge(0, 1, 42)]) { refl }
