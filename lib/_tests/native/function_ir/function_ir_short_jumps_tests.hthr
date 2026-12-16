@@ -202,9 +202,12 @@ theorem far_near_lowers(): lower_program([far()], plan_program([far()])).is_some
 theorem far_jmp_short_lowers(): lower_program([far()], Cons(Short(3), plan_program([far()]))).map(λ p => p.short_items()) = Some(1) { refl }
 theorem far_jcc_short_refused(): lower_program([far()], Cons(Short(2), plan_program([far()]))) = None { refl }
 
-// A short JCC lands only ahead: one behind is refused by the check the
-// lowering ends with, though a short JMP to the same label lands.
-fn jcc_behind() → Prog { Start.label(1).put(Block([CmpRR(Rdx, Rsi)])).put(JccShort(AE, 1)).put(Ret) }
-fn jmp_behind() → Prog { Start.label(1).put(Block([CmpRR(Rdx, Rsi)])).put(JmpShort(1)).put(Ret) }
-theorem jcc_behind_refused(): jcc_behind().jumps_land() = False { refl }
-theorem jmp_behind_lands(): jmp_behind().jumps_land() = True { refl }
+// Forty-two three-byte comparisons and a two-byte jump put the backward
+// displacement exactly at -128. One extra byte puts the target out of range.
+fn short_back(jump: Asm, padding: List<Instruction>) → Prog {
+    Start.label(1).put(Block(padding ++ List::replicate(CmpRR(Rdx, Rsi), 42))).put(jump).put(Ret)
+}
+theorem jcc_behind_lands(): short_back(JccShort(AE, 1), []).jumps_land() = True { refl }
+theorem jcc_back_too_far_refused(): short_back(JccShort(AE, 1), [Nop(Nop1)]).jumps_land() = False { refl }
+theorem jmp_behind_lands(): short_back(JmpShort(1), []).jumps_land() = True { refl }
+theorem jmp_back_too_far_refused(): short_back(JmpShort(1), [Nop(Nop1)]).jumps_land() = False { refl }
