@@ -725,9 +725,9 @@ impl Checking<'_> {
         if self.policy.review_lints
             && !self.in_generated()
             && !self.attempt.motive_redundancy_probe.get()
-            && !self.shadowed(cx, "rewrite")
             && !self.attempt.j_rewrite_checked.borrow().contains(&e.span)
             && let Some(chain) = crate::lint::peel_non_dependent_j_chain(e)
+            && crate::lint::can_suggest_rewrite(self, cx)
         {
             // Mark `e.span` so falling through to `elab_infer` will not
             // re-probe the same outer `j`.

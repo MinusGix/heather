@@ -3740,6 +3740,21 @@ impl ClassesMut<'_> {
                 d.class.span,
             );
         }
+        // Assembly reads canonical parents directly, without going through
+        // instance search. A later parent must be available both for filling
+        // inherited fields and for checking an explicit override's agreement.
+        if self.demand_with(|ctx, active, tac| {
+            let carrier = crate::names::last_segment(&head);
+            let binders: Vec<_> = d.tyvars.iter().map(|p| p.name.as_str())
+                .chain(d.valparams.iter().map(|p| p.name.as_str())).collect();
+            class.ancestors.iter().any(|a| {
+                let index = ancestor_index_at(&class, &d.class.args, &d.class.index, a);
+                let heads: Vec<_> = index.iter().map(|e| crate::demand_index::expr_head(e, &binders)).collect();
+                ctx.check_parent(active, crate::names::last_segment(&a.name), carrier, &heads, tac)
+            })
+        }) {
+            return err("internal: restarting instance for pending parent", d.class.span);
+        }
         Classes(self).check_out_coherence(d, &class, &head_key)?;
         if let Some(prev) = self.traits.generic_index_overlap(&class_key, &head_key, &index) {
             return err(

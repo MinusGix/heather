@@ -2744,10 +2744,11 @@ impl Inductives<'_> {
         let Some((name, _)) = named_head(head) else {
             return Ok(None);
         };
-        // Registry first, `shadowed` second: this guard sits on the checking
-        // path of every application that reached the constructor arms, and a
-        // miss in the name table is a hash lookup where the shadowing test is
-        // a walk of the context.
+        // A local reading rules out the type former. Even a failed global
+        // probe can demand a pending generator that depends on this record.
+        if self.shadowed_locally(cx, name) {
+            return Ok(None);
+        }
         let Some(ind) = self.lookup_inductive(name).cloned() else {
             return Ok(None);
         };

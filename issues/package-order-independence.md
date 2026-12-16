@@ -4,7 +4,7 @@ status: open
 labels: [frontend,elaboration,modules,parallelism,caching,design]
 area: language
 created: 2026-09-22
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 Make declaration order irrelevant within a package, across files as well as
@@ -84,3 +84,16 @@ name clash that prompted this without any ordering change.
   modules or items. Next: `lib/std` cyclic dogfooding (`nat` ↔ `algebra`,
   `ordered_field` ↔ `linarith for tactics`) and Stage 3 (parallel leaf theorem
   checking over `Rc<CommittedWorld>`).
+- 2026-12-16: Cold `import tactics;` blocked during [[lazy-closure-module-loading]] verification. Reproduced without a cache with `check lib/std/num/rat.hthr lib/std/tactic/solver_induct.hthr`. The speculative type-former lookup of local `den` during `record Rat` demands `generate decidable(Rat::Lt)`, which needs the unfinished record. With review lints even the check for a shadowed `rewrite` can start that cycle. Skipping the speculative lookup for locals avoids the cycle but leaves ordering failures in the evidence theorems and the `OrderedField<Rat>` instance. Separately, `solver_induct`'s later two-argument `first_of` shadows the imported generic function. Qualifying the five generic calls as `tactic::first_of<Expr>` checked in isolation. Recheck both and an actual `import tactics;` client from source when resolving demand ordering.
+- 2026-12-16: Progress — the Rat, CReal and solver_induct modules now check from
+  source. Local type-former probes and review lints no longer schedule
+  generators. Unknown generator outputs are tried on a failed attempt,
+  after known dependencies. Instance assembly requests canonical parents
+  by carrier and operation indices. When integer proofs fail, ring and
+  linarith can demand missing certificate instances. Numerator facts
+  still work after the ordered field is present. The binary first_of
+  helper is now the private Tac::or_report_both method.
+  Forward references exposed partial image tables in order.hthr. Preserve
+  slices in commit order, including opened proofs, and clear the entry
+  scope so an edit cannot reuse them by source position. Covered by
+  slice_replay, tactic_generate, order_independence and rat_tests.

@@ -46,7 +46,7 @@ thread_local! {
 /// or all of it. Stopping at `/` too ensures a hierarchical canonical module
 /// name (`"regex/dfa"`) records its leaf segment (`"dfa"`), matching
 /// `source_identifiers`.
-fn last_segment(name: &str) -> &str {
+pub(crate) fn last_segment(name: &str) -> &str {
     let bytes = name.as_bytes();
     let mut at = bytes.len();
     while at >= 1 {

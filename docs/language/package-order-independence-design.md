@@ -133,18 +133,20 @@ additional declarations are handled lazily on demand:
   owner hook** (`f::*` / `T::*`, since companions live under `f::program`,
   `f::ext`, `T::decode`, etc.). Looking up `f` or `f::…` demands expansion of
   only that prefixed item; unrelated lookups in the same file never run it.
-- **`Item::Generate` (`generate g(args);`)**: registered as a **pending
-  generator hook** on its owning file `F`. Whenever a name lookup in `F` misses
-  `F`'s static symbols (or when `F` is expanded for an unqualified import,
-  `export import F`, or a registry query that has no static hit in `F` and `F`
-  still has pending `generate` items), the demand engine runs `F`'s pending
-  `generate` items (which demand `g` and `args` through the normal demand
-  stack), splices their emitted `Item`s into `F`'s symbol and registry-head
-  tables, and retries the lookup.
+- **`Item::Generate` (`generate g(args);`)**. A generator can produce names
+  the parser cannot predict. On a name miss, the demand engine remembers
+  visible generators for the current attempt. A known dependency takes
+  priority. If the attempt fails with no known dependency, the driver runs
+  the pending generators and retries. A successful attempt discards those
+  guesses. This lets a theorem use a generated lemma declared later while
+  keeping optional name probes from running the generator during its own
+  definition.
 
-Files without `generate` items (over 95% of `lib/`) pay zero generator
-overhead. A generator whose execution demands a name that only that same
-generator produces is caught as a cycle on the demand stack.
+A local or `let` binding rules out a global type former before the global
+lookup runs. Review-only proof alternatives and their builtin shadowing
+checks inspect committed declarations without scheduling dependencies.
+Ordinary references to known declarations still use the demand stack and
+retain cycle diagnostics.
 
 ---
 
@@ -221,6 +223,18 @@ file:
    and `sig(Nat::add)` on the same demand stack.
 3. No cycle occurs, no unrelated instances are elaborated, and any genuine
    instance-head cycle is caught directly on the demand stack.
+
+**Canonical parents and arithmetic certificates.** Instance assembly
+looks up parents before filling inherited fields or checking overrides.
+It filters the class and carrier candidates by the heads of the parent's
+instantiated operation indices. A parent for multiplication can depend on
+an additive child without being required to construct it.
+
+`ring` and `linarith` can prove a goal directly by unfolding it to integer
+arithmetic. When that fails, the checker can request a later
+`CommRingOfInt` or `OrderedField` instance for the goal's carrier and retry.
+A rational inequality proved with explicit facts about the numerators can
+still use the integer proof after the field instance becomes available.
 
 **Transitivity policy:** Initially, ambient registries keep today's scope rule
 (ordinary `import` exposes registries transitively across the import closure;

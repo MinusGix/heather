@@ -1938,9 +1938,9 @@ impl Inference<'_> {
                 if self.policy.review_lints
                     && !self.in_generated()
                     && !self.attempt.motive_redundancy_probe.get()
-                    && !self.shadowed(cx, "rewrite")
                     && !self.attempt.j_rewrite_checked.borrow().contains(&e.span)
                     && let Some(chain) = crate::lint::peel_non_dependent_j_chain(e)
+                    && crate::lint::can_suggest_rewrite(self, cx)
                 {
                     self.attempt.j_rewrite_checked.borrow_mut().push(e.span);
                     for depth in (1..=chain.len()).rev() {

@@ -13,7 +13,8 @@
 //! a speculative probe can never silently fall back over an unelaborated
 //! forward declaration or registry entry: if `pending` is set when an item
 //! returns (even on `Ok`), the driver rolls back, fulfills the demand, and
-//! retries. On already-ordered files, no `DemandNeed` ever fires (0 restarts).
+//! retries. A file-wide generator fallback is weaker: it has no known
+//! output name, so only a failed attempt needs to expand it and retry.
 
 use std::cell::{Cell, RefCell};
 
@@ -52,6 +53,9 @@ pub(crate) struct DemandContext {
     /// Active demand frames: `(member_items, display_label, span)`.
     stack: RefCell<Vec<(Vec<ItemId>, String, Span)>>,
     pending: RefCell<Option<DemandNeed>>,
+    // A miss can be a probe for a builtin or another optional reading.
+    // Keep speculative generator fallbacks separate from known dependencies.
+    generators: RefCell<Vec<ItemId>>,
     /// Non-zero while speculative non-mandatory lookups (e.g. receiver
     /// class-dispatch ambiguity checks when a direct member reading already
     /// exists) should read only already-committed items without triggering
@@ -89,6 +93,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            generators: RefCell::new(Vec::new()),
             paused: Cell::new(0),
         })
     }
@@ -104,6 +109,7 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            generators: RefCell::new(Vec::new()),
             paused: Cell::new(0),
         })
     }
@@ -116,8 +122,14 @@ impl DemandContext {
         self.pending.borrow().is_some()
     }
 
-    pub(crate) fn take_pending(&self) -> Option<DemandNeed> {
-        self.pending.borrow_mut().take()
+    pub(crate) fn take_pending(&self, failed: bool) -> Option<DemandNeed> {
+        let mut generators = self.generators.borrow_mut();
+        let need = self.pending.borrow_mut().take();
+        if failed && need.is_none() && !generators.is_empty() {
+            return Some(DemandNeed::Items(std::mem::take(&mut *generators)));
+        }
+        generators.clear();
+        need
     }
 
     /// Push a demand frame covering `items` (a singleton or mutual group).
@@ -286,11 +298,15 @@ impl DemandContext {
         match self.lookup_in_index(in_mod, name, include_tactics) {
             LookupOutcome::NeedsPrefixed(ids) => self.require_unvisited(ids),
             LookupOutcome::NeedsGenerators(mods) => {
-                let mut gens = Vec::new();
+                let mut gens = self.generators.borrow_mut();
                 for m in mods {
-                    gens.extend(self.index.modules[m].generators.iter().copied());
+                    for &id in &self.index.modules[m].generators {
+                        if self.status(id) == ItemStatus::Unvisited && !gens.contains(&id) {
+                            gens.push(id);
+                        }
+                    }
                 }
-                self.require_unvisited(gens)
+                false
             }
             LookupOutcome::Found(_) | LookupOutcome::Ambiguous(_) | LookupOutcome::NotFound => false,
         }
@@ -423,6 +439,26 @@ impl DemandContext {
         let ids = self
             .index
             .instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics);
+        self.require_unvisited(ids)
+    }
+
+    /// Parent assembly needs a particular operation index. A different
+    /// instance of the same class on the same type may depend on this child.
+    pub(crate) fn check_parent(
+        &self, active_module: &str, class: &str, carrier: &str,
+        indices: &[crate::demand_index::HeadKey], include_tactics: bool,
+    ) -> bool {
+        use crate::demand_index::HeadKey;
+        let Some(&m) = self.index.by_name.get(active_module) else { return false };
+        let mut ids = self.index.instance_candidates_in_mode(m, class, Some(carrier), include_tactics);
+        ids.retain(|id| {
+            let Some(candidate) = self.index.registries.instance_indices.get(id) else {
+                return indices.is_empty();
+            };
+            candidate.len() == indices.len() && candidate.iter().zip(indices).all(|(a, b)| {
+                a == b || matches!(a, HeadKey::Wildcard) || matches!(b, HeadKey::Wildcard)
+            })
+        });
         self.require_unvisited(ids)
     }
 

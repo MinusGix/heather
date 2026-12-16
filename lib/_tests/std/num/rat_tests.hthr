@@ -3,7 +3,7 @@
 // nothing outside lib/_tests imports this module (docs/test-value-audit.md
 // §4.5). Moved from crates/elab/tests/lib_std_rat.rs; the refusals that need
 // the checker stay there.
-import logic; import bool; import nat; import list; import int; import algebra; import omega; import ring;
+import logic; import bool; import nat; import list; import int; import algebra; import omega; import ring; import linarith;
 import rat; import order; import relation; import relation_props; import algebra_rel; import semiring; import ordered_field;
 
 // Instance resolution finds the registered dictionaries at `Rat`: the
@@ -11,6 +11,12 @@ import rat; import order; import relation; import relation_props; import algebra
 theorem resolved(x, y, z: Rat, a: x ≈ y, b: y ≈ z): x ≈ z { relation_step(Rat::Same, x, y, z, a, b) }
 theorem resolved_lt(x, y, z: Rat, a: x < y, b: y < z): x < z { relation_step(Rat::Lt, x, y, z, a, b) }
 fn larger(x, y: Rat) → Rat { if x <= y { y } else { x } }
+
+// The ordered-field instance is already available here. Explicit
+// numerator facts still justify the integer reading used by Rat::mul_nonneg.
+theorem product_from_numerators(x, y: Rat, hx: 0 <= x.num, hy: 0 <= y.num): 0 <= x * y {
+    nlinarith(hx, hy)
+}
 
 // `≈` is not identity: 1/2 and 2/4 are the same number, and different pairs.
 theorem half_same(): Rat(OfNat(1), 2) ≈ Rat(OfNat(2), 4) { refl }

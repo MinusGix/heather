@@ -3449,7 +3449,9 @@ impl Elaborator {
         let Some(d) = &self.pass.demand else {
             return false;
         };
-        if d.is_paused() {
+        // Review-only alternatives may inspect the committed world, but a
+        // proposed rewrite must never schedule work for the original term.
+        if d.is_paused() || self.attempt.motive_redundancy_probe.get() {
             return false;
         }
         let scopes = self.scope.resolution_scopes.borrow();

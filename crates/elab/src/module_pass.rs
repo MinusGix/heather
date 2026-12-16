@@ -374,7 +374,7 @@ impl ModulePassMut<'_> {
 
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
-            demand_ctx.take_pending();
+            demand_ctx.take_pending(false);
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -394,7 +394,7 @@ impl ModulePassMut<'_> {
             if let Some(metrics) = &self.policy.value_metrics {
                 metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
             }
-            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            let slice_mark = Deltas(self).slice_begin();
             // Every sealed proof the item opens, here or in its kernel
             // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
             let unsealing = heather_kernel::unseal::Recording::start();
@@ -412,7 +412,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending(r.is_err()) {
                 // Drain any in-flight deferred kernel proofs before rolling
                 // back the suspended attempt.
                 if !self.pass.kernel_pool.is_inline()
@@ -436,6 +436,7 @@ impl ModulePassMut<'_> {
                 match need {
                     DemandNeed::Items(targets) => {
                         *out_of_order = true;
+                        DeltasMut(self).slices_out_of_order();
                         for target in targets {
                             if let Err(e) = self.elab_item_demand(
                                 module,
@@ -1427,7 +1428,7 @@ impl ModulePassMut<'_> {
                 }
             }
 
-            demand_ctx.take_pending();
+            demand_ctx.take_pending(false);
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -1463,7 +1464,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2119,7 +2120,7 @@ impl ModulePassMut<'_> {
 
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
-            demand_ctx.take_pending();
+            demand_ctx.take_pending(false);
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
@@ -2136,7 +2137,7 @@ impl ModulePassMut<'_> {
             if let Some(metrics) = &self.policy.value_metrics {
                 metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
             }
-            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
             let r = self.elab_item_at(file, rep, item, plan);
             #[cfg(feature = "value-metrics")]
@@ -2145,7 +2146,7 @@ impl ModulePassMut<'_> {
             }
             drop(item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2168,6 +2169,7 @@ impl ModulePassMut<'_> {
                 match need {
                     DemandNeed::Items(targets) => {
                         *out_of_order = true;
+                        DeltasMut(self).slices_out_of_order();
                         for target in targets {
                             self.check_item_demand(
                                 module,

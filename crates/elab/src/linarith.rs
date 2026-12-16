@@ -1647,8 +1647,15 @@ impl Linarith<'_> {
             }
             facts.into_iter().find_map(|ty| if at_field(ty) { Some(false) } else { integral(ty).then_some(true) }).unwrap_or(false)
         };
+        // A comparison may unfold to an integer comparison before its field
+        // instances are available. Only demand the dictionaries if that
+        // direct proof fails: they may themselves depend on integral proofs.
         if route {
-            return self.linarith_integral(cx, &written_parts, &context, goal, lvl, span, nonlinear);
+            let proof = self.linarith_integral(cx, &written_parts, &context, goal, lvl, span, nonlinear);
+            if proof.is_err() && let Some(r) = &goal_reading {
+                Ring(self).demand_dictionaries(cx, &r.stated().carrier, &classes, span);
+            }
+            return proof;
         }
         let carrier = goal_reading
             .as_ref()
@@ -1670,6 +1677,7 @@ impl Linarith<'_> {
         };
         let carrier_shown = spell(&carrier_ty);
         if !supported(&carrier_ty) {
+            Ring(self).demand_dictionaries(cx, &carrier_ty, &classes, span);
             return Err(err(format!(
                 "`linarith` needs `OrderedField` and `CommRingOfInt` instances at `{carrier_shown}` (the order laws its \
                  certificate is checked against, and the carrier's numerals as coefficients)"
@@ -1731,6 +1739,13 @@ impl Linarith<'_> {
             read_any[i] |= problem.add_fact(self, cx, fact, span);
         }
         if let Some(i) = read_any.iter().position(|read| !read) {
+            // A proof about a field can explicitly cite facts about the
+            // underlying integers (e.g. signs of rational numerators).
+            if integral(goal)
+                && let Ok(proof) = self.linarith_integral(cx, &written_parts, &context, goal, lvl, span, nonlinear)
+            {
+                return Ok(proof);
+            }
             return Err(err(format!(
                 "`linarith` combines `<`, `<=`, `≈` and `¬(x < y)` facts at `{carrier_shown}`, and conjunctions of them; `{}` is `{}`",
                 written_name(i),

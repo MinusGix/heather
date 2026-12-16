@@ -162,6 +162,13 @@ pub(crate) struct JRewritePlan {
     pub use_in: bool,
 }
 
+/// Only inspect existing bindings. Looking for a possible shadow of a
+/// suggested builtin must not run a generator.
+pub(crate) fn can_suggest_rewrite(elab: &crate::Elaborator, cx: &crate::Cx) -> bool {
+    let _pause = elab.pause_demand();
+    !elab.shadowed(cx, "rewrite")
+}
+
 fn is_non_dependent_j_motive(motive: &Expr) -> bool {
     match &motive.kind {
         ExprKind::Lam { binders, body } if binders.len() == 2 => {

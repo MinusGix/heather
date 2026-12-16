@@ -165,6 +165,9 @@ pub struct RegistryHeadIndex {
     pub classes: BTreeMap<String, Vec<ItemId>>,
     /// `instance C<T, …>` by `(class_leaf, arg0_head_or_wildcard)`.
     pub instances: BTreeMap<(String, HeadKey), Vec<ItemId>>,
+    /// Operation heads distinguish e.g. the additive and multiplicative
+    /// parents of a ring. Unknown heads still match conservatively.
+    pub(crate) instance_indices: BTreeMap<ItemId, Vec<HeadKey>>,
     /// `designation [fixity] op at T := f` by `(fixity_key, symbol, carrier_head)`.
     pub designations: BTreeMap<(u8, String, HeadKey), Vec<ItemId>>,
     /// `evidence theorem` by conclusion predicate head.
@@ -1403,6 +1406,12 @@ fn index_item(
                 .first()
                 .map(|arg| ty_head(arg, &bound))
                 .unwrap_or(HeadKey::Wildcard);
+            if !inst.class.index.is_empty() {
+                let binders: Vec<_> = bound.into_iter()
+                    .chain(inst.valparams.iter().map(|p| p.name.as_str())).collect();
+                registries.instance_indices.insert(id,
+                    inst.class.index.iter().map(|e| expr_head(e, &binders)).collect());
+            }
             registries
                 .instances
                 .entry((class_leaf, carrier_head))

@@ -2947,6 +2947,21 @@ impl Drop for Depth<'_> {
 }
 
 impl Ring<'_> {
+    /// The arithmetic readers inspect the instance table directly. If the
+    /// proof fails, give missing local certificate dictionaries a chance to
+    /// load. Doing this on every probe would also demand them while proving
+    /// their own laws by unfolding to integer arithmetic.
+    pub(crate) fn demand_dictionaries(&self, cx: &Cx, ty: &Type, classes: &[Option<String>], span: Span) {
+        let Some(key) = Carriers(self).carrier_of_ty(cx, ty, span) else { return };
+        self.demand_with(|d, active, tac| {
+            let carrier = crate::names::last_segment(&key.key);
+            classes.iter().flatten().any(|class| {
+                self.traits.instances_answering(class, Some(&key.key)).is_empty()
+                    && d.check_instances(active, crate::names::last_segment(class), Some(carrier), tac)
+            })
+        });
+    }
+
     /// `ring` and `ring(h₁, …, hₖ)` in checking position.
     pub(crate) fn elab_ring(&self, cx: &Cx, hyps: &[Expr], goal: &Type, lvl: &Level, span: Span) -> R<Term> {
         let err = |msg: String| ElabError::Elab { msg, span };
@@ -2976,7 +2991,17 @@ impl Ring<'_> {
                 (shown, ty.clone())
             })
             .collect();
-        let cert = reconstruct(self, cx, goal, &named, span).map_err(err)?;
+        let cert = reconstruct(self, cx, goal, &named, span).map_err(|msg| {
+            if self.pass.demand.is_some() {
+                let class = self.key_of("semiring::CommRingOfInt");
+                if let Type::Id { ty, .. } = goal {
+                    self.demand_dictionaries(cx, ty, &[class], span);
+                } else if let Some(rel) = Relation::of_type(self, cx, goal, span) {
+                    self.demand_dictionaries(cx, &rel.carrier, &[class], span);
+                }
+            }
+            err(msg)
+        })?;
         self.scope.ring_depth.set(self.scope.ring_depth.get() + 1);
         let _depth = Depth(&self.scope.ring_depth);
         let (list_ty, parsed) = parse_atom_list(&cert.atoms, &cert.carrier)

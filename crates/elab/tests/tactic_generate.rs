@@ -55,6 +55,30 @@ fn generated_declarations_cross_modules() {
     e.elab_source(client).unwrap_or_else(|err| panic!("{}", err.render(client)));
 }
 
+#[test]
+fn local_and_lint_probes_do_not_demand_a_generator_that_uses_the_record() {
+    let src = format!("{PRELUDE}
+        record Fraction {{ num: Nat, den: Pos<Nat> }}
+        fn Fraction::Lt(x, y: Fraction) → Type {{ x.num < y.num }}
+        generate decidable(Fraction::Lt);
+        fn smaller(x, y: Fraction) → Fraction {{ if Fraction::Lt(x, y) {{ x }} else {{ y }} }}");
+    for review in [false, true] {
+        let mut e = elaborator();
+        e.set_review_lints(review);
+        e.elab_module_source("fractions", &src)
+            .unwrap_or_else(|err| panic!("review={review}: {}", err.render(&src)));
+    }
+}
+
+#[test]
+fn a_required_generated_name_still_triggers_forward_expansion() {
+    let src = format!("{PRELUDE}
+        inductive Tm {{ Var(n: Nat) }}
+        theorem same(n: Nat): Tm::Var(n) = Tm::Var(n) {{ Tm::cong_Var(refl) }}
+        generate congruences(Tm);");
+    elaborator().elab_module_source("terms", &src).unwrap_or_else(|err| panic!("{}", err.render(&src)));
+}
+
 /// A generator runs at the module's empty context; a section's or an
 /// `assuming` block's head would be a context it has no way to see, so the
 /// parser refuses both rather than run it outside them.

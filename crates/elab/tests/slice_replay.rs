@@ -166,6 +166,32 @@ fn an_opened_sealed_proof_edit_re_elaborates_its_openers() {
     same_as_fresh(&previous, &edited, SliceReport { replayed: 4, elaborated: 2, forced: 0 }, "opened sealed proof");
 }
 
+#[test]
+fn forward_demand_preserves_the_image_partition_and_late_proof_opens() {
+    let with_dep = |wit: &str| {
+        let mut e = elaborator(1);
+        e.check_module_delta("d", &module(&[ADD, WIT_REC, wit]), ModuleDependencyIdentity::default()).unwrap();
+        e
+    };
+    let src = "import d;
+        fn before() -> Nat { 1 }
+        fn middle() -> Nat { after() }
+        fn after() -> Nat { 3 }
+        theorem wit_two(): wit().n = 2 { refl }";
+    let deps = ModuleDependencyIdentity::default();
+    let mut e = with_dep(WIT_A);
+    let prefix = e.psi().clone();
+    let delta = e.check_module_delta("c", src, deps.clone()).unwrap();
+    let decoded = ModuleDelta::from_image_bytes(&delta.to_image_bytes(), prefix, Default::default())
+        .unwrap().with_warnings(delta.warnings().to_vec()).unwrap();
+    assert_eq!(decoded.opened_dependency_indices().count(), 1);
+    assert!(matches!(with_dep(WIT_B).replay_module_delta(&decoded, &deps),
+        Err(heather_elab::ModuleReplayError::OpenedProofChanged)));
+    let edited = src.replace("after() -> Nat { 3 }", "after() -> Nat { 4 }");
+    let (_, report) = with_dep(WIT_A).check_module_delta_from("c", &edited, deps, &decoded).unwrap();
+    assert_eq!(report.replayed, 0, "commit order is not a source index");
+}
+
 /// A module that opened a dependency's sealed proof is not replayed whole
 /// over a dependency whose proof changed under the same statement: the
 /// interface is the same, the computation is not. Over the same proof it is.
