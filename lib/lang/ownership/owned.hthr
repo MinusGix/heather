@@ -6905,8 +6905,9 @@ fn REnv::holder(self e: REnv, i: Nat) → Var {
 //   stack arrays' parameters (`hidden`, owned_stack.hthr), written in place;
 // - `RLoop(multi)`: a lifted loop's state (`f#State(v̄)`, or the one local),
 //   answered as its words (results) and then its buffers (written back).
-// - `RTuple(plan)`: a return tuple (`→ (lo: …, hi: …, f: &{…} …)`), each
-//   component a result, a window's length before it.
+// - `RTuple(plan, hidden)`: a return tuple (`→ (lo: …, hi: …, f: &{…} …)`), each
+//   component a result, a window's length before it, then the same hidden
+//   stack array write-backs as for a scalar return.
 // - `RFold(exits, multi, nc, ns)`: a `for` step's answer over a list (§5.2):
 //   the next state (or, with `exits`, `ForStep::Next`/`Break` of one), which
 //   goes round with the index one on, or answers as `RLoop`'s state does.
@@ -7027,7 +7028,7 @@ inductive RetConv {
     RLoop(multi: Bool, ret: Option<RetSpec>, svars: List<Var>, splain: List<Bool>),
     RFold(exits: Bool, multi: Bool, nc: Nat, ns: Nat, ret: Option<RetSpec>, svars: List<Var>, splain: List<Bool>),
     // A return tuple's components, as `TuplePlan` lays them out.
-    RTuple(plan: TuplePlan),
+    RTuple(plan: TuplePlan, hidden: List<Nat>),
 }
 
 // A `for` or returning `while` step's leaf: `Next(state)`, `Break(state)`, or `Return(ret)`.
@@ -7390,11 +7391,11 @@ fn reflect_comps(go: REnv → Handle → Tac<ReflectedVal>, name: String, e: REn
     }
 }
 
-fn reflect_tuple_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, plan: TuplePlan, h: Handle) → Tac<ReflectedBody> {
+fn reflect_tuple_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, plan: TuplePlan, hidden: List<Nat>, h: Handle) → Tac<ReflectedBody> {
     let hs <- ctor_fields(h);
     let tr <- reflect_comps(go, plan.who, e, plan.comps, hs, hs, Nil, Nil);
     let nl = tr.env.locs.len();
-    pure(ReflectedBody(tr.env.close(Ret(tr.outs.map(λ a => a.var(nl)))), tr.env.callees, tr.env.tbl, Nil, Nil, Nil, Nil))
+    pure(ReflectedBody(tr.env.close(Ret(tr.outs.map(λ a => a.var(nl)) ++ hidden.map(λ i => tr.env.holder(i)))), tr.env.callees, tr.env.tbl, Nil, Nil, Nil, Nil))
 }
 
 fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetConv, h: Handle) → Tac<ReflectedBody> {
@@ -7420,7 +7421,7 @@ fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetCon
                 },
             }
         },
-        RTuple(plan) => reflect_tuple_leaf(go, e, plan, h),
+        RTuple(plan, hidden) => reflect_tuple_leaf(go, e, plan, hidden, h),
         RLoop(multi, oret, svars, splain) => match oret {
             None => {
                 let vals <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(h), False => pure([h]) };
@@ -13364,6 +13365,41 @@ fn renumber_self(idx: Nat, b: Body) → Body {
     b.renumber(λ g => match g { Zero => idx, Succ(_) => g })
 }
 
+// Scratch is private to one external entry. Each array is a final
+// ByWrite parameter and is returned after all public results.
+fn entry_stack(name: String, ot: OpenedTarget, reprs: Reprs, tbl: List<TypeEntry>) → Tac<StackPeel> {
+    let sp <- peel_stack(64, reprs, tbl, ot.body, Nil);
+    match sp.arrays {
+        Nil => pure(sp),
+        Cons(_, _) => match ot.ih {
+            None => pure(sp),
+            Some(_) => fail("`owned fn " ++ name ++ "` refused: a recursive function holds no stack arrays (`List::on_stack`): each activation would need its own", []),
+        },
+    }
+}
+
+fn StackPeel::params(self sp: StackPeel) → List<body::Param> { sp.arrays.map(λ a => body::Param(a.shape, ByWrite)) }
+fn StackPeel::hidden(self sp: StackPeel, np: Nat) → List<Nat> { nat_range(sp.arrays.len()).map(λ k => np + k) }
+fn StackPeel::args(self sp: StackPeel, ofn: OpenedFn) → List<BLocal> {
+    ofn.args ++ sp.arrays.map(λ a => BLocal(Some(a.id), a.shape))
+}
+
+// View notation numbers earlier components directly after the public
+// parameters. The reflected signature inserts the arrays before those
+// components. Keep the root public and shift only result references.
+fn tuple_origins(rs: List<Result>, np, arrays: Nat) → List<Result> {
+    match arrays {
+        Zero => rs,
+        Succ(_) => {
+            let args = nat_range(np).map(λ i => Arg(i));
+            rs.map(λ r => match r.origin {
+                OView(i, steps) => Result(r.code, OView(i, steps.map(λ st => inline_step(np + arrays, np, args, 0, st)))),
+                _ => r,
+            })
+        },
+    }
+}
+
 // A function returning a tuple: its components its results
 // (`TuplePlan`), the components' codes the generated record's fields'.
 fn reflect_tuple_decl(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), reprs: Reprs, cache: OwnedCache, name: String, ot: OpenedTarget, rec_ty: Handle, cs: List<TupleComponent>, outer: List<Unit>, reserve: Bool) → Tac<Reflected> {
@@ -13382,15 +13418,18 @@ fn reflect_tuple_decl(go: REnv → Handle → Tac<ReflectedVal>, sub: Sub(), rep
                     Some(cn) => fail("`owned fn " ++ name ++ "` refused: its component `" ++ cn ++
                         "` is a view of a parameter not lent to read (a returned view names a parameter lent to read, which the caller still holds; a `move` or `&mut` one it does not)", []),
                     None => {
-                        let plan = TuplePlan(plan0.comps, plan0.results, name);
+                        let sp <- entry_stack(name, ot, reprs, it.tbl);
+                        let np = ofn.params.len();
+                        let plan = TuplePlan(plan0.comps, tuple_origins(plan0.results, np, sp.arrays.len()), name);
                         let idx = match reserve { True => 1 + outer.len(), False => 0 };
                         let cs0 = match reserve { True => outer ++ [placeholder_unit()], False => Nil };
-                        let env = REnv::start(ofn.args, cs0, it.tbl, ot.ih, Some(it.shape), plan.results.len(), sub, reprs, cache).opened(ofn);
-                        let rb <- reflect_body_with(go, 128, env, RTuple(plan), ot.body);
-                        let sig = Sig(ofn.params, plan.results);
+                        let env0 = REnv::start(sp.args(ofn), cs0, sp.tbl, ot.ih, Some(it.shape), plan.results.len() + sp.arrays.len(), sub, reprs, cache).opened(ofn);
+                        let env <- emit_stack_fills(go, env0, sp.arrays, np);
+                        let rb <- reflect_body_with(go, 128, env, RTuple(plan, sp.hidden(np)), sp.body);
+                        let sig = Sig(ofn.params ++ sp.params(), plan.results);
                         let body = match reserve { True => renumber_self(idx, rb.body), False => rb.body };
                         let cs1 = match reserve { True => rb.callees.update(idx - 1, λ _ => Unit(sig, Some(body), name, plan.parts(), True, UOwn)), False => rb.callees };
-                        pure(Reflected(Func(sig, body), cs1, rb.tbl, plan.parts(), Nil, ofn.keep, ofn.pnames, ofn.has_flat))
+                        pure(Reflected(Func(sig, body), cs1, rb.tbl, plan.parts(), sp.arrays.map(λ a => a.count), ofn.keep, ofn.pnames, ofn.has_flat))
                     },
                     },
                 }
@@ -13445,9 +13484,7 @@ fn reflect_decl_with_flat(sub: Sub(), reprs: Reprs, cache: OwnedCache, name: Str
                                             }
                                         },
                                     };
-                                    let sp <- peel_stack(64, reprs, ores.tbl, ot.body, Nil);
-                                    let _ns <- match sp.arrays { Nil => pure(trivial), Cons(_, _) => match ot.ih { None => pure(trivial),
-                                        Some(_) => fail("`owned fn " ++ name ++ "` refused: a recursive function holds no stack arrays (`List::on_stack`): each activation would need its own", []) } };
+                                    let sp <- entry_stack(name, ot, reprs, ores.tbl);
                                     let res_parts: List<Shape> = match rv {
                                         RVNone => match ores.shape {
                                             Some(rsh) => match word_rec_of(sp.tbl, rsh) { Some(wr) => wr.fields, None => Nil },
@@ -13460,12 +13497,12 @@ fn reflect_decl_with_flat(sub: Sub(), reprs: Reprs, cache: OwnedCache, name: Str
                                         Nil => match ores.shape { Some(_) => 1, None => 0 },
                                     };
                                     let np = ofn.params.len();
-                                    let hidden = nat_range(sp.arrays.len()).map(λ k => np + k);
-                                    let hps = sp.arrays.map(λ (a: StackArr) => body::Param(a.shape, ByWrite));
+                                    let hidden = sp.hidden(np);
+                                    let hps = sp.params();
                                     let me_nret = nres_ir + ir_nw + sp.arrays.len();
                                     let idx = match reserve { True => 1 + outer.len(), False => 0 };
                                     let cs0 = match reserve { True => outer ++ [placeholder_unit()], False => Nil };
-                                    let env0 = REnv::start(ofn.args ++ sp.arrays.map(λ (a: StackArr) => BLocal(Some(a.id), a.shape)), cs0, sp.tbl, ot.ih, ores.shape, me_nret, sub, reprs, cache).opened(ofn);
+                                    let env0 = REnv::start(sp.args(ofn), cs0, sp.tbl, ot.ih, ores.shape, me_nret, sub, reprs, cache).opened(ofn);
                                     let env <- emit_stack_fills(go, env0, sp.arrays, np);
                                     let rb <- reflect_body_with(go, 128, env, RSurface(src_nw, ores.shape.is_some(), res_parts, ofn.wgroups, hidden), sp.body);
                                     let ofunc: Option<Func> = match res_parts {

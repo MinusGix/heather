@@ -112,3 +112,10 @@ owned fn bad_rec(n: u64) → u64 decreases n.toNat() {
     let mut t = List::on_stack(0u64, 4);
     if 0 < n { bad_rec(n - 1) } else { t.nth(0).unwrap_or(0) }
 }
+
+// A private array cannot escape as a view of a caller-owned parameter.
+// expect-error: `owned fn scratch_escape` refused: its component `part` is declared a view of a window of a parameter between the bounds it names, and its value is not that window
+owned fn scratch_escape(xs: List<u8>, lo, hi: u64) → (a: u64, b: u64, part: &{xs[a..b]} List<u8>) {
+    let mut t = List::on_stack(0u8, 4);
+    (lo, hi, t[lo.toNat()..hi.toNat()])
+}

@@ -1,0 +1,89 @@
+// A window whose lower bound is read from an initialized stack array.
+// The scratch sequence belongs to the private signature and write-backs.
+// The origin of the returned view must remain the caller's input.
+import bitvec;
+import list;
+import option;
+import shape;
+import body;
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_routines;
+import bytes_memory;
+import function_ir_lower::{Place};
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import atom;
+import steps;
+import nat;
+import spec_world;
+import owned;
+import owned_spec;
+import owned_pin;
+import owned_pin_entry;
+import owned_pin_words;
+import bytes_level_sysv_array_frame;
+import bytes_level_sysv_array_wide_frame;
+import owned_pin_array_wide;
+import owned_stack;
+
+owned fn scratch_window(xs: List<u8>, lo, hi: u64) → (a: u64, b: u64, part: &{xs[a..b]} List<u8>) {
+    let mut t = List::on_stack(lo, 1);
+    let start = t.nth(0).unwrap_or(0);
+    (start, hi, xs[start.toNat()..hi.toNat()])
+}
+
+owned fn scratch_tuple(x: u64) → (a: u64, b: u64, c: u64) {
+    let mut t = List::on_stack(x, 1);
+    (t.nth(0).unwrap_or(0), 1, 2)
+}
+
+// The result origin uses frame indices after the four parameters.
+// The public lower bound is the first result and the implicit length
+// is the third, so both coordinates must skip the hidden scratch slot.
+theorem window_signature(): scratch_window::ir.sig.results.nth(3) =
+    Some(Result(SNamed(0), OView(0, [SWindow(Atom::Var(4), Atom::Var(6))]))) { refl }
+theorem hidden_param(): scratch_tuple::ir.sig.params.nth(1) = Some(body::Param(SNamed(1), ByWrite)) { refl }
+theorem window_stack(): scratch_window::stack = [1] { refl }
+
+fn window_fs() → List<Func> { program_fns(scratch_window::program) }
+fn window_q() → Program { place_program(scratch_window::schema, scratch_window::program).unwrap_or(Program([])) }
+fn window_plan_public() → List<Place> { window_q().plan().unwrap_or([]) }
+fn window_code() → Prog { window_q().lower(window_plan_public()).unwrap_or(Start) }
+fn window_refs() → List<Bool> { [False, False, False, True, False] }
+fn input() → List<u8> { [9, 42, 67, 1] }
+
+def scratch_window::PinInput: Type = u64;
+fn scratch_window::pin_args(old: scratch_window::PinInput) → PinData(scratch_window::schema) {
+    let tys = spec_tys(scratch_window::schema);
+    [Dyn(SNamed(0), input()), pin_word(tys, 1), pin_word(tys, 3), Dyn(SNamed(2), [old])]
+}
+fn scratch_window::pin_result(_old: scratch_window::PinInput) → PinData(scratch_window::schema) {
+    let tys = spec_tys(scratch_window::schema);
+    let r = scratch_window(input(), 1, 3);
+    [pin_word(tys, r.a), pin_word(tys, r.b), pin_word(tys, BitVec::ofNat(r.part.len())), Dyn(SNamed(0), r.part), Dyn(SNamed(2), [1])]
+}
+theorem scratch_window::pin(old: scratch_window::PinInput):
+    leaf_world(scratch_window::schema, window_fs(), 0, scratch_window::pin_args(old)) = scratch_window::pin_result(old) { refl }
+
+fn window_prefix() → List<u8> { sysv_array_wide([], [], 4, [Scratch(8, 1)], 5, 4096) }
+
+theorem window_public<M>(old: u64, fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedArrayViewEntry<M>(spec_tys(scratch_window::schema), spec_prog(spec_tys(scratch_window::schema), spec_strs(scratch_window::schema),
+        window_fs(), spec_dflt(scratch_window::schema), True), window_q(), Site<M>(fetch, data, window_code(), last, origin), stack, top, spans, blocks,
+        scratch_window::pin_args(old), scratch_window::pin_result(old), [], [], 4, [Scratch(8, 1)], window_refs(), 4096, window_prefix())
+{
+    let ds = scratch_window::schema;
+    let p = spec_prog(spec_tys(ds), spec_strs(ds), window_fs(), spec_dflt(ds), True);
+    let site = Site<M>(fetch, data, window_code(), last, origin);
+    let end = owned_end_to_end<M>(ds, window_fs(), refl, window_q(), refl, window_plan_public(), window_code(), refl, fetch, data, last, origin, stack, top, spans, blocks);
+    let pin = pinned_entry<M>(spec_tys(ds), p, window_q(), site, stack, top, spans, blocks, scratch_window::pin_args(old),
+        scratch_window::pin_result(old), end, scratch_window::pin(old));
+    pinned_array_view_entry<M>(spec_tys(ds), p, window_q(), site, stack, top, spans, blocks, scratch_window::pin_args(old),
+        scratch_window::pin_result(old), [], [], 4, [Scratch(8, 1)], window_refs(), 4096, window_prefix(), pin, refl, refl, refl, refl)
+}
