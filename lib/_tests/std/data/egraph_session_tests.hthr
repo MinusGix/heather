@@ -1,0 +1,63 @@
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import egraph;
+import egraph_extract;
+import backtrack_union_find;
+import egraph_rewrite;
+import egraph_search;
+import egraph_session;
+
+// a, b, f(a), f(b), c, d. Start with f(a) = c. When b absorbs a,
+// congruence also merges f(a) into f(b). Both c and f(b) now cost 2.
+fn base() → EGraph<Nat, Nat> {
+    let a = EGraph::empty<Nat, Nat>().fresh(0, []);
+    let b = a.g.fresh(1, []);
+    let fa = b.g.fresh(2, [0]);
+    let fb = fa.g.fresh(2, [1]);
+    let c = fb.g.fresh(4, []);
+    let d = c.g.fresh(5, []);
+    d.g.close(Nat::same, 6).union(2, 4, 1).close(Nat::same, 6)
+}
+fn weight(op: Nat) → Nat {
+    if op.same(4) { 2 } else { if op.same(0) || op.same(5) { 9 } else { 1 } }
+}
+fn first() → ESessionRound<Nat, Nat, Nat> {
+    let tie = ERewrite<Nat, Nat>(0, MakeNode(8, []), 12);
+    base().start_search(weight).search(Nat::same, [ERewrite(1, Reuse(0), 11), tie], [], 0, 8)
+}
+
+theorem stable(): first().batch.best.map(λ x => x.winner.rule.reason) = Some(11) { refl }
+theorem no_leak(): first().finish().graph.size() = 6 { refl }
+theorem merged(): first().finish().graph.same_class(2, 3) = True { refl }
+theorem warm(): first().finish().extract(2).map(λ x => x.op) = Some(2) { refl }
+theorem cold(): first().finish().graph.extract(weight, 2).map(λ x => x.op) = Some(4) { refl }
+
+fn rejected() → ESessionRound<Nat, Nat, Nat> {
+    first().finish().search(Nat::same, [ERewrite(5, Reuse(0), 21), ERewrite(5, Reuse(5), 22)],
+        [UfEdge(1, 5, 7)], 5, 8)
+}
+theorem unchanged(): rejected().finish() = first().finish() { refl }
+theorem diagnostics(): rejected().report().trial(0).map(λ t => match t.decision {
+    Blocked(_, e) => e, _ => UfEdge(0, 0, 0),
+}) = Some(UfEdge(1, 5, 7)) { refl }
+
+fn second() → ESessionRound<Nat, Nat, Nat> {
+    rejected().finish().search(Nat::same, [ERewrite(5, Reuse(4), 31), ERewrite(5, MakeNode(6, []), 32)], [], 5, 8)
+}
+theorem allocated(): second().finish().graph.node(6) = Some(ENode(6, [])) { refl }
+theorem improved(): second().finish().extract(5).map(λ x => x.cost) = Some(1) { refl }
+theorem localized(): second().batch.best.map(λ x => x.delta.visits) = Some(1) { refl }
+theorem incremental(): second().batch.best.map(λ x => x.delta.fallback) = Some(False) { refl }
+// A cold restart in either intervening round would return c here.
+theorem retained(): second().finish().extract(4).map(λ x => x.op) = Some(2) { refl }
+
+fn matched() → ESessionRound<Nat, Nat, Nat> {
+    let p = Pattern<Nat>([PVar(0), POp(2, [0])], 1, 1);
+    let test = λ (q: Nat) (op: Nat) (s: Subst) => if q.same(op) { Some(s) } else { None };
+    second().finish().search_matches(Nat::same, test, p, λ m => m.replace_by(0, m.root), [], 4, 8)
+}
+theorem matched_price(): matched().finish().extract(4).map(λ x => x.cost) = Some(1) { refl }
+theorem prior_choice(): matched().report().winner().map(λ x => x.before.op) = Some(2) { refl }

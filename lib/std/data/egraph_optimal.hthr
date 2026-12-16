@@ -1,0 +1,291 @@
+// Optimality for finite trees represented by an e-graph. Repeated
+// classes, repeated children and zero weights are all allowed.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import egraph_extract;
+
+fn EGraph::node_ids<Op, J>(self g: EGraph<Op, J>) → List<Nat> { List::count_from(0, g.size()) }
+
+fn ETerms::Fits<Op, J>(self ts: ETerms<Op>, g: EGraph<Op, J>, ids: List<Nat>) → Type {
+    match ts {
+        NoTerms => ids = [],
+        MoreTerms(op, kids, rest) => match ids {
+            Nil => False,
+            Cons(r, rs) => ∃ i: Nat, ∃ ks: List<Nat>, Mem(i, g.node_ids()) ∧
+                g.node(i) = Some(ENode(op, ks)) ∧ g.find(i) = g.find(r) ∧ kids.Fits(g, ks) ∧ rest.Fits(g, rs),
+        },
+    }
+}
+
+fn EChoice::Tree<Op, J>(self x: EChoice<Op>, g: EGraph<Op, J>, w: Op → Nat, r: Nat) → Type {
+    x.cost = w(x.op) + x.kids.weight(w) ∧ MoreTerms(x.op, x.kids, NoTerms).Fits(g, [r])
+}
+
+fn Affordable<Op>(t: NatMap<EChoice<Op>>, c, cost: Nat) → Type {
+    ∃ x: EChoice<Op>, t.get(c) = Some(x) ∧ x.cost <= cost
+}
+
+fn KidsBound<Op, J>(g: EGraph<Op, J>, t: NatMap<EChoice<Op>>, ids: List<Nat>, cost: Nat) → Type {
+    ∃ xs: EChildren<Op>, extract_kids(ids, g, t) = Some(xs) ∧ xs.cost <= cost
+}
+
+fn Improves<Op>(b, a: NatMap<EChoice<Op>>) → Type {
+    (c: Nat) → (v: Nat) → Affordable(a, c, v) → Affordable(b, c, v)
+}
+
+theorem cost_weaken<Op>(t: NatMap<EChoice<Op>>, c, a, b: Nat, le: a <= b, h: Affordable(t, c, a)):
+    Affordable(t, c, b) {
+    let ⟨x, at, bound⟩ = h;
+    Exists(x, And(at, x.cost.le_trans(a, b, bound, le)))
+}
+
+theorem offer_here<Op>(t: NatMap<EChoice<Op>>, c: Nat, x: EChoice<Op>):
+    Affordable(offer_term(t, c, x), c, x.cost) {
+    let set: Affordable(t.set(c, x), c, x.cost) = Exists(x, And(nat_map_get_set_same(t, c, x), x.cost.le_refl()));
+    match h: t.get(c) {
+        None => set,
+        Some(y) => match le: y.cost.leb(x.cost) {
+            True => Exists(y, And(h, y.cost.le_of_leb(x.cost, le))),
+            False => set,
+        },
+    }
+}
+
+theorem offer_keeps<Op>(t: NatMap<EChoice<Op>>, c: Nat, x: EChoice<Op>): Improves(offer_term(t, c, x), t) {
+    let set: (((z: EChoice<Op>) → t.get(c) = Some(z) → x.cost <= z.cost) → Improves(t.set(c, x), t)) =
+        λ cheap i v h => {
+            let ⟨z, at, bound⟩ = h;
+            match c.eq_dec(i) {
+                Inr(ne) => Exists(z, And(trans(nat_map_get_set_other(t, c, x, i, ne), at), bound)),
+                Inl(e) => {
+                    let le = cheap(z, rewrite(sym(e), in := at));
+                    rewrite sym(e);
+                    Exists(x, And(nat_map_get_set_same(t, c, x), x.cost.le_trans(z.cost, v, le, bound)))
+                },
+            }
+        };
+    λ i v h => match got: t.get(c) {
+        None => set(λ _ at => absurd(trans(sym(got), at)), i, v, h),
+        Some(y) => match le: y.cost.leb(x.cost) {
+            True => h,
+            False => set(λ z at => {
+                rewrite sym(Option::some_inj(y, z, trans(sym(got), at)));
+                Nat::le_of_not_le(y.cost, x.cost, y.cost.not_le_of_leb(x.cost, le))
+            }, i, v, h),
+        },
+    }
+}
+
+theorem step_keeps<Op, J>(i: Nat, g: EGraph<Op, J>, w: Op → Nat, prev, t: NatMap<EChoice<Op>>):
+    Improves(extract_step(i, g, w, prev, t), t) {
+    λ c v h => match g.node(i) {
+        None => h,
+        Some(n) => match extract_kids(n.kids, g, prev) {
+            None => h,
+            Some(xs) => offer_keeps(t, g.find(i), EChoice(n.op, xs.terms, w(n.op) + xs.cost), c, v, h),
+        },
+    }
+}
+
+theorem round_keeps<Op, J>(ids: List<Nat>, g: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>):
+    (t: NatMap<EChoice<Op>>) → Improves(extract_round(ids, g, w, prev, t), t) {
+    match ids {
+        Nil => λ _ _ _ h => h,
+        Cons(i, rest) => λ t c v h => round_keeps(rest, g, w, prev, extract_step(i, g, w, prev, t),
+            c, v, step_keeps(i, g, w, prev, t, c, v, h)),
+    }
+}
+
+theorem step_offers<Op, J>(i: Nat, g: EGraph<Op, J>, w: Op → Nat, prev, t: NatMap<EChoice<Op>>,
+    n: ENode<Op>, xs: EChildren<Op>):
+    g.node(i) = Some(n) → extract_kids(n.kids, g, prev) = Some(xs) →
+    Affordable(extract_step(i, g, w, prev, t), g.find(i), w(n.op) + xs.cost) {
+    λ at hit => {
+        let take: (ENode<Op> → Option<EChildren<Op>> → NatMap<EChoice<Op>>) = λ m o => match o {
+            None => t,
+            Some(ys) => offer_term(t, g.find(i), EChoice(m.op, ys.terms, w(m.op) + ys.cost)),
+        };
+        let run: (Option<ENode<Op>> → NatMap<EChoice<Op>>) = λ o => match o {
+            None => t,
+            Some(m) => take(m, extract_kids(m.kids, g, prev)),
+        };
+        let eq: (extract_step(i, g, w, prev, t) = take(n, Some(xs))) =
+            trans(cong_fn(run, at), cong_fn(take(n), hit));
+        rewrite eq;
+        offer_here(t, g.find(i), EChoice(n.op, xs.terms, w(n.op) + xs.cost))
+    }
+}
+
+theorem round_offers<Op, J>(ids: List<Nat>, g: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>,
+    i: Nat, n: ENode<Op>, at: g.node(i) = Some(n), v: Nat, kids: KidsBound(g, prev, n.kids, v)):
+    (t: NatMap<EChoice<Op>>) → Mem(i, ids) →
+    Affordable(extract_round(ids, g, w, prev, t), g.find(i), w(n.op) + v) {
+    match ids {
+        Nil => λ _ no => false_elim(no),
+        Cons(j, rest) => λ t m => match m {
+            Inl(e) => {
+                let ⟨xs, hit, le⟩ = kids;
+                let step = extract_step(i, g, w, prev, t);
+                let p = step_offers(i, g, w, prev, t, n, xs, at, hit);
+                rewrite sym(e);
+                round_keeps(rest, g, w, prev, step, g.find(i), w(n.op) + v,
+                    cost_weaken(step, g.find(i), w(n.op) + xs.cost, w(n.op) + v,
+                        Nat::add_le_mono_l(w(n.op), xs.cost, v, le), p))
+            },
+            Inr(tail) => round_offers(rest, g, w, prev, i, n, at, v, kids, extract_step(j, g, w, prev, t), tail),
+        },
+    }
+}
+
+theorem kids_cons_bound<Op, J>(g: EGraph<Op, J>, t: NatMap<EChoice<Op>>, r: Nat, rs: List<Nat>, v, u: Nat,
+    head: Affordable(t, g.find(r), v), tail: KidsBound(g, t, rs, u)): KidsBound(g, t, Cons(r, rs), v + u) {
+    let ⟨x, a, l⟩ = head;
+    let ⟨xs, b, h⟩ = tail;
+    let all = EChildren<Op>(MoreTerms(x.op, x.kids, xs.terms), x.cost + xs.cost);
+    let build: (Option<EChoice<Op>> → Option<EChildren<Op>> → Option<EChildren<Op>>) = λ o ys => match o {
+        None => None,
+        Some(y) => match ys {
+            None => None,
+            Some(z) => Some(EChildren(MoreTerms(y.op, y.kids, z.terms), y.cost + z.cost)),
+        },
+    };
+    let both = trans(cong_fn(λ o => build(o, extract_kids(rs, g, t)), a), cong_fn(build(Some(x)), b));
+    Exists(all, And(both, Nat::add_le_mono(x.cost, v, xs.cost, u, l, h)))
+}
+
+// Remove one occurrence, remembering precisely which id could go missing.
+theorem remove_visit(pool: List<Nat>, i: Nat): Mem(i, pool) →
+    ∃ smaller: List<Nat>, pool.len() = smaller.len() + 1 ∧
+        ((j: Nat) → Mem(j, pool) → j = i ∨ Mem(j, smaller)) {
+    match pool {
+        Nil => λ no => false_elim(no),
+        Cons(x, rest) => λ m => match m {
+            Inl(e) => Exists(rest, And(refl, λ j h => match h {
+                Inl(eq) => Inl(trans(eq, sym(e))),
+                Inr(tail) => Inr(tail),
+            })),
+            Inr(tail) => {
+                let ⟨ys, len, keep⟩ = remove_visit(rest, i, tail);
+                Exists(Cons(x, ys), And(Nat::cong_succ(len), λ j h => match h {
+                    Inl(eq) => Inr(Inl(eq)),
+                    Inr(mem) => match keep(j, mem) {
+                        Inl(same) => Inl(same),
+                        Inr(ok) => Inr(Inr(ok)),
+                    },
+                }))
+            },
+        },
+    }
+}
+
+// A subtree can return a cheaper occurrence of an ancestor instead of
+// paying for the cycle. The ancestor has one more round available than
+// its children. All weights are nonnegative, so skipping it never hurts.
+fn Shortcut<Op, J>(g: EGraph<Op, J>, w: Op → Nat, pool: List<Nat>, v: Nat) → Type {
+    ∃ i: Nat, Mem(i, g.node_ids()) ∧ (¬Mem(i, pool)) ∧
+        Affordable(extract_table(pool.len() + 1, g, w), g.find(i), v)
+}
+
+theorem shortcut_weaken<Op, J>(g: EGraph<Op, J>, w: Op → Nat, pool: List<Nat>, v, u: Nat,
+    le: v <= u, h: Shortcut(g, w, pool, v)): Shortcut(g, w, pool, u) {
+    let ⟨i, live, out, price⟩ = h;
+    Exists(i, And(live, And(out, cost_weaken(extract_table(pool.len() + 1, g, w), g.find(i), v, u, le, price))))
+}
+
+fn ForestBound<Op, J>(g: EGraph<Op, J>, w: Op → Nat, pool, ids: List<Nat>, v: Nat) → Type {
+    KidsBound(g, extract_table(pool.len(), g, w), ids, v) ∨ Shortcut(g, w, pool, v)
+}
+
+theorem move_price<Op, J>(g: EGraph<Op, J>, w: Op → Nat, a, b, c, v: Nat, eq: a = b,
+    h: Affordable(extract_table(a, g, w), c, v)): Affordable(extract_table(b, g, w), c, v) {
+    rewrite sym(eq); h
+}
+
+theorem node_bound<Op, J>(g: EGraph<Op, J>, w: Op → Nat, pool: List<Nat>, i: Nat, n: ENode<Op>,
+    live: Mem(i, g.node_ids()), at: g.node(i) = Some(n), v: Nat,
+    children: (p: List<Nat>) → ForestBound(g, w, p, n.kids, v)):
+    Affordable(extract_table(pool.len(), g, w), g.find(i), w(n.op) + v) ∨ Shortcut(g, w, pool, w(n.op) + v) {
+    let use: ((p: List<Nat>) → KidsBound(g, extract_table(p.len(), g, w), n.kids, v) →
+        Affordable(extract_table(p.len() + 1, g, w), g.find(i), w(n.op) + v)) =
+        λ p kids => round_offers(g.node_ids(), g, w, extract_table(p.len(), g, w),
+            i, n, at, v, kids, extract_table(p.len(), g, w), live);
+    match pool.mem_dec(i) {
+        Inr(out) => Inr(match children(pool) {
+            Inl(ready) => Exists(i, And(live, And(out, use(pool, ready)))),
+            Inr(skip) => shortcut_weaken(g, w, pool, v, w(n.op) + v, w(n.op).le_add_r(v), skip),
+        }),
+        Inl(mem) => {
+            let ⟨p, len, keep⟩ = remove_visit(pool, i, mem);
+            match children(p) {
+                Inl(ready) => Inl({ rewrite len; use(p, ready) }),
+                Inr(skip) => {
+                    let ⟨j, valid, out, cost⟩ = shortcut_weaken(g, w, p, v, w(n.op) + v, w(n.op).le_add_r(v), skip);
+                    let price = move_price(g, w, p.len() + 1, pool.len(), g.find(j), w(n.op) + v, sym(len), cost);
+                    match j.eq_dec(i) {
+                        Inl(e) => Inl(rewrite(e, in := price)),
+                        Inr(ne) => {
+                            let absent: (¬Mem(j, pool)) = λ m => match keep(j, m) {
+                                Inl(e) => ne(e),
+                                Inr(more) => out(more),
+                            };
+                            let t = extract_table(pool.len(), g, w);
+                            Inr(Exists(j, And(valid, And(absent, round_keeps(g.node_ids(), g, w,
+                                t, t, g.find(j), w(n.op) + v, price)))))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem ETerms::bounded<Op, J>(self ts: ETerms<Op>, g: EGraph<Op, J>, w: Op → Nat):
+    (ids: List<Nat>) → ts.Fits(g, ids) → (pool: List<Nat>) → ForestBound(g, w, pool, ids, ts.weight(w)) {
+    match ts {
+        NoTerms => λ ids e pool => { rewrite e; Inl(Exists(EChildren<Op>(NoTerms, 0), And(refl, trivial))) },
+        MoreTerms(op, kids, rest) => λ ids => match ids {
+            Nil => λ bad => false_elim(bad),
+            Cons(r, rs) => λ fit pool => {
+                let ⟨i, ks, live, at, same, child, tail⟩ = fit;
+                let v = w(op) + kids.weight(w);
+                let u = rest.weight(w);
+                match node_bound(g, w, pool, i, ENode(op, ks), live, at, kids.weight(w), kids.bounded(g, w, ks, child)) {
+                    Inr(skip) => Inr(shortcut_weaken(g, w, pool, v, v + u, v.le_add_l(u), skip)),
+                    Inl(head) => match rest.bounded(g, w, rs, tail, pool) {
+                        Inr(skip) => Inr(shortcut_weaken(g, w, pool, u, v + u, v.le_add_r(u), skip)),
+                        Inl(more) => Inl(kids_cons_bound(g, extract_table(pool.len(), g, w), r, rs, v, u,
+                            rewrite(same, in := head), more)),
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn Optimal<Op, J>(g: EGraph<Op, J>, w: Op → Nat, t: NatMap<EChoice<Op>>) → Type {
+    (r: Nat) → (x: EChoice<Op>) → x.Tree(g, w, r) → Affordable(t, g.find(r), x.cost)
+}
+
+theorem EGraph::extract_optimal<Op, J>(self g: EGraph<Op, J>, w: Op → Nat):
+    Optimal(g, w, extract_table(g.size(), g, w)) {
+    λ r x tree => {
+        let ⟨i, ks, live, at, same, kids, _⟩ = tree.right;
+        let len = List::len_count_from(0, g.size());
+        match node_bound(g, w, g.node_ids(), i, ENode(x.op, ks), live, at, x.kids.weight(w),
+            x.kids.bounded(g, w, ks, kids)) {
+            Inl(price) => {
+                rewrite tree.left, sym(same);
+                rewrite(len, in := price)
+            },
+            Inr(skip) => {
+                let ⟨j, inside, outside, _⟩ = skip;
+                false_elim(outside(inside))
+            },
+        }
+    }
+}

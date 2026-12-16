@@ -88,28 +88,41 @@ fn EGraph::full_prices<Op, J>(self g: EGraph<Op, J>, w: Op → Nat) → EPrices<
     EPrices(λ i => g.extract(w, i), λ b i => b.extract(w, i))
 }
 
-fn judge_rewrite<Op, J, D>(g, branch: EGraph<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat,
-    root: Nat, prices: EPrices<Op, J> := g.full_prices(w)) → EDecision<Op, J, D> {
+// The scoring continuation can also retain the extraction table that
+// produced the decision. Failed branches never need a price.
+fn judge_with<Op, J, D, A>(branch: EGraph<Op, J>, guards: List<UfEdge<D>>,
+    reject: EDecision<Op, J, D> → A, score: EGraph<Op, J> → A) → A {
     if branch.is_closed() {
         match branch.violated(guards) {
-            Some(h) => Blocked(branch, h),
-            None => compare_terms(branch, prices.before(root), prices.after(branch, root)),
+            Some(h) => reject(Blocked(branch, h)),
+            None => score(branch),
         }
-    } else { Stopped(OutOfFuel) }
+    } else { reject(Stopped(OutOfFuel)) }
+}
+
+fn EGraph::preview_with<Op, J, D, A>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, reject: EDecision<Op, J, D> → A, score: EGraph<Op, J> → A) → A {
+    if g.is_closed() {
+        let live = λ (i: Nat) => (i + 1).leb(g.size());
+        if (live(root) && live(rule.lhs)) && (rule.rhs.live(g.size()) && guards.all_bit(λ h => live(h.a) && live(h.b))) {
+            match g.violated(guards) {
+                Some(_) => reject(Stopped(InconsistentBase)),
+                None => judge_with(g.rebuild_with(eq, rule, fuel), guards, reject, score),
+            }
+        } else { reject(Stopped(BadId)) }
+    } else { reject(Stopped(DirtyBase)) }
+}
+
+fn judge_rewrite<Op, J, D>(g, branch: EGraph<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat,
+    root: Nat, prices: EPrices<Op, J> := g.full_prices(w)) → EDecision<Op, J, D> {
+    judge_with(branch, guards, λ d => d, λ b => compare_terms(b, prices.before(root), prices.after(b, root)))
 }
 
 fn EGraph::preview<Op, J, D>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
     guards: List<UfEdge<D>>, w: Op → Nat, root, fuel: Nat,
     prices: EPrices<Op, J> := g.full_prices(w)) → EDecision<Op, J, D> {
-    if g.is_closed() {
-        let live = λ (i: Nat) => (i + 1).leb(g.size());
-        if (live(root) && live(rule.lhs)) && (rule.rhs.live(g.size()) && guards.all_bit(λ h => live(h.a) && live(h.b))) {
-            match g.violated(guards) {
-                Some(_) => Stopped(InconsistentBase),
-                None => judge_rewrite(g, g.rebuild_with(eq, rule, fuel), guards, w, root, prices := prices),
-            }
-        } else { Stopped(BadId) }
-    } else { Stopped(DirtyBase) }
+    g.preview_with(eq, rule, guards, root, fuel, λ d => d,
+        λ b => compare_terms(b, prices.before(root), prices.after(b, root)))
 }
 
 fn EGraph::try_rewrite<Op, J, D>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,

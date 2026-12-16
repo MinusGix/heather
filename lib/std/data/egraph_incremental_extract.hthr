@@ -30,21 +30,22 @@ fn enqueue_nodes(ids: List<Nat>, q: EWork) → EWork {
     }
 }
 
-fn enqueue_parents<Op, J>(classes: List<Nat>, b: EGraph<Op, J>, q: EWork) → EWork {
-    match classes {
+fn enqueue_rows<A>(xs: List<A>, row: A → List<Nat>, q: EWork) → EWork {
+    match xs {
         Nil => q,
-        Cons(c, rest) => enqueue_parents(rest, b, enqueue_nodes(table_members(b.parents, c), q)),
+        Cons(x, rest) => enqueue_rows(rest, row, enqueue_nodes(row(x), q)),
     }
+}
+
+fn enqueue_parents<Op, J>(classes: List<Nat>, b: EGraph<Op, J>, q: EWork) → EWork {
+    enqueue_rows(classes, λ c => table_members(b.parents, c), q)
 }
 
 // A merge can lower the price seen by the losing class's parents even
 // when the winner's price stays put. Seed *all* parents of a merged
 // class once. The final parent rows include both sides of every merge.
 fn merged_classes<Op, J>(edges: List<Edge<J>>, b: EGraph<Op, J>, q: EWork) → EWork {
-    match edges {
-        Nil => q,
-        Cons(e, rest) => merged_classes(rest, b, enqueue_nodes([b.find(e.u)], q)),
-    }
+    enqueue_rows(edges, λ e => [b.find(e.u)], q)
 }
 
 fn carry_choice<Op, J>(i: Nat, g, b: EGraph<Op, J>, prev, t: NatMap<EChoice<Op>>) → NatMap<EChoice<Op>> {
@@ -74,14 +75,10 @@ fn cost_fell<Op>(old, next: Option<EChoice<Op>>) → Bool {
 }
 
 fn cheaper_classes<Op, J>(ids: List<Nat>, b: EGraph<Op, J>, old, next: NatMap<EChoice<Op>>, q: EWork) → EWork {
-    match ids {
-        Nil => q,
-        Cons(i, rest) => {
-            let c = b.find(i);
-            let more = if cost_fell(old.get(c), next.get(c)) { enqueue_nodes([c], q) } else { q };
-            cheaper_classes(rest, b, old, next, more)
-        },
-    }
+    enqueue_rows(ids, λ i => {
+        let c = b.find(i);
+        if cost_fell(old.get(c), next.get(c)) { [c] } else { [] }
+    }, q)
 }
 
 // Read the previous wave exactly as in full extraction. Equal costs do

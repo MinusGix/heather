@@ -395,7 +395,7 @@ gives `a` weight 5 and every other operator weight 1. Rewriting `a` to
   It scans all nodes once per round for as many rounds as there are nodes,
   counts repeated children separately and keeps earlier terms on ties.
   The proof establishes the reported cost and denotation of any returned
-  tree. Global optimality is a separate proof obligation.
+  tree. Milestone 8 establishes global optimality over finite trees.
 * `try_rewrite_spec` checks that a commit is closed, respects every guard
   and strictly lowers the extracted cost. A blocked guard was clear in
   the base and equal in the rebuilt graph. `try_rewrite_agrees` preserves
@@ -460,16 +460,70 @@ least as cheap. `search_winner` ties that winner to a submitted rule and
 the corresponding closed, safe rebuild. `winner_sound` proves that the
 committed graph and both extracted terms preserve meaning given a valid
 winning rewrite. Only the winning allocation needs a denotation.
-Incremental and full prices are compared on every live class in regression
-tests. General equality of their costs and global extraction optimality
-remain open proof obligations. Equal-cost trees may differ.
+
+## Milestone 8 · Optimal extraction and repeated searches
+
+The [finite-tree specification](../../lib/std/data/egraph_optimal.hthr)
+uses actual nodes in each class, in child order. With natural-number
+weights, revisiting a node on a path can only add cost. The proof of
+`extract_optimal` uses this fact to bound the number of rounds by the
+node count even for arbitrarily tall derivations through zero-cost cycles.
+On a graph with idempotent `find`,
+[`extract_minimum`](../../lib/std/data/egraph_extract_witness.hthr)
+proves that a returned tree belongs to the class and costs no more than
+any finite alternative. A missing result rules out every finite tree
+(`no_tree`).
+
+The [worklist proof](../../lib/std/data/egraph_extract_wave.hthr)
+tracks a local inequality for every node outside the queue. If all its
+children have prices, its class already has a choice at least as cheap
+as building that node. A cheaper or newly available choice can invalidate
+this inequality only at parents. Once the queue empties, induction on
+trees gives optimality.
+The bounded fallback also produces an exact table.
+
+[`update_equivalent`](../../lib/std/data/egraph_extract_equiv.hthr)
+proves equality of optional costs at every query, including missing
+results. It takes an exact starting table and an `EExtractionStep` proof.
+Both graphs must have idempotent representatives. Old nodes persist,
+and classes only merge. Successful node reads must be in bounds and the
+final parent index must cover every use. The endpoints of each new log
+edge must belong to the same final class. Every class whose representative
+moved must occur in the new edges. The
+[worked proof](../../lib/_tests/std/data/egraph_optimal_tests.hthr)
+discharges these obligations for a rewrite that lowers a parent's price.
+
+Use [`ESession`](../../lib/std/data/egraph_session.hthr) to reuse prices
+across searches with the same weights.
+
+```heather
+let s = g.start_search(weight);
+let first = s.search(eq, rules, guards, root, fuel);
+let next = first.finish();
+let second = next.search(eq, more, other_guards, other_root, fuel);
+second.finish().extract(other_root)
+```
+
+Each sibling starts with the same table. The round keeps the winning
+delta alongside its decision. `finish()` commits that graph and table
+together or returns the original session if nobody won. Use `report()`
+for the usual per-trial diagnostics and `search_matches` for e-matching.
+Start a new session to change weights.
+
+The [session proofs](../../lib/std/data/egraph_session_sound.hthr)
+establish exactness at initialization and preserve it across a round
+given `EExtractionStep` for the winner alone. `winner_minimum` proves that the
+selected rewrite strictly lowers the minimum. Equal-cost trees can differ.
+The [successive search example](../../lib/_tests/std/data/egraph_session_tests.hthr)
+retains `f(b)` through a rejected round and a winning allocation where
+fresh extraction would select the equally cheap leaf `c`.
 
 ## Next milestones
 
-### 8 · Repeated search and learned conflicts
+### 9 · Structural invariants and learned conflicts
 
-Carry the winning price table across successive searches and prove cost
-agreement with full extraction. A later SAT client can push a decision
+Derive `EExtractionStep` generically from the graph constructors, merge and
+rebuild invariants. A later SAT client can push a decision
 level, learn a clause from a disequality conflict and backjump using the
 same evidence.
 

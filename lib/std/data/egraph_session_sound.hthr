@@ -1,0 +1,107 @@
+// An exact session can be reused with any root. A rejected round
+// preserves it verbatim. A winning round needs structural facts only
+// about the chosen branch to re-establish the invariant.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import egraph;
+import egraph_extract;
+import egraph_extract_witness;
+import egraph_extract_equiv;
+import egraph_session;
+import egraph_search;
+import egraph_rewrite;
+import backtrack_union_find;
+
+fn ESession::Exact<Op, J>(self s: ESession<Op, J>) → Type {
+    s.graph.Canonical() ∧ ExactCosts<Op, J>(s.graph, s.weight, s.table)
+}
+
+theorem EGraph::start_exact<Op, J>(self g: EGraph<Op, J>, w: Op → Nat, canon: g.Canonical()):
+    g.start_search(w).Exact() {
+    And(canon, g.exact_costs(w, canon))
+}
+
+theorem ESession::extract_equivalent<Op, J>(self s: ESession<Op, J>, ok: s.Exact(), i: Nat):
+    s.extract(i).map(λ x => x.cost) = s.graph.extract(s.weight, i).map(λ x => x.cost) {
+    exact_agree(s.graph, s.weight, s.table, extract_table(s.graph.size(), s.graph, s.weight),
+        ok.left, ok.right, s.graph.exact_costs(s.weight, ok.left), i)
+}
+
+theorem ESession::price_equivalent<Op, J>(self s: ESession<Op, J>, ok: s.Exact(), b: EGraph<Op, J>,
+    step: EExtractionStep<Op, J>(s.graph, b), i: Nat):
+    s.prices().after(b, i).map(λ x => x.cost) = b.extract(s.weight, i).map(λ x => x.cost) {
+    update_equivalent(s.graph, b, s.weight, s.table, step, ok.right, i)
+}
+
+fn WinningStep<Op, J>(chosen: Option<ESelected<Op, J>>, s: ESession<Op, J>) → Type {
+    match chosen {
+        None => True,
+        Some(x) => EExtractionStep<Op, J>(s.graph, x.winner.branch),
+    }
+}
+
+theorem ESession::advance_exact<Op, J>(self s: ESession<Op, J>, ok: s.Exact(), chosen: Option<ESelected<Op, J>>):
+    Paired(chosen, s) → WinningStep(chosen, s) → s.advance(chosen).Exact() {
+    match chosen {
+        None => λ _ _ => ok,
+        Some(x) => λ attached step => {
+            let eq: (x.delta = s.update(x.winner.branch)) = attached;
+            let next: ExactCosts<Op, J>(x.winner.branch, s.weight, x.delta.table) = {
+                rewrite eq;
+                update_exact(s.graph, x.winner.branch, s.weight, s.table, step, ok.right)
+            };
+            And(step.extension.canonical, next)
+        },
+    }
+}
+
+theorem ESession::search_exact<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, ok: s.Exact(),
+    step: WinningStep(s.search(eq, rules, guards, root, fuel).batch.best, s)):
+    s.search(eq, rules, guards, root, fuel).finish().Exact() {
+    s.advance_exact(ok, s.batch(eq, rules, guards, root, fuel).best, s.batch_paired(eq, rules, guards, root, fuel), step)
+}
+
+theorem ESession::winner_gain<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, pick: ESelected<Op, J>,
+    hit: s.search(eq, rules, guards, root, fuel).batch.best = Some(pick)):
+    Mem(pick.winner.rule, rules) ∧ pick.winner.branch = s.graph.rebuild_with(eq, pick.winner.rule, fuel) ∧
+        EGain<Op, J, D>(s.graph, pick.winner.branch, guards, s.weight, root, pick.winner.before, pick.winner.after, s.prices()) {
+    let round = s.search(eq, rules, guards, root, fuel);
+    let report = round.report();
+    let x = pick.winner;
+    let won: (report.winner() = Some(x)) = trans(sym(s.batch_winner(eq, rules, guards, root, fuel)),
+        cong_fn(projected, hit));
+    let make = λ (r: ERewrite<Op, J>) => EEntry<Op, J, D>(r,
+        s.graph.preview(eq, r, guards, s.weight, root, fuel, prices := s.prices()));
+    let entries: (report.entries = rules.map(make)) = s.report_entries(eq, rules, guards, root, fuel);
+    let present: Mem(x, concat_map(report.entries, EEntry::offers)) = report.winner_spec(x, won).left;
+    let ⟨e, member, offer⟩ = concat_map_mem(EEntry::offers, x, rules.map(make), rewrite(entries, in := present));
+    let ⟨r, input, at⟩ = rules.mem_map_inv(make, e, member);
+    let p = entry_offer(r, make(r).decision, x, rewrite(sym(at), in := offer));
+    let seen: (s.graph.preview(eq, r, guards, s.weight, root, fuel, prices := s.prices()) =
+        Improved(x.branch, x.before, x.after)) = p.right;
+    let spec = s.graph.preview_spec(eq, r, guards, s.weight, root, fuel, s.prices());
+    rewrite p.left;
+    And(input, rewrite(seen, in := spec))
+}
+
+// Even if the session keeps a different tree on a tie, both terms in
+// the winning decision are global minima for their respective graphs.
+theorem ESession::winner_minimum<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, pick: ESelected<Op, J>,
+    hit: s.search(eq, rules, guards, root, fuel).batch.best = Some(pick),
+    ok: s.Exact(), step: EExtractionStep<Op, J>(s.graph, pick.winner.branch)):
+    pick.winner.before.Minimum(s.graph, s.weight, root) ∧
+    pick.winner.after.Minimum(pick.winner.branch, s.weight, root) ∧
+    pick.winner.after.cost < pick.winner.before.cost {
+    let x = pick.winner;
+    let gain = s.winner_gain(eq, rules, guards, root, fuel, pick, hit).right.right;
+    let next = update_exact(s.graph, x.branch, s.weight, s.table, step, ok.right);
+    And(exact_minimum(s.graph, s.weight, s.table, ok.left, ok.right, root, x.before, gain.old),
+        And(exact_minimum(x.branch, s.weight, s.update(x.branch).table, step.extension.canonical,
+            next, root, x.after, gain.next), gain.cheaper))
+}

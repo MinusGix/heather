@@ -1,0 +1,248 @@
+// Repeated searches keep the price table paired with its graph and
+// weight function. Each round can choose a different root and guards.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import egraph_extract;
+import backtrack_union_find;
+import egraph_rewrite;
+import egraph_search;
+import egraph_incremental_extract;
+
+record ESession<Op, J> {
+    graph: EGraph<Op, J>,
+    weight: Op → Nat,
+    table: NatMap<EChoice<Op>>,
+}
+
+fn EGraph::start_search<Op, J>(self g: EGraph<Op, J>, w: Op → Nat) → ESession<Op, J> {
+    ESession(g, w, extract_table(g.size(), g, w))
+}
+
+fn ESession::extract<Op, J>(self s: ESession<Op, J>, root: Nat) → Option<EChoice<Op>> {
+    s.table.get(s.graph.find(root))
+}
+
+fn ESession::update<Op, J>(self s: ESession<Op, J>, b: EGraph<Op, J>) → EDelta<Op> {
+    update_costs(s.graph, b, s.weight, s.table)
+}
+
+record EScored<Op, J, D> { decision: EDecision<Op, J, D>, delta: EDelta<Op> }
+record ESelected<Op, J> { winner: EWinner<Op, J>, delta: EDelta<Op> }
+record EBatch<Op, J, D> {
+    entries: List<EEntry<Op, J, D>>,
+    best: Option<ESelected<Op, J>>,
+}
+
+fn ESession::score<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, r: ERewrite<Op, J>,
+    guards: List<UfEdge<D>>, root, fuel: Nat) → EScored<Op, J, D> {
+    s.graph.preview_with(eq, r, guards, root, fuel, λ d => EScored(d, EDelta(s.table, 0, False)), λ b => {
+        let delta = s.update(b);
+        EScored(compare_terms(b, s.extract(root), delta.table.get(b.find(root))), delta)
+    })
+}
+
+fn select_cached<Op, J, D>(r: ERewrite<Op, J>, d: EDecision<Op, J, D>, delta: EDelta<Op>,
+    tail: Option<ESelected<Op, J>>) → Option<ESelected<Op, J>> {
+    match d {
+        Improved(b, x, y) => {
+            let head = ESelected<Op, J>(EWinner(r, b, x, y), delta);
+            match tail {
+                None => Some(head),
+                Some(z) => if y.cost.leb(z.winner.after.cost) { Some(head) } else { tail },
+            }
+        },
+        _ => tail,
+    }
+}
+
+// Keep the decisions for diagnostics, but only the best delta survives
+// the fold. In particular no candidate reads a sibling's tentative ids.
+fn ESession::batch<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat) → EBatch<Op, J, D> {
+    match rules {
+        Nil => EBatch([], None),
+        Cons(r, rest) => {
+            let tail = s.batch(eq, rest, guards, root, fuel);
+            let x = s.score(eq, r, guards, root, fuel);
+            EBatch(Cons(EEntry(r, x.decision), tail.entries), select_cached(r, x.decision, x.delta, tail.best))
+        },
+    }
+}
+
+record ESessionRound<Op, J, D> { base: ESession<Op, J>, batch: EBatch<Op, J, D> }
+
+fn ESession::search<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat) → ESessionRound<Op, J, D> {
+    ESessionRound(s, s.batch(eq, rules, guards, root, fuel))
+}
+
+fn ESession::search_matches<Op, J, D, Q>(self s: ESession<Op, J>, eq: Op → Op → Bool,
+    test: Q → Op → Subst → Option<Subst>, pattern: Pattern<Q>, instantiate: EMatched → Option<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat) → ESessionRound<Op, J, D> {
+    let matches = s.graph.ematch(test, s.graph.class_table(), pattern);
+    s.search(eq, concat_map(matches, λ m => opt_list(instantiate(m))), guards, root, fuel)
+}
+
+fn ESessionRound::report<Op, J, D>(self r: ESessionRound<Op, J, D>) → ESearch<Op, J, D> {
+    ESearch(r.base.graph, r.batch.entries)
+}
+
+fn ESession::advance<Op, J>(self s: ESession<Op, J>, chosen: Option<ESelected<Op, J>>) → ESession<Op, J> {
+    match chosen {
+        None => s,
+        Some(x) => ESession(x.winner.branch, s.weight, x.delta.table),
+    }
+}
+
+fn ESessionRound::finish<Op, J, D>(self r: ESessionRound<Op, J, D>) → ESession<Op, J> {
+    r.base.advance(r.batch.best)
+}
+
+fn ESession::prices<Op, J>(self s: ESession<Op, J>) → EPrices<Op, J> {
+    EPrices(λ i => s.extract(i), λ b i => s.update(b).table.get(b.find(i)))
+}
+
+fn Attached<Op, J, D>(d: EDecision<Op, J, D>, s: ESession<Op, J>, delta: EDelta<Op>) → Type {
+    match d {
+        Improved(b, _, _) => delta = s.update(b),
+        _ => True,
+    }
+}
+
+fn ScoredOk<Op, J, D>(x: EScored<Op, J, D>, s: ESession<Op, J>, expected: EDecision<Op, J, D>) → Type {
+    x.decision = expected ∧ Attached(x.decision, s, x.delta)
+}
+
+theorem comparison_attached<Op, J, D>(s: ESession<Op, J>, b: EGraph<Op, J>, x, y: Option<EChoice<Op>>):
+    Attached(compare_terms<Op, J, D>(b, x, y), s, s.update(b)) {
+    match x {
+        None => trivial,
+        Some(a) => match y {
+            None => trivial,
+            Some(c) => match (c.cost + 1).leb(a.cost) { True => refl, False => trivial },
+        },
+    }
+}
+
+theorem judge_scored<Op, J, D>(s: ESession<Op, J>, b: EGraph<Op, J>, guards: List<UfEdge<D>>, root: Nat):
+    ScoredOk(judge_with(b, guards, λ d => EScored(d, EDelta(s.table, 0, False)), λ u => {
+        let delta = s.update(u);
+        EScored(compare_terms(u, s.extract(root), delta.table.get(u.find(root))), delta)
+    }), s, judge_rewrite(s.graph, b, guards, s.weight, root, prices := s.prices())) {
+    match b.is_closed() {
+        False => And(refl, trivial),
+        True => match b.violated(guards) {
+            Some(_) => And(refl, trivial),
+            None => And(refl, comparison_attached<Op, J, D>(s, b, s.extract(root), s.update(b).table.get(b.find(root)))),
+        },
+    }
+}
+
+theorem ESession::score_spec<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, r: ERewrite<Op, J>,
+    guards: List<UfEdge<D>>, root, fuel: Nat):
+    ScoredOk(s.score(eq, r, guards, root, fuel), s, s.graph.preview(eq, r, guards, s.weight, root, fuel, prices := s.prices())) {
+    match s.graph.is_closed() {
+        False => And(refl, trivial),
+        True => {
+            let live = λ (i: Nat) => (i + 1).leb(s.graph.size());
+            match (live(root) && live(r.lhs)) && (r.rhs.live(s.graph.size()) && guards.all_bit(λ h => live(h.a) && live(h.b))) {
+                False => And(refl, trivial),
+                True => match s.graph.violated(guards) {
+                    Some(_) => And(refl, trivial),
+                    None => judge_scored(s, s.graph.rebuild_with(eq, r, fuel), guards, root),
+                },
+            }
+        },
+    }
+}
+
+fn Paired<Op, J>(chosen: Option<ESelected<Op, J>>, s: ESession<Op, J>) → Type {
+    match chosen { None => True, Some(x) => x.delta = s.update(x.winner.branch) }
+}
+
+theorem select_paired<Op, J, D>(s: ESession<Op, J>, r: ERewrite<Op, J>, d: EDecision<Op, J, D>, delta: EDelta<Op>,
+    tail: Option<ESelected<Op, J>>, prior: Paired(tail, s)):
+    Attached(d, s, delta) → Paired(select_cached(r, d, delta, tail), s) {
+    match d {
+        Improved(_, _, y) => λ ok => match tail {
+            None => ok,
+            Some(z) => match (y.cost.leb(z.winner.after.cost)) { True => ok, False => prior },
+        },
+        _ => λ _ => prior,
+    }
+}
+
+theorem ESession::batch_paired<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat): Paired(s.batch(eq, rules, guards, root, fuel).best, s) {
+    match rules {
+        Nil => trivial,
+        Cons(r, rest) => {
+            let x = s.score(eq, r, guards, root, fuel);
+            select_paired(s, r, x.decision, x.delta, s.batch(eq, rest, guards, root, fuel).best,
+                s.batch_paired(eq, rest, guards, root, fuel), s.score_spec(eq, r, guards, root, fuel).right)
+        },
+    }
+}
+
+fn projected<Op, J>(o: Option<ESelected<Op, J>>) → Option<EWinner<Op, J>> { o.map(λ x => x.winner) }
+
+theorem select_project<Op, J, D>(r: ERewrite<Op, J>, d: EDecision<Op, J, D>, delta: EDelta<Op>,
+    tail: Option<ESelected<Op, J>>, rest: List<EWinner<Op, J>>, ih: projected(tail) = best_offer(rest)):
+    projected(select_cached(r, d, delta, tail)) = best_offer(EEntry<Op, J, D>(r, d).offers() ++ rest) {
+    match d {
+        Improved(b, x, y) => {
+            let head = EWinner<Op, J>(r, b, x, y);
+            let choose: (Option<EWinner<Op, J>> → Option<EWinner<Op, J>>) = λ o => match o {
+                None => Some(head),
+                Some(z) => if y.cost.leb(z.after.cost) { Some(head) } else { Some(z) },
+            };
+            let direct: (projected(select_cached<Op, J, D>(r, Improved(b, x, y), delta, tail)) = choose(projected(tail))) =
+                match tail {
+                    None => refl,
+                    Some(z) => match y.cost.leb(z.winner.after.cost) { True => refl, False => refl },
+                };
+            trans(direct, cong_fn(choose, ih))
+        },
+        _ => ih,
+    }
+}
+
+theorem ESession::batch_winner<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat):
+    projected(s.search(eq, rules, guards, root, fuel).batch.best) = s.search(eq, rules, guards, root, fuel).report().winner() {
+    match rules {
+        Nil => refl,
+        Cons(r, rest) => {
+            let tail = s.search(eq, rest, guards, root, fuel);
+            let x = s.score(eq, r, guards, root, fuel);
+            select_project(r, x.decision, x.delta, tail.batch.best, tail.report().offers(),
+                s.batch_winner(eq, rest, guards, root, fuel))
+        },
+    }
+}
+
+theorem ESession::report_entries<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat):
+    s.batch(eq, rules, guards, root, fuel).entries =
+    rules.map(λ r => EEntry<Op, J, D>(r, s.graph.preview(eq, r, guards, s.weight, root, fuel, prices := s.prices()))) {
+    match rules {
+        Nil => refl,
+        Cons(r, rest) => {
+            let tail = s.batch(eq, rest, guards, root, fuel).entries;
+            let head = EEntry<Op, J, D>(r, s.graph.preview(eq, r, guards, s.weight, root, fuel, prices := s.prices()));
+            trans(cong_fn(λ d => Cons(EEntry(r, d), tail), s.score_spec(eq, r, guards, root, fuel).left),
+                cong_fn(λ xs => Cons(head, xs), s.report_entries(eq, rest, guards, root, fuel)))
+        },
+    }
+}
+
+theorem EGraph::start_report<Op, J, D>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, w: Op → Nat, root, fuel: Nat):
+    g.start_search(w).search(eq, rules, guards, root, fuel).report() = g.search(eq, rules, guards, w, root, fuel) {
+    cong_fn(λ es => ESearch<Op, J, D>(g, es), g.start_search(w).report_entries(eq, rules, guards, root, fuel))
+}
