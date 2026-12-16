@@ -2,7 +2,6 @@
 // fields, count and tag to be above these scratch ids.
 import bytes_level;
 import bytes_level_counted;
-import bytes_level_licm;
 import bytes_level_from_function_ir_complete;
 import function_ir;
 import function_ir_eval;

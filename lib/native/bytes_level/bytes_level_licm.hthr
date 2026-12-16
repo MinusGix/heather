@@ -1385,52 +1385,6 @@ theorem ne_of_not_same_licm(x, y: Nat, h: (!x.same(y)) = True): y ≠ x {
         cong_fn(λ (b: Bool) => !b, nat_same_refl(x)))))
 }
 
-theorem word_value_nat(x: BitVec(64), u: Nat): word_value(x, u) = BitVec::ofNat(x.toNat(), n := u) {
-    let unfolded: ((match Nat::equation(64, u) { Inl(e) => j(e, λ v _ => BitVec(v), x), Inr(_) => BitVec::ofNat(x.toNat(), n := u) }) =
-            BitVec::ofNat(x.toNat(), n := u)) =
-        match Nat::equation(64, u) {
-            Inl(e) => j(e, λ v e2 => j(e2, λ w _ => BitVec(w), x) = BitVec::ofNat(x.toNat(), n := v), sym(BitVec::ofNat_toNat(64, x))),
-            Inr(_) => refl,
-        };
-    unfolded
-}
-
-theorem word_value_64(x: BitVec(64)): word_value(x, 64) = x {
-    trans(word_value_nat(x, 64), BitVec::ofNat_toNat(64, x))
-}
-
-theorem word_value_resize(x: BitVec(64), from: Nat): word_value(x, from) = x.resize(from) {
-    trans(word_value_nat(x, from), sym(BitVec::resize_eq_ofNat_toNat(64, from, x)))
-}
-
-theorem read_values_append_one(xs: List<Typed>, y: Typed, l: Locals):
-    read_values(xs ++ [y], l) = read_values(xs, l).and_then(λ vs => l.read(y).map(λ v => vs ++ [v])) {
-    match xs {
-        Nil => {
-            let single: Value → List<Value> = λ v => [v];
-            match l.read(y) as λ o => o.and_then(λ (v: Value) => Some(single(v))) = o.map(single) { None => refl, Some(_) => refl }
-        },
-        Cons(x, rest) => match l.read(x) {
-            None => refl,
-            Some(vx) => {
-                let ih = read_values_append_one(rest, y, l);
-                trans(cong_fn(λ (o: Option<List<Value>>) => o.and_then(λ ys => Some(Cons(vx, ys))), ih),
-                    match read_values(rest, l) as λ o =>
-                        (o.and_then(λ vs => l.read(y).map(λ v => vs ++ [v]))).and_then(λ ys => Some(Cons(vx, ys))) =
-                        (o.and_then(λ ys => Some(Cons(vx, ys)))).and_then(λ vs => l.read(y).map(λ v => vs ++ [v])) {
-                        None => refl,
-                        Some(ws) => match l.read(y) as λ oy =>
-                            (oy.map(λ v => ws ++ [v])).and_then(λ ys => Some(Cons(vx, ys))) =
-                            oy.map(λ v => Cons(vx, ws) ++ [v]) {
-                            None => refl,
-                            Some(_) => refl,
-                        },
-                    })
-            },
-        },
-    }
-}
-
 theorem bind_values_append_one(ps: List<Typed>, q: Typed):
     (vs: List<Value>) → (val: Value) → (l: Locals) → vs.len() = ps.len() →
     bind_values(ps ++ [q], vs ++ [val], l) = bind_values(ps, vs, l).and_then(λ m => m.bind(q, val)) {
@@ -2184,7 +2138,7 @@ theorem resolve_id_sound(ins, ps: List<Typed>, inner_ref: Body, invs: List<Pair<
         None => λ _ hs => {
             let p = opt_map_some(inv_lookup(invs, id), HParam, e, hs);
             let fi = h_invs(id, p.witness, p.proof.left);
-            rewrite(sym(p.proof.right), trans(inv(p.witness, id, fi.left, fi.right, 64), word_value_64(state_word(state, p.witness))))
+            rewrite(sym(p.proof.right), trans(inv(p.witness, id, fi.left, fi.right, 64), word_value_word(state_word(state, p.witness))))
         },
     })(refl, h)
 }
@@ -2978,7 +2932,7 @@ theorem loop_pass_hoisted(ins, ps: List<Typed>, inner: Body, live: Live, p_id: N
                             refs := λ _ => refl),
                         memory := refl, io := refl);
                 let p_in: (l2.word(p_id) = val64) =
-                    trans(Valuation::set_here(l.words, p_id, word_value(val64), 64), word_value_64(val64));
+                    trans(Valuation::set_here(l.words, p_id, word_value(val64), 64), word_value_word(val64));
                 let ch_in: ConfigHoist(live, ins, ps, inner, p_id, val64, state, Nil, Config(l, m, io), Config(l2, m, io)) =
                     ConfigHoist(ag_in, p_in,
                         λ slot pid sinv htw u => bind_values_slot_word(ps, slot, state, Locals::empty(), l, pid, htw,
@@ -3053,7 +3007,7 @@ theorem loop_pass_hoisted(ins, ps: List<Typed>, inner: Body, live: Live, p_id: N
                                                                                 let sw_vs: (state_word(vs, slot) = z1.locals.word(id0)) = rewrite(nth_vs, refl);
                                                                                 trans(sw_vs,
                                                                                     trans(cong_fn(λ (k: Nat) => z1.locals.word(k), eqid),
-                                                                                        trans(hz.inv(slot, pid, si, htw2, 64), word_value_64(state_word(state, slot)))))
+                                                                                        trans(hz.inv(slot, pid, si, htw2, 64), word_value_word(state_word(state, slot)))))
                                                                             },
                                                                         })(refl, has_t)
                                                                     },
@@ -3284,7 +3238,7 @@ theorem Instr::step_below(self instr: Instr, bound: Nat, blocks: Blocks, ok: ins
                 opt_and_then_same(config_below(bound), cong_fn(λ (m: Heap) => m.load(loc, bytes), agree.memory),
                     λ x => ConfigBelow(agree.locals.set_word(output, word_value(x)), agree.memory, agree.io))),
         Store(bytes, view, place, value) => λ c => {
-            let veq = view_word_agrees(b.locals.words, a.locals.words, view, value, λ w => agree.locals.words(w, value, id_below_lt(value, bound, c)));
+            let veq = view_word_agrees(b.locals.words, a.locals.words, view, value, agree.locals.words(view, value, id_below_lt(value, bound, c)));
             opt_and_then_same(config_below(bound), agree.locals.refs(place), λ loc =>
                 opt_and_then_same(config_below(bound),
                     eq2_e(λ (m: Heap) (x: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.memory, veq),

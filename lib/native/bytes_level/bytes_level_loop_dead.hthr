@@ -566,7 +566,7 @@ theorem Instr::step_except(self instr: Instr, dead: List<Nat>, blocks: Blocks, a
                     λ x => ConfigExcept(agree.locals.set_word(output, word_value(x)), agree.memory, agree.io))),
         Store(bytes, view, place, value) => λ c => {
             let veq: (b.locals.view(view, value) = a.locals.view(view, value)) =
-                view_word_agrees(b.locals.words, a.locals.words, view, value, λ w => agree.locals.words(w, value, avoid_one_false(value, dead, c)));
+                view_word_agrees(b.locals.words, a.locals.words, view, value, agree.locals.words(view, value, avoid_one_false(value, dead, c)));
             option_and_then_same(config_except(dead), agree.locals.refs(place), λ loc =>
                 option_and_then_same(config_except(dead),
                     eq2_e(λ (m: Heap) (x: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.memory, veq),

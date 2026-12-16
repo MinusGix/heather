@@ -57,6 +57,7 @@ import function_ir_state;
 import linux_calls;
 import linux_world;
 import bitvec;
+import bitvec_resize;
 import bool;
 import list;
 import logic;
@@ -88,6 +89,21 @@ fn Locals::empty() → Locals { Locals(Valuation::zero(), λ (_: Nat) => None) }
 
 fn Locals::word(self l: Locals, id: Nat) → BitVec(64) { l.words(64, id) }
 
+// A word bound by a call, a loop or a load, at any width.
+theorem word_value_nat(x: BitVec(64), u: Nat): word_value(x, u) = BitVec::ofNat(x.toNat(), n := u) {
+    let unfolded: ((match Nat::equation(64, u) { Inl(e) => j(e, λ v _ => BitVec(v), x), Inr(_) => BitVec::ofNat(x.toNat(), n := u) }) =
+            BitVec::ofNat(x.toNat(), n := u)) =
+        match Nat::equation(64, u) {
+            Inl(e) => j(e, λ v e2 => rewrite(e2, in := x) = BitVec::ofNat(x.toNat(), n := v), sym(BitVec::ofNat_toNat(64, x))),
+            Inr(_) => refl,
+        };
+    unfolded
+}
+
+theorem word_value_resize(x: BitVec(64), from: Nat): word_value(x, from) = x.resize(from) {
+    trans(word_value_nat(x, from), sym(BitVec::resize_eq_ofNat_toNat(64, from, x)))
+}
+
 // A word id's view at width `view`, as a word: its low `view` bits
 // zero-extended, itself at 64.
 fn view_word(words: Valuation(), view, id: Nat) → BitVec(64) {
@@ -96,13 +112,17 @@ fn view_word(words: Valuation(), view, id: Nat) → BitVec(64) {
 
 fn Locals::view(self l: Locals, view, id: Nat) → BitVec(64) { view_word(l.words, view, id) }
 
-// Valuations that agree at an id at every width agree on its views.
-theorem view_word_agrees(a, b: Valuation(), view, id: Nat, at: (w: Nat) → a(w, id) = b(w, id)): view_word(a, view, id) = view_word(b, view, id) {
-    match view.same(64) as λ s => (match s { True => a(64, id), False => a(view, id).resize(64) }) =
-        (match s { True => b(64, id), False => b(view, id).resize(64) }) {
-        True => at(64),
-        False => cong_fn<BitVec(view), BitVec(64)>(λ x => x.resize(64), at(view)),
+// A store observes just the selected width, even for a valuation in
+// which the value at another width carries unrelated bits.
+theorem view_word_resize(words: Valuation(), view, id: Nat): view_word(words, view, id) = words(view, id).resize(64) {
+    match hs: view.same(64) {
+        True => rewrite(view.same_sound(64, hs), sym(BitVec::resize_self(64, words(64, id)))),
+        False => refl,
     }
+}
+
+theorem view_word_agrees(a, b: Valuation(), view, id: Nat, at: a(view, id) = b(view, id)): view_word(a, view, id) = view_word(b, view, id) {
+    trans(view_word_resize(a, view, id), trans(cong_fn(λ (x: BitVec(view)) => x.resize(64), at), sym(view_word_resize(b, view, id))))
 }
 
 fn Locals::set_word(self l: Locals, id: Nat, value: (w: Nat) → BitVec(w)) → Locals { Locals(Valuation::set(l.words, id, value), l.refs) }
@@ -123,7 +143,33 @@ fn read_values(vs: List<Typed>, l: Locals) → Option<List<Value>> {
     }
 }
 
-// A value bound at an id of its kind; nothing at one of the other kind.
+theorem read_values_append_one(xs: List<Typed>, y: Typed, l: Locals):
+    read_values(xs ++ [y], l) = read_values(xs, l).and_then(λ vs => l.read(y).map(λ v => vs ++ [v])) {
+    match xs {
+        Nil => {
+            let single: Value → List<Value> = λ v => [v];
+            match l.read(y) as λ o => o.and_then(λ (v: Value) => Some(single(v))) = o.map(single) { None => refl, Some(_) => refl }
+        },
+        Cons(x, rest) => match l.read(x) {
+            None => refl,
+            Some(vx) => {
+                let ih = read_values_append_one(rest, y, l);
+                trans(cong_fn(λ (o: Option<List<Value>>) => o.and_then(λ ys => Some(Cons(vx, ys))), ih),
+                    match read_values(rest, l) as λ o =>
+                        (o.and_then(λ vs => l.read(y).map(λ v => vs ++ [v]))).and_then(λ ys => Some(Cons(vx, ys))) =
+                        (o.and_then(λ ys => Some(Cons(vx, ys)))).and_then(λ vs => l.read(y).map(λ v => vs ++ [v])) {
+                        None => refl,
+                        Some(_) => match l.read(y) {
+                            None => refl,
+                            Some(_) => refl,
+                        },
+                    })
+            },
+        },
+    }
+}
+
+// A value bound at an id of its kind, nothing at one of the other kind.
 fn Locals::bind(self l: Locals, v: Typed, value: Value) → Option<Locals> {
     match v.kind {
         WordKind => match value { Word(w) => Some(l.set_word(v.id, word_value(w))), Ref(_) => None },

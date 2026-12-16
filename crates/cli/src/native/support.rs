@@ -189,8 +189,6 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("function_ir_pass", "lib/native/function_ir/function_ir_pass.hthr"),
     ("bytes_level_from_function_ir_shift", "lib/native/bytes_level/bytes_level_from_function_ir_shift.hthr"),
     ("bytes_level_from_function_ir_mem", "lib/native/bytes_level/bytes_level_from_function_ir_mem.hthr"),
-    ("bytes_level_loop_dead", "lib/native/bytes_level/bytes_level_loop_dead.hthr"),
-    ("bytes_level_licm", "lib/native/bytes_level/bytes_level_licm.hthr"),
     ("bytes_level_from_function_ir_copies", "lib/native/bytes_level/bytes_level_from_function_ir_copies.hthr"),
     ("bytes_level_from_function_ir_sound", "lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr"),
     ("bytes_level_from_function_ir_fits", "lib/native/bytes_level/bytes_level_from_function_ir_fits.hthr"),

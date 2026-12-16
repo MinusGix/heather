@@ -524,10 +524,7 @@ theorem LocalsAgree::word({live: Live}, {a, b: Locals}, self agree: LocalsAgree(
 
 theorem LocalsAgree::view({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), view, id: Nat, has: live.has(view, id) = True):
     b.view(view, id) = a.view(view, id) {
-    match hs: view.same(64) {
-        True => j(view.same_sound(64, hs), λ x _ => b.words(x, id) = a.words(x, id), agree.words(view, id, has)),
-        False => cong_fn(λ (x: BitVec(view)) => x.resize(64), agree.words(view, id, has)),
-    }
+    view_word_agrees(b.words, a.words, view, id, agree.words(view, id, has))
 }
 
 // The views a value of an id reads: a word's at 64.

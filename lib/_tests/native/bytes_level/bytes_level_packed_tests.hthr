@@ -1,0 +1,86 @@
+// Project every result to its declared width, including a byte swap
+// whose 32-bit and 64-bit answers select different bytes.
+import bytes_level::{run};
+import bytes_level_agree::{View};
+import bytes_level_packed;
+import bytes_memory;
+import function_ir;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bool;
+import list;
+import logic;
+
+fn swapped() → Program {
+    Program([Routine([word_id(0)], Leaf([Compute(Resize(64, 32, 1, 0)), Compute(ByteSwap(32, 2, 1)),
+        Compute(Move(32, 3, 2)), Compute(Resize(32, 64, 4, 3))]), [word_id(4)])])
+}
+
+fn reads() → Live { Live::indexed([View(64, 0), View(32, 1), View(32, 2), View(32, 3), View(64, 4)]) }
+
+theorem swapped_runs(blocks: Blocks, fuel: Nat, args: List<Value>, heap: Heap, io: Io):
+    run(swapped().packed(), blocks, fuel, 0, args, heap, io) = run(swapped(), blocks, fuel, 0, args, heap, io) {
+    swapped().packed_runs([reads()], refl, blocks, fuel, 0, args, heap, io)
+}
+
+theorem swapped_word(io: Io):
+    run(swapped().packed(), Blocks(λ _ => False), 1, 0, [Word(256)], Heap([], [], []), io) = Done(Answer([Word(65536)], Heap([], [], []), io)) { refl }
+
+fn transfer(view: Nat) → Program {
+    Program([Routine([ref_id(0), ref_id(1)], Leaf([Load(4, view, 2, 0), Compute(ByteSwap(view, 3, 2)), Store(4, view, 1, 3)]), [])])
+}
+
+fn transfer_reads(view: Nat) → Live { Only([View(view, 2), View(view, 3)]) }
+
+theorem narrow_ok(): can_pack_routines(transfer(32).routines, [transfer_reads(32)]) = True { refl }
+
+theorem whole_ok(): can_pack_routines(transfer(64).routines, [transfer_reads(64)]) = True { refl }
+
+theorem wrong_view(): can_pack_routines(transfer(32).routines, [transfer_reads(64)]) = False { refl }
+
+theorem bad_access(): can_pack_routines(transfer(16).routines, [transfer_reads(16)]) = False { refl }
+
+theorem too_narrow(): Instr::Store(8, 32, 1, 3).packable(transfer_reads(32)) = False { refl }
+
+theorem missing_store_read(): can_pack_routines(transfer(32).routines, [Only([View(32, 2)])]) = False { refl }
+
+theorem refuses_width_zero(): Port(0, 0).packable(Only([])) = False { refl }
+
+theorem refuses_width_65(): Port(0, 65).packable(Only([])) = False { refl }
+
+theorem refuses_extra_row(): can_pack_routines(swapped().routines, [reads(), reads()]) = False { refl }
+
+// Checking that a variable is a word does not check its width. Reading
+// the shifted value through a narrower view changes the answer.
+fn stale() → Program {
+    Program([Routine([word_id(0)], Leaf([Compute(LogicalShiftRight(64, 1, 0, 4)), Compute(Resize(8, 64, 2, 1))]), [word_id(2)])])
+}
+
+theorem kinds_are_enough_for_valid(): stale().valid() = True { refl }
+
+theorem mixed_output(): can_pack_routines(stale().routines, [Only([View(64, 0), View(8, 1), View(64, 2)])]) = False { refl }
+
+theorem hiding_a_demand_fails(): can_pack_routines(stale().routines, [Only([View(64, 0), View(64, 1), View(64, 2)])]) = False { refl }
+
+theorem original(io: Io):
+    run(stale(), Blocks(λ _ => False), 1, 0, [Word(256)], Heap([], [], []), io) = Done(Answer([Word(0)], Heap([], [], []), io)) { refl }
+
+theorem unchecked_projection(io: Io):
+    run(stale().packed(), Blocks(λ _ => False), 1, 0, [Word(256)], Heap([], [], []), io) = Done(Answer([Word(16)], Heap([], [], []), io)) { refl }
+
+// The state leaves a pass through a branch, then crosses a call.
+fn through_turn() → Program {
+    let inner = Seq(Leaf([Compute(Equal(64, 2, 1, 1))]), Branch(2, Leave([word_id(1)]), Again([word_id(1)])));
+    let body = Seq(Loop([word_id(0)], [word_id(1)], inner, [word_id(3)]), Call(1, [word_id(3)], [word_id(4)]));
+    Program(Cons(Routine([word_id(0)], body, [word_id(4)]), swapped().routines))
+}
+
+fn turn_live() → Live { Only([View(64, 0), View(64, 1), View(1, 2), View(64, 3), View(64, 4)]) }
+
+theorem checked_turn(): can_pack_routines(through_turn().routines, [turn_live(), reads()]) = True { refl }
+
+theorem missing_callee_row(): can_pack_routines(through_turn().routines, [turn_live()]) = False { refl }
+
+theorem after_call(io: Io):
+    run(through_turn().packed(), Blocks(λ _ => False), 3, 0, [Word(256)], Heap([], [], []), io) = Done(Answer([Word(65536)], Heap([], [], []), io)) { refl }

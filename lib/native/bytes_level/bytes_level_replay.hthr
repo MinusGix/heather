@@ -175,17 +175,6 @@ theorem compute_step(node: Node, blocks: Blocks, c: Config, pure: node.pure() = 
     compute_step_at(node, blocks, c, pure, node.total_defined_eq(c.locals.words, total))
 }
 
-// A word at every width, as a resize of it gives it.
-theorem word_value_nat(x: BitVec(64), w: Nat): word_value(x, w) = BitVec::ofNat(x.toNat()) {
-    let unfolded: ((match Nat::equation(64, w) { Inl(e) => j(e, λ v _ => BitVec(v), x), Inr(_) => BitVec::ofNat(x.toNat(), n := w) }) =
-            BitVec::ofNat(x.toNat(), n := w)) =
-        match Nat::equation(64, w) {
-            Inl(e) => j(e, λ v e2 => j(e2, λ u _ => BitVec(u), x) = BitVec::ofNat(x.toNat(), n := v), sym(BitVec::ofNat_toNat(64, x))),
-            Inr(_) => refl,
-        };
-    unfolded
-}
-
 // ---------------------------------------------------------------------------
 // What a replay knows of the old run where it stands
 

@@ -3,7 +3,6 @@
 import bytes_level;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_mem;
-import bytes_level_licm::{word_value_nat, word_value_resize};
 import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;

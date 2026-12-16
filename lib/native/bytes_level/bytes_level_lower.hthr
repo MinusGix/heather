@@ -3765,7 +3765,7 @@ theorem store_holds(bytes, view, place, value: Nat, blocks: Blocks, spans: Spans
             let parts = Bool::and_true_parts(has_kind(kinds, place, RefKind), has_kind(kinds, value, WordKind),
                 Bool::and_true_parts(access_ok(bytes, view), has_kind(kinds, place, RefKind) && has_kind(kinds, value, WordKind), yes).right);
             let word: (view_word(values, view, value) = c.locals.view(view, value)) = view_word_agrees(values, c.locals.words, view, value,
-                λ w => c.locals.agrees_word(spans, values, kinds, value, parts.right, agrees, w));
+                c.locals.agrees_word(spans, values, kinds, value, parts.right, agrees, view));
             Exists(loc, ⟨c.locals.ref_at(spans, values, kinds, place, parts.left, agrees, loc, first.proof.left),
                 j(sym(word), λ w _ => c.memory.put(blocks.written, loc, piece(w)) = Some(after.memory),
                     trans(second.proof.left, cong_fn<Config, Option<Heap>>(λ y => Some(y.memory), e)))⟩)

@@ -5,7 +5,6 @@ import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import function_ir_lower;
 import x86_64;
-import bytes_level_licm::{word_value_resize};
 import bytes_memory;
 import x86_64_call_contract;
 import function_ir;

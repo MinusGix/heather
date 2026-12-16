@@ -932,9 +932,9 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
         let f = fits.left(index, Inl(refl));
         agree(index, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, 64)
     };
-    let value_all: ((w: Nat) → c.locals.words(w, value) = values(w, value)) = λ w => {
+    let value_same: (c.locals.words(wide_view(bytes), value) = values(wide_view(bytes), value)) = {
         let f = fits.left(value, Inr(Inl(refl)));
-        agree(value, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, w)
+        agree(value, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, wide_view(bytes))
     };
     let abs_len = fits.right.right.right.right.left;
     let k_wr: (written(k) = True) = fits.right.right.right.right.right.left;
@@ -984,7 +984,7 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
                         let bsz = views_hold_size(count, views, c.memory, buffers, held.right, k, k_lt);
                         let bs_v = low_bytes(bytes, view_word(values, wide_view(bytes), value));
                         let bs_same: (low_bytes(bytes, mid.locals.view(wide_view(bytes), value)) = bs_v) =
-                            cong_fn<BitVec(64), List<BitVec(8)>>(λ x => low_bytes(bytes, x), view_word_agrees(c.locals.words, values, wide_view(bytes), value, value_all));
+                            cong_fn<BitVec(64), List<BitVec(8)>>(λ x => low_bytes(bytes, x), view_word_agrees(c.locals.words, values, wide_view(bytes), value, value_same));
                         let loc_v = Loc(views(k).block, views(k).offset + vi);
                         let loc_eq: (loc = loc_v) = cong_fn<Nat, Loc>(λ n => Loc(views(k).block, views(k).offset + n), i_eq);
                         let mem_placed: (st_c.memory = c.memory.placed(loc_v, Piece::plain(bs_v))) =
