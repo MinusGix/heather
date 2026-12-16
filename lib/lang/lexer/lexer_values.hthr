@@ -12,9 +12,9 @@ import bitvec;
 import bitvec_nat;
 import bitvec_omega;
 import char;
-import omega;
 import solver_auto_path;
 import lexer_escape;
+import lexer_escape_state;
 
 // Read exactly one escape and leave the remaining input untouched.
 fn read_escape(s: u64, input: List<u64>) → Option<Pair<Nat, List<u64>>> {
@@ -22,8 +22,8 @@ fn read_escape(s: u64, input: List<u64>) → Option<Pair<Nat, List<u64>>> {
         Nil => None,
         Cons(b, rest) => {
             let next = lex_escape_step(s, b);
-            if next.unsigned_lt_bit(0x110000) { Some(Pair(next.toNat(), rest)) }
-            else if next.eq_bit(0x110000) { None } else { read_escape(next, rest) }
+            if next.unsigned_lt_bit(ESCAPE_ERROR) { Some(Pair(next.toNat(), rest)) }
+            else if next.eq_bit(ESCAPE_ERROR) { None } else { read_escape(next, rest) }
         },
     }
 }
@@ -57,7 +57,7 @@ theorem escape_not_hex(b: u64, decimal: ¬(48 <= b ∧ b < 58), upper: ¬(65 <= 
 
 // The pending word holds the mathematical prefix times sixteen plus the digit.
 theorem step_digit(n, b: u64, bound: n < 0x11000, digit: escape_digit(b) < 16):
-    escape_extend(n, b).toNat() = 0x200000 + n.toNat() * 16 + escape_digit(b).toNat() {
+    escape_extend(n, b).toNat() = UNICODE_BASE.toNat() + n.toNat() * 16 + escape_digit(b).toNat() {
     let h: ((n.unsigned_lt_bit(0x11000) && (escape_digit(b)).unsigned_lt_bit(16)) = True) = bv_omega;
     rewrite by auto_path(escape_extend(n, b)); bv_omega
 }
@@ -66,45 +66,45 @@ theorem step_digit(n, b: u64, bound: n < 0x11000, digit: escape_digit(b) < 16):
 // answer with exactly the unexamined suffix.
 theorem read_head(s, b: u64, rest: List<u64>):
     read_escape(s, Cons(b, rest)) =
-        if lex_escape_step(s, b).unsigned_lt_bit(0x110000) { Some(Pair(lex_escape_step(s, b).toNat(), rest)) }
-        else if lex_escape_step(s, b).eq_bit(0x110000) { None } else { read_escape(lex_escape_step(s, b), rest) } { refl }
+        if lex_escape_step(s, b).unsigned_lt_bit(ESCAPE_ERROR) { Some(Pair(lex_escape_step(s, b).toNat(), rest)) }
+        else if lex_escape_step(s, b).eq_bit(ESCAPE_ERROR) { None } else { read_escape(lex_escape_step(s, b), rest) } { refl }
 
-theorem read_more(s, b, next: u64, rest: List<u64>, step: lex_escape_step(s, b) = next, more: 0x110000 < next):
+theorem read_more(s, b, next: u64, rest: List<u64>, step: lex_escape_step(s, b) = next, more: ESCAPE_ERROR < next):
     read_escape(s, Cons(b, rest)) = read_escape(next, rest) {
-    let h: (0x110000 <= next) = bv_omega;
-    let e: (next ≠ 0x110000) = bv_omega;
+    let h: (ESCAPE_ERROR <= next) = bv_omega;
+    let e: (next ≠ ESCAPE_ERROR) = bv_omega;
     rewrite read_head(s, b, rest);
     rewrite step;
-    rewrite BitVec::unsigned_lt_bit_false(next, 0x110000, h), BitVec::eq_bit_of_ne(64, next, 0x110000, e);
+    rewrite BitVec::unsigned_lt_bit_false(next, ESCAPE_ERROR, h), BitVec::eq_bit_of_ne(64, next, ESCAPE_ERROR, e);
     refl
 }
 
-theorem read_done(s, b, v: u64, rest: List<u64>, step: lex_escape_step(s, b) = v, small: v < 0x110000):
+theorem read_done(s, b, v: u64, rest: List<u64>, step: lex_escape_step(s, b) = v, small: v < ESCAPE_ERROR):
     read_escape(s, Cons(b, rest)) = Some(Pair(v.toNat(), rest)) {
     rewrite read_head(s, b, rest);
-    rewrite step, BitVec::unsigned_lt_bit_true(v, 0x110000, small);
+    rewrite step, BitVec::unsigned_lt_bit_true(v, ESCAPE_ERROR, small);
     refl
 }
 
-theorem read_bad(s, b: u64, rest: List<u64>, step: lex_escape_step(s, b) = 0x110000):
+theorem read_bad(s, b: u64, rest: List<u64>, step: lex_escape_step(s, b) = ESCAPE_ERROR):
     read_escape(s, Cons(b, rest)) = None {
     rewrite read_head(s, b, rest); rewrite step; refl
 }
 
 // The pending accumulator stays disjoint from all the byte escape states.
-theorem read_unicode_step(n, b: u64, fits: n < 0x110000):
-    lex_escape_step(0x200000 + n, b) = if b.eq_bit(125) { escape_finish(n) } else { escape_extend(n, b) } {
-    let s: u64 = 0x200000 + n;
+theorem read_unicode_step(n, b: u64, fits: n < ESCAPE_ERROR):
+    lex_escape_step(UNICODE_BASE + n, b) = if b.eq_bit(125) { escape_finish(n) } else { escape_extend(n, b) } {
+    let s: u64 = UNICODE_BASE + n;
     let h: (2 <= s) = bv_omega;
-    let h1: (s ≠ 0x110001) = bv_omega;
-    let h2: (s ≠ 0x110002) = bv_omega;
-    let h3: (s ≠ 0x110003) = bv_omega;
-    let h4: (16 <= s - 0x110010) = bv_omega;
-    let h5: (0x200000 <= s) = bv_omega;
-    let sub: (s - 0x200000 = n) = bv_omega;
+    let h1: (s.eq_bit(HEX_HIGH) = False) = bv_omega;
+    let h2: (s.eq_bit(UNICODE_BRACE) = False) = bv_omega;
+    let h3: (s.eq_bit(UNICODE_FIRST) = False) = bv_omega;
+    let h4: ((s - HEX_LOW_BASE).unsigned_lt_bit(16) = False) = bv_omega;
+    let h5: (s.unsigned_lt_bit(UNICODE_BASE) = False) = bv_omega;
+    let sub: (s - UNICODE_BASE = n) = bv_omega;
     match test: b.eq_bit(125) {
-        True => { rewrite by auto_path(lex_escape_step(s, b)); refl },
-        False => { rewrite by auto_path(lex_escape_step(s, b)); refl },
+        True => { rewrite by auto_path(lex_escape_step(s, b)); cong_fn(escape_finish, sub) },
+        False => { rewrite by auto_path(lex_escape_step(s, b)); cong_fn(λ (x: u64) => escape_extend(x, b), sub) },
     }
 }
 
@@ -140,9 +140,9 @@ theorem too_large(ds: List<u64>, rest: List<u64>): (n: Nat) → 0x110000 <= n �
     }
 }
 
-theorem close_unicode(n: u64, fits: n < 0x110000, rest: List<u64>):
-    read_escape(0x200000 + n, Cons(125, rest)) = scalar_answer(n.toNat(), rest) {
-    let s: u64 = 0x200000 + n;
+theorem close_unicode(n: u64, fits: n < ESCAPE_ERROR, rest: List<u64>):
+    read_escape(UNICODE_BASE + n, Cons(125, rest)) = scalar_answer(n.toNat(), rest) {
+    let s: u64 = UNICODE_BASE + n;
     let step: (lex_escape_step(s, 125) = escape_finish(n)) = read_unicode_step(n, 125, fits);
     let ok: (n.toNat() + 1 <= 0x110000) = fits;
     rewrite scalar_form(n.toNat(), rest), Nat::leb_true(n.toNat() + 1, 0x110000, ok);
@@ -159,12 +159,13 @@ theorem close_unicode(n: u64, fits: n < 0x110000, rest: List<u64>):
             match (n.toNat() + 1).le_dec(0xe000) {
                 Inl(mid) => {
                     let sur: (n < 0xe000) = mid;
-                    let eq: (escape_finish(n) = 0x110000) = by auto_path(escape_finish(n));
+                    let eq: (escape_finish(n) = ESCAPE_ERROR) = by auto_path(escape_finish(n));
                     rewrite Nat::leb_true(n.toNat() + 1, 0xe000, mid);
                     read_bad(s, 125, rest, trans(step, eq))
                 },
                 Inr(last) => {
                     let hi: ((0xe000: u64) <= n) = bv_omega;
+                    let valid: (n.unsigned_lt_bit(ESCAPE_ERROR) = True) = BitVec::unsigned_lt_bit_true(n, ESCAPE_ERROR, fits);
                     let eq: (escape_finish(n) = n) = by auto_path(escape_finish(n));
                     rewrite Nat::leb_false(n.toNat() + 1, 0xe000, omega);
                     read_done(s, 125, n, rest, trans(step, eq), fits)
@@ -174,8 +175,8 @@ theorem close_unicode(n: u64, fits: n < 0x110000, rest: List<u64>):
     }
 }
 
-theorem digit_step(n, b: u64, fits: n < 0x110000, digit: escape_digit(b) < 16):
-    lex_escape_step(0x200000 + n, b) = escape_extend(n, b) {
+theorem digit_step(n, b: u64, fits: n < ESCAPE_ERROR, digit: escape_digit(b) < 16):
+    lex_escape_step(UNICODE_BASE + n, b) = escape_extend(n, b) {
     let ne: (b ≠ 125) = λ h => {
         let bad: ((16: u64) < 16) = rewrite(h, in := digit);
         bv_omega
@@ -183,8 +184,8 @@ theorem digit_step(n, b: u64, fits: n < 0x110000, digit: escape_digit(b) < 16):
     rewrite read_unicode_step(n, b, fits), BitVec::eq_bit_of_ne(64, b, 125, ne); refl
 }
 
-theorem unicode_run(ds, rest: List<u64>): (n: u64) → n < 0x110000 → hex_digits(ds) →
-    read_escape(0x200000 + n, ds ++ Cons(125, rest)) = scalar_answer(hex_value(ds, n.toNat()), rest) {
+theorem unicode_run(ds, rest: List<u64>): (n: u64) → n < ESCAPE_ERROR → hex_digits(ds) →
+    read_escape(UNICODE_BASE + n, ds ++ Cons(125, rest)) = scalar_answer(hex_value(ds, n.toNat()), rest) {
     match ds {
         Nil => λ n fits _ => close_unicode(n, fits, rest),
         Cons(b, t) => λ n fits good => {
@@ -196,16 +197,17 @@ theorem unicode_run(ds, rest: List<u64>): (n: u64) → n < 0x110000 → hex_digi
                     let bound: (n < 0x11000) = small;
                     let m: u64 = n * 16 + escape_digit(b);
                     let eq: (m.toNat() = n.toNat() * 16 + escape_digit(b).toNat()) = bv_omega;
-                    let more: (m < 0x110000) = bv_omega;
+                    let more: (m < ESCAPE_ERROR) = bv_omega;
                     let ext = step_digit(n, b, bound, digit);
-                    let packed: (escape_extend(n, b) = 0x200000 + m) = bv_omega;
-                    let advance = read_more(0x200000 + n, b, 0x200000 + m, tail, trans(step, packed), bv_omega);
+                    let packed: (escape_extend(n, b) = UNICODE_BASE + m) = bv_omega;
+                    let state: EscapeState = UnicodeDigits(m, more);
+                    let advance = read_more(UNICODE_BASE + n, b, state.code(), tail, trans(step, packed), state.pending().left);
                     trans(advance, rewrite(eq, in := unicode_run(t, rest, m, more, good.right)))
                 },
                 Inr(big) => {
                     let no: ((n.unsigned_lt_bit(0x11000) && escape_digit(b).unsigned_lt_bit(16)) = False) = bv_omega;
-                    let bad: (escape_extend(n, b) = 0x110000) = by auto_path(escape_extend(n, b));
-                    trans(read_bad(0x200000 + n, b, tail, trans(step, bad)), sym(too_large(t, rest, n.toNat() * 16 + escape_digit(b).toNat(), omega)))
+                    let bad: (escape_extend(n, b) = ESCAPE_ERROR) = by auto_path(escape_extend(n, b));
+                    trans(read_bad(UNICODE_BASE + n, b, tail, trans(step, bad)), sym(too_large(t, rest, n.toNat() * 16 + escape_digit(b).toNat(), omega)))
                 },
             }
         },
@@ -217,10 +219,10 @@ theorem unicode_run(ds, rest: List<u64>): (n: u64) → n < 0x110000 → hex_digi
 theorem unicode_escape(b: u64, ds, rest: List<u64>, first: escape_digit(b) < 16, good: hex_digits(ds)):
     read_escape(0, Cons(117, Cons(123, Cons(b, ds ++ Cons(125, rest))))) =
         scalar_answer(hex_value(Cons(b, ds), 0), rest) {
-    let eq: (lex_escape_step(0x110003, b) = lex_escape_step(0x200000 + 0, b)) = sym(digit_step(0, b, bv_omega, first));
+    let eq: (lex_escape_step(UNICODE_FIRST, b) = lex_escape_step(UNICODE_BASE + 0, b)) = sym(digit_step(0, b, bv_omega, first));
     let tail = ds ++ Cons(125, rest);
-    let start: (read_escape(0x110003, Cons(b, tail)) = read_escape(0x200000 + 0, Cons(b, tail))) = {
-        rewrite read_head(0x110003, b, tail), eq; refl
+    let start: (read_escape(UNICODE_FIRST, Cons(b, tail)) = read_escape(UNICODE_BASE + 0, Cons(b, tail))) = {
+        rewrite read_head(UNICODE_FIRST, b, tail), eq; refl
     };
     trans(start, unicode_run(Cons(b, ds), rest, 0, bv_omega, And(first, good)))
 }
@@ -229,15 +231,16 @@ theorem unicode_escape(b: u64, ds, rest: List<u64>, first: escape_digit(b) < 16,
 theorem byte_escape(a, b: u64, rest: List<u64>, high: escape_digit(a) < 16, low: escape_digit(b) < 16):
     read_escape(1, Cons(120, Cons(a, Cons(b, rest)))) =
         Some(Pair(escape_digit(a).toNat() * 16 + escape_digit(b).toNat(), rest)) {
-    let s: u64 = 0x110010 + escape_digit(a);
-    let next: (lex_escape_step(0x110001, a) = s) = cong_fn(λ (ok: Bool) => if ok { s } else { (0x110000: u64) }, BitVec::unsigned_lt_bit_true(escape_digit(a), 16, high));
-    let first = read_more(0x110001, a, s, Cons(b, rest), next, bv_omega);
+    let s: u64 = HEX_LOW_BASE + escape_digit(a);
+    let next: (lex_escape_step(HEX_HIGH, a) = s) = cong_fn(λ (ok: Bool) => if ok { s } else { ESCAPE_ERROR }, BitVec::unsigned_lt_bit_true(escape_digit(a), 16, high));
+    let state: EscapeState = HexLow(escape_digit(a), high);
+    let first = read_more(HEX_HIGH, a, state.code(), Cons(b, rest), next, state.pending().left);
     let h: (2 <= s) = bv_omega;
-    let h1: (s ≠ 0x110001) = bv_omega;
-    let h2: (s ≠ 0x110002) = bv_omega;
-    let h3: (s ≠ 0x110003) = bv_omega;
-    let h4: (s - 0x110010 < 16) = bv_omega;
-    let val: u64 = (s - 0x110010) * 16 + escape_digit(b);
+    let h1: (s.eq_bit(HEX_HIGH) = False) = bv_omega;
+    let h2: (s.eq_bit(UNICODE_BRACE) = False) = bv_omega;
+    let h3: (s.eq_bit(UNICODE_FIRST) = False) = bv_omega;
+    let h4: ((s - HEX_LOW_BASE).unsigned_lt_bit(16) = True) = bv_omega;
+    let val: u64 = (s - HEX_LOW_BASE) * 16 + escape_digit(b);
     let second: (lex_escape_step(s, b) = val) = by auto_path(lex_escape_step(s, b));
     let eq: (val.toNat() = escape_digit(a).toNat() * 16 + escape_digit(b).toNat()) = bv_omega;
     trans(first, rewrite(eq, in := read_done(s, b, val, rest, second, bv_omega)))

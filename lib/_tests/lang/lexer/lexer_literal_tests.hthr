@@ -3,13 +3,14 @@ import logic;
 import bool;
 import list;
 import bitvec;
-import byte;
 import option;
 import char;
 import string;
 import utf8;
+import parser::chunks;
 import lexer_tokens;
 import lexer_literal;
+import lexer_literal_derivation;
 
 fn first_literal(text: String) → Option<Literal> {
     let source = utf8::encode(text);
@@ -31,3 +32,24 @@ theorem lone_surrogate(): first_literal("\"\\u{DFFF}\"") = None { refl }
 theorem empty_text(): first_literal("\"\"") = Some(Literal::Text("")) { refl }
 theorem many_chars(): first_literal("'ab'") = None { refl }
 theorem name_is_not_a_literal(): first_literal("name") = None { refl }
+
+// The four-byte case must pay for every output byte, even between
+// unescaped bytes. The relation rules out all results for a truncated unit.
+theorem wide_derivation():
+    DecodesLiteral(False, 34, utf8::encode("x\\u{1f600}y"), utf8::encode("x😀y")) {
+    literal_iff(False, 34, utf8::encode("x\\u{1f600}y"), utf8::encode("x😀y")).mp(refl)
+}
+
+theorem truncated_escape(out: List<u8>, run: DecodesLiteral(True, 34, utf8::encode("z\\xA"), out)): False {
+    literal_refused(True, 34, utf8::encode("z\\xA")).mp(refl, out, run)
+}
+
+// Build the derivation from the grammar alone and use completeness
+// to obtain the answer, including the byte after the escape.
+theorem escape_then_plain(): literal_bytes(False, 34, [92, 110, 65]) = Some([10, 65]) {
+    let rule = literal_rule(False, 34);
+    let end = decodes_nil<u64, u8>(rule);
+    let a = decodes_cons<u64, u8>(rule, 65, [], [65], [], [], Ordinary(refl, refl, refl, refl), end);
+    let path = decodes_cons<u64, u8>(rule, 92, [110, 65], [10], [65], [65], Escaped(refl, 10, refl, refl), a);
+    literal_iff(False, 34, [92, 110, 65], [10, 65]).mpr(path)
+}

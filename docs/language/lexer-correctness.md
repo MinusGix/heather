@@ -47,6 +47,22 @@ machine operation. The former shows that if the last slot is already in
 use, an outgoing nonzero carry would contradict the bound on the whole
 mantissa. The proof still allows another digit to be read in that state.
 
+[RadixAccumulator](../../lib/std/num/radix_accumulator.hthr) packages the
+second argument as a library result. After `k` charged positions the
+value is below `base^k`. A digit charges one position when its radix is
+at most the base and the digit is below the base. A separator charges a
+position without changing the value. Here the base is 16 and eight
+positions fit in one limb. The stronger language condition that a digit
+belongs to its particular radix lives in the spelling grammar.
+
+[DigitRules](../../lib/lang/lexer/lexer_numeral_forward.hthr) describes how
+a scanner enters a run, reads another digit and resumes after a separator.
+The single `digit_path` induction handles integral, fractional and exponent
+digits. Only an initial decimal needs a distinct state for a lone zero,
+because the next byte may introduce a radix prefix. The [path tactic](../../lib/std/tactic/solver_auto_path.hthr)
+computes closed dispatch guards and uses local evidence for the symbolic
+digit tests. Its proof terms pass through the ordinary kernel.
+
 ### Two distinct exponent limits
 
 The [reader](../../lib/lang/lexer/lexer_numeral.hthr) checks the magnitude
@@ -170,10 +186,75 @@ input byte. The [source client](../../lib/_tests/lang/ownership/owned_pin_quoted
 checks both the return word and the entire mutated buffer. Regenerate
 the source proof with `python3 scripts/owned-pin/quoted.py` and the
 native entry with `scripts/linked --owned=lex_quoted`. The
-[recursive reader](../../lib/lang/lexer/lexer_literal.hthr) remains
-an independent specification for the loop, sharing the escape step.
-[Kernel examples](../../lib/_tests/lang/lexer/lexer_quoted_tests.hthr)
-compare the two on mixed text and bytes.
+[kernel examples](../../lib/_tests/lang/lexer/lexer_quoted_tests.hthr)
+compare the owned loop with the functional reader on mixed text and bytes.
+
+### What counts as a decoding?
+
+[LiteralUnit](../../lib/lang/lexer/lexer_literal.hthr) has two constructors.
+An ordinary byte emits itself and leaves the tail untouched. An escape
+reads through its final byte and emits a byte or the UTF-8 encoding of
+a scalar. The escape rule shares `read_escape` and `escaped_bytes` with
+the reader. An error in either shared definition could satisfy this
+specification. The [escape value proofs](../../lib/lang/lexer/lexer_values.hthr)
+give separate arithmetic meaning to hexadecimal and Unicode escapes.
+
+The [parser library](../../lib/std/parser/chunks.hthr) chains units by
+a finite sequence of steps on pairs of remaining input and output. A
+complete derivation ends with both lists empty. The lexer proves one
+unit agrees with the rule. The library supplies the induction on runs.
+The resulting [literal theorems](../../lib/lang/lexer/lexer_literal_derivation.hthr)
+apply to arbitrary interiors, before delimiter checks, UTF-8 validation
+of the complete result or the single-character check.
+
+- `literal_iff` equates a successful `literal_bytes` result with a
+  `DecodesLiteral` derivation for exactly that output.
+- `literal_refused` characterizes failure as the absence of any derivation.
+  `literal_deterministic` equates the outputs of two derivations.
+- `literal_nonexpanding` pays for the output of each unit. A simple
+  text escape emits one ASCII byte. A Unicode escape must consume at
+  least the backslash, `u`, opening brace and another byte, enough for
+  even a four-byte encoding. `chunks_prefix_fit` lifts the bound to every
+  unit boundary and `literal_fits` gives the whole-input bound.
+
+### Representation of partial escapes
+
+[EscapeState](../../lib/lang/lexer/lexer_escape_state.hthr) names the
+continuations and bounds their payloads. Its `pending` theorem separates
+every encoding from both quote states, the error and completed values.
+The owned routines still use words at the machine boundary.
+
+| Word | Meaning |
+| --- | --- |
+| 0 or 1 as an initial argument | Text or byte mode immediately after the backslash |
+| Below `0x110000` as a result | Completed value |
+| `0x110000` | Refusal |
+| `0x110001`, `0x110010 + h` | Waiting for the high hex digit, or for the low digit with `h < 16` |
+| `0x110002`, `0x110003` | Waiting for the opening brace, or for the first Unicode digit |
+| `0x200000 + n` | At least one digit read, with `n < 0x110000`. Scalar validity is checked on closing the brace. |
+| `0x110004`, `0x110005` | Ordinary quoted input, or just after a backslash |
+
+Distinguishing the first digit from an accumulated zero explains why
+`\u{}` fails and `\u{0}` succeeds.
+
+### Target for the linked reader
+
+The next theorem should quantify over every byte interior in a correctly
+sized buffer, either mode and either delimiter. Success with length
+`k + 1` should be equivalent to a derivation emitting the first `k`
+output words, interpreted as bytes. Zero should be equivalent to the
+absence of a derivation. At each unit boundary the buffer prefix should
+contain the bytes emitted so far and the unread suffix should equal the
+original suffix. Bytes between the write and read cursors can be ignored.
+The prefix bound supplies cursor order. Proving what the writes do still
+requires a simulation of `quoted_step`, `quoted_emit` and the loop.
+
+For the full lexer, the analogous target is one relation for a source
+and its outcome. Its success case should derive a maximal token and
+payload at each step through EOF. Its error case should derive the
+successful prefix and the first failing boundary or payload. Both
+directions matter because soundness alone permits a lexer that always
+refuses. This target remains open.
 
 ## Where the guarantees meet
 

@@ -12,10 +12,11 @@ import bitvec_resize;
 import char;
 import utf8;
 import string;
-import omega;
+import parser::chunks;
 import lexer_scan;
 import lexer_tokens;
 import lexer_escape;
+import lexer_escape_state;
 import lexer_values;
 
 // Every successful escape consumes at least one byte. No well-formedness
@@ -27,7 +28,7 @@ theorem read_escape_shorter(input: List<u64>, result: Pair<Nat, List<u64>>):
         Cons(b, t) => λ s h => {
             let n = lex_escape_step(s, b);
             let run = trans(sym(read_head(s, b, t)), h);
-            match answer: n.unsigned_lt_bit(0x110000) {
+            match answer: n.unsigned_lt_bit(ESCAPE_ERROR) {
                 True => {
                     let hit: (Some(Pair(n.toNat(), t)) = Some(result)) = rewrite(answer, in := run);
                     invert hit;
@@ -35,7 +36,7 @@ theorem read_escape_shorter(input: List<u64>, result: Pair<Nat, List<u64>>):
                 },
                 False => {
                     let next = rewrite(answer, in := run);
-                    match stop: n.eq_bit(0x110000) {
+                    match stop: n.eq_bit(ESCAPE_ERROR) {
                         True => {
                             let bad: (None<Pair<Nat, List<u64>>> = Some(result)) = rewrite(stop, in := next);
                             absurd(bad)
@@ -56,33 +57,105 @@ theorem read_escape_shorter(input: List<u64>, result: Pair<Nat, List<u64>>):
 // either one arbitrary byte or the UTF-8 encoding of a scalar.
 fn escaped_bytes(bytes: Bool, n: Nat) → Option<List<u8>> {
     if bytes { if n.leb(255) { Some([BitVec::ofNat(n)]) } else { None } }
-    else if h: scalar(n) { Some(utf8::encode_char(Char(n, h))) } else { None }
+    else { match is_scalar(n).is_true_dec() {
+        Inl(h) => Some(utf8::encode_char(Char(n, h))),
+        Inr(_) => None,
+    } }
 }
 
-fn literal_body(bytes: Bool, quote: u64, input: List<u64>) → Option<List<u8>> decreases input.len() {
-    match input {
-        Nil => Some([]),
-        Cons(b, t) => {
-            if b.eq_bit(92) {
-                let mode: u64 = if bytes { 1 } else { 0 };
-                match found: read_escape(mode, t) {
-                    None => None,
-                    Some(r) => {
-                        let shorter = read_escape_shorter(t, r, mode, found);
-                        let more = literal_body(bytes, quote, r.snd) decreasing escaped;
-                        escaped_bytes(bytes, r.fst).and_then(λ prefix => more.map(λ tail => prefix ++ tail))
-                    },
-                }
-            } else if b.eq_bit(quote) || b.eq_bit(10) || !b.unsigned_lt_bit(if bytes { 128 } else { 256 }) {
-                None
-            } else {
-                let more = literal_body(bytes, quote, t) decreasing raw;
-                more.map(λ tail => Cons(BitVec::ofNat(b.toNat()), tail))
+fn forbidden_byte(bytes: Bool, quote, b: u64) → Bool {
+    b.eq_bit(quote) || b.eq_bit(10) || !b.unsigned_lt_bit(if bytes { 128 } else { 256 })
+}
+
+// The grammar of one unit says what it emits and where reading resumes.
+// It has no cursor, fuel, or output buffer.
+inductive LiteralUnit(bytes: Bool, quote, b: u64, tail: List<u64>, part: List<u8>, rest: List<u64>) {
+    Ordinary(plain: b.eq_bit(92) = False, ok: forbidden_byte(bytes, quote, b) = False,
+        one: part = [BitVec::ofNat(b.toNat())], same: rest = tail),
+    Escaped(slash: b.eq_bit(92) = True, n: Nat,
+        read: read_escape(escape_mode(bytes), tail) = Some(Pair(n, rest)),
+        emit: escaped_bytes(bytes, n) = Some(part)),
+}
+
+fn literal_rule(bytes: Bool, quote: u64) → ChunkRule<u64, u8>() {
+    λ b t part rest => LiteralUnit(bytes, quote, b, t, part, rest)
+}
+
+fn literal_case(bytes: Bool, b: u64, t: List<u64>, slash, bad: Bool) → Option<Pair<List<u8>, List<u64>>> {
+    if slash {
+        read_escape(escape_mode(bytes), t).and_then(λ r =>
+            escaped_bytes(bytes, r.fst).map(λ part => Pair(part, r.snd)))
+    } else if bad { None }
+    else { Some(Pair([BitVec::ofNat(b.toNat())], t)) }
+}
+
+fn literal_unit(bytes: Bool, quote, b: u64, t: List<u64>) → Option<Pair<List<u8>, List<u64>>> {
+    literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b))
+}
+
+theorem unit_sound(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>,
+    hit: literal_unit(bytes, quote, b, t) = Some(Pair(part, rest))): LiteralUnit(bytes, quote, b, t, part, rest) {
+    let step: (literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b)) = Some(Pair(part, rest))) = hit;
+    match slash: b.eq_bit(92) {
+        False => match bad: forbidden_byte(bytes, quote, b) {
+            True => absurd(rewrite(slash, bad, in := step)),
+            False => {
+                let eq: (Some(Pair([BitVec::ofNat(b.toNat())], t)) = Some(Pair(part, rest))) = rewrite(slash, bad, in := step);
+                invert eq;
+                Ordinary(slash, bad, refl, refl)
+            },
+        },
+        True => {
+            let run: (read_escape(escape_mode(bytes), t).and_then(λ r =>
+                escaped_bytes(bytes, r.fst).map(λ p => Pair(p, r.snd))) = Some(Pair(part, rest))) = rewrite(slash, in := step);
+            let ⟨r, read, more⟩ = Option::and_then_split(run);
+            match r {
+                Pair(n, suffix) => {
+                    let ⟨p, emit, same⟩ = Option::map_split(more);
+                    let value: (p = part) = inj(same);
+                    let left: (suffix = rest) = cong_fn(λ (x: Pair<List<u8>, List<u64>>) => x.snd, same);
+                    let found: (read_escape(escape_mode(bytes), t) = Some(Pair(n, suffix))) = read;
+                    let wrote: (escaped_bytes(bytes, n) = Some(p)) = emit;
+                    Escaped(slash, n, rewrite(left, in := found), rewrite(value, in := wrote))
+                },
             }
         },
     }
-    on decreasing escaped := omega;
-    on decreasing raw := omega;
+}
+
+theorem unit_complete(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>,
+    unit: LiteralUnit(bytes, quote, b, t, part, rest)): literal_unit(bytes, quote, b, t) = Some(Pair(part, rest)) {
+    let eq: (literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b)) = Some(Pair(part, rest))) = match unit {
+        Ordinary(plain, ok, one, same) => { rewrite plain, ok, one, same; refl },
+        Escaped(slash, _, read, emit) => {
+            let done: (read_escape(escape_mode(bytes), t).and_then(λ r =>
+                escaped_bytes(bytes, r.fst).map(λ p => Pair(p, r.snd))) = Some(Pair(part, rest))) =
+                { rewrite read, emit; refl };
+            rewrite slash; done
+        },
+    };
+    eq
+}
+
+fn literal_reader(bytes: Bool, quote: u64) → ChunkReader<u64, u8> {
+    ChunkReader(λ b t => literal_unit(bytes, quote, b, t), λ b t r hit => match r {
+        Pair(part, rest) => match unit_sound(bytes, quote, b, t, part, rest, hit) {
+            Ordinary(_, _, _, same) => { rewrite same; Nat::le_refl(t.len()) },
+            Escaped(_, n, read, _) => {
+                let shorter = read_escape_shorter(t, Pair(n, rest), escape_mode(bytes), read);
+                omega
+            },
+        },
+    })
+}
+
+theorem literal_exact(bytes: Bool, quote: u64): Implements(literal_reader(bytes, quote), literal_rule(bytes, quote)) {
+    λ b t part rest => Iff(mp := λ h => unit_sound(bytes, quote, b, t, part, rest, h),
+        mpr := λ h => unit_complete(bytes, quote, b, t, part, rest, h))
+}
+
+fn literal_body(bytes: Bool, quote: u64, input: List<u64>) → Option<List<u8>> {
+    decode_chunks(literal_reader(bytes, quote), input)
 }
 
 fn literal_bytes(bytes: Bool, quote: u64, input: List<u8>) → Option<List<u8>> {

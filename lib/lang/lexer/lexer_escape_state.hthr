@@ -1,0 +1,51 @@
+// Representation boundary for lexer_escape and lexer_quoted. The two
+// initial modes are arguments to the escape reader, never pending states.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_omega;
+
+def ESCAPE_ERROR: u64 = 0x110000;
+def HEX_HIGH: u64 = 0x110001;
+def UNICODE_BRACE: u64 = 0x110002;
+def UNICODE_FIRST: u64 = 0x110003;
+def QUOTED_PLAIN: u64 = 0x110004;
+def QUOTED_SLASH: u64 = 0x110005;
+def HEX_LOW_BASE: u64 = 0x110010;
+def UNICODE_BASE: u64 = 0x200000;
+
+fn escape_mode(bytes: Bool) → u64 { if bytes { 1 } else { 0 } }
+
+// A partial Unicode value may still be a surrogate. Only a closing
+// brace requires a scalar. A leading zero is distinct from no digit.
+inductive EscapeState {
+    HexHigh,
+    HexLow(high: u64, valid: high < 16),
+    UnicodeBrace,
+    UnicodeFirst,
+    UnicodeDigits(value: u64, valid: value < ESCAPE_ERROR),
+}
+
+fn EscapeState::code(self s: EscapeState) → u64 {
+    match s {
+        HexHigh => HEX_HIGH,
+        HexLow(high, _) => HEX_LOW_BASE + high,
+        UnicodeBrace => UNICODE_BRACE,
+        UnicodeFirst => UNICODE_FIRST,
+        UnicodeDigits(n, _) => UNICODE_BASE + n,
+    }
+}
+
+theorem EscapeState::pending(self s: EscapeState):
+    ESCAPE_ERROR < s.code() ∧ s.code() ≠ QUOTED_PLAIN ∧ s.code() ≠ QUOTED_SLASH {
+    let prove = λ (x: u64) (above: ESCAPE_ERROR < x) (plain: x ≠ QUOTED_PLAIN) (slash: x ≠ QUOTED_SLASH) =>
+        And(above, And(plain, slash));
+    match s {
+        HexHigh => prove(HEX_HIGH, bv_omega, bv_omega, bv_omega),
+        HexLow(h, _) => prove(HEX_LOW_BASE + h, bv_omega, bv_omega, bv_omega),
+        UnicodeBrace => prove(UNICODE_BRACE, bv_omega, bv_omega, bv_omega),
+        UnicodeFirst => prove(UNICODE_FIRST, bv_omega, bv_omega, bv_omega),
+        UnicodeDigits(n, _) => prove(UNICODE_BASE + n, bv_omega, bv_omega, bv_omega),
+    }
+}

@@ -4,6 +4,7 @@ status: open
 labels: [self-hosting,lexer]
 area: heather-in-heather
 milestone: [self-lexer]
+degraded-by: [decreases-nested-tail-receiver]
 created: 2026-11-07
 updated: 2026-12-16
 ---
@@ -166,3 +167,4 @@ refused).
   proofs](../lib/lang/lexer/lexer_diagnostic_spans.hthr) cover the first overflowing slot
   digit, the exponent digits and invalid Unicode escapes through the closing brace. Rendered
   CLI messages remain differential checks.
+- 2026-12-16: The [literal grammar](../lib/lang/lexer/lexer_literal_derivation.hthr) derives exact decoding and output bounds via the parser library. The reader uses a proved fuel bound while [[decreases-nested-tail-receiver]] prevents direct unfolding.

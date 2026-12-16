@@ -1,0 +1,173 @@
+// Lift one literal unit to an exact grammar of whole interiors.
+import logic;
+import bool;
+import nat;
+import list;
+import pair;
+import bitvec;
+import bitvec_resize;
+import bitvec_omega;
+import option;
+import char;
+import utf8;
+import solver_auto_path;
+import parser::chunks;
+import lexer_escape;
+import lexer_escape_state;
+import lexer_values;
+import lexer_literal;
+
+fn DecodesLiteral(bytes: Bool, quote: u64, input, out: List<u8>) → Type {
+    Decodes(literal_rule(bytes, quote), input.map(λ b => b.as_u64()), out)
+}
+
+theorem literal_iff(bytes: Bool, quote: u64, input, out: List<u8>):
+    literal_bytes(bytes, quote, input) = Some(out) ↔ DecodesLiteral(bytes, quote, input, out) {
+    chunks_iff(literal_reader(bytes, quote), literal_rule(bytes, quote), literal_exact(bytes, quote),
+        input.map(λ b => b.as_u64()), out)
+}
+
+theorem literal_refused(bytes: Bool, quote: u64, input: List<u8>):
+    literal_bytes(bytes, quote, input) = None ↔ ((out: List<u8>) → DecodesLiteral(bytes, quote, input, out) → False) {
+    chunks_refused(literal_reader(bytes, quote), literal_rule(bytes, quote), literal_exact(bytes, quote),
+        input.map(λ b => b.as_u64()))
+}
+
+theorem literal_deterministic(bytes: Bool, quote: u64, input, a, b: List<u8>,
+    left: DecodesLiteral(bytes, quote, input, a), right: DecodesLiteral(bytes, quote, input, b)): a = b {
+    chunks_unique(literal_reader(bytes, quote), literal_rule(bytes, quote), literal_exact(bytes, quote),
+        input.map(λ b => b.as_u64()), a, b, left, right)
+}
+
+// A short text escape emits ASCII. A Unicode escape must consume
+// at least the u, opening brace, and one more byte after the slash.
+theorem simple_text(b: u64, other: b.eq_bit(117) = False):
+    escape_start(0, b) < 128 ∨ escape_start(0, b) = ESCAPE_ERROR {
+    match nl: b.eq_bit(110) {
+        True => { rewrite BitVec::eq_of_eq_bit(64, b, 110, nl); Inl(trivial) },
+        False => match tab: b.eq_bit(116) {
+            True => { rewrite BitVec::eq_of_eq_bit(64, b, 116, tab); Inl(trivial) },
+            False => match cr: b.eq_bit(114) {
+                True => { rewrite BitVec::eq_of_eq_bit(64, b, 114, cr); Inl(trivial) },
+                False => match nul: b.eq_bit(48) {
+                    True => { rewrite BitVec::eq_of_eq_bit(64, b, 48, nul); Inl(trivial) },
+                    False => match literal: b.eq_bit(92) || b.eq_bit(39) || b.eq_bit(34) {
+                        True => {
+                            let eq: (escape_start(0, b) = b) = by auto_path(escape_start(0, b));
+                            rewrite eq; Inl(bv_omega)
+                        },
+                        False => {
+                            let off: (0u64.eq_bit(1) && b.eq_bit(120) = False) = refl;
+                            let skip: (0u64.eq_bit(0) && b.eq_bit(117) = False) = other;
+                            Inr({ rewrite off, skip; refl })
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem text_room(t, rest: List<u64>, n: Nat, read: read_escape(0, t) = Some(Pair(n, rest))):
+    n < 128 ∨ rest.len() + 3 <= t.len() {
+    match t {
+        Nil => absurd(read),
+        Cons(b, xs) => match u: b.eq_bit(117) {
+            False => match simple_text(b, u) {
+                Inl(low) => {
+                    let v = escape_start(0, b);
+                    let done = read_done(0, b, v, xs, refl, bv_omega);
+                    let eq = trans(sym(done), read);
+                    invert eq;
+                    Inl(low)
+                },
+                Inr(bad) => absurd(trans(sym(read_bad(0, b, xs, bad)), read)),
+            },
+            True => {
+                let more: (read_escape(UNICODE_BRACE, xs) = Some(Pair(n, rest))) =
+                    rewrite(BitVec::eq_of_eq_bit(64, b, 117, u), in := read);
+                match xs {
+                    Nil => absurd(more),
+                    Cons(c, ys) => match brace: c.eq_bit(123) {
+                        True => {
+                            let first: (read_escape(UNICODE_FIRST, ys) = Some(Pair(n, rest))) =
+                                rewrite(BitVec::eq_of_eq_bit(64, c, 123, brace), in := more);
+                            let shorter = read_escape_shorter(ys, Pair(n, rest), UNICODE_FIRST, first);
+                            Inr(omega)
+                        },
+                        False => {
+                            let bad: ((if c.eq_bit(123) { UNICODE_FIRST } else { ESCAPE_ERROR }) = ESCAPE_ERROR) =
+                                { rewrite brace; refl };
+                            absurd(trans(sym(read_bad(UNICODE_BRACE, c, ys, bad)), more))
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem utf8_room(w: utf8::Width, n: Nat): utf8::encode_width(w, n).len() <= 4 {
+    match w { W1 => trivial, W2 => trivial, W3 => trivial, W4 => trivial }
+}
+
+theorem text_fits(n: Nat, part: List<u8>, emit: escaped_bytes(False, n) = Some(part), used, left: Nat,
+    shorter: left < used, room: n < 128 ∨ left + 3 <= used):
+    part.len() + left <= used + 1 {
+    let shape: ((match is_scalar(n).is_true_dec() {
+        Inl(h) => Some(utf8::encode_char(Char(n, h))),
+        Inr(_) => None,
+    }) = Some(part)) = emit;
+    match valid: is_scalar(n).is_true_dec() {
+        Inr(_) => absurd(rewrite(valid, in := shape)),
+        Inl(h) => {
+            let eq: (Some(utf8::encode_width(utf8::width_of(n), n)) = Some(part)) = rewrite(valid, in := shape);
+            invert eq;
+            match room {
+                Inl(low) => {
+                    let w = utf8::width_of_bounds(W1, n, (n + 1).leb_complete(128, low));
+                    rewrite w; omega
+                },
+                Inr(space) => {
+                    let small = utf8_room(utf8::width_of(n), n);
+                    omega
+                },
+            }
+        },
+    }
+}
+
+theorem byte_fits(n: Nat, part: List<u8>, emit: escaped_bytes(True, n) = Some(part)): part.len() = 1 {
+    let shape: ((if n.leb(255) { Some([BitVec::ofNat(n)]) } else { None }) = Some(part)) = emit;
+    match valid: n.leb(255) {
+        False => absurd(rewrite(valid, in := shape)),
+        True => {
+            let eq: (Some<List<u8>>([BitVec::ofNat(n)]) = Some(part)) = rewrite(valid, in := shape);
+            invert eq; refl
+        },
+    }
+}
+
+theorem escaped_fits(bytes: Bool, n: Nat, t, rest: List<u64>, part: List<u8>,
+    read: read_escape(escape_mode(bytes), t) = Some(Pair(n, rest)), emit: escaped_bytes(bytes, n) = Some(part)):
+    part.len() + rest.len() <= t.len() + 1 {
+    let fewer: (rest.len() < t.len()) = read_escape_shorter(t, Pair(n, rest), escape_mode(bytes), read);
+    match bytes {
+        True => { rewrite byte_fits(n, part, emit); omega },
+        False => text_fits(n, part, emit, t.len(), rest.len(), fewer, text_room(t, rest, n, read)),
+    }
+}
+
+theorem literal_nonexpanding(bytes: Bool, quote: u64): Nonexpanding<u64, u8>(literal_rule(bytes, quote)) {
+    λ b t part rest unit => match unit {
+        Ordinary(_, _, one, same) => { rewrite one, same; omega },
+        Escaped(_, n, read, emit) => escaped_fits(bytes, n, t, rest, part, read, emit),
+    }
+}
+
+theorem literal_fits(bytes: Bool, quote: u64, input, out: List<u8>, run: DecodesLiteral(bytes, quote, input, out)):
+    out.len() <= input.len() {
+    let bound = chunks_fit<u64, u8>(literal_rule(bytes, quote), literal_nonexpanding(bytes, quote),
+        input.map(λ b => b.as_u64()), out, run);
+    rewrite(input.len_map(λ b => b.as_u64()), in := bound)
+}
