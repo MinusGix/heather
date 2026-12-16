@@ -1,0 +1,166 @@
+// Function entry, loop passes and returns all bind lists of words.
+// Missing arguments leave the corresponding previous values intact.
+import bytes_level_casts;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_state;
+import function_ir_run;
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import logic;
+import nat;
+import bytes_level_casts_operands;
+import bytes_level_from_function_ir_mem;
+import bytes_level_casts_nodes;
+import function_ir_views;
+
+theorem zero_words(ids: List<Nat>): WholeWords(Valuation::zero(), ids) {
+    λ _ _ w => trans(BitVec::resize_eq_ofNat_toNat(64, w, BitVec::zero()), rewrite(BitVec::zero_toNat(64), BitVec::ofNat_zero(w)))
+}
+
+theorem put_word(v: Valuation(), ids: List<Nat>, words: WholeWords(v, ids), out: Nat, x: BitVec(64)):
+    WholeWords(Valuation::set(v, out, word_value(x)), ids) {
+    λ id h => {
+        let z = Valuation::set(v, out, word_value(x));
+        let decide: ((id = out) ∨ (id ≠ out) → Whole(z, id)) = λ d => match d {
+            Inl(e) => rewrite(e, set_word(v, out, x)),
+            Inr(ne) => whole_kept(v, z, id, words(id, h), λ w => Valuation::set_other(v, out, word_value(x), w, id, ne)),
+        };
+        decide(id.eq_dec(out))
+    }
+}
+
+theorem bind_words(v: Valuation(), ids: List<Nat>, words: WholeWords(v, ids), outs: List<Nat>):
+    (xs: List<BitVec(64)>) → WholeWords(Valuation::bind(v, outs, xs), ids) {
+    match outs {
+        Nil => λ _ => words,
+        Cons(out, rest) => λ xs => match xs {
+            Nil => words,
+            Cons(x, more) => put_word(Valuation::bind(v, rest, more), ids, bind_words(v, ids, words, rest, more), out, x),
+        },
+    }
+}
+
+theorem bind_below(b: Nat, v, u: Valuation(), agree: Valuation::AgreeBelow(v, u, b), outs: List<Nat>):
+    (xs: List<BitVec(64)>) → Valuation::AgreeBelow(Valuation::bind(v, outs, xs), Valuation::bind(u, outs, xs), b) {
+    match outs {
+        Nil => λ _ => agree,
+        Cons(out, rest) => λ xs => match xs {
+            Nil => agree,
+            Cons(x, more) => set_below(b, Valuation::bind(v, rest, more), Valuation::bind(u, rest, more),
+                bind_below(b, v, u, agree, rest, more), out, word_value(x), word_value(x), λ _ => refl),
+        },
+    }
+}
+
+theorem args_below(b: Nat, v, u: Valuation(), agree: Valuation::AgreeBelow(v, u, b), args: List<Nat>, safe: ids_under(args, b) = True):
+    words_of(u, args) = words_of(v, args) {
+    words_agree(args, v, u, λ id used => agree(id, ids_under_mem(b, args, safe, id, used), 64))
+}
+
+record Calls {
+    old: Writers(),
+    new: Writers(),
+    defined: RunDefines(),
+    now: RunDefines(),
+    run: (m: Buffers()) → (f: Nat) → (xs: List<BitVec(64)>) → new(m, f, xs) = old(m, f, xs),
+    checks: (m: Buffers()) → (f: Nat) → (xs: List<BitVec(64)>) → now(m, f, xs) = defined(m, f, xs),
+}
+
+fn RegionOK(c: Calls, b: Nat, s: CastScope, r: StructuredRegion, made: CastRegion) → Type {
+    (v, u: Valuation()) → (m: Buffers()) → WholeWords(v, s.words) → Valuation::AgreeBelow(v, u, b) →
+    Progress(b, r.run(c.old, v, m), made.body.run(c.new, u, m), r.run_defined(c.old, c.defined, v, m),
+        made.body.run_defined(c.new, c.now, u, m), made.after)
+}
+
+theorem region_space({c: Calls}, {b: Nat}, {s: CastScope}, {r: StructuredRegion}, {made: CastRegion},
+    h: RegionOK(c, b, s, r, made)): b <= made.after.next {
+    h(Valuation::zero(), Valuation::zero(), [], zero_words(s.words), Valuation::agree_below_refl(Valuation::zero(), b)).space
+}
+
+theorem call_ok(c: Calls, b: Nat, s: CastScope, le: b <= s.next, f: Nat, args: List<Nat>, out: Nat, more: List<Nat>,
+    safe: ids_under(args, b) = True):
+    RegionOK(c, b, s, Call(f, args, out, more), StructuredRegion::cast_reads(Call(f, args, out, more), s)) {
+    λ v u m words agree => {
+        let xs = words_of(v, args);
+        let result = c.old(m, f, xs);
+        let rest = Valuation::bind(v, more, result.rest);
+        let facts = whole_cons(Valuation::set(rest, out, word_value(result.word)), out, s.words, set_word(rest, out, result.word),
+            put_word(rest, s.words, bind_words(v, s.words, words, more, result.rest), out, result.word));
+        let bound = bind_below(b, v, u, agree, Cons(out, more), Cons(result.word, result.rest));
+        let run = trans(cong_fn(λ a => c.new(m, f, a), args_below(b, v, u, agree, args, safe)), c.run(m, f, xs));
+        let checks = trans(cong_fn(λ a => c.now(m, f, a), args_below(b, v, u, agree, args, safe)), c.checks(m, f, xs));
+        let same: ((c.now(m, f, words_of(u, args)) && c.new(m, f, words_of(u, args)).rest.len().matches(more.len())) =
+            (c.defined(m, f, xs) && result.rest.len().matches(more.len()))) = eq2(Bool::and, checks, cong_fn(λ (a: Ending) => a.rest.len().matches(more.len()), run));
+        let values = j(sym(run), λ a _ => Valuation::AgreeBelow(Valuation::bind(v, Cons(out, more), Cons(result.word, result.rest)),
+            Valuation::bind(u, Cons(out, more), Cons(a.word, a.rest)), b), bound);
+        Progress(le, facts, SameRun(values, cong(run), same))
+    }
+}
+
+theorem kept_nodes(b: Nat, xs: List<Node>): nodes_under(xs, b) = True → (v, u: Valuation()) → (m: Buffers()) →
+    Valuation::AgreeBelow(v, u, b) → SameRun(b, run_nodes(xs, v, m), run_nodes(xs, u, m),
+        run_nodes_defined(xs, v, m), run_nodes_defined(xs, u, m)) {
+    match xs {
+        Nil => λ _ v u m agree => SameRun(agree, refl, refl),
+        Cons(n, rest) => λ safe v u m agree => {
+            let parts = Bool::and_true_split(safe);
+            let h = kept_node(b, n, v, u, m, Bool::and_true_split(parts.left).right, agree);
+            let a = n.run(v, m);
+            let z = n.run(u, m);
+            let tail = j(sym(h.buffers), λ k _ => SameRun(b, run_nodes(rest, a.values, a.buffers), run_nodes(rest, z.values, k),
+                run_nodes_defined(rest, a.values, a.buffers), run_nodes_defined(rest, z.values, k)),
+                kept_nodes(b, rest, parts.right, a.values, z.values, a.buffers, h.values));
+            SameRun(tail.values, tail.buffers, eq2(Bool::and, h.checks, tail.checks))
+        },
+    }
+}
+
+theorem hidden_keeps(xs: List<Node>, id: Nat): mem_nat(id, nodes_outputs(xs)) = False →
+    (v: Valuation()) → (m: Buffers()) → (w: Nat) → run_nodes(xs, v, m).values(w, id) = v(w, id) {
+    match xs {
+        Nil => λ _ _ _ _ => refl,
+        Cons(n, rest) => λ h v m w => {
+            let miss = mem_nat_cons_false(id, node_output(n).id, nodes_outputs(rest), h);
+            trans(hidden_keeps(rest, id, miss.right, n.run(v, m).values, n.run(v, m).buffers, w),
+                n.run_frame(v, m, w, id, λ e => miss.left(sym(e))))
+        },
+    }
+}
+
+theorem lend_ok(c: Calls, b: Nat, s: CastScope, le: b <= s.next, views: List<View>, f: Nat, args: List<Nat>, out: Nat,
+    safe: nodes_under(views_nodes(views), b) = True, ids: ids_under(nodes_mentions(views_nodes(views)), b) = True,
+    inputs: ids_under(views_homes(views) ++ args, b) = True):
+    RegionOK(c, b, s, Lend(views, f, args, out), StructuredRegion::cast_reads(Lend(views, f, args, out), s)) {
+    λ v u m words agree => {
+        let xs = views_nodes(views);
+        let h = kept_nodes(b, xs, safe, v, u, m, agree);
+        let a = run_nodes(xs, v, m);
+        let z = run_nodes(xs, u, m);
+        let p = λ (id: Nat) => mem_nat(id, nodes_outputs(xs)).not();
+        let kept = s.words.filter(p);
+        let facts: WholeWords(a.values, kept) = λ id ok => {
+            let part = filtered(s.words, p, id, ok);
+            whole_kept(v, a.values, id, words(id, part.left), hidden_keeps(xs, id, Bool::not_true_split(part.right), v, m))
+        };
+        let at = λ (id: Nat) (used: Mem(id, nodes_mentions(xs))) => h.values(id, ids_under_mem(b, nodes_mentions(xs), ids, id, used), 64);
+        let before = viewed(views, a.values, a.buffers);
+        let args1 = words_of(a.values, views_homes(views) ++ args);
+        let ans = c.old(before, f, args1);
+        let same = trans(cong_fn(λ k => viewed(views, z.values, k), h.buffers), viewed_agree(views, a.values, z.values, a.buffers, at));
+        let argv = args_below(b, a.values, z.values, h.values, views_homes(views) ++ args, inputs);
+        let run = trans(eq2(λ k x => c.new(k, f, x), same, argv), c.run(before, f, args1));
+        let checks = trans(eq2(λ k x => c.now(k, f, x), same, argv), c.checks(before, f, args1));
+        let put = set_below(b, a.values, z.values, h.values, out, word_value(ans.word), word_value(ans.word), λ _ => refl);
+        let values = j(sym(run), λ x _ => Valuation::AgreeBelow(Valuation::set(a.values, out, word_value(ans.word)),
+            Valuation::set(z.values, out, word_value(x.word)), b), put);
+        let buffers = trans(eq2(λ (x: Ending) k => put_views(views, z.values, x.buffers, k), run, h.buffers),
+            put_views_agree(views, a.values, z.values, at, ans.buffers, a.buffers));
+        Progress(le, whole_cons(Valuation::set(a.values, out, word_value(ans.word)), out, kept, set_word(a.values, out, ans.word),
+            put_word(a.values, kept, facts, out, ans.word)), SameRun(values, buffers, eq2(Bool::and, h.checks, checks)))
+    }
+}

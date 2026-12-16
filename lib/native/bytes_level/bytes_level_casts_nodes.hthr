@@ -1,0 +1,164 @@
+// Facts about whole words are tracked on the source execution only.
+// Scratch values in the transformed run need agree only below b.
+import bytes_level_casts;
+import bytes_level_from_function_ir;
+import bytes_level_views;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_state;
+import function_ir_run;
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_casts_operands;
+import bytes_level_casts_step;
+import bytes_level_from_function_ir_mem;
+
+theorem filtered(ids: List<Nat>, p: Nat → Bool, id: Nat, h: mem_nat(id, ids.filter(p)) = True):
+    (mem_nat(id, ids) = True) ∧ (p(id) = True) {
+    let m = mem_of_mem_nat(id, ids.filter(p), h);
+    ⟨mem_nat_of_mem(id, ids, ids.mem_filter(id, p, m)), ids.mem_filter_holds(id, p, m)⟩
+}
+
+theorem other_id(ids: List<Nat>, out, id: Nat, h: mem_nat(id, ids.filter(λ x => x.same(out).not())) = True):
+    (mem_nat(id, ids) = True) ∧ (id ≠ out) {
+    let a = filtered(ids, λ x => x.same(out).not(), id, h);
+    ⟨a.left, id.ne_of_same(out, Bool::not_true_split(a.right))⟩
+}
+
+theorem whole_cons(v: Valuation(), out: Nat, ids: List<Nat>, at: Whole(v, out), rest: WholeWords(v, ids)):
+    WholeWords(v, Cons(out, ids)) {
+    λ id h => match mem_of_mem_nat(id, Cons(out, ids), h) {
+        Inl(e) => rewrite(e, at),
+        Inr(m) => rest(id, mem_nat_of_mem(id, ids, m)),
+    }
+}
+
+theorem whole_kept(v, u: Valuation(), id: Nat, at: Whole(v, id), eq: (w: Nat) → u(w, id) = v(w, id)): Whole(u, id) {
+    λ w => rewrite(eq(64), eq(w), at(w))
+}
+
+theorem whole_set(v: Valuation(), out: Nat, f: (w: Nat) → BitVec(w), h: (w: Nat) → f(64).resize(w) = f(w)):
+    Whole(Valuation::set(v, out, f), out) {
+    λ w => rewrite(Valuation::set_here(v, out, f, 64), Valuation::set_here(v, out, f, w), h(w))
+}
+
+theorem set_word(v: Valuation(), out: Nat, x: BitVec(64)): Whole(Valuation::set(v, out, word_value(x)), out) {
+    whole_set(v, out, word_value(x), λ w => sym(word_value_resize(x, w)))
+}
+
+theorem keep_words(s: CastScope, n: Node, v: Valuation(), m: Buffers(), words: WholeWords(v, s.words)):
+    WholeWords(n.run(v, m).values, s.words.filter(λ id => id.same(node_output(n).id).not())) {
+    λ id h => {
+        let a = other_id(s.words, node_output(n).id, id, h);
+        whole_kept(v, n.run(v, m).values, id, words(id, a.left), λ w => n.run_frame(v, m, w, id, a.right))
+    }
+}
+
+theorem after_words(s: CastScope, n: Node, v: Valuation(), m: Buffers(), words: WholeWords(v, s.words)):
+    WholeWords(n.run(v, m).values, s.after_node(n).words) {
+    match n {
+        BufferLoad(out, k, ix) => whole_cons(BufferLoad(out, k, ix).run(v, m).values, out, s.words.filter(λ id => id.same(out).not()),
+            set_word(v, out, byte_word(buffer_byte(m, k, v(64, ix).toNat()))), keep_words(s, BufferLoad(out, k, ix), v, m, words)),
+        BufferStore(out, k, ix, src) => {
+            let after = store_byte(m, k, v(64, ix).toNat(), low_byte(v(64, src)));
+            whole_cons(BufferStore(out, k, ix, src).run(v, m).values, out, s.words.filter(λ id => id.same(out).not()),
+                set_word(v, out, byte_word(buffer_byte(after, k, v(64, ix).toNat()))), keep_words(s, BufferStore(out, k, ix, src), v, m, words))
+        },
+        Resize(from, to, out, src) => match yes: from.same(64) && to.same(64) {
+            False => keep_words(s, Resize(from, to, out, src), v, m, words),
+            True => {
+                let h: ((w: Nat) → v(from, src).resize(64).resize(w) = v(from, src).resize(w)) =
+                    rewrite(from.same_sound(64, Bool::and_true_split(yes).left), λ w => rewrite(BitVec::resize_self(64, v(64, src)), refl));
+                whole_cons(Resize(from, to, out, src).run(v, m).values, out, s.words.filter(λ id => id.same(out).not()),
+                    whole_set(v, out, Resize(from, to, out, src).value(v), h), keep_words(s, Resize(from, to, out, src), v, m, words))
+            },
+        },
+        _ => keep_words(s, n, v, m, words),
+    }
+}
+
+theorem after_next(s: CastScope, n: Node): s.after_node(n).next = s.next {
+    match n { Resize(from, to, _, _) => match from.same(64) && to.same(64) { _ => refl }, _ => refl }
+}
+
+theorem last_shift(b: Nat, s: CastScope, n: Node, v: Valuation(), m: Buffers()):
+    ids_under(n.reads(), b) = True → LastShift(b, s.after_node(n), n.run(v, m).values, n) {
+    match n {
+        LogicalShiftRight(width, out, src, amount) => λ reads known => {
+            let ne = other_id(s.words, out, src, known).right;
+            ⟨Bool::and_true_split(reads).left, λ w => trans(Valuation::set_here(v, out, LogicalShiftRight(width, out, src, amount).value(v), w),
+                cong(sym(LogicalShiftRight(width, out, src, amount).run_frame(v, m, w, src, ne))))⟩
+        },
+        _ => λ _ => trivial,
+    }
+}
+
+record Progress(b: Nat, old, new: State, defined, now: Bool, after: CastScope) {
+    space: b <= after.next,
+    words: WholeWords(old.values, after.words),
+    run: SameRun(b, old, new, defined, now),
+}
+
+theorem combine({b: Nat}, {old, new: State}, {d, e, f, g: Bool}, {s: CastScope},
+    first: e = d, rest: Progress(b, old, new, f, g, s)):
+    Progress(b, old, new, d && f, e && g, s) {
+    Progress(rest.space, rest.words, SameRun(rest.run.values, rest.run.buffers, eq2(Bool::and, first, rest.run.checks)))
+}
+
+theorem run_append(xs, ys: List<Node>): (v: Valuation()) → (m: Buffers()) →
+    run_nodes(xs ++ ys, v, m) = run_nodes(ys, run_nodes(xs, v, m).values, run_nodes(xs, v, m).buffers) {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(n, rest) => λ v m => run_append(rest, ys, n.run(v, m).values, n.run(v, m).buffers),
+    }
+}
+
+theorem check_append(xs, ys: List<Node>): (v: Valuation()) → (m: Buffers()) →
+    run_nodes_defined(xs ++ ys, v, m) = (run_nodes_defined(xs, v, m) && run_nodes_defined(ys, run_nodes(xs, v, m).values, run_nodes(xs, v, m).buffers)) {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(n, rest) => λ v m => {
+            let a = n.run(v, m);
+            let z = run_nodes(rest, a.values, a.buffers);
+            trans(cong_fn(λ x => n.defined(v) && x, check_append(rest, ys, a.values, a.buffers)),
+                sym(Bool::and_assoc(n.defined(v), run_nodes_defined(rest, a.values, a.buffers), run_nodes_defined(ys, z.values, z.buffers))))
+        },
+    }
+}
+
+fn NodesOK(b: Nat, xs: List<Node>, made: CastNodes, v, u: Valuation(), m, k: Buffers()) → Type {
+    Progress(b, run_nodes(xs, v, m), run_nodes(made.nodes, u, k), run_nodes_defined(xs, v, m), run_nodes_defined(made.nodes, u, k), made.after)
+}
+
+theorem cast_nodes_ok(b: Nat, xs: List<Node>): nodes_under(xs, b) = True →
+    (s: CastScope) → b <= s.next → (v, u: Valuation()) → (m, k: Buffers()) → k = m → WholeWords(v, s.words) →
+    Valuation::AgreeBelow(v, u, b) → (prev: Option<Node>) → Prior(b, s, v, prev) →
+    NodesOK(b, xs, cast_nodes(xs, s, prev), v, u, m, k) {
+    match xs {
+        Nil => λ _ s le v u m k eq words agree _ _ => Progress(le, words, SameRun(agree, eq, refl)),
+        Cons(n, rest) => λ under s le v u m k eq words agree prev prior => {
+            let parts = Bool::and_true_split(under);
+            let reads = Bool::and_true_split(parts.left).right;
+            let here = s.node(n, prev);
+            let mid = CastScope(s.words, here.after.next);
+            let next = mid.after_node(n);
+            let later = cast_nodes(rest, next, Some(n));
+            let h = step_ok(b, n, v, u, m, s, le, agree, words, prev, prior, reads);
+            let old = n.run(v, m);
+            let new = run_nodes(here.nodes, u, m);
+            let tail = cast_nodes_ok(b, rest, parts.right, next, rewrite(after_next(mid, n), h.left),
+                old.values, new.values, old.buffers, new.buffers, h.right.buffers, after_words(mid, n, v, m, words),
+                h.right.values, Some(n), last_shift(b, mid, n, v, m, reads));
+            let result: Progress(b, run_nodes(rest, old.values, old.buffers), run_nodes(here.nodes ++ later.nodes, u, m),
+                n.defined(v) && run_nodes_defined(rest, old.values, old.buffers), run_nodes_defined(here.nodes ++ later.nodes, u, m), later.after) =
+                rewrite(run_append(here.nodes, later.nodes, u, m), check_append(here.nodes, later.nodes, u, m), combine(h.right.checks, tail));
+            rewrite(eq, result)
+        },
+    }
+}

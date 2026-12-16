@@ -156,9 +156,16 @@ claims about their source.
     the old 8-bit view shifts the low byte of the **input**. The pass
     retains the wide shift and computes the narrow shift separately when
     the input is still available. With 256 and a shift of four, these
-    results are 16 and 0. The local proofs cover the extension and
-    logical shift rewrites.
-    A general equivalence proof for the whole traversal remains open.
+    results are 16 and 0.
+  - [`explicit_program_same`](../../lib/native/bytes_level/bytes_level_casts_sound.hthr)
+    proves that applying the pass to every function preserves FunctionIR
+    execution and definedness for any entry, arguments and buffers.
+    [Fresh ids](../../lib/native/bytes_level/bytes_level_casts_fresh.hthr)
+    leave every original local observable at every width. The
+    [region proof](../../lib/native/bytes_level/bytes_level_casts_regions.hthr)
+    tracks whole words through branches, loop passes and calls. A short
+    return can leave a destination unchanged, so only a guaranteed write
+    can restore a lost whole-word fact.
 - [Checked copy selection](../../lib/native/bytes_level/bytes_level_copy_select.hthr)
   and [execution](../../lib/native/bytes_level/bytes_level_copy_run.hthr)
   cover a scoped computation followed by a 16-byte copy. The proof derives

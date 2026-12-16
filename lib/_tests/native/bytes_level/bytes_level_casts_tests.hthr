@@ -2,6 +2,9 @@
 // Keeping the wide result lets us check both orders in one run.
 import bytes_level::{run};
 import bytes_level_casts;
+import bytes_level_casts_sound;
+import function_ir_state;
+import function_ir_run;
 import bytes_level_widths;
 import bytes_level_from_function_ir;
 import bytes_memory;
@@ -96,3 +99,35 @@ theorem test_low_bit(io: Io):
 
 theorem loop_test_in_pass(): Function([0], Until([0], [1], block([]), 1, [1], [2]), 2).explicit_reads() =
     Function([0], Until([0], [1], Compose(block([]), block([Resize(64, 1, 3, 1)])), 3, [1], [2]), 2) { refl }
+
+// A short return or a zero-trip loop can leave id 1 untouched. Its
+// narrow view of 256 >> 4 is 0, while truncating the wide result gives 16.
+fn shadowed_result(middle: StructuredRegion) → Function {
+    Function([0], Compose(block([LogicalShiftRight(64, 1, 0, 4)]), Compose(middle, block([Resize(8, 64, 2, 1)]))), 2, also := [1])
+}
+
+fn short_call() → Function { shadowed_result(Call(0, [], 3, [1])) }
+
+theorem short_call_keeps_views(): short_call().explicit_reads() = short_call() { refl }
+
+theorem short_call_result(): program_run([short_call().explicit_reads()], [], 0, [256]) = Ending(0, [], rest := [16]) { refl }
+
+theorem short_call_undefined(): program_run_defined([short_call().explicit_reads()], [], 0, [256]) = False { refl }
+
+fn short_loop() → Function { shadowed_result(Loop([], 4, [], 5, block([]), 6, [0], [1], 7)) }
+
+theorem short_loop_result(): program_run([short_loop().explicit_reads()], [], 0, [256]) = Ending(0, [], rest := [16]) { refl }
+
+theorem short_loop_defined(): program_run_defined([short_loop().explicit_reads()], [], 0, [256]) = True { refl }
+
+// Instantiate the whole-program proof with a caller that reads a
+// secondary result and a callee whose shift needs two different views.
+fn caller() → Function { Function([0], Compose(Call(0, [0], 1, [2]), block([SignResize(8, 64, 3, 2)])), 3, also := [1]) }
+
+theorem converted_pair(m: Buffers(), x: BitVec(64)):
+    (program_run([caller().explicit_reads(), two_reads().explicit_reads()], m, 1, [x]) =
+        program_run([caller(), two_reads()], m, 1, [x])) ∧
+    (program_run_defined([caller().explicit_reads(), two_reads().explicit_reads()], m, 1, [x]) =
+        program_run_defined([caller(), two_reads()], m, 1, [x])) {
+    explicit_program_same([caller(), two_reads()], m, 1, [x])
+}

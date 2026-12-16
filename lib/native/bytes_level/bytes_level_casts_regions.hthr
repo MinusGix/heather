@@ -1,0 +1,135 @@
+// Join word facts by intersection. The condition may use a fresh bit,
+// but the two branches still start in agreement on all original ids.
+import bytes_level_casts;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_state;
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import bytes_level_casts_operands;
+import bytes_level_casts_step;
+import bytes_level_casts_nodes;
+import bytes_level_casts_bind;
+import bytes_level_casts_loops;
+
+fn choose_state(bit: Bool, yes, no: State) → State {
+    State(λ w id => match bit { True => yes.values(w, id), False => no.values(w, id) },
+        match bit { True => yes.buffers, False => no.buffers })
+}
+
+fn choose_check(bit, yes, no: Bool) → Bool { match bit { True => yes, False => no } }
+
+fn join_scope(a, z: CastScope, cursor: Nat) → CastScope {
+    CastScope(a.words.filter(λ id => mem_nat(id, z.words)), cursor)
+}
+
+theorem choose_ok({b: Nat}, {a, x, z, y: State}, {d, e, f, g: Bool}, {left, right: CastScope},
+    yes: Progress(b, a, x, d, e, left), no: Progress(b, z, y, f, g, right), cursor: Nat, le: b <= cursor, p, q: Bool):
+    q = p → Progress(b, choose_state(p, a, z), choose_state(q, x, y), choose_check(p, d, f), choose_check(q, e, g), join_scope(left, right, cursor)) {
+    let picked: Progress(b, choose_state(p, a, z), choose_state(p, x, y), choose_check(p, d, f), choose_check(p, e, g), join_scope(left, right, cursor)) =
+        match p {
+            True => Progress(le, λ id ok => yes.words(id, filtered(left.words, λ i => mem_nat(i, right.words), id, ok).left),
+                SameRun(yes.run.values, yes.run.buffers, yes.run.checks)),
+            False => Progress(le, λ id ok => no.words(id, filtered(left.words, λ i => mem_nat(i, right.words), id, ok).right),
+                SameRun(no.run.values, no.run.buffers, no.run.checks)),
+        };
+    λ eq => rewrite(eq, picked)
+}
+
+theorem branch_ok(c: Calls, b: Nat, s: CastScope, ins, args, outs: Ports, cond: Nat, a, z: StructuredRegion, yes, no: CastRegion,
+    safe: SafeId(b, cond), left: RegionOK(c, b, s, a, yes), right: RegionOK(c, b, CastScope(s.words, yes.after.next), z, no),
+    eq: yes = a.cast_reads(s), no_eq: no = z.cast_reads(CastScope(s.words, yes.after.next))):
+    RegionOK(c, b, s, Conditional(ins, cond, args, outs, a, z), StructuredRegion::cast_reads(Conditional(ins, cond, args, outs, a, z), s)) {
+    let tmp = no.after.next;
+    let le = region_space(right);
+    let branch = Conditional(ins, cond, args, outs, a, z);
+    let made = λ (bit: Nat) => Conditional(ins, bit, args, outs, yes.body, no.body);
+    let result: RegionOK(c, b, s, branch, match mem_nat(cond, s.words) {
+        False => CastRegion(made(cond), join_scope(yes.after, no.after, tmp)),
+        True => CastRegion(Sequence(test_bit(cond, tmp), made(tmp)), join_scope(yes.after, no.after, tmp + 1)),
+    }) = λ v u m words agree => match known: mem_nat(cond, s.words) {
+        False => choose_ok(left(v, u, m, words, agree), right(v, u, m, words, agree), tmp, le,
+            v(1, cond).head_bit(), u(1, cond).head_bit(), cong(agree(cond, safe, 1))),
+        True => {
+            let low = Resize(64, 1, tmp, cond);
+            let read = scratch_at(b, 1, cond, tmp, v, u, agree, safe, words(cond, known));
+            let kept = scratch_keeps(b, tmp, le, v, u, agree, low.value(u));
+            choose_ok(left(v, low.step(u), m, words, kept), right(v, low.step(u), m, words, kept), tmp + 1, b.le_succ_r(tmp, le),
+                v(1, cond).head_bit(), low.step(u)(1, tmp).head_bit(), cong(read))
+        },
+    };
+    rewrite(no_eq, eq, in := result)
+}
+
+theorem follow_region({c: Calls}, {b: Nat}, {s: CastScope}, {r: StructuredRegion}, {made: CastRegion},
+    {a, z: State}, {d, e: Bool}, first: Progress(b, a, z, d, e, s), later: RegionOK(c, b, s, r, made)):
+    Progress(b, r.run(c.old, a.values, a.buffers), made.body.run(c.new, z.values, z.buffers),
+        d && r.run_defined(c.old, c.defined, a.values, a.buffers), e && made.body.run_defined(c.new, c.now, z.values, z.buffers), made.after) {
+    let tail = later(a.values, z.values, a.buffers, first.words, first.run.values);
+    combine(first.run.checks, j(sym(first.run.buffers), λ k _ =>
+        Progress(b, r.run(c.old, a.values, a.buffers), made.body.run(c.new, z.values, k),
+            r.run_defined(c.old, c.defined, a.values, a.buffers), made.body.run_defined(c.new, c.now, z.values, k), made.after), tail))
+}
+
+// A single bound is valid throughout the function, including nested
+// pass-local valuations. Each recursive call advances the scratch cursor.
+theorem cast_reads_ok(c: Calls, b: Nat, r: StructuredRegion):
+    r.under(b) = True → (s: CastScope) → b <= s.next → RegionOK(c, b, s, r, r.cast_reads(s)) {
+    match r {
+        Dataflow(a) => λ safe s le v u m words agree => cast_nodes_ok(b, a.nodes, safe, s, le, v, u, m, m, refl, words, agree, None, trivial),
+        Sequence(a, rest) => λ safe s le v u m words agree => {
+            let parts = Bool::and_true_split(safe);
+            let first = cast_nodes_ok(b, a.nodes, parts.left, s, le, v, u, m, m, refl, words, agree, None, trivial);
+            follow_region(first, cast_reads_ok(c, b, rest, parts.right, cast_nodes(a.nodes, s, None).after, first.space))
+        },
+        Compose(a, rest) => λ safe s le v u m words agree => {
+            let parts = Bool::and_true_split(safe);
+            let first = cast_reads_ok(c, b, a, parts.left, s, le, v, u, m, words, agree);
+            follow_region(first, cast_reads_ok(c, b, rest, parts.right, a.cast_reads(s).after, first.space))
+        },
+        Conditional(ins, cond, args, outs, a, z) => λ safe s le => {
+            let parts = Bool::and_true_split(safe);
+            let arms = Bool::and_true_split(parts.right);
+            let yes = a.cast_reads(s);
+            let other = CastScope(s.words, yes.after.next);
+            let left = cast_reads_ok(c, b, a, arms.left, s, le);
+            branch_ok(c, b, s, ins, args, outs, cond, a, z, yes, z.cast_reads(other), parts.left, left,
+                cast_reads_ok(c, b, z, arms.right, other, region_space(left)), refl, refl)
+        },
+        Call(f, args, out, more) => λ safe s le =>
+            call_ok(c, b, s, le, f, args, out, more, Bool::and_true_split(Bool::and_true_split(safe).left).right),
+        Lend(views, f, args, out) => λ safe s le => {
+            let parts = Bool::and_true_split(safe);
+            let ids = Bool::and_true_split(parts.right);
+            lend_ok(c, b, s, le, views, f, args, out, parts.left, ids.left, Bool::and_true_split(ids.right).right)
+        },
+        Loop(ins, bound, params, count, body, exit, next, outs, exhausted) => λ safe s le => {
+            let parts = Bool::and_true_split(safe);
+            let inputs = Bool::and_true_split(parts.left);
+            let inner = Bool::and_true_split(Bool::and_true_split(parts.right).right);
+            let at = Bool::and_true_split(Bool::and_true_split(inner.left).right).left;
+            let pass = Bool::and_true_split(inner.right);
+            let local = CastScope(Cons(count, params ++ body.destinations()), s.next);
+            finish_pass_ok(c, b, s, local, body, body.cast_reads(local), exit, next, s.words.filter(λ id => id.same(exhausted).not()),
+                λ t bit => Loop(ins, bound, params, count, t, bit, next, outs, exhausted), at, pass.left,
+                cast_reads_ok(c, b, body, pass.right, local, le), λ t bit cursor space =>
+                    loop_ok(c, b, s, ins, params, next, outs, bound, count, exhausted, exit, bit, body, t, cursor, space, inputs.left,
+                        Bool::and_true_split(inputs.right).right))
+        },
+        Until(ins, params, body, exit, next, outs) => λ safe s le => {
+            let parts = Bool::and_true_split(safe);
+            let inner = Bool::and_true_split(Bool::and_true_split(parts.right).right);
+            let pass = Bool::and_true_split(inner.right);
+            let local = CastScope(params ++ body.destinations(), s.next);
+            finish_pass_ok(c, b, s, local, body, body.cast_reads(local), exit, next, s.words,
+                λ t bit => Until(ins, params, t, bit, next, outs), Bool::and_true_split(inner.left).left, pass.left,
+                cast_reads_ok(c, b, body, pass.right, local, le), λ t bit cursor space =>
+                    until_ok(c, b, s, ins, params, next, outs, exit, bit, body, t, cursor, space, parts.left))
+        },
+    }
+}
