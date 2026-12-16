@@ -24,7 +24,7 @@ impl Public {
         let ns = prefix.registers.iter().map(|(i, w)| format!("SysvNarrow({i}, {w})")).collect::<Vec<_>>().join(", ");
         let widths = prefix.widths.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let code = prefix.bytes.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
-        let scratch = prefix.arrays.iter().map(|(elem, n)| format!("Scratch({elem}, {n})")).collect::<Vec<_>>().join(", ");
+        let scratch = prefix.arrays.0.iter().map(|(elem, n)| format!("Scratch({elem}, {n})")).collect::<Vec<_>>().join(", ");
         let views = prefix.results.contains(&true);
         let output = |results: usize| if views {
             let mask = prefix.results.iter().map(|&r| if r { "True" } else { "False" }).collect::<Vec<_>>().join(", ");

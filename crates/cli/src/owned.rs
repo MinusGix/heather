@@ -29,9 +29,9 @@
 //! every level-2 specification of the program that places to the same
 //! program (`placement_sound::spec_end_to_end`).
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
-//! System V certificates cover direct entries, private argument copies,
-//! guarded calls, register-passed stack arrays, three to nine scalar results
-//! and mixed scalar and borrowed view results. The assembly identifies the adapter checked.
+//! The System V certificate and assembly share one adapter. It handles
+//! narrow register and stack words, recursion guards, scratch arrays and
+//! up to nine scalar or borrowed result words, including indirect returns.
 //! A published source pin can add an assertion at the source signature.
 //! ELF headers, the argument prelude and `--report` remain outside that proof.
 use std::io::Write as _;
@@ -233,7 +233,15 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-type ReadPayload = (Lowered, Vec<Param>, Vec<Layout>, Vec<String>, staged::Staging, Vec<staged::RoutinePlanLit>, Vec<u64>, Vec<u64>);
+struct CachedOwned {
+    has_program: bool,
+    lowered: Lowered,
+    params: Vec<Param>,
+    results: Vec<Layout>,
+    staging: staged::Staging,
+    stack: Vec<u64>,
+    abi: Vec<u64>,
+}
 
 /// Try to reconstruct the probe's untrusted read-back payload from a cached
 /// [`ElfAnswers`] file. Any missing or unparseable entry returns `None` so
@@ -242,16 +250,11 @@ fn cached_owned_reads(
     answers: &ElfAnswers,
     budget: u64,
     names: &Option<Vec<String>>,
-) -> Option<(bool, Option<bool>, ReadPayload)> {
+) -> Option<CachedOwned> {
     let has_program = match answers.get("has_program")? {
         [1] => true,
         [0] => false,
         _ => return None,
-    };
-    let has_pres = match answers.get("has_pres") {
-        Some([1]) => Some(true),
-        Some([0]) => Some(false),
-        _ => None,
     };
     let layout = answers.get("oc_layout")?;
     let kinds = answers.get("oc_kinds")?;
@@ -285,19 +288,42 @@ fn cached_owned_reads(
     let callees = staged::lists(answers.get("oc_callees")?).ok()?;
     let frames = answers.get("oc_frames")?.to_vec();
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
-    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts, post_chains, replay_steps, emits, parts, cyclic, places: places.clone(), plans: plans.clone(), callees, frames };
-    let pnames = answers.get("oc_pnames").and_then(|s| decode_pnames(s));
-    let eff_names = pnames.or_else(|| names.clone());
+    let staging = staged::Staging { routines, inputs, preps, mids, post1s, post2s, post2_starts, post_chains, replay_steps, emits, parts, cyclic, places, plans, callees, frames };
+    // Empty is an explicit answer. A missing field could change the public
+    // signature (for example by exposing a private array as an argument).
+    let eff_names = match answers.get("oc_pnames")? {
+        [] => names.clone(),
+        codes => Some(decode_pnames(codes)?),
+    };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, &eff_names).ok()?;
-    let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
-    let abi = answers.get("oc_abi").map(|s| s.to_vec()).unwrap_or_default();
-    Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi)))
+    let stack = answers.get("oc_stack")?.to_vec();
+    let abi = answers.get("oc_abi")?.to_vec();
+    Some(CachedOwned { has_program, lowered, params, results, staging, stack, abi })
 }
 
 // Part of the cached read-back, shared by cold checking and voucher replay.
 // A precondition at a source encoder need only cover inputs in its domain.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SourceProof { Reflected = 0, Pinned = 1, PinnedWithPres = 2 }
+
+struct ProofFlags { closed: bool, source: SourceProof }
+
+impl ProofFlags {
+    fn read(answers: &ElfAnswers) -> Option<Self> {
+        let closed = match answers.get("has_pres")? {
+            [0] => false,
+            [1] => true,
+            _ => return None,
+        };
+        let source = match answers.get("source_proof")? {
+            [0] => SourceProof::Reflected,
+            [1] => SourceProof::Pinned,
+            [2] => SourceProof::PinnedWithPres,
+            _ => return None,
+        };
+        Some(Self { closed, source })
+    }
+}
 
 fn compile_in(
     cwd: &Path,
@@ -382,12 +408,10 @@ fn compile_in(
     // soundness guarantee (the voucher was minted only after full kernel
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
-    let cached_pin = match answers.get("source_proof") {
-        Some([0]) => Some(SourceProof::Reflected),
-        Some([1]) => Some(SourceProof::Pinned),
-        Some([2]) => Some(SourceProof::PinnedWithPres),
-        _ => None,
-    };
+    let replay = if o.certify && cached.is_some() { ProofFlags::read(&answers) } else { None };
+    if vouched_only && replay.is_none() {
+        return Err(crate::native::FAST_LANE_MISS.into());
+    }
     let mut world: Option<heather_elab::Elaborator> = None;
     let load_world = |world: &mut Option<heather_elab::Elaborator>,
                       err: &mut dyn std::io::Write|
@@ -435,73 +459,29 @@ fn compile_in(
         Ok(())
     };
 
-    // Include the public adapter in the certificate text before computing its voucher key.
-    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], stack: &[u64], signature: &str, proof: SourceProof| {
-        let narrow = image::narrow_words(params);
-        let adapter = if o.asm.is_some() && !defs.allocates {
-            image::sysv_prefix(lowered, &stack_arrays(params, stack)?, &narrow)
-        } else { None };
-        let pin = (proof != SourceProof::Reflected).then_some((f.as_str(), proof == SourceProof::PinnedWithPres));
-        defs.certificate(&prefix, lowered, signature, &recheck, adapter, pin)
+    // Even a cached lowering needs the checked source when proof flags
+    // are missing or the caller explicitly requested --no-certify.
+    if replay.is_none() { load_world(&mut world, err)?; }
+    let definitions = |has_program| Defs {
+        root: &root_surface,
+        schema: format!("{f}::schema"),
+        program: if has_program { format!("{f}::program") } else { format!("[{f}::ir]") },
+        budget: o.budget,
+        places: None, staging: None, plans: None, pres: None,
+        optimize: o.optimize,
+        arena: image::arena_code(o.arena), allocates: false, arena_staging: None,
+        certify: o.certify,
     };
-
-    let (defs, lowered, params, results, stack, abi, signature, certificate_text, cert_voucher, cert_vouched) =
+    let (mut defs, lowered, params, results, stack, abi) =
         match cached {
-            Some((has_program, Some(has_pres), (lowered, params, results, places, staging, plans, stack, abi)))
-                if o.certify && cached_pin.is_some() =>
-            {
-                let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-                let defs = Defs {
-                    root: &root_surface,
-                    schema: format!("{f}::schema"),
-                    program,
-                    budget: o.budget,
-                    places: Some(places.join(", ")),
-                    staging: Some(staging),
-                    pres: has_pres.then(|| format!("{f}_pres_total")),
-                    plans: Some(plans),
-                    optimize: o.optimize,
-                    arena: image::arena_code(o.arena),
-                    allocates: false,
-                    arena_staging: None,
-                    certify: o.certify,
-                };
-                let signature = image::signature(&o.function, visible(&params, &stack), &results);
-                let certificate_text = certificate(&defs, &lowered, &params, &stack, &signature, cached_pin.expect("cached source proof flag"))?;
-                let vouchers = crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text);
-                let vouched = crate::native::admits_voucher(gate.as_ref(), vouchers);
-                if vouched_only && !vouched {
-                    return Err(crate::native::FAST_LANE_MISS.into());
-                }
-                (defs, lowered, params, results, stack, abi, signature, certificate_text, Some(vouchers.0), vouched)
+            Some(CachedOwned { has_program, lowered, params, results, staging, stack, abi }) => {
+                let mut defs = definitions(has_program);
+                defs.places = Some(staging.places.join(", "));
+                defs.plans = Some(staging.plans.clone());
+                defs.staging = Some(staging);
+                (defs, lowered, params, results, stack, abi)
             }
-            cached => {
-            if vouched_only {
-                return Err(crate::native::FAST_LANE_MISS.into());
-            }
-            let (mut defs, lowered, params, results, stack, abi, cached_pres) = if let Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi))) = cached {
-                // Ensure the source closure itself is loaded & checked even on
-                // `--no-certify` or when the voucher did not apply.
-                load_world(&mut world, err)?;
-                let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-                let defs = Defs {
-                    root: &root_surface,
-                    schema: format!("{f}::schema"),
-                    program,
-                    budget: o.budget,
-                    places: Some(places.join(", ")),
-                    staging: Some(staging),
-                    pres: None,
-                    plans: Some(plans),
-                    optimize: o.optimize,
-                    arena: image::arena_code(o.arena),
-                    allocates: false,
-                    arena_staging: None,
-                    certify: o.certify,
-                };
-                (defs, lowered, params, results, stack, abi, has_pres)
-            } else {
-                load_world(&mut world, err)?;
+            None => {
                 let elab = world.as_mut().unwrap();
                 // The function's published program: `<name>::program` where it has
                 // loops, else its one function. Short-circuit absent names in
@@ -525,10 +505,7 @@ fn compile_in(
                 let has_abi = names_it("List<Nat>", "::abi");
                 // Its optional flattened IR parameter names (`rb_head`, `rb_len`, ...), published when any param was SoA-flattened.
                 let has_pnames = names_it("List<Nat>", "::pnames");
-                let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-                let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, arena_staging: None, pres: None,
-                    plans: None, optimize: o.optimize, arena: image::arena_code(o.arena), allocates: false, certify: o.certify };
-
+                let mut defs = definitions(has_program);
                 let probe = defs.probe();
                 let mut probe_elab = elab.fork();
                 probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
@@ -721,56 +698,76 @@ fn compile_in(
                         return Err(said + &report);
                     }
                 };
-                (defs, lowered, params, results, stack, abi, None)
-            };
-            // The precondition in closed form: a theorem `<function>_pres_total` of
-            // the source, `SpecTotal` at its program (spec_closed.hthr: `spec_pres`
-            // at every argument list coded at the signature whose sequences' lengths
-            // fit a word), which the certificate restates. Without one the
-            // precondition is open, and `crates/linked` declares the export's
-            // wrapper `unsafe` (`heather_cli::linked::owned_rs`).
-            defs.pres = if o.certify {
-                let has_pres = match cached_pres {
-                    Some(b) => b,
-                    None => {
-                        load_world(&mut world, err)?;
-                        let elab = world.as_mut().unwrap();
-                        let key_name = format!("{f_key}_pres_total");
-                        let name = format!("{f}_pres_total");
-                        let b = if !elab.has_global(&key_name) {
-                            false
-                        } else {
-                            let mut fork = elab.fork();
-                            fork.elab_module_source("heather_owned_pres", &format!("import {root_surface};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
-                                theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
-                                defs.program)).is_ok()
-                        };
-                        answers.record("has_pres", vec![u64::from(b)]);
-                        b
-                    }
-                };
-                has_pres.then(|| format!("{f}_pres_total"))
-            } else {
-                None
-            };
-            let signature = image::signature(&o.function, visible(&params, &stack), &results);
-            let certificate_text = if o.certify {
-                let elab = world.as_ref().unwrap();
-                let proof = if !elab.has_global(&format!("{f_key}::pin")) { SourceProof::Reflected }
-                    else if elab.has_global(&format!("{f_key}::pin_pres")) { SourceProof::PinnedWithPres }
-                    else { SourceProof::Pinned };
-                answers.record("source_proof", vec![proof as u64]);
-                certificate(&defs, &lowered, &params, &stack, &signature, proof)?
-            } else { String::new() };
-            let vouchers = o
-                .certify
-                .then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
-            let vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
-            (defs, lowered, params, results, stack, abi, signature, certificate_text, vouchers.map(|v| v.0), vouched)
+                (defs, lowered, params, results, stack, abi)
             }
         };
-    // The stack arrays: the entry's last parameters, which no caller passes.
+
+    // A closed SpecTotal precondition and a proof about calls of the
+    // source are independent. The certificate checks both claims again
+    // unless the complete certificate already has a matching voucher.
+    let proof = if !o.certify {
+        SourceProof::Reflected
+    } else if let Some(flags) = replay {
+        defs.pres = flags.closed.then(|| format!("{f}_pres_total"));
+        flags.source
+    } else {
+        let elab = world.as_mut().unwrap();
+        let key_name = format!("{f_key}_pres_total");
+        let name = format!("{f}_pres_total");
+        let closed = if !elab.has_global(&key_name) {
+            false
+        } else {
+            let mut fork = elab.fork();
+            fork.elab_module_source("heather_owned_pres", &format!("import {root_surface};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
+                theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
+                defs.program)).is_ok()
+        };
+        let source = if !elab.has_global(&format!("{f_key}::pin")) { SourceProof::Reflected }
+            else if elab.has_global(&format!("{f_key}::pin_pres")) { SourceProof::PinnedWithPres }
+            else { SourceProof::Pinned };
+        answers.record("has_pres", vec![u64::from(closed)]);
+        answers.record("source_proof", vec![source as u64]);
+        defs.pres = closed.then_some(name);
+        source
+    };
+
+    // Prepare exactly one adapter for this request. A cached lowering still
+    // needs the current widths, private arrays and source claim. Its public
+    // bytes enter the voucher key and are emitted verbatim after checking.
     let arrays = stack_arrays(&params, &stack)?;
+    let signature = image::signature(&o.function, visible(&params, &stack), &results);
+    let symbol = o.symbol.clone().unwrap_or_else(|| o.function.replace("::", "_"));
+    if defs.allocates && o.asm.is_some() {
+        return Err(format!("`{}` allocates (`List::replicate` makes a fresh buffer), so it runs on the arena its ELF reserves: compile it with --elf (or --run); \
+            the `.s` shim has no arena to give it", o.function));
+    }
+    let narrow = image::narrow_words(&params);
+    let asm = match &o.asm {
+        None => None,
+        Some(path) => {
+            if !symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
+            }
+            let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
+                .ok_or_else(|| format!("`{}` answers more than {} words: the `.s` shim does not say that", o.function, image::RESULT_REGISTERS.len()))?;
+            let adapter = image::sysv_prefix(&lowered, &arrays, &narrow).ok_or_else(|| format!(
+                "`{symbol}` has no supported System V adapter (private entry offset {}, {} input words, {} result words, {} scratch arrays)",
+                lowered.labels.first().map_or_else(|| "missing".to_string(), usize::to_string),
+                lowered.parameters.len(), lowered.results.len(), arrays.0.len()))?;
+            Some((path, &symbol, declaration, adapter))
+        }
+    };
+    let certificate_text = if o.certify {
+        let pin = (proof != SourceProof::Reflected).then_some((f.as_str(), proof == SourceProof::PinnedWithPres));
+        let adapter = asm.as_ref().map(|(_, _, _, adapter)| adapter);
+        defs.certificate(&prefix, &lowered, &signature, &recheck, adapter, pin)?
+    } else { String::new() };
+    let vouchers = o.certify.then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
+    let cert_vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
+    if vouched_only && !cert_vouched {
+        return Err(crate::native::FAST_LANE_MISS.into());
+    }
+    let cert_voucher = vouchers.map(|v| v.0);
     let source_claim = if certificate_text.contains(&format!("theorem {prefix}_source_sysv_entry<M>")) {
         Some(format!("source: public System V entry (`{prefix}_source_sysv_entry`) at the declared input and output encoders"))
     } else if certificate_text.contains(&format!("theorem {prefix}_source_entry<M>")) {
@@ -839,24 +836,7 @@ fn compile_in(
         let _ = writeln!(out, "{}", color::yellow("optimizer disabled by --no-optimize", use_color));
     }
 
-    // What the outputs need, settled before anything is written: the `.s`
-    // file's symbol and C declaration, the ELF's arguments.
-    let symbol = o.symbol.clone().unwrap_or_else(|| o.function.replace("::", "_"));
-    if defs.allocates && o.asm.is_some() {
-        return Err(format!("`{}` allocates (`List::replicate` makes a fresh buffer), so it runs on the arena its ELF reserves: compile it with --elf (or --run); \
-            the `.s` shim has no arena to give it", o.function));
-    }
-    let asm = match &o.asm {
-        None => None,
-        Some(path) => {
-            if !symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
-            }
-            let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
-                .ok_or_else(|| format!("`{}` answers more than {} words: the `.s` shim does not say that", o.function, image::RESULT_REGISTERS.len()))?;
-            Some((path, &symbol, declaration))
-        }
-    };
+    // Parse ELF inputs before writing any outputs.
     let elf_args = if o.elf.is_some() || o.run {
         let given = visible(&params, &stack);
         if o.args.len() != given.len() {
@@ -872,7 +852,7 @@ fn compile_in(
 
     // Beside the first output, named so `heather check -L <the source's
     // directory>` rechecks it: a module's name is its file's stem.
-    let certificate_path = o.elf.as_ref().or(o.asm.as_ref()).map(|out| {
+    let certificate_path = o.elf.as_ref().or(o.asm.as_ref()).filter(|_| o.certify).map(|out| {
         let stem: String = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
             .chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
         let stem = if stem.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { stem } else { format!("_{stem}") };
@@ -935,46 +915,29 @@ fn compile_in(
     // Release the loaded library world before writing outputs or spawning `--run`.
     drop(world);
 
-    if let Some((path, symbol, declaration)) = asm {
-        let narrow = image::narrow_words(&params);
+    if let Some((path, symbol, declaration, adapter)) = asm {
         let about = vec![
             format!("Heather `owned fn` {f}, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower)."),
-            match (&certificate_path, o.certify) {
+            match &certificate_path {
                 // Named by its file, which is beside this one: the text is
                 // the same wherever it was written (`scripts/linked` compiles
                 // into a scratch directory and compares).
-                (Some(cert), true) => {
+                Some(cert) => {
                     let name = cert.file_name().unwrap_or_default().to_string_lossy();
-                    match image::sysv_prefix(&lowered, &arrays, &narrow) {
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::ArrayWide { .. }) =>
-                            format!("The program and stack-array hidden-result System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Wide { budget: Some(_), .. }) =>
-                            format!("The program and guarded hidden-result System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Triple | image::SysvFrame::Wide { .. }) =>
-                            format!("The program and hidden-result System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Stacked) =>
-                            format!("The program and framed System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Guarded { .. }) =>
-                            format!("The program and guarded System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::ArrayStack { budget: Some(_), .. }) =>
-                            format!("The program and guarded stack-array System V entry bytes are certified by {name}."),
-                        Some(prefix) if matches!(prefix.frame, image::SysvFrame::Arrays { .. } | image::SysvFrame::ArrayStack { .. }) =>
-                            format!("The program and stack-array System V entry bytes are certified by {name}."),
-                        Some(_) => format!("The program and direct System V entry bytes are certified by {name}."),
-                        None => format!("The program's bytes are certified by {name}; the System V shim around them is outside the proof."),
-                    }
+                    adapter.frame.certified_by(&name)
                 }
-                _ => "The program's bytes are NOT certified (--no-certify); the System V shim around them is outside the proof.".to_string(),
+                None => "The program and System V entry bytes are NOT certified (--no-certify).".to_string(),
             },
             // The symbol's signature, as `crates/linked` reads it
             // (`heather_cli::linked::OwnedSignature::read`).
             format!("signature: {}", image::signature(symbol, visible(&params, &stack), &results)),
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
-            image::stack_line_with(&lowered, &arrays, &narrow),
+            adapter.stack_line(),
             // Whether the certificate states the precondition in closed form,
             // as `crates/linked` reads it (`OwnedSignature::read`).
             match (&defs.pres, &certificate_path) {
+                (_, None) => "precondition: unchecked (--no-certify)".to_string(),
                 (Some(_), Some(_)) => format!("precondition: closed (`{prefix}_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list \
                     coded at the signature whose sequences' lengths fit a word"),
                 (_, Some(_)) if certificate_text.contains(&format!("theorem {prefix}_source_pres(")) =>
@@ -991,10 +954,10 @@ fn compile_in(
             about.push(format!("soa: {soa_line}"));
         }
         if !arrays.0.is_empty() {
-            about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the certified code fills each before reading it",
+            about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the program fills each before reading it",
                 arrays.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), arrays.carve()));
         }
-        let text = image::assembly_with(symbol, &lowered, &narrow, &arrays, &about);
+        let text = adapter.assembly(symbol, &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         if !json_explain {
             let _ = writeln!(out, "wrote {} (`{symbol}`: {declaration})", path.display());
@@ -2242,7 +2205,7 @@ fn oc_bundle() → List<Nat> {
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
     fn certificate(&self, p: &str, lowered: &Lowered, signature: &str, recheck: &str,
-        adapter: Option<image::SysvPrefix<'_>>, pin: Option<(&str, bool)>) -> Result<String, String> {
+        adapter: Option<&image::SysvPrefix<'_>>, pin: Option<(&str, bool)>) -> Result<String, String> {
         let bytes = &lowered.bytes;
         let program_len = lowered.program_len;
         let boundary = if adapter.is_some() {
@@ -2350,7 +2313,7 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         fetch, data, last, origin, stack, top, spans, blocks{end_opts})
 }}
 "#));
-        entry::emit(&mut text, p, adapter.as_ref(), pin);
+        entry::emit(&mut text, p, adapter, pin);
         if let Some(name) = &self.pres {
             text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
         }
@@ -2563,14 +2526,16 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
     let defect = |what: &str| format!("the lowering's {what} did not read back (a defect of `compile-owned`)");
     let [routines, program_len, guarded, room, ref labels @ ..] = layout[..] else { return Err(defect("layout")) };
     if labels.len() != routines as usize || routines == 0 { return Err(defect("labels")); }
+    if guarded > 1 { return Err(defect("guard")); }
     let bytes = bytes.into_iter().map(|b| u8::try_from(b).map_err(|_| defect("bytes"))).collect::<Result<Vec<u8>, _>>()?;
     let mut k = kinds.iter().copied();
     let take_kinds = |k: &mut dyn Iterator<Item = u64>| -> Option<Vec<bool>> {
         let n = k.next()?;
-        (0..n).map(|_| k.next().map(|v| v == 1)).collect()
+        (0..n).map(|_| match k.next()? { 0 => Some(false), 1 => Some(true), _ => None }).collect()
     };
     let parameters = take_kinds(&mut k).ok_or_else(|| defect("entry"))?;
     let results = take_kinds(&mut k).ok_or_else(|| defect("entry"))?;
+    if k.next().is_some() { return Err(defect("entry")); }
 
     let mut s = shapes.iter().copied();
     let code = |s: &mut dyn Iterator<Item = u64>| -> Result<Layout, String> {
@@ -2599,16 +2564,20 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
     }
     let count = s.next().ok_or_else(|| defect("results"))?;
     let result_layouts = (0..count).map(|_| code(&mut s)).collect::<Result<Vec<_>, _>>()?;
-    let flat: Vec<bool> = params.iter().flat_map(|p| p.layout.kinds().iter().copied()).collect();
-    if flat != parameters {
+    if s.next().is_some() { return Err(defect("results")); }
+    let flat = params.iter().flat_map(|p| p.layout.kinds());
+    if !flat.eq(&parameters) {
         return Err(format!("the placed entry takes {} words, which are not its source's parameters' (a defect of `compile-owned` or of placement)", parameters.len()));
     }
     if parameters.len() > image::MAX_WORDS {
         return Err(format!("the entry takes {} words, which exceeds the private frame limit of {} input words", parameters.len(), image::MAX_WORDS));
     }
     let mut_word_count = params.iter().filter(|p| p.mode == Mode::Write && matches!(p.layout, Layout::Word(_))).count();
-    let res_word_count: usize = result_layouts.iter().map(|r| r.kinds().len()).sum();
-    if res_word_count + mut_word_count != results.len() {
+    // The ABI appends scalar write-backs after the source results. A
+    // reference and a scalar have equal width but different loan obligations.
+    let returned = result_layouts.iter().flat_map(|r| r.kinds().iter().copied())
+        .chain(std::iter::repeat_n(false, mut_word_count));
+    if !returned.eq(results.iter().copied()) {
         return Err(format!("the placed entry answers {} words, which are not its source's results and `&mut` words (a defect of `compile-owned` or of placement)", results.len()));
     }
     let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
@@ -2811,6 +2780,43 @@ mod tests {
     }
 
     #[test]
+    fn cached_proof_flags_are_independent_and_must_be_complete() {
+        let path = std::env::temp_dir().join(format!("heather-proof-flags-{}", std::process::id()));
+        let mut answers = ElfAnswers::new_owned(Some(&path), [], "proof_flags", 4096);
+        assert!(ProofFlags::read(&answers).is_none());
+        for closed in [false, true] {
+            answers.record("has_pres", vec![u64::from(closed)]);
+            assert!(ProofFlags::read(&answers).is_none());
+            for source in [SourceProof::Reflected, SourceProof::Pinned, SourceProof::PinnedWithPres] {
+                answers.record("source_proof", vec![source as u64]);
+                let flags = ProofFlags::read(&answers).unwrap();
+                assert!(flags.source == source && flags.closed == closed);
+            }
+            answers.record("source_proof", vec![3]);
+            assert!(ProofFlags::read(&answers).is_none());
+        }
+        answers.record("source_proof", vec![1]);
+        answers.record("has_pres", vec![1, 1]);
+        assert!(ProofFlags::read(&answers).is_none());
+    }
+
+    #[test]
+    fn placed_results_track_references_and_mutable_write_backs() {
+        // A mutable u64, returning a record address and a u64 sequence.
+        let read = |kinds: &[u64]| lowered_of(&[1, 1, 0, 0, 0], kinds,
+            &[1, 2, 0, 8, 2, 2, 2, 8, 8, 1, 8], vec![0xc3], 4096, &None);
+        let (code, _, _) = read(&[1, 0, 4, 1, 1, 0, 0]).unwrap();
+        assert_eq!(code.results, [true, true, false, false]);
+        for bad in [[0, 1, 0, 0], [1, 0, 1, 0], [1, 1, 0, 1], [1, 1, 2, 0]] {
+            let mut kinds = vec![1, 0, 4];
+            kinds.extend(bad);
+            assert!(read(&kinds).is_err(), "{kinds:?}");
+        }
+        assert!(read(&[1, 0, 4, 1, 1, 0, 0, 0]).is_err());
+        assert!(lowered_of(&[1, 1, 2, 0, 0], &[0, 0], &[0, 0], vec![0xc3], 4096, &None).is_err());
+    }
+
+    #[test]
     fn placement_refusals_name_the_construct() {
         let names = Some(vec!["xs".to_string(), "n".to_string()]);
         // `[1, why.., kinds.., frames..]`: place_why's guess, each function's
@@ -2824,8 +2830,9 @@ mod tests {
         // A walk with no frame is never silent.
         let said = refusal("f", &[1, 0, 1, 0, 0, 0, 0, 0, 0, 0], &names, 4096);
         assert!(said.contains("a gap of `place_diag`"), "{said}");
-        let said = refusal("axpy", &[2, 0, 8, 9], &names, 4096);
-        assert!(said.contains("its function 1: a loop or a callee takes 9 words"), "{said}");
+        let wide = image::MAX_WORDS as u64 + 1;
+        let said = refusal("axpy", &[2, 0, 8, wide], &names, 4096);
+        assert!(said.contains(&format!("its function 1: a loop or a callee takes {wide} words")), "{said}");
         let said = refusal("f", &[2, 1, 3, 4], &names, 4096);
         assert!(said.contains("found no registers for its function 1"), "{said}");
         let said = refusal("f", &[4, 9000, 1, 1], &names, 4096);
@@ -2885,7 +2892,9 @@ mod tests {
     fn refusal_reports_are_read_for_the_planner_and_the_lowering() {
         assert!(needs_report(&[2, 1, 3, 4]));
         assert!(needs_report(&[3, 1]));
-        assert!(!needs_report(&[2, 0, 8, 9]));
+        assert!(needs_report(&[2, 0, 8, 9]));
+        assert!(needs_report(&[2, 0, 8, image::MAX_WORDS as u64]));
+        assert!(!needs_report(&[2, 0, 8, image::MAX_WORDS as u64 + 1]));
         assert!(!needs_report(&[1, 0, 1, 1, 1, 0]));
         assert!(!needs_report(&[4, 9000, 1, 1]));
     }

@@ -4,17 +4,16 @@
 //! `compile-x86` states what its code takes in the assembly it writes
 //! ([`header`]: which arguments are words and which are spans, and the stack
 //! the certificate asks for), from the same values its certificate's
-//! `_returns` theorem is stated with. `crates/linked/generated/EXPORTS.tsv`
+//! `_returns` and `_sysv_entry` theorems use. `crates/linked/generated/EXPORTS.tsv`
 //! names each export's parameters. [`exports_rs`] writes
 //! `generated/exports.rs` from the two: the `global_asm!` of every file, a
 //! `safe fn` for a function of words, and for a function over a span an
 //! `unsafe` declaration over a pointer and a length with a safe wrapper
 //! over `&[u8]`, or `&mut [u8]` where the code stores into the span, its
-//! `SAFETY` comment the theorem's premises in order. The
-//! crate's one `unsafe` module is that file, written here in full: nothing
-//! in it is a hand's (`crates/cli/tests/linked_exports.rs` holds the file to
-//! this function, and `tests/native_linked.rs` the assembly to the
-//! compiler).
+//! `SAFETY` comment the theorem's premises in order. [`owned_rs`] emits
+//! the corresponding module for owned functions. The tests in
+//! `crates/cli/tests/linked_exports.rs` check both generated modules and
+//! `tests/native_linked.rs` checks the assembly and public certificates.
 //!
 //! Exports that share callees are one program: a row's fourth column names
 //! the export whose program it is a function of, and its code is a second
@@ -306,7 +305,8 @@ pub fn exports_rs(manifest: &str, assembly: &dyn Fn(&str) -> Result<String, Stri
         wrappers.push_str(&format!("
 {doc}
 pub fn {function}({taken}) -> u64 {{
-    // SAFETY (the premises of `{function}_native_returns`, in order):
+    // SAFETY (`{function}_native_sysv_entry` applies
+    // `{function}_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -330,8 +330,8 @@ pub fn {function}({taken}) -> u64 {{
 // assembly file states. Not edited: `crates/cli/tests/linked_exports.rs`
 // holds this file to its generator (`heather_cli::linked::exports_rs`).
 //
-// The one module the crate's `unsafe_code = \"deny\"` is lifted for: linking
-// the compiler's bytes (`global_asm!`) and naming the functions in them.
+// This module and `owned.rs` link the compiler's bytes via `global_asm!`
+// and declare the functions they contain.
 
 // Each file is the compiler's output, verbatim (`options(raw)`: the text is
 // assembly, not a format string). It selects `.text` itself and ends in a
@@ -867,8 +867,9 @@ pub fn owned_exports(table: &str, runtime: &str) -> Result<Vec<OwnedExport>, Str
 /// `generated/owned.rs`: every row of `OWNED.tsv` linked, its code
 /// declared over pointers and lengths, and a safe wrapper over Rust's
 /// slices, from the signature its `.s` file states
-/// (`assembly(symbol)`). A program with a guarded call is refused: such a
-/// call exits the process when the stack's room is spent, which no Rust
+/// (`assembly(symbol)`). Require a checked public adapter, even if the
+/// program itself has a closed precondition. A guarded call is refused as it
+/// exits the process when the stack's room is spent, which no Rust
 /// caller can recover from.
 pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
     let rows = owned_exports(table, runtime)?;
@@ -877,10 +878,16 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
     let mut wrappers = String::new();
     for row in &rows {
         let symbol = &row.symbol;
-        let signature = OwnedSignature::read(&assembly(symbol)?, symbol)?;
+        let text = assembly(symbol)?;
+        let signature = OwnedSignature::read(&text, symbol)?;
         if signature.guarded {
             return Err(format!("`{symbol}` (`{}` of `{}`) has a guarded call, which exits the process when the stack's room is spent: \
                 crates/linked links no `owned fn` that can exit its caller", row.function, row.module));
+        }
+        // scripts/linked gives this symbol its own certificate. The native
+        // gate rechecks the theorem and the emitted assembly independently.
+        if !crate::owned_image::states_certified_entry(&text, symbol) {
+            return Err(format!("`{symbol}` has no certified System V entry in `{symbol}.s`: crates/linked needs the public adapter checked"));
         }
         links.push_str(&format!("linked!(\"{symbol}.s\");\n"));
         let word = |bytes: u8| format!("u{}", bytes as u32 * 8);
@@ -1088,11 +1095,10 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
         wrappers.push_str(&format!("
 {doc}
 pub {unsafety}fn {symbol}({taken}){answer} {{
-    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
-    // at the program's bytes, in order):
-    // - the arguments are the entry's words as System V passes them.
-    //   The assembly header identifies checked System V adapters. For
-    //   other entries we trust the shim to pass the words and preserve
+    // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
+    // covers the program it calls):
+    // - the declaration passes these words in System V order. The checked
+    //   adapter prepares the private entry and preserves the caller's
     //   callee-saved registers.{lending}{rec_lending}{writing}{precondition}
     // - the stack below this call's return address has STACK bytes of room;
     //   the program has no guarded call (refused here otherwise), so it never
@@ -1184,11 +1190,10 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
 // assembly file states. Not edited: `crates/cli/tests/linked_exports.rs`
 // holds this file to its generator (`heather_cli::linked::owned_rs`).
 //
-// The `owned fn`s `crates/linked` links: each file is `heather compile-owned
-// --asm`'s, its program's bytes certified by a zero-axiom `EndToEnd`
-// (docs/native/owned-native-cli.md §2). Each assembly header identifies
-// the coverage of its System V entry. This module and `exports.rs` are
-// the only exceptions to the crate's ban on unsafe code.
+// Each assembly file comes from `heather native owned --asm`. Its
+// certificate covers the program and the public System V adapter
+// (docs/native/owned-native-cli.md §2). This module and `exports.rs`
+// are the only exceptions to the crate's ban on unsafe code.
 
 // Each file is the compiler's output, verbatim (`options(raw)`). It switches
 // to Intel syntax itself and back to AT&T at its end (so the lint that
@@ -1637,7 +1642,8 @@ mod tests {
         let text = exports_rs(manifest, &assembly).unwrap();
         assert!(text.contains("linked!(\"list_raise_letters.s\");\nlinked!(\"lift.s\");\n"), "{text}");
         assert!(text.contains("/// `List::raise_letters` of `m.hthr`. STACK: 240 bytes.\npub fn list_raise_letters(text: &mut [u8], count: u64, from: u64) -> u64 {"), "{text}");
-        assert!(text.contains("// SAFETY (the premises of `list_raise_letters_native_returns`, in order):"), "{text}");
+        assert!(text.contains("// SAFETY (`list_raise_letters_native_sysv_entry` applies") &&
+            text.contains("`list_raise_letters_native_returns` to this entry)"), "{text}");
         assert!(text.contains("unsafe { raw::lift(ctx.as_mut_ptr(), ctx.len() as u64) }"), "{text}");
         // An entry is named by the symbol of the export whose program it is in.
         let entry = exports("m.hthr\tstep\ta\tlist_scan\nm.hthr\tList::scan\ttext: span\n").unwrap();
@@ -1645,7 +1651,7 @@ mod tests {
     }
 
     // An `owned fn`'s `.s` header, as `compile-owned --asm` writes it
-    // (`owned_image::signature` at the symbol, `owned_image::stack_line`,
+    // (`owned_image::signature` at the symbol, `SysvPrefix::stack_line`,
     // the precondition closed or open).
     fn owned_stated(symbol: &str, params: &[crate::owned_image::Param], results: &[crate::owned_image::Layout], guarded: bool) -> String {
         owned_stated_at(symbol, params, results, guarded, true)
@@ -1657,8 +1663,12 @@ mod tests {
         let lowered = image::Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: params.iter().flat_map(|p| p.layout.kinds().to_vec()).collect(),
             results: vec![false; results.len() + mut_words], budget: 4096, guarded, room: 40 };
         let precondition = if closed { format!("closed (`m_{symbol}_pres_total`, `SpecTotal`): …") } else { format!("open: no `{symbol}_pres_total` …") };
-        format!("# Heather `owned fn` m::{symbol}\n# signature: {}\n# C: …\n# {}\n# precondition: {precondition}\n\t.intel_syntax noprefix\n",
-            image::signature(symbol, params, results), image::stack_line(&lowered, &image::narrow_words(params)))
+        let (boundary, stack) = image::sysv_prefix(&lowered, &image::StackArrays::default(), &image::narrow_words(params))
+            .map(|adapter| (adapter.frame.certified_by(&format!("{symbol}_certificate.hthr")), adapter.stack_line()))
+            .unwrap_or_default();
+        format!("# Heather `owned fn` m::{symbol}\n# {boundary}\n\
+            # signature: {}\n# C: …\n# {}\n# precondition: {precondition}\n\t.intel_syntax noprefix\n",
+            image::signature(symbol, params, results), stack)
     }
 
     fn owned_param(name: &str, layout: crate::owned_image::Layout, mode: crate::owned_image::Mode) -> crate::owned_image::Param {
@@ -1681,8 +1691,9 @@ mod tests {
         ] {
             let read = OwnedSignature::read(&owned_stated("uf", &params, &results, false), "uf").unwrap();
             // Unguarded <= 6 word args: 0 shim stack for <= 2 results,
-            // 24 bytes (rbx + sret + ret) for >= 3 results.
-            let expected_stack = if results.len() >= 3 { 24 } else { 0 } + 40;
+            // Indirect results save the hidden destination and the return
+            // address. No extra register save is needed to scatter words.
+            let expected_stack = if results.len() >= 3 { 16 } else { 0 } + 40;
             assert_eq!(read, OwnedSignature {
                 params: vec![
                     ("parent".into(), OwnedParam::Seq { elem: WordAbi::Unsigned(8), write: true }),
@@ -1988,6 +1999,27 @@ mod tests {
             owned_stated("ring_buf_get_u64", &[owned_param("rb_head", Layout::Word(8), Mode::Read)], &[Layout::Word(8)], false)
         );
         assert!(OwnedSignature::read(&bad, "ring_buf_get_u64").unwrap_err().contains("does not match contiguous parameters"));
+    }
+
+    #[test]
+    fn closed_preconditions_do_not_certify_an_external_shim() {
+        let checked = owned_stated("f", &[], &[], false);
+        let header = checked.lines().nth(1).unwrap();
+        for changed in [
+            String::new(),
+            "# The program's bytes are certified by f_certificate.hthr; the System V shim around them is outside the proof.".into(),
+            "# The program's bytes are NOT certified (--no-certify); the System V shim around them is outside the proof.".into(),
+            header.replace("f_certificate.hthr", "another_certificate.hthr"),
+            format!("{header}\n{header}"),
+        ] {
+            let text = checked.replace(header, &changed);
+            assert!(OwnedSignature::read(&text, "f").unwrap().closed);
+            let why = owned_rs("m.hthr\tf\n", "", &|_| Ok(text.clone())).unwrap_err();
+            assert!(why.contains("no certified System V entry"), "{why}");
+        }
+        let hidden = checked.replace("direct System V", "hidden-result System V");
+        let wrapper = owned_rs("m.hthr\tf\n", "", &|_| Ok(hidden.clone())).unwrap();
+        assert!(wrapper.contains("`_sysv_entry` covers the public adapter"));
     }
 
     // A wrapper takes slices where the code takes an address and a count,

@@ -585,14 +585,31 @@ fn owned_halfword_arrays_from_c() {
     let dir = scratch("halfword");
     let file = "lib/_tests/lang/ownership/owned_halfword_tests.hthr";
     let mut link = Command::new("cc");
-    for name in ["half_table", "half_replace"] {
+    for name in ["half_table", "half_replace", "half_guarded"] {
         let assembly = dir.join(format!("{name}.s"));
         compiled_in(file, name, &["--asm", assembly.to_str().unwrap()]);
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
         assert!(cert.contains(&format!("{name}_sysv_entry<M>(")), "{name}");
+        if name != "half_guarded" {
+            assert!(cert.contains(&format!("{name}_source_sysv_entry<M>(")), "{name}");
+            assert!(std::fs::read_to_string(&assembly).unwrap().contains("# precondition: closed "), "{name}");
+        }
         if name == "half_table" {
             assert!(cert.contains("SysvArraysEntry<M>(") && cert.contains("[Scratch(2, 65)]"));
-            assert!(std::fs::read_to_string(&assembly).unwrap().contains("the shim's 160 "));
+            let checked = std::fs::read_to_string(&assembly).unwrap();
+            assert!(checked.contains("the shim's 160 "));
+            // A previous certificate voucher must never authorize a
+            // --no-certify build, even for identical program and entry bytes.
+            let path = dir.join("unchecked.s");
+            let out = compile_owned_in(file, name, &["--asm", path.to_str().unwrap(), "--no-certify"]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(!dir.join("unchecked_certificate.hthr").exists());
+            let unchecked = std::fs::read_to_string(&path).unwrap();
+            assert!(unchecked.contains("NOT certified (--no-certify)"));
+            assert!(unchecked.contains("# precondition: unchecked") && !unchecked.contains("# source:"));
+            assert_eq!(checked.lines().skip_while(|l| l.starts_with('#')).collect::<Vec<_>>(),
+                       unchecked.lines().skip_while(|l| l.starts_with('#')).collect::<Vec<_>>());
+            assert!(heather_cli::linked::owned_rs("m.hthr\thalf_table\n", "", &|_| Ok(unchecked.clone())).is_err());
         }
         link.arg(assembly);
     }
@@ -604,22 +621,26 @@ typedef uint64_t W;
 // Use full-width words to control the high bits of each u16 input.
 W half_table(W);
 W half_replace(uint16_t *, W, W, W);
+W half_guarded(uint16_t *, W, W, W);
 int main(void) {
     const W high = UINT64_C(0xfeedc0dedead0000);
     for (W x = 0; x < 65536; ++x) {
         if (half_table(high | x) != x + 1) return 1;
     }
-    uint16_t a[67], want[67];
+    uint16_t a[67], guarded[67], want[67];
     for (W n = 0; n <= 65; ++n) {
         for (W j = 0; j <= n + 2; ++j) {
             W i = j == n + 2 ? UINT64_MAX : j;
             for (W k = 0; k < 67; ++k) a[k] = (uint16_t)(0x8000 + 499*k + 37*n);
             memcpy(want, a, sizeof a);
+            memcpy(guarded, a, sizeof a);
             W x = high | (uint16_t)(0x9e37 * (j + 1) + n);
             W old = i < n ? a[1+i] : 0;
             if (i < n) want[1+i] = (uint16_t)x;
             if (half_replace(a+1,n,i,x) != old) return 2;
             if (memcmp(a, want, sizeof a) != 0) return 3;
+            if (half_guarded(guarded+1,n,i,x) != old) return 4;
+            if (memcmp(guarded, want, sizeof guarded) != 0) return 5;
         }
     }
     return 0;
@@ -642,6 +663,7 @@ fn owned_stack_arrays_keep_scratch_independent() {
     for (name, layout, room) in [
         ("two_arrays", "[], 2, [Scratch(1, 16), Scratch(4, 4)]", 48),
         ("three_arrays", "[], 0, [Scratch(1, 1), Scratch(4, 64), Scratch(8, 2)]", 304),
+        ("rounded_over", "[], 0, [Scratch(1, 1), Scratch(4, 1023)]", 4128),
     ] {
         let assembly = dir.join(format!("{name}.s"));
         compiled_in(file, name, &["--asm", assembly.to_str().unwrap()]);
@@ -657,7 +679,9 @@ fn owned_stack_arrays_keep_scratch_independent() {
 #include <string.h>
 uint64_t two_arrays(const uint8_t *, uint64_t);
 uint64_t three_arrays(void);
+uint64_t rounded_over(void);
 int main(void) {
+    if (rounded_over() != 40) return 3;
     uint8_t buf[50], saved[50];
     for (unsigned k = 0; k < 256; ++k) {
         for (unsigned i = 0; i < sizeof buf; ++i) buf[i] = (k + 37 * i) & 255;
@@ -792,6 +816,10 @@ fn owned_indirect_stack_arrays_from_c() {
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
         assert!(cert.contains(&format!("{claim}<M>(")) && cert.contains(layout), "{name}");
         if claim.starts_with("Pinned") { assert!(out.contains("source: public System V entry"), "{out}"); }
+        if name == "scratch_window" {
+            assert!(cert.contains("scratch_window_source_pres("));
+            assert!(asm.contains("# precondition: open for arbitrary calls."), "{asm}");
+        }
         link.arg(assembly);
     }
     let driver = dir.join("main.c");
@@ -859,6 +887,47 @@ theorem fetch::pin_pres(t: fetch::PinInput): True { trivial }
     assert!(!out.status.success() && err.contains("the kernel refused the certificate")
         && err.contains("spec_pres(") && err.contains("fetch::pin_pres(a)"), "{err}");
     assert!(!assembly.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A record has just one address. Check the final slot of an indirect
+// return without treating a neighboring scalar as a slice length.
+#[test]
+fn owned_record_returns_a_borrowed_address_through_c() {
+    let dir = scratch("record-answer");
+    let asm = dir.join("get_both.s");
+    let file = "lib/_tests/lang/ownership/owned_record_view_tests.hthr";
+    compiled_in(file, "get_both", &["--asm", asm.to_str().unwrap()]);
+    let text = std::fs::read_to_string(&asm).unwrap();
+    assert!(text.contains("hidden-result System V entry bytes are certified"));
+    let cert = std::fs::read_to_string(dir.join("get_both_certificate.hthr")).unwrap();
+    assert!(cert.contains("theorem owned_record_view_tests_get_both_sysv_entry<M>("));
+    assert!(cert.contains("SysvViewEntry<M>(") && cert.contains("2, [False, False, True], [], []"));
+    assert!(cert.contains("theorem owned_record_view_tests_get_both_source_sysv_entry<M>("));
+    assert!(cert.contains("PinnedViewEntry<M>("));
+    assert!(text.contains("# source: public System V entry") && text.contains("# precondition: closed"));
+    let driver = dir.join("get_both.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+struct answer { uint64_t a, b, ref; };
+struct answer get_both(const void *, uint64_t);
+int main(void) {
+    uint64_t records[2][2] = { { 10, 20 }, { 30, 40 } };
+    for (unsigned k = 0; k < 2; ++k) {
+        uint64_t tag = k ? UINT64_MAX : 0;
+        struct answer r = get_both(records[k], tag);
+        if (r.a != tag || r.b != tag || r.ref != (uintptr_t)records[k]) return 1;
+        const uint64_t *p = (const uint64_t *)(uintptr_t)r.ref;
+        if (p[0] != 10 + 20 * k || p[1] != 20 + 20 * k) return 2;
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("get_both");
+    let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(driver).arg(asm).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary).0, Some(0));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1000,7 +1069,7 @@ fn owned_kernels_link_from_c() {
                     assert!(cert.contains("sysv_guard_entry<M>(") && cert.contains("blocks, [], [], 1048576, [0x48, 0x83,"));
                     assert!(text.contains("sum_down:\n\t.byte 0x48, 0x83, 0xc4, 0xf8"), "{text}");
                 } else {
-                    assert!(text.contains("System V shim around them is outside the proof"), "{text}");
+                    panic!("{function} lacks a certified public adapter");
                 }
                 if function == "min32" {
                     assert!(direct && text.contains("min32:\n\t.byte 0x89, 0xff, 0x89, 0xf6\n.Lmin32_program:"), "{text}");
@@ -1850,6 +1919,68 @@ int main(void) {
     let binary = dir.join("stack");
     let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver)
         .args(&objects).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A dead suffix can shrink the private frame. It must never shrink the
+// public signature or admit one more argument than the ABI permits.
+#[test]
+fn owned_last_stack_slot_from_c() {
+    let dir = scratch("last-slot");
+    let bound = heather_cli::owned_image::MAX_WORDS;
+    let file = dir.join("boundary.hthr");
+    let params = (1..=bound).map(|n| format!("x{n}")).collect::<Vec<_>>().join(", ");
+    std::fs::write(&file, format!("import bitvec;\nimport list;\nimport owned;\n\
+        owned fn last_arg({params}: u64) → u64 {{ x{bound} }}\n\
+        owned fn first_nine({params}: u64) → u64 {{ x9 }}\n\
+        owned fn one_too_many({params}, extra: u64) → u64 {{ x9 }}\n")).unwrap();
+    let source = file.to_str().unwrap();
+    let mut declarations = String::new();
+    let mut command = Command::new("cc");
+    for name in ["last_arg", "first_nine"] {
+        let asm = dir.join(format!("{name}.s"));
+        compiled_in(source, name, &["--asm", asm.to_str().unwrap()]);
+        let text = std::fs::read_to_string(&asm).unwrap();
+        let signature = heather_cli::linked::OwnedSignature::read(&text, name).unwrap();
+        assert_eq!(signature.params.len(), bound);
+        declarations.push_str(text.lines().find_map(|s| s.strip_prefix("# C: ")).unwrap());
+        declarations.push('\n');
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains(&format!("theorem boundary_{name}_sysv_entry<M>(")));
+        // The header gives a conservative bound. The placement records
+        // exactly the private frame used by this projection.
+        let homes = if name == "last_arg" { bound - 6 } else { 3 };
+        assert!(cert.contains(&format!("CallSlots({homes}), Slot({},", homes - 1)), "{name}");
+        command.arg(asm);
+    }
+    let asm = dir.join("one_too_many.s");
+    let rejected = compile_owned_in(source, "one_too_many", &["--asm", asm.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&rejected.stderr);
+    assert!(!rejected.status.success() && !asm.exists());
+    assert!(err.contains(&format!("takes {} words", bound + 1)) && err.contains(&format!("{bound} input words")), "{err}");
+    let args = (0..bound).map(|i| format!("x[{i}]")).collect::<Vec<_>>().join(", ");
+    let driver = dir.join("boundary.c");
+    std::fs::write(&driver, format!(r#"
+#include <stdint.h>
+{declarations}
+int main(void) {{
+    uint64_t x[{bound}], a = 7;
+    for (unsigned k = 0; k < 2048; ++k) {{
+        for (unsigned i = 0; i < {bound}; ++i) {{
+            a = a * UINT64_C(6364136223846793005) + 1;
+            x[i] = a;
+        }}
+        if (last_arg({args}) != x[{bound} - 1]) return 1;
+        if (first_nine({args}) != x[8]) return 2;
+    }}
+    return 0;
+}}
+"#)).unwrap();
+    let binary = dir.join("boundary");
+    let linked = command.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(driver).arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     assert_eq!(run(&binary), (Some(0), Vec::new()));
     std::fs::remove_dir_all(dir).unwrap();

@@ -104,6 +104,44 @@ fn linked_exports_are_what_the_compiler_emits() {
                     continue;
                 }
                 let emitted = std::fs::read_to_string(&assembly).unwrap();
+                // A byte-for-byte match alone could miss a regression in
+                // the statement the kernel checked about the public label.
+                if args[0] == "compile-owned" {
+                    let cert = std::fs::read_to_string(output.join(format!("{symbol}_certificate.hthr"))).unwrap();
+                    assert!(cert.lines().any(|line| line.starts_with("theorem ") && line.contains("_sysv_entry<M>(")
+                        && !line.contains("_source_sysv_entry<M>(")), "{symbol} lost its System V proof");
+                    assert!(cert.lines().any(|line| line.starts_with("theorem ") && line.contains("_source_sysv_entry<M>(")),
+                        "{symbol} lost its source proof");
+                    assert!(emitted.lines().any(|l| l.starts_with("# source: public System V entry")),
+                        "{symbol} lost its source header");
+                    assert!(emitted.lines().any(|l| l.starts_with("# precondition: closed ")),
+                        "{symbol} no longer proves its precondition for all well-coded inputs");
+                } else {
+                    let cert = std::fs::read_to_string(output.join(format!("{symbol}.certificate.hthr"))).unwrap();
+                    let labels = 1 + args.iter().filter(|a| *a == "--entry").count();
+                    assert_eq!(cert.matches("_sysv_entry<M>(").count(), labels, "{symbol} public entry count");
+                    assert!(emitted.starts_with("# Heather certified program (bytes_level_routines)"),
+                        "{symbol} lost shared lowering");
+                    if symbol.starts_with("sha512_") || matches!(symbol.as_str(), "sha256_t1" | "sha256_t2" | "sha256_next") {
+                        assert!(cert.contains("placed_word_computes<M>("), "{symbol} lost shared word lowering");
+                    }
+                    if matches!(symbol.as_str(), "copy_span" | "copy_window" | "raise_span" | "list_raise_letters" | "scan_tokens" |
+                        "sha256_init" | "sha256_compress" | "sha256_update" | "sha256_finish") {
+                        for claim in ["rewritten_file(", "placed_write_counts<M>(", "SysvSpans<M>(", "_cut_program()"] {
+                            assert!(cert.contains(claim), "{symbol} lacks {claim}");
+                        }
+                        assert!(cert.contains("guarded_write("), "{symbol} lost checked completion");
+                        if symbol == "sha256_init" {
+                            assert!(cert.matches("fit_join(").count() >= 2, "{symbol} lost staged store checks");
+                        }
+                    }
+                    if matches!(symbol.as_str(), "count_newlines" | "scan_token") {
+                        for claim in ["rewritten_read(", "placed_read_counts<M>(", "guarded_read(", "SysvSpans<M>(", "_cut_program()"] {
+                            assert!(cert.contains(claim), "{symbol} lacks {claim}");
+                        }
+                        assert_eq!(cert.matches("placed_unlent_value<M>(").count(), labels - 1, "{symbol} additional labels");
+                    }
+                }
                 match std::fs::read_to_string(generated.join(format!("{symbol}.s"))) {
                     Err(_) => failures.lock().expect("failures").push(format!("crates/linked/generated/{symbol}.s is missing: run scripts/linked")),
                     Ok(linked) if emitted != linked => failures.lock().expect("failures").push(format!(
@@ -132,10 +170,9 @@ fn linked_exports_are_what_the_compiler_emits() {
 
 // What the contract does not take is refused by name, and nothing is
 // written (docs/native/native-library-exports-design.md §6, clauses 1 and 4): a
-// ninth word (issues/function-call-past-six-words.md), whether the words
-// are the function's own or a span's address and length among them, for a function that reads its span and for
-// one that stores into it, and an entry of a program that is not one
-// `compile-x86` exports yet.
+// ninth word for functions of spans, whether the function reads or
+// stores into the span. Wide straight-line words have their own tests.
+// Also check the limits on additional public symbols.
 #[test]
 fn what_the_contract_does_not_take_is_refused() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -147,7 +184,6 @@ fn what_the_contract_does_not_take_is_refused() {
         import rt_loop;\nimport rt_file;\nimport rt_file_lower;\nimport rt_file_loop;\n\
         import function_ir;\nimport function_ir_eval;\nimport function_ir_state;\nimport function_ir_writes;\n\
         import function_ir_run;\nimport function_ir_link;\nimport function_ir_placeless;\nimport runtime;\nimport runtime_file;\n\
-        runtime fn nine(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) { a.add(i) }\n\
         runtime fn wide_span(span: List<BitVec(8)>, length, a, b, c, d, e, f, g: BitVec(64)) → BitVec(64) {\n\
             span.byte_within(length, a).zero_extend(56).add(g)\n}\n\
         runtime fn wide_store(span: List<BitVec(8)>, length, a, b, c, d, e, f, g: BitVec(64)) → Mutated<List<BitVec(8)>, BitVec(64)> {\n\
@@ -156,7 +192,6 @@ fn what_the_contract_does_not_take_is_refused() {
     let wide = dir.join("wide.hthr");
     let spans = root.join("lib/native/native_tool_spans.hthr");
     let wide_cases = [
-        ("nine", "takes 9 words: compile-x86 passes at most eight, six in registers and two on the stack"),
         ("wide_span", "takes 9 words, an address and a length for each span among them"),
         ("wide_store", "takes 9 words, an address and a length for each span among them"),
     ];
