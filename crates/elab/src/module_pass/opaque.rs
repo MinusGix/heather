@@ -106,6 +106,14 @@ impl ProofPrefix {
         self.body_edit(target, src).is_some()
     }
 
+    /// Attribute a diagnostic to the declaration parsed for this check.
+    /// A span in an inherited binder or another item needs the usual
+    /// full-file attribution.
+    pub fn local_error_declaration(&self, target: usize, src: &str, pos: usize) -> Option<String> {
+        let (_, decl, end) = self.body_edit(target, src)?;
+        (decl.span.start <= pos && pos < end).then(|| decl.name.clone())
+    }
+
     /// Reuse the regular item driver, with an inline gate and an isolated
     /// attempt. Any new demand, changed grouping or different interface
     /// returns control to the complete pass. An error from this item

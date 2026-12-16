@@ -839,6 +839,11 @@ pub struct ResidentProof {
 }
 
 impl ResidentProof {
+    pub fn local_error_declaration(&self, target: usize, src: &str, pos: usize) -> Option<String> {
+        self.retained.as_ref()?;
+        self.prefix.as_ref()?.local_error_declaration(target, src, pos)
+    }
+
     pub fn local_body_edit(&self, target: usize, src: &str) -> bool {
         self.retained.is_some() && self.prefix.as_ref().is_some_and(|p| p.is_local_body_edit(target, src))
     }

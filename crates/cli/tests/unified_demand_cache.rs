@@ -1180,8 +1180,13 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
         let src = client.replace("good15(): f9() = 7 { refl }", &format!("good15(): f9() = 7 {{ {proof} }}"));
         std::fs::write(root.join("client.hthr"), src).unwrap();
         let out = run_daemon_check(&root, &sock, &cache,
-            &["--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
+            &["--format", "json", "--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
         assert_eq!(out.status.code(), Some(if ok { 0 } else { 1 }), "{out:?}");
+        if proof.contains("missing_proof") {
+            let decl = if proof.contains("inserted") { "inserted" } else { "good15" };
+            let field = format!(r#""module":"client","decl":"{decl}""#);
+            assert!(String::from_utf8_lossy(&out.stdout).contains(&field), "{out:?}");
+        }
         std::fs::read_to_string(root.join("proof.tsv")).unwrap()
     };
     let count = |log: &str, name: &str| {
