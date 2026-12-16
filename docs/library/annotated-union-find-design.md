@@ -221,22 +221,73 @@ workloads and test sharing the index across repeated queries. The
 constructor search in [`hg_find_missing_bridge`](../../lib/std/tactic/hgrind_split.hthr)
 is another client for typed witnesses.
 
+## Milestone 4 · Incremental binary congruence closure
+
+[IncrementalCC<J>](../../lib/std/data/incremental_cc.hthr) starts with
+`new(n)` for `n` distinct atoms. Add terms with `push_atom()` and
+`push_app(fn_id, arg)`. Both return the updated state and the new id.
+An application always gets a fresh id, even when an equivalent term exists.
+Call `union(a, b, reason)` to add a fact, then `close(derive)` before
+querying `forest.connected` or `forest.explain` for all consequences.
+The callback `derive : CCCong → J` receives the two applications and
+both pairs of children, so clients choose how much evidence to store.
+
+* Two nested `NatMap`s index a witness by the roots of the function and
+  argument. A hit triggers a check of both child equalities. Old keys
+  containing a losing root stay unreachable until rollback.
+* Each root records the applications that use its class. A union moves
+  only the losing row and queues those parents. If both operands use the
+  same root at registration, one entry suffices. After a merge there can
+  be two entries for the same application, one per child.
+* `round(derive)` processes the current batch. A newly merged application
+  can queue its own parents for the next round. A checkpoint saves the
+  persistent roots of the application, parent and signature maps and the
+  work list alongside the proof forest's undo trail. An inner commit keeps
+  changes reversible by its outer checkpoint. Discard ids allocated in a
+  rolled-back branch.
+
+The [proofs](../../lib/std/data/incremental_cc_sound.hthr) establish that
+`close_effect` preserves every interpretation respecting the existing
+forest edges and application congruence. `close_connected_sound` turns a
+positive query into equality in that original model. `close_drains` shows that
+closure always empties the queue. Every round that generates work merges
+at least two classes. `rollback_union_close` and `rollback_app_close`
+restore the entire original state, including unfinished work. The
+[tests](../../lib/_tests/std/data/incremental_cc_tests.hthr) compare all
+node pairs with `EGraph.close` across a merge, rollback and a cyclic
+sibling, and exercise id reuse and both rank outcomes. Proving that the
+indexes discover every implied equality remains open.
+
+### Grind integration
+
+Use `import incremental_grind for tactics;` for the
+[opt-in tactic](../../lib/std/tactic/incremental_grind.hthr).
+
+```heather
+theorem speculate(f, g: Nat → Nat, a, b: Nat, h: f = g, ne: ¬(f(a) = g(b))):
+    ¬(b = a) { by incremental_cc() }
+```
+
+The tactic builds and closes Grind's term graph once. It checkpoints that
+base to assume `b = a`, propagates the affected applications and uses
+`UfConflict` to replay the contradiction. The new hypothesis goes last so
+the original proof indices still refer to the same givens. The tactic
+shares the snapshot reader and proof constructors with `forest_cc`.
+It handles uninterpreted application and explicit disequalities, with a
+linear scan of the disequalities on a conflict query. Use `forest_cc`
+for native constructor injection and disjointness. Both tactics leave
+the default `grind` path unchanged.
+
 ## Next milestones
 
-### 4 · Incremental congruence and speculative rewriting
+### 5 · Speculative rewriting and shared evidence
 
-Start with binary applications. Trail the term table, parent use lists,
-signature index and work queue alongside the forest. Revisit only parents
-of a changed class. Give congruence reasons explicit references to child
-equalities. Share repeated subproofs in a DAG, then minimize the set of
-input assumptions while retaining a replayable derivation.
-
-Use the current `EGraph.close` as a differential oracle on small saturated
-graphs. Compare all node pairs after each edit and rollback. Try a rewrite,
-rebuild, inspect an analysis such as extraction cost, then commit or discard
-the branch. Include a case where a stale signature would incorrectly merge
-a reused id. A later SAT client can push a decision level, learn a clause
-from a disequality conflict, and backjump using the same evidence.
+Prove coverage of the use lists and signature table for reachable states.
+Share repeated subproofs in a DAG, then minimize the input assumptions
+while retaining a replayable derivation. Try a rewrite, rebuild, inspect
+an analysis such as extraction cost, then commit or discard the branch.
+A later SAT client can push a decision level, learn a clause from a
+disequality conflict, and backjump using the same evidence.
 
 ## Specialization and cost
 
