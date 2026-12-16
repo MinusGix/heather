@@ -2,6 +2,10 @@
 // with the original on open arguments, memory and I/O.
 import bytes_level::{run};
 import bytes_level_widths;
+import bytes_level_words;
+import bytes_level_words_leaf;
+import bytes_level_lower;
+import bytes_level_agree::{View};
 import bytes_level_packed_tests::{swapped};
 import bytes_level_zero_trip_tests;
 import bytes_level_tests;
@@ -107,3 +111,46 @@ theorem signed_checked(): signed_byte().explicit_widths() = True { refl }
 
 theorem sign_extended(io: Io): WordProgram(signed_byte(), refl).run_words(blocks(), 1, 0, [Word(255)], memory(), io) =
     Done(Answer([Word(18446744073709551615)], memory(), io)) { refl }
+
+// A good head cannot hide a bad suffix. Build the successful certificate
+// in the same order as the compiler.
+theorem staged_pair(): Program([read_then_load(), cells()]).explicit_widths() = True {
+    width_cons(read_then_load(), [cells()], refl, width_cons(cells(), [], refl, refl))
+}
+
+theorem staged_conflict(): Program(Cons(cells(), stale().routines)).as_words() = None { refl }
+
+// The result register holds the zero-extended byte until SignResize
+// explicitly fills its high bits. Derive the x86 leaf facts from just
+// the checked scalar run and its fresh ids.
+fn byte_ops() → List<Instr> { [Compute(Const(8, 0, 255)), Compute(SignResize(8, 64, 1, 0))] }
+
+fn byte_start(io: Io) → WordConfig { WordConfig(WordLocals::empty(), memory(), io) }
+
+fn byte_end(io: Io) → WordConfig {
+    WordConfig(WordLocals::empty().put(0, 255).put(1, 18446744073709551615), memory(), io)
+}
+
+theorem byte_leaf(spans: Spans, io: Io):
+    InstrsHold(spans, blocks(), register_views(byte_end(io).locals.registers(spans)), byte_ops(), memory(), memory()) {
+    word_instrs_hold(Only([View(8, 0), View(64, 1)]), blocks(), spans, byte_ops(), [], [word_id(1), word_id(0)], [], [1, 0],
+        byte_start(io), byte_end(io), refl, refl, refl, refl, ⟨trivial, λ _ _ e => absurd(e)⟩, λ e => absurd(e))
+}
+
+// A byte load binds a whole word. The machine sees the address of
+// the source reference and the 32-bit view of the loaded value.
+fn load_locals() → WordLocals {
+    WordLocals(λ _ => 0, λ id => match id { Zero => Some(Loc(1, 0)), Succ(_) => None })
+}
+
+fn load_ops() → List<Instr> { [Load(1, 32, 1, 0), Compute(Resize(32, 64, 2, 1))] }
+
+theorem load_leaf(spans: Spans, io: Io):
+    InstrsHold(spans, blocks(), register_views(load_locals().put(1, 7).put(2, 7).registers(spans)), load_ops(), memory(), memory()) {
+    word_instrs_hold(Only([View(32, 1), View(64, 2)]), blocks(), spans, load_ops(), [ref_id(0)], [word_id(2), word_id(1), ref_id(0)], [0], [2, 1, 0],
+        WordConfig(load_locals(), memory(), io), WordConfig(load_locals().put(1, 7).put(2, 7), memory(), io), refl, refl, refl, refl,
+        ⟨⟨⟨Inl(refl), Exists(Loc(1, 0), refl)⟩, trivial⟩, λ id => match id {
+            Zero => λ _ _ => Inl(refl),
+            Succ(_) => λ _ e => absurd(e),
+        }⟩, λ e => absurd(e))
+}

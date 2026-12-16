@@ -94,6 +94,13 @@ fn Program::word_rows(self p: Program) → List<Live> { p.routines.map(λ r => r
 
 fn Program::explicit_widths(self p: Program) → Bool { can_pack_routines(p.routines, p.word_rows()) }
 
+// Split the check along the actual routine list. Each head gets its own
+// reduction budget. The tail still has to certify every remaining row.
+theorem width_cons(r: Routine, rest: List<Routine>, head: r.packable(r.widths()) = True,
+    tail: Program(rest).explicit_widths() = True): Program(Cons(r, rest)).explicit_widths() = True {
+    Bool::and_true_of(r.packable(r.widths()), Program(rest).explicit_widths(), head, tail)
+}
+
 // Callers can check once and retain the witness across runs.
 record WordProgram {
     program: Program,

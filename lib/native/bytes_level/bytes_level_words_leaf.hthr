@@ -1,0 +1,288 @@
+// Establish the leaf emitter's facts directly from a scalar execution.
+// A register valuation assigns one word per id, including the addresses
+// of reference locals. Only the adapter to FunctionIR takes a width.
+import bytes_level;
+import bytes_level_agree::{Live};
+import bytes_level_arena;
+import bytes_level_grows;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_packed;
+import bytes_level_words;
+import bytes_level_words_sound::{canonical_config, Keeps};
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_lower_calls;
+import function_ir_lower;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_memory_contract;
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn register_views(regs: Nat → BitVec(64)) → Valuation() { λ w id => word_value(regs(id), w) }
+
+fn WordLocals::AgreesWords(self l: WordLocals, spans: Spans, regs: Nat → BitVec(64), kinds: List<Typed>) → Type {
+    match kinds {
+        Nil => True,
+        Cons(v, rest) => (match v.kind {
+            WordKind => regs(v.id) = l.words(v.id),
+            RefKind => Exists<Loc>(λ loc => (l.refs(v.id) = Some(loc)) ∧ (regs(v.id) = loc.address(spans))),
+        }) ∧ l.AgreesWords(spans, regs, rest),
+    }
+}
+
+// Memory instructions already bind whole words. Their existing proofs
+// can consume the register invariant without assuming any extra views.
+theorem Locals::agrees_views(self l: Locals, spans: Spans, regs: Nat → BitVec(64), canonical: Canonical(l), kinds: List<Typed>):
+    l.scalars().AgreesWords(spans, regs, kinds) → l.Agrees(spans, register_views(regs), kinds) {
+    match kinds {
+        Nil => λ _ => trivial,
+        Cons(v, rest) => match v {
+            Typed(id, kind) => match kind {
+                WordKind => λ h => ⟨λ w => trans(cong_fn(λ (x: BitVec(64)) => word_value(x, w), h.left), canonical(w, id)),
+                    l.agrees_views(spans, regs, canonical, rest, h.right)⟩,
+                RefKind => λ h => ⟨h.left, l.agrees_views(spans, regs, canonical, rest, h.right)⟩,
+            },
+        },
+    }
+}
+
+theorem WordLocals::put_here(self l: WordLocals, id: Nat, x: BitVec(64)): l.put(id, x).words(id) = x {
+    match id.eq_dec(id) { Inl(_) => refl, Inr(ne) => false_elim(ne(refl)) }
+}
+
+theorem word_compute_holds(node: Node, blocks: Blocks, spans: Spans, regs: Nat → BitVec(64), kinds, bound: List<Typed>, c, after: WordConfig,
+    fits: node_output(node).width <= 64, checked: Compute(node).check(kinds) = Some(bound),
+    stepped: Compute(node).word_step(blocks, c) = Some(after),
+    agrees: c.locals.AgreesWords(spans, regs, kinds), later: after.locals.AgreesWords(spans, regs, bound)):
+    NodeHolds(register_views(regs), node) ∧ (after.memory = c.memory) {
+    let port = node_output(node);
+    let out = port.id;
+    let w = port.width;
+    let inputs = c.locals.inputs();
+    let x = node.value(inputs)(w);
+    let made = WordConfig(c.locals.put(out, x.resize(64)), c.memory, c.io);
+    match ok: node.pure() && words_bound(kinds, function_ir_eval::Node::reads(node)) {
+        False => absurd(j(ok, λ v _ => (match v { False => None, True => bind_kind(kinds, word_id(out)) }) = Some(bound), checked)),
+        True => match def: node.pure() && node.defined(inputs) {
+            False => absurd(j(def, λ v _ => (match v { False => None, True => Some(made) }) = Some(after), stepped)),
+            True => {
+                let ran = j(def, λ v _ => (match v { False => None, True => Some(made) }) = Some(after), stepped);
+                let e = Option::some_inj(made, after, ran);
+                let bind = j(ok, λ v _ => (match v { False => None, True => bind_kind(kinds, word_id(out)) }) = Some(bound), checked);
+                let values = register_views(regs);
+                let final = after.locals.views().agrees_views(spans, regs, λ _ _ => refl, bound, later);
+                let result = after.locals.views().agrees_word(spans, values, bound, out, bind_kind_has(word_id(out), kinds, bound, bind), final, w);
+                let saved = trans(cong_fn<WordConfig, BitVec(64)>(λ d => d.locals.words(out), sym(e)), c.locals.put_here(out, x.resize(64)));
+                let exact = trans(word_value_resize(x.resize(64), w), trans(BitVec::resize_widened(w, 64, fits, x, w), BitVec::resize_self(w, x)));
+                let output = trans(result, trans(cong_fn(λ (v: BitVec(64)) => word_value(v, w), saved), exact));
+                let reads = Bool::and_true_split(ok).right;
+                let initial = c.locals.views().agrees_views(spans, regs, λ _ _ => refl, kinds, agrees);
+                let kept = λ (u: Nat) (id: Nat) (m: Mem(id, function_ir_eval::Node::reads(node))) =>
+                    trans(c.locals.views().agrees_word(spans, values, kinds, id,
+                        words_bound_mem(kinds, function_ir_eval::Node::reads(node), reads, id, m), initial, u), word_value_resize(c.locals.words(id), u));
+                let defined = is_true_of_eq(node.defined(inputs), Bool::and_true_split(def).right);
+                ⟨node.holds_at(inputs, values, Nil, output, kept, defined), cong_fn<WordConfig, Heap>(λ d => d.memory, sym(e))⟩
+            },
+        },
+    }
+}
+
+// Recover the memory instruction's original result once, for both the
+// scope proof and the machine facts.
+theorem memory_result(o: Option<Config>, after: WordConfig, kept: Keeps(canonical_config, o),
+    stepped: o.map(λ d => d.scalars()) = Some(after)):
+    Exists<Config>(λ d => (o = Some(d)) ∧ (canonical_config(d) ∧ (d.scalars() = after))) {
+    match o {
+        None => absurd(stepped),
+        Some(d) => Exists(d, ⟨refl, ⟨kept, Option::some_inj(d.scalars(), after, stepped)⟩⟩),
+    }
+}
+
+theorem Instr::memory_holds_words(self i: Instr, blocks: Blocks, spans: Spans, regs: Nat → BitVec(64), kinds, bound: List<Typed>, c, after: WordConfig,
+    checked: i.check(kinds) = Some(bound), kept: Keeps(canonical_config, i.step(blocks, c.views())),
+    stepped: i.step(blocks, c.views()).map(λ d => d.scalars()) = Some(after),
+    agrees: c.locals.AgreesWords(spans, regs, kinds), later: after.locals.AgreesWords(spans, regs, bound),
+    con: i.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)):
+    i.Holds(spans, blocks, register_views(regs), c.memory, after.memory) ∧ c.memory.Grows(after.memory) {
+    let result = memory_result(i.step(blocks, c.views()), after, kept, stepped);
+    let d = result.witness;
+    let ran = result.proof.left;
+    let e = result.proof.right.right;
+    let mem: (d.memory = after.memory) = cong_fn<WordConfig, Heap>(λ x => x.memory, e);
+    let now = c.locals.views().agrees_views(spans, regs, λ _ _ => refl, kinds, agrees);
+    let next = d.locals.agrees_views(spans, regs, result.proof.right.left, bound, rewrite(sym(e), in := later));
+    let facts = i.holds_of(blocks, spans, register_views(regs), kinds, bound, c.views(), d, checked, ran, now, next, λ h => rewrite(mem, con(h)));
+    let grown = rewrite(ran, in := i.step_grows(blocks, c.memory, c.views(), c.memory.grows_refl()));
+    rewrite(sym(mem), ⟨facts, grown⟩)
+}
+
+theorem Instr::word_holds(self i: Instr, live: Live, blocks: Blocks, spans: Spans, regs: Nat → BitVec(64), kinds, bound: List<Typed>, c, after: WordConfig,
+    fits: i.packable(live) = True, checked: i.check(kinds) = Some(bound), stepped: i.word_step(blocks, c) = Some(after),
+    agrees: c.locals.AgreesWords(spans, regs, kinds), later: after.locals.AgreesWords(spans, regs, bound),
+    con: i.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)):
+    i.Holds(spans, blocks, register_views(regs), c.memory, after.memory) ∧ c.memory.Grows(after.memory) {
+    let memory = λ (a: Instr) (kept: Keeps(canonical_config, a.step(blocks, c.views()))) (valid: a.check(kinds) = Some(bound))
+        (ran: a.step(blocks, c.views()).map(λ d => d.scalars()) = Some(after))
+        (ok: a.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)) =>
+        a.memory_holds_words(blocks, spans, regs, kinds, bound, c, after, valid, kept, ran, agrees, later, ok);
+    match i {
+        Compute(n) => {
+            let port = Bool::and_true_split(fits).right;
+            let small = node_output(n).width.le_of_leb(64, Bool::and_true_split(Bool::and_true_split(port).left).right);
+            let facts = word_compute_holds(n, blocks, spans, regs, kinds, bound, c, after, small, checked, stepped, agrees, later);
+            ⟨facts, rewrite(facts.right, c.memory.grows_refl())⟩
+        },
+        _ => memory(i, i.memory_keeps(blocks, c.views(), λ _ _ => refl), checked, stepped, con),
+    }
+}
+
+// The ordinary scope proof needs a single binding, not the function
+// computing its bits. Supply the actual zero-extended word for Compute.
+theorem Instr::word_shape(self i: Instr, blocks: Blocks, c, after: WordConfig, ran: i.word_step(blocks, c) = Some(after)):
+    Exists<Locals>(λ d => StepShape(i.binds(), c.locals.views(), d) ∧ (Canonical(d) ∧ (d.scalars() = after.locals))) {
+    let l = c.locals.views();
+    match i {
+        Compute(n) => {
+            let port = node_output(n);
+            let x = n.value(c.locals.inputs())(port.width).resize(64);
+            let made = WordConfig(c.locals.put(port.id, x), c.memory, c.io);
+            match ok: n.pure() && n.defined(c.locals.inputs()) {
+                False => absurd(j(ok, λ b _ => (match b { False => None, True => Some(made) }) = Some(after), ran)),
+                True => {
+                    let e = Option::some_inj(made, after, j(ok, λ b _ => (match b { False => None, True => Some(made) }) = Some(after), ran));
+                    Exists(l.set_word(port.id, word_value(x)), ⟨Exists(word_value(x), refl),
+                        ⟨canonical_put(l, λ _ _ => refl, port.id, x), cong_fn<WordConfig, WordLocals>(λ y => y.locals, e)⟩⟩)
+                },
+            }
+        },
+        _ => {
+            let result = memory_result(i.step(blocks, c.views()), after, i.memory_keeps(blocks, c.views(), λ _ _ => refl), ran);
+            let d = result.witness;
+            Exists(d.locals, ⟨i.step_shape(blocks, c.views(), d, result.proof.left),
+                ⟨result.proof.right.left, cong_fn<WordConfig, WordLocals>(λ y => y.locals, result.proof.right.right)⟩⟩)
+        },
+    }
+}
+
+theorem Instr::word_scopes(self i: Instr, blocks: Blocks, c, after: WordConfig, kinds, bound: List<Typed>, used, used2: List<Nat>,
+    checked: i.check(kinds) = Some(bound), fresh: fresh_bind(used, i.binds()) = Some(used2), ran: i.word_step(blocks, c) = Some(after),
+    scoped: Scoped(c.locals.views(), used, kinds)): Scopes(c.locals.views(), after.locals.views(), used, used2, bound) {
+    let shape = i.word_shape(blocks, c, after, ran);
+    let d = shape.witness;
+    let one = bind_scopes(i.binds(), c.locals.views(), d, used, used2, kinds, bound, scoped, fresh, shape.proof.left, i.check_shape(kinds, bound, checked));
+    let same: ((id: Nat) → d.Same(d.scalars().views(), id)) = λ id => ⟨λ w => sym(shape.proof.right.left(w, id)), refl⟩;
+    rewrite(sym(shape.proof.right.right),
+        ⟨⟨d.kinded_same(d.scalars().views(), used2, λ id _ => same(id), bound, one.left.left), one.left.right⟩,
+         ⟨λ id back => c.locals.views().same_trans(d, d.scalars().views(), id, one.right.left(id, back), same(id)), one.right.right⟩⟩)
+}
+
+theorem WordLocals::agrees_of_views(self l: WordLocals, spans: Spans, regs: Nat → BitVec(64), kinds: List<Typed>):
+    l.views().Agrees(spans, register_views(regs), kinds) → l.AgreesWords(spans, regs, kinds) {
+    match kinds {
+        Nil => λ _ => trivial,
+        Cons(v, rest) => match v {
+            Typed(_, kind) => match kind {
+                WordKind => λ h => ⟨h.left(64), l.agrees_of_views(spans, regs, rest, h.right)⟩,
+                RefKind => λ h => ⟨h.left, l.agrees_of_views(spans, regs, rest, h.right)⟩,
+            },
+        },
+    }
+}
+
+// Check freshness forwards and carry the final register assignment
+// backwards. The same induction returns heap growth for allocation.
+fn WordLeaf(spans: Spans, blocks: Blocks, xs: List<Instr>, kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: WordConfig) → Type {
+    Scopes(c.locals.views(), after.locals.views(), used, used2, bound) ∧ ((regs: Nat → BitVec(64)) →
+        ((id: Nat) → Mem(id, used2) → after.locals.views().Shows(spans, register_views(regs), id)) →
+        c.locals.AgreesWords(spans, regs, kinds) ∧ (InstrsHold(spans, blocks, register_views(regs), xs, c.memory, after.memory) ∧ c.memory.Grows(after.memory)))
+}
+
+theorem word_leaf(live: Live, blocks: Blocks, spans: Spans, xs: List<Instr>): can_pack_instrs(live, xs) = True →
+    (kinds, bound: List<Typed>) → (used, used2: List<Nat>) → (c, after: WordConfig) →
+    check_instrs(xs, kinds) = Some(bound) → fresh_instrs(xs, used) = Some(used2) → word_instrs(blocks, xs, c) = Some(after) →
+    Scoped(c.locals.views(), used, kinds) → (instrs_allocate(xs) = True → ArenaConsistent(spans, spans.arena, after.memory)) →
+    WordLeaf(spans, blocks, xs, kinds, bound, used, used2, c, after) {
+    match xs {
+        Nil => λ _ kinds bound used used2 c after checked fresh ran scoped _ => {
+            let base: WordLeaf(spans, blocks, [], kinds, kinds, used, used, c, c) =
+                ⟨⟨scoped, frames_refl(c.locals.views(), used)⟩, λ regs shows =>
+                    ⟨c.locals.agrees_of_views(spans, regs, kinds, c.locals.views().agrees_of(spans, register_views(regs), used, shows, kinds, scoped.left)),
+                        ⟨refl, c.memory.grows_refl()⟩⟩⟩;
+            rewrite(sym(Option::some_inj(c, after, ran)), sym(Option::some_inj(used, used2, fresh)), sym(Option::some_inj(kinds, bound, checked)), base)
+        },
+        Cons(i, rest) => λ fits kinds bound used used2 c after checked fresh ran scoped con => {
+            let parts = Bool::and_true_split(Bool::and_true_split(fits).right);
+            let check = Option::and_then_some(i.check(kinds), λ (k: List<Typed>) => check_instrs(rest, k), bound, checked);
+            let names = Option::and_then_some(fresh_bind(used, i.binds()), λ (u: List<Nat>) => fresh_instrs(rest, u), used2, fresh);
+            let step = Option::and_then_some(i.word_step(blocks, c), λ (m: WordConfig) => word_instrs(blocks, rest, m), after, ran);
+            let mid = step.witness;
+            let k = check.witness;
+            let u = names.witness;
+            let one = i.word_scopes(blocks, c, mid, kinds, k, used, u, check.proof.left, names.proof.left, step.proof.left, scoped);
+            let more = word_leaf(live, blocks, spans, rest, parts.right, k, bound, u, used2, mid, after, check.proof.right, names.proof.right, step.proof.right,
+                one.left, λ h => con(or_true_by_r(i.allocates(), instrs_allocate(rest), h)));
+            let frames = frames_trans(c.locals.views(), mid.locals.views(), after.locals.views(), used, u, used2, one.right, more.left.right);
+            ⟨⟨more.left.left, frames⟩, λ regs shows => {
+                let values = register_views(regs);
+                let start = shows_back(c.locals.views(), after.locals.views(), spans, values, used, used2, frames, shows);
+                let now = c.locals.agrees_of_views(spans, regs, kinds, c.locals.views().agrees_of(spans, values, used, start, kinds, scoped.left));
+                let tail = more.right(regs, shows);
+                let grown = tail.right.right;
+                let head = i.word_holds(live, blocks, spans, regs, kinds, k, c, mid, parts.left, check.proof.left, step.proof.left, now, tail.left,
+                    λ h => arena_consistent_grows(spans, spans.arena, mid.memory, after.memory, grown, con(or_true_by_l(i.allocates(), instrs_allocate(rest), h))));
+                ⟨now, ⟨Exists(mid.memory, ⟨head.left, tail.right.left⟩), c.memory.grows_trans(mid.memory, after.memory, head.right, grown)⟩⟩
+            }⟩
+        },
+    }
+}
+
+fn WordLocals::registers(self l: WordLocals, spans: Spans) → Nat → BitVec(64) {
+    λ id => match l.refs(id) { Some(loc) => loc.address(spans), None => l.words(id) }
+}
+
+theorem WordLocals::shows_registers(self l: WordLocals, spans: Spans, id: Nat):
+    l.views().Shows(spans, register_views(l.registers(spans)), id) {
+    match l.refs(id) as λ r => ShowsAt(r, l.views(), spans,
+        register_views(λ _ => match r { Some(loc) => loc.address(spans), None => l.words(id) }), id) {
+        Some(_) => refl, None => λ _ => refl,
+    }
+}
+
+theorem word_instrs_hold(live: Live, blocks: Blocks, spans: Spans, xs: List<Instr>, kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: WordConfig,
+    fits: can_pack_instrs(live, xs) = True, checked: check_instrs(xs, kinds) = Some(bound), fresh: fresh_instrs(xs, used) = Some(used2),
+    ran: word_instrs(blocks, xs, c) = Some(after), scoped: Scoped(c.locals.views(), used, kinds),
+    con: instrs_allocate(xs) = True → ArenaConsistent(spans, spans.arena, after.memory)):
+    InstrsHold(spans, blocks, register_views(after.locals.registers(spans)), xs, c.memory, after.memory) {
+    word_leaf(live, blocks, spans, xs, fits, kinds, bound, used, used2, c, after, checked, fresh, ran, scoped, con)
+        .right(after.locals.registers(spans), λ id _ => after.locals.shows_registers(spans, id)).right.left
+}
+
+// Discharge the emitter's facts, including fused instruction groups,
+// from the scalar leaf alone. No external register assignment is needed.
+theorem emit_word_instrs<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans),
+    d: Nat, s0: MachineState<M>, prog: Prog, file: File, placement: List<Place>, names: Nat,
+    live: Live, xs: List<Instr>, kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: WordConfig,
+    fits: can_pack_instrs(live, xs) = True, checked: check_instrs(xs, kinds) = Some(bound), fresh: fresh_instrs(xs, used) = Some(used2),
+    ran: word_instrs(blocks, xs, c) = Some(after), scoped: Scoped(c.locals.views(), used, kinds),
+    con: instrs_allocate(xs) = True → ArenaConsistent(spans, spans.arena, after.memory)):
+    MayEmitHeap<M>(saves, site, stack, spans, register_views(after.locals.registers(spans)), d, s0, prog, file, True, c.memory, after.memory,
+        emit_instrs(saves, prog, file, xs, placement, names)) {
+    let values = register_views(after.locals.registers(spans));
+    let facts = word_instrs_hold(live, blocks, spans, xs, kinds, bound, used, used2, c, after, fits, checked, fresh, ran, scoped, con);
+    may_emit_by_weaken<M, Heap>(saves, site, stack, spans, heap_in<M>(site.data, spans), values, d, s0, prog, file,
+        InstrsHold(spans, blocks, values, xs, c.memory, after.memory), True, λ _ => facts, c.memory, after.memory,
+        emit_instrs(saves, prog, file, xs, placement, names),
+        emit_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, xs, prog, file, placement, names, c.memory, after.memory))
+}
