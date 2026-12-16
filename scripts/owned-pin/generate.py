@@ -349,11 +349,11 @@ def infer(rows, ir, rules):
 
 
 def discover(run, dest, source, entry, rules):
-    # Keep discovery declarations out of the delivered solver file. The
-    # evaluator prints its nested string lists as JSON on a single line.
+    # Check source carriers before the IR loses signedness and sequence
+    # element types. Keep discovery out of the delivered solver file.
     dest.write_text(
         'import owned_pin_layout;\n' + source +
-        f'\ngenerate pin_discover("{entry}");\n')
+        f'\ngenerate pin_discover("{entry}", solver := True);\n')
     raw = run('eval', '--type', 'PinLayout', dest,
               f'PinLayout({entry}::pin_layout,owned::program_fns({entry}::program))', capture=True)
     match = re.search(r'^PinLayout\(names := (\[.*?\]), program := ', raw, re.MULTILINE)

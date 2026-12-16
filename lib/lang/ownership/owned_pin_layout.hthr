@@ -6,10 +6,111 @@ import tactic;
 import body;
 import owned;
 import list;
+import bitvec;
+import logic;
+import nat;
+import bool;
 
 record PinLayout { names: List<List<String>>, program: List<Func> }
 
-fn layout_rows(us: List<owned::Unit>) → Tac<List<List<String>>> {
+// Solver proofs write these exact source types. A reflected word may
+// also be signed, and SNamed(0) alone says nothing about element width.
+fn word_type() → Type { u64 }
+fn buffer_type() → Type { List<u64> }
+fn update_type() → Type { Mutated<List<u64>, u64> }
+fn write_type() → Type { Mutated<List<u64>, True> }
+
+record PinCarrier { decl: String, description: String }
+
+fn word_carrier() → PinCarrier { PinCarrier("owned_pin_layout::word_type", "u64") }
+fn buffer_carrier() → PinCarrier { PinCarrier("owned_pin_layout::buffer_type", "List<u64>") }
+fn update_carrier() → PinCarrier { PinCarrier("owned_pin_layout::update_type", "Mutated<List<u64>, u64>") }
+fn write_carrier() → PinCarrier { PinCarrier("owned_pin_layout::write_type", "Mutated<List<u64>, True>") }
+
+fn expect_type(where_: String, actual: Handle, expected: PinCarrier) → Tac<True> {
+    let g <- need_ref(expected.decl);
+    let ok <- defeq(Hd(actual), Global(g));
+    match ok {
+        True => pure(trivial),
+        False => fail("solver pin: " ++ where_ ++ " must have type " ++ expected.description, []),
+    }
+}
+
+fn solver_params(name: String, ty: Handle, names: List<String>, params: List<body::Param>) → Tac<Handle> {
+    match params {
+        Nil => pure(ty),
+        Cons(p, ps) => {
+            let label = names.nth(0).unwrap_or("?");
+            let where_ = name ++ " parameter " ++ label;
+            let op <- open(ty, label).or_fail("solver pin: " ++ where_ ++ " ");
+            let expected = match p.mode { ByTake => word_carrier(), _ => buffer_carrier() };
+            let _ok <- expect_type(where_, op.local.ty, expected);
+            solver_params(name, op.body, names.drop(1), ps)
+        },
+    }
+}
+
+// A lifted loop returns a single carried value directly. Multiple
+// values use a record in declaration order. The solver emitter takes
+// the last fields before the trailing for-index, or the last fields
+// including the decreasing budget in a while loop. Check the inferred
+// order and types against the source constructor.
+fn solver_fields(name: String, labels: List<String>, fields: List<FieldInfo>) → Tac<True> {
+    match fields {
+        Nil => pure(trivial),
+        Cons(f, rest) => {
+            let label = labels.nth(0).unwrap_or("?");
+            match str_same(f.name, label) {
+                False => fail("solver pin: " ++ name ++ " expected state field " ++ label ++ ", found " ++ f.name, []),
+                True => match f.ty {
+                    None => fail("solver pin: dependent state field " ++ f.name ++ " in " ++ name, []),
+                    Some(h) => {
+                        let expected = if str_same(label, "buf") { buffer_carrier() } else { word_carrier() };
+                        let _ok <- expect_type(name ++ " field " ++ label, h, expected);
+                        solver_fields(name, labels.drop(1), rest)
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn solver_state(u: owned::Unit, names: List<String>, result: Handle, writes: Nat) → Tac<True> {
+    let count = u.sig.results.len() + writes;
+    match several(count) {
+        False => expect_type(u.name ++ " state", result, match writes { Zero => word_carrier(), _ => buffer_carrier() }),
+        True => {
+            let labels = match u.body { Some(Join(_, _, _, _)) => names.take(names.len() - 1), _ => names };
+            let cs <- ctors(result).or_fail("solver pin: " ++ u.name ++ " state ");
+            match cs {
+                Cons(ci, Nil) => match count.same(ci.fields.len()) && count.leb(labels.len()) {
+                    True => solver_fields(u.name, labels.drop(labels.len() - count), ci.fields),
+                    False => fail("solver pin: unexpected state arity for " ++ u.name, []),
+                },
+                _ => fail("solver pin: expected one state constructor for " ++ u.name, []),
+            }
+        },
+    }
+}
+
+fn solver_signature(u: owned::Unit, names: List<String>) → Tac<True> {
+    let g <- need_ref(u.name);
+    let ty <- infer(Global(g)).or_fail("solver pin: " ++ u.name);
+    let result <- solver_params(u.name, ty, names, u.sig.params);
+    let writes = count_writes(u.sig.params);
+    match u.is_owned {
+        True => {
+            let expected = match writes {
+                Zero => word_carrier(),
+                Succ(_) => match u.sig.results { Nil => write_carrier(), _ => update_carrier() },
+            };
+            expect_type(u.name ++ " result", result, expected)
+        },
+        False => solver_state(u, names, result, writes),
+    }
+}
+
+fn layout_rows(us: List<owned::Unit>, solver: Bool) → Tac<List<List<String>>> {
     match us {
         Nil => pure([]),
         Cons(u, rest) => {
@@ -18,8 +119,9 @@ fn layout_rows(us: List<owned::Unit>) → Tac<List<List<String>>> {
             match names {
                 None => fail("missing or ambiguous argument names for " ++ u.name, []),
                 Some(ns) => {
+                    let _ok <- match solver as λ _ => Tac<True> { True => solver_signature(u, ns), False => pure(trivial) };
                     let tag = if u.is_owned { "fn" } else { match eq { Accepted(_) => "loop", Refused(_) => "rec" } };
-                    let tail <- layout_rows(rest);
+                    let tail <- layout_rows(rest, solver);
                     pure(Cons(Cons(tag, Cons(u.name, ns)), tail))
                 },
             }
@@ -45,12 +147,12 @@ fn quoted_rows(q: QRefs, str, decode: GlobalRef, rows: List<List<String>>) → T
     }
 }
 
-fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry) → Tac<List<Decl>> {
+fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry, solver: Bool) → Tac<List<Decl>> {
     let ref <- splice_entry(128, OwnedCache(entries, root.reprs), name, root, [], []);
     match ref {
         None => fail("missing or ambiguous callee while expanding " ++ name, []),
         Some(info) => {
-            let rows <- layout_rows(info.units);
+            let rows <- layout_rows(info.units, solver);
             let q <- load_qrefs();
             let decode <- need_ref("owned::codes_to_str");
             let str <- need_ref("String");
@@ -63,10 +165,12 @@ fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry) → Ta
     }
 }
 
-fn pin_discover(name: String, entries: List<OwnedEntry> := registered(OwnedEntry)) → Tac<List<Decl>> {
+// Generic label discovery remains available to other consumers.
+// The solver emitter opts in to validating its narrower source types.
+fn pin_discover(name: String, entries: List<OwnedEntry> := registered(OwnedEntry), solver: Bool := False) → Tac<List<Decl>> {
     match find_entry_match(entries, str_to_codes(base_name(name)), EMNone) {
         EMNone => fail("no owned entry for " ++ name, []),
         EMMany => fail("ambiguous owned entry for " ++ name, []),
-        EMOne(root) => layout_decl(name, entries, root),
+        EMOne(root) => layout_decl(name, entries, root, solver),
     }
 }

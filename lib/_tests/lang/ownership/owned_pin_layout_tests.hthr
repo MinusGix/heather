@@ -1,4 +1,7 @@
 import owned_pin_layout;
+import bool;
+import sint;
+import list_words;
 import owned;
 import bitvec;
 import list;
@@ -20,7 +23,7 @@ owned fn pin_nested(buf: &mut List<u64>, n: u64) → u64 {
     pin_count(buf, n)
 }
 
-generate pin_discover("pin_nested");
+generate pin_discover("pin_nested", solver := True);
 theorem fields(): pin_nested::pin_layout = [
     ["fn", "pin_nested", "buf", "n"],
     ["fn", "pin_count", "buf", "n"],
@@ -29,3 +32,38 @@ theorem fields(): pin_nested::pin_layout = [
 
 // expect-error: ambiguous owned entry for pin_count
 generate pin_discover("pin_count", entries := [pin_count::owned_entry, pin_count::owned_entry]);
+
+// An SNamed(0) parameter can hold bytes. Generic discovery preserves
+// the labels while the solver requires a buffer of whole words.
+owned fn bytes_only(buf: List<u8>) → u64 { buf.len_u64() }
+// expect-error: solver pin: bytes_only parameter buf must have type List<u64>
+generate pin_discover("bytes_only", solver := True);
+generate pin_discover("bytes_only");
+theorem generic_layout(): bytes_only::pin_layout = [["fn", "bytes_only", "buf"]] { refl }
+
+// Signed arguments and results have the same reflected word width.
+owned fn signed_word(x: SInt(64)) → SInt(64) { x }
+// expect-error: solver pin: signed_word parameter x must have type u64
+generate pin_discover("signed_word", solver := True);
+
+owned fn signed_result(x: u64) → SInt(64) { SInt(x) }
+// expect-error: solver pin: signed_result result must have type u64
+generate pin_discover("signed_result", solver := True);
+
+owned fn signed_update(buf: &mut List<u64>, x: u64) → SInt(64) {
+    buf[0] := x;
+    SInt(x)
+}
+// expect-error: solver pin: signed_update result must have type Mutated<List<u64>, u64>
+generate pin_discover("signed_update", solver := True);
+
+// A lifted state carries a scalar and the mutable buffer together.
+owned fn two_stats(buf: &mut List<u64>, n: u64) → u64 {
+    let mut sum: u64 = 0;
+    for i in 0..n {
+        sum := sum + i;
+        buf[i.toNat()] := sum;
+    }
+    sum
+}
+generate pin_discover("two_stats", solver := True);
