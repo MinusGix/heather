@@ -2096,8 +2096,8 @@ fn alpha_tail_shape(a, b: Body) → Bool {
 fn instr_reads_list(i: Instr) → List<Nat> {
     match i {
         Compute(node) => function_ir_eval::Node::reads(node),
-        Load(_, _, _, place) => [place],
-        Store(_, _, place, value) => [place, value],
+        Load(_, _, place) => [place],
+        Store(_, place, value) => [place, value],
         LoadRef(_, place) => [place],
         StoreRef(place, value) => [place, value],
         Offset(_, place, amount) => [place, amount],

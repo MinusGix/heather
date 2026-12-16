@@ -11,7 +11,7 @@
 // for two. A node whose operands are known constants folds to its constant
 // (chains too, and across leaves once they are merged), refused where an
 // operand is not known; a load of one, two or four bytes a store of as
-// many just wrote answered by the stored word's view, refused where the
+// many just wrote answered by the stored word's low bits, refused where the
 // widths differ; a load of bytes a known store wrote, read nowhere,
 // dropped, kept where no store is known; and the views a plan reads,
 // indexed by id (`Live::indexed`), answer as the list they are built from.
@@ -19,6 +19,7 @@ import bytes_level::{run};
 import bytes_level_agree::{View, view_table_of};
 import bytes_level_replay::{replay};
 import bytes_level_search;
+import bytes_level_widths;
 import bytes_level_specialize;
 import bytes_memory;
 import x86_64_memory_contract;
@@ -102,11 +103,11 @@ theorem read_drop_refused(): replay(table(), spare(), [RoutinePlan(plan_of(spare
 
 // A block of eight bytes at reference 0; 42 stored there and loaded back.
 fn stored(between: List<Instr>) → Program {
-    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2)] ++ between ++ [Load(8, 64, 3, 0)], 3)
+    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 0, 2)] ++ between ++ [Load(8, 3, 0)], 3)
 }
 
 theorem stored_forwarded(): leaf_of(optimized([], stored([]))) =
-    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2), Compute(Resize(64, 64, 3, 2))]) { refl }
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 0, 2), Compute(Resize(64, 64, 3, 2))]) { refl }
 
 theorem stored_runs_old(): answer_word(go(stored([])), 0) = Some(42) { refl }
 
@@ -114,16 +115,16 @@ theorem stored_runs_new(): answer_word(go(optimized([], stored([]))), 0) = Some(
 
 // A word node between keeps the store known (and, read nowhere, goes).
 theorem stored_past_node(): leaf_of(optimized([], stored([Compute(Const(64, 4, 5))]))) =
-    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2), Compute(Resize(64, 64, 3, 2))]) { refl }
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 0, 2), Compute(Resize(64, 64, 3, 2))]) { refl }
 
 // Controls: a store through a second reference to the same bytes between
 // (the load reads 5), and a copy between, each refuse the forward.
-fn aliased() → List<Instr> { [Compute(Const(64, 5, 0)), Offset(1, 0, 5), Compute(Const(64, 4, 5)), Store(8, 64, 1, 4)] }
+fn aliased() → List<Instr> { [Compute(Const(64, 5, 0)), Offset(1, 0, 5), Compute(Const(64, 4, 5)), Store(8, 1, 4)] }
 
 theorem aliased_runs(): answer_word(go(stored(aliased())), 0) = Some(5) { refl }
 
 fn forward_plan(p: Program, between: Nat) → List<RoutinePlan> {
-    [RoutinePlan(All, [List::replicate(Edit::Keep, 5 + between) ++ [Edit::Forward]])]
+    [RoutinePlan(All, [List::replicate(Edit::Keep, 5 + between) ++ [Edit::Forward(10)]])]
 }
 
 theorem aliased_refused(): replay(table(), stored(aliased()), forward_plan(stored(aliased()), 4)) = None { refl }
@@ -142,15 +143,15 @@ theorem forward_accepted(): replay(table(), stored([]), forward_plan(stored([]),
 
 // 42 stored, then 7 over it at the same place and width, then loaded.
 fn twice(between: List<Instr>, second: Instr) → Program {
-    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2)] ++ between ++
-        [Compute(Const(64, 4, 7)), second, Load(8, 64, 3, 0)], 3)
+    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 0, 2)] ++ between ++
+        [Compute(Const(64, 4, 7)), second, Load(8, 3, 0)], 3)
 }
 
-fn over() → Instr { Store(8, 64, 0, 4) }
+fn over() → Instr { Store(8, 0, 4) }
 
 // (The 42, stored nowhere now, goes too.)
 theorem twice_dropped(): leaf_of(optimized([], twice([], over()))) =
-    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 4, 7)), Store(8, 64, 0, 4), Load(8, 64, 3, 0)]) { refl }
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 4, 7)), Store(8, 0, 4), Load(8, 3, 0)]) { refl }
 
 theorem twice_runs_old(): answer_word(go(twice([], over())), 0) = Some(7) { refl }
 
@@ -164,16 +165,16 @@ theorem twice_plan_accepted(): replay(table(), twice([], over()), drop_plan(twic
 // second store of four bytes, and one through another reference to the
 // same bytes, each keep the first store.
 theorem read_between_runs(): answer_word(go(Program([Routine([], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1),
-    Compute(Const(64, 2, 42)), Store(8, 64, 0, 2), Load(8, 64, 5, 0), Compute(Const(64, 4, 7)), over()]), [word_id(5)])])), 0) = Some(42) { refl }
+    Compute(Const(64, 2, 42)), Store(8, 0, 2), Load(8, 5, 0), Compute(Const(64, 4, 7)), over()]), [word_id(5)])])), 0) = Some(42) { refl }
 
-theorem read_between_refused(): replay(table(), twice([Load(8, 64, 5, 0)], over()), drop_plan(twice([Load(8, 64, 5, 0)], over()))) = None { refl }
+theorem read_between_refused(): replay(table(), twice([Load(8, 5, 0)], over()), drop_plan(twice([Load(8, 5, 0)], over()))) = None { refl }
 
-theorem narrower_refused(): replay(table(), twice([], Store(4, 64, 0, 4)), drop_plan(twice([], Store(4, 64, 0, 4)))) = None { refl }
+theorem narrower_refused(): replay(table(), twice([], Store(4, 0, 4)), drop_plan(twice([], Store(4, 0, 4)))) = None { refl }
 
-theorem aliased_store_refused(): replay(table(), twice([Compute(Const(64, 5, 0)), Offset(1, 0, 5)], Store(8, 64, 1, 4)),
-    drop_plan(twice([Compute(Const(64, 5, 0)), Offset(1, 0, 5)], Store(8, 64, 1, 4)))) = None { refl }
+theorem aliased_store_refused(): replay(table(), twice([Compute(Const(64, 5, 0)), Offset(1, 0, 5)], Store(8, 1, 4)),
+    drop_plan(twice([Compute(Const(64, 5, 0)), Offset(1, 0, 5)], Store(8, 1, 4)))) = None { refl }
 
-theorem narrower_kept(): leaf_of(optimized([], twice([], Store(4, 64, 0, 4)))) = leaf_of(twice([], Store(4, 64, 0, 4))) { refl }
+theorem narrower_kept(): leaf_of(optimized([], twice([], Store(4, 0, 4)))) = leaf_of(twice([], Store(4, 0, 4))) { refl }
 
 // ---------------------------------------------------------------------------
 // Stores, widths, routines
@@ -303,10 +304,10 @@ fn narrow(store, load: Instr) → Program {
     Program([Routine([word_id(9)], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), store, load]), [word_id(3)])])
 }
 
-fn narrow_at(n: Nat) → Program { narrow(Store(n, 8 * n, 0, 9), Load(n, 8 * n, 3, 0)) }
+fn narrow_at(n: Nat) → Program { narrow(Store(n, 0, 9), Load(n, 3, 0)) }
 
 fn narrow_forwarded(n: Nat) → Option<List<Instr>> {
-    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Store(n, 8 * n, 0, 9), Compute(Resize(8 * n, 64, 3, 9))])
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Store(n, 0, 9), Compute(Resize(64, 8 * n, 10 + n, 9)), Compute(Resize(8 * n, 64, 3, 10 + n))])
 }
 
 theorem byte_forwarded(): leaf_of(optimized([], narrow_at(1))) = narrow_forwarded(1) { refl }
@@ -315,39 +316,49 @@ theorem half_forwarded(): leaf_of(optimized([], narrow_at(2))) = narrow_forwarde
 
 theorem word32_forwarded(): leaf_of(optimized([], narrow_at(4))) = narrow_forwarded(4) { refl }
 
-// The byte's view is the low byte: 0x1ff stored as a byte loads 0xff,
-// before and after.
+// Store reads the word even when writing a single byte. Reading the
+// shift at width 8 instead would discard bit 8 before the shift.
+fn shifted_byte() → Program {
+    Program([Routine([word_id(8)], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1),
+        Compute(LogicalShiftRight(64, 9, 8, 4)), Store(1, 0, 9), Load(1, 3, 0)]), [word_id(3)])])
+}
+
+theorem shifted_old(): answer_word(go_v(shifted_byte(), 256), 0) = Some(16) { refl }
+
+theorem shifted_new(): answer_word(go_v(optimized([], shifted_byte()), 256), 0) = Some(16) { refl }
+
+// Storing 0x1ff as a byte loads 0xff before and after forwarding.
+theorem forwarded_widths(): optimized([], narrow_at(1)).explicit_widths() = True { refl }
+
 theorem byte_runs_old(): answer_word(go_v(narrow_at(1), 511), 0) = Some(255) { refl }
 
 theorem byte_runs_new(): answer_word(go_v(optimized([], narrow_at(1)), 511), 0) = Some(255) { refl }
 
 theorem half_runs_new(): answer_word(go_v(optimized([], narrow_at(2)), 70000), 0) = Some(4464) { refl }
 
-// Controls: a byte loaded from a four-byte store, and a byte stored from
-// the word's 64-bit view, are not forwarded (nor replayed so).
-theorem narrower_load_kept(): leaf_of(optimized([], narrow(Store(4, 32, 0, 9), Load(1, 8, 3, 0)))) =
-    leaf_of(narrow(Store(4, 32, 0, 9), Load(1, 8, 3, 0))) { refl }
+// A byte loaded from a four-byte store cannot reuse that store.
+theorem narrower_load_kept(): leaf_of(optimized([], narrow(Store(4, 0, 9), Load(1, 3, 0)))) =
+    leaf_of(narrow(Store(4, 0, 9), Load(1, 3, 0))) { refl }
 
-theorem wide_view_kept(): leaf_of(optimized([], narrow(Store(1, 64, 0, 9), Load(1, 8, 3, 0)))) =
-    leaf_of(narrow(Store(1, 64, 0, 9), Load(1, 8, 3, 0))) { refl }
+fn narrow_forward_plan() → List<RoutinePlan> { [RoutinePlan(All, [List::replicate(Edit::Keep, 4) ++ [Edit::Forward(10)]])] }
 
-fn narrow_forward_plan() → List<RoutinePlan> { [RoutinePlan(All, [List::replicate(Edit::Keep, 4) ++ [Edit::Forward]])] }
+theorem live_scratch_refused(): replay(table(), narrow_at(1), narrow_forward_plan()) = None { refl }
 
-theorem narrower_load_refused(): replay(table(), narrow(Store(4, 32, 0, 9), Load(1, 8, 3, 0)), narrow_forward_plan()) = None { refl }
+theorem narrower_load_refused(): replay(table(), narrow(Store(4, 0, 9), Load(1, 3, 0)), narrow_forward_plan()) = None { refl }
 
 // ---------------------------------------------------------------------------
 // A dead reload
 
 // The word stored, then its bytes loaded into a word read nowhere.
 fn reload(before: List<Instr>) → Program {
-    Program([Routine([word_id(9)], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1)] ++ before ++ [Load(8, 64, 5, 0)]),
+    Program([Routine([word_id(9)], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1)] ++ before ++ [Load(8, 5, 0)]),
         [word_id(9)])])
 }
 
-theorem reload_dropped(): leaf_of(optimized([], reload([Store(8, 64, 0, 9)]))) =
-    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Store(8, 64, 0, 9)]) { refl }
+theorem reload_dropped(): leaf_of(optimized([], reload([Store(8, 0, 9)]))) =
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Store(8, 0, 9)]) { refl }
 
-theorem reload_runs_new(): answer_word(go_x(optimized([], reload([Store(8, 64, 0, 9)]))), 0) = Some(7) { refl }
+theorem reload_runs_new(): answer_word(go_x(optimized([], reload([Store(8, 0, 9)]))), 0) = Some(7) { refl }
 
 // Controls: with no store known before it the load is kept (and dropping
 // it is refused), as it is after a store of other bytes.
@@ -357,7 +368,7 @@ theorem unknown_load_kept(): leaf_of(optimized([], reload([]))) = leaf_of(reload
 
 theorem unknown_load_refused(): replay(table(), reload([]), reload_drop_plan(3)) = None { refl }
 
-theorem other_bytes_refused(): replay(table(), reload([Store(4, 32, 0, 9)]), reload_drop_plan(4)) = None { refl }
+theorem other_bytes_refused(): replay(table(), reload([Store(4, 0, 9)]), reload_drop_plan(4)) = None { refl }
 
 // ---------------------------------------------------------------------------
 // Facts across branch edges
@@ -463,17 +474,17 @@ theorem past_refs_runs(): answer_word(go(optimized([], past_refs())), 0) = Some(
 // A real byte load and a comparison in separate leaves. The comparison
 // rule reads the two ranges proved by within_narrow and within_const.
 fn byte_test(bytes, limit: Nat) → Program {
-    Program([Routine([ref_id(0)], Seq(Leaf([Load(bytes, 64, 1, 0)]),
+    Program([Routine([ref_id(0)], Seq(Leaf([Load(bytes, 1, 0)]),
         Seq(Leaf([Compute(Const(64, 2, limit)), Compute(UnsignedLessThan(64, 3, 1, 2))]),
             Branch(3, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 0))])))), [word_id(4)])])
 }
 
 theorem byte_below_256(): body_instrs(body_of(optimized([], byte_test(1, 256)))) =
-    [Load(1, 64, 1, 0), Compute(Const(64, 4, 1))]
+    [Load(1, 1, 0), Compute(Const(64, 4, 1))]
 { refl }
 
 theorem byte_never_below_zero(): body_instrs(body_of(optimized([], byte_test(1, 0)))) =
-    [Load(1, 64, 1, 0), Compute(Const(64, 4, 0))]
+    [Load(1, 1, 0), Compute(Const(64, 4, 0))]
 { refl }
 
 theorem byte_can_equal_255(): optimized([], byte_test(1, 255)) = byte_test(1, 255) { refl }
@@ -491,7 +502,7 @@ theorem bound_too_strong(): tested().when(3, True).establish(Within(0, 0, 254)).
 
 // A valid proof of the true arm cannot authorize the other arm.
 fn load_tested() → Known {
-    Known::none().through([Load(1, 64, 1, 0), Compute(Const(64, 2, 256)), Compute(UnsignedLessThan(64, 3, 1, 2))])
+    Known::none().through([Load(1, 1, 0), Compute(Const(64, 2, 256)), Compute(UnsignedLessThan(64, 3, 1, 2))])
 }
 
 fn selected_arm(take: Bool) → Option<Bool> {
@@ -517,7 +528,7 @@ fn long_context() → Known {
 }
 
 theorem older_reuse_checked(): Instr::Compute(Add(64, 11, 0, 1)).edited(table(), Only([View(64, 2), View(64, 11)]), long_context(), Reuse(2)) =
-    Some(Some(Compute(Move(64, 11, 2))))
+    Some(Single(Compute(Move(64, 11, 2))))
 { refl }
 
 // Stopping search is conservative even for ids read at multiple widths.
@@ -554,14 +565,14 @@ section(rules: List<Rule>, ms: Tables, r: Routine, entry: Known) {
             None => prev,
             Some(after) => match fuel {
                 Zero => p,
-                Succ(k) => all_rounds(rules, ms, r, entry, routine_views(after), p, k),
+                Succ(k) => all_rounds(rules, ms, r, entry, original_views(r, after), p, k),
             },
         }
     }
 
     theorem stable(vs: List<View>, after: Routine,
         accepted: replay_from(entry, rules, r, candidate(rules, ms, r, entry, vs)) = Some(after),
-        same: routine_views(after) = vs, fuel: Nat):
+        same: original_views(r, after) = vs, fuel: Nat):
         all_rounds(rules, ms, r, entry, vs, candidate(rules, ms, r, entry, vs), fuel) = candidate(rules, ms, r, entry, vs)
     {
         match fuel {
@@ -579,11 +590,11 @@ section(rules: List<Rule>, ms: Tables, r: Routine, entry: Known) {
             Zero => λ vs prev => refl,
             Succ(k, ih) => λ vs prev => match accepted: replay_from(entry, rules, r, candidate(rules, ms, r, entry, vs)) {
                 None => simp_only(routine_rounds, all_rounds, accepted),
-                Some(after) => match same: same_views(vs, routine_views(after)) {
+                Some(after) => match same: same_views(vs, original_views(r, after)) {
                     False => simp_only(routine_rounds, all_rounds, accepted, same,
-                        then := ih(routine_views(after), candidate(rules, ms, r, entry, vs))),
+                        then := ih(original_views(r, after), candidate(rules, ms, r, entry, vs))),
                     True => {
-                        let fixed = sym(same_views_sound(vs, routine_views(after), same));
+                        let fixed = sym(same_views_sound(vs, original_views(r, after), same));
                         let stuck = stable(rules, ms, r, entry, vs, after, accepted, fixed, k);
                         simp_only(routine_rounds, all_rounds, accepted, same, fixed, then := sym(stuck))
                     },
@@ -865,7 +876,7 @@ theorem scaled_pair_header():
     scaled_pair_entry(True).header([word_id(0), word_id(1), word_id(7), word_id(8)], [word_id(10), word_id(11), word_id(12), word_id(13)], scaled_pair_body()).rels =
         scaled_pair_header_rels() { refl }
 theorem scaled_pair_search_prunes():
-    scaled_pair_body().planned([], Tables::of([], []), All, Known([], None, [], scaled_pair_header_rels()), True, λ _ _ => False).leaves =
+    scaled_pair_body().planned([], Tables::of([], []), All, Known([], None, [], scaled_pair_header_rels()), True, λ _ _ => False, 0).leaves =
         scaled_pair_leaves() { refl }
 theorem scaled_pair_both_pruned():
     replay_body([], All, Known([], None, [], scaled_pair_header_rels()), scaled_pair_body(), scaled_pair_leaves()).map(λ s => branches(s.body)) =
@@ -915,7 +926,7 @@ theorem scaled_swiss_header():
         [word_id(10), word_id(11), word_id(12), word_id(13), word_id(14)], scaled_swiss_body()).rels =
         scaled_swiss_header_rels() { refl }
 theorem scaled_swiss_search_prunes():
-    scaled_swiss_body().planned([], Tables::of([], []), All, Known([], None, [], scaled_swiss_header_rels()), True, λ _ _ => False).leaves =
+    scaled_swiss_body().planned([], Tables::of([], []), All, Known([], None, [], scaled_swiss_header_rels()), True, λ _ _ => False, 0).leaves =
         scaled_swiss_leaves() { refl }
 theorem scaled_swiss_both_pruned():
     replay_body([], All, Known([], None, [], scaled_swiss_header_rels()), scaled_swiss_body(), scaled_swiss_leaves()).map(λ s => branches(s.body)) =

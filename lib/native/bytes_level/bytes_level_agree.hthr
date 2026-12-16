@@ -18,7 +18,7 @@
 //   node (`Live::closed_node`) when it holds the views the node reads to
 //   answer each view of its output it holds, and those it always reads.
 //   Every other node, region and routine reads fixed views: a store its
-//   value at its view, a length and a system call's words at 64, a branch's
+//   value at 64, a length and a system call's words at 64, a branch's
 //   and a loop's exit bit at 1, a call's, a loop's and a routine's words at
 //   64 (`Instr::closed`, `Body::Sim`).
 // - Where the views agree and are closed, a node, a region, a routine and a
@@ -522,11 +522,6 @@ theorem LocalsAgree::word({live: Live}, {a, b: Locals}, self agree: LocalsAgree(
     agree.words(64, id, has)
 }
 
-theorem LocalsAgree::view({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), view, id: Nat, has: live.has(view, id) = True):
-    b.view(view, id) = a.view(view, id) {
-    view_word_agrees(b.words, a.words, view, id, agree.words(view, id, has))
-}
-
 // The views a value of an id reads: a word's at 64.
 fn typed_views(v: Typed) → List<View> { match v.kind { WordKind => [View(64, v.id)], RefKind => [] } }
 
@@ -579,12 +574,12 @@ theorem bind_values_agree(live: Live, vs: List<Typed>): (values: List<Value>) �
 // Nodes
 
 // The views a node reads beside its operands' references: a store's value
-// at its view, a length at 64.
+// and a length both demand 64 bits.
 fn Instr::demands(self instr: Instr) → List<View> {
     match instr {
         Compute(node) => node_always(node),
-        Load(_, _, _, _) => [],
-        Store(_, view, _, value) => [View(view, value)],
+        Load(_, _, _) => [],
+        Store(_, _, value) => [View(64, value)],
         LoadRef(_, _) => [],
         StoreRef(_, _) => [],
         Offset(_, _, amount) => [View(64, amount)],
@@ -597,8 +592,8 @@ fn Instr::demands(self instr: Instr) → List<View> {
 fn Instr::closed(self instr: Instr, live: Live) → Bool {
     match instr {
         Compute(node) => live.closed_node(node),
-        Load(_, _, _, _) => True,
-        Store(_, view, _, value) => live.has(view, value),
+        Load(_, _, _) => True,
+        Store(_, _, value) => live.has(64, value),
         LoadRef(_, _) => True,
         StoreRef(_, _) => True,
         Offset(_, _, amount) => live.has(64, amount),
@@ -630,11 +625,11 @@ theorem Instr::step_agrees_at(self instr: Instr, live: Live, blocks: Blocks, c: 
                 });
             unfolded
         },
-        Load(_, _, output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+        Load(_, output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
             related_same_then(config_agree(live), refl, λ x => ConfigAgree(locals := agree.set_word(output, word_value(x)), memory := refl, io := refl))),
-        Store(bytes, view, place, value) => λ cl => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+        Store(bytes, place, value) => λ cl => related_same_then(config_agree(live), agree.refs(place), λ loc =>
             related_same_then(config_agree(live),
-                cong_fn(λ (x: BitVec(64)) => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.view(view, value, cl)),
+                cong_fn(λ (x: BitVec(64)) => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.words(64, value, cl)),
                 λ m => ConfigAgree(locals := agree, memory := refl, io := refl))),
         LoadRef(output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
             related_same_then(config_agree(live), refl, λ target => ConfigAgree(locals := agree.set_ref(output, target), memory := refl, io := refl))),
@@ -926,18 +921,18 @@ theorem Instr::step_io(self instr: Instr, blocks: Blocks, c, c2: Config, h: inst
             False => λ no => absurd(no),
             True => λ e => cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io), c2, e))),
         },
-        Load(bytes, _, output, place) => λ h => {
+        Load(bytes, output, place) => λ h => {
             let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
                 c.memory.load(loc, bytes).and_then(λ (v: BitVec(64)) => Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io))), c2, h);
             let y = Option::and_then_some(c.memory.load(x.witness, bytes), λ (v: BitVec(64)) =>
                 Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io)), c2, x.proof.right);
             cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals.set_word(output, word_value(y.witness)), c.memory, c.io), c2, y.proof.right)))
         },
-        Store(bytes, view, place, value) => λ h => {
+        Store(bytes, place, value) => λ h => {
             let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
-                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))),
+                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))),
                 c2, h);
-            let y = Option::and_then_some(c.memory.put(blocks.written, x.witness, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+            let y = Option::and_then_some(c.memory.put(blocks.written, x.witness, Piece::plain(low_bytes(bytes, c.locals.word(value)))),
                 λ (m: Heap) => Some(Config(c.locals, m, c.io)), c2, x.proof.right);
             cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals, y.witness, c.io), c2, y.proof.right)))
         },

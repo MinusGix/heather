@@ -21,7 +21,7 @@ import nat;
 fn parameters() → List<Typed> { [ref_id(0), word_id(1), word_id(2)] }
 
 fn store(index: Nat) → Routine {
-    let put = Leaf([Offset(4, 0, index), Store(1, 64, 4, 2)]);
+    let put = Leaf([Offset(4, 0, index), Store(1, 4, 2)]);
     Routine(parameters(), Seq(Leaf([Compute(UnsignedLessThan(64, 3, 2, 1))]), Branch(3, put, Leaf([]))), [word_id(2)])
 }
 

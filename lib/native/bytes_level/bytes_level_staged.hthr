@@ -73,8 +73,8 @@ fn typed_spelled(vs: List<Typed>) → List<Nat> { Cons(vs.len(), vs.spelled_type
 fn Instr::spelled(self instr: Instr) → List<Nat> {
     match instr {
         Compute(node) => Cons(0, node.spelled_node()),
-        Load(bytes, view, output, place) => [1, bytes, view, output, place],
-        Store(bytes, view, place, value) => [2, bytes, view, place, value],
+        Load(bytes, output, place) => [1, bytes, output, place],
+        Store(bytes, place, value) => [2, bytes, place, value],
         LoadRef(output, place) => [3, output, place],
         StoreRef(place, value) => [4, place, value],
         Offset(output, place, amount) => [5, output, place, amount],

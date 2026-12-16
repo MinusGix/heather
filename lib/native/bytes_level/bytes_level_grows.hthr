@@ -86,10 +86,10 @@ theorem Instr::step_grows(self instr: Instr, blocks: Blocks, h0: Heap, c: Config
     EveryAnswer<Config>(grown_config(h0), instr.step(blocks, c)) {
     match instr {
         Compute(node) => match node.pure() && node.defined(c.locals.words) { False => trivial, True => grown },
-        Load(_, _, _, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ x => grown)),
-        Store(bytes, view, _, value) => every_answer_any(grown_config(h0), λ loc =>
+        Load(_, _, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ x => grown)),
+        Store(bytes, _, value) => every_answer_any(grown_config(h0), λ loc =>
             every_answer_then(grown_heap(h0), grown_config(h0),
-                put_grown(h0, c.memory, grown, blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))), λ m h => h)),
+                put_grown(h0, c.memory, grown, blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))), λ m h => h)),
         LoadRef(_, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ target => grown)),
         StoreRef(_, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ target =>
             every_answer_then(grown_heap(h0), grown_config(h0), put_grown(h0, c.memory, grown, blocks.written, loc, Piece::reference(target)), λ m h => h))),

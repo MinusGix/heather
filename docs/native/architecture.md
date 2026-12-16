@@ -142,6 +142,23 @@ claims about their source.
     Fixed placements use a constant room table. A separate
     [compatibility proof](../../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
     proves equal peaks and equal room requirements for every checked run.
+  - [Memory instructions](../../lib/native/bytes_level/bytes_level_views.hthr)
+    carry a byte count and two ids. A load zero-extends 1, 2, 4 or 8 bytes
+    to a word. A store takes the low bytes of a word. The checker verifies
+    the byte count and the reference and word operands. The
+    [translator](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr)
+    uses its reserved address and word temporaries for narrower FunctionIR
+    values. A four-byte swap now has this shape.
+
+    ```text
+    Load(4, w, p) → Resize(64 → 32) → ByteSwap(32) → Resize(32 → 64) → Store(4, q, x)
+    ```
+
+    Eight-byte transfers skip both conversions. [The proof](../../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
+    tracks the heap and every original local across the extra instructions.
+    [Forwarding](../../lib/native/bytes_level/bytes_level_replay.hthr) a
+    narrow reload truncates and extends the stored word through a temporary
+    that replay checks is dead.
   - [Function::explicit_reads](../../lib/native/bytes_level/bytes_level_casts.hthr)
     starts above the function's ids and carries whole-word bindings through
     control flow. It converts narrow reads with a fresh `Resize` before
@@ -185,7 +202,7 @@ claims about their source.
 
 ## 3. Settled Direction & Where to Read Deeper
 
-- **Shared backend** — the [translation theorem and checks](../../issues/bytes-level-translation.md) cover the linked corpus. Both CLI compilers and ELF workers, including manual placements, lower through `bytes_level`. The [optional reference compiler](../../lib/native/function_ir/reference/README.md) supplies old plans to the [comparison harness](../../scripts/bytes-level-compare). The production loader excludes it. [Local widths](../../issues/bytes-level-single-width-locals.md) are the next simplification.
+- **Shared backend** — the [translation theorem and checks](../../issues/bytes-level-translation.md) cover the linked corpus. Both CLI compilers and ELF workers, including manual placements, lower through `bytes_level`. The [optional reference compiler](../../lib/native/function_ir/reference/README.md) supplies old plans to the [comparison harness](../../scripts/bytes-level-compare). The production loader excludes it. [Memory accesses](../../issues/bytes-level-single-width-locals.md) now use one word at every transfer size.
 - **Dynamic allocation** — `Fresh`, arena lowering and `EndToEndArena` support [vector growth and rehash demos](../../lib/native/data/poly_arena_containers_native.hthr). Reusable growth operations and general rehash preservation remain open.
 - **Deep-dive living specs (authoritative):**
   - Principles: [`docs/compilation-vision.md`](../compilation-vision.md)

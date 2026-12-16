@@ -8,33 +8,30 @@ created: 2026-12-05
 updated: 2026-12-16
 ---
 
-In the [reference evaluator](../lib/native/bytes_level/bytes_level_views.hthr),
-`Locals` stores word variables in
-`FunctionIR`'s width-indexed `Valuation()` (`(w: Nat) → Nat → BitVec(w)`), where
-a single variable id carries independent views at every width. Because the
-lowering holds each id at one concrete register kind (`Word` or `Narrow(32)`),
-`Instr::Load` and `Instr::Store` had to gain explicit `view` width fields
-([[bytes-level-access-view]]) and `view_word`/`view_ok` checks to bridge
-between multi-width valuations and single-kind registers.
+[Scalar locals](../lib/native/bytes_level/bytes_level_words.hthr) store one
+64-bit word per id. The [reference evaluator](../lib/native/bytes_level/bytes_level_views.hthr)
+still uses FunctionIR's independent width observations for arbitrary
+programs. Checked programs have the same outcomes in both evaluators.
 
-## Why this is a wart
+## Memory accesses
 
-- Every `bytes_level` pass, replayer move, and lowering lemma has to thread
-  `view` width tags and `view_word_agrees` reasoning even though every
-  well-typed `owned fn` and `FunctionIR` variable has a single concrete width
-  at its definition site.
-- Once `FunctionIR`'s old buffer/lowering half is retired and `bytes_level` is
-  the single canonical IR ([[bytes-level-translation]], [[bytes-level-passes]]),
-  carrying `FunctionIR`'s multi-width `Valuation` inside `Locals` is pure
-  historical scaffolding.
+The view fields from [[bytes-level-access-view]] have been removed.
+`Load(bytes, output, place)` produces a zero-extended word.
+`Store(bytes, place, value)` writes the low bytes of a word.
+Both use `width_ok` for 1, 2, 4 or 8 bytes. Word and reference kinds,
+bounds and write permission still matter.
 
-## Wanted
+```text
+WideLoad(4)       address → Load(4) → Resize(64 → 32) → result
+WideStore(4)      value → Resize(32 → 64) → Store(4)
+live store result address → Load(4) → Resize(64 → 32) → result
+```
 
-Represent word locals in `bytes_level` by a single width per id (e.g.
-`WordKind(w)` on `Typed` or canonical zero-extended 64-bit words paired with
-explicit `Resize` nodes), removing `view` from `Instr::Load`/`Instr::Store` and
-retiring `view_word`/`view_ok` once the `FunctionIR` lowering cutover is
-complete.
+The [translation proof](../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
+uses the two ids already reserved per node. The first holds the address.
+The second holds the transfer word. The [replayer](../lib/native/bytes_level/bytes_level_replay.hthr)
+checks the temporary in a proposed narrow forward is dead. Truncation
+followed by extension reconstructs exactly what the reload would return.
 
 ## Default execution and explicit reads
 
@@ -198,4 +195,5 @@ same room for any entry, fuel, arguments, heap and I/O world.
 - 2026-12-16: Placed programs now derive return, exit and fuel-exhaustion claims directly from scalar runs. Both evaluators supply the same checked routine facts to the emitter. The guarded theorem still transfers the original peak bound by equivalence.
 - 2026-12-16: Guarded and placed programs now share the scalar call-depth induction. `WordProgram::lower_tracks` covers guard stops and `lower_tracks_at` rules them out with sufficient room. `peaks_same` and `room_same` verify compatibility separately. The original evaluator remains available for programs without width certificates.
 - 2026-12-16: The default run and peak use scalar locals on checked widths. The reference semantics still covers unresolved programs. FunctionIR producers can use `explicit_reads` and `translate_words` to make word-boundary reads and adjacent logical right shifts explicit. The memory access fields and full traversal proof remain open.
-- 2026-12-16: [`explicit_program_same`](../lib/native/bytes_level/bytes_level_casts_sound.hthr) proves the entire FunctionIR conversion preserves execution and definedness. Short returns and zero-trip loops now preserve prior width views. Removing the memory access view fields remains open.
+- 2026-12-16: [`explicit_program_same`](../lib/native/bytes_level/bytes_level_casts_sound.hthr) proves the entire FunctionIR conversion preserves execution and definedness. Short returns and zero-trip loops now preserve prior width views.
+- 2026-12-16: Removed memory view fields from both evaluators, the planner, staged certificates and lowering. The [four-byte swap](../lib/_tests/native/bytes_level/bytes_level_from_function_ir_tests.hthr) passes width inference with a live store result. [Forwarding tests](../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr) cover high bits, scalar eligibility and rejection of a live temporary. Programs with unresolved operand widths still use the reference evaluator. All 17 runtime exports produced byte-identical assembly with 198 checked routine widths.

@@ -50,10 +50,8 @@ import x86_64_memory_contract;
 fn Instr::shown(self i: Instr) → String {
     match i {
         Compute(node) => node.shown(),
-        Load(bytes, view, output, place) => refusal_number(output) ++ " = load" ++ refusal_number(bytes) ++ " at " ++ refusal_number(place)
-            ++ " (view " ++ refusal_number(view) ++ ")",
-        Store(bytes, view, place, value) => "store" ++ refusal_number(bytes) ++ " at " ++ refusal_number(place) ++ " of " ++ refusal_number(value)
-            ++ " (view " ++ refusal_number(view) ++ ")",
+        Load(bytes, output, place) => refusal_number(output) ++ " = load" ++ refusal_number(bytes) ++ " at " ++ refusal_number(place),
+        Store(bytes, place, value) => "store" ++ refusal_number(bytes) ++ " at " ++ refusal_number(place) ++ " of " ++ refusal_number(value),
         LoadRef(output, place) => refusal_number(output) ++ " = load_ref at " ++ refusal_number(place),
         StoreRef(place, value) => "store_ref at " ++ refusal_number(place) ++ " of " ++ refusal_number(value),
         Offset(output, place, amount) => refusal_number(output) ++ " = offset " ++ refusal_number(place) ++ " by " ++ refusal_number(amount),

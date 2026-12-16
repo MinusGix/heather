@@ -40,10 +40,10 @@ fn KindIndex::ins(self m: KindIndex, i: Instr) → Option<KindIndex> {
         Compute(node) => match node.pure() && m.words(node.reads()) {
             False => None, True => m.bind(word_id(node_output(node).id)),
         },
-        Load(bytes, view, output, place) => match access_ok(bytes, view) && m.has(ref_id(place)) {
+        Load(bytes, output, place) => match width_ok(bytes) && m.has(ref_id(place)) {
             False => None, True => m.bind(word_id(output)),
         },
-        Store(bytes, view, place, value) => match access_ok(bytes, view) && (m.has(ref_id(place)) && m.has(word_id(value))) {
+        Store(bytes, place, value) => match width_ok(bytes) && (m.has(ref_id(place)) && m.has(word_id(value))) {
             True => Some(m), False => None,
         },
         Offset(output, place, amount) => match m.has(ref_id(place)) && m.has(word_id(amount)) {
@@ -248,14 +248,14 @@ theorem KindIndex::ins_ok(self m: KindIndex, start: List<Typed>, h: m.Holds(star
             indexed_when(start, after, node.pure() && m.words(node.reads()), node.pure() && words_bound(kinds, node.reads()),
                 cong_fn(λ (b: Bool) => node.pure() && b, m.words_eq(start, h.left, node.reads())), m.bind(v), bind_kind(kinds, v), m.bind_ok(start, h, v, after))
         },
-        Load(bytes, view, output, place) => {
-            let ok = access_ok(bytes, view);
+        Load(bytes, output, place) => {
+            let ok = width_ok(bytes);
             let v = word_id(output);
             indexed_when(start, after, ok && m.has(ref_id(place)), ok && has_kind(kinds, place, RefKind),
                 cong_fn(λ (b: Bool) => ok && b, m.has_eq(start, h.left, ref_id(place))), m.bind(v), bind_kind(kinds, v), m.bind_ok(start, h, v, after))
         },
-        Store(bytes, view, place, value) => {
-            let ok = access_ok(bytes, view);
+        Store(bytes, place, value) => {
+            let ok = width_ok(bytes);
             let good = kind_and_eq(m.has_eq(start, h.left, ref_id(place)), m.has_eq(start, h.left, word_id(value)));
             indexed_when(start, after, ok && (m.has(ref_id(place)) && m.has(word_id(value))),
                 ok && (has_kind(kinds, place, RefKind) && has_kind(kinds, value, WordKind)), cong_fn(λ (b: Bool) => ok && b, good),

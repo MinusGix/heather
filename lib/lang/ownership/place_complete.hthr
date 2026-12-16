@@ -1273,7 +1273,7 @@ theorem pc_read_place(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce:
                     let az: (at.code.word_size() = Some(z)) = trans(cong_fn(λ (c: Shape) => c.word_size(), ac), tz);
                     match h2: at.code.word_size() {
                         None => false_elim(absurd(trans(sym(h2), az))),
-                        Some(size) => Exists(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1),
+                        Some(size) => Exists(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1),
                             ⟨refl, pc_rel_one(tys, strs, sig, e, ce, rel, PSlot(at.code, [word_id(at.next)]), pc_word_slot_ok(tys, strs, at.code, size, h2, at.next), t, ac)⟩),
                     }
                 },
@@ -1329,7 +1329,7 @@ theorem pc_write_word(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce:
                             None => false_elim(absurd(trans(sym(h2), az))),
                             Some(size) => match h3: sv.code.same(at.code) {
                                 False => false_elim(absurd(trans(sym(h3), j(trans(svc, sym(ac)), λ c _ => sv.code.same(c) = True, Shape::same_self(sv.code))))),
-                                True => Exists(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next), ⟨refl, pc_rel_nil(tys, strs, sig, e, ce, rel)⟩),
+                                True => Exists(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next), ⟨refl, pc_rel_nil(tys, strs, sig, e, ce, rel)⟩),
                             },
                         }
                     },

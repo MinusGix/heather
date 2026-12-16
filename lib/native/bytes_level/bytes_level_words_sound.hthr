@@ -172,10 +172,10 @@ theorem Instr::memory_keeps(self i: Instr, blocks: Blocks, c: Config, h: Canonic
     match i { Compute(_) => True, _ => Keeps(canonical_config, i.step(blocks, c)) } {
     match i {
         Compute(_) => trivial,
-        Load(bytes, _, out, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
+        Load(bytes, out, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
                 keeps_then(canonical_config, c.memory.load(loc, bytes), λ x => canonical_put(c.locals, h, out, x))),
-        Store(bytes, v, place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
-                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(v, id)))), λ _ => h)),
+        Store(bytes, place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
+                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(id)))), λ _ => h)),
         LoadRef(_, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.memory.load_ref(loc), λ _ => h)),
         StoreRef(place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.locals.refs(id), λ target =>
                 keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::reference(target)), λ _ => h))),

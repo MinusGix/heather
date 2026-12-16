@@ -70,7 +70,7 @@ theorem address_step(blocks: Blocks, now: Buffers(), io: Io, l: Locals, base, in
 
 theorem load_step(blocks: Blocks, now: Buffers(), io: Io, l: Locals, ptr, dst: Nat, at: Loc,
     inside: at.offset < Heap::of(now).bytes(at.block).len()):
-    Load(1, 64, dst, ptr).step(blocks, Config(l.set_ref(ptr, at), Heap::of(now), io)) =
+    Load(1, dst, ptr).step(blocks, Config(l.set_ref(ptr, at), Heap::of(now), io)) =
         Some(Config(l.set_ref(ptr, at).set_word(dst, word_value(read_byte(now, at))), Heap::of(now), io)) {
     let h = Heap::of(now);
     let here = l.set_ref(ptr, at);
@@ -82,11 +82,11 @@ theorem load_step(blocks: Blocks, now: Buffers(), io: Io, l: Locals, ptr, dst: N
 
 theorem store_step(blocks: Blocks, now: Buffers(), io: Io, l: Locals, ptr, src: Nat, at: Loc,
     writable: blocks.written(at.block) = True, inside: at.offset < Heap::of(now).bytes(at.block).len()):
-    Store(1, 64, ptr, src).step(blocks, Config(l.set_ref(ptr, at), Heap::of(now), io)) =
-        Some(Config(l.set_ref(ptr, at), Heap::of(write_byte(now, at, l.view(64, src))), io)) {
+    Store(1, ptr, src).step(blocks, Config(l.set_ref(ptr, at), Heap::of(now), io)) =
+        Some(Config(l.set_ref(ptr, at), Heap::of(write_byte(now, at, l.word(src))), io)) {
     let h = Heap::of(now);
     let here = l.set_ref(ptr, at);
-    let w = l.view(64, src);
+    let w = l.word(src);
     let ready: (here.refs(ptr) = Some(at)) = cong_fn(λ (same: Bool) => match same { True => Some(at), False => l.refs(ptr) }, ptr.same_self());
     let put = λ (o: Option<Heap>) => o.and_then(λ (m: Heap) => Some(Config(here, m, io)));
     trans(cong_fn(λ (a: Option<Loc>) => a.and_then(λ (x: Loc) => put(h.put(blocks.written, x, Piece::plain(low_bytes(1, w))))), ready),
@@ -100,7 +100,7 @@ theorem step_before(blocks: Blocks, ins: Instr, rest: List<Instr>, start, mid: C
 }
 
 fn byte_fetch(base, ix, ptr, value: Nat) → Body {
-    Leaf([Offset(ptr, base, ix), Load(1, 64, value, ptr), Compute(Resize(64, 8, value + 1, value))])
+    Leaf([Offset(ptr, base, ix), Load(1, value, ptr), Compute(Resize(64, 8, value + 1, value))])
 }
 
 fn byte_locals(l: Locals, now: Buffers(), ptr, value: Nat, a: Loc) → Locals {
@@ -116,21 +116,21 @@ theorem fetch_done(blocks: Blocks, calls: Calls(), fuel: Nat, now: Buffers(), io
     let at_ptr = Config(l.set_ref(ptr, a), Heap::of(now), io);
     let got = Config(at_ptr.locals.set_word(value, word_value(read_byte(now, a))), Heap::of(now), io);
     let rest: List<Instr> = [Compute(Resize(64, 8, value + 1, value))];
-    let first = step_before(blocks, Offset(ptr, base, ix), Cons(Load(1, 64, value, ptr), rest), c, at_ptr,
+    let first = step_before(blocks, Offset(ptr, base, ix), Cons(Load(1, value, ptr), rest), c, at_ptr,
         address_step(blocks, now, io, l, base, ix, ptr, v, i, source, pos));
-    let next = step_before(blocks, Load(1, 64, value, ptr), rest, at_ptr, got, load_step(blocks, now, io, l, ptr, value, a, inside));
+    let next = step_before(blocks, Load(1, value, ptr), rest, at_ptr, got, load_step(blocks, now, io, l, ptr, value, a, inside));
     cong_fn(λ (o: Option<Config>) => Ran::of(o, io), trans(first, next))
 }
 
 // A translated byte store also reads back the byte it has written.
 fn byte_put(base, ix, ptr, value, ext: Nat) → Body {
-    Leaf([Compute(Resize(8, 64, ext, value)), Offset(ptr, base, ix), Store(1, 64, ptr, ext), Load(1, 64, ext + 1, ptr)])
+    Leaf([Compute(Resize(8, 64, ext, value)), Offset(ptr, base, ix), Store(1, ptr, ext), Load(1, ext + 1, ptr)])
 }
 
 fn widened(l: Locals, value, ext: Nat) → Locals { l.executed(Resize(8, 64, ext, value)) }
 
 fn put_after(l: Locals, now: Buffers(), value, ext: Nat, a: Loc) → Buffers() {
-    write_byte(now, a, widened(l, value, ext).view(64, ext))
+    write_byte(now, a, widened(l, value, ext).word(ext))
 }
 
 fn put_locals(l: Locals, now: Buffers(), ptr, value, ext: Nat, a: Loc) → Locals {
@@ -149,12 +149,12 @@ theorem put_done(blocks: Blocks, calls: Calls(), fuel: Nat, now: Buffers(), io: 
     let at_ptr = Config(wide.set_ref(ptr, a), Heap::of(now), io);
     let wrote = Config(at_ptr.locals, Heap::of(updated), io);
     let read = Config(put_locals(l, now, ptr, value, ext, a), Heap::of(updated), io);
-    let first = step_before(blocks, Offset(ptr, base, ix), [Store(1, 64, ptr, ext), Load(1, 64, ext + 1, ptr)], c, at_ptr,
+    let first = step_before(blocks, Offset(ptr, base, ix), [Store(1, ptr, ext), Load(1, ext + 1, ptr)], c, at_ptr,
         address_step(blocks, now, io, wide, base, ix, ptr, v, i, source, pos));
-    let next = step_before(blocks, Store(1, 64, ptr, ext), [Load(1, 64, ext + 1, ptr)], at_ptr, wrote,
+    let next = step_before(blocks, Store(1, ptr, ext), [Load(1, ext + 1, ptr)], at_ptr, wrote,
         store_step(blocks, now, io, wide, ptr, ext, a, writable, inside));
-    let len = write_sizes(now, a, wide.view(64, ext), inside, a.block);
+    let len = write_sizes(now, a, wide.word(ext), inside, a.block);
     let ok: (a.offset < Heap::of(updated).bytes(a.block).len()) = rewrite(len, inside);
-    let last = step_before(blocks, Load(1, 64, ext + 1, ptr), [], wrote, read, load_step(blocks, updated, io, wide, ptr, ext + 1, a, ok));
+    let last = step_before(blocks, Load(1, ext + 1, ptr), [], wrote, read, load_step(blocks, updated, io, wide, ptr, ext + 1, a, ok));
     cong_fn(λ (o: Option<Config>) => Ran::of(o, io), trans(first, trans(next, last)))
 }
