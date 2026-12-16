@@ -13,6 +13,7 @@ import cc_clause;
 import cc_backjump;
 import cc_sat;
 import cc_sat_sound;
+import cc_apart_sound;
 import cc_backjump_sound;
 
 fn atom() → HGNode { HGNode(0, 0, 0, 0, 0, 0, None, Blank, False, "", False, False, "", 0) }
@@ -159,3 +160,35 @@ theorem theory_replay(): theory_diamond().check_log(theory_jump().log) = True { 
 theorem theory_root(): theory_jump().stack.saved = [] { refl }
 theorem theory_rollback(): theory_jump().stack.now.cc.forest.explain(4, 5) = None { refl }
 theorem theory_resume(): match theory_diamond().solve(20) { CCCandidate(_) => True, _ => False } = True { refl }
+
+// Watch d != e and f(a) != f(c). The first merge changes neither
+// endpoint. The second wakes only the pair affected by congruence.
+fn apart_base() → CCSat { push(push(push(start([]), 3), 7), 0) }
+fn apart_clash() → CCSat { push(apart_base(), 4) }
+theorem pending_clear(): apart_base().stack.now.cc.apart().pending = [] { refl }
+theorem active_pairs(): apart_clash().stack.now.negative = [3, 1] { refl }
+theorem only_affected(): apart_clash().stack.now.cc.apart().pending = [3] { refl }
+theorem same_evidence():
+    cc_clash(problem([]), apart_clash().stack.now, apart_clash().stack.now.cc.apart().pending) =
+    cc_clash(problem([]), apart_clash().stack.now, apart_clash().stack.now.negative) { refl }
+theorem clash_found(): match cc_clash(problem([]), apart_clash().stack.now, apart_clash().stack.now.cc.apart().pending) {
+    CCCore(_) => True, _ => False,
+} = True { refl }
+theorem fresh_batch(): jump(apart_clash()).next.stack.now.cc.apart().pending = [2] { refl }
+
+theorem initial_coverage(): start([]).stack.now.Covers(problem([])) { problem([]).start_covers() }
+theorem negative_coverage(): push(start([]), 3).stack.now.Covers(problem([])) {
+    start([]).stack.now.assign_covers(problem([]), initial_coverage(), refl, 3)
+}
+theorem two_watches_covered(): push(push(start([]), 3), 7).stack.now.Covers(problem([])) {
+    push(start([]), 3).stack.now.assign_covers(problem([]), negative_coverage(), refl, 7)
+}
+theorem before_coverage(): apart_base().stack.now.Covers(problem([])) {
+    push(push(start([]), 3), 7).stack.now.assign_covers(problem([]), two_watches_covered(), refl, 0)
+}
+theorem agreement(): cc_clash(problem([]), apart_base().stack.now, apart_base().stack.now.negative) = CCClear {
+    apart_base().stack.now.quiet_full(problem([]), before_coverage(), refl)
+}
+theorem after_coverage(): apart_clash().stack.now.Covers(problem([])) {
+    apart_base().stack.now.assign_covers(problem([]), before_coverage(), refl, 4)
+}

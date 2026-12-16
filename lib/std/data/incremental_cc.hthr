@@ -14,11 +14,34 @@ import backtrack_union_find;
 record CCApp { fn_id: Nat, arg: Nat }
 record CCCong { a: Nat, b: Nat, lhs: CCApp, rhs: CCApp }
 
+// Optional second incidence index. A client attaches a pair id at each
+// endpoint root. Its work survives application batches until the client
+// drains it, including moves caused by derived congruences.
+record CCApart { rows: NatMap<List<Nat>>, pending: List<Nat> }
+
+fn CCApart::empty() → CCApart { CCApart(MEmpty, []) }
+fn CCApart::row(self w: CCApart, k: Nat) → List<Nat> { w.rows.get(k).unwrap_or([]) }
+
+fn CCApart::add(self w: CCApart, k, id: Nat) → CCApart {
+    w with { rows = w.rows.set(k, Cons(id, w.row(k))) }
+}
+
+fn CCApart::watch(self w: CCApart, l, r, id: Nat) → CCApart {
+    let one = (w with { pending = Cons(id, w.pending) }).add(l, id);
+    if l.same(r) { one } else { one.add(r, id) }
+}
+
+fn CCApart::moved(self w: CCApart, loser, winner: Nat) → CCApart {
+    have ps: List<Nat> = w.row(loser);
+    CCApart(w.rows.set(loser, []).set(winner, ps ++ w.row(winner)), ps ++ w.pending)
+}
+
 record CCTables {
     apps: NatMap<CCApp>,
     uses: NatMap<List<Nat>>,
     signatures: NatMap<NatMap<Nat>>,
     pending: List<Nat>,
+    apart: Option<CCApart>,
 }
 
 // A frame retains the persistent trie roots and work list at the mark.
@@ -31,7 +54,21 @@ record IncrementalCC<J> {
 
 fn IncrementalCC::new<J>(atoms: Nat) → IncrementalCC<J> {
     IncrementalCC(BacktrackUnionFind::new(atoms),
-        CCTables(NatMap::empty(), NatMap::empty(), NatMap::empty(), []), [])
+        CCTables(NatMap::empty(), NatMap::empty(), NatMap::empty(), [], None), [])
+}
+
+fn IncrementalCC::apart<J>(self s: IncrementalCC<J>) → CCApart {
+    s.tables.apart.unwrap_or(CCApart::empty())
+}
+
+fn IncrementalCC::watch_pair<J>(self s: IncrementalCC<J>, a, b, id: Nat) → IncrementalCC<J> {
+    let v = s.forest.current();
+    let w = s.apart().watch(v.root(a), v.root(b), id);
+    s with { tables = s.tables with { apart = Some(w) } }
+}
+
+fn IncrementalCC::drain_pairs<J>(self s: IncrementalCC<J>) → IncrementalCC<J> {
+    s with { tables = s.tables with { apart = s.tables.apart.map(λ w => w with { pending = [] }) } }
 }
 
 fn IncrementalCC::checkpoint<J>(self s: IncrementalCC<J>) → IncrementalCC<J> {
@@ -83,7 +120,8 @@ fn IncrementalCC::push_app<J>(self s: IncrementalCC<J>, a, b: Nat,
 // once per child. Moving rows never multiplies these occurrences.
 fn CCTables::moved(self t: CCTables, loser, winner: Nat) → CCTables {
     have ps: List<Nat> = t.parents(loser);
-    t with { uses = t.uses.set(loser, []).set(winner, ps ++ t.parents(winner)), pending = ps ++ t.pending }
+    t with { uses = t.uses.set(loser, []).set(winner, ps ++ t.parents(winner)), pending = ps ++ t.pending,
+        apart = t.apart.map(λ w => w.moved(loser, winner)) }
 }
 
 fn CCTables::after_link<J>(self t: CCTables, link: Option<UfLink<J>>) → CCTables {

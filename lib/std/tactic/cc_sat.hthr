@@ -243,7 +243,7 @@ fn CCProblem::solve_scan(self p: CCProblem, fuel: Nat) → CCResult {
 // Adapt the same persistent CCFrame used by the reference search.
 // No Boolean-only client has to construct a term graph.
 fn CCProblem::theory(self p: CCProblem) → CDTheory<CCFrame, CCLearned> {
-    CDTheory(λ f l => f.assign(p, l), λ f => match cc_clash(p, f, f.negative) {
+    CDTheory(λ f l => f.assign(p, l), λ f => match cc_clash(p, f, f.cc.apart().pending) {
         CCClear => CDConsistent,
         CCInvalid => CDReject,
         CCCore(e) => CDLemma(e.lits(), e),

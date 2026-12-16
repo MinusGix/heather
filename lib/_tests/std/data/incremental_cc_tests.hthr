@@ -8,6 +8,7 @@ import backtrack_union_find;
 import incremental_cc;
 import incremental_cc_sound;
 import incremental_cc_index;
+import incremental_cc_apart;
 import incremental_cc_complete;
 import egraph;
 
@@ -155,3 +156,28 @@ theorem cyclic_model(): cycle().class_of(0) = cycle().apply_class(cycle().class_
     let model = edit.close_valid(live, derive);
     cycle().interprets(model.live, edit.close_drains(derive), 3, CCApp(2, 0), refl)
 }
+
+// Only the pair at the second layer is violated. The other watcher
+// belongs to the winning class and an unaffected root.
+fn watched() → IncrementalCC<Label> {
+    base().watch_pair(5, 6, 12).watch_pair(1, 2, 13).drain_pairs()
+}
+fn shallow() → IncrementalCC<Label> {
+    watched().checkpoint().union(0, 1, Fact(30), ha := squash(trivial), hb := squash(trivial)).round(derive)
+}
+fn deep() → IncrementalCC<Label> { shallow().checkpoint().close(derive) }
+
+theorem quiet_before(): shallow().apart().pending = [] { refl }
+theorem single_wakeup(): deep().apart().pending = [12] { refl }
+theorem moved_from(): deep().apart().row(5) = [] { refl }
+theorem moved_to(): deep().apart().row(6) = [12, 12] { refl }
+theorem collision_covered(): Mem(12, deep().apart().pending) {
+    let s = shallow().checkpoint();
+    PairRun::collision(s, deep(), s.pairs_close(derive), 12, 5, 6, trivial, trivial, Inl(refl), Inl(refl), Nat::ne_of_same(5, 6, refl), refl)
+}
+theorem undo_wakeup(): deep().rollback() = shallow() { shallow().rollback_close(derive) }
+theorem undo_both(): deep().commit().rollback() = watched() { refl }
+theorem undo_registration(): watched().checkpoint().watch_pair(0, 2, 14).rollback() = watched() { watched().rollback_watch_pair(0, 2, 14) }
+theorem moved_wakes_again(): deep().rollback().close(derive).apart().pending = [12] { refl }
+theorem same_root_once(): base().watch_pair(0, 0, 15).apart().row(0) = [15] { refl }
+theorem immediate(): base().watch_pair(0, 0, 15).apart().pending = [15] { refl }

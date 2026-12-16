@@ -24,6 +24,8 @@ record CCMark { before: CCFrame, decision: Nat }
 record CCStack { now: CCFrame, saved: List<CCMark> }
 record CCLanding { base: CCStack, unit: Nat }
 
+// CDCL checks for clashes before each assignment. Start a fresh batch
+// here, keeping endpoint rows and the scan solver’s complete negative list.
 fn CCFrame::assign(self f: CCFrame, p: CCProblem, l: Nat) → Option<CCFrame> {
     let i = lit_var(l);
     match f.values.get(i) {
@@ -35,10 +37,10 @@ fn CCFrame::assign(self f: CCFrame, p: CCProblem, l: Nat) → Option<CCFrame> {
                 if lit_negative(l) {
                     let n = f.cc.forest.len();
                     if (h.lhs + 1).leb(n) && (h.rhs + 1).leb(n) {
-                        Some(CCFrame(f.cc, a, Cons(i, f.negative)))
+                        Some(CCFrame(f.cc.drain_pairs().watch_pair(h.lhs, h.rhs, i), a, Cons(i, f.negative)))
                     } else { None }
                 } else {
-                    match inc_given(f.cc, h, i) {
+                    match inc_given(f.cc.drain_pairs(), h, i) {
                         None => None,
                         Some(u) => Some(CCFrame(u.close(inc_cong), a, f.negative)),
                     }
@@ -166,7 +168,7 @@ theorem CCFrame::assigned(self f: CCFrame, p: CCProblem, l: Nat):
                     let n = f.cc.forest.len();
                     match (h.lhs + 1).leb(n) && (h.rhs + 1).leb(n) { True => refl, False => trivial }
                 },
-                False => match inc_given(f.cc, h, i) { None => trivial, Some(_) => refl },
+                False => match inc_given(f.cc.drain_pairs(), h, i) { None => trivial, Some(_) => refl },
             },
         },
     }
