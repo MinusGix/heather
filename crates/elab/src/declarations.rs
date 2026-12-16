@@ -298,7 +298,9 @@ impl DeclarationsMut<'_> {
                             crate::surface::walk_expr(tac, &mut |sub: &Expr| {
                                 if let ExprKind::Var(v) = &sub.kind {
                                     let base = v.rsplit("::").next().unwrap_or(v);
-                                    if matches!(base, "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with") {
+                                    if matches!(base, "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with"
+                                        | "induct_call" | "verify_loop")
+                                    {
                                         uses_auto_induct = true;
                                     }
                                 }
@@ -343,7 +345,7 @@ impl DeclarationsMut<'_> {
         }
         crate::surface::walk_expr(&decl.body.result, &mut note);
         decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
-        // When the declaration uses `by induct_grind()` / `by auto_induct()`,
+        // When the tactic discovers its own induction call (including verify_loop),
         // demand functional induction principles for any structural recursive
         // functions appearing in its statement (goal or hypotheses), including
         // dot-method calls like `xs.assoc_remove(k)` or `xs.update(i, f)`.

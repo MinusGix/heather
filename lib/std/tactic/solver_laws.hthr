@@ -82,3 +82,24 @@ fn grind_rule(trigger: String, use: RuleUse, lemmas: List<String>) → GrindRule
 record LensRule { rel: String, symm: List<String>, monos: List<String>, frames: List<String> }
 
 fn lens_rule(rel: String, symm, monos, frames: List<String>) → LensRule { LensRule(rel, symm, monos, frames) }
+
+// A loop's mathematical ingredients. The trigger is a recursive function
+// (including the generated f::run of a while loop). No entries are needed
+// for loops whose proof only uses unchanged premises and arithmetic.
+record LoopObservation { trigger: String, law: String }
+
+record LoopRule {
+    trigger: String,
+    // Specialize at calls on the path. Each can use earlier facts.
+    observe: List<LoopObservation> := [],
+    // Transport an observed read to an ordered prefix or suffix.
+    order: List<String> := [],
+    // Derive a record of common facts from an invariant record.
+    prepare: List<LoopObservation> := [],
+    // Forward laws for recursive steps, and for updates shared with exits.
+    step: List<String> := [],
+    update: List<String> := [],
+    // Alternative exit facts and constructors for the result.
+    finish: List<String> := [],
+    results: List<String> := [],
+}

@@ -497,18 +497,41 @@ fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096
 // A loop's induction hypothesis often takes separate premises instead of
 // a record. Keep unchanged premises, then use the current branch's facts
 // and arithmetic for the changed ones. Do not split on the next state.
-priv fn step_premise(facts: List<TypedProof>) → Tac<Expr> {
+// An induction principle binds the IH before the specialized invariant.
+// Its first domain may therefore live outside several useful hypotheses.
+// Weaken the domain into the caller's scope before opening it or asking
+// arithmetic, and compare the unchanged premises in that same snapshot.
+fn step_premise(anchor: Handle, facts: List<TypedProof>, changed: Tac<Expr>) → Tac<Expr> {
     let g <- goal();
-    let s <- snapshot_for(g, 0, 512).or_fail("advance: ");
-    match s.locals.find(λ l => l.ty.same(s.target)) {
-        Some(l) => pure(Local(l.local.ref)),
-        None => match <- attempt(field_premise(facts, GoalInfo(g.target, []))) {
-            Done(p) => pure(p),
-            Failed(_, _) => match <- arith_at(g.target, facts.map(λ f => f.proof)) {
-                Accepted(p) => pure(Hd(p)),
-                Refused(why) => fail("advance: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", why))]),
-            },
+    let known = g.locals.map(λ l => TypedProof(Local(l.ref), l.ty)) ++ facts;
+    let roots = Cons(g.target, known.map(λ p => p.ty));
+    let s <- snapshot_at(anchor, roots, 0, 512).or_fail("advance: ");
+    match s.roots {
+        Nil => fail("advance: missing premise", []),
+        Cons(i, ids) => {
+            match known.zip(ids).find(λ row => row.snd.same(i)) {
+                Some(row) => pure(row.fst.proof),
+                None => {
+                    let n <- pure(s.entry(i)).or_fail("advance: ");
+                    let next = focus(GoalInfo(n.handle, g.locals), changed);
+                    match facts {
+                        Nil => next,
+                        _ => match <- attempt(field_premise(facts, GoalInfo(n.handle, []))) {
+                            Done(p) => pure(p),
+                            Failed(_, _) => next,
+                        },
+                    }
+                },
+            }
         },
+    }
+}
+
+priv fn step_arith(facts: List<TypedProof>) → Tac<Expr> {
+    let g <- goal();
+    match <- arith_at(g.target, facts.map(λ f => f.proof)) {
+        Accepted(p) => pure(Hd(p)),
+        Refused(why) => fail("advance: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", why))]),
     }
 }
 
@@ -518,6 +541,7 @@ fn advance(step: Expr, hints: List<Expr> := [], budget: Nat := 256) → Tac<Expr
         let s <- snapshot_for(g, 1, 512).or_fail("advance: ");
         let projected <- evidence_fields(s, [EvidenceRule("logic::And")]);
         let given <- prepare_proofs(hints);
-        complete(apply(step, step_premise(given ++ projected)))
+        let facts = given ++ projected;
+        complete(apply(step, step_premise(g.target, facts, step_arith(facts))))
     })
 }

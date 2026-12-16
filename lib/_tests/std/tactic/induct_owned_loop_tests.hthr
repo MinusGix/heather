@@ -130,6 +130,11 @@ theorem runner_name(): (s: List<u64>) → (c, n, i: u64) → u64 {
     by check_runner(name_of(lets_scan::run))
 }
 
+// Neither the generated case labels nor the temporary names matter.
+theorem lets_scan_bound(s: List<u64>, c, n, i: u64, start: i <= n): lets_scan::run(s, c, n, i) <= n {
+    by verify_loop(budget := 340)
+}
+
 // A test over a `let` read twice (`cap`, inlined as a shared `let`) once made
 // every name `h…` look taken, and the arm fell back to the equations'
 // numbering past every test of the body (`h`, `h4`; `h`, `h5`, `h3`). `key`

@@ -1,0 +1,175 @@
+// Loop verification independent of either collection. Both fuel and the
+// accumulator vary. The induction hypothesis must carry the bound at the
+// new pair and the base case must establish the result on its own.
+import logic;
+import nat;
+import loop;
+import solver_laws;
+import solver_contract;
+import solver_loop for tactics;
+
+fn drain(n, acc: Nat) → Nat {
+    match n {
+        Zero => acc,
+        Succ(k) => drain(k, acc + 1),
+    }
+}
+
+theorem drain_sum(n, acc: Nat): drain(n, acc) = acc + n { by verify_loop() }
+
+theorem drain_bound(n, cap: Nat): (acc: Nat) → acc + n <= cap → drain(n, acc) <= cap {
+    by verify_loop(budget := 200)
+}
+
+// expect-error: verify_loop: missing invariant premise
+theorem drain_too_far(n, acc, cap: Nat, start: acc <= cap): drain(n, acc) <= cap {
+    by verify_loop()
+}
+
+// expect-error: induct_call: no recursive call
+theorem no_recursion(i: Nat): i = i { by verify_loop() }
+
+// expect-error: induct_call: ambiguous recursion
+theorem two_calls(m, n, acc: Nat): drain(m, acc) = drain(n, acc) { by verify_loop() }
+
+// expect-error: tactic request budget exceeded
+theorem too_few_requests(n, acc: Nat): drain(n, acc) = acc + n { by verify_loop(budget := 1) }
+
+// expect-error: verify_loop: ambiguous loop registration
+theorem two_registrations(n, acc: Nat): drain(n, acc) = acc + n {
+    by verify_loop(rules := [LoopRule(name_of(drain)), LoopRule(name_of(drain))])
+}
+
+// Only the successful comparison proves the next prefix entry.
+fn score(i, limit: Nat) → Nat { i + limit }
+record Seen(i, limit: Nat) { ok: score(i, limit) <= limit }
+record Scored(i, limit, value: Nat) {
+    yes: value <= limit → Seen(i, limit),
+    no: ¬(value <= limit) → ¬Seen(i, limit),
+}
+theorem score_spec(i, limit: Nat): Scored(i, limit, score(i, limit)) {
+    Scored(λ h => Seen(h), λ h s => h(s.ok))
+}
+register def score_rule: ContractRule = ContractRule(name_of(score), name_of(score_spec));
+
+fn walk(limit, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => i,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => walk(limit, k, i + 1),
+            Inr(_) => i,
+        },
+    }
+}
+
+fn Prefix(n, limit: Nat) → Type { (j: Nat) → j < n → Seen(j, limit) }
+
+theorem prefix_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
+    Prefix(walk(limit, fuel, i), limit) { by verify_loop(budget := 330) }
+
+// An outer test of the same operation is not a second guard on this path.
+theorem unrelated_test(limit, fuel, i, other: Nat, elsewhere: score(other, limit) <= limit,
+    prev: (j: Nat) → j < i → Seen(j, limit)): Prefix(walk(limit, fuel, i), limit) {
+    by verify_loop()
+}
+
+// expect-error: verify_loop: missing prefix evidence
+theorem missing_contract(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
+    Prefix(walk(limit, fuel, i), limit) { by verify_loop(contracts := []) }
+
+// expect-error: contract: ambiguous call or registration
+theorem conflicting_contracts(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
+    Prefix(walk(limit, fuel, i), limit) {
+    by verify_loop(contracts := [score_rule, score_rule])
+}
+
+fn reversed_walk(limit, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => i,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => i,
+            Inr(_) => reversed_walk(limit, k, i + 1),
+        },
+    }
+}
+
+// The negative branch only knows ¬Seen(i, limit).
+// expect-error: verify_loop: missing prefix evidence
+theorem wrong_branch(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
+    Prefix(reversed_walk(limit, fuel, i), limit) { by verify_loop() }
+
+// Two different calls sharing the varying locals have different fixed
+// arguments. They cannot be handled by just picking the first one.
+// expect-error: induct_call: ambiguous recursion
+theorem two_limits(n, m, fuel, i: Nat): walk(n, fuel, i) = walk(m, fuel, i) {
+    by verify_loop()
+}
+
+fn branching(n, acc: Nat) → Nat {
+    match n {
+        Zero => acc,
+        Succ(k) => branching(k, acc) + branching(k, acc + 1),
+    }
+}
+
+// expect-error: verify_loop: multiple recursive calls
+theorem two_hypotheses(n, acc: Nat): acc <= branching(n, acc) { by verify_loop() }
+
+// The guard itself can provide the result. An untested base case must
+// use the initial evidence instead.
+fn seek(limit, fallback, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => fallback,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => i,
+            Inr(_) => seek(limit, fallback, k, i + 1),
+        },
+    }
+}
+
+theorem seek_valid(limit, fallback, fuel, i: Nat, init: Seen(fallback, limit)):
+    Seen(seek(limit, fallback, fuel, i), limit) { by verify_loop() }
+
+// A second test supplies an independent fact on the step. An equivalence
+// transfers its negation. A one-way implication cannot be inverted.
+record Marked(i, n: Nat) { le: i <= n }
+record Evidence(i, n, value: Nat) {
+    yes: value <= n → Seen(i, n),
+    no: ¬(value <= n) → ¬Seen(i, n),
+    marked: i <= n ↔ Marked(i, n),
+}
+theorem evidence(i, n: Nat): Evidence(i, n, score(i, n)) {
+    Evidence(λ h => Seen(h), λ h s => h(s.ok), Iff(λ h => Marked(h), λ m => m.le))
+}
+record Partial(i, n, value: Nat) {
+    yes: value <= n → Seen(i, n),
+    no: ¬(value <= n) → ¬Seen(i, n),
+    forward: i <= n → Marked(i, n),
+}
+theorem partial(i, n: Nat): Partial(i, n, score(i, n)) {
+    Partial(λ h => Seen(h), λ h s => h(s.ok), λ h => Marked(h))
+}
+fn skip(limit, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => i,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => i,
+            Inr(_) => match i.le_dec(limit) {
+                Inl(_) => i,
+                Inr(_) => skip(limit, k, i + 1),
+            },
+        },
+    }
+}
+fn Skipped(n, limit: Nat) → Type { (j: Nat) → j < n → ¬Marked(j, limit) }
+
+theorem skip_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j, limit)):
+    Skipped(skip(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(evidence))])
+}
+
+// expect-error: verify_loop: missing prefix evidence
+theorem no_converse(limit, fuel, i: Nat, prev: (j: Nat) → j < i → ¬Marked(j, limit)):
+    Skipped(skip(limit, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(partial))])
+}
