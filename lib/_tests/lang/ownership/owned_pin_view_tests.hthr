@@ -70,3 +70,10 @@ theorem middle_public<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: L
     pinned_view_entry<M>(spec_tys(ds), p, middle_q(), site, stack, top, spans, blocks, middle_args(), middle_answer(),
         4, field_refs(), [], [], sysv_wide_bytes(4, 5, [], []), pin, refl, refl, refl, refl, refl)
 }
+
+theorem paired_projection(): pin_view_ready(spec_tys(middle::schema), spec_strs(middle::schema), middle::ir.sig,
+    middle_answer(), [False, False, False, True, False]) = True { refl }
+theorem no_length_projection(): pin_view_ready(spec_tys(middle::schema), spec_strs(middle::schema), middle::ir.sig,
+    middle_answer(), [False, False, False, True]) = False { refl }
+theorem misplaced_length_projection(): pin_view_ready(spec_tys(middle::schema), spec_strs(middle::schema), middle::ir.sig,
+    middle_answer(), [False, False, False, False, True]) = False { refl }

@@ -1,0 +1,36 @@
+// A hand-written reflected program, consumed by native owned. Read a
+// whole two-word record by reference and return its address after two
+// copies of the scalar argument. The source reflector does not produce
+// this bare record view, so no source equivalence is claimed here.
+import bool;
+import list;
+import bitvec;
+import owned;
+import body;
+import shape;
+import owned_spec;
+import owned_pin_words;
+import owned_pin_view;
+
+record Two { left: u64, right: u64 }
+fn get_both(p: Two, n: u64) → (a: u64, b: u64, same: Two) { (n, n, p) }
+
+def get_both::schema: List<owned::TypeDesc> = [DRecord(Object, [SWord(WBits(64)), SWord(WBits(64))])];
+def get_both::ir: body::Func =
+    Func(Sig([Param(SNamed(0), ByRead), Param(SWord(WBits(64)), ByTake)],
+        [Result(SWord(WBits(64)), OFresh), Result(SWord(WBits(64)), OFresh), Result(SNamed(0), OView(0, []))]),
+        Do(View(Place(Arg(0), []), Reading), Ret([Arg(1), Arg(1), Loc(0)])));
+
+theorem get_both_placed(): owned::place_prog_ok(get_both::schema, [get_both::ir]) = True { refl }
+
+// The source projection is still sequence-specific. A record with no
+// length, or one with a spurious extra word, cannot pass it.
+fn record_answer() → List<Dyn(spec_tys(get_both::schema))> {
+    let tys = spec_tys(get_both::schema);
+    [pin_word(tys, 42), pin_word(tys, 42), Dyn(SNamed(0), spec_dflt(get_both::schema, 0))]
+}
+
+theorem bare_record_refused(): pin_view_ready(spec_tys(get_both::schema), spec_strs(get_both::schema),
+    get_both::ir.sig, record_answer(), [False, False, True]) = False { refl }
+theorem fake_length_refused(): pin_view_ready(spec_tys(get_both::schema), spec_strs(get_both::schema),
+    get_both::ir.sig, record_answer(), [False, False, True, False]) = False { refl }

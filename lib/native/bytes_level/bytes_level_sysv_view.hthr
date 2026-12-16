@@ -1,6 +1,6 @@
-// Mixed results use the same System V stores as scalar results. Each
-// True identifies a reference immediately followed by its length word.
-// Addresses are specified even when there is no proof of a live window.
+// Mixed results use the same System V stores as scalar results. True
+// identifies one address. Records have no length word, sequences do.
+// A stored address alone carries no claim that its bytes remain live.
 import bitvec;
 import bool;
 import list;
@@ -24,16 +24,6 @@ import x86_64_sysv;
 import x86_64_sysv_indirect;
 import x86_64_sysv_scatter;
 
-fn paired_refs(refs: List<Bool>) → Bool {
-    match refs {
-        Nil => True,
-        Cons(x, rest) => match x {
-            False => paired_refs(rest),
-            True => match rest { Nil => False, Cons(y, tail) => !y && paired_refs(tail) },
-        },
-    }
-}
-
 fn same_refs(xs, ys: List<Bool>) → Bool {
     match xs {
         Nil => match ys { Nil => True, _ => False },
@@ -55,7 +45,7 @@ fn is_pointer(v: Typed) → Bool { match v.kind { WordKind => False, RefKind => 
 fn is_ref(v: Value) → Bool { match v { Word(_) => False, Ref(_) => True } }
 
 fn view_results(refs: List<Bool>, plan: Scatter, rs: List<Typed>) → Bool {
-    (refs.any_bit(λ b => b) && paired_refs(refs)) && (refs.len().same(plan.count()) && same_refs(rs.map(is_pointer), refs))
+    refs.any_bit(λ b => b) && (refs.len().same(plan.count()) && same_refs(rs.map(is_pointer), refs))
 }
 
 theorem single_ref(t: Typed, l: Locals, v: Value): l.read(t) = Some(v) → is_ref(v) = is_pointer(t) {
@@ -156,9 +146,25 @@ theorem ViewReturned::words_at<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, 
     rewrite(ok.words.right, ok.returned)
 }
 
-// A view into a live read-only span can be read at return. The caller
-// supplies the logical position of the pair and bounds in bytes. The
-// loan protects the span from both the callee and all the result stores.
+// A physical reference is usable when it names a held caller span.
+// The caller supplies its extent in bytes. The loan protects that span
+// from writes to the private frame, scratch blocks and the destination.
+theorem ViewReturned::held_ref<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {spans: Spans}, {s: MachineState<M>},
+    {count: Nat}, {refs: List<Bool>}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
+    self ok: ViewReturned<M>(site, stack, spans, s, count, refs, i, b, ret, a, r),
+    top: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: wide_base(count, i) + 16 <= top,
+    c: Nat, held: spans.written(c) = False, bytes: List<u8>, fits: bytes.len() <= spans.size(c),
+    reads: Readable(site.data, s.memory, spans.at(c), bytes), before, after: List<Value>,
+    lo, hi: Nat, words: a.words = before ++ Cons(Ref(Loc(c, lo)), after),
+    low: lo <= hi, high: hi <= bytes.len()):
+    StoredScalars(site.data, r.state.memory, s.gprs.rdi, 0, lower_values(spans, before ++ Cons(Ref(Loc(c, lo)), after))) ∧
+    Readable(site.data, r.state.memory, spans.byte(c, lo), bytes.window(lo, hi))
+{
+    let kept = loan.unwritten_reads(wide_base(count, i) + 16, room, c, held, bytes, fits, s.memory, r.state.memory, ok.wrote, reads);
+    ⟨rewrite(sym(words), ok.words_at()), readable_window(site.data, r.state.memory, spans.at(c), bytes, kept, lo, hi, low, high)⟩
+}
+
+// A sequence also carries a length word adjacent to its address.
 theorem ViewReturned::window<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {spans: Spans}, {s: MachineState<M>},
     {count: Nat}, {refs: List<Bool>}, {i, b: Nat}, {ret: u64}, {a: Answer}, {r: Running<M, Io>},
     self ok: ViewReturned<M>(site, stack, spans, s, count, refs, i, b, ret, a, r),
@@ -170,7 +176,6 @@ theorem ViewReturned::window<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
     StoredScalars(site.data, r.state.memory, s.gprs.rdi, 0, lower_values(spans, before ++ Cons(Ref(Loc(c, lo)), Cons(Word(n), after)))) ∧
     ((bytes.window(lo, hi).len() = n.toNat()) ∧ Readable(site.data, r.state.memory, spans.byte(c, lo), bytes.window(lo, hi)))
 {
-    let kept = loan.unwritten_reads(wide_base(count, i) + 16, room, c, held, bytes, fits, s.memory, r.state.memory, ok.wrote, reads);
-    ⟨rewrite(sym(words), ok.words_at()), ⟨trans(bytes.len_window(lo, hi, low, high), sym(len)),
-        readable_window(site.data, r.state.memory, spans.at(c), bytes, kept, lo, hi, low, high)⟩⟩
+    let result = ok.held_ref(top, loan, room, c, held, bytes, fits, reads, before, Cons(Word(n), after), lo, hi, words, low, high);
+    ⟨result.left, ⟨trans(bytes.len_window(lo, hi, low, high), sym(len)), result.right⟩⟩
 }

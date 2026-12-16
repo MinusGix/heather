@@ -9,6 +9,8 @@ import bytes_memory;
 import bytes_level_routines;
 import bytes_level_plan;
 import bytes_level_sysv_view;
+import bytes_level_sysv_array::{ScratchBlock};
+import bytes_level_sysv_array_frame::{Scratch};
 import bytes_level_sysv_wide_frame;
 import x86_64;
 import x86_64_fetch;
@@ -26,6 +28,7 @@ import linux_world;
 import owned;
 import function_ir_lower::{Place};
 import owned_multifn_tuples_tests;
+import owned_record_view_tests;
 
 fn field_prefix() → List<u8> {
     [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xca, 0x4c, 0x89,
@@ -56,10 +59,14 @@ theorem field_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: Lis
 theorem no_hidden_length(): view_results(field_refs(), scatter_plan(5), [word_id(0), word_id(1), ref_id(2), word_id(3)]) = False { refl }
 theorem scalar_is_not_reference():
     view_results(field_refs(), scatter_plan(5), [word_id(0), word_id(1), word_id(2), word_id(3), word_id(4)]) = False { refl }
-theorem missing_length():
-    view_results([False, False, True], Compact(False), [word_id(0), word_id(1), ref_id(2)]) = False { refl }
-theorem two_pointers():
-    view_results([True, True, False], Compact(False), [ref_id(0), ref_id(1), word_id(2)]) = False { refl }
+theorem record_address():
+    view_results([False, False, True], Compact(False), [word_id(0), word_id(1), ref_id(2)]) = True { refl }
+theorem two_record_addresses():
+    view_results([True, True, False], Compact(False), [ref_id(0), ref_id(1), word_id(2)]) = True { refl }
+theorem missing_record_address():
+    view_results([False, False, True], Compact(False), [word_id(0), word_id(1), word_id(2)]) = False { refl }
+theorem address_instead_of_length():
+    view_results([True, False, False], Compact(False), [ref_id(0), ref_id(1), word_id(2)]) = False { refl }
 theorem no_view():
     view_results([False, False, False], Compact(False), [word_id(0), word_id(1), word_id(2)]) = False { refl }
 
@@ -106,4 +113,55 @@ theorem field_window<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), s
         trans(sym(lower), field_runs()));
     let result = ViewReturned::window(ok, top, loan, room, 0, held, csv(), fits, reads, [word(3), word(6), word(3)], [], 3, 6, 3, words, trivial, trivial, refl);
     ⟨result.left, result.right.right⟩
+}
+
+// The third word is an address without a following length. This is
+// the reflected record body used by the native owned driver.
+fn record_body() → Program { owned::place_program(get_both::schema, [get_both::ir]).unwrap_or(Program([])) }
+fn record_plan() → List<Place> { record_body().plan().unwrap_or([]) }
+fn record_code() → Prog { record_body().lower(record_plan()).unwrap_or(Start) }
+fn record_prefix() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
+        0x48, 0x89, 0xca, 0x4c, 0x89, 0xc1, 0x4d, 0x89, 0xc8, 0xe8, 30, 0, 0, 0,
+        0x48, 0x8b, 0x7c, 0x24, 0, 0x48, 0x89, 7, 0x48, 0x89, 0xf8,
+        0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x17, 0x48, 0x83, 0xc7, 8, 0x48, 0x89, 0x0f, 0x48, 0x83, 0xc4, 8, 0xc3]
+}
+
+theorem record_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvViewEntry<M>(record_body(), Site<M>(fetch, data, record_code(), last, origin), stack, top, spans, blocks,
+        2, [False, False, True], [], [], record_prefix())
+{
+    sysv_view_entry<M>(record_body(), Site<M>(fetch, data, record_code(), last, origin), stack, top, spans, blocks,
+        2, [False, False, True], [], [], record_prefix(),
+        lower_program_tracks<M>(record_body(), record_plan(), record_code(), refl, fetch, data, last, origin,
+            stack, top, spans, blocks), refl, refl, refl, refl)
+}
+
+fn two_fields() → List<u8> { le64(9) ++ le64(17) }
+fn record_run() → Option<x86_64_call_contract::Answer> {
+    runs(get_both::schema, [get_both::ir], λ _ => False, 64, [block(0), word(42)], [two_fields()])
+}
+
+theorem record_words(): record_run().map(λ v => v.words) = Some([word(42), word(42), block(0)]) { refl }
+
+theorem record_bytes_held<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    s: MachineState<M>, i, b: Nat, ret: u64, a: x86_64_call_contract::Answer, r: Running<M, Io>,
+    ok: ViewReturned<M>(site, stack, spans, s, 0, [False, False, True], i, b, ret, a, r), ran: record_run() = Some(a),
+    top: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), room: i + 16 <= top,
+    held: spans.written(0) = False, fits: 16 <= spans.size(0), reads: Readable(site.data, s.memory, spans.at(0), two_fields())):
+    StoredScalars(site.data, r.state.memory, s.gprs.rdi, 0, [42, 42, spans.byte(0, 0)]) ∧
+        Readable(site.data, r.state.memory, spans.byte(0, 0), two_fields())
+{
+    let lower = cong_fn<Option<x86_64_call_contract::Answer>, Option<List<x86_64_call_contract::Value>>>(
+        λ o => o.map(λ v => v.words), ran);
+    let words = Option::some_inj(a.words, [word(42), word(42), block(0)], trans(sym(lower), record_words()));
+    ViewReturned::held_ref(ok, top, loan, room, 0, held, two_fields(), fits, reads, [word(42), word(42)], [], 0, 16, words, trivial, trivial)
+}
+
+// The read-only premise of held_ref rules out private scratch even
+// when a raw body puts its address in the correct result register.
+theorem scratch_is_not_held(spans: Spans, h: x86_64_memory_contract::Heap, at: u64, x: Scratch, c: Nat,
+    block: ScratchBlock(spans, h, at, x, c)): ¬(spans.written(c) = False) {
+    λ held => absurd(trans(sym(block.writable), held))
 }
