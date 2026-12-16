@@ -1,0 +1,224 @@
+// An identifier may join segments, a hole takes at most one segment.
+// Keep tentative colons out of the accepted spelling until the next
+// segment starts. The scanner saves the earlier acceptance for a::2.
+import logic;
+import nat;
+import bool;
+import list;
+import option;
+import bitvec;
+import bitvec_resize;
+import bitvec_omega;
+import solver_return_chain;
+import solver_returns;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_spelling;
+import lexer_name_states;
+
+fn starts_name(x: u64) → Bool { x.bor(32).sub(97).unsigned_lt_bit(26) || x.eq_bit(95) }
+fn in_name(x: u64) → Bool { x.bor(32).sub(97).unsigned_lt_bit(26) || x.sub(48).unsigned_lt_bit(10) || x.eq_bit(95) }
+
+record NameMark(code: u64) { byte: u8, ok: byte.as_u64().eq_bit(code) = True }
+
+inductive NameSpelling(qualified: Bool) {
+    Initial(b: u8, ok: starts_name(b.as_u64()) = True),
+    Extend(prev: NameSpelling(qualified), b: u8, ok: in_name(b.as_u64()) = True),
+    Joined(prev: NameSpelling(qualified), allowed: qualified = True, l: NameMark(58), r: NameMark(58),
+        b: u8, ok: starts_name(b.as_u64()) = True),
+}
+fn NameSpelling::rev({q: Bool}, self n: NameSpelling(q)) → List<u8> {
+    match n {
+        Initial(b, _) => [b],
+        Extend(prev, b, _) => Cons(b, prev.rev()),
+        Joined(prev, _, l, r, b, _) => Cons(b, Cons(r.byte, Cons(l.byte, prev.rev()))),
+    }
+}
+fn NameSpelling::bytes({q: Bool}, self n: NameSpelling(q)) → List<u8> { n.rev().rev() }
+
+inductive NamePrefix {
+    ByteLead(b: NameMark(98)),
+    Word(n: NameSpelling(True)),
+    ColonOne(n: NameSpelling(True), l: NameMark(58)),
+    ColonTwo(n: NameSpelling(True), l: NameMark(58), r: NameMark(58)),
+    Question(q: NameMark(63)),
+    Goal(q: NameMark(63), n: NameSpelling(False)),
+}
+
+fn NamePrefix::state(self p: NamePrefix) → u64 {
+    match p {
+        ByteLead(_) => IDENT_B, Word(_) => IDENT,
+        ColonOne(_, _) => ID_COLON, ColonTwo(_, _, _) => ID_JOIN,
+        Question(_) => HOLE, Goal(_, _) => HOLE_NAME,
+    }
+}
+
+fn NamePrefix::rev(self p: NamePrefix) → List<u8> {
+    match p {
+        ByteLead(b) => [b.byte], Word(n) => n.rev(),
+        ColonOne(n, l) => Cons(l.byte, n.rev()),
+        ColonTwo(n, l, r) => Cons(r.byte, Cons(l.byte, n.rev())),
+        Question(q) => [q.byte], Goal(q, n) => n.rev() ++ [q.byte],
+    }
+}
+
+fn name_case(clear: Bool, xs: List<u8>, s: u64) → Type {
+    if clear { True } else { ∃ p: NamePrefix, p.rev() = xs ∧ p.state() = s }
+}
+fn name_at(xs: List<u8>, s: u64) → Type { name_case(name_clear(s), xs, s) }
+
+theorem seen(p: NamePrefix): name_at(p.rev(), p.state()) {
+    let ok: (name_case(name_clear(p.state()), p.rev(), p.state())) =
+        match name_clear(p.state()) { True => trivial, False => Exists(p, And(refl, refl)) };
+    ok
+}
+
+theorem byte_lead(b: NameMark(98)): starts_name(b.byte.as_u64()) = True {
+    rewrite BitVec::eq_of_eq_bit(64, b.byte.as_u64(), 98, b.ok); refl
+}
+
+theorem advance_name(p: NamePrefix, b: u8):
+    name_at(Cons(b, p.rev()), scan_step(p.state(), b.as_u64())) {
+    match p {
+        ByteLead(x) => {
+            let n: NameSpelling(True) = Initial(x.byte, byte_lead(x));
+            by return_chain([
+                λ h => seen(Word(Extend(n, b, h))),
+                λ h => seen(ColonOne(n, NameMark(b, h)))
+            ])
+        },
+        Word(n) => by return_chain([
+            λ h => seen(Word(Extend(n, b, h))),
+            λ h => seen(ColonOne(n, NameMark(b, h)))
+        ]),
+        ColonOne(n, l) => by return_chain([λ h => seen(ColonTwo(n, l, NameMark(b, h)))]),
+        ColonTwo(n, l, r) => by return_chain([λ h => seen(Word(Joined(n, refl, l, r, b, h)))]),
+        Question(q) => by return_chain([λ h => seen(Goal(q, Initial(b, h)))]),
+        Goal(q, n) => by return_chain([λ h => seen(Goal(q, Extend(n, b, h)))]),
+    }
+}
+
+theorem clear_name(xs: List<u8>, s: u64, clear: name_clear(s) = True): name_at(xs, s) {
+    let ok: (name_case(name_clear(s), xs, s)) = { rewrite clear; trivial };
+    ok
+}
+
+theorem name_start_cases(s: u64, b: u8):
+    name_at([b], scan_choose((if b.as_u64().unsigned_lt_bit(40) { 1u64 }
+        else if b.as_u64().unsigned_lt_bit(48) { 2 }
+        else if b.as_u64().unsigned_lt_bit(64) { 3 } else { 4 }), s, b.as_u64())) {
+    let x = b.as_u64();
+    let space: (name_clear(step_start_space(s, x)) = True) = by all_returns();
+    let punct: (name_clear(step_start_punct(s, x)) = True) = by all_returns();
+    let gt = if s.eq_bit(START_SHIFT) { GT_SHIFT } else { DONE_GT };
+    let clear: (name_clear(gt) = True) = by all_returns();
+    let mid: (name_at([b], step_start_mid(s, x))) = by return_chain([
+        λ h => seen(Question(NameMark(b, h))),
+        λ _ => clear_name([b], gt, clear)
+    ]);
+    let high: (name_at([b], step_start_high(s, x))) = by return_chain([
+        λ h => seen(ByteLead(NameMark(b, h))),
+        λ h => seen(Word(Initial(b, h)))
+    ]);
+    match b.as_u64().unsigned_lt_bit(40) {
+        True => clear_name([b], step_start_space(s, x), space),
+        False => match b.as_u64().unsigned_lt_bit(48) {
+            True => clear_name([b], step_start_punct(s, x), punct),
+            False => match b.as_u64().unsigned_lt_bit(64) { True => mid, False => high },
+        },
+    }
+}
+
+theorem name_first(previous: u64, b: u8): name_at([b], scan_step(scan_begin(previous), b.as_u64())) {
+    match scan_begin_cases(previous) {
+        Inl(normal) => { rewrite normal; name_start_cases(START, b) },
+        Inr(shift) => { rewrite shift; name_start_cases(START_SHIFT, b) },
+    }
+}
+
+theorem name_step(xs: List<u8>, s: u64, b: u8, prev: name_at(xs, s)):
+    name_at(Cons(b, xs), scan_step(s, b.as_u64())) {
+    match clear: name_clear(s) {
+        True => clear_name(Cons(b, xs), scan_step(s, b.as_u64()), name_clear_next(s, b.as_u64(), clear)),
+        False => {
+            let here: (name_case(name_clear(s), xs, s)) = prev;
+            let ⟨p, bytes, state⟩ = rewrite(clear, in := here);
+            rewrite(bytes, state, in := advance_name(p, b))
+        },
+    }
+}
+
+fn hole_form(xs: List<u8>) → Type {
+    xs = [63] ∨ (∃ n: NameSpelling(False), xs = Cons(63, n.bytes()))
+}
+fn name_cases(ident, hole: Bool, xs: List<u8>) → Type {
+    if ident { ∃ n: NameSpelling(True), n.rev() = xs }
+    else if hole { hole_form(xs.rev()) } else { True }
+}
+fn name_form(k: u64, xs: List<u8>) → Type {
+    name_cases(k.eq_bit(KIND_IDENT), k.eq_bit(KIND_HOLE), xs)
+}
+
+theorem question_byte(q: NameMark(63)): q.byte = 63 {
+    let eq = cong_fn(λ (y: u64) => y.toNat(), BitVec::eq_of_eq_bit(64, q.byte.as_u64(), 63, q.ok));
+    BitVec::toNat_inj(8, trans(sym(BitVec::resize_toNat(8, 64, trivial, q.byte)), eq))
+}
+
+theorem accepted_word(n: NameSpelling(True)): name_form(KIND_IDENT, n.rev()) { Exists(n, refl) }
+theorem accepted_goal(xs: List<u8>, proof: hole_form(xs.rev())): name_form(KIND_HOLE, xs) { proof }
+
+theorem name_accepted(p: NamePrefix): name_form(scan_accept(p.state()), p.rev()) {
+    match p {
+        ByteLead(b) => accepted_word(Initial(b.byte, byte_lead(b))),
+        Word(n) => accepted_word(n),
+        ColonOne(_, _) => trivial,
+        ColonTwo(_, _, _) => trivial,
+        Question(q) => accepted_goal([q.byte], Inl(cong_fn(λ (b: u8) => [b], question_byte(q)))),
+        Goal(q, n) => accepted_goal(n.rev() ++ [q.byte], Inr(Exists(n, trans(n.rev().rev_append([q.byte]), cong_fn(λ b => Cons(b, n.bytes()), question_byte(q)))))),
+    }
+}
+
+theorem name_accept(xs: List<u8>, s: u64, prev: name_at(xs, s), live: s.band(255).eq_bit(FAIL) = False):
+    name_form(scan_accept(s), xs) {
+    match clear: name_clear(s) {
+        True => {
+            let other: (s.band(255).eq_bit(FAIL) || other_kind(scan_accept(s)) = True) =
+                Bool::and_true_split(clear).left;
+            let kind = Bool::and_true_split(rewrite(live, in := other));
+            let done: (name_cases(scan_accept(s).eq_bit(KIND_IDENT), scan_accept(s).eq_bit(KIND_HOLE), xs)) = {
+                rewrite Bool::not_true_split(kind.left), Bool::not_true_split(kind.right); trivial
+            };
+            done
+        },
+        False => {
+            let here: (name_case(name_clear(s), xs, s)) = prev;
+            let ⟨p, bytes, state⟩ = rewrite(clear, in := here);
+            rewrite(state, bytes, in := name_accepted(p))
+        },
+    }
+}
+
+theorem name_spelling(source: List<u8>, ts: List<Token>, t: Token,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(t, ts), real: t.kind ≠ KIND_EOF):
+    name_form(t.kind, source.take(t.end).drop(t.start).rev()) {
+    let ⟨_, _, previous, hit⟩ = token_cut(source, ts, t, scan, member, real);
+    let all = longest_spelling(source.drop(t.start), t.start, scan_begin(previous), name_at, name_form,
+        name_first(previous), name_step, name_accept);
+    spelling_slice(source, t, name_form, rewrite(hit, in := all))
+}
+
+theorem identifier_spelling(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(Token(KIND_IDENT, at, stop), ts)):
+    ∃ n: NameSpelling(True), source.take(stop).drop(at) = n.bytes() {
+    let ⟨n, eq⟩ = name_spelling(source, ts, Token(KIND_IDENT, at, stop), scan, member, bv_omega);
+    Exists(n, trans(sym(source.take(stop).drop(at).rev_involutive()), cong(sym(eq))))
+}
+
+theorem hole_spelling(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(Token(KIND_HOLE, at, stop), ts)):
+    hole_form(source.take(stop).drop(at)) {
+    let text = source.take(stop).drop(at);
+    let form: (hole_form(text.rev().rev())) = name_spelling(source, ts, Token(KIND_HOLE, at, stop), scan, member, bv_omega);
+    rewrite(text.rev_involutive(), in := form)
+}

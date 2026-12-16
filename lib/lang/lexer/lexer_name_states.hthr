@@ -1,0 +1,53 @@
+// Only family 6 can extend a name. After any other live family takes
+// over (including a byte quote after b), a name cannot be accepted.
+import logic;
+import nat;
+import bool;
+import list;
+import bitvec;
+import bitvec_omega;
+import solver_returns;
+import solver_auto_path;
+import lexer_scan;
+
+fn other_kind(k: u64) → Bool { !k.eq_bit(KIND_IDENT) && !k.eq_bit(KIND_HOLE) }
+
+fn name_clear(s: u64) → Bool {
+    let f = s.band(255).shift_right(3);
+    let k = f.add(3);
+    (s.band(255).eq_bit(FAIL) || other_kind(scan_accept(s))) &&
+        (!f.eq_bit(1) && (f.eq_bit(0) || (k.eq_bit(5) || !k.unsigned_lt_bit(7))))
+}
+
+theorem past_names(f, s, b: u64, lo: 7 <= f): name_clear(scan_choose(f, s, b)) = True {
+    let mid: (6 <= f) = bv_omega;
+    by all_returns(depth := 2, budget := 22000)
+}
+
+theorem name_clear_next(s, b: u64, ok: name_clear(s) = True): name_clear(scan_step(s, b)) = True {
+    let f = s.band(255).shift_right(3);
+    let family = Bool::and_true_split(Bool::and_true_split(ok).right);
+    let nonstart = Bool::not_true_split(family.left);
+    let choose: (name_clear(scan_choose(scan_family(s, b), s, b)) = True) = {
+        match zero: f.eq_bit(0) {
+            True => {
+                let which: (scan_family(s, b) = 0) = by auto_path(scan_family(s, b));
+                let stop: (name_clear(step_stop(s, b)) = True) = by all_returns();
+                rewrite which; stop
+            },
+            False => {
+                let which: (scan_family(s, b) = f.add(3)) = by auto_path(scan_family(s, b));
+                rewrite which;
+                let other: (f.add(3).eq_bit(5) || !f.add(3).unsigned_lt_bit(7) = True) = rewrite(zero, in := family.right);
+                match Bool::or_true_split(other) {
+                    Inl(h) => {
+                        let trivia: (name_clear(step_trivia(s, b)) = True) = by all_returns();
+                        rewrite BitVec::eq_of_eq_bit(64, f.add(3), 5, h); trivia
+                    },
+                    Inr(h) => past_names(f.add(3), s, b, f.add(3).ge_of_unsigned_lt_bit_false(7, Bool::not_true_split(h))),
+                }
+            },
+        }
+    };
+    choose
+}

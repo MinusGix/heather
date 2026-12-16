@@ -14,6 +14,7 @@ import utf8;
 import lexer_scan;
 import lexer_tokens;
 import lexer_slot;
+import lexer_name;
 import lexer_literal;
 import lexer_number;
 
@@ -38,15 +39,25 @@ fn slot_payload(span: List<u8>) → Option<Payload> {
     else { slot_answer(Pair(r.index.toNat(), r.error_end.toNat())) }
 }
 
+fn identifier_payload(span: List<u8>) → Option<Payload> {
+    let name = lex_name(span);
+    name.start.eq_bit(0).then(utf8::decode(span).map(λ s => Payload::Name(s)))
+}
+
+fn hole_payload(span: List<u8>) → Option<Payload> {
+    let name = lex_name(span);
+    name.start.eq_bit(1).then(
+        if name.anonymous.eq_bit(1) { Some(Payload::Hole(None)) }
+        else { utf8::decode(span.drop(name.start.toNat())).map(λ s => Payload::Hole(Some(s))) })
+}
+
 fn Token::payload(self t: Token, source: List<u8>) → Option<Payload> {
     let k = t.kind;
     let span = source.take(t.end).drop(t.start);
     if k.eq_bit(KIND_ARG_SLOT) { slot_payload(span) }
-    else if k.eq_bit(KIND_IDENT) { utf8::decode(span).map(λ s => Payload::Name(s)) }
-    else if k.eq_bit(KIND_HOLE) {
-        if span.len().same(1) { Some(Payload::Hole(None)) }
-        else { utf8::decode(span.drop(1)).map(λ s => Payload::Hole(Some(s))) }
-    } else if k.eq_bit(KIND_NUM) || k.eq_bit(KIND_SCALED) {
+    else if k.eq_bit(KIND_IDENT) { identifier_payload(span) }
+    else if k.eq_bit(KIND_HOLE) { hole_payload(span) }
+    else if k.eq_bit(KIND_NUM) || k.eq_bit(KIND_SCALED) {
         t.numeral(source).map(λ n => Payload::Number(n))
     } else if k.eq_bit(KIND_STR) || k.eq_bit(KIND_CHAR) || k.eq_bit(KIND_BYTE_STR) || k.eq_bit(KIND_BYTE_CHAR) {
         t.literal(source).map(λ v => Payload::Quoted(v))

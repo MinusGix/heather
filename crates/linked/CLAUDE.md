@@ -47,9 +47,9 @@ repository root.
   `lib/_tests/lang/lexer`.
 - **`HEATHER_LEXER=linked`** has the `heather` binary cut every source with
   Heather's own scanner (compiled, linked;
-  `heather_syntax::lexer::install_scanner`, `issues/self-lexer-linked.md`);
-  values stay the Rust lexer's and a refusal is the scanner's reason and
-  offset worded by the Rust lexer's message builders
+  `heather_syntax::lexer::ScannedLexer::install`, `issues/self-lexer-linked.md`).
+  Heather reads escapes, numerals, slots, identifiers and holes. Rust
+  constructs tokens and formats scanner refusals using the reason and offset
   (`heather_syntax::lexer::ScanRefusal`), so output is unchanged, and
   `HEATHER_LEXER_REPORT=1` prints who cut what. Off by default. A new reason
   is a `REFUSED_*` and `FAIL_*` in `lexer_scan.hthr` and a `ScanRefusal`

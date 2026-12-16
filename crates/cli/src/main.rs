@@ -77,7 +77,7 @@ mod web_bundle;
 /// scanner, compiled from `lib/lang/lexer/lexer_span.hthr` and linked into
 /// this binary, in place of the Rust lexer's own loop
 /// (`issues/self-lexer-linked.md`). The linked literal reader decodes
-/// escapes. Heather also decodes numerals and checks slot indices. Rust
+/// escapes. Heather reads names, holes, numerals and slot indices. Rust
 /// constructs the tokens and formats diagnostics.
 fn choose_lexer() {
     match std::env::var("HEATHER_LEXER").as_deref() {
@@ -88,6 +88,7 @@ fn choose_lexer() {
                 literal: Some(heather_linked::scanner::literal),
                 numeral: Some(heather_linked::owned::lex_numeral),
                 slot: Some(heather_linked::owned::lex_slot),
+                name: Some(heather_linked::owned::lex_name),
             }.install();
             #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
             eprintln!("warning: HEATHER_LEXER=linked: the linked scanner is compiled for x86-64 Linux; using the Rust lexer");

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use heather_linked::scanner::{self, DEAD, END, FAIL, Kind, Refused, Scanner, Token, failed};
 use heather_syntax::lexer::{
-    SCAN_COMMENT, SCAN_SPACE, Scan, ScanRefusal, ScannedLexer, Tok, TokKind, lex, lex_rust, lex_scanned, lex_while, lex_while_scanned, scan_code, scanner_counts,
+    SCAN_COMMENT, SCAN_SPACE, ReadName, Scan, ScanRefusal, ScannedLexer, Tok, TokKind, lex, lex_rust, lex_scanned, lex_while, lex_while_scanned, scan_code, scanner_counts,
     scanner_installed,
 };
 
@@ -1086,7 +1086,7 @@ fn the_evaluated_probes_are_what_the_scanner_gives() {
 }
 
 // ---------------------------------------------------------------------------
-// The linked scanner and quoted value reader are what
+// The linked scanner and value readers are what
 // `HEATHER_LEXER=linked` puts under `lex` (`ScannedLexer::install`,
 // `issues/self-lexer-linked.md`). Nothing in this binary installs a scanner
 // (that is the process's one choice, and `crates/cli/tests/check.rs` makes
@@ -1098,7 +1098,37 @@ const LINKED: ScannedLexer = ScannedLexer {
     literal: Some(scanner::literal),
     numeral: Some(heather_linked::owned::lex_numeral),
     slot: Some(heather_linked::owned::lex_slot),
+    name: Some(heather_linked::owned::lex_name),
 };
+
+#[test]
+fn linked_names_preserve_joins_and_separate_holes() {
+    for src in ["_ _1 a::B::_c3 nat::{Le} a::2", "? ?goal ?_1 ?2 ??x ?a::b", "λ x => ?x // ?ignored", "b b::foo b'x'"] {
+        assert!(assert_run_by_the_scanner(src, src));
+        for stop in 0..lex_rust(src).unwrap().len() {
+            let mut left = 0;
+            let mut right = 0;
+            let ours = LINKED.lex_while(src, |_| { left += 1; left <= stop });
+            let theirs = lex_while(src, |_| { right += 1; right <= stop });
+            assert_eq!(plain(&ours), plain(&theirs), "{src} at {stop}");
+        }
+    }
+    // A bad answer must force fallback, even for a valid cut. This also
+    // detects silently re-lexing these spans without invoking the reader.
+    let malformed: [(&str, ReadName); 5] = [
+        ("x::y", |_| (u64::MAX, 0)),
+        ("x", |_| (1, 1)),
+        ("?x", |_| (1, 1)),
+        ("?", |_| (1, 0)),
+        ("?goal", |_| (0, 0)),
+    ];
+    for (src, read) in malformed {
+        let broken = ScannedLexer { name: Some(read), ..LINKED };
+        let (tokens, cut) = broken.lex(src);
+        assert!(!cut);
+        assert_eq!(plain(&tokens.unwrap()), plain(&lex_rust(src).unwrap()));
+    }
+}
 
 #[test]
 fn linked_slots_distinguish_missing_zero_and_first_overflow() {

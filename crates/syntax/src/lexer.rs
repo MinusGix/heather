@@ -990,6 +990,9 @@ pub type ReadLiteral = fn(&str, u64) -> Option<Vec<u8>>;
 /// See `lex_numeral` in lib/lang/lexer/lexer_numeral.hthr for the layout.
 pub type ReadNumeral = fn(&mut [u64], &[u8]) -> u64;
 
+/// Byte offset of the name and whether the scanner cut an anonymous hole.
+pub type ReadName = fn(&[u8]) -> (u64, u64);
+
 /// Index and first overflowing digit's exclusive byte end (zero on success).
 pub type ReadSlot = fn(&[u8]) -> (u64, u64);
 
@@ -999,6 +1002,7 @@ pub struct ScannedLexer {
     pub literal: Option<ReadLiteral>,
     pub numeral: Option<ReadNumeral>,
     pub slot: Option<ReadSlot>,
+    pub name: Option<ReadName>,
 }
 
 static SCANNER: std::sync::OnceLock<ScannedLexer> = std::sync::OnceLock::new();
@@ -1030,7 +1034,7 @@ impl ScannedLexer {
 /// From here on [`lex`] and [`lex_while`] cut their source with `scan`, as
 /// [`lex_scanned`] does. The first call to this or [`ScannedLexer::install`] wins.
 pub fn install_scanner(scan: Scan) {
-    ScannedLexer { scan, literal: None, numeral: None, slot: None }.install();
+    ScannedLexer { scan, literal: None, numeral: None, slot: None, name: None }.install();
 }
 
 /// Whether a scanner is installed.
@@ -1060,12 +1064,12 @@ pub fn scanner_counts() -> (u64, u64) {
 /// knows, the whole answer is this lexer's own. The flag says which
 /// happened: `true` where the answer was the scanner's.
 pub fn lex_scanned(scan: Scan, src: &str) -> (Result<Vec<Tok>, LexError>, bool) {
-    ScannedLexer { scan, literal: None, numeral: None, slot: None }.lex(src)
+    ScannedLexer { scan, literal: None, numeral: None, slot: None, name: None }.lex(src)
 }
 
 /// [`lex_while`] with `scan`, as [`lex_scanned`] is [`lex`] with it.
 pub fn lex_while_scanned(scan: Scan, src: &str, keep: impl FnMut(&Tok) -> bool) -> Vec<Tok> {
-    ScannedLexer { scan, literal: None, numeral: None, slot: None }.lex_while(src, keep)
+    ScannedLexer { scan, literal: None, numeral: None, slot: None, name: None }.lex_while(src, keep)
 }
 
 /// The code a scanner gives a token of this kind: its [`ScanKind`]'s.
@@ -1182,6 +1186,16 @@ fn scanned_token(
         return Ok(sk.spelled_tok());
     }
     let kind = ScanKind::of_code(code);
+    if let (Some(k @ (ScanKind::Ident | ScanKind::Hole)), Some(read)) = (kind, lexer.name) {
+        let (offset, anonymous) = read(slice.as_bytes());
+        let text = slice.get(usize::try_from(offset).map_err(|_| None)?..).ok_or(None)?;
+        return match (k, offset, anonymous) {
+            (ScanKind::Ident, 0, 0) if !text.is_empty() => Ok(TokKind::Ident(text.to_owned())),
+            (ScanKind::Hole, 1, 0) if !text.is_empty() => Ok(TokKind::Hole(Some(text.to_owned()))),
+            (ScanKind::Hole, 1, 1) if text.is_empty() => Ok(TokKind::Hole(None)),
+            _ => Err(None),
+        };
+    }
     if let (Some(ScanKind::Num | ScanKind::Scaled), Some(read)) = (kind, lexer.numeral) {
         return scanned_numeral(src, start, end, kind == Some(ScanKind::Scaled), read);
     }

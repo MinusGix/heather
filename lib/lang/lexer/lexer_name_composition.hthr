@@ -1,0 +1,112 @@
+// The leading question mark belongs to the hole token, never its name.
+import logic;
+import nat;
+import bool;
+import option;
+import list;
+import list_words;
+import pair;
+import bitvec;
+import bitvec_resize;
+import lexer_name;
+import bitvec_omega;
+import omega;
+import string;
+import utf8;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_name_inversion;
+import lexer_payload;
+import lexer_composition;
+
+fn hole_bytes(name: Option<String>) → List<u8> {
+    match name { None => [63], Some(s) => Cons(63, utf8::encode(s)) }
+}
+
+theorem hole_read(rest: List<u8>, name: Option<String>):
+    Cons(63u8, rest).len() < Nat::pow(2, 64) →
+    hole_payload(Cons(63, rest)) = Some(Payload::Hole(name)) → hole_bytes(name) = Cons(63, rest) {
+    match rest {
+        Nil => λ _ hit => {
+            let same = trans(sym(bare_hole()), hit);
+            invert same;
+            refl
+        },
+        Cons(b, tail) => λ fits hit => {
+            let same = trans(sym(named_hole(b, tail, fits)), hit);
+            invert same as s, decoded;
+            List::cong_cons(63, utf8::encode_decode(Cons(b, tail), s, decoded))
+        },
+    }
+}
+
+theorem lex_hole_bytes(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat, name: Option<String>,
+    fits: source.len() < Nat::pow(2, 64), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_HOLE, at, stop), Payload::Hole(name)), ys)):
+    hole_bytes(name) = source.take(stop).drop(at) {
+    let t = Token(KIND_HOLE, at, stop);
+    let ts = ys.map(λ p => p.fst);
+    let ⟨scan, all⟩ = lex_values_iff(source, ys).mp(read);
+    let inside = ys.mem_map(Pair(t, Payload::Hole(name)), λ p => p.fst, member);
+    let ⟨_, hi, _⟩ = token_cut(source, ts, t, scan, inside, bv_omega);
+    let hit: (hole_payload(source.take(stop).drop(at)) = Some(Payload::Hole(name))) = all(t, Payload::Hole(name), member);
+    let take = source.len_take(stop, hi);
+    let len = source.take(stop).len_drop(at);
+    let end: (stop <= source.len()) = hi;
+    let size: (source.take(stop).drop(at).len() < Nat::pow(2, 64)) = omega;
+    match hole_spelling(source, ts, at, stop, scan, inside) {
+        Inl(bare) => trans(hole_read([], name, trivial, rewrite(bare, in := hit)), sym(bare)),
+        Inr(named) => {
+            let ⟨n, shape⟩ = named;
+            trans(hole_read(n.bytes(), name, rewrite(shape, in := size), rewrite(shape, in := hit)), sym(shape))
+        },
+    }
+}
+
+// The grammar guarantees that an identifier never selects either hole
+// result, and that a named hole has at least one byte after its '?'.
+fn name_head(xs: List<u8>) → Type {
+    ∃ b: u8, ∃ rest: List<u8>, xs = Cons(b, rest) ∧ b.as_u64().eq_bit(63) = False
+}
+
+theorem keep_head(xs: List<u8>, b: u8, h: name_head(xs)): name_head(xs ++ [b]) {
+    let ⟨first, rest, bytes, ok⟩ = h;
+    Exists(first, Exists(rest ++ [b], And(List::cong_append_l([b], bytes), ok)))
+}
+
+theorem NameSpelling::head({q: Bool}, self n: NameSpelling(q)): name_head(n.bytes()) {
+    match n {
+        Initial(b, ok) => {
+            let ne: (b.as_u64() ≠ 63) = λ eq => absurd(rewrite(eq, in := ok));
+            Exists(b, Exists([], And(refl, BitVec::eq_bit_of_ne(64, b.as_u64(), 63, ne))))
+        },
+        Extend(prev, b, _) => keep_head(prev.bytes(), b, prev.head()),
+        Joined(prev, _, l, r, b, _) => {
+            let left = keep_head(prev.bytes(), l.byte, prev.head());
+            let right = keep_head(prev.bytes() ++ [l.byte], r.byte, left);
+            keep_head((prev.bytes() ++ [l.byte]) ++ [r.byte], b, right)
+        },
+    }
+}
+
+theorem identifier_agrees(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(Token(KIND_IDENT, at, stop), ts)):
+    identifier_payload(source.take(stop).drop(at)) =
+        utf8::decode(source.take(stop).drop(at)).map(λ s => Payload::Name(s)) {
+    let ⟨n, shape⟩ = identifier_spelling(source, ts, at, stop, scan, member);
+    let ⟨b, rest, bytes, ok⟩ = n.head();
+    let span = Cons(b, rest);
+    let same: (lex_name(span) = if b.as_u64().eq_bit(63) {
+        if span.len_u64().eq_bit(1) { lex_name([63]) } else { lex_name([63, 0]) }
+    } else { lex_name([]) }) = refl;
+    rewrite shape, bytes;
+    cong_fn(λ name => name.start.eq_bit(0).then(utf8::decode(span).map(λ s => Payload::Name(s))), rewrite(ok, in := same))
+}
+
+theorem named_hole_agrees(n: NameSpelling(False), fits: Cons(63u8, n.bytes()).len() < Nat::pow(2, 64)):
+    hole_payload(Cons(63, n.bytes())) = utf8::decode(n.bytes()).map(λ s => Payload::Hole(Some(s))) {
+    let ⟨b, rest, bytes, _⟩ = n.head();
+    rewrite bytes;
+    named_hole(b, rest, rewrite(bytes, in := fits))
+}

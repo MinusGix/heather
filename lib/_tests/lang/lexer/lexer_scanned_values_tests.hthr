@@ -19,6 +19,9 @@ import lexer_scanned_radix;
 import lexer_number;
 import lexer_payload;
 import lexer_numeral_composition;
+import lexer_numeral_agreement;
+import lexer_name_inversion;
+import lexer_name_composition;
 
 theorem scanned_width():
     ∃ n: IntegerSpelling, utf8::encode("0u8") = n.bytes() ∧ n.radix() = 10 {
@@ -54,3 +57,71 @@ theorem exponent_too_large():
 
 theorem before_decimal_exponent(): span_radix(utf8::encode("0E-5")) = 10 { refl }
 theorem before_decimal_dot(): span_radix(utf8::encode("0.5")) = 10 { refl }
+
+// A full limb and one more bit. The suffix is outside the digit fold.
+theorem scanned_limb_carry():
+    ∃ n: IntegerSpelling, utf8::encode("0x1_00000000u64") = n.bytes() ∧
+        n.value() = Some(NumberLiteral::Suffixed(4294967296, "u64")) {
+    let src = utf8::encode("0x1_00000000u64");
+    let ts: List<Token> = [Token(KIND_NUM, 0, 15), Token(KIND_EOF, 15, 15)];
+    let ⟨n, shape, result⟩ = scanned_integer_agrees(src, ts, 0, 15, trivial, refl, Inl(refl));
+    Exists(n, And(shape, sym(result)))
+}
+
+theorem scanned_negative_scale():
+    ∃ n: ScaledSpelling, utf8::encode("0xA.b_cP-1_0") = n.bytes() ∧
+        n.exact_value() = Some(NumberLiteral::Scaled(2748, -OfNat(18), True)) {
+    let src = utf8::encode("x 0xA.b_cP-1_0");
+    let ts: List<Token> = [Token(KIND_IDENT, 0, 1), Token(KIND_SCALED, 2, 14), Token(KIND_EOF, 14, 14)];
+    let ⟨n, shape, result⟩ = scanned_scaled_exact(src, ts, 2, 14, trivial, refl, Inr(Inl(refl)));
+    Exists(n, And(shape, sym(result)))
+}
+
+theorem scanned_overflow():
+    ∃ n: ScaledSpelling, utf8::encode("0e-2147483648") = n.bytes() ∧ n.value() = None {
+    let src = utf8::encode("0e-2147483648");
+    let ts: List<Token> = [Token(KIND_SCALED, 0, 13), Token(KIND_EOF, 13, 13)];
+    let ⟨n, shape, result⟩ = scanned_scaled_agrees(src, ts, 0, 13, trivial, refl, Inl(refl));
+    Exists(n, And(shape, sym(result)))
+}
+
+theorem joined_and_holes():
+    lex_values(utf8::encode("a::b ?x ?")) =
+        Some([Pair(Token(KIND_IDENT, 0, 4), Payload::Name("a::b")),
+            Pair(Token(KIND_HOLE, 5, 7), Payload::Hole(Some("x"))),
+            Pair(Token(KIND_HOLE, 8, 9), Payload::Hole(None)),
+            Pair(Token(KIND_EOF, 9, 9), Payload::Fixed)]) { refl }
+
+theorem tentative_join():
+    ∃ n: NameSpelling(True), utf8::encode("a") = n.bytes() {
+    let src = utf8::encode("a::2");
+    let ts: List<Token> = [Token(KIND_IDENT, 0, 1), Token(KIND_COLON_COLON, 1, 3), Token(KIND_NUM, 3, 4), Token(KIND_EOF, 4, 4)];
+    identifier_spelling(src, ts, 0, 1, refl, Inl(refl))
+}
+
+theorem read_named_hole(): hole_bytes(Some("x")) = utf8::encode("?x") {
+    let ys: List<Pair<Token, Payload>> = [Pair(Token(KIND_IDENT, 0, 4), Payload::Name("a::b")),
+        Pair(Token(KIND_HOLE, 5, 7), Payload::Hole(Some("x"))),
+        Pair(Token(KIND_HOLE, 8, 9), Payload::Hole(None)), Pair(Token(KIND_EOF, 9, 9), Payload::Fixed)];
+    lex_hole_bytes(utf8::encode("a::b ?x ?"), ys, 5, 7, Some("x"), trivial, joined_and_holes(), Inr(Inl(refl)))
+}
+
+// Joins extend a qualified identifier but stop immediately after a hole.
+theorem hole_before_join(): lex_values(utf8::encode("?a::b")) =
+    Some([Pair(Token(KIND_HOLE, 0, 2), Payload::Hole(Some("a"))),
+        Pair(Token(KIND_COLON_COLON, 2, 4), Payload::Fixed),
+        Pair(Token(KIND_IDENT, 4, 5), Payload::Name("b")),
+        Pair(Token(KIND_EOF, 5, 5), Payload::Fixed)]) { refl }
+
+theorem mixed_numbers():
+    (∃ n: IntegerSpelling, utf8::encode("0b11u8") = n.bytes() ∧ n.value() = Some(NumberLiteral::Suffixed(3, "u8"))) ∧
+    (∃ n: ScaledSpelling, utf8::encode("0.0_5e-2") = n.bytes() ∧ n.exact_value() = Some(NumberLiteral::Scaled(5, -OfNat(4), False))) {
+    let src = utf8::encode("0b11u8 0.0_5e-2");
+    let i = NumberLiteral::Suffixed(3, "u8");
+    let s = NumberLiteral::Scaled(5, -OfNat(4), False);
+    let ys: List<Pair<Token, Payload>> = [Pair(Token(KIND_NUM, 0, 6), Payload::Number(i)),
+        Pair(Token(KIND_SCALED, 7, 15), Payload::Number(s)), Pair(Token(KIND_EOF, 15, 15), Payload::Fixed)];
+    let read: (lex_values(src) = Some(ys)) = refl;
+    And(lex_integer_agrees(src, ys, 0, 6, i, trivial, read, Inl(refl)),
+        lex_scaled_exact(src, ys, 7, 15, s, trivial, read, Inr(Inl(refl))))
+}

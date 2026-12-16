@@ -31,6 +31,7 @@ linked!("snapshot_order.s");
 linked!("lex_escape_step.s");
 linked!("lex_numeral.s");
 linked!("lex_slot.s");
+linked!("lex_name.s");
 linked!("eytzinger_lower_bound.s");
 linked!("eytzinger_has.s");
 linked!("sparse_has.s");
@@ -143,6 +144,17 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn lex_slot(text: *const u8, text_len: u64) -> lex_slot_answer;
+    }
+    /// `lex_name`'s two answer words, in RAX and RDX as System V returns a
+    /// structure of two words.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct lex_name_answer {
+        pub first: u64,
+        pub second: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn lex_name(text: *const u8, text_len: u64) -> lex_name_answer;
     }
     unsafe extern "sysv64" {
         pub unsafe fn eytzinger_lower_bound(a: *const u64, a_len: u64, x: u64) -> u64;
@@ -615,6 +627,30 @@ pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     let answer = unsafe { raw::lex_slot(text.as_ptr(), text.len() as u64) };
+    // A narrow answer comes back zero above its width: the cast
+    // keeps every bit.
+    (answer.first as u64, answer.second as u64)
+}
+
+/// `owned fn lex_name` of `lib/lang/lexer/lexer_name.hthr`. STACK: 0 bytes.
+pub fn lex_name(text: &[u8]) -> (u64, u64) {
+    // SAFETY (`_sysv_entry` covers the public adapter and `_end_to_end`
+    // covers the program it calls):
+    // - the declaration passes these words in System V order. The checked
+    //   adapter prepares the private entry and preserves the caller's
+    //   callee-saved registers.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `text`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::lex_name(text.as_ptr(), text.len() as u64) };
     // A narrow answer comes back zero above its width: the cast
     // keeps every bit.
     (answer.first as u64, answer.second as u64)

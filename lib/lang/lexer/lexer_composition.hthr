@@ -12,6 +12,10 @@ import utf8;
 import lexer_scan;
 import lexer_tokens;
 import lexer_slot;
+import lexer_name;
+import list_words;
+import bitvec_omega;
+import omega;
 import lexer_slot_values;
 import lexer_literal;
 import lexer_number;
@@ -65,10 +69,24 @@ theorem lex_name_bytes(source: List<u8>, ys: List<Pair<Token, Payload>>, start, 
     member: Mem(Pair(Token(KIND_IDENT, start, stop), Payload::Name(name)), ys)):
     utf8::encode(name) = source.take(stop).drop(start) {
     let span = source.take(stop).drop(start);
-    let hit: (utf8::decode(span).map(λ s => Payload::Name(s)) = Some(Payload::Name(name))) =
+    let hit: (identifier_payload(span) = Some(Payload::Name(name))) =
         lex_values_iff(source, ys).mp(read).right(Token(KIND_IDENT, start, stop), Payload::Name(name), member);
-    invert hit as s, decoded;
+    invert hit as _, s, decoded;
     utf8::encode_decode(span, name, decoded)
+}
+
+theorem bare_hole(): hole_payload([63]) = Some(Payload::Hole(None)) { refl }
+
+theorem named_hole(b: u8, tail: List<u8>, fits: Cons(63u8, Cons(b, tail)).len() < Nat::pow(2, 64)):
+    hole_payload(Cons(63, Cons(b, tail))) = utf8::decode(Cons(b, tail)).map(λ s => Payload::Hole(Some(s))) {
+    let span = Cons(63u8, Cons(b, tail));
+    let len = span.len_u64_toNat(fits);
+    let size: (span.len() = tail.len() + 2) = refl;
+    let many = BitVec::eq_bit_of_ne(64, span.len_u64(), 1, bv_omega);
+    let step: (lex_name(span) = if span.len_u64().eq_bit(1) { lex_name([63]) } else { lex_name([63, b]) }) = refl;
+    cong_fn(λ name =>
+        name.start.eq_bit(1).then(if name.anonymous.eq_bit(1) { Some(Payload::Hole(None)) }
+            else { utf8::decode(span.drop(name.start.toNat())).map(λ s => Payload::Hole(Some(s))) }), rewrite(many, in := step))
 }
 
 // Even when scanning succeeds, overflow anywhere rules out a value

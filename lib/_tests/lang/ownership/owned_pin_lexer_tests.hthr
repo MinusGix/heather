@@ -1,5 +1,6 @@
 import lexer_escape;
 import lexer_slot;
+import lexer_name;
 import list;
 import nat;
 import bitvec;
@@ -48,3 +49,23 @@ theorem accepted_surrogate(): lex_escape_step::pin_result(lex_escape_step_PinInp
 
 // First integer beyond u64::MAX. Report the exclusive end of its final digit.
 theorem too_big(): lex_slot::pin_result(lex_slot_PinInput([194, 183, 226, 130, 129, 226, 130, 136, 226, 130, 132, 226, 130, 132, 226, 130, 134, 226, 130, 135, 226, 130, 132, 226, 130, 132, 226, 130, 128, 226, 130, 135, 226, 130, 131, 226, 130, 135, 226, 130, 128, 226, 130, 137, 226, 130, 133, 226, 130, 133, 226, 130, 129, 226, 130, 134, 226, 130, 129, 226, 130, 134], trivial)) = [slot_pin_wd(1844674407370955161), slot_pin_wd(62)] { refl }
+
+theorem name_exact(text: List<u8>, fits: text.len() < Nat::pow(2, 64)):
+    PinClient(lex_name::schema, owned::program_fns([lex_name::ir]),
+        lex_name::pin_args, lex_name::pin_result, lex_name_PinInput(text, fits),
+        [Dyn(SNamed(0), text)],
+        { let r = lex_name(text); [as_word(lex_name::schema, r.start), as_word(lex_name::schema, r.anonymous)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, trivial⟩⟩,
+        lex_name::pin(lex_name_PinInput(text, fits)))
+}
+
+theorem bare_name(): lex_name::pin_result(lex_name_PinInput([63], trivial)) =
+    [as_word(lex_name::schema, 1), as_word(lex_name::schema, 1)] { refl }
+theorem goal_name(): lex_name::pin_result(lex_name_PinInput([63, 120], trivial)) =
+    [as_word(lex_name::schema, 1), as_word(lex_name::schema, 0)] { refl }
+theorem qualified_name(): lex_name::pin_result(lex_name_PinInput([97, 58, 58, 98], trivial)) =
+    [as_word(lex_name::schema, 0), as_word(lex_name::schema, 0)] { refl }
+
+// expect-error: the kernel rejected `swapped_name` (NotConvertible)
+theorem swapped_name(): lex_name::pin_result(lex_name_PinInput([63, 120], trivial)) =
+    [as_word(lex_name::schema, 0), as_word(lex_name::schema, 1)] { refl }

@@ -1,0 +1,70 @@
+// A scanned identifier includes all its :: joins. A hole loses its
+// question mark and has no name if that was the entire token.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import shape;
+import body;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_model;
+import owned_pin_xor;
+import placement_seam;
+
+owned fn lex_name(text: List<u8>) → (start: u64, anonymous: u64) {
+    if text.nth(0).unwrap_or(0).as_u64() == 63 {
+        if text.len_u64() == 1 { (1, 1) } else { (1, 0) }
+    } else { (0, 0) }
+}
+
+theorem lex_name_pres_total():
+    SpecTotal(spec_tys(lex_name::schema), spec_strs(lex_name::schema), owned::program_fns([lex_name::ir]), spec_dflt(lex_name::schema))
+{
+    let fs = owned::program_fns([lex_name::ir]);
+    auto_spec_total(lex_name::schema, fs, auto_infer_ranks(fs), refl, refl, refl)
+}
+
+// Connect the guarded load and both result words in the reflected
+// program to the source function on the same borrowed byte span.
+record lex_name_PinInput { text: List<u8>, fits: text.len() < Nat::pow(2, 64) }
+def lex_name::PinInput: Type = lex_name_PinInput;
+fn lex_name::pin_args(a: lex_name::PinInput) → PinData(lex_name::schema) { [Dyn(SNamed(0), a.text)] }
+fn lex_name::pin_result(a: lex_name::PinInput) → PinData(lex_name::schema) {
+    let r = lex_name(a.text);
+    [as_word(lex_name::schema, r.start), as_word(lex_name::schema, r.anonymous)]
+}
+
+fn name_words(q, single: Bool) → PinData(lex_name::schema) {
+    let w = as_word(lex_name::schema);
+    convoy(q, convoy(single, [w(1), w(1)], [w(1), w(0)]), [w(0), w(0)])
+}
+
+theorem lex_name::pin(a: lex_name::PinInput):
+    leaf_world(lex_name::schema, owned::program_fns([lex_name::ir]), 0, lex_name::pin_args(a)) = lex_name::pin_result(a) {
+    let xs = a.text;
+    let first = xs.nth(0).unwrap_or(0);
+    let single = xs.len_u64().eq_bit(1);
+    let read = total_denotes(lex_name::schema, owned::program_fns([lex_name::ir]), lex_name_pres_total(), 0,
+        lex_name::pin_args(a), ⟨refl, ⟨a.fits, trivial⟩⟩);
+    let load = guarded_bits_eq(8, xs, 0, 0, a.fits);
+    let widen: u8 → u64 = λ b => BitVec::ofNat(b.toNat());
+    let byte = trans(cong_fn(widen, load), sym(BitVec::resize_eq_ofNat_toNat(8, 64, first)));
+    let ir = cong_fn(λ b => name_words(b.eq_bit(63), single), byte);
+    let src: (name_words(first.as_u64().eq_bit(63), single) = lex_name::pin_result(a)) = {
+        let r = if first.as_u64().eq_bit(63) { if single { lex_name([63]) } else { lex_name([63, 0]) } } else { lex_name([]) };
+        let w = as_word(lex_name::schema);
+        let pair: (name_words(first.as_u64().eq_bit(63), single) = [w(r.start), w(r.anonymous)]) =
+            match first.as_u64().eq_bit(63) { False => refl, True => match single { True => refl, False => refl } };
+        pair
+    };
+    trans(read, trans(ir, src))
+}
