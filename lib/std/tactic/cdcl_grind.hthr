@@ -1,0 +1,215 @@
+// Constructive CDCL client for Grind's binary application fragment.
+// Every occurrence gets a separate atom. A positive input disjunction
+// becomes one clause. Each goal alternative is denied by its own unit.
+// The refutation supplies Horn lemmas (theory DAGs). Replay eliminates
+// only actual Or hypotheses and never assumes decidable equality.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import tactic;
+import reflect_kit;
+import hgrind_core;
+import forest_cc;
+import cc_dag;
+import dag_grind;
+import cc_clause;
+import cc_sat;
+
+inductive CGTree {
+    CGLeaf(id: Nat),
+    CGFork(node: Nat, left: CGTree, right: CGTree),
+}
+
+record CGRead { tree: CGTree, atoms: List<HGEq> }
+
+fn cg_read(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph, node, first: Nat) → Option<CGRead> {
+    match fuel {
+        Zero => None,
+        Succ(k) => match two_args(s.args_of(node)) {
+            None => None,
+            Some(Pair(a, b)) => match s.head_of(node) {
+                SEq => Some(CGRead(CGLeaf(first), [HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Blank)])),
+                _ => if s.head_of(node).is(r.lg.or_ty) {
+                    match cg_read(k, r, s, g, a, first) {
+                        None => None,
+                        Some(l) => match cg_read(k, r, s, g, b, first + l.atoms.len()) {
+                            None => None,
+                            Some(t) => Some(CGRead(CGFork(node, l.tree, t.tree), l.atoms ++ t.atoms)),
+                        },
+                    }
+                } else { None },
+            },
+        },
+    }
+}
+
+record CGCase { tree: CGTree, proof: Expr }
+record CGInput { atoms: List<HGEq>, clauses: List<List<Nat>>, splits: List<CGCase> }
+
+fn cg_inputs(ls: List<SnapLocal>, r: HGRefs, s: SnapInfo, g: CCGraph, q: CGInput) → CGInput {
+    match ls {
+        Nil => q,
+        Cons(l, rest) => {
+            let first = q.atoms.len();
+            let read = if s.head_of(l.ty).is(r.lg.or_ty) {
+                cg_read(s.nodes.len(), r, s, g, l.ty, first)
+            } else { None };
+            let next: CGInput = match read {
+                None => q,
+                Some(c) => {
+                    let clause = List::count_from(first, c.atoms.len()).map(λ i => i + i);
+                    CGInput(q.atoms ++ c.atoms, Cons(clause, q.clauses), Cons(CGCase(c.tree, Local(l.local.ref)), q.splits))
+                },
+            };
+            cg_inputs(rest, r, s, g, next)
+        },
+    }
+}
+
+fn cg_known(eqs: List<HGEq>, i: Nat) → Bool {
+    match eqs.nth(i) {
+        None => False,
+        Some(e) => match e.proof { Blank => False, _ => True },
+    }
+}
+
+fn cg_set(eqs: List<HGEq>, i: Nat, pf: Expr) → List<HGEq> {
+    match eqs {
+        Nil => [],
+        Cons(h, rest) => match i {
+            Zero => Cons(h with { proof = pf }, rest),
+            Succ(j) => Cons(h, cg_set(rest, j, pf)),
+        },
+    }
+}
+
+// A lemma may derive a currently unselected alternative of another
+// input clause. Forward-chain these heads as well as direct goal heads.
+fn cg_ready(log: List<CCLearned>, eqs: List<HGEq>) → Option<Pair<Nat, CCDag>> {
+    match log {
+        Nil => None,
+        Cons(e, rest) => match e {
+            CCTheory(i, d) => if !cg_known(eqs, i) && d.support().all_bit(λ j => cg_known(eqs, j)) {
+                Some(Pair(i, d))
+            } else { cg_ready(rest, eqs) },
+            CCRup(_, _) => cg_ready(rest, eqs),
+        },
+    }
+}
+
+fn CGTree::contains(self t: CGTree, i: Nat) → Bool {
+    match t {
+        CGLeaf(j) => i.same(j),
+        CGFork(_, l, r) => l.contains(i) || r.contains(i),
+    }
+}
+
+fn cg_inject(t: CGTree, s: SnapInfo, i: Nat, pf: Expr) → Tac<Expr> {
+    match t {
+        CGLeaf(j) => if i.same(j) { pure(pf) } else { fail("cdcl_cc: invalid conclusion", []) },
+        CGFork(n, l, r) => ctors(s.handle_of(n)).or_fail("cdcl_cc: ").bind(λ cs => match cs {
+            Cons(a, Cons(b, Nil)) => {
+                let left = l.contains(i);
+                match (if left { a } else { b }).ctor {
+                    None => fail("cdcl_cc: missing disjunction constructor", []),
+                    Some(f) => {
+                        let sub = if left { cg_inject(l, s, i, pf) } else { cg_inject(r, s, i, pf) };
+                        sub.bind(λ e => pure(App(Hd(f), e)))
+                    },
+                }
+            },
+            _ => fail("cdcl_cc: malformed disjunction", []),
+        }),
+    }
+}
+
+record CGReplay {
+    snap: SnapInfo,
+    goal: Handle,
+    target: Option<CGRead>,
+    log: List<CCLearned>,
+    elim: Handle,
+}
+
+fn cg_replay(fuel: Nat, ctx: CGReplay, r: HGRefs, g: CCGraph, todo: List<CGCase>) → Tac<Expr> {
+    match fuel {
+        Zero => fail("cdcl_cc: replay bound exhausted", []),
+        Succ(k) => match cg_ready(ctx.log, g.eqs) {
+            Some(Pair(i, d)) => match g.eqs.nth(i) {
+                None => fail("cdcl_cc: invalid theory head", []),
+                Some(h) => dag_replay(d.lines, r, ctx.snap, g, d.uses(g), DagTable::empty(), h.lhs, h.rhs).bind(λ pf =>
+                    match g.neqs.nth(i) {
+                        Some(ne) => pure(mk_hg_false_elim(r, Hd(ctx.goal), App(ne.proof, pf))),
+                        None => {
+                            let resume = λ (_: True) => cg_replay(k, ctx, r, g with { eqs = cg_set(g.eqs, i, pf) }, todo);
+                            match ctx.target {
+                                Some(c) => if c.tree.contains(i) { cg_inject(c.tree, ctx.snap, i, pf) } else { resume(trivial) },
+                                None => resume(trivial),
+                            }
+                        },
+                    }),
+            },
+            None => match todo {
+                Nil => fail("cdcl_cc: no applicable theory lemma", []),
+                Cons(c, rest) => match c.tree {
+                    CGLeaf(i) => cg_replay(k, ctx, r, g with { eqs = cg_set(g.eqs, i, c.proof) }, rest),
+                    CGFork(n, l, t) => match two_args(ctx.snap.args_of(n)) {
+                        None => fail("cdcl_cc: invalid hypothesis", []),
+                        Some(Pair(a, b)) => {
+                            let branch = λ (node: Nat) (tree: CGTree) =>
+                                hg_assume(r, Hd(ctx.snap.handle_of(node)), "_cc").or_fail("cdcl_cc: ").bind(λ x =>
+                                    cg_replay(k, ctx, r.with_under(Some(x.ref)), g, Cons(CGCase(tree, Local(x.ref)), rest))
+                                        .bind(λ body => pure(Lam(x.ref, body))));
+                            let left <- branch(a, l);
+                            let right <- branch(b, t);
+                            let elim = App(App(App(Hd(ctx.elim), Hd(ctx.snap.handle_of(a))), Hd(ctx.snap.handle_of(b))), Hd(ctx.goal));
+                            pure(App(App(App(elim, c.proof), left), right))
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn cg_run(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>) → Tac<Expr> {
+    let denied = g.neqs.map(λ h => HGEq(h.lhs, h.rhs, Blank)) ++
+        (match target { Some(c) => c.atoms, None => [] });
+    let negatives: List<List<Nat>> = List::count_from(0, denied.len()).map(λ i => [i + i + 1]);
+    let units: List<List<Nat>> = List::count_from(denied.len(), g.eqs.len()).map(λ i => [i + i]);
+    let input = cg_inputs(s.locals, r, s, g, CGInput(denied ++ g.eqs, negatives ++ units, []));
+    let p = CCProblem(g.nodes, input.atoms, input.clauses);
+    match p.solve(fuel) {
+        CCUnsat(log) => {
+            let elim <- resolve("logic::or_elim").or_fail("cdcl_cc: ");
+            let ctx = CGReplay(s, goal, target, log, elim);
+            let relevant = input.splits.filter(λ c => log.any_bit(λ entry => match entry {
+                CCTheory(_, d) => d.support().any_bit(λ i => c.tree.contains(i)),
+                _ => False,
+            }));
+            // Per path, at most one firing per atom and fewer than
+            // two tree visits per disjunct (forks plus leaves).
+            cg_replay(3 * input.atoms.len() + 1, ctx, r, g with { eqs = input.atoms }, relevant)
+        },
+        CCCandidate(_) => fail("cdcl_cc: equality clauses admit a model", []),
+        CCLimit(_) => fail("cdcl_cc: search fuel exhausted", []),
+        CCError => fail("cdcl_cc: invalid graph or certificate", []),
+    }
+}
+
+fn cg_goal(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<Expr> {
+    let goal = s.handle_of(s.target);
+    match match_neq_node(r, s, s.target) {
+        Some(Pair(a, b)) => open(goal, "_cc_eq").or_fail("cdcl_cc: ").bind(λ op => {
+            let h = HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Local(op.local.ref));
+            cg_run(fuel, r.with_under(Some(op.local.ref)), s, g with { eqs = Cons(h, g.eqs) }, op.body, None)
+                .bind(λ pf => pure(Lam(op.local.ref, pf)))
+        }),
+        None => cg_run(fuel, r, s, g, goal, cg_read(s.nodes.len(), r, s, g, s.target, g.neqs.len())),
+    }
+}
+
+fn cdcl_cc(fuel: Nat := 4096) → Tac<Expr> { forest_snapshot("cdcl_cc: ", cg_goal(fuel)) }

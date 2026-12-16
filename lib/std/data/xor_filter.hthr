@@ -44,6 +44,7 @@ import bitvec_omega;
 import world;
 import solver_laws;
 import tactics for tactics;
+import cdcl_grind for tactics;
 
 // ===========================================================================
 // 1. `u8` XOR algebra & cancellation laws
@@ -774,6 +775,15 @@ fn EntriesMatch(block_len, seed: u64, entries: List<XorEntry>) → Type {
         e.s2 = xor8_s2(block_len, seed, e.key)
 }
 
+// Translate the three possible peeled positions to slots of the key.
+theorem XorEntry::picked_slot(self e: XorEntry, block_len, seed, k: u64, s: Nat,
+    key: e.key = k, picked: s = e.s0 ∨ s = e.s1 ∨ s = e.s2,
+    h0: e.s0 = xor8_s0(block_len, seed, e.key), h1: e.s1 = xor8_s1(block_len, seed, e.key),
+    h2: e.s2 = xor8_s2(block_len, seed, e.key)):
+    s = xor8_s0(block_len, seed, k) ∨ s = xor8_s1(block_len, seed, k) ∨ s = xor8_s2(block_len, seed, k) {
+    by cdcl_cc()
+}
+
 theorem make_entries_match(block_len, seed: u64, keys: List<u64>):
     EntriesMatch(block_len, seed, make_entries(block_len, seed, keys))
 {
@@ -1078,11 +1088,7 @@ theorem peel_loop_sound(fuel: Nat, block_len, seed: u64):
                         let ih = peel_loop_sound(m, block_len, seed, rest, st, em_rest, hrec);
                         let ⟨ep, mep, hpk, hps⟩ = sp.picked;
                         let ⟨es0, es1, es2⟩ = em(ep, mep);
-                        let hslot: SlotOfKey(block_len, seed, k, s) = match hps {
-                            Inl(e_s0) => Inl({ rewrite sym(hpk); trans(e_s0, es0) }),
-                            Inr(Inl(e_s1)) => Inr(Inl({ rewrite sym(hpk); trans(e_s1, es1) })),
-                            Inr(Inr(e_s2)) => Inr(Inr({ rewrite sym(hpk); trans(e_s2, es2) })),
-                        };
+                        let hslot = ep.picked_slot(block_len, seed, k, s, hpk, hps, es0, es1, es2);
                         let hdisj: (y: u64) → (sy: Nat) → Mem(Pair(y, sy), st) → SlotDisjointFrom(block_len, seed, s, y) =
                             λ y sy msy => {
                                 let ⟨ey, mey, hey⟩ = ih.from_entries(y, sy, msy);

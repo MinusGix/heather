@@ -643,16 +643,47 @@ including two [SwissTable control-byte proofs](../../lib/std/data/swiss_swar.hth
 
 Search is fuel-bounded. The verdict checks remain independent of search.
 There is no global proof of watch completeness or nearest domination.
-The CC callback still scans active disequalities. The default Grind
-tactic and the host SAT backend of `bv_decide` are unchanged.
+The default Grind tactic and the host SAT backend of `bv_decide` are
+unchanged.
+
+## Milestone 12 · Indexed disequalities and constructive replay
+
+[`IncrementalCC`](../../lib/std/data/incremental_cc.hthr) now has an
+optional disequality index. `watch_pair(a, b, id)` stores the id at both
+current roots, once if they coincide, and queues an immediate check.
+A strict link moves the losing row to the winner and queues the moved ids.
+Application rounds drain their own queue independently. This matters when
+`a = b` first merges `f(a)` with `f(b)` and only the following round merges
+`g(f(a))` with `g(f(b))`. The queue is a list, so an id may appear more
+than once. Check `apart().pending` before calling `drain_pairs()`.
+
+[Coverage proofs](../../lib/std/data/incremental_cc_apart.hthr) reuse the
+parent-index theorem for the pair rows. Every registered endpoint stays
+indexed through unions and closure. A previously separated pair that
+becomes equal must be queued. Checkpoints retain both rows and work.
+The [SAT frame proofs](../../lib/std/tactic/cc_apart_sound.hthr) establish
+coverage at startup and after either sign of assignment from a quiet
+frame. `quiet_full` proves that a quiet indexed check implies a quiet
+scan of all active disequalities. Multiple simultaneous clashes can give
+different valid explanations. The reference solver still scans the full
+list. The [nested rollback tests](../../lib/_tests/std/data/incremental_cc_tests.hthr)
+and [SAT tests](../../lib/_tests/std/tactic/cc_sat_tests.hthr) inspect
+the work lists, compare a conflict DAG and check restoration.
+
+[`by cdcl_cc()`](../tactics/grind-design.md#18-disjunctions-of-equalities)
+uses this solver on Grind snapshots and replays the learned theory DAGs
+as constructive Heather proofs. The [XOR filter](../../lib/std/data/xor_filter.hthr)
+uses it to transport a three-way slot choice through the key equality
+during the proof of peeling correctness.
 
 ## Next milestones
 
-### 12 · Index disequality checks
+### 13 · Share case proofs during replay
 
-Index active disequalities by class, revisit pairs affected by each
-merge and compare the resulting conflict DAGs against the scan on
-nested rollbacks. Measure affected pairs, clause visits and replay cost.
+Measure solver steps, replay size and kernel time on families of nested
+disjunctions. Reuse proofs across branches with identical dependencies
+and compare against independent case expansion. Preserve constructive
+replay over types without decidable equality.
 
 ## Specialization and cost
 

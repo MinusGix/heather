@@ -1468,3 +1468,44 @@ the `RingEq` requests (refused and proved) cost less than a fifth of the
   carrier (`BitVec`, through `CommRingOfInt`); a pair there is looked at and
   not asked.
 
+
+## 18. Disjunctions of equalities
+
+Use [`cdcl_cc`](../../lib/std/tactic/cdcl_grind.hthr) for disjunctions
+of equations over uninterpreted functions. It works for abstract types
+without a decision procedure for equality.
+
+```
+import logic;
+import cdcl_grind for tactics;
+
+theorem image<A, B>(f: A → B, a, b, c: A, h: a = b ∨ a = c):
+    f(a) = f(c) ∨ f(a) = f(b) { by cdcl_cc() }
+```
+
+It reads Grind's term graph once. Each occurrence of an equality gets a
+separate SAT variable so that its eventual proof can refer to the correct
+branch binder. Equality and disequality hypotheses become units. Each
+nested disjunction of equalities gives one positive clause. Deny each
+goal alternative separately, or open a disequality goal as a temporary
+equality assumption. A contradiction among hypotheses closes any goal.
+
+[`CCProblem::solve`](../../lib/std/tactic/cc_sat.hthr) runs watched
+propagation, first-UIP learning and incremental congruence closure.
+The checked refutation yields Horn lemmas, each a proof of an equality
+from the positive premises named by a DAG. Replay splits only input
+disjunctions used by those premises, fires applicable lemmas and
+constructs the selected goal alternative or applies a disequality.
+An intermediate head may enable another lemma. The kernel checks
+ordinary disjunction elimination, constructor applications and equality
+proofs. No excluded middle or double-negation elimination is required.
+
+The tactic ignores unsupported hypotheses, including an entire
+disjunction if any leaf is outside this fragment. A model concerns only
+the encoded clauses. It need not falsify the original theorem. The
+default search budget is 4096 steps, adjustable with
+`by cdcl_cc(fuel := 8192)`. Proof reconstruction can still branch
+exponentially. The ordinary `grind` tactic keeps its existing behavior.
+
+See the [case tests](../../lib/_tests/std/tactic/cdcl_grind_tests.hthr)
+and [`XorEntry::picked_slot`](../../lib/std/data/xor_filter.hthr).
