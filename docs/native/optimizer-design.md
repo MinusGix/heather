@@ -24,8 +24,19 @@ is proved. All linked runtime programs use the shared backend. Only the
 is isolated for comparisons. The FunctionIR optimizer, word lowering and
 [span facts](../../lib/native/function_ir/function_ir_lower_reads.hthr)
 remain live. The [default evaluator](../../lib/native/bytes_level/bytes_level_resolve.hthr)
-now uses scalar locals, with separate slots for conflicting widths. The
+uses scalar locals, with separate slots for conflicting widths. The
 width-indexed specification remains useful in proofs.
+
+A working example of sharing an analysis is [`routine_views`](../../lib/native/bytes_level/bytes_level_demands.hthr).
+It works backwards from uses to the widths each local must supply.
+The [optimizer](../../lib/native/bytes_level/bytes_level_search.hthr) uses
+it to propose rewrites and the [scalar evaluator](../../lib/native/bytes_level/bytes_level_slots.hthr)
+uses it to choose slots for each local. Each consumer checks its own
+proposal. [`Program::specialized_same`](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+proves that specializing the slots preserves answers and peak call depths.
+A demand for eight bits says what a consumer reads. Eliminating the
+scanner's shifts requires a different fact about what the producer
+guarantees, namely that the upper bits already contain zeros.
 
 ### Choosing a pass interface
 
