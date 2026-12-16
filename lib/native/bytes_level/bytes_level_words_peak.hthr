@@ -1,0 +1,87 @@
+// Exact call depth from scalar execution. Only a call adds a frame.
+// Sequence and loop tails contribute a maximum when actually reached.
+import bytes_level;
+import bytes_level_words;
+import bytes_level_widths;
+import bytes_memory;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bitvec;
+import list;
+import logic;
+import nat;
+import option;
+
+fn depth_of<A>(input: Option<A>, next: A → Nat) → Nat {
+    match input { None => 0, Some(a) => next(a) }
+}
+
+fn word_after_peak(inner: Body, later: List<Value> → Heap → Io → Nat, c: WordConfig) → Nat {
+    depth_of(inner.turn(c.locals.views().words), λ t => depth_of(read_values(t.ids, c.locals.views()), λ more =>
+        match t.again { True => later(more, c.memory, c.io), False => 0 }))
+}
+
+fn word_later_peak(step: Nat → WordConfig → Ran<WordConfig>, peak: Nat → WordConfig → Nat, params: List<Typed>, inner: Body,
+    fuel: Nat) → List<Value> → Heap → Io → Nat {
+    match fuel {
+        Zero => λ _ _ _ => 0,
+        Succ(n) => λ state m io => depth_of(WordLocals::empty().bind_many(params, state), λ l => {
+            let c = WordConfig(l, m, io);
+            let later = word_later_peak(step, peak, params, inner, n);
+            peak(n, c).max(step(n, c).deeper(λ d => word_after_peak(inner, later, d)))
+        }),
+    }
+}
+
+fn Body::word_peak(self b: Body, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat, c: WordConfig) → Nat {
+    match b {
+        Seq(a, z) => a.word_peak(blocks, calls, peaks, fuel, c).max(a.word_run(blocks, calls, fuel, c).deeper(λ mid =>
+            z.word_peak(blocks, calls, peaks, fuel, mid))),
+        Branch(id, a, z) => match c.locals.views().words(1, id).head_bit() {
+            True => a.word_peak(blocks, calls, peaks, fuel, c),
+            False => z.word_peak(blocks, calls, peaks, fuel, c),
+        },
+        Call(f, args, _) => depth_of(read_values(args, c.locals.views()), λ xs => peaks(f, xs, c.memory, c.io) + 1),
+        Loop(inputs, params, inner, _) => depth_of(read_values(inputs, c.locals.views()), λ state =>
+            word_later_peak(λ n p => inner.word_run(blocks, calls, n, p), λ n p => inner.word_peak(blocks, calls, peaks, n, p),
+                params, inner, Succ(fuel), state, c.memory, c.io)),
+        _ => 0,
+    }
+}
+
+fn Routine::word_peak(self r: Routine, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat, args: List<Value>, heap: Heap, io: Io) → Nat {
+    depth_of(WordLocals::empty().bind_many(r.parameters, args), λ l => r.body.word_peak(blocks, calls, peaks, fuel, WordConfig(l, heap, io)))
+}
+
+fn word_peaks(rs: List<Routine>, blocks: Blocks, fuel: Nat) → Peaks() {
+    match fuel {
+        Zero => λ _ _ _ _ => 0,
+        Succ(n) => λ f args heap io => depth_of(rs.nth(f), λ r =>
+            r.word_peak(blocks, word_calls(rs, blocks, n), word_peaks(rs, blocks, n), n, args, heap, io)),
+    }
+}
+
+fn WordProgram::run_word_peak(self q: WordProgram, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io) → Nat {
+    word_peaks(q.program.routines, blocks, fuel, f, args, heap, io)
+}
+
+theorem depth_some<A>(o: Option<A>, a: A, e: o = Some(a), k: A → Nat, cap: Nat, h: depth_of(o, k) <= cap): k(a) <= cap {
+    j(e, λ v _ => depth_of(v, k) <= cap, h)
+}
+
+// Split the maximum without charging for an unreachable suffix.
+theorem depth_split<A>(first: Nat, ran: Ran<A>, tail: A → Nat, cap: Nat, h: first.max(ran.deeper(tail)) <= cap):
+    (first <= cap) ∧ ((a: A) → ran = Done(a) → tail(a) <= cap) {
+    let rest = ran.deeper(tail);
+    ⟨Nat::le_trans(first, first.max(rest), cap, first.le_max_l(rest), h),
+        λ a e => j(e, λ r _ => r.deeper(tail) <= cap, Nat::le_trans(rest, first.max(rest), cap, first.le_max_r(rest), h))⟩
+}
+
+theorem depth_turn(inner: Body, later: List<Value> → Heap → Io → Nat, c: WordConfig, t: Turn, more: List<Value>,
+    turned: inner.turn(c.locals.views().words) = Some(t), read: read_values(t.ids, c.locals.views()) = Some(more),
+    cap: Nat, h: word_after_peak(inner, later, c) <= cap): (match t.again { True => later(more, c.memory, c.io), False => 0 }) <= cap {
+    let one = depth_some(inner.turn(c.locals.views().words), t, turned,
+        λ t => depth_of(read_values(t.ids, c.locals.views()), λ xs => match t.again { True => later(xs, c.memory, c.io), False => 0 }), cap, h);
+    depth_some(read_values(t.ids, c.locals.views()), more, read, λ xs => match t.again { True => later(xs, c.memory, c.io), False => 0 }, cap, one)
+}

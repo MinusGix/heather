@@ -215,6 +215,13 @@ file:
 | `csimp theorem` | LHS function head | Untrusted evaluator (`crates/run`) only — never needed during elaboration |
 | `meta fn` / `tactic` | `(module, name)` and tactic `Slot` | Tactic / elaborator-slot invocation |
 
+For canonical parents, the child supplies the operation indices too.
+When assembling `Child<Nat>(f)` that extends `Base<Nat>(f)`, demand a
+later `Base<Nat>(f)` for inherited fields and agreement checks. Skip a
+direct `Base<Nat>(g)` whose operation head differs, since it may itself
+use the child. Generic binders and unknown heads still match. Subclass
+and scoped candidates retain their existing visibility and search rules.
+
 **Why this solves `Cmp<SInt(k + 1)>` cleanly:**
 1. Resolving `Cmp<SInt(8)>` queries the `(Cmp, SInt)` + `(Cmp, *)` buckets in
    the current visibility closure and demands `inst_head` for

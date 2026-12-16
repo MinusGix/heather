@@ -67,10 +67,9 @@ pub struct ModuleDelta {
     pub(crate) opened_dependencies: Vec<(usize, Rc<SealedProof>)>,
     pub(crate) scope: Scope,
     pub(crate) events: Vec<DeltaEvent>,
-    /// One slice per item of the source file, in order: the ranges of
-    /// `extension`, `events` and `warnings` that item contributed
-    /// (`docs/infrastructure/declaration-slice-replay-design.md` §3). Empty for a delta
-    /// decoded from an image until the persistent half of that design lands.
+    /// Slices partition `extension`, `events` and `warnings` in commit order.
+    /// Only a delta with `scope_at_entry` has source-indexed slices suitable
+    /// for replay after an edit.
     pub(crate) items: Vec<ItemSlice>,
     /// The warnings the module raised, in order, so a replayed slice can
     /// re-raise its own. Process-local for now (not encoded).
@@ -203,7 +202,7 @@ impl ModuleDelta {
         self.extension.len()
     }
 
-    /// The per-item slices, in source order.
+    /// The per-item slices, in commit order.
     pub fn items(&self) -> &[ItemSlice] {
         &self.items
     }
@@ -447,9 +446,6 @@ pub(crate) struct ModuleJournal {
     pub(crate) base_psi: usize,
     pub(crate) base_warnings: usize,
     pub(crate) items: Vec<ItemSlice>,
-    /// Forward demands change the commit order. Keep recording slices for
-    /// proof openings, but never publish that order as a source prefix.
-    pub(crate) reordered: bool,
     pub(crate) scope_at_entry: Option<Scope>,
     /// Sealed proofs opened by kernel checks that ran on the pool, keyed by
     /// the Ψ length each was queued at, charged to their items' slices when
@@ -466,7 +462,6 @@ impl ModuleJournal {
             base_psi,
             base_warnings,
             items: Vec::new(),
-            reordered: false,
             scope_at_entry: None,
             deferred_unseals: Vec::new(),
             deferred_glued: Vec::new(),
@@ -879,9 +874,6 @@ impl Deltas<'_> {
         }
         let opened: std::collections::BTreeSet<usize> =
             items.iter().flat_map(|slice| slice.unsealed.iter().copied()).filter(|i| *i < base).collect();
-        if journal.reordered {
-            items.clear();
-        }
         let opened_dependencies = opened
             .into_iter()
             .filter_map(|i| Some((i, Rc::clone(dependency_psi.sealed_kept(i)?))))
@@ -1081,6 +1073,18 @@ impl Deltas<'_> {
 }
 
 impl DeltasMut<'_> {
+    /// Once a forward demand changes commit order, the item index is no
+    /// longer a source index. Keep recording the partition and proof opens,
+    /// but disable positional replay for both this check and its next edit.
+    pub(crate) fn slices_out_of_order(&mut self) {
+        if let Some(journal) = self.pass.module_journal.borrow_mut().as_mut() {
+            journal.scope_at_entry = None;
+        }
+        if let Some(plan) = self.pass.slice_plan.as_mut() {
+            plan.exact = false;
+        }
+    }
+
     /// Close the slice an item opened with [`Deltas::slice_begin`], after
     /// everything the item contributes (its derived instances included) has
     /// landed, and keep the plan's `exact` flag honest: it means the prefix

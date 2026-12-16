@@ -22,6 +22,10 @@ import bytes_level::{run};
 import bytes_memory;
 import bytes_level_lower;
 import bytes_level_scope;
+import bytes_level_widths;
+import bytes_level_words_peak;
+import bytes_level_words_peak_sound;
+import bytes_level_words_lower;
 import bytes_level_routines;
 import bytes_level_routines_tests;
 import x86_64_memory_contract;
@@ -408,4 +412,38 @@ theorem acyclic_same(): same_lowering(lend_program(3), lend_places()) && (same_l
     (same_lowering(countdown_program(), countdown_places()) && (same_lowering(exits_nested(), nested_places()) &&
         same_lowering(echo_program(2), echo_places())))) = True {
     refl
+}
+
+// The direct guard contract for an arbitrary lowering of down. Its
+// only dynamic stack index is the scalar call depth.
+theorem scalar_down_tracks<M>(program: Prog, lowered: down_program().lower(down_places()) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, program, last, origin).TracksAt(stack, spans, top, blocks.Lent(spans), True, stop_rooms(down_program().routines),
+        λ n f args heap io => WordProgram(down_program(), refl).run_word_peak(blocks, n, f, args, heap, io), 1,
+        λ n f args heap io => WordProgram(down_program(), refl).run_words(blocks, n, f, args, heap, io)) {
+    WordProgram(down_program(), refl).lower_tracks_at<M>(down_places(), program, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+fn scalar_room(q: WordProgram, n, f, arg: Nat) → Nat {
+    stop_rooms(q.program.routines, f, q.run_word_peak(Blocks(λ _ => False), n, f, [Word(BitVec::ofNat(arg))], down_heap(), down_io()))
+}
+
+// Two sequential calls count once. The guard still needs 320 bytes
+// because the callee's entry allowance includes inc's frame.
+theorem scalar_downh_room(): scalar_room(WordProgram(downh_program(), refl), 5, 1, 1) = 320 { refl }
+
+theorem scalar_downh_returns(): halt_is(run_lowered(downh_program(), downh_places(5), 1, [1],
+    scalar_room(WordProgram(downh_program(), refl), 5, 1, 1)), [1, 0, 4264]) = True { refl }
+
+theorem scalar_pingpong_room(): scalar_room(WordProgram(pingpong_program(), refl), 50, 1, 3) = 680 { refl }
+
+theorem scalar_shout_room():
+    stop_rooms(shout_program().routines, 0, WordProgram(shout_program(), refl).run_word_peak(world_blocks(), 10, 0,
+        [Ref(Loc(1, 0)), Word(3)], world_heap(), piped())) = 544 { refl }
+
+theorem scalar_guard_room_same(n, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    stop_rooms(pingpong_program().routines, f, WordProgram(pingpong_program(), refl).run_word_peak(Blocks(λ _ => False), n, f, args, heap, io)) =
+        stop_rooms(pingpong_program().routines, f, run_peak(pingpong_program(), Blocks(λ _ => False), n, f, args, heap, io)) {
+    WordProgram(pingpong_program(), refl).room_same(stop_rooms(pingpong_program().routines), Blocks(λ _ => False), n, f, args, heap, io)
 }

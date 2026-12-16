@@ -166,6 +166,26 @@ theorem put_matches(live: Live, p: Port, checked: p.packable(live) = True, a: Lo
 
 fn canonical_config(c: Config) → Type { Canonical(c.locals) }
 
+// Only Compute can install a width-dependent result. For the other
+// instructions projection to a scalar file is lossless.
+theorem Instr::memory_keeps(self i: Instr, blocks: Blocks, c: Config, h: Canonical(c.locals)):
+    match i { Compute(_) => True, _ => Keeps(canonical_config, i.step(blocks, c)) } {
+    match i {
+        Compute(_) => trivial,
+        Load(bytes, _, out, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
+                keeps_then(canonical_config, c.memory.load(loc, bytes), λ x => canonical_put(c.locals, h, out, x))),
+        Store(bytes, v, place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
+                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(v, id)))), λ _ => h)),
+        LoadRef(_, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.memory.load_ref(loc), λ _ => h)),
+        StoreRef(place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.locals.refs(id), λ target =>
+                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::reference(target)), λ _ => h))),
+        Offset(_, place, _) => keeps_then(canonical_config, c.locals.refs(place), λ _ => h),
+        Copy(target, source, length) => keeps_then(canonical_config, c.locals.refs(target), λ to => keeps_then(canonical_config, c.locals.refs(source), λ from =>
+                keeps_then(canonical_config, c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()), λ _ => h))),
+        Alloc(_, _, _) => h,
+    }
+}
+
 theorem step_matches(i: Instr, live: Live, blocks: Blocks, a: Config, b: WordConfig, agree: ConfigAgree(live, a, b.views()),
     cl: i.closed(live) = True, checked: i.packable(live) = True):
     Both(matches_config(live), i.step(blocks, a), i.word_step(blocks, b)) {
@@ -200,23 +220,7 @@ theorem step_matches(i: Instr, live: Live, blocks: Blocks, a: Config, b: WordCon
                 });
             result
         },
-        Load(bytes, v, out, place) => memory(Load(bytes, v, out, place), cl,
-            keeps_then(canonical_config, c.locals.refs(place), λ loc =>
-                keeps_then(canonical_config, c.memory.load(loc, bytes), λ x => canonical_put(c.locals, h, out, x)))),
-        Store(bytes, v, place, id) => memory(Store(bytes, v, place, id), cl,
-            keeps_then(canonical_config, c.locals.refs(place), λ loc =>
-                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(v, id)))), λ _ => h))),
-        LoadRef(out, place) => memory(LoadRef(out, place), cl,
-            keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.memory.load_ref(loc), λ _ => h))),
-        StoreRef(place, id) => memory(StoreRef(place, id), cl,
-            keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.locals.refs(id), λ target =>
-                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::reference(target)), λ _ => h)))),
-        Offset(out, place, amount) => memory(Offset(out, place, amount), cl,
-            keeps_then(canonical_config, c.locals.refs(place), λ _ => h)),
-        Copy(target, source, length) => memory(Copy(target, source, length), cl,
-            keeps_then(canonical_config, c.locals.refs(target), λ to => keeps_then(canonical_config, c.locals.refs(source), λ from =>
-                keeps_then(canonical_config, c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()), λ _ => h)))),
-        Alloc(out, length, fill) => memory(Alloc(out, length, fill), cl, h),
+        _ => memory(i, cl, i.memory_keeps(blocks, c, h)),
     }
 }
 

@@ -104,8 +104,39 @@ claims about their source.
   producers. A successful check gives a reusable `WordProgram`.
   [Program::words_same](../../lib/native/bytes_level/bytes_level_words_sound.hthr)
   proves equal outcomes for every fuel, entry, argument list, heap and
-  world, including stuck and unfinished runs. The compiler proofs still
-  target the original `run`. No assembly changes.
+  world, including stuck and unfinished runs.
+  - [Runtime certificates](../../crates/cli/src/native/verified/shared.rs)
+    prove each translated routine's widths separately. `width_cons` joins
+    a checked head to the proof for its exact suffix. The kernel checks
+    the actual translation even when the compiler predicts success.
+    A conflicting width keeps the original evaluator. The separate
+    recursion-by-levels path also keeps its existing proof.
+  - [Scalar leaf lowering](../../lib/native/bytes_level/bytes_level_words_leaf.hthr)
+    derives the register assignment from the final scalar locals. Fresh
+    ids let it walk that assignment back through the leaf. An arithmetic
+    node needs its result equation only at its declared width. A reference
+    contributes its address. This supplies the existing x86 emitter with
+    its facts, including for fused operations.
+  - [Structured lowering](../../lib/native/bytes_level/bytes_level_words_body.hthr)
+    uses the same register assignment across a sequence and the selected
+    branch arm. Fresh ids keep the condition's low bit stable. Every loop
+    pass gets a fresh assignment. Only the words selected by `Again` or
+    `Leave` cross its boundary. Calls bind returned words and references
+    in the caller's scalar locals.
+  - [Stops](../../lib/native/bytes_level/bytes_level_words_stop.hthr)
+    cover exits and fuel exhaustion, including a completed prefix followed
+    by a stopped call or pass. [Routine proofs](../../lib/native/bytes_level/bytes_level_words_return.hthr)
+    use these facts and the completed runs directly for fixed placements
+    and guarded calls.
+  - [Scalar call depth](../../lib/native/bytes_level/bytes_level_words_peak.hthr)
+    counts the return address on entry to a call. Sequences and loop passes
+    take the maximum along the executed path. [Guarded lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
+    uses `stop_rooms(f, peak)` to cover both frame use and the callee's
+    entry check. `lower_tracks` allows a guard stop with an I/O prefix
+    when room is short. `lower_tracks_at` rules it out at the full bound.
+    Fixed placements use a constant room table. A separate
+    [compatibility proof](../../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+    proves equal peaks and equal room requirements for every checked run.
   - For a word arriving from a call or loop, `cast_from_word` splits a
     narrow read into an explicit `Resize` to a fresh id followed by the
     original zero or sign extension. Its proof requires the old narrow

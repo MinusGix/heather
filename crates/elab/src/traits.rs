@@ -4384,14 +4384,16 @@ impl ClassesMut<'_> {
             let Some(ainfo) = self.traits.class(&akey).cloned() else {
                 continue;
             };
-            let aindex = Classes(self).index_spelling(&anc_ref(a), &ainfo, d)?;
+            let parent = anc_ref(a);
+            let aindex = Classes(self).index_spelling(&parent, &ainfo, d)?;
             let aleaf = akey.rsplit("::").next().unwrap_or(&akey);
             let carrier_leaf = head_key.rsplit("::").next().unwrap_or(head_key);
             if self
                 .visible_instance(&instance_key(&akey, head_key, &aindex))
                 .is_none()
-                && self.demand_with(|d, active, tac| {
-                    d.check_instances(active, aleaf, Some(carrier_leaf), tac)
+                && self.demand_with(|ctx, active, tac| {
+                    let indices = crate::demand_index::instance_index_heads(d, &parent.index);
+                    ctx.check_instances_at(active, aleaf, Some(carrier_leaf), &indices, tac)
                 })
             {
                 return err("deferred for ancestor instance", span);

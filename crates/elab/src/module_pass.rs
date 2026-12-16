@@ -862,9 +862,7 @@ impl ModulePassMut<'_> {
                     DemandNeed::Items(targets) => {
                         if !*out_of_order {
                             *out_of_order = true;
-                            if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
-                                j.reordered = true;
-                            }
+                            DeltasMut(self).slices_out_of_order();
                         }
                         for target in targets {
                             if let Err(e) = self.elab_item_demand(
@@ -3450,9 +3448,7 @@ impl ModulePassMut<'_> {
                     DemandNeed::Items(targets) => {
                         if !*out_of_order {
                             *out_of_order = true;
-                            if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
-                                j.reordered = true;
-                            }
+                            DeltasMut(self).slices_out_of_order();
                         }
                         for target in targets {
                             self.check_item_demand(

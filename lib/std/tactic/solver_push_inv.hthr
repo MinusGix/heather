@@ -35,23 +35,24 @@ import solver_mem;
 import hgrind_core;
 import hgrind_split;
 
-// Internal type aliases used ONLY for `as_type` + `whnf_or` or `defeq_clean`
+// The driver looks these aliases up by qualified name in the caller’s scope.
+// They are used only for `as_type` + `whnf_or` or `defeq_clean`
 // probes — never emitted into returned proof terms (safe under `for tactics`).
 fn SpiImp(A, B: Type) → Type { A → B }
 def SpiEmpty: Type = False;
 
 // ---------------------------------------------------------------------------
-// Shared tactic utilities (also used by `solver_induct`)
+// Shared tactic utilities for `solver_induct` and `solver_elementary`.
 
 fn str_same(a, b: String) → Bool {
     match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False }
 }
 
-fn str_in(xs: List<String>, x: String) → Bool {
+priv fn str_in(xs: List<String>, x: String) → Bool {
     match xs { Nil => False, Cons(h, rest) => str_same(h, x) || str_in(rest, x) }
 }
 
-fn str_dedup_go(xs, acc: List<String>) → List<String> {
+priv fn str_dedup_go(xs, acc: List<String>) → List<String> {
     match xs {
         Nil => acc.rev(),
         Cons(x, rest) => match str_in(acc, x) {
@@ -61,7 +62,7 @@ fn str_dedup_go(xs, acc: List<String>) → List<String> {
     }
 }
 
-fn str_dedup(xs: List<String>) → List<String> { str_dedup_go(xs, []) }
+priv fn str_dedup(xs: List<String>) → List<String> { str_dedup_go(xs, []) }
 
 fn bb_nat_in(xs: List<Nat>, x: Nat) → Bool {
     match xs { Nil => False, Cons(h, rest) => h.same(x) || bb_nat_in(rest, x) }
@@ -76,7 +77,7 @@ fn defeq_clean(a, b: Expr) → Tac<Bool> {
     mark().bind(λ m => defeq(a, b).bind(λ same => restore(m).bind(λ _ => pure(same))))
 }
 
-fn expr_in(xs: List<Expr>, e: Expr) → Tac<Bool> {
+priv fn expr_in(xs: List<Expr>, e: Expr) → Tac<Bool> {
     match xs {
         Nil => pure(False),
         Cons(h, rest) => defeq_clean(h, e).bind(λ same => match same {
@@ -114,21 +115,21 @@ fn arith_with(facts: List<Expr>) → Tac<Expr> {
     }))
 }
 
-fn ring_with(facts: List<Expr>) → Tac<Expr> {
+priv fn ring_with(facts: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => ring_at(g.target, facts).bind(λ c => match c {
         Refused(why) => fail("ring: " ++ why, []),
         Accepted(h) => pure(Hd(h)),
     }))
 }
 
-fn bv_arith_with(facts: List<Expr>) → Tac<Expr> {
+priv fn bv_arith_with(facts: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => bv_arith_at(g.target, facts).bind(λ c => match c {
         Refused(why) => fail("bv_omega: " ++ why, []),
         Accepted(h) => pure(Hd(h)),
     }))
 }
 
-fn is_bv_bound_hint(e: Expr) → Tac<Bool> {
+priv fn is_bv_bound_hint(e: Expr) → Tac<Bool> {
     match e {
         App(App(Global(r), _), _) => is_global(r, "BitVec::toNat_lt_pow"),
         _ => pure(False),
@@ -154,7 +155,7 @@ fn whnf_or_non_order(h: Handle) → Tac<Handle> {
     })
 }
 
-fn try_hints_among(target: Handle, target_ord: Bool, hs: List<Expr>) → Tac<Expr> {
+priv fn try_hints_among(target: Handle, target_ord: Bool, hs: List<Expr>) → Tac<Expr> {
     match hs {
         Nil => fail("hints: no hint matches the goal", []),
         Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
@@ -199,7 +200,7 @@ fn try_reflexivity_safe() → Tac<Expr> {
     }))
 }
 
-fn is_false_goal(t: Handle) → Tac<Bool> {
+priv fn is_false_goal(t: Handle) → Tac<Bool> {
     view(t).bind(λ v => match v {
         HGlobal(_, name, Nil) => pure(str_same(name, "False")),
         HOther => lookup_opt("solver_push_inv::SpiEmpty").bind(λ eo => match eo {
@@ -226,7 +227,7 @@ fn try_false_hint(target: Handle, hs: List<Expr>) → Tac<Expr> {
     }
 }
 
-fn try_apply_local_go(ls: List<LocalInfo>, premise: Tac<Expr>) → Tac<Expr> {
+priv fn try_apply_local_go(ls: List<LocalInfo>, premise: Tac<Expr>) → Tac<Expr> {
     match ls {
         Nil => fail("apply_local: no local implication matched the goal", []),
         Cons(l, rest) => whnf_or_non_order(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -263,7 +264,7 @@ fn try_apply_hints_go(hs: List<Expr>, facts: List<Expr>) → Tac<Expr> {
     }
 }
 
-fn handles_mention_local(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
+priv fn handles_mention_local(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
     match hs {
         Nil => pure(False),
         Cons(h, rest) => go(h).bind(λ hit => match hit { True => pure(True), False => handles_mention_local(rest, go) }),
@@ -305,7 +306,7 @@ fn revert_hyps_go(target: Handle, rs: List<LocalRef>, kept: List<LocalRef>) → 
     }
 }
 
-fn reopen_n_u(n: Nat, target: Handle, locals: List<LocalInfo>, u: Option<LocalRef>, k: Handle → List<LocalInfo> → Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
+priv fn reopen_n_u(n: Nat, target: Handle, locals: List<LocalInfo>, u: Option<LocalRef>, k: Handle → List<LocalInfo> → Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
     match n {
         Zero => k(target, locals, u),
         Succ(m) => open(target, "h").bind(λ c => match c {
@@ -315,7 +316,7 @@ fn reopen_n_u(n: Nat, target: Handle, locals: List<LocalInfo>, u: Option<LocalRe
     }
 }
 
-fn reopen_n(n: Nat, target: Handle, locals: List<LocalInfo>, k: Handle → List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+priv fn reopen_n(n: Nat, target: Handle, locals: List<LocalInfo>, k: Handle → List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
     reopen_n_u(n, target, locals, None, λ tgt ls _ => k(tgt, ls))
 }
 
@@ -323,7 +324,7 @@ fn app_locals(f: Expr, rs: List<LocalRef>) → Expr {
     match rs { Nil => f, Cons(r, rest) => app_locals(App(f, Local(r)), rest) }
 }
 
-fn rev_refs(rs, acc: List<LocalRef>) → List<LocalRef> {
+priv fn rev_refs(rs, acc: List<LocalRef>) → List<LocalRef> {
     match rs { Nil => acc, Cons(r, rest) => rev_refs(rest, Cons(r, acc)) }
 }
 
@@ -372,7 +373,7 @@ fn is_connective_name(name: String) → Bool {
         || str_same(name, "Not") || str_same(name, "True") || str_same(name, "False")
 }
 
-fn is_data_field_type(name: String) → Bool {
+priv fn is_data_field_type(name: String) → Bool {
     str_same(name, "Nat")
         || str_same(name, "Int")
         || str_same(name, "Bool")
@@ -385,7 +386,7 @@ fn is_data_field_type(name: String) → Bool {
         || str_same(name, "True")
 }
 
-fn is_skippable_field(wty: Handle) → Tac<Bool> {
+priv fn is_skippable_field(wty: Handle) → Tac<Bool> {
     view(wty).bind(λ v => match v {
         HGlobal(_, name, _) => pure(is_data_field_type(name)),
         HPi(_) => open(wty, "x").bind(λ oc => match oc {
@@ -399,7 +400,7 @@ fn is_skippable_field(wty: Handle) → Tac<Bool> {
     })
 }
 
-fn project_field_list(fs: List<FieldProj>, acc: List<Expr>, sub: Expr → Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
+priv fn project_field_list(fs: List<FieldProj>, acc: List<Expr>, sub: Expr → Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
     match fs {
         Nil => pure(acc),
         Cons(fp, rest) => infer(Hd(fp.term)).bind(λ ic => match ic {
@@ -435,14 +436,14 @@ fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<
     }
 }
 
-fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
+priv fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
     match <- attempt(statement_view(fuel, ty)) {
         Done(stmt) => pure(match stmt.head { HEq(_, _) => True, _ => False }),
         Failed(_, _) => pure(False),
     }
 }
 
-fn local_forall_hint(e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn local_forall_hint(e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     view(ty).bind(λ v0 => match v0 {
         HPi(_) => pi_ends_in_eq_local(8, ty).bind(λ is_eq => match is_eq {
             True => pure(Cons(e, acc)),
@@ -452,7 +453,7 @@ fn local_forall_hint(e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     })
 }
 
-fn non_local_exprs(es: List<Expr>) → List<Expr> {
+priv fn non_local_exprs(es: List<Expr>) → List<Expr> {
     match es {
         Nil => [],
         Cons(e, rest) => match e {
@@ -473,7 +474,7 @@ fn unpack_record_hyps_list(unpacked: List<Nat>, ls: List<LocalInfo>, acc: List<E
     }
 }
 
-fn mark_all_ids(unpacked: List<Nat>, ls: List<LocalInfo>) → List<Nat> {
+priv fn mark_all_ids(unpacked: List<Nat>, ls: List<LocalInfo>) → List<Nat> {
     match ls {
         Nil => unpacked,
         Cons(h, rest) => mark_all_ids(nat_add_unique(unpacked, h.ref.id), rest),
@@ -483,7 +484,7 @@ fn mark_all_ids(unpacked: List<Nat>, ls: List<LocalInfo>) → List<Nat> {
 // ---------------------------------------------------------------------------
 // Splitting 1-constructor record / conjunction goals by field name & witnesses
 
-fn field_label(names: List<String>, k: Nat) → String {
+priv fn field_label(names: List<String>, k: Nat) → String {
     match names.nth(k) {
         Some(n) => match n.chars {
             Nil => "field #" ++ decimal_name(k + 2, k + 1),
@@ -493,14 +494,14 @@ fn field_label(names: List<String>, k: Nat) → String {
     }
 }
 
-fn ctor_field_names(ty: Handle) → Tac<List<String>> {
+priv fn ctor_field_names(ty: Handle) → Tac<List<String>> {
     ctors(ty).bind(λ c => match c {
         Accepted(Cons(ci, Nil)) => pure(ci.fields.map(λ fi => fi.name)),
         _ => pure([]),
     })
 }
 
-fn splittable_record_goal(w: Handle) → Tac<Bool> {
+priv fn splittable_record_goal(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, _) => match str_same(name, "Exists") || is_primitive_carrier(name) {
             True => pure(False),
@@ -516,11 +517,11 @@ fn splittable_record_goal(w: Handle) → Tac<Bool> {
     })
 }
 
-fn ctor_field_exprs(fs: List<Handle>, acc: List<Expr>) → List<Expr> {
+priv fn ctor_field_exprs(fs: List<Handle>, acc: List<Expr>) → List<Expr> {
     match fs { Nil => acc, Cons(f, rest) => ctor_field_exprs(rest, Cons(Hd(f), acc)) }
 }
 
-fn collect_exists_cands(ls: List<LocalInfo>, ctor_acc: List<Expr>, loc_acc: List<Expr>) → Tac<List<Expr>> {
+priv fn collect_exists_cands(ls: List<LocalInfo>, ctor_acc: List<Expr>, loc_acc: List<Expr>) → Tac<List<Expr>> {
     match ls {
         Nil => pure(ctor_acc.rev() ++ loc_acc.rev()),
         Cons(l, rest) => {
@@ -539,7 +540,7 @@ fn collect_exists_cands(ls: List<LocalInfo>, ctor_acc: List<Expr>, loc_acc: List
     }
 }
 
-fn try_exists_witnesses(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, all_locals: List<LocalInfo>, cands: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn try_exists_witnesses(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, all_locals: List<LocalInfo>, cands: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     match cands {
         Nil => fallback,
         Cons(cand, rest) => infer(cand).bind(λ ic => match ic {
@@ -558,7 +559,7 @@ fn try_exists_witnesses(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, all
     }
 }
 
-fn join_names(xs: List<String>) → String {
+priv fn join_names(xs: List<String>) → String {
     match xs {
         Nil => "",
         Cons(a, rest) => match rest {
@@ -571,7 +572,7 @@ fn join_names(xs: List<String>) → String {
 // ---------------------------------------------------------------------------
 // Witnesses as holes (`Exists` and dependent records)
 
-fn hole_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<List<Handle>>) → Tac<List<Handle>> {
+priv fn hole_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<List<Handle>>) → Tac<List<Handle>> {
     match fs {
         Nil => pure([]),
         Cons(fi, rest) => match fi.ty {
@@ -581,7 +582,7 @@ fn hole_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<List<Handle>>) →
     }
 }
 
-fn hole_leaves(fuel: Nat, ty: Handle) → Tac<List<Handle>> {
+priv fn hole_leaves(fuel: Nat, ty: Handle) → Tac<List<Handle>> {
     match fuel {
         Zero => pure([]),
         Succ(f) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
@@ -607,7 +608,7 @@ fn hole_leaves(fuel: Nat, ty: Handle) → Tac<List<Handle>> {
     }
 }
 
-fn equation_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
+priv fn equation_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
     match es {
         Nil => pure(acc.rev()),
         Cons(e, rest) => infer(e).bind(λ ic => match ic {
@@ -620,7 +621,7 @@ fn equation_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pa
     }
 }
 
-fn match_leaf_cands(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+priv fn match_leaf_cands(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     match cands {
         Nil => pure(trivial),
         Cons(c, rest) => mark().bind(λ m => defeq(Hd(c.snd), Hd(leaf)).bind(λ same => match same {
@@ -630,7 +631,7 @@ fn match_leaf_cands(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True>
     }
 }
 
-fn match_leaf(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+priv fn match_leaf(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     hole_free(Hd(leaf)).bind(λ closed => match closed {
         True => pure(trivial),
         False => view(leaf).bind(λ v => match v {
@@ -643,25 +644,25 @@ fn match_leaf(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     })
 }
 
-fn match_leaves(leaves: List<Handle>, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+priv fn match_leaves(leaves: List<Handle>, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     match leaves {
         Nil => pure(trivial),
         Cons(l, rest) => match_leaf(l, cands).bind(λ _ => match_leaves(rest, cands)),
     }
 }
 
-fn all_hole_free(hs: List<Handle>) → Tac<Bool> {
+priv fn all_hole_free(hs: List<Handle>) → Tac<Bool> {
     match hs {
         Nil => pure(True),
         Cons(h, rest) => hole_free(Hd(h)).bind(λ ok => match ok { True => all_hole_free(rest), False => pure(False) }),
     }
 }
 
-fn locals_exprs(ls: List<LocalInfo>) → List<Expr> { ls.map(λ l => Local(l.ref)) }
+priv fn locals_exprs(ls: List<LocalInfo>) → List<Expr> { ls.map(λ l => Local(l.ref)) }
 
-record BinderLeaves { leaves: List<Handle>, binders: List<LocalInfo> }
+priv record BinderLeaves { leaves: List<Handle>, binders: List<LocalInfo> }
 
-fn binder_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<BinderLeaves>) → Tac<BinderLeaves> {
+priv fn binder_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<BinderLeaves>) → Tac<BinderLeaves> {
     match fs {
         Nil => pure(BinderLeaves([], [])),
         Cons(fi, rest) => match fi.ty {
@@ -672,7 +673,7 @@ fn binder_leaves_fields(fs: List<FieldInfo>, go: Handle → Tac<BinderLeaves>) �
     }
 }
 
-fn binder_leaves(fuel: Nat, ty: Handle) → Tac<BinderLeaves> {
+priv fn binder_leaves(fuel: Nat, ty: Handle) → Tac<BinderLeaves> {
     match fuel {
         Zero => pure(BinderLeaves([], [])),
         Succ(f) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
@@ -712,11 +713,11 @@ fn binder_leaves(fuel: Nat, ty: Handle) → Tac<BinderLeaves> {
     }
 }
 
-fn pi_over(xs: List<LocalRef>, leaf: Expr) → Expr {
+priv fn pi_over(xs: List<LocalRef>, leaf: Expr) → Expr {
     match xs { Nil => leaf, Cons(x, rest) => Pi(x, pi_over(rest, leaf)) }
 }
 
-fn match_pat_cands(pat: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
+priv fn match_pat_cands(pat: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     match cands {
         Nil => pure(False),
         Cons(c, rest) => match_conclusion(pat, c.snd).bind(λ mc => match mc {
@@ -729,7 +730,7 @@ fn match_pat_cands(pat: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → 
     }
 }
 
-fn match_binder_leaves(binders: List<LocalRef>, leaves: List<Handle>, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
+priv fn match_binder_leaves(binders: List<LocalRef>, leaves: List<Handle>, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     match leaves {
         Nil => pure(False),
         Cons(l, rest) => as_type(pi_over(binders, Hd(l))).bind(λ tc => {
@@ -758,11 +759,11 @@ fn ref_in(bs: List<LocalRef>, x: LocalRef) → Bool {
     match bs { Nil => False, Cons(b, rest) => b.id.same(x.id) || ref_in(rest, x) }
 }
 
-fn bound_in(acc: List<Pair<LocalRef, Handle>>, x: LocalRef) → Bool {
+priv fn bound_in(acc: List<Pair<LocalRef, Handle>>, x: LocalRef) → Bool {
     match acc { Nil => False, Cons(p, rest) => p.fst.id.same(x.id) || bound_in(rest, x) }
 }
 
-fn anti_match_args(fuel: Nat, ps, ts: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>,
+priv fn anti_match_args(fuel: Nat, ps, ts: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>,
                    go: Handle → Handle → List<Pair<LocalRef, Handle>> → Tac<List<Pair<LocalRef, Handle>>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match ps {
         Nil => pure(acc),
@@ -773,7 +774,7 @@ fn anti_match_args(fuel: Nat, ps, ts: List<Handle>, bs: List<LocalRef>, acc: Lis
     }
 }
 
-fn anti_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
+priv fn anti_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
@@ -822,11 +823,11 @@ fn anti_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<Lo
     }
 }
 
-fn binding_of(acc: List<Pair<LocalRef, Handle>>, x: LocalRef) → Option<Handle> {
+priv fn binding_of(acc: List<Pair<LocalRef, Handle>>, x: LocalRef) → Option<Handle> {
     match acc { Nil => None, Cons(p, rest) => match p.fst.id.same(x.id) { True => Some(p.snd), False => binding_of(rest, x) } }
 }
 
-fn strict_args(ps, ts: List<Handle>, acc: List<Pair<LocalRef, Handle>>,
+priv fn strict_args(ps, ts: List<Handle>, acc: List<Pair<LocalRef, Handle>>,
                go: Handle → Handle → List<Pair<LocalRef, Handle>> → Tac<Option<List<Pair<LocalRef, Handle>>>>) → Tac<Option<List<Pair<LocalRef, Handle>>>> {
     match ps {
         Nil => pure(Some(acc)),
@@ -840,7 +841,7 @@ fn strict_args(ps, ts: List<Handle>, acc: List<Pair<LocalRef, Handle>>,
     }
 }
 
-fn strict_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<Option<List<Pair<LocalRef, Handle>>>> {
+priv fn strict_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<Option<List<Pair<LocalRef, Handle>>>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => {
@@ -873,7 +874,7 @@ fn strict_match(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>, acc: List<Pair<
     }
 }
 
-fn anti_score_args(ps, ts: List<Handle>, n: Nat, go: Handle → Handle → Tac<Nat>) → Tac<Nat> {
+priv fn anti_score_args(ps, ts: List<Handle>, n: Nat, go: Handle → Handle → Tac<Nat>) → Tac<Nat> {
     match ps {
         Nil => pure(n),
         Cons(p, prest) => match ts {
@@ -883,7 +884,7 @@ fn anti_score_args(ps, ts: List<Handle>, n: Nat, go: Handle → Handle → Tac<N
     }
 }
 
-fn anti_score(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>) → Tac<Nat> {
+priv fn anti_score(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>) → Tac<Nat> {
     match fuel {
         Zero => pure(0),
         Succ(f) => {
@@ -915,7 +916,7 @@ fn anti_score(fuel: Nat, pat, tgt: Handle, bs: List<LocalRef>) → Tac<Nat> {
     }
 }
 
-fn anti_match_vals(x: LocalRef, bs: List<LocalRef>, leaf: Handle, cands: List<Pair<Expr, Handle>>, acc: List<Pair<Nat, Handle>>) → Tac<List<Pair<Nat, Handle>>> {
+priv fn anti_match_vals(x: LocalRef, bs: List<LocalRef>, leaf: Handle, cands: List<Pair<Expr, Handle>>, acc: List<Pair<Nat, Handle>>) → Tac<List<Pair<Nat, Handle>>> {
     match cands {
         Nil => pure(acc.rev()),
         Cons(c, rest) => anti_match(12, leaf, c.snd, bs, []).bind(λ am => match binding_of(am, x) {
@@ -925,14 +926,14 @@ fn anti_match_vals(x: LocalRef, bs: List<LocalRef>, leaf: Handle, cands: List<Pa
     }
 }
 
-fn insert_by_score(p: Pair<Nat, Handle>, xs: List<Pair<Nat, Handle>>) → List<Pair<Nat, Handle>> {
+priv fn insert_by_score(p: Pair<Nat, Handle>, xs: List<Pair<Nat, Handle>>) → List<Pair<Nat, Handle>> {
     match xs {
         Nil => [p],
         Cons(q, rest) => match q.fst.leb(p.fst) { True => Cons(q, insert_by_score(p, rest)), False => Cons(p, xs) },
     }
 }
 
-fn commit_first(w: Handle, vals: List<Pair<Nat, Handle>>) → Tac<Bool> {
+priv fn commit_first(w: Handle, vals: List<Pair<Nat, Handle>>) → Tac<Bool> {
     match vals {
         Nil => pure(False),
         Cons(v, rest) => mark().bind(λ m => defeq(Hd(w), Hd(v.snd)).bind(λ ok => match ok {
@@ -942,11 +943,11 @@ fn commit_first(w: Handle, vals: List<Pair<Nat, Handle>>) → Tac<Bool> {
     }
 }
 
-fn anti_match_cands(x: LocalRef, bs: List<LocalRef>, leaf: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
+priv fn anti_match_cands(x: LocalRef, bs: List<LocalRef>, leaf: Handle, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     anti_match_vals(x, bs, leaf, cands, []).bind(λ vals => commit_first(w, vals.foldl(λ acc v => insert_by_score(v, acc), [])))
 }
 
-fn anti_match_leaves(x: LocalRef, bs: List<LocalRef>, leaves: List<Handle>, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
+priv fn anti_match_leaves(x: LocalRef, bs: List<LocalRef>, leaves: List<Handle>, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<Bool> {
     match leaves {
         Nil => pure(False),
         Cons(l, rest) => anti_match_cands(x, bs, l, w, cands).bind(λ hit => match hit {
@@ -956,7 +957,7 @@ fn anti_match_leaves(x: LocalRef, bs: List<LocalRef>, leaves: List<Handle>, w: H
     }
 }
 
-fn solve_exists_hole(pred_h, pty, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+priv fn solve_exists_hole(pred_h, pty, w: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
     let direct = hole_leaves(16, pty).bind(λ leaves => match_leaves(leaves, cands));
     open(pred_h, "w").bind(λ oc => match oc {
         Refused(_) => direct,
@@ -976,7 +977,7 @@ fn solve_exists_hole(pred_h, pty, w: Handle, cands: List<Pair<Expr, Handle>>) �
     })
 }
 
-inductive SpiZonk {
+priv inductive SpiZonk {
     SZLocal(r: LocalRef),
     SZLit(n: Nat),
     SZGlobal(g: GlobalRef),
@@ -984,29 +985,29 @@ inductive SpiZonk {
     SZApp(f: SpiZonk, a: SpiZonk),
 }
 
-fn spi_zonk_args_ast(f: Handle → Tac<Option<SpiZonk>>, acc: SpiZonk, xs: List<Handle>) → Tac<Option<SpiZonk>> {
+priv fn SpiZonk::capture_args(f: Handle → Tac<Option<SpiZonk>>, acc: SpiZonk, xs: List<Handle>) → Tac<Option<SpiZonk>> {
     match xs {
         Nil => pure(Some(acc)),
         Cons(x, rest) => f(x).bind(λ ox => match ox {
             None => pure(None),
-            Some(zx) => spi_zonk_args_ast(f, SZApp(acc, zx), rest),
+            Some(zx) => SpiZonk::capture_args(f, SZApp(acc, zx), rest),
         }),
     }
 }
 
-fn spi_zonk_ast(fuel: Nat, h: Handle) → Tac<Option<SpiZonk>> {
+priv fn SpiZonk::capture(fuel: Nat, h: Handle) → Tac<Option<SpiZonk>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => {
-            let rec = λ (a: Handle) => spi_zonk_ast(f, a);
+            let rec = λ (a: Handle) => SpiZonk::capture(f, a);
             view(h).bind(λ v => match v {
-                HLocal(loc, args) => spi_zonk_args_ast(rec, SZLocal(loc), args),
+                HLocal(loc, args) => SpiZonk::capture_args(rec, SZLocal(loc), args),
                 HLit(n) => pure(Some(SZLit(n))),
-                HGlobal(gf, _, args) => spi_zonk_args_ast(rec, SZGlobal(gf), args),
-                HCtor(gf, _, _, args) => spi_zonk_args_ast(rec, SZGlobal(gf), args),
+                HGlobal(gf, _, args) => SpiZonk::capture_args(rec, SZGlobal(gf), args),
+                HCtor(gf, _, _, args) => SpiZonk::capture_args(rec, SZGlobal(gf), args),
                 HField(o, nm, args) => rec(o).bind(λ oo => match oo {
                     None => pure(None),
-                    Some(zo) => spi_zonk_args_ast(rec, SZField(zo, nm), args),
+                    Some(zo) => SpiZonk::capture_args(rec, SZField(zo, nm), args),
                 }),
                 _ => pure(None),
             })
@@ -1014,7 +1015,7 @@ fn spi_zonk_ast(fuel: Nat, h: Handle) → Tac<Option<SpiZonk>> {
     }
 }
 
-fn spi_find_field_proj(fs: List<FieldProj>, want: String) → Option<Handle> {
+priv fn spi_find_field_proj(fs: List<FieldProj>, want: String) → Option<Handle> {
     match fs {
         Nil => None,
         Cons(fp, rest) => match str_same(fp.name, want) {
@@ -1024,14 +1025,14 @@ fn spi_find_field_proj(fs: List<FieldProj>, want: String) → Option<Handle> {
     }
 }
 
-fn spi_rebuild_ast(fuel: Nat, z: SpiZonk) → Tac<Option<Expr>> {
+priv fn SpiZonk::rebuild(fuel: Nat, z: SpiZonk) → Tac<Option<Expr>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => match z {
             SZLocal(loc) => pure(Some(Local(loc))),
             SZLit(n) => pure(Some(NatLit(n))),
             SZGlobal(gf) => pure(Some(Global(gf))),
-            SZField(base, nm) => spi_rebuild_ast(f, base).bind(λ ob => match ob {
+            SZField(base, nm) => SpiZonk::rebuild(f, base).bind(λ ob => match ob {
                 None => pure(None),
                 Some(be) => fields(be).bind(λ fc => match fc {
                     Refused(_) => pure(None),
@@ -1041,9 +1042,9 @@ fn spi_rebuild_ast(fuel: Nat, z: SpiZonk) → Tac<Option<Expr>> {
                     },
                 }),
             }),
-            SZApp(fnz, az) => spi_rebuild_ast(f, fnz).bind(λ of => match of {
+            SZApp(fnz, az) => SpiZonk::rebuild(f, fnz).bind(λ of => match of {
                 None => pure(None),
-                Some(fe) => spi_rebuild_ast(f, az).bind(λ oa => match oa {
+                Some(fe) => SpiZonk::rebuild(f, az).bind(λ oa => match oa {
                     None => pure(None),
                     Some(ae) => pure(Some(App(fe, ae))),
                 }),
@@ -1052,7 +1053,7 @@ fn spi_rebuild_ast(fuel: Nat, z: SpiZonk) → Tac<Option<Expr>> {
     }
 }
 
-fn spi_find_matching_expr(w: Handle, es: List<Expr>) → Tac<Option<Expr>> {
+priv fn spi_find_matching_expr(w: Handle, es: List<Expr>) → Tac<Option<Expr>> {
     match es {
         Nil => pure(None),
         Cons(e, rest) => defeq_clean(Hd(w), e).bind(λ ok => match ok {
@@ -1062,7 +1063,7 @@ fn spi_find_matching_expr(w: Handle, es: List<Expr>) → Tac<Option<Expr>> {
     }
 }
 
-fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     mark().bind(λ m => hole(ty_h).bind(λ hc => match hc {
         Refused(_) => fallback,
         Accepted(w) => as_type(App(Hd(pred_h), Hd(w))).bind(λ tc => match tc {
@@ -1086,10 +1087,10 @@ fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: Lis
                                 Failed(_, _) => restore(m).bind(λ _ => fallback),
                             }),
                         });
-                        spi_zonk_ast(8, w).bind(λ oz => match oz {
+                        SpiZonk::capture(8, w).bind(λ oz => match oz {
                             Some(za) => spi_find_matching_expr(w, hints).bind(λ oh => match oh {
                                 Some(we) => restore(m).bind(λ _ => run_we(we)),
-                                None => restore(m).bind(λ _ => spi_rebuild_ast(8, za).bind(λ owe => match owe {
+                                None => restore(m).bind(λ _ => SpiZonk::rebuild(8, za).bind(λ owe => match owe {
                                     None => fallback,
                                     Some(we) => run_we(we),
                                 })),
@@ -1102,7 +1103,7 @@ fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: Lis
     }))
 }
 
-fn is_proof_field(t: Handle) → Tac<Bool> {
+priv fn is_proof_field(t: Handle) → Tac<Bool> {
     whnf_or(t).bind(λ w => view(w).bind(λ v => match v {
         HEq(_, _) => pure(True),
         HPi(_) => pure(True),
@@ -1112,7 +1113,7 @@ fn is_proof_field(t: Handle) → Tac<Bool> {
     }))
 }
 
-fn field_deps(n: Nat, t: Handle) → Tac<Option<List<Bool>>> {
+priv fn field_deps(n: Nat, t: Handle) → Tac<Option<List<Bool>>> {
     match n {
         Zero => pure(Some([])),
         Succ(k) => whnf_or(t).bind(λ w => view(w).bind(λ v => match v {
@@ -1128,16 +1129,16 @@ fn field_deps(n: Nat, t: Handle) → Tac<Option<List<Bool>>> {
     }
 }
 
-fn ctor_field_deps(cf: Handle, n: Nat) → Tac<Option<List<Bool>>> {
+priv fn ctor_field_deps(cf: Handle, n: Nat) → Tac<Option<List<Bool>>> {
     infer(Hd(cf)).bind(λ cty => match cty {
         Accepted(t) => field_deps(n, t),
         Refused(_) => pure(None),
     })
 }
 
-record RecField { hole: Handle, ty: Handle, proof: Bool }
+priv record RecField { hole: Handle, ty: Handle, proof: Bool }
 
-fn rec_fields(hs: List<Handle>, deps: Option<List<Bool>>, acc: List<RecField>) → Tac<List<RecField>> {
+priv fn rec_fields(hs: List<Handle>, deps: Option<List<Bool>>, acc: List<RecField>) → Tac<List<RecField>> {
     let dep_here: Option<Bool> = match deps { Some(Cons(d, _)) => Some(d), _ => None };
     let deps_rest: Option<List<Bool>> = match deps { Some(Cons(_, ds)) => Some(ds), _ => None };
     match hs {
@@ -1152,7 +1153,7 @@ fn rec_fields(hs: List<Handle>, deps: Option<List<Bool>>, acc: List<RecField>) �
     }
 }
 
-fn rec_leaves(fs: List<RecField>) → Tac<List<Handle>> {
+priv fn rec_leaves(fs: List<RecField>) → Tac<List<Handle>> {
     match fs {
         Nil => pure([]),
         Cons(f, rest) => match f.proof {
@@ -1162,9 +1163,9 @@ fn rec_leaves(fs: List<RecField>) → Tac<List<Handle>> {
     }
 }
 
-record RecArgs { args: List<Expr>, notes: List<Note>, failed: List<String> }
+priv record RecArgs { args: List<Expr>, notes: List<Note>, failed: List<String> }
 
-fn rec_args(fs: List<RecField>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<RecArgs> {
+priv fn rec_args(fs: List<RecField>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<RecArgs> {
     match fs {
         Nil => pure(RecArgs([], [], [])),
         Cons(f, rest) => match f.proof {
@@ -1180,7 +1181,7 @@ fn rec_args(fs: List<RecField>, locals: List<LocalInfo>, fnames: List<String>, k
     }
 }
 
-fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     ctors(w).bind(λ c => match c {
         Accepted(Cons(ci, Nil)) => match ci.ctor {
             None => fallback,
@@ -1202,7 +1203,7 @@ fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<
     })
 }
 
-fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub_fast, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub_fast, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, Cons(ty_h, Cons(pred_h, Nil))) => match str_same(name, "Exists") {
             False => fallback,
@@ -1224,9 +1225,9 @@ fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub_fa
     })
 }
 
-record FieldProveOut { proofs: List<Expr>, notes: List<Note>, failed: List<String>, all: Bool }
+priv record FieldProveOut { proofs: List<Expr>, notes: List<Note>, failed: List<String>, all: Bool }
 
-fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<FieldProveOut> {
+priv fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<FieldProveOut> {
     match bs {
         Nil => pure(FieldProveOut([], [], [], True)),
         Cons(b, rest) => attempt(focus(GoalInfo(b.goal, b.locals ++ locals), sub)).bind(λ o =>
@@ -1243,7 +1244,7 @@ fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>,
 // ---------------------------------------------------------------------------
 // Leading `∀`/`→`/`¬` introduction & transparent predicate alias unfolding
 
-fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<Expr>) → Tac<Expr> {
+priv fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<Expr>) → Tac<Expr> {
     match is_primitive_carrier(name) || is_connective_name(name) {
         True => body,
         False => whnf_or_non_order(g.target).bind(λ wt => view(wt).bind(λ vw => {
@@ -1257,18 +1258,18 @@ fn unfold_alias_goal(g: GoalInfo, name: String, unfolded: Tac<Expr>, body: Tac<E
     }
 }
 
-fn unfold_alias_here(t: Tac<Expr>) → Tac<Expr> {
+priv fn unfold_alias_here(t: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
         HGlobal(_, name, _) => unfold_alias_goal(g, name, t, t),
         _ => t,
     }))
 }
 
-fn spi_branch_under(fallback: Option<LocalRef>, ls: List<LocalInfo>) → Option<LocalRef> {
+priv fn spi_branch_under(fallback: Option<LocalRef>, ls: List<LocalInfo>) → Option<LocalRef> {
     match ls { Cons(l, _) => Some(l.ref), Nil => fallback }
 }
 
-fn intro_all_u(fuel: Nat, u: Option<LocalRef>, body: Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
+priv fn intro_all_u(fuel: Nat, u: Option<LocalRef>, body: Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
     match fuel {
         Zero => body(u),
         Succ(f) => goal().bind(λ g => view(g.target).bind(λ v0 => match v0 {
@@ -1309,7 +1310,7 @@ fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
 // ---------------------------------------------------------------------------
 // First-order chaining & congruence-modulo-`hgrind` transport
 
-record SpiCfg {
+priv record SpiCfg {
     lemmas: List<Expr>,
     split_depth: Nat,
     frames: List<FrameRule>,
@@ -1318,17 +1319,17 @@ record SpiCfg {
     under: Option<LocalRef>,
 }
 
-fn SpiCfg::with_under(self cfg: SpiCfg, u: Option<LocalRef>) → SpiCfg {
+priv fn SpiCfg::with_under(self cfg: SpiCfg, u: Option<LocalRef>) → SpiCfg {
     SpiCfg(cfg.lemmas, cfg.split_depth, cfg.frames, cfg.rules, cfg.lenses, u)
 }
 
-fn SpiCfg::with_split_depth(self cfg: SpiCfg, sd: Nat) → SpiCfg {
+priv fn SpiCfg::with_split_depth(self cfg: SpiCfg, sd: Nat) → SpiCfg {
     SpiCfg(cfg.lemmas, sd, cfg.frames, cfg.rules, cfg.lenses, cfg.under)
 }
 
-record EqFact { proof: Expr, lhs: Handle, rhs: Handle }
+priv record EqFact { proof: Expr, lhs: Handle, rhs: Handle }
 
-fn collect_local_eqs(ls: List<LocalInfo>, acc: List<EqFact>) → Tac<List<EqFact>> {
+priv fn collect_local_eqs(ls: List<LocalInfo>, acc: List<EqFact>) → Tac<List<EqFact>> {
     match ls {
         Nil => pure(acc.rev()),
         Cons(l, rest) => view(l.ty).bind(λ v => match v {
@@ -1338,7 +1339,7 @@ fn collect_local_eqs(ls: List<LocalInfo>, acc: List<EqFact>) → Tac<List<EqFact
     }
 }
 
-fn direct_eq_among(eqs: List<EqFact>, a, b: Handle, sym_ref: Option<GlobalRef>) → Tac<Option<Expr>> {
+priv fn direct_eq_among(eqs: List<EqFact>, a, b: Handle, sym_ref: Option<GlobalRef>) → Tac<Option<Expr>> {
     match eqs {
         Nil => pure(None),
         Cons(ef, rest) => defeq_clean(Hd(ef.lhs), Hd(a)).bind(λ ml => match ml {
@@ -1360,7 +1361,7 @@ fn direct_eq_among(eqs: List<EqFact>, a, b: Handle, sym_ref: Option<GlobalRef>) 
     }
 }
 
-fn hgrind_equation(cfg: SpiCfg, hints: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
+priv fn SpiCfg::hgrind_equation(self cfg: SpiCfg, hints: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
     goal().bind(λ g => as_type(Equation(Hd(a), Hd(b))).bind(λ ec => match ec {
         Refused(_) => pure(None),
         Accepted(eqty) => attempt(focus(GoalInfo(eqty, g.locals),
@@ -1373,21 +1374,21 @@ fn hgrind_equation(cfg: SpiCfg, hints: List<Expr>, a, b: Handle) → Tac<Option<
     }))
 }
 
-fn is_fits_handle(h: Handle) → Tac<Bool> {
+priv fn is_fits_handle(h: Handle) → Tac<Bool> {
     view(h).bind(λ v => match v {
         HGlobal(_, name, _) => pure(str_same(name, "Nat::fits") || str_same(name, "BitVec::fits") || str_same(name, "fits")),
         _ => pure(False),
     })
 }
 
-fn is_order_or_eq(h: Handle) → Tac<Bool> {
+priv fn is_order_or_eq(h: Handle) → Tac<Bool> {
     is_order_prop_handle(h).bind(λ ord => match ord {
         True => pure(True),
         False => view(h).bind(λ v => match v { HEq(_, _) => pure(True), _ => pure(False) }),
     })
 }
 
-fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
+priv fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => is_fits_handle(h).bind(λ isf => match isf {
@@ -1403,16 +1404,16 @@ fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
     }
 }
 
-fn transport_into_eq(fuel: Nat, e: Expr, src: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Expr> {
+priv fn transport_into_eq(fuel: Nat, e: Expr, src: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Expr> {
     transport_by(fuel, e, src, TransportRule(λ p q => defeq_clean(Hd(p), Hd(q)), eq_fn,
         fail("transport: no difference proved equal", [])))
 }
 
-fn transport_into(fuel: Nat, e: Expr, src: Handle, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
-    transport_into_eq(fuel, e, src, λ a b => hgrind_equation(cfg, hints, a, b))
+priv fn transport_into(fuel: Nat, e: Expr, src: Handle, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+    transport_into_eq(fuel, e, src, λ a b => cfg.hgrind_equation(hints, a, b))
 }
 
-fn same_head(a, b: Handle) → Tac<Bool> {
+priv fn same_head(a, b: Handle) → Tac<Bool> {
     view(a).bind(λ va => view(b).bind(λ vb => match va {
         HGlobal(r, _, _) => match vb { HGlobal(r2, _, _) => pure(r.id.same(r2.id)), _ => pure(False) },
         HLocal(x, _) => match vb { HLocal(x2, _) => pure(x.id.same(x2.id)), _ => pure(False) },
@@ -1421,7 +1422,7 @@ fn same_head(a, b: Handle) → Tac<Bool> {
     }))
 }
 
-fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+priv fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     let has_eqs = match eqs { Nil => False, Cons(_, _) => True };
     match es {
         Nil => fail("transport: no hypothesis is the goal up to congruence", []),
@@ -1496,7 +1497,7 @@ fn transport_among(es: List<Expr>, eqs: List<EqFact>, sym_ref: Option<GlobalRef>
     }
 }
 
-fn transport_hyp(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+priv fn SpiCfg::transport_hyp(self cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
         HEq(_, _) => fail("transport: equation", []),
         _ => collect_local_eqs(g.locals, []).bind(λ eqs => lookup_opt("sym").bind(λ sr =>
@@ -1504,7 +1505,7 @@ fn transport_hyp(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     }))
 }
 
-fn chain_premise(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+priv fn SpiCfg::chain_premise(self cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
         complete(try_hints(hints)),
@@ -1513,11 +1514,11 @@ fn chain_premise(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
             under := cfg.under, frames := [], rules := [], lenses := [])),
         complete(hgrind_with_impl(cfg.lemmas, extra_facts := hints, max_gen := 1, split_depth := 0, omega_cert := True,
             under := cfg.under, frames := cfg.frames, rules := cfg.rules, lenses := cfg.lenses)),
-        complete(transport_hyp(cfg, hints)),
+        complete(cfg.transport_hyp(hints)),
     ])
 }
 
-fn is_pi_type(ty: Handle) → Tac<Bool> {
+priv fn is_pi_type(ty: Handle) → Tac<Bool> {
     view(ty).bind(λ v => match v {
         HPi(_) => pure(True),
         HGlobal(r, _, _) => is_global(r, "Not").bind(λ n => match n {
@@ -1528,7 +1529,7 @@ fn is_pi_type(ty: Handle) → Tac<Bool> {
     })
 }
 
-fn pi_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
+priv fn pi_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
     match es {
         Nil => pure(acc.rev()),
         Cons(e, rest) => is_bv_bound_hint(e).bind(λ skip => match skip {
@@ -1544,7 +1545,7 @@ fn pi_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Exp
     }
 }
 
-fn chain_among(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
+priv fn chain_among(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     match cs {
         Nil => fail("chain: no hypothesis concludes the goal", []),
         Cons(c, rest) => goal().bind(λ g => match_conclusion(c.snd, g.target).bind(λ mc => match mc {
@@ -1557,22 +1558,31 @@ fn chain_among(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     }
 }
 
-record Telescope { binders: List<Pair<LocalInfo, Bool>>, cod: Handle }
+priv record Telescope { binders: List<Pair<LocalInfo, Bool>>, cod: Handle }
 
-fn telescope(fuel: Nat, ty: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
+priv fn Telescope::refs(self tel: Telescope) → List<LocalRef> {
+    tel.binders.map(λ b => b.fst.ref)
+}
+
+// Only nondependent binders are premises we can discharge from local facts.
+priv fn Telescope::premises(self tel: Telescope) → List<LocalInfo> {
+    tel.binders.filter(λ b => !b.snd).map(λ b => b.fst)
+}
+
+priv fn Telescope::open_all(fuel: Nat, ty: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
     match fuel {
         Zero => pure(Telescope(acc.rev(), ty)),
         Succ(f) => whnf_or_non_order(ty).bind(λ w => view(w).bind(λ v => match v {
             HPi(_) => open(w, "x").bind(λ oc => match oc {
                 Refused(_) => pure(Telescope(acc.rev(), w)),
-                Accepted(op) => telescope(f, op.body, Cons(Pair(op.local, op.dependent), acc)),
+                Accepted(op) => Telescope::open_all(f, op.body, Cons(Pair(op.local, op.dependent), acc)),
             }),
             _ => pure(Telescope(acc.rev(), w)),
         })),
     }
 }
 
-fn anti_match_srcs(pat: Handle, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
+priv fn anti_match_srcs(pat: Handle, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match srcs {
         Nil => pure(acc),
         Cons(t, rest) => same_head(pat, t).bind(λ sh => match sh {
@@ -1582,7 +1592,7 @@ fn anti_match_srcs(pat: Handle, srcs: List<Handle>, bs: List<LocalRef>, acc: Lis
     }
 }
 
-fn strict_match_srcs(pat: Handle, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
+priv fn strict_match_srcs(pat: Handle, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match srcs {
         Nil => pure(acc),
         Cons(t, rest) => same_head(pat, t).bind(λ sh => match sh {
@@ -1595,25 +1605,25 @@ fn strict_match_srcs(pat: Handle, srcs: List<Handle>, bs: List<LocalRef>, acc: L
     }
 }
 
-fn anti_match_prems_go(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
+priv fn anti_match_prems_go(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match prems {
         Nil => pure(acc),
         Cons(p, rest) => anti_match_srcs(p.ty, srcs, bs, acc).bind(λ acc2 => anti_match_prems_go(rest, srcs, bs, acc2)),
     }
 }
 
-fn strict_match_prems(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
+priv fn strict_match_prems(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     match prems {
         Nil => pure(acc),
         Cons(p, rest) => strict_match_srcs(p.ty, srcs, bs, acc).bind(λ acc2 => strict_match_prems(rest, srcs, bs, acc2)),
     }
 }
 
-fn anti_match_prems(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
+priv fn anti_match_prems(prems: List<LocalInfo>, srcs: List<Handle>, bs: List<LocalRef>, acc: List<Pair<LocalRef, Handle>>) → Tac<List<Pair<LocalRef, Handle>>> {
     strict_match_prems(prems, srcs, bs, acc).bind(λ acc1 => anti_match_prems_go(prems, srcs, bs, acc1))
 }
 
-fn lead_values(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>, out: List<Expr>) → Option<List<Expr>> {
+priv fn lead_values(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>, out: List<Expr>) → Option<List<Expr>> {
     match bs {
         Nil => Some(out.rev()),
         Cons(b, rest) => match b.snd {
@@ -1626,16 +1636,16 @@ fn lead_values(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>
     }
 }
 
-fn app_all(f: Expr, xs: List<Expr>) → Expr {
+priv fn app_all(f: Expr, xs: List<Expr>) → Expr {
     match xs { Nil => f, Cons(x, rest) => app_all(App(f, x), rest) }
 }
 
-fn chain_loose(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
+priv fn chain_loose(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     match cs {
         Nil => fail("chain: no hypothesis refutes the context", []),
-        Cons(c, rest) => goal().bind(λ g => mark().bind(λ m => telescope(24, c.snd, []).bind(λ tel => is_false_goal(tel.cod).bind(λ refutes => {
-            let bs = tel.binders.map(λ b => b.fst.ref);
-            let prems = tel.binders.filter(λ b => !b.snd).map(λ b => b.fst);
+        Cons(c, rest) => goal().bind(λ g => mark().bind(λ m => Telescope::open_all(24, c.snd, []).bind(λ tel => is_false_goal(tel.cod).bind(λ refutes => {
+            let bs = tel.refs();
+            let prems = tel.premises();
             match tel.binders {
                 Cons(b0, _) => match b0.snd && refutes {
                     False => restore(m).bind(λ _ => chain_loose(rest, prem)),
@@ -1653,7 +1663,7 @@ fn chain_loose(cs: List<Pair<Expr, Handle>>, prem: Tac<Expr>) → Tac<Expr> {
     }
 }
 
-fn sat_telescope(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>,
+priv fn sat_telescope(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handle>>,
                  f: Expr, ty: Handle, locals: List<LocalInfo>, prem: Tac<Expr>) → Tac<Option<Pair<Expr, Handle>>> {
     match bs {
         Nil => pure(Some(Pair(f, ty))),
@@ -1688,7 +1698,7 @@ fn sat_telescope(bs: List<Pair<LocalInfo, Bool>>, acc: List<Pair<LocalRef, Handl
     }
 }
 
-fn telescope_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
+priv fn Telescope::open_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, Bool>>) → Tac<Telescope> {
     match fuel {
         Zero => pure(Telescope(acc.rev(), ty)),
         Succ(f) => same_head(ty, target).bind(λ hit => match hit {
@@ -1698,7 +1708,7 @@ fn telescope_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, 
                 False => view(w).bind(λ v => match v {
                     HPi(_) => open(w, "x").bind(λ oc => match oc {
                         Refused(_) => pure(Telescope(acc.rev(), w)),
-                        Accepted(op) => telescope_to_target(f, op.body, target, Cons(Pair(op.local, op.dependent), acc)),
+                        Accepted(op) => Telescope::open_to_target(f, op.body, target, Cons(Pair(op.local, op.dependent), acc)),
                     }),
                     _ => pure(Telescope(acc.rev(), w)),
                 }),
@@ -1707,10 +1717,10 @@ fn telescope_to_target(fuel: Nat, ty, target: Handle, acc: List<Pair<LocalInfo, 
     }
 }
 
-fn chain_transport(cs: List<Pair<Expr, Handle>>, cfg: SpiCfg, hints: List<Expr>, prem: Tac<Expr>) → Tac<Expr> {
+priv fn chain_transport(cs: List<Pair<Expr, Handle>>, cfg: SpiCfg, hints: List<Expr>, prem: Tac<Expr>) → Tac<Expr> {
     match cs {
         Nil => fail("chain: no hypothesis concludes the goal up to congruence", []),
-        Cons(c, rest) => goal().bind(λ g => mark().bind(λ m => telescope_to_target(24, c.snd, g.target, []).bind(λ tel =>
+        Cons(c, rest) => goal().bind(λ g => mark().bind(λ m => Telescope::open_to_target(24, c.snd, g.target, []).bind(λ tel =>
             same_head(tel.cod, g.target).bind(λ sh0 => match sh0 {
                 True => pure(Pair(True, tel.cod)),
                 False => whnf_or_non_order(tel.cod).bind(λ wc => same_head(wc, g.target).bind(λ sh1 => pure(Pair(sh1, wc)))),
@@ -1718,8 +1728,8 @@ fn chain_transport(cs: List<Pair<Expr, Handle>>, cfg: SpiCfg, hints: List<Expr>,
                 False => restore(m).bind(λ _ => chain_transport(rest, cfg, hints, prem)),
                 True => match tel.binders {
                     Cons(_, _) => {
-                        let bs = tel.binders.map(λ b => b.fst.ref);
-                        let prems = tel.binders.filter(λ b => !b.snd).map(λ b => b.fst);
+                        let bs = tel.refs();
+                        let prems = tel.premises();
                         anti_match(12, matched.snd, g.target, bs, []).bind(λ acc0 =>
                             anti_match_prems(prems, g.locals.map(λ l => l.ty), bs, acc0).bind(λ acc =>
                                 restore(m).bind(λ _ => sat_telescope(tel.binders, acc, c.fst, c.snd, g.locals, prem).bind(λ sat => match sat {
@@ -1739,13 +1749,13 @@ fn chain_transport(cs: List<Pair<Expr, Handle>>, cfg: SpiCfg, hints: List<Expr>,
     }
 }
 
-fn fo_close_mode(cfg: SpiCfg, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
+priv fn SpiCfg::fo_close_mode(self cfg: SpiCfg, hints: List<Expr>, allow_transport_chain: Bool) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
         HEq(_, _) => fail("first-order: equation", []),
         _ => pi_cands(locals_exprs(g.locals) ++ non_local_exprs(hints), []).bind(λ cs => {
-            let prem = chain_premise(cfg, hints);
+            let prem = cfg.chain_premise(hints);
             is_false_goal(g.target).bind(λ isf => {
-                let tr = transport_hyp(cfg, hints);
+                let tr = cfg.transport_hyp(hints);
                 match isf {
                     True => attempt(chain_loose(cs, prem)).bind(λ o1 => match o1 {
                         Done(p) => pure(p),
@@ -1770,10 +1780,10 @@ fn fo_close_mode(cfg: SpiCfg, hints: List<Expr>, allow_transport_chain: Bool) �
     }))
 }
 
-fn chain_first(cfg: SpiCfg, hints: List<Expr>, by_fields: Tac<Expr>) → Tac<Expr> {
+priv fn SpiCfg::chain_first(self cfg: SpiCfg, hints: List<Expr>, by_fields: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => pi_cands(locals_exprs(g.locals) ++ hints, []).bind(λ cs => match cs {
         Nil => by_fields,
-        Cons(_, _) => attempt(chain_among(cs, chain_premise(cfg, hints))).bind(λ o => match o {
+        Cons(_, _) => attempt(chain_among(cs, cfg.chain_premise(hints))).bind(λ o => match o {
             Done(p) => pure(p),
             Failed(_, _) => by_fields,
         }),
@@ -1787,7 +1797,7 @@ fn chain_first(cfg: SpiCfg, hints: List<Expr>, by_fields: Tac<Expr>) → Tac<Exp
 // `h : (A ∧ B) ∨ (C ∧ D)`, dependent 1-ctor records, and `Ctor(a) = Ctor(b)`)
 // ONCE before splitting a multi-field record or synthesizing `Exists` witnesses.
 
-fn is_multi_ctor_val(h: Handle) → Tac<Bool> {
+priv fn is_multi_ctor_val(h: Handle) → Tac<Bool> {
     whnf_or_non_order(h).bind(λ w => view(w).bind(λ v => match v {
         HCtor(_, _, _, _) => infer(Hd(w)).bind(λ ic => match ic {
             Refused(_) => pure(False),
@@ -1800,7 +1810,7 @@ fn is_multi_ctor_val(h: Handle) → Tac<Bool> {
     }))
 }
 
-fn push_inv_any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
+priv fn push_inv_any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
     match hs {
         Nil => pure(False),
         Cons(h, rest) => view(h).bind(λ v => match v {
@@ -1811,7 +1821,7 @@ fn push_inv_any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
     }
 }
 
-fn spi_is_match_combinator(r: GlobalRef) → Tac<Bool> {
+priv fn spi_is_match_combinator(r: GlobalRef) → Tac<Bool> {
     is_global(r, "Bool::not").bind(λ b0 => match b0 {
         True => pure(True),
         False => is_global(r, "Bool::then").bind(λ b1 => match b1 {
@@ -1824,7 +1834,7 @@ fn spi_is_match_combinator(r: GlobalRef) → Tac<Bool> {
     })
 }
 
-fn spi_peek_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
+priv fn spi_peek_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
     match fuel {
         Zero => pure(scrut),
         Succ(f) => view(scrut).bind(λ sv => match sv {
@@ -1862,7 +1872,7 @@ fn spi_peek_scrut(fuel: Nat, scrut: Handle) → Tac<Handle> {
     }
 }
 
-fn spi_opaque_hyp_global(name: String) → Bool {
+priv fn spi_opaque_hyp_global(name: String) → Bool {
     let s = hg_short_suffix(name);
     str_same(s, "unsigned_lt_bit")
         || str_same(s, "unsigned_le_bit")
@@ -1888,14 +1898,14 @@ fn spi_opaque_hyp_global(name: String) → Bool {
         || str_same(s, "all_bit")
 }
 
-fn spi_is_opaque_eq_side(h: Handle) → Tac<Bool> {
+priv fn spi_is_opaque_eq_side(h: Handle) → Tac<Bool> {
     view(h).bind(λ v => match v {
         HGlobal(_, gname, _) => pure(spi_opaque_hyp_global(gname)),
         _ => pure(False),
     })
 }
 
-fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Pair<Handle, Handle>>> {
+priv fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Pair<Handle, Handle>>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => view(h).bind(λ v => match v {
@@ -1952,7 +1962,7 @@ fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Pair<Handle, Handle>
     }
 }
 
-fn spi_collect_inj(ref: LocalRef, k, left: Nat, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn spi_collect_inj(ref: LocalRef, k, left: Nat, acc: List<Expr>) → Tac<List<Expr>> {
     match left {
         Zero => pure(acc),
         Succ(m) => inj_field(Local(ref), k).bind(λ c => match c {
@@ -1962,7 +1972,7 @@ fn spi_collect_inj(ref: LocalRef, k, left: Nat, acc: List<Expr>) → Tac<List<Ex
     }
 }
 
-fn spi_is_dep_record(h: LocalInfo, wt: Handle, name: String) → Tac<Bool> {
+priv fn spi_is_dep_record(h: LocalInfo, wt: Handle, name: String) → Tac<Bool> {
     match is_primitive_carrier(name) || is_connective_name(name) {
         True => pure(False),
         False => ctors(wt).bind(λ cc => match cc {
@@ -1978,7 +1988,7 @@ fn spi_is_dep_record(h: LocalInfo, wt: Handle, name: String) → Tac<Bool> {
     }
 }
 
-inductive PreStep {
+priv inductive PreStep {
     PSDone(pf: Expr),
     PSHints(new_hints: List<Expr>, mark_inj: Nat),
     PSUnpackOr(hyp: LocalInfo),
@@ -1987,7 +1997,7 @@ inductive PreStep {
     PSNone,
 }
 
-fn spi_mk_unfolded_eq_ty(orig_side, match_side, lhs, rhs: Handle) → Tac<Option<Handle>> {
+priv fn spi_mk_unfolded_eq_ty(orig_side, match_side, lhs, rhs: Handle) → Tac<Option<Handle>> {
     match match_side.id.same(orig_side.id) {
         True => pure(None),
         False => as_type(Equation(Hd(lhs), Hd(rhs))).bind(λ tc => match tc {
@@ -1997,7 +2007,7 @@ fn spi_mk_unfolded_eq_ty(orig_side, match_side, lhs, rhs: Handle) → Tac<Option
     }
 }
 
-fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<Nat>, tried_splits: List<Expr>) → Tac<PreStep> {
+priv fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<Nat>, tried_splits: List<Expr>) → Tac<PreStep> {
     match ls {
         Nil => pure(PSNone),
         Cons(h, rest) => view(h.ty).bind(λ v_orig => {
@@ -2095,24 +2105,17 @@ fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<N
     }
 }
 
-fn spi_ref_in(rs: List<LocalRef>, id: Nat) → Bool {
-    match rs {
-        Nil => False,
-        Cons(r, rest) => match r.id.same(id) { True => True, False => spi_ref_in(rest, id) },
-    }
-}
-
-fn spi_drop_refs(ls: List<LocalInfo>, rs: List<LocalRef>) → List<LocalInfo> {
+priv fn spi_drop_refs(ls: List<LocalInfo>, rs: List<LocalRef>) → List<LocalInfo> {
     match ls {
         Nil => [],
-        Cons(l, rest) => match spi_ref_in(rs, l.ref.id) {
+        Cons(l, rest) => match ref_in(rs, l.ref) {
             True => spi_drop_refs(rest, rs),
             False => Cons(l, spi_drop_refs(rest, rs)),
         },
     }
 }
 
-fn spi_refs_before(ls: List<LocalInfo>, stop_id: Nat) → List<LocalRef> {
+priv fn spi_refs_before(ls: List<LocalInfo>, stop_id: Nat) → List<LocalRef> {
     match ls {
         Nil => [],
         Cons(l, rest) => match l.ref.id.same(stop_id) {
@@ -2122,9 +2125,9 @@ fn spi_refs_before(ls: List<LocalInfo>, stop_id: Nat) → List<LocalRef> {
     }
 }
 
-record SpiBranchOut { proofs: List<Expr>, notes: List<Note>, all: Bool }
+priv record SpiBranchOut { proofs: List<Expr>, notes: List<Note>, all: Bool }
 
-fn prove_spi_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, base_u: Option<LocalRef>, t: Option<LocalRef> → List<Expr> → Tac<Expr>, k: Nat) → Tac<SpiBranchOut> {
+priv fn prove_spi_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, base_u: Option<LocalRef>, t: Option<LocalRef> → List<Expr> → Tac<Expr>, k: Nat) → Tac<SpiBranchOut> {
     match bs {
         Nil => pure(SpiBranchOut([], [], True)),
         Cons(b, rest) => {
@@ -2142,7 +2145,7 @@ fn prove_spi_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, ba
 
 // A case's payload can be a field alias rather than a local binder.
 // Project its hypotheses under the branch scope, exactly as for local records.
-fn spi_or_fields(flds: List<Expr>, hints: List<Expr>) → Tac<List<Expr>> {
+priv fn spi_or_fields(flds: List<Expr>, hints: List<Expr>) → Tac<List<Expr>> {
     match flds {
         Cons(e, Nil) => match <- infer(e) {
             Accepted(ty) => project_expr_fields(6, e, ty, Cons(e, hints)),
@@ -2152,7 +2155,7 @@ fn spi_or_fields(flds: List<Expr>, hints: List<Expr>) → Tac<List<Expr>> {
     }
 }
 
-fn pre_invert_and_push(
+priv fn pre_invert_and_push(
     inv_fuel: Nat,
     cfg: SpiCfg,
     hints: List<Expr>,
@@ -2266,7 +2269,7 @@ fn pre_invert_and_push(
 // ---------------------------------------------------------------------------
 // Leaf closer backed by `hgrind` + `solver_mem`
 
-fn goal_may_use_bv_omega(target: Handle) → Tac<Bool> {
+priv fn goal_may_use_bv_omega(target: Handle) → Tac<Bool> {
     is_false_goal(target).bind(λ isf => match isf {
         True => pure(True),
         False => view(target).bind(λ v => match v {
@@ -2282,11 +2285,11 @@ fn goal_may_use_bv_omega(target: Handle) → Tac<Bool> {
     })
 }
 
-fn try_false_hint_cur(hints: List<Expr>) → Tac<Expr> {
+priv fn try_false_hint_cur(hints: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => try_false_hint(g.target, hints))
 }
 
-fn try_bv_toNat_inj_goal(hints: List<Expr>, target: Handle) → Tac<Expr> {
+priv fn try_bv_toNat_inj_goal(hints: List<Expr>, target: Handle) → Tac<Expr> {
     view(target).bind(λ v => match v {
         HEq(l, _) => infer(Hd(l)).bind(λ ic => match ic {
             Refused(_) => fail("bv_toNat_inj: skip", []),
@@ -2310,11 +2313,11 @@ fn try_bv_toNat_inj_goal(hints: List<Expr>, target: Handle) → Tac<Expr> {
     })
 }
 
-fn spi_name_is(name, bare_nm, short_nm, qual_nm: String) → Bool {
+priv fn spi_name_is(name, bare_nm, short_nm, qual_nm: String) → Bool {
     str_same(name, bare_nm) || str_same(name, short_nm) || str_same(name, qual_nm)
 }
 
-fn extract_coll_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn extract_coll_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
     match ls {
         Nil => pure(acc),
         Cons(h, rest) => view(h.ty).bind(λ v => match v {
@@ -2402,7 +2405,7 @@ fn extract_coll_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> 
     }
 }
 
-fn try_close_coll_mem_goal(hints: List<Expr>, target: Handle) → Tac<Option<Expr>> {
+priv fn try_close_coll_mem_goal(hints: List<Expr>, target: Handle) → Tac<Option<Expr>> {
     match <- match_pat(target, quote_pat(Mem(_, List::append(_, _)))) {
         None => pure(None),
         Some(_) => {
@@ -2429,7 +2432,7 @@ fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr
     }
 }
 
-fn apply_iff_mpr_of(iff_e: Expr, sub_intro: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn apply_iff_mpr_of(iff_e: Expr, sub_intro: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     fields(iff_e).bind(λ fc => match fc {
         Accepted(proj) => match proj.fields {
             Cons(_, Cons(fp_mpr, _)) => attempt(complete(apply(Hd(fp_mpr.term), sub_intro))).bind(λ res => match res {
@@ -2442,7 +2445,7 @@ fn apply_iff_mpr_of(iff_e: Expr, sub_intro: Tac<Expr>, fallback: Tac<Expr>) → 
     })
 }
 
-fn try_coll_post_step(g: GoalInfo, under: Option<LocalRef>, sub_intro: Option<LocalRef> → Tac<Expr>, sub_leaf: Option<LocalRef> → Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn try_coll_post_step(g: GoalInfo, under: Option<LocalRef>, sub_intro: Option<LocalRef> → Tac<Expr>, sub_leaf: Option<LocalRef> → Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     let try_split_mem: Tac<Expr> = find_mem_append_local(g.locals).bind(λ om => match om {
         None => fallback,
         Some(Pair(_, or_pf)) => lookup_opt("or_elim").bind(λ oe => match oe {
@@ -2483,7 +2486,7 @@ fn try_coll_post_step(g: GoalInfo, under: Option<LocalRef>, sub_intro: Option<Lo
     })
 }
 
-fn solve_leaf_hgrind(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+priv fn SpiCfg::solve_leaf_hgrind(self cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     attempt(first_of<Expr>([
         complete(assumption()),
         complete(try_hints(hints)),
@@ -2527,7 +2530,7 @@ fn solve_leaf_hgrind(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
                             };
                             let fo_step = match is_eq {
                                 True => fail("fo: skipped on eq", []),
-                                False => complete(fo_close_mode(cfg, all_hints, True)),
+                                False => complete(cfg.fo_close_mode(all_hints, True)),
                             };
                             match is_eq {
                                 True => attempt(run_hg(3, cfg.split_depth)).bind(λ hg => match hg {
@@ -2572,14 +2575,14 @@ fn solve_leaf_hgrind(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
 // ---------------------------------------------------------------------------
 // Disjunction (`Or`) goal closing
 
-fn is_or_handle(w: Handle) → Tac<Bool> {
+priv fn is_or_handle(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, Cons(_, Cons(_, Nil))) => pure(str_same(name, "Or")),
         _ => pure(False),
     })
 }
 
-fn or_close_fast(hints: List<Expr>) → Tac<Expr> {
+priv fn or_close_fast(hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
         complete(try_hints(hints)),
@@ -2589,7 +2592,7 @@ fn or_close_fast(hints: List<Expr>) → Tac<Expr> {
     ])
 }
 
-fn or_close_leaf(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
+priv fn SpiCfg::or_close_leaf(self cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
     attempt(or_close_fast(hints)).bind(λ f => match f {
         Done(p) => pure(p),
         Failed(_, _) => attempt(hgrind_with_impl(
@@ -2597,7 +2600,7 @@ fn or_close_leaf(cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
             under := cfg.under, frames := cfg.frames, rules := cfg.rules, lenses := cfg.lenses,
         )).bind(λ o => match o {
             Done(p) => pure(p),
-            Failed(_, _) => fo_close_mode(cfg, hints, False),
+            Failed(_, _) => cfg.fo_close_mode(hints, False),
         }),
     })
 }
@@ -2642,18 +2645,18 @@ fn try_or_goal_with(fuel: Nat, w: Handle, locals: List<LocalInfo>, closer: Tac<E
     }
 }
 
-fn try_or_goal(fuel: Nat, w: Handle, locals: List<LocalInfo>, cfg: SpiCfg, hints: List<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+priv fn try_or_goal(fuel: Nat, w: Handle, locals: List<LocalInfo>, cfg: SpiCfg, hints: List<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     try_or_goal_with(fuel, w, locals, or_close_fast(hints),
-        try_or_goal_with(fuel, w, locals, or_close_leaf(cfg, hints), fallback))
+        try_or_goal_with(fuel, w, locals, cfg.or_close_leaf(hints), fallback))
 }
 
 // ---------------------------------------------------------------------------
 // Core `push_inv` loop
 
-fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, fresh: Bool) → Tac<Expr> {
+priv fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, fresh: Bool) → Tac<Expr> {
     match depth {
         Zero => intro_all_u(32, cfg.under, λ u => goal().bind(λ g => unpack_record_hyps_list(unpacked, g.locals, []).bind(λ hfields =>
-            solve_leaf_hgrind(cfg.with_under(u), hfields ++ hints)))),
+            cfg.with_under(u).solve_leaf_hgrind(hfields ++ hints)))),
         Succ(d) => {
             let after = λ (cfg_inv: SpiCfg) (hs_inv: List<Expr>) (unp_inv: List<Nat>) => unfold_alias_here(goal().bind(λ g =>
                 unpack_record_hyps_list(unp_inv, g.locals, []).bind(λ hfields => {
@@ -2668,16 +2671,16 @@ fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, 
                         whnf_or_non_order(g.target).bind(λ w => try_exists_goal(w, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
                                 False => {
-                                    let run_leaf: Tac<Expr> = attempt(solve_leaf_hgrind(cfg_inv, hs2)).bind(λ lo => match lo {
+                                    let run_leaf: Tac<Expr> = attempt(cfg_inv.solve_leaf_hgrind(hs2)).bind(λ lo => match lo {
                                         Done(p) => pure(p),
                                         Failed(msg, notes) => try_coll_post_step(
                                             g,
                                             cfg_inv.under,
                                             λ u2 => push_inv_go(d, cfg_inv.with_under(u2), hs2, unp2, True),
-                                            λ u2 => solve_leaf_hgrind(cfg_inv.with_under(u2), hs2),
+                                            λ u2 => cfg_inv.with_under(u2).solve_leaf_hgrind(hs2),
                                             try_or_goal(4, w, g.locals, cfg_inv, hs2,
                                                 view(w).bind(λ vw => {
-                                                    let try_fo: Tac<Expr> = attempt(fo_close_mode(cfg_inv, hs2, True)).bind(λ foo => match foo {
+                                                    let try_fo: Tac<Expr> = attempt(cfg_inv.fo_close_mode(hs2, True)).bind(λ foo => match foo {
                                                         Done(p) => pure(p),
                                                         Failed(_, _) => fail(msg, notes),
                                                     });
@@ -2745,8 +2748,8 @@ fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, 
                                         }),
                                     })
                                 },
-                                True => chain_first(cfg_inv, hs2, constructor(w).bind(λ sc => match sc {
-                                    Refused(_) => synth_record(w, g.locals, hs2, sub(hs2, unp2), solve_leaf_hgrind(cfg_inv, hs2)),
+                                True => cfg_inv.chain_first(hs2, constructor(w).bind(λ sc => match sc {
+                                    Refused(_) => synth_record(w, g.locals, hs2, sub(hs2, unp2), cfg_inv.solve_leaf_hgrind(hs2)),
                                     Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
                                         prove_fields(sp.branches, g.locals, fnames, 0, sub(hs2, unp2)).bind(λ fo => match fo.all {
                                             True => close(sp.id, fo.proofs).bind(λ cl => match cl {
@@ -2785,8 +2788,9 @@ fn cs_grind_with_depth_under(
         push_inv_go(16, SpiCfg(lems, split_depth, frames, rules, lenses, under), hints, [], True))
 }
 
-// Internal entry point with explicit split depth (used by `solver_induct`).
-fn cs_grind_with_depth(
+// Ordinary calls have no enclosing binder. Induction supplies one via
+// `cs_grind_with_depth_under` directly.
+priv fn cs_grind_with_depth(
     names: List<String>,
     hints: List<Expr>,
     split_depth: Nat,

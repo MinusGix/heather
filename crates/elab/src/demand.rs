@@ -23,7 +23,7 @@ use heather_kernel::rc::Rc;
 use heather_syntax::ast::{File, OpFixity};
 use heather_syntax::Span;
 
-use crate::demand_index::{DemandIndex, ItemId, LookupOutcome, SymbolKind};
+use crate::demand_index::{DemandIndex, HeadKey, ItemId, LookupOutcome, SymbolKind};
 use crate::diagnostics::ElabError;
 
 /// Lifecycle state of one AST item in the demand driver.
@@ -638,15 +638,38 @@ impl DemandContext {
         carrier: Option<&str>,
         include_tactics: bool,
     ) -> bool {
+        self.check_instances_at(active_module, class_leaf, carrier, &[], include_tactics)
+    }
+
+    /// When assembling a child we know which operation its parent uses.
+    /// Demanding a different operation can create a spurious dependency back
+    /// to the child. Ordinary searches leave `indices` empty.
+    pub(crate) fn check_instances_at(
+        &self,
+        active_module: &str,
+        class_leaf: &str,
+        carrier: Option<&str>,
+        indices: &[HeadKey],
+        include_tactics: bool,
+    ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
         }
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let direct = self
+        let mut direct = self
             .index
             .instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics);
+        if !indices.is_empty() {
+            // Scoped installations lack a syntactic instance head. Keep them
+            // and let the ordinary resolver decide, as for unknown binders.
+            direct.retain(|id| self.index.registries.instance_indices.get(id).is_none_or(|candidate| {
+                candidate.len() == indices.len() && candidate.iter().zip(indices).all(|(a, b)| {
+                    a == b || matches!(a, HeadKey::Wildcard) || matches!(b, HeadKey::Wildcard)
+                })
+            }));
+        }
         if self.require_unvisited(direct) {
             return true;
         }

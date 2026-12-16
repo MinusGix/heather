@@ -10,6 +10,13 @@ import tactic;
 import solver_induct;
 import proof_context;
 
+// An importer can run the driver without acquiring its search helpers.
+// expect-error: is `priv`
+fn hidden_next_id(n: Nat) → Nat { solver_induct::fi_next_id_go([], n) }
+
+// expect-error: is `priv`
+fn hidden_fallback(a, b: Tac<Expr>) → Tac<Expr> { a.or_report_both(b) }
+
 fn close_defeq_hint() → Tac<Expr> {
     let g <- goal();
     match <- view(g.target) {

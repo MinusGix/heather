@@ -197,6 +197,8 @@ pub struct RegistryHeadIndex {
     pub instance_class: BTreeMap<ItemId, String>,
     /// `instance C<T, …>` by `(class_leaf, arg0_head_or_wildcard)`.
     pub instances: BTreeMap<(String, HeadKey), Vec<ItemId>>,
+    /// Operation heads of indexed instances, in class parameter order.
+    pub(crate) instance_indices: BTreeMap<ItemId, Vec<HeadKey>>,
     /// `designation [fixity] op at T := f` by `(fixity_key, symbol, carrier_head)`.
     pub designations: BTreeMap<(u8, String, HeadKey), Vec<ItemId>>,
     /// `evidence theorem` by conclusion predicate head.
@@ -1605,6 +1607,17 @@ pub fn expr_head(expr: &Expr, bound: &[&str]) -> HeadKey {
     }
 }
 
+/// Use the same binder treatment on an instance and its instantiated ancestors.
+/// A value parameter can stand for any operation, even under a different name.
+pub(crate) fn instance_index_heads(inst: &heather_syntax::InstanceDecl, index: &[Expr]) -> Vec<HeadKey> {
+    if index.is_empty() {
+        return Vec::new();
+    }
+    let bound: Vec<_> = inst.tyvars.iter().map(|p| p.name.as_str())
+        .chain(inst.valparams.iter().map(|p| p.name.as_str())).collect();
+    index.iter().map(|expr| expr_head(expr, &bound)).collect()
+}
+
 fn csimp_lhs_head(ty: &Ty) -> HeadKey {
     let concl = peel_fn_cod(ty);
     match &concl.kind {
@@ -1742,6 +1755,9 @@ fn index_item(
             }
             let class_leaf = leaf_segment(&inst.class.name).to_string();
             registries.instance_class.insert(id, class_leaf.clone());
+            if !inst.class.index.is_empty() {
+                registries.instance_indices.insert(id, instance_index_heads(inst, &inst.class.index));
+            }
             let bound: Vec<&str> = inst.tyvars.iter().map(|t| t.name.as_str()).collect();
             let carrier_head = inst
                 .class
