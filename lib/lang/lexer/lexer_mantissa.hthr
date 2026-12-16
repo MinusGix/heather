@@ -4,12 +4,10 @@
 import logic;
 import nat;
 import bool;
-import option;
 import list;
 import bitvec;
 import bitvec_nat;
 import bitvec_omega;
-import omega;
 import owned;
 import lexer_number;
 import lexer_numeral;
@@ -122,18 +120,4 @@ theorem stored_push(cap: Nat, out: List<u64>, end, r, c: u64, m: Nat,
     let val = rewrite(exact, in := carry_exact(xs, r, radix, valid, c, digit));
     rewrite layout, push_by_run([0, 0, 0] ++ (xs ++ tail), end, r, c), loop;
     spill_stored(cap, s.out, tail, end, s.carry, m * r.toNat() + c.toNat(), omega, omega, digits, small, val, fits, room)
-}
-
-theorem next_bound(m, i: Nat, r, c: u64, prev: m < Nat::pow(16, i), radix: r <= 16, digit: c < 16):
-    m * r.toNat() + c.toNat() < Nat::pow(16, i + 1) {
-    let hi = Nat::mul_le_mono_l(m, r.toNat(), 16, radix);
-    let bound: (m * r.toNat() + c.toNat() < Nat::pow(16, i) * 16) = omega;
-    bound
-}
-
-theorem limb_bound(m, i, cap: Nat, bound: m < Nat::pow(16, i), space: i <= 8 * cap):
-    m < Nat::pow(0x100000000, cap) {
-    let upper = Nat::pow_le_pow_r(16, i, 8 * cap, trivial, space);
-    let large: (Nat::pow(16, i) <= Nat::pow(0x100000000, cap)) = rewrite(Nat::pow_mul(16, 8, cap), in := upper);
-    omega
 }

@@ -3,6 +3,7 @@
 // to subtract. Only digits after the point contribute to that count.
 import logic;
 import nat;
+import radix_accumulator;
 import bool;
 import option;
 import list;
@@ -12,10 +13,8 @@ import bitvec_resize;
 import bitvec_nat;
 import bitvec_omega;
 import bv_decide;
-import omega;
 import solver_auto_path;
 import owned;
-import loop;
 import lexer_escape;
 import lexer_number;
 import lexer_numeral;
@@ -205,11 +204,13 @@ theorem reach_digit(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, s
         let next = numeral_push(cur.out, cur.end, r, d);
         let pos = next_pos(pre, b, cur.i, text.len_u64(), cur.pos, inside);
         let len: (Cons(b, pre).rev().len() = pre.rev().len() + 1) = pre.rev().len_append([b]);
-        let bound = next_bound(m, pre.rev().len(), r, d, cur.bound, max, small);
+        let acc: RadixAccumulator(16, pre.rev().len()) = RadixAccumulator(m, cur.bound);
+        let pushed = acc.push(r.toNat(), d.toNat(), max, small);
+        let bound: (m * r.toNat() + d.toNat() < Nat::pow(16, pre.rev().len() + 1)) = pushed.bound;
         let ⟨enough, room⟩ = capacity_bounds(text, fits);
         let size = text.len_u64_toNat(fits);
         let at = cur.pos;
-        let limit = limb_bound(m * r.toNat() + d.toNat(), pre.rev().len() + 1, capacity(text), bound, omega);
+        let limit = pushed.fits(8, capacity(text), trivial, omega);
         let store = stored_push(capacity(text), cur.out, cur.end, r, d, m, cur.stored, max, small, limit, room);
         let run = trans(step, on_digit(text, r, cur.out, cur.end, scale, BitVec::ofNat(shift), cur.i, b.as_u64(), width, dot, mark, sep));
         let add: (BitVec::ofNat(shift, n := 64) + scale = BitVec::ofNat(shift + scale.toNat())) =
@@ -229,10 +230,10 @@ theorem reach_punctuation(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: 
         let cur = reach(Cons(b, rest), shape);
         let ⟨inside, run⟩ = cursor_byte(text, r, pre, m, scale, shift, cur, b, rest, shape, fits);
         let len: (Cons(b, pre).rev().len() = pre.rev().len() + 1) = pre.rev().len_append([b]);
-        let larger = Nat::pow_le_pow_r(16, pre.rev().len(), Cons(b, pre).rev().len(), trivial, omega);
-        let bound = cur.bound;
+        let acc: RadixAccumulator(16, pre.rev().len()) = RadixAccumulator(m, cur.bound);
+        let bound: (m < Nat::pow(16, pre.rev().len() + 1)) = acc.skip(trivial).bound;
         Cursor(cur.out, cur.end, cur.i + 1, next_pos(pre, b, cur.i, text.len_u64(), cur.pos, inside),
-            cur.stored, omega, trans(run, step(cur.out, cur.end, cur.i)))
+            cur.stored, rewrite(sym(len), in := bound), trans(run, step(cur.out, cur.end, cur.i)))
     }
 }
 

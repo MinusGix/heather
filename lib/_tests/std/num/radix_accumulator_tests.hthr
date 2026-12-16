@@ -1,0 +1,12 @@
+import nat;
+import radix_accumulator;
+
+// Switch from hexadecimal to decimal after a separator.
+fn mixed_digits() → RadixAccumulator(16, 3) {
+    RadixAccumulator::empty(16).push(16, 15, trivial, trivial).skip(trivial).push(10, 9, trivial, trivial)
+}
+
+theorem mixed_value(): mixed_digits().value = 159 { refl }
+theorem mixed_fits(): mixed_digits().value < Nat::pow(16, 2).pow(2) {
+    mixed_digits().fits(2, 2, trivial, trivial)
+}

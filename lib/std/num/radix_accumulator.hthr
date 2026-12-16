@@ -1,0 +1,39 @@
+// A position costs at most one base-B digit. The actual radix can
+// change between steps, so a single allocation also works for mixed
+// radices. Separators can be charged a position without a multiply.
+import nat;
+
+record RadixAccumulator(base, places: Nat) {
+    value: Nat,
+    bound: value < base.pow(places),
+}
+
+fn RadixAccumulator::empty(base: Nat) → RadixAccumulator(base, 0) { RadixAccumulator(0, trivial) }
+
+fn RadixAccumulator::push({base, places: Nat}, self acc: RadixAccumulator(base, places), radix, digit: Nat,
+    scale: radix <= base, small: digit < base) → RadixAccumulator(base, places + 1) {
+    let v = acc.value;
+    let hi = v.mul_le_mono_l(radix, base, scale);
+    let next = base.mul_le_mono_r(v + 1, base.pow(places), acc.bound);
+    let cap = rewrite(v.mul_succ_left(base), in := next);
+    let fits: (v * radix + digit < base.pow(places) * base) = omega;
+    RadixAccumulator(v * radix + digit, fits)
+}
+
+fn RadixAccumulator::skip({base, places: Nat}, self acc: RadixAccumulator(base, places), positive: 1 <= base) →
+    RadixAccumulator(base, places + 1) {
+    let hi = base.pow_le_pow_r(places, places + 1, positive, Nat::le_succ_r(places, places, Nat::le_refl(places)));
+    let bound = acc.bound;
+    RadixAccumulator(acc.value, omega)
+}
+
+// A limb stores width base-B positions. This is a bound on the whole
+// result, independent of carry propagation or the chosen limb layout.
+theorem RadixAccumulator::fits({base, places: Nat}, self acc: RadixAccumulator(base, places), width, capacity: Nat,
+    positive: 1 <= base, room: places <= width * capacity):
+    acc.value < base.pow(width).pow(capacity) {
+    let upper = base.pow_le_pow_r(places, width * capacity, positive, room);
+    let packed = rewrite(base.pow_mul(width, capacity), in := upper);
+    let bound = acc.bound;
+    omega
+}
