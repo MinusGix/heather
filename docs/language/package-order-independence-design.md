@@ -420,10 +420,28 @@ both decoding work and the space cost of that independence.
 
 Each payload puts its dependency slots after the length-prefixed terms.
 Demand lookup verifies the bytes, jumps over the terms, and resolves the
-slots first. If a dependency has changed or has yet to commit, lookup
-misses without building the term tree. A retry can resolve the slots
-again. Successful lookups still check the decoded positions, source,
-module and static fingerprint before the ordinary replay gate.
+slots first. A changed live binding still rejects the payload before
+decoding the term tree. When named globals are absent, the reader decodes
+the record once and checks its positions, source, module and static
+fingerprint. Only then can it suggest those keys as scheduling hints.
+An anonymous slot cannot supply a hint. It may become available when
+a named declaration commits. If only anonymous slots are missing, the
+lookup misses without decoding the terms.
+
+**Dependency order on edits.** The driver tries the suggested keys in
+their recorded binding order. Each key must identify an unvisited local
+declaration in a reachable module with suitable visibility. This path
+only replays cached records. It never starts fresh elaboration, probes a
+generator or reports an active edge as a cycle. Each speculative miss
+leaves the item unvisited. Successfully replayed prerequisites stay
+committed, just as they would after a normal demand.
+
+After switching back to the caller, the driver repeats the full lookup
+against the live bindings, including hash and static fingerprint checks.
+The usual relocation, opened-proof, event and kernel checks still decide
+replay. On a miss the normal demand driver can discover the current
+dependencies. It tries hints once between actual demands and bounds
+speculative recursion at 64 edges. The cache format is unchanged.
 
 A full target check can publish one cumulative `mod-*.patch.hscc`
 beside the full store. Both this patch and an exact edit describe the

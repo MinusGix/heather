@@ -341,6 +341,10 @@ fn reordering_declarations_replays_all_with_zero_kernel_checks() {
         fresh_items(&tsv, "reorder").is_empty(),
         "no declaration of `reorder` should be re-elaborated after pure reordering:\n{tsv}"
     );
+    assert!(
+        !tsv.lines().any(|line| line.starts_with("retry\treorder\t") || line.starts_with("retry\tbase\t")),
+        "cached theorem → forward function → imported function should replay without suspending:\n{tsv}"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1028,6 +1032,16 @@ fn replay_cannot_substitute_a_sibling_with_the_old_body() {
                theorem verify(): actual() = 7 { refl }";
     assert_edit_refused("twin", src, &src.replace("actual() -> Nat { 7", "actual() -> Nat { 8"),
         "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_hints_stop_at_an_edited_forward_dependency() {
+    // The first two source slices and all static resolutions still match.
+    // Following the old edges cannot vouch for the changed leaf.
+    let src = "theorem verify(): wrapper() = 7 { refl }\n\
+               fn wrapper() -> Nat { actual() }\n\
+               fn actual() -> Nat { 7 }";
+    assert_edit_refused("forward-edit", src, &src.replace("{ 7 }", "{ 8 }"), "error[conv/mismatch]");
 }
 
 #[test]

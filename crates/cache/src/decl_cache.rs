@@ -807,6 +807,16 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         module: &str,
         source_slice: &str,
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        self.lookup_with_hints(elab, module, source_slice, &mut Vec::new())
+    }
+
+    fn lookup_with_hints(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+        missing: &mut Vec<String>,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
         stats::count(Counter::DeclLookups);
         if self.skip_modules.contains(&module)
             || self.skip_names.and_then(|skip| skip.get(module))
@@ -822,16 +832,34 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         }
         let store = self.loaded.get_mut(module)?.as_mut()?;
         let mut dep_map = BTreeMap::new();
+        let mut absent = Vec::new();
         let rec = store.lookup_if(module, source_slice, |deps| {
             let _validate = stats::guard(Timer::DeclValidate);
             self.psi_index.sync(elab);
+            let mut unmatched_anonymous = false;
             for slot in deps {
-                dep_map.insert(slot.old_abs, self.psi_index.find_counterpart(slot)?);
+                if let Some(pos) = self.psi_index.find_counterpart(slot) {
+                    dep_map.insert(slot.old_abs, pos);
+                } else if let Some(key) = &slot.global_key {
+                    // A live key with the wrong hash is a real invalidation.
+                    if elab.has_global(key) {
+                        return None;
+                    }
+                    absent.push(key.clone());
+                } else {
+                    // A named prerequisite can also provide anonymous
+                    // bindings. They still need a match on the next lookup.
+                    unmatched_anonymous = true;
+                }
             }
-            Some(())
+            (!unmatched_anonymous || !absent.is_empty()).then_some(())
         })?;
         let _validate = stats::guard(Timer::DeclValidate);
         if elab.item_static_fingerprint(module, source_slice) != rec.static_fingerprint {
+            return None;
+        }
+        if !absent.is_empty() {
+            *missing = absent;
             return None;
         }
         Some((rec, dep_map))

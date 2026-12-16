@@ -531,6 +531,22 @@ impl DemandContext {
         bare
     }
 
+    /// A cached key names the defining module, never a re-export or a
+    /// generator to probe. Looking it up must not set a pending demand
+    /// or diagnose a cycle on the speculative path.
+    pub(crate) fn replay_target(&self, from: usize, key: &str) -> Option<ItemId> {
+        let (module, name) = key.split_once("::")?;
+        let &target = self.index.by_name.get(module)?;
+        if !self.index.closure_contains(from, target, true) {
+            return None;
+        }
+        let entry = self.index.modules[target].local.get(name)?;
+        let id = entry.origin.item;
+        (self.status(id) == ItemStatus::Unvisited
+            && crate::names::vis_allows(entry.vis, module, &self.index.modules[from].name))
+            .then_some(id)
+    }
+
     /// Demand a canonical `module::name` key (such as `algebra::Numeral` or
     /// `char::CharLiteral`) when its declaring module is in `active_module`'s
     /// transitive import closure.

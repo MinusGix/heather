@@ -116,6 +116,19 @@ pub trait DeclReplayProvider {
         module: &str,
         source_slice: &str,
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)>;
+
+    /// On a miss, a provider may suggest canonical keys whose bindings
+    /// are still absent. The driver can try cache-only replay of those
+    /// declarations, then must repeat the full lookup in the new world.
+    fn lookup_with_hints(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+        _missing: &mut Vec<String>,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        self.lookup(elab, module, source_slice)
+    }
 }
 
 impl DeclRecord {

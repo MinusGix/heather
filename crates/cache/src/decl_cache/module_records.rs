@@ -429,11 +429,14 @@ mod tests {
     use heather_elab::{Elaborator, LintProfile};
 
     fn fixture(tag: &str) -> (DeclRecordCache, Vec<DeclRecord>) {
+        fixture_with_source(tag, "fn helper(n: Nat) -> Nat { Succ(n) }\n\
+                                  theorem ok(): helper(1) = 2 { refl }\n")
+    }
+
+    fn fixture_with_source(tag: &str, src: &str) -> (DeclRecordCache, Vec<DeclRecord>) {
         let root = std::env::temp_dir().join(format!("heather-index-{tag}-{}", std::process::id()));
         let cache = DeclRecordCache::new(&root);
         let mut elab = Elaborator::with_prelude().unwrap();
-        let src = "fn helper(n: Nat) -> Nat { Succ(n) }\n\
-                   theorem ok(): helper(1) = 2 { refl }\n";
         let outcome = elab.elab_cyclic_modules_cached(
             &[("demo", src, LintProfile::Default)], None, true,
         ).unwrap();
@@ -557,6 +560,42 @@ mod tests {
         assert!(ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap().patch.is_empty());
         assert!(snapshot.decode(3, "demo", |_| Some(())).unwrap().0.source.contains("333"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scheduling_a_named_slot_cannot_bypass_an_anonymous_hash_mismatch() {
+        use crate::decl_cache::DemandDeclProvider;
+        use heather_elab::stats::{self, ScopeKind};
+
+        let src = "fn helper(n: Nat) -> Nat { Succ(n) }\n\
+                   fn two() -> Nat { 2 }\n\
+                   theorem ok(): helper(1) = two() { refl }\n";
+        let (cache, _) = fixture_with_source("mixed-slots", src);
+        let mut bundle = cache.load_module_records("demo", ImageFreshness::Exact).unwrap();
+        let slot = bundle.dep_slots[2].iter_mut()
+            .find(|slot| slot.global_key.as_deref() == Some("demo::two")).unwrap();
+        slot.global_key = None;
+        slot.hash = [0; 32];
+        let incoming = bundle.records.iter().zip(bundle.dep_slots).collect();
+        let bytes = encode(incoming, None, true, None, cache.limits).unwrap();
+        write_atomic(&cache.module_path("demo"), &bytes).unwrap();
+
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut provider = DemandDeclProvider::new(&cache, ImageFreshness::Exact, &[], None);
+        stats::enable();
+        // Commit two first. Only helper is still missing when ok starts.
+        let result = elab.elab_items_on_demand(
+            &[("demo", src, LintProfile::Default)], &[(0, 1), (0, 2)], Some(&mut provider), true,
+        );
+        stats::disable();
+        let rows = stats::take_rows();
+        let out = result.unwrap();
+        assert_eq!((out.replayed_items, out.elaborated_items), (2, 1));
+        assert!(out.records[1].was_replayed(), "the named helper should replay");
+        assert!(!out.records[2].was_replayed(), "the theorem needs a fresh check");
+        assert!(!rows.iter().any(|row| row.kind == ScopeKind::Retry),
+            "the named helper should be ready before the theorem starts");
+        let _ = std::fs::remove_dir_all(cache.dir);
     }
 
     #[test]
