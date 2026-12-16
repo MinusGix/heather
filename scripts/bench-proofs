@@ -3,7 +3,7 @@
 
 scripts/bench-proofs                    # source only, no compiler needed
 scripts/bench-proofs --measure          # also check and profile each proof
-scripts/bench-proofs --measure --loops  # only profile the probe loops and helpers
+scripts/bench-proofs --measure --loops  # profile both probe loops, binary search and helpers
 scripts/bench-proofs --measure --paths  # commit, its helpers and transfer to remove
 scripts/bench-proofs --measure --validity  # insertion and removal validity
 scripts/bench-proofs --measure --scanner   # scanner transition invariants
@@ -31,7 +31,9 @@ CASES = [
     (SORTED, "bsearch_fuel_spec", 10),
 ]
 LOOP_HELPERS = [(SWISS, "ProbeScan"), (SWISS, "probe_scan_spec"), (SWISS, "scan_contract"),
-                (LOOP, "extend_prefix")]
+                (LOOP, "extend_prefix"), (SWISS, "absent_of_full_probe"), (SWISS, "find_loop"),
+                (SWISS, "full_probe_has_empty"), (SWISS, "insert_loop"),
+                (SORTED, "nth_or_at"), (SORTED, "search_loop")]
 PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWISS, "fresh_commit"),
                 (SWISS, "candidate_path"), (SWISS, "fresh_path"), (SWISS, "geometry_path"), (SWISS, "slot_coordinates"),
                 ("lib/std/tactic/solver_path.hthr", "path_step"),
@@ -39,9 +41,10 @@ PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWIS
 TRANSFER = (SWISS, "swiss_remove_spec")
 SCANNER = [("lib/lang/lexer/lexer_slot_states.hthr", name) for name in
            ("slot_other_family", "slot_start_cases", "slot_clear_next", "slot_not_dot")]
-SCANNER += [("lib/lang/lexer/lexer_numeral_states.hthr", name) for name in ("before_numbers", "after_numbers")]
+# The step proofs import the state proofs. Check the client first.
 SCANNER += [("lib/lang/lexer/lexer_numeral_steps.hthr", name) for name in
             ("advance_zero", "advance_width", "advance_number", "first_mid", "first_cases")]
+SCANNER += [("lib/lang/lexer/lexer_numeral_states.hthr", name) for name in ("before_numbers", "after_numbers")]
 
 
 def code(src):
@@ -119,60 +122,57 @@ def score():
           f"loop library {delta[LOOP]:+d}, net across all three files {sum(delta.values()):+d}")
 
 
-def check(path, *flags):
-    cmd = ["target/release/heather", "check", "--limits", "dev,cpu=360", "--no-daemon",
-           "--kernel-workers", "1", "--deny-axioms", *flags, path]
-    result = subprocess.run(cmd, env=dict(os.environ, HEATHER_TACTIC_PROFILE="1"),
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if result.returncode:
-        sys.exit(result.stdout)
-    return result.stdout
-
-
-def profile(log):
-    counts = [(kind, int(n)) for kind, n in re.findall(r"^  (\S+) +(\d+) +[.\d]+ ms$", log, re.M)]
-    return (sum(n for _, n in counts),
-            sum(n for kind, n in counts if kind in ("Branches", "Cases")),
-            sum(n for kind, n in counts if kind == "Restore"))
+def measure_closure(path, wanted):
+    # An import cycle can cause --only to check a whole module. Charge
+    # each proof only the fresh item row with its module and declaration.
+    with tempfile.TemporaryDirectory() as tmp:
+        table = Path(tmp) / "item.tsv"
+        cmd = ["target/release/heather", "check", "--limits", "dev,cpu=600", "--no-daemon",
+               "--kernel-workers", "1", "--deny-axioms", "--timings", str(table), path]
+        print(f"Checking {path}", file=sys.stderr, flush=True)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode:
+            sys.exit(f"{result.stdout}\n{path}: heather check exited with {result.returncode}")
+        measured = {}
+        with table.open() as stream:
+            rows = csv.DictReader(stream, delimiter="\t")
+            if "tactic_requests" not in (rows.fieldnames or []):
+                sys.exit("Missing per-declaration tactic counters. Rebuild the release CLI.")
+            for row in rows:
+                key = (row["module"], row["item"])
+                if row["scope"] != "item" or key not in wanted:
+                    continue
+                if key in measured:
+                    sys.exit(f"{key}: multiple timing rows in {path}")
+                measured[key] = row
+        return measured
 
 
 def measure(cases):
     print(f"\n{'declaration':30}     body ms   gate ms  total ms   eval steps  requests  splits restores", flush=True)
-    warmed = set()
-    with tempfile.TemporaryDirectory() as tmp:
-        table = Path(tmp) / "item.tsv"
-        for path, name in cases:
-            # SortedVec's wider tactic world currently bypasses --only.
-            # A full uncached pass gives us its item row. The profile log
-            # has byte spans but no module identities, so omit requests.
-            flags = []
-            if path != SORTED:
-                if path not in warmed:
-                    check(path, "--cache")
-                    warmed.add(path)
-                flags = ["--cache", "--only", name]
-            log = check(path, *flags, "--timings", str(table))
-            # A changed declaration during a run may also be elaborated
-            # by --only. The request counters cover the whole process.
-            if path != SORTED and " 1 declaration elaborated for --only," not in log:
-                sys.exit(f"{name}: expected an isolated --only check. Rewarm and rerun on stable sources.")
-            with table.open() as stream:
-                rows = [r for r in csv.DictReader(stream, delimiter="\t")
-                        if (r["scope"], r["module"], r["item"]) == ("item", Path(path).stem, name)]
-            if len(rows) != 1:
-                sys.exit(f"{name}: expected exactly one timing row, got {len(rows)}")
-            row = rows[0]
-            ms = [int(row[k]) / 1e6 for k in ("decl_body_ns", "kernel_gate_ns", "total_ns")]
-            requests, splits, restores = ("-", "-", "-") if path == SORTED else profile(log)
-            print(f"{name:30} {ms[0]:11.2f} {ms[1]:9.2f} {ms[2]:9.2f} "
-                  f"{int(row['eval_steps']):12} {requests:>9} {splits:7} {restores:8}", flush=True)
+    # Checking a client already measures its imported helpers. Naming
+    # those modules as additional targets can elaborate them a second time.
+    wanted = {(Path(path).stem, name) for path, name in cases}
+    measured = {}
+    for path in dict.fromkeys(path for path, _ in cases):
+        pending = wanted - measured.keys()
+        if any(module == Path(path).stem for module, _ in pending):
+            measured.update(measure_closure(path, pending))
+    if missing := wanted - measured.keys():
+        sys.exit(f"Missing timing rows for {sorted(missing)}")
+    for path, name in cases:
+        row = measured[Path(path).stem, name]
+        ms = [int(row[k]) / 1e6 for k in ("decl_body_ns", "kernel_gate_ns", "total_ns")]
+        requests, splits, restores = [int(row["tactic_" + k]) for k in ("requests", "splits", "restores")]
+        print(f"{name:30} {ms[0]:11.2f} {ms[1]:9.2f} {ms[2]:9.2f} "
+              f"{int(row['eval_steps']):12} {requests:>9} {splits:7} {restores:8}", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--measure", action="store_true", help="check with the release CLI at kernel width one")
     subset = parser.add_mutually_exclusive_group()
-    subset.add_argument("--loops", action="store_true", help="restrict measurement to the two loops and their helpers")
+    subset.add_argument("--loops", action="store_true", help="restrict measurement to the two probes, binary search and their helpers")
     subset.add_argument("--paths", action="store_true", help="restrict measurement to commit, its helpers and removal")
     subset.add_argument("--validity", action="store_true", help="restrict measurement to insert/remove validity")
     subset.add_argument("--scanner", action="store_true", help="restrict measurement to the scanner transition proofs")
@@ -184,7 +184,7 @@ if __name__ == "__main__":
     if args.measure:
         cases = [(p, n) for p, n, _ in CASES]
         if args.loops:
-            measure(cases[:2] + LOOP_HELPERS)
+            measure(cases[:2] + [cases[-1]] + LOOP_HELPERS)
         elif args.paths:
             measure([(SWISS, "swiss_commit_insert_spec")] + PATH_HELPERS + [TRANSFER])
         elif args.validity:
