@@ -1,0 +1,33 @@
+import list;
+import utf8;
+import result;
+import lexer_scan;
+import lexer_tokens;
+import lexer_diagnostics;
+import lexer_diagnostic_spans;
+
+theorem value_before_refusal():
+    lex_detailed(utf8::encode("a 0e-2147483648 `")) = Err(ExponentRange(2, 5, 15)) { refl }
+
+theorem refusal_before_value():
+    lex_detailed(utf8::encode("a ` 0e-2147483648")) = Err(Scanner(2, REFUSED_UNEXPECTED, 2)) { refl }
+
+// Even with a further subscript, stop at the first overflow.
+theorem subscript_overflow():
+    lex_detailed(utf8::encode("x ·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆₀")) = Err(SlotRange(2, 64)) { refl }
+
+theorem bad_slot_after_prefix():
+    inspect_record(utf8::encode("a ·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆₀"),
+        Record(2, Cut::Found(Accepted(KIND_ARG_SLOT, 67, [])))) = Err(SlotRange(2, 64)) {
+    let source = utf8::encode("a ·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆₀");
+    failed_payload(source, 2, Accepted(KIND_ARG_SLOT, 67, []), SlotRange(2, 64), refl, refl)
+}
+
+theorem value_inside_refused_number():
+    lex_detailed(utf8::encode("x 0e2147483648_a")) = Err(ExponentRange(2, 4, 14)) { refl }
+
+theorem scalar_inside_refused_string():
+    lex_detailed(utf8::encode("x \"λ\\u{d800}")) = Err(ScalarRange(5, 13, 0xd800)) { refl }
+
+theorem scalar_inside_closed_string():
+    lex_detailed(utf8::encode("x \"λ\\u{110000}\"")) = Err(ScalarRange(5, 15, 0x110000)) { refl }

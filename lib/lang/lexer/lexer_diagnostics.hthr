@@ -1,0 +1,292 @@
+// Read the ordered records before erasing them to Scanned. A value
+// refusal can precede a later scanning error in the same source.
+import logic;
+import nat;
+import bool;
+import option;
+import list;
+import list_annotate;
+import bitvec;
+import bitvec_resize;
+import char;
+import lexer_escape;
+import pair;
+import result;
+import owned;
+import lexer_scan;
+import lexer_tokens;
+import lexer_number;
+import lexer_slot;
+import lexer_payload;
+import lexer_inversion;
+
+inductive LexFault {
+    Scanner(start: Nat, reason: u64, at: Nat),
+    ExponentRange(start: Nat, digits: Nat, end: Nat),
+    SlotRange(start: Nat, end: Nat),
+    ScalarRange(slash: Nat, end: Nat, value: Nat),
+    InvalidPayload(token: Token),
+}
+
+// Only complete Unicode escapes before a refusal can supersede it.
+// Keep reading hex digits after an overflow to get the whole span.
+inductive EscapePosition {
+    PlainText,
+    Backslash(slash: Nat),
+    Brace(slash: Nat),
+    InDigits(slash: Nat, value: Nat),
+}
+
+fn scalar_fault(xs: List<u64>, pos: EscapePosition, at: Nat, fallback: LexFault) → LexFault {
+    match xs {
+        Nil => fallback,
+        Cons(b, t) => match pos {
+            PlainText => scalar_fault(t, if b.eq_bit(92) { Backslash(at) } else { PlainText }, at + 1, fallback),
+            Backslash(start) => scalar_fault(t, if b.eq_bit(117) { Brace(start) } else { PlainText }, at + 1, fallback),
+            Brace(start) => if b.eq_bit(123) { scalar_fault(t, InDigits(start, 0), at + 1, fallback) } else { fallback },
+            InDigits(start, n) => {
+                let d = escape_digit(b);
+                if d.unsigned_lt_bit(16) { scalar_fault(t, InDigits(start, n * 16 + d.toNat()), at + 1, fallback) }
+                else if b.eq_bit(125) {
+                    if is_scalar(n) { scalar_fault(t, PlainText, at + 1, fallback) }
+                    else { ScalarRange(start, at + 1, n) }
+                } else { fallback }
+            },
+        },
+    }
+}
+
+fn text_fault(span: List<u8>, start: Nat, fallback: LexFault) → LexFault {
+    scalar_fault(span.drop(1).map(λ b => b.as_u64()), PlainText, start + 1, fallback)
+}
+
+fn magnitude_fault(source: List<u8>, start, end: Nat, fallback: LexFault) → LexFault {
+    let out = numeral_buffer(source.take(end).drop(start));
+    if out.value.eq_bit(0) { ExponentRange(start, start + out.after.nth(0).unwrap_or(0).toNat(), end) }
+    else { fallback }
+}
+
+// An invalid continuation after exponent digits can hide an earlier
+// overflow in this very token. The same priority applies to escapes in
+// a text literal whose closing delimiter is missing.
+fn scanner_fault(source: List<u8>, start: Nat, reason: u64, at: Nat) → LexFault {
+    let err = LexFault::Scanner(start, reason, at);
+    if reason.eq_bit(REFUSED_AFTER) { magnitude_fault(source, start, at, err) }
+    else if reason.eq_bit(REFUSED_AFTER_UNDERSCORE) { magnitude_fault(source, start, at - 1, err) }
+    else {
+        let first = source.nth(start).unwrap_or(0);
+        if first.eq_bit(34) || first.eq_bit(39) { text_fault(source.take(at).drop(start), start, err) }
+        else { err }
+    }
+}
+
+fn payload_fault(source: List<u8>, t: Token) → LexFault {
+    let span = source.take(t.end).drop(t.start);
+    if t.kind.eq_bit(KIND_SCALED) {
+        magnitude_fault(source, t.start, t.end, InvalidPayload(t))
+    } else if t.kind.eq_bit(KIND_ARG_SLOT) {
+        SlotRange(t.start, t.start + lex_slot(span).error_end.toNat())
+    } else if t.kind.eq_bit(KIND_STR) || t.kind.eq_bit(KIND_CHAR) { text_fault(span, t.start, InvalidPayload(t)) }
+    else { InvalidPayload(t) }
+}
+
+fn inspect_record(source: List<u8>, r: Record) → Result<Pair<Token, Payload>, LexFault> {
+    match r.cut {
+        Refusal(reason, at) => Err(scanner_fault(source, r.start, reason, at)),
+        Found(a) => {
+            let t = Token(a.kind, r.start, a.end);
+            match t.payload(source) {
+                None => Err(payload_fault(source, t)),
+                Some(v) => Ok(Pair(t, v)),
+            }
+        },
+    }
+}
+
+fn diagnose(source: List<u8>, rs: List<Record>) → Result<List<Pair<Token, Payload>>, LexFault> {
+    match rs {
+        Nil => Ok([]),
+        Cons(r, tail) => inspect_record(source, r).and_then(λ v => diagnose(source, tail).map(λ vs => Cons(v, vs))),
+    }
+}
+
+fn lex_detailed(source: List<u8>) → Result<List<Pair<Token, Payload>>, LexFault> {
+    diagnose(source, Record::of(source))
+}
+
+fn values_only(r: Result<List<Pair<Token, Payload>>, LexFault>) → Option<List<Pair<Token, Payload>>> {
+    match r { Err(_) => None, Ok(vs) => Some(vs) }
+}
+
+fn resolved(source: List<u8>, rs: List<Record>) → Type {
+    match rs {
+        Nil => True,
+        Cons(r, tail) => (∃ v: Pair<Token, Payload>, inspect_record(source, r) = Ok(v)) ∧ resolved(source, tail),
+    }
+}
+
+// Later errors are irrelevant. Every record before the one reported
+// yielded a value, including when a later scan would lose that prefix.
+fn first_fault(source: List<u8>, rs: List<Record>, e: LexFault) → Type {
+    ∃ pre: List<Record>, ∃ bad: Record, ∃ rest: List<Record>,
+        rs = pre ++ Cons(bad, rest) ∧ resolved(source, pre) ∧ inspect_record(source, bad) = Err(e)
+}
+
+theorem diagnose_first(source: List<u8>, rs: List<Record>, e: LexFault):
+    diagnose(source, rs) = Err(e) → first_fault(source, rs, e) {
+    match rs {
+        Nil => λ h => absurd(h),
+        Cons(r, tail) => λ h => {
+            let step: (inspect_record(source, r).and_then(λ v => diagnose(source, tail).map(λ vs => Cons(v, vs))) = Err(e)) = h;
+            match hit: inspect_record(source, r) {
+                Err(f) => {
+                    let eq: (Err<List<Pair<Token, Payload>>, LexFault>(f) = Err(e)) = rewrite(hit, in := step);
+                    invert eq;
+                    Exists([], Exists(r, Exists(tail, And(refl, And(trivial, hit)))))
+                },
+                Ok(v) => {
+                    let later: (diagnose(source, tail).map(λ vs => Cons(v, vs)) = Err(e)) = rewrite(hit, in := step);
+                    match next: diagnose(source, tail) {
+                        Ok(_) => absurd(rewrite(next, in := later)),
+                        Err(f) => {
+                            let eq: (Err<List<Pair<Token, Payload>>, LexFault>(f) = Err(e)) = rewrite(next, in := later);
+                            invert eq;
+                            let ⟨pre, bad, rest, shape, valid, failed⟩ = diagnose_first(source, tail, f, next);
+                            Exists(Cons(r, pre), Exists(bad, Exists(rest,
+                                And(List::cong_cons(r, shape), And(And(Exists(v, hit), valid), failed)))))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn record_scan(rs: List<Record>) → Scanned {
+    match rs {
+        Nil => Scanned::Tokens([]),
+        Cons(r, tail) => match r.cut {
+            Refusal(reason, at) => Scanned::Refused(r.start, reason, at),
+            Found(a) => record_scan(tail).push(Token(a.kind, r.start, a.end)),
+        },
+    }
+}
+
+theorem keep_record(keep: Bool, at: Nat, a: Accepted, rs: List<Record>):
+    record_scan(if keep { Cons(Record(at, Cut::Found(a)), rs) } else { rs }) =
+        if keep { record_scan(rs).push(Token(a.kind, at, a.end)) } else { record_scan(rs) } {
+    match keep { True => refl, False => refl }
+}
+
+fn more_records(more, at: Nat, c: Cut) → List<Record> {
+    match c {
+        Refusal(reason, pos) => [Record(at, Cut::Refusal(reason, pos))],
+        Found(a) => {
+            let rs = Record::from(more, a.kind, a.rest, a.end);
+            if Token::kept(a.kind) { Cons(Record(at, Cut::Found(a)), rs) } else { rs }
+        },
+    }
+}
+
+theorem records_at(fuel: Nat):
+    (previous: u64) → (rest: List<u8>) → (at: Nat) →
+    record_scan(Record::from(fuel, previous, rest, at)) = Scanned::from(fuel, previous, rest, at) {
+    match fuel {
+        Zero => λ previous rest at => match rest { Nil => refl, Cons(_, _) => refl },
+        Succ(more) => λ previous rest at => match rest {
+            Nil => refl,
+            Cons(b, tail) => {
+                let c = Accepted::longest(scan_begin(previous), Cons(b, tail), at, Cut::Refusal(REFUSED_UNEXPECTED, at));
+                let eq: (record_scan(more_records(more, at, c)) = continue_scan(more, at, c)) = match c {
+                    Refusal(_, _) => refl,
+                    Found(a) => {
+                        let step = keep_record(Token::kept(a.kind), at, a, Record::from(more, a.kind, a.rest, a.end));
+                        rewrite(records_at(more, a.kind, a.rest, a.end), in := step)
+                    },
+                };
+                eq
+            },
+        },
+    }
+}
+
+fn attach(t: Token, p: Option<Payload>, later: Option<List<Pair<Token, Payload>>>) → Option<List<Pair<Token, Payload>>> {
+    p.and_then(λ v => later.map(λ vs => Cons(Pair(t, v), vs)))
+}
+
+theorem push_values(source: List<u8>, scan: Scanned, t: Token):
+    scan.push(t).values(source) = attach(t, t.payload(source), scan.values(source)) {
+    match scan {
+        Refused(_, _, _) => {
+            let eq: (None<List<Pair<Token, Payload>>> = t.payload(source).and_then(λ _ => None<List<Pair<Token, Payload>>>)) =
+                match t.payload(source) { None => refl, Some(_) => refl };
+            eq
+        },
+        Tokens(ts) => {
+            let read: Token → Option<Payload> = λ u => u.payload(source);
+            let more = ts.annotate(read);
+            let eq: (t.payload(source).and_then(λ v => more.and_then(λ tail => Some(Cons(Pair(t, v), tail)))) =
+                attach(t, t.payload(source), more)) =
+                match t.payload(source) { None => refl, Some(_) => match more { None => refl, Some(_) => refl } };
+            trans(List::annotate_cons(t, ts, read), eq)
+        },
+    }
+}
+
+theorem attach_result(t: Token, p: Option<Payload>, e: LexFault, later: Result<List<Pair<Token, Payload>>, LexFault>):
+    values_only((match p as λ _ => Result<Pair<Token, Payload>, LexFault> { None => Err(e), Some(v) => Ok(Pair(t, v)) }).and_then(λ v => later.map(λ vs => Cons(v, vs)))) =
+        attach(t, p, values_only(later)) {
+    match p { None => refl, Some(_) => match later { Ok(_) => refl, Err(_) => refl } }
+}
+
+theorem record_values(source: List<u8>, rs: List<Record>):
+    values_only(diagnose(source, rs)) = record_scan(rs).values(source) {
+    match rs {
+        Nil => refl,
+        Cons(r, tail) => match r {
+            Record(at, c) => match c {
+                Refusal(_, _) => refl,
+                Found(a) => {
+                    let t = Token(a.kind, at, a.end);
+                    let step = attach_result(t, t.payload(source), payload_fault(source, t), diagnose(source, tail));
+                    trans(rewrite(record_values(source, tail), in := step), sym(push_values(source, record_scan(tail), t)))
+                },
+            },
+        },
+    }
+}
+
+theorem diagnostics_agree(source: List<u8>): values_only(lex_detailed(source)) = lex_values(source) {
+    trans(record_values(source, Record::of(source)),
+        cong(records_at(source.len(), 0, source, 0)))
+}
+
+// Conversely a good prefix and one bad record determine the whole
+// answer. This direction does not need a successful scan of the tail.
+theorem report_at(source: List<u8>, pre: List<Record>, bad: Record, rest: List<Record>, e: LexFault,
+    failed: inspect_record(source, bad) = Err(e)):
+    resolved(source, pre) → diagnose(source, pre ++ Cons(bad, rest)) = Err(e) {
+    match pre {
+        Nil => λ _ => {
+            let eq: (inspect_record(source, bad).and_then(λ v => diagnose(source, rest).map(λ vs => Cons(v, vs))) = Err(e)) =
+                { rewrite failed; refl };
+            eq
+        },
+        Cons(r, tail) => λ ok => {
+            let ⟨v, hit⟩ = ok.left;
+            let ih = report_at(source, tail, bad, rest, e, failed, ok.right);
+            let eq: (inspect_record(source, r).and_then(λ x =>
+                diagnose(source, tail ++ Cons(bad, rest)).map(λ vs => Cons(x, vs))) = Err(e)) =
+                { rewrite hit, ih; refl };
+            eq
+        },
+    }
+}
+
+theorem first_fault_iff(source: List<u8>, e: LexFault):
+    lex_detailed(source) = Err(e) ↔ first_fault(source, Record::of(source), e) {
+    Iff(mp := diagnose_first(source, Record::of(source), e), mpr := λ h => {
+        let ⟨pre, bad, rest, shape, ok, failed⟩ = h;
+        rewrite(sym(shape), in := report_at(source, pre, bad, rest, e, failed, ok))
+    })
+}

@@ -1,0 +1,183 @@
+// The diagnostic coordinates consumed by the CLI are absolute byte
+// offsets. The two numerical readers report different relative offsets.
+import logic;
+import lexer_forward;
+import lexer_scaled_forward;
+import lexer_slot_source;
+import nat;
+import bool;
+import list;
+import bitvec;
+import char;
+import lexer_values;
+import lexer_escape;
+import pair;
+import result;
+import option;
+import owned;
+import lexer_scan;
+import lexer_tokens;
+import lexer_slot;
+import lexer_slot_values;
+import lexer_number;
+import lexer_numeral_spelling;
+import lexer_spelled_scale;
+import lexer_numeral_agreement;
+import lexer_payload;
+import lexer_diagnostics;
+
+theorem failed_payload(source: List<u8>, at: Nat, a: Accepted, e: LexFault,
+    bad: Token(a.kind, at, a.end).payload(source) = None, fault: payload_fault(source, Token(a.kind, at, a.end)) = e):
+    inspect_record(source, Record(at, Cut::Found(a))) = Err(e) {
+    let t = Token(a.kind, at, a.end);
+    let eq: ((match t.payload(source) as λ _ => Result<Pair<Token, Payload>, LexFault> { None => Err(payload_fault(source, t)), Some(v) => Ok(Pair(t, v)) }) = Err(e)) =
+        { rewrite bad, fault; refl };
+    eq
+}
+
+theorem magnitude_diagnostic(source: List<u8>, at, stop: Nat, f: ScaledSpelling, fallback: LexFault,
+    shape: source.take(stop).drop(at) = f.bytes(), pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64),
+    large: 0x7fffffff < f.magnitude()):
+    magnitude_fault(source, at, stop, fallback) = ExponentRange(at, at + f.digits_at(), stop) {
+    let ⟨_, zero, offset⟩ = scaled_overflow(f, pos, fits, large);
+    let buf = numeral_buffer(source.take(stop).drop(at));
+    let eq: ((if buf.value.eq_bit(0) { LexFault::ExponentRange(at, at + buf.after.nth(0).unwrap_or(0).toNat(), stop) }
+        else { fallback }) = ExponentRange(at, at + f.digits_at(), stop)) = { rewrite shape, zero, offset; refl };
+    eq
+}
+
+theorem refused_exponent(source: List<u8>, at, stop: Nat, f: ScaledSpelling,
+    shape: source.take(stop).drop(at) = f.bytes(), pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64),
+    large: 0x7fffffff < f.magnitude()):
+    scanner_fault(source, at, REFUSED_AFTER, stop) = ExponentRange(at, at + f.digits_at(), stop) ∧
+    scanner_fault(source, at, REFUSED_AFTER_UNDERSCORE, stop + 1) = ExponentRange(at, at + f.digits_at(), stop) {
+    let issue = LexFault::Scanner(at, REFUSED_AFTER_UNDERSCORE, stop + 1);
+    let back: (stop + 1 - 1 = stop) = omega;
+    let earlier: (magnitude_fault(source, at, stop + 1 - 1, issue) = ExponentRange(at, at + f.digits_at(), stop)) = {
+        rewrite back;
+        magnitude_diagnostic(source, at, stop, f, issue, shape, pos, fits, large)
+    };
+    And(magnitude_diagnostic(source, at, stop, f, Scanner(at, REFUSED_AFTER, stop), shape, pos, fits, large), earlier)
+}
+
+theorem exponent_diagnostic(source, rest: List<u8>, at, stop: Nat, f: ScaledSpelling,
+    shape: source.take(stop).drop(at) = f.bytes(), pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64),
+    large: 0x7fffffff < f.magnitude()):
+    inspect_record(source, Record(at, Cut::Found(Accepted(KIND_SCALED, stop, rest)))) =
+        Err(ExponentRange(at, at + f.digits_at(), stop)) {
+    let none = scaled_overflow(f, pos, fits, large).left;
+    let fail: (numeral_value(True, source.take(stop).drop(at)).map(λ n => Payload::Number(n)) = None) =
+        { rewrite shape, none; refl };
+    let fault = magnitude_diagnostic(source, at, stop, f, InvalidPayload(Token(KIND_SCALED, at, stop)), shape, pos, fits, large);
+    failed_payload(source, at, Accepted(KIND_SCALED, stop, rest), ExponentRange(at, at + f.digits_at(), stop), fail, fault)
+}
+
+theorem slot_diagnostic(source, rest: List<u8>, at, stop: Nat, b: u8, tail: List<u8>, prefix, pos: Nat,
+    shape: source.take(stop).drop(at) = slot_span(Cons(b, tail)),
+    digits: slot_digits(Cons(b, tail)), fits: slot_span(Cons(b, tail)).len() < Nat::pow(2, 64),
+    over: slot_decimal(Cons(b, tail), 0, 2) = Pair(prefix, Succ(pos))):
+    inspect_record(source, Record(at, Cut::Found(Accepted(KIND_ARG_SLOT, stop, rest)))) =
+        Err(SlotRange(at, at + Succ(pos))) {
+    let r = lex_slot(slot_span(Cons(b, tail)));
+    let answer = trans(slot_agrees(Cons(b, tail), digits, fits), over);
+    let bad: (slot_answer(Pair(r.index.toNat(), r.error_end.toNat())) = None) = { rewrite answer; refl };
+    let fail: (slot_payload(source.take(stop).drop(at)) = None) = { rewrite shape; bad };
+    let offset: (r.error_end.toNat() = Succ(pos)) = cong_fn(λ p => p.snd, answer);
+    let where_: (LexFault::SlotRange(at, at + lex_slot(source.take(stop).drop(at)).error_end.toNat()) =
+        SlotRange(at, at + Succ(pos))) = { rewrite shape, offset; refl };
+    failed_payload(source, at, Accepted(KIND_ARG_SLOT, stop, rest), SlotRange(at, at + Succ(pos)), fail, where_)
+}
+
+// At a cursor reached after a good prefix, the grammar and the
+// boundary alone determine the reported error. The suffix may fail.
+theorem report_found(source: List<u8>, pre: List<Record>, previous: u64, at, fuel: Nat, a: Accepted, e: LexFault,
+    ok: resolved(source, pre), kept: Token::kept(a.kind) = True, bad: inspect_record(source, Record(at, Cut::Found(a))) = Err(e)):
+    (xs: List<u8>) → 0 < xs.len() →
+    Record::of(source) = pre ++ Record::from(Succ(fuel), previous, xs, at) →
+    Accepted::longest(scan_begin(previous), xs, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) = Cut::Found(a) →
+    lex_detailed(source) = Err(e) {
+    λ xs => match xs {
+        Nil => λ pos _ _ => false_elim(pos),
+        Cons(b, t) => λ _ prefix cut => {
+            let later = Record::from(fuel, a.kind, a.rest, a.end);
+            let head = Record(at, Cut::Found(a));
+            let eq: ((if Token::kept(a.kind) { Cons(head, later) } else { later }) = Cons(head, later)) = { rewrite kept; refl };
+            let step: (Record::from(Succ(fuel), previous, Cons(b, t), at) = Cons(head, later)) =
+                trans(cong_fn(λ c => more_records(fuel, at, c), cut), eq);
+            let stream = rewrite(step, in := prefix);
+            rewrite(sym(stream), in := report_at(source, pre, head, later, e, bad, ok))
+        },
+    }
+}
+
+theorem span_at(source, xs, rest: List<u8>, at: Nat, here: source.drop(at) = xs ++ rest):
+    source.take(at + xs.len()).drop(at) = xs {
+    let len: (at + xs.len() - at = xs.len()) = omega;
+    rewrite source.drop_take(at + xs.len(), at), here, len;
+    xs.take_append_len(rest)
+}
+
+theorem exponent_fault_at(source: List<u8>, pre: List<Record>, previous: u64, at, fuel: Nat,
+    f: ScaledSpelling, rest: List<u8>, ok: resolved(source, pre),
+    prefix: Record::of(source) = pre ++ Record::from(Succ(fuel), previous, source.drop(at), at),
+    here: source.drop(at) = f.bytes() ++ rest, stop: boundary(rest, scaled_end(f)),
+    pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64), large: 0x7fffffff < f.magnitude()):
+    lex_detailed(source) = Err(ExponentRange(at, at + f.digits_at(), at + f.bytes().len())) {
+    let end = at + f.bytes().len();
+    let bad = exponent_diagnostic(source, rest, at, end, f, span_at(source, f.bytes(), rest, at, here), pos, fits, large);
+    let nonempty: (0 < (f.bytes() ++ rest).len()) = { rewrite f.bytes().len_append(rest); omega };
+    report_found(source, pre, previous, at, fuel, Accepted(KIND_SCALED, end, rest),
+        ExponentRange(at, at + f.digits_at(), end), ok, refl, bad, f.bytes() ++ rest, nonempty,
+        rewrite(here, in := prefix), scaled_cut(f, rest, previous, at, stop))
+}
+
+theorem slot_fault_at(source: List<u8>, pre: List<Record>, previous: u64, at, fuel: Nat,
+    b: u8, tail, rest: List<u8>, count, pos: Nat, ok: resolved(source, pre),
+    prefix: Record::of(source) = pre ++ Record::from(Succ(fuel), previous, source.drop(at), at),
+    here: source.drop(at) = slot_span(Cons(b, tail)) ++ rest, stop: slot_boundary(rest),
+    digits: slot_digits(Cons(b, tail)), fits: slot_span(Cons(b, tail)).len() < Nat::pow(2, 64),
+    over: slot_decimal(Cons(b, tail), 0, 2) = Pair(count, Succ(pos))):
+    lex_detailed(source) = Err(SlotRange(at, at + Succ(pos))) {
+    let span = slot_span(Cons(b, tail));
+    let end = at + span.len();
+    let bad = slot_diagnostic(source, rest, at, end, b, tail, count, pos, span_at(source, span, rest, at, here), digits, fits, over);
+    report_found(source, pre, previous, at, fuel, Accepted(KIND_ARG_SLOT, end, rest), SlotRange(at, at + Succ(pos)),
+        ok, refl, bad, span ++ rest, trivial, rewrite(here, in := prefix), slot_longest_before(Cons(b, tail), rest, at, previous, digits, stop))
+}
+
+// The escape step may reject before the closing brace. Diagnostics
+// cover all digits, including those after the value grew too large.
+theorem scalar_digits_fault(ds, rest: List<u64>, slash: Nat, fallback: LexFault):
+    (at, n: Nat) → hex_digits(ds) → is_scalar(hex_value(ds, n)) = False →
+    scalar_fault(ds ++ Cons(125, rest), InDigits(slash, n), at, fallback) =
+        ScalarRange(slash, at + ds.len() + 1, hex_value(ds, n)) {
+    match ds {
+        Nil => λ at n _ bad => {
+            let eq: ((if is_scalar(n) { scalar_fault(rest, PlainText, at + 1, fallback) }
+                else { LexFault::ScalarRange(slash, at + 1, n) }) = ScalarRange(slash, at + 1, n)) = { rewrite bad; refl };
+            eq
+        },
+        Cons(b, t) => λ at n good bad => {
+            let d = escape_digit(b);
+            let xs = t ++ Cons(125, rest);
+            let next = n * 16 + d.toNat();
+            let tail = scalar_fault(xs, InDigits(slash, next), at + 1, fallback);
+            let step: ((if d.unsigned_lt_bit(16) { tail } else if b.eq_bit(125) {
+                    if is_scalar(n) { scalar_fault(xs, PlainText, at + 1, fallback) } else { ScalarRange(slash, at + 1, n) }
+                } else { fallback }) = tail) = { rewrite BitVec::unsigned_lt_bit_true(d, 16, good.left); refl };
+            let end: (at + 1 + t.len() + 1 = at + Cons(b, t).len() + 1) = omega;
+            trans(step, rewrite(end, in := scalar_digits_fault(t, rest, slash, fallback, at + 1, next, good.right, bad)))
+        },
+    }
+}
+
+theorem scalar_diagnostic(b: u64, ds, rest: List<u64>, slash: Nat, fallback: LexFault,
+    first: escape_digit(b) < 16, good: hex_digits(ds), bad: is_scalar(hex_value(Cons(b, ds), 0)) = False):
+    read_escape(0, Cons(117, Cons(123, Cons(b, ds ++ Cons(125, rest))))) = None ∧
+    scalar_fault([92, 117, 123, b] ++ ds ++ Cons(125, rest), PlainText, slash, fallback) =
+        ScalarRange(slash, slash + 3 + Cons(b, ds).len() + 1, hex_value(Cons(b, ds), 0)) {
+    let n = hex_value(Cons(b, ds), 0);
+    let fail: ((if is_scalar(n) { Some(Pair(n, rest)) } else { None }) = None) = { rewrite bad; refl };
+    And(trans(unicode_escape(b, ds, rest, first, good), fail),
+        scalar_digits_fault(Cons(b, ds), rest, slash, fallback, slash + 3, 0, And(first, good), bad))
+}
