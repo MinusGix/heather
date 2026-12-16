@@ -1,0 +1,275 @@
+// Direct evidence for a scalar run that exits or exhausts its fuel.
+// A completed prefix and a stopped suffix share one register file.
+// Loop iterations get separate files, including the last partial pass.
+import bytes_level;
+import bytes_level_agree::{Live};
+import bytes_level_arena;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_packed;
+import bytes_level_words;
+import bytes_level_words_body;
+import bytes_level_words_leaf;
+import function_ir;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn WordContext::goes(self ctx: WordContext, x: Stop) → RoutineStops() {
+    peak_stops(x, ctx.calls, word_depth(ctx.depth), ctx.depth + 1)
+}
+
+fn WordStopped(b: Body, ctx: WordContext, x: Stop, fuel: Nat, used: List<Nat>, c: WordConfig) → Type {
+    Exists<Nat → BitVec(64)>(λ regs => c.locals.shown(ctx, regs, used) ∧ ((regs(ctx.spare) = BitVec::zero()) ∧
+        b.Stops(ctx.spans, ctx.blocks, register_views(regs), ctx.answers(), ctx.goes(x), x, ctx.spare, fuel, c.now())))
+}
+
+fn WordStopProof(b: Body, ctx: WordContext) → Type {
+    (fuel: Nat) → (kinds, bound: List<Typed>) → (used, used2: List<Nat>) → (c: WordConfig) → (x: Stop) →
+    b.check(ctx.sigs, kinds) = Some(bound) → b.fresh(used) = Some(used2) → b.word_run(ctx.blocks, ctx.calls, fuel, c).stopped() = Some(x) →
+    Scoped(c.locals.views(), used, kinds) → Frames(WordLocals::empty().views(), c.locals.views(), [], used) →
+    (Mem(ctx.spare, used2) → False) → WordStopped(b, ctx, x, fuel, used, c)
+}
+
+theorem stopped_spare(ctx: WordContext, b: Body, l: WordLocals, used, used2: List<Nat>, fresh: b.fresh(used) = Some(used2),
+    blank: Frames(WordLocals::empty().views(), l.views(), [], used), absent: Mem(ctx.spare, used2) → False):
+    l.registers(ctx.spans, ctx.spare) = BitVec::zero() {
+    blank_spare(l, ctx, used, λ m => absent(b.fresh_grows(used, used2, fresh, ctx.spare, m)), blank)
+}
+
+// Neither the input read nor the result binding can exit or use fuel.
+// This isolates the running part of a call, loop or routine.
+theorem stopped_between<A, B, C, D>(input: Option<A>, io: Io, run: A → Ran<B>, output: B → Option<C>, world: B → Io, finish: B → C → D, x: Stop,
+    ran: Ran::of(input, io).then(λ a => run(a).then(λ b => Ran::of(output(b), world(b)).then(λ c => Done(finish(b, c))))).stopped() = Some(x)):
+    Exists<A>(λ a => (input = Some(a)) ∧ (run(a).stopped() = Some(x))) {
+    let next = λ (b: B) => Ran::of(output(b), world(b)).then(λ c => Done(finish(b, c)));
+    match Ran::then_stopped<A, D>(Ran::of(input, io), λ a => run(a).then(next), x, ran) {
+        Inl(bad) => false_elim(Ran::of_stopped<A>(input, io, x, bad)),
+        Inr(one) => match Ran::then_stopped<B, D>(run(one.witness), next, x, one.proof.right) {
+            Inl(stop) => Exists(one.witness, ⟨Ran::of_done<A>(input, io, one.witness, one.proof.left), stop⟩),
+            Inr(two) => {
+                let b = two.witness;
+                false_elim(Ran::done_not_stopped<C, D>(output(b), world(b), finish(b), x, two.proof.right))
+            },
+        },
+    }
+}
+
+theorem word_seq_stop(ctx: WordContext, quiet: ctx.alloc = False, a, b: Body, prefix: WordProof(a, ctx),
+    first: WordStopProof(a, ctx), rest: WordStopProof(b, ctx)): WordStopProof(Seq(a, b), ctx) {
+    λ fuel kinds bound used used2 c x checked fresh ran scoped blank absent => {
+        let ck = Option::and_then_some(a.check(ctx.sigs, kinds), λ k => b.check(ctx.sigs, k), bound, checked);
+        let fr = Option::and_then_some(a.fresh(used), λ u => b.fresh(u), used2, fresh);
+        let free = λ (m: Mem(ctx.spare, fr.witness)) => absent(b.fresh_grows(fr.witness, used2, fr.proof.right, ctx.spare, m));
+        match Ran::then_stopped<WordConfig, WordConfig>(a.word_run(ctx.blocks, ctx.calls, fuel, c),
+            λ mid => b.word_run(ctx.blocks, ctx.calls, fuel, mid), x, ran) {
+            Inl(stop) => {
+                let got = first(fuel, kinds, ck.witness, used, fr.witness, c, x, ck.proof.left, fr.proof.left, stop, scoped, blank, free);
+                Exists(got.witness, ⟨got.proof.left, ⟨got.proof.right.left, Inl(got.proof.right.right)⟩⟩)
+            },
+            Inr(one) => {
+                let mid = one.witness;
+                let done = prefix(fuel, kinds, ck.witness, used, fr.witness, c, mid, ck.proof.left, fr.proof.left, one.proof.left, scoped);
+                let frame = frames_trans(WordLocals::empty().views(), c.locals.views(), mid.locals.views(), [], used, fr.witness, blank, done.scope.right);
+                let got = rest(fuel, ck.witness, bound, fr.witness, used2, mid, x, ck.proof.right, fr.proof.right, one.proof.right, done.scope.left, frame, absent);
+                let regs = got.witness;
+                let before = shows_back(c.locals.views(), mid.locals.views(), ctx.spans, register_views(regs), used, fr.witness, done.scope.right, got.proof.left);
+                let held = done.holds(regs, got.proof.right.left, got.proof.left, free, λ h => absurd(trans(sym(quiet), h)));
+                Exists(regs, ⟨before, ⟨got.proof.right.left, Inr(Exists(mid.now(), ⟨held, got.proof.right.right⟩))⟩⟩)
+            },
+        }
+    }
+}
+
+theorem word_branch_stop(ctx: WordContext, id: Nat, a, b: Body, yes: WordStopProof(a, ctx), no: WordStopProof(b, ctx)):
+    WordStopProof(Branch(id, a, b), ctx) {
+    λ fuel kinds bound used used2 c x checked fresh ran scoped blank absent => {
+        let checks = a.check(ctx.sigs, kinds).and_then(λ ay => b.check(ctx.sigs, kinds).and_then(λ an => Some(meet_kinds(ay, an))));
+        let has = true_of_some<List<Typed>>(has_kind(kinds, id, WordKind), checks, bound, checked);
+        let both = true_some<List<Typed>>(has_kind(kinds, id, WordKind), checks, bound, checked);
+        let ca = Option::and_then_some(a.check(ctx.sigs, kinds), λ ay => b.check(ctx.sigs, kinds).and_then(λ an => Some(meet_kinds(ay, an))), bound, both);
+        let cb = Option::and_then_some(b.check(ctx.sigs, kinds), λ an => Some(meet_kinds(ca.witness, an)), bound, ca.proof.right);
+        let fa = Option::and_then_some(a.fresh(used), λ uy => b.fresh(used).and_then(λ un => Some(join_ids(uy, un, used))), used2, fresh);
+        let fb = Option::and_then_some(b.fresh(used), λ un => Some(join_ids(fa.witness, un, used)), used2, fa.proof.right);
+        let uy = fa.witness;
+        let un = fb.witness;
+        let u = Option::some_inj(join_ids(uy, un, used), used2, fb.proof.right);
+        let gy = a.fresh_grows(used, uy, fa.proof.left);
+        let l = c.locals.views();
+        let picked = λ (regs: Nat → BitVec(64)) (bit: Bool) => match bit {
+            True => a.Stops(ctx.spans, ctx.blocks, register_views(regs), ctx.answers(), ctx.goes(x), x, ctx.spare, fuel, c.now()),
+            False => b.Stops(ctx.spans, ctx.blocks, register_views(regs), ctx.answers(), ctx.goes(x), x, ctx.spare, fuel, c.now()),
+        };
+        let word = λ (regs: Nat → BitVec(64)) (shows: c.locals.shown(ctx, regs, used)) =>
+            cong_fn<BitVec(1), Bool>(λ v => v.head_bit(), l.agrees_word(ctx.spans, register_views(regs), kinds, id, has,
+                l.agrees_of(ctx.spans, register_views(regs), used, shows, kinds, scoped.left), 1));
+        (match l.words(1, id).head_bit() as λ bit => l.words(1, id).head_bit() = bit →
+            (match bit { True => a.word_run(ctx.blocks, ctx.calls, fuel, c), False => b.word_run(ctx.blocks, ctx.calls, fuel, c) }).stopped() = Some(x) →
+            WordStopped(Branch(id, a, b), ctx, x, fuel, used, c) {
+            True => λ e stop => {
+                let got = yes(fuel, kinds, ca.witness, used, uy, c, x, ca.proof.left, fa.proof.left, stop, scoped, blank,
+                    λ m => absent(j(u, λ w _ => Mem(ctx.spare, w), join_ids_l(uy, un, used, ctx.spare, m))));
+                let regs = got.witness;
+                Exists(regs, ⟨got.proof.left, ⟨got.proof.right.left, j(sym(trans(word(regs, got.proof.left), e)), λ bit _ => picked(regs, bit), got.proof.right.right)⟩⟩)
+            },
+            False => λ e stop => {
+                let got = no(fuel, kinds, cb.witness, used, un, c, x, cb.proof.left, fb.proof.left, stop, scoped, blank,
+                    λ m => absent(j(u, λ w _ => Mem(ctx.spare, w), join_ids_r(uy, un, used, gy, ctx.spare, m))));
+                let regs = got.witness;
+                Exists(regs, ⟨got.proof.left, ⟨got.proof.right.left, j(sym(trans(word(regs, got.proof.left), e)), λ bit _ => picked(regs, bit), got.proof.right.right)⟩⟩)
+            },
+        })(refl, ran)
+    }
+}
+
+theorem word_call_stop(ctx: WordContext, f: Nat, args, outs: List<Typed>): WordStopProof(Call(f, args, outs), ctx) {
+    λ fuel kinds bound used used2 c x checked fresh ran scoped blank absent => {
+        let one = stopped_between<List<Value>, Answer, WordLocals, WordConfig>(read_values(args, c.locals.views()), c.io,
+            λ xs => ctx.calls(f, xs, c.memory, c.io), λ a => c.locals.bind_many(outs, a.words), λ a => a.io,
+            λ a l => WordConfig(l, a.heap, a.io), x, ran);
+        let regs = c.locals.registers(ctx.spans);
+        let shows: c.locals.shown(ctx, regs, used) = λ id _ => c.locals.shows_registers(ctx.spans, id);
+        let zero = stopped_spare(ctx, Call(f, args, outs), c.locals, used, used2, fresh, blank, absent);
+        let ok = has_kinds(kinds, args) && fits_signature(ctx.sigs, f, args, outs);
+        let has = Bool::and_true_split(true_of_some<List<Typed>>(ok, bind_kinds(kinds, outs), bound, checked)).left;
+        let agrees = c.locals.views().agrees_of(ctx.spans, register_views(regs), used, shows, kinds, scoped.left);
+        let inputs = read_values_lower(ctx.spans, register_views(regs), c.locals.views(), kinds, agrees, args, has, one.witness, one.proof.left);
+        Exists(regs, ⟨shows, ⟨zero, Exists(one.witness, ⟨inputs, ⟨one.proof.right, (ctx.depth + 1).le_refl()⟩⟩)⟩⟩)
+    }
+}
+
+fn WordPassStop(ctx: WordContext, inner: Body, x: Stop) → Valuation() → Nat → Now → Type {
+    λ v k from => inner.Stops(ctx.spans, ctx.blocks, v, ctx.answers(), ctx.goes(x), x, ctx.spare, k, from)
+}
+
+fn WordLaterStop(ctx: WordContext, inner: Body, x: Stop, params: List<Typed>, fuel: Nat) → List<BitVec(64)> → Now → Type {
+    LaterStop(WordPass(ctx, inner), WordPassStop(ctx, inner, x), params, λ v => inner.turn(v), x.ZeroAt(), fuel)
+}
+
+theorem word_iterations_stop(ctx: WordContext, quiet: ctx.alloc = False, params: List<Typed>, inner: Body,
+    proof: WordProof(inner, ctx), stops: WordStopProof(inner, ctx), start, bound: List<Typed>, u0, inside: List<Nat>,
+    bind: bind_kinds([], params) = Some(start), check: inner.check(ctx.sigs, start) = Some(bound),
+    fresh: fresh_ids([], typed_ids(params)) = Some(u0), names: inner.fresh(u0) = Some(inside), absent: Mem(ctx.spare, inside) → False,
+    x: Stop, fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) →
+    word_later(λ n c => inner.word_run(ctx.blocks, ctx.calls, n, c), params, inner, fuel, state, m, io).stopped() = Some(x) →
+    WordLaterStop(ctx, inner, x, params, fuel, lower_values(ctx.spans, state), Now(m, io)) {
+    match fuel {
+        Zero => λ state m io e => x.zero_of(io, e),
+        Succ(n) => λ state m io ran => {
+            let later = word_later(λ k c => inner.word_run(ctx.blocks, ctx.calls, k, c), params, inner, n);
+            let init = WordLocals::empty().bind_many(params, state);
+            let step = λ (l: WordLocals) => inner.word_run(ctx.blocks, ctx.calls, n, WordConfig(l, m, io));
+            let next = λ (c: WordConfig) => pass_after(λ v => inner.turn(v), later, c.views());
+            match Ran::then_stopped<WordLocals, Ended>(Ran::of(init, io), λ l => step(l).then(next), x, ran) {
+                Inl(bad) => false_elim(Ran::of_stopped<WordLocals>(init, io, x, bad)),
+                Inr(one) => {
+                    let l = one.witness;
+                    let entered = WordLocals::empty().bindings(params, state, l, m, io, [], [], u0, [], start,
+                        Ran::of_done<WordLocals>(init, io, l, one.proof.left), fresh, bind, word_empty_scope()).left;
+                    let input = λ (v: Valuation()) (shows: (id: Nat) → Mem(id, u0) → l.views().Shows(ctx.spans, v, id)) =>
+                        read_values_lower(ctx.spans, v, l.views(), start, l.views().agrees_of(ctx.spans, v, u0, shows, start, entered.left.left.left),
+                            params, bind_kinds_has(params, [], start, bind), state, entered.right);
+                    match Ran::then_stopped<WordConfig, Ended>(step(l), next, x, one.proof.right) {
+                        Inl(stop) => {
+                            let got = stops(n, start, bound, u0, inside, WordConfig(l, m, io), x, check, names, stop, entered.left.left, entered.left.right, absent);
+                            let v = register_views(got.witness);
+                            Exists(v, ⟨sym(input(v, got.proof.left)), Inl(got.proof.right.right)⟩)
+                        },
+                        Inr(two) => {
+                            let c = two.witness;
+                            let g = pass_after_goes(λ v => inner.turn(v), later, c.views(), x, two.proof.right);
+                            let ids = g.witness;
+                            let more = g.proof.right.witness;
+                            let body = proof(n, start, bound, u0, inside, WordConfig(l, m, io), c, check, names, two.proof.left, entered.left.left);
+                            let regs = c.locals.registers(ctx.spans);
+                            let v = register_views(regs);
+                            let shows: c.locals.shown(ctx, regs, inside) = λ id _ => c.locals.shows_registers(ctx.spans, id);
+                            let zero = word_spare(l, c.locals, ctx, u0, inside, absent, entered.left.right, body.scope.right);
+                            let before = shows_back(l.views(), c.locals.views(), ctx.spans, v, u0, inside, body.scope.right, shows);
+                            let held = body.holds(regs, zero, shows, absent, λ h => absurd(trans(sym(quiet), h)));
+                            let turn = body.turn(regs, shows, Turn(True, ids), g.proof.left);
+                            let tk = turn.right;
+                            let final = c.locals.views().agrees_of(ctx.spans, v, inside, shows, tk.witness, tk.proof.right);
+                            let outputs = read_values_lower(ctx.spans, v, c.locals.views(), tk.witness, final, ids, tk.proof.left, more, g.proof.right.proof.left);
+                            let tail = word_iterations_stop(ctx, quiet, params, inner, proof, stops, start, bound, u0, inside,
+                                bind, check, fresh, names, absent, x, n, more, c.memory, c.io, g.proof.right.proof.right);
+                            let path = j(outputs, λ ws _ => WordLaterStop(ctx, inner, x, params, n, ws, c.now()), tail);
+                            Exists(v, ⟨sym(input(v, before)), Inr(Exists(c.now(), ⟨held, Exists(ids, ⟨turn.left, path⟩)⟩))⟩)
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem word_loop_stop(ctx: WordContext, quiet: ctx.alloc = False, inputs, params: List<Typed>, inner: Body, outs: List<Typed>,
+    proof: WordProof(inner, ctx), stops: WordStopProof(inner, ctx)): WordStopProof(Loop(inputs, params, inner, outs), ctx) {
+    λ fuel kinds bound used used2 c x checked fresh ran scoped blank absent => {
+        let ck: LoopChecked(ctx.sigs, kinds, bound, inputs, params, inner, outs) = loop_checked(ctx.sigs, kinds, bound, inputs, params, inner, outs, checked);
+        let fr: LoopFresh(used, used2, params, inner, outs) = loop_fresh(used, used2, inputs, params, inner, outs, fresh);
+        let step = λ (n: Nat) (p: WordConfig) => inner.word_run(ctx.blocks, ctx.calls, n, p);
+        let passes = word_later(step, params, inner, Succ(fuel));
+        let one = stopped_between<List<Value>, Ended, WordLocals, WordConfig>(read_values(inputs, c.locals.views()), c.io,
+            λ state => passes(state, c.memory, c.io), λ end => c.locals.bind_many(outs, end.state), λ end => end.io,
+            λ end l => WordConfig(l, end.memory, end.io), x, ran);
+        let regs = c.locals.registers(ctx.spans);
+        let shows: c.locals.shown(ctx, regs, used) = λ id _ => c.locals.shows_registers(ctx.spans, id);
+        let zero = stopped_spare(ctx, Loop(inputs, params, inner, outs), c.locals, used, used2, fresh, blank, absent);
+        let agrees = c.locals.views().agrees_of(ctx.spans, register_views(regs), used, shows, kinds, scoped.left);
+        let ins = read_values_lower(ctx.spans, register_views(regs), c.locals.views(), kinds, agrees, inputs, ck.inputs_had, one.witness, one.proof.left);
+        let all = word_iterations_stop(ctx, quiet, params, inner, proof, stops, ck.start, ck.end, fr.start, fr.inside,
+            ck.params, ck.body, fr.params, fr.body, λ m => absent(fresh_ids_grows(typed_ids(outs), fr.inside ++ used, used2, fr.outs,
+                ctx.spare, fr.inside.mem_append_l(used, ctx.spare, m))), x, Succ(fuel), one.witness, c.memory, c.io, one.proof.right);
+        Exists(regs, ⟨shows, ⟨zero, j(ins, λ ws _ => WordLaterStop(ctx, inner, x, params, Succ(fuel), ws, c.now()), all)⟩⟩)
+    }
+}
+
+theorem Body::word_stop(self b: Body, ctx: WordContext, quiet: ctx.alloc = False, live: Live):
+    b.packable(live) = True → (b.allocates() = True → ctx.alloc = True) → WordStopProof(b, ctx) {
+    match b {
+        Leaf(xs) => λ _ _ fuel kinds bound used used2 c x checked fresh ran =>
+            false_elim(Ran::of_stopped<WordConfig>(word_instrs(ctx.blocks, xs, c), c.io, x, ran)),
+        Seq(a, z) => λ fits sub => {
+            let both = Bool::and_true_split(fits);
+            let left = λ (h: a.allocates() = True) => sub(or_true_by_l(a.allocates(), z.allocates(), h));
+            word_seq_stop(ctx, quiet, a, z, a.word_facts(ctx, live, both.left, left), a.word_stop(ctx, quiet, live, both.left, left),
+                z.word_stop(ctx, quiet, live, both.right, λ h => sub(or_true_by_r(a.allocates(), z.allocates(), h))))
+        },
+        Branch(id, a, z) => λ fits sub => {
+            let both = Bool::and_true_split(Bool::and_true_split(fits).right);
+            word_branch_stop(ctx, id, a, z, a.word_stop(ctx, quiet, live, both.left, λ h => sub(or_true_by_l(a.allocates(), z.allocates(), h))),
+                z.word_stop(ctx, quiet, live, both.right, λ h => sub(or_true_by_r(a.allocates(), z.allocates(), h))))
+        },
+        Call(f, args, outs) => λ _ _ => word_call_stop(ctx, f, args, outs),
+        Loop(inputs, params, inner, outs) => λ fits sub => {
+            let body = Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(fits).right).right).left;
+            word_loop_stop(ctx, quiet, inputs, params, inner, outs, inner.word_facts(ctx, live, body, sub), inner.word_stop(ctx, quiet, live, body, sub))
+        },
+        Again(_) => λ _ _ _ _ _ _ _ _ _ _ _ never => absurd(never),
+        Leave(_) => λ _ _ _ _ _ _ _ _ _ _ _ never => absurd(never),
+        Sys(call) => λ _ _ fuel kinds bound used used2 c x checked fresh ran =>
+            match Ran::then_stopped<Config, WordConfig>(call.run(ctx.blocks, c.views()), λ d => Done(d.scalars()), x, ran) {
+                Inl(bad) => absurd(trans(sym(call.stopped_none(ctx.blocks, c.views())), bad)),
+                Inr(done) => absurd(done.proof.right),
+            },
+        Exit(status) => λ _ _ fuel kinds bound used used2 c x checked fresh ran scoped blank absent => {
+            let regs = c.locals.registers(ctx.spans);
+            let v = register_views(regs);
+            let shows: c.locals.shown(ctx, regs, used) = λ id _ => c.locals.shows_registers(ctx.spans, id);
+            let zero = stopped_spare(ctx, Exit(status), c.locals, used, used2, fresh, blank, absent);
+            let has = true_of_some<List<Typed>>(has_kind(kinds, status, WordKind), Some(kinds), bound, checked);
+            let word = c.locals.views().agrees_word(ctx.spans, v, kinds, status, has,
+                c.locals.views().agrees_of(ctx.spans, v, used, shows, kinds, scoped.left), 64);
+            Exists(regs, ⟨shows, ⟨zero, j(Option::some_inj(StopExited(c.locals.words(status), c.io), x, ran),
+                λ y _ => y.Exits(v(64, status), c.io), ⟨word, refl⟩)⟩⟩)
+        },
+    }
+}
