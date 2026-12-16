@@ -14,6 +14,7 @@ import proof_context;
 import snapshot_query;
 import derive;
 import solver_write;
+import solver_frame;
 import solver_push_inv;
 import solver_contract;
 import solver_induct;
@@ -35,7 +36,11 @@ priv fn loop_rule(f: GlobalRef, rules: List<LoopRule>) → Tac<LoopRule> {
     }
 }
 
-priv fn loop_arith(facts: List<TypedProof>) → Tac<Expr> {
+priv fn missing_premise(g: GoalInfo, msg: String) → Tac<Expr> {
+    fail("verify_loop: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", msg))])
+}
+
+priv fn loop_arith(facts: List<TypedProof>, otherwise: GoalInfo → String → Tac<Expr> := missing_premise) → Tac<Expr> {
     let g <- goal();
     let hints = facts.map(λ p => p.proof);
     match <- arith_at(g.target, hints) {
@@ -51,7 +56,7 @@ priv fn loop_arith(facts: List<TypedProof>) → Tac<Expr> {
             };
             match fallback {
                 Accepted(h) => pure(Hd(h)),
-                Refused(msg) => fail("verify_loop: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", msg))]),
+                Refused(msg) => otherwise(g, msg),
             }
         },
     }
@@ -112,11 +117,43 @@ priv fn observations(rs: List<LoopObservation>, g: GoalInfo, s: SnapInfo, facts:
     }
 }
 
-priv fn exit_quantified(premises: List<LocalInfo>) → Tac<Expr> {
+// A specialized premise can package the invariant in a record. Open
+// only these premises, and only if the direct proof needs a field.
+priv fn carried_records(b: InductionBranch) → Tac<List<Projected>> {
+    collect_facts(b.premises, λ l => match <- fields(Local(l.ref)) as λ _ => Tac<List<Projected>> {
+        Refused(_) => pure([]),
+        Accepted(p) => pure([p]),
+    })
+}
+
+priv fn prior_fields(p: Projected) → Tac<List<TypedProof>> {
+    prepare_proofs(p.fields.map(λ f => Hd(f.term)))
+}
+
+priv fn exit_arith(b: InductionBranch) → Tac<Expr> {
+    loop_arith([], otherwise := λ g why => {
+        let facts <- collect_facts(<- carried_records(b), prior_fields);
+        match facts {
+            Nil => missing_premise(g, why),
+            _ => step_premise(g.target, facts, loop_arith(facts), prefer_head := True),
+        }
+    })
+}
+
+priv fn exit_quantified(b: InductionBranch) → Tac<Expr> {
     under_inputs(12, [], λ _ => {
         let g <- goal();
-        let rules = premises.map(λ l => TypedProof(Local(l.ref), l.ty));
-        match <- apply_matching(rules, g, step_premise(g.target, [], arith())) {
+        let rules = b.premises.map(λ l => TypedProof(Local(l.ref), l.ty));
+        let premise = step_premise(g.target, [], arith());
+        let result <- match <- apply_matching(rules, g, premise) as λ _ => Tac<Option<Expr>> {
+            Some(p) => pure(Some(p)),
+            None => {
+                let ps <- carried_records(b);
+                let facts <- collect_facts(ps, prior_fields);
+                apply_matching(facts, g, step_premise(g.target, facts, loop_arith(facts)))
+            },
+        };
+        match result {
             None => fail("verify_loop: missing exit invariant", [At(Hd(g.target), Tried("exit", "quantified goal"))]),
             Some(p) => pure(p),
         }
@@ -130,18 +167,18 @@ priv fn loop_exit(depth: Nat, b: InductionBranch) → Tac<Expr> {
         Succ(d) => step_premise(g.target, [], {
             let w <- whnf_or(g.target);
             match <- view(w) {
-                HPi(_) => focus(GoalInfo(w, g.locals), exit_quantified(b.premises)),
+                HPi(_) => focus(GoalInfo(w, g.locals), exit_quantified(b)),
                 HGlobal(_, name, _) => match string_eq_dec(name, "And") {
                     Inl(_) => {
                         let c <- record_ctor(w);
                         supply_fields(c.fields, c.term, g.locals, loop_exit(d, b))
                     },
                     Inr(_) => match <- is_order_prop_handle(w) {
-                        True => loop_arith([]),
-                        False => first_of([assumption(), loop_arith([])]),
+                        True => exit_arith(b),
+                        False => first_of([assumption(), exit_arith(b)]),
                     },
                 },
-                _ => loop_arith([]),
+                _ => exit_arith(b),
             }
         }),
     }
@@ -231,11 +268,36 @@ priv fn extend_invariant(g: GoalInfo, facts, links: List<TypedProof>) → Tac<Ex
     complete(apply(rule, reason))
 }
 
-priv fn changed_premise(r: LoopRule, facts, links: List<TypedProof>) → Tac<Expr> {
+priv fn changed_premise(r: LoopRule, facts, links: List<TypedProof>,
+    otherwise: GoalInfo → String → Tac<Expr> := missing_premise) → Tac<Expr> {
     let g <- goal();
     match <- view(g.target) {
         HPi(_) => match r.order { Nil => extend_invariant(g, facts, links), _ => ordered_exclusion(r.order, facts) },
-        _ => loop_arith(facts),
+        _ => loop_arith(facts, otherwise := otherwise),
+    }
+}
+
+// Reuse the frame solver's constructor order and unchanged fields.
+// Each changed field is proved in the branch, with the old fields in
+// scope alongside the evidence for this particular step.
+priv fn change_record(b: InductionBranch, r: LoopRule, facts, links: List<TypedProof>, g: GoalInfo, why: String) → Tac<Expr> {
+    match <- view(g.target) {
+        HGlobal(op, _, _) => {
+            let ps <- carried_records(b);
+            match ps.filter(λ p => p.ty.id.same(op.id)) {
+                Nil => missing_premise(g, why),
+                Cons(old, Nil) => {
+                    let known = facts ++ (<- prior_fields(old));
+                    let change = changed_premise(r, known, links);
+                    complete(frame_record(old, λ x _ => {
+                        let t <- goal();
+                        rebuild_field_copy(x, t.target, step_premise(g.target, known, change, prefer_head := True))
+                    }))
+                },
+                _ => fail("verify_loop: ambiguous prior invariant", []),
+            }
+        },
+        _ => missing_premise(g, why),
     }
 }
 
@@ -593,7 +655,11 @@ priv fn verify_step(b: InductionBranch, ih: LocalInfo, r: LoopRule, guard: LoopG
     let facts = step ++ obs ++ guard.facts;
     match b.premises {
         Nil => first_of([exact(Local(ih.ref)), loop_arith(Cons(TypedProof(Local(ih.ref), ih.ty), facts))]),
-        _ => complete(apply(Local(ih.ref), step_premise(g.target, facts, changed_premise(r, facts, guard.links), prefer_head := True))),
+        _ => {
+            let change = changed_premise(r, facts, guard.links,
+                otherwise := λ t why => change_record(b, r, facts, guard.links, t, why));
+            complete(apply(Local(ih.ref), step_premise(g.target, facts, change, prefer_head := True)))
+        },
     }
 }
 

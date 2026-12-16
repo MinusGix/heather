@@ -14,6 +14,29 @@ theorem search_interval(xs: List<Nat>, t, l, r, n: Nat, sorted: StrictlySorted(x
     by verify_loop(budget := 800)
 }
 
+// Package all five premises together. Each step moves one endpoint,
+// copies the opposite exclusion and proves the changed one by sortedness.
+record SearchWindow(xs: List<Nat>, t, l, r, n: Nat) {
+    bound: r <= xs.len(),
+    width: r - l <= n,
+    valid: l <= r,
+    right: (i: Nat) → r <= i → (h: ∥i < xs.len()∥) → t <= xs.at_squashed(i, h),
+    left: (i: Nat) → i < l → (h: ∥i < xs.len()∥) → xs.at_squashed(i, h) < t,
+}
+
+theorem search_window(xs: List<Nat>, t, l, r, n: Nat, sorted: StrictlySorted(xs),
+    before: SearchWindow(xs, t, l, r, n)):
+    LowerBoundSpec(xs, t, bsearch_fuel(xs, t, l, r, n)) {
+    by verify_loop(budget := 800)
+}
+
+// The old prefix and suffix cannot justify moving the boundary on their own.
+// expect-error: verify_loop: missing monotonicity proof
+theorem unsorted_window(xs: List<Nat>, t, l, r, n: Nat, before: SearchWindow(xs, t, l, r, n)):
+    LowerBoundSpec(xs, t, bsearch_fuel(xs, t, l, r, n)) {
+    by verify_loop()
+}
+
 // The read at mid cannot certify a whole discarded interval without
 // sortedness of the list being searched.
 // expect-error: verify_loop: missing monotonicity proof

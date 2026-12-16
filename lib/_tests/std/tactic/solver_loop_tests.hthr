@@ -21,6 +21,32 @@ theorem drain_bound(n, cap: Nat): (acc: Nat) → acc + n <= cap → drain(n, acc
     by verify_loop(budget := 200)
 }
 
+// The invariant can be a single record. Its first two fields must stay
+// together when the constructor is specialized at the next state.
+record Capacity(n, acc, cap: Nat) {
+    tag: Nat,
+    fixed: tag <= cap,
+    used: acc <= cap,
+    room: acc + n <= cap,
+}
+
+theorem drain_capacity(n, acc, cap: Nat, before: Capacity(n, acc, cap)):
+    Capacity(0, drain(n, acc), cap) { by verify_loop() }
+
+theorem drain_capacity_bound(n, acc, cap: Nat, before: Capacity(n, acc, cap)):
+    drain(n, acc) <= cap { by verify_loop() }
+
+record Used(acc, cap: Nat) { used: acc <= cap }
+
+// expect-error: field `used`
+theorem no_room(n, acc, cap: Nat, before: Used(acc, cap)): Used(drain(n, acc), cap) {
+    by verify_loop()
+}
+
+// expect-error: verify_loop: ambiguous prior invariant
+theorem two_capacities(n, acc, cap: Nat, a, b: Capacity(n, acc, cap)):
+    Capacity(0, drain(n, acc), cap) { by verify_loop() }
+
 // expect-error: verify_loop: missing invariant premise
 theorem drain_too_far(n, acc, cap: Nat, start: acc <= cap): drain(n, acc) <= cap {
     by verify_loop()
@@ -66,6 +92,16 @@ fn Prefix(n, limit: Nat) → Type { (j: Nat) → j < n → Seen(j, limit) }
 
 theorem prefix_valid(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
     Prefix(walk(limit, fuel, i), limit) { by verify_loop(budget := 330) }
+
+// Update the quantified field with evidence from this step's guard.
+// The exit can return either the whole record or just the prefix.
+record History(i, limit: Nat) { positive: 0 < limit, prev: (j: Nat) → j < i → Seen(j, limit) }
+
+theorem walk_history(limit, fuel, i: Nat, before: History(i, limit)):
+    History(walk(limit, fuel, i), limit) { by verify_loop() }
+
+theorem walk_prefix(limit, fuel, i: Nat, before: History(i, limit)):
+    Prefix(walk(limit, fuel, i), limit) { by verify_loop() }
 
 // An outer test of the same operation is not a second guard on this path.
 theorem unrelated_test(limit, fuel, i, other: Nat, elsewhere: score(other, limit) <= limit,

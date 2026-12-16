@@ -992,6 +992,35 @@ the other facts, so a definition equal to the desired predicate still
 works. On an exit it proves the actual return value
 satisfies the result. Each step constructs an ordinary checked proof.
 
+### Carrying an invariant record
+
+The same loop can carry a record through each recursive call.
+
+```heather
+record Capacity(n, acc, cap: Nat) {
+    used: acc <= cap,
+    room: acc + n <= cap,
+}
+
+theorem drain_capacity(n, acc, cap: Nat, before: Capacity(n, acc, cap)):
+    Capacity(0, drain(n, acc), cap) { by verify_loop() }
+```
+
+In the successor case, `used` alone cannot justify the increment.
+The old `room` field proves both new bounds. If a record needs
+rebuilding, the tactic looks for a single specialized premise of
+the same record type. It uses the [frame solver](../../lib/std/tactic/solver_frame.hthr)
+to copy unchanged fields in constructor order, including witnesses
+that later fields depend on. It then proves the changed fields from
+the old projections and the branch evidence. A missing proof names
+the field. Two candidate records are ambiguous.
+
+An exit may return the record or use its fields to prove a different
+result. In the [binary search tests](../../lib/_tests/std/data/search_loop_tests.hthr),
+`SearchWindow` packages three bounds and the two ordered exclusions.
+The same `verify_loop()` proof works with separate premises and with
+the record. Both versions need sortedness of the searched list.
+
 ### Teaching the tactic about operations
 
 Import `solver_laws` to register a [`LoopRule`](../../lib/std/tactic/solver_laws.hthr).
