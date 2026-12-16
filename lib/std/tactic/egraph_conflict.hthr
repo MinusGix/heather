@@ -1,0 +1,164 @@
+// Optional diagnostic for speculative rewrites. Keep the tactic imports
+// out of EGraph and encode a rejected branch only on demand. This is a
+// graph certificate, so the expression slots of the snapshot stay blank.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import backtrack_union_find;
+import egraph_rewrite;
+import tactic;
+import hgrind_core;
+import incremental_grind;
+import cc_dag;
+import cc_dag_sound;
+
+// Each (operator, arity) has a separate head atom. Only fully applied
+// terms are addressable by original ids. Partial applications cannot be
+// confused with terms of another arity, including nullary constants.
+record EHead<Op> { op: Op, arity: Nat, id: Nat }
+record EEncoding<Op> {
+    heads: List<EHead<Op>>,
+    ids: Array<Nat>,
+    rev: List<HGNode>,
+    count: Nat,
+}
+
+fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: Nat) → Option<Nat> {
+    match hs {
+        Nil => None,
+        Cons(h, rest) => if h.arity.same(arity) && eq(h.op, op) { Some(h.id) }
+            else { encoded_head(rest, eq, op, arity) },
+    }
+}
+
+fn EEncoding::emit<Op>(self t: EEncoding<Op>, kind, a, b: Nat) → EEncoding<Op> {
+    let n = HGNode(kind, a, b, 0, 0, 0, None, Blank, False, "", False, False, "", 0);
+    t with { rev = Cons(n, t.rev), count = t.count + 1 }
+}
+
+fn encode_args<Op>(kids: List<Nat>, t: EEncoding<Op>, f: Nat) → Option<EEncoding<Op>> {
+    match kids {
+        Nil => Some(t with { ids = t.ids.snoc(f) }),
+        Cons(i, rest) => match t.ids.nth(i) {
+            None => None,
+            Some(a) => encode_args(rest, t.emit(1, f, a), t.count),
+        },
+    }
+}
+
+fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op>) → Option<EEncoding<Op>> {
+    match ns {
+        Nil => Some(t),
+        Cons(n, rest) => {
+            let arity = n.kids.len();
+            let next: Option<EEncoding<Op>> = match encoded_head(t.heads, eq, n.op, arity) {
+                Some(i) => encode_args(n.kids, t, i),
+                None => {
+                    let u = t.emit(0, 0, 0);
+                    let hs = Cons(EHead(n.op, arity, t.count), t.heads);
+                    encode_args(n.kids, EEncoding<Op>(hs, u.ids, u.rev, u.count), t.count)
+                },
+            };
+            match next { None => None, Some(u) => encode_nodes(rest, eq, u) }
+        },
+    }
+}
+
+// Congruences are consequences. Giving them to the minimizer as
+// independent assumptions could hide the very rewrite we are explaining.
+fn rewrite_facts<J>(edges: List<Edge<J>>) → List<UfEdge<J>> {
+    match edges {
+        Nil => [],
+        Cons(e, rest) => match e.why {
+            Given(j) => Cons(UfEdge(e.u, e.v, j), rewrite_facts(rest)),
+            Cong => rewrite_facts(rest),
+        },
+    }
+}
+
+fn encode_facts<J>(facts: List<UfEdge<J>>, ids: Array<Nat>) → Option<List<HGEq>> {
+    match facts {
+        Nil => Some([]),
+        Cons(h, rest) => {
+            let a = ids.nth(h.a)?;
+            let b = ids.nth(h.b)?;
+            let tail = encode_facts(rest, ids)?;
+            Some(Cons(HGEq(a, b, Blank), tail))
+        },
+    }
+}
+
+record EProblem<J, D> {
+    graph: CCGraph,
+    facts: List<UfEdge<J>>,
+    guard: UfEdge<D>,
+    apart: HGNeq,
+}
+
+fn ETrial::problem<Op, J, D>(self t: ETrial<Op, J, D>, eq: Op → Op → Bool) → Option<EProblem<J, D>> {
+    match t.decision {
+        Blocked(g, h) => {
+            let enc = encode_nodes(g.nodes.to_list(), eq, EEncoding([], Array::empty(), [], 0))?;
+            let facts = rewrite_facts(g.edges);
+            let es = encode_facts(facts, enc.ids)?;
+            let a = enc.ids.nth(h.a)?;
+            let b = enc.ids.nth(h.b)?;
+            let apart = HGNeq(a, b, Blank);
+            let graph = CCGraph(hg_rev(enc.rev), enc.ids.to_list(), es, [apart], [], [], []);
+            Some(EProblem(graph, facts, h, apart))
+        },
+        _ => None,
+    }
+}
+
+record ECore<J, D> {
+    problem: EProblem<J, D>,
+    dag: CCDag,
+}
+
+fn EProblem::solve<J, D>(self p: EProblem<J, D>) → Option<ECore<J, D>> {
+    match p.graph.incremental() {
+        None => None,
+        Some(u) => match p.graph.minimal_dag(u.forest, p.apart.lhs, p.apart.rhs) {
+            None => None,
+            Some(d) => Some(ECore(p, d)),
+        },
+    }
+}
+
+fn ETrial::minimal_conflict<Op, J, D>(self t: ETrial<Op, J, D>, eq: Op → Op → Bool) → Option<ECore<J, D>> {
+    match t.problem(eq) { None => None, Some(p) => p.solve() }
+}
+
+fn ECore::assumptions<J, D>(self c: ECore<J, D>) → List<UfEdge<J>> {
+    concat_map(c.dag.support(), λ i => opt_list(c.problem.facts.nth(i)))
+}
+
+// Minimality is relative to binary application in the emitted snapshot.
+// The original labels are kept separately from the ordinal proof indices.
+theorem EProblem::solve_sound<J, D>(self p: EProblem<J, D>, c: ECore<J, D>):
+    p.solve() = Some(c) → DagConflictProof(c.problem.graph, c.dag, c.problem.apart) {
+    match p.graph.incremental() {
+        None => λ bad => absurd(bad),
+        Some(u) => match got: p.graph.minimal_dag(u.forest, p.apart.lhs, p.apart.rhs) {
+            None => λ bad => absurd(bad),
+            Some(d) => λ hit => {
+                rewrite sym(Option::some_inj(ECore(p, d), c, hit));
+                dag_conflict_minimal(p.graph, d, p.apart,
+                    p.graph.minimal_dag_sound(u.forest, p.apart.lhs, p.apart.rhs, d, got))
+            },
+        },
+    }
+}
+
+theorem ETrial::minimal_conflict_sound<Op, J, D>(self t: ETrial<Op, J, D>, eq: Op → Op → Bool, c: ECore<J, D>):
+    t.minimal_conflict(eq) = Some(c) → DagConflictProof(c.problem.graph, c.dag, c.problem.apart) {
+    match t.problem(eq) {
+        None => λ bad => absurd(bad),
+        Some(p) => p.solve_sound(c),
+    }
+}

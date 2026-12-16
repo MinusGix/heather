@@ -362,14 +362,65 @@ check sharing, deletion, index restoration and malformed inputs. The
 [tactic tests](../../lib/_tests/std/tactic/dag_grind_tests.hthr) replay
 nested sharing, symmetry and speculative conflicts through the kernel.
 
+## Milestone 6 · Speculative rewriting
+
+[`EGraph::try_rewrite`](../../lib/std/data/egraph_rewrite.hthr) tries one
+justified equality on a closed graph. The caller picks a root to optimize,
+an operator weight, a list of labeled disequalities and a rebuild budget.
+The root may be an ancestor of the rewritten node.
+
+```heather
+fn trial(g: EGraph<Nat, Nat>, guards: List<UfEdge<Nat>>) → ETrial<Nat, Nat, Nat> {
+    let rule = ERewrite(0, Reuse(1), 42);
+    g.try_rewrite(Nat::same, rule, guards, λ op => if op.same(0) { 5 } else { 1 }, 4, 5)
+}
+```
+
+For example, take nodes `a, b, f(a), f(b), p(f(a), f(a))` in that order.
+The [regression](../../lib/_tests/std/data/egraph_rewrite_tests.hthr)
+gives `a` weight 5 and every other operator weight 1. Rewriting `a` to
+`b` reduces the extracted tree cost at node 4 from 13 to 5. Watching
+`f(b) ≠ f(a)` instead blocks the same rewrite after congruence propagation.
+
+* Use `m.replace_by(variable, reason)` on an `EMatched` to reuse a bound
+  variable, or use `MakeNode(op, kids)` to intern one right-hand node
+  with existing child ids. The rule author supplies the justification.
+* Inspect `trial.decision`. Only `Improved` commits through `trial.finish()`.
+  A tie, a conflict, invalid ids, an inconsistent or dirty base, an
+  unfinished rebuild or a missing extraction returns the original graph.
+  `trial.base` also lets a caller discard a successful trial. These
+  persistent snapshots include node allocation and the entire proof log.
+* The [extractor](../../lib/std/data/egraph_extract.hthr) stores finite
+  operator trees per class. Each round reads the previous round's children.
+  It scans all nodes once per round for as many rounds as there are nodes,
+  counts repeated children separately and keeps earlier terms on ties.
+  The proof establishes the reported cost and denotation of any returned
+  tree. Global optimality is a separate proof obligation.
+* `try_rewrite_spec` checks that a commit is closed, respects every guard
+  and strictly lowers the extracted cost. A blocked guard was clear in
+  the base and equal in the rebuilt graph. `try_rewrite_agrees` preserves
+  the interpretation given a sound operator comparison, a valid equation
+  and an interpretation for any newly allocated node.
+
+For a blocked trial, import [`egraph_conflict`](../../lib/std/tactic/egraph_conflict.hthr)
+and call `trial.minimal_conflict(eq)` with the same operator equality.
+The diagnostic encodes each operator and arity as a head atom, applies
+arguments in order, and re-derives congruences from the logged `Given`
+edges. It returns a shared DAG, the violated guard and the original
+labeled edges via `core.assumptions()`. `None` means no certificate was
+produced and never changes the decision. Minimality is proved for the
+emitted binary application snapshot. The translation itself is covered
+by [tests](../../lib/_tests/std/tactic/egraph_conflict_tests.hthr).
+The optional adapter keeps the tactic dependencies out of the data modules.
+
 ## Next milestones
 
-### 6 · Speculative rewriting
+### 7 · Search across rewrites
 
-Try a rewrite, rebuild, inspect an analysis such as extraction cost, then
-commit or discard the branch.
-A later SAT client can push a decision level, learn a clause from a
-disequality conflict, and backjump using the same evidence.
+Compare competing matches from a shared base and measure how much of
+the extraction table can be reused across branches. A later SAT client
+can push a decision level, learn a clause from a disequality conflict
+and backjump using the same evidence.
 
 ## Specialization and cost
 

@@ -1,0 +1,277 @@
+// Speculative one-step rewrites over a persistent EGraph snapshot.
+// A right-hand side can reuse a matched variable or intern one new node.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import egraph;
+import backtrack_union_find;
+import egraph_extract;
+
+inductive ERight<Op> { Reuse(id: Nat), MakeNode(op: Op, kids: List<Nat>) }
+record ERewrite<Op, J> { lhs: Nat, rhs: ERight<Op>, reason: J }
+
+fn EMatched::replace_by<Op, J>(self m: EMatched, variable: Nat, reason: J) → Option<ERewrite<Op, J>> {
+    match m.s.get(variable) {
+        None => None,
+        Some(i) => Some(ERewrite(m.root, Reuse(i), reason)),
+    }
+}
+
+fn ERight::live<Op>(self r: ERight<Op>, size: Nat) → Bool {
+    match r {
+        Reuse(i) => (i + 1).leb(size),
+        MakeNode(_, ids) => ids.all_bit(λ i => (i + 1).leb(size)),
+    }
+}
+
+fn ERight::intern<Op, J>(self r: ERight<Op>, g: EGraph<Op, J>, eq: Op → Op → Bool) → Added<Op, J> {
+    match r {
+        Reuse(i) => Added(g, i),
+        MakeNode(op, kids) => g.add(eq, op, kids),
+    }
+}
+
+fn EGraph::rebuild_with<Op, J>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
+    fuel: Nat) → EGraph<Op, J> {
+    let rhs = rule.rhs.intern(g, eq);
+    rhs.g.union(rule.lhs, rhs.id, rule.reason).close(eq, fuel)
+}
+
+// The guards name original ids, even if a rewrite allocates a node.
+// Check them after congruence propagation, including indirect clashes.
+fn EGraph::violated<Op, J, D>(self g: EGraph<Op, J>, guards: List<UfEdge<D>>) → Option<UfEdge<D>> {
+    match guards {
+        Nil => None,
+        Cons(h, rest) => if g.same_class(h.a, h.b) { Some(h) } else { g.violated(rest) },
+    }
+}
+
+inductive EStop { DirtyBase, BadId, InconsistentBase, OutOfFuel, NoTerm }
+inductive EDecision<Op, J, D> {
+    Stopped(cause: EStop),
+    Blocked(branch: EGraph<Op, J>, guard: UfEdge<D>),
+    Unhelpful(before: EChoice<Op>, after: EChoice<Op>),
+    Improved(branch: EGraph<Op, J>, before: EChoice<Op>, after: EChoice<Op>),
+}
+
+record ETrial<Op, J, D> { base: EGraph<Op, J>, decision: EDecision<Op, J, D> }
+
+// Rejection discards the entire candidate including its node allocations,
+// class rows, parent index, signatures, pending work and proof log.
+fn ETrial::finish<Op, J, D>(self t: ETrial<Op, J, D>) → EGraph<Op, J> {
+    match t.decision {
+        Improved(branch, _, _) => branch,
+        _ => t.base,
+    }
+}
+
+fn compare_terms<Op, J, D>(branch: EGraph<Op, J>, old, next: Option<EChoice<Op>>) → EDecision<Op, J, D> {
+    match old {
+        None => Stopped(NoTerm),
+        Some(x) => match next {
+            None => Stopped(NoTerm),
+            Some(y) => if (y.cost + 1).leb(x.cost) { Improved(branch, x, y) } else { Unhelpful(x, y) },
+        },
+    }
+}
+
+fn judge_rewrite<Op, J, D>(g, branch: EGraph<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat,
+    root: Nat) → EDecision<Op, J, D> {
+    if branch.is_closed() {
+        match branch.violated(guards) {
+            Some(h) => Blocked(branch, h),
+            None => compare_terms(branch, g.extract(w, root), branch.extract(w, root)),
+        }
+    } else { Stopped(OutOfFuel) }
+}
+
+fn EGraph::preview<Op, J, D>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
+    guards: List<UfEdge<D>>, w: Op → Nat, root, fuel: Nat) → EDecision<Op, J, D> {
+    if g.is_closed() {
+        let live = λ (i: Nat) => (i + 1).leb(g.size());
+        if (live(root) && live(rule.lhs)) && (rule.rhs.live(g.size()) && guards.all_bit(λ h => live(h.a) && live(h.b))) {
+            match g.violated(guards) {
+                Some(_) => Stopped(InconsistentBase),
+                None => judge_rewrite(g, g.rebuild_with(eq, rule, fuel), guards, w, root),
+            }
+        } else { Stopped(BadId) }
+    } else { Stopped(DirtyBase) }
+}
+
+fn EGraph::try_rewrite<Op, J, D>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
+    guards: List<UfEdge<D>>, w: Op → Nat, root, fuel: Nat) → ETrial<Op, J, D> {
+    ETrial(g, g.preview(eq, rule, guards, w, root, fuel))
+}
+
+fn GuardsHold<Op, J, D>(g: EGraph<Op, J>, guards: List<UfEdge<D>>) → Type {
+    (h: UfEdge<D>) → Mem(h, guards) → g.same_class(h.a, h.b) = False
+}
+
+theorem EGraph::clear_guards<Op, J, D>(self g: EGraph<Op, J>, guards: List<UfEdge<D>>):
+    g.violated(guards) = None → GuardsHold(g, guards) {
+    match guards {
+        Nil => λ _ _ no => false_elim(no),
+        Cons(h, rest) => match hit: g.same_class(h.a, h.b) {
+            True => λ bad => absurd(bad),
+            False => λ tail d m => match m {
+                Inl(e) => { rewrite e; hit },
+                Inr(member) => g.clear_guards(rest, tail, d, member),
+            },
+        },
+    }
+}
+
+theorem EGraph::hit_guard<Op, J, D>(self g: EGraph<Op, J>, guards: List<UfEdge<D>>, h: UfEdge<D>):
+    g.violated(guards) = Some(h) → Mem(h, guards) ∧ g.same_class(h.a, h.b) = True {
+    match guards {
+        Nil => λ bad => absurd(bad),
+        Cons(d, rest) => match hit: g.same_class(d.a, d.b) {
+            True => λ found => {
+                rewrite sym(Option::some_inj(d, h, found));
+                And(Inl(refl), hit)
+            },
+            False => λ tail => {
+                let p = g.hit_guard(rest, h, tail);
+                And(Inr(p.left), p.right)
+            },
+        },
+    }
+}
+
+record EGain<Op, J, D>(g, branch: EGraph<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat, root: Nat,
+    before, after: EChoice<Op>) {
+    closed: branch.is_closed() = True,
+    safe: GuardsHold(branch, guards),
+    old: g.extract(w, root) = Some(before),
+    next: branch.extract(w, root) = Some(after),
+    cheaper: after.cost < before.cost,
+}
+
+fn EDecision::Spec<Op, J, D>(self d: EDecision<Op, J, D>, g, branch: EGraph<Op, J>, guards: List<UfEdge<D>>,
+    w: Op → Nat, root: Nat) → Type {
+    match d {
+        Stopped(_) => ETrial<Op, J, D>(g, d).finish() = g,
+        Blocked(b, h) => b = branch ∧ Mem(h, guards) ∧ g.same_class(h.a, h.b) = False ∧
+            b.same_class(h.a, h.b) = True ∧ ETrial<Op, J, D>(g, d).finish() = g,
+        Unhelpful(x, y) => x.cost <= y.cost ∧ ETrial<Op, J, D>(g, d).finish() = g,
+        Improved(b, x, y) => b = branch ∧ EGain<Op, J, D>(g, b, guards, w, root, x, y),
+    }
+}
+
+theorem compare_terms_spec<Op, J, D>(g, b: EGraph<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat, root: Nat,
+    closed: b.is_closed() = True, safe: GuardsHold(b, guards), old, next: Option<EChoice<Op>>):
+    g.extract(w, root) = old → b.extract(w, root) = next →
+    compare_terms<Op, J, D>(b, old, next).Spec(g, b, guards, w, root) {
+    match old {
+        None => λ _ _ => refl,
+        Some(x) => match next {
+            None => λ _ _ => refl,
+            Some(y) => λ a c => match lt: (y.cost + 1).leb(x.cost) {
+                True => And(refl, EGain(closed, safe, a, c, (y.cost + 1).le_of_leb(x.cost, lt))),
+                False => And(y.cost.le_of_not_lt(x.cost, (y.cost + 1).not_le_of_leb(x.cost, lt)), refl),
+            },
+        },
+    }
+}
+
+theorem judge_rewrite_spec<Op, J, D>(g, b: EGraph<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat,
+    root: Nat, clear: g.violated(guards) = None):
+    judge_rewrite(g, b, guards, w, root).Spec(g, b, guards, w, root) {
+    match closed: b.is_closed() {
+        False => refl,
+        True => match hit: b.violated(guards) {
+            Some(h) => {
+                let p = b.hit_guard(guards, h, hit);
+                And(refl, And(p.left, And(g.clear_guards(guards, clear, h, p.left), And(p.right, refl))))
+            },
+            None => compare_terms_spec(g, b, guards, w, root, closed, b.clear_guards(guards, hit),
+                g.extract(w, root), b.extract(w, root), refl, refl),
+        },
+    }
+}
+
+theorem EGraph::try_rewrite_spec<Op, J, D>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
+    guards: List<UfEdge<D>>, w: Op → Nat, root, fuel: Nat):
+    g.try_rewrite(eq, rule, guards, w, root, fuel).decision.Spec(g, g.rebuild_with(eq, rule, fuel), guards, w, root) {
+    match g.is_closed() {
+        False => refl,
+        True => {
+            let live = λ (i: Nat) => (i + 1).leb(g.size());
+            match (live(root) && live(rule.lhs)) && (rule.rhs.live(g.size()) && guards.all_bit(λ h => live(h.a) && live(h.b))) {
+                False => refl,
+                True => match clear: g.violated(guards) {
+                    Some(_) => refl,
+                    None => judge_rewrite_spec(g, g.rebuild_with(eq, rule, fuel), guards, w, root, clear),
+                },
+            }
+        },
+    }
+}
+
+// A rewrite rule is a semantic obligation for the client. For a fresh
+// node, extend the denotation at the next id. A hash-cons hit needs no
+// such extension.
+fn ERight::Justified<Op, J, A>(self r: ERight<Op>, g: EGraph<Op, J>, eq: Op → Op → Bool,
+    den: Nat → A, interp: Op → List<A> → A, lhs: Nat) → Type {
+    match r {
+        Reuse(i) => den(lhs) = den(i),
+        MakeNode(op, kids) => den(lhs) = interp(op, kids.map(den)) ∧
+            (g.lookup(eq, op, kids) = None → den(g.size()) = interp(op, kids.map(den))),
+    }
+}
+
+theorem ERight::intern_sound<Op, J, A>(self r: ERight<Op>, g: EGraph<Op, J>, eq: Op → Op → Bool,
+    sound: (a, b: Op) → eq(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A,
+    lhs: Nat, ag: g.Agrees(den, interp)):
+    r.Justified(g, eq, den, interp, lhs) →
+    r.intern(g, eq).g.Agrees(den, interp) ∧ den(lhs) = den(r.intern(g, eq).id) {
+    match r {
+        Reuse(_) => λ h => And(ag, h),
+        MakeNode(op, kids) => λ h => {
+            let ok: ((found: Option<Nat>) → g.lookup(eq, op, kids) = found →
+                g.add_at(found, op, kids).g.Agrees(den, interp)) = λ found => match found {
+                    Some(_) => λ _ => ag,
+                    None => λ miss => g.fresh_agrees(den, interp, ag, op, kids, h.right(miss)),
+                };
+            And(ok(g.lookup(eq, op, kids), refl),
+                trans(h.left, sym(g.add_den(eq, sound, den, interp, ag, op, kids, h.right))))
+        },
+    }
+}
+
+theorem EGraph::rebuild_agrees<Op, J, A>(self g: EGraph<Op, J>, eq: Op → Op → Bool, rule: ERewrite<Op, J>,
+    fuel: Nat, sound: (a, b: Op) → eq(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A,
+    ag: g.Agrees(den, interp), valid: rule.rhs.Justified(g, eq, den, interp, rule.lhs)):
+    g.rebuild_with(eq, rule, fuel).Agrees(den, interp) {
+    let rhs = rule.rhs.intern(g, eq);
+    let p = rule.rhs.intern_sound(g, eq, sound, den, interp, rule.lhs, ag, valid);
+    close_agrees(eq, sound, den, interp, fuel, rhs.g.union(rule.lhs, rhs.id, rule.reason),
+        rhs.g.union_agrees(den, interp, p.left, rule.lhs, rhs.id, rule.reason, p.right))
+}
+
+theorem EDecision::finish_agrees<Op, J, D, A>(self d: EDecision<Op, J, D>, g, b: EGraph<Op, J>,
+    guards: List<UfEdge<D>>, w: Op → Nat, root: Nat, den: Nat → A, interp: Op → List<A> → A,
+    old: g.Agrees(den, interp), next: b.Agrees(den, interp)):
+    d.Spec(g, b, guards, w, root) → ETrial<Op, J, D>(g, d).finish().Agrees(den, interp) {
+    match d {
+        Stopped(_) => λ _ => old,
+        Blocked(_, _) => λ _ => old,
+        Unhelpful(_, _) => λ _ => old,
+        Improved(branch, _, _) => λ p => {
+            let same: (branch = b) = p.left;
+            rewrite(sym(same), in := next)
+        },
+    }
+}
+
+theorem EGraph::try_rewrite_agrees<Op, J, D, A>(self g: EGraph<Op, J>, eq: Op → Op → Bool,
+    rule: ERewrite<Op, J>, guards: List<UfEdge<D>>, w: Op → Nat, root, fuel: Nat,
+    sound: (a, b: Op) → eq(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A,
+    ag: g.Agrees(den, interp), valid: rule.rhs.Justified(g, eq, den, interp, rule.lhs)):
+    g.try_rewrite(eq, rule, guards, w, root, fuel).finish().Agrees(den, interp) {
+    g.preview(eq, rule, guards, w, root, fuel).finish_agrees(g, g.rebuild_with(eq, rule, fuel),
+        guards, w, root, den, interp, ag, g.rebuild_agrees(eq, rule, fuel, sound, den, interp, ag, valid),
+        g.try_rewrite_spec(eq, rule, guards, w, root, fuel))
+}
