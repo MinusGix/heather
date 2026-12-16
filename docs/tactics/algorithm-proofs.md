@@ -1050,8 +1050,10 @@ paths requiring other reasoning, use `induct` and
 
 The [standalone tests](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
 exercise arithmetic, changing prefixes, branch polarity, ambiguity and
-budget failures. An [owned loop](../../lib/_tests/std/tactic/induct_owned_loop_tests.hthr)
-checks lifted code with early exits. Imported clients check
+budget failures. The [owned loop tests](../../lib/_tests/std/tactic/induct_owned_loop_tests.hthr)
+cover early exits and flag-controlled loops. In `flag_scan`, only the
+arm that keeps scanning increments the counter. The step proves the
+bound on the merged state. Imported clients check
 [a reordered search invariant](../../lib/_tests/std/data/search_loop_tests.hthr)
 and [the two insertion prefixes](../../lib/_tests/std/data/swiss_contract_tests.hthr).
 They reject a gap at an endpoint, sortedness of another list and a

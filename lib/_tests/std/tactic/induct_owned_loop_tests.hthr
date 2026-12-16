@@ -76,6 +76,14 @@ theorem flag_scan_run_eq(s: List<u64>, c, n, done, step: u64):
     }
 }
 
+// The bound follows the state at the join. The first loop always advances
+// step, while the second advances it only in the arm that keeps scanning.
+theorem joined_bound(s: List<u64>, c, n, done, step: u64, start: step <= n):
+    flag_join::run(s, c, n, done, step).step <= n { by verify_loop() }
+
+theorem conditional_bound(s: List<u64>, c, n, done, step: u64, start: step <= n):
+    flag_scan::run(s, c, n, done, step).step <= n { by verify_loop() }
+
 // ---------------------------------------------------------------------------
 // 2. Hypothesis names across `let`s: `h`, `h2`, `h3` in binding order.
 
