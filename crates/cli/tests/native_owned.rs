@@ -578,6 +578,60 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A halfword load must zero-extend. A store must leave the adjacent
+// halfwords and the caller's two surrounding canaries untouched.
+#[test]
+fn owned_halfword_arrays_from_c() {
+    let dir = scratch("halfword");
+    let file = "lib/_tests/lang/ownership/owned_halfword_tests.hthr";
+    let mut link = Command::new("cc");
+    for name in ["half_table", "half_replace"] {
+        let assembly = dir.join(format!("{name}.s"));
+        compiled_in(file, name, &["--asm", assembly.to_str().unwrap()]);
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert!(cert.contains(&format!("{name}_sysv_entry<M>(")), "{name}");
+        if name == "half_table" {
+            assert!(cert.contains("SysvArraysEntry<M>(") && cert.contains("[Scratch(2, 65)]"));
+            assert!(std::fs::read_to_string(&assembly).unwrap().contains("the shim's 160 "));
+        }
+        link.arg(assembly);
+    }
+    let driver = dir.join("halfword.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <string.h>
+typedef uint64_t W;
+// Use full-width words to control the high bits of each u16 input.
+W half_table(W);
+W half_replace(uint16_t *, W, W, W);
+int main(void) {
+    const W high = UINT64_C(0xfeedc0dedead0000);
+    for (W x = 0; x < 65536; ++x) {
+        if (half_table(high | x) != x + 1) return 1;
+    }
+    uint16_t a[67], want[67];
+    for (W n = 0; n <= 65; ++n) {
+        for (W j = 0; j <= n + 2; ++j) {
+            W i = j == n + 2 ? UINT64_MAX : j;
+            for (W k = 0; k < 67; ++k) a[k] = (uint16_t)(0x8000 + 499*k + 37*n);
+            memcpy(want, a, sizeof a);
+            W x = high | (uint16_t)(0x9e37 * (j + 1) + n);
+            W old = i < n ? a[1+i] : 0;
+            if (i < n) want[1+i] = (uint16_t)x;
+            if (half_replace(a+1,n,i,x) != old) return 2;
+            if (memcmp(a, want, sizeof a) != 0) return 3;
+        }
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("halfword");
+    let linked = link.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]).arg(driver).arg("-o").arg(&binary).output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    assert_eq!(run(&binary), (Some(0), Vec::new()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // The hidden pairs occupy registers after a public slice or all six
 // registers. Exercise distinct widths and a displacement above 127.
 #[test]
