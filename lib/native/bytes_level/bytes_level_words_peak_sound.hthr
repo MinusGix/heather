@@ -1,6 +1,6 @@
 // Compatibility of the scalar depth calculation with the original
 // one. The scalar machine proof does not depend on this comparison.
-import bytes_level;
+import bytes_level_views;
 import bytes_level_agree;
 import bytes_level_packed;
 import bytes_level_words;
@@ -185,6 +185,6 @@ theorem WordProgram::peaks_same(self q: WordProgram, blocks: Blocks, fuel: Nat):
 
 // In particular this applies to stop_rooms, including asymmetric guards.
 theorem WordProgram::room_same(self q: WordProgram, room: Nat → Nat → Nat, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    room(f, q.run_word_peak(blocks, fuel, f, args, heap, io)) = room(f, run_peak(q.program, blocks, fuel, f, args, heap, io)) {
+    room(f, q.run_word_peak(blocks, fuel, f, args, heap, io)) = room(f, peak_views(q.program, blocks, fuel, f, args, heap, io)) {
     cong_fn<Nat, Nat>(room(f), q.peaks_same(blocks, fuel, f, args, heap, io))
 }

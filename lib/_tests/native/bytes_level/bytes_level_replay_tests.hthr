@@ -753,7 +753,9 @@ fn bitmask_wrap_loop(guarded: Bool) → Program {
 }
 
 theorem bitmask_wrap_pruned(): branches(body_of(optimized([], bitmask_wrap_loop(True)))) = 2 { refl }
-theorem bitmask_wrap_runs(): answer_word(run(optimized([], bitmask_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(4))], heap0(), io0()), 0) = Some(3) { refl }
+theorem bitmask_wrap_runs(): answer_word(run(optimized([], bitmask_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(4))], heap0(), io0()), 0) = Some(3) {
+    rewrite(run_eq_views(optimized([], bitmask_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(4))], heap0(), io0()), refl)
+}
 theorem bitmask_wrap_unguarded_kept(): branches(body_of(optimized([], bitmask_wrap_loop(False)))) = 2 { refl }
 
 // Conditional wrap: `if idx + 1 == cap { Again(cap, 0, fuel - 1) } else { Again(cap, idx + 1, fuel - 1) }`.

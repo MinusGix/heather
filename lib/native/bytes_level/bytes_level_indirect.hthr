@@ -183,8 +183,9 @@ theorem indirect_call(last: Function, earlier: List<Function>, rs: List<Routine>
         λ b below => false_elim(rewrite(plain, in := below));
     let holds = whole_views_hold(lent_count(lents, f), h, now, λ _ => refl, small);
     let disj = whole_views_disjoint(lent_count(lents, f), now, λ b => marked(marks_row(tables, f), b));
+    let called = trans(sym(run_eq_views(indirect_program(rs, adapter), blocks, fuel, f, args, h, io)), ran.proof.proof.left);
     let got = program_calls_agree(blocks, lents, tables, fs, all, rs, translated, program_fits_sound(lents, fs, checked),
-        rs.nth_append_lt([adapter]), fuel, f, Nat::le_refl(f + 1), whole_views(now), args, ws, h, now, io, answer, agree, holds, disj, ran.proof.proof.left);
+        rs.nth_append_lt([adapter]), fuel, f, Nat::le_refl(f + 1), whole_views(now), args, ws, h, now, io, answer, agree, holds, disj, called);
     let words: (program_answers_over(now, fs, f, ws) = Cons(first, rest)) =
         trans(program_answers_root(now, last, earlier, ws), eq2(λ (x: u64) (xs: List<u64>) => Cons(x, xs), agrees, extra));
     let ending = trans(program_run_quiet(fs, quiet, now, f, ws), cong_fn(λ xs => Ending::of(xs, now), words));
@@ -193,7 +194,7 @@ theorem indirect_call(last: Function, earlier: List<Function>, rs: List<Routine>
     let kept = Heap::of(after).bytes(0).ext_nth(slot, frame.left(0),
         λ k _ => frame.right(0, k, λ b lt => false_elim(rewrite(plain, in := lt))));
     let unchanged = indirect_slot_kept(after, slot, ran.proof.proof.right, kept);
-    trans(ran.proof.proof.left, eq2(λ (vs: List<Value>) (file: Buffers()) => Done(Answer(vs, Heap::of(file), io)), values, unchanged))
+    trans(called, eq2(λ (vs: List<Value>) (file: Buffers()) => Done(Answer(vs, Heap::of(file), io)), values, unchanged))
 }
 
 fn hidden() → Value { Ref(destination()) }
@@ -275,7 +276,8 @@ theorem indirect_run(rs: List<Routine>, f: Nat, ps: List<Typed>, ports: List<Nat
         None => Stuck(io),
         Some(r) => r.call(indirect_blocks(), calls, fuel, args, h, io),
     };
-    ⟨trans(cong_fn(invoke, rs.nth_snoc_here(adapter)), ran), rewrite(same, in := stored.right.right)⟩
+    ⟨trans(run_eq_views(indirect_program(rs, adapter), indirect_blocks(), fuel + 1, rs.len(), args, h, io),
+        trans(cong_fn(invoke, rs.nth_snoc_here(adapter)), ran)), rewrite(same, in := stored.right.right)⟩
 }
 
 // A single completed call discharges the ordinary System V structure

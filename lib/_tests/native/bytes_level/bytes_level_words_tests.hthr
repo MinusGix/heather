@@ -34,7 +34,12 @@ theorem through_checked(): through_turn().explicit_widths() = True { refl }
 
 theorem loop_call_same(blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     WordProgram(through_turn(), refl).run_words(blocks, fuel, f, args, heap, io) = run(through_turn(), blocks, fuel, f, args, heap, io) {
-    through_turn().as_words_same(WordProgram(through_turn(), refl), refl, blocks, fuel, f, args, heap, io)
+    refl
+}
+
+theorem loop_call_peak(blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    WordProgram(through_turn(), refl).run_word_peak(blocks, fuel, f, args, heap, io) = run_peak(through_turn(), blocks, fuel, f, args, heap, io) {
+    refl
 }
 
 theorem loop_and_call(io: Io): WordProgram(through_turn(), refl).run_words(Blocks(λ _ => False), 3, 0, [Word(256)], Heap::of([]), io) =
@@ -48,7 +53,7 @@ theorem bad_transfer(): transfer(16).as_words() = None { refl }
 
 theorem failed_read(): WordProgram(Program([read_then_load()]), refl).run_words(blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing())) =
     run(Program([read_then_load()]), blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing())) {
-    WordProgram(Program([read_then_load()]), refl).runs_same(blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing()))
+    refl
 }
 
 theorem implicit_read_refused(): stale().as_words() = None { refl }

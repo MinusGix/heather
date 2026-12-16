@@ -5,7 +5,7 @@
 // The extra Resize projects a newly bound local to one word in this
 // model. It is never emitted. Loads and other bindings already install
 // word_value, and the proof keeps both memory access views.
-import bytes_level::{run};
+import bytes_level_views;
 import bytes_level_agree;
 import bytes_memory;
 import function_ir;
@@ -223,6 +223,6 @@ fn Program::packed(self p: Program) → Program { Program(p.routines.map(λ r =>
 
 theorem Program::packed_runs(self p: Program, rows: List<Live>, ok: can_pack_routines(p.routines, rows) = True,
     blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    run(p.packed(), blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    run_views(p.packed(), blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
     program_runs_same(p, p.packed(), pack_routines_sim(p.routines, rows, ok), blocks, fuel, f, args, heap, io)
 }

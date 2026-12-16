@@ -239,5 +239,6 @@ theorem Body::ran_grows_heap(self body: Body, blocks: Blocks, calls: Calls(), ke
 // A run done answers a heap grown from the one it was given.
 theorem run_grows_heap(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io, a: Answer,
     ran: run(p, blocks, fuel, f, args, heap, io) = Done(a)): heap.Grows(a.heap) {
-    calls_grow(program_calls(p.routines, blocks, fuel), program_grows_heap(p.routines, blocks, fuel), f, args, heap, io, a, ran)
+    calls_grow(program_calls(p.routines, blocks, fuel), program_grows_heap(p.routines, blocks, fuel), f, args, heap, io, a,
+        trans(sym(run_eq_views(p, blocks, fuel, f, args, heap, io)), ran))
 }

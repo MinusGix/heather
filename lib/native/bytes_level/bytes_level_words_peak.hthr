@@ -1,6 +1,6 @@
 // Exact call depth from scalar execution. Only a call adds a frame.
 // Sequence and loop tails contribute a maximum when actually reached.
-import bytes_level;
+import bytes_level_views;
 import bytes_level_words;
 import bytes_level_widths;
 import bytes_memory;

@@ -123,7 +123,8 @@ theorem dag_registers(p: Program, selected: Nat → Bool, dag: word_dag_on(p, se
     ws: List<u64>, count: ws.len() = r.parameters.len(), now: Buffers(), io: Io):
     ResultsComplete(p, blocks, entry + 1, entry, ws, now, io) {
     let ran = dag_calls(p.routines, selected, dag, blocks, entry + 1, entry, Nat::le_refl(entry + 1), chosen, r, found, ws, count, Heap::of(now), io);
-    Exists(word_args(ran.witness), Exists(now, ⟨ran.proof.right, refl⟩))
+    Exists(word_args(ran.witness), Exists(now,
+        ⟨trans(run_eq_views(p, blocks, entry + 1, entry, word_args(ws), Heap::of(now), io), ran.proof.right), refl⟩))
 }
 
 theorem no_result_blocks(after: Buffers()): after.len() = 0 → after = [] {

@@ -703,7 +703,8 @@ theorem run_leaked_erases(p: Program, layout: BlockLayout(), blocks: Blocks, fue
     ran_leak_erase(run_leaked(p, layout, blocks, fuel, f, args, heap, io)) =
     run(p, blocks, fuel, f, args, heap, io)
 {
-    program_calls_leaked_erases(p.routines, layout, blocks, fuel, f, args, heap, io)
+    trans(program_calls_leaked_erases(p.routines, layout, blocks, fuel, f, args, heap, io),
+        sym(run_eq_views(p, blocks, fuel, f, args, heap, io)))
 }
 
 // ===========================================================================

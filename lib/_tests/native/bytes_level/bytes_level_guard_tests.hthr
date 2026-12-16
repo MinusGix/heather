@@ -445,5 +445,6 @@ theorem scalar_shout_room():
 theorem scalar_guard_room_same(n, f: Nat, args: List<Value>, heap: Heap, io: Io):
     stop_rooms(pingpong_program().routines, f, WordProgram(pingpong_program(), refl).run_word_peak(Blocks(λ _ => False), n, f, args, heap, io)) =
         stop_rooms(pingpong_program().routines, f, run_peak(pingpong_program(), Blocks(λ _ => False), n, f, args, heap, io)) {
-    WordProgram(pingpong_program(), refl).room_same(stop_rooms(pingpong_program().routines), Blocks(λ _ => False), n, f, args, heap, io)
+    rewrite(peak_eq_views(pingpong_program(), Blocks(λ _ => False), n, f, args, heap, io),
+        WordProgram(pingpong_program(), refl).room_same(stop_rooms(pingpong_program().routines), Blocks(λ _ => False), n, f, args, heap, io))
 }
