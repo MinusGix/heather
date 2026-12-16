@@ -1,0 +1,198 @@
+// Six instructions for a typed 16-byte copy. Both source words are
+// loaded before either destination store. The caller supplies RDI and
+// RSI. Their final values are one word higher, RAX and RCX hold the
+// snapshot, and ADD sets flags.
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import x86_64_loop_runs;
+import x86_64_memory_contract;
+import x86_64_copy_contract;
+import x86_64_copy_word;
+import x86_64_copy_readable;
+import x86_64_copy_append;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn copy_bump(r: Gpr) → List<Instruction> { [AddRI8(r, BitVec::ofNat(8))] }
+fn copy_high_load() → WordLoad { WordLoad(Rcx, Rsi) }
+fn copy_high_store() → WordStore { WordStore(Rdi, Rcx) }
+fn copy_pair(p: Prog) → Prog {
+    let a = copy_loaded(p);
+    let b = At(a, 0, Block(copy_bump(Rsi)));
+    let c = At(b, 0, Load(copy_high_load()));
+    let d = At(c, 0, asm_word_store(copy_store()));
+    let e = At(d, 0, Block(copy_bump(Rdi)));
+    At(e, 0, asm_word_store(copy_high_store()))
+}
+
+fn copy_pair_after<M>(writes: ByteWrites<M>, low, high: u64, s: MachineState<M>) → MachineState<M> {
+    let a = word_load_after(copy_load(), low, s);
+    let b = execute_block_normal(copy_bump(Rsi), a);
+    let c = word_load_after(copy_high_load(), high, b);
+    let d = word_store_after(writes, copy_store(), c);
+    let e = execute_block_normal(copy_bump(Rdi), d);
+    word_store_after(writes, copy_high_store(), e)
+}
+
+fn exact_state<M>(s: MachineState<M>) → MachineState<M> → Type { λ a => a = s }
+
+theorem Site::moves_copy_load_at<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), laid: FillsFit(site.program, no_fills()), k: Nat,
+    p: Prog, load: WordLoad, here: asm_back(site.program, k) = At(p, 0, Load(load)),
+    src: Loc, s: MachineState<M>, value: u64, from: read_gpr(load.base, s.gprs) = src.address(spans),
+    fits: src.offset + 8 <= spans.size(src.block), word: read_word(site.data, s.memory, src.address(spans)) = Some(value)):
+    site.Moves(stack.writes, prog_len(p), prog_len(p) + word_load_bytes(load).len(),
+        exact_state(s), exact_state(word_load_after(load, value, s))) {
+    let source = loan.canonical_at(src.block, src.offset, 8, fits);
+    site.moves_word_load(stack.writes, laid, k, p, 0, load, here, exact_state(s), exact_state(word_load_after(load, value, s)),
+        λ a eq => {
+            let same: (a = s) = eq;
+            let addr: (read_gpr(load.base, a.gprs) = src.address(spans)) = rewrite(same, from);
+            let limit: (read_gpr(load.base, a.gprs).toNat() + 8 <= Nat::pow(2, 47)) = rewrite(addr, source);
+            let read: (read_word(site.data, a.memory, read_gpr(load.base, a.gprs)) = Some(value)) = rewrite(addr, same, word);
+            Exists(value, ⟨limit, ⟨read, cong_fn(word_load_after<M>(load, value), eq)⟩⟩)
+        })
+}
+
+theorem Site::moves_copy_store_at<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), laid: FillsFit(site.program, no_fills()), k: Nat,
+    p: Prog, r: Gpr, here: asm_back(site.program, k) = At(p, 0, asm_word_store(WordStore(Rdi, r))),
+    dst: Loc, s: MachineState<M>, to: s.gprs.rdi = dst.address(spans), writable: spans.written(dst.block) = True,
+    fits: dst.offset + 8 <= spans.size(dst.block)):
+    site.Moves(stack.writes, prog_len(p), prog_len(p) + 3, exact_state(s), exact_state(word_store_after(stack.writes, WordStore(Rdi, r), s))) {
+    let store = WordStore(Rdi, r);
+    let inside: (dst.offset < spans.size(dst.block)) = omega(fits);
+    site.moves_word_store(stack.writes, laid, k, p, 0, store, here, exact_state(s), exact_state(word_store_after(stack.writes, store, s)),
+        λ a eq resident => {
+            let addr: (a.gprs.rdi = dst.address(spans)) = trans(cong(eq), to);
+            let bytes = word_bytes(read_gpr(r, a.gprs));
+            let can = loan.writable(a.memory, dst.block, dst.offset, writable, inside, bytes, fits);
+            let held = loan.keeps_code(a.memory, dst.block, dst.offset, writable, inside, bytes, fits,
+                assemble(no_fills(), site.program, site.last), next_rip(site.origin, 0), resident);
+            let same = cong_fn(λ at => stack.writes.store(a.memory, at, bytes), addr);
+            let done: (word_store_after(stack.writes, store, a).memory =
+                stack.writes.store(a.memory, dst.address(spans), bytes)) = same;
+            ⟨refl, ⟨rewrite(addr, can), ⟨rewrite(done, held), cong_fn(word_store_after<M>(stack.writes, store), eq)⟩⟩⟩
+        })
+}
+
+theorem Site::moves_copy_pair_exact<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), laid: FillsFit(site.program, no_fills()), k: Nat,
+    p: Prog, here: asm_back(site.program, k) = copy_pair(p), dst, src: Loc, s: MachineState<M>, low, high: u64,
+    to: s.gprs.rdi = dst.address(spans), from: s.gprs.rsi = src.address(spans),
+    fits: src.offset + 16 <= spans.size(src.block), writable: spans.written(dst.block) = True, room: dst.offset + 16 <= spans.size(dst.block),
+    first: read_word(site.data, s.memory, src.address(spans)) = Some(low),
+    second: read_word(site.data, s.memory, copy_at(src, 8).address(spans)) = Some(high)):
+    site.Moves(stack.writes, prog_len(p), prog_len(p) + 20, exact_state(s), exact_state(copy_pair_after(stack.writes, low, high, s))) {
+    let part = λ (j: Nat) => trans(sym(asm_back_back(k, site.program, j)), cong_fn(λ q => asm_back(q, j), here));
+    let a = copy_loaded(p);
+    let b = At(a, 0, Block(copy_bump(Rsi)));
+    let c = At(b, 0, Load(copy_high_load()));
+    let d = At(c, 0, asm_word_store(copy_store()));
+    let e = At(d, 0, Block(copy_bump(Rdi)));
+    let w = stack.writes;
+    let u = word_load_after(copy_load(), low, s);
+    let v = execute_block_normal(copy_bump(Rsi), u);
+    let x = word_load_after(copy_high_load(), high, v);
+    let y = word_store_after(w, copy_store(), x);
+    let z = execute_block_normal(copy_bump(Rdi), y);
+    let result = copy_pair_after(w, low, high, s);
+    let src8: (v.gprs.rsi = copy_at(src, 8).address(spans)) =
+        trans(cong_fn(λ word => word.add(BitVec::ofNat(8)), from), pop_at(spans.at(src.block), src.offset));
+    let dst8: (z.gprs.rdi = copy_at(dst, 8).address(spans)) =
+        trans(cong_fn(λ word => word.add(BitVec::ofNat(8)), to), pop_at(spans.at(dst.block), dst.offset));
+    let load0 = site.moves_copy_load_at(stack, top, spans, loan, laid, 5 + k, p, copy_load(), part(5), src, s, low, from, omega(fits), first);
+    let step1 = site.moves_block_state(w, laid, 4 + k, a, 0, copy_bump(Rsi), part(4), refl,
+        exact_state(u), exact_state(v), λ t eq => cong_fn(execute_block_normal<M>(copy_bump(Rsi)), eq));
+    let load1 = site.moves_copy_load_at(stack, top, spans, loan, laid, 3 + k, b, copy_high_load(), part(3), copy_at(src, 8), v,
+        high, src8, fits, second);
+    let put0 = site.moves_copy_store_at(stack, top, spans, loan, laid, 2 + k, c, Rax, part(2), dst, x, to, writable, omega(room));
+    let step2 = site.moves_block_state(w, laid, 1 + k, d, 0, copy_bump(Rdi), part(1), refl,
+        exact_state(y), exact_state(z), λ t eq => cong_fn(execute_block_normal<M>(copy_bump(Rdi)), eq));
+    let put1 = site.moves_copy_store_at(stack, top, spans, loan, laid, k, e, Rcx, here, copy_at(dst, 8), z, dst8, writable, room);
+    let loads = site.moves_trans(w, prog_len(p), prog_len(a), prog_len(c), exact_state(s), exact_state(u), exact_state(x),
+        load0, site.moves_trans(w, prog_len(a), prog_len(b), prog_len(c), exact_state(u), exact_state(v), exact_state(x), step1, load1));
+    let stores = site.moves_trans(w, prog_len(c), prog_len(d), prog_len(p) + 20, exact_state(x), exact_state(y), exact_state(result), put0,
+        site.moves_trans(w, prog_len(d), prog_len(e), prog_len(p) + 20, exact_state(y), exact_state(z), exact_state(result), step2, put1));
+    site.moves_trans(w, prog_len(p), prog_len(c), prog_len(p) + 20, exact_state(s), exact_state(x), exact_state(result), loads, stores)
+}
+
+// The register and memory effects of this pair, including a write
+// trace at stack bound zero. No private stack space is needed.
+record PairCopied<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data), spans: Spans,
+    dst, src: Loc, out: Heap, s, t: MachineState<M>) {
+    low: u64,
+    high: u64,
+    first: read_word(data, s.memory, src.address(spans)) = Some(low),
+    second: read_word(data, s.memory, copy_at(src, 8).address(spans)) = Some(high),
+    state: t = copy_pair_after(stack.writes, low, high, s),
+    copied: SpanCopy<M>(data, spans, s.memory, t.memory, dst, src, 16),
+    injected: Injected<M>(data, spans, out, t.memory),
+    writes: stack.WroteIn(0, spans, s.memory, t.memory)
+}
+
+// Heap.copy checks the logical bounds, whole reference slots and
+// destination permissions. CopyGaps supplies actual machine reads
+// only for undefined, nonpointer bytes. No separation of src and dst
+// or precomputed snapshot values are required.
+theorem Site::moves_copy_pair<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), laid: FillsFit(site.program, no_fills()), k: Nat,
+    p: Prog, here: asm_back(site.program, k) = copy_pair(p), dst, src: Loc, h, out: Heap, s: MachineState<M>,
+    to: s.gprs.rdi = dst.address(spans), from: s.gprs.rsi = src.address(spans),
+    inj: Injected<M>(site.data, spans, h, s.memory), ok: h.copy(spans.written, dst, src, 16) = Some(out),
+    gaps: CopyGaps(site.data, spans, h, s.memory, src, 16)):
+    site.Moves(stack.writes, prog_len(p), prog_len(p) + 20, exact_state(s),
+        λ t => PairCopied<M>(site.fetch, site.data, stack, spans, dst, src, out, s, t)) {
+    let parts = h.copy_fits(spans.written, dst, src, 16, out, ok);
+    let writable = parts.right.left;
+    let fits = parts.left;
+    let limit: (src.offset + 16 <= spans.size(src.block)) = omega(fits.source, inj.sizes(src.block));
+    let room: (dst.offset + 16 <= spans.size(dst.block)) = omega(fits.target, fits.len, inj.sizes(dst.block));
+    let reads = inj.copy_readable(src, 16, fits.source, gaps);
+    let lo = copy_word_read(site.data, spans, s.memory, src, 16, reads, 0, trivial);
+    let hi = copy_word_read(site.data, spans, s.memory, src, 16, reads, 8, trivial);
+    let low = lo.witness;
+    let high = hi.witness;
+    let after = copy_pair_after(stack.writes, low, high, s);
+    let steps = site.moves_copy_pair_exact(stack, top, spans, loan, laid, k, p, here, dst, src, s, low, high,
+        to, from, limit, writable, room, lo.proof, hi.proof);
+    let xs = word_bytes(low);
+    let ys = word_bytes(high);
+    let b = dst.block;
+    let i = dst.offset;
+    let j = i + 8;
+    let first = snapshot_word(site.data, spans, s.memory, src, low, lo.proof);
+    let second = snapshot_word(site.data, spans, s.memory, copy_at(src, 8), high, hi.proof);
+    let inside: (i < spans.size(b)) = omega(room);
+    let more: (j < spans.size(b)) = omega(room);
+    let enough: (j <= spans.size(b)) = omega(room);
+    let prefix = loan.copies_snapshot(s.memory, dst, src, xs, writable, inside, enough, first);
+    let copied = prefix.append_snapshot(site.fetch, stack, top, loan, ys, writable, more, room, second);
+    let middle = stack.writes.store(s.memory, spans.byte(b, i), xs);
+    let done = stack.writes.store(middle, spans.byte(b, j), ys);
+    let trace = stack.wrote_in_trans(0, spans, s.memory, middle, done,
+        stack.wrote_in_store(0, spans, s.memory, b, i, writable, inside, xs, enough),
+        stack.wrote_in_store(0, spans, middle, b, j, writable, more, ys, room));
+    let stored = copied.injected(h, inj, out, spans.written, ok);
+    let addr8 = trans(cong_fn(λ a => a.add(BitVec::ofNat(8)), to), pop_at(spans.at(b), i));
+    let same: (after.memory = done) = trans(cong_fn(λ a =>
+        stack.writes.store(stack.writes.store(s.memory, a, xs), s.gprs.rdi.add(BitVec::ofNat(8)), ys), to),
+        cong_fn(λ a => stack.writes.store(middle, a, ys), addr8));
+    site.moves_weaken(stack.writes, prog_len(p), prog_len(p) + 20, exact_state(s), exact_state(after), exact_state(s),
+        λ t => PairCopied<M>(site.fetch, site.data, stack, spans, dst, src, out, s, t), steps, λ t h => h,
+        λ t eq => {
+            let mem: (t.memory = done) = trans(cong(eq), same);
+            PairCopied(low, high, lo.proof, hi.proof, eq, rewrite(mem, copied), rewrite(mem, stored), rewrite(mem, trace))
+        })
+}

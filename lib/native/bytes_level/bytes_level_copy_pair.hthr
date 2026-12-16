@@ -1,0 +1,112 @@
+// A fixed-size Copy certificate in the ordinary EmitsHeap interface.
+// The two pointer operands must be in RDI and RSI. Their registers,
+// RAX and RCX are invalidated. All other assignments, known facts,
+// the stack trail and the callee saves survive.
+//
+// Instr.emit still refuses a bare Copy. Its Holds fact alone supplies
+// neither a fixed length nor a physical read for every undefined byte.
+import bytes_memory;
+import bytes_level;
+import bytes_level_lower;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import function_ir_lower_reads;
+import x86_64;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_copy_readable;
+import x86_64_copy_pair;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// Widen the write permission from the program's blocks to the
+// caller's lending, leaving the logical result unchanged.
+theorem Heap::copy_lent(self heap: Heap, blocks: Blocks, spans: Spans, lent: blocks.Lent(spans),
+    dst, src: Loc, n: Nat, out: Heap, ok: heap.copy(blocks.written, dst, src, n) = Some(out)):
+    heap.copy(spans.written, dst, src, n) = Some(out) {
+    let parts = heap.copy_some(blocks.written, dst, src, n, out, ok);
+    let piece = heap.piece(src, n);
+    let put = heap.put_some(blocks.written, dst, piece, out, parts.right);
+    let more = heap.put_of(spans.written, dst, piece, lent(dst.block, put.left), put.right.left);
+    let put_out: (heap.put(spans.written, dst, piece) = Some(out)) = trans(more, cong(put.right.right));
+    let copy: ((match heap.take(src, n) { None => None, Some(x) => heap.put(spans.written, dst, x) }) = Some(out)) =
+        rewrite(parts.left, put_out);
+    copy
+}
+
+record CopyPairFacts<M>(data: ByteReadAccess<M>, spans: Spans, blocks: Blocks, values: Valuation(),
+    target, source, length: Nat, heap, after: Heap) {
+    holds: Instr::Copy(target, source, length).Holds(spans, blocks, values, heap, after),
+    fixed: values(64, length).toNat() = 16,
+    gaps: (m: M) → Injected<M>(data, spans, heap, m) → CopyGaps(data, spans, heap, m, holds.proof.right.witness, 16)
+}
+
+fn File::after_copy_pair(self file: File) → File {
+    file.write(Rax, None).write(Rsi, None).write(Rcx, None).write(Rdi, None)
+}
+
+theorem File::copy_pair_effect<M>(self file: File, values: Valuation(), saves: Nat, s: MachineState<M>, writes: ByteWrites<M>,
+    low, high: u64, rep: file.Represents(values, s.gprs)):
+    file.after_copy_pair().Represents(values, copy_pair_after(writes, low, high, s).gprs) ∧
+        Kept(body_kept(saves), s.gprs, copy_pair_after(writes, low, high, s).gprs) {
+    let g = s.gprs;
+    let src = g.rsi.add(BitVec::ofNat(8));
+    let dst = g.rdi.add(BitVec::ofNat(8));
+    let a = file.represents_write(values, g, Rax, None, low, rep, trivial);
+    let f = file.write(Rax, None);
+    let u = write_gpr(Rax, low, g);
+    let b = f.represents_write(values, u, Rsi, None, src, a, trivial);
+    let f1 = f.write(Rsi, None);
+    let v = write_gpr(Rsi, src, u);
+    let c = f1.represents_write(values, v, Rcx, None, high, b, trivial);
+    let d = f1.write(Rcx, None).represents_write(values, write_gpr(Rcx, high, v), Rdi, None, dst, c, trivial);
+    let out = copy_pair_after(writes, low, high, s).gprs;
+    let kept: Kept(body_kept(0), g, out) = ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, trivial⟩⟩⟩⟩⟩⟩⟩;
+    ⟨d, kept_drop_le(0, saves, omega(), g, out, kept)⟩
+}
+
+theorem copy_pair_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans),
+    values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, target, source, length: Nat,
+    to: FoundAt(file, Held(target, Word), Rdi), from: FoundAt(file, Held(source, Word), Rsi),
+    placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
+        CopyPairFacts<M>(site.data, spans, blocks, values, target, source, length, heap, after), heap, after,
+        Emitted(copy_pair(prog), file.after_copy_pair(), placement, names)) {
+    ⟨Exists(6, refl), λ within s here resident pre => {
+        let facts = pre.left.right;
+        let rep = pre.left.left;
+        let inj: Injected<M>(site.data, spans, heap, s.memory) = pre.right.right.right;
+        let hold = facts.holds;
+        let dst = hold.witness;
+        let src = hold.proof.right.witness;
+        let at_dst = Loads::at<M>(spans, values, heap, target, file, Rdi, to, s.gprs, rep, dst, hold.proof.left);
+        let at_src = Loads::at<M>(spans, values, heap, source, file, Rsi, from, s.gprs, rep, src, hold.proof.right.proof.left);
+        let copy = heap.copy_lent(blocks, spans, lent, dst, src, values(64, length).toNat(), after, hold.proof.right.proof.right);
+        let ok: (heap.copy(spans.written, dst, src, 16) = Some(after)) =
+            j(facts.fixed, λ n _ => heap.copy(spans.written, dst, src, n) = Some(after), copy);
+        let run = site.moves_copy_pair(stack, top, spans, loan, site.program.laid_out_fits(laid), within.witness, prog,
+            within.proof, dst, src, heap, after, s, at_dst, at_src, inj, ok, facts.gaps(s.memory, inj), s, here, resident, refl);
+        let t = run.witness;
+        let post = run.proof.right.right.right;
+        let changed = file.copy_pair_effect(values, saves, s, stack.writes, post.low, post.high, rep);
+        let out: (file.after_copy_pair().Represents(values, t.gprs) ∧ Kept(body_kept(saves), s.gprs, t.gprs)) =
+            rewrite(post.state, changed);
+        let kept = kept_trans(body_kept(saves), s0.gprs, s.gprs, t.gprs, pre.right.left, out.right);
+        let wrote = stack.wrote_in_widen(0, d, omega(), spans, spans, spans.within_self(), s.memory, t.memory, post.writes);
+        let trace = stack.wrote_in_trans(d, spans, s0.memory, s.memory, t.memory, pre.right.right.left, wrote);
+        Exists(t, ⟨run.proof.left, ⟨run.proof.right.left, ⟨run.proof.right.right.left,
+            ⟨out.left, ⟨kept, ⟨trace, post.injected⟩⟩⟩⟩⟩⟩)
+    }⟩
+}
