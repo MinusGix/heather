@@ -62,7 +62,7 @@ theorem placed_write_computes<M>(functions: List<Function>, p: Program, translat
         let same = trans(one, cong_fn(λ (e: Ending) => e.word, agrees));
         let bytes = λ (b: Nat) => trans(old.right.left(b), cong_fn(λ (e: Ending) => buffer_bytes(e.buffers, b), agrees));
         let sizes = λ (b: Nat) => trans(sym(cong_fn(λ (e: Ending) => buffer_bytes(e.buffers, b).len(), agrees)), old.right.right(b));
-        Exists(fuel, Exists(final, ⟨trans(ran, cong(same)), ⟨bytes, sizes⟩⟩))
+        Exists(fuel, Exists(final, ⟨trans(ran, cong_fn(λ w => Done(Answer([x86_64_call_contract::Word(w)], Heap::of(final), io)), same)), ⟨bytes, sizes⟩⟩))
     })
 }
 

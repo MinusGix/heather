@@ -88,9 +88,15 @@ fn PlacedFor(rooms: Nat → Nat, code: Prog, bound: Nat, rs: List<Routine>) → 
     }
 }
 
-fn Program::Placed(self p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat) → Type {
+// Internal function labels start at one even when a caller has
+// emitted a prefix. Fresh local labels start after the caller's.
+fn Program::PlacedAfter(self p: Program, base: Prog, names: Nat, ps: List<Place>, code: Prog, rooms: Nat → Nat) → Type {
     (p.valid() = True) ∧ ((p.allocates() = False) ∧ ((code.laid_out() = True) ∧
-        PlacedFor(rooms, code, p.routines.len(), p.routines, Start, 0, ps, p.routines.len())))
+        PlacedFor(rooms, code, p.routines.len(), p.routines, base, 0, ps, names)))
+}
+
+fn Program::Placed(self p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat) → Type {
+    p.PlacedAfter(Start, p.routines.len(), ps, code, rooms)
 }
 
 fn ReadyFrom<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, rooms: Nat → Nat, top: Nat, blocks: Blocks, bound: Nat,
@@ -148,7 +154,7 @@ theorem placed_ready<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), s
 // A completed semantic run at the checked table yields an actual return.
 // There is no escape through a stack guard when the caller supplies the
 // advertised room, independent of the run's fuel and call depth.
-theorem placed_done<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.Placed(ps, site.program, rooms),
+theorem placed_done_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.PlacedAfter(base, names, ps, site.program, rooms),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
     site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
         rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
@@ -157,7 +163,7 @@ theorem placed_done<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat �
     λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy answerable n a ran => {
         let laid = is_true_of_eq(site.program.laid_out(), placed.right.right.left);
         let all = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, program_signatures(p.routines), p.routines.len(),
-            p.routines, Start, 0, ps, p.routines.len(), placed.left, placed.right.right.right);
+            p.routines, base, 0, ps, names, placed.left, placed.right.right.right);
         let peak = run_peak(p, blocks, n, f, args, heap, io);
         let pre: RoutinePre<M>(site, stack, spans, rooms, top, f, args, heap, i, s) = ⟨⟨passed, roomy⟩, ⟨high, injected⟩⟩;
         let entry: RoutinePreNow<M>(site, stack, spans, rooms, top, f, args, heap, io, i, Running<M, Io>(s, io)) ∧ ((i = i) ∧ stack.Floored(False, s.gprs)) =
@@ -179,4 +185,13 @@ theorem placed_done<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat �
                   ⟨⟨post.right.right.left, post.right.right.right⟩, g.right.right.right.right.left⟩⟩⟩
             }, λ _ escape => escape.left.right(roomy), c.count(), 0, Running<M, Io>(s, io), out))
     }
+}
+
+theorem placed_done<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.Placed(ps, site.program, rooms),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
+    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
+        rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
+        site.Tracked(stack, spans, s, i, ret, io, n, Done(a), λ (_: Running<M, Io>) => False))
+{
+    placed_done_after<M>(p, Start, p.routines.len(), ps, site, rooms, placed, stack, top, spans, blocks)
 }

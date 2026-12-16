@@ -106,23 +106,23 @@ fn ReadComplete(p: Program, entry, n: Nat, now: Buffers(), ws: List<u64>, io: Io
 // A writer can change the representation of the file (including
 // trailing empty buffers). Equality at every buffer suffices for the
 // machine postcondition. The checked run must preserve all lengths.
-fn SpanRun(p: Program, lending: Lending, entry: Nat, ws: List<u64>, io: Io, result: u64, after: Buffers()) → Type {
+fn SpanRun(p: Program, lending: Lending, entry: Nat, ws: List<u64>, io: Io, result: u64, after: Buffers(), rest: List<u64> := []) → Type {
     let n = lent_count(lending.counts, entry);
     let args = borrowed_values(n, 0, ws);
     ArgsAgree(n, 0, lending.buffers, args, ws) →
     Exists<Nat>(λ fuel => Exists<Buffers()>(λ actual =>
         (run(p, Blocks(lending.written), fuel, entry, args, Heap::of(lending.buffers), io) =
-            Done(Answer([x86_64_call_contract::Word(result)], Heap::of(actual), io))) ∧
+            Done(Answer(Cons(x86_64_call_contract::Word(result), word_args(rest)), Heap::of(actual), io))) ∧
         (((b: Nat) → buffer_bytes(actual, b) = buffer_bytes(after, b)) ∧
             ((b: Nat) → buffer_bytes(after, b).len() = buffer_bytes(lending.buffers, b).len()))))
 }
 
-theorem placed_span_computes<M>(p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+theorem placed_span_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.PlacedAfter(base, names, ps, code, rooms),
     machine: Machine<M>, top: Nat, lending: Lending,
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, lending.spans()),
-    entry: Nat, present: entry + 1 <= p.routines.len(), ws: List<u64>, result: u64, after: Buffers(),
-    completed: (io: Io) → SpanRun(p, lending, entry, ws, io, result, after)):
-    code.ComputesOver(machine, top, lending, entry, rooms(entry), ws, lending.buffers, Ending(result, after))
+    entry: Nat, present: entry + 1 <= p.routines.len(), ws: List<u64>, result: u64, after: Buffers(), rest: List<u64>,
+    completed: (io: Io) → SpanRun(p, lending, entry, ws, io, result, after, rest := rest)):
+    code.ComputesOver(machine, top, lending, entry, rooms(entry), ws, lending.buffers, Ending(result, after, rest := rest))
 {
     λ origin last s here resident i rsp inside pre ret saved => {
         let site = Site<M>(machine.fetch, machine.data, code, last, origin);
@@ -146,8 +146,8 @@ theorem placed_span_computes<M>(p: Program, ps: List<Place>, code: Prog, rooms: 
         let sizes = done.proof.proof.right.right;
         let injected = in_memory_injected<M>(stack, lending, now, s.memory, pre.right.right.right);
         let passed: stack.Passed(lower_values(spans, args), i, s) = rewrite(sym(agree.left), in := pre.left.left);
-        let tracks = placed_done<M>(p, ps, site, rooms, placed, stack, top, spans, blocks);
-        let answer = Answer([x86_64_call_contract::Word(result)], Heap::of(actual), io);
+        let tracks = placed_done_after<M>(p, base, names, ps, site, rooms, placed, stack, top, spans, blocks);
+        let answer = Answer(Cons(x86_64_call_contract::Word(result), word_args(rest)), Heap::of(actual), io);
         let tracked = tracks(loan, λ _ held => held, entry, present, args, Heap::of(now), io, s, here, resident,
             i, rsp, inside, passed, pre.right.right.left, injected, ret, saved, λ never => false_elim(never), pre.left.right,
             empty_answerable(), fuel, answer, ran);
@@ -162,8 +162,19 @@ theorem placed_span_computes<M>(p: Program, ps: List<Place>, code: Prog, rooms: 
         let held = stack.in_memory_same(lending, actual, after, t.memory, λ b => sym(same(b)), memory);
         let post: stack.AnsweredOver(lending, result, after)(i, s, t) =
             ⟨reached.right.left.left.left, ⟨reached.right.left.right, ⟨frame.left, held⟩⟩⟩;
-        Exists(t, ⟨steps, ⟨reached.left.left, ⟨reached.left.right.left, ⟨reached.left.right.right, ⟨post, trivial⟩⟩⟩⟩⟩)
+        let more: ArgsIn(rest, answer_registers(), t.gprs) = j(lower_word_args(spans, rest), λ xs _ => ArgsIn(xs, answer_registers(), t.gprs), reached.right.left.left.right);
+        Exists(t, ⟨steps, ⟨reached.left.left, ⟨reached.left.right.left, ⟨reached.left.right.right, ⟨post, more⟩⟩⟩⟩⟩)
     }
+}
+
+theorem placed_span_computes<M>(p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+    machine: Machine<M>, top: Nat, lending: Lending,
+    loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, lending.spans()),
+    entry: Nat, present: entry + 1 <= p.routines.len(), ws: List<u64>, result: u64, after: Buffers(),
+    completed: (io: Io) → SpanRun(p, lending, entry, ws, io, result, after)):
+    code.ComputesOver(machine, top, lending, entry, rooms(entry), ws, lending.buffers, Ending(result, after))
+{
+    placed_span_after<M>(p, Start, p.routines.len(), ps, code, rooms, placed, machine, top, lending, loan, entry, present, ws, result, after, [], completed)
 }
 
 // The caller lends buffers at arbitrary addresses. A completion proof may
