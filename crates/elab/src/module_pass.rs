@@ -719,7 +719,7 @@ impl ModulePassMut<'_> {
                 metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
             }
             let psi_before_item = self.psi.bindings.len();
-            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            let slice_mark = Deltas(self).slice_begin();
             // Every sealed proof the item opens, here or in its kernel
             // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
             let unsealing = heather_kernel::unseal::Recording::start();
@@ -863,7 +863,7 @@ impl ModulePassMut<'_> {
                         if !*out_of_order {
                             *out_of_order = true;
                             if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
-                                j.items.clear();
+                                j.reordered = true;
                             }
                         }
                         for target in targets {
@@ -3312,7 +3312,7 @@ impl ModulePassMut<'_> {
                 metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
             }
             let psi_before_item = self.psi.bindings.len();
-            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
             let gluing = heather_kernel::withheld::Recording::start();
             if let Some(retry) = retry_plan.as_deref_mut()
@@ -3451,7 +3451,7 @@ impl ModulePassMut<'_> {
                         if !*out_of_order {
                             *out_of_order = true;
                             if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
-                                j.items.clear();
+                                j.reordered = true;
                             }
                         }
                         for target in targets {

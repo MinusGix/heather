@@ -447,6 +447,9 @@ pub(crate) struct ModuleJournal {
     pub(crate) base_psi: usize,
     pub(crate) base_warnings: usize,
     pub(crate) items: Vec<ItemSlice>,
+    /// Forward demands change the commit order. Keep recording slices for
+    /// proof openings, but never publish that order as a source prefix.
+    pub(crate) reordered: bool,
     pub(crate) scope_at_entry: Option<Scope>,
     /// Sealed proofs opened by kernel checks that ran on the pool, keyed by
     /// the Ψ length each was queued at, charged to their items' slices when
@@ -463,6 +466,7 @@ impl ModuleJournal {
             base_psi,
             base_warnings,
             items: Vec::new(),
+            reordered: false,
             scope_at_entry: None,
             deferred_unseals: Vec::new(),
             deferred_glued: Vec::new(),
@@ -875,6 +879,9 @@ impl Deltas<'_> {
         }
         let opened: std::collections::BTreeSet<usize> =
             items.iter().flat_map(|slice| slice.unsealed.iter().copied()).filter(|i| *i < base).collect();
+        if journal.reordered {
+            items.clear();
+        }
         let opened_dependencies = opened
             .into_iter()
             .filter_map(|i| Some((i, Rc::clone(dependency_psi.sealed_kept(i)?))))

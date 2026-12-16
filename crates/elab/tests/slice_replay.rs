@@ -196,6 +196,45 @@ fn a_module_image_that_opened_a_changed_dependency_proof_is_a_miss() {
     assert_eq!(report, SliceReport { replayed: 2, elaborated: 1, forced: 0 });
 }
 
+/// A forward call rules out replaying a source prefix. Whole-module replay
+/// still needs the imported proofs opened on either side of the call.
+#[test]
+fn forward_demand_preserves_opened_dependency_proofs() {
+    let client = module(&[
+        "import d;", OPENER, TRIPLE, DOUBLE,
+        "theorem other_two(): other().n = 2 { refl }",
+    ]);
+    let id = ModuleDependencyIdentity::default();
+    for workers in [1, 4] {
+        let with_dep = |wit: &str| {
+            let mut e = elaborator(workers);
+            e.set_theorem_workers(workers);
+            let dep = module(&[ADD, WIT_REC, wit, "theorem other(): Wit { Wit(n := 2, ok := refl) }"]);
+            e.check_module_delta("d", &dep, id.clone()).expect("the dependency checks");
+            e
+        };
+        for fail_fast in [false, true] {
+            let mut first = with_dep(WIT_A);
+            let delta = if fail_fast {
+                first.elab_module_delta("c", &client, id.clone()).expect("the client elaborates")
+            } else {
+                first.check_module_delta("c", &client, id.clone()).expect("the client checks")
+            };
+            let mut same = with_dep(WIT_A);
+            let decoded = ModuleDelta::from_image_bytes(
+                &delta.to_image_bytes(), same.psi().clone(), heather_elab::ModuleImageLimits::default(),
+            ).expect("the reordered image decodes");
+            assert!(decoded.items().is_empty(), "commit order is not a source prefix");
+            assert_eq!(decoded.opened_dependencies_count(), 2);
+            same.replay_module_delta(&decoded, &id).expect("unchanged proofs replay");
+            assert!(matches!(
+                with_dep(WIT_B).replay_module_delta(&decoded, &id),
+                Err(heather_elab::ModuleReplayError::OpenedProofChanged)
+            ));
+        }
+    }
+}
+
 /// Two proof edits: the prefix is restored after each, so only the two
 /// theorems are elaborated.
 #[test]

@@ -4,7 +4,7 @@ status: closed
 labels: [frontend,elaboration,modules,parallelism,caching,design]
 area: language
 created: 2026-09-22
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 Make declaration order irrelevant within a package, across files as well as
@@ -104,3 +104,4 @@ name clash that prompted this without any ordering change.
   registries (`import M hiding instances/designations` + `priv`/`pkg`),
   curated `std`/`data`/`analysis`/`locale` facades, and Stage 3 parallel leaf
   theorem optimization.
+- 2026-12-16: Forward references now retain imported proof openings on both sides of a declaration reorder. Whole-module replay checks those witnesses and still publishes no source prefix. The slice replay regression exercises both elaboration paths with one and four workers.
