@@ -1159,6 +1159,43 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
 
 #[cfg(unix)]
 #[test]
+fn resident_cyclic_checks_revalidate_source_and_resolution() {
+    let root = scratch_dir("hot-cycle");
+    let sock = root.join("heather.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+    let check = || run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    let write = |name: &str, src: &str| std::fs::write(root.join(format!("{name}.hthr")), src).unwrap();
+    let original = "import peer; fn seed() -> Nat { 7 }";
+    write("base", original);
+    write("peer", "import base; fn extra() -> Nat { 0 }");
+    write("client", "import base; theorem ok(): seed() = 7 { refl }");
+    for _ in 0..2 {
+        let out = check();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let hit = check();
+    assert!(hit.status.success() && String::from_utf8_lossy(&hit.stdout).contains("resident"), "{hit:?}");
+    write("base", &original.replace('7', "8"));
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    write("base", original);
+    assert!(check().status.success());
+    write("client", "import base; theorem ok(): seed() = 7 { unknown_proof }");
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown_proof"));
+    write("client", "import base; theorem ok(): seed() = 7 { refl }");
+    assert!(check().status.success());
+    write("peer", "import absent;");
+    let out = check();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("absent"), "{out:?}");
+    write("absent", "fn unused() -> Nat { 0 }");
+    assert!(check().status.success());
+}
+
+#[cfg(unix)]
+#[test]
 fn daemon_rejects_a_stale_call_after_a_resident_hit_and_accepts_repair() {
     let root = scratch_dir("hot-edit");
     let sock = root.join("heather.sock");

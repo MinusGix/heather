@@ -506,6 +506,14 @@ struct HotDemandEntry {
     deferred_tactic_modules: usize,
     exact_path: PathBuf,
     exact_stamp: FileStamp,
+    cyclic: Option<Arc<ResidentCyclicPlan>>,
+}
+
+struct ResidentCyclicPlan {
+    graph: std::sync::Weak<loader::CyclicGraph>,
+    profiles: Vec<heather_elab::LintProfile>,
+    targets: Vec<usize>,
+    plan: Arc<heather_cli::semantic::CyclicDemandReplayPlan>,
 }
 
 /// Thread-safe (`Sync`): concurrent `heather check` clients in `heather daemon`
@@ -877,6 +885,36 @@ impl ResidentState {
         (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned(), watched)
     }
 
+    /// Reuse a plan only with the identical validated graph snapshot and
+    /// a resident exact hit in the same store. No graph is kept alive here.
+    fn cyclic_plan(
+        &self,
+        dir: &Path,
+        scope: Option<&Path>,
+        opts: &Opts,
+        graph: &Arc<loader::CyclicGraph>,
+        profiles: &[heather_elab::LintProfile],
+        targets: &[usize],
+    ) -> Option<Arc<heather_cli::semantic::CyclicDemandReplayPlan>> {
+        if !opts.review && !opts.meaning_check && opts.images == ImageFreshness::Exact {
+            let snapshot = Arc::downgrade(graph);
+            let guard = self.hot_demand.lock().unwrap();
+            for ((store, _), entry) in guard.iter() {
+                if let Some(hit) = &entry.cyclic
+                    && store == scope.unwrap_or(dir)
+                    && hit.graph.ptr_eq(&snapshot)
+                    && hit.profiles == profiles && hit.targets == targets
+                    && entry.exact_stamp.is_some() && file_stamp(&entry.exact_path) == entry.exact_stamp
+                {
+                    return Some(Arc::clone(&hit.plan));
+                }
+            }
+        }
+        heather_cli::semantic::plan_cyclic_demand_replay(
+            dir, opts.images, graph, profiles, targets, opts.review, opts.meaning_check,
+        ).map(Arc::new)
+    }
+
     /// The body of [`Self::run_check`]: every target, reported to `report`.
     /// Returns the exit code.
     fn check_files(
@@ -959,17 +997,10 @@ impl ResidentState {
                 roots.iter().map(|r| r.canonicalize().unwrap_or_else(|_| r.clone())).collect();
             let graph = {
                 let mut scan = self.scan_cache.lock().unwrap();
-                match loader::load_graph_cached(&root_refs, &search, &mut scan) {
-                    Ok(g) => g,
-                    Err(e) if e.code() == "load/import-cycle" => {
+                match loader::load_check_graph_cached(&root_refs, &search, &mut scan) {
+                    Ok(loader::CheckGraph::Acyclic(g)) => g,
+                    Ok(loader::CheckGraph::Cyclic(cyclic)) => {
                         drop(scan);
-                        let cyclic = match loader::load_cyclic_graph(&root_refs, &search) {
-                            Ok(cg) => cg,
-                            Err(e2) => {
-                                report.error(e2.code(), &e2.msg);
-                                return 2;
-                            }
-                        };
                         for m in &cyclic.graph.modules {
                             watched.push(m.path.clone());
                         }
@@ -1000,14 +1031,9 @@ impl ResidentState {
                             && !opts.build_only
                             && opts.build_jobs.is_none()
                             && !opts.all_warnings
-                            && let Some(plan) = heather_cli::semantic::plan_cyclic_demand_replay(
-                                &cache_dir,
-                                opts.images,
-                                &cyclic,
-                                &lint_profiles,
-                                &target_indices,
-                                opts.review,
-                                opts.meaning_check,
+                            && let Some(plan) = self.cyclic_plan(
+                                &cache_dir, cache_scope.as_deref(), opts, &cyclic,
+                                &lint_profiles, &target_indices,
                             )
                         {
                             let mut root_ok = true;
@@ -1025,15 +1051,30 @@ impl ResidentState {
                             };
                             let demand_scope =
                                 cache_scope.clone().unwrap_or_else(|| cache_dir.clone());
+                            let resident_plan = || {
+                                (!opts.review && !opts.meaning_check && opts.images == ImageFreshness::Exact)
+                                    .then(|| Arc::new(ResidentCyclicPlan {
+                                        graph: Arc::downgrade(&cyclic),
+                                        profiles: lint_profiles.clone(),
+                                        targets: target_indices.clone(),
+                                        plan: Arc::clone(&plan),
+                                    }))
+                            };
                             let resident_demand = {
-                                let guard = self.hot_demand.lock().unwrap();
+                                let mut guard = self.hot_demand.lock().unwrap();
                                 guard
-                                    .get(&(demand_scope.clone(), plan.exact_key.0))
+                                    .get_mut(&(demand_scope.clone(), plan.exact_key.0))
                                     .filter(|e| {
                                         e.exact_stamp.is_some()
                                             && file_stamp(&e.exact_path) == e.exact_stamp
                                     })
-                                    .cloned()
+                                    .map(|entry| {
+                                        // Undo can restore an old key in a new graph allocation.
+                                        if entry.cyclic.as_ref().is_some_and(|hit| !Arc::ptr_eq(&hit.plan, &plan)) {
+                                            entry.cyclic = resident_plan();
+                                        }
+                                        entry.clone()
+                                    })
                             };
                             if let Some(entry) = resident_demand {
                                 for &i in &target_indices {
@@ -1121,6 +1162,7 @@ impl ResidentState {
                                                     deferred_tactic_modules,
                                                     exact_path,
                                                     exact_stamp,
+                                                    cyclic: resident_plan(),
                                                 },
                                             );
                                         }
@@ -1749,6 +1791,7 @@ impl ResidentState {
                                         deferred_tactic_modules,
                                         exact_path,
                                         exact_stamp,
+                                        cyclic: None,
                                     },
                                 );
                             }

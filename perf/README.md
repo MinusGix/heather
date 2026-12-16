@@ -203,11 +203,14 @@ declaration uses `Pair` through the implicit `common` import, a bit-vector
 proof needs LRAT certificate helpers, and induction on a loop needs
 Boolean lemmas before the loop's branch equations are generated.
 The benchmark rejects a restart of the import graph on either edit.
-Priming and proof edits still do substantial work. The first edit can
-republish upstream records, so its write budget is larger than the
-second edit's. The broken SwissTable edit still reaches generated code
-before rejecting the proof. It allows up to six kernel checks and
-requires zero declaration writes.
+All three cases use the commit order of a verified snapshot. The
+benchmark counts its entire decode, including replaced records, and
+includes the source hint in module bytes. A smaller edit can therefore
+read more records while writing far fewer bytes. The first SwissTable
+edit must finish without retries. Switching to `push_inv` allows one
+retry with zero conversion queries. Broken proofs must reach the edited
+item with zero retries, kernel checks or declaration writes. Priming
+still builds the initial demand snapshot and is measured separately.
 
 The extra columns under `--phases` are alternative views of the same
 run. `items` sums final item rows outside the prelude, including the

@@ -35,7 +35,8 @@ def stores(directory):
     # outside the timed check to measure logical publication bytes even
     # with older binaries that lack dedicated counters.
     return {p.name: (st.st_ino, st.st_size)
-            for p in (directory / "cache/decl-records").glob("*.hscc")
+            for pattern in ("*.hscc", "*.proof")
+            for p in (directory / "cache/decl-records").glob(pattern)
             for st in (p.stat(),)}
 
 
@@ -127,27 +128,36 @@ def check_real_work(case, stage, counts):
         yield "expected a module replay"
     if repeat:
         limits = dict(items=0, checked=0, retries=0)
-    elif case == "swiss" and stage == "broken":
-        # The owned functions preceding the invalid proof still run their
-        # generators. Reject graph restarts and all declaration publication.
-        limits = dict(modules=0, checked=6, items=20, decoded=2700, retries=330)
     elif stage == "broken":
-        limits = dict(checked=0)
+        # Reuse the entire verified prefix, including earlier generators.
+        limits = dict(modules=0, checked=0, items=1, retries=0,
+                      decoded={"swiss": 6000, "induct": 1800, "staged": 3800}[case])
     elif case == "induct":
-        # Bound total work too: replay hints should not turn retries into
-        # eager elaboration or decode the whole imported closure.
-        limits = dict(checked=1, items=10, decoded=1700, retries=50, retry_queries=55000)
+        # Ordered edits read the full demand snapshot once. Cap total
+        # decodes as well as the work on the changed theorem.
+        limits = dict(checked=1, items=1, decoded=1800, retries=0, queries=50)
+        if written > 64 * 1024:
+            yield f"published {written} bytes (limit 64 KiB)"
     elif case == "swiss":
-        # A restart replays the upstream graph and elaborates hundreds
-        # of items. Keep this path on a single demand pass.
-        limits = dict(modules=0, checked=10, items=50, decoded=4200,
-                      retries=475, retry_queries=2000000)
-        limit_mib = 160 if stage == "edit" else 90
-        if written > limit_mib * 1024 * 1024:
-            yield f"published {written} bytes (limit {limit_mib} MiB)"
+        # Do not rerun owned generators or restart the graph. The second
+        # proof can demand additional dependencies for push_inv.
+        if stage == "edit":
+            limits = dict(modules=0, checked=0, items=15, decoded=5800, retries=0, queries=3000)
+            limit = 512 * 1024
+        else:
+            limits = dict(modules=0, checked=1, items=16, decoded=5800,
+                          retries=1, retry_queries=0, queries=20000)
+            limit = 6 * 1024 * 1024
+        if written > limit:
+            yield f"published {written} bytes (limit {limit})"
     else:
         # The second staged edit uses push_inv and opens solver_frame.
-        limits = dict(checked=80 if stage == "edit2" else 0)
+        if stage == "edit2":
+            limits = dict(checked=80, items=135, retries=150, decoded=3900)
+        else:
+            limits = dict(checked=0, items=1, retries=0, decoded=3800)
+        if written > 3 * 1024 * 1024:
+            yield f"published {written} bytes (limit 3 MiB)"
     if (repeat or stage == "broken") and written:
         yield f"unexpected publication of {written} bytes"
     for key, limit in limits.items():

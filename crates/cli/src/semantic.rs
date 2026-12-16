@@ -7212,12 +7212,40 @@ pub fn run_demand_only(
     }
 }
 
+/// Compare both parses so an edit cannot move a closing delimiter and
+/// introduce another declaration, change a signature or alter visibility.
+fn single_proof_edit(old: &str, new: &str) -> Option<(usize, isize)> {
+    use heather_syntax::{DeclKind, Item, parse_file};
+    if old == new || heather_syntax::written_paths(old) != heather_syntax::written_paths(new) {
+        return None;
+    }
+    let before = parse_file(old).ok()?;
+    let after = parse_file(new).ok()?;
+    if before.items.len() != after.items.len() { return None; }
+    for (a, b) in before.items.iter().zip(&after.items) {
+        let (Item::Decl(a), Item::Decl(b)) = (a, b) else { continue };
+        if a.kind != DeclKind::Theorem || b.kind != DeclKind::Theorem
+            || a.name != b.name || a.span.start != b.span.start
+        {
+            continue;
+        }
+        let (x, y) = (a.body.span, b.body.span);
+        if old.get(x.start..x.end)? == new.get(y.start..y.end)? { continue; }
+        if old.get(..x.start)? == new.get(..y.start)? && old.get(x.end..)? == new.get(y.end..)? {
+            return Some((a.span.start, new.len() as isize - old.len() as isize));
+        }
+        return None;
+    }
+    None
+}
+
 /// Verified plan for unified demand-first `DeclRecord` replay over a cyclic
 /// module graph (`docs/language/modules-and-demand-roadmap.md` Waves B1 + F5).
 pub struct CyclicDemandReplayPlan {
     pub exact_key: heather_cache::decl_cache::SccCacheKey,
     pub ordered_indices: Vec<usize>,
     pub ordered_targets: Vec<usize>,
+    upstream_digest: Hash,
     review: bool,
     meaning_check: bool,
     tactic_only_upstream: Vec<usize>,
@@ -7497,6 +7525,7 @@ pub fn plan_cyclic_demand_replay(
         exact_key,
         ordered_indices,
         ordered_targets,
+        upstream_digest,
         review,
         meaning_check,
         tactic_only_upstream,
@@ -7576,6 +7605,18 @@ pub fn run_cyclic_demand_replay(
         if skip_target_records { &target_names } else { &[] },
         None,
     );
+    // Prefixed declarations can inspect siblings. Preserve their original
+    // prefix only for a verified change inside a single theorem body.
+    if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
+        let (module, src, profile) = all_specs[*ord];
+        provider.prepare_proof_edit(module, src, |old, expected| {
+            let key = heather_cache::decl_cache::SccCacheKey::compute(
+                &[(module, old, profile)], &plan.upstream_digest, false, false,
+            );
+            if key != expected { return None; }
+            single_proof_edit(old, src)
+        });
+    }
     let res = elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, Some(&mut provider), true);
     match res {
         Ok(outcome) => {
@@ -8351,6 +8392,25 @@ pub fn run_cyclic_sccs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proof_edits_require_one_unchanged_statement_and_identical_surroundings() {
+        let old = "theorem a(): 1 = 1 { refl }\ntheorem b(): 2 = 2 { refl }";
+        let new = old.replacen("refl", "sym(sym(refl))", 1);
+        assert_eq!(single_proof_edit(old, &new), Some((0, 10)));
+        assert_eq!(single_proof_edit(&new, old), Some((0, -10)));
+        for other in [
+            old.to_owned(),
+            old.replace("refl", "sym(sym(refl))"),
+            new.replace("1 = 1", "2 = 2"),
+            new.replace("theorem b", "private theorem b"),
+            new.replace("theorem a", "fn a"),
+            new.replace("refl", "refl } fn added() -> Nat { 1"),
+            new.replace("refl", "{"),
+        ] {
+            assert_eq!(single_proof_edit(old, &other), None, "{other}");
+        }
+    }
 
     fn dummy_hot_module(state: Option<Arc<SemanticImage>>, tick: u64) -> HotModule {
         HotModule {

@@ -33,6 +33,68 @@ pub(crate) enum DemandTargets<'a> {
     Items(&'a [(usize, usize)]),
 }
 
+#[derive(Clone, Copy)]
+enum Attempt {
+    Demand,
+    Edited,
+    Hint(usize),
+    Ordered(usize),
+}
+
+/// Map historical commits back to current items. Multiple lowered items
+/// can share a span. Match their full source keys in the driver as well.
+fn proof_schedule(
+    provider: &dyn crate::decl_record::DeclReplayProvider,
+    files: &[heather_syntax::File],
+    modules: &[(&str, &str, LintProfile)],
+    plans: &[ItemPlan],
+    by_name: &BTreeMap<String, usize>,
+    target: usize,
+) -> Option<Vec<(crate::demand_index::ItemId, Attempt)>> {
+    use crate::demand_index::ItemId;
+    let (records, changed, shift) = provider.proof_edit()?;
+    let edit = records.get(changed)?;
+    let mut starts = HashMap::<(usize, usize), Vec<usize>>::new();
+    for (m, file) in files.iter().enumerate() {
+        for (i, item) in file.items.iter().enumerate() {
+            starts.entry((m, lint::item_span(item).start)).or_default().push(i);
+        }
+    }
+    let mut schedule = Vec::with_capacity(records.len());
+    for (ordinal, rec) in records.iter().enumerate() {
+        let m = *by_name.get(&rec.module)?;
+        let start = if m == target && rec.span_start > edit.span_start {
+            rec.span_start.checked_add_signed(shift)?
+        } else {
+            rec.span_start
+        };
+        let candidates = starts.get(&(m, start))?;
+        let i = if ordinal == changed {
+            if m != target { return None; }
+            *candidates.iter().find(|&&i| matches!(&files[m].items[i], Item::Decl(d)
+                if d.kind == heather_syntax::DeclKind::Theorem && d.name == edit.item_name))?
+        } else if let [only] = candidates.as_slice() {
+            *only
+        } else {
+            *candidates.iter().find(|&&i| slice_source(&files[m], modules[m].1, i, &plans[m]) == rec.source)?
+        };
+        let attempt = if ordinal == changed {
+            Attempt::Edited
+        } else if ordinal > changed && m == target && matches!(files[m].items[i],
+            Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_))
+        {
+            // These are required roots. Run them normally after the edit,
+            // then resume the saved order. In particular, a register def
+            // should not discard the entire remaining proof schedule.
+            Attempt::Demand
+        } else {
+            Attempt::Ordered(ordinal)
+        };
+        schedule.push((ItemId { module_idx: m, item_idx: i }, attempt));
+    }
+    Some(schedule)
+}
+
 /// Snapshot captured immediately before a module/SCC Phase A item loop when
 /// Stage 3 parallel leaf theorem deferral is enabled, allowing Phase C to roll
 /// back and run a per-theorem serial retry pass reusing verified Phase B proofs.
@@ -1291,10 +1353,20 @@ impl ModulePassMut<'_> {
                 .collect(),
         };
 
-        for &id in &drive_items {
+        // Keep the previous order until a cache-only step fails. The
+        // edited theorem itself is a real root. Always finish with the
+        // ordinary roots, including any not represented in the snapshot.
+        let schedule = match (targets, provider.as_deref()) {
+            (DemandTargets::Modules([target]), Some(prov)) if capture_records =>
+                proof_schedule(prov, &files, modules, &plans, &scc_by_name, *target),
+            _ => None,
+        };
+        let mut ordered = schedule.unwrap_or_default().into_iter();
+        let mut roots = drive_items.iter().map(|&id| (id, Attempt::Demand));
+        while let Some((id, attempt)) = ordered.next().or_else(|| roots.next()) {
             if let Err(e) = self.elab_item_demand_multi(
                 id,
-                0,
+                attempt,
                 &canon_names,
                 &files,
                 modules,
@@ -1318,6 +1390,9 @@ impl ModulePassMut<'_> {
             ) {
                 loop_res = Err(e);
                 break;
+            }
+            if ordered.len() != 0 && demand_ctx.status(id) != crate::demand::ItemStatus::Committed {
+                ordered = Vec::new().into_iter();
             }
             if self.pass.kernel_pool.poll_failed() {
                 break;
@@ -1456,7 +1531,7 @@ impl ModulePassMut<'_> {
                 for &id in &drive_items {
                     if let Err(e) = self.elab_item_demand_multi(
                         id,
-                        0,
+                        Attempt::Demand,
                         &canon_names,
                         &files,
                         modules,
@@ -1999,7 +2074,7 @@ impl ModulePassMut<'_> {
     fn elab_item_demand_multi(
         &mut self,
         id: crate::demand_index::ItemId,
-        hint_depth: usize,
+        attempt: Attempt,
         canon_names: &[String],
         files: &[heather_syntax::File],
         modules: &[(&str, &str, LintProfile)],
@@ -2099,16 +2174,32 @@ impl ModulePassMut<'_> {
             // Resolve the directive again on edits, including forward targets.
             // Generators can inspect a sibling by name and emit a literal
             // without retaining any reference to it in the resulting term.
-            // Until those reads are tracked, rerun them on incremental hits.
+            // Rerun them except in a verified, uninterrupted prefix.
             let mut missing = Vec::new();
-            if !matches!(
-                item,
-                Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
-            )
-                && let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
-                && let Some((cached, dep_map)) =
-                    prov.lookup_with_hints(self, &canon_names[mod_idx], src_key, &mut missing)
-            {
+            let generator = matches!(item, Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_));
+            let lookup = provider.as_deref_mut().zip(item_slice_src.as_deref()).and_then(|(prov, src)| {
+                match attempt {
+                    // A generator is safe only in the uninterrupted prefix
+                    // before the changed proof, with every prior commit intact.
+                    Attempt::Ordered(n) => {
+                        let (records, changed, _) = prov.proof_edit()?;
+                        if (generator || matches!(item, Item::UseInstance(_)))
+                            && (n >= changed || recorded_decls.len() != n)
+                        {
+                            return None;
+                        }
+                        let rec = records.get(n)?;
+                        if rec.module != canon_names[mod_idx] || rec.source != src {
+                            return None;
+                        }
+                        prov.lookup_ordered(self, n)
+                    }
+                    Attempt::Edited => None,
+                    _ if generator || matches!(item, Item::UseInstance(_)) => None,
+                    _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing),
+                }
+            });
+            if let Some((cached, dep_map)) = lookup {
                 let psi_mark = self.psi.bindings.len();
                 let ev_mark = self
                     .pass
@@ -2172,6 +2263,9 @@ impl ModulePassMut<'_> {
                             replayed_warns,
                         );
                         record.replayed = true;
+                        if let Attempt::Ordered(n) = attempt {
+                            record.replay_ordinal = Some(n);
+                        }
                         recorded_decls.push(record);
                     }
                     for &member_id in &members {
@@ -2184,6 +2278,9 @@ impl ModulePassMut<'_> {
                                 );
                             }
                         }
+                    }
+                    if generator {
+                        self.propagate_scc_reexports(canon_names, &demand_ctx.index);
                     }
                     let psi_after = self.psi.bindings.len();
                     if let Some(map) = old_item_psi.as_mut() {
@@ -2201,12 +2298,20 @@ impl ModulePassMut<'_> {
             // A stale edge must never start a fresh body, run a generator,
             // or manufacture a cycle. Bound speculative recursion and try
             // at most once between real demands, even on a partial miss.
+            let hint_depth = match attempt {
+                Attempt::Demand | Attempt::Edited => 0,
+                Attempt::Hint(depth) => depth,
+                Attempt::Ordered(_) => {
+                    demand_ctx.pop_active(&members, ItemStatus::Unvisited);
+                    return Ok(());
+                }
+            };
             if !tried_hints && hint_depth < 64 && !missing.is_empty() {
                 for key in &missing {
                     let Some(target) = demand_ctx.replay_target(mod_idx, key) else { continue };
                     tried_hints = true;
                     if let Err(e) = self.elab_item_demand_multi(
-                        target, hint_depth + 1, canon_names, files, modules, scopes, plans,
+                        target, Attempt::Hint(hint_depth + 1), canon_names, files, modules, scopes, plans,
                         container_decls_per_mod, lint_sources, reexporters_of, demand_ctx,
                         provider, capture_records, recorded_decls, replayed_items, elaborated_items,
                         per_mod_warnings, per_mod_import_usage, deferred_leaves, old_item_psi,
@@ -2499,7 +2604,7 @@ impl ModulePassMut<'_> {
                         for target in targets {
                             if let Err(e) = self.elab_item_demand_multi(
                                 target,
-                                0,
+                                Attempt::Demand,
                                 canon_names,
                                 files,
                                 modules,

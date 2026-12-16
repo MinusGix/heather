@@ -502,7 +502,7 @@ struct CachedSource {
 }
 
 struct ResidentGraph {
-    graph: std::sync::Arc<CachedGraph>,
+    graph: CheckGraph,
     dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     scans: Vec<ScannedSource>,
 }
@@ -518,25 +518,63 @@ fn dir_mtime(dir: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(dir).ok()?.modified().ok()
 }
 
-/// [`load_graph`] backed by a [`ResidentScanCache`]: validates directory mtimes
-/// and file bytes against the cached graph; if only file bodies changed (no
-/// import or written-path changes), updates `src` and `src_hash` in place in
-/// sub-millisecond time without re-walking search directories.
+/// Resident checks try the strict loader first. Only a real import cycle
+/// selects the tolerant walk, which also follows cyclic written paths.
+#[derive(Clone)]
+pub enum CheckGraph {
+    Acyclic(std::sync::Arc<CachedGraph>),
+    Cyclic(std::sync::Arc<CyclicGraph>),
+}
+
+impl CheckGraph {
+    fn modules(&self) -> &[Module] {
+        match self {
+            Self::Acyclic(g) => &g.graph.modules,
+            Self::Cyclic(g) => &g.graph.modules,
+        }
+    }
+}
+
 pub fn load_graph_cached(
     roots: &[&Path],
     search: &[PathBuf],
     resident: &mut ResidentScanCache,
 ) -> Result<std::sync::Arc<CachedGraph>, LoadError> {
+    match load_cached(roots, search, resident, false)? {
+        CheckGraph::Acyclic(g) => Ok(g),
+        CheckGraph::Cyclic(_) => unreachable!("strict walk"),
+    }
+}
+
+/// Validate directory mtimes and source bytes on both paths. A body-only
+/// edit updates the graph by copy-on-write, preserving SCCs but invalidating
+/// any weak references to the previous source snapshot.
+pub fn load_check_graph_cached(
+    roots: &[&Path],
+    search: &[PathBuf],
+    resident: &mut ResidentScanCache,
+) -> Result<CheckGraph, LoadError> {
+    load_cached(roots, search, resident, true)
+}
+
+fn load_cached(
+    roots: &[&Path],
+    search: &[PathBuf],
+    resident: &mut ResidentScanCache,
+    check: bool,
+) -> Result<CheckGraph, LoadError> {
     let key: (Vec<PathBuf>, Vec<PathBuf>) =
         (roots.iter().map(|p| p.to_path_buf()).collect(), search.to_vec());
 
     let mut reuse = false;
-    if let Some(entry) = resident.graphs.get_mut(&key) {
+    if let Some(entry) = resident.graphs.get_mut(&key)
+        && (check || matches!(entry.graph, CheckGraph::Acyclic(_)))
+    {
         let dirs_ok = entry.dir_mtimes.iter().all(|(d, m)| dir_mtime(d) == *m);
         if dirs_ok {
             let mut valid = true;
             let mut updates: Vec<(usize, String, [u8; 32])> = Vec::new();
-            for (i, m) in entry.graph.graph.modules.iter().enumerate() {
+            for (i, m) in entry.graph.modules().iter().enumerate() {
                 let Ok(new_src) = std::fs::read_to_string(&m.path) else {
                     valid = false;
                     break;
@@ -557,10 +595,20 @@ pub fn load_graph_cached(
             }
             if valid {
                 if !updates.is_empty() {
-                    let g = std::sync::Arc::make_mut(&mut entry.graph);
-                    for (i, new_src, h) in updates {
-                        g.graph.modules[i].src = new_src;
-                        g.src_hashes[i] = h;
+                    match &mut entry.graph {
+                        CheckGraph::Acyclic(g) => {
+                            let g = std::sync::Arc::make_mut(g);
+                            for (i, src, h) in updates {
+                                g.graph.modules[i].src = src;
+                                g.src_hashes[i] = h;
+                            }
+                        }
+                        CheckGraph::Cyclic(g) => {
+                            let g = std::sync::Arc::make_mut(g);
+                            for (i, src, _) in updates {
+                                g.graph.modules[i].src = src;
+                            }
+                        }
                     }
                 }
                 reuse = true;
@@ -568,31 +616,15 @@ pub fn load_graph_cached(
         }
     }
     if reuse {
-        return Ok(std::sync::Arc::clone(&resident.graphs.get(&key).expect("validated").graph));
+        return Ok(resident.graphs.get(&key).expect("validated").graph.clone());
     }
 
     let none = HashMap::new();
-    let mut w = Walk {
-        search,
-        below_files: None,
-        below_dirs: Vec::new(),
-        overlays: &none,
-        provided: &[],
-        done: HashMap::new(),
-        scan_cache: HashMap::new(),
-        resident: Some(resident),
-        stack: Vec::new(),
-        out: Vec::new(),
-        imports: Vec::new(),
-        raw_imports: Vec::new(),
-        src_hashes: Vec::new(),
-        by_name: HashMap::new(),
-        common: None,
-        allow_cycles: false,
+    let w = match walk_cached(roots, search, &none, Some(resident), false) {
+        Err(e) if check && e.code() == "load/import-cycle" =>
+            walk_cached(roots, search, &none, Some(resident), true)?,
+        other => other?,
     };
-    for root in roots {
-        w.visit(root)?;
-    }
     let at: HashMap<&str, usize> = w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
     let imports = w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
     let scans: Vec<ScannedSource> = w
@@ -609,14 +641,18 @@ pub fn load_graph_cached(
     }
     let dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)> =
         watched_dirs.into_iter().map(|d| (d.clone(), dir_mtime(&d))).collect();
-    let cached = std::sync::Arc::new(CachedGraph {
-        graph: Graph { modules: w.out, imports, raw_imports: w.raw_imports },
-        src_hashes: w.src_hashes,
-    });
+    let graph = Graph { modules: w.out, imports, raw_imports: w.raw_imports };
+    let cached = if w.allow_cycles {
+        let names = graph.modules.iter().map(|m| m.name.as_str()).collect::<Vec<_>>();
+        let sccs = tarjan_sccs(names.len(), &graph.imports, &names);
+        CheckGraph::Cyclic(std::sync::Arc::new(CyclicGraph { graph, sccs }))
+    } else {
+        CheckGraph::Acyclic(std::sync::Arc::new(CachedGraph { graph, src_hashes: w.src_hashes }))
+    };
     if resident.graphs.len() >= 64 {
         resident.graphs.clear();
     }
-    resident.graphs.insert(key, ResidentGraph { graph: std::sync::Arc::clone(&cached), dir_mtimes, scans });
+    resident.graphs.insert(key, ResidentGraph { graph: cached.clone(), dir_mtimes, scans });
     Ok(cached)
 }
 
@@ -643,6 +679,16 @@ fn load_many_inner_mode<'a>(
     overlays: &'a HashMap<PathBuf, String>,
     allow_cycles: bool,
 ) -> Result<Walk<'a>, LoadError> {
+    walk_cached(roots, search, overlays, None, allow_cycles)
+}
+
+fn walk_cached<'a>(
+    roots: &[&Path],
+    search: &'a [PathBuf],
+    overlays: &'a HashMap<PathBuf, String>,
+    resident: Option<&'a mut ResidentScanCache>,
+    allow_cycles: bool,
+) -> Result<Walk<'a>, LoadError> {
     let mut w = Walk {
         search,
         below_files: None,
@@ -651,7 +697,7 @@ fn load_many_inner_mode<'a>(
         provided: &[],
         done: HashMap::new(),
         scan_cache: HashMap::new(),
-        resident: None,
+        resident,
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
