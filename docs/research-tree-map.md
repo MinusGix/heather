@@ -113,9 +113,13 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   takes one slot and 30 code bytes. [Mixed-width copies](../lib/_tests/native/bytes_level/bytes_level_zero_trip_tests.hthr)
   preserve loop state on zero trips. [Default execution and depth](../lib/native/bytes_level/bytes_level.hthr)
   now use scalar locals for every program. [Routine resolution](../lib/native/bytes_level/bytes_level_resolve.hthr)
-  keeps one word per id where possible and assigns [separate slots](../lib/native/bytes_level/bytes_level_slots.hthr)
-  for conflicting widths. [Equivalence](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
-  covers both layouts and calls between them. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
+  keeps one word per id where possible. Mixed routines share the optimizer's
+  [width analysis](../lib/native/bytes_level/bytes_level_demands.hthr) and
+  [check each id's slots](../lib/native/bytes_level/bytes_level_slots_check.hthr).
+  The [mixed loop](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
+  uses eight slots across six ids, down from 18.
+  [Equivalence](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+  covers answers and peak depth across calls with either layout. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
   preserve narrow reads of whole words and can retain both views of a
   right shift. [Whole-program conversion](../lib/native/bytes_level/bytes_level_casts_sound.hthr)
   preserves FunctionIR results, buffer writes and definedness across
