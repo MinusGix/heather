@@ -44,7 +44,7 @@ theorem newline_read<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms:
         count_newlines::agrees_over(now, base, len, count));
     placed_read_computes<M>(optimized(), newline_program(), translated(), checked(), trivial,
         ps, code, rooms, placed, machine, top, addresses, now, loan, 1, trivial, trivial, [base, len, count], result, agrees,
-        λ io args => Exists(count.toNat() + 2, count_newlines_complete(newline_program(), refl, now, len, count, io, args.right.right.left)))
+        λ io _ args => Exists(count.toNat() + 2, count_newlines_complete(newline_program(), refl, now, len, count, io, args.right.right.left)))
 }
 
 // Two borrowed arguments may use arbitrary physical addresses. Their
