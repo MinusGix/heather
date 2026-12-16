@@ -1,0 +1,81 @@
+// Independent checks on both answers. Neither the branching heuristic
+// nor completeness of propagation is a premise of these theorems.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import incremental_cc_complete;
+import incremental_grind_complete;
+import hgrind_core;
+import cc_clause;
+import cc_dag;
+import cc_backjump;
+import cc_sat;
+
+theorem cc_terms_sound(ns: List<HGNode>, i: Nat, den: Nat → Nat, app: Nat → Nat → Nat):
+    cc_terms(ns, i, den, app) = True → (k: Nat) → (n: HGNode) → ns.nth(k) = Some(n) →
+    n.kind.same(1) = True → den(i + k) = app(den(n.left), den(n.right)) {
+    match ns {
+        Nil => λ _ k _ bad => absurd(bad),
+        Cons(h, rest) => λ ok k n => {
+            let parts = Bool::and_true_split(ok);
+            match k {
+                Zero => λ at kind => {
+                    let e = Option::some_inj(h, n, at);
+                    let is_app: (h.kind.same(1) = True) = rewrite(sym(e), in := kind);
+                    let hit = rewrite(is_app, in := parts.left);
+                    rewrite sym(e);
+                    den(i).same_sound(app(den(h.left), den(h.right)), hit)
+                },
+                Succ(j) => λ at kind => {
+                    let step = cc_terms_sound(rest, i + 1, den, app, parts.right, j, n, at, kind);
+                    rewrite(i.add_succ_left(j), in := step)
+                },
+            }
+        },
+    }
+}
+
+fn CCWitness(p: CCProblem, f: CCFrame) → Type {
+    let den = λ (i: Nat) => f.cc.class_of(i);
+    CCSatModel(p, p.valuation(den), den, λ l r => f.cc.apply_class(l, r))
+}
+
+theorem CCProblem::accepts_sound(self p: CCProblem, f: CCFrame, ok: p.accepts(f) = True): CCWitness(p, f) {
+    let den = λ (i: Nat) => f.cc.class_of(i);
+    let app = λ (l: Nat) (r: Nat) => f.cc.apply_class(l, r);
+    let parts = Bool::and_true_split(ok);
+    let terms: IncInterpretation(dag_graph(p.graph(), []), den, app) = IncInterpretation(λ _ bad => false_elim(bad),
+        λ i n at k => rewrite(i.add_left_zero(), in := cc_terms_sound(p.nodes, 0, den, app, parts.left, i, n, at, k)));
+    CCSatModel(terms, λ i h at => cong_fn(λ (o: Option<HGEq>) => match o {
+        None => False, Some(a) => den(a.lhs).same(den(a.rhs)),
+    }, at), parts.right)
+}
+
+fn CCResult::Sound(self r: CCResult, p: CCProblem) → Type {
+    match r {
+        CCCandidate(s) => CCWitness(p, s.stack.now),
+        CCUnsat(log) => p.refutes(log) = True ∧
+            ((v: Nat → Bool) → (den: Nat → Nat) → (app: Nat → Nat → Nat) → CCSatModel(p, v, den, app) → False),
+        _ => True,
+    }
+}
+
+theorem CCProblem::validate_sound(self p: CCProblem, r: CCResult): p.validate(r).Sound(p) {
+    match r {
+        CCCandidate(s) => match ok: p.accepts(s.stack.now) {
+            True => p.accepts_sound(s.stack.now, ok),
+            False => trivial,
+        },
+        CCUnsat(log) => match ok: p.refutes(log) {
+            True => And(ok, λ v den app m => p.refutes_sound(log, v, den, app, m, ok)),
+            False => trivial,
+        },
+        _ => trivial,
+    }
+}
+
+theorem CCProblem::solve_sound(self p: CCProblem, fuel: Nat): p.solve(fuel).Sound(p) {
+    match p.start() { None => trivial, Some(s) => p.validate_sound(cc_run(fuel, s)) }
+}

@@ -557,13 +557,63 @@ These results concern graph structure and prices. Preserving the
 interpretation of a rewrite still requires justification of the equation
 and sound operator comparison.
 
+## Milestone 10 · Learned conflicts and nonchronological backjumping
+
+The [SAT client](../../lib/std/tactic/cc_sat.hthr) takes a fixed term
+graph, a list of equality atoms and a CNF. In `CCProblem(nodes, atoms, cnf)`,
+the nodes are Grind's atoms and binary applications, with children first.
+Entry `i` of `atoms` is an `HGEq` naming two node ids. Its proof field
+is unused. The [LRAT](../../lib/std/tactic/lrat.hthr) encoding uses
+literal `2*i` for equality and `2*i + 1` for disequality. An atom becomes
+a premise only when assigned. The indices stay fixed across branches.
+
+Use `p.solve(fuel)` for a bounded run. A `CCCandidate` carries a checked
+quotient model. A `CCUnsat` carries a replayable log ending in the empty
+clause. `CCLimit` returns the suspended state and `CCError` reports invalid
+input or failed search or evidence checks. Neither gives a verdict.
+For custom branching, `p.start()` loads the term index and
+`s.push_decision(l)` saves the current level before assigning a fresh
+literal. Call `s.step()` until ready to branch again, following the state
+returned by each propagation or jump.
+
+* A positive assignment merges the endpoints in `IncrementalCC` and
+  closes affected applications. A negative assignment watches a pair.
+  On a clash, the minimized DAG supplies a [theory clause](../../lib/std/tactic/cc_clause.hthr).
+  For example, a proof of `f(a) = f(c)` using `a = b` and `b = c` learns
+  `f(a) = f(c) ∨ a ≠ b ∨ b ≠ c`. The clause can force any of its literals.
+* The [backjump](../../lib/std/tactic/cc_backjump.hthr) selects the
+  oldest saved level where the conflicting clause is unit. Restoring
+  the persistent snapshot also restores assignments, watched pairs,
+  signatures and the proof forest. The learned log survives. The solver
+  asserts the unit at the restored level without another decision.
+* If several literals disappear at one level, the conflict may have
+  no unit snapshot. In that case the solver replays Boolean propagation
+  from the decisions, tries dropping each decision and checks the
+  resulting clause by reverse unit propagation (RUP). This also handles
+  conflicts at level zero. The log is newest first. Each RUP hint names
+  a clause in the database just before that addition.
+
+[`step_jump` and `CCJump::resumed`](../../lib/std/tactic/cc_backjump_sound.hthr)
+prove strict descent, retention of a checked log and agreement with
+every input model extending the restored assignment.
+[`solve_sound`](../../lib/std/tactic/cc_sat_sound.hthr) checks both
+verdicts independently of the search heuristic. The
+[regressions](../../lib/_tests/std/tactic/cc_sat_tests.hthr) include a
+jump from level 4 to 2, propagation of both polarities, reuse on a
+sibling and a refutation that needs both a congruence proof and RUP.
+
+This is a reference solver for binary application over natural-number
+models. It scans clauses and active disequalities, and the fallback
+can rerun propagation once per decision. The default Grind tactic and
+the host SAT solver are unchanged.
+
 ## Next milestones
 
-### 10 · Learned conflicts
+### 11 · Faster propagation and conflict analysis
 
-Use a SAT client to push a decision
-level, learn a clause from a disequality conflict and backjump using the
-same evidence.
+Index clauses by watched literals and record reasons for propagated
+assignments. Compare first-UIP analysis with decision deletion on the
+same conflicts, retaining independent replay of the learned clauses.
 
 ## Specialization and cost
 

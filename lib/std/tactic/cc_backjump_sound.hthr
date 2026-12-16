@@ -1,0 +1,164 @@
+// Connect the jump theorem to the executable SAT step, including its
+// fallback when several propagated assignments share a decision level.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import lrat;
+import cc_clause;
+import cc_backjump;
+import cc_sat;
+
+fn Retained(old, log: List<CCLearned>) → Type { ∃ added: List<CCLearned>, log = added ++ old }
+
+record CCJumpSpec(p: CCProblem, s: CCStack, old: List<CCLearned>, j: CCJump) {
+    problem: j.next.problem = p,
+    retained: Retained(old, j.next.log),
+    valid: p.check_log(j.next.log) = True,
+    member: Mem(j.clause, p.database(j.next.log)),
+    conflict: hinted(j.clause, s.now.values, None) = HConflict,
+    target: CCTarget(j.clause, s.saved, j.landing),
+    resumed: j.landing.base.force(p, j.landing.unit) = Some(j.next.stack),
+}
+
+fn JumpOk(p: CCProblem, s: CCStack, old: List<CCLearned>, a: CCAction) → Type {
+    match a { CCJumped(j) => CCJumpSpec(p, s, old, j), _ => True }
+}
+
+theorem cc_kept(old, log: List<CCLearned>, h: Retained(old, log), e: CCLearned): Retained(old, Cons(e, log)) {
+    let ⟨added, eq⟩ = h;
+    Exists(Cons(e, added), List::cong_cons(e, eq))
+}
+
+theorem CCSat::remember_spec(self s: CCSat, e: CCLearned, t: CCSat, ok: s.problem.check_log(s.log) = True):
+    s.remember(e) = Some(t) →
+    t = CCSat(s.problem, s.stack, Cons(e, s.log)) ∧ s.problem.check_log(Cons(e, s.log)) = True {
+    match valid: e.valid(s.problem, s.db()) {
+        False => λ bad => absurd(bad),
+        True => λ hit => And(sym(Option::some_inj(CCSat(s.problem, s.stack, Cons(e, s.log)), t, hit)),
+            Bool::and_true_of(s.problem.check_log(s.log), e.valid(s.problem, s.db()), ok, valid)),
+    }
+}
+
+theorem CCSat::resume_spec(self s: CCSat, old: List<CCLearned>, c: List<Nat>, j: CCLanding,
+    keep: Retained(old, s.log), ok: s.problem.check_log(s.log) = True, m: Mem(c, s.db()),
+    hit: s.stack.backjump(c) = Some(j)): JumpOk(s.problem, s.stack, old, s.resume(c, j)) {
+    match at: j.base.force(s.problem, j.unit) {
+        None => trivial,
+        Some(_) => {
+            let proof = s.stack.backjump_spec(c, j, hit);
+            CCJumpSpec(refl, keep, ok, m, proof.left, proof.right, at)
+        },
+    }
+}
+
+theorem CCSat::resolve_spec(self s: CCSat, old: List<CCLearned>, keep: Retained(old, s.log),
+    ok: s.problem.check_log(s.log) = True): JumpOk(s.problem, s.stack, old, s.resolve()) {
+    match s.decision_clause() {
+        None => trivial,
+        Some(e) => match saved: s.remember(e) {
+            None => trivial,
+            Some(t) => {
+                let spec = s.remember_spec(e, t, ok, saved);
+                match hit: s.stack.backjump(e.lits()) {
+                    None => match e.lits() { Nil => trivial, Cons(_, _) => trivial },
+                    Some(j) => {
+                        rewrite spec.left;
+                        let u = CCSat(s.problem, s.stack, Cons(e, s.log));
+                        u.resume_spec(old, e.lits(), j, cc_kept(old, s.log, keep, e), spec.right, Inl(refl), hit)
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem CCSat::analyze_spec(self s: CCSat, old: List<CCLearned>, c: List<Nat>, keep: Retained(old, s.log),
+    ok: s.problem.check_log(s.log) = True, member: Mem(c, s.db())): JumpOk(s.problem, s.stack, old, s.analyze(c)) {
+    match hit: s.stack.backjump(c) {
+        None => s.resolve_spec(old, keep, ok),
+        Some(j) => s.resume_spec(old, c, j, keep, ok, member, hit),
+    }
+}
+
+fn ScanSource(db: List<List<Nat>>, r: CCScan) → Type {
+    match r { CCConflict(_, c) => Mem(c, db), _ => True }
+}
+
+theorem cc_scan_source(db: List<List<Nat>>, a: NatMap<Bool>, i: Nat): ScanSource(db, cc_scan(db, a, i)) {
+    match db {
+        Nil => trivial,
+        Cons(c, rest) => match hinted(c, a, None) {
+            HConflict => Inl(refl),
+            HUnit(_) => trivial,
+            HWrong => {
+                let lift: ((r: CCScan) → ScanSource(rest, r) → ScanSource(Cons(c, rest), r)) = λ r => match r {
+                    CCConflict(_, _) => λ h => Inr(h),
+                    _ => λ _ => trivial,
+                };
+                lift(cc_scan(rest, a, i + 1), cc_scan_source(rest, a, i + 1))
+            },
+        },
+    }
+}
+
+theorem CCSat::step_jump(self s: CCSat, ok: s.problem.check_log(s.log) = True):
+    JumpOk(s.problem, s.stack, s.log, s.step()) {
+    let f = s.stack.now;
+    let keep: Retained(s.log, s.log) = Exists([], refl);
+    match cc_clash(s.problem, f, f.negative) {
+        CCInvalid => trivial,
+        CCCore(e) => match saved: s.remember(e) {
+            None => trivial,
+            Some(t) => {
+                let spec = s.remember_spec(e, t, ok, saved);
+                rewrite spec.left;
+                let u = CCSat(s.problem, s.stack, Cons(e, s.log));
+                u.analyze_spec(s.log, e.lits(), cc_kept(s.log, s.log, keep, e), spec.right, Inl(refl))
+            },
+        },
+        CCClear => match scan: cc_scan(s.db(), f.values, 1) {
+            CCQuiet => trivial,
+            CCConflict(_, c) => s.analyze_spec(s.log, c, keep, ok, rewrite(scan, in := cc_scan_source(s.db(), f.values, 1))),
+            CCUnit(_, l) => match s.stack.force(s.problem, l) { None => trivial, Some(_) => trivial },
+        },
+    }
+}
+
+theorem cc_clause_member(db: List<List<Nat>>, c: List<Nat>, v: Nat → Bool):
+    all_true(db, v) = True → Mem(c, db) → clause_true(c, v) = True {
+    match db {
+        Nil => λ _ bad => false_elim(bad),
+        Cons(_, rest) => λ all m => {
+            let p = Bool::and_true_split(all);
+            match m {
+                Inl(e) => { rewrite e; p.left },
+                Inr(t) => cc_clause_member(rest, c, v, p.right, t),
+            }
+        },
+    }
+}
+
+theorem CCJump::forced(self j: CCJump, p: CCProblem, s: CCStack, old: List<CCLearned>, q: CCJumpSpec(p, s, old, j),
+    v: Nat → Bool, den: Nat → Nat, app: Nat → Nat → Nat, m: CCSatModel(p, v, den, app),
+    ag: Agrees(j.landing.base.now.values, v)): lit_true(j.landing.unit, v) = True {
+    let all = p.log_sound(j.next.log, v, den, app, m, q.valid);
+    j.landing.asserting(j.clause, s.saved, q.target, v,
+        cc_clause_member(p.database(j.next.log), j.clause, v, all, q.member), ag)
+}
+
+// The actual next state is strictly shallower. Its valuation extends the
+// restored prefix by a literal forced in every compatible input model.
+theorem CCJump::resumed(self j: CCJump, p: CCProblem, s: CCStack, old: List<CCLearned>, q: CCJumpSpec(p, s, old, j)):
+    j.next.stack.saved.len() < s.saved.len() ∧
+    ((v: Nat → Bool) → (den: Nat → Nat) → (app: Nat → Nat → Nat) → CCSatModel(p, v, den, app) →
+        Agrees(j.landing.base.now.values, v) → Agrees(j.next.stack.now.values, v)) {
+    let base = j.landing.base;
+    let post = base.force_spec(p, j.landing.unit, j.next.stack, q.resumed);
+    And({ rewrite post.left; q.target.lower }, λ v den app m ag => {
+        rewrite post.right;
+        make_true_agrees(j.landing.unit, base.now.values, v, ag, j.forced(p, s, old, q, v, den, app, m, ag))
+    })
+}
