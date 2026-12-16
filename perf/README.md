@@ -159,6 +159,7 @@ outside fresh kernel checks, such as decoding and relocating records.
 scripts/bench-modules --real induct --check --phases --timings-dir target/replay
 scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,body ms,type ms,queries'
 scripts/bench-modules --real all --check --json > target/library-edits.jsonl
+scripts/perf ab --mode modules --only induct --base REV --samples 1
 ```
 
 Each sample starts a fresh cache in a temporary directory and edits a
@@ -167,6 +168,12 @@ without a daemon, with one worker each for modules, theorems and kernel
 checks. These runs default to one sample because the cold closures take
 minutes. Use `--samples` for independent repetitions. The optional
 `--timings-dir` saves the raw tables for one sample.
+
+For a release comparison, give `scripts/perf ab` the exact case name
+with `--only`. Each binary seeds its own cache. A single pair also saves
+the timing tables in `target/perf-ab/raw/{before,after}/` for inspection
+with `scripts/timings --retries`. The default module comparison still
+runs only the small direct and cyclic graphs.
 
 | Case | Module | Proof |
 | --- | --- | --- |

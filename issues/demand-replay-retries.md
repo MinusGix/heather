@@ -34,3 +34,22 @@ bytes together. Preserve cold/warm agreement for changed names, proof
 dependencies, failed edits and repairs. The first unchanged check after
 a cold build (`prime`) also needs measuring separately. It can still do
 substantial elaboration before the first demand snapshot exists.
+
+## Log
+
+- 2026-12-16: Added cache-only scheduling of absent named dependencies in 892bc7f2d.
+  Both induction edits now suspend 347 attempts (previously 1,463) with
+  154,374 conversion queries (previously 571,521). Each still checks one
+  declaration at the kernel and has seven non-prelude item rows. Each
+  replays and decodes 1,631 records, down from 1,641. Lookups rise from
+  3,082 to 3,597 because the driver revalidates after following hints.
+  The failed edit still gives the unbound diagnostic and publishes nothing.
+  Repeat, repair and undo need no fresh items, retries or kernel checks.
+
+  Follow up on the remaining suspensions, especially anonymous bindings
+  that have no named prerequisite available. The first repeat after a
+  cold build still suspends 1,586 times and now decodes 1,157 records
+  instead of 988. Measure earlier rejection for stale fingerprints and
+  which anonymous bindings could be associated with their declaring item.
+  Use `scripts/perf ab --mode modules --only induct --base REV --samples 1`
+  to collect both traces.
