@@ -76,7 +76,7 @@ impl RetryRollbackState {
     }
 
     fn restore(self, elab: &mut Elaborator) {
-        elab.restore_demand_attempt(self.pass_cp);
+        stats::truncate_rows(elab.restore_demand_attempt(self.pass_cp));
         if let Some(info) = elab.policy.info.as_ref() {
             info.borrow_mut().truncate(self.info_len);
         }
@@ -847,7 +847,7 @@ impl ModulePassMut<'_> {
                     return Err(e);
                 }
                 if let Some(cp) = checkpoint {
-                    self.restore_demand_attempt(cp);
+                    stats::suspend_item(self.restore_demand_attempt(cp));
                 } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
@@ -856,7 +856,7 @@ impl ModulePassMut<'_> {
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
-                    crate::stats::truncate_rows(rows);
+                    stats::suspend_item(rows);
                 }
                 match need {
                     DemandNeed::Items(targets) => {
@@ -1294,6 +1294,7 @@ impl ModulePassMut<'_> {
         for &id in &drive_items {
             if let Err(e) = self.elab_item_demand_multi(
                 id,
+                0,
                 &canon_names,
                 &files,
                 modules,
@@ -1455,6 +1456,7 @@ impl ModulePassMut<'_> {
                 for &id in &drive_items {
                     if let Err(e) = self.elab_item_demand_multi(
                         id,
+                        0,
                         &canon_names,
                         &files,
                         modules,
@@ -1997,6 +1999,7 @@ impl ModulePassMut<'_> {
     fn elab_item_demand_multi(
         &mut self,
         id: crate::demand_index::ItemId,
+        hint_depth: usize,
         canon_names: &[String],
         files: &[heather_syntax::File],
         modules: &[(&str, &str, LintProfile)],
@@ -2077,6 +2080,7 @@ impl ModulePassMut<'_> {
             );
 
         demand_ctx.push_active(&members, label, span);
+        let mut tried_hints = false;
         loop {
             // Switch active elaborator state to `mod_idx` before each attempt.
             self.names.switch_scope(scopes[mod_idx].clone());
@@ -2096,12 +2100,14 @@ impl ModulePassMut<'_> {
             // Generators can inspect a sibling by name and emit a literal
             // without retaining any reference to it in the resulting term.
             // Until those reads are tracked, rerun them on incremental hits.
+            let mut missing = Vec::new();
             if !matches!(
                 item,
                 Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
             )
                 && let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
-                && let Some((cached, dep_map)) = prov.lookup(self, &canon_names[mod_idx], src_key)
+                && let Some((cached, dep_map)) =
+                    prov.lookup_with_hints(self, &canon_names[mod_idx], src_key, &mut missing)
             {
                 let psi_mark = self.psi.bindings.len();
                 let ev_mark = self
@@ -2189,6 +2195,38 @@ impl ModulePassMut<'_> {
                     demand_ctx.pop_active(&members, ItemStatus::Committed);
                     return Ok(());
                 }
+            }
+
+            // Try the recorded dependencies in their original binding order.
+            // A stale edge must never start a fresh body, run a generator,
+            // or manufacture a cycle. Bound speculative recursion and try
+            // at most once between real demands, even on a partial miss.
+            if !tried_hints && hint_depth < 64 && !missing.is_empty() {
+                for key in &missing {
+                    let Some(target) = demand_ctx.replay_target(mod_idx, key) else { continue };
+                    tried_hints = true;
+                    if let Err(e) = self.elab_item_demand_multi(
+                        target, hint_depth + 1, canon_names, files, modules, scopes, plans,
+                        container_decls_per_mod, lint_sources, reexporters_of, demand_ctx,
+                        provider, capture_records, recorded_decls, replayed_items, elaborated_items,
+                        per_mod_warnings, per_mod_import_usage, deferred_leaves, old_item_psi,
+                        retry_plan.as_deref_mut(), deferred_failed,
+                    ) {
+                        demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                        return Err(e);
+                    }
+                    if demand_ctx.status(target) != ItemStatus::Committed {
+                        break;
+                    }
+                }
+                if tried_hints {
+                    // Restore the caller's scope and revalidate every slot.
+                    continue;
+                }
+            }
+            if hint_depth != 0 {
+                demand_ctx.pop_active(&members, ItemStatus::Unvisited);
+                return Ok(());
             }
 
             demand_ctx.take_pending();
@@ -2446,7 +2484,7 @@ impl ModulePassMut<'_> {
                     return Err((mod_idx, e));
                 }
                 if let Some(cp) = checkpoint {
-                    self.restore_demand_attempt(cp);
+                    stats::suspend_item(self.restore_demand_attempt(cp));
                 } else if let Some((w, o, of, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
@@ -2454,13 +2492,14 @@ impl ModulePassMut<'_> {
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
-                    crate::stats::truncate_rows(rows);
+                    stats::suspend_item(rows);
                 }
                 match need {
                     DemandNeed::Items(targets) => {
                         for target in targets {
                             if let Err(e) = self.elab_item_demand_multi(
                                 target,
+                                0,
                                 canon_names,
                                 files,
                                 modules,
@@ -2486,6 +2525,7 @@ impl ModulePassMut<'_> {
                                 return Err(e);
                             }
                         }
+                        tried_hints = false;
                         continue;
                     }
                     DemandNeed::Cycle { target, span: cyc_span } => {
@@ -3433,7 +3473,7 @@ impl ModulePassMut<'_> {
                     return;
                 }
                 if let Some(cp) = checkpoint {
-                    self.restore_demand_attempt(cp);
+                    stats::suspend_item(self.restore_demand_attempt(cp));
                 } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
@@ -3442,7 +3482,7 @@ impl ModulePassMut<'_> {
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
-                    crate::stats::truncate_rows(rows);
+                    stats::suspend_item(rows);
                 }
                 match need {
                     DemandNeed::Items(targets) => {

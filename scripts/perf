@@ -1361,23 +1361,34 @@ def module_samples(args, before, after):
     """Interleave complete edit sequences. Each side seeds its own stores."""
     bench = runpy.run_path(str(ROOT / "scripts/bench-modules"))
     cases = {}
-    for graph in ("direct", "cycle"):
+    # Real closures can take minutes to seed. Keep the default synthetic.
+    real = [name for name in bench["REAL"] if name in (args.only or ())]
+    if real and (args.module_size or args.history):
+        sys.exit("--module-size and --history apply only to synthetic graphs")
+    for graph in ("direct", "cycle", *real):
         if args.only and not any(o in graph for o in args.only):
             continue
-        for size in (args.module_size,) if args.module_size else bench["SIZES"]:
-            print(f"   sampling {graph}/{size}", flush=True)
+        sizes = (args.module_size,) if args.module_size else bench["SIZES"]
+        for size in (None,) if graph in real else sizes:
+            case = graph if size is None else f"{graph}/{size}"
+            print(f"   sampling {case}", flush=True)
             for _ in range(args.samples):
                 for side, binary in (("before", before), ("after", after)):
-                    sequence = bench["sample"](binary.resolve(), graph == "cycle", size,
-                                               instructions=args.instructions, history=args.history)
+                    if size is None:
+                        raw = target_dir() / AB_DIR / "raw" / side if args.samples == 1 else None
+                        sequence = bench["real_sample"](binary.resolve(), graph, instructions=args.instructions,
+                                                       timings_dir=raw)
+                    else:
+                        sequence = bench["sample"](binary.resolve(), graph == "cycle", size,
+                                                   instructions=args.instructions, history=args.history)
                     for stage, (counts, total, phases) in sequence:
-                        name = f"{graph}/{size}/{stage}"
+                        name = f"{case}/{stage}"
                         runs = cases.setdefault(name, {"before": [], "after": []})
                         if runs[side] and runs[side][0]["counts"] != counts:
                             sys.exit(f"unstable module counters for {name} ({side})")
                         runs[side].append(dict(counts=counts, total=total, **phases))
     if not cases:
-        sys.exit("no module graphs selected (choose --only cycle or --only direct)")
+        sys.exit("choose a module graph with --only (direct, cycle, induct, staged or swiss)")
     return cases
 
 
@@ -1396,6 +1407,8 @@ def report_module_samples(cases):
         kib = "→".join(f"{c['module_bytes'] / 1024:7.1f}" for c in (b, a))
         print(f"   {name:21} {b['decoded']:5}→{a['decoded']:5} {kib}   "
               f"{times('load', 7)}   {times('store', 7)}   {times('total', 9)}")
+        if "retry" in runs["before"][0]:
+            print(f"     suspended attempts (ms) {times('retry', 9)}")
         if "instructions" in runs["before"][0]:
             x, y = ([r["instructions"] for r in runs[side]] for side in ("before", "after"))
             print(f"     user instructions {med(x)/1e6:.2f}M → {med(y)/1e6:.2f}M "
@@ -1905,7 +1918,8 @@ def main():
     sp.add_argument("--mode", choices=("cold", "warm", "edit", "bare", "modules"), default="cold",
                     help="cold: an empty cache directory (default); warm: images replayed; edit: one "
                          "declaration appended; bare: no cache at all, a plain `heather check`; "
-                         "modules: interleave scripts/bench-modules sequences (--only cycle or direct)")
+                         "modules: interleave scripts/bench-modules sequences (direct and cycle by default, "
+                         "or --only induct, staged or swiss)")
     sp.add_argument("--corpus", choices=CORPUS, default="quick")
     sp.add_argument("--only", action="append", metavar="SUBSTR",
                     help="restrict the corpus to matching paths (default: the showcase alone — an A/B "

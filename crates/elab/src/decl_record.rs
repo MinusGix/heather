@@ -116,6 +116,19 @@ pub trait DeclReplayProvider {
         module: &str,
         source_slice: &str,
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)>;
+
+    /// On a miss, a provider may suggest canonical keys whose bindings
+    /// are still absent. The driver can try cache-only replay of those
+    /// declarations, then must repeat the full lookup in the new world.
+    fn lookup_with_hints(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+        _missing: &mut Vec<String>,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        self.lookup(elab, module, source_slice)
+    }
 }
 
 impl DeclRecord {
@@ -269,6 +282,12 @@ fn fingerprint_registries(index: &crate::demand_index::DemandIndex, in_mod: usiz
     use crate::demand_index::HeadKey;
     let m = &index.modules[in_mod];
     let mut out = Vec::new();
+    // Adding an induction proof can change which companions a measured
+    // function generates even when that function's own source is unchanged.
+    out.extend_from_slice(&(m.induction_heads.len() as u32).to_le_bytes());
+    for head in &m.induction_heads {
+        put_str(&mut out, head);
+    }
     // Scoped dictionaries override ambient instances, last one wins.
     // Their order can change without changing any registry head or
     // the bindings of the previously selected dictionary.

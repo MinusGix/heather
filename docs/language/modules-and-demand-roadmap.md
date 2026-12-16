@@ -106,6 +106,10 @@ cyclic imports. Editing the middle theorem should check one declaration even
 as the number of declarations replayed grows. Rechecking unchanged source
 should need no fresh kernel checks.
 
+For [real library edits](../../perf/README.md#editing-a-library-proof),
+run `scripts/bench-modules --real induct --check --phases`. The retry
+column includes time spent starting declarations that later replay.
+
 For correctness, run `scripts/test -p heather-cli --test unified_demand_cache`.
 The [replay tests](package-order-independence-design.md#checking-replay-across-edits)
 compare warm edits with cold checks, including changes that leave kernel

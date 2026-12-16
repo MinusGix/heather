@@ -122,6 +122,27 @@ fn check_attributes_a_module_by_declaration() {
     let _ = std::fs::remove_file(&out);
 }
 
+/// The first attempt to check `caller` needs the later declaration. Its
+/// work survives rollback without looking like a second completed item.
+#[test]
+fn demand_suspension_is_timed_separately_from_the_dependency_and_retry() {
+    let dir = std::env::temp_dir().join(format!("heather-suspension-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("forward.hthr"),
+        "fn caller(x: Nat) -> Nat { later(x) }\nfn later(x: Nat) -> Nat { x }\n").unwrap();
+    let result = heather(&dir, &[
+        "check".as_ref(), "--no-daemon".as_ref(), "--kernel-workers".as_ref(), "1".as_ref(),
+        "--timings".as_ref(), "run.tsv".as_ref(), "forward.hthr".as_ref(),
+    ]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let table = Table::read(&dir.join("run.tsv"));
+    let rows: Vec<_> = table.rows.iter().filter(|r| r[1] == "forward" && !r[2].is_empty())
+        .map(|r| (r[0].as_str(), r[2].as_str())).collect();
+    assert_eq!(rows, [("retry", "caller"), ("item", "later"), ("item", "caller")]);
+    assert!(table.total("retry", "total_ns") > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The replay phases the fast lane's premise rests on
 /// (`issues/semantic-replay-phase-attribution.md`): a warm run decodes an
 /// image, kernel-rechecks it, and both are columns. A cold run publishes.

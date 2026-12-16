@@ -144,7 +144,9 @@ impl Elaborator {
     /// (`crates/elab/src/demand.rs`): restores committed state, journal,
     /// warnings, reports, and attempt/scope scratch state while keeping the
     /// enclosing module's `container_decls` and `demand` context live.
-    pub(crate) fn restore_demand_attempt(&mut self, mark: ModulePassCheckpoint) {
+    /// The caller distinguishes a suspended item from a discarded whole pass.
+    #[must_use]
+    pub(crate) fn restore_demand_attempt(&mut self, mark: ModulePassCheckpoint) -> crate::stats::RowsMark {
         mark.committed.restore(self);
         if let Some((events, items)) = mark.journal
             && let Some(journal) = self.pass.module_journal.borrow_mut().as_mut()
@@ -161,7 +163,7 @@ impl Elaborator {
         self.pass.pending_derived.borrow_mut().clear();
         self.attempt = crate::attempt::DeclAttempt::default();
         self.scope = crate::lifetimes::DynamicScope::default();
-        crate::stats::truncate_rows(mark.rows);
+        mark.rows
     }
 
     /// Capture all committed semantic state and none of this session's

@@ -65,6 +65,49 @@ fn refused(src: &str) -> String {
 }
 
 #[test]
+fn sat_demands_the_reachable_lrat_certificate_only_for_a_refutation() {
+    use heather_elab::LintProfile::Default;
+    let probe = |imports: &str, clauses: &str, goal: &str| {
+        let src = format!(r#"
+            import tactic;
+            import list;
+            import bool;
+            {imports}
+            fn clauses() -> List<List<Nat>> {{ {clauses} }}
+            fn solve() -> Tac<Expr> {{
+                let cs <- resolve("clauses").or_fail("resolve: ");
+                let result <- sat(Hd(cs), 1).or_fail("sat: ");
+                match result {{
+                    Unsatisfiable(p) => pure(Hd(p)),
+                    Satisfiable(_) => pure(NatLit(0)),
+                }}
+            }}
+            {goal}
+        "#);
+        let modules = [
+            ("solver_laws", include_str!("../../../lib/std/tactic/solver_laws.hthr"), Default),
+            ("when", include_str!("../../../lib/std/core/when.hthr"), Default),
+            ("collection_api", include_str!("../../../lib/std/data/collection_api.hthr"), Default),
+            ("nat_map", include_str!("../../../lib/std/data/nat_map.hthr"), Default),
+            ("lrat", include_str!("../../../lib/std/tactic/lrat.hthr"), Default),
+            ("checker", "import lrat;", Default),
+            ("probe", &src, Default),
+        ];
+        let mut e = elaborator();
+        e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, false).map(|_| e)
+    };
+    let model = "fn model() -> Nat { by solve() }";
+    let (_, error) = probe("", "[[0]]", model).err().expect("lrat is outside the import closure");
+    let msg = message(error);
+    assert!(msg.contains("lrat::reaches_refutes"), "{msg}");
+    let sat = probe("import checker for tactics;", "[[0]]", model).unwrap();
+    assert!(!sat.has_global("lrat::cert_nat_nil"));
+    let proof = "theorem check(): (v: Nat -> Bool) -> all_true(clauses(), v) = False { by solve() }";
+    let unsat = probe("import lrat;", "[[0], [1]]", proof).unwrap();
+    assert!(unsat.has_global("lrat::cert_nat_nil"));
+}
+
+#[test]
 fn assumption_closes_goals() {
     check(
         "theorem closed(n: Nat, h: n = 3, q: Nat): n = 3 { by assumption }

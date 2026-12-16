@@ -420,10 +420,49 @@ both decoding work and the space cost of that independence.
 
 Each payload puts its dependency slots after the length-prefixed terms.
 Demand lookup verifies the bytes, jumps over the terms, and resolves the
-slots first. If a dependency has changed or has yet to commit, lookup
-misses without building the term tree. A retry can resolve the slots
-again. Successful lookups still check the decoded positions, source,
-module and static fingerprint before the ordinary replay gate.
+slots first. A changed live binding still rejects the payload before
+decoding the term tree. When a scheduling key is available, the reader decodes
+the record once and checks its positions, source, module and static
+fingerprint. Only then can it suggest missing keys as scheduling hints.
+
+Anonymous bindings, such as intermediates emitted by an inductive, can
+carry the key of the declaration that produced them. Publication derives
+these hints from the binding ranges of records in the same capture.
+The key only suggests what to try first. The anonymous binding still
+has to match by hash. When several bindings match, prefer the original
+position if it is still anonymous and has the required hash. Otherwise
+the first match can change references inside an opened proof even on
+exact replay. If every missing slot lacks a key, lookup misses without
+decoding the terms.
+
+Per-module payloads use slot tag 2 for an anonymous binding with an owner.
+Readers still accept tag 0 without an owner and tag 1 for a named binding.
+Republishing a record can add missing hints. Older readers reject the new
+tag as a cache miss. Exact and whole-SCC snapshots keep their encoding.
+
+**Dependency order on edits.** The driver tries the suggested keys in
+their recorded binding order. Each key must identify an unvisited local
+declaration in a reachable module with suitable visibility. This path
+only replays cached records. It never starts fresh elaboration, probes a
+generator or reports an active edge as a cycle. Each speculative miss
+leaves the item unvisited. Successfully replayed prerequisites stay
+committed, just as they would after a normal demand.
+
+After switching back to the caller, the driver repeats the full lookup
+against the live bindings, including hash and static fingerprint checks.
+The usual relocation, opened-proof, event and kernel checks still decide
+replay. On a miss the normal demand driver can discover the current
+dependencies. It tries hints once between actual demands and bounds
+speculative recursion at 64 edges.
+
+**Measured functions.** A file's explicit `induct f(…)` and `f::induct`
+references are indexed before elaboration. A measured function named
+there, including a lifted loop such as `f::run`, can request the Boolean
+lemmas its equations need before it commits. Equation generation itself
+keeps demand paused. Loading those lemmas for every measured function
+would also build unused equations throughout the tactic libraries.
+The set of named principles enters the module fingerprint so adding the
+first use invalidates records captured without the principle.
 
 A full target check can publish one cumulative `mod-*.patch.hscc`
 beside the full store. Both this patch and an exact edit describe the
