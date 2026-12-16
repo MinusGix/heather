@@ -1,0 +1,87 @@
+// The result stores publish three scalars. The scratch write-back is
+// part of the source answer but occupies no physical result register.
+import bitvec;
+import nat;
+import list;
+import option;
+import shape;
+import body;
+import owned;
+import owned_stack;
+import owned_spec;
+import spec_world;
+import owned_pin;
+import owned_pin_entry;
+import bytes_level_sysv_array_frame;
+import owned_pin_array_wide;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_memory;
+import function_ir_lower::{Place};
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import owned_pin_returned;
+import spec_auto;
+import spec_closed;
+
+record TripleResult { a: u64, b: u64, c: u64 }
+owned fn private_triple(x: u64) → TripleResult {
+    let mut t = List::on_stack(x, 1);
+    TripleResult(t.nth(0).unwrap_or(0), 1, 2)
+}
+
+fn private_fs() → List<Func> { owned::program_fns(private_triple::program) }
+generate prove_spec_total("private_triple", private_triple::program);
+
+record TripleInput { x: u64, old: u64 }
+def private_triple::PinInput: Type = TripleInput;
+fn private_triple::pin_args(a: TripleInput) → List<Dyn(spec_tys(private_triple::schema))> { [Dyn(SWord(WBits(64)), a.x), Dyn(SNamed(1), [a.old])] }
+fn private_triple::pin_result(a: TripleInput) → List<Dyn(spec_tys(private_triple::schema))> {
+    let r = private_triple(a.x);
+    [Dyn(SWord(WBits(64)), r.a), Dyn(SWord(WBits(64)), r.b), Dyn(SWord(WBits(64)), r.c), Dyn(SNamed(1), [a.x])]
+}
+
+theorem private_triple::pin(a: TripleInput):
+    leaf_world(private_triple::schema, private_fs(), 0, private_triple::pin_args(a)) = private_triple::pin_result(a) { refl }
+
+fn placed_private() → Program { place_program(private_triple::schema, private_triple::program).unwrap_or(Program([])) }
+fn private_plan() → List<Place> { placed_private().plan().unwrap_or([]) }
+fn private_code() → Prog { placed_private().lower(private_plan()).unwrap_or(Start) }
+fn private_frame() → List<u8> {
+    [0x48, 0x83, 0xc4, 0xe8, 0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x7c, 0x24, 0, 0x48, 0x89, 0xf7, 0x48, 0x89, 0xd6,
+        0x48, 0x89, 0xca, 0x4c, 0x89, 0xc1, 0x4d, 0x89, 0xc8,
+        0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x6c, 0x24, 0,
+        0x48, 0xba, 1, 0, 0, 0, 0, 0, 0, 0, 0x48, 0x89, 0xe6, 0x48, 0x81, 0xc6, 16, 0, 0, 0,
+        0x48, 0xb8, 0, 0x10, 0, 0, 0, 0, 0, 0, 0x48, 0x89, 0xe5, 0x48, 0x29, 0xc5,
+        0xe8, 53, 0, 0, 0, 0x48, 0x8b, 0x6c, 0x24, 0, 0x48, 0x83, 0xc4, 8,
+        0x48, 0x83, 0xc4, 0xf8, 0x48, 0x89, 0x5c, 0x24, 0, 0x48, 0x8b, 0x5c, 0x24, 8,
+        0x48, 0x89, 0x03, 0x48, 0x89, 0xd8,
+        0x48, 0x83, 0xc3, 8, 0x48, 0x89, 0x13, 0x48, 0x83, 0xc3, 8, 0x48, 0x89, 0x0b,
+        0x48, 0x8b, 0x5c, 0x24, 0, 0x48, 0x83, 0xc4, 40, 0xc3]
+}
+
+theorem private_public<M>(a: TripleInput, access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedArrayWideEntry<M>(spec_tys(private_triple::schema), spec_prog(spec_tys(private_triple::schema), spec_strs(private_triple::schema), private_fs(), spec_dflt(private_triple::schema), True),
+        placed_private(), Site<M>(access, data, private_code(), last, origin), stack, top, spans, blocks, private_triple::pin_args(a),
+        private_triple::pin_result(a), [], [], 1, [Scratch(8, 1)], 3, 4096, private_frame())
+{
+    let p = spec_prog(spec_tys(private_triple::schema), spec_strs(private_triple::schema), private_fs(), spec_dflt(private_triple::schema), True);
+    let site = Site<M>(access, data, private_code(), last, origin);
+    let code = owned_end_to_end<M>(private_triple::schema, private_fs(), refl, placed_private(), refl, private_plan(), private_code(), refl,
+        access, data, last, origin, stack, top, spans, blocks);
+    let pin = pinned_entry<M>(spec_tys(private_triple::schema), p, placed_private(), site, stack, top, spans, blocks, private_triple::pin_args(a),
+        private_triple::pin_result(a), code, private_triple::pin(a));
+    pinned_array_wide_entry<M>(spec_tys(private_triple::schema), p, placed_private(), site, stack, top, spans, blocks, private_triple::pin_args(a),
+        private_triple::pin_result(a), [], [], 1, [Scratch(8, 1)], 3, 4096, private_frame(), pin, refl, refl, refl, refl)
+}
+
+// The hidden write-back occupies no result register.
+theorem only_triple(a: TripleInput):
+    source_returns(spec_tys(private_triple::schema), private_triple::ir.sig, private_triple::pin_result(a)) =
+        [Dyn(SWord(WBits(64)), a.x), Dyn(SWord(WBits(64)), 1), Dyn(SWord(WBits(64)), 2)] { refl }

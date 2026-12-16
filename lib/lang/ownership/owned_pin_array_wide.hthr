@@ -1,0 +1,156 @@
+// Source results for hidden destinations above a guarded scratch frame.
+// The body pin also names the private scratch contents and write-backs.
+// Only the public return values contribute to the scatter plan.
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import shape;
+import body;
+import level2;
+import verdict;
+import placement_seam;
+import bytes_memory;
+import bytes_level;
+import bytes_level_sysv_copy;
+import bytes_level_sysv_array_frame;
+import bytes_level_sysv_wide;
+import linux_world;
+import x86_64;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_sysv;
+import x86_64_sysv_indirect;
+import owned_pin_entry;
+import owned_pin_returned;
+
+import bytes_level_sysv_array_wide;
+import bytes_level_sysv_array;
+import bytes_level_sysv_array_wide_frame;
+import bytes_level_sysv_guard_array;
+import bytes_level_sysv_guard_array_frame;
+import bytes_level_sysv_view;
+import owned_pin_framed;
+import owned_pin_view;
+
+fn PinnedArrayScatterEntry<M>(rule: ScatterRule, projects: x86_64_call_contract::Answer → Type,
+    tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>,
+    args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>) → Type
+{
+    let i = budget - 8;
+    let plan = scatter_plan(outputs);
+    Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+    (extra: List<SysvInput>) → many_widths(extra) = widths →
+    (xs: List<x86_64_call_contract::Value>) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
+    next_rip(s.rip, bytes.len()) = site.origin →
+    CodeResident(site.fetch, s.memory, bytes ++ assemble(no_fills(), site.program, site.last), s.rip) →
+    (bs: List<Nat>) → (c: Nat) → (b: Nat) →
+    ArrayWideInput<M>(site, stack, top, spans, s, hb, i, regs, args, arrays, extra, xs, bs, c, b, plan) →
+    Injected<M>(site.data, spans, hb, s.memory) →
+    (ret: u64) → read_word(site.data, s.memory, stack.at(guard_array_slot(i, args, arrays))) = Some(ret) →
+    PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, array_args(xs, bs, arrays), hb, io, i,
+        PinnedScatterPost<M>(rule, projects, site, stack, spans, s, 0, plan, array_output_base(i, args, arrays), b, ret, io))
+}
+
+theorem pinned_array_scatter_entry<M>(rule: ScatterRule, projects: x86_64_call_contract::Answer → Type,
+    tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>,
+    args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>, pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    ready: sysv_array_scatter_ready(rule, placed, site.program, regs, widths, args, arrays, outputs) = True,
+    valid: sysv_guard_array_valid(regs, widths, args, arrays, budget) = True, encoded: sysv_array_wide(regs, widths, args, arrays, outputs, budget) = bytes,
+    shape: (inj: Nat → Nat) → (h: level2::Heap(tys)) → (a: level2::Answer(tys)) → (b: x86_64_call_contract::Answer) →
+        Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, out) → AnswerLowers(tys, p.strs, (p.fns(0)).sig, inj, h, a, b) →
+        projects(b) ∧ rule.shape(scatter_plan(outputs), b)):
+    PinnedArrayScatterEntry<M>(rule, projects, tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, outputs, budget, bytes)
+{
+    rewrite sym(encoded);
+    let plan = scatter_plan(outputs);
+    let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
+        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
+    let i = budget - 8;
+    let minimum = Nat::le_of_leb(8, budget, and_true_left(and_true_left(and_true_right(valid))));
+    let eq: (i + 8 = budget) = omega;
+    have checked: (sysv_guard_array_valid(regs, widths, args, arrays, i + 8) = True) = rewrite(eq, valid);
+    λ loan allowed extra same => {
+        rewrite sym(same);
+        λ xs hb io s base resident bs c b input inj ret saved => {
+            let start = site.array_wide_admit(rule, stack, spans, top, placed, blocks, clause, pin, regs, widths, args, arrays, outputs, i,
+                ready, checked, extra, same, loan, allowed, xs, hb, io, s, rewrite(eq, base), rewrite(eq, resident), bs, c, b, input, inj);
+            let front = start.witness;
+            pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, array_args(xs, bs, arrays), hb, io, front.state, i, front.back,
+                start.proof.left(refl), PinnedScatterPost<M>(rule, projects, site, stack, spans, s, 0, plan, array_output_base(i, args, arrays), b, ret, io),
+                λ m map h a ans read lowers esc claim => {
+                    let returned = shape(map, h, a, ans, read, lowers);
+                    ⟨returned.left, site.array_wide_tracked(rule, stack, spans, top, s, i, regs, widths, args, arrays, outputs, extra, checked,
+                        loan, hb, xs, bs, c, b, input, ret, saved, front, start.proof.right, io, m, x86_64_call_contract::Done(ans), esc,
+                        returned.right, claim)⟩
+                })
+        }
+    }
+}
+
+fn PinnedArrayWideEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>,
+    args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>) → Type
+{
+    PinnedArrayScatterEntry<M>(scalar_rule(), λ a => a.words = source_values(tys, source_returns(tys, (p.fns(0)).sig, out)),
+        tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, outputs, budget, bytes)
+}
+
+theorem pinned_array_wide_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>,
+    args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>, pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    ready: sysv_array_scatter_ready(scalar_rule(), placed, site.program, regs, widths, args, arrays, outputs) = True,
+    valid: sysv_guard_array_valid(regs, widths, args, arrays, budget) = True, encoded: sysv_array_wide(regs, widths, args, arrays, outputs, budget) = bytes,
+    shape: pin_wide_ready(tys, (p.fns(0)).sig, out, outputs) = True):
+    PinnedArrayWideEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, outputs, budget, bytes)
+{
+    let sig = (p.fns(0)).sig;
+    let plan = scatter_plan(outputs);
+    pinned_array_scatter_entry<M>(scalar_rule(), λ ans => ans.words = source_values(tys, source_returns(tys, sig, out)),
+        tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, outputs, budget, bytes,
+        pin, ready, valid, encoded, λ map h a ans read lowers => {
+            let returned = pinned_returns(tys, p.strs, sig, map, h, a, ans, out, read, lowers, and_true_right(shape));
+            let result = wide_pin_shape(tys, plan, ans, source_returns(tys, sig, out), and_true_right(and_true_left(shape)), returned);
+            ⟨returned, result⟩
+        })
+}
+
+fn PinnedArrayViewEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>,
+    args: Nat, arrays: List<Scratch>, refs: List<Bool>, budget: Nat, bytes: List<u8>) → Type
+{
+    PinnedArrayScatterEntry<M>(view_rule(refs), ViewProjection(tys, p.strs, (p.fns(0)).sig, out),
+        tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, refs.len(), budget, bytes)
+}
+
+theorem pinned_array_view_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>,
+    args: Nat, arrays: List<Scratch>, refs: List<Bool>, budget: Nat, bytes: List<u8>, pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    ready: sysv_array_scatter_ready(view_rule(refs), placed, site.program, regs, widths, args, arrays, refs.len()) = True,
+    valid: sysv_guard_array_valid(regs, widths, args, arrays, budget) = True, encoded: sysv_array_wide(regs, widths, args, arrays, refs.len(), budget) = bytes,
+    shape: pin_view_ready(tys, p.strs, (p.fns(0)).sig, out, refs) = True):
+    PinnedArrayViewEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, refs, budget, bytes)
+{
+    let sig = (p.fns(0)).sig;
+    let plan = scatter_plan(refs.len());
+    let count = refs.len().same_sound(plan.count(), and_true_right(and_true_left(and_true_left(shape))));
+    let outputs = source_returns(tys, sig, out);
+    let flags = same_refs_sound(source_refs(tys, outputs), refs, and_true_right(and_true_left(shape)));
+    pinned_array_scatter_entry<M>(view_rule(refs), ViewProjection(tys, p.strs, sig, out),
+        tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, args, arrays, refs.len(), budget, bytes,
+        pin, ready, valid, encoded, λ map h a ans read lowers => {
+            let returned = pinned_view_returns(tys, p.strs, sig, map, h, a, ans, out, read, lowers, and_true_right(shape));
+            let actual = trans(cong_fn<List<x86_64_call_contract::Value>, List<Bool>>(λ ws => ws.map(is_ref), returned.proof),
+                source_view_refs(tys, p.strs, outputs, returned.witness));
+            ⟨returned, ViewResult(trans(actual, flags), count)⟩
+        })
+}
