@@ -92,3 +92,31 @@ substantial elaboration before the first demand snapshot exists.
   previously verified prerequisites while still running the generator
   fresh. Check changed sibling reads, inaccessible names and diagnostics.
   The edited proof itself suspended 73 times, separately from those loops.
+- 2026-12-16: Single-proof edits over cyclic imports can now reuse the previous
+  successful declaration order. For the two width-one SwissTable edits,
+  retries fell from 431 and 436 to zero and one. The remaining retry
+  requests `push_inv` and makes no conversion queries. Both edits replay
+  5,654 records and decode 5,668. The 14 and 15 fresh rows include
+  registrations after the edited proof. The kernel checks zero and one
+  declarations. Publication fell from about 158 MB and 88 MB to 393,391
+  and 4,684,830 bytes. The broken proof reaches the diagnostic with one
+  fresh row, no retries and no declaration writes. Exact, repair and
+  undo each replay the module. Four-worker runs agree on the verdicts.
+
+  Two details mattered after restoring the generator prefix. Run required
+  registrations after the edit and continue the schedule. When a demand
+  inserts a binding, prefer the producer's relocated position among
+  anonymous bindings with the same hash. Without that preference the
+  second edit repeated `swiss_commit_insert_spec` 11 times. The comparison
+  of opened proofs remains exact.
+
+  A width-one induction edit now decodes 1,771 records instead of 1,620
+  and checks one theorem with no retries. Each edit writes about 33 KB.
+  The second staged edit still requests new solver code, with 137 retries
+  and 76 kernel checks. Keep this issue open for the remaining work.
+  Priming SwissTable still suspends 5,390 attempts. Even without retries
+  the CLI parses the closure and validates thousands of records. The next
+  experiment is retaining the verified world before the edited theorem
+  in the daemon. Preserve the demand index, active registries, visibility
+  and checks on opened proofs. Benchmark an actual changed body separately
+  from an identical repeat.
