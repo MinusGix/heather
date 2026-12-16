@@ -27,16 +27,18 @@ import solver_push_inv;
 import solver_laws;
 import hgrind_split;
 
+// The driver looks these proof components up by qualified name in
+// the caller's environment. Keep them visible to clients.
 fn IndImp(A, B: Type) → Type { A → B }
 
-fn fi_next_id_go(ls: List<LocalInfo>, acc: Nat) → Nat {
+priv fn fi_next_id_go(ls: List<LocalInfo>, acc: Nat) → Nat {
     match ls {
         Nil => acc,
         Cons(l, rest) => fi_next_id_go(rest, match acc.leb(l.ref.id) { True => l.ref.id + 1, False => acc }),
     }
 }
 
-fn fi_under_above_go(min_id: Nat, ls: List<LocalInfo>, best: Option<LocalRef>) → Option<LocalRef> {
+priv fn fi_under_above_go(min_id: Nat, ls: List<LocalInfo>, best: Option<LocalRef>) → Option<LocalRef> {
     match ls {
         Nil => best,
         Cons(l, rest) => match min_id.leb(l.ref.id) {
@@ -52,11 +54,11 @@ fn fi_under_above_go(min_id: Nat, ls: List<LocalInfo>, best: Option<LocalRef>) �
     }
 }
 
-fn fi_under_above(min_id: Nat, ls: List<LocalInfo>) → Option<LocalRef> {
+priv fn fi_under_above(min_id: Nat, ls: List<LocalInfo>) → Option<LocalRef> {
     fi_under_above_go(min_id, ls, None)
 }
 
-fn fi_hgrind_premise(lemmas, hints: List<Expr>, under: Option<LocalRef>, frames: List<FrameRule>, rules: List<GrindRule>) → Tac<Expr> {
+priv fn fi_hgrind_premise(lemmas, hints: List<Expr>, under: Option<LocalRef>, frames: List<FrameRule>, rules: List<GrindRule>) → Tac<Expr> {
     hgrind_with_impl(
         lemmas,
         extra_facts := hints,
@@ -120,14 +122,14 @@ theorem induct_along<A>(P: A → Type, a, b: A, e: a = b, pb: P(b)): P(a) { j(sy
 // `Stmt`, an expression tree), by the host's plain `match` on the local
 // (`branches`), which hands each branch one induction hypothesis per
 // recursive field.
-inductive InductKind {
+priv inductive InductKind {
     IKNat,
     IKList(elem_ty: Handle),
     IKData(field_counts: List<Nat>),
 }
 
 // Does some field of the constructors `cs` have the type `ty` itself?
-fn any_recursive_field(ty: Handle, fs: List<FieldInfo>) → Tac<Bool> {
+priv fn any_recursive_field(ty: Handle, fs: List<FieldInfo>) → Tac<Bool> {
     match fs {
         Nil => pure(False),
         Cons(f, rest) => match f.ty {
@@ -140,7 +142,7 @@ fn any_recursive_field(ty: Handle, fs: List<FieldInfo>) → Tac<Bool> {
     }
 }
 
-fn any_recursive_ctor(ty: Handle, cs: List<CtorInfo>) → Tac<Bool> {
+priv fn any_recursive_ctor(ty: Handle, cs: List<CtorInfo>) → Tac<Bool> {
     match cs {
         Nil => pure(False),
         Cons(c, rest) => any_recursive_field(ty, c.fields).bind(λ hit => match hit {
@@ -150,7 +152,7 @@ fn any_recursive_ctor(ty: Handle, cs: List<CtorInfo>) → Tac<Bool> {
     }
 }
 
-fn data_kind_of(ty: Handle) → Tac<Option<InductKind>> {
+priv fn data_kind_of(ty: Handle) → Tac<Option<InductKind>> {
     ctors(ty).bind(λ cc => match cc {
         Refused(_) => pure(None),
         Accepted(cs) => any_recursive_ctor(ty, cs).bind(λ rec => match rec {
@@ -160,7 +162,7 @@ fn data_kind_of(ty: Handle) → Tac<Option<InductKind>> {
     })
 }
 
-fn induct_kind_of(ty: Handle) → Tac<Option<InductKind>> {
+priv fn induct_kind_of(ty: Handle) → Tac<Option<InductKind>> {
     whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
         HGlobal(r, _, Nil) => is_global(r, "Nat").bind(λ is_n => match is_n {
             True => pure(Some(IKNat)),
@@ -180,7 +182,7 @@ fn induct_kind_of(ty: Handle) → Tac<Option<InductKind>> {
 
 // Mode A: all locals introduced *after* `var` (i.e. appearing *before* `var`
 // in newest-first `g.locals`).
-fn locals_after_var(var_id: Nat, ls: List<LocalInfo>) → List<LocalRef> {
+priv fn locals_after_var(var_id: Nat, ls: List<LocalInfo>) → List<LocalRef> {
     match ls {
         Nil => [],
         Cons(l, rest) => match l.ref.id.same(var_id) {
@@ -191,7 +193,7 @@ fn locals_after_var(var_id: Nat, ls: List<LocalInfo>) → List<LocalRef> {
 }
 
 // Is `l` a candidate earlier data parameter to generalize (Mode B)?
-fn is_generalizable_earlier(var: LocalInfo, target: Handle, l: LocalInfo) → Tac<Bool> {
+priv fn is_generalizable_earlier(var: LocalInfo, target: Handle, l: LocalInfo) → Tac<Bool> {
     match unwritten(l.name) {
         True => pure(False),
         False => whnf_or(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -206,7 +208,7 @@ fn is_generalizable_earlier(var: LocalInfo, target: Handle, l: LocalInfo) → Ta
     }
 }
 
-fn locals_generalize_all(var: LocalInfo, target: Handle, ls: List<LocalInfo>, passed_var: Bool) → Tac<List<LocalRef>> {
+priv fn locals_generalize_all(var: LocalInfo, target: Handle, ls: List<LocalInfo>, passed_var: Bool) → Tac<List<LocalRef>> {
     match ls {
         Nil => pure([]),
         Cons(l, rest) => match l.ref.id.same(var.ref.id) {
@@ -227,7 +229,7 @@ fn locals_generalize_all(var: LocalInfo, target: Handle, ls: List<LocalInfo>, pa
 // Seeding 1-step definitional equations (`next_spelling`) for calls applied to
 // constructors (`Cons`, `Nil`, `Succ`, `Zero`) in the base/step goal.
 
-fn any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
+priv fn any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
     match hs {
         Nil => pure(False),
         Cons(h, rest) => view(h).bind(λ v => match v {
@@ -249,12 +251,12 @@ fn make_defeq_hint(lhs, rhs: Handle) → Tac<Option<Expr>> {
     }
 }
 
-record StepHintsOut { hints: List<Expr>, rhss: List<Handle> }
+priv record StepHintsOut { hints: List<Expr>, rhss: List<Handle> }
 
 // `more` reads the unfolded right-hand side for further constructor-applied
 // calls (`mirror(Node(mirror(r), mirror(l)))` inside the unfolding of
 // `mirror(mirror(Node(l, r)))`).
-fn try_step_unfold_hint(h: Handle, acc: StepHintsOut, more: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
+priv fn try_step_unfold_hint(h: Handle, acc: StepHintsOut, more: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
     next_spelling(Hd(h)).bind(λ nc => match nc {
         Refused(_) => pure(acc),
         Accepted(rhs) => view(rhs).bind(λ vr => match vr {
@@ -283,7 +285,7 @@ fn try_step_unfold_hint(h: Handle, acc: StepHintsOut, more: Handle → StepHints
 // every candidate variable, and a candidate that cannot close (`ys` in
 // `sh(r, xs ++ ys)`) then fails slowly enough to spend the request budget
 // before the one that does is tried.
-fn try_nested_unfold_hints(f: GlobalRef, h: Handle, args: List<Handle>, acc: StepHintsOut, go: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
+priv fn try_nested_unfold_hints(f: GlobalRef, h: Handle, args: List<Handle>, acc: StepHintsOut, go: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
     match args {
         Nil => pure(acc),
         Cons(a, rest) => {
@@ -317,7 +319,7 @@ fn try_nested_unfold_hints(f: GlobalRef, h: Handle, args: List<Handle>, acc: Ste
     }
 }
 
-fn collect_step_hints_list(hs: List<Handle>, acc: StepHintsOut, go: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
+priv fn collect_step_hints_list(hs: List<Handle>, acc: StepHintsOut, go: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
     match hs {
         Nil => pure(acc),
         Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_step_hints_list(rest, acc2, go)),
@@ -348,7 +350,7 @@ fn try_len_cons_hint(args: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
     }
 }
 
-fn collect_step_hints(fuel: Nat, h: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
+priv fn collect_step_hints(fuel: Nat, h: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
@@ -382,7 +384,7 @@ fn collect_step_hints(fuel: Nat, h: Handle, acc: StepHintsOut) → Tac<StepHints
 // `push_all(s.push(c), cs)`, `Cons(x, acc)` inside `rev_acc(xs, Cons(x, acc))`,
 // `k + 1` inside `flags_at(b, k + 1, n)`). Skipping the root RHS itself and
 // bare locals avoids E-matching cascades (`rev_acc(xs, rev_acc(...))`).
-fn is_compound_arg(h: Handle) → Tac<Bool> {
+priv fn is_compound_arg(h: Handle) → Tac<Bool> {
     view(h).bind(λ v => match v {
         HLocal(_, Nil) => pure(False),
         HGlobal(_, _, Nil) => pure(False),
@@ -390,7 +392,7 @@ fn is_compound_arg(h: Handle) → Tac<Bool> {
     })
 }
 
-fn collect_arg_terms(hs: List<Handle>, acc: List<Handle>) → Tac<List<Handle>> {
+priv fn collect_arg_terms(hs: List<Handle>, acc: List<Handle>) → Tac<List<Handle>> {
     match hs {
         Nil => pure(acc),
         Cons(h, rest) => is_compound_arg(h).bind(λ ok => {
@@ -400,14 +402,14 @@ fn collect_arg_terms(hs: List<Handle>, acc: List<Handle>) → Tac<List<Handle>> 
     }
 }
 
-fn collect_call_args_list(hs: List<Handle>, acc: List<Handle>, go: Handle → List<Handle> → Tac<List<Handle>>) → Tac<List<Handle>> {
+priv fn collect_call_args_list(hs: List<Handle>, acc: List<Handle>, go: Handle → List<Handle> → Tac<List<Handle>>) → Tac<List<Handle>> {
     match hs {
         Nil => pure(acc),
         Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_call_args_list(rest, acc2, go)),
     }
 }
 
-fn collect_subterms(fuel: Nat, h: Handle, acc: List<Handle>) → Tac<List<Handle>> {
+priv fn collect_subterms(fuel: Nat, h: Handle, acc: List<Handle>) → Tac<List<Handle>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
@@ -424,7 +426,7 @@ fn collect_subterms(fuel: Nat, h: Handle, acc: List<Handle>) → Tac<List<Handle
     }
 }
 
-fn collect_rhss_subterms(hs: List<Handle>, acc: List<Handle>) → Tac<List<Handle>> {
+priv fn collect_rhss_subterms(hs: List<Handle>, acc: List<Handle>) → Tac<List<Handle>> {
     match hs {
         Nil => pure(acc),
         Cons(h, rest) => collect_subterms(3, h, acc).bind(λ acc2 => collect_rhss_subterms(rest, acc2)),
@@ -433,7 +435,7 @@ fn collect_rhss_subterms(hs: List<Handle>, acc: List<Handle>) → Tac<List<Handl
 
 // Also unfold 1-step field projections on concrete constructor/function
 // expressions appearing in instantiated IH equations (e.g. `s.push(c).na = s.na`).
-fn try_field_reduce_hint(h: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn try_field_reduce_hint(h: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     whnf(h).bind(λ wc => match wc {
         Refused(_) => pure(acc),
         Accepted(wh) => view(wh).bind(λ vw => match vw {
@@ -450,14 +452,14 @@ fn try_field_reduce_hint(h: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     })
 }
 
-fn collect_field_hints_list(hs: List<Handle>, acc: List<Expr>, go: Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
+priv fn collect_field_hints_list(hs: List<Handle>, acc: List<Expr>, go: Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
     match hs {
         Nil => pure(acc),
         Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_field_hints_list(rest, acc2, go)),
     }
 }
 
-fn collect_field_hints(fuel: Nat, h: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn collect_field_hints(fuel: Nat, h: Handle, acc: List<Expr>) → Tac<List<Expr>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
@@ -486,7 +488,7 @@ fn collect_field_hints(fuel: Nat, h: Handle, acc: List<Expr>) → Tac<List<Expr>
     }
 }
 
-fn instantiate_ih_on_terms(ih: LocalRef, dom: Handle, terms: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn instantiate_ih_on_terms(ih: LocalRef, dom: Handle, terms: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
     match terms {
         Nil => pure(acc),
         Cons(t, rest) => infer(Hd(t)).bind(λ ic => match ic {
@@ -506,7 +508,7 @@ fn instantiate_ih_on_terms(ih: LocalRef, dom: Handle, terms: List<Handle>, acc: 
     }
 }
 
-fn instantiate_ih_locals(ls: List<LocalInfo>, terms: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
+priv fn instantiate_ih_locals(ls: List<LocalInfo>, terms: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
     match ls {
         Nil => pure(acc),
         Cons(l, rest) => match unwritten(l.name) {
@@ -538,7 +540,7 @@ fn instantiate_ih_locals(ls: List<LocalInfo>, terms: List<Handle>, acc: List<Exp
 //     `try_apply_hints_go` (`ih.mp`/`ih.mpr`), `arith`, and `congruence`.
 // Runs in ~50–400 requests instead of 3,000–8,000 in the full blackboard loop,
 // and fails fast (~30 requests) to fall back to `push_inv_rules` when needed.
-fn fi_is_prop_record(w: Handle) → Tac<Bool> {
+priv fn fi_is_prop_record(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, _) => pure(
             str_same(name, "Iff") || str_same(name, "And") || str_same(name, "True")
@@ -547,21 +549,21 @@ fn fi_is_prop_record(w: Handle) → Tac<Bool> {
     })
 }
 
-fn fi_is_or(w: Handle) → Tac<Bool> {
+priv fn fi_is_or(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, Cons(_, Cons(_, Nil))) => pure(str_same(name, "Or")),
         _ => pure(False),
     })
 }
 
-fn fi_is_false(w: Handle) → Tac<Bool> {
+priv fn fi_is_false(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, Nil) => pure(str_same(name, "False")),
         _ => pure(False),
     })
 }
 
-fn fi_prop_leaf_fast(hints: List<Expr>) → Tac<Expr> {
+priv fn fi_prop_leaf_fast(hints: List<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ vt => match vt {
         HEq(_, _) => first_of<Expr>([
             complete(assumption()),
@@ -580,7 +582,7 @@ fn fi_prop_leaf_fast(hints: List<Expr>) → Tac<Expr> {
     }))
 }
 
-fn fi_prop_leaf_full(lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
+priv fn fi_prop_leaf_full(lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
     let _ = lemmas;
     first_of<Expr>([
         complete(fi_prop_leaf_fast(hints)),
@@ -588,7 +590,7 @@ fn fi_prop_leaf_full(lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
     ])
 }
 
-fn fi_prop_branches(bs: List<Branch>, locals: List<LocalInfo>, go: List<Expr> → Tac<Expr>) → Tac<Option<List<Expr>>> {
+priv fn fi_prop_branches(bs: List<Branch>, locals: List<LocalInfo>, go: List<Expr> → Tac<Expr>) → Tac<Option<List<Expr>>> {
     match bs {
         Nil => pure(Some([])),
         Cons(b, rest) => {
@@ -604,7 +606,7 @@ fn fi_prop_branches(bs: List<Branch>, locals: List<LocalInfo>, go: List<Expr> �
     }
 }
 
-fn fi_prop_try_or(fuel: Nat, w: Handle, locals: List<LocalInfo>, hints: List<Expr>,
+priv fn fi_prop_try_or(fuel: Nat, w: Handle, locals: List<LocalInfo>, hints: List<Expr>,
                   recurse: Handle → List<Expr> → Tac<Expr>) → Tac<Expr> {
     match fuel {
         Zero => fail("fi_prop: or fuel exhausted", []),
@@ -652,7 +654,7 @@ fn fi_prop_try_or(fuel: Nat, w: Handle, locals: List<LocalInfo>, hints: List<Exp
     }
 }
 
-fn fi_prop_split_or_hint(fuel: Nat, flds: List<Expr>, hints: List<Expr>, cont: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn fi_prop_split_or_hint(fuel: Nat, flds: List<Expr>, hints: List<Expr>, cont: List<Expr> → Tac<Expr>) → Tac<Expr> {
     match fuel {
         Zero => cont(flds ++ hints),
         Succ(sf) => match flds {
@@ -696,7 +698,7 @@ fn fi_prop_split_or_hint(fuel: Nat, flds: List<Expr>, hints: List<Expr>, cont: L
     }
 }
 
-fn fi_unfold_not(h: Handle) → Tac<Handle> {
+priv fn fi_unfold_not(h: Handle) → Tac<Handle> {
     view(h).bind(λ v => match v {
         HGlobal(_, name, Cons(_, Nil)) => match str_same(name, "Not") {
             True => whnf_or(h),
@@ -706,7 +708,7 @@ fn fi_unfold_not(h: Handle) → Tac<Handle> {
     })
 }
 
-fn fi_prop_close(fuel: Nat, lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
+priv fn fi_prop_close(fuel: Nat, lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr> {
     match fuel {
         Zero => fi_prop_leaf_full(lemmas, hints),
         Succ(f) => goal().bind(λ g => whnf_or_non_order(g.target).bind(λ wt0 => fi_unfold_not(wt0).bind(λ wt =>
@@ -763,7 +765,7 @@ fn fi_prop_close(fuel: Nat, lemmas: List<Expr>, hints: List<Expr>) → Tac<Expr>
     }
 }
 
-fn run_induct_leaf(lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn run_induct_leaf(lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     intro_all(32, goal().bind(λ g => whnf_or_non_order(g.target).bind(λ wt =>
         collect_step_hints(16, wt, StepHintsOut([], [])).bind(λ sout =>
             collect_rhss_subterms(sout.rhss, []).bind(λ terms =>
@@ -778,7 +780,7 @@ fn run_induct_leaf(lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> 
 // ---------------------------------------------------------------------------
 // Core induction driver `induct_on`
 
-fn induct_nat_with_revs(var: LocalInfo, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn induct_nat_with_revs(var: LocalInfo, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => lookup_opt("solver_induct::induct_nat").bind(λ lo_ind =>
         lookup_opt("solver_induct::NatStep").bind(λ lo_step => match lo_ind {
             None => fail("induct_on: cannot resolve solver_induct::induct_nat", []),
@@ -810,7 +812,7 @@ fn induct_nat_with_revs(var: LocalInfo, revs: List<LocalRef>, leaf: List<Expr> �
         })))
 }
 
-fn induct_list_with_revs(var: LocalInfo, elem_ty: Handle, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn induct_list_with_revs(var: LocalInfo, elem_ty: Handle, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => lookup_opt("solver_induct::induct_list").bind(λ lo_ind =>
         lookup_opt("solver_induct::ListBase").bind(λ lo_base =>
             lookup_opt("solver_induct::ListStep").bind(λ lo_step => match lo_ind {
@@ -847,7 +849,7 @@ fn induct_list_with_revs(var: LocalInfo, elem_ty: Handle, revs: List<LocalRef>, 
 }
 
 // The branch's induction hypotheses: its fields past the constructor's own.
-fn drop_handles(n: Nat, hs: List<Handle>) → List<Handle> {
+priv fn drop_handles(n: Nat, hs: List<Handle>) → List<Handle> {
     match n {
         Zero => hs,
         Succ(m) => match hs { Nil => Nil, Cons(_, rest) => drop_handles(m, rest) },
@@ -857,7 +859,7 @@ fn drop_handles(n: Nat, hs: List<Handle>) → List<Handle> {
 // `ih₁ → … → ihₖ → goal`: the branch goal with its induction hypotheses in
 // front, so the leaf opens them as locals (as `NatStep`'s `P(k)` is) and the
 // IH-instantiation pass sees them.
-fn wrap_ihs(ihs: List<Handle>, goal: Handle) → Tac<Checked<Handle>> {
+priv fn wrap_ihs(ihs: List<Handle>, goal: Handle) → Tac<Checked<Handle>> {
     match ihs {
         Nil => pure(Accepted(goal)),
         Cons(ih, rest) => wrap_ihs(rest, goal).bind(λ wc => match wc {
@@ -878,13 +880,13 @@ fn wrap_ihs(ihs: List<Handle>, goal: Handle) → Tac<Checked<Handle>> {
     }
 }
 
-fn apply_handles(f: Expr, hs: List<Handle>) → Expr {
+priv fn apply_handles(f: Expr, hs: List<Handle>) → Expr {
     match hs { Nil => f, Cons(h, rest) => apply_handles(App(f, Hd(h)), rest) }
 }
 
-record DataBranchOut { proofs: List<Expr>, failed: Option<Outcome<Expr>> }
+priv record DataBranchOut { proofs: List<Expr>, failed: Option<Outcome<Expr>> }
 
-fn prove_data_branches(bs: List<Branch>, counts: List<Nat>, locals: List<LocalInfo>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, k: Nat) → Tac<DataBranchOut> {
+priv fn prove_data_branches(bs: List<Branch>, counts: List<Nat>, locals: List<LocalInfo>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, k: Nat) → Tac<DataBranchOut> {
     match bs {
         Nil => pure(DataBranchOut([], None)),
         Cons(b, rest) => {
@@ -906,7 +908,7 @@ fn prove_data_branches(bs: List<Branch>, counts: List<Nat>, locals: List<LocalIn
 // Structural induction on `var` of any recursive non-indexed inductive: the
 // host's plain `match` on the local (`branches`) over the goal with `revs`
 // reverted, each branch proved with its induction hypotheses as locals.
-fn induct_data_with_revs(var: LocalInfo, counts: List<Nat>, revs: List<LocalRef>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn induct_data_with_revs(var: LocalInfo, counts: List<Nat>, revs: List<LocalRef>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => revert_hyps_go(g.target, revs, []).bind(λ rv =>
         branches(Local(var.ref), rv.target).bind(λ c => match c {
             Refused(why) => fail("induct_on (" ++ var.name ++ "): " ++ why, []),
@@ -920,7 +922,7 @@ fn induct_data_with_revs(var: LocalInfo, counts: List<Nat>, revs: List<LocalRef>
         })))
 }
 
-fn find_local_by_id(id: Nat, ls: List<LocalInfo>) → Option<LocalInfo> {
+priv fn find_local_by_id(id: Nat, ls: List<LocalInfo>) → Option<LocalInfo> {
     match ls {
         Nil => None,
         Cons(l, rest) => match l.ref.id.same(id) {
@@ -930,7 +932,7 @@ fn find_local_by_id(id: Nat, ls: List<LocalInfo>) → Option<LocalInfo> {
     }
 }
 
-fn induct_var_with_revs(var: LocalInfo, kind: InductKind, revs: List<LocalRef>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn induct_var_with_revs(var: LocalInfo, kind: InductKind, revs: List<LocalRef>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     match kind {
         // Use native `branches` (`match`) for `Nat`, `List`, and recursive
         // data so generated proofs cite zero `solver_induct::*` symbols
@@ -941,7 +943,7 @@ fn induct_var_with_revs(var: LocalInfo, kind: InductKind, revs: List<LocalRef>, 
     }
 }
 
-fn induct_on_leaf(var: LocalRef, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn induct_on_leaf(var: LocalRef, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => match find_local_by_id(var.id, g.locals) {
         None => fail("induct_on: local not found in context", []),
         Some(li) => induct_kind_of(li.ty).bind(λ ko => match ko {
@@ -975,9 +977,9 @@ fn induct_on(var: LocalRef, leaf: Tac<Expr>) → Tac<Expr> {
 // Candidate selection for `induct_grind` (prioritizes variables that directly
 // block a `match` in the goal, e.g. `n` in `flags_at(b, k, n)`).
 
-record InductCand { info: LocalInfo, kind: InductKind }
+priv record InductCand { info: LocalInfo, kind: InductKind }
 
-fn blocker_local_id(h: Handle) → Tac<Option<Nat>> {
+priv fn blocker_local_id(h: Handle) → Tac<Option<Nat>> {
     blocker(32, h).bind(λ o2 => match o2 {
         None => pure(None),
         Some(scrut) => view(scrut).bind(λ v => match v {
@@ -987,7 +989,7 @@ fn blocker_local_id(h: Handle) → Tac<Option<Nat>> {
     })
 }
 
-fn target_blocker_ids(target: Handle) → Tac<List<Nat>> {
+priv fn target_blocker_ids(target: Handle) → Tac<List<Nat>> {
     whnf_or(target).bind(λ wt => view(wt).bind(λ v => match v {
         HEq(l, r) => blocker_local_id(l).bind(λ bl => blocker_local_id(r).bind(λ br => {
             let acc1: List<Nat> = match br { None => [], Some(id) => [id] };
@@ -999,7 +1001,7 @@ fn target_blocker_ids(target: Handle) → Tac<List<Nat>> {
 
 // Check if local `x` appears anywhere in `h`, including implicit arguments
 // hidden from `view` (`{n: Nat}` in `BitVec::repeat_bit`, `vector_get`, etc.).
-fn spine_mentions_any(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
+priv fn spine_mentions_any(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
     match hs {
         Nil => pure(False),
         Cons(h, rest) => go(h).bind(λ hit => match hit {
@@ -1009,7 +1011,7 @@ fn spine_mentions_any(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> 
     }
 }
 
-fn handle_mentions_local_deep(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
+priv fn handle_mentions_local_deep(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
     match fuel {
         Zero => pure(False),
         Succ(f) => {
@@ -1041,7 +1043,7 @@ fn handle_mentions_local_deep(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
     }
 }
 
-fn any_other_local_mentions(x: Nat, ls: List<LocalInfo>) → Tac<Bool> {
+priv fn any_other_local_mentions(x: Nat, ls: List<LocalInfo>) → Tac<Bool> {
     match ls {
         Nil => pure(False),
         Cons(l, rest) => match l.ref.id.same(x) {
@@ -1054,14 +1056,14 @@ fn any_other_local_mentions(x: Nat, ls: List<LocalInfo>) → Tac<Bool> {
     }
 }
 
-fn take_induct_cands(n: Nat, cs: List<InductCand>) → List<InductCand> {
+priv fn take_induct_cands(n: Nat, cs: List<InductCand>) → List<InductCand> {
     match n {
         Zero => [],
         Succ(m) => match cs { Nil => [], Cons(c, rest) => Cons(c, take_induct_cands(m, rest)) },
     }
 }
 
-fn collect_cands(target: Handle, all_locals: List<LocalInfo>, blockers: List<Nat>, ls: List<LocalInfo>, prim_acc, lists_acc, nats_acc: List<InductCand>) → Tac<List<InductCand>> {
+priv fn collect_cands(target: Handle, all_locals: List<LocalInfo>, blockers: List<Nat>, ls: List<LocalInfo>, prim_acc, lists_acc, nats_acc: List<InductCand>) → Tac<List<InductCand>> {
     match ls {
         Nil => pure(take_induct_cands(3, prim_acc ++ lists_acc ++ nats_acc)),
         Cons(l, rest) => match unwritten(l.name) {
@@ -1085,7 +1087,7 @@ fn collect_cands(target: Handle, all_locals: List<LocalInfo>, blockers: List<Nat
     }
 }
 
-fn try_induct_cands_mode(cands: List<InductCand>, generalize: Bool, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
+priv fn try_induct_cands_mode(cands: List<InductCand>, generalize: Bool, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
     match cands {
         Nil => fail("induct_grind: no induction variable closed the goal", notes_acc),
         Cons(c, rest) => goal().bind(λ g => {
@@ -1105,7 +1107,7 @@ fn try_induct_cands_mode(cands: List<InductCand>, generalize: Bool, lemmas: List
     }
 }
 
-fn try_induct_cands(cands: List<InductCand>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
+priv fn try_induct_cands(cands: List<InductCand>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
     attempt(try_induct_cands_mode(cands, False, lemmas, user_hints, leaf, notes_acc)).bind(λ o => match o {
         Done(p) => pure(p),
         Failed(msg_a, notes_a) => attempt(try_induct_cands_mode(cands, True, lemmas, user_hints, leaf, [])).bind(λ ob => match ob {
@@ -1130,17 +1132,17 @@ fn try_induct_cands(cands: List<InductCand>, lemmas: List<Expr>, user_hints: Lis
 // equation, the guard, and each hypothesis, a premised one (an invariant
 // reverted into the motive) as a lemma whose premises they prove.
 
-fn chars_prefix(s, p: List<Char>) → Bool {
+priv fn chars_prefix(s, p: List<Char>) → Bool {
     match p {
         Nil => True,
         Cons(c, ps) => match s { Nil => False, Cons(d, ss) => c.code.same(d.code) && chars_prefix(ss, ps) },
     }
 }
 
-fn name_starts(s, p: String) → Bool { chars_prefix(s.chars, p.chars) }
+priv fn name_starts(s, p: String) → Bool { chars_prefix(s.chars, p.chars) }
 
 // A global's name as source writes it: the elaborator's `f#run` is `f::run`.
-fn colons_for_hash(cs: List<Char>) → List<Char> {
+priv fn colons_for_hash(cs: List<Char>) → List<Char> {
     match cs {
         Nil => [],
         Cons(c, rest) => match c.code.same(35) {
@@ -1150,21 +1152,21 @@ fn colons_for_hash(cs: List<Char>) → List<Char> {
     }
 }
 
-fn source_name(s: String) → String { String(colons_for_hash(s.chars)) }
+priv fn source_name(s: String) → String { String(colons_for_hash(s.chars)) }
 
-fn index_of_name(ns: List<String>, x: String, i: Nat) → Option<Nat> {
+priv fn index_of_name(ns: List<String>, x: String, i: Nat) → Option<Nat> {
     match ns { Nil => None, Cons(n, rest) => match str_same(n, x) { True => Some(i), False => index_of_name(rest, x, i + 1) } }
 }
 
-fn nth_handle(hs: List<Handle>, i: Nat) → Option<Handle> {
+priv fn nth_handle(hs: List<Handle>, i: Nat) → Option<Handle> {
     match hs { Nil => None, Cons(h, rest) => match i { Zero => Some(h), Succ(j) => nth_handle(rest, j) } }
 }
 
 // The principle's parameters split at the motive: the fixed ones before it,
 // the cases after it, and the varying ones after those.
-record FiNames { fixed: List<String>, cases: Nat, varying: List<String> }
+priv record FiNames { fixed: List<String>, cases: Nat, varying: List<String> }
 
-fn fi_after_cases(ns: List<String>, k: Nat) → FiNames {
+priv fn fi_after_cases(ns: List<String>, k: Nat) → FiNames {
     match ns {
         Nil => FiNames([], k, []),
         Cons(n, rest) => match name_starts(n, "case_") {
@@ -1174,7 +1176,7 @@ fn fi_after_cases(ns: List<String>, k: Nat) → FiNames {
     }
 }
 
-fn fi_split_names(ns: List<String>) → Option<FiNames> {
+priv fn fi_split_names(ns: List<String>) → Option<FiNames> {
     match ns {
         Nil => None,
         Cons(n, rest) => {
@@ -1187,9 +1189,9 @@ fn fi_split_names(ns: List<String>) → Option<FiNames> {
     }
 }
 
-record FiPlan { principle: GlobalRef, f: GlobalRef, fixed: List<Handle>, vars: List<LocalRef>, cases: Nat }
+priv record FiPlan { principle: GlobalRef, f: GlobalRef, fixed: List<Handle>, vars: List<LocalRef>, cases: Nat }
 
-fn fi_fixed_args(fnames: List<String>, args: List<Handle>, ns: List<String>) → Option<List<Handle>> {
+priv fn fi_fixed_args(fnames: List<String>, args: List<Handle>, ns: List<String>) → Option<List<Handle>> {
     match ns {
         Nil => Some([]),
         Cons(n, rest) => match index_of_name(fnames, n, 0) {
@@ -1202,12 +1204,8 @@ fn fi_fixed_args(fnames: List<String>, args: List<Handle>, ns: List<String>) →
     }
 }
 
-fn ref_in(rs: List<LocalRef>, r: LocalRef) → Bool {
-    match rs { Nil => False, Cons(x, rest) => x.id.same(r.id) || ref_in(rest, r) }
-}
-
 // The varying arguments, each a local, all distinct.
-fn fi_var_args(fnames: List<String>, args: List<Handle>, ns: List<String>, acc: List<LocalRef>) → Tac<Option<List<LocalRef>>> {
+priv fn fi_var_args(fnames: List<String>, args: List<Handle>, ns: List<String>, acc: List<LocalRef>) → Tac<Option<List<LocalRef>>> {
     match ns {
         Nil => pure(Some(acc)),
         Cons(n, rest) => match index_of_name(fnames, n, 0) {
@@ -1226,7 +1224,7 @@ fn fi_var_args(fnames: List<String>, args: List<Handle>, ns: List<String>, acc: 
     }
 }
 
-fn fi_plan(principle, f: GlobalRef, call: Handle) → Tac<Option<FiPlan>> {
+priv fn FiPlan::from_call(principle, f: GlobalRef, call: Handle) → Tac<Option<FiPlan>> {
     param_names(principle).bind(λ pc => param_names(f).bind(λ fc => spine(call).bind(λ sc => match pc {
         Refused(_) => pure(None),
         Accepted(pn) => match fc {
@@ -1257,7 +1255,7 @@ fn fi_plan(principle, f: GlobalRef, call: Handle) → Tac<Option<FiPlan>> {
 // Strip a leading `mod::` segment (`list::List::update` → `Some("List::update")`)
 // so `fi_lookup_induct` finds module-local demand-built principles even when
 // `view` displays a module-qualified name.
-fn chars_after_double_colon(cs: List<Char>) → Option<List<Char>> {
+priv fn chars_after_double_colon(cs: List<Char>) → Option<List<Char>> {
     match cs {
         Nil => None,
         Cons(c, rest) => match c.code.same(58) {
@@ -1275,7 +1273,7 @@ fn chars_after_double_colon(cs: List<Char>) → Option<List<Char>> {
 
 // Skip known non-recursive types, logical connectives, and primitives before
 // calling `lookup_opt(name ++ "::induct")` during functional candidate discovery.
-fn fi_skip_head(name: String) → Bool {
+priv fn fi_skip_head(name: String) → Bool {
     str_same(name, "Nat") || str_same(name, "Bool") || str_same(name, "List")
         || str_same(name, "Option") || str_same(name, "Pair") || str_same(name, "And")
         || str_same(name, "Or") || str_same(name, "Not") || str_same(name, "Iff")
@@ -1302,7 +1300,7 @@ fn fi_skip_head(name: String) → Bool {
         || str_same(name, "complement") || str_same(name, "unwrap_or")
 }
 
-fn fi_lookup_by_arg_owner(fuel: Nat, s: String, args: List<Handle>) → Tac<Option<GlobalRef>> {
+priv fn fi_lookup_by_arg_owner(fuel: Nat, s: String, args: List<Handle>) → Tac<Option<GlobalRef>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => match args {
@@ -1321,7 +1319,7 @@ fn fi_lookup_by_arg_owner(fuel: Nat, s: String, args: List<Handle>) → Tac<Opti
     }
 }
 
-fn fi_lookup_induct_args(name: String, args: List<Handle>) → Tac<Option<GlobalRef>> {
+priv fn fi_lookup_induct_args(name: String, args: List<Handle>) → Tac<Option<GlobalRef>> {
     match fi_skip_head(name) {
         True => pure(None),
         False => {
@@ -1350,7 +1348,7 @@ fn fi_lookup_induct_args(name: String, args: List<Handle>) → Tac<Option<Global
 //     in hypotheses mentioning `plan.vars`, plus hypotheses mentioning them
 //     (e.g. `k, ne` in `word_at_or_at_other`, `idx` in `word_at_inter_bit`).
 
-fn fi_any_id_in(ids: List<Nat>, h: Handle) → Tac<Bool> {
+priv fn fi_any_id_in(ids: List<Nat>, h: Handle) → Tac<Bool> {
     match ids {
         Nil => pure(False),
         Cons(id, rest) => handle_mentions_local_deep(12, id, h).bind(λ hit => match hit {
@@ -1360,11 +1358,11 @@ fn fi_any_id_in(ids: List<Nat>, h: Handle) → Tac<Bool> {
     }
 }
 
-fn fi_var_ids(vars: List<LocalRef>) → List<Nat> {
+priv fn fi_var_ids(vars: List<LocalRef>) → List<Nat> {
     vars.map(λ r => r.id)
 }
 
-fn mentioned_by_any(r: LocalRef, hs: List<Handle>) → Tac<Bool> {
+priv fn mentioned_by_any(r: LocalRef, hs: List<Handle>) → Tac<Bool> {
     match hs {
         Nil => pure(False),
         Cons(h, rest) => handle_mentions_local_deep(14, r.id, h).bind(λ m => match m {
@@ -1374,7 +1372,7 @@ fn mentioned_by_any(r: LocalRef, hs: List<Handle>) → Tac<Bool> {
     }
 }
 
-fn fi_mentioned_in_handles(ls: List<LocalInfo>, hs: List<Handle>, acc: List<Nat>) → Tac<List<Nat>> {
+priv fn fi_mentioned_in_handles(ls: List<LocalInfo>, hs: List<Handle>, acc: List<Nat>) → Tac<List<Nat>> {
     match ls {
         Nil => pure(acc),
         Cons(l, rest) => mentioned_by_any(l.ref, hs).bind(λ m => match m {
@@ -1384,7 +1382,7 @@ fn fi_mentioned_in_handles(ls: List<LocalInfo>, hs: List<Handle>, acc: List<Nat>
     }
 }
 
-fn fi_var_ty_handles(vars: List<LocalRef>, ls: List<LocalInfo>) → List<Handle> {
+priv fn fi_var_ty_handles(vars: List<LocalRef>, ls: List<LocalInfo>) → List<Handle> {
     match vars {
         Nil => [],
         Cons(v, rest) => match find_local_by_id(v.id, ls) {
@@ -1396,7 +1394,7 @@ fn fi_var_ty_handles(vars: List<LocalRef>, ls: List<LocalInfo>) → List<Handle>
 
 // Transitive backwards closure of `fixed_ids`: if `q` is fixed and `q.ty`
 // mentions `p`, then `p` must also stay fixed (cannot be reverted).
-fn fi_close_fixed(ls_newest: List<LocalInfo>, fixed_ids: List<Nat>) → Tac<List<Nat>> {
+priv fn fi_close_fixed(ls_newest: List<LocalInfo>, fixed_ids: List<Nat>) → Tac<List<Nat>> {
     match ls_newest {
         Nil => pure(fixed_ids),
         Cons(l, rest) => match bb_nat_in(fixed_ids, l.ref.id) {
@@ -1407,12 +1405,12 @@ fn fi_close_fixed(ls_newest: List<LocalInfo>, fixed_ids: List<Nat>) → Tac<List
     }
 }
 
-fn fi_fixed_ids(plan: FiPlan, ls: List<LocalInfo>) → Tac<List<Nat>> {
+priv fn FiPlan::fixed_ids(self plan: FiPlan, ls: List<LocalInfo>) → Tac<List<Nat>> {
     let roots = plan.fixed ++ fi_var_ty_handles(plan.vars, ls);
     fi_mentioned_in_handles(ls, roots, []).bind(λ f0 => fi_close_fixed(ls, f0))
 }
 
-fn fi_is_data_local(l: LocalInfo, target: Handle) → Tac<Bool> {
+priv fn fi_is_data_local(l: LocalInfo, target: Handle) → Tac<Bool> {
     match unwritten(l.name) {
         True => pure(False),
         False => whnf_or_non_order(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -1431,7 +1429,7 @@ fn fi_is_data_local(l: LocalInfo, target: Handle) → Tac<Bool> {
     }
 }
 
-fn fi_extra_data_ids(ls: List<LocalInfo>, var_ids, fixed_ids: List<Nat>, target: Handle, acc: List<Nat>) → Tac<List<Nat>> {
+priv fn fi_extra_data_ids(ls: List<LocalInfo>, var_ids, fixed_ids: List<Nat>, target: Handle, acc: List<Nat>) → Tac<List<Nat>> {
     match ls {
         Nil => pure(acc),
         Cons(l, rest) => match bb_nat_in(var_ids, l.ref.id) || bb_nat_in(fixed_ids, l.ref.id) {
@@ -1447,7 +1445,7 @@ fn fi_extra_data_ids(ls: List<LocalInfo>, var_ids, fixed_ids: List<Nat>, target:
 // Walk `ls_oldest` (oldest to newest), collecting every local not in `var_ids`
 // or `fixed_ids` that is either already in `seed_ids` or whose type mentions
 // any local in `dep_ids`. Returns newest-first (the order `revert_hyps_go` expects).
-fn fi_dep_closure(ls_oldest: List<LocalInfo>, var_ids, fixed_ids, seed_ids, dep_ids: List<Nat>, acc_newest: List<LocalRef>) → Tac<List<LocalRef>> {
+priv fn fi_dep_closure(ls_oldest: List<LocalInfo>, var_ids, fixed_ids, seed_ids, dep_ids: List<Nat>, acc_newest: List<LocalRef>) → Tac<List<LocalRef>> {
     match ls_oldest {
         Nil => pure(acc_newest),
         Cons(l, rest) => match bb_nat_in(var_ids, l.ref.id) || bb_nat_in(fixed_ids, l.ref.id) {
@@ -1468,7 +1466,7 @@ fn fi_dep_closure(ls_oldest: List<LocalInfo>, var_ids, fixed_ids, seed_ids, dep_
 // so, Mode 2 (generalizing `k` and `ne` together into the motive) should be
 // tried BEFORE Mode 1 so we don't burn thousands of requests on an unsolvable
 // un-generalized step case.
-fn fi_hyps_couple_extra(ls: List<LocalInfo>, var_ids, extra_ids: List<Nat>) → Tac<Bool> {
+priv fn fi_hyps_couple_extra(ls: List<LocalInfo>, var_ids, extra_ids: List<Nat>) → Tac<Bool> {
     match ls {
         Nil => pure(False),
         Cons(l, rest) => match bb_nat_in(var_ids, l.ref.id) || bb_nat_in(extra_ids, l.ref.id) {
@@ -1488,7 +1486,7 @@ fn fi_hyps_couple_extra(ls: List<LocalInfo>, var_ids, extra_ids: List<Nat>) → 
 // where one argument mentions `var_ids` and another is a bare local in `extra_ids`
 // (e.g. `word_at(words_union(a, b), idx)` or `xs.nth(k)`)? When so, Mode 2
 // (generalizing `idx`/`k`) should run BEFORE Mode 1.
-fn fi_args_have_var_and_extra(args: List<Handle>, var_ids, extra_ids: List<Nat>, has_v, has_e: Bool) → Tac<Bool> {
+priv fn fi_args_have_var_and_extra(args: List<Handle>, var_ids, extra_ids: List<Nat>, has_v, has_e: Bool) → Tac<Bool> {
     match has_v && has_e {
         True => pure(True),
         False => match args {
@@ -1511,7 +1509,7 @@ fn fi_args_have_var_and_extra(args: List<Handle>, var_ids, extra_ids: List<Nat>,
     }
 }
 
-fn fi_list_couples_extra(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
+priv fn fi_list_couples_extra(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
     match hs {
         Nil => pure(False),
         Cons(h, rest) => go(h).bind(λ hit => match hit {
@@ -1521,7 +1519,7 @@ fn fi_list_couples_extra(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Boo
     }
 }
 
-fn fi_expr_couples_extra(fuel: Nat, h: Handle, var_ids, extra_ids: List<Nat>) → Tac<Bool> {
+priv fn fi_expr_couples_extra(fuel: Nat, h: Handle, var_ids, extra_ids: List<Nat>) → Tac<Bool> {
     match fuel {
         Zero => pure(False),
         Succ(f) => {
@@ -1542,7 +1540,7 @@ fn fi_expr_couples_extra(fuel: Nat, h: Handle, var_ids, extra_ids: List<Nat>) �
     }
 }
 
-fn fi_target_couples_extra(target: Handle, var_ids, extra_ids: List<Nat>) → Tac<Bool> {
+priv fn fi_target_couples_extra(target: Handle, var_ids, extra_ids: List<Nat>) → Tac<Bool> {
     whnf_or_non_order(target).bind(λ wt => view(wt).bind(λ v => match v {
         HEq(l, r) => fi_expr_couples_extra(10, l, var_ids, extra_ids).bind(λ hit => match hit {
             True => pure(True),
@@ -1552,9 +1550,9 @@ fn fi_target_couples_extra(target: Handle, var_ids, extra_ids: List<Nat>) → Ta
     }))
 }
 
-fn fi_prefers_generalize(plan: FiPlan, target: Handle, ls: List<LocalInfo>) → Tac<Bool> {
+priv fn FiPlan::prefers_generalization(self plan: FiPlan, target: Handle, ls: List<LocalInfo>) → Tac<Bool> {
     let var_ids = fi_var_ids(plan.vars);
-    fi_fixed_ids(plan, ls).bind(λ fixed_ids =>
+    plan.fixed_ids(ls).bind(λ fixed_ids =>
         fi_extra_data_ids(ls, var_ids, fixed_ids, target, []).bind(λ extra => match extra {
             Nil => pure(False),
             Cons(_, _) => fi_hyps_couple_extra(ls, var_ids, extra).bind(λ h_hit => match h_hit {
@@ -1563,9 +1561,10 @@ fn fi_prefers_generalize(plan: FiPlan, target: Handle, ls: List<LocalInfo>) → 
             }),
         }))
 }
-fn fi_reverts_mode(plan: FiPlan, target: Handle, ls: List<LocalInfo>, generalize: Bool) → Tac<List<LocalRef>> {
+
+priv fn FiPlan::locals_to_revert(self plan: FiPlan, target: Handle, ls: List<LocalInfo>, generalize: Bool) → Tac<List<LocalRef>> {
     let var_ids = fi_var_ids(plan.vars);
-    fi_fixed_ids(plan, ls).bind(λ fixed_ids => match generalize {
+    plan.fixed_ids(ls).bind(λ fixed_ids => match generalize {
         False => fi_dep_closure(ls.rev(), var_ids, fixed_ids, [], var_ids, []),
         True => fi_extra_data_ids(ls, var_ids, fixed_ids, target, []).bind(λ extra =>
             fi_dep_closure(ls.rev(), var_ids, fixed_ids, extra, var_ids ++ extra, [])),
@@ -1573,7 +1572,7 @@ fn fi_reverts_mode(plan: FiPlan, target: Handle, ls: List<LocalInfo>, generalize
 }
 
 // `λ x̄ => t`, the first of `vars` the outermost binder.
-fn fi_abstract(t: Handle, vars: List<LocalRef>) → Tac<Checked<Handle>> {
+priv fn fi_abstract(t: Handle, vars: List<LocalRef>) → Tac<Checked<Handle>> {
     match vars {
         Nil => pure(Accepted(t)),
         Cons(x, rest) => fi_abstract(t, rest).bind(λ ic => match ic {
@@ -1583,13 +1582,13 @@ fn fi_abstract(t: Handle, vars: List<LocalRef>) → Tac<Checked<Handle>> {
     }
 }
 
-fn apply_exprs(f: Expr, es: List<Expr>) → Expr {
+priv fn apply_exprs(f: Expr, es: List<Expr>) → Expr {
     match es { Nil => f, Cons(e, rest) => apply_exprs(App(f, e), rest) }
 }
 
 // The types of the next `n` parameters of `head`'s type (the cases), read
 // off holes at the goal's own scope, so each case is proved there.
-fn fi_hole_types(hs: List<Handle>) → Tac<Checked<List<Handle>>> {
+priv fn fi_hole_types(hs: List<Handle>) → Tac<Checked<List<Handle>>> {
     match hs {
         Nil => pure(Accepted([])),
         Cons(h, rest) => infer(Hd(h)).bind(λ ic => match ic {
@@ -1602,14 +1601,14 @@ fn fi_hole_types(hs: List<Handle>) → Tac<Checked<List<Handle>>> {
     }
 }
 
-fn fi_case_types(n: Nat, head: Expr) → Tac<Checked<List<Handle>>> {
+priv fn fi_case_types(n: Nat, head: Expr) → Tac<Checked<List<Handle>>> {
     mark().bind(λ m => holes(head, n).bind(λ hc => match hc {
         Refused(why) => pure(Refused(why)),
         Accepted(hs) => fi_hole_types(hs).bind(λ tys => restore(m).bind(λ _ => pure(tys))),
     }))
 }
 
-fn fi_kept_locals(ls: List<LocalInfo>, gone: List<LocalRef>) → List<LocalInfo> {
+priv fn fi_kept_locals(ls: List<LocalInfo>, gone: List<LocalRef>) → List<LocalInfo> {
     match ls {
         Nil => [],
         Cons(l, rest) => match ref_in(gone, l.ref) {
@@ -1620,7 +1619,7 @@ fn fi_kept_locals(ls: List<LocalInfo>, gone: List<LocalRef>) → List<LocalInfo>
 }
 
 // Count leading `HPi` binders of `ty` (without unfolding `Not` or order predicates).
-fn fi_count_pis(fuel: Nat, ty: Handle) → Tac<Nat> {
+priv fn fi_count_pis(fuel: Nat, ty: Handle) → Tac<Nat> {
     match fuel {
         Zero => pure(0),
         Succ(m) => whnf_or_non_order(ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -1634,7 +1633,7 @@ fn fi_count_pis(fuel: Nat, ty: Handle) → Tac<Nat> {
 }
 
 // Open exactly `n` leading `HPi` binders under distinct names (`case1`, `case2`, …).
-fn fi_intro_n(n, k: Nat, body: Tac<Expr>) → Tac<Expr> {
+priv fn fi_intro_n(n, k: Nat, body: Tac<Expr>) → Tac<Expr> {
     match n {
         Zero => body,
         Succ(m) => goal().bind(λ g => whnf_or_non_order(g.target).bind(λ wt => view(wt).bind(λ v => match v {
@@ -1650,7 +1649,7 @@ fn fi_intro_n(n, k: Nat, body: Tac<Expr>) → Tac<Expr> {
 
 // The case's equation `f(x̄) = leaf`: the oldest of the case's locals (newer
 // than `outer`) that is an equation with a call of `f` on its left.
-fn fi_case_eq(f: GlobalRef, ls: List<LocalInfo>, outer: List<LocalInfo>, found: Option<LocalInfo>) → Tac<Option<LocalInfo>> {
+priv fn fi_case_eq(f: GlobalRef, ls: List<LocalInfo>, outer: List<LocalInfo>, found: Option<LocalInfo>) → Tac<Option<LocalInfo>> {
     match ls.len().same(outer.len()) {
         True => pure(found),
         False => match ls {
@@ -1671,7 +1670,7 @@ fn fi_case_eq(f: GlobalRef, ls: List<LocalInfo>, outer: List<LocalInfo>, found: 
 
 // Locals newer than `eq_id` (the case's exact induction hypotheses right after
 // opening the case's own binders and before opening the reverted locals!).
-fn fi_before_id(ls: List<LocalInfo>, eq_id: Nat) → List<LocalInfo> {
+priv fn fi_before_id(ls: List<LocalInfo>, eq_id: Nat) → List<LocalInfo> {
     match ls {
         Nil => [],
         Cons(l, rest) => match l.ref.id.same(eq_id) {
@@ -1682,7 +1681,7 @@ fn fi_before_id(ls: List<LocalInfo>, eq_id: Nat) → List<LocalInfo> {
 }
 
 // Locals newer than `outer` (the case's own newly introduced locals).
-fn fi_new_locals(ls: List<LocalInfo>, outer: List<LocalInfo>) → List<LocalInfo> {
+priv fn fi_new_locals(ls: List<LocalInfo>, outer: List<LocalInfo>) → List<LocalInfo> {
     match ls.len().same(outer.len()) {
         True => [],
         False => match ls {
@@ -1725,7 +1724,7 @@ fn fi_along_eq_direct(eo: Option<LocalInfo>, k: Bool → Tac<Expr>) → Tac<Expr
 // `ne1: Succ(k') ≠ Succ(j)` was opened after `k'`). Reverting the newest locals
 // into `wd` first moves `wd` inside their binder chain so opening `wd` creates
 // a child scope (never a sibling binder scope!).
-fn fi_fast_premise_body(frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<Expr> {
+priv fn fi_fast_premise_body(frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
         complete(try_hints(facts)),
@@ -1738,14 +1737,14 @@ fn fi_fast_premise_body(frames: List<FrameRule>, rules: List<GrindRule>, lemmas,
     ])
 }
 
-fn take_local_refs(n: Nat, ls: List<LocalInfo>) → List<LocalRef> {
+priv fn take_local_refs(n: Nat, ls: List<LocalInfo>) → List<LocalRef> {
     match n {
         Zero => [],
         Succ(m) => match ls { Nil => [], Cons(l, rest) => Cons(l.ref, take_local_refs(m, rest)) },
     }
 }
 
-fn fi_fast_premise(frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<Expr> {
+priv fn fi_fast_premise(frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<Expr> {
     attempt(fi_fast_premise_body(frames, rules, lemmas, facts)).bind(λ o => match o {
         Done(p) => pure(p),
         Failed(msg, notes) => goal().bind(λ g => whnf_or_non_order(g.target).bind(λ wt => view(wt).bind(λ v => match v {
@@ -1767,9 +1766,9 @@ fn fi_fast_premise(frames: List<FrameRule>, rules: List<GrindRule>, lemmas, fact
     })
 }
 
-record FiDischarged { expr: Expr, changed: Bool }
+priv record FiDischarged { expr: Expr, changed: Bool }
 
-fn fi_discharge_fast(fuel: Nat, ih: Expr, changed: Bool, locals: List<LocalInfo>,
+priv fn fi_discharge_fast(fuel: Nat, ih: Expr, changed: Bool, locals: List<LocalInfo>,
                      frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<FiDischarged> {
     match fuel {
         Zero => pure(FiDischarged(ih, changed)),
@@ -1797,7 +1796,7 @@ fn fi_discharge_fast(fuel: Nat, ih: Expr, changed: Bool, locals: List<LocalInfo>
 // leading `HPi` binders). When `k_sub` is `Some(k_pred)`, any dependent slot
 // matching `k_id` receives `Local(k_pred)`; other in-scope dependent locals
 // receive `Local(r)`; non-dependent hypotheses are discharged via `fi_fast_premise`.
-fn fi_apply_rev_args(ih: Expr, rev_order: List<LocalRef>, k_id: Nat, k_sub: Option<LocalRef>,
+priv fn fi_apply_rev_args(ih: Expr, rev_order: List<LocalRef>, k_id: Nat, k_sub: Option<LocalRef>,
                      changed: Bool, locals: List<LocalInfo>, frames: List<FrameRule>, rules: List<GrindRule>,
                      lemmas, facts: List<Expr>) → Tac<FiDischarged> {
     match rev_order {
@@ -1834,7 +1833,7 @@ fn fi_apply_rev_args(ih: Expr, rev_order: List<LocalRef>, k_id: Nat, k_sub: Opti
     }
 }
 
-record FiIhsOut { hints: List<Expr>, drop_refs: List<LocalRef> }
+priv record FiIhsOut { hints: List<Expr>, drop_refs: List<LocalRef> }
 
 // Discharge leading non-dependent premises of each IH using `facts`, unpack
 // any `Iff` / `And` / record conclusion (e.g. `ih.mp`, `ih.mpr`), and drop
@@ -1843,7 +1842,7 @@ record FiIhsOut { hints: List<Expr>, drop_refs: List<LocalRef> }
 // `rev_order` is non-empty and `ih` has a leading dependent binder (Mode 2),
 // also add its un-shifted instance at `rev_order` as a hint without dropping
 // the raw `ih`.
-fn fi_process_ihs(ihs: List<LocalInfo>, rev_order: List<LocalRef>, locals: List<LocalInfo>,
+priv fn fi_process_ihs(ihs: List<LocalInfo>, rev_order: List<LocalRef>, locals: List<LocalInfo>,
                   frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<FiIhsOut> {
     match ihs {
         Nil => pure(FiIhsOut([], [])),
@@ -1879,7 +1878,7 @@ fn fi_process_ihs(ihs: List<LocalInfo>, rev_order: List<LocalRef>, locals: List<
 // Seed 1-step constructor-call unfolding equations from newly introduced
 // hypotheses as well as the goal (e.g. `HNode(…).size() = l.size() + r.size() + 1`
 // inside `fit: HNode(…).size() + … <= Succ(f)`).
-fn fi_collect_hyp_hints(ls: List<LocalInfo>, acc: StepHintsOut) → Tac<StepHintsOut> {
+priv fn fi_collect_hyp_hints(ls: List<LocalInfo>, acc: StepHintsOut) → Tac<StepHintsOut> {
     match ls {
         Nil => pure(acc),
         Cons(l, rest) => collect_step_hints(10, l.ty, acc).bind(λ acc2 => fi_collect_hyp_hints(rest, acc2)),
@@ -1888,7 +1887,7 @@ fn fi_collect_hyp_hints(ls: List<LocalInfo>, acc: StepHintsOut) → Tac<StepHint
 
 // A hypothesis that is the case's goal outright closes it: the closers read
 // a discharged hypothesis as a lemma to instantiate, not as the answer.
-fn fi_exact_among(es: List<Expr>, otherwise: Tac<Expr>) → Tac<Expr> {
+priv fn fi_exact_among(es: List<Expr>, otherwise: Tac<Expr>) → Tac<Expr> {
     match es {
         Nil => otherwise,
         Cons(e, rest) => attempt(exact(e)).bind(λ o => match o {
@@ -1901,7 +1900,7 @@ fn fi_exact_among(es: List<Expr>, otherwise: Tac<Expr>) → Tac<Expr> {
 // Find a `Nat` local directly blocking a `match` inside `h` (following through
 // outer matches and constructor-applied calls like `word_at([mask], k)` or
 // `Cons(w, rest).nth(k)` whose WHNF is a match on `k: Nat`).
-fn find_nat_blocker_list(hs: List<Handle>, go: Handle → Tac<Option<LocalInfo>>) → Tac<Option<LocalInfo>> {
+priv fn find_nat_blocker_list(hs: List<Handle>, go: Handle → Tac<Option<LocalInfo>>) → Tac<Option<LocalInfo>> {
     match hs {
         Nil => pure(None),
         Cons(h, rest) => go(h).bind(λ o => match o {
@@ -1911,7 +1910,7 @@ fn find_nat_blocker_list(hs: List<Handle>, go: Handle → Tac<Option<LocalInfo>>
     }
 }
 
-fn is_nat_local(r: LocalRef, ls: List<LocalInfo>) → Tac<Option<LocalInfo>> {
+priv fn is_nat_local(r: LocalRef, ls: List<LocalInfo>) → Tac<Option<LocalInfo>> {
     match find_local_by_id(r.id, ls) {
         None => pure(None),
         Some(li) => whnf_or(li.ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -1924,7 +1923,7 @@ fn is_nat_local(r: LocalRef, ls: List<LocalInfo>) → Tac<Option<LocalInfo>> {
     }
 }
 
-fn find_nat_match_blocker(fuel: Nat, h: Handle, ls: List<LocalInfo>) → Tac<Option<LocalInfo>> {
+priv fn find_nat_match_blocker(fuel: Nat, h: Handle, ls: List<LocalInfo>) → Tac<Option<LocalInfo>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => {
@@ -1961,7 +1960,7 @@ fn find_nat_match_blocker(fuel: Nat, h: Handle, ls: List<LocalInfo>) → Tac<Opt
 
 // Collect locals whose type depends on `x` (so reverting them carries `ne: k ≠ idx`,
 // `lt: k < n`, etc. into both `Zero` and `Succ(k')` branches of a `Nat` split).
-fn nat_split_revs(ls_oldest: List<LocalInfo>, x_id: Nat, dep_ids: List<Nat>, acc_newest: List<LocalRef>) → Tac<List<LocalRef>> {
+priv fn nat_split_revs(ls_oldest: List<LocalInfo>, x_id: Nat, dep_ids: List<Nat>, acc_newest: List<LocalRef>) → Tac<List<LocalRef>> {
     match ls_oldest {
         Nil => pure(acc_newest),
         Cons(l, rest) => match l.ref.id.same(x_id) {
@@ -1975,7 +1974,7 @@ fn nat_split_revs(ls_oldest: List<LocalInfo>, x_id: Nat, dep_ids: List<Nat>, acc
 }
 
 // Find the newly introduced `Nat` predecessor local (`k'`) in a `Succ` branch.
-fn find_first_nat_local(ls: List<LocalInfo>) → Tac<Option<LocalRef>> {
+priv fn find_first_nat_local(ls: List<LocalInfo>) → Tac<Option<LocalRef>> {
     match ls {
         Nil => pure(None),
         Cons(l, rest) => whnf_or(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
@@ -1993,7 +1992,7 @@ fn find_first_nat_local(ls: List<LocalInfo>) → Tac<Option<LocalRef>> {
 // leading premises like `k' ≠ j` or `bit < 64`), and project `Iff`/`And`
 // fields so `exact` closes `word_at_or_at_other` / `word_at_union_bit` /
 // `nth_snoc_other` in 1 step!
-fn fi_inst_ihs_at_nat(ihs: List<LocalInfo>, rev_order: List<LocalRef>, k_id: Nat, k_pred: LocalRef,
+priv fn fi_inst_ihs_at_nat(ihs: List<LocalInfo>, rev_order: List<LocalRef>, k_id: Nat, k_pred: LocalRef,
                       locals: List<LocalInfo>, frames: List<FrameRule>, rules: List<GrindRule>, lemmas, facts: List<Expr>) → Tac<List<Expr>> {
     match ihs {
         Nil => pure([]),
@@ -2026,7 +2025,7 @@ fn fi_inst_ihs_at_nat(ihs: List<LocalInfo>, rev_order: List<LocalRef>, k_id: Nat
 // Fast leaf closer before invoking the full `slow_leaf` (`cs_grind_with_depth`):
 // handles direct `assumption`, `refl`, and `omega` in ~5 reqs without running
 // `hgrind` twice on branches that fall through to `slow_leaf`.
-fn fi_leaf_fast(frames: List<FrameRule>, rules: List<GrindRule>, lemmas: List<Expr>, all_hints: List<Expr>) → Tac<Expr> {
+priv fn fi_leaf_fast(frames: List<FrameRule>, rules: List<GrindRule>, lemmas: List<Expr>, all_hints: List<Expr>) → Tac<Expr> {
     let _ = frames;
     let _ = rules;
     let _ = lemmas;
@@ -2037,7 +2036,7 @@ fn fi_leaf_fast(frames: List<FrameRule>, rules: List<GrindRule>, lemmas: List<Ex
     ])
 }
 
-fn prove_nat_split_branches(bs: List<Branch>, locals: List<LocalInfo>, nrev: Nat, ih_locals: List<LocalInfo>,
+priv fn prove_nat_split_branches(bs: List<Branch>, locals: List<LocalInfo>, nrev: Nat, ih_locals: List<LocalInfo>,
                             rev_order: List<LocalRef>, k_id: Nat, frames: List<FrameRule>, rules: List<GrindRule>,
                             lemmas: List<Expr>, base_hints: List<Expr>,
                             slow_leaf: List<Expr> → Tac<Expr>) → Tac<List<Expr>> {
@@ -2067,7 +2066,7 @@ fn prove_nat_split_branches(bs: List<Branch>, locals: List<LocalInfo>, nrev: Nat
     }
 }
 
-fn fi_drop_hints_mentioning(ids: List<Nat>, hs: List<Expr>) → Tac<List<Expr>> {
+priv fn fi_drop_hints_mentioning(ids: List<Nat>, hs: List<Expr>) → Tac<List<Expr>> {
     match hs {
         Nil => pure([]),
         Cons(e, rest) => fi_drop_hints_mentioning(ids, rest).bind(λ more =>
@@ -2086,7 +2085,7 @@ fn fi_drop_hints_mentioning(ids: List<Nat>, hs: List<Expr>) → Tac<List<Expr>> 
 // `Cons(w, rest).nth(k)`), reverting hypotheses mentioning `k` into both arms.
 // When a blocking `Nat` IS found and split, failure of the split returns
 // immediately without re-running the heavy `leaf` on the unsplit goal!
-fn try_nat_blocker_split(ih_locals: List<LocalInfo>, rev_order: List<LocalRef>, frames: List<FrameRule>,
+priv fn try_nat_blocker_split(ih_locals: List<LocalInfo>, rev_order: List<LocalRef>, frames: List<FrameRule>,
                          rules: List<GrindRule>, lemmas: List<Expr>,
                          base_hints: List<Expr>, slow_leaf: List<Expr> → Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => find_nat_match_blocker(10, g.target, g.locals).bind(λ bo => match bo {
@@ -2110,7 +2109,7 @@ fn try_nat_blocker_split(ih_locals: List<LocalInfo>, rev_order: List<LocalRef>, 
 // information once `eq: f(x̄) = rhs` has rewritten the goal (the payload `h`
 // itself is already a local in scope), and leaving them in `ctx` causes
 // `adt_invert` to split inside `Nat::eq_dec` (`Nat::same`). Drop them safely.
-fn fi_redundant_dec_eqs(ls: List<LocalInfo>) → Tac<List<LocalRef>> {
+priv fn fi_redundant_dec_eqs(ls: List<LocalInfo>) → Tac<List<LocalRef>> {
     match ls {
         Nil => pure([]),
         Cons(l, rest) => fi_redundant_dec_eqs(rest).bind(λ more =>
@@ -2133,7 +2132,7 @@ fn fi_redundant_dec_eqs(ls: List<LocalInfo>) → Tac<List<LocalRef>> {
 // `collect_step_hints` (whose direct args are calls, not constructors, and whose
 // outer/inner heads differ). One `next_spelling` step at each top-level side
 // that lands on a constructor exposes `Cons(…) = Cons(…)` directly to congruence.
-fn fi_top_side_ctor_hint(side: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
+priv fn fi_top_side_ctor_hint(side: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
     view(side).bind(λ v => match v {
         HGlobal(_, _, args) => any_ctor_arg(args).bind(λ has_c => match has_c {
             True => pure(acc),
@@ -2152,7 +2151,7 @@ fn fi_top_side_ctor_hint(side: Handle, acc: StepHintsOut) → Tac<StepHintsOut> 
     })
 }
 
-fn fi_top_eq_hints(wt: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
+priv fn fi_top_eq_hints(wt: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
     view(wt).bind(λ v => match v {
         HEq(l, r) => fi_top_side_ctor_hint(l, acc).bind(λ a1 => fi_top_side_ctor_hint(r, a1)),
         _ => pure(acc),
@@ -2168,7 +2167,7 @@ fn fi_top_eq_hints(wt: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
 //      already-rewritten `eq` and redundant `dec = Inl/Inr(h)` path equations
 //      so `adt_invert` won't waste a split on them, try a cheap fast closer
 //      (+ 1-level blocking-`Nat` split with IH instantiation), then `leaf`.
-fn run_fi_leaf(f: GlobalRef, outer: List<LocalInfo>, nrev, base_pis: Nat, frames: List<FrameRule>, rules: List<GrindRule>,
+priv fn run_fi_leaf(f: GlobalRef, outer: List<LocalInfo>, nrev, base_pis: Nat, frames: List<FrameRule>, rules: List<GrindRule>,
                lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g0 => fi_count_pis(32, g0.target).bind(λ total => {
         let keep = nrev + base_pis;
@@ -2220,7 +2219,7 @@ fn run_fi_leaf(f: GlobalRef, outer: List<LocalInfo>, nrev, base_pis: Nat, frames
     }))
 }
 
-fn fi_cases(f: GlobalRef, name: String, k: Nat, tys: List<Handle>, locals: List<LocalInfo>, nrev, base_pis: Nat,
+priv fn fi_cases(f: GlobalRef, name: String, k: Nat, tys: List<Handle>, locals: List<LocalInfo>, nrev, base_pis: Nat,
             frames: List<FrameRule>, rules: List<GrindRule>, lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<List<Expr>> {
     match tys {
         Nil => pure([]),
@@ -2231,10 +2230,10 @@ fn fi_cases(f: GlobalRef, name: String, k: Nat, tys: List<Handle>, locals: List<
     }
 }
 
-fn functional_induct_mode(name: String, plan: FiPlan, generalize: Bool, frames: List<FrameRule>, rules: List<GrindRule>,
+priv fn functional_induct_mode(name: String, plan: FiPlan, generalize: Bool, frames: List<FrameRule>, rules: List<GrindRule>,
                           lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => fi_count_pis(16, g.target).bind(λ base_pis =>
-        fi_reverts_mode(plan, g.target, g.locals, generalize).bind(λ revs =>
+        plan.locals_to_revert(g.target, g.locals, generalize).bind(λ revs =>
             revert_hyps_go(g.target, revs, []).bind(λ rv => fi_abstract(rv.target, plan.vars).bind(λ mc => match mc {
                 Refused(why) => fail("induct " ++ name ++ ": abstracting the goal: " ++ why, []),
                 Accepted(motive) => {
@@ -2250,12 +2249,12 @@ fn functional_induct_mode(name: String, plan: FiPlan, generalize: Bool, frames: 
             })))))
 }
 
-fn functional_induct(name: String, plan: FiPlan, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+priv fn functional_induct(name: String, plan: FiPlan, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     attempt(functional_induct_mode(name, plan, False, [], [], [], [], leaf)).bind(λ o => match o {
         Done(p) => pure(p),
         Failed(msg_a, notes_a) => goal().bind(λ g =>
-            fi_reverts_mode(plan, g.target, g.locals, False).bind(λ r1 =>
-                fi_reverts_mode(plan, g.target, g.locals, True).bind(λ r2 => match r2.len().same(r1.len()) {
+            plan.locals_to_revert(g.target, g.locals, False).bind(λ r1 =>
+                plan.locals_to_revert(g.target, g.locals, True).bind(λ r2 => match r2.len().same(r1.len()) {
                     True => fail(msg_a, notes_a),
                     False => attempt(functional_induct_mode(name, plan, True, [], [], [], [], leaf)).bind(λ ob => match ob {
                         Done(p) => pure(p),
@@ -2265,16 +2264,16 @@ fn functional_induct(name: String, plan: FiPlan, leaf: List<Expr> → Tac<Expr>)
     })
 }
 
-record FiCand { name: String, plan: FiPlan, from_goal: Bool }
+priv record FiCand { name: String, plan: FiPlan, from_goal: Bool }
 
-fn refs_same(a, b: List<LocalRef>) → Bool {
+priv fn refs_same(a, b: List<LocalRef>) → Bool {
     match a {
         Nil => match b { Nil => True, Cons(_, _) => False },
         Cons(x, xs) => match b { Nil => False, Cons(y, ys) => x.id.same(y.id) && refs_same(xs, ys) },
     }
 }
 
-fn fi_cand_seen(cs: List<FiCand>, p: FiPlan) → Bool {
+priv fn fi_cand_seen(cs: List<FiCand>, p: FiPlan) → Bool {
     match cs {
         Nil => False,
         Cons(c, rest) => (c.plan.principle.id.same(p.principle.id) && refs_same(c.plan.vars, p.vars)) || fi_cand_seen(rest, p),
@@ -2283,14 +2282,14 @@ fn fi_cand_seen(cs: List<FiCand>, p: FiPlan) → Bool {
 
 // The calls in `h` with an induction principle and locals at its varying
 // arguments, outermost first.
-fn fi_collect_list(hs: List<Handle>, from_goal: Bool, acc: List<FiCand>, go: Handle → List<FiCand> → Tac<List<FiCand>>) → Tac<List<FiCand>> {
+priv fn fi_collect_list(hs: List<Handle>, from_goal: Bool, acc: List<FiCand>, go: Handle → List<FiCand> → Tac<List<FiCand>>) → Tac<List<FiCand>> {
     match hs {
         Nil => pure(acc),
         Cons(h, rest) => go(h, acc).bind(λ acc2 => fi_collect_list(rest, from_goal, acc2, go)),
     }
 }
 
-fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>) → Tac<List<FiCand>> {
+priv fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>) → Tac<List<FiCand>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
@@ -2298,7 +2297,7 @@ fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>) → Tac<
             view(h).bind(λ v => match v {
                 HGlobal(r, name, args) => fi_lookup_induct_args(name, args).bind(λ lo => match lo {
                     None => pure(acc),
-                    Some(ind) => fi_plan(ind, r, h).bind(λ po => match po {
+                    Some(ind) => FiPlan::from_call(ind, r, h).bind(λ po => match po {
                         None => pure(acc),
                         Some(p) => match fi_cand_seen(acc, p) {
                             True => pure(acc),
@@ -2316,7 +2315,7 @@ fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>) → Tac<
     }
 }
 
-fn fi_collect_locals(ls: List<LocalInfo>, acc: List<FiCand>) → Tac<List<FiCand>> {
+priv fn fi_collect_locals(ls: List<LocalInfo>, acc: List<FiCand>) → Tac<List<FiCand>> {
     match ls {
         Nil => pure(acc),
         Cons(l, rest) => match unwritten(l.name) {
@@ -2333,14 +2332,14 @@ fn fi_collect_locals(ls: List<LocalInfo>, acc: List<FiCand>) → Tac<List<FiCand
 //   3. Hypothesis calls with >= 2 varying arguments (like `xs.nth(i)` in `h`).
 //   4. Remaining hypothesis calls.
 // Capped to 4 candidates so unsolvable goals fail quickly.
-fn take_fi_cands(n: Nat, cs: List<FiCand>) → List<FiCand> {
+priv fn take_fi_cands(n: Nat, cs: List<FiCand>) → List<FiCand> {
     match n {
         Zero => [],
         Succ(m) => match cs { Nil => [], Cons(c, rest) => Cons(c, take_fi_cands(m, rest)) },
     }
 }
 
-fn fi_rank_cands(cs: List<FiCand>) → List<FiCand> {
+priv fn fi_rank_cands(cs: List<FiCand>) → List<FiCand> {
     let g_multi = cs.filter(λ c => c.from_goal && 2 <= c.plan.vars.len());
     let g_one = cs.filter(λ c => c.from_goal && c.plan.vars.len() < 2);
     let h_multi = cs.filter(λ c => !c.from_goal && 2 <= c.plan.vars.len());
@@ -2348,15 +2347,15 @@ fn fi_rank_cands(cs: List<FiCand>) → List<FiCand> {
     take_fi_cands(3, g_multi ++ g_one ++ h_multi ++ h_one)
 }
 
-fn try_fi_cands_mode(cands: List<FiCand>, generalize: Bool, frames: List<FrameRule>, rules: List<GrindRule>,
+priv fn try_fi_cands_mode(cands: List<FiCand>, generalize: Bool, frames: List<FrameRule>, rules: List<GrindRule>,
                      lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
     match cands {
         Nil => fail("induct_grind: no functional induction closed the goal", notes_acc),
         Cons(c, rest) => goal().bind(λ g => {
             let run_one: Tac<Expr> = match generalize {
                 False => functional_induct_mode(c.name, c.plan, False, frames, rules, lemmas, user_hints, leaf),
-                True => fi_reverts_mode(c.plan, g.target, g.locals, False).bind(λ r1 =>
-                    fi_reverts_mode(c.plan, g.target, g.locals, True).bind(λ r2 => match r2.len().same(r1.len()) {
+                True => c.plan.locals_to_revert(g.target, g.locals, False).bind(λ r1 =>
+                    c.plan.locals_to_revert(g.target, g.locals, True).bind(λ r2 => match r2.len().same(r1.len()) {
                         True => fail("no extra data parameters to generalize", []),
                         False => functional_induct_mode(c.name, c.plan, True, frames, rules, lemmas, user_hints, leaf),
                     })),
@@ -2370,7 +2369,7 @@ fn try_fi_cands_mode(cands: List<FiCand>, generalize: Bool, frames: List<FrameRu
 }
 
 // `a`, or, where it fails, `b`; both failures reported.
-fn first_of2(a, b: Tac<Expr>) → Tac<Expr> {
+priv fn Tac::or_report_both(self a: Tac<Expr>, b: Tac<Expr>) → Tac<Expr> {
     attempt(a).bind(λ oa => match oa {
         Done(p) => pure(p),
         Failed(msg_a, notes_a) => attempt(b).bind(λ ob => match ob {
@@ -2380,25 +2379,25 @@ fn first_of2(a, b: Tac<Expr>) → Tac<Expr> {
     })
 }
 
-fn try_fi_cand_smart(c: FiCand, frames: List<FrameRule>, rules: List<GrindRule>,
+priv fn try_fi_cand_smart(c: FiCand, frames: List<FrameRule>, rules: List<GrindRule>,
                      lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
-    goal().bind(λ g => fi_prefers_generalize(c.plan, g.target, g.locals).bind(λ pref_gen =>
-        fi_reverts_mode(c.plan, g.target, g.locals, False).bind(λ r1 =>
-            fi_reverts_mode(c.plan, g.target, g.locals, True).bind(λ r2 => {
+    goal().bind(λ g => c.plan.prefers_generalization(g.target, g.locals).bind(λ pref_gen =>
+        c.plan.locals_to_revert(g.target, g.locals, False).bind(λ r1 =>
+            c.plan.locals_to_revert(g.target, g.locals, True).bind(λ r2 => {
                 let has_extra = !(r2.len().same(r1.len()));
                 let m1 = functional_induct_mode(c.name, c.plan, False, frames, rules, lemmas, user_hints, leaf);
                 let m2 = functional_induct_mode(c.name, c.plan, True, frames, rules, lemmas, user_hints, leaf);
                 match has_extra {
                     False => m1,
                     True => match pref_gen {
-                        True => first_of2(m2, m1),
-                        False => first_of2(m1, m2),
+                        True => m2.or_report_both(m1),
+                        False => m1.or_report_both(m2),
                     },
                 }
             }))))
 }
 
-fn try_fi_cands(cands: List<FiCand>, frames: List<FrameRule>, rules: List<GrindRule>,
+priv fn try_fi_cands(cands: List<FiCand>, frames: List<FrameRule>, rules: List<GrindRule>,
                 lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
     match cands {
         Nil => fail("induct_grind: no functional induction closed the goal", notes_acc),
@@ -2413,7 +2412,7 @@ fn try_fi_cands(cands: List<FiCand>, frames: List<FrameRule>, rules: List<GrindR
 // but are excluded from induction candidates and automatic generalization.
 // For example, a word index can vary while the bit within each word stays
 // fixed. Tactic arguments from a surface call arrive as handles.
-fn fi_fixed_locals(xs: List<Expr>) → Tac<List<LocalRef>> {
+priv fn fi_fixed_locals(xs: List<Expr>) → Tac<List<LocalRef>> {
     match xs {
         Nil => pure([]),
         Cons(x, rest) => {
@@ -2472,7 +2471,7 @@ fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameR
                                     try_induct_cands(cands, lemmas, hints, leaf, [])));
                             match fcands {
                                 Nil => structural,
-                                Cons(_, _) => first_of2(try_fi_cands(fcands, frames, rules, lemmas, hints, leaf, []), structural),
+                                Cons(_, _) => try_fi_cands(fcands, frames, rules, lemmas, hints, leaf, []).or_report_both(structural),
                             }
                         }))))));
             match rs {
