@@ -1,0 +1,35 @@
+import logic;
+import bitvec;
+import utf8;
+import option;
+import radix_parser;
+import lexer_digit_reader;
+
+// These calls receive only the bytes between delimiters.
+theorem binary_digits():
+    read_run(digit_reader(2, Inl(trivial)), utf8::encode("1_01")) = Some(RadixValue(5, 3)) { refl }
+theorem octal_digits():
+    read_run(digit_reader(8, Inl(trivial)), utf8::encode("07_0")) = Some(RadixValue(56, 3)) { refl }
+theorem hex_digits():
+    read_run(digit_reader(16, Inr(refl)), utf8::encode("0_Af")) = Some(RadixValue(175, 3)) { refl }
+theorem decimal_digits():
+    read_run(digit_reader(10, Inl(trivial)), utf8::encode("0_07")) = Some(RadixValue(7, 3)) { refl }
+theorem octal_rejects_eight():
+    read_run(digit_reader(8, Inl(trivial)), utf8::encode("7_8")) = None { refl }
+theorem hex_rejects_g():
+    read_run(digit_reader(16, Inr(refl)), utf8::encode("fG")) = None { refl }
+theorem rejects_double():
+    read_run(digit_reader(10, Inl(trivial)), utf8::encode("1__2")) = None { refl }
+theorem excludes_marker_separator():
+    read_run(digit_reader(10, Inl(trivial)), utf8::encode("1_")) = None { refl }
+
+theorem tagged_body(): read_integral(utf8::encode("0x0_Af")) = Some(RadixValue(175, 3)) { refl }
+theorem bare_tag(): read_integral(utf8::encode("0b")) = None { refl }
+theorem before_width(): read_integral(utf8::encode("0o7u8")) = None { refl }
+
+theorem recover_tag(): IntegralOf(utf8::encode("0x0_Af"), RadixValue(175, 3)) {
+    integral_iff(utf8::encode("0x0_Af"), RadixValue(175, 3)).mp(tagged_body())
+}
+
+theorem lone_zero(): read_integral(utf8::encode("0")) = Some(RadixValue(0, 1)) { refl }
+theorem no_gap_after_tag(): read_integral(utf8::encode("0x_a")) = None { refl }

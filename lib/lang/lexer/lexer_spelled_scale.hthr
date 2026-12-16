@@ -21,6 +21,7 @@ import lexer_numeral_spelling;
 import lexer_scanned_radix;
 import lexer_scanned_exponent;
 import lexer_numeral_loop;
+import lexer_digit_reader;
 import lexer_numeral_result;
 import lexer_spelled_mantissa;
 
@@ -111,7 +112,7 @@ theorem signed_join(stem: Marked, sign: Option<ExpSign>, ds: Digits(10)):
 }
 
 fn MarkedResult(text: List<u8>, pre: ExponentPrefix, ds: Digits(10)) → Type {
-    let magnitude = exponent_value(ds.bytes(), 0);
+    let magnitude = ds.fold(0);
     let exp = Int::of_sign(negative(pre.sign), magnitude) - OfNat(pre.stem.shift());
     ScaleResult(numeral_buffer(text), pre.stem.mantissa(), text.len(), pre.stem.radix(), exp, magnitude, pre.bytes().len())
 }
@@ -145,7 +146,7 @@ theorem marker_fields(text: List<u8>, pre: ExponentPrefix, ds: Digits(10), rev: 
     let len = rewrite(sym(shape), in := pre.bytes().len_append(ds.bytes()));
     let result = exponent_fields(text, cur.out, cur.end, r, pre.bytes().len_u64(), pre.stem.mantissa(), shift,
         exponent_value(ds.bytes(), 0), negative(pre.sign), fits, cur.stored, agree);
-    rewrite(sym(done), pre.bytes().len_u64_toNat(omega), in := result)
+    rewrite(sym(done), pre.bytes().len_u64_toNat(omega), exponent_fold(ds), in := result)
 }
 
 theorem marked_fields(text: List<u8>, stem: Marked, sign: Option<ExpSign>, ds: Digits(10),
@@ -174,12 +175,12 @@ fn ScaledSpelling::mantissa(self f: ScaledSpelling) → Nat {
     match f { Unmarked(d, _, frac) => frac.fold(d.fold(0)), Exponent(pre, _) => pre.stem.mantissa() }
 }
 fn ScaledSpelling::magnitude(self f: ScaledSpelling) → Nat {
-    match f { Unmarked(_, _, _) => 0, Exponent(_, ds) => exponent_value(ds.bytes(), 0) }
+    match f { Unmarked(_, _, _) => 0, Exponent(_, ds) => ds.fold(0) }
 }
 fn ScaledSpelling::exponent(self f: ScaledSpelling) → Int {
     match f {
         Unmarked(_, _, frac) => OfNat(0) - OfNat(frac.count()),
-        Exponent(pre, ds) => Int::of_sign(negative(pre.sign), exponent_value(ds.bytes(), 0)) - OfNat(pre.stem.shift()),
+        Exponent(pre, ds) => Int::of_sign(negative(pre.sign), ds.fold(0)) - OfNat(pre.stem.shift()),
     }
 }
 fn ScaledSpelling::digits_at(self f: ScaledSpelling) → Nat {

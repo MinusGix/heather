@@ -75,6 +75,25 @@ theorem width_stop(text: List<u8>, n: Integral, l: WidthLetter, rest: List<u8>,
     rewrite(cur.pos, in := fields)
 }
 
+fn IntegerSpelling::suffix(self f: IntegerSpelling) → List<u8> {
+    match f { Plain(_) => [], ZeroWidth(_, l, z) => [l.byte, z.byte], Sized(_, l, w) => Cons(l.byte, w.put([]).rev()) }
+}
+
+theorem IntegerSpelling::split_body(self f: IntegerSpelling): f.bytes() = f.body().rev().rev() ++ f.suffix() {
+    match f {
+        Plain(n) => sym(n.rev().rev().append_nil()),
+        ZeroWidth(n, l, z) => n.rev().rev().append_assoc([l.byte], [z.byte]),
+        Sized(n, l, w) => {
+            let acc = Cons(l.byte, n.rev());
+            let rest = w.put([]).rev();
+            let eq: (w.put(acc).rev() = acc.rev() ++ rest) = {
+                rewrite(width_append(w, acc), w.put([]).rev_append(acc))
+            };
+            trans(eq, n.rev().rev().append_assoc([l.byte], rest))
+        },
+    }
+}
+
 theorem integer_fields(f: IntegerSpelling):
     0 < f.bytes().len() → f.bytes().len() < Nat::pow(2, 64) →
     Fields(numeral_buffer(f.bytes()), f.body().mantissa(), f.body().rev().rev().len(), f.radix(), OfNat(0)) {
@@ -86,16 +105,10 @@ theorem integer_fields(f: IntegerSpelling):
         },
         ZeroWidth(n, l, z) => λ pos fits =>
             width_stop(ZeroWidth(n, l, z).bytes(), n, l, [z.byte], pos, fits,
-                n.rev().rev().append_assoc([l.byte], [z.byte]), integer_radix(ZeroWidth(n, l, z))),
-        Sized(n, l, w) => λ pos fits => {
-            let text = Sized(n, l, w).bytes();
-            let acc = Cons(l.byte, n.rev());
-            let rest = w.put([]).rev();
-            let eq: (w.put(acc).rev() = acc.rev() ++ rest) = {
-                rewrite(width_append(w, acc), w.put([]).rev_append(acc))
-            };
-            width_stop(text, n, l, rest, pos, fits, trans(eq, n.rev().rev().append_assoc([l.byte], rest)), integer_radix(Sized(n, l, w)))
-        },
+                ZeroWidth(n, l, z).split_body(), integer_radix(ZeroWidth(n, l, z))),
+        Sized(n, l, w) => λ pos fits =>
+            width_stop(Sized(n, l, w).bytes(), n, l, w.put([]).rev(), pos, fits,
+                Sized(n, l, w).split_body(), integer_radix(Sized(n, l, w))),
     }
 }
 

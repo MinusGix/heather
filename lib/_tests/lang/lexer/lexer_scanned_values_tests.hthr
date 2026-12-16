@@ -20,6 +20,8 @@ import lexer_number;
 import lexer_payload;
 import lexer_numeral_composition;
 import lexer_numeral_agreement;
+import lexer_digit_reader;
+import radix_parser;
 import lexer_name_inversion;
 import lexer_name_composition;
 
@@ -124,4 +126,14 @@ theorem mixed_numbers():
     let read: (lex_values(src) = Some(ys)) = refl;
     And(lex_integer_agrees(src, ys, 0, 6, i, trivial, read, Inl(refl)),
         lex_scaled_exact(src, ys, 7, 15, s, trivial, read, Inr(Inl(refl))))
+}
+
+// The scanner supplies both the token boundary and the suffix split.
+theorem scanned_run():
+    ∃ body: List<u8>, ∃ suffix: List<u8>, ∃ v: RadixValue,
+        utf8::encode("0b1_0u32") = body ++ suffix ∧ read_integral(body) = Some(v) ∧
+        Some(NumberLiteral::Suffixed(2, "u32")) = integer_at(body ++ suffix, v.value, body.len()) {
+    let src = utf8::encode("x 0b1_0u32");
+    let ts: List<Token> = [Token(KIND_IDENT, 0, 1), Token(KIND_NUM, 2, 10), Token(KIND_EOF, 10, 10)];
+    scanned_integer_digits(src, ts, 2, 10, trivial, refl, Inr(Inl(refl)))
 }

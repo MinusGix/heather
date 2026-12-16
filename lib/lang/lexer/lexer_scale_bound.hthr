@@ -12,7 +12,6 @@ import lexer_numeral_spelling;
 import lexer_numeral_loop;
 import lexer_spelled_mantissa;
 import lexer_spelled_scale;
-import lexer_numeral_values;
 
 theorem Digits::count_bound({r: u64}, self ds: Digits(r), pre: List<u8>):
     ds.count() + pre.len() <= ds.put(pre).len() {
@@ -79,7 +78,7 @@ theorem ScaledSpelling::scale_bound(self f: ScaledSpelling):
             let shift = pre.shift_bound();
             let count = ds.count_bound(pre.rev());
             let len = ds.put(pre.rev()).rev_len();
-            signed_fits(negative(pre.sign), exponent_value(ds.bytes(), 0), pre.stem.shift(), small, omega)
+            signed_fits(negative(pre.sign), ds.fold(0), pre.stem.shift(), small, omega)
         },
     }
 }

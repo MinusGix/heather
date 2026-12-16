@@ -75,7 +75,47 @@ For raw digit sequences, `read_radix` checks the base, nonemptiness and
 every digit. Its caller maps invalid symbols to a value at least as large
 as the base. `read_radix_bound` proves that the value of a successful
 read of `k` digits fits below `base^k`. This reader has no separator
-syntax. Each language that accepts separators must supply its own grammar.
+syntax.
+
+### How the digit parser meets the scanner
+
+The [separated-run combinator](../library/parser-library.md#nonempty-runs-with-optional-separators)
+recognizes a first item followed by items with optional separators.
+The [radix reader](../../lib/std/num/radix_parser.hthr) turns each item
+into a digit and returns a value and a place count. For example, reading
+`0_Af` in hexadecimal gives 175 in three places. The zero counts and the
+underscore does not. The bound uses the three places, so it gives
+175 < 16³.
+
+[`digits_iff`](../../lib/lang/lexer/lexer_digit_reader.hthr) connects this
+reader to the scanner's `Digits` grammar. For any input bytes and result,
+reading succeeds with that result exactly when there is a spelling
+whose bytes match the entire input, whose fold from zero gives the value
+and whose digit count gives the places. This recovers the original case
+and underscore positions. It also explains why `1_` alone fails the run
+parser even though `1_e2` can be a scaled numeral. The underscore before
+the exponent marker belongs to `ScaleTail::Under`.
+
+`integral_iff` extends this to the entire body, including any radix tag.
+It splits the owned reader's `numeral_radix` probe and recovers both
+prefix glyphs in each tagged branch. An empty body or a bare tag
+cannot supply the first digit. A lone zero is decimal.
+
+Two clients use the connection.
+
+* [`scanned_integer_digits`](../../lib/lang/lexer/lexer_numeral_composition.hthr)
+  splits an integer span into its body and width suffix. `read_integral`
+  probes the radix and reads the body. The owned reader agrees with using
+  that value and the body length as the suffix offset. For `0b1_0u32`
+  the body occupies five bytes, contributes two places and has value two.
+* [`exponent_fold`](../../lib/lang/lexer/lexer_digit_reader.hthr) proves
+  that subtracting ASCII zero on the original decimal bytes and skipping
+  underscores agrees with the spelling fold. Both the exponent magnitude
+  and the mantissa now use `Digits::fold` in the specification.
+
+The combinator constructs an intermediate digit list. It supplies an
+executable specification and induction rules. The linked reader still
+updates its limbs in place.
 
 ### Two distinct exponent limits
 

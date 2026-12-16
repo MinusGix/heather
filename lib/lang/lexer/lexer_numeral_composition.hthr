@@ -11,12 +11,14 @@ import lexer_scan;
 import lexer_tokens;
 import lexer_inversion;
 import lexer_numeral_agreement;
+import lexer_spelled_mantissa;
+import lexer_digit_reader;
+import radix_parser;
 import int;
 import bitvec_signed;
 import lexer_scale_bound;
 import lexer_spelled_scale;
 import bitvec_omega;
-import omega;
 import lexer_number;
 import lexer_numeral_spelling;
 import lexer_numeral_inversion;
@@ -77,6 +79,23 @@ theorem scanned_integer_agrees(source: List<u8>, ts: List<Token>, at, stop: Nat,
     let ⟨pos, small⟩ = numeral_size(source, ts, KIND_NUM, at, stop, n.bytes(), fits, scan, member, bv_omega, shape);
     let read = cong_fn(λ bytes => numeral_value(False, bytes), shape);
     Exists(n, And(shape, trans(read, integer_agrees(n, pos, small))))
+}
+
+// A second presentation needs no grammar witness in its conclusion.
+// The same split determines both the digit input and the suffix offset.
+theorem scanned_integer_digits(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    fits: source.len() < Nat::pow(2, 64), scan: Scanned::of(source) = Scanned::Tokens(ts),
+    member: Mem(Token(KIND_NUM, at, stop), ts)):
+    ∃ body: List<u8>, ∃ suffix: List<u8>, ∃ v: RadixValue,
+        source.take(stop).drop(at) = body ++ suffix ∧ read_integral(body) = Some(v) ∧
+        Token(KIND_NUM, at, stop).numeral(source) = integer_at(body ++ suffix, v.value, body.len()) {
+    let ⟨n, shape, result⟩ = scanned_integer_agrees(source, ts, at, stop, fits, scan, member);
+    let body = n.body().rev().rev();
+    let parts = n.split_body();
+    let digits = integral_read(n.body());
+    let value = cong_fn(λ xs => integer_at(xs, n.body().mantissa(), body.len()), parts);
+    Exists(body, Exists(n.suffix(), Exists(RadixValue(n.body().mantissa(), n.body().places()),
+        And(trans(shape, parts), And(digits, trans(result, value))))))
 }
 
 theorem scanned_scaled_agrees(source: List<u8>, ts: List<Token>, at, stop: Nat,

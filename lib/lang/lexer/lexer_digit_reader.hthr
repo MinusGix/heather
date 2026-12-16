@@ -1,0 +1,232 @@
+// Read a complete digit run, after the scanner has separated radix tags,
+// points, signs and widths. The inverse recovers the scanner's original
+// snoc grammar including the precise positions of underscore bytes.
+import logic;
+import nat;
+import bool;
+import option;
+import list;
+import bitvec;
+import bitvec_resize;
+import bitvec_omega;
+import parser::separated;
+import radix_parser;
+import lexer_escape;
+import lexer_values;
+import lexer_numeral_spelling;
+import lexer_numeral_loop;
+import lexer_numeral_values;
+import lexer_scanned_exponent;
+import lexer_scanned_radix;
+import lexer_numeral;
+import solver_split_path;
+import lexer_spelled_mantissa;
+
+fn underscore(b: u8) → Bool { b.as_u64().eq_bit(95) }
+fn digit_value(b: u8) → Nat { escape_digit(b.as_u64()).toNat() }
+
+section(r: u64, radix: r <= 10 ∨ r = 16) {
+    theorem digit_in_base(b: u8, ok: radix_digit(r, b) = True): digit_value(b) < r.toNat() {
+        let x = b.as_u64();
+        match radix {
+            Inl(small) => {
+                let no = BitVec::eq_bit_of_ne(64, r, 16, bv_omega);
+                let test: ((if r.eq_bit(16) { (x - 48).unsigned_lt_bit(10) || (x.bor(32) - 97).unsigned_lt_bit(6) }
+                    else { (x - 48).unsigned_lt_bit(r) }) = True) = ok;
+                let lt = (x - 48).lt_of_unsigned_lt_bit(r, rewrite(no, in := test));
+                let eq = escape_decimal(x, bv_omega, bv_omega);
+                let bound: (escape_digit(x).toNat() < r.toNat()) = { rewrite eq; bv_omega };
+                bound
+            },
+            Inr(hex) => {
+                let lt = digit_small(r, x, digit_alphabet(r, x, Inr(hex), ok));
+                rewrite hex; lt
+            },
+        }
+    }
+
+    fn digit_reader() → RadixReader<u8>(r.toNat()) {
+        RadixReader(underscore, radix_digit(r), digit_value, digit_in_base(r, radix))
+    }
+
+    theorem accepted_digit(b: u8, ok: radix_digit(r, b) = True):
+        run_item(underscore, radix_digit(r), b) = True {
+        let no = digit_guards(r, b.as_u64(), digit_alphabet(r, b.as_u64(), radix, ok)).right.right.right;
+        let valid: (!b.as_u64().eq_bit(95) && radix_digit(r, b) = True) = { rewrite no, ok; refl };
+        valid
+    }
+
+    theorem read_digits(ds: Digits(r)):
+        read_run(digit_reader(r, radix), ds.bytes()) = Some(RadixValue(ds.fold(0), ds.count())) {
+        let p = digit_reader(r, radix);
+        match ds {
+            First(b, ok) => {
+                let zero: (0 * r.toNat() + digit_value(b) = digit_value(b)) = omega;
+                trans(run_first(p, b, accepted_digit(r, radix, b, ok)), cong_fn(λ n => Some(RadixValue(n, 1)), sym(zero)))
+            },
+            More(t, b, ok) => run_more(p, t.bytes(), RadixValue(t.fold(0), t.count()), read_digits(r, radix, t),
+                b, accepted_digit(r, radix, b, ok)),
+            Separated(t, u, b, ok) => {
+                let next = run_gap(p, t.bytes(), RadixValue(t.fold(0), t.count()), read_digits(r, radix, t),
+                    u.byte, b, u.ok, accepted_digit(r, radix, b, ok));
+                let eq: (read_run(p, (t.bytes() ++ [u.byte]) ++ [b]) =
+                    Some(RadixValue(t.fold(0), t.count()).extend(r.toNat(), digit_value(b)))) =
+                    { rewrite t.bytes().append_assoc([u.byte], [b]); next };
+                eq
+            },
+        }
+    }
+
+    theorem digits_iff(xs: List<u8>, v: RadixValue):
+        read_run(digit_reader(r, radix), xs) = Some(v) ↔
+            ∃ ds: Digits(r), xs = ds.bytes() ∧ v = RadixValue(ds.fold(0), ds.count()) {
+        let spelling: List<u8> → RadixValue → Type = λ pre x =>
+            ∃ ds: Digits(r), pre = ds.bytes() ∧ x = RadixValue(ds.fold(0), ds.count());
+        Iff(mp := run_induct(digit_reader(r, radix), spelling,
+            λ d _ ok => {
+                let zero: (0 * r.toNat() + digit_value(d) = digit_value(d)) = omega;
+                Exists(Digits::First(d, ok), And(refl, cong_fn(λ n => RadixValue(n, 1), sym(zero))))
+            },
+            λ pre x prev d _ ok => {
+                let ⟨t, src, dst⟩ = prev;
+                let bytes = cong_fn(λ ys => ys ++ [d], src);
+                let value = cong_fn(λ y => y.extend(r.toNat(), digit_value(d)), dst);
+                Exists(Digits::More(t, d, ok), And(bytes, value))
+            },
+            λ pre x prev b d mark _ ok => {
+                let ⟨t, src, dst⟩ = prev;
+                let bytes = trans(cong_fn(λ ys => ys ++ [b, d], src), sym(t.bytes().append_assoc([b], [d])));
+                let value = cong_fn(λ y => y.extend(r.toNat(), digit_value(d)), dst);
+                Exists(Digits::Separated(t, Glyph(b, mark), d, ok), And(bytes, value))
+            }, xs, v), mpr := λ h => {
+            let ⟨ds, src, dst⟩ = h;
+            let hit = read_digits(r, radix, ds);
+            rewrite(sym(src), sym(dst), in := hit)
+        })
+    }
+
+    theorem digits_bound(ds: Digits(r)):
+        0 < ds.count() ∧ ds.count() <= ds.bytes().len() ∧ ds.fold(0) < r.toNat().pow(ds.count()) {
+        run_bound(digit_reader(r, radix), ds.bytes(), RadixValue(ds.fold(0), ds.count()), read_digits(r, radix, ds))
+    }
+}
+
+// The exponent loop subtracts ASCII zero directly. Its overflow test
+// can therefore use the same mathematical value as a mantissa run.
+theorem exponent_fold(ds: Digits(10)): exponent_value(ds.bytes(), 0) = ds.fold(0) {
+    let p = digit_reader(10, Inl(trivial));
+    run_fold(p, λ b => b.as_u64().toNat() - 48, λ b _ ok => {
+        let ⟨lo, hi⟩ = decimal_range(b, ok);
+        sym(escape_decimal(b.as_u64(), lo, hi))
+    }, ds.bytes(), RadixValue(ds.fold(0), ds.count()), read_digits(10, Inl(trivial), ds))
+}
+
+// The caller supplies the body, ending before any width suffix. In
+// particular a single zero cannot look ahead into the next token.
+fn read_body(r: u64, xs: List<u8>) → Option<RadixValue> {
+    if r.eq_bit(10) { read_run(digit_reader(10, Inl(trivial)), xs) }
+    else if r.eq_bit(2) { read_run(digit_reader(2, Inl(trivial)), xs.drop(2)) }
+    else if r.eq_bit(8) { read_run(digit_reader(8, Inl(trivial)), xs.drop(2)) }
+    else if r.eq_bit(16) { read_run(digit_reader(16, Inr(refl)), xs.drop(2)) }
+    else { None }
+}
+
+fn read_integral(xs: List<u8>) → Option<RadixValue> { read_body(span_radix(xs), xs) }
+
+fn Integral::places(self n: Integral) → Nat {
+    match n { Decimal(d) => d.count(), Binary(_, d) => d.count(), Octal(_, d) => d.count(), Hex(_, d) => d.count() }
+}
+
+theorem tagged_read({tag, r: u64}, p: RadixPrefix(tag), ds: Digits(r), radix: r <= 10 ∨ r = 16):
+    read_run(digit_reader(r, radix), ds.put(p.rev()).rev().drop(2)) = Some(RadixValue(ds.fold(0), ds.count())) {
+    let cut: (ds.put(p.rev()).rev().drop(2) = ds.bytes()) = { rewrite ds.after(p.rev()); ds.bytes().drop_zero() };
+    rewrite cut; read_digits(r, radix, ds)
+}
+
+theorem integral_read(n: Integral):
+    read_integral(n.rev().rev()) = Some(RadixValue(n.mantissa(), n.places())) {
+    let xs = n.rev().rev();
+    let probe: (span_radix(xs) = n.radix()) = integer_radix(Plain(n));
+    let result: (read_body(n.radix(), n.rev().rev()) = Some(RadixValue(n.mantissa(), n.places()))) = match n {
+        Decimal(ds) => read_digits(10, Inl(trivial), ds),
+        Binary(p, ds) => tagged_read(p, ds, Inl(trivial)),
+        Octal(p, ds) => tagged_read(p, ds, Inl(trivial)),
+        Hex(p, ds) => tagged_read(p, ds, Inr(refl)),
+    };
+    trans(cong_fn(λ r => read_body(r, xs), probe), result)
+}
+
+// Invert the same two-byte probe that the owned reader uses. Each
+// nondecimal branch supplies both glyphs of its prefix.
+fn IntegralOf(xs: List<u8>, v: RadixValue) → Type {
+    ∃ n: Integral, xs = n.rev().rev() ∧ v = RadixValue(n.mantissa(), n.places())
+}
+
+fn BodySound(xs: List<u8>, r: u64) → Type {
+    (v: RadixValue) → read_body(r, xs) = Some(v) → IntegralOf(xs, v)
+}
+
+theorem decimal_sound(xs: List<u8>): BodySound(xs, 10) {
+    λ v hit => {
+        let ⟨ds, src, value⟩ = digits_iff(10, Inl(trivial), xs, v).mp(hit);
+        Exists(Decimal(ds), And(src, value))
+    }
+}
+
+theorem tagged_inverse({r, tag: u64}, radix: r <= 10 ∨ r = 16, p: RadixPrefix(tag), t: List<u8>, v: RadixValue,
+    hit: read_run(digit_reader(r, radix), t.drop(0)) = Some(v)):
+    ∃ ds: Digits(r), p.rev().rev() ++ t = ds.put(p.rev()).rev() ∧ v = RadixValue(ds.fold(0), ds.count()) {
+    let ⟨ds, src, value⟩ = digits_iff(r, radix, t, v).mp(rewrite(t.drop_zero(), in := hit));
+    let bytes = trans(cong_fn(λ ys => p.rev().rev() ++ ys, src), sym(ds.after(p.rev())));
+    Exists(ds, And(bytes, value))
+}
+
+fn prefix_of(tag: u64, a, b: u8, ok: a.as_u64().eq_bit(48) && b.as_u64().eq_bit(tag) = True) → RadixPrefix(tag) {
+    let ⟨zero, mark⟩ = Bool::and_true_split(ok);
+    RadixPrefix(Glyph(a, zero), Glyph(b, mark))
+}
+
+theorem probe_sound(a, b: u8, t: List<u8>):
+    BodySound(Cons(a, Cons(b, t)), numeral_radix(a.as_u64(), b.as_u64())) {
+    let xs = Cons(a, Cons(b, t));
+    let plain = decimal_sound(xs);
+    let hex: (a.as_u64().eq_bit(48) && b.as_u64().eq_bit(120) = True → BodySound(xs, 16)) = λ ok v hit => {
+        let p = prefix_of(120, a, b, ok);
+        let ⟨ds, src, value⟩ = tagged_inverse(Inr(refl), p, t, v, hit, r := 16);
+        Exists(Hex(p, ds), And(src, value))
+    };
+    let octal: (a.as_u64().eq_bit(48) && b.as_u64().eq_bit(111) = True → BodySound(xs, 8)) = λ ok v hit => {
+        let p = prefix_of(111, a, b, ok);
+        let ⟨ds, src, value⟩ = tagged_inverse(Inl(trivial), p, t, v, hit, r := 8);
+        Exists(Octal(p, ds), And(src, value))
+    };
+    let binary: (a.as_u64().eq_bit(48) && b.as_u64().eq_bit(98) = True → BodySound(xs, 2)) = λ ok v hit => {
+        let p = prefix_of(98, a, b, ok);
+        let ⟨ds, src, value⟩ = tagged_inverse(Inl(trivial), p, t, v, hit, r := 2);
+        Exists(Binary(p, ds), And(src, value))
+    };
+    by split_path(numeral_radix(a.as_u64(), b.as_u64()), path_rules([hex, octal, binary, plain]))
+}
+
+theorem body_sound(xs: List<u8>): BodySound(xs, span_radix(xs)) {
+    match xs {
+        Nil => decimal_sound([]),
+        Cons(a, t) => match t {
+            Nil => {
+                let eq: (numeral_radix(a.as_u64(), 0) = 10) = match a.as_u64().eq_bit_dec(48) {
+                    Inl(zero) => { rewrite zero; refl },
+                    Inr(other) => decimal_without_prefix(a.as_u64(), 0, other),
+                };
+                rewrite(sym(eq), in := decimal_sound([a]))
+            },
+            Cons(b, rest) => probe_sound(a, b, rest),
+        },
+    }
+}
+
+theorem integral_iff(xs: List<u8>, v: RadixValue): read_integral(xs) = Some(v) ↔ IntegralOf(xs, v) {
+    Iff(mp := body_sound(xs, v), mpr := λ form => {
+        let ⟨n, src, value⟩ = form;
+        rewrite(sym(src), sym(value), in := integral_read(n))
+    })
+}
