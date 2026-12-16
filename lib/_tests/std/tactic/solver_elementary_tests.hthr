@@ -325,3 +325,26 @@ theorem ambiguous_prediction(n, x, k: Nat, old: Totals(n, x), small: k < 4): Tru
         result := (Receipt(n + k, update(x, k)): Type));
     trivial
 }
+
+// One classifier is matched at two different arguments. Its second
+// application must not inherit the first application's substitution.
+fn portion(n: Nat) → Nat { (n + 1) - 1 }
+theorem portion_value(n: Nat): portion(n) = n { Nat::add_sub_cancel(n, 1) }
+theorem update_both(x, k: Nat): update(x, k) + portion(k) = x + portion(k + k) {
+    rewrite portion_value(k), portion_value(k + k);
+    Nat::add_assoc(x, k, k)
+}
+
+theorem classify_both(n, x, k: Nat, old: Totals(n, x)): n + k + k = n + (k + k) {
+    by counted(0, write_inputs(update(x, k), rules := [WriteRule(name_of(update), [],
+        changes := [name_of(update_both)], classify := [name_of(portion_value)])],
+        result := (Receipt(n + k, update(x, k)): Type)))
+}
+
+// expect-error: write_inputs: ambiguous classification
+theorem ambiguous_classifier(n, x, k: Nat, old: Totals(n, x)): True {
+    have shared = by write_inputs(update(x, k), rules := [WriteRule(name_of(update), [],
+        changes := [name_of(update_both)], classify := [name_of(portion_value), name_of(portion_value)])],
+        result := (Receipt(n + k, update(x, k)): Type));
+    trivial
+}

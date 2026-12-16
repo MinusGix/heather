@@ -887,13 +887,18 @@ check one split for the write and none for preservation. They also
 exercise a reversed law and reject a wrong observation, an unscheduled
 premise, competing sources or changes, and an incorrect return value.
 
-The `write_inputs` call grew from 471 to 746 host requests out of its
-1,500 budget, with one `Cases` request in each version. These are counts
-for that call alone. The selective benchmark could not isolate the
-declaration on this checkout. Instead, we checked separate copies of
-the old and new SwissTable sources with the same updated tactic library,
-one kernel worker and `--deny-axioms`. We matched the tactic profile to
-the byte span of the call in each file.
+The first version of inference took 746 host requests, up from 471
+when the equations were supplied. Opening each classifier once per
+write, comparing locals and hints in one snapshot per premise, and
+sharing the prior-invariant lookup across result fields brought that
+to **625 requests** out of 1,500. There is one `Cases` request in all
+three versions. A classification pattern can serve several summands.
+Each match starts a new application with its own arguments.
+
+These are counts for `write_inputs` alone. The declaration also uses
+other tactics. To isolate the call we used the tactic profile at its
+byte span in the removal proof with one kernel worker and
+`--deny-axioms`.
 
 ## Advancing an invariant in one branch
 

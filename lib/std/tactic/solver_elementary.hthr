@@ -723,21 +723,18 @@ priv fn write_input_types(slots: List<Option<Handle>>, f: Expr, ty: Handle, ls: 
                     let t = o.local.ty;
                     match o.dependent {
                         True => fail("write_inputs: missing index", []),
-                        False => match <- attempt(focus(GoalInfo(t, ls), balance_premise())) {
-                            Done(p) => pure(Pair(p, [])),
-                            Failed(_, _) => {
-                                let matches <- collect_facts<TypedProof, Expr>(hints, λ p => match <- balance_same(t, p.ty) {
-                                    True => pure([p.proof]),
-                                    False => pure([]),
-                                });
-                                match matches {
-                                    Cons(p, _) => pure(Pair(p, [])),
-                                    Nil => {
-                                        let h <- hole(t).or_fail("write_inputs: ");
-                                        pure(Pair(Hd(h), [t]))
-                                    },
-                                }
-                            },
+                        False => {
+                            // Locals take precedence over hints. Compare all of their
+                            // types with the premise in a single scoped snapshot.
+                            let facts = ls.map(λ l => TypedProof(Local(l.ref), l.ty)) ++ hints;
+                            let s <- snapshot_at(t, facts.map(λ p => p.ty), 0, 512).or_fail("write_inputs: ");
+                            match facts.zip(s.roots).find(λ row => row.snd.same(s.target)) {
+                                Some(row) => pure(Pair(row.fst.proof, [])),
+                                None => {
+                                    let h <- hole(t).or_fail("write_inputs: ");
+                                    pure(Pair(Hd(h), [t]))
+                                },
+                            }
                         },
                     }
                 },
@@ -1049,37 +1046,45 @@ priv fn plan_consumer(name: String, trigger: GlobalRef, pat: Handle, ls: List<Lo
 // if this write already schedules them. They are never proof terms.
 priv fn WritePlan::ready(self plan: WritePlan, pending: List<Handle>) → Tac<Bool> {
     let missing <- any_matches(plan.inputs, λ u => {
-        let found <- any_matches(pending, λ v => balance_same(u, v));
-        pure(!found)
+        let s <- snapshot_at(u, pending, 0, 0).or_fail("write_inputs: ");
+        pure(!s.roots.any_bit(λ i => i.same(s.target)))
     });
     pure(!missing)
 }
 
-// A classifier can predict the value of a summand using a premise that
-// will be proved in this very batch. It contributes no proof. The scheduler
-// must still prove the predicted equation, and preservation checks it again.
-priv fn predict_term(t: Handle, laws: List<String>, ls: List<LocalInfo>, pending: List<Handle>) → Tac<Handle> {
-    let target <- as_type(Equation(Hd(t), Hd(t))).or_fail("write_inputs: ");
-    let values <- collect_facts<String, Handle>(laws, λ name => {
+// The statement and its pattern are independent of the summand. Read
+// each classifier once per write. Only its application may solve holes.
+priv record Classifier { law: Expr, ty: Handle, pattern: Handle, binders: List<Opened> }
+
+priv fn classifiers(names: List<String>) → Tac<List<Classifier>> {
+    collect_facts<String, Classifier>(names, λ name => {
         let r <- lookup(name).or_fail("write_inputs: ");
         let ty <- infer(Global(r)).or_fail("write_inputs: ");
         let stmt <- statement_view(12, ty);
         match stmt.head {
             HEq(lhs, _) => {
                 let pattern <- as_type(call_pattern(stmt.binders, lhs)).or_fail("write_inputs: ");
-                match <- match_conclusion(pattern, target) {
-                    Refused(_) => pure([]),
-                    Accepted(slots) => {
-                        let plan <- write_input_types(write_prefix(stmt.binders, slots), Global(r), ty, ls, []);
-                        match Pair(<- plan.ready(pending), <- view(plan.conclusion)) {
-                            Pair(True, HEq(_, value)) => pure([value]),
-                            _ => pure([]),
-                        }
-                    },
-                }
+                pure([Classifier(Global(r), ty, pattern, stmt.binders)])
             },
             _ => fail("write_inputs: expected a classification equation", []),
         }
+    })
+}
+
+// A classifier can predict the value of a summand using a premise that
+// will be proved in this very batch. It contributes no proof. The scheduler
+// must still prove the predicted equation, and preservation checks it again.
+priv fn predict_term(t: Handle, laws: List<Classifier>, ls: List<LocalInfo>, pending: List<Handle>) → Tac<Handle> {
+    let target <- as_type(Equation(Hd(t), Hd(t))).or_fail("write_inputs: ");
+    let values <- collect_facts<Classifier, Handle>(laws, λ c => match <- match_conclusion(c.pattern, target) {
+        Refused(_) => pure([]),
+        Accepted(slots) => {
+            let plan <- write_input_types(write_prefix(c.binders, slots), c.law, c.ty, ls, []);
+            match Pair(<- plan.ready(pending), <- view(plan.conclusion)) {
+                Pair(True, HEq(_, value)) => pure([value]),
+                _ => pure([]),
+            }
+        },
     });
     match values {
         Nil => pure(t),
@@ -1090,7 +1095,7 @@ priv fn predict_term(t: Handle, laws: List<String>, ls: List<LocalInfo>, pending
 
 // Drop a trailing zero so the stored step cannot itself be mistaken for
 // a second change law by preservation.
-priv fn predict_sum(value, term: Handle, laws: List<String>, ls: List<LocalInfo>, pending: List<Handle>) → Tac<Expr> {
+priv fn predict_sum(value, term: Handle, laws: List<Classifier>, ls: List<LocalInfo>, pending: List<Handle>) → Tac<Expr> {
     let k <- predict_term(term, laws, ls, pending);
     let zero <- quote_term(0);
     match <- defeq(Hd(k), zero) {
@@ -1117,11 +1122,11 @@ priv fn return_targets(result: Expr, plans: List<WritePlan>, laws: List<String>,
             _ => read_change(p.conclusion, add, None),
         },
     });
+    let s <- snapshot_for(GoalInfo(ty, ls), 0, 512).or_fail("write_inputs: ");
     let steps <- collect_facts<FieldInfo, BalanceStep>(ctor.fields, λ field => match field.ty {
         None => pure([]),
         Some(t) => match <- view(t) {
             HGlobal(r, _, _) => {
-                let s <- snapshot_for(GoalInfo(t, ls), 0, 512).or_fail("write_inputs: ");
                 let prior <- pure(global_call(r).all_locals(s)).or_fail("write_inputs: ");
                 match Pair(prior, <- ctors(t)) {
                     Pair(Cons(Pair(ref, _), Nil), Accepted(Cons(new, Nil))) => {
@@ -1140,12 +1145,15 @@ priv fn return_targets(result: Expr, plans: List<WritePlan>, laws: List<String>,
     });
     match steps {
         Nil => fail("write_inputs: no matching return equation", []),
-        _ => collect_facts<BalanceStep, Handle>(steps, λ c => {
-            let left <- predict_sum(c.actual, c.change.lost, laws, ls, pending);
-            let right <- predict_sum(c.prior, c.change.gained, laws, ls, pending);
-            let h <- as_type(Equation(left, right)).or_fail("write_inputs: ");
-            pure([h])
-        }),
+        _ => {
+            let cs <- classifiers(laws);
+            collect_facts<BalanceStep, Handle>(steps, λ c => {
+                let left <- predict_sum(c.actual, c.change.lost, cs, ls, pending);
+                let right <- predict_sum(c.prior, c.change.gained, cs, ls, pending);
+                let h <- as_type(Equation(left, right)).or_fail("write_inputs: ");
+                pure([h])
+            })
+        },
     }
 }
 
