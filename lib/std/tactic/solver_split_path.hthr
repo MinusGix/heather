@@ -1,0 +1,141 @@
+// Follow the result of one call. Only undecided Boolean tests branch.
+// Every leaf sees its own guard equations and the original locals.
+// A call in an arm is a leaf, so its contract can hide its body.
+import logic;
+import bool;
+import list;
+import option;
+import tactic;
+import quotation;
+import proof_context;
+import snapshot_query;
+import solver_path;
+import solver_auto_path;
+import solver_frame;
+
+theorem path_cases<A>(p: A → Type, f: Bool → A, test: Bool, hit: test = True → p(f(True)), miss: test = False → p(f(False))):
+    p(f(test)) {
+    match e: test { True => hit(e), False => miss(e) }
+}
+
+theorem path_choose<A>(p: A → Type, f: Bool → A, test, v: Bool, eq: test = v, chosen: p(f(v))): p(f(test)) {
+    rewrite eq; chosen
+}
+
+priv fn path_hit(test: Bool) → Type { test = True → True }
+priv fn path_miss(test: Bool) → Type { test = False → True }
+
+// Reduce f at the Boolean carried by the local equation. This keeps
+// further binders under the guard, even for arms that ignore it.
+priv fn path_branch(f, sc: Handle, condition: Expr, ctx: PathContext, ls: List<LocalInfo>,
+    go: Handle → PathContext → List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+    let ty <- as_type(condition).or_fail("split_path: ");
+    let o <- open(ty, "guard").or_fail("split_path: ");
+    let eq = o.local;
+    let fact <- path_verdict(sc, Local(eq.ref));
+    let arm <- path_reduct(f, fact.rhs);
+    let body <- go(arm, ctx with { guards = Cons(fact, ctx.guards) }, Cons(eq, ls));
+    pure(Lam(eq.ref, body))
+}
+
+priv fn path_decide(sc: Handle, ctx: PathContext) → Tac<Option<PathFact>> {
+    match <- path_tree(8, sc, ctx) {
+        Some(e) => pure(Some(e)),
+        None => match <- path_guard(sc, ctx, True) {
+            Some(e) => pure(Some(e)),
+            None => computed_guard(sc),
+        },
+    }
+}
+
+priv fn path_search(fuel: Nat, p, h: Handle, ctx: PathContext, ls: List<LocalInfo>, leaf: Tac<Expr>) → Tac<Expr> {
+    match <- view(h) {
+        HMatch(sc) => {
+            let ty <- infer(Hd(sc)).or_fail("split_path: ");
+            let boolean <- lookup("Bool").or_fail("split_path: ");
+            let _ <- match <- defeq(Hd(ty), Global(boolean)) as λ _ => Tac<True> {
+                True => pure(trivial),
+                False => fail("split_path: expected a Boolean guard", []),
+            };
+            let f <- abstract_over(h, Hd(sc)).or_fail("split_path: ");
+            let known <- path_decide(sc, ctx);
+            match fuel {
+                Zero => fail("split_path: depth limit", [At(Hd(sc), Tried("guard", "still pending"))]),
+                Succ(n) => match known {
+                    Some(e) => {
+                        let arm <- path_reduct(f, e.rhs);
+                        let proof <- path_search(n, p, arm, ctx, ls, leaf);
+                        quote_term(path_choose(${Hd(p)}, ${Hd(f)}, ${Hd(sc)}, ${Hd(e.rhs)}, ${e.proof}, $proof))
+                    },
+                    None => {
+                        let more = λ (arm: Handle) (c: PathContext) (xs: List<LocalInfo>) => path_search(n, p, arm, c, xs, leaf);
+                        let a <- path_branch(f, sc, <- quote_term(path_hit(${Hd(sc)})), ctx, ls, more);
+                        let b <- path_branch(f, sc, <- quote_term(path_miss(${Hd(sc)})), ctx, ls, more);
+                        quote_term(path_cases(${Hd(p)}, ${Hd(f)}, ${Hd(sc)}, $a, $b))
+                    },
+                },
+            }
+        },
+        _ => {
+            let target <- as_type(App(Hd(p), Hd(h))).or_fail("split_path: ");
+            focus(GoalInfo(target, ls), leaf)
+        },
+    }
+}
+
+// A call or contract premise may have been captured outside the split.
+// Weaken it to the branch scope before reading the local equations.
+priv fn path_scope(target, h: Handle) → Tac<Handle> {
+    let s <- snapshot_at(target, [h], 0, 0).or_fail("split_path: ");
+    match s.roots {
+        Cons(i, _) => {
+            let entry <- pure(s.entry(i)).or_fail("split_path: ");
+            pure(entry.handle)
+        },
+        Nil => fail("split_path: missing snapshot root", []),
+    }
+}
+
+priv fn scoped_call(target: Handle, call: Expr) → Tac<Handle> {
+    match call {
+        Hd(x) => path_scope(target, x),
+        _ => fail("split_path: expected a call", []),
+    }
+}
+
+fn split_path(call: Expr, leaf: Tac<Expr>, depth: Nat := 16, budget: Nat := 2048,
+    sources: List<PathSource> := registered(PathSource)) → Tac<Expr> {
+    within_requests(budget, {
+        let g <- goal();
+        let x <- scoped_call(g.target, call);
+        let p <- abstract_over(g.target, call).or_fail("split_path: ");
+        let o <- open(p, "_").or_fail("split_path: ");
+        match o.dependent {
+            False => fail("split_path: call absent from goal", []),
+            True => {
+                let h <- unfold(x).or_fail("split_path: ");
+                let ctx <- path_context(x, sources, [], []);
+                path_search(depth, p, h, ctx, g.locals, leaf)
+            },
+        }
+    })
+}
+
+// Replay the chosen guards on a second call, such as a reference
+// computation. Leave bound variables and framing to the continuation.
+fn on_path(call: Expr, next: Tac<Expr>, sources: List<PathSource> := registered(PathSource)) → Tac<Expr> {
+    let g <- goal();
+    let x <- scoped_call(g.target, call);
+    let eq <- auto_path(Hd(x), sources := sources);
+    frame_at([eq], next)
+}
+
+// Contract premises see the branch equations. Give conversion and local
+// evidence the first opportunity before asking the arithmetic solver.
+fn path_rules(rules: List<Expr>) → Tac<Expr> {
+    let outer <- goal();
+    let bound = goal().bind(λ g => path_scope(outer.target, g.target).bind(λ target =>
+        bv_arith_at(target, []).or_fail("path_rules: ").bind(λ p => pure(Hd(p)))));
+    let premise = first_of<Expr>([assumption(), reflexivity(), bound]);
+    first_of(rules.map(λ rule => complete(apply(rule, premise))))
+}

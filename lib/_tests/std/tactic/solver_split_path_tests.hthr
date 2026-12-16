@@ -1,0 +1,69 @@
+import logic;
+import bitvec;
+import bitvec_omega;
+import bool;
+import nat;
+import tactic;
+import solver_split_path;
+
+fn select(b: Bool, x, y: Nat) → Nat { if b { x } else { y } }
+
+theorem either_way(b: Bool, n: Nat): select(b, n, n) = n {
+    by split_path(select(b, n, n), reflexivity())
+}
+
+theorem forced(b: Bool, x, y: Nat, eq: b = True): select(b, x, y) = x {
+    by split_path(select(b, x, y), reflexivity())
+}
+
+fn mark(b: Bool) → Bool { if b { True } else { False } }
+theorem guarded(b: Bool): b = mark(b) { by split_path(mark(b), assumption()) }
+
+fn repeated(b: Bool) → Nat { if b { if b { 1 } else { 2 } } else { 1 } }
+theorem same(b: Bool): repeated(b) = 1 { by split_path(repeated(b), reflexivity()) }
+
+fn helper(n: Nat) → Nat { if n.same(0) { 7 } else { n } }
+fn dispatch(b: Bool, n: Nat) → Nat { if b { helper(n) } else { 1 } }
+theorem helper_positive(n: Nat): 0 < helper(n) {
+    match h: n.same(0) {
+        True => trivial,
+        False => {
+            let ne = n.ne_of_same(0, h);
+            omega
+        },
+    }
+}
+theorem one_positive(): (0: Nat) < 1 { trivial }
+theorem positive(b: Bool, n: Nat): 0 < dispatch(b, n) {
+    by split_path(dispatch(b, n), path_rules([helper_positive, one_positive]))
+}
+
+// A branch equation must be available even under an outer let binding.
+theorem under_let(b: Bool, n: Nat): n + 1 <= select(b, n + 1, n + 1) {
+    let bound = Nat::le_refl(n + 1);
+    by split_path(select(b, n + 1, n + 1), assumption())
+}
+
+// expect-error: split_path: depth limit
+theorem stopped(b: Bool): b = mark(b) { by split_path(mark(b), assumption(), depth := 0) }
+
+// expect-error: split_path: call absent from goal
+theorem unrelated(b: Bool): b = b { by split_path(mark(b), reflexivity()) }
+
+// expect-error: auto_path: ambiguous guard
+theorem conflict(b: Bool, yes: b = True, no: b = False): mark(b) = True {
+    by split_path(mark(b), reflexivity())
+}
+
+// expect-error: reflexivity:
+theorem missing_case(b: Bool): select(b, 1, 2) = 1 {
+    by split_path(select(b, 1, 2), reflexivity())
+}
+
+fn small(b: u64) → u64 { if b.eq_bit(92) || b.eq_bit(39) || b.eq_bit(34) { b } else { 0 } }
+record IsByte(x: u64) { small: x < 256 }
+theorem to_byte(x: u64, h: x < 256): IsByte(x) { IsByte(h) }
+
+theorem byte_range(b: u64): IsByte(small(b)) {
+    by split_path(small(b), path_rules([to_byte]))
+}
