@@ -1,0 +1,43 @@
+// The slice contributes a base address and a length. The four words
+// after it fill the remaining argument registers. The last three words
+// arrive above the return address and play different roles in each call.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import char;
+import string;
+import tactic;
+import bitvec;
+import bitvec_nat;
+import rt;
+import rt_lower;
+import rt_loop;
+import rt_file;
+import rt_file_lower;
+import rt_file_loop;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_run;
+import function_ir_link;
+import function_ir_placeless;
+import runtime;
+import runtime_file;
+
+runtime fn wide_span(span: List<BitVec(8)>, length, a, b, c, d, e, f, index: BitVec(64)) → BitVec(64) {
+    span.byte_within(length, index).zero_extend(56).add(a).sub(b).add(c).sub(d).add(e).sub(f)
+}
+
+runtime fn wide_store(span: List<BitVec(8)>, length, a, b, c, d, index, answer, value: BitVec(64)) → Mutated<List<BitVec(8)>, BitVec(64)> {
+    Mutated(span.with_byte_within(length, index, value.truncate(8, 56)), answer.add(a).sub(b).add(c).sub(d))
+}
+
+// A narrow final index needs a width adapter. The wide direct entry
+// refuses this signature before writing either assembly or a proof.
+runtime fn narrow_index(span: List<BitVec(8)>, length, a, b, c, d, e, f: BitVec(64), index: BitVec(32)) → BitVec(64) {
+    span.byte_within(length, index.zero_extend(32)).zero_extend(56).add(a).sub(b).add(c).sub(d).add(e).sub(f)
+}

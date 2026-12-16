@@ -571,8 +571,13 @@ fn {prefix}_rows(rows: List<List<Bool>>, counts: List<Nat>, f, functions: Nat) �
 }}\n")
     } else { String::new() };
     let owner_surface = heather_elab::surface_module_name(owner);
+    // rt_lent normalizes each leading span to two Word(64) parameters.
+    // Keep the extra query out of the scalar and small-span paths.
+    let span_words = if lent {
+        format!("fn {prefix}_span_words() → List<Nat> {{ Cons({source}::rt.result, {source}::rt.params).map(λ (p: Ty) => match p {{ Word(w) => w, _ => 0 }}) }}\n")
+    } else { String::new() };
     let text = format!("import {owner_surface};\nimport runtime;\nimport rt;\nimport nat;\nimport list;\nimport function_ir;\n{imports}
-{rows}fn {prefix}_shape() → List<Nat> {{ Cons({source}::program.len(), Cons({source}::rt.params.len(), {counts}{marks})) }}
+{rows}{span_words}fn {prefix}_shape() → List<Nat> {{ Cons({source}::program.len(), Cons({source}::rt.params.len(), {counts}{marks})) }}
 fn {prefix}_outs() → List<Nat> {{ {source}::program.map(λ (f: Function) => f.also.len()) }}
 fn {prefix}_field_widths() → List<Nat> {{ match {source}::rt.result {{
     Named(i) => {source}::world.tys.recs(i).fields.map(λ (t: Ty) => match t {{ Enum(j) => {ENUM_FIELD} + j, _ => {width}(t) }}), _ => [] }} }}\n");
@@ -599,14 +604,51 @@ fn {prefix}_outs() → List<Nat> {{ [{}] }}\n", outs.iter().map(|n| n.to_string(
     shape.map(|mut shape| { shape.definitions.push_str(&table); shape })
 }
 
+// Spans use the direct System V entry with one address and length per
+// span, followed by whole scalar words. Beyond the compact eight-word
+// path, reject shapes that need a width conversion or recursion adapter.
+// The normal guard, translation and entry proofs still check the result.
+fn span_arity(source: &str, arity: u64, leveled: bool, signature: impl FnOnce() -> Result<Vec<u64>, String>) -> Result<(), String> {
+    if arity <= 8 { return Ok(()); }
+    let limit = heather_cli::owned_image::MAX_WORDS;
+    if arity > limit as u64 {
+        return Err(format!("`{source}` takes {arity} words including two words per span, exceeding the private frame limit of {limit}"));
+    }
+    let widths = signature()?;
+    if leveled || widths.len() != arity as usize + 1 || widths.iter().any(|&n| n != 64) {
+        return Err(format!("`{source}` takes {arity} words including two words per span: more than eight requires an acyclic span function with 64-bit words and result"));
+    }
+    Ok(())
+}
+
+#[test]
+fn span_words_include_addresses_and_lengths() {
+    let limit = heather_cli::owned_image::MAX_WORDS as u64;
+    assert_eq!(limit, 262);
+    span_arity("small", 8, false, || unreachable!()).unwrap();
+    span_arity("edge", limit, false, || Ok(vec![64; 263])).unwrap();
+    let excess = span_arity("excess", 263, false, || unreachable!()).unwrap_err();
+    assert!(excess.contains("private frame limit of 262"), "{excess}");
+    assert!(span_arity("short", 9, false, || Ok(vec![64; 9])).is_err());
+    assert!(span_arity("recursive", 9, true, || Ok(vec![64; 10])).is_err());
+    for i in [0, 9] {
+        let mut widths = vec![64; 10];
+        widths[i] = 32;
+        assert!(span_arity("narrow", 9, false, || Ok(widths)).is_err());
+    }
+}
+
 /// [`runtime_shape`] once its probe is read: `numbers` its counts.
 fn runtime_shape_of(elab: &Elaborator, prefix: &str, owner: &str, source: &str, spans: Spans, lent: bool, fork: &Elaborator, numbers: &[u64], more: u64) -> Result<Shape, String> {
     // A program with a function that calls itself states its agreement
     // where it is defined (`{source}::agrees_where`).
     let leveled = elab.qualified_global(&format!("{source}::agrees_where")).is_some();
+    if let [_, arity, ..] = numbers && lent {
+        span_arity(source, *arity, leveled, || {
+            function_ir_source::evaluate_numbers(fork, &format!("{prefix}_shape::{prefix}_span_words")).map_err(|e| e.to_string())
+        })?;
+    }
     match numbers[..] {
-        [_, arity, ..] if arity > 8 && lent => Err(format!("`{source}` takes {arity} words{}: compile-x86 passes at most eight, six in registers and two on the stack",
-            if lent { ", an address and a length for each span among them" } else { "" })),
         [functions, params, ref both @ ..] if functions >= 1 && !lent && both.len() == 2 * params as usize + 5 => {
             let (widths, codes) = both.split_at(params as usize + 1);
             // Then how many words the parameters cross in (`Ty::spans`): an

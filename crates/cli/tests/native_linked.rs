@@ -168,33 +168,85 @@ fn linked_exports_are_what_the_compiler_emits() {
     std::fs::remove_dir_all(output).unwrap();
 }
 
-// What the contract does not take is refused by name, and nothing is
-// written (docs/native/native-library-exports-design.md §6, clauses 1 and 4): a
-// ninth word for functions of spans, whether the function reads or
-// stores into the span. Wide straight-line words have their own tests.
-// Also check the limits on additional public symbols.
+// Compile two actual public span entries. Their return proofs must be
+// attached to the exact image and label used by the C caller.
+#[test]
+fn wide_span_entries_read_stack_words_and_preserve_guards() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root.join(format!("target/native-linked-wide-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let compile = |function: &str| {
+        let _slot = heather_cli::showcase::bounded_compile_slot();
+        Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+            .args(["compile-x86", "examples/x86-native/wide_spans.hthr", function, "-o"]).arg(dir.join(format!("{function}.s")))
+            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+            .output().unwrap()
+    };
+    let refused = compile("narrow_index");
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success() && why.contains("takes 9 words") && why.contains("64-bit words and result"), "{why}");
+    assert!(!dir.join("narrow_index.s").exists() && !dir.join("narrow_index.certificate.hthr").exists());
+    for (function, kind) in [("wide_span", "read"), ("wide_store", "write")] {
+        let output = dir.join(format!("{function}.s"));
+        let result = compile(function);
+        assert!(result.status.success(), "{function}: {}", String::from_utf8_lossy(&result.stderr));
+        let proof = std::fs::read_to_string(output.with_extension("certificate.hthr")).unwrap();
+        for step in [format!("guarded_{kind}("), format!("placed_{kind}_counts<M>("),
+                     format!("{function}_native_sysv_entry<M>"), "SysvSpans<M>(".into(), "sysv_spans<M>(".into()] {
+            assert!(proof.contains(&step), "{function} lacks {step}");
+        }
+    }
+    std::fs::write(dir.join("caller.c"), r#"#include <stdint.h>
+#include <string.h>
+
+extern uint64_t wide_span(const uint8_t *, uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t wide_store(uint8_t *, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+
+int main(void) {
+    uint8_t buf[34], expected[34];
+    for (uint64_t n = 0; n <= 32; ++n) {
+        for (uint64_t k = 0; k <= 34; ++k) {
+            for (unsigned j = 0; j < sizeof buf; ++j)
+                buf[j] = (uint8_t)(71*j + 17*k + n);
+            memcpy(expected, buf, sizeof buf);
+            // The pointer and length occupy rdi/rsi. The last three
+            // words have distinct roles to expose swapped stack slots.
+            const uint64_t a = UINT64_MAX-k, b = 0x0123456789abcdefULL;
+            const uint64_t c = 0x80f0a8a8c1c1f7f7ULL+n, d = 0xfedcba9876543210ULL;
+            const uint64_t e = 0x9988776655443322ULL-n, f = 0x1100220033004400ULL+k;
+            const uint64_t i = k == 34 ? UINT64_MAX : k;
+            uint64_t byte = i < n ? buf[i+1] : 0;
+            if (wide_span(buf+1,n,a,b,c,d,e,f,i) != byte+a-b+c-d+e-f) return 1;
+            if (memcmp(buf, expected, sizeof buf)) return 2;
+            if (i < n) expected[i+1] = (uint8_t)e;
+            if (wide_store(buf+1,n,a,b,c,d,i,f,e) != f+a-b+c-d) return 3;
+            if (memcmp(buf, expected, sizeof buf)) return 4;
+        }
+    }
+    return 0;
+}
+"#).unwrap();
+    let linked = Command::new("cc").current_dir(&dir)
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "wide_span.s", "wide_store.s", "-o", "caller"])
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let status = Command::new(dir.join("caller")).status().unwrap();
+    assert!(status.success(), "wide span calls failed with {status}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Unsupported additional entries and invalid public names must leave no
+// assembly behind (docs/native/native-library-exports-design.md §6).
 #[test]
 fn what_the_contract_does_not_take_is_refused() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = root.join(format!("target/native-linked-refusals-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let source = "import logic;\nimport bool;\nimport nat;\nimport list;\nimport option;\nimport pair;\nimport char;\n\
-        import string;\nimport tactic;\nimport bitvec;\nimport bitvec_nat;\nimport rt;\nimport rt_lower;\n\
-        import rt_loop;\nimport rt_file;\nimport rt_file_lower;\nimport rt_file_loop;\n\
-        import function_ir;\nimport function_ir_eval;\nimport function_ir_state;\nimport function_ir_writes;\n\
-        import function_ir_run;\nimport function_ir_link;\nimport function_ir_placeless;\nimport runtime;\nimport runtime_file;\n\
-        runtime fn wide_span(span: List<BitVec(8)>, length, a, b, c, d, e, f, g: BitVec(64)) → BitVec(64) {\n\
-            span.byte_within(length, a).zero_extend(56).add(g)\n}\n\
-        runtime fn wide_store(span: List<BitVec(8)>, length, a, b, c, d, e, f, g: BitVec(64)) → Mutated<List<BitVec(8)>, BitVec(64)> {\n\
-            Mutated(span.with_byte_within(length, a, b.truncate(8, 56)), g)\n}\n";
-    std::fs::write(dir.join("wide.hthr"), source).unwrap();
-    let wide = dir.join("wide.hthr");
     let spans = root.join("lib/native/native_tool_spans.hthr");
-    let wide_cases = [
-        ("wide_span", "takes 9 words, an address and a length for each span among them"),
-        ("wide_store", "takes 9 words, an address and a length for each span among them"),
-    ];
     // An entry is another function of the program compiled, found by its
     // name; for now a function of words, in a program that stores into no
     // span (§6.3). Anything else is refused by name, and nothing is written.
@@ -206,49 +258,23 @@ fn what_the_contract_does_not_take_is_refused() {
         ("count_newlines", "newlines_from", "--entry `newlines_from` is not `<module>::<function>`"),
         ("raise_span", "native_tool_spans::raise_word", "stores into its span: compile-x86 exports another function of a program only where the program stores into no span"),
     ];
-    // Run one `wide.hthr` case alongside `entry_cases` first so `wide.hthr` is
-    // elaborated once (warming the daemon snapshot) before `wide_cases[1..]` run.
-    let mut order = Vec::with_capacity(wide_cases.len() + entry_cases.len());
-    order.push(0usize);
-    for j in 0..entry_cases.len() {
-        order.push(wide_cases.len() + j);
-    }
-    for i in 1..wide_cases.len() {
-        order.push(i);
-    }
-    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(order));
+    let queue = std::sync::Mutex::new(0..entry_cases.len());
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| loop {
-                let Some(idx) = queue.lock().unwrap().pop_front() else { break };
-                if idx < wide_cases.len() {
-                    let (function, why) = wide_cases[idx];
-                    let output = dir.join(format!("{function}.s"));
-                    let result = {
-                        let _slot = heather_cli::showcase::bounded_compile_slot();
-                        Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-                            .arg("compile-x86").arg(&wide).args([function, "-o"]).arg(&output)
-                            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-                            .output().unwrap()
-                    };
-                    let stderr = String::from_utf8_lossy(&result.stderr);
-                    assert!(!result.status.success() && stderr.contains(why), "{function}: {stderr}");
-                    assert!(!output.exists(), "{function}: a refused function wrote assembly");
-                } else {
-                    let j = idx - wide_cases.len();
-                    let (function, entry, why) = entry_cases[j];
-                    let output = dir.join(format!("{function}_{j}.s"));
-                    let result = {
-                        let _slot = heather_cli::showcase::bounded_compile_slot();
-                        Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-                            .arg("compile-x86").arg(&spans).args([function, "--entry", entry, "-o"]).arg(&output)
-                            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-                            .output().unwrap()
-                    };
-                    let stderr = String::from_utf8_lossy(&result.stderr);
-                    assert!(!result.status.success() && stderr.contains(why), "{function} --entry {entry}: {stderr}");
-                    assert!(!output.exists(), "{function} --entry {entry}: a refused entry wrote assembly");
-                }
+                let Some(j) = queue.lock().unwrap().next() else { break };
+                let (function, entry, why) = entry_cases[j];
+                let output = dir.join(format!("{function}_{j}.s"));
+                let result = {
+                    let _slot = heather_cli::showcase::bounded_compile_slot();
+                    Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+                        .arg("compile-x86").arg(&spans).args([function, "--entry", entry, "-o"]).arg(&output)
+                        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                        .output().unwrap()
+                };
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(!result.status.success() && stderr.contains(why), "{function} --entry {entry}: {stderr}");
+                assert!(!output.exists(), "{function} --entry {entry}: a refused entry wrote assembly");
             });
         }
     });
