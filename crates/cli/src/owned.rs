@@ -2504,6 +2504,10 @@ fn plans_literal(codes: &[u64]) -> Result<Vec<staged::RoutinePlanLit>, String> {
                 for &(w, id) in pairs.iter().rev() { put(&mut vt, id, w); }
                 format!("Live::Table({})", fmt_vt(&vt))
             }
+            3 => {
+                let widths = (0..next()?).map(|_| next().map(|w| w.to_string())).collect::<Result<Vec<_>, _>>()?;
+                format!("Live::Uniform([{}])", widths.join(", "))
+            }
             _ => return Err(bad()),
         };
         let leaves = next()?;
@@ -2882,6 +2886,7 @@ mod tests {
         let plans = plans_literal(&[0, 1, 2, 3, 42, 0]).unwrap();
         assert_eq!(plans[0].leaves, ["[Edit::Forward(42), Edit::Keep]"]);
         assert!(plans_literal(&[0, 1, 1, 3]).is_err());
+        assert_eq!(plans_literal(&[3, 2, 64, 8, 0]).unwrap()[0].live, "Live::Uniform([64, 8])");
     }
 
     #[test]

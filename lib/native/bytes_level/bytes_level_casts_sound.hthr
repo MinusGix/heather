@@ -1,7 +1,13 @@
 // Whole-program correctness of Function::explicit_reads. Keep this
 // separate from the producer so running it needs no proof dependencies.
 import bytes_level_casts;
-import bytes_level_casts_bind;
+import bytes_level_casts_bind::{Calls};
+import bytes_level::{run};
+import bytes_memory;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import option;
 import bytes_level_casts_regions;
 import bytes_level_casts_fresh;
 import bytes_level_from_function_ir;
@@ -103,4 +109,15 @@ theorem explicit_program_same(fs: List<Function>, m: Buffers(), entry: Nat, args
     (program_run(fs.map(λ f => f.explicit_reads()), m, entry, args) = program_run(fs, m, entry, args)) ∧
     (program_run_defined(fs.map(λ f => f.explicit_reads()), m, entry, args) = program_run_defined(fs, m, entry, args)) {
     all_calls_same(fs, m, entry, args)
+}
+
+// Once the rewritten functions translate, resolution cannot reject them.
+// Observe the actual result of translate_words at both entry points.
+theorem translate_words_same(fs: List<Function>, p: Program,
+    translated: translate_program(fs.map(λ f => f.explicit_reads())) = Some(p),
+    blocks: Blocks, fuel, entry: Nat, args: List<Value>, m: Heap, io: Io):
+    (translate_words(fs).map(λ q => q.run_words(blocks, fuel, entry, args, m, io)) = Some(run_views(p, blocks, fuel, entry, args, m, io))) ∧
+    (translate_words(fs).map(λ q => q.run_word_peak(blocks, fuel, entry, args, m, io)) = Some(peak_views(p, blocks, fuel, entry, args, m, io))) {
+    let made: (translate_words(fs) = Some(p.resolve())) = cong_fn(λ (o: Option<Program>) => o.map(Program::resolve), translated);
+    rewrite(made, ⟨cong(run_eq_views(p, blocks, fuel, entry, args, m, io)), cong(peak_eq_views(p, blocks, fuel, entry, args, m, io))⟩)
 }

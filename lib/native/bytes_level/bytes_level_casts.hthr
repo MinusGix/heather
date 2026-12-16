@@ -4,6 +4,7 @@
 // so forget overwritten bindings unless the producer installs a word.
 import bytes_level_from_function_ir;
 import bytes_level_widths;
+import bytes_level_resolve;
 import bytes_level_views;
 import bytes_level_agree::{View};
 import function_ir_learn;
@@ -183,10 +184,14 @@ fn Function::explicit_reads(self f: Function) → Function {
     Function(f.parameters, made.body, f.result, lent := f.lent, also := f.also, levels := f.levels, fixed := f.fixed)
 }
 
-// The width certificate is for the actual translation. A conflicting
-// Compute left in the program still prevents a scalar certificate.
-fn translate_words(fs: List<Function>) → Option<WordProgram> {
+// Try the compact form first for consumers of the direct lowering
+// certificate. The general scalar translation also resolves mixed results.
+fn translate_direct(fs: List<Function>) → Option<WordProgram> {
     translate_program(fs.map(λ f => f.explicit_reads())).and_then(λ p => p.as_words())
+}
+
+fn translate_words(fs: List<Function>) → Option<ScalarProgram> {
+    translate_program(fs.map(λ f => f.explicit_reads())).map(Program::resolve)
 }
 
 // A shifted view can be recreated after the shift from a still-available

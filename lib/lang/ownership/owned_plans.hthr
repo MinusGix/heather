@@ -204,6 +204,7 @@ fn live_numbers(live: Live) → List<Nat> {
     match live {
         All => [0],
         Only(vs) => Cons(1, Cons(vs.len(), views_numbers(vs))),
+        Uniform(ws) => Cons(3, Cons(ws.len(), ws)),
         Table(t) => Cons(2, Cons(t.views().len(), views_numbers(t.views()))),
     }
 }

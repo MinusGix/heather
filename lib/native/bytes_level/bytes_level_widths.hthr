@@ -1,6 +1,6 @@
 // Infer a candidate live row from the actual operand widths, then check
-// it independently. Use the scalar evaluator only when every routine
-// passes. A conflicting use is never silently truncated.
+// it independently. This certificate proves the original ids suffice
+// without allocating any extra scalar slots.
 import bytes_level_views;
 import bytes_level_agree::{View};
 import bytes_level_packed;
