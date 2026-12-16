@@ -332,7 +332,8 @@ theorem Site::wide_finish<M>(self site: Site<M>, rule: ScatterRule, stack: Stack
 // x is the sixth argument when one exists, ignored otherwise. Each
 // subsequent public stack word has a width and an unmodified value.
 fn SysvScatterEntry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type
 {
     let plan = scatter_plan(outputs);
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
@@ -345,10 +346,10 @@ fn SysvScatterEntry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stac
     (b: Nat) → wide_separate(b, args) → s.gprs.rdi = spans.at(b) → spans.written(b) = True → plan.capacity() <= spans.size(b) →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret) →
-    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    rooms(0) <= i → (n: Nat) → io.Answerable() →
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
         site.IndirectReached(rule, stack, spans, s, many_widths(xs).len(), plan, i, b, ret, run(p, blocks, n, 0, args, heap, io)),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks),
+        site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks),
             0, args, heap, io, i, n),
         calls, going_least(n, run(p, blocks, n, 0, args, heap, io)), Running(s, io)))
 }
@@ -416,23 +417,18 @@ theorem Site::wide_tracked<M>(self site: Site<M>, rule: ScatterRule, stack: Stac
 }
 
 theorem sysv_scatter_entry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>, tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_scatter_ready(rule, p, site.program, arity, outputs, regs, widths) = True,
     valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_wide_bytes(arity, outputs, regs, widths) = bytes):
-    SysvScatterEntry<M>(rule, p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes)
+    SysvScatterEntry<M>(rule, p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
     let plan = scatter_plan(outputs);
-    let room = stop_rooms(p.routines);
-    let peak = program_peak(p, blocks);
-    let meaning = program_meaning(p, blocks);
-    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
-        room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
+    let body = sysv_body<M>(p, site, stack, top, spans, blocks, rooms, depth, tracks, unguarded);
     let bounded = Nat::le_of_leb(widths.len(), 256, and_true_left(and_true_right(valid)));
-    let clause = λ (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) (s: MachineState<M>) (i: Nat) (ret: u64) =>
-        routine_rooms(p.routines, f) <= i → (n: Nat) → io.Answerable() →
-            site.Tracked(stack, spans, s, i, ret, io, n, meaning(n, f, args, heap, io),
-                site.OutOfRoom(stack, room, peak, meaning, f, args, heap, io, i, n));
+    let clause = SysvClause<M>(p, site, stack, spans, blocks, rooms, depth);
     λ loan allowed xs same => {
         let count = many_widths(xs).len();
         let few: (count <= 256) = rewrite(same, bounded);
@@ -441,7 +437,7 @@ theorem sysv_scatter_entry<M>(rule: ScatterRule, p: Program, site: Site<M>, stac
             let start = site.wide_admit(rule, stack, spans, top, p, blocks, clause, body, arity, outputs, regs, widths, ready, loan, allowed,
                 xs, and_true_left(valid), few, args, heap, io, s, base, resident, i, fits, x, input, words, inj);
             let o = run(p, blocks, n, 0, args, heap, io);
-            let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
+            let esc = site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n);
             let shape = wide_shape(rule, p, site.program, blocks, n, args, heap, io, arity, outputs, regs, widths, ready);
             site.wide_tracked(rule, stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved, dst, written, capacity,
                 few, start.witness, io, n, o, esc, shape, start.proof(enough, n, answers))
@@ -450,17 +446,20 @@ theorem sysv_scatter_entry<M>(rule: ScatterRule, p: Program, site: Site<M>, stac
 }
 
 fn SysvWideEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type
 {
-    SysvScatterEntry<M>(scalar_rule(), p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes)
+    SysvScatterEntry<M>(scalar_rule(), p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes, rooms := rooms, depth := depth)
 }
 
 theorem sysv_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>, tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    arity, outputs: Nat, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_wide_ready(p, site.program, arity, outputs, regs, widths) = True,
     valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_wide_bytes(arity, outputs, regs, widths) = bytes):
-    SysvWideEntry<M>(p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes)
+    SysvWideEntry<M>(p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     sysv_scatter_entry<M>(scalar_rule(), p, site, stack, top, spans, blocks, arity, outputs, regs, widths, bytes, tracks, unguarded,
-        ready, valid, encoded)
+        ready, valid, encoded, rooms := rooms, depth := depth)
 }

@@ -40,9 +40,10 @@ import owned_pin_returned;
 
 fn PinnedFramed<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     blocks: Blocks, ds, out: List<Dyn(tys)>, args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io, i: Nat,
-    post: Nat → x86_64_call_contract::Answer → (Running<M, Io> → Type) → Type) → Type
+    post: Nat → x86_64_call_contract::Answer → (Running<M, Io> → Type) → Type,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type
 {
-    routine_rooms(placed.routines, 0) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(0)).body) = False →
+    rooms(0) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(0)).body) = False →
     (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (inj: Nat → Nat) →
     Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(0)).sig.params) → p.pres(0, ds) →
     Lendable(tys, p.strs, (p.fns(0)).sig.params, h, vs) → HeapInjects(tys, p.strs, inj, h, hb) → RoomPast(blocks, hb) →
@@ -51,29 +52,32 @@ fn PinnedFramed<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, si
     Exists<level2::Answer(tys)>(λ a => Exists<x86_64_call_contract::Answer>(λ b =>
         Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, out) ∧
         (AnswerLowers(tys, p.strs, (p.fns(0)).sig, inj, h, a, b) ∧ post(m, b,
-            site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m)))))
+            site.OutOfRoom(stack, depth, placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m)))))
 }
 
 theorem pinned_after<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, args: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
-    t: MachineState<M>, i: Nat, back: u64, private: PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, t, i, back),
+    t: MachineState<M>, i: Nat, back: u64,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    private: PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, t, i, back),
     post: Nat → x86_64_call_contract::Answer → (Running<M, Io> → Type) → Type,
     finish: (m: Nat) → (inj: Nat → Nat) → (h: level2::Heap(tys)) → (a: level2::Answer(tys)) → (b: x86_64_call_contract::Answer) →
         Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, out) → AnswerLowers(tys, p.strs, (p.fns(0)).sig, inj, h, a, b) →
         (esc: Running<M, Io> → Type) → site.Tracked(stack, spans, t, i, back, io, m, x86_64_call_contract::Done(b), esc) → post(m, b, esc)):
-    PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, i, post)
+    PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, i, post, rooms := rooms, depth := depth)
 {
     λ room m answers jumps n fuel vs h inj reads coded pre lends heaps past lowers writes need has_need enough => {
         let a = private(room, m, answers, jumps, n, fuel, vs, h, inj, reads, coded, pre, lends, heaps, past, lowers, writes, need, has_need, enough);
         let b = a.proof;
-        let esc = site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m);
+        let esc = site.OutOfRoom(stack, depth, placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m);
         let done = finish(m, inj, h, a.witness, b.witness, b.proof.left, b.proof.right.left, esc, b.proof.right.right);
         Exists(a.witness, Exists(b.witness, ⟨b.proof.left, ⟨b.proof.right.left, done⟩⟩))
     }
 }
 
 fn PinnedManyEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type
 {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: List<SysvInput>) → many_widths(xs) = widths →
@@ -86,19 +90,20 @@ fn PinnedManyEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program,
     Injected<M>(site.data, spans, hb, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(many_entry(i, widths.len()))) = Some(ret) →
     PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, i,
-        λ m b esc => site.Tracked(stack, spans, s, many_entry(i, widths.len()), ret, io, m, x86_64_call_contract::Done(b), esc))
+        λ m b esc => site.Tracked(stack, spans, s, many_entry(i, widths.len()), ret, io, m, x86_64_call_contract::Done(b), esc), rooms := rooms, depth := depth)
 }
 
 theorem pinned_many_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
-    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth),
     unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_many_ready(placed, site.program, regs, widths) = True,
     valid: sysv_many_valid(regs, widths) = True, encoded: sysv_many(regs, widths) = bytes):
-    PinnedManyEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, bytes)
+    PinnedManyEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
     let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
-        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
+        λ g args hb io s i ret => g = 0 → PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, s, i, ret);
     have private: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(), clause) = rewrite(sym(unguarded), pin);
     let bounded = Nat::le_of_leb(widths.len(), 256, and_true_left(and_true_right(valid)));
     λ loan allowed xs same => {
@@ -112,7 +117,7 @@ theorem pinned_many_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
             pinned_after<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, front.state, i, front.back, start.proof(refl),
                 λ m b esc => site.Tracked(stack, spans, s, many_entry(i, count), ret, io, m, x86_64_call_contract::Done(b), esc),
                 λ m _ _ _ b _ _ esc claim => site.many_tracked(stack, spans, top, s, i, regs, xs, ret, loan, fits, saved, few, front,
-                    io, m, x86_64_call_contract::Done(b), esc, claim))
+                    io, m, x86_64_call_contract::Done(b), esc, claim), rooms := rooms, depth := depth)
         }
     }
 }
@@ -155,7 +160,8 @@ fn PinnedScatterPost<M>(rule: ScatterRule, projects: x86_64_call_contract::Answe
 fn PinnedScatterEntry<M>(rule: ScatterRule, projects: x86_64_call_contract::Answer → Type,
     tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity, outputs: Nat,
-    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type
 {
     let plan = scatter_plan(outputs);
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
@@ -169,24 +175,26 @@ fn PinnedScatterEntry<M>(rule: ScatterRule, projects: x86_64_call_contract::Answ
     Injected<M>(site.data, spans, hb, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(wide_base(many_widths(xs).len(), i) + 16)) = Some(ret) →
     PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, args, hb, io, i,
-        PinnedScatterPost<M>(rule, projects, site, stack, spans, s, many_widths(xs).len(), plan, i, b, ret, io))
+        PinnedScatterPost<M>(rule, projects, site, stack, spans, s, many_widths(xs).len(), plan, i, b, ret, io), rooms := rooms, depth := depth)
 }
 
 theorem pinned_scatter_entry<M>(rule: ScatterRule, projects: x86_64_call_contract::Answer → Type,
     tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity, outputs: Nat,
-    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>, pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth),
     unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_scatter_ready(rule, placed, site.program, arity, outputs, regs, widths) = True,
     valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_wide_bytes(arity, outputs, regs, widths) = bytes,
     shape: (inj: Nat → Nat) → (h: level2::Heap(tys)) → (a: level2::Answer(tys)) → (b: x86_64_call_contract::Answer) →
         Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, out) → AnswerLowers(tys, p.strs, (p.fns(0)).sig, inj, h, a, b) →
         projects(b) ∧ rule.shape(scatter_plan(outputs), b)):
-    PinnedScatterEntry<M>(rule, projects, tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes)
+    PinnedScatterEntry<M>(rule, projects, tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
     let plan = scatter_plan(outputs);
     let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
-        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
+        λ g args hb io s i ret => g = 0 → PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, s, i, ret);
     have private: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(), clause) = rewrite(sym(unguarded), pin);
     let bounded = Nat::le_of_leb(widths.len(), 256, and_true_left(and_true_right(valid)));
     λ loan allowed xs same => {
@@ -203,26 +211,29 @@ theorem pinned_scatter_entry<M>(rule: ScatterRule, projects: x86_64_call_contrac
                     let returned = shape(map, h, a, ans, read, lowers);
                     ⟨returned.left, site.wide_tracked(rule, stack, spans, top, s, i, b, arity, ret, x, xs, regs, plan, loan, fits, saved,
                         dst, written, capacity, few, front, io, m, x86_64_call_contract::Done(ans), esc, returned.right, claim)⟩
-                })
+                }, rooms := rooms, depth := depth)
         }
     }
 }
 
 fn PinnedWideEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity, outputs: Nat,
-    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type
 {
     PinnedScatterEntry<M>(scalar_rule(), λ a => a.words = source_values(tys, source_returns(tys, (p.fns(0)).sig, out)),
-        tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes)
+        tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes, rooms := rooms, depth := depth)
 }
 
 theorem pinned_wide_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity, outputs: Nat,
-    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>, pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth),
     unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_wide_ready(placed, site.program, arity, outputs, regs, widths) = True,
     valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_wide_bytes(arity, outputs, regs, widths) = bytes,
     shape: pin_wide_ready(tys, (p.fns(0)).sig, out, outputs) = True):
-    PinnedWideEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes)
+    PinnedWideEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, outputs, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     let sig = (p.fns(0)).sig;
     let plan = scatter_plan(outputs);
@@ -232,7 +243,7 @@ theorem pinned_wide_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
             let returned = pinned_returns(tys, p.strs, sig, map, h, a, ans, out, read, lowers, and_true_right(shape));
             let result = wide_pin_shape(tys, plan, ans, source_returns(tys, sig, out), and_true_right(and_true_left(shape)), returned);
             ⟨returned, result⟩
-        })
+        }, rooms := rooms, depth := depth)
 }
 
 // The shorter one-slice, three-result shim uses the same source
@@ -248,7 +259,8 @@ fn PinnedTriplePost<M>(tys: Nat → Type, sig: Sig, out: List<Dyn(tys)>, site: S
 }
 
 fn PinnedTripleEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, bytes: List<u8>) → Type
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type
 {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: Loc) → (len: u64) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
@@ -260,19 +272,20 @@ fn PinnedTripleEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Progra
     Injected<M>(site.data, spans, hb, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret) →
     PinnedFramed<M>(tys, p, placed, site, stack, blocks, ds, out, [x86_64_call_contract::Ref(xs), x86_64_call_contract::Word(len)], hb, io, i,
-        PinnedTriplePost<M>(tys, (p.fns(0)).sig, out, site, stack, spans, s, i, b, ret, io))
+        PinnedTriplePost<M>(tys, (p.fns(0)).sig, out, site, stack, spans, s, i, b, ret, io), rooms := rooms, depth := depth)
 }
 
 theorem pinned_triple_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, bytes: List<u8>,
-    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth),
     unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_sret_ready(placed, site.program) = True,
     encoded: sysv_sret_bytes() = bytes, shape: pin_wide_ready(tys, (p.fns(0)).sig, out, 3) = True):
-    PinnedTripleEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, bytes)
+    PinnedTripleEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
     let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
-        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
+        λ g args hb io s i ret => g = 0 → PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, s, i, ret);
     have private: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(), clause) = rewrite(sym(unguarded), pin);
     λ loan allowed xs len hb io s base resident i rsp fits b _ dst written capacity ptr length inject ret saved => {
         let start = site.sret_admit(stack, spans, top, placed, blocks, clause, private, ready, loan, allowed, xs, len, hb, io, s, base,
@@ -286,6 +299,6 @@ theorem pinned_triple_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed:
                 let result = triple_pin_shape(tys, ans, source_returns(tys, sig, out), and_true_right(and_true_left(shape)), returned);
                 ⟨returned, site.sret_tracked(stack, spans, top, s, i, b, ret, loan, fits, saved, dst, written, capacity, start.left.left,
                     start.left.right, io, m, x86_64_call_contract::Done(ans), esc, result, claim)⟩
-            })
+            }, rooms := rooms, depth := depth)
     }
 }

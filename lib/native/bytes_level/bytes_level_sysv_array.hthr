@@ -238,7 +238,8 @@ theorem ArrayLoan::below_return<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
 }
 
 fn SysvArraysEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, bytes: List<u8>) → Type {
+    regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
     next_rip(s.rip, bytes.len()) = site.origin →
@@ -248,9 +249,9 @@ fn SysvArraysEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, sit
     lower_values(spans, xs) = array_inputs(args, sysv_normalize(regs, s.gprs)) →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(i + 8 + array_reserve(arrays))) = Some(ret) →
-    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    rooms(0) <= i → (n: Nat) → io.Answerable() →
     site.Tracked(stack, spans, s, i + 8 + array_reserve(arrays), ret, io, n, run(p, blocks, n, 0, array_args(xs, bs, arrays), heap, io),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, array_args(xs, bs, arrays), heap, io, i, n))
+        site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, array_args(xs, bs, arrays), heap, io, i, n))
 }
 
 theorem Site::array_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
@@ -324,27 +325,21 @@ theorem Site::array_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, s
 
 theorem sysv_arrays_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, bytes: List<u8>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_arrays_ready(p, site.program, regs, args, arrays) = True,
     valid: sysv_arrays_valid(regs, arrays) = True, encoded: sysv_arrays(regs, args, arrays) = bytes):
-    SysvArraysEntry<M>(p, site, stack, top, spans, blocks, regs, args, arrays, bytes)
+    SysvArraysEntry<M>(p, site, stack, top, spans, blocks, regs, args, arrays, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
-    let room = stop_rooms(p.routines);
-    let peak = program_peak(p, blocks);
-    let meaning = program_meaning(p, blocks);
-    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
-        room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
-    let clause = λ (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) (s: MachineState<M>) (i: Nat) (ret: u64) =>
-        routine_rooms(p.routines, f) <= i → (n: Nat) → io.Answerable() →
-            site.Tracked(stack, spans, s, i, ret, io, n, meaning(n, f, args, heap, io),
-                site.OutOfRoom(stack, room, peak, meaning, f, args, heap, io, i, n));
+    let body = sysv_body<M>(p, site, stack, top, spans, blocks, rooms, depth, tracks, unguarded);
+    let clause = SysvClause<M>(p, site, stack, spans, blocks, rooms, depth);
     λ loan allowed xs heap io s base resident i bs c frame rsp words inj ret saved enough n answers => {
         let start = site.array_admit(stack, spans, top, p, blocks, clause, body, regs, args, arrays, ready, valid,
             loan, allowed, xs, heap, io, s, base, resident, i, bs, c, frame, rsp, words, inj);
         let actual = array_args(xs, bs, arrays);
-        let o = meaning(n, 0, actual, heap, io);
-        let esc = site.OutOfRoom(stack, room, peak, meaning, 0, actual, heap, io, i, n);
+        let o = run(p, blocks, n, 0, actual, heap, io);
+        let esc = site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, actual, heap, io, i, n);
         site.array_tracked(stack, spans, top, s, i, regs, args, arrays, ret, loan, heap, bs, c, frame, saved, valid,
             start.witness, io, n, o, esc, start.proof(enough, n, answers))
     }

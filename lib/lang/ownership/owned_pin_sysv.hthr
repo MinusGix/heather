@@ -29,7 +29,8 @@ import bytes_level_sysv;
 import owned_pin_entry;
 
 fn PinnedSysvEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, ns: List<SysvNarrow>, bytes: List<u8>) → Type {
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, ns: List<SysvNarrow>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
     next_rip(s.rip, bytes.len()) = site.origin →
@@ -38,19 +39,20 @@ fn PinnedSysvEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program,
     stack.Passed(lower_values(spans, args), i, sysv_after(ns, bytes, s)) → sysv_stack_top(placed, i) <= top →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: BitVec(64)) → read_word(site.data, s.memory, stack.at(i)) = Some(ret) →
-    PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, heap, io, s, i, ret)
+    PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, heap, io, s, i, ret)
 }
 
 theorem pinned_sysv_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, ns: List<SysvNarrow>, bytes: List<u8>,
-    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth),
     adapter: SysvAdapter<M>(ns, bytes), unguarded: any_guard(program_guards(placed.routines)) = False,
     ready: sysv_entry_ready(placed, site.program, ns) = True):
-    PinnedSysvEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, ns, bytes) {
+    PinnedSysvEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, ns, bytes, rooms := rooms, depth := depth) {
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(ready));
     let has_entry = Nat::le_of_leb(1, placed.routines.len(), and_true_left(and_true_right(ready)));
     have body: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(),
-        λ g args hb io s i ret => (g = 0) → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret)) =
+        λ g args hb io s i ret => (g = 0) → PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, s, i, ret)) =
         rewrite(sym(unguarded), pin);
     λ loan allowed args hb io s base resident i rsp fits passed above inject ret saved room m answers jumps n fuel vs h inj
         reads coded pre lends heaps past lowers writes need has_need enough => {
@@ -63,7 +65,7 @@ theorem pinned_sysv_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
             ret, saved, λ no => false_elim(no), refl, room, m, answers, jumps, n, fuel, vs, h, inj, reads, coded, pre, lends, heaps, past,
             lowers, writes, need, has_need, enough);
         let b = a.proof;
-        let esc = site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m);
+        let esc = site.OutOfRoom(stack, depth, placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m);
         let track = site.sysv_tracked(stack, spans, ns, bytes, s, i, ret, io, m, x86_64_call_contract::Done(b.witness), esc,
             prefix.left, prefix.right.right, b.proof.right.right);
         Exists(a.witness, Exists(b.witness, ⟨b.proof.left, ⟨b.proof.right.left, track⟩⟩))

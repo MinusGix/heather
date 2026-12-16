@@ -207,19 +207,22 @@ fn ViewProjection(tys: Nat → Type, strs: Strs(tys), sig: Sig, out: List<Dyn(ty
 
 fn PinnedViewEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity: Nat, refs: List<Bool>,
-    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type
 {
     PinnedScatterEntry<M>(view_rule(refs), ViewProjection(tys, p.strs, (p.fns(0)).sig, out),
-        tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, refs.len(), regs, widths, bytes)
+        tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, refs.len(), regs, widths, bytes, rooms := rooms, depth := depth)
 }
 
 theorem pinned_view_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>, arity: Nat, refs: List<Bool>,
-    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>, pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out),
+    regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth),
     unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_view_ready(placed, site.program, arity, refs, regs, widths) = True,
     valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_wide_bytes(arity, refs.len(), regs, widths) = bytes,
     shape: pin_view_ready(tys, p.strs, (p.fns(0)).sig, out, refs) = True):
-    PinnedViewEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, refs, regs, widths, bytes)
+    PinnedViewEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, refs, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     let sig = (p.fns(0)).sig;
     let plan = scatter_plan(refs.len());
@@ -233,5 +236,5 @@ theorem pinned_view_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
             let actual = trans(cong_fn<List<x86_64_call_contract::Value>, List<Bool>>(λ ws => ws.map(is_ref), returned.proof),
                 source_view_refs(tys, p.strs, outputs, returned.witness));
             ⟨returned, ViewResult(trans(actual, flags), count)⟩
-        })
+        }, rooms := rooms, depth := depth)
 }

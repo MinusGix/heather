@@ -2,6 +2,13 @@
 // lowering and the exact public prefix. Use distinct values with the top bit set in all
 // narrow arguments to catch a missing extension or swapped word.
 import bitvec;
+import logic;
+import nat;
+import bytes_level_placed;
+import bytes_level_sysv_many_frame;
+import bytes_level_sysv_aligned;
+import owned_plans;
+import owned_optimized;
 import list;
 import option;
 import shape;
@@ -28,6 +35,12 @@ import bytes_level_sysv_many_tests;
 import bytes_level_sysv_wide_tests;
 import owned_pin_framed;
 
+// Both bodies have three stack slots. The public return address also
+// sits above the adapter's own frame, including its private CALL.
+fn mixed_rooms(f: Nat) → Nat { 24 }
+theorem one_total(): many_entry(mixed_rooms(0), 3) = 56 { refl }
+theorem four_total(): wide_base(3, mixed_rooms(0)) + 16 = 72 { refl }
+
 owned fn mixed_one(a, b: u64, c: u32, d, e, f: u64, g: u16, h: u64, i: u8) → u64 {
     a + b + c.as_u64() + d + e + f + g.as_u64() + h - i.as_u64()
 }
@@ -45,20 +58,31 @@ fn one() → Program { place_program(mixed_one::schema, [mixed_one::ir]).unwrap_
 fn one_plan() → List<Place> { one().plan().unwrap_or([]) }
 fn one_code() → Prog { one().lower(one_plan()).unwrap_or(Start) }
 
+theorem one_placed(): one().Placed(one_plan(), one_code(), mixed_rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, refl⟩⟩⟩⟩
+}
+
+theorem one_short(): ¬one().Placed(one_plan(), one_code(), λ _ => 23) {
+    λ short => short.right.right.right.left
+}
+
 theorem one_public<M>(x: u64, fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedManyEntry<M>(spec_tys(mixed_one::schema), spec_prog(spec_tys(mixed_one::schema), spec_strs(mixed_one::schema),
         one_fs(), spec_dflt(mixed_one::schema), True), one(), Site<M>(fetch, data, one_code(), last, origin), stack, top, spans, blocks,
-        one_args(x), one_out(x), [SysvNarrow(2, 4)], [2, 8, 1], nine_bytes())
+        one_args(x), one_out(x), [SysvNarrow(2, 4)], [2, 8, 1], nine_bytes(), rooms := mixed_rooms, depth := constant_rooms(mixed_rooms))
 {
     let ds = mixed_one::schema;
     let p = spec_prog(spec_tys(ds), spec_strs(ds), one_fs(), spec_dflt(ds), True);
     let site = Site<M>(fetch, data, one_code(), last, origin);
-    let code = owned_end_to_end<M>(ds, one_fs(), refl, one(), refl, one_plan(), one_code(), refl, fetch, data, last, origin, stack, top, spans, blocks);
+    let plans = owned_plans(Some(one()), False);
+    let tracks = placed_tracks<M>(one(), one_plan(), site, mixed_rooms, one_placed(), stack, top, spans, blocks);
+    let code = owned_end_to_end_tracked<M>(ds, one_fs(), refl, False, plans, one(), refl, site, stack, top, spans, blocks,
+        mixed_rooms, constant_rooms(mixed_rooms), tracks);
     let pin = pinned_entry<M>(spec_tys(ds), p, one(), site, stack, top, spans, blocks, one_args(x), one_out(x),
-        code, leaf_denotes(ds, one_fs(), one_args(x), refl));
+        code, leaf_denotes(ds, one_fs(), one_args(x), refl), rooms := mixed_rooms, depth := constant_rooms(mixed_rooms));
     pinned_many_entry<M>(spec_tys(ds), p, one(), site, stack, top, spans, blocks, one_args(x), one_out(x),
-        [SysvNarrow(2, 4)], [2, 8, 1], nine_bytes(), pin, refl, refl, refl, refl)
+        [SysvNarrow(2, 4)], [2, 8, 1], nine_bytes(), pin, refl, refl, refl, refl, rooms := mixed_rooms, depth := constant_rooms(mixed_rooms))
 }
 
 owned fn mixed_four(a: u8, b, c, d, e: u64, f: u16, g: u8, h: u64, i: u32) → (x: u64, y: u64, z: u64, w: u64) {
@@ -80,18 +104,29 @@ fn four() → Program { place_program(mixed_four::schema, [mixed_four::ir]).unwr
 fn four_plan() → List<Place> { four().plan().unwrap_or([]) }
 fn four_code() → Prog { four().lower(four_plan()).unwrap_or(Start) }
 
+theorem four_placed(): four().Placed(four_plan(), four_code(), mixed_rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, refl⟩⟩⟩⟩
+}
+
+theorem four_short(): ¬four().Placed(four_plan(), four_code(), λ _ => 23) {
+    λ short => short.right.right.right.left
+}
+
 theorem four_public<M>(x: u64, fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedWideEntry<M>(spec_tys(mixed_four::schema), spec_prog(spec_tys(mixed_four::schema), spec_strs(mixed_four::schema),
         four_fs(), spec_dflt(mixed_four::schema), True), four(), Site<M>(fetch, data, four_code(), last, origin), stack, top, spans, blocks,
-        four_args(x), four_out(x), 9, 4, mixed_regs(), [1, 8, 4], mixed_bytes())
+        four_args(x), four_out(x), 9, 4, mixed_regs(), [1, 8, 4], mixed_bytes(), rooms := mixed_rooms, depth := constant_rooms(mixed_rooms))
 {
     let ds = mixed_four::schema;
     let p = spec_prog(spec_tys(ds), spec_strs(ds), four_fs(), spec_dflt(ds), True);
     let site = Site<M>(fetch, data, four_code(), last, origin);
-    let code = owned_end_to_end<M>(ds, four_fs(), refl, four(), refl, four_plan(), four_code(), refl, fetch, data, last, origin, stack, top, spans, blocks);
+    let plans = owned_plans(Some(four()), False);
+    let tracks = placed_tracks<M>(four(), four_plan(), site, mixed_rooms, four_placed(), stack, top, spans, blocks);
+    let code = owned_end_to_end_tracked<M>(ds, four_fs(), refl, False, plans, four(), refl, site, stack, top, spans, blocks,
+        mixed_rooms, constant_rooms(mixed_rooms), tracks);
     let pin = pinned_entry<M>(spec_tys(ds), p, four(), site, stack, top, spans, blocks, four_args(x), four_out(x),
-        code, leaf_denotes(ds, four_fs(), four_args(x), refl));
+        code, leaf_denotes(ds, four_fs(), four_args(x), refl), rooms := mixed_rooms, depth := constant_rooms(mixed_rooms));
     pinned_wide_entry<M>(spec_tys(ds), p, four(), site, stack, top, spans, blocks, four_args(x), four_out(x),
-        9, 4, mixed_regs(), [1, 8, 4], mixed_bytes(), pin, refl, refl, refl, refl, refl)
+        9, 4, mixed_regs(), [1, 8, 4], mixed_bytes(), pin, refl, refl, refl, refl, refl, rooms := mixed_rooms, depth := constant_rooms(mixed_rooms))
 }

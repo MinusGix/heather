@@ -7,6 +7,9 @@ import logic;
 import bytes_level;
 import bytes_level_plan;
 import bytes_level_routines;
+import bytes_level_placed;
+import owned_optimized;
+import owned_plans;
 import bytes_memory;
 import function_ir_lower::{Place};
 import x86_64_asm;
@@ -123,3 +126,31 @@ def mismatched_store::ir: Func = wrong_value::ir;
 def mismatched_store::schema: List<TypeDesc> = wrong_value::schema;
 // expect-error: the kernel rejected `mismatched_store::pin` (NotConvertible)
 generate pin_write("mismatched_store");
+
+// On this leaf the chosen placement has no frame. The exact room
+// table carries the same source equality through the public entry.
+fn fetch_rooms(f: Nat) → Nat { 0 }
+
+theorem fetch_placement(): fetch_placed().Placed(fetch_places(), fetch_code(), fetch_rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, refl⟩⟩⟩⟩
+}
+
+theorem fetch_at_zero<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64),
+    access: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
+    stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
+    PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(fetch::schema), fetch_fs(), spec_dflt(fetch::schema), True),
+        fetch_placed(), Site<M>(access, data, fetch_code(), last, origin), stack, top, spans, blocks, read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], [],
+        rooms := fetch_rooms, depth := constant_rooms(fetch_rooms))
+{
+    let p = spec_prog(read_tys(), spec_strs(fetch::schema), fetch_fs(), spec_dflt(fetch::schema), True);
+    let site = Site<M>(access, data, fetch_code(), last, origin);
+    let out: List<Dyn(read_tys())> = [owned_pin::read_word(fetch(xs, i, d))];
+    let plans = owned_plans(Some(fetch_placed()), False);
+    let tracks = placed_tracks<M>(fetch_placed(), fetch_places(), site, fetch_rooms, fetch_placement(), stack, top, spans, blocks);
+    let code = owned_end_to_end_tracked<M>(fetch::schema, fetch_fs(), refl, False, plans, fetch_placed(), refl, site, stack, top, spans, blocks,
+        fetch_rooms, constant_rooms(fetch_rooms), tracks);
+    let pin = pinned_entry<M>(read_tys(), p, fetch_placed(), site, stack, top, spans, blocks, read_args(xs, i, d), out, code, fetch::pin(fetch_PinInput(xs, i, d, fits)),
+        rooms := fetch_rooms, depth := constant_rooms(fetch_rooms));
+    pinned_sysv_entry<M>(read_tys(), p, fetch_placed(), site, stack, top, spans, blocks, read_args(xs, i, d), out, [], [], pin, sysv_adapter<M>([], [], refl, refl),
+        refl, refl, rooms := fetch_rooms, depth := constant_rooms(fetch_rooms))
+}

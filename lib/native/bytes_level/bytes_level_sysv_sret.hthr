@@ -10,6 +10,7 @@ import option;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
+import bytes_level_sysv;
 import bytes_level_start;
 import linux_world;
 import x86_64;
@@ -181,7 +182,8 @@ theorem Site::sret_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
 // supplies 16 bytes of room in addition to the routine's own budget.
 // The hidden destination b is a separate writable span from the slice.
 fn SysvSretEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    bytes: List<u8>) → Type
+    bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type
 {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: Loc) → (len: u64) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
@@ -192,10 +194,10 @@ fn SysvSretEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.
     s.gprs.rsi = xs.address(spans) → s.gprs.rdx = len →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret) →
-    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    rooms(0) <= i → (n: Nat) → io.Answerable() →
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
         site.SretReached(stack, spans, s, i, b, ret, run(p, blocks, n, 0, [Ref(xs), Word(len)], heap, io)),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks),
+        site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks),
             0, [Ref(xs), Word(len)], heap, io, i, n),
         calls, going_least(n, run(p, blocks, n, 0, [Ref(xs), Word(len)], heap, io)), Running(s, io)))
 }
@@ -260,27 +262,22 @@ theorem Site::sret_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
 }
 
 theorem sysv_sret_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    bytes: List<u8>, tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_sret_ready(p, site.program) = True,
     encoded: sysv_sret_bytes() = bytes):
-    SysvSretEntry<M>(p, site, stack, top, spans, blocks, bytes)
+    SysvSretEntry<M>(p, site, stack, top, spans, blocks, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
-    let room = stop_rooms(p.routines);
-    let peak = program_peak(p, blocks);
-    let meaning = program_meaning(p, blocks);
-    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False,
-        room, peak, p.routines.len(), meaning) = rewrite(sym(unguarded), tracks);
-    let clause = λ (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) (s: MachineState<M>) (i: Nat) (ret: u64) =>
-        routine_rooms(p.routines, f) <= i → (n: Nat) → io.Answerable() →
-            site.Tracked(stack, spans, s, i, ret, io, n, meaning(n, f, args, heap, io),
-                site.OutOfRoom(stack, room, peak, meaning, f, args, heap, io, i, n));
+    let body = sysv_body<M>(p, site, stack, top, spans, blocks, rooms, depth, tracks, unguarded);
+    let clause = SysvClause<M>(p, site, stack, spans, blocks, rooms, depth);
     λ loan allowed xs len heap io s base resident i rsp fits b _ dst written capacity ptr count inj ret saved enough n answers => {
         let start = site.sret_admit(stack, spans, top, p, blocks, clause, body, ready, loan, allowed, xs, len, heap, io, s, base,
             resident, i, rsp, fits, ptr, count, inj);
         let args: List<Value> = [Ref(xs), Word(len)];
         let o = run(p, blocks, n, 0, args, heap, io);
-        let esc = site.OutOfRoom(stack, room, peak, meaning, 0, args, heap, io, i, n);
+        let esc = site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n);
         let shape = sret_shape(p, site.program, blocks, n, args, heap, io, ready);
         site.sret_tracked(stack, spans, top, s, i, b, ret, loan, fits, saved, dst, written, capacity,
             start.left.left, start.left.right, io, n, o, esc, shape, start.right(enough, n, answers))

@@ -4,6 +4,8 @@ import bytes_level;
 import bytes_memory;
 import bytes_level_routines;
 import bytes_level_plan;
+import bytes_level_placed;
+import x86_64;
 import function_ir_lower;
 import bytes_level_sysv;
 import x86_64_fetch;
@@ -122,3 +124,33 @@ theorem nine_direct<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: Lis
 
 theorem offset_refused():
     sysv_entry_ready(echo_word(), At(At(Start, 0, Code([0x90])), 1, Ret), []) = False { refl }
+
+// Only the ninth word is used. The caller still supplies and protects
+// all 13 stack arguments. The actual callee copies three words.
+fn tail_row() → Routine { Routine(List::count_from(0, 19).map(λ i => word_id(i)), Leaf([]), [word_id(8)]) }
+fn dead_tail() → Program { Program([tail_row()]) }
+
+fn tail_places() → List<Place> { [Saving(0), CallSlots(3), Slot(2, Rcx, True), Into(Rax)] }
+fn tail_code() → Prog { dead_tail().lower(tail_places()).unwrap_or(Start) }
+fn tail_rooms(f: Nat) → Nat { 24 }
+
+theorem tail_above(): sysv_stack_bytes(dead_tail()) = 104 { refl }
+
+theorem tail_placed(): dead_tail().Placed(tail_places(), tail_code(), tail_rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, refl⟩⟩⟩⟩
+}
+
+theorem tail_too_short(): ¬dead_tail().Placed(tail_places(), tail_code(), λ _ => 23) {
+    λ short => short.right.right.right.left
+}
+
+theorem tail_below<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    SysvEntry<M>(dead_tail(), Site<M>(fetch, data, tail_code(), last, origin), stack, top, spans, blocks, [], [],
+        rooms := tail_rooms, depth := constant_rooms(tail_rooms))
+{
+    let site = Site<M>(fetch, data, tail_code(), last, origin);
+    sysv_entry<M>(dead_tail(), site, stack, top, spans, blocks, [], [],
+        placed_tracks<M>(dead_tail(), tail_places(), site, tail_rooms, tail_placed(), stack, top, spans, blocks),
+        sysv_adapter<M>([], [], refl, refl), refl, refl, rooms := tail_rooms, depth := constant_rooms(tail_rooms))
+}

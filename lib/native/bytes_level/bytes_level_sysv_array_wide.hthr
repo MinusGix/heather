@@ -233,8 +233,11 @@ theorem Site::array_wide_tracked<M>(self site: Site<M>, rule: ScatterRule, stack
         claim.witness, going_least(n, o), Running(s, io), t, steps, done))
 }
 
+// The adapter installs the same floor even for an acyclic routine.
+// Its private room must fit above that floor at budget - 8.
 fn SysvArrayScatterEntry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>) → Type {
+    regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type {
     let i = budget - 8;
     let plan = scatter_plan(outputs);
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
@@ -246,41 +249,36 @@ fn SysvArrayScatterEntry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack:
     ArrayWideInput<M>(site, stack, top, spans, s, heap, i, regs, args, arrays, extra, xs, bs, c, b, plan) →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(guard_array_slot(i, args, arrays))) = Some(ret) →
-    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    rooms(0) <= i → (n: Nat) → io.Answerable() →
     Exists<Nat>(λ calls => site.LinuxPerformsOr(stack,
         site.IndirectReached(rule, stack, spans, s, 0, plan, array_output_base(i, args, arrays), b, ret,
             run(p, blocks, n, 0, array_args(xs, bs, arrays), heap, io)),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, array_args(xs, bs, arrays), heap, io, i, n),
+        site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, array_args(xs, bs, arrays), heap, io, i, n),
         calls, going_least(n, run(p, blocks, n, 0, array_args(xs, bs, arrays), heap, io)), Running(s, io)))
 }
 
 theorem sysv_array_scatter_entry<M>(rule: ScatterRule, p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     ready: sysv_array_scatter_ready(rule, p, site.program, regs, widths, args, arrays, outputs) = True,
     valid: sysv_guard_array_valid(regs, widths, args, arrays, budget) = True, encoded: sysv_array_wide(regs, widths, args, arrays, outputs, budget) = bytes):
-    SysvArrayScatterEntry<M>(rule, p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes)
+    SysvArrayScatterEntry<M>(rule, p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes, rooms := rooms, depth := depth)
 {
     rewrite sym(encoded);
     let i = budget - 8;
     let minimum = Nat::le_of_leb(8, budget, and_true_left(and_true_left(and_true_right(valid))));
     let budget_eq: (i + 8 = budget) = omega;
     have checked: (sysv_guard_array_valid(regs, widths, args, arrays, i + 8) = True) = rewrite(budget_eq, valid);
-    let room = stop_rooms(p.routines);
-    let peak = program_peak(p, blocks);
-    let meaning = program_meaning(p, blocks);
-    let clause = λ (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) (s: MachineState<M>) (i: Nat) (ret: u64) =>
-        routine_rooms(p.routines, f) <= i → (n: Nat) → io.Answerable() →
-            site.Tracked(stack, spans, s, i, ret, io, n, meaning(n, f, args, heap, io),
-                site.OutOfRoom(stack, room, peak, meaning, f, args, heap, io, i, n));
+    let clause = SysvClause<M>(p, site, stack, spans, blocks, rooms, depth);
     λ loan allowed extra same => {
         rewrite sym(same);
         λ xs heap io s base resident bs c b input inj ret saved enough n answers => {
             let start = site.array_wide_admit(rule, stack, spans, top, p, blocks, clause, tracks, regs, widths, args, arrays, outputs, i, ready, checked, extra, same,
                 loan, allowed, xs, heap, io, s, rewrite(budget_eq, base), rewrite(budget_eq, resident), bs, c, b, input, inj);
             let actual = array_args(xs, bs, arrays);
-            let o = meaning(n, 0, actual, heap, io);
-            let esc = site.OutOfRoom(stack, room, peak, meaning, 0, actual, heap, io, i, n);
+            let o = run(p, blocks, n, 0, actual, heap, io);
+            let esc = site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, actual, heap, io, i, n);
             let shape = wide_shape(rule, p, site.program, blocks, n, actual, heap, io, args + 2 * arrays.len(), outputs, regs,
                 array_scatter_widths(widths, args, arrays), and_true_left(ready));
             site.array_wide_tracked(rule, stack, spans, top, s, i, regs, widths, args, arrays, outputs, extra, checked,
@@ -291,33 +289,37 @@ theorem sysv_array_scatter_entry<M>(rule: ScatterRule, p: Program, site: Site<M>
 }
 
 fn SysvArrayWideEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>) → Type {
-    SysvArrayScatterEntry<M>(scalar_rule(), p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes)
+    regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type {
+    SysvArrayScatterEntry<M>(scalar_rule(), p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes, rooms := rooms, depth := depth)
 }
 
 theorem sysv_array_wide_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, outputs, budget: Nat, bytes: List<u8>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     ready: sysv_array_scatter_ready(scalar_rule(), p, site.program, regs, widths, args, arrays, outputs) = True,
     valid: sysv_guard_array_valid(regs, widths, args, arrays, budget) = True, encoded: sysv_array_wide(regs, widths, args, arrays, outputs, budget) = bytes):
-    SysvArrayWideEntry<M>(p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes)
+    SysvArrayWideEntry<M>(p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes, rooms := rooms, depth := depth)
 {
     sysv_array_scatter_entry<M>(scalar_rule(), p, site, stack, top, spans, blocks, regs, widths, args, arrays, outputs, budget, bytes,
-        tracks, ready, valid, encoded)
+        tracks, ready, valid, encoded, rooms := rooms, depth := depth)
 }
 
 fn SysvArrayViewEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, refs: List<Bool>, budget: Nat, bytes: List<u8>) → Type {
-    SysvArrayScatterEntry<M>(view_rule(refs), p, site, stack, top, spans, blocks, regs, widths, args, arrays, refs.len(), budget, bytes)
+    regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, refs: List<Bool>, budget: Nat, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type {
+    SysvArrayScatterEntry<M>(view_rule(refs), p, site, stack, top, spans, blocks, regs, widths, args, arrays, refs.len(), budget, bytes, rooms := rooms, depth := depth)
 }
 
 theorem sysv_array_view_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     regs: List<SysvNarrow>, widths: List<Nat>, args: Nat, arrays: List<Scratch>, refs: List<Bool>, budget: Nat, bytes: List<u8>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     ready: sysv_array_scatter_ready(view_rule(refs), p, site.program, regs, widths, args, arrays, refs.len()) = True,
     valid: sysv_guard_array_valid(regs, widths, args, arrays, budget) = True, encoded: sysv_array_wide(regs, widths, args, arrays, refs.len(), budget) = bytes):
-    SysvArrayViewEntry<M>(p, site, stack, top, spans, blocks, regs, widths, args, arrays, refs, budget, bytes)
+    SysvArrayViewEntry<M>(p, site, stack, top, spans, blocks, regs, widths, args, arrays, refs, budget, bytes, rooms := rooms, depth := depth)
 {
     sysv_array_scatter_entry<M>(view_rule(refs), p, site, stack, top, spans, blocks, regs, widths, args, arrays, refs.len(), budget, bytes,
-        tracks, ready, valid, encoded)
+        tracks, ready, valid, encoded, rooms := rooms, depth := depth)
 }

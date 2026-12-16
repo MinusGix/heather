@@ -3552,14 +3552,20 @@ theorem program_returns<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
 
 theorem pred_sub(n: Nat): n.pred() = n - 1 { match n { Zero => refl, Succ(m) => { omega } } }
 
+fn ReadyProgram<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
+    floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, routines: List<Routine>) → Type {
+    (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) →
+        (RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, arena, f), floored, room, top, blocks, routines.len(), f, r, asm_labels(site.program)(f + 1)) ∧
+        RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, arena, f), floored, room, top, blocks, routines.len(), f, r,
+            asm_labels(site.program)(f + 1)))
+}
+
 // And going: at fuel `n + 1` a routine's run still going makes at least
 // `n` machine steps from its entry, its calls still going at least `n - 1`
 // each from theirs and the CALL one, or escapes.
-theorem program_stops<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
+theorem ready_stops<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
     floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, routines: List<Routine>,
-    valid: routines_valid(program_signatures(routines), routines) = True, scoped: Scoped::all(routines), law: RoomLaw(routines, room),
-    by_routine: ByRoutine(routines, guards, rooms, stop, arena),
-    at: RoutinesAt<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, program_signatures(routines), routines.len(), routines, 0),
+    scoped: Scoped::all(routines), ready: ReadyProgram<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines),
     alloc: Bool, subs: routines_allocate(routines) = True → alloc = True,
     every: alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h), x: Stop, fuel: Nat):
     (cap: Nat) → CalleesStop<M>(x, site, stack, spans, rooms, floored, top, routines.len(),
@@ -3576,13 +3582,13 @@ theorem program_stops<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), 
             let callees = (match cap as λ c => CalleesReturn<M>(site, stack, spans, rooms, floored, top, routines.len(), peak_answers(spans, alloc, calls, peaks, c),
                 spends_at<M>(site, stack, arena, rooms_below(room, c))) {
                 Zero => λ g lower args2 heap2 io2 a2 answered2 => false_elim(Nat::not_succ_le_zero(peaks(g, args2, heap2, io2), answered2.right.left)),
-                Succ(c) => program_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, valid, scoped, law, by_routine, at,
+                Succ(c) => ready_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, scoped, λ g r nth => ready(g, r, nth).left,
                     alloc, subs, n, c),
             });
             let callees_stop = (match cap as λ c => CalleesStop<M>(x, site, stack, spans, rooms, floored, top, routines.len(), peak_stops(x, calls, peaks, c),
                 x.least(n.pred()), spends_at<M>(site, stack, arena, rooms_below(room, c))) {
                 Zero => λ g lower args2 heap2 io2 stopped2 => false_elim(Nat::not_succ_le_zero(peaks(g, args2, heap2, io2), stopped2.right)),
-                Succ(c) => program_stops<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, valid, scoped, law, by_routine, at,
+                Succ(c) => ready_stops<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, scoped, ready,
                     alloc, subs, every, x, n, c),
             });
             (match routines.nth(f) as λ y => routines.nth(f) = y →
@@ -3597,13 +3603,28 @@ theorem program_stops<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), 
                 Some(r) => λ nth ran peaked => {
                     let q = r.peak(blocks, calls, peaks, n, args, heap, io);
                     let within: (q <= cap) = Nat::le_of_succ_succ(q, cap, peaked);
-                    routine_of_program<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, valid, law, by_routine, at, f, r,
-                        nth).right(calls, peaks, n, cap, alloc, λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), callees, program_grows(routines, blocks, scoped, n), program_extends(routines, blocks, scoped, n),
+                    ready(f, r, nth).right(calls, peaks, n, cap, alloc, λ h => subs(routines_allocate_nth(routines, f, r, nth, h)), callees, program_grows(routines, blocks, scoped, n), program_extends(routines, blocks, scoped, n),
                         program_stop_extends(routines, blocks, scoped, n), program_grows_heap(routines, blocks, n), every, x, x.least(n.pred()), callees_stop, x.least_pred(n), args, heap, io, ran, within, i)
                 },
             })(refl, stopped.left, stopped.right)
         },
     }
+}
+
+theorem program_stops<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>,
+    floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, routines: List<Routine>,
+    valid: routines_valid(program_signatures(routines), routines) = True, scoped: Scoped::all(routines), law: RoomLaw(routines, room),
+    by_routine: ByRoutine(routines, guards, rooms, stop, arena),
+    at: RoutinesAt<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, program_signatures(routines), routines.len(), routines, 0),
+    alloc: Bool, subs: routines_allocate(routines) = True → alloc = True,
+    every: alloc = True → (h: Heap) → ArenaConsistent(spans, spans.arena, h), x: Stop, fuel: Nat):
+    (cap: Nat) → CalleesStop<M>(x, site, stack, spans, rooms, floored, top, routines.len(),
+        peak_stops(x, program_calls(routines, blocks, fuel), program_peaks(routines, blocks, fuel), cap + 1), x.least(fuel.pred()),
+        spends_at<M>(site, stack, arena, λ (h: Nat) => room(h, cap))) {
+    ready_stops<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines, scoped,
+        λ f r nth => routine_of_program<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, routines,
+            valid, law, by_routine, at, f, r, nth),
+        alloc, subs, every, x, fuel)
 }
 
 theorem answered_args(words: List<BitVec(64)>, gprs: Gprs, held: Answered(answer_head(words), answer_tail(words), gprs)):
@@ -3633,11 +3654,11 @@ theorem out_of_room_of_ceiling<M>(site: Site<M>, stack: Stack<M>(site.fetch, sit
 // machine steps where the run is still going, its world the run's; exits
 // where the run exits; or is spent where the run's room by depth is not
 // there (`Site::Tracks`).
-theorem program_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat,
+theorem ready_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat,
     floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks,
-    p: Program, valid: p.valid() = True, scoped: Scoped::all(p.routines), law: RoomLaw(p.routines, room), by_routine: ByRoutine(p.routines, guards, rooms, stop, None),
+    p: Program,
     at: Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
-        RoutinesAt<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, program_signatures(p.routines), p.routines.len(), p.routines, 0),
+        (Scoped::all(p.routines) ∧ ReadyProgram<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines)),
     quiet: p.allocates() = False):
     site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, floored, room,
         λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run_peak(p, blocks, n, f, args, heap, io), p.routines.len(),
@@ -3655,8 +3676,8 @@ theorem program_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
             site.Tracked(stack, spans, s, i, ret, io, n, y, Out) {
             Done(a) => λ ran => {
                 let c = Ceiling<M>(spends_at<M>(site, stack, None, λ (h: Nat) => room(h, peak))(f, i), a.io);
-                let returns = program_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, valid, scoped, law, by_routine,
-                    all, False, λ h => absurd(trans(sym(quiet), h)), n, peak, f, below, args, heap, io, a, ⟨ran, ⟨(peak + 1).le_refl(), λ e => absurd(e)⟩⟩, i);
+                let returns = ready_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left,
+                    λ g r nth => all.right(g, r, nth).left, False, λ h => absurd(trans(sym(quiet), h)), n, peak, f, below, args, heap, io, a, ⟨ran, ⟨(peak + 1).le_refl(), λ e => absurd(e)⟩⟩, i);
                 let goal = λ (t: Running<M, Io>) => (t.state.rip = ret) ∧ (site.Resident(t.state.memory) ∧ ((read_gpr(Rsp, t.state.gprs) = stack.at(i + 8)) ∧
                     RoutinePostNow<M>(site, stack, spans, a)(i, Running<M, Io>(s, io), t)));
                 let out = out_of_room_of_ceiling<M>(site, stack, room, peak_of, meaning, f, args, heap, io, i, n, a.io,
@@ -3677,7 +3698,7 @@ theorem program_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
                 let c = x.ceiling(spends_at<M>(site, stack, None, λ (h: Nat) => room(h, peak))(f, i));
                 Exists(c.count(), out_of_room_of_ceiling<M>(site, stack, room, peak_of, meaning, f, args, heap, io, i, n, o,
                     cong_fn<Ran<Answer>, Option<List<Exchange>>>(λ r => history(r), ran), x.Reached(site, stack), c.count(), 0, Running<M, Io>(s, io),
-                    program_stops<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, valid, scoped, law, by_routine, all, False, λ h => absurd(trans(sym(quiet), h)), λ e => absurd(e), x, n,
+                    ready_stops<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left, all.right, False, λ h => absurd(trans(sym(quiet), h)), λ e => absurd(e), x, n,
                         peak, f, below, args, heap, io, ⟨stopped, (peak + 1).le_refl()⟩, i)(Running<M, Io>(s, io), here, resident, i, rsp, inside, entry,
                         ret, saved)))
             },
@@ -3689,13 +3710,27 @@ theorem program_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
                     out_of_room_of_ceiling<M>(site, stack, room, peak_of, meaning, f, args, heap, io, i, n, o,
                         cong_fn<Ran<Answer>, Option<List<Exchange>>>(λ r => history(r), ran), x.Reached(site, stack), c.count(), n.pred(),
                         Running<M, Io>(s, io),
-                        program_stops<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, valid, scoped, law, by_routine, all,
+                        ready_stops<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left, all.right,
                             False, λ h => absurd(trans(sym(quiet), h)), λ e => absurd(e), x, n, peak, f, below, args, heap, io, ⟨stopped, (peak + 1).le_refl()⟩, i)(Running<M, Io>(s, io), here, resident, i, rsp, inside,
                             entry, ret, saved))))
             },
             Stuck(_) => λ ran => Exists(0, Exists(s, Exists(0, ⟨refl, Inl(⟨trivial, trivial⟩)⟩))),
         })(refl)
     }
+}
+
+theorem program_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat,
+    floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks,
+    p: Program, valid: p.valid() = True, scoped: Scoped::all(p.routines), law: RoomLaw(p.routines, room), by_routine: ByRoutine(p.routines, guards, rooms, stop, None),
+    at: Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
+        RoutinesAt<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, program_signatures(p.routines), p.routines.len(), p.routines, 0),
+    quiet: p.allocates() = False):
+    site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, floored, room,
+        λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run_peak(p, blocks, n, f, args, heap, io), p.routines.len(),
+        λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run(p, blocks, n, f, args, heap, io)) {
+    ready_tracks<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, p,
+        λ loan lent => ⟨scoped, λ f r nth => routine_of_program<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines,
+            valid, law, by_routine, at(loan, lent), f, r, nth)⟩, quiet)
 }
 
 theorem emit_routines_scoped(routines: List<Routine>, bound: Nat): (prog: Prog) → (k: Nat) → (placement: List<Place>) → (names: Nat) →

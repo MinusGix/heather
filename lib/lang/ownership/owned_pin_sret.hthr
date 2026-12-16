@@ -53,7 +53,8 @@ fn PinnedSretPost<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), span
 }
 
 fn PinnedSretEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds: List<Dyn(tys)>, x, y, z: u64, bytes: List<u8>) → Type {
+    top: Nat, spans: Spans, blocks: Blocks, ds: List<Dyn(tys)>, x, y, z: u64, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (xs: Loc) → (len: u64) → (hb: x86_64_memory_contract::Heap) → (io: Io) → (s: MachineState<M>) →
     next_rip(s.rip, bytes.len()) = site.origin →
@@ -63,7 +64,7 @@ fn PinnedSretEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program,
     s.gprs.rsi = xs.address(spans) → s.gprs.rdx = len →
     Injected<M>(site.data, spans, hb, s.memory) →
     (ret: u64) → read_word(site.data, s.memory, stack.at(i + 16)) = Some(ret) →
-    routine_rooms(placed.routines, 0) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(0)).body) = False →
+    rooms(0) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(0)).body) = False →
     (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (inj: Nat → Nat) →
     Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(0)).sig.params) → p.pres(0, ds) →
     Lendable(tys, p.strs, (p.fns(0)).sig.params, h, vs) → HeapInjects(tys, p.strs, inj, h, hb) → RoomPast(blocks, hb) →
@@ -74,22 +75,23 @@ fn PinnedSretEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program,
         Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, [pin_word(tys, x), pin_word(tys, y), pin_word(tys, z)]) ∧
         (AnswerLowers(tys, p.strs, (p.fns(0)).sig, inj, h, a, a2) ∧
             Exists<Nat>(λ calls => site.LinuxPerformsOr(stack, PinnedSretPost<M>(site, stack, spans, s, i, b, ret, a2, x, y, z),
-                site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks),
+                site.OutOfRoom(stack, depth, placed_peak(placed, blocks), placed_meaning(placed, blocks),
                     0, [x86_64_call_contract::Ref(xs), x86_64_call_contract::Word(len)], hb, io, i, m),
                 calls, going_least(m, x86_64_call_contract::Done(a2)), Running(s, io))))))
 }
 
 theorem pinned_sret_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds: List<Dyn(tys)>, x, y, z: u64, bytes: List<u8>,
-    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, [pin_word(tys, x), pin_word(tys, y), pin_word(tys, z)]),
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    pin: PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, [pin_word(tys, x), pin_word(tys, y), pin_word(tys, z)], rooms := rooms, depth := depth),
     count: (p.fns(0)).sig.results.len() = 3, quiet: (p.fns(0)).sig.written() = [],
     unguarded: any_guard(program_guards(placed.routines)) = False, ready: sysv_sret_ready(placed, site.program) = True,
     encoded: sysv_sret_bytes() = bytes):
-    PinnedSretEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, x, y, z, bytes) {
+    PinnedSretEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, x, y, z, bytes, rooms := rooms, depth := depth) {
     rewrite sym(encoded);
     let out: List<Dyn(tys)> = [pin_word(tys, x), pin_word(tys, y), pin_word(tys, z)];
     let clause: Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → u64 → Type =
-        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret);
+        λ g args hb io s i ret => g = 0 → PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, s, i, ret);
     have private: site.Entering(stack, spans, top, blocks.Lent(spans), False, placed.routines.len(), clause) = rewrite(sym(unguarded), pin);
     λ loan allowed xs len hb io s base resident i rsp fits b _ dst written capacity ptr length inject ret saved room m answers jumps n fuel
         vs h inj reads coded pre lends heaps past lowers writes need has_need enough => {
@@ -101,7 +103,7 @@ theorem pinned_sret_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
         let words = pinned_answer_words(tys, p.strs, (p.fns(0)).sig, inj, h, a.witness, a2.witness, [x, y, z],
             a2.proof.left, a2.proof.right.left, count, quiet);
         let o = x86_64_call_contract::Done(a2.witness);
-        let esc = site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks),
+        let esc = site.OutOfRoom(stack, depth, placed_peak(placed, blocks), placed_meaning(placed, blocks),
             0, [x86_64_call_contract::Ref(xs), x86_64_call_contract::Word(len)], hb, io, i, m);
         let public = site.sret_tracked(stack, spans, top, s, i, b, ret, loan, fits, saved, dst, written, capacity, start.left.left, start.left.right,
             io, m, o, esc, SretResult(x, y, z, words), a2.proof.right.right);

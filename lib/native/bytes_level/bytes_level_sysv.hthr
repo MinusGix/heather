@@ -73,12 +73,39 @@ theorem Site::sysv_return_keeps<M>(self site: Site<M>, stack: Stack<M>(site.fetc
     λ k low fits => kept(k, low, Nat::le_trans(k + 8, sysv_stack_top(p, i), top, fits, above))
 }
 
+// The private contract shared by every unguarded adapter. A placed
+// table can replace the conservative room without changing admission,
+// argument copies, result stores or return-address handling.
+fn SysvClause<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, blocks: Blocks,
+    rooms: Nat → Nat, depth: Nat → Nat → Nat) → Nat → List<Value> → Heap → Io → MachineState<M> → Nat → u64 → Type {
+    λ f args heap io s i ret => rooms(f) <= i → (n: Nat) → io.Answerable() →
+        site.Tracked(stack, spans, s, i, ret, io, n, run(p, blocks, n, f, args, heap, io),
+            site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), f, args, heap, io, i, n))
+}
+
+fn SysvTracks<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    rooms: Nat → Nat, depth: Nat → Nat → Nat) → Type {
+    site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, any_guard(program_guards(p.routines)), depth,
+        program_peak(p, blocks), p.routines.len(), program_meaning(p, blocks))
+}
+
+theorem sysv_body<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    rooms: Nat → Nat, depth: Nat → Nat → Nat, tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
+    unguarded: any_guard(program_guards(p.routines)) = False):
+    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), SysvClause<M>(p, site, stack, spans, blocks, rooms, depth))
+{
+    rewrite(sym(unguarded), tracks)
+}
+
 // "origin" names the start of the private program. The public symbol
 // has RIP s.rip and the resident bytes there must be the adapter and
 // the whole site contiguously. The stack pointer is the caller's and
 // there is already a return address at offset i.
+// The room table applies below the return address. A fixed placement
+// can supply a smaller table via the same all-outcomes Tracks proof.
 fn SysvEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    ns: List<SysvNarrow>, bytes: List<BitVec(8)>) → Type
+    ns: List<SysvNarrow>, bytes: List<BitVec(8)>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type
 {
     Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
     (args: List<Value>) → (heap: Heap) → (io: Io) → (s: MachineState<M>) →
@@ -88,27 +115,27 @@ fn SysvEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data
     stack.Passed(lower_values(spans, args), i, sysv_after(ns, bytes, s)) → sysv_stack_top(p, i) <= top →
     Injected<M>(site.data, spans, heap, s.memory) →
     (ret: BitVec(64)) → read_word(site.data, s.memory, stack.at(i)) = Some(ret) →
-    routine_rooms(p.routines, 0) <= i → (n: Nat) → io.Answerable() →
+    rooms(0) <= i → (n: Nat) → io.Answerable() →
     site.Tracked(stack, spans, s, i, ret, io, n, run(p, blocks, n, 0, args, heap, io),
-        site.OutOfRoom(stack, stop_rooms(p.routines), program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n))
+        site.OutOfRoom(stack, depth, program_peak(p, blocks), program_meaning(p, blocks), 0, args, heap, io, i, n))
 }
 
 theorem sysv_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     ns: List<SysvNarrow>, bytes: List<BitVec(8)>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     adapter: SysvAdapter<M>(ns, bytes), unguarded: any_guard(program_guards(p.routines)) = False,
     ready: sysv_entry_ready(p, site.program, ns) = True):
-    SysvEntry<M>(p, site, stack, top, spans, blocks, ns, bytes)
+    SysvEntry<M>(p, site, stack, top, spans, blocks, ns, bytes, rooms := rooms, depth := depth)
 {
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(ready));
     let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(ready)));
-    have body: site.Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), False, stop_rooms(p.routines),
-        program_peak(p, blocks), p.routines.len(), program_meaning(p, blocks)) = rewrite(sym(unguarded), tracks);
+    let body = sysv_body<M>(p, site, stack, top, spans, blocks, rooms, depth, tracks, unguarded);
     λ loan allowed args heap io s base resident i rsp fits passed above inj ret returning enough n answers => {
         let pair = resident_split(site.fetch, s.memory, bytes, assemble(no_fills(), site.program, site.last), s.rip, resident);
         have here: (next_rip(s.rip, bytes.len()) = next_rip(site.origin, asm_labels(site.program, 1))) = rewrite(offset, base);
         have at: site.Resident(s.memory) = rewrite(sym(base), pair.right);
-        site.sysv_enter(stack, spans, top, blocks.Lent(spans), routine_rooms(p.routines), stop_rooms(p.routines), program_peak(p, blocks),
+        site.sysv_enter(stack, spans, top, blocks.Lent(spans), rooms, depth, program_peak(p, blocks),
             p.routines.len(), program_meaning(p, blocks), body, ns, bytes, adapter, loan, allowed, 0, has_entry, args, heap, io, s,
             pair.left, here, at, i, rsp, fits, passed, sysv_above(p, i, top, above), inj, ret, returning, enough, n, answers)
     }

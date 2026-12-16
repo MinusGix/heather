@@ -117,24 +117,24 @@ theorem placed_replayed_runs_below(passes: List<LoopPass> := registered(LoopPass
 // `placement_seam::end_to_end_at`, the code lowered from `opt`, a program
 // whose runs refine `placed` under `RunsBelow` (including fuel-accelerating
 // passes like loop unrolling).
-theorem end_to_end_below_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+theorem end_to_end_below_tracked<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
     reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
     psa: PlacementSoundAll(tys, strs, w, prim), cs: CheckSound(tys, check(tys)), pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
     placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed), opt: Program, below_run: RunsBelow(placed, opt),
-    placement: List<Place>, program: Prog, lowered: opt.lower(placement) = Some(program),
-    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), opt, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+    site: x86_64_asm_runs::Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    rooms: Nat → Nat, depth: Nat → Nat → Nat,
+    tracks: site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, any_guard(program_guards(opt.routines)), depth,
+        placed_peak(opt, blocks), opt.routines.len(), placed_meaning(opt, blocks))):
+    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), opt, site, stack, top, spans, blocks, rooms := rooms, depth := depth)
 {
     let p = prog_of_list(tys, strs, fs, w, pres, need, prim, reaches);
     let all: ((g: Nat) → Safety(tys, p, g)) = λ g => {
         let c = pc.right.right(g);
         cs(p, sl, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
     };
-    let tracks = lower_program_tracks<M>(opt, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks);
-    let site = Site<M>(fetch, data, program, last, origin);
     λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable bj n em vs h ds inj ra cod pre lend injh room low wr nd
         hn le => {
-        let esc = site.OutOfRoom(stack, stop_rooms(opt.routines), placed_peak(opt, blocks), placed_meaning(opt, blocks), f, args, heap, io, i, m);
+        let esc = site.OutOfRoom(stack, depth, placed_peak(opt, blocks), placed_meaning(opt, blocks), f, args, heap, io, i, m);
         let t = tracks(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, roomy, m, answerable);
         let sa = safe_at(tys, p, all, n, f, vs, h, io, ds, ra, cod, pre, lend);
         let needs = j(hn, λ o _ => match o as λ _ => Type {
@@ -158,6 +158,19 @@ theorem end_to_end_below_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(ty
     }
 }
 
+theorem end_to_end_below_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
+    psa: PlacementSoundAll(tys, strs, w, prim), cs: CheckSound(tys, check(tys)), pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
+    placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed), opt: Program, below_run: RunsBelow(placed, opt),
+    placement: List<Place>, program: Prog, lowered: opt.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), opt, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    end_to_end_below_tracked<M>(tys, strs, w, pres, need, prim, reaches, fs, sl, laid, psa, cs, pc, placed, hplace, opt, below_run,
+        x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks, routine_rooms(opt.routines), stop_rooms(opt.routines),
+        lower_program_tracks<M>(opt, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks))
+}
+
 // `placement_seam::end_to_end_at`, the code lowered from `opt`, a program
 // that runs as the placed one: placement's soundness is the placed run's,
 // and so `opt`'s; everything else is `opt`'s own.
@@ -177,6 +190,25 @@ theorem end_to_end_same_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys
 // from the program's checks, its placement replayed (both by `refl` at a
 // closed program) and the replayed program's lowering, the code meets
 // `EndToEnd` at the program `spec_prog` states.
+theorem owned_end_to_end_tracked<M>(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
+    ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
+    merge: Bool, plans: List<RoutinePlan>, opt: Program, hopt: placed_replayed(place(spec_tys(ds), spec_strs(ds), λ _ => False, fs), merge, plans, table := table, passes := passes, patches := patches) = Some(opt),
+    site: x86_64_asm_runs::Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
+    rooms: Nat → Nat, depth: Nat → Nat → Nat,
+    tracks: site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, any_guard(program_guards(opt.routines)), depth,
+        placed_peak(opt, blocks), opt.routines.len(), placed_meaning(opt, blocks))):
+    EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), opt, site, stack, top, spans, blocks, rooms := rooms, depth := depth)
+{
+    let tys = spec_tys(ds);
+    let strs = spec_strs(ds);
+    let s = owned_spec(ds, fs, hc);
+    let x = Option::and_then_some(place(tys, strs, λ _ => False, fs), λ (q: Program) => replay(table, owned_base(q, merge, passes := passes, patches := patches), plans)
+        .map(BelowStage::when(merge && !q.allocates(), post_stage()).apply), opt, hopt);
+    end_to_end_below_tracked<M>(tys, strs, s.w, s.pres, s.need, λ _ => False, s.reaches, fs, s.laws, s.laid, placement_sound(tys, strs, s.w, λ _ => False), check_sound(tys),
+        s.checked, x.witness, x.proof.left, opt, placed_replayed_runs_below(x.witness, merge, plans, opt, x.proof.right, table := table, passes := passes, patches := patches),
+        site, stack, top, spans, blocks, rooms, depth, tracks)
+}
+
 theorem owned_end_to_end_replayed<M>(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
     ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
     merge: Bool, plans: List<RoutinePlan>, opt: Program, hopt: placed_replayed(place(spec_tys(ds), spec_strs(ds), λ _ => False, fs), merge, plans, table := table, passes := passes, patches := patches) = Some(opt),
@@ -184,14 +216,10 @@ theorem owned_end_to_end_replayed<M>(passes: List<LoopPass> := registered(LoopPa
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), opt, x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
 {
-    let tys = spec_tys(ds);
-    let strs = spec_strs(ds);
-    let s = owned_spec(ds, fs, hc);
-    let x = Option::and_then_some(place(tys, strs, λ _ => False, fs), λ (q: Program) => replay(table, owned_base(q, merge, passes := passes, patches := patches), plans)
-        .map(BelowStage::when(merge && !q.allocates(), post_stage()).apply), opt, hopt);
-    end_to_end_below_at<M>(tys, strs, s.w, s.pres, s.need, λ _ => False, s.reaches, fs, s.laws, s.laid, placement_sound(tys, strs, s.w, λ _ => False), check_sound(tys),
-        s.checked, x.witness, x.proof.left, opt, placed_replayed_runs_below(x.witness, merge, plans, opt, x.proof.right, table := table, passes := passes, patches := patches), placement, program, lowered,
-        fetch, data, last, origin, stack, top, spans, blocks)
+    owned_end_to_end_tracked<M>(ds, fs, hc, merge, plans, opt, hopt,
+        x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks, routine_rooms(opt.routines), stop_rooms(opt.routines),
+        lower_program_tracks<M>(opt, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks),
+        passes := passes, patches := patches, table := table)
 }
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,8 @@
 import bytes_level;
 import bytes_level_routines;
 import bytes_level_plan;
+import bytes_level_placed;
+import logic;
 import bytes_level_incoming_entry_tests;
 import bytes_level_incoming_plan_tests;
 import bytes_level_guard_tests;
@@ -87,3 +89,17 @@ theorem short_arm_refused(): truncate(sometimes()) = False { refl }
 // the top-level spill and the homes before shifting past call saves.
 theorem loop_slot(): compact_slots([Slot(65536, Rcx, False), Slot(253, Rdx, True), Slot(0, Rax, False), Spilling(8)], 253).snd =
     [Slot(1, Rcx, False), Slot(3, Rdx, True), Slot(2, Rax, False), Spilling(8)] { refl }
+
+// The placement certificate pays for the 40-byte frame and the
+// maximum checked call surcharge of 24 bytes, once per path. Inflating
+// the second routine without updating the caller breaks the table.
+fn pressure_code() → Prog { pressure(19).lower(plan(19)).unwrap_or(Start) }
+fn pressure_rooms(extra, f: Nat) → Nat { match f { Zero => 64, Succ(_) => extra } }
+
+theorem pressure_placed(): pressure(19).Placed(plan(19), pressure_code(), pressure_rooms(0)) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, ⟨trivial, refl⟩⟩⟩⟩⟩
+}
+
+theorem inconsistent_table(): ¬pressure(19).Placed(plan(19), pressure_code(), pressure_rooms(1)) {
+    λ short => short.right.right.right.left
+}

@@ -11,6 +11,7 @@ import bytes_level;
 import bytes_memory;
 import bytes_level_routines;
 import bytes_level_plan;
+import bytes_level_placed;
 import bytes_level_sysv_array;
 import x86_64_call_contract;
 import bytes_level_sysv_wide;
@@ -69,15 +70,22 @@ theorem array_triple_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, la
             stack, top, spans, blocks), refl, refl, refl)
 }
 
+// The borrowed variant uses the placement's actual three slots. The
+// guarded adapter still installs the 4096-byte floor in its header.
+fn view_rooms(f: Nat) → Nat { 24 }
+theorem view_placed(): borrowed().Placed(view_places(), view_program(), view_rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, refl⟩⟩⟩⟩
+}
+
 theorem borrowed_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<u8>, origin: u64,
     stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     SysvArrayViewEntry<M>(borrowed(), Site<M>(fetch, data, view_program(), last, origin), stack, top, spans, blocks,
-        [], [1], 7, [Scratch(8, 1)], [True, False, False], 4096, indirect(40))
+        [], [1], 7, [Scratch(8, 1)], [True, False, False], 4096, indirect(40), rooms := view_rooms, depth := constant_rooms(view_rooms))
 {
     sysv_array_view_entry<M>(borrowed(), Site<M>(fetch, data, view_program(), last, origin), stack, top, spans, blocks,
         [], [1], 7, [Scratch(8, 1)], [True, False, False], 4096, indirect(40),
-        lower_program_tracks<M>(borrowed(), view_places(), view_program(), view_lowered(), fetch, data, last, origin,
-            stack, top, spans, blocks), refl, refl, refl)
+        placed_tracks<M>(borrowed(), view_places(), Site<M>(fetch, data, view_program(), last, origin), view_rooms, view_placed(), stack, top, spans, blocks),
+        refl, refl, refl, rooms := view_rooms, depth := constant_rooms(view_rooms))
 }
 
 theorem missed_scratch(): sysv_array_wide([], [1], 7, [Scratch(8, 1)], 3, 4096) ≠ indirect(24) {

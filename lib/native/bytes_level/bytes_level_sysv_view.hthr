@@ -10,6 +10,7 @@ import option;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
+import bytes_level_sysv;
 import bytes_level_sysv_wide_frame;
 import bytes_level_sysv_wide;
 import linux_world;
@@ -116,20 +117,22 @@ fn sysv_view_ready(p: Program, program: Prog, arity: Nat, refs: List<Bool>, regs
 }
 
 fn SysvViewEntry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
-    arity: Nat, refs: List<Bool>, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>) → Type
+    arity: Nat, refs: List<Bool>, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines)) → Type
 {
-    SysvScatterEntry<M>(view_rule(refs), p, site, stack, top, spans, blocks, arity, refs.len(), regs, widths, bytes)
+    SysvScatterEntry<M>(view_rule(refs), p, site, stack, top, spans, blocks, arity, refs.len(), regs, widths, bytes, rooms := rooms, depth := depth)
 }
 
 theorem sysv_view_entry<M>(p: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks,
     arity: Nat, refs: List<Bool>, regs: List<SysvNarrow>, widths: List<Nat>, bytes: List<u8>,
-    tracks: LowerProgramSpends<M>(p, site.program, site.fetch, site.data, site.last, site.origin, stack, top, spans, blocks),
+    rooms: Nat → Nat := routine_rooms(p.routines), depth: Nat → Nat → Nat := stop_rooms(p.routines),
+    tracks: SysvTracks<M>(p, site, stack, top, spans, blocks, rooms, depth),
     unguarded: any_guard(program_guards(p.routines)) = False, ready: sysv_view_ready(p, site.program, arity, refs, regs, widths) = True,
     valid: sysv_wide_valid(regs, widths) = True, encoded: sysv_wide_bytes(arity, refs.len(), regs, widths) = bytes):
-    SysvViewEntry<M>(p, site, stack, top, spans, blocks, arity, refs, regs, widths, bytes)
+    SysvViewEntry<M>(p, site, stack, top, spans, blocks, arity, refs, regs, widths, bytes, rooms := rooms, depth := depth)
 {
     sysv_scatter_entry<M>(view_rule(refs), p, site, stack, top, spans, blocks, arity, refs.len(), regs, widths, bytes, tracks, unguarded,
-        ready, valid, encoded)
+        ready, valid, encoded, rooms := rooms, depth := depth)
 }
 
 fn ViewReturned<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, s: MachineState<M>, count: Nat,

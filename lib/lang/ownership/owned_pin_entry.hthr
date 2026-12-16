@@ -24,10 +24,11 @@ import x86_64_stack;
 import x86_64;
 import linux_world;
 
-fn PinnedClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>) →
+fn PinnedClauseAt<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>,
+    rooms: Nat → Nat, depth: Nat → Nat → Nat) →
     List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
-    λ args hb io s i ret => routine_rooms(placed.routines, 0) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(0)).body) = False →
+    λ args hb io s i ret => rooms(0) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(0)).body) = False →
         (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (inj: Nat → Nat) →
         Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(0)).sig.params) → p.pres(0, ds) → Lendable(tys, p.strs, (p.fns(0)).sig.params, h, vs) →
         HeapInjects(tys, p.strs, inj, h, hb) → RoomPast(blocks, hb) → values_lower(tys, p.strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, (p.fns(0)).sig.params, vs) →
@@ -36,22 +37,30 @@ fn PinnedClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, si
             Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, out) ∧
             (AnswerLowers(tys, p.strs, (p.fns(0)).sig, inj, h, a, a2) ∧
                 site.Tracked(stack, spans, s, i, ret, io, m, x86_64_call_contract::Done(a2),
-                    site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m)))))
+                    site.OutOfRoom(stack, depth, placed_peak(placed, blocks), placed_meaning(placed, blocks), 0, args, hb, io, i, m)))))
+}
+
+fn PinnedClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>) →
+    List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
+    PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, routine_rooms(placed.routines), stop_rooms(placed.routines))
 }
 
 fn PinnedEntry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>) → Type {
+    top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>,
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines)) → Type {
     site.Entering(stack, spans, top, blocks.Lent(spans), any_guard(program_guards(placed.routines)), placed.routines.len(),
-        λ g args hb io s i ret => g = 0 → PinnedClause<M>(tys, p, placed, site, stack, spans, blocks, ds, out, args, hb, io, s, i, ret))
+        λ g args hb io s i ret => g = 0 → PinnedClauseAt<M>(tys, p, placed, site, stack, spans, blocks, ds, out, rooms, depth, args, hb, io, s, i, ret))
 }
 
 theorem pinned_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, ds, out: List<Dyn(tys)>,
-    code: EndToEnd<M>(tys, p, placed, site, stack, top, spans, blocks), pin: p.w(0, ds) = out):
-    PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out) {
+    rooms: Nat → Nat := routine_rooms(placed.routines), depth: Nat → Nat → Nat := stop_rooms(placed.routines),
+    code: EndToEnd<M>(tys, p, placed, site, stack, top, spans, blocks, rooms := rooms, depth := depth), pin: p.w(0, ds) = out):
+    PinnedEntry<M>(tys, p, placed, site, stack, top, spans, blocks, ds, out, rooms := rooms, depth := depth) {
     λ loan allowed g below args hb io s here resident i rsp fits passed above inject ret saved floor zero => {
         let all = code(loan, allowed, g, below, args, hb, io, s, here, resident, i, rsp, fits, passed, above, inject, ret, saved, floor);
-        have entry: EndClause<M>(tys, p, placed, site, stack, spans, blocks, 0, args, hb, io, s, i, ret) =
+        have entry: EndClauseAt<M>(tys, p, placed, site, stack, spans, blocks, rooms, depth, 0, args, hb, io, s, i, ret) =
             rewrite(sym(zero), all);
         rewrite(sym(pin),
             λ room m answers jumps n fuel vs h => entry(room, m, answers, jumps, n, fuel, vs, h, ds))
