@@ -104,8 +104,24 @@ claims about their source.
   producers. A successful check gives a reusable `WordProgram`.
   [Program::words_same](../../lib/native/bytes_level/bytes_level_words_sound.hthr)
   proves equal outcomes for every fuel, entry, argument list, heap and
-  world, including stuck and unfinished runs. The compiler proofs still
-  target the original `run`. No assembly changes.
+  world, including stuck and unfinished runs.
+  - [Runtime certificates](../../crates/cli/src/native/verified/shared.rs)
+    prove each translated routine's widths separately. `width_cons` joins
+    a checked head to the proof for its exact suffix. The kernel checks
+    the actual translation even when the compiler predicts success.
+    A conflicting width keeps the original evaluator. The separate
+    recursion-by-levels path also keeps its existing proof.
+  - [Scalar leaf lowering](../../lib/native/bytes_level/bytes_level_words_leaf.hthr)
+    derives the register assignment from the final scalar locals. Fresh
+    ids let it walk that assignment back through the leaf. An arithmetic
+    node needs its result equation only at its declared width. A reference
+    contributes its address. This supplies the existing x86 emitter with
+    its facts, including for fused operations.
+  - [Whole-program lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
+    transfers the machine contract to `run_words` by equivalence. For a
+    placed export this uses the same code and per-entry stack table. The
+    guarded theorem keeps the original call-depth calculation. The
+    structured body and call proofs still reason about `run` internally.
   - For a word arriving from a call or loop, `cast_from_word` splits a
     narrow read into an explicit `Resize` to a fresh id followed by the
     original zero or sign extension. Its proof requires the old narrow

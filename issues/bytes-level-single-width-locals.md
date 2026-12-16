@@ -35,6 +35,31 @@ explicit `Resize` nodes), removing `view` from `Instr::Load`/`Instr::Store` and
 retiring `view_word`/`view_ok` once the `FunctionIR` lowering cutover is
 complete.
 
+## How the staged proof fits together
+
+For routines `[a, b, c]` the compiler generates one theorem for each
+suffix. Each application of `width_cons` checks only its head and cites
+the previously checked tail. The empty tail is true by reduction.
+
+```text
+check c + []       → widths_2  [c]
+check b + widths_2 → widths_1  [b, c]
+check a + widths_1 → widths_0  [a, b, c]
+                          │
+translation ──────────────┴─→ WordProgram
+                                  │ runs_same
+placement + stack table ─→ placed_tracks ─→ scalar machine theorem
+```
+
+The [machine theorem](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+applies to every entry, fuel and answerable world under the original
+calling conditions. The [direct leaf proof](../lib/native/bytes_level/bytes_level_words_leaf.hthr)
+also works independently of whole-run equivalence. It reads the final
+scalar locals to assign one word to each register id, using the address
+for references. Freshness keeps earlier values available. For example,
+the leaf `Const(8, 0, 255)` followed by `SignResize(8, 64, 1, 0)` leaves
+`0x00000000000000ff` at id 0 and `0xffffffffffffffff` at id 1.
+
 ## Related
 - [[bytes-level-access-view]]
 - [[bytes-level-translation]]
@@ -46,3 +71,4 @@ complete.
 - 2026-12-16: Program::packed_runs in bytes_level_packed proves run equality for all fuel, entries, arguments, memory and I/O when the live-width check passes. The proof projects each Compute result to one word and emits no extra code. Replacing the interpreter valuation itself remains open.
 - 2026-12-16: [WordLocals](../lib/native/bytes_level/bytes_level_words.hthr) stores one u64 per id. [Program::as_words](../lib/native/bytes_level/bytes_level_widths.hthr) infers live rows and checks them. [Program::words_same](../lib/native/bytes_level/bytes_level_words_sound.hthr) proves whole-run equality for checked programs. The [tests](../lib/_tests/native/bytes_level/bytes_level_words_tests.hthr) cover both orders of narrowing a shift and an explicit cast at a translated loop exit. The cast lemma needs a canonical source and leaves the temporary out of its observations. The pass does not pick scratch ids or rewrite arbitrary mixed uses. Next migrate the producers that need casts and move the default interpreter and lowering proofs over before retiring the memory view fields.
 - 2026-12-16: Evaluating `translate_program(fs).map(λ p => p.explicit_widths())` on the 17 runtime programs in `crates/linked/generated/EXPORTS.tsv` returned `Some(True)` for all 17 before optimization. Treat this as a survey. The single `refl` proof for `scan_token` exceeded kernel fuel. Split large certificates by routine and reuse the staged translation before using this as a gate.
+- 2026-12-16: [Runtime certificate generation](../crates/cli/src/native/verified/shared.rs) now stages the width check on the actual translated routines. All 17 linked runtime programs earned the scalar machine theorem across 198 routine rows, including 39 for `scan_token` and 47 for `scan_tokens`. All assembly files matched byte for byte. The linked-export test requires the theorem and a width check per emitted routine. The direct leaf theorem covers scalar execution through fused instruction emission. Branches, loops and calls still use whole-program equivalence, and the default evaluator and memory view fields remain in place.

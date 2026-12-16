@@ -130,6 +130,12 @@ fn linked_exports_are_what_the_compiler_emits() {
                         "{symbol} lost the proof of its public stack bound");
                 } else {
                     let cert = std::fs::read_to_string(output.join(format!("{symbol}.certificate.hthr"))).unwrap();
+                    // Every linked runtime translation must earn the scalar
+                    // machine theorem for the same code and stack table.
+                    let rows = cert.lines().filter(|line| line.starts_with("theorem ") && line.contains("_emits_") && line.contains("(): EmitsAs(")).count();
+                    assert!(rows > 0 && cert.contains("_word_tracks<M>():") && cert.contains(".placed_tracks<M>("),
+                        "{symbol} lost scalar lowering");
+                    assert_eq!(cert.matches("width_cons(").count(), rows, "{symbol} width certificate count");
                     let labels = 1 + args.iter().filter(|a| *a == "--entry").count();
                     assert_eq!(cert.matches("_sysv_entry<M>(").count(), labels, "{symbol} public entry count");
                     assert!(emitted.starts_with("# Heather certified program (bytes_level_routines)"),

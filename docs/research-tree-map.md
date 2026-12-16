@@ -114,7 +114,12 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   preserve loop state on zero trips. [Scalar execution](../lib/native/bytes_level/bytes_level_words.hthr)
   stores one word per local. [Width inference and explicit casts](../lib/native/bytes_level/bytes_level_widths.hthr)
   support [whole-program equivalence](../lib/native/bytes_level/bytes_level_words_sound.hthr)
-  for checked programs. The default compiler proofs still use the original evaluator. [Separate leaf and loop checks](../issues/owned-soa-insert-staging.md)
+  for checked programs. Runtime exports check widths per routine.
+  [Scalar leaf proofs](../lib/native/bytes_level/bytes_level_words_leaf.hthr)
+  derive register facts from the final words, and the
+  [machine theorem](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+  transfers the original stack bound to scalar execution.
+  [Separate leaf and loop checks](../issues/owned-soa-insert-staging.md)
   keep slot-map and indexed-heap insertions within normal kernel fuel.
 - **Storage** · [Halfword loads and stores](../issues/bytes-level-copy-and-halfwords.md)
   now lower through the byte heap. [Typed copy](../lib/std/arch/x86_64/x86_64_copy_contract.hthr)

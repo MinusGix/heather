@@ -239,3 +239,28 @@ pub(crate) fn placement(raw: &[u64], count: usize) -> Result<(Vec<String>, Vec<u
     if !rows.is_empty() { return Err(malformed.into()); }
     Ok((placement, starts, rooms.to_vec()))
 }
+
+// The reader only selects whether to include this extra certificate. The
+// kernel checks each row on the translation itself, in its original order.
+pub(super) fn scalar_lowering(p: &str, m: usize, spans: bool) -> String {
+    let mut proof = String::new();
+    let mut more = "refl".to_string();
+    for k in (0..m).rev() {
+        let row = if spans { format!("{p}_row{k}()") }
+            else { format!("{p}_translated().routines.at_below({k}, trivial)") };
+        proof.push_str(&format!("
+theorem {p}_widths_{k}(): Program({p}_translated().routines.drop({k})).explicit_widths() = True {{
+    width_cons({row}, {p}_translated().routines.drop({next}), refl, {more})
+}}
+", next = k + 1));
+        more = format!("{p}_widths_{k}()");
+    }
+    proof.push_str(&format!("
+fn {p}_words() → WordProgram {{ WordProgram({p}_translated(), {more}) }}
+
+theorem {p}_word_tracks<M>(): {p}_words().PlacedTracks<M>({p}_code(), {p}_rooms()) {{
+    {p}_words().placed_tracks<M>({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed())
+}}
+"));
+    proof
+}
