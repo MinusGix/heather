@@ -7,6 +7,8 @@ import nat_map;
 import backtrack_union_find;
 import incremental_cc;
 import incremental_cc_sound;
+import incremental_cc_index;
+import incremental_cc_complete;
 import egraph;
 
 inductive Label { Fact(id: Nat), ByApp(c: CCCong) }
@@ -99,4 +101,57 @@ theorem rank_closes(): higher_rank().close(derive).forest.connected(4, 5) = True
 
 theorem derived_equality<A>(den: Nat → A, model: CCModel<Label, A>(branch(), den)): den(5) = den(6) {
     branch().close_connected_sound(derive, den, model, 5, 6, refl)
+}
+
+// Exercise the public completeness lemmas starting from new, with no
+// assumptions about the signature index, queued work or proof forest.
+theorem terms_valid(): CCValid<Label>(terms()) {
+    let a = IncrementalCC::new<Label>(3);
+    let b = a.push_app(2, 0).fst;
+    let c = b.push_app(2, 1).fst;
+    let d = c.push_app(2, 3).fst;
+    let vb = a.app_valid(IncrementalCC::new_valid<Label>(3), 2, 0, squash(trivial), squash(trivial));
+    let vc = b.app_valid(vb, 2, 1, squash(trivial), squash(trivial));
+    let vd = c.app_valid(vc, 2, 3, squash(trivial), squash(trivial));
+    d.app_valid(vd, 2, 4, squash(trivial), squash(trivial))
+}
+
+theorem branch_valid(): CCValid<Label>(branch()) {
+    let old = terms().close_valid(terms_valid(), derive);
+    base().checkpoint().union_valid(base().checkpoint_valid(old), 0, 1, Fact(10), squash(trivial), squash(trivial))
+}
+
+theorem nested_entailed(): branch().Entails(5, 6) {
+    λ den model => {
+        let eq = branch().connected_sound(den, model, 0, 1, refl);
+        let child = model.congr(3, 4, CCApp(2, 0), CCApp(2, 1), refl, refl, refl, eq);
+        model.congr(5, 6, CCApp(2, 3), CCApp(2, 4), refl, refl, refl, child)
+    }
+}
+
+theorem implied_path(): ∃ path: List<UfStep<Label>>, branch().close(derive).forest.explain(5, 6) = Some(path) {
+    branch().explain_complete(branch_valid().live, derive, 5, 6, trivial, trivial, nested_entailed())
+}
+
+theorem after_commit(): CCValid<Label>(middle().checkpoint().close(derive).commit().rollback()) {
+    let mid = branch().round_valid(branch_valid(), derive);
+    let inner = middle().checkpoint();
+    let closed = inner.close_valid(middle().checkpoint_valid(mid), derive);
+    let committed = inner.close(derive).commit_valid(closed);
+    inner.close(derive).commit().rollback_valid(committed)
+}
+
+theorem separated_again(): ∃ den: Nat → Nat, CCModel<Label, Nat>(done().rollback(), den) ∧ den(5) ≠ den(6) {
+    let closed = middle().close_valid(branch().round_valid(branch_valid(), derive), derive);
+    let old = done().rollback_valid(closed);
+    done().rollback().close_countermodel(old.live, derive, 5, 6, trivial, trivial, refl)
+}
+
+theorem cyclic_model(): cycle().class_of(0) = cycle().apply_class(cycle().class_of(2), cycle().class_of(0)) {
+    let closed = middle().close_valid(branch().round_valid(branch_valid(), derive), derive);
+    let old = done().rollback_valid(closed);
+    let edit = done().rollback().union(0, 3, Fact(20), ha := squash(trivial), hb := squash(trivial));
+    let live = done().rollback().union_valid(old, 0, 3, Fact(20), squash(trivial), squash(trivial));
+    let model = edit.close_valid(live, derive);
+    cycle().interprets(model.live, edit.close_drains(derive), 3, CCApp(2, 0), refl)
 }
