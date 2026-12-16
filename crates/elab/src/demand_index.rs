@@ -236,7 +236,7 @@ pub struct DemandIndex {
 }
 
 impl DemandIndex {
-    fn induction_heads(file: &File) -> BTreeSet<String> {
+    pub(crate) fn induction_heads(file: &File) -> BTreeSet<String> {
         use crate::declarations::Declarations;
         let mut heads = BTreeSet::new();
         for item in &file.items {

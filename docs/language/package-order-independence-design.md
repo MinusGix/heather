@@ -556,6 +556,31 @@ weak references to the old snapshot. An unchanged graph can reuse a
 resident exact plan for the same store, profiles and targets while its
 exact file stamp matches.
 
+The daemon also keeps one checkpoint for a single target over a clean
+cyclic closure. The first proof edit runs ordered replay, stopping to
+save the verified world immediately before the edit or the first later
+target item that demand pulled forward. Its position could otherwise
+shift when the body changes length. The checkpoint retains the prepared
+files, scopes, item statuses, demand index, binding hashes, relocation
+map, records, warnings and import usage. Memory pressure evicts it.
+
+On a later request the loader checks upstream bytes, paths, edges,
+profiles and SCC order before reusing the upstream plan. Both target
+keys depend on the current text. Resuming requires the same prelude,
+full bundle, theorem and single-body edit checks. The driver reparses
+the target, checks recursive groups and explicit induction heads, and
+restarts with a fresh demand stack. The changed proof and its suffix
+run with serial theorem scheduling so a leaf retry cannot discard the
+prefix statuses. The kernel gate still checks or vouches for each
+replayed suffix binding, including equality checks on opened proofs.
+
+A newly demanded target sibling outside that order must elaborate from
+source. An erased proof can depend on the edited theorem without a
+corresponding dependency in its kernel statement. Replaying such a
+sibling while the theorem is active could hide a source cycle. The
+daemon test in `crates/cli/tests/unified_demand_cache.rs` checks this
+case against a separate cold check and a fresh process with the cache.
+
 ---
 
 ## 9. Staged implementation plan

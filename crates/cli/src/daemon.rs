@@ -516,6 +516,14 @@ struct ResidentCyclicPlan {
     plan: Arc<heather_cli::semantic::CyclicDemandReplayPlan>,
 }
 
+struct ResidentProof {
+    store: PathBuf,
+    graph: Arc<loader::CyclicGraph>,
+    profiles: Vec<heather_elab::LintProfile>,
+    plan: Arc<heather_cli::semantic::CyclicDemandReplayPlan>,
+    checkpoint: heather_cache::decl_cache::ResidentProof,
+}
+
 /// Thread-safe (`Sync`): concurrent `heather check` clients in `heather daemon`
 /// run in parallel over shared immutable prelude state, `Arc<Cache>` stores,
 /// and snapshot-merged `HotCache`s.
@@ -533,6 +541,9 @@ pub struct ResidentState {
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
     /// into their own store and never borrow from another cache directory.
     hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
+    /// One resident proof prefix. Concurrent checks can replay independently
+    /// while another client owns the checkpoint.
+    proof: Mutex<Option<ResidentProof>>,
     /// Per `(canonical_cache_dir, exact_key)`: in-RAM exact demand-replay hits
     /// so unchanged demand-checked targets serve with zero elaborator setup.
     hot_demand: Mutex<HashMap<(PathBuf, [u8; 32]), HotDemandEntry>>,
@@ -580,6 +591,7 @@ impl ResidentState {
             caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
             hot_by_scope: Mutex::new(HashMap::new()),
+            proof: Mutex::new(None),
             hot_demand: Mutex::new(HashMap::new()),
             shared_deltas,
             native_worlds: Mutex::new(crate::native::NativeWorldCache::with_limits(max_worlds, max_worlds)),
@@ -653,6 +665,8 @@ impl ResidentState {
             }
             let scope = Some(key.clone());
             self.hot_by_scope.lock().unwrap().remove(&scope);
+            let stale = self.proof.lock().unwrap().take_if(|saved| saved.store == key);
+            drop(stale);
             self.native_worlds.lock().unwrap().invalidate_scope(&scope);
             let fresh = Arc::new(Cache::over(loaded));
             let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
@@ -724,6 +738,8 @@ impl ResidentState {
             *last = Some(Instant::now());
             rss >= soft_rss_bytes.saturating_mul(3) / 2
         };
+        let saved = self.proof.lock().unwrap().take();
+        drop(saved);
         self.native_worlds.lock().unwrap().trim_for_memory_pressure(aggressive);
         self.shared_deltas.trim_to(if aggressive { 0 } else { 8 });
         {
@@ -885,8 +901,8 @@ impl ResidentState {
         (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned(), watched)
     }
 
-    /// Reuse a plan only with the identical validated graph snapshot and
-    /// a resident exact hit in the same store. No graph is kept alive here.
+    /// Exact entries hold weak graph references. Only the most recent
+    /// single target retains a graph for bytewise upstream comparison.
     fn cyclic_plan(
         &self,
         dir: &Path,
@@ -907,6 +923,17 @@ impl ResidentState {
                     && entry.exact_stamp.is_some() && file_stamp(&entry.exact_path) == entry.exact_stamp
                 {
                     return Some(Arc::clone(&hit.plan));
+                }
+            }
+            drop(guard);
+            if let [target] = targets {
+                let previous = self.proof.lock().unwrap().as_ref()
+                    .filter(|p| p.store == scope.unwrap_or(dir) && p.profiles == profiles)
+                    .map(|p| (p.graph.clone(), p.plan.clone()));
+                if let Some((before, plan)) = previous
+                    && let Some(updated) = plan.for_leaf_edit(&before, graph, *target, profiles[*target])
+                {
+                    return Some(Arc::new(updated));
                 }
             }
         }
@@ -1132,15 +1159,29 @@ impl ResidentState {
                                 );
                             }
                             let mut upstream_fallback = false;
+                            let mut loan = (!opts.review && !opts.meaning_check
+                                && opts.images == ImageFreshness::Exact && target_indices.len() == 1)
+                                .then(|| {
+                                    let previous = self.proof.lock().unwrap().take();
+                                    previous.filter(|saved| saved.store == demand_scope)
+                                        .map(|saved| saved.checkpoint).unwrap_or_default()
+                                });
+                            let result = heather_cli::semantic::run_resident_cyclic_demand_replay(
+                                &mut elab, &cache_dir, opts.images, &cyclic, &lint_profiles,
+                                &plan, loan.as_mut(),
+                            );
+                            if let Some(checkpoint) = loan {
+                                let old = self.proof.lock().unwrap().replace(ResidentProof {
+                                    store: demand_scope.clone(),
+                                    graph: cyclic.clone(),
+                                    profiles: lint_profiles.clone(),
+                                    plan: plan.clone(),
+                                    checkpoint,
+                                });
+                                drop(old);
+                            }
                             let (modules_replayed, replayed_items, deferred_tactic_modules) =
-                                match heather_cli::semantic::run_cyclic_demand_replay(
-                                    &mut elab,
-                                    &cache_dir,
-                                    opts.images,
-                                    &cyclic,
-                                    &lint_profiles,
-                                    &plan,
-                                ) {
+                                match result {
                                     heather_cli::semantic::DemandCheckOutcome::Ok {
                                         warnings,
                                         modules_replayed,
