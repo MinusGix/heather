@@ -43,3 +43,7 @@ export self::repetition::{
     many_at, many, some, Counted, repeat_at,
     repeatN, some_consumes
 };
+export self::chunks::{
+    ChunkReader, ChunkRule, ChunkPath, Implements, Decodes, Nonexpanding,
+    decodes_nil, decodes_cons, decodes_uncons, decode_chunks, chunks_iff, chunks_refused, chunks_unique, chunks_prefix_fit, chunks_fit, chunks, chunks_at
+};

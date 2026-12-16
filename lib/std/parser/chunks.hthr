@@ -1,0 +1,225 @@
+// Decode a complete input as a sequence of variable-width units.
+// One unit may emit any number of outputs. Its rule describes the
+// remaining input as well as the emitted piece.
+import logic;
+import nat;
+import list;
+import option;
+import pair;
+import transition;
+import result;
+import super::core::{Parser, Cursor, rest, observe, Reply, ErrorView, Failure, Success};
+
+fn ChunkRule<T, A>() → Type<1> { T → List<T> → List<A> → List<T> → Type }
+
+fn chunk_step<T, A>(unit: ChunkRule<T, A>(), src, dst: Pair<List<T>, List<A>>) → Type {
+    ∃ b: T, ∃ tail: List<T>, ∃ part: List<A>,
+        src.fst = Cons(b, tail) ∧ src.snd = part ++ dst.snd ∧ unit(b, tail, part, dst.fst)
+}
+
+fn ChunkPath<T, A>(unit: ChunkRule<T, A>(), input: List<T>, out: List<A>, rest: List<T>, left: List<A>) → Type {
+    Star<Pair<List<T>, List<A>>>(λ s t => chunk_step<T, A>(unit, s, t), Pair(input, out), Pair(rest, left))
+}
+
+fn Decodes<T, A>(unit: ChunkRule<T, A>(), input: List<T>, out: List<A>) → Type {
+    ChunkPath(unit, input, out, [], [])
+}
+
+// Introduction and inversion for the grammar, independent of any reader.
+theorem decodes_nil<T, A>(unit: ChunkRule<T, A>()): Decodes<T, A>(unit, [], []) {
+    Star::refl<Pair<List<T>, List<A>>>(λ s t => chunk_step(unit, s, t), Pair([], []))
+}
+
+theorem decodes_cons<T, A>(unit: ChunkRule<T, A>(), b: T, tail: List<T>, part: List<A>, rest: List<T>, out: List<A>,
+    first: unit(b, tail, part, rest), more: Decodes(unit, rest, out)):
+    Decodes(unit, Cons(b, tail), part ++ out) {
+    Star::cons<Pair<List<T>, List<A>>>(λ s t => chunk_step(unit, s, t),
+        Pair(Cons(b, tail), part ++ out), Pair(rest, out), Pair([], []),
+        Exists(b, Exists(tail, Exists(part, And(refl, And(refl, first))))), more)
+}
+
+theorem decodes_uncons<T, A>(unit: ChunkRule<T, A>(), b: T, tail: List<T>, ys: List<A>, run: Decodes(unit, Cons(b, tail), ys)):
+    ∃ part: List<A>, ∃ rest: List<T>, ∃ out: List<A>, ys = part ++ out ∧ unit(b, tail, part, rest) ∧ Decodes(unit, rest, out) {
+    match Star::cases<Pair<List<T>, List<A>>>(λ s t => chunk_step(unit, s, t), Pair(Cons(b, tail), ys), Pair([], []), run) {
+        Inl(empty) => absurd(cong_fn(λ (p: Pair<List<T>, List<A>>) => p.fst, empty)),
+        Inr(steps) => {
+            let ⟨mid, step, more⟩ = steps;
+            let ⟨c, t, part, same, parts, first⟩ = step;
+            let eq: (Cons(b, tail) = Cons(c, t)) = same;
+            let both = List::cons_inj(b, c, tail, t, eq);
+            let one: unit(b, tail, part, mid.fst) = rewrite(sym(both.left), sym(both.right), in := first);
+            Exists(part, Exists(mid.fst, Exists(mid.snd, And(parts, And(one, more)))))
+        },
+    }
+}
+
+// Reading the head already pays for one token. An escape or other
+// longer unit can consume additional tokens from the tail.
+record ChunkReader<T, A> {
+    read: T → List<T> → Option<Pair<List<A>, List<T>>>,
+    progress: (b: T) → (tail: List<T>) → (r: Pair<List<A>, List<T>>) →
+        read(b, tail) = Some(r) → r.snd.len() <= tail.len(),
+}
+
+fn Implements<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>()) → Type {
+    (b: T) → (tail: List<T>) → (part: List<A>) → (rest: List<T>) →
+        (p.read(b, tail) = Some(Pair(part, rest)) ↔ unit(b, tail, part, rest))
+}
+
+// workaround: [[decreases-nested-tail-receiver]]
+// A run needs at most one step per input token. The public entry
+// supplies that bound and the completeness proof justifies it.
+fn chunks_fuel<T, A>(fuel: Nat, p: ChunkReader<T, A>, input: List<T>) → Option<List<A>> {
+    match input {
+        Nil => Some([]),
+        Cons(b, tail) => match fuel {
+            Zero => None,
+            Succ(n) => p.read(b, tail).and_then(λ r => chunks_fuel(n, p, r.snd).map(λ ys => r.fst ++ ys)),
+        },
+    }
+}
+
+fn decode_chunks<T, A>(p: ChunkReader<T, A>, input: List<T>) → Option<List<A>> {
+    chunks_fuel(input.len(), p, input)
+}
+
+theorem chunks_sound<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>(), exact: Implements(p, unit), fuel: Nat):
+    (xs: List<T>) → (ys: List<A>) → chunks_fuel(fuel, p, xs) = Some(ys) → Decodes(unit, xs, ys) {
+    let done: ((ys: List<A>) → Some<List<A>>([]) = Some(ys) → Decodes<T, A>(unit, [], ys)) =
+        λ ys h => { invert h; decodes_nil<T, A>(unit) };
+    match fuel {
+        Zero => λ xs ys h => match xs { Nil => done(ys, h), Cons(_, _) => absurd(h) },
+        Succ(n) => λ xs ys h => match xs {
+            Nil => done(ys, h),
+            Cons(b, t) => {
+                let run: (p.read(b, t).and_then(λ r => chunks_fuel(n, p, r.snd).map(λ zs => r.fst ++ zs)) = Some(ys)) = h;
+                let ⟨r, read, more⟩ = Option::and_then_split(run);
+                match r {
+                    Pair(part, rest) => {
+                        let ⟨out, next, eq⟩ = Option::map_split(more);
+                        rewrite sym(eq);
+                        decodes_cons(unit, b, t, part, rest, out, exact(b, t, part, rest).mp(read),
+                            chunks_sound(p, unit, exact, n, rest, out, next))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem chunks_complete<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>(), exact: Implements(p, unit), n: Nat):
+    (io: Pair<List<T>, List<A>>) → (fuel: Nat) → io.fst.len() <= fuel →
+    StarN<Pair<List<T>, List<A>>>(λ s t => chunk_step(unit, s, t), n, io, Pair([], [])) →
+    chunks_fuel(fuel, p, io.fst) = Some(io.snd) {
+    match n {
+        Zero => λ io fuel _ run => {
+            let eq: (io = Pair([], [])) = run;
+            rewrite eq; match fuel { Zero => refl, Succ(_) => refl }
+        },
+        Succ(k) => λ io fuel room run => {
+            let ⟨mid, step, more⟩ = run;
+            let ⟨b, tail, part, src, dst, first⟩ = step;
+            let bound: (tail.len() + 1 <= fuel) = rewrite(src, in := room);
+            let read = exact(b, tail, part, mid.fst).mpr(first);
+            let small: (mid.fst.len() <= tail.len()) = p.progress(b, tail, Pair(part, mid.fst), read);
+            rewrite src, dst;
+            match fuel {
+                Zero => false_elim(bound),
+                Succ(m) => {
+                    let rest = chunks_complete(p, unit, exact, k, mid, m, omega, more);
+                    let eq: (p.read(b, tail).and_then(λ r => chunks_fuel(m, p, r.snd).map(λ zs => r.fst ++ zs)) =
+                        Some(part ++ mid.snd)) = { rewrite read, rest; refl };
+                    eq
+                },
+            }
+        },
+    }
+}
+
+theorem chunks_iff<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>(), exact: Implements(p, unit), xs: List<T>, ys: List<A>):
+    decode_chunks(p, xs) = Some(ys) ↔ Decodes(unit, xs, ys) {
+    Iff(mp := chunks_sound(p, unit, exact, xs.len(), xs, ys), mpr := λ run => {
+        let ⟨n, path⟩ = run;
+        chunks_complete(p, unit, exact, n, Pair(xs, ys), xs.len(), Nat::le_refl(xs.len()), path)
+    })
+}
+
+theorem chunks_unique<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>(), exact: Implements(p, unit),
+    xs: List<T>, ys, zs: List<A>, left: Decodes(unit, xs, ys), right: Decodes(unit, xs, zs)): ys = zs {
+    let eq = trans(sym(chunks_iff(p, unit, exact, xs, ys).mpr(left)), chunks_iff(p, unit, exact, xs, zs).mpr(right));
+    invert eq; refl
+}
+
+theorem chunks_refused<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>(), exact: Implements(p, unit), xs: List<T>):
+    decode_chunks(p, xs) = None ↔ ((ys: List<A>) → Decodes(unit, xs, ys) → False) {
+    Iff(mp := λ fail ys run => absurd(trans(sym(fail), chunks_iff(p, unit, exact, xs, ys).mpr(run))),
+        mpr := λ no => match hit: decode_chunks(p, xs) {
+            None => refl,
+            Some(ys) => false_elim(no(ys, chunks_iff(p, unit, exact, xs, ys).mp(hit))),
+        })
+}
+
+// If each unit pays for its own output, a whole decoding fits in place.
+// This property of the specification needs no implementation.
+fn Nonexpanding<T, A>(unit: ChunkRule<T, A>()) → Type {
+    (b: T) → (tail: List<T>) → (part: List<A>) → (rest: List<T>) →
+        unit(b, tail, part, rest) → part.len() + rest.len() <= tail.len() + 1
+}
+
+// At every unit boundary, emitted output fits in consumed input.
+// Keep both lengths on each side so that Nat subtraction cannot truncate.
+theorem chunks_prefix_fit<T, A>(unit: ChunkRule<T, A>(), fits: Nonexpanding<T, A>(unit),
+    xs: List<T>, ys: List<A>, rest: List<T>, left: List<A>, path: ChunkPath(unit, xs, ys, rest, left)):
+    ys.len() + rest.len() <= xs.len() + left.len() {
+    let step: Pair<List<T>, List<A>> → Pair<List<T>, List<A>> → Type = λ s t => chunk_step(unit, s, t);
+    let room = λ (io: Pair<List<T>, List<A>>) => ys.len() + io.fst.len() <= xs.len() + io.snd.len();
+    let keep: Invariant(step, room) = λ io mid prev transition => {
+        let ⟨b, tail, part, src, dst, first⟩ = transition;
+        let one = fits(b, tail, part, mid.fst, first);
+        let before: (ys.len() + io.fst.len() <= xs.len() + io.snd.len()) = prev;
+        let bound = rewrite(src, dst, part.len_append(mid.snd), in := before);
+        let next: (ys.len() + mid.fst.len() <= xs.len() + mid.snd.len()) = omega;
+        next
+    };
+    let start: (ys.len() + xs.len() <= xs.len() + ys.len()) = omega;
+    Star::invariant(step, room, keep, Pair(xs, ys), Pair(rest, left), start, path)
+}
+
+theorem chunks_fit<T, A>(unit: ChunkRule<T, A>(), fits: Nonexpanding<T, A>(unit), xs: List<T>, ys: List<A>,
+    run: Decodes(unit, xs, ys)): ys.len() <= xs.len() {
+    chunks_prefix_fit(unit, fits, xs, ys, [], [], run)
+}
+
+// An atomic parser for the entire remainder. The unit reader has no
+// location for errors, so a refusal is retryable at the initial cursor.
+fn chunk_reply<T, A>(source: List<T>, begin: Cursor<T>(source), expected: Nat, answer: Option<List<A>>) →
+    Reply<T, List<A>>(source, begin) {
+    match answer {
+        None => Err(Failure(begin, [expected], Retryable)),
+        Some(ys) => Ok(Success(ys, Cursor(refl, source.len(), Nat::le_refl(source.len())), begin.within)),
+    }
+}
+
+fn chunks<T, A>(p: ChunkReader<T, A>, expected: Nat) → Parser<T, List<A>> {
+    Parser(λ source begin => chunk_reply(source, begin, expected, decode_chunks(p, rest(source, begin))))
+}
+
+theorem chunks_at<T, A>(p: ChunkReader<T, A>, unit: ChunkRule<T, A>(), exact: Implements(p, unit),
+    expected: Nat, source: List<T>, begin: Cursor<T>(source), ys: List<A>):
+    observe(source, begin, chunks(p, expected).run(source, begin)) = Ok(Pair(ys, source.len())) ↔
+        Decodes(unit, rest(source, begin), ys) {
+    let xs = rest(source, begin);
+    let reply = λ (a: Option<List<A>>) => observe(source, begin, chunk_reply(source, begin, expected, a));
+    let eq: (reply(decode_chunks(p, xs)) = Ok(Pair(ys, source.len())) ↔ Decodes(unit, xs, ys)) = {
+        let law = chunks_iff(p, unit, exact, xs, ys);
+        Iff(mp := λ h => match res: decode_chunks(p, xs) {
+            None => absurd(h),
+            Some(v) => {
+                let e: (Ok<Pair<List<A>, Nat>, ErrorView>(Pair(v, source.len())) = Ok(Pair(ys, source.len()))) = h;
+                invert e;
+                law.mp(res)
+            },
+        }, mpr := λ run => { rewrite law.mpr(run); refl })
+    };
+    eq
+}

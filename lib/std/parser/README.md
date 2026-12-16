@@ -14,6 +14,7 @@ and proofs live as package submodules in `parser/`:
 | `parser::primitives` | Recognition, tokens, end-of-input, complete parsing, and recognition/span proofs |
 | `parser::recursion` | Guarded recursion and proofs for recursive continuations |
 | `parser::repetition` | Consuming repetition and exact-count repetition, with progress evidence |
+| `parser::chunks` | Variable-width units, derivations, exact whole-input parsing, and output bounds |
 
 ## Imports
 
@@ -61,8 +62,26 @@ recognition. Cursor arithmetic and suffix laws stay with the cursor model.
 
 `CompleteSpec` strengthens a successful parse with an empty remainder. It is
 not a completeness theorem saying that every valid input is accepted.
-General completeness, boundary-preservation contracts, and printer round-trip
-contracts remain future work; this split adds no new semantic guarantees.
+The [chunk parser](chunks.hthr) proves completeness for a specific pattern.
+A client supplies a rule for a head and tail, the piece emitted, and the
+remaining input. `decodes_nil` and `decodes_cons` build derivations.
+`decodes_uncons` exposes the first piece and the derivation for the rest.
+
+A `ChunkReader` consumes the head and returns at most the length of the tail
+as remaining input. Progress bounds recursion. Each rule is responsible
+for the actual contents of that remainder. `Implements` establishes the
+two directions for a single unit. From this, `chunks_iff` gives both
+directions for a complete input, `chunks_unique` gives determinism and
+`chunks_refused` rules out every output on failure. With a local
+`Nonexpanding` proof, `chunks_prefix_fit` bounds every partial derivation
+without reference to an executable reader.
+
+Use `chunks(reader, expected)` for an atomic parse of the remaining input.
+`chunks_at` works at any valid cursor. Success ends at EOF. Failure is
+retryable at the original cursor, even after a valid prefix. A client that
+needs an error location within a unit must track that information separately.
+See the [small client](../../_tests/std/parser_chunks_tests.hthr) and the
+[literal grammar](../../lang/lexer/lexer_literal.hthr).
 
 The shared fixture in `crates/elab/tests/support/parser.rs` loads these modules
 in dependency order for the parser and calculator acceptance tests. The parser

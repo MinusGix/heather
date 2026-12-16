@@ -1,6 +1,6 @@
 # Checked parser combinators
 
-Implementation: `lib/std/parser/parser.hthr` is a facade that reexports the focused
+The public [parser module](../../lib/std/parser.hthr) is a facade that reexports the focused
 components in [`lib/std/parser/`](../../lib/std/parser/README.md). Use
 `-L lib/std -L lib/std/parser` and `import parser;`; every operation, type
 and certificate below is then `parser::name`, and the components stay
@@ -46,6 +46,7 @@ without requiring a global token equality instance.
 | `p.optional()` | Absence on retryable failure |
 | `p.lookahead()` | Restore cursor on success; preserve failures |
 | `p.many(progress)` / `p.some(progress)` | Checked unbounded repetition |
+| `chunks(reader, expected)` | Decode the entire remainder with a variable-width unit reader |
 | `repeatN(n, p)` | Finite repetition returning `Counted<A>(n)` |
 | `eof(expected)` / `p.complete(expected)` | End-of-input checking |
 
@@ -148,6 +149,24 @@ The calculator additionally instantiates these tools with an independent
 production grammar and an open-input success theorem. See
 [Calculator grammar soundness](../showcase/calculator-grammar-soundness.md). No general
 completeness theorem for ordered choice is claimed.
+
+## Exact parsing of a sequence of units
+
+The [chunk combinator](../../lib/std/parser/chunks.hthr) accepts a head and
+tail, emits a list and may consume additional input from the tail. A
+successful step leaves at most as many tokens as the tail contained.
+The grammar specifies the returned remainder and the emitted list.
+
+Given a proof that the reader implements one grammar unit, `chunks_at`
+proves success at an arbitrary cursor if and only if the remaining input
+derives the requested output. An empty input derives the empty list.
+A bad unit rejects the entire parse at the initial cursor. This is useful
+when failure should leave the whole input available for another parser.
+
+The [lexer](../../lib/lang/lexer/lexer_literal.hthr) uses the same operation
+on lists through `decode_chunks`. Its escape rules can emit several bytes
+per unit. See the [contracts](../../lib/std/parser/README.md) for inversion,
+determinism, refusal and the conditional output bound.
 
 ## Recursive grammars and the calculator
 

@@ -2,7 +2,7 @@
 use heather_elab::Elaborator;
 
 /// The standard-library prefix of the parser and calculator fixtures.
-// lib-closure: grind result
+// lib-closure: grind result transition
 pub const STD: &[(&str, &str)] = &[
     ("logic", include_str!("../../../../lib/std/core/logic.hthr")),
     ("bool", include_str!("../../../../lib/std/core/bool.hthr")),
@@ -48,6 +48,7 @@ pub const STD: &[(&str, &str)] = &[
     ("hgrind_split", include_str!("../../../../lib/std/tactic/hgrind_split.hthr")),
     ("grind", include_str!("../../../../lib/std/tactic/grind.hthr")),
     ("result", include_str!("../../../../lib/std/core/result.hthr")),
+    ("transition", include_str!("../../../../lib/std/relation/transition.hthr")),
 ];
 
 /// The checked showcase modules, the manifest's `suite` tier
@@ -61,7 +62,7 @@ pub const SHOWCASE: &[(&str, &str)] = &[
 /// elaborate it by hand. Targets that replay it as checked semantic images
 /// append it to their standard-library list for `support::semantic_test_base`
 /// (issues/integration-test-prefix-reelaboration.md: until 2026-09-17 the
-/// showcase and parser-library binaries re-elaborated these eight modules from
+/// showcase and parser-library binaries re-elaborated these modules from
 /// source under the debug profile on every run — 19 s of the parser library's
 /// 19 s alone at width one, 10 s of the showcase's 22 s).
 pub const MODULES: &[(&str, &str)] = &[
@@ -72,6 +73,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("parser/primitives", include_str!("../../../../lib/std/parser/primitives.hthr")),
     ("parser/recursion", include_str!("../../../../lib/std/parser/recursion.hthr")),
     ("parser/repetition", include_str!("../../../../lib/std/parser/repetition.hthr")),
+    ("parser/chunks", include_str!("../../../../lib/std/parser/chunks.hthr")),
     ("parser", include_str!("../../../../lib/std/parser.hthr")),
 ];
 

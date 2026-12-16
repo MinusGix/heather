@@ -1,0 +1,46 @@
+// Exercise the public parser interface with a non-lexer client.
+import logic;
+import nat;
+import list;
+import pair;
+import option;
+import result;
+import parser;
+
+// Zero refuses. A successor emits the predecessor.
+fn lower() → ChunkReader<Nat, Nat> {
+    ChunkReader(λ b tail => match b {
+        Zero => None,
+        Succ(n) => Some(Pair([n], tail)),
+    }, λ b tail r hit => match b {
+        Zero => absurd(hit),
+        Succ(_) => { invert hit; Nat::le_refl(tail.len()) },
+    })
+}
+
+fn lower_rule(b: Nat, tail, part, suffix: List<Nat>) → Type {
+    ∃ n: Nat, b = Succ(n) ∧ part = [n] ∧ suffix = tail
+}
+
+theorem lower_exact(): Implements(lower(), lower_rule) {
+    λ b tail part suffix => Iff(mp := λ hit => match b {
+        Zero => absurd(hit),
+        Succ(n) => { invert hit; Exists(n, And(refl, And(refl, refl))) },
+    }, mpr := λ unit => {
+        let ⟨n, h, one, same⟩ = unit;
+        rewrite h, one, same; refl
+    })
+}
+
+theorem skip_zero(): Decodes<Nat, Nat>(lower_rule, [2, 1], [1, 0]) {
+    let source: List<Nat> = [0, 2, 1];
+    let at: Cursor<Nat>(source) = Cursor(refl, 1, trivial);
+    chunks_at(lower(), lower_rule, lower_exact(), 42, source, at, [1, 0]).mp(refl)
+}
+
+theorem atomic_failure():
+    chunks(lower(), 42).run_start([2, 0]) = Err(ErrorView(0, [42], Retryable)) { refl }
+
+theorem no_partial_decode(out: List<Nat>, run: Decodes<Nat, Nat>(lower_rule, [2, 0], out)): False {
+    chunks_refused(lower(), lower_rule, lower_exact(), [2, 0]).mp(refl, out, run)
+}
