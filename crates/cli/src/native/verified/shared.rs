@@ -186,8 +186,8 @@ fn {p}_failure() → List<Nat> {{ {p}_translated().plan_fail() }}
 "));
     let raw = fork.read(&format!("{module}::{p}_plan"))?;
     if raw.is_empty() {
-        // Identify the failed row using the actual guarded plan. The
-        // FunctionIR report locates unsupported operations in source order.
+        // Report the failing row and node from the actual guarded plan.
+        // Keep the source-order dump for context.
         let mut diagnostic = String::from("the verified lowering refused this program during register planning");
         let failed = fork.read(&format!("{module}::{p}_failure"))?;
         if let [k] = failed.as_slice() {
@@ -198,7 +198,6 @@ import function_ir_refusal;
 import bytes_level_refusal;
 import utf8;
 fn {p}_reason() → List<Nat> {{ bytes_numbers(utf8::encode({p}_translated().plan_refusal())) }}
-fn {p}_location() → List<Nat> {{ {stem}_fn{k}().refusal_bytes({k}, {count}, program_counts({stem}_program()), program_room_planned({stem}_program())) }}
 fn {p}_nodes() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
 ");
             fork.define(&why, &text);
@@ -206,9 +205,6 @@ fn {p}_nodes() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
                 .map(|raw| String::from_utf8_lossy(&raw.iter().map(|&b| b as u8).collect::<Vec<_>>()).into_owned());
             diagnostic.push_str(&format!(": its function {k} of {count}, callees first"));
             if let Some(s) = said("reason") { diagnostic.push_str(&format!("\nProgram::plan: {s}")); }
-            if let Some(s) = said("location").filter(|s| !s.starts_with("nothing")) {
-                diagnostic.push_str(&format!("\nFunctionIR placement: {s}"));
-            }
             if let Some(s) = said("nodes") { diagnostic.push_str(&format!("\n  the function's nodes, values by their ids: {s}")); }
         }
         return Err(diagnostic);

@@ -1131,10 +1131,11 @@ fn narrow_signed_operations_are_refused() {
         runtime fn signed_widen(a, b: BitVec(64)) → BitVec(64) {\n\
             a.truncate(32, 32).sign_extend(32).add(b)\n}\n";
     std::fs::write(dir.join("signed.hthr"), source).unwrap();
-    // The refusal says where: the node the lowering has no code for, as the
-    // library's mirror of the emitter finds it (`function_ir_refusal`).
-    for (function, node) in [("signed_below", "the node `4 = less32 2, 3`"), ("signed_shift", "= sar32 "),
-        ("signed_widen", "the node `3 = sign_resize32to64 2`, placed in rax")] {
+    // The actual shared planner identifies the unsupported node. A second
+    // planner's proposed placement could contradict this diagnosis.
+    for (function, node) in [("signed_below", "node `4 = less32 2, 3`: no register takes 4"),
+        ("signed_shift", "node `3 = sar32 2, 3`: no register takes 3"),
+        ("signed_widen", "node `3 = sign_resize32to64 2`: no register takes 3")] {
         let output = dir.join(format!("{function}.s"));
         let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
             .arg("compile-x86").arg(dir.join("signed.hthr")).args([function, "-o"]).arg(&output)
@@ -1143,7 +1144,9 @@ fn narrow_signed_operations_are_refused() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(!result.status.success() && stderr.contains("the verified lowering refused this program"),
             "{function}: {stderr}");
-        assert!(stderr.contains("Program::plan:") && stderr.contains(node) && stderr.contains("the function's nodes, values by their ids:"), "{function}: {stderr}");
+        let refusal = stderr.lines().find(|line| line.starts_with("Program::plan:")).unwrap_or_default();
+        assert!(refusal.contains(node) && stderr.contains("the function's nodes, values by their ids:"), "{function}: {stderr}");
+        assert!(!stderr.contains("FunctionIR placement:"), "{function}: {stderr}");
         assert!(!output.exists(), "{function}: a refused function wrote assembly");
     }
     std::fs::remove_dir_all(dir).unwrap();
