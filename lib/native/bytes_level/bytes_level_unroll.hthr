@@ -168,8 +168,8 @@ fn max_node(n: Node) → Nat { list_max(n.mentions()) }
 fn max_instr(i: Instr) → Nat {
     match i {
         Compute(n) => max_node(n),
-        Load(_, _, out, p) => out.max(p),
-        Store(_, _, p, v) => p.max(v),
+        Load(_, out, p) => out.max(p),
+        Store(_, p, v) => p.max(v),
         LoadRef(out, p) => out.max(p),
         StoreRef(p, v) => p.max(v),
         Offset(out, p, a) => out.max(p.max(a)),
@@ -246,8 +246,8 @@ theorem u_typed_below_mono(vs: List<Typed>, b1, b2: Nat):
 fn u_instr_below(i: Instr, bound: Nat) → Bool {
     match i {
         Compute(n) => u_ids_below(n.mentions(), bound),
-        Load(_, _, out, p) => u_below(out, bound) && u_below(p, bound),
-        Store(_, _, p, v) => u_below(p, bound) && u_below(v, bound),
+        Load(_, out, p) => u_below(out, bound) && u_below(p, bound),
+        Store(_, p, v) => u_below(p, bound) && u_below(v, bound),
         LoadRef(out, p) => u_below(out, bound) && u_below(p, bound),
         StoreRef(p, v) => u_below(p, bound) && u_below(v, bound),
         Offset(out, p, a) => u_below(out, bound) && (u_below(p, bound) && u_below(a, bound)),
@@ -332,8 +332,8 @@ theorem value_kind_same_eq(a, b: ValueKind, h: a.same(b) = True): a = b {
 fn instr_out_id(i: Instr) → Option<Nat> {
     match i {
         Compute(n) => Some(node_output(n).id),
-        Load(_, _, out, _) => Some(out),
-        Store(_, _, _, _) => None,
+        Load(_, out, _) => Some(out),
+        Store(_, _, _) => None,
         LoadRef(out, _) => Some(out),
         StoreRef(_, _) => None,
         Offset(out, _, _) => Some(out),
@@ -596,8 +596,8 @@ theorem Node::map_ids_pure(self n: Node, f: Nat → Nat):
 fn Instr::map_ids(self i: Instr, f: Nat → Nat) → Instr {
     match i {
         Compute(n) => Compute(n.map_ids(f)),
-        Load(bs, vw, out, p) => Load(bs, vw, f(out), f(p)),
-        Store(bs, vw, p, v) => Store(bs, vw, f(p), f(v)),
+        Load(bs, out, p) => Load(bs, f(out), f(p)),
+        Store(bs, p, v) => Store(bs, f(p), f(v)),
         LoadRef(out, p) => LoadRef(f(out), f(p)),
         StoreRef(p, v) => StoreRef(f(p), f(v)),
         Offset(out, p, a) => Offset(f(out), f(p), f(a)),
@@ -778,8 +778,8 @@ fn node_defs_ok(d: Defs, n: Node) → Option<Defs> {
 fn instr_defs_ok(d: Defs, i: Instr) → Option<Defs> {
     match i {
         Compute(n) => node_defs_ok(d, n),
-        Load(_, _, out, p) => match d.has_ref(p) { True => Some(d.add_all(out)), False => None },
-        Store(_, vw, p, v) => match d.has_ref(p) && (d.has_all(v) || (vw.same(64) && d.has64(v))) { True => Some(d), False => None },
+        Load(_, out, p) => match d.has_ref(p) { True => Some(d.add_all(out)), False => None },
+        Store(_, p, v) => match d.has_ref(p) && (d.has_all(v) || d.has64(v)) { True => Some(d), False => None },
         LoadRef(out, p) => match d.has_ref(p) { True => Some(d.add_ref(out)), False => None },
         StoreRef(p, v) => match d.has_ref(p) && d.has_ref(v) { True => Some(d), False => None },
         Offset(out, p, a) => match d.has_ref(p) && d.has64(a) { True => Some(d.add_ref(out)), False => None },
@@ -1624,7 +1624,7 @@ theorem instr_map_ids_step(ps, args: List<Typed>, shift: Nat, blocks: Blocks, d,
                     True => CopyCfg(st.right, h.mem, h.io),
                 })
         },
-        Load(bs, _, out, p) => λ hn ho => match hrp: d.has_ref(p) {
+        Load(bs, out, p) => λ hn ho => match hrp: d.has_ref(p) {
             False => absurd(ho),
             True => {
                 let ed = Option::some_inj(d.add_all(out), d1, ho);
@@ -1636,26 +1636,18 @@ theorem instr_map_ids_step(ps, args: List<Typed>, shift: Nat, blocks: Blocks, d,
                             CopyCfg(h.loc.set_word_all(hargs, out, Bool::not_true_split(hn), λ _ => refl), h.mem, h.io))))
             },
         },
-        Store(bs, vw, p, v) => λ _ ho => match hok1: d.has_ref(p) && (d.has_all(v) || (vw.same(64) && d.has64(v))) {
+        Store(bs, p, v) => λ _ ho => match hok1: d.has_ref(p) && (d.has_all(v) || d.has64(v)) {
             False => absurd(ho),
             True => {
                 let ed = Option::some_inj(d, d1, ho);
-                let p0 = Bool::and_true_parts(d.has_ref(p), d.has_all(v) || (vw.same(64) && d.has64(v)), hok1);
-                let vw_eq: (c.locals.view(vw, f(v)) = a.locals.view(vw, v)) = match ha: d.has_all(v) {
-                    True => match sv: vw.same(64) as λ b =>
-                        (match b { True => c.locals.words(64, f(v)), False => c.locals.words(vw, f(v)).resize(64) }) =
-                        (match b { True => a.locals.words(64, v), False => a.locals.words(vw, v).resize(64) }) {
-                        True => h.loc.wall(64, v, ha),
-                        False => cong_fn(λ (x: BitVec(vw)) => x.resize(64), h.loc.wall(vw, v, ha)),
-                    },
-                    False => {
-                        let p6 = Bool::and_true_parts(vw.same(64), d.has64(v), rewrite(ha, in := p0.right));
-                        rewrite(p6.left, h.loc.w64(v, p6.right))
-                    },
+                let p0 = Bool::and_true_parts(d.has_ref(p), d.has_all(v) || d.has64(v), hok1);
+                let word_eq: (c.locals.word(f(v)) = a.locals.word(v)) = match ha: d.has_all(v) {
+                    True => h.loc.wall(64, v, ha),
+                    False => h.loc.w64(v, rewrite(ha, in := p0.right)),
                 };
                 related_same_then(copy_cfg(ps, args, shift, d1, l0), (h.loc.rs(p, p0.left)).left, λ loc =>
                     related_same_then(copy_cfg(ps, args, shift, d1, l0),
-                        eq2(λ (m: Heap) (w: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(low_bytes(bs, w))), h.mem, vw_eq),
+                        eq2(λ (m: Heap) (w: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(low_bytes(bs, w))), h.mem, word_eq),
                         λ m => j(ed, λ dd _ => CopyCfg(ps, args, shift, dd, l0, Config(a.locals, m, a.io), Config(c.locals, m, c.io)),
                             CopyCfg(h.loc, refl, h.io))))
             },
@@ -1868,7 +1860,7 @@ theorem instr_avoids_word_step(i: Instr, blocks: Blocks, id: Nat, c, after: Conf
                 },
             }
         },
-        Load(bs, _, out, p) => λ hn hs u => {
+        Load(bs, out, p) => λ hn hs u => {
             let hne: (id ≠ out) = ne_of_not_in_singleton(id, out, hn);
             match hr: c.locals.refs(p) {
                 None => absurd(hs),
@@ -1882,9 +1874,9 @@ theorem instr_avoids_word_step(i: Instr, blocks: Blocks, id: Nat, c, after: Conf
                 },
             }
         },
-        Store(bs, vw, p, v) => λ _ hs u => match hr: c.locals.refs(p) {
+        Store(bs, p, v) => λ _ hs u => match hr: c.locals.refs(p) {
             None => absurd(hs),
-            Some(loc) => match hp: c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, c.locals.view(vw, v)))) {
+            Some(loc) => match hp: c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, c.locals.word(v)))) {
                 None => absurd(hs),
                 Some(m) => cong_fn(λ (cfg: Config) => cfg.locals.words(u, id), sym(Option::some_inj(Config(c.locals, m, c.io), after, hs))),
             },
@@ -2083,8 +2075,8 @@ theorem instr_map_avoids_lt(ps, args: List<Typed>, shift, id: Nat, i: Instr):
     };
     match i {
         Compute(n) => λ lt hn => j(sym(n.map_ids_output(f)), λ z _ => !nat_in([id], z) = True, check_out(node_output(n).id, lt, hn)),
-        Load(_, _, out, _) => λ lt hn => check_out(out, lt, hn),
-        Store(_, _, _, _) => λ _ _ => refl,
+        Load(_, out, _) => λ lt hn => check_out(out, lt, hn),
+        Store(_, _, _) => λ _ _ => refl,
         LoadRef(out, _) => λ lt hn => check_out(out, lt, hn),
         StoreRef(_, _) => λ _ _ => refl,
         Offset(out, _, _) => λ lt hn => check_out(out, lt, hn),
@@ -2152,8 +2144,8 @@ theorem instr_map_avoids_mapped(ps, args: List<Typed>, shift, target: Nat,
     };
     match i {
         Compute(n) => λ hp ht => j(sym(n.map_ids_output(f)), λ z _ => !nat_in([f(target)], z) = True, check_out(node_output(n).id, hp, ht)),
-        Load(_, _, out, _) => λ hp ht => check_out(out, hp, ht),
-        Store(_, _, _, _) => λ _ _ => refl,
+        Load(_, out, _) => λ hp ht => check_out(out, hp, ht),
+        Store(_, _, _) => λ _ _ => refl,
         LoadRef(out, _) => λ hp ht => check_out(out, hp, ht),
         StoreRef(_, _) => λ _ _ => refl,
         Offset(out, _, _) => λ hp ht => check_out(out, hp, ht),
@@ -2695,7 +2687,7 @@ theorem instr_refs_bound(i: Instr, blocks: Blocks, d, d1: Defs, c, after: Config
                 },
             }
         },
-        Load(bs, _, out, p) => match d.has_ref(p) {
+        Load(bs, out, p) => match d.has_ref(p) {
             False => absurd(ho),
             True => {
                 let ed = Option::some_inj(d.add_all(out), d1, ho);
@@ -2705,12 +2697,12 @@ theorem instr_refs_bound(i: Instr, blocks: Blocks, d, d1: Defs, c, after: Config
                 j(ed, λ dd _ => RefsBound(dd, after.locals), λ id hi => j(eq, λ cfg _ => cfg.locals.refs(id).is_some() = True, rb(id, hi)))
             },
         },
-        Store(bs, vw, p, v) => match d.has_ref(p) && (d.has_all(v) || (vw.same(64) && d.has64(v))) {
+        Store(bs, p, v) => match d.has_ref(p) && (d.has_all(v) || d.has64(v)) {
             False => absurd(ho),
             True => {
                 let ed = Option::some_inj(d, d1, ho);
-                let e1 = Option::and_then_some(c.locals.refs(p), λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, c.locals.view(vw, v)))).and_then(λ m => Some(Config(c.locals, m, c.io))), after, hs);
-                let e2 = Option::and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bs, c.locals.view(vw, v)))), λ m => Some(Config(c.locals, m, c.io)), after, e1.proof.right);
+                let e1 = Option::and_then_some(c.locals.refs(p), λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, c.locals.word(v)))).and_then(λ m => Some(Config(c.locals, m, c.io))), after, hs);
+                let e2 = Option::and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bs, c.locals.word(v)))), λ m => Some(Config(c.locals, m, c.io)), after, e1.proof.right);
                 let eq = Option::some_inj(Config(c.locals, e2.witness, c.io), after, e2.proof.right);
                 j(ed, λ dd _ => RefsBound(dd, after.locals), λ id hi => j(eq, λ cfg _ => cfg.locals.refs(id).is_some() = True, rb(id, hi)))
             },
@@ -3727,8 +3719,8 @@ theorem cenv_node_step(e: ConstEnv, l: Locals, n: Node, h: ConstEnvHolds(e, l)):
 fn cenv_instr(e: ConstEnv, i: Instr) → ConstEnv {
     match i {
         Compute(n) => cenv_node(e, n),
-        Load(_, _, out, _) => e.drop(out),
-        Store(_, _, _, _) => e,
+        Load(_, out, _) => e.drop(out),
+        Store(_, _, _) => e,
         LoadRef(_, _) => e,
         StoreRef(_, _) => e,
         Offset(_, _, _) => e,
@@ -3750,15 +3742,15 @@ theorem cenv_instr_step(e: ConstEnv, blocks: Blocks, i: Instr, c, after: Config,
             True => j(Option::some_inj(Config(Locals(n.step(c.locals.words), c.locals.refs), c.memory, c.io), after, hs),
                 λ cfg _ => ConstEnvHolds(cenv_node(e, n), cfg.locals), cenv_node_step(e, c.locals, n, h)),
         },
-        Load(bs, _, out, p) => {
+        Load(bs, out, p) => {
             let e1 = Option::and_then_some(c.locals.refs(p), λ loc => c.memory.load(loc, bs).and_then(λ x => Some(Config(c.locals.set_word(out, word_value(x)), c.memory, c.io))), after, hs);
             let e2 = Option::and_then_some(c.memory.load(e1.witness, bs), λ x => Some(Config(c.locals.set_word(out, word_value(x)), c.memory, c.io)), after, e1.proof.right);
             j(Option::some_inj(Config(c.locals.set_word(out, word_value(e2.witness)), c.memory, c.io), after, e2.proof.right),
                 λ cfg _ => ConstEnvHolds(e.drop(out), cfg.locals), h.drop_word(out))
         },
-        Store(bs, vw, p, v) => {
-            let e1 = Option::and_then_some(c.locals.refs(p), λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, c.locals.view(vw, v)))).and_then(λ m => Some(Config(c.locals, m, c.io))), after, hs);
-            let e2 = Option::and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bs, c.locals.view(vw, v)))), λ m => Some(Config(c.locals, m, c.io)), after, e1.proof.right);
+        Store(bs, p, v) => {
+            let e1 = Option::and_then_some(c.locals.refs(p), λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, c.locals.word(v)))).and_then(λ m => Some(Config(c.locals, m, c.io))), after, hs);
+            let e2 = Option::and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bs, c.locals.word(v)))), λ m => Some(Config(c.locals, m, c.io)), after, e1.proof.right);
             j(Option::some_inj(Config(c.locals, e2.witness, c.io), after, e2.proof.right), λ cfg _ => ConstEnvHolds(e, cfg.locals), h)
         },
         LoadRef(out, p) => {
@@ -4963,18 +4955,15 @@ theorem peel_instr_step(vs: List<bytes_level_agree::View>, bound: Nat, blocks: B
                     });
                 unf
             },
-            Load(_, _, out, p) => λ _ hbi => {
+            Load(_, out, p) => λ _ hbi => {
                 let pb = Bool::and_true_parts(u_below(out, bound), u_below(p, bound), hbi);
                 related_same_then(peel_cfg(vs, bound), h.loc.refs(p, u_below_lt(p, bound, pb.right)), λ loc =>
                     related_same_then(peel_cfg(vs, bound), refl, λ x =>
                         PeelCfg(h.loc.set_word(out, word_value(x)), refl, refl)))
             },
-            Store(bs, vw, p, v) => λ hcl hbi => {
+            Store(bs, p, v) => λ hcl hbi => {
                 let pb = Bool::and_true_parts(u_below(p, bound), u_below(v, bound), hbi);
-                let ev: (c.locals.view(vw, v) = a.locals.view(vw, v)) = match hs: vw.same(64) {
-                    True => j(vw.same_sound(64, hs), λ x _ => c.locals.words(x, v) = a.locals.words(x, v), h.loc.words(vw, v, hcl)),
-                    False => cong_fn(λ (x: BitVec(vw)) => x.resize(64), h.loc.words(vw, v, hcl)),
-                };
+                let ev = h.loc.words(64, v, hcl);
                 related_same_then(peel_cfg(vs, bound), h.loc.refs(p, u_below_lt(p, bound, pb.left)), λ loc =>
                     related_same_then(peel_cfg(vs, bound),
                         cong_fn(λ (x: BitVec(64)) => a.memory.put(blocks.written, loc, Piece::plain(low_bytes(bs, x))), ev),

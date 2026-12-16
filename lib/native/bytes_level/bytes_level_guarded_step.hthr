@@ -150,21 +150,21 @@ theorem address_at(id, b, bytes: Nat, now: GuardSpace, cap: u64, l: Locals, h: B
 fn GuardEnv::range(self s: GuardEnv, b, i, bytes: Nat) → Bool {
     s.has_bound(b, i) && match bytes {
         Succ(Zero) => True,
-        _ => wide_bytes(bytes) && known_span(s.known, s.known, i, length_id(s.pins, b), bytes - 1),
+        _ => width_ok(bytes) && known_span(s.known, s.known, i, length_id(s.pins, b), bytes - 1),
     }
 }
 
 theorem GuardEnv::inside(self s: GuardEnv, b, i, bytes: Nat, now: GuardSpace, cap: u64, l: Locals, h: s.Holds(now, cap, l),
     ok: s.range(b, i, bytes) = True): l.word(i).toNat() + bytes <= now.width(b) {
     let len = length_id(s.pins, b);
-    let span = λ (n: Nat) => wide_bytes(n) && known_span(s.known, s.known, i, len, n - 1);
+    let span = λ (n: Nat) => width_ok(n) && known_span(s.known, s.known, i, len, n - 1);
     let range = Bool::and_true_parts(s.has_bound(b, i), match bytes { Succ(Zero) => True, _ => span(bytes) }, ok);
     let parts = Bool::and_true_parts(s.role(len).is_length(b), known_bounded(s.known, s.known, i, len), range.left);
     let length = length_at(len, b, now, cap, l, j(s.role(len).is_length_sound(b, parts.left), λ r _ => r.At(len, now, cap, l), h.left(len)));
     let tested: (l.word(i).toNat() < l.word(len).toNat()) =
         known_bounded_sound(l.words, s.known, i, len, h.right, s.known, Bool::is_true_of_eq(parts.right), h.right);
     let wide = λ (n: Nat) (check: span(n) = True) => {
-        let found = Bool::and_true_parts(wide_bytes(n), known_span(s.known, s.known, i, len, n - 1), check);
+        let found = Bool::and_true_parts(width_ok(n), known_span(s.known, s.known, i, len, n - 1), check);
         let size: (1 <= n ∧ n <= 8) = match Bool::or_true_parts(n.same(1), n.same(2) || (n.same(4) || n.same(8)), found.left) {
             Inl(a) => rewrite(n.same_sound(1, a), ⟨trivial, trivial⟩),
             Inr(b) => match Bool::or_true_parts(n.same(2), n.same(4) || n.same(8), b) {
@@ -275,11 +275,11 @@ fn GuardEnv::load_ok(self s: GuardEnv, bytes, dst, ptr: Nat) → Bool {
     match s.role(ptr) { ByteAddress(_, n) => bytes.same(n) && s.fresh(dst), _ => False }
 }
 
-theorem GuardEnv::load_step(self s: GuardEnv, bytes, view, dst, ptr: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
+theorem GuardEnv::load_step(self s: GuardEnv, bytes, dst, ptr: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
     before: Buffers(), io: Io, h: s.Holds(now, cap, l), sizes: now.Memory(blocks, before)):
-    s.load_ok(bytes, dst, ptr) = True → GuardStep(s, s, blocks, now, cap, Load(bytes, view, dst, ptr), l, before, io) {
+    s.load_ok(bytes, dst, ptr) = True → GuardStep(s, s, blocks, now, cap, Load(bytes, dst, ptr), l, before, io) {
     match eq: s.role(ptr) as λ role => (match role { ByteAddress(b, n) => bytes.same(n) && s.fresh(dst), _ => False }) = True →
-        GuardStep(s, s, blocks, now, cap, Load(bytes, view, dst, ptr), l, before, io) {
+        GuardStep(s, s, blocks, now, cap, Load(bytes, dst, ptr), l, before, io) {
         ByteAddress(b, n) => λ ok => {
             let parts = Bool::and_true_parts(bytes.same(n), s.fresh(dst), ok);
             let address = address_at(ptr, b, n, now, cap, l, j(eq, λ r _ => r.At(ptr, now, cap, l), h.left(ptr)));
@@ -302,16 +302,16 @@ theorem GuardEnv::load_step(self s: GuardEnv, bytes, view, dst, ptr: Nat, blocks
 }
 
 fn GuardEnv::store_ok(self s: GuardEnv, blocks: Blocks, bytes, ptr: Nat) → Bool {
-    match s.role(ptr) { ByteAddress(b, n) => (bytes.same(n) && wide_bytes(bytes)) && blocks.written(b), _ => False }
+    match s.role(ptr) { ByteAddress(b, n) => (bytes.same(n) && width_ok(bytes)) && blocks.written(b), _ => False }
 }
 
-theorem GuardEnv::store_step(self s: GuardEnv, bytes, view, ptr, src: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
+theorem GuardEnv::store_step(self s: GuardEnv, bytes, ptr, src: Nat, blocks: Blocks, now: GuardSpace, cap: u64, l: Locals,
     before: Buffers(), io: Io, h: s.Holds(now, cap, l), sizes: now.Memory(blocks, before)):
-    s.store_ok(blocks, bytes, ptr) = True → GuardStep(s, s, blocks, now, cap, Store(bytes, view, ptr, src), l, before, io) {
-    match eq: s.role(ptr) as λ role => (match role { ByteAddress(b, n) => (bytes.same(n) && wide_bytes(bytes)) && blocks.written(b), _ => False }) = True →
-        GuardStep(s, s, blocks, now, cap, Store(bytes, view, ptr, src), l, before, io) {
+    s.store_ok(blocks, bytes, ptr) = True → GuardStep(s, s, blocks, now, cap, Store(bytes, ptr, src), l, before, io) {
+    match eq: s.role(ptr) as λ role => (match role { ByteAddress(b, n) => (bytes.same(n) && width_ok(bytes)) && blocks.written(b), _ => False }) = True →
+        GuardStep(s, s, blocks, now, cap, Store(bytes, ptr, src), l, before, io) {
         ByteAddress(b, n) => λ ok => {
-            let parts = Bool::and_true_parts(bytes.same(n) && wide_bytes(bytes), blocks.written(b), ok);
+            let parts = Bool::and_true_parts(bytes.same(n) && width_ok(bytes), blocks.written(b), ok);
             let address = address_at(ptr, b, n, now, cap, l, j(eq, λ r _ => r.At(ptr, now, cap, l), h.left(ptr)));
             let a = address.witness;
             let same = address.proof.right.left;
@@ -319,7 +319,7 @@ theorem GuardEnv::store_step(self s: GuardEnv, bytes, view, ptr, src: Nat, block
             let width = Bool::and_true_split(parts.left);
             let inside: (a.offset + bytes <= Heap::of(before).bytes(a.block).len()) =
                 rewrite(room, bytes.same_sound(n, width.left), address.proof.right.right);
-            let value = l.view(view, src);
+            let value = l.word(src);
             let heap = Heap::of(before);
             let writing = λ (loc: Loc) (n: Nat) => heap.put(blocks.written, loc, Piece::plain(low_bytes(n, value)));
             let put = λ (o: Option<Heap>) => o.and_then(λ (m: Heap) => Some(Config(l, m, io)));
@@ -341,15 +341,15 @@ theorem GuardEnv::store_step(self s: GuardEnv, bytes, view, ptr, src: Nat, block
 // Only ask for a last-byte comparison where an access needs it.
 // The consuming instruction checks the exact width again.
 fn guarded_width(rest: List<Instr>) → Nat {
-    match rest { Cons(Load(n, _, _, _), _) => n, Cons(Store(n, _, _, _), _) => n, _ => 1 }
+    match rest { Cons(Load(n, _, _), _) => n, Cons(Store(n, _, _), _) => n, _ => 1 }
 }
 
 fn GuardEnv::instruction(self s: GuardEnv, blocks: Blocks, ins: Instr, rest: List<Instr>) → CheckedGuards {
     match ins {
         Compute(n) => s.compute(n),
         Offset(ptr, base, i) => s.offset(ptr, base, i, guarded_width(rest)),
-        Load(bytes, _, dst, ptr) => CheckedGuards(s.load_ok(bytes, dst, ptr), s),
-        Store(bytes, _, ptr, _) => CheckedGuards(s.store_ok(blocks, bytes, ptr), s),
+        Load(bytes, dst, ptr) => CheckedGuards(s.load_ok(bytes, dst, ptr), s),
+        Store(bytes, ptr, _) => CheckedGuards(s.store_ok(blocks, bytes, ptr), s),
         _ => s.reject(),
     }
 }
@@ -360,8 +360,8 @@ theorem GuardEnv::step(self s: GuardEnv, blocks: Blocks, ins: Instr, rest: List<
     match ins {
         Compute(n) => λ ok => s.compute_step(n, blocks, now, cap, l, before, io, h, sizes, ok),
         Offset(ptr, base, i) => s.offset_step(ptr, base, i, guarded_width(rest), blocks, now, cap, l, before, io, h, sizes),
-        Load(bytes, view, dst, ptr) => s.load_step(bytes, view, dst, ptr, blocks, now, cap, l, before, io, h, sizes),
-        Store(bytes, view, ptr, src) => s.store_step(bytes, view, ptr, src, blocks, now, cap, l, before, io, h, sizes),
+        Load(bytes, dst, ptr) => s.load_step(bytes, dst, ptr, blocks, now, cap, l, before, io, h, sizes),
+        Store(bytes, ptr, src) => s.store_step(bytes, ptr, src, blocks, now, cap, l, before, io, h, sizes),
         _ => λ no => absurd(no),
     }
 }

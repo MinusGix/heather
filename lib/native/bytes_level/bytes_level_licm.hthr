@@ -441,8 +441,8 @@ fn max_nat_xs(xs: List<Nat>) → Nat {
 fn max_instr_id(i: Instr) → Nat {
     match i {
         Compute(n) => nat_max(node_output(n).id, max_nat_xs(function_ir_eval::Node::reads(n))),
-        Load(_, _, o, p) => nat_max(o, p),
-        Store(_, _, p, v) => nat_max(p, v),
+        Load(_, o, p) => nat_max(o, p),
+        Store(_, p, v) => nat_max(p, v),
         LoadRef(o, p) => nat_max(o, p),
         StoreRef(p, v) => nat_max(p, v),
         Offset(o, p, a) => nat_max(o, nat_max(p, a)),
@@ -503,8 +503,8 @@ fn node_below(node: Node, bound: Nat) → Bool {
 fn instr_below(i: Instr, bound: Nat) → Bool {
     match i {
         Compute(node) => node_below(node, bound),
-        Load(_, _, _, _) => True,
-        Store(_, _, _, value) => id_below(value, bound),
+        Load(_, _, _) => True,
+        Store(_, _, value) => id_below(value, bound),
         LoadRef(_, _) => True,
         StoreRef(_, _) => True,
         Offset(_, _, amount) => id_below(amount, bound),
@@ -586,8 +586,8 @@ theorem instr_below_of_max(i: Instr, bound: Nat, h: max_instr_id(i) < bound): in
             let rds = max_nat_xs(function_ir_eval::Node::reads(node));
             ids_below_of_max(function_ir_eval::Node::reads(node), bound, le_lt_licm(rds, nat_max(node_output(node).id, rds), bound, nat_max_le_r(node_output(node).id, rds), h))
         },
-        Load(_, _, _, _) => refl,
-        Store(_, _, p, value) => id_below_of_lt(value, bound, le_lt_licm(value, nat_max(p, value), bound, nat_max_le_r(p, value), h)),
+        Load(_, _, _) => refl,
+        Store(_, p, value) => id_below_of_lt(value, bound, le_lt_licm(value, nat_max(p, value), bound, nat_max_le_r(p, value), h)),
         LoadRef(_, _) => refl,
         StoreRef(_, _) => refl,
         Offset(o, p, amount) => {
@@ -706,8 +706,8 @@ fn typed_avoids_all(xs: List<Typed>, id: Nat) → Bool {
 fn instr_no_write(i: Instr, id: Nat) → Bool {
     match i {
         Compute(n) => !node_output(n).id.same(id),
-        Load(_, _, o, _) => !o.same(id),
-        Store(_, _, _, _) => True,
+        Load(_, o, _) => !o.same(id),
+        Store(_, _, _) => True,
         LoadRef(_, _) => True,
         StoreRef(_, _) => True,
         Offset(_, _, _) => True,
@@ -1075,7 +1075,7 @@ fn instr_next_env(invs: List<Pair<Nat, Nat>>, track_env: Bool, env: List<Pair<Na
         False => Nil,
         True => match i {
             Compute(node) => env_set(env, node_output(node).id, resolve_node(invs, env, node)),
-            Load(_, _, out, _) => env_remove(env, out),
+            Load(_, out, _) => env_remove(env, out),
             _ => env,
         },
     }
@@ -1262,7 +1262,7 @@ fn find_cand_instrs(invs: List<Pair<Nat, Nat>>, ps: List<Typed>, env: List<Pair<
                     None => find_cand_instrs(invs, ps, env1, rest),
                 }
             },
-            Load(_, _, out, _) => find_cand_instrs(invs, ps, env_remove(env, out), rest),
+            Load(_, out, _) => find_cand_instrs(invs, ps, env_remove(env, out), rest),
             _ => find_cand_instrs(invs, ps, env, rest),
         },
     }
@@ -2320,7 +2320,7 @@ theorem instr_no_write_preserves(i: Instr, blocks: Blocks, p, u: Nat, a, z: Conf
                 },
             }
         },
-        Load(bytes, _, output, place) => {
+        Load(bytes, output, place) => {
             let ne: (p ≠ output) = ne_of_not_same_licm(output, p, ok);
             let p1 = Option::and_then_some(a.locals.refs(place), λ loc => a.memory.load(loc, bytes).and_then(λ w =>
                 Some(Config(a.locals.set_word(output, word_value(w)), a.memory, a.io))), z, ran);
@@ -2330,11 +2330,11 @@ theorem instr_no_write_preserves(i: Instr, blocks: Blocks, p, u: Nat, a, z: Conf
             trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
                 Valuation::set_other(a.locals.words, output, word_value(p2.witness), u, p, ne))
         },
-        Store(bytes, view, place, value) => {
+        Store(bytes, place, value) => {
             let p1 = Option::and_then_some(a.locals.refs(place), λ loc =>
-                a.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, a.locals.view(view, value)))).and_then(λ m =>
+                a.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, a.locals.word(value)))).and_then(λ m =>
                 Some(Config(a.locals, m, a.io))), z, ran);
-            let p2 = Option::and_then_some(a.memory.put(blocks.written, p1.witness, Piece::plain(low_bytes(bytes, a.locals.view(view, value)))), λ m =>
+            let p2 = Option::and_then_some(a.memory.put(blocks.written, p1.witness, Piece::plain(low_bytes(bytes, a.locals.word(value)))), λ m =>
                 Some(Config(a.locals, m, a.io)), z, p1.proof.right);
             let eq = Option::some_inj(Config(a.locals, p2.witness, a.io), z, p2.proof.right);
             cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
@@ -2461,7 +2461,7 @@ theorem instr_step_env_hold(i: Instr, blocks: Blocks, ins, ps: List<Typed>, inne
                                 (resolve_node_sound(ins, ps, inner_ref, invs, h_invs, env, a.locals.words, state, inv, hold, node, e, hres)).right.right)))
                 },
             },
-            Load(bytes, _, out, place) => {
+            Load(bytes, out, place) => {
                 let p1 = Option::and_then_some(a.locals.refs(place), λ loc => a.memory.load(loc, bytes).and_then(λ w =>
                     Some(Config(a.locals.set_word(out, word_value(w)), a.memory, a.io))), a1, ran);
                 let p2 = Option::and_then_some(a.memory.load(p1.witness, bytes), λ w =>
@@ -2472,8 +2472,8 @@ theorem instr_step_env_hold(i: Instr, blocks: Blocks, ins, ps: List<Typed>, inne
                         Valuation::set_other(a.locals.words, out, word_value(p2.witness), 64, id, ne)),
                     λ _ never => absurd(never))
             },
-            Store(bytes, view, place, value) => λ id e hl =>
-                trans(instr_no_write_preserves(Store(bytes, view, place, value), blocks, id, 64, a, a1, refl, ran), hold(id, e, hl)),
+            Store(bytes, place, value) => λ id e hl =>
+                trans(instr_no_write_preserves(Store(bytes, place, value), blocks, id, 64, a, a1, refl, ran), hold(id, e, hl)),
             LoadRef(o, pl) => λ id e hl =>
                 trans(instr_no_write_preserves(LoadRef(o, pl), blocks, id, 64, a, a1, refl, ran), hold(id, e, hl)),
             StoreRef(pl, v) => λ id e hl =>
@@ -2589,8 +2589,8 @@ theorem hoist_instr_env_step(i: Instr, blocks: Blocks, ins, ps: List<Typed>, inn
                 })(refl),
             })(refl),
         }),
-        Load(b0, v0, o0, p0) => keep_same(Load(b0, v0, o0, p0), closed, nw_p, nw_inv),
-        Store(b0, v0, p0, val0) => keep_same(Store(b0, v0, p0, val0), closed, nw_p, nw_inv),
+        Load(b0, o0, p0) => keep_same(Load(b0, o0, p0), closed, nw_p, nw_inv),
+        Store(b0, p0, val0) => keep_same(Store(b0, p0, val0), closed, nw_p, nw_inv),
         LoadRef(o0, p0) => keep_same(LoadRef(o0, p0), closed, nw_p, nw_inv),
         StoreRef(p0, v0) => keep_same(StoreRef(p0, v0), closed, nw_p, nw_inv),
         Offset(o0, p0, d0) => keep_same(Offset(o0, p0, d0), closed, nw_p, nw_inv),
@@ -3233,12 +3233,12 @@ theorem Instr::step_below(self instr: Instr, bound: Nat, blocks: Blocks, ok: ins
                 }),
             })(refl)
         },
-        Load(bytes, _, output, place) => λ _ =>
+        Load(bytes, output, place) => λ _ =>
             opt_and_then_same(config_below(bound), agree.locals.refs(place), λ loc =>
                 opt_and_then_same(config_below(bound), cong_fn(λ (m: Heap) => m.load(loc, bytes), agree.memory),
                     λ x => ConfigBelow(agree.locals.set_word(output, word_value(x)), agree.memory, agree.io))),
-        Store(bytes, view, place, value) => λ c => {
-            let veq = view_word_agrees(b.locals.words, a.locals.words, view, value, agree.locals.words(view, value, id_below_lt(value, bound, c)));
+        Store(bytes, place, value) => λ c => {
+            let veq = agree.locals.words(64, value, id_below_lt(value, bound, c));
             opt_and_then_same(config_below(bound), agree.locals.refs(place), λ loc =>
                 opt_and_then_same(config_below(bound),
                     eq2_e(λ (m: Heap) (x: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.memory, veq),

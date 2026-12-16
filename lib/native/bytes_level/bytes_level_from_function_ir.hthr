@@ -13,13 +13,9 @@
 //   (function_ir_lower_reads). A loop's pass has the homes its state
 //   carries unchanged (`loop_carried`), and after the loop the scope has
 //   them under the outputs' names too (`StructuredRegion::lends`).
-// - A byte load is an `Offset` and a `Load(1)` held as a word, a wide load
-//   at 1, 2, 4 or 8 bytes an `Offset` and a `Load` at that width held at
-//   its `8 · bytes`-bit view (`wide_view`), as the old lowering holds
-//   `WideLoad(4)` narrow.
-// - A byte store is an `Offset` and a `Store(1)` from the 64-bit view.
-//   Wide stores use the `8 · bytes`-bit view. Both reload the result
-//   only when the function reads it.
+// - Memory instructions take and produce words. WideStore first
+//   zero-extends its input. WideLoad and live WideStore results narrow
+//   the loaded word explicitly. Eight-byte transfers need no conversion.
 // - Word nodes are wrapped in `Compute`; a `Move` of a reference is a
 //   reference's copy (an `Offset` of zero), as the optimizer leaves one,
 //   and nothing where the function never reads the copy. A
@@ -249,21 +245,28 @@ record Made { body: Body, next: Nat, scope: Scope }
 // a byte load under its comparison, `Refused` nothing.
 inductive Memory { Plain(instrs: List<Instr>), Guarded(test: Nat, instrs: List<Instr>), Refused }
 
-fn wide_bytes(bytes: Nat) → Bool { bytes.same(1) || (bytes.same(2) || (bytes.same(4) || bytes.same(8))) }
+// The width of the original FunctionIR operand.
+fn wide_bits(bytes: Nat) → Nat { 8 * bytes }
 
-// The view a wide access of `bytes` bytes uses: its `8 · bytes` bits, the
-// width FunctionIR reads and writes its value at (the old lowering's
-// `Narrow(32)` at four bytes, `Word` at eight).
-fn wide_view(bytes: Nat) → Nat { 8 * bytes }
-
-// Only load a stored result back when it has a consumer. Byte stores
-// return a zero-extended word. Wide stores retain their declared width.
-fn reload_as(bytes, view, output, t: Nat, reads: List<Nat>) → List<Instr> {
-    match mem_nat(output, reads) { True => [Load(bytes, view, output, t)], False => [] }
+// The translator reserves two ids per node. The first holds the address.
+// The second holds a word only for the duration of this transfer.
+fn read_wide(bytes, output, t: Nat) → List<Instr> {
+    match bytes.same(8) {
+        True => [Load(bytes, output, t)],
+        False => [Load(bytes, t + 1, t), Compute(Resize(64, wide_bits(bytes), output, t + 1))],
+    }
 }
 
 fn reload(bytes, output, t: Nat, reads: List<Nat>) → List<Instr> {
-    reload_as(bytes, wide_view(bytes), output, t, reads)
+    match mem_nat(output, reads) { True => [Load(bytes, output, t)], False => [] }
+}
+
+fn write_wide(bytes, output, t, value: Nat, reads: List<Nat>) → List<Instr> {
+    let tail = match mem_nat(output, reads) { True => read_wide(bytes, output, t), False => [] };
+    match bytes.same(8) {
+        True => Cons(Store(bytes, t, value), tail),
+        False => Cons(Compute(Resize(wide_bits(bytes), 64, t + 1, value)), Cons(Store(bytes, t, t + 1), tail)),
+    }
 }
 
 // A node that touches a buffer, at the fresh id `t` (the reference to the
@@ -273,29 +276,29 @@ fn Scope::memory(self s: Scope, node: Node, t: Nat, reads: List<Nat>) → Memory
         BufferLoad(output, buffer, index) => match home_of(s.homes, buffer) {
             None => Refused,
             Some(h) => match s.inside(index, h, 0) {
-                True => Plain([Offset(t, h.base, index), Load(1, 64, output, t)]),
-                False => Guarded(t + 1, [Offset(t, h.base, index), Load(1, 64, output, t)]),
+                True => Plain([Offset(t, h.base, index), Load(1, output, t)]),
+                False => Guarded(t + 1, [Offset(t, h.base, index), Load(1, output, t)]),
             },
         },
         BufferStore(output, buffer, index, value) => match home_of(s.homes, buffer) {
             None => Refused,
             Some(h) => match s.inside(index, h, 0) {
                 False => Refused,
-                True => Plain([Offset(t, h.base, index), Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)),
+                True => Plain([Offset(t, h.base, index), Store(1, t, value)] ++ reload(1, output, t, reads)),
             },
         },
         WideLoad(bytes, output, buffer, index) => match home_of(s.homes, buffer) {
             None => Refused,
-            Some(h) => match wide_bytes(bytes) && s.inside(index, h, bytes - 1) {
+            Some(h) => match width_ok(bytes) && s.inside(index, h, bytes - 1) {
                 False => Refused,
-                True => Plain([Offset(t, h.base, index), Load(bytes, wide_view(bytes), output, t)]),
+                True => Plain(Cons(Offset(t, h.base, index), read_wide(bytes, output, t))),
             },
         },
         WideStore(bytes, output, buffer, index, value) => match home_of(s.homes, buffer) {
             None => Refused,
-            Some(h) => match wide_bytes(bytes) && s.inside(index, h, bytes - 1) {
+            Some(h) => match width_ok(bytes) && s.inside(index, h, bytes - 1) {
                 False => Refused,
-                True => Plain([Offset(t, h.base, index), Store(bytes, wide_view(bytes), t, value)] ++ reload(bytes, output, t, reads)),
+                True => Plain(Cons(Offset(t, h.base, index), write_wide(bytes, output, t, value, reads))),
             },
         },
         // A copy of a reference is a reference: an offset of zero (`t` the

@@ -258,9 +258,9 @@ theorem branch_select_alike(cond: Nat, yes, no, yes2, no2: Body,
 
 fn starts_update(xs: List<Instr>) → Bool {
     match xs {
-        Cons(Compute(ShiftLeft(_, _, _, _)), Cons(Offset(_, _, _), Cons(Load(_, _, _, _),
+        Cons(Compute(ShiftLeft(_, _, _, _)), Cons(Offset(_, _, _), Cons(Load(_, _, _),
             Cons(Compute(Move(_, _, _)), Cons(Compute(BitOr(_, _, _, _)), Cons(Compute(Move(_, _, _)),
-            Cons(Offset(_, _, _), Cons(Store(_, _, _, _), _)))))))) => True,
+            Cons(Offset(_, _, _), Cons(Store(_, _, _), _)))))))) => True,
         _ => False,
     }
 }

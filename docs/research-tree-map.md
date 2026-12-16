@@ -117,7 +117,13 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   for checked programs. [Default runs and call depths](../lib/native/bytes_level/bytes_level.hthr)
   use scalar locals when the check passes. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
   preserve narrow reads of whole words and can retain both views of a
-  right shift. Runtime exports check widths per routine.
+  right shift. [Whole-program conversion](../lib/native/bytes_level/bytes_level_casts_sound.hthr)
+  preserves FunctionIR results, buffer writes and definedness across
+  calls, recursion and both loop forms. Runtime exports check widths per routine.
+  [Loads and stores](../lib/native/bytes_level/bytes_level_views.hthr) now
+  use a word for every access size. [FunctionIR translation](../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
+  and [store forwarding](../lib/native/bytes_level/bytes_level_replay.hthr)
+  make truncation and extension explicit and prove the resulting transfers.
   [Leaves](../lib/native/bytes_level/bytes_level_words_leaf.hthr),
   [branches, loops and calls](../lib/native/bytes_level/bytes_level_words_body.hthr)
   and [stopped runs](../lib/native/bytes_level/bytes_level_words_stop.hthr)

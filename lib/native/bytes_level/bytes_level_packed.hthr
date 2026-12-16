@@ -4,7 +4,7 @@
 //
 // The extra Resize projects a newly bound local to one word in this
 // model. It is never emitted. Loads and other bindings already install
-// word_value, and the proof keeps both memory access views.
+// word_value, and both memory operations use words.
 import bytes_level_views;
 import bytes_level_agree;
 import bytes_memory;
@@ -39,8 +39,8 @@ fn Port::packable(self p: Port, live: Live) → Bool {
 fn Instr::packable(self i: Instr, live: Live) → Bool {
     match i {
         Compute(node) => node.pure() && node_output(node).packable(live),
-        Load(bytes, w, id, _) => access_ok(bytes, w) && live.only_at(id, w),
-        Store(bytes, w, _, id) => access_ok(bytes, w) && live.only_at(id, w),
+        Load(bytes, id, _) => width_ok(bytes) && live.only_at(id, 64),
+        Store(bytes, _, _) => width_ok(bytes),
         _ => True,
     }
 }

@@ -26,24 +26,27 @@ record CastRegion { body: StructuredRegion, after: CastScope }
 // *at the width of the read*. Keep the original result for any later
 // full-width use and recompute only the narrow result. The input must
 // still be a whole word after the shift (which rules out self-updates).
-fn CastScope::read(self s: CastScope, n: Node, from, src: Nat, prev: Option<Node>, finish: Nat → Node) → CastNodes {
-    let keep = CastNodes([n], s);
+fn CastScope::retry(self s: CastScope, from, src: Nat, p: Node, finish: Nat → Node) → CastNodes {
+    let keep = CastNodes([finish(src)], s);
+    match p {
+        LogicalShiftRight(width, out, input, amount) =>
+            match out.same(src) && (width.same(from).not() && mem_nat(input, s.words)) {
+                True => CastNodes([Resize(64, from, s.next, input), LogicalShiftRight(from, s.next + 1, s.next, amount),
+                    finish(s.next + 1)], CastScope(s.words, s.next + 2)),
+                False => keep,
+            },
+        _ => keep,
+    }
+}
+
+fn CastScope::read(self s: CastScope, from, src: Nat, prev: Option<Node>, finish: Nat → Node) → CastNodes {
+    let keep = CastNodes([finish(src)], s);
+    let retry = match prev { None => keep, Some(p) => s.retry(from, src, p, finish) };
     match from.same(64) {
         True => keep,
         False => match mem_nat(src, s.words) {
-            True => CastNodes(n.cast_from_word(s.next), CastScope(s.words, s.next + 1)),
-            False => match prev {
-                Some(p) => match p {
-                    LogicalShiftRight(width, out, input, amount) =>
-                        match out.same(src) && (width.same(from).not() && mem_nat(input, s.words)) {
-                            True => CastNodes([Resize(64, from, s.next, input), LogicalShiftRight(from, s.next + 1, s.next, amount),
-                                finish(s.next + 1)], CastScope(s.words, s.next + 2)),
-                            False => keep,
-                        },
-                    _ => keep,
-                },
-                None => keep,
-            },
+            True => CastNodes([Resize(64, from, s.next, src), finish(s.next)], CastScope(s.words, s.next + 1)),
+            False => retry,
         },
     }
 }
@@ -67,12 +70,12 @@ fn cast_operands(uses: List<View>, n: Node, s: CastScope, names: NatMap<Nat>) �
 
 fn CastScope::node(self s: CastScope, n: Node, prev: Option<Node>) → CastNodes {
     match n {
-        Resize(from, to, out, src) => s.read(n, from, src, prev, λ id => Resize(from, to, out, id)),
-        SignResize(from, to, out, src) => s.read(n, from, src, prev, λ id => SignResize(from, to, out, id)),
+        Resize(from, to, out, src) => s.read(from, src, prev, λ id => Resize(from, to, out, id)),
+        SignResize(from, to, out, src) => s.read(from, src, prev, λ id => SignResize(from, to, out, id)),
         // The index remains a word even if it also supplies the value.
         WideStore(bytes, out, buffer, ix, src) => match bytes.same(8).not() && mem_nat(src, s.words) {
             False => CastNodes([n], s),
-            True => CastNodes([Resize(64, wide_view(bytes), s.next, src), WideStore(bytes, out, buffer, ix, s.next)],
+            True => CastNodes([Resize(64, wide_bits(bytes), s.next, src), WideStore(bytes, out, buffer, ix, s.next)],
                 CastScope(s.words, s.next + 1)),
         },
         _ => cast_operands(node_demands(n, node_output(n).width), n, s, NatMap::empty()),
@@ -98,7 +101,7 @@ fn cast_nodes(xs: List<Node>, s: CastScope, prev: Option<Node>) → CastNodes {
         Nil => CastNodes([], s),
         Cons(n, rest) => {
             let here = s.node(n, prev);
-            let tail = cast_nodes(rest, here.after.after_node(n), Some(n));
+            let tail = cast_nodes(rest, CastScope(s.words, here.after.next).after_node(n), Some(n));
             CastNodes(here.nodes ++ tail.nodes, tail.after)
         },
     }
@@ -113,6 +116,21 @@ fn CastRegion::finish_pass(self pass: CastRegion, exit: Nat, outer: List<Nat>, m
     match mem_nat(exit, pass.after.words) {
         True => CastRegion(make(Compose(pass.body, Dataflow(test_bit(exit, tmp))), tmp), CastScope(outer, tmp + 1)),
         False => CastRegion(make(pass.body, exit), CastScope(outer, tmp)),
+    }
+}
+
+// A short return or loop state can leave some destinations untouched.
+// They start as zero words, so track them from scope entry. A conflicting
+// write removes the fact until a guaranteed whole-word write restores it.
+fn StructuredRegion::destinations(self r: StructuredRegion) → List<Nat> {
+    match r {
+        Call(_, _, _, also) => also,
+        Sequence(_, rest) => rest.destinations(),
+        Compose(a, b) => a.destinations() ++ b.destinations(),
+        Conditional(_, _, _, _, a, b) => a.destinations() ++ b.destinations(),
+        Loop(_, _, _, _, _, _, _, outs, _) => outs,
+        Until(_, _, _, _, _, outs) => outs,
+        _ => [],
     }
 }
 
@@ -142,26 +160,26 @@ fn StructuredRegion::cast_reads(self r: StructuredRegion, s: CastScope) → Cast
                 False => CastRegion(Conditional(ins, cond, args, outs, yes.body, no.body), CastScope(both, tmp)),
             }
         },
-        Call(_, _, out, more) => CastRegion(r, CastScope(Cons(out, more ++ s.words), s.next)),
+        Call(_, _, out, _) => CastRegion(r, CastScope(Cons(out, s.words), s.next)),
         Lend(views, _, _, out) => {
             // Computing the lent windows can shadow old words.
             let hidden = nodes_outputs(views_nodes(views));
             CastRegion(r, CastScope(Cons(out, s.words.filter(λ id => mem_nat(id, hidden).not())), s.next))
         },
         Loop(ins, bound, params, count, body, exit, later, outs, exhausted) => {
-            let pass = body.cast_reads(CastScope(Cons(count, params), s.next));
-            pass.finish_pass(exit, (outs ++ s.words).filter(λ id => id.same(exhausted).not()),
+            let pass = body.cast_reads(CastScope(Cons(count, params ++ body.destinations()), s.next));
+            pass.finish_pass(exit, s.words.filter(λ id => id.same(exhausted).not()),
                 λ b bit => Loop(ins, bound, params, count, b, bit, later, outs, exhausted))
         },
         Until(ins, params, body, exit, later, outs) => {
-            let pass = body.cast_reads(CastScope(params, s.next));
-            pass.finish_pass(exit, outs ++ s.words, λ b bit => Until(ins, params, b, bit, later, outs))
+            let pass = body.cast_reads(CastScope(params ++ body.destinations(), s.next));
+            pass.finish_pass(exit, s.words, λ b bit => Until(ins, params, b, bit, later, outs))
         },
     }
 }
 
 fn Function::explicit_reads(self f: Function) → Function {
-    let made = f.body.cast_reads(CastScope(f.parameters, f.fresh_from()));
+    let made = f.body.cast_reads(CastScope(f.parameters ++ f.body.destinations(), f.fresh_from()));
     Function(f.parameters, made.body, f.result, lent := f.lent, also := f.also, levels := f.levels, fixed := f.fixed)
 }
 

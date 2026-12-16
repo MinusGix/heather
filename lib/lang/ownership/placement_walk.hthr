@@ -1242,7 +1242,7 @@ theorem walk_load(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs
 theorem place_load(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), laid: Strs::Laid(tys, strs), p: body::Place, at: Walk, dd: Dyn(tys),
     pr: PlaceRan(tys, strs, inj, blocks, m, c, next, p, at, dd), size: Nat, sized: dd.code.word_size() = Some(size), out: Nat):
-    run_instrs(blocks, [bytes_level::Load(size, 64, out, at.place)], pr.walk.c1) =
+    run_instrs(blocks, [bytes_level::Load(size, out, at.place)], pr.walk.c1) =
         Some(Config(pr.walk.c1.locals.set_word(out, word_value(BitVec::ofNat(Dyn::index(tys, dd)))), pr.walk.c1.memory, pr.walk.c1.io))
 {
     let wa = pr.walk;
@@ -1251,7 +1251,7 @@ theorem place_load(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
     let ld = walk_load(tys, strs, laid, blocks, c, next, inj(pr.rf.b), pr.o.val, io.right.left, io.right.right.right.right.left, io.right.right.right.left, io.right.right.left,
         at, pr.rf.sels ++ Steps::sels(p.steps, Mach::ixs(tys, strs, m)), wa, size, sized2);
     let ld2 = j(pr.is_d, λ x _ => wa.c1.memory.load(x86_64_memory_contract::Loc(inj(pr.rf.b), wa.off), size) = Some(BitVec::ofNat(Dyn::index(tys, x))), ld);
-    let step: ((bytes_level::Load(size, 64, out, at.place)).step(blocks, wa.c1) =
+    let step: ((bytes_level::Load(size, out, at.place)).step(blocks, wa.c1) =
             Some(Config(wa.c1.locals.set_word(out, word_value(BitVec::ofNat(Dyn::index(tys, dd)))), wa.c1.memory, wa.c1.io))) =
         trans(cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.and_then(λ (loc: x86_64_memory_contract::Loc) =>
                 wa.c1.memory.load(loc, size).and_then(λ (x: BitVec(64)) => Some(Config(wa.c1.locals.set_word(out, word_value(x)), wa.c1.memory, wa.c1.io)))), wa.place),

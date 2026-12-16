@@ -75,13 +75,13 @@ fn Routine::try_version(self r: Routine, v: Version) → Option<Versioned(r)> {
 fn writes_word(xs: List<Instr>) → Bool {
     match xs {
         Nil => False,
-        Cons(i, rest) => match i { Store(_, _, _, _) => True, _ => writes_word(rest) },
+        Cons(i, rest) => match i { Store(_, _, _) => True, _ => writes_word(rest) },
     }
 }
 
 fn byte_limit(xs: List<Instr>, bit: Nat) → Option<Nat> {
     match xs {
-        Cons(Offset(_, _, _), Cons(Load(bytes, _, id, _), Cons(Compute(UnsignedLessThan(width, out, index, limit)), Nil))) =>
+        Cons(Offset(_, _, _), Cons(Load(bytes, id, _), Cons(Compute(UnsignedLessThan(width, out, index, limit)), Nil))) =>
             (bytes.same(1) && width.same(64) && id.same(index) && out.same(bit)).then(Some(limit)),
         _ => None,
     }

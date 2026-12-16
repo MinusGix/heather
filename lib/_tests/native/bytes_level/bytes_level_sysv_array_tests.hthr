@@ -24,7 +24,7 @@ import linux_world;
 
 fn scratch_word() → Program {
     Program([Routine([word_id(0), ref_id(1), word_id(2), ref_id(3), word_id(4)],
-        Leaf([Store(4, 64, 3, 0), Load(4, 64, 5, 3)]), [word_id(5)])])
+        Leaf([Store(4, 3, 0), Load(4, 5, 3)]), [word_id(5)])])
 }
 fn scratch_places() → List<Place> { scratch_word().plan().unwrap_or([]) }
 fn scratch_code() → Prog { scratch_word().lower(scratch_places()).unwrap_or(Start) }
@@ -92,7 +92,7 @@ fn two_frame() → List<u8> {
 }
 fn two_body() → Program {
     Program([Routine([ref_id(0), word_id(1), ref_id(2), word_id(3), ref_id(4), word_id(5)],
-        Leaf([Store(1, 64, 2, 1), Store(4, 64, 4, 1), Load(4, 64, 6, 4)]), [word_id(6)])])
+        Leaf([Store(1, 2, 1), Store(4, 4, 1), Load(4, 6, 4)]), [word_id(6)])])
 }
 fn two_places() → List<Place> { two_body().plan().unwrap_or([]) }
 fn two_code() → Prog { two_body().lower(two_places()).unwrap_or(Start) }

@@ -47,7 +47,7 @@ fn edit_line(table: List<RuleEntry>, edit: Edit) → List<Nat> {
         Rule(k, args) => text("rule") ++ rule_said(table, k, args, []),
         Using(steps, k, args) => text("rule") ++ rule_said(table, k, args, inferences(table, steps)),
         Drop => line("removed a dead computation"),
-        Forward => line("forwarded a load"),
+        Forward(_) => line("forwarded a load"),
         DropStore => line("removed an overwritten store"),
         Fold => line("folded a constant"),
         Prune => line("pruned a branch"),

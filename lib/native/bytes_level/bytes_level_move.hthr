@@ -189,8 +189,8 @@ theorem all_instrs_closed(instrs: List<Instr>): instrs_closed(instrs, All) = Tru
         Cons(instr, rest) => {
             let h: (instr.closed(All) = True) = match instr {
                 Compute(_) => refl,
-                Load(_, _, _, _) => refl,
-                Store(_, _, _, _) => refl,
+                Load(_, _, _) => refl,
+                Store(_, _, _) => refl,
                 LoadRef(_, _) => refl,
                 StoreRef(_, _) => refl,
                 Offset(_, _, _) => refl,
