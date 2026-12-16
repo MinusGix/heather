@@ -695,7 +695,7 @@ theorem Source::compile_of(self src: Source, low: BitVec(64), homes: Homes, bodi
 theorem Source::compile_calls_ran(self src: Source, low: BitVec(64), homes: Homes, bodies: List<Frame>, program, main, procs: Prog, names, after: Nat,
     ranked: src.ranked() = True, emitted: src.main.emit(src.entry(low, homes, bodies), src.layout(low, homes, bodies), [], src.layout(low, homes, bodies).deep_label()) = Some(Compiled(main, names)),
     code: src.procedures.procedures_code(then(then(main, Block([MovRI(Rdi, BitVec::ofNat(0)), MovRI(Rax, BitVec::ofNat(60))])), Syscall), src.layout(low, homes, bodies), 0, names) = Some(Compiled(procs, after)),
-    whole: procs.deep_exit(src.layout(low, homes, bodies)).link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), after) = Some(program), laid: program.laid_out().IsTrue()):
+    whole: procs.deep_exit(src.layout(low, homes, bodies)).links(src.functions, homes.places, homes.room_table(src.functions), after) = Some(program), laid: program.laid_out().IsTrue()):
     src.compile_calls(low, homes, bodies) = Some(program) {
     simp_only(Source::compile_calls, ranked, emitted, code, whole, eq_true_of_is_true(program.laid_out(), laid))
 }
@@ -706,7 +706,7 @@ theorem Source::compile_calls_of(self src: Source, low: BitVec(64), homes: Homes
     allocated: src.allocation_ok(homes).IsTrue(), calls: src.procedures = Cons(first, rest), ranked: src.ranked() = True,
     emitted: src.main.emit(src.entry(low, homes, bodies), src.layout(low, homes, bodies), [], src.layout(low, homes, bodies).deep_label()) = Some(Compiled(main, names)),
     code: src.procedures.procedures_code(then(then(main, Block([MovRI(Rdi, BitVec::ofNat(0)), MovRI(Rax, BitVec::ofNat(60))])), Syscall), src.layout(low, homes, bodies), 0, names) = Some(Compiled(procs, after)),
-    whole: procs.deep_exit(src.layout(low, homes, bodies)).link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), after) = Some(program), laid: program.laid_out().IsTrue()):
+    whole: procs.deep_exit(src.layout(low, homes, bodies)).links(src.functions, homes.places, homes.room_table(src.functions), after) = Some(program), laid: program.laid_out().IsTrue()):
     src.compile(low, homes, bodies) = Some(program) {
     let layout = src.layout(low, homes, bodies);
     let ran = src.compile_calls_ran(low, homes, bodies, program, main, procs, names, after, ranked, emitted, code, whole, laid);
@@ -729,7 +729,7 @@ theorem Source::compile_functions_of(self src: Source, low: BitVec(64), homes: H
     allocated: src.allocation_ok(homes).IsTrue(), bare: src.procedures = Nil, calls: src.functions = Cons(first, rest), ranked: src.ranked() = True,
     emitted: src.main.emit(src.entry(low, homes, bodies), src.layout(low, homes, bodies), [], src.layout(low, homes, bodies).deep_label()) = Some(Compiled(main, names)),
     code: src.procedures.procedures_code(then(then(main, Block([MovRI(Rdi, BitVec::ofNat(0)), MovRI(Rax, BitVec::ofNat(60))])), Syscall), src.layout(low, homes, bodies), 0, names) = Some(Compiled(procs, after)),
-    whole: procs.deep_exit(src.layout(low, homes, bodies)).link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), after) = Some(program), laid: program.laid_out().IsTrue()):
+    whole: procs.deep_exit(src.layout(low, homes, bodies)).links(src.functions, homes.places, homes.room_table(src.functions), after) = Some(program), laid: program.laid_out().IsTrue()):
     src.compile(low, homes, bodies) = Some(program) {
     let layout = src.layout(low, homes, bodies);
     let ran = src.compile_calls_ran(low, homes, bodies, program, main, procs, names, after, ranked, emitted, code, whole, laid);
@@ -1181,7 +1181,7 @@ record CallsBuilt(src: Source, low: BitVec(64), homes: Homes, bodies: List<Frame
     laid: program.laid_out().IsTrue(),
     base: Prog,
     names: Nat,
-    linked: base.link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), names) = Some(program),
+    linked: base.links(src.functions, homes.places, homes.room_table(src.functions), names) = Some(program),
 }
 
 theorem Source::calls_built<M>(self src: Source, machine: Machine<M>, low: BitVec(64), homes: Homes, bodies: List<Frame>, program: Prog, compiled: src.compile_calls(low, homes, bodies) = Some(program)):
@@ -1194,15 +1194,15 @@ theorem Source::calls_built<M>(self src: Source, machine: Machine<M>, low: BitVe
         None => absurd(compiled),
         Some(c) => match coded: src.procedures.procedures_code(exit0(c.prog), layout, 0, c.names) {
             None => absurd(compiled),
-            Some(d) => match linked: d.prog.deep_exit(layout).link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), d.names) {
+            Some(d) => match linked: d.prog.deep_exit(layout).links(src.functions, homes.places, homes.room_table(src.functions), d.names) {
                 None => absurd(compiled),
                 Some(whole) => match whole.laid_out() {
                     False => absurd(compiled),
                     True => {
                         let base = d.prog.deep_exit(layout);
                         let same: (Some(whole) = Some(program)) = compiled;
-                        let linked_p: (base.link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), d.names) = Some(program)) = subst(same, linked);
-                        let w_base: base.Within(program) = base.link_with_grows<M>(homes.shared, src.functions, homes.places, homes.room_table(src.functions), d.names, program, laid, machine, linked_p);
+                        let linked_p: (base.links(src.functions, homes.places, homes.room_table(src.functions), d.names) = Some(program)) = subst(same, linked);
+                        let w_base: base.Within(program) = base.links_grows<M>(src.functions, homes.places, homes.room_table(src.functions), d.names, program, laid, machine, linked_p);
                         let w_d: d.prog.Within(program) = calc { d.prog <= base := Exists(3, refl), <= program := w_base, };
                         let hosted = src.procedures.procedures_hosted(layout, exit0(c.prog), 0, c.names, d, coded, program, w_d);
                         CallsBuilt(c, emitted, Prog::within_trans(hosted.left, w_d),
@@ -1758,7 +1758,7 @@ theorem native_compile_correct_calls(src: Source, r: DataRegion, homes: Homes, b
         checks, src.procedures.ranks(checks), rank, index, [], home_values(s.gprs), rank, floor, framed, roomy, Nat::le_refl(rank));
     let ch = src.charges(homes, bodies);
     let hosts: Hosts(t) = Hosts(built.hosted, built.deep, built.deep_within);
-    let answers: t.Answered(call) = t.linked_answers(homes.shared, built.base, built.names, built.linked);
+    let answers: t.Answered(call) = t.linked_answers(built.base, built.names, built.linked);
     let fns = t.functions_run(call, answers);
     let live = src.main.live_in(homes, []);
     let saved = Start.saves_rsp(layout, src.need(homes, bodies)).frames_main(layout, live);

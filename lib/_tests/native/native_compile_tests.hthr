@@ -9,11 +9,11 @@ import native_compile;
 import native_compile_correct;
 import native_compile_facts;
 import native_alloc;
+import native_link_plan;
 import function_ir;
 import function_ir_eval;
 import function_ir_placeless;
 import function_ir_rows;
-import function_ir_lower_calls;
 import function_ir_pass;
 import itree;
 import linux_trees;
@@ -524,7 +524,7 @@ fn view_source(written: Bool) → Source {
 
 // Its functions' values where the function compiler's planner puts them.
 fn view_refused(written: Bool) → List<Nat> {
-    view_source(written).refusal(low(), Homes::slots(view_source(written)).placed(plan_program(view_functions(written))), SpillAll().frames(view_source(written)))
+    view_source(written).refusal(low(), Homes::slots(view_source(written)).plan_workers(view_functions(written)), SpillAll().frames(view_source(written)))
 }
 
 // The functions link: placeless, the view's base hidden, and with rows
@@ -596,9 +596,9 @@ theorem unchecked_call_unranked():
 // its call of it. With no table chosen every function is taken to save six
 // registers and to call with eight slots.
 fn view_planned(written: Bool) → Homes {
-    Homes::slots(view_source(written)).placed(plan_program(view_functions(written))).roomed(program_rooms_planned(view_functions(written)))
+    Homes::slots(view_source(written)).plan_workers(view_functions(written))
 }
-theorem view_rooms_planned(): program_rooms_planned(view_functions(True)) = [0, 24] { refl }
+theorem view_rooms_planned(): view_planned(True).rooms = [0, 24] { refl }
 theorem view_rooms_default(): Homes::slots(view_source(True)).room_table(view_functions(True)) = [48, 184] { refl }
 theorem view_planned_compiles(): view_source(True).refusal(low(), view_planned(True), []) = [] { refl }
 // What `main`'s calls of functions take of the stack, under each table: it
@@ -615,7 +615,7 @@ theorem view_calls_room_default():
 // A table is checked, not trusted: one too small for the lender's call is
 // refused where the functions link.
 theorem view_small_table_refused():
-    view_source(True).refusal(low(), Homes::slots(view_source(True)).placed(plan_program(view_functions(True))).roomed([0, 8]), []) = [0, 5, 17, 0, 0] { refl }
+    view_source(True).refusal(low(), Homes::slots(view_source(True)).plan_workers(view_functions(True)).roomed([0, 8]), []) = [0, 5, 17, 0, 0] { refl }
 
 // A procedure's frame is packed (`Greedy::frame`): `double`'s two words
 // share a register and word 0 is a name it never uses, so its frame has no

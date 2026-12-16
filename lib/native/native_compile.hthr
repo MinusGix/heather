@@ -1558,8 +1558,8 @@ fn List::below(self callees: List<Nat>, called: List<Nat>, procedures: List<Proc
     Nat::max(callees.reach(procedures, bodies, places, table, checks, d), called.functions_room(table))
 }
 
-// The table the homes choose (`Homes.rooms`), or with none chosen the one
-// no placement exceeds.
+// The table the homes choose (`Homes.rooms`), or the default for
+// eight slots and six saves. Prog::links checks the actual frames.
 fn Homes::room_table(self homes: Homes, functions: List<Function>) → List<Nat> {
     match homes.rooms { Nil => program_rooms(functions), Cons(_, _) => homes.rooms }
 }
@@ -1883,56 +1883,10 @@ fn Source::entry(self src: Source, low: BitVec(64), homes: Homes, bodies: List<F
 // (docs/native/native-one-compiler-design.md §2.6). Each function is emitted
 // under the count of buffers it says it is lent (`program_counts`) and the
 // room table `rooms` (`Homes::room_table`).
-fn Prog::links(self p: Prog, functions: List<Function>, places: List<Place>, rooms: List<Nat>, names: Nat) → Option<Prog> {
-    match functions {
-        Nil => Some(p),
-        Cons(_, _) => match program_linkable(functions) {
-            False => None,
-            True => match emit_functions_after_lent(p, functions, places, names, program_counts(functions), table_room(rooms)) {
-                None => None,
-                Some(out) => Some(out.prog),
-            },
-        },
-    }
-}
-
-// What `links` answers, a check at a time: each its own declaration, so a
-// certificate pays the kernel's per-declaration fuel for the largest piece
-// and not for all of them at once (`write-elf`'s `_deep`; evaluability a
-// function at a time, `program_scan_at_drop`).
-theorem Prog::links_of(self p: Prog, functions: List<Function>, places: List<Place>, rooms: List<Nat>, names: Nat, q: Prog,
-    evaluable: program_evaluable(functions).IsTrue(), placeless: program_placeless(functions).IsTrue(), rowed: program_rowed(functions).IsTrue(),
-    total: program_total(functions).IsTrue(), emitted: emit_functions_after_lent(p, functions, places, names, program_counts(functions), table_room(rooms)).map(λ out => out.prog) = Some(q)):
-    p.links(functions, places, rooms, names) = Some(q)
-{
-    let linkable: (program_linkable(functions) = True) = eq_true_of_is_true(program_linkable(functions),
-        Bool::is_true_and_intro((program_evaluable(functions) && program_placeless(functions)) && program_rowed(functions), program_total(functions),
-            Bool::is_true_and_intro(program_evaluable(functions) && program_placeless(functions), program_rowed(functions),
-                Bool::is_true_and_intro(program_evaluable(functions), program_placeless(functions), evaluable, placeless), rowed), total));
-    match functions as λ fs => program_linkable(fs) = True →
-        emit_functions_after_lent(p, fs, places, names, program_counts(fs), table_room(rooms)).map(λ out => out.prog) = Some(q) →
-        p.links(fs, places, rooms, names) = Some(q) {
-        Nil => λ _ e => e,
-        Cons(last, earlier) => λ l e => j(sym(l), λ b _ => (match b { False => None, True => match emit_functions_after_lent(p, Cons(last, earlier), places, names, program_counts(Cons(last, earlier)), table_room(rooms)) {
-                None => None, Some(out) => Some(out.prog) } }) = Some(q),
-            match emit_functions_after_lent(p, Cons(last, earlier), places, names, program_counts(Cons(last, earlier)), table_room(rooms)) as λ r =>
-                r.map(λ out => out.prog) = Some(q) → (match r { None => None, Some(out) => Some(out.prog) }) = Some(q) {
-                None => λ h => h,
-                Some(_) => λ h => h,
-            }(e)),
-    }(linkable, emitted)
-}
-
-// A proposed placement identifies the emitter it came from. The
-// shared suffix keeps all existing checks for effectful callers, then
-// checks translation, completion and the actual stack table.
-fn Prog::link_with(self base: Prog, shared: Bool, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat) → Option<Prog> {
-    match shared {
-        False => base.links(fs, ps, rooms, names),
-        True => match program_linkable(fs) {
-            False => None,
-            True => link_program(base, fs, ps, table_room(rooms), names),
-        },
+fn Prog::links(self base: Prog, fs: List<Function>, ps: List<Place>, rooms: List<Nat>, names: Nat) → Option<Prog> {
+    match program_linkable(fs) {
+        False => None,
+        True => link_program(base, fs, ps, table_room(rooms), names),
     }
 }
 
@@ -1949,7 +1903,7 @@ fn Source::compile_calls(self src: Source, low: BitVec(64), homes: Homes, bodies
             Some(c) => match src.procedures.procedures_code(then(then(c.prog, Block([MovRI(Rdi, BitVec::ofNat(0)), MovRI(Rax, BitVec::ofNat(60))])), Syscall),
                     layout, 0, c.names) {
                 None => None,
-                Some(d) => match d.prog.deep_exit(layout).link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), d.names) {
+                Some(d) => match d.prog.deep_exit(layout).links(src.functions, homes.places, homes.room_table(src.functions), d.names) {
                     None => None,
                     Some(whole) => match whole.laid_out() { False => None, True => Some(whole) },
                 },
@@ -2249,7 +2203,7 @@ fn Source::refusal(self src: Source, low: BitVec(64), homes: Homes, bodies: List
             False => [0, 5, 12, 0, 0],
             True => match src.procedures.procedures_refusal(src.layout(low, homes, bodies), 0) {
                 Cons(reason, details) => Cons(0, Cons(5, Cons(reason, details))),
-                Nil => match Start.link_with(homes.shared, src.functions, homes.places, homes.room_table(src.functions), 0) {
+                Nil => match Start.links(src.functions, homes.places, homes.room_table(src.functions), 0) {
                     None => [0, 5, 17, 0, 0],
                     Some(_) => match src.compile(low, homes, bodies) { None => [0, 5, 9, 0, 0], Some(_) => [] },
                 },

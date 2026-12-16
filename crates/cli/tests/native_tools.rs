@@ -47,11 +47,11 @@ fn write_program(module: &str, symbol: &str, output: &Path, both_allocators: boo
     let result = cmd.output().unwrap();
     assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     assert!(!output.with_extension("certificate.unchecked.hthr").exists(), "no unchecked certificate is left");
-    if matches!(symbol, "raised_twice" | "raised_sum" | "tr_upper::source" | "ascii_check::source" | "ascii_say::source"
+    if matches!(symbol, "counted" | "raised_twice" | "raised_sum" | "tr_upper::source" | "ascii_check::source" | "ascii_say::source"
         | "wc_l_called_tool" | "tail_c7_window_tool") {
         let certificate = std::fs::read_to_string(output.with_extension("certificate.hthr")).unwrap();
-        assert!(certificate.contains(".link_with_of("));
-        assert!(certificate.contains("shared := True") && certificate.contains(".link_shared_of("));
+        assert!(certificate.contains(".links_of("));
+        assert!(certificate.contains("_link_Guarded()") && certificate.contains("_suffix_0()"));
     }
 }
 
@@ -195,6 +195,18 @@ fn compiled_program_writes_its_byte_strings() {
         let said: &[u8] = if want == 0 { b"ascii\n" } else { b"not ascii\n" };
         assert_eq!(out, said, "what it says of {} bytes", input.len());
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The handwritten tally loop carries its borrowed buffer across the
+/// zero-trip arm. Get the proposal from the normal shared planner.
+#[test]
+fn a_lent_loop_uses_the_shared_worker_planner() {
+    let dir = scratch("tally-newlines");
+    let binary = dir.join("counted");
+    write_program("lib/_tests/native/native_build_tests.hthr", "counted", &binary, false);
+    let (code, out) = run(&mut Command::new(&binary), b"", Stdio::piped());
+    assert_eq!((code, out.len()), (Some(2), 0));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

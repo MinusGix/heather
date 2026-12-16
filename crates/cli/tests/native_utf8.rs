@@ -154,8 +154,8 @@ fn utf8_program_exits_as_rust_decides() {
     let result = cmd.output().unwrap();
     assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     let certificate = std::fs::read_to_string(binary.with_extension("certificate.hthr")).unwrap();
-    assert!(certificate.contains(".link_with_of("));
-    assert!(certificate.contains("shared := True") && certificate.contains(".link_shared_of("));
+    assert!(certificate.contains(".links_of("));
+    assert!(certificate.contains("_link_Guarded()") && certificate.contains("_suffix_0()"));
     assert!(certificate.contains(".suffix_of("), "worker emission is checked one routine at a time");
     let mut cases = boundary_cases();
     cases.extend(random_cases(400));

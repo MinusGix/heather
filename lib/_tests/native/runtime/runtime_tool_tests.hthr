@@ -8,11 +8,11 @@
 import native_build;
 import native_source;
 import native_alloc;
+import native_link_plan;
 import native_compile;
 import linux_x86_64_image;
 import function_ir;
 import function_ir_eval;
-import function_ir_lower_calls;
 import itree;
 import linux_trees;
 import list;
@@ -55,5 +55,5 @@ theorem raised_sum_status(): raise_sum(BitVec::ofNat(97), BitVec::ofNat(98)) = B
 // It compiles, the functions' values placed by the function compiler's
 // heuristic.
 theorem raised_sum_compiles(): raised_sum().source().refusal(io_data_low(),
-    Homes::slots(raised_sum().source()).placed(plan_program(raised_sum().source().functions)),
+    Homes::slots(raised_sum().source()).plan_workers(raised_sum().source().functions),
     raised_sum().source().bodies()) = [] { refl }

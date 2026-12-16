@@ -39,7 +39,7 @@
 //!
 //! A source that calls functions (`Source.functions`, a builder's `program`)
 //! has them compiled into the same file by the function compiler, after the
-//! program's own code (`Prog::link_with`, native_compile,
+//! program's own code (`Prog::links`, native_compile,
 //! docs/native/native-one-compiler-design.md §2.2): the literal spells each
 //! function, the homes carry where their values go (`link_proposal`'s
 //! heuristic, run once here and checked by the lowering), and `<source>_elf_deep`
@@ -522,18 +522,16 @@ fn {p}_places() → List<Nat> {{ link_proposal({src}().functions) }}
     let shape_nums = read_probe(&mut lazy, &mut elf_answers, "shape", &format!("{p}_shape"))?;
     let plan = emission::plan(p, &format!("{src}().main"), &entry, &layout, &shape_nums,
         first, (procedures > 0 || functions > 0).then_some(emission::CallsOf { src: &src, homes: &homes, shapes: &bodies, functions: usize::try_from(functions).map_err(|_| format!("`{symbol}`'s functions did not read back"))? }))?;
-    let (places, rooms, worker_starts) = if functions == 0 { (None, None, None) } else {
-        let raw = read_probe(&mut lazy, &mut elf_answers, "link_plan", &format!("{p}_places"))?;
-        let Some((&kind @ (0 | 1), rows)) = raw.split_first() else {
-            return Err(format!("`{symbol}`'s function emitter did not read back"));
-        };
-        let (places, starts, rooms) = verified::placement(rows, functions as usize)?;
+    let (places, rooms, worker_starts) = if functions == 0 { (None, None, Vec::new()) } else {
+        let rows = read_probe(&mut lazy, &mut elf_answers, "worker_placement", &format!("{p}_places"))?;
+        if rows.is_empty() { return Err(refused(symbol, &[0, 5, 17, 0, 0])); }
+        let (places, starts, rooms) = verified::placement(&rows, functions as usize)?;
         let table = rooms.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
-        (Some(format!("[{}]", places.join(", "))), Some(format!("[{table}]")), (kind == 1).then_some(starts))
+        (Some(format!("[{}]", places.join(", "))), Some(format!("[{table}]")), starts)
     };
     let build_parts_state = |spelled: &[u64]| -> Result<(String, String), String> {
         let homes_def = format!("fn {homes} → Homes {{ {} }}\n{}fn {layout} → Layout {{ {} }}\n{}",
-            homes_literal(spelled, places.as_deref(), rooms.as_deref(), worker_starts.is_some()).ok_or_else(|| format!("`{symbol}`'s homes did not read back"))?,
+            homes_literal(spelled, places.as_deref(), rooms.as_deref()).ok_or_else(|| format!("`{symbol}`'s homes did not read back"))?,
             frames_literal(&frames, &homes, &frames_spelled).ok_or_else(|| format!("`{symbol}`'s procedures' placements did not read back"))?,
             layout_literal(&src, &homes, &frames, &sizes, spelled).ok_or_else(|| format!("`{symbol}`'s layout did not read back"))?,
             body_layouts(p, &src, &homes, &frames, &layout, &sizes, &frames_spelled).ok_or_else(|| format!("`{symbol}`'s procedures' layouts did not read back"))?);
@@ -701,7 +699,7 @@ fn {p}_places() → List<Nat> {{ link_proposal({src}().functions) }}
     let mut plan = plan;
     plan.text = emission::live_literals(p, &plan.text, &sets)?;
     let emission::Stated { theorems: statements, items, lens, mut cuts, spans, calls } = emission::state(p, &entry, &layout, plan, &plain, readings, shapes.as_deref().map(|shapes| emission::Inits { src: &src, homes: &homes, frames: &frames, shapes }),
-        emission::Checks { src: &src, homes: &homes, frames: &frames, sets: &live_sets, shared: worker_starts.as_deref() })?;
+        emission::Checks { src: &src, homes: &homes, frames: &frames, sets: &live_sets, worker_starts: &worker_starts })?;
     let length = lens.iter().sum::<u64>() as usize;
     let from = match stack { StackFrom::System => "FromSystem", StackFrom::Segment => "FromSegment" };
     let enter_code = format!("{src}().entry_bytes({from}, {homes}, {frames})");
@@ -1141,7 +1139,7 @@ fn refused(symbol: &str, why: &[u64]) -> String {
         14 => format!("the call of procedure {first} does not fit: no such procedure, other counts of arguments or results than it takes, more than six, a word past the slots, more saved words than slots, or a result not apart from what is live after it"),
         15 => format!("procedure {first} does not compile (`Procedure::code`)"),
         16 => format!("the call of function {first} does not fit: no such function, another count of arguments than it takes after the homes of the buffers it is lent, more than six registers with them, a word past the slots, or more buffers lent than the source has"),
-        17 => "the functions it calls do not link (`Prog::link_with`): they are not evaluable, they are not placeless (an answer could depend on where a lent buffer lies), no rows of marks hold of them (a function stores through a view it was lent to read, `program_rowed`), or the function compiler refused them with its own placement of their values".into(),
+        17 => "the functions it calls do not link (`Prog::links`): they are not evaluable, they are not placeless (an answer could depend on where a lent buffer lies), no rows of marks hold of them (a function stores through a view it was lent to read, `program_rowed`), or translation, checked buffer accesses, placement or code generation failed".into(),
         18 => format!("the call of function {first} returns {second} words past its first, and a statement keeps only the first (docs/native/runtime-fn-setups-design.md §16.17)"),
         _ => format!("reason {reason} ({first}, {second})"),
     };
@@ -1153,7 +1151,7 @@ fn refused(symbol: &str, why: &[u64]) -> String {
 /// many words have one, each (0 its slot, which for `main` is the one of its
 /// own number; `k + 1` register `k`), then each loop's set, its length first. With `rooms`, the functions' room table; with `places`, where the values of the
 /// functions the source calls go.
-fn homes_literal(numbers: &[u64], places: Option<&str>, rooms: Option<&str>, shared: bool) -> Option<String> {
+fn homes_literal(numbers: &[u64], places: Option<&str>, rooms: Option<&str>) -> Option<String> {
     let (&count, rest) = numbers.split_first()?;
     let count = usize::try_from(count).ok().filter(|&c| c <= rest.len())?;
     let of: Vec<String> = rest[..count].iter().enumerate().map(|(id, &h)| if h == 0 { format!("InSlot({id})") } else { format!("InReg({})", h - 1) }).collect();
@@ -1166,8 +1164,7 @@ fn homes_literal(numbers: &[u64], places: Option<&str>, rooms: Option<&str>, sha
     }
     let places = places.map(|places| format!(", places := {places}")).unwrap_or_default();
     let rooms = rooms.map(|rooms| format!(", rooms := {rooms}")).unwrap_or_default();
-    let shared = if shared { ", shared := True" } else { "" };
-    Some(format!("Homes([{}], [{}]{places}{rooms}{shared})", of.join(", "), sets.join(", ")))
+    Some(format!("Homes([{}], [{}]{places}{rooms})", of.join(", "), sets.join(", ")))
 }
 
 /// One procedure's placement as `List::frames_spelled` (native_alloc) spells
@@ -1258,7 +1255,7 @@ fn body_layouts(p: &str, src: &str, homes: &str, frames: &str, layout: &str, siz
     for (i, f) in frames_read(numbers)?.iter().enumerate() {
         let (pool, taken) = pools(&used_registers(&homes_as_spelled(f.of), f.pins));
         let name = emission::body_layout(p, i);
-        text.push_str(&format!("fn {name} → Layout {{ Layout({LOW}, {reserved}, {}, [{capacities}], Homes([{}], {homes}.loops, {homes}.places, [{}], {homes}.rooms, False), [{pool}], [{taken}], \
+        text.push_str(&format!("fn {name} → Layout {{ Layout({LOW}, {reserved}, {}, [{capacities}], Homes([{}], {homes}.loops, {homes}.places, [{}], {homes}.rooms), [{pool}], [{taken}], \
             {src}().procedures, {src}().functions, {frames}, {src}().procedures.performed_by({i}), {src}().procedures.called_by({i}), \
             {src}().procedures.checks(), {src}().procedures.ranks({src}().procedures.checks()), {src}().procedures.ranks({src}().procedures.checks()).deep_at({i})) }}\n\
             theorem {p}_layout_b{i}_is(): {name} = {layout}.body({i}) {{ refl }}\n", f.words, homes_list(f.of), pins_list(f.pins)));
