@@ -4,12 +4,8 @@
 // See function_ir_reference_results for the direct compiler corollaries.
 
 import function_ir;
-import function_ir_eval;
-import function_ir_writes;
 import function_ir_state;
-import function_ir_run;
 import function_ir_lower;
-import function_ir_lower_structured;
 import function_ir_lower_calls;
 import function_ir_compile;
 import x86_64;
@@ -26,7 +22,6 @@ import bool;
 import list;
 import logic;
 import nat;
-import option;
 
 // ---------------------------------------------------------------------------
 // The machine

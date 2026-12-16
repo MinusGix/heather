@@ -15,12 +15,8 @@
 // stage's `Sites::Put` (`Function::find_worded`): the walk of
 // `function_ir_learn` then finds the join a move of the load's word.
 import function_ir;
-import function_ir_eval;
 import function_ir_state;
 import function_ir_writes;
-import function_ir_views;
-import function_ir_lower_calls;
-import function_ir_refusal;
 import function_ir_stage;
 import function_ir_fresh;
 import function_ir_inline;
@@ -34,7 +30,6 @@ import function_ir_match;
 import function_ir_prune;
 import function_ir_spelled;
 import x86_64_asm;
-import bitvec;
 import bool;
 import list;
 import logic;

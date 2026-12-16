@@ -4,25 +4,13 @@
 // diagnoses a placement for the direct FunctionIR reference compiler.
 
 import function_ir;
-import function_ir_operation;
-import function_ir_eval;
-import function_ir_state;
 import function_ir_lower;
-import function_ir_lower_structured;
 import function_ir_lower_reads;
-import function_ir_lower_views;
 import function_ir_lower_calls;
-import function_ir_compile;
-import function_ir_writes;
 import function_ir_spelled;
 import x86_64;
-import x86_64_asm;
-import x86_64_asm_runs;
 import x86_64_kept;
-import x86_64_block;
-import x86_64_stack;
 import x86_64_memory_contract;
-import x86_64_memory_tiers;
 import bitvec;
 import bool;
 import list;

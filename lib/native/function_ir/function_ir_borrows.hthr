@@ -12,19 +12,12 @@
 // `Prog::computes_on` is `Prog::ComputesOver` at the borrows' lending.
 
 import function_ir;
-import function_ir_eval;
 import function_ir_writes;
 import function_ir_state;
-import function_ir_run;
-import function_ir_lower;
 import function_ir_lower_reads;
 import function_ir_lower_calls;
-import function_ir_compile;
 import function_ir_correct;
 import x86_64;
-import x86_64_fetch;
-import x86_64_data_read;
-import x86_64_stack;
 import x86_64_memory_contract;
 import x86_64_memory_tiers;
 import x86_64_asm;
@@ -35,7 +28,6 @@ import bool;
 import list;
 import logic;
 import nat;
-import option;
 
 // ---------------------------------------------------------------------------
 // Slices and borrows
