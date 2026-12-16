@@ -24,6 +24,10 @@ import solver_mem;
 import solver_push_inv;
 import solver_induct;
 
+// Even a direct import keeps the invariant driver's bookkeeping private.
+// expect-error: is `priv`
+fn hidden_dedup(xs: List<String>) → List<String> { solver_push_inv::str_dedup(xs) }
+
 // ===========================================================================
 // 1. `adt_invert`: hypothesis match inversion, constructor injection, absurd
 
