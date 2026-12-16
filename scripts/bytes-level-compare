@@ -19,6 +19,9 @@
 # For a row still using FunctionIR, translate the program and placement
 # and try Program::lower. For a migrated row use its checked Program::lower
 # result and independently reconstruct FunctionIR's plan and lowering.
+# A cut accepted by the new backend can exceed FunctionIR's register
+# budget. Only on that refusal, retry the original (unpruned) program
+# and label the comparison as including optimizer differences.
 # The published column must match the actual assembly byte for byte.
 #
 # Output: one line per row, `<symbol>: same (<n> bytes)` or the report of
@@ -149,21 +152,38 @@ while IFS=$'\t' read -r module function symbol entries; do
   (( ${#starts[@]} > 0 )) && printf 'import bytes_level_gate_start_tests;\n' >> "$probe"
   prefix="${symbol}_native"
   printf 'import option;\nimport nat;\nimport list;\n' >> "$probe"
+  reference=
   if [[ "$published" == new ]]; then
-    baseline="legacy_baseline(${prefix}_lowered(), ${prefix}_lowered_counts())"
-    term="match $baseline { None => [7], Some(old) => report_codes(old, ${prefix}_code()) }"
-    pair="match $baseline { None => [], Some(old) => code_pair(old, ${prefix}_code(), ${prefix}_lowered().len()) }"
+    reference="${prefix}_lowered()"
     start_code="start_translated(Some(Translated(${prefix}_translated(), ${prefix}_placement()))"
   else
     term="compare_report${suffix}(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), ${prefix}_code())"
     pair="both_codes${suffix}(${prefix}_lowered(), ${prefix}_placement(), ${prefix}_code())"
     start_code="start_report(${prefix}_lowered(), ${prefix}_placement()"
   fi
-  if ! line=$("$heather" eval --limits dev,cpu=1500 --kernel-workers 1 --cache-dir "$store" -L "$probe_dir" -L "$(dirname "$module")" "$probe" "$term" 2> "$dir/eval.log" | tail -1); then
-    tail -5 "$dir/eval.log" >&2
-    line="(evaluation failed: $dir/eval.log)"
-    status=1
-  fi
+  note=""
+  : > "$dir/eval.log"
+  while true; do
+    # Keep the summary and the two actual disassemblies on the same IR.
+    if [[ -n "$reference" ]]; then
+      baseline="legacy_baseline($reference, ${prefix}_lowered_counts())"
+      term="match $baseline { None => [7], Some(old) => report_codes(old, ${prefix}_code()) }"
+      pair="match $baseline { None => [], Some(old) => code_pair(old, ${prefix}_code(), $reference.len()) }"
+    fi
+    if ! line=$("$heather" eval --limits dev,cpu=1500 --kernel-workers 1 --cache-dir "$store" -L "$probe_dir" -L "$(dirname "$module")" "$probe" "$term" 2>> "$dir/eval.log" | tail -1); then
+      tail -5 "$dir/eval.log" >&2
+      line="(evaluation failed: $dir/eval.log)"
+      status=1
+      break
+    fi
+    if [[ "$reference" == "${prefix}_lowered()" && "$line" == '[7]' ]] &&
+        grep -Fqx "fn ${prefix}_lowered() → List<Function> { ${prefix}_cut_program() }" "$probe_dir/$defs.hthr"; then
+      reference="${prefix}_program()"
+      note=" (FunctionIR on original program, optimized cut refused)"
+      continue
+    fi
+    break
+  done
   # The report's numbers worded (`compare_report`, bytes_level_compare).
   line=$(python3 -c '
 import ast, sys
@@ -178,6 +198,7 @@ words = {0: "the translation refused the program", 1: "the placement did not tra
          7: "FunctionIR refused the baseline"}
 w = words.get(v[0], str(v))
 print(w % tuple(v[1:]) if "%" in w else w)' "$line")
+  line+="$note"
   echo "$symbol: $line"
   # Where it lowered, both codes disassembled and compared routine by
   # routine (scripts/bytes-level-compare-diff.py): $dir/diff.txt.
