@@ -1,0 +1,85 @@
+// Relate the payload slices of the UTF-8 specification to the arithmetic
+// of a word-at-a-time encoder. Each output word holds one byte.
+import nat;
+import list;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import bv_decide;
+import utf8;
+
+fn byte_words(bs: List<u8>) → List<u64> { bs.map(λ b => b.as_u64()) }
+
+theorem byte_word(b: u8): b.as_u64() = b.zero_extend(56) { BitVec::resize_zero_extend(8, 56, b) }
+
+theorem byte_from_word(x: u64, h: x < 256): BitVec::ofNat(x.toNat(), n := 8).as_u64() = x {
+    rewrite sym(BitVec::truncate_eq_ofNat(8, 56, x)), byte_word(x.truncate(8, 56));
+    by bv_decide()
+}
+
+theorem ascii_word(x: u64, small: x < 128): byte_words(utf8::encode_1(x.toNat())) = [x] {
+    let eq: (utf8::ascii_byte(BitVec::ofNat(x.toNat())).as_u64() = x) = {
+        rewrite sym(BitVec::truncate_eq_ofNat(7, 57, x)), byte_word(utf8::ascii_byte(x.truncate(7, 57)));
+        let bits: (x.truncate(7, 57).concat((0: BitVec(1))).zero_extend(56) = x) = by bv_decide();
+        bits
+    };
+    cong_fn(λ (a: u64) => [a], eq)
+}
+
+theorem two_words(x: u64, small: x < 2048): byte_words(utf8::encode_2(x.toNat())) =
+    [192 + (x >> 6), 128 + (x & 63)] {
+    let p = x.truncate(11, 53);
+    let lo = p.take_low(6, 5);
+    let hi = p.drop_low(6, 5);
+    let a: (hi.concat((6: BitVec(3))).zero_extend(56) = 192 + (x >> 6)) = by bv_decide();
+    let b: (lo.concat((2: BitVec(2))).zero_extend(56) = 128 + (x & 63)) = by bv_decide();
+    let eq: (byte_words([utf8::lead2_byte(hi), utf8::cont_byte(lo)]) = [192 + (x >> 6), 128 + (x & 63)]) = {
+        rewrite sym(a), sym(b), sym(byte_word(utf8::lead2_byte(hi))), sym(byte_word(utf8::cont_byte(lo))); refl
+    };
+    let same: (p = BitVec::ofNat(x.toNat())) = BitVec::truncate_eq_ofNat(11, 53, x);
+    let step: (byte_words([utf8::lead2_byte(p.drop_low(6, 5)), utf8::cont_byte(p.take_low(6, 5))]) =
+        [192 + (x >> 6), 128 + (x & 63)]) = eq;
+    rewrite(same, in := step)
+}
+
+theorem three_words(x: u64, small: x < 65536): byte_words(utf8::encode_3(x.toNat())) =
+    [224 + (x >> 12), 128 + ((x >> 6) & 63), 128 + (x & 63)] {
+    let p = x.truncate(16, 48);
+    let upper = p.drop_low(6, 10);
+    let hi = upper.drop_low(6, 4);
+    let mid = upper.take_low(6, 4);
+    let lo = p.take_low(6, 10);
+    let a: (hi.concat((14: BitVec(4))).zero_extend(56) = 224 + (x >> 12)) = by bv_decide();
+    let b: (mid.concat((2: BitVec(2))).zero_extend(56) = 128 + ((x >> 6) & 63)) = by bv_decide();
+    let c: (lo.concat((2: BitVec(2))).zero_extend(56) = 128 + (x & 63)) = by bv_decide();
+    let shape = λ (w: BitVec(16)) => byte_words([utf8::lead3_byte(w.drop_low(6, 10).drop_low(6, 4)),
+        utf8::cont_byte(w.drop_low(6, 10).take_low(6, 4)), utf8::cont_byte(w.take_low(6, 10))]);
+    let eq: (shape(p) = [224 + (x >> 12), 128 + ((x >> 6) & 63), 128 + (x & 63)]) = {
+        rewrite sym(a), sym(b), sym(c), sym(byte_word(utf8::lead3_byte(hi))),
+            sym(byte_word(utf8::cont_byte(mid))), sym(byte_word(utf8::cont_byte(lo))); refl
+    };
+    trans(cong_fn(shape, sym(BitVec::truncate_eq_ofNat(16, 48, x))), eq)
+}
+
+theorem four_words(x: u64, small: x < 2097152): byte_words(utf8::encode_4(x.toNat())) =
+    [240 + (x >> 18), 128 + ((x >> 12) & 63), 128 + ((x >> 6) & 63), 128 + (x & 63)] {
+    let p = x.truncate(21, 43);
+    let upper = p.drop_low(6, 15);
+    let upper2 = upper.drop_low(6, 9);
+    let hi = upper2.drop_low(6, 3);
+    let m = upper2.take_low(6, 3);
+    let l = upper.take_low(6, 9);
+    let lo = p.take_low(6, 15);
+    let a: (hi.concat((30: BitVec(5))).zero_extend(56) = 240 + (x >> 18)) = by bv_decide();
+    let b: (m.concat((2: BitVec(2))).zero_extend(56) = 128 + ((x >> 12) & 63)) = by bv_decide();
+    let c: (l.concat((2: BitVec(2))).zero_extend(56) = 128 + ((x >> 6) & 63)) = by bv_decide();
+    let d: (lo.concat((2: BitVec(2))).zero_extend(56) = 128 + (x & 63)) = by bv_decide();
+    let shape = λ (w: BitVec(21)) => byte_words([utf8::lead4_byte(w.drop_low(6, 15).drop_low(6, 9).drop_low(6, 3)),
+        utf8::cont_byte(w.drop_low(6, 15).drop_low(6, 9).take_low(6, 3)),
+        utf8::cont_byte(w.drop_low(6, 15).take_low(6, 9)), utf8::cont_byte(w.take_low(6, 15))]);
+    let eq: (shape(p) = [240 + (x >> 18), 128 + ((x >> 12) & 63), 128 + ((x >> 6) & 63), 128 + (x & 63)]) = {
+        rewrite sym(a), sym(b), sym(c), sym(d), sym(byte_word(utf8::lead4_byte(hi))),
+            sym(byte_word(utf8::cont_byte(m))), sym(byte_word(utf8::cont_byte(l))), sym(byte_word(utf8::cont_byte(lo))); refl
+    };
+    trans(cong_fn(shape, sym(BitVec::truncate_eq_ofNat(21, 43, x))), eq)
+}

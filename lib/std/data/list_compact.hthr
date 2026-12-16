@@ -1,0 +1,55 @@
+// A buffer being compacted from left to right. The interval between
+// the two cursors is scratch space. No hypothesis on its contents.
+import logic;
+import nat;
+import option;
+import list;
+import list_window;
+
+record Compact<A>(n: Nat, buf: List<A>, w, r: Nat, pre, rest: List<A>) {
+    size: buf.len() = n,
+    used: pre.len() = w,
+    left: r + rest.len() = n,
+    order: w <= r,
+    prefix: buf.take(w) = pre,
+    suffix: buf.drop(r) = rest,
+}
+
+theorem Compact::start<A>(xs: List<A>): Compact<A>(xs.len(), xs, 0, 0, [], xs) {
+    Compact(refl, refl, omega, trivial, xs.take_zero(), xs.drop_zero())
+}
+
+theorem Compact::head<A>({n: Nat}, {buf: List<A>}, {w, r: Nat}, {pre: List<A>}, {b: A}, {t: List<A>},
+    self f: Compact<A>(n, buf, w, r, pre, Cons(b, t))): buf.nth(r) = Some(b) {
+    rewrite buf.nth_drop(r), f.suffix; refl
+}
+
+theorem Compact::advance<A>({n: Nat}, {buf: List<A>}, {w, r: Nat}, {pre: List<A>}, {b: A}, {t: List<A>},
+    self f: Compact<A>(n, buf, w, r, pre, Cons(b, t))): Compact<A>(n, buf, w, r + 1, pre, t) {
+    let left = f.left;
+    let order = f.order;
+    let tail: (buf.drop(r + 1) = t) = { rewrite buf.drop_succ(r), f.suffix; t.drop_zero() };
+    Compact(f.size, f.used, omega, omega, f.prefix, tail)
+}
+
+theorem Compact::write<A>({n: Nat}, {buf: List<A>}, {w, r: Nat}, {pre, rest: List<A>},
+    self f: Compact<A>(n, buf, w, r, pre, rest), part: List<A>, room: w + part.len() <= r):
+    Compact<A>(n, buf.update_from(w, part), w + part.len(), r, pre ++ part, rest) {
+    let size = f.size;
+    let left = f.left;
+    let used = f.used;
+    let fits: (part.len() + w <= buf.len()) = omega;
+    let within: (w <= buf.len()) = omega;
+    let len: ((pre ++ part).len() = w + part.len()) = { rewrite pre.len_append(part), used; refl };
+    let start: (buf.put_window(w, part) = (pre ++ part) ++ buf.drop(part.len() + w)) = {
+        rewrite pre.append_assoc(part, buf.drop(part.len() + w)), sym(f.prefix); refl
+    };
+    let before: (buf.put_window(w, part).take(w + part.len()) = pre ++ part) = {
+        rewrite start, sym(len); (pre ++ part).take_append_len(buf.drop(part.len() + w))
+    };
+    let k = r - (part.len() + w);
+    let pos: (k + (part.len() + w) = r) = omega;
+    let after = rewrite(pos, in := buf.drop_put_window_after(w, part, k, within));
+    rewrite sym(List::put_window_update_from(part, buf, w, fits));
+    Compact(trans(buf.len_put_window(w, part, fits), size), len, left, room, before, trans(after, f.suffix))
+}
