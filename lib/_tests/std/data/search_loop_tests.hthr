@@ -1,0 +1,36 @@
+// Import the registered read and order laws as a client. The lower and
+// upper exclusions trade places here and neither has a distinguished name.
+import logic;
+import nat;
+import list;
+import sorted_vec;
+import solver_loop for tactics;
+
+theorem search_interval(xs: List<Nat>, t, l, r, n: Nat, sorted: StrictlySorted(xs),
+    bound: r <= xs.len(), width: r - l <= n, valid: l <= r,
+    right: (i: Nat) → r <= i → (h: ∥i < xs.len()∥) → t <= xs.at_squashed(i, h),
+    left: (i: Nat) → i < l → (h: ∥i < xs.len()∥) → xs.at_squashed(i, h) < t):
+    LowerBoundSpec(xs, t, bsearch_fuel(xs, t, l, r, n)) {
+    by verify_loop(budget := 800)
+}
+
+// The read at mid cannot certify a whole discarded interval without
+// sortedness of the list being searched.
+// expect-error: verify_loop: missing monotonicity proof
+theorem wrong_list(xs, other: List<Nat>, t, l, r, n: Nat, sorted: StrictlySorted(other),
+    bound: r <= xs.len(), width: r - l <= n, valid: l <= r,
+    right: (i: Nat) → r <= i → (h: ∥i < xs.len()∥) → t <= xs.at_squashed(i, h),
+    left: (i: Nat) → i < l → (h: ∥i < xs.len()∥) → xs.at_squashed(i, h) < t):
+    LowerBoundSpec(xs, t, bsearch_fuel(xs, t, l, r, n)) {
+    by verify_loop()
+}
+
+// A suffix starting at r + 1 leaves the element at r unaccounted for.
+// expect-error: verify_loop: missing exit invariant
+theorem wrong_endpoint(xs: List<Nat>, t, l, r, n: Nat, sorted: StrictlySorted(xs),
+    bound: r <= xs.len(), width: r - l <= n, valid: l <= r,
+    right: (i: Nat) → r + 1 <= i → (h: ∥i < xs.len()∥) → t <= xs.at_squashed(i, h),
+    left: (i: Nat) → i < l → (h: ∥i < xs.len()∥) → xs.at_squashed(i, h) < t):
+    LowerBoundSpec(xs, t, bsearch_fuel(xs, t, l, r, n)) {
+    by verify_loop()
+}

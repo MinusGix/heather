@@ -10,6 +10,8 @@ import swiss_table;
 import triangular_probe;
 import solver_auto_path;
 import solver_contract for tactics;
+import solver_loop for tactics;
+import loop;
 
 theorem scan_hit(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, g, step: u64,
     v: SwissValid(m, ctrl, slots, len, emp),
@@ -94,4 +96,38 @@ theorem wrong_slot(i, j: u64, g, l: Nat, index: j.toNat() = 8 * g + l, small: l 
     slot_group(i) = g
 {
     by auto_path(slot_group(i))
+}
+
+// The imported laws also verify the lifted runner in a client scope.
+// Keep the whole proof below the cost of general induction search.
+theorem candidate_loop(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
+    len_u, empties_u, key: u64,
+    v: SwissValid(m, ctrl, slots, len_u, empties_u),
+    g, step, res: u64,
+    h_res: res = (ctrl.len_u64() << 4) ∨ ((ctrl.len_u64() << 3) <= res ∧ ValidAvailSlot(m, ctrl, key, ctrl.len_u64() << 3, res - (ctrl.len_u64() << 3))),
+    h_le: step.toNat() <= Nat::pow(2, m),
+    h_g: g.toNat() = probe_group(m, swiss_h1(key), step.toNat()),
+    h_prev: (s: Nat) → s < step.toNat() → (l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, probe_group(m, swiss_h1(key), s), l, key),
+    h_no_emp: (s: Nat) → s < step.toNat() → ¬GroupHasEmpty(ctrl, probe_group(m, swiss_h1(key), s))):
+    ProbeInsertSpec(m, ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_probe_insert::run(ctrl, slots, key, swiss_h2(key) * 0x0101010101010101, g, step, res).res)
+{
+    by verify_loop(budget := 1700)
+}
+
+// A history of key misses does not say whether a previous group was
+// empty. Without the second prefix the candidate update is unproved.
+// expect-error: missing quantified premise
+theorem no_empty_history(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
+    len_u, empties_u, key: u64,
+    v: SwissValid(m, ctrl, slots, len_u, empties_u),
+    g, step, res: u64,
+    h_res: res = (ctrl.len_u64() << 4) ∨ ((ctrl.len_u64() << 3) <= res ∧ ValidAvailSlot(m, ctrl, key, ctrl.len_u64() << 3, res - (ctrl.len_u64() << 3))),
+    h_le: step.toNat() <= Nat::pow(2, m),
+    h_g: g.toNat() = probe_group(m, swiss_h1(key), step.toNat()),
+    h_prev: (s: Nat) → s < step.toNat() → (l: Nat) → l < 8 → ¬HasKeyAt(ctrl, slots, probe_group(m, swiss_h1(key), s), l, key)):
+    ProbeInsertSpec(m, ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_probe_insert::run(ctrl, slots, key, swiss_h2(key) * 0x0101010101010101, g, step, res).res)
+{
+    by verify_loop()
 }

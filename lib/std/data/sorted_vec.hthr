@@ -22,7 +22,7 @@ import world;
 import solver_laws;
 import solver_push_inv for tactics;
 import solver_induct for tactics;
-import solver_transition for tactics;
+import solver_loop for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -193,38 +193,23 @@ fn LowerBoundSpec(xs: List<Nat>, target, lb: Nat) → Type {
     ((i: Nat) → lb <= i → (h: ∥i < xs.len()∥) → target <= List::at_squashed(xs, i, h))
 }
 
+// Read a total lookup at an index known to be in bounds.
+theorem nth_or_at(xs: List<Nat>, i, fallback: Nat, h: i < xs.len()):
+    xs.nth(i).unwrap_or(fallback) = xs.at_squashed(i, squash(h)) {
+    cong_fn(λ opt => opt.unwrap_or(fallback), list_nth_of_at_sq(xs, i, squash(h)))
+}
+
+register def search_loop: LoopRule = LoopRule(name_of(bsearch_fuel),
+    observe := [LoopObservation(name_of(half2), name_of(half2_bounds)),
+        LoopObservation(name_of(Option::unwrap_or), name_of(nth_or_at))],
+    order := [name_of(sorted_mono_le)]);
+
 theorem bsearch_fuel_spec(xs: List<Nat>, hs: StrictlySorted(xs), target, fuel: Nat):
     (lo, hi: Nat) → lo <= hi → hi <= xs.len() → hi - lo <= fuel →
     ((i: Nat) → i < lo → (h: ∥i < xs.len()∥) → List::at_squashed(xs, i, h) < target) →
     ((i: Nat) → hi <= i → (h: ∥i < xs.len()∥) → target <= List::at_squashed(xs, i, h)) →
     LowerBoundSpec(xs, target, bsearch_fuel(xs, target, lo, hi, fuel)) {
-    match fuel {
-        Zero => by cs_grind(),
-        Succ(f) => λ lo hi le_lh le_hl fit h_lo h_hi =>
-            match (lo + 1).le_dec(hi) {
-                Inr(_) => by cs_grind(),
-                Inl(lt_lh) => {
-                    let mid = lo + half2(hi - lo);
-                    let hb = half2_bounds(hi - lo);
-                    let mid_lt_len: ∥mid < xs.len()∥ = squash(omega(lt_lh, hb.left, hb.right));
-                    let v = xs.nth(mid).unwrap_or(0);
-                    let v_eq: (v = List::at_squashed(xs, mid, mid_lt_len)) =
-                        cong_fn(λ opt => opt.unwrap_or(0), list_nth_of_at_sq(xs, mid, mid_lt_len));
-                    match (v + 1).le_dec(target) {
-                        Inl(v_lt) => {
-                            let h_lo2: ((i: Nat) → i < mid + 1 → (h: ∥i < xs.len()∥) → List::at_squashed(xs, i, h) < target) =
-                                λ i hi_m h => omega(v_lt, v_eq, sorted_mono_le(xs, hs, i, mid, hi_m, h, mid_lt_len));
-                            by advance(bsearch_fuel_spec(xs, hs, target, f, mid + 1, hi))
-                        },
-                        Inr(v_ge) => {
-                            let h_hi2: ((i: Nat) → mid <= i → (h: ∥i < xs.len()∥) → target <= List::at_squashed(xs, i, h)) =
-                                λ i hm_i h => omega(v_ge, v_eq, sorted_mono_le(xs, hs, mid, i, hm_i, mid_lt_len, h));
-                            by advance(bsearch_fuel_spec(xs, hs, target, f, lo, mid))
-                        },
-                    }
-                },
-            },
-    }
+    by verify_loop()
 }
 
 // ---------------------------------------------------------------------------
