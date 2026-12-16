@@ -11,6 +11,12 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 
 ## 1. The Stack at a Glance
 
+The [optimizer routes](optimizer-design.md#current-optimizer-routes) differ
+before register planning. Runtime span programs optimize FunctionIR before
+translation. Owned programs optimize placed bytes-level routines.
+Both use the same checked machine lowering. See the [scanner example](optimizer-design.md#worked-example-for-the-scanner-guard)
+for how this affects branch selection and bounds checks.
+
 ```text
    (A) Primary Path: `owned fn`                        (B) `runtime fn` (all linked programs share lowering)
    ────────────────────────────                        ───────────────────────────────────────────────────────────
@@ -30,7 +36,7 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
    │  • First-class references (`Loc`), byte `Heap`, `Load`/`Store`/`Offset`    │
    │  • Heap allocation (`Alloc`), plain loops, general recursion, Linux `Sys`  │
    │  • One fuel-monotone `run`, one refinement relation `Refines(p, q)`        │
-   │  • Proved plan-replayer optimizer (`bytes_level_replay/search`, PR #930)   │
+   │  • Owned optimizer replay (`bytes_level_replay/search`)                   │
    └────────────────────────────────────────────────────────────────────────────┘
                                      │
                  untrusted register planner (`bytes_level_plan.hthr`)

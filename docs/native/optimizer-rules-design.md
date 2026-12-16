@@ -4,8 +4,10 @@ A proposal for how the optimizer's rules and its `learn` search are written,
 shared and read. It extends `optimizer-design.md` §4 ("an optimization is a
 theorem"), which sketched a `rule` prefix before the rules existed, and
 replaces that section's spelling with one that covers what the rules became.
-Nothing here is built yet except the probe in §5. Minus agreed the surface,
-the report and the direction on 2026-11-16 (§11).
+See [what is built](#12-what-is-built) for registration, matching and
+explanations, and [optimizer routes](optimizer-design.md#current-optimizer-routes)
+for the two native drivers. The early sections preserve the proposal.
+The design was agreed on 2026-11-16 (§11).
 The work is tracked in `issues/optimizer-rules-as-theorems.md`.
 
 ## 1. What writing a rule costs today
@@ -502,8 +504,10 @@ Minus, 2026-11-16:
 
 ## 12. What is built
 
-Steps 1 and 2, except registration by name, and the first part of step 3:
-the matcher, for the rules whose conclusion is a node.
+The [rule table](../../lib/native/function_ir/function_ir_rules.hthr)
+combines the library entries with registrations from the client.
+`Tables::of` builds the search tables. `rules_with` supplies the ordered
+rules for replay. Plans still refer to entries by position.
 
 - **`rule_sound`** (`lib/native/function_ir/function_ir_rule_sound.hthr`):
   a clause's soundness from a theorem about words. It reads each premise
@@ -513,7 +517,7 @@ the matcher, for the rules whose conclusion is a node.
 - **`rule theorem`** (`function_ir_rule.hthr`): the theorem is published as
   written, and beside it `name_entry`, whose `rule` is the clause the
   statement stands for with its guard and its soundness.
-- **All 45 rules** of `function_ir_rules.hthr` are `rule theorem`s, and
+- **The library rules** in `function_ir_rules.hthr` are `rule theorem`s, and
   `rules()` lists each `name_entry.rule` in its old place. No clause, no
   soundness proof over a valuation and no unpacking of numbers is written
   by hand there any more.
@@ -544,8 +548,8 @@ the matcher, for the rules whose conclusion is a node.
   the node dropped, the ranges read derived, the rule, and the node the
   conclusion gives written in its place.
 - **`matchable()`** in `function_ir_rules.hthr` lists the rules the search
-  applies this way: `add_zero`, `narrow_back` and `swap_twice`. The last
-  two were recognisers written by hand in `Seen::replaced` and are gone;
+  applies this way, including `add_zero`, `narrow_back` and `swap_twice`.
+  The last two were recognisers written by hand in `Seen::replaced` and are gone;
   their plans are the same. `add_zero` had no recogniser: it fires now
   because it is stated and listed.
 
@@ -647,6 +651,22 @@ the matcher, for the rules whose conclusion is a node.
   a rule says more than is known (`narrowed_among`); the arithmetic that
   named rules 9 to 12 is gone. A program's own rule with a premise
   `l.below(r) = 1` and a range for its conclusion joins that table.
+- **A branch can also imply facts about its input bits.** In the
+  [runtime search](../../lib/native/function_ir/function_ir_learn.hthr),
+  `Seen::taking_in` descends through a false OR. It proposes `Derive`
+  steps for `or_clear_left` and `or_clear_right` using library positions
+  13 and 14. The [replayer](../../lib/native/function_ir/function_ir_replay.hthr)
+  checks the actual entries. This direction of reasoning differs from
+  `decided_among`, which uses operand facts to determine the result bit.
+
+  A possible extension is to index implications by the tested operator
+  and the taken bit. Reuse the tested-premise matching in `testing()`
+  for range conclusions.
+  Resolve rule positions from the table when constructing the search
+  index. Keep numeric arguments in the checked plan. This would let a
+  true AND imply both operands without putting another pair of positional
+  constants in the walker. An unknown input to a true OR must remain
+  unknown unless another premise decides it. See the [scanner example](optimizer-design.md#worked-example-for-the-scanner-guard).
 - **A pattern keeps literals, and `Succ` of a rule's number.** A slot is
   `Exactly(n)` for a literal, so a node of another width or a bit of the
   other value fails as it is read and the rule is not made; in a range it

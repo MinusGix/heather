@@ -1,55 +1,239 @@
 # A proved optimizer: plans replayed, rules as theorems, proofs requested
 
-Status: design agreed by Minus 2026-11-14 ("Good design"). See §9 for
-implementation history, [§12](#12-writing-passes-in-heather) for
-proposed pass interfaces and examples on the owned path,
-[`performance-modeling-showcase.md`](performance-modeling-showcase.md) for the
-calibrated Zen 3 model & tooling field report, and
-[`perf-and-optimizer-next-areas.md`](perf-and-optimizer-next-areas.md) for
-prioritized next optimization & modeling frontiers.
+## Current optimizer routes
 
-> **Current state of `bytes_level` (2026-12-12)**
-> The proved plan replayer, baseline searcher (`search_accepted`) and
-> library rules run by default in `compile-owned`. [`owned_plans`](../../lib/lang/ownership/owned_plans.hthr)
-> runs [guard fusion](#126-registered-loop-passes) by default and
-> picks up the client's registered loop passes, rules and learners. See
-> [§12.1](#121-optimizations-as-refinement-tactics) for a checked example.
-> Current optimizations include
-> constant folding + imm32 fold guard,
-> narrow 1/2/4/8-byte forwarding, dead reloads, merged leaves, branch facts,
-> dead-branch pruning, CSE modulo known constants & copies, spilling coalescing,
-> plus `Body`-IR small-leaf inlining in `owned.hthr` giving ~2× native solver
-> speedups.
->
-> **Two complementary user-extensible rewrite layers:**
-> - **`rule theorem`** — both native paths read user registrations. The
->   owned path uses [word identities](../../lib/native/function_ir/function_ir_identities.hthr)
->   and [range facts](../../lib/native/function_ir/function_ir_rules.hthr)
->   to rewrite instructions and decide branches. See
->   [§12.2](#122-asking-for-a-local-fact) for the checked interface.
-> - **`csimp theorem`** — [whole-function replacement](../../issues/csimp-verified-computational-replacement.md)
->   runs in the evaluator, including tactics and `heather eval`. The kernel
->   still unfolds the mathematical definition. Conditional selection of a
->   native implementation is a separate design question.
->
-> **Remaining consolidation work on `bytes_level`:**
-> 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
->    buffer/lowering half (keeping only its pure word-expression nodes inside
->    `bytes_level::Compute` and reusing `function_ir_rule` algebraic theorems).
-> 2. Widen `bytes_level` optimizer moves (combinator-composed `Move<W>`,
->    generic `Hoist(expr)`, `Unroll(k)`, inductive `HeaderFact`, shared exit
->    arms / jump threading).
-> 3. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
->    wart (`issues/bytes-level-single-width-locals.md`).
->
-> **Quick reference — what is shared vs. legacy between `function_ir_lower*` and `bytes_level_lower`:**
->
-> | Layer | Modules | Status | Where new work goes |
-> |---|---|---|---|
-> | **Shared word / ALU lowering** | `function_ir_lower.hthr`, `function_ir_operation_x86.hthr`, `function_ir_lower_structured.hthr` | **Permanent single implementation** — `bytes_level::Compute(node)` delegates straight to `lower_nodes`, `File`, `Known`, `Operation::row`, and `File::meet`. | Pure word/flag ISA idioms (`ADC`/`SBB`, `LEA`, shifts, mul/div, `CTZ`/`CLZ`/`POPCNT`). Both paths inherit automatically. |
-> | **Shared generic frame / call / loop theorems** | `EmitsBy<M, State>` section of `function_ir_lower_calls.hthr` | **Shared base** instantiated by `bytes_level_lower.hthr` at `Now`/`Heap` without restating. | Frame/ABI work (`parameter_registers()` cap); will slim down once legacy buffer lowering is shed from `function_ir_lower_calls.hthr`. |
-> | **Active memory & structured lowering (`owned fn`)** | `bytes_level_lower.hthr`, `bytes_level_routines.hthr`, `bytes_level_frame.hthr`, `bytes_level_plan.hthr`, `bytes_level_{cmov,branchless,prefetch,fill}.hthr` | **Active backend** for all `owned fn` kernels (and all `EXPORTS.tsv` rows post-cutover). | Memory-operand ALU (`cmp [mem], reg`), `CMOV`/prefetch/fill, exit-tail dedup, regalloc & cost-model hooks. |
-> | **Legacy FunctionIR buffer / lend / region lowering** | `function_ir_lower_reads.hthr`, `function_ir_lower_views.hthr`, legacy `BufferLoad`/`BufferStore`/`Lend`/`StructuredRegion` half of `function_ir_lower_calls.hthr`, `function_ir_{optimize,replay}.hthr` | **Legacy — retiring** once `translated_runs_as_old` completes (`issues/bytes-level-translation.md`). | **Do not add new optimizations or ISA features here** (zero double work). |
+Reviewed 2026-12-16. Start here for the running compiler. Sections 1–11
+describe the original design and its implementation history. Section 12
+mixes checked examples with proposals. The [architecture](architecture.md)
+describes the source and machine claims.
+
+**Both front ends use the same machine backend. Each chooses its own
+rewrites before register planning.** For example, the linked lexer calls
+a `runtime fn` to cut tokens and `owned fn`s to read values. Editing the
+owned post-replay list alone cannot change `scan_token.s`.
+
+| Entry | What runs | Where to start |
+|---|---|---|
+| `native x86` (`compile-x86`), including `scan_token` | Reflection to FunctionIR. For optimized span programs the driver proposes inlining, copy propagation, dead-node removal, rule replay and guarded alternatives. It prunes unreachable bodies while retaining the public roots, then translates to `bytes_level`. | [Runtime driver](../../crates/cli/src/native/verified.rs) (`optimize`), [searches](../../lib/native/function_ir/function_ir_optimize.hthr), [translation](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr) |
+| `native owned` (`compile-owned`), including `lex_numeral` | [Source inlining](../../lib/lang/ownership/owned.hthr), checking, placement, then bytes-level optimization. On the optimized non-allocating path this includes leaf merging, registered loop and word passes, versioning, replay and post-replay stages. | [`owned_base`, `placed_replayed` and `post_routine_stages`](../../lib/lang/ownership/owned_plans.hthr), [staged certificates](../../crates/cli/src/owned/staged.rs) |
+| Both | The [planner](../../lib/native/bytes_level/bytes_level_plan.hthr) proposes placements and instruction choices. The [emitter](../../lib/native/bytes_level/bytes_level_lower.hthr) and [routine lowering](../../lib/native/bytes_level/bytes_level_routines.hthr) check them. Pure word operations and branch tests still use `function_ir_lower` and `function_ir_lower_calls`. | [Word operations](../../lib/native/function_ir/function_ir_lower.hthr), [branch and loop tests](../../lib/native/function_ir/function_ir_lower_calls.hthr), [staged lowering](../../lib/native/bytes_level/bytes_level_staged.hthr) |
+
+[`translated_runs_as_old`](../../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
+is proved. All linked runtime programs use the shared backend. Only the
+[old direct compiler](../../lib/native/function_ir/reference/README.md)
+is isolated for comparisons. The FunctionIR optimizer, word lowering and
+[span facts](../../lib/native/function_ir/function_ir_lower_reads.hthr)
+remain live. The [default evaluator](../../lib/native/bytes_level/bytes_level_resolve.hthr)
+now uses scalar locals, with separate slots for conflicting widths. The
+width-indexed specification remains useful in proofs.
+
+### Choosing a pass interface
+
+| Change | Existing mechanism | Limit |
+|---|---|---|
+| State a word identity or a range implication | [`rule theorem`](optimizer-rules-design.md#12-what-is-built), registered `RuleEntry` and [matcher](../../lib/native/function_ir/function_ir_match.hthr) | The two searches consume overlapping sets of facts. Check that the target search actually proposes the rule. `csimp` is evaluator replacement, a separate mechanism. |
+| Replace a pure instruction window or combine local guards on the owned path | [`WordPass`](../../lib/native/bytes_level/bytes_level_patch.hthr) or [`LoopPass`](../../lib/native/bytes_level/bytes_level_guards.hthr) | Guard fusion proves a second branch follows a first through intervening instructions on both paths. It does not lower a Boolean expression into jumps. |
+| Change the shape of a routine | [`RoutineStage`, `BelowRoutineStage`, `Move<W>`](../../lib/native/bytes_level/bytes_level_move.hthr) | Use exact simulation when possible. Use the fuel-monotone law for transformations such as unrolling. Adding a new stage to a schedule also requires the certificate to replay that schedule. |
+| Choose instructions, reuse registers or consume flags | Propose a placement in `bytes_level_plan` and prove the accepted form in shared lowering | A cost model can choose among legal alternatives. It cannot establish their legality. Keep a fallback for failed placement. |
+
+The owned post-replay list currently converts [Boolean selects](../../lib/native/bytes_level/bytes_level_branchless.hthr)
+to resizes, [prunes unused loop outputs](../../lib/native/bytes_level/bytes_level_loop_dead.hthr),
+[hoists invariant expressions](../../lib/native/bytes_level/bytes_level_licm.hthr)
+and [eliminates small constant-trip loops](../../lib/native/bytes_level/bytes_level_unroll.hthr)
+by peeling and pruning. General unrolling and peeling are available as
+combinators. Their existence does not put every variant in the default list.
+See the [move and unroll tests](../../lib/_tests/native/bytes_level/bytes_level_move_and_unroll_tests.hthr).
+
+The runtime driver tries a [shared placement and emission probe](../../lib/native/bytes_level/bytes_level_shared_candidate.hthr)
+on candidate functions. A combination of locally accepted rewrites can
+still lose a fact needed for span completion. If whole-program span
+selection declines, the driver can retry without those moves. A later
+emission or certificate failure is an error. A new common optimization
+stage after translation would have to preserve the runtime completion
+and entry proofs as well as the owned refinement claim.
+
+### Worked example for the scanner guard
+
+[`scan_from`](../../lib/lang/lexer/lexer_span.hthr) tests
+`i < length && !(failed || dead)` before calling `scan_at`. The
+[measured assembly](../../perf/bench/lexer.md) materializes three bits,
+combines them and tests the result. Its byte reader compares the index
+again and shifts an already zero-extended byte left and right. These
+are three different optimization problems.
+
+Here is the relevant part of the reflected FunctionIR, before optimization,
+with the numeric ids renamed. The call passes the same index and length
+the loop just tested.
+
+```text
+scan_from
+  in_range = UnsignedLessThan(64, i, length)
+  failed   = Equal(64, BitAnd(64, state, 255), 2)
+  dead     = Equal(64, state, 0)
+  live     = BitXor(1, BitOr(1, failed, dead), 1)
+  advance  = BitAnd(1, in_range, live)
+  if advance
+    next = Call(scan_at, [source, length, state, i])
+
+scan_at
+  if UnsignedLessThan(64, i, length)
+    byte = Resize(64, 8, BufferLoad(source, i))
+  else
+    byte = Const(8, 0)
+  Call(scan_step, [state, Resize(8, 64, byte)])
+```
+
+To inspect it, evaluate `scan_token::program.nth(2)` and
+`scan_token::program.nth(9)` with `heather eval` in the scope of
+`lib/lang/lexer/lexer_span.hthr`. In this revision the list holds 39
+functions in reverse index order. These entries correspond to functions
+36 and 29. Follow the call from the loop if the program changes.
+The evaluation displays the IR. The compilation certificate checks
+the chosen transformations.
+
+**Why the call survives.** The inliner visits callees first. In the
+generated `scan_token` certificate, `scan_step` (28) has size 37 and
+fits the limit of 40. Inlining it into `scan_at` (29) grows that
+helper from 8 to 43 after copy propagation and dead-node removal.
+The loop (36) therefore sees a callee over the limit. Both calls to
+29 remain. To reproduce the sizes, evaluate `.body.size()` on the
+`Function` literals in `scan_token_native_opt_fn28_t2` and
+`scan_token_native_opt_fn29_t2`. Stage suffixes depend on which
+transformations succeed. A trace reporting an inlining plan for the
+loop only means that *some* call was inlined.
+
+Three places in the compiler determine the cost of this code.
+
+1. **Branch selection.** `plan_plain_reads` and `plan_foldable` already
+   let the planner defer a final 64-bit comparison whose result is only
+   needed for control flow, subject to escape checks. `File::branch_test`
+   uses a held bit or reconstructs the comparison. Its `Tested` witness
+   justifies [one machine test](../../lib/std/arch/x86_64/x86_64_asm_runs.hthr).
+   In a conjunction the comparisons feed word operations, so they count
+   as ordinary reads. Changing the final jump alone leaves the work in
+   place.
+2. **Bounds.** [`Tm::byte_lowered`](../../lib/native/runtime/rt_lower.hthr)
+   implements `byte_within` with an explicit unsigned comparison,
+   a `BufferLoad` and a resize to eight bits on success, or a zero byte
+   on failure. This test exists **before** translation. In the [translator](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr),
+   `node_known` records comparisons and `translate_region` records the
+   truth or falsity of the bit tested in each arm. `Scope::inside` uses
+   `File::bounded` and, for wider accesses, `span_bounded`. For a byte
+   load whose bound is unknown the translator itself can introduce a
+   guard. Pruning the source test without making its evidence available
+   to translation can just put a test back.
+3. **Value width.** [`Seen::tracked`](../../lib/native/function_ir/function_ir_learn.hthr)
+   knows the range `0..255` of a `BufferLoad`. The [`narrow_back` rule](../../lib/native/function_ir/function_ir_rules.hthr)
+   can cancel narrowing followed by widening given a range proof.
+   Here the narrowing is inside one branch and the widening consumes
+   the merged byte. At machine lowering both `emit_load` and the indexed
+   byte path of `emit_load_at` record `Held(output, Word)`, even though
+   the register contains a zero-extended byte. `File::resize_to_narrow`
+   uses `File::narrowed` for the general word-to-byte case.
+   `settle_shifts` clears the upper bits with shifts by `64 - 8`.
+   The cost is visible in the load arm, before the join.
+
+#### Candidate changes
+
+These are proposals. They do not change the current compiler.
+
+- Start with a checked rule that records `UnderBound(output, 256)`
+  after both forms of byte load and lets a proven in-range narrowing
+  use `File::retagged`. `File::copy` already transports bounds. The load
+  and narrowing are in the same arm, so this does not require carrying
+  the bound through a join. A checked load/resize fusion is another
+  option. Test values above 255 on the unrestricted path, the zero
+  arm and register aliases.
+- For a compound condition, let the planner propose a tree of existing
+  tests with true and false targets. Check that each path reaches the
+  same arm, with the required live registers and frame, as the original
+  bit. Restrict the first version to single-use pure comparisons and
+  Boolean nodes. Keep shared values, possibly failing operations and
+  effects in their original order. Preserve the materialized-bit path
+  for data uses and compare branch costs before choosing. A low-byte
+  comparison for `state & 255` would need its own instruction proof.
+- Generalize the runtime searcher's `Seen::taking_in`. It already
+  follows a false one-bit OR into both operands using [two checked
+  rules](optimizer-rules-design.md#12-what-is-built). Teach
+  `Seen::tracked` to remember a one-bit AND and add the dual rules
+  for a true AND. A false AND alone proves neither operand false.
+  Use the same implications with separate
+  witnesses for translation and [bytes-level replay](../../lib/native/bytes_level/bytes_level_replay.hthr)
+  (`Known::when`). A search result alone is never a premise for emission.
+- Decide how to expose the load to those facts. The measured `scan_at`
+  is a separate callee. [`Wanted::usual`](../../lib/native/function_ir/function_ir_optimize.hthr)
+  uses a callee size limit of 40 and a tidied function budget of 400
+  in [`StructuredRegion::size` units](../../lib/native/function_ir/function_ir_inline.hthr).
+  The walk considers ordinary `Call` sites, leaves `Lend` alone and
+  does not descend into `Until`.
+  Try leaving `scan_step` as a call inside `scan_at` so the loop can
+  inline the small wrapper. Compare the resulting code size, spills and
+  [placement probe](../../lib/native/bytes_level/bytes_level_shared_candidate.hthr)
+  with raising the global limit or making a checked specialized copy. [`Known::specialize` and `DirectCall::run_eq`](../../lib/native/bytes_level/bytes_level_specialize.hthr)
+  cover one bytes-level site. They are outside the runtime driver.
+  Redirecting a program call still requires proving lookup, argument
+  facts and the relevant entry and completion claims. Keep the original
+  for other callers.
+
+#### Checking an experiment
+
+For the scanner, preserve all four public roots. Use a fresh output
+path and run the same entry set as [`scripts/linked`](../../scripts/linked).
+
+```sh
+HEATHER_OPTIMIZE_TRACE=1 target/release/heather native x86 \
+  lib/lang/lexer/lexer_span.hthr scan_token --symbol scan_token \
+  --entry lexer_scan::scan_step --entry lexer_scan::scan_accept \
+  --entry lexer_scan::scan_begin --explain-optimizer=all --limits dev \
+  -o target/scan-review.s
+```
+
+The explanation covers runtime rule replay and missed matches. It does
+not describe every placement or instruction choice. Disassemble the
+result and inspect the loop. Include the [translated scanner tests](../../lib/_tests/native/bytes_level/bytes_level_guarded_scanner_tests.hthr)
+when changing translation or completion. After regenerating linked outputs
+with `scripts/linked`, run `scripts/test --pr -p heather-linked --test scanner`
+and [`scripts/bench-native --lexer`](native-benchmarking.md#complete-lexer-and-prefix-reads).
+The benchmark links checked-in assembly, so a temporary output alone
+cannot affect the measurement.
+
+### Where the implementation is hard to change
+
+Three different facts can all look like “the index is in bounds”.
+FunctionIR search can propose a derivation. Translation needs evidence
+about a particular span home. The machine proof needs a statement about
+the values represented by its current register file. Share small
+implication lemmas, and keep the conversions to each representation
+explicit. Making the solver more ambitious in just one layer can leave
+the emitted code unchanged.
+
+[`CmovBranch`](../../lib/native/bytes_level/bytes_level_cmov.hthr)
+already has two checked alternatives. `CmovCode` selects a value,
+while `SharedExit` recognizes nested branches with a common exit.
+That second form is useful precedent for compound conditions, but it
+starts with two IR branches. The scanner has one branch on a computed
+bit. The current protocol uses `Spilling(0)` as a branch marker and an
+additional `Saving(0)` for a shared exit. Before adding a third encoding,
+consider a named branch choice in the planner with one encoder and
+checked decoder. Keep `File::branch_test` as the single-test building
+block. A compound choice must account for the Boolean producers in the
+preceding leaf, including any uses outside the branch.
+
+A pass also has a scheduling cost. For example, `post_routine_stages`
+lists the owned transformations, `post_words_of` and `post_words_staged`
+spell out their composition, and the Rust driver emits intermediate
+proofs to stay within the kernel's budget. A useful generalization would
+derive the intermediate checks from the same ordered stage description.
+Keep the final theorem about replay of the resulting program independent
+of how the driver grouped the work.
+
+## Original design
+
+The design dates to 2026-11-14. See [§9](#9-order-of-work-and-what-is-built)
+for its implementation history, [§12](#12-writing-passes-in-heather) for pass
+interfaces, the [modeling showcase](performance-modeling-showcase.md)
+for the calibrated Zen 3 model and [next areas](perf-and-optimizer-next-areas.md)
+for performance work.
 
 It extends `docs/compilation-vision.md` (principle 3, §2.3,
 §2.4, §6.2) and does not re-derive it. What prompted it is the first

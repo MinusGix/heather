@@ -21,6 +21,11 @@ comparisons directly and transporting the in-bounds fact into scan_at.
 Measure dispatch separately. Preserve the proofs for stopping on END,
 DEAD and FAIL, including the last accepted position.
 
+The [optimizer walkthrough](../docs/native/optimizer-design.md#worked-example-for-the-scanner-guard)
+traces the guard through FunctionIR and the checked lowering. Inlining
+`scan_step` grows `scan_at` from size 8 to 43, beyond the usual limit of
+40. Test keeping that inner call before raising the global limit.
+
 ## Done when
 
 The regenerated certified program reduces instructions per source byte
