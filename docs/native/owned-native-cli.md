@@ -282,7 +282,7 @@ source function, as in the [read and write tests](../../lib/_tests/lang/ownershi
 One witness checks that the input domain admits a call. It does not
 establish coverage of all callers or discharge machine premises.
 
-**Linked coverage** · Each of the 84 owned exports has a checked
+**Linked coverage** · Each of the 85 owned exports has a checked
 `_source_sysv_entry`. Each [`PinClient`](../../lib/lang/ownership/owned_pin_client.hthr)
 checks the argument list and output list directly against both encoders.
 It also proves admission at the entry signature (`Inv`) and the

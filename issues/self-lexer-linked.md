@@ -101,3 +101,9 @@ checked-in artifact to `lib/lang/lexer.hthr`.
   names retain their joins. The Rust adapter copies the selected string and
   checks the reply against the scanner kind. [Tests](../crates/linked/tests/scanner.rs)
   exercise early stops and fallback as well as complete streams.
+- 2026-12-16: The [linked quoted reader](../lib/lang/lexer/lexer_quoted.hthr) now processes
+  the entire delimited interior in Heather, including plain bytes, escapes and UTF-8 output.
+  Its [source client](../lib/_tests/lang/ownership/owned_pin_quoted_tests.hthr) checks the
+  return count and write-back. Rust marshals one word per input byte and retains
+  character-count checks and diagnostics. General equivalence to the recursive literal
+  reader is still open.

@@ -7,8 +7,8 @@ Heather source result and performs only the permitted writes.
 `EndToEnd` covers the middle of that proof, from the reflected program
 to machine code. The two ends have different coverage.
 
-**Linked coverage** · 101 programs expose 104 symbols. The kernel checks
-**84/84** owned source proofs through the public adapter, with closed
+**Linked coverage** · 102 programs expose 105 symbols. The kernel checks
+**85/85** owned source proofs through the public adapter, with closed
 preconditions on well-coded inputs. The other **20/20** public symbols
 come from **17** runtime programs. A new owned function still needs its
 own source proof. See the assembly header's `# source` and `# precondition`
@@ -26,7 +26,7 @@ backend across both front ends. **A** supplies its call frames.
 | **S** · [System V](../../lib/native/bytes_level/bytes_level_sysv.hthr) | **103/103** labels certify. [Scratch arrays](../../lib/native/bytes_level/bytes_level_sysv_array_stack.hthr) combine with stack arguments, guards and hidden results. Borrowed record addresses can occupy the last result slot. | [8-byte](../../lib/std/arch/x86_64/x86_64_copy_word.hthr) and [16-byte](../../lib/native/bytes_level/bytes_level_copy_pair.hthr) copies handle overlap. A [two-instruction proof](../../lib/native/bytes_level/bytes_level_copy_run.hthr) derives the 16-byte transfer from a checked run. | Carry source readability through general lowering. Support other lengths. |
 | **B** · [One backend](../../issues/bytes-level-translation.md) | **17/17** runtime programs, ELF workers and owned code use shared lowering. The [reference compiler](../../lib/native/function_ir/reference/README.md) is outside production imports. | [Comparison](../../scripts/bytes-level-compare) uses original source for three optimized programs the reference compiler refuses. | Measure throughput and refusals on the same workloads. Keep [execution checks](../../scripts/bytes-level-crosscheck) independent. |
 | **A** · [Stack arguments](../../issues/bytes-level-parameter-abi-cap.md) | [Lowering](../../lib/native/bytes_level/bytes_level_incoming_entry.hthr) copies just the live words. Unguarded public calls use [checked frame sizes](../../lib/native/bytes_level/bytes_level_placed.hthr) including callees. | Words 7–262 share 256 slots with spills and saves. Guarded entries still use the conservative table. | Check smaller guarded bounds without changing when the program reports exhaustion. |
-| **T** · [Source to public symbol](../../lib/lang/ownership/owned_pin_framed.hthr) | **84/84** owned exports prove the result and write-back. Each [client](../../lib/lang/ownership/owned_pin_client.hthr) checks both encoders and admission. | The [coverage test](../../crates/cli/tests/linked_exports.rs) checks argument order, one exact length bound per sequence and use of the result in each output. Each function needs a witness. | Generate coverage from signatures. Prove algorithm laws separately. |
+| **T** · [Source to public symbol](../../lib/lang/ownership/owned_pin_framed.hthr) | **85/85** owned exports prove the result and write-back. Each [client](../../lib/lang/ownership/owned_pin_client.hthr) checks both encoders and admission. | The [coverage test](../../crates/cli/tests/linked_exports.rs) checks argument order, one exact length bound per sequence and use of the result in each output. Each function needs a witness. | Generate coverage from signatures. Prove algorithm laws separately. |
 
 ### What those checks look like
 

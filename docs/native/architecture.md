@@ -64,7 +64,7 @@ claims about their source.
   result and write-back at declared input and output encoders. The CLI
   [composes the proof](../../crates/cli/src/owned/entry.rs) with the actual
   placement, optimizer replay and public adapter. `SpecTotal` discharges
-  the reflected preconditions. All 84 linked owned exports supply both
+  the reflected preconditions. All 85 linked owned exports supply both
   proofs. A [separate client test](../../crates/cli/tests/linked_exports.rs)
   checks for an equation that spells out the source call independently.
   Higher-level properties such as map laws require their own proofs.
@@ -74,7 +74,7 @@ claims about their source.
   An optimization must [preserve the executable result](../../lib/native/function_ir/function_ir_eval_rewrites.hthr).
   A [writer](../../lib/native/bytes_level/bytes_level_from_function_ir_write.hthr)
   must preserve the sizes of all buffers and agree on every byte.
-- **System V** · All 84 linked owned exports have checked public adapters.
+- **System V** · All 85 linked owned exports have checked public adapters.
   These include [direct entry](../../lib/native/bytes_level/bytes_level_sysv.hthr),
   [normalized stack arguments](../../lib/native/bytes_level/bytes_level_sysv_many.hthr)
   and [three to nine scalar results](../../lib/native/bytes_level/bytes_level_sysv_wide.hthr).

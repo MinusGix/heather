@@ -158,3 +158,11 @@ refused).
   An oversized exponent anywhere rules out a successful stream. The
   [proof guide](../docs/language/lexer-correctness.md) traces the assumptions
   through the linked adapter and distinguishes first-error work still to do.
+- 2026-12-16: The [forward
+  rules](../docs/language/lexer-correctness.md#from-a-spelling-to-a-token) give cuts from
+  the integer, scaled, identifier and hole grammars plus a suffix boundary.
+  [lex_detailed](../lib/lang/lexer/lexer_diagnostics.hthr) retains earlier values on scanner
+  refusal. Erasure recovers `lex_values`. The [diagnostic
+  proofs](../lib/lang/lexer/lexer_diagnostic_spans.hthr) cover the first overflowing slot
+  digit, the exponent digits and invalid Unicode escapes through the closing brace. Rendered
+  CLI messages remain differential checks.
