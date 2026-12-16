@@ -5,6 +5,7 @@
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
 # stack: 440 bytes below the return address (the shim's 0 and the entry's room 440); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`fenwick_native_fenwick_add_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
+# source: public System V entry (`fenwick_native_fenwick_add_source_sysv_entry`) at the declared input and output encoders
 	.intel_syntax noprefix
 	.text
 	.globl fenwick_add

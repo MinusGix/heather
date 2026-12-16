@@ -2,8 +2,8 @@
 // assembly file states. Not edited: `crates/cli/tests/linked_exports.rs`
 // holds this file to its generator (`heather_cli::linked::exports_rs`).
 //
-// The one module the crate's `unsafe_code = "deny"` is lifted for: linking
-// the compiler's bytes (`global_asm!`) and naming the functions in them.
+// This module and `owned.rs` link the compiler's bytes via `global_asm!`
+// and declare the functions they contain.
 
 // Each file is the compiler's output, verbatim (`options(raw)`: the text is
 // assembly, not a format string). It selects `.text` itself and ends in a
@@ -81,9 +81,10 @@ mod raw {
     }
 }
 
-/// `Sha256::compress` of `lib/native/crypto/sha256_one_block.hthr`. STACK: 352 bytes.
+/// `Sha256::compress` of `lib/native/crypto/sha256_one_block.hthr`. STACK: 240 bytes.
 pub fn sha256_compress(ctx: &mut [u8], block: &[u8]) -> u64 {
-    // SAFETY (the premises of `sha256_compress_native_returns`, in order):
+    // SAFETY (`sha256_compress_native_sysv_entry` applies
+    // `sha256_compress_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -109,9 +110,10 @@ pub fn sha256_compress(ctx: &mut [u8], block: &[u8]) -> u64 {
     unsafe { raw::sha256_compress(ctx.as_mut_ptr(), ctx.len() as u64, block.as_ptr(), block.len() as u64) }
 }
 
-/// `Sha256::init` of `lib/native/crypto/sha256_stream.hthr`. STACK: 168 bytes.
+/// `Sha256::init` of `lib/native/crypto/sha256_stream.hthr`. STACK: 56 bytes.
 pub fn sha256_init(ctx: &mut [u8]) -> u64 {
-    // SAFETY (the premises of `sha256_init_native_returns`, in order):
+    // SAFETY (`sha256_init_native_sysv_entry` applies
+    // `sha256_init_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -137,9 +139,10 @@ pub fn sha256_init(ctx: &mut [u8]) -> u64 {
     unsafe { raw::sha256_init(ctx.as_mut_ptr(), ctx.len() as u64) }
 }
 
-/// `Sha256::update` of `lib/native/crypto/sha256_stream.hthr`. STACK: 552 bytes.
+/// `Sha256::update` of `lib/native/crypto/sha256_stream.hthr`. STACK: 344 bytes.
 pub fn sha256_update(ctx: &mut [u8], message: &[u8]) -> u64 {
-    // SAFETY (the premises of `sha256_update_native_returns`, in order):
+    // SAFETY (`sha256_update_native_sysv_entry` applies
+    // `sha256_update_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -165,9 +168,10 @@ pub fn sha256_update(ctx: &mut [u8], message: &[u8]) -> u64 {
     unsafe { raw::sha256_update(ctx.as_mut_ptr(), ctx.len() as u64, message.as_ptr(), message.len() as u64) }
 }
 
-/// `Sha256::finish` of `lib/native/crypto/sha256_stream.hthr`. STACK: 488 bytes.
+/// `Sha256::finish` of `lib/native/crypto/sha256_stream.hthr`. STACK: 336 bytes.
 pub fn sha256_finish(ctx: &mut [u8]) -> u64 {
-    // SAFETY (the premises of `sha256_finish_native_returns`, in order):
+    // SAFETY (`sha256_finish_native_sysv_entry` applies
+    // `sha256_finish_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -193,9 +197,10 @@ pub fn sha256_finish(ctx: &mut [u8]) -> u64 {
     unsafe { raw::sha256_finish(ctx.as_mut_ptr(), ctx.len() as u64) }
 }
 
-/// `count_newlines` of `lib/native/native_tool_spans.hthr`. STACK: 64 bytes.
+/// `count_newlines` of `lib/native/native_tool_spans.hthr`. STACK: 24 bytes.
 pub fn count_newlines(text: &[u8], count: u64) -> u64 {
-    // SAFETY (the premises of `count_newlines_native_returns`, in order):
+    // SAFETY (`count_newlines_native_sysv_entry` applies
+    // `count_newlines_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -216,7 +221,8 @@ pub fn count_newlines(text: &[u8], count: u64) -> u64 {
 
 /// `raise_span` of `lib/native/native_tool_spans.hthr`. STACK: 0 bytes.
 pub fn raise_span(text: &mut [u8], count: u64, from: u64) -> u64 {
-    // SAFETY (the premises of `raise_span_native_returns`, in order):
+    // SAFETY (`raise_span_native_sysv_entry` applies
+    // `raise_span_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -244,7 +250,8 @@ pub fn raise_span(text: &mut [u8], count: u64, from: u64) -> u64 {
 
 /// `List::raise_letters` of `lib/native/native_tool_spans.hthr`. STACK: 0 bytes.
 pub fn list_raise_letters(text: &mut [u8], count: u64, from: u64) -> u64 {
-    // SAFETY (the premises of `list_raise_letters_native_returns`, in order):
+    // SAFETY (`list_raise_letters_native_sysv_entry` applies
+    // `list_raise_letters_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -272,7 +279,8 @@ pub fn list_raise_letters(text: &mut [u8], count: u64, from: u64) -> u64 {
 
 /// `copy_span` of `lib/native/native_tool_spans.hthr`. STACK: 0 bytes.
 pub fn copy_span(out: &mut [u8], text: &[u8], count: u64, from: u64) -> u64 {
-    // SAFETY (the premises of `copy_span_native_returns`, in order):
+    // SAFETY (`copy_span_native_sysv_entry` applies
+    // `copy_span_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -300,7 +308,8 @@ pub fn copy_span(out: &mut [u8], text: &[u8], count: u64, from: u64) -> u64 {
 
 /// `copy_window` of `lib/native/native_tool_spans.hthr`. STACK: 24 bytes.
 pub fn copy_window(out: &mut [u8], text: &[u8], from: u64, end: u64) -> u64 {
-    // SAFETY (the premises of `copy_window_native_returns`, in order):
+    // SAFETY (`copy_window_native_sysv_entry` applies
+    // `copy_window_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -326,9 +335,10 @@ pub fn copy_window(out: &mut [u8], text: &[u8], from: u64, end: u64) -> u64 {
     unsafe { raw::copy_window(out.as_mut_ptr(), out.len() as u64, text.as_ptr(), text.len() as u64, from, end) }
 }
 
-/// `scan_token` of `lib/lang/lexer/lexer_span.hthr`. STACK: 168 bytes.
+/// `scan_token` of `lib/lang/lexer/lexer_span.hthr`. STACK: 176 bytes.
 pub fn scan_token(source: &[u8], at: u64, previous: u64) -> u64 {
-    // SAFETY (the premises of `scan_token_native_returns`, in order):
+    // SAFETY (`scan_token_native_sysv_entry` applies
+    // `scan_token_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the
@@ -347,9 +357,10 @@ pub fn scan_token(source: &[u8], at: u64, previous: u64) -> u64 {
     unsafe { raw::scan_token(source.as_ptr(), source.len() as u64, at, previous) }
 }
 
-/// `List::scan_tokens` of `lib/lang/lexer/lexer_records.hthr`. STACK: 376 bytes.
+/// `List::scan_tokens` of `lib/lang/lexer/lexer_records.hthr`. STACK: 344 bytes.
 pub fn scan_tokens(out: &mut [u8], source: &[u8], at: u64, previous: u64) -> u64 {
-    // SAFETY (the premises of `scan_tokens_native_returns`, in order):
+    // SAFETY (`scan_tokens_native_sysv_entry` applies
+    // `scan_tokens_native_returns` to this entry):
     // - the arguments are passed (`Stack::Passed`): six in their registers
     //   and the rest above the return address, as the C ABI passes them;
     //   the declaration's order is the table's, which the gate holds to the

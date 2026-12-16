@@ -5,6 +5,7 @@
 # the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
 # stack: 112 bytes below the return address (the shim's 0 and the entry's room 112); the floor 1048576 bytes below the stack pointer; guarded calls: none
 # precondition: closed (`linked_abi_demo_abi_i64_axpy_sum_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
+# source: public System V entry (`linked_abi_demo_abi_i64_axpy_sum_source_sysv_entry`) at the declared input and output encoders
 # abi: (&[i64], i64, i64) -> i64
 	.intel_syntax noprefix
 	.text
