@@ -229,7 +229,10 @@ same decision on a backslash. `literal_branch_iff` translates the branch
 evidence to and from the independent `LiteralUnit` constructors.
 This lets the [output bound](../../lib/lang/lexer/lexer_literal_derivation.hthr)
 reuse the same branch rules. The only encoding-specific arithmetic is
-the space needed by a successful escape.
+the space needed by a successful escape. For a choice with a copy
+fallback, `choose_or_copy` exposes both guards in a single step theorem.
+The in-place simulation uses this equation to avoid reducing an entire
+parser record during kernel conversion.
 
 ## Recursive grammars and the calculator
 

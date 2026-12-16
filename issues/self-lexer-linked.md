@@ -108,3 +108,4 @@ checked-in artifact to `lib/lang/lexer.hthr`.
   character-count checks and diagnostics. General equivalence to the recursive literal
   reader is still open.
 - 2026-12-16: The [reflected entry](../lib/lang/lexer/lexer_quoted_pin.hthr) now agrees with the literal grammar on arbitrary interiors with room for the count tag. The same result covers the returned word and mutated prefix. The [proof guide](../docs/language/lexer-correctness.md) records the remaining whole-stream and diagnostic work.
+- 2026-12-16: The literal reader now composes a committed choice with a copy and an escape reader. The escape and store proofs use general path and window tactics. [[split-path-contract-stack]] tracks an abort when a general hex contract is tried on other branches.

@@ -331,6 +331,56 @@ evaluation steps comes from removal, where the proof can use the sentinel
 equation directly. At this stage the two validity theorems called from these paths
 cost 3,990,441 and 2,033,222 steps respectively.
 
+## Splitting a selected call
+
+Use [`split_path(call, leaf)`](../../lib/std/tactic/solver_split_path.hthr)
+when the theorem must hold for every return of one function. Pick a call
+that occurs in the target. The tactic abstracts it out of the target,
+unfolds it once and walks the Boolean decisions at the head of its result.
+It consults the same local equations, comparisons and compound guards as
+`auto_path`. A verdict selects one arm. An undecided guard yields two
+goals with the corresponding equations. The default depth is 16 decisions
+per path, and the full invocation has a budget of 2,048 requests.
+
+At a helper call the walk stops. The leaf receives a goal about the
+result in that branch. Two useful continuations are
+
+- `path_rules([rule1, rule2])` tries complete applications in order.
+  Assumptions, reflexivity and word arithmetic discharge the premises.
+  [Escape preservation](../../lib/lang/lexer/lexer_escape_preservation.hthr)
+  uses this to separate the state dispatch from the arithmetic of each
+  helper. Specialize large arithmetic rules to the relevant operands
+  before passing them in, as in [this issue](../../issues/split-path-contract-stack.md).
+- `on_path(other_call, next)` uses the known branch equations to reduce a
+  second call in the target and continues with `next`. If that call needs
+  a decision the current facts cannot supply, `auto_path` reports it.
+
+The proof uses `path_cases` and `path_choose`. Each arm reduces the
+abstracted function at the value in its guard equation. This keeps
+later introductions under that guard. A snapshot brings outer calls
+and contract premises into the branch scope before reading the locals.
+[Path tests](../../lib/_tests/std/tactic/solver_split_path_tests.hthr)
+cover repeated tests, conflicts, missing branches and budget limits.
+
+### Consecutive stores
+
+[`window_writes()`](../../lib/std/tactic/solver_window.hthr) expects an
+equation with `buf.update_from(w.toNat(), part)` on the right, either
+directly or in the first field of a constructor such as `Mutated`. It
+applies [`List::word_window`](../../lib/std/data/list_word_window.hthr)
+through the frame tactic. One bound, `w.toNat() + part.len() <= 2^64`,
+covers all the store offsets. The resulting term unfolds to consecutive
+stores at `w`, `w + 1`, and so on. Conversion checks the values, order
+and any other returned fields. The tactic supports the unrolled store
+form in the [tests](../../lib/_tests/std/tactic/solver_window_tests.hthr).
+It does not reorder writes or infer the byte sequence.
+
+The bound permits writing the last word. Returning an unwrapped cursor
+after it needs a strict inequality. The compaction law additionally
+requires room before the read cursor. A client may keep using
+`Compact::write` after rewriting the result to a window, or apply
+`Compact::store_words` directly to the store sequence.
+
 ## Checking all returns
 
 A scanner can leave the path to an argument slot on its very first byte.

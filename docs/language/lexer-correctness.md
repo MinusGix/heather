@@ -306,39 +306,44 @@ lemmas above let a client supply a local rule and reuse those arguments.
 The lexer still chooses the meaning of a backslash, a delimiter and an
 invalid scalar.
 
-One place to push this further is choice between units. For example,
-[the literal reader](../../lib/lang/lexer/lexer_literal.hthr) dispatches
-on whether the first byte is a backslash. A reusable guarded choice
-could take a predicate on the first input and two readers with their
-`Implements` proofs. Define the combined rule by the same two disjoint
-cases. One split on the predicate then transfers progress, exactness and,
-when both branches have it, `Nonexpanding`. This preserves a useful
-distinction from backtracking choice. Once a backslash selects the
-escape branch, an incomplete escape must fail. It cannot be retried as
-ordinary text. A client could use the combined proofs directly and
-keep its own inductive rule for describing the language.
+The [literal parser](../../lib/lang/lexer/lexer_literal.hthr) assembles
+a [ChunkParser](../../lib/std/parser/chunk_choice.hthr) once. A backslash
+commits to reading an escape and encoding its value. Ordinary bytes take
+the copy branch. If the escape lacks its closing brace, the parser has
+no path back to copying the backslash. The parser carries its grammar
+and exactness proof. The lexer connects that grammar to the two
+constructors of `LiteralUnit` and supplies `escaped_fits` when it needs
+the in-place bound.
 
-The path tactic now accepts several matching facts when they give the
-same Boolean verdict. This occurs after matching a word comparison and
-deriving a numeric bound from it. Conflicting witnesses still produce a
-diagnostic. The [tests](../../lib/_tests/std/tactic/solver_path_tests.hthr)
-include two agreeing witnesses followed by a contradiction.
+The [escape proof](../../lib/lang/lexer/lexer_escape_preservation.hthr)
+uses [split_path](../tactics/algorithm-proofs.md#splitting-a-selected-call)
+to expose only the return branches of a selected function. For example,
+the entire proof of `finish_range` is now
 
-Two improvements would remove much of the remaining case analysis.
+```heather
+by split_path(escape_finish(n), path_rules([safe_error, safe_scalar]))
+```
 
-- Have an opt-in variant of [auto_path](../../lib/std/tactic/solver_auto_path.hthr)
-  expose one undecided guard as a pair of subgoals
-  and resume with the corresponding equations. Stop at a helper with an
-  applicable contract. This would shorten the escape-state proof without
-  asking a bit-vector solver to check the entire machine in one term.
-- Teach the [frame automation](../../lib/std/tactic/solver_frame.hthr) to recognize consecutive stores at
-  `w`, `w + 1`, … and apply the list-window and compaction laws. Emit
-  explicit obligations for non-wrapping offsets and cursor order. The
-  client should only need to identify the emitted bytes and prove that
-  they fit.
+Each branch supplies its test equations to the relevant contract. The
+dispatcher uses the same tactic with the helper contracts instantiated
+at their inputs. Supplying the two hexadecimal arguments explicitly
+avoids a [checker stack overflow](../../issues/split-path-contract-stack.md)
+observed during more general rule matching.
 
-Both changes can produce ordinary terms for the kernel to check. Neither
-requires a lexer-specific generator.
+The [emitter](../../lib/lang/lexer/lexer_quoted_emit.hthr) uses one
+proof for all four UTF-8 widths.
+
+```heather
+by split_path(quoted_emit(buf, w, x, mode), on_path(emission(x, mode), intro(window_writes())))
+```
+
+The first tactic selects the machine branches. The second follows those
+equations through the reference encoder. After introducing the width
+bound, [window_writes](../../lib/std/tactic/solver_window.hthr) proves
+the store indices do not wrap and checks the entire result by conversion.
+The caller still proves the write ends before the unread suffix.
+[Compact](../../lib/std/data/list_compact.hthr) then preserves that suffix.
+All three tactics produce ordinary proof terms.
 
 ### Whole-stream target
 
