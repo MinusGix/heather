@@ -185,6 +185,8 @@ including failed attempts and tactics run to infer a term's type.
 after probing candidates. These are subsets of the total. They exclude
 generators. Read the declaration's item row to isolate a proof in a check
 that also elaborated its imports. A replayed proof has no fresh item cost.
+For example, to see both proof search and kernel evaluation for binary
+search, run `scripts/timings --columns requests,splits,restores,steps check.tsv bsearch_fuel_spec`.
 
 `arena_peak_bytes` (2026-11-20) is a **peak**, not a sum: the most bytes
 one kernel query's value arena held while the scope was open, over the

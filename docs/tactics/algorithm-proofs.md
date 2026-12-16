@@ -1119,12 +1119,23 @@ host requests fell 86% and kernel evaluation steps grew by a factor of
 and zero tactic requests. The two counters measure different work.
 Neither is a timing comparison.
 
-For the left side, check the two collection modules from `b7be8aeaf`
-with the same release CLI and current tactic library. We used temporary
-copies with distinct module names and collected the `item` rows from
-an uncached check with `--timings`, `--no-daemon`, `--kernel-workers 1`
-and `--deny-axioms`. The right side comes from
-`scripts/bench-proofs --measure --loops`. Both count the entire
-declaration, including repeated tactic invocations at a single source
-location. The existing scan contract and prefix lemma are shared by
-both versions and appear separately in the script's output.
+To reproduce the comparison, use a clean checkout with a release CLI.
+The source patch holds the compiler and tactic library fixed. Only the
+two collection modules revert to the proofs from `b7be8aeaf` on the
+before side. One sample suffices for these counters.
+
+```sh
+git diff b7be8aeaf..96c95df7b -- lib/std/data/swiss_table.hthr lib/std/data/sorted_vec.hthr > loops.patch
+scripts/perf ab --source-patch loops.patch --heather "$PWD/target/release/heather" \
+    --mode bare --samples 1 --kernel-workers 1 --cpu-secs 1200 --mem-gib 10 \
+    --only swiss_table --file lib/std/data/swiss_table.hthr --file lib/std/data/sorted_vec.hthr
+raw=target/perf-ab/raw
+scripts/timings --columns requests,splits,restores,steps \
+    --diff "$raw/sorted_vec-before-1.tsv" "$raw/sorted_vec-after-1.tsv" bsearch_fuel_spec
+```
+
+For a fresh check of the current proofs with `--deny-axioms`, run
+`scripts/bench-proofs --measure --loops`. Both reports count the entire
+declaration, including repeated tactics at a single source location.
+The existing scan contract and prefix lemma are shared by both versions
+and appear separately in the benchmark output.

@@ -27,6 +27,11 @@ COLUMNS = {
     "misses":    (["conv_misses"], 1),
     "queries":   (["conv_shortcut_hits", "conv_memo_hits", "conv_misses"], 1),
     "steps":     (["eval_steps"], 1),
+    # Requests are charged to the declaration that ran the tactic.
+    # Splits and restores are subsets of that count.
+    "requests":  (["tactic_requests"], 1),
+    "splits":    (["tactic_splits"], 1),
+    "restores":  (["tactic_restores"], 1),
     # Not in the default five, and here because the attribution docs' own
     # "queries" column is `shortcut` alone (measured 2026-09-17: five of their
     # rows reproduce to the unit against it and none against the sum). Ask for
