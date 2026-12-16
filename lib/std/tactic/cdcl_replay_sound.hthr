@@ -1,0 +1,156 @@
+// Preservation of Horn derivations during dependency-directed replay.
+// Only occurrence ids matter here. The kernel checks the actual
+// equalities reconstructed from the chosen DAGs separately.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import dec_set;
+import cc_dag;
+import cdcl_grind;
+
+// A derivation of height at most n starts at an available leaf or
+// derives the head of a rule from derivations of its missing premises.
+fn CGReach(rules: List<CGLemma>, seed: Nat → Type, n: Nat) → Nat → Type {
+    match n {
+        Zero => seed,
+        Succ(k) => λ i => seed(i) ∨ (∃ e: CGLemma, Mem(e, rules) ∧ e.head = i ∧
+            ((j: Nat) → Mem(j, e.missing) → CGReach(rules, seed, k, j))),
+    }
+}
+
+theorem cg_possible(rules: List<CGLemma>, seed: Nat → Type, excluded: Nat → Bool,
+    ok: (i: Nat) → seed(i) → excluded(i) = False, n, i: Nat):
+    CGReach(rules, seed, n, i) → (!excluded(i) || rules.any_bit(λ e => e.head.same(i))) = True {
+    let head = λ (e: CGLemma) => e.head.same(i);
+    let yes = (!excluded(i)).or_true_iff(rules.any_bit(head)).mpr;
+    let leaf = λ (h: seed(i)) => yes(Inl(excluded(i).not_true_iff().mpr(ok(i, h))));
+    match n {
+        Zero => leaf,
+        Succ(_) => λ reach => match reach {
+            Inl(h) => leaf(h),
+            Inr(step) => {
+                let ⟨e, m, eq, _⟩ = step;
+                let same = trans(cong_fn(λ x => e.head.same(x), sym(eq)), e.head.same_self());
+                yes(Inr(rules.any_bit_true_iff(head).mpr(Exists(e, And(m, same)))))
+            },
+        },
+    }
+}
+
+// The unavailable sibling may still be the head of another lemma.
+// Filtering preserves every derivation whose leaves avoid that sibling,
+// including arbitrary chains of such intermediate heads.
+theorem cg_exclude_preserves(rules: List<CGLemma>, seed: Nat → Type, excluded: Nat → Bool,
+    ok: (i: Nat) → seed(i) → excluded(i) = False, n: Nat):
+    (i: Nat) → CGReach(rules, seed, n, i) → CGReach(cg_exclude(rules, excluded), seed, n, i) {
+    match n {
+        Zero => λ _ h => h,
+        Succ(k) => λ i reach => match reach {
+            Inl(h) => Inl(h),
+            Inr(step) => {
+                let ⟨e, m, eq, premises⟩ = step;
+                let possible = λ (j: Nat) => !excluded(j) || rules.any_bit(λ r => r.head.same(j));
+                let keep = λ (r: CGLemma) => r.missing.all_bit(possible);
+                let pass = e.missing.all_bit_true_iff(possible).mpr(λ j hj =>
+                    cg_possible(rules, seed, excluded, ok, k, j, premises(j, hj)));
+                let kept = List::mem_filter_keep(rules, e, keep, pass, m);
+                let ih = cg_exclude_preserves(rules, seed, excluded, ok, k);
+                Inr(Exists(e, And(kept, And(eq, λ j hj => ih(j, premises(j, hj))))))
+            },
+        },
+    }
+}
+
+theorem cg_without_mem(ids: List<Nat>, i, j: Nat): Mem(j, dag_without(ids, i)) → Mem(j, ids) {
+    match ids {
+        Nil => λ m => m,
+        Cons(x, rest) => match x.same(i) {
+            True => λ m => Inr(cg_without_mem(rest, i, j, m)),
+            False => λ m => match m {
+                Inl(eq) => Inl(eq),
+                Inr(tail) => Inr(cg_without_mem(rest, i, j, tail)),
+            },
+        },
+    }
+}
+
+theorem cg_supply_keeps(rules: List<CGLemma>, i: Nat, e: CGLemma, diff: e.head.same(i) = False):
+    Mem(e, rules) → Mem(e with { missing = dag_without(e.missing, i) }, cg_supply(rules, i)) {
+    let update = λ (r: CGLemma) => r with { missing = dag_without(r.missing, i) };
+    match rules {
+        Nil => λ m => m,
+        Cons(r, rest) => match hit: r.head.same(i) {
+            True => λ m => match m {
+                Inl(eq) => absurd(trans(sym(diff), trans(cong_fn(λ (x: CGLemma) => x.head.same(i), eq), hit))),
+                Inr(tail) => cg_supply_keeps(rest, i, e, diff, tail),
+            },
+            False => λ m => match m {
+                Inl(eq) => Inl(cong_fn(update, eq)),
+                Inr(tail) => Inr(cg_supply_keeps(rest, i, e, diff, tail)),
+            },
+        },
+    }
+}
+
+// Once the replay has a proof of i, all rules deriving i can go,
+// and other rules no longer need to wait for i.
+theorem cg_supply_preserves(rules: List<CGLemma>, seed: Nat → Type, i: Nat, given: seed(i), n: Nat):
+    (j: Nat) → CGReach(rules, seed, n, j) → CGReach(cg_supply(rules, i), seed, n, j) {
+    match n {
+        Zero => λ _ h => h,
+        Succ(k) => λ j reach => match reach {
+            Inl(h) => Inl(h),
+            Inr(step) => {
+                let ⟨e, m, eq, premises⟩ = step;
+                match hit: e.head.same(i) {
+                    True => Inl(rewrite(trans(sym(e.head.same_sound(i, hit)), eq), in := given)),
+                    False => {
+                        let reduced = e with { missing = dag_without(e.missing, i) };
+                        let kept = cg_supply_keeps(rules, i, e, hit, m);
+                        let ih = cg_supply_preserves(rules, seed, i, given, k);
+                        Inr(Exists(reduced, And(kept, And(eq, λ x hx =>
+                            ih(x, premises(x, cg_without_mem(e.missing, i, x, hx)))))))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem cg_last_premise(ids: List<Nat>, i: Nat):
+    (match ids { Cons(j, Nil) => i.same(j), _ => False }) = True → ids = [i] {
+    match ids {
+        Nil => λ bad => absurd(bad),
+        Cons(j, rest) => match rest {
+            Nil => λ hit => { rewrite i.same_sound(j, hit); refl },
+            Cons(_, _) => λ bad => absurd(bad),
+        },
+    }
+}
+
+// When the selected subtree is a leaf, the shortcut can replace all
+// remaining work by a single closing rule waiting just for that leaf.
+theorem cg_leaf_branch(rules: List<CGLemma>, i: Nat, sibling: CGTree):
+    cg_branch(rules, CGLeaf(i), sibling) = cg_exclude(rules, λ j => sibling.contains(j)) ∨
+    (∃ e: CGLemma, Mem(e, rules) ∧ e.closes = True ∧ e.missing = [i] ∧
+        cg_branch(rules, CGLeaf(i), sibling) = [e]) {
+    let final = λ (e: CGLemma) => e.closes && match e.missing {
+        Cons(j, Nil) => i.same(j),
+        _ => False,
+    };
+    let branch = λ (result: Option<CGLemma>) => match result {
+        None => cg_exclude(rules, λ j => sibling.contains(j)),
+        Some(e) => [e],
+    };
+    match found: rules.find(final) {
+        None => Inl(cong_fn(branch, found)),
+        Some(e) => {
+            let hit = rules.find_sound(final, e, found);
+            let parts = Bool::and_true_split(hit.right);
+            Inr(Exists(e, And(hit.left, And(parts.left,
+                And(cg_last_premise(e.missing, i, parts.right), cong_fn(branch, found))))))
+        },
+    }
+}

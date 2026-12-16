@@ -1,8 +1,12 @@
 import logic;
 import nat;
 import bool;
+import list;
+import option;
 import tactic;
+import cc_dag;
 import cdcl_grind;
+import cdcl_replay_sound;
 
 // In these equality proofs, or_elim takes two lambdas, and sharing
 // introduces an immediately applied lambda. Count the actual term,
@@ -57,3 +61,50 @@ theorem scoped<A>(p: A → A → A, a, b, c, x, y, z: A, h: a = b ∨ a = c, k: 
     (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, x) = p(c, y) ∨ p(a, x) = p(c, z)) {
     by replay_shape(3, 2)
 }
+
+// Selecting a = b or a = c first lets each branch use just one
+// further case. Each partial application is shared in that branch.
+theorem dispatch<A>(p: A → A → A, a, b, c, x, y, z, u, v, w: A,
+    left: x = y ∨ x = z, right: u = v ∨ u = w, choose: a = b ∨ a = c):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, u) = p(c, v) ∨ p(a, u) = p(c, w)) {
+    by replay_shape(3, 2)
+}
+
+theorem dispatch_first<A>(p: A → A → A, a, b, c, x, y, z, u, v, w: A,
+    choose: a = b ∨ a = c, left: x = y ∨ x = z, right: u = v ∨ u = w):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, u) = p(c, v) ∨ p(a, u) = p(c, w)) {
+    by replay_shape(3, 2)
+}
+
+// Only the branch without a conflict needs the inner case.
+theorem early_conflict<A>(f: A → A, a, b, c, x, y: A, h: c = x ∨ c = y, k: a = b ∨ a = c, n: a ≠ b):
+    f(a) = f(x) ∨ f(a) = f(y) { by replay_shape(2, 0) }
+
+// Schedule-only fixtures. The unused DAG fields are placeholders.
+// Occurrence 2 can be derived from 1 even when 2 was not selected.
+fn chain_rules() → List<CGLemma> {
+    [CGLemma(0, CCDag([]), [2], True), CGLemma(2, CCDag([]), [1], False)]
+}
+
+theorem keep_producer():
+    cg_branch(chain_rules(), CGLeaf(1), CGLeaf(2)) = chain_rules() { refl }
+
+theorem forward_chain():
+    cg_ready(cg_supply(cg_supply(chain_rules(), 1), 2)) = Some(CGLemma(0, CCDag([]), [], True)) { refl }
+
+theorem keep_chain():
+    CGReach(chain_rules(), λ i => i = 1, 2, 0) →
+    CGReach(cg_exclude(chain_rules(), λ i => i.same(2)), λ i => i = 1, 2, 0) {
+    cg_exclude_preserves(chain_rules(), λ i => i = 1, λ i => i.same(2),
+        λ i h => { rewrite h; refl }, 2, 0)
+}
+
+// Only cross-branch repetitions should be bound at this split.
+// Reversed endpoints count, and a given never needs a new binding.
+fn candidate(a, b: Nat) → CGLemma {
+    CGLemma(0, CCDag([DagLine(0, 1, DagGiven(4)), DagLine(a, b, DagApp)]), [4], True)
+}
+
+theorem cross_only():
+    cg_across([candidate(2, 3), candidate(2, 3), candidate(5, 6)], [candidate(6, 5)]) =
+        [DagLine(6, 5, DagApp)] { refl }

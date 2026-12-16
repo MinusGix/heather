@@ -693,14 +693,39 @@ Sharing reduces that example from 391 to 205 nodes. In the extraction
 table example, two lookups through merged representatives need only
 one final congruence proof.
 
+## Milestone 14 · Dependency-directed case selection
+
+[`cg_schedule`](../../lib/std/tactic/cdcl_grind.hthr) prefers a split
+that supplies the last missing premise of a goal or conflict. It next
+considers intermediate lemmas and the number of affected rules. Each
+branch carries its own remaining premises. Only derived pairs that
+occur on both sides are candidates for sharing at that split.
+
+The [preservation proofs](../../lib/std/tactic/cdcl_replay_sound.hthr)
+use `CGReach`, derivability from a set of starting occurrences by a
+bounded number of rounds of Horn inference. For every depth,
+`cg_exclude_preserves` retains all derivations whose starting facts
+avoid the excluded subtree, even if a lemma later derives an occurrence
+in that subtree. `cg_supply_preserves` covers removing a supplied
+occurrence from the missing premises when it is available as a fact.
+`cg_leaf_branch` characterizes the shortcut that retains just one rule
+waiting for the selected leaf. These results concern the rule updates.
+The kernel still checks each emitted proof. No optimality of the
+heuristic or global replay completeness is claimed.
+
+The [case ordering measurements](../../perf/bench/cdcl-replay.md#dependency-directed-case-selection)
+include two orders of a three-way dependency. Each now requires three
+eliminations. The existing XOR filter proof still has one disjunction
+and stays at 159 nodes.
+
 ## Next milestones
 
-### 14 · Choose splits using the remaining theory premises
+### 15 · Index pending replay premises
 
-Try cases that enable a goal or conflict early. Track which learned
-lemmas can still fire below a split to avoid binding proofs that will
-go unused. Measure the extra planning work on small proofs as well as
-the savings on genuinely independent case trees.
+Measure the cost of scanning all remaining rules for every split.
+Index rules by missing occurrence and update only affected counts when
+a proof arrives. Compare the chosen cases and returned proofs with
+the current list implementation, including ties and nested splits.
 
 ## Specialization and cost
 

@@ -45,3 +45,34 @@ theorem shared_prefix<A>(f, g: A → A, p: A → A → A, a, b, x, y, z: A, eq: 
     p(f(g(a)), x) = p(f(g(b)), y) ∨ p(f(g(a)), x) = p(f(g(b)), z) {
     by cdcl_cc()
 }
+
+// One choice would merge two disjoint classes. Only the surviving
+// branch needs to distinguish the two possible representatives.
+theorem guarded_row<Op, J>(b: EGraph<Op, J>, t: NatMap<EChoice<Op>>, i, j, k, x, y: Nat,
+    source: b.find(i) = x ∨ b.find(i) = y, gate: b.find(j) = b.find(k) ∨ b.find(j) = b.find(i),
+    apart: b.find(j) ≠ b.find(k)):
+    t.get(b.find(j)) = t.get(x) ∨ t.get(b.find(j)) = t.get(y) { by cdcl_cc() }
+
+// The selector determines which one of two further cases matters.
+theorem dispatch<A>(p: A → A → A, a, b, c, x, y, z, u, v, w: A,
+    left: x = y ∨ x = z, right: u = v ∨ u = w, choose: a = b ∨ a = c):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, u) = p(c, v) ∨ p(a, u) = p(c, w)) {
+    by cdcl_cc()
+}
+
+// Put the selector first to check sensitivity to hypothesis order.
+theorem dispatch_first<A>(p: A → A → A, a, b, c, x, y, z, u, v, w: A,
+    choose: a = b ∨ a = c, left: x = y ∨ x = z, right: u = v ∨ u = w):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, u) = p(c, v) ∨ p(a, u) = p(c, w)) {
+    by cdcl_cc()
+}
+
+// Identify the key after ruling out a collision. The three-way slot
+// choice matters only on the surviving branch.
+theorem guarded_slot(e: XorEntry, block_len, seed, k, k2: u64, s: Nat,
+    picked: s = e.s0 ∨ s = e.s1 ∨ s = e.s2, key: e.key = k ∨ e.key = k2, apart: e.key ≠ k2,
+    h0: e.s0 = xor8_s0(block_len, seed, e.key), h1: e.s1 = xor8_s1(block_len, seed, e.key),
+    h2: e.s2 = xor8_s2(block_len, seed, e.key)):
+    s = xor8_s0(block_len, seed, k) ∨ s = xor8_s1(block_len, seed, k) ∨ s = xor8_s2(block_len, seed, k) {
+    by cdcl_cc()
+}

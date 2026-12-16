@@ -1500,6 +1500,21 @@ An intermediate head may enable another lemma. The kernel checks
 ordinary disjunction elimination, constructor applications and equality
 proofs. No excluded middle or double-negation elimination is required.
 
+Replay tracks the missing premises of each learned lemma separately
+in each branch. It fires a ready goal or conflict before an intermediate
+lemma. When a split is needed, it ranks each pending disjunction by
+three counts, in order of priority.
+
+1. How many goal or conflict lemmas need just one of its leaves?
+2. How many lemmas in total need just one of its leaves?
+3. How many lemmas need any of its leaves?
+
+Ties keep the previous order. For example, given `c = x ∨ c = y`,
+`a = b ∨ a = c` and `a ≠ b`, the second disjunction can close one
+branch immediately. Only the `a = c` branch needs the first disjunction
+to prove `f(a) = f(x) ∨ f(a) = f(y)`. The choice is made again after
+each new fact. This is a replay heuristic and leaves SAT decisions alone.
+
 Before expanding a case, replay tries to prove its first equality in
 every alternative. For example, given `b = c`, both sides of
 `a = b ∨ a = c` yield `a = b`. The tactic uses symmetry and at most
@@ -1507,8 +1522,11 @@ one known equality at each endpoint. It binds the result of `or_elim`
 once and continues with that occurrence's SAT variable. Nested cases
 can join even if the outer case must keep both branches.
 
-When the alternatives differ, replay looks for derived equalities that
-recur in the learned DAGs. It tries to reconstruct each one from the
+When the alternatives differ, replay discards lemmas that require
+an unselected occurrence unless another lemma can derive it. If a leaf
+immediately closes its branch, only the closing certificate is needed.
+Replay looks for derived equalities present in the remaining DAGs
+on **both** sides. It tries to reconstruct each one from the
 proofs already available **before** the split. Both branches can use
 the resulting local proof in either direction. A proof that needs a
 branch assumption can be shared under that assumption at a later split.
