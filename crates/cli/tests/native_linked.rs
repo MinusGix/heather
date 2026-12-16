@@ -119,11 +119,13 @@ fn linked_exports_are_what_the_compiler_emits() {
                     // The public source and entry theorems must use the
                     // same checked frame table as the assembly header.
                     let sig = heather_cli::linked::OwnedSignature::read(&emitted, &symbol).unwrap();
-                    assert!(!sig.guarded, "{symbol} can exit its caller");
+                    assert!(!sig.stack.guarded, "{symbol} can exit its caller");
                     let table = cert.lines().find_map(|line| line.split_once("_entry_rooms(k: Nat) → Nat { room_table(["))
                         .unwrap_or_else(|| panic!("{symbol} lost its public room table")).1;
                     let first: u64 = table.split([',', ']']).next().unwrap().parse().unwrap();
-                    assert_eq!(first, sig.entry_room, "{symbol} claims a different frame in the header");
+                    assert_eq!(first, sig.stack.entry, "{symbol} claims a different frame in the header");
+                    let stack = format!("_sysv_stack(): PublicStack(SysvStack({}, {}, {}),", sig.stack.shim, sig.stack.entry, sig.stack.total);
+                    assert!(cert.contains(&stack), "{symbol} lost its checked stack breakdown");
                     assert!(cert.contains("placed_tracks<M>(") && cert.contains("owned_end_to_end_tracked<M>("),
                         "{symbol} lost the proof of its public stack bound");
                 } else {

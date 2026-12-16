@@ -1,6 +1,7 @@
 // The width table checked alongside the concrete System V prefix comes
 // from the reflected signature, even when the routine ignores a parameter.
 import logic;
+import nat;
 import bitvec;
 import option;
 import list;
@@ -50,4 +51,31 @@ theorem full_word_keeps_position(): narrow_stack([1, 8, 4], 6) = [SysvNarrow(6, 
 
 theorem cannot_skip_stack_key(): ¬(narrow_params(seventh::schema, [seventh::ir]) = Some(narrow_stack([8], 6))) {
     λ h => absurd(Option::some_inj([SysvNarrow(6, 4)], [], h))
+}
+
+// The three-word hidden result saves a destination and a return address.
+// A forged pair of zeros still adds up, but misses that displacement.
+theorem triple_stack(): PublicStack(SysvStack(16, 0, 16), 0, 0, 16) {
+    PublicStack(refl, trivial, refl, refl)
+}
+
+theorem missing_shim(): ¬PublicStack(SysvStack(0, 0, 0), 0, 0, 16) {
+    λ h => Nat::ne_of_gt(16, 0, trivial, h.adapter)
+}
+
+theorem wrong_table(): ¬PublicStack(SysvStack(16, 0, 16), 8, 8, 24) {
+    λ h => Nat::ne_of_gt(8, 0, trivial, h.program)
+}
+
+theorem wrong_total(): ¬PublicStack(SysvStack(16, 8, 16), 8, 8, 24) {
+    λ h => Nat::ne_of_gt(24, 16, trivial, h.sum)
+}
+
+// A guarded call can have more room than the minimum. Less is invalid.
+theorem guarded_stack(): PublicStack(SysvStack(48, 32, 80), 32, 4088, 4136) {
+    PublicStack(refl, trivial, refl, refl)
+}
+
+theorem below_floor(): ¬PublicStack(SysvStack(48, 32, 80), 32, 24, 72) {
+    λ h => h.fits
 }

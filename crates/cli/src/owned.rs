@@ -762,7 +762,7 @@ fn compile_in(
             // original bounds. Unguarded C calls use the selected frames.
             if o.certify && !lowered.guarded {
                 let stage = defs.staging.as_ref().ok_or("missing public placement")?;
-                adapter.placed_rooms = Some(stage.placed_rooms()?);
+                adapter.set_placed_rooms(stage.placed_rooms()?)?;
             }
             Some((path, &symbol, declaration, adapter))
         }
@@ -902,7 +902,7 @@ fn compile_in(
         }
         let claims = if defs.allocates {
             "placed, replayed at its plan to a program that runs the same, lowered at its arena with its start, the bytes, `StartRunsDone`, `LowerArenaTracks` and `EndToEndArena` at them"
-        } else if asm.as_ref().is_some_and(|(_, _, _, a)| a.placed_rooms.is_some()) {
+        } else if asm.as_ref().is_some_and(|(_, _, _, a)| a.placed_rooms().is_some()) {
             "placed, lowered with its start, the bytes, `StartRuns`, `SysvTracks` at the selected frames and `EndToEnd` at them"
         } else {
             "placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them"
@@ -936,7 +936,7 @@ fn compile_in(
                 // into a scratch directory and compares).
                 Some(cert) => {
                     let name = cert.file_name().unwrap_or_default().to_string_lossy();
-                    adapter.frame.certified_by(&name)
+                    adapter.stack.frame.certified_by(&name)
                 }
                 None => "The program and System V entry bytes are NOT certified (--no-certify).".to_string(),
             },
@@ -945,7 +945,7 @@ fn compile_in(
             format!("signature: {}", image::signature(symbol, visible(&params, &stack), &results)),
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
-            adapter.stack_line(),
+            adapter.stack.line(),
             // Whether the certificate states the precondition in closed form,
             // as `crates/linked` reads it (`OwnedSignature::read`).
             match (&defs.pres, &certificate_path) {
@@ -965,10 +965,7 @@ fn compile_in(
         if let Some(soa_line) = format_soa_line(&names, visible(&params, &stack)) {
             about.push(format!("soa: {soa_line}"));
         }
-        if !arrays.0.is_empty() {
-            about.push(format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the program fills each before reading it",
-                arrays.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), arrays.carve()));
-        }
+        if !adapter.arrays.0.is_empty() { about.push(adapter.arrays.header()); }
         let text = adapter.assembly(symbol, &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         if !json_explain {
@@ -2275,7 +2272,7 @@ fn oc_bundle() → List<Nat> {
         } else {
             text.push_str(&format!("fn {p}_merge() → Bool {{ {} }}\n", if self.optimize { "True" } else { "False" }));
         }
-        let public = adapter.and_then(|a| a.placed_rooms.as_deref());
+        let public = adapter.and_then(|a| a.placed_rooms());
         text.push_str(&staged::state(p, staging, bytes, program_len, self.budget, public)?);
         // The placed table tightens the public call without changing
         // the conservative standalone start or the guarded stop rule.

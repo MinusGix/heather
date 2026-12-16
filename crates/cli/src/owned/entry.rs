@@ -30,12 +30,40 @@ impl Public {
             let mask = prefix.results.iter().map(|&r| if r { "True" } else { "False" }).collect::<Vec<_>>().join(", ");
             format!("[{mask}]")
         } else { results.to_string() };
-        let stack = if prefix.widths.is_empty() || prefix.frame == SysvFrame::Direct { String::new() }
+        // Use the very return slots in the selected entry contract.
+        // Floor-setting adapters use budget - 8 for the private return
+        // address even in the acyclic scratch + indirect case.
+        let bound = prefix.stack;
+        let room = if prefix.placed_rooms().is_some() { format!("{p}_entry_rooms(0)") }
+            else { format!("routine_rooms({p}_q().routines, 0)") };
+        let i = if bound.guarded || matches!(bound.frame, SysvFrame::ArrayWide { .. }) {
+            format!("({p}_budget() - 8)")
+        } else { room.clone() };
+        let count = prefix.widths.len();
+        let public = match bound.frame {
+            SysvFrame::Direct => i.clone(),
+            SysvFrame::Triple => format!("{i} + 16"),
+            SysvFrame::Stacked => format!("many_entry({i}, {count})"),
+            SysvFrame::Guarded { .. } => format!("guard_slot({p}_budget(), {count})"),
+            SysvFrame::Wide { budget: None, .. } => format!("wide_base({count}, {i}) + 16"),
+            SysvFrame::Wide { budget: Some(_), .. } => format!("wide_base({count}, {i} + 16) + 16"),
+            SysvFrame::Arrays { .. } => format!("{i} + 8 + array_reserve([{scratch}])"),
+            SysvFrame::ArrayStack { args, budget: None } => format!("{i} + 8 + array_stack_size({args}, [{scratch}])"),
+            SysvFrame::ArrayStack { args, budget: Some(_) } | SysvFrame::ArrayWide { args, .. } =>
+                format!("guard_array_slot({i}, {args}, [{scratch}])"),
+        };
+        text.push_str(&format!("
+theorem {p}_sysv_stack(): PublicStack(SysvStack({}, {}, {}),
+    {room}, {i}, {public}) {{
+    PublicStack(refl, trivial, refl, refl)
+}}
+", bound.shim, bound.entry, bound.total));
+        let stack = if prefix.widths.is_empty() || prefix.stack.frame == SysvFrame::Direct { String::new() }
             else { format!(" ++ owned_sysv::narrow_stack([{widths}], 6)") };
         text.push_str(&format!("
 theorem {p}_sysv_signature(): owned_sysv::narrow_params({p}_ds(), {p}_fs()) = Some([{ns}]{stack}) {{ refl }}
 "));
-        let (reflected, pinned, layout, checks, result_check) = match prefix.frame {
+        let (reflected, pinned, layout, checks, result_check) = match prefix.stack.frame {
             SysvFrame::Direct => {
                 text.push_str(&format!("
 theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
@@ -48,7 +76,7 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
             SysvFrame::Guarded { budget } => (("SysvGuardEntry", "sysv_guard_entry"), ("PinnedGuardEntry", "pinned_guard_entry"),
                 format!("[{ns}], [{widths}], {budget}, [{code}]"), "refl, refl, refl".into(), ""),
             SysvFrame::Arrays { args } | SysvFrame::ArrayStack { args, .. } => {
-                match prefix.frame {
+                match prefix.stack.frame {
                     SysvFrame::ArrayStack { budget: Some(n), .. } =>
                         (("SysvGuardArrayEntry", "sysv_guard_array_entry"), ("PinnedGuardArrayEntry", "pinned_guard_array_entry"),
                             format!("[{ns}], [{widths}], {args}, [{scratch}], {n}, [{code}]"), "refl, refl, refl".into(), ""),

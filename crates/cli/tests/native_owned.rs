@@ -1868,7 +1868,7 @@ fn owned_stack_arguments_from_c() {
             assert!(certificate.contains("PinnedManyEntry<M>("));
             assert!(certificate.contains("stack_arguments_narrow_nine_source_sysv_entry<M>("));
             let text = std::fs::read_to_string(&asm).unwrap();
-            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, function).unwrap().stack, 56);
+            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, function).unwrap().stack.total, 56);
             assert!(certificate.contains("rooms := stack_arguments_narrow_nine_entry_rooms"));
         } else {
             assert!(stdout.contains("source: reflected program only"), "{stdout}");
@@ -1954,7 +1954,7 @@ fn owned_last_stack_slot_from_c() {
         assert!(cert.contains(&format!("theorem boundary_{name}_sysv_entry<M>(")));
         // The caller passes 262 words in both cases. Just one word is
         // live, even when the live word occupies the very last slot.
-        assert_eq!((signature.entry_room, signature.stack), (8, 8), "{name}");
+        assert_eq!((signature.stack.entry, signature.stack.total), (8, 8), "{name}");
         assert!(cert.contains(&format!("rooms := boundary_{name}_entry_rooms")));
         assert!(cert.contains("placed_tracks<M>(") && cert.contains("placed_step_as("));
         assert!(cert.contains("CallSlots(1), Slot(0,"), "{name}");
@@ -2017,7 +2017,7 @@ fn owned_calls_with_stack_arguments() {
             // fewer slots would suffice for the outer frame in isolation.
             assert!(cert.contains("room_table([88, 24])"));
             let text = std::fs::read_to_string(&asm).unwrap();
-            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, name).unwrap().stack, 88);
+            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, name).unwrap().stack.total, 88);
         }
         let (status, bytes) = run(&elf);
         assert_eq!(le_words(&bytes, 8), [expected], "{name}: {status:?}");
@@ -2071,7 +2071,7 @@ fn owned_indirect_results_from_c() {
         }
         if function == "indirect_mixed" {
             let text = std::fs::read_to_string(&asm).unwrap();
-            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, function).unwrap().stack, 72);
+            assert_eq!(heather_cli::linked::OwnedSignature::read(&text, function).unwrap().stack.total, 72);
             assert!(certificate.contains("rooms := indirect_arguments_indirect_mixed_entry_rooms"));
         }
         if matches!(function, "indirect_mixed" | "indirect_all") {

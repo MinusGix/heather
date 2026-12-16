@@ -52,3 +52,16 @@ fn narrow_stack(widths: List<Nat>, start: Nat) → List<SysvNarrow> {
         },
     }
 }
+
+// The header quotes the minimum room below the caller's return address.
+// A guarded entry installs its floor at a fixed distance, so its private
+// return slot can be higher than the minimum. Check the displacement
+// against the public return slot used by the actual adapter contract.
+record SysvStack { shim: Nat, entry: Nat, total: Nat }
+
+record PublicStack(bound: SysvStack, room, private_slot, public_slot: Nat) {
+    program: room = bound.entry,
+    fits: room <= private_slot,
+    adapter: public_slot = private_slot + bound.shim,
+    sum: bound.shim + bound.entry = bound.total,
+}

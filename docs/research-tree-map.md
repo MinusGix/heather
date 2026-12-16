@@ -103,7 +103,9 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   pass full-width stack words through the public read and write proofs.
   A [depth-indexed plan](../lib/native/bytes_level/bytes_level_levels_plan.hthr)
   also covers the recursive `rsum` and `rsum_pair` examples. [Checked frame sizes](../lib/native/bytes_level/bytes_level_placed.hthr)
-  include callees for unguarded public entries. The [solver budgets](native/priorities.md#certified-stack-below-the-return-address)
+  include callees for unguarded public entries. [PublicStack](../lib/lang/ownership/owned_sysv.hthr)
+  checks the adapter's return-slot displacement and the published total
+  against the entry room. The [solver budgets](native/priorities.md#certified-stack-below-the-return-address)
   fell from 6,056 to 536 bytes for CC and from 5,648 to 728 for CutSat.
   [Incoming stack words](../lib/native/bytes_level/bytes_level_incoming_entry.hthr)
   and spills share 256 slots after the six register arguments. Only live

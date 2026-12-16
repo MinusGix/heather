@@ -488,7 +488,7 @@ pub struct SoaGroup {
 
 /// What an `owned fn`'s `.s` file states of its symbol: the signature
 /// (`owned_image::signature` at the symbol) and the stack line
-/// (`owned_image::stack_line`), both written by `heather compile-owned
+/// (`owned_image::SysvStack::line`), both written by `heather compile-owned
 /// --asm` from what it read off the lowering its certificate states.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OwnedSignature {
@@ -498,14 +498,8 @@ pub struct OwnedSignature {
     pub results: Vec<WordAbi>,
     /// Optional SoA record parameter groupings stated by `# soa:`.
     pub soa_groups: Vec<SoaGroup>,
-    /// Bytes of stack below the symbol's return address the call takes:
-    /// the shim's and the entry's room.
-    pub stack: u64,
-    /// Room for the private program, before adding the adapter frame.
-    pub entry_room: u64,
-    /// Whether some call of the program is guarded, and so may exit the
-    /// process when the room above the floor is spent.
-    pub guarded: bool,
+    /// Reconstructed from the signature, scratch arrays and public header.
+    pub stack: crate::owned_image::SysvStack,
     /// Whether the certificate states the precondition in closed form
     /// (`<p>_pres_total`, `SpecTotal`): `spec_pres` at every argument list a
     /// Rust caller's words and slices make. Without it the wrapper is
@@ -800,30 +794,50 @@ impl OwnedSignature {
             }
             soa_groups.sort_by_key(|g| g.start);
         }
-        let bad_stack = || missing("stack");
-        let line = field("# stack: ")?.ok_or_else(bad_stack)?;
-        let (total, line) = line.split_once(" bytes below the return address (the shim's ").ok_or_else(bad_stack)?;
-        let (shim, line) = line.split_once(" and the entry's room ").ok_or_else(bad_stack)?;
-        let (room, line) = line.split_once("); the floor ").ok_or_else(bad_stack)?;
-        let (budget, guard) = line.split_once(" bytes below the stack pointer; guarded calls: ").ok_or_else(bad_stack)?;
-        let number = |s: &str| s.parse::<u64>().map_err(|_| bad_stack());
-        let stack = number(total)?;
-        let entry_room = number(room)?;
-        if number(shim)?.checked_add(entry_room) != Some(stack) {
-            return Err(format!("`{symbol}`: inconsistent stack bound, the shim and entry must sum to {stack}"));
+        // Recover the same flattened ABI the compiler passes to SysvStack.
+        // The shim and total in the header are claims, never inputs to selection.
+        use crate::owned_image::{StackArrays, SysvStack};
+        let mut parameters = Vec::new();
+        let mut narrow = Vec::new();
+        for (_, param) in &named {
+            match param {
+                OwnedParam::Word(w) | OwnedParam::WordMut(w) => {
+                    if w.bytes() < 8 { narrow.push((parameters.len(), w.bytes())); }
+                    parameters.push(false);
+                }
+                OwnedParam::Record { .. } => parameters.push(true),
+                OwnedParam::Seq { .. } | OwnedParam::SeqRecord { .. } => parameters.extend([true, false]),
+            }
         }
-        number(budget)?;
-        let guarded = match guard {
-            "none" => false,
-            s if s.starts_with("some, ") => true,
-            _ => return Err(bad_stack()),
-        };
+        let mut arrays = StackArrays::default();
+        let scratch = field("# stack arrays: ")?;
+        if let Some(line) = scratch {
+            let bad = || missing("valid stack arrays");
+            let (list, _) = line.split_once(" (").ok_or_else(bad)?;
+            for array in list.split(", ") {
+                let (ty, count) = array.strip_prefix('[').and_then(|a| a.strip_suffix(']'))
+                    .and_then(|a| a.split_once("; ")).ok_or_else(bad)?;
+                arrays.0.push((word_bytes(ty).ok_or_else(bad)?, count.parse().map_err(|_| bad())?));
+                parameters.extend([true, false]);
+            }
+        }
+        let line = field("# stack: ")?.ok_or_else(|| missing("stack"))?;
+        let bad = || format!("`{symbol}`: inconsistent stack bound for the declared System V signature");
+        let (_, rest) = line.split_once(" and the entry's room ").ok_or_else(bad)?;
+        let (room, rest) = rest.split_once("); the floor ").ok_or_else(bad)?;
+        let (budget, guard) = rest.split_once(" bytes below the stack pointer; guarded calls: ").ok_or_else(bad)?;
+        let outputs = vec![false; results.len() + mut_word_count];
+        let stack = SysvStack::select(&parameters, &outputs, &arrays, &narrow, guard != "none",
+            budget.parse().map_err(|_| bad())?, room.parse().map_err(|_| bad())?).ok_or_else(bad)?;
+        if stack.line() != format!("stack: {line}") || scratch.is_some_and(|s| arrays.header() != format!("stack arrays: {s}")) {
+            return Err(bad());
+        }
         let closed = match field("# precondition: ")? {
             Some(line) if line.starts_with("closed (") => true,
             Some(line) if line.starts_with("open: ") || line.starts_with("open ") => false,
             _ => return Err(missing("precondition")),
         };
-        Ok(OwnedSignature { params: named, results, soa_groups, stack, entry_room, guarded, closed })
+        Ok(OwnedSignature { params: named, results, soa_groups, stack, closed })
     }
 }
 
@@ -849,6 +863,7 @@ pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", 
     "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed", "owned_optimized",
     "owned_pin_entry"];
 pub const OWNED_SYSV_IMPORTS: &[&str] = &["bytes_level_placed", "bytes_level_placed_staged", "x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
+    "bytes_level_sysv_many_frame", "bytes_level_sysv_aligned", "bytes_level_sysv_array_stack_frame", "bytes_level_sysv_guard_array_frame",
     "bytes_level_sysv_guard", "bytes_level_sysv_array", "bytes_level_sysv_array_frame", "bytes_level_sysv_view", "owned_sysv", "owned_pin_sysv", "owned_pin_framed", "owned_pin_guard", "owned_pin_array", "owned_pin_view",
     "bytes_level_sysv_guard_wide", "owned_pin_guard_wide", "bytes_level_sysv_array_stack", "owned_pin_array_stack",
     "bytes_level_sysv_guard_array", "owned_pin_guard_array", "bytes_level_sysv_array_wide", "owned_pin_array_wide"];
@@ -901,13 +916,13 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
         let symbol = &row.symbol;
         let text = assembly(symbol)?;
         let signature = OwnedSignature::read(&text, symbol)?;
-        if signature.guarded {
+        if signature.stack.guarded {
             return Err(format!("`{symbol}` (`{}` of `{}`) has a guarded call, which exits the process when the stack's room is spent: \
                 crates/linked links no `owned fn` that can exit its caller", row.function, row.module));
         }
         // scripts/linked gives this symbol its own certificate. The native
         // gate rechecks the theorem and the emitted assembly independently.
-        if !crate::owned_image::states_certified_entry(&text, symbol) {
+        if !crate::owned_image::states_certified_entry(&text, symbol, signature.stack.frame) {
             return Err(format!("`{symbol}` has no certified System V entry in `{symbol}.s`: crates/linked needs the public adapter checked"));
         }
         links.push_str(&format!("linked!(\"{symbol}.s\");\n"));
@@ -1076,7 +1091,7 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
             }
         };
         raw.push_str(&format!("    unsafe extern \"sysv64\" {{\n        pub unsafe fn {symbol}({}){raw_answer};\n    }}\n", declared.join(", ")));
-        let doc = format!("/// `owned fn {}` of `{}`. STACK: {} bytes.", row.function, row.module, signature.stack);
+        let doc = format!("/// `owned fn {}` of `{}`. STACK: {} bytes.", row.function, row.module, signature.stack.total);
         // The precondition: proved at every argument list a caller's words
         // and slices make (`closed`), or the caller's to meet, and the
         // wrapper `unsafe`.
@@ -1672,7 +1687,7 @@ mod tests {
     }
 
     // An `owned fn`'s `.s` header, as `compile-owned --asm` writes it
-    // (`owned_image::signature` at the symbol, `SysvPrefix::stack_line`,
+    // (`owned_image::signature` at the symbol, `SysvStack::line`,
     // the precondition closed or open).
     fn owned_stated(symbol: &str, params: &[crate::owned_image::Param], results: &[crate::owned_image::Layout], guarded: bool) -> String {
         owned_stated_at(symbol, params, results, guarded, true)
@@ -1685,7 +1700,7 @@ mod tests {
             results: vec![false; results.len() + mut_words], budget: 4096, guarded, room: 40 };
         let precondition = if closed { format!("closed (`m_{symbol}_pres_total`, `SpecTotal`): …") } else { format!("open: no `{symbol}_pres_total` …") };
         let (boundary, stack) = image::sysv_prefix(&lowered, &image::StackArrays::default(), &image::narrow_words(params))
-            .map(|adapter| (adapter.frame.certified_by(&format!("{symbol}_certificate.hthr")), adapter.stack_line()))
+            .map(|adapter| (adapter.stack.frame.certified_by(&format!("{symbol}_certificate.hthr")), adapter.stack.line()))
             .unwrap_or_default();
         format!("# Heather `owned fn` m::{symbol}\n# {boundary}\n\
             # signature: {}\n# C: …\n# {}\n# precondition: {precondition}\n\t.intel_syntax noprefix\n",
@@ -1724,9 +1739,11 @@ mod tests {
                 ],
                 results: words,
                 soa_groups: Vec::new(),
-                stack: expected_stack,
-                entry_room: 40,
-                guarded: false,
+                stack: crate::owned_image::SysvStack {
+                    frame: if results.len() >= 3 { crate::owned_image::SysvFrame::Wide { args: 6, results: results.len(), budget: None } }
+                        else { crate::owned_image::SysvFrame::Direct },
+                    shim: expected_stack - 40, entry: 40, total: expected_stack, guarded: false, budget: 4096,
+                },
                 closed: true,
             });
         }
@@ -1778,7 +1795,7 @@ mod tests {
         assert!(!OwnedSignature::read(&owned_stated_at("uf", &[], &[], false, false), "uf").unwrap().closed);
         let unstated = owned_stated("uf", &[], &[], false).replace("# precondition:", "# pre:");
         assert!(OwnedSignature::read(&unstated, "uf").unwrap_err().contains("states no precondition"));
-        assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], true), "uf").unwrap().guarded);
+        assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], true), "uf").unwrap().stack.guarded);
         assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], false), "u").unwrap_err().contains("states no signature"));
         assert!(OwnedSignature::read("# signature: uf() -> u64\n", "uf").unwrap_err().contains("states no stack"));
         // Record slices (`&[{u8, u32, u32}]` and `# abi:` overlay `&mut [{u32, i64}]`).
@@ -2043,6 +2060,29 @@ mod tests {
     }
 
     #[test]
+    fn stack_header_must_match_the_adapter_even_when_the_sum_is_right() {
+        use crate::owned_image::{Layout, Mode, SeqElem, StackArrays};
+        let xs = owned_param("xs", Layout::Seq(SeqElem::Word(8)), Mode::Read);
+        let triple = owned_stated("f", &[xs], &vec![Layout::Word(8); 3], false);
+        let bad = triple.replace("stack: 56 ", "stack: 40 ").replace("shim's 16 ", "shim's 0 ");
+        assert!(owned_rs("m.hthr\tf\n", "", &|_| Ok(bad.clone())).unwrap_err().contains("inconsistent stack"));
+
+        // Five public words plus two hidden pairs need four private
+        // argument slots. Each array is separately rounded up to 16.
+        let params = (0..5).map(|i| owned_param(&format!("x{i}"), Layout::Word(8), Mode::Read)).collect::<Vec<_>>();
+        let arrays = StackArrays(vec![(1, 1), (4, 5)]);
+        let text = owned_stated("f", &params, &[], false)
+            .replace("direct System V", "stack-array System V")
+            .replace("stack: 40 ", "stack: 136 ").replace("shim's 0 ", "shim's 96 ")
+            .replace("# C:", &format!("# {}\n# C:", arrays.header()));
+        assert_eq!(OwnedSignature::read(&text, "f").unwrap().stack.shim, 96);
+        for bad in [text.replace("[u32; 5]", "[u32; 4]"), text.replace("48 bytes", "32 bytes"),
+                    text.replace("[u8; 1]", "[u8; 18446744073709551615]")] {
+            assert!(OwnedSignature::read(&bad, "f").unwrap_err().contains("inconsistent stack"));
+        }
+    }
+
+    #[test]
     fn closed_preconditions_do_not_certify_an_external_shim() {
         let checked = owned_stated("f", &[], &[], false);
         let header = checked.lines().nth(1).unwrap();
@@ -2059,8 +2099,8 @@ mod tests {
             assert!(why.contains("no certified System V entry"), "{why}");
         }
         let hidden = checked.replace("direct System V", "hidden-result System V");
-        let wrapper = owned_rs("m.hthr\tf\n", "", &|_| Ok(hidden.clone())).unwrap();
-        assert!(wrapper.contains("`_sysv_entry` covers the public adapter"));
+        let why = owned_rs("m.hthr\tf\n", "", &|_| Ok(hidden.clone())).unwrap_err();
+        assert!(why.contains("no certified System V entry"), "{why}");
     }
 
     // A wrapper takes slices where the code takes an address and a count,

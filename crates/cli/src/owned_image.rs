@@ -631,19 +631,18 @@ impl SysvFrame {
     }
 }
 
-pub(crate) fn states_certified_entry(assembly: &str, symbol: &str) -> bool {
-    let expected = format!("{CERTIFIED_ENTRY}{symbol}_certificate.hthr.");
+pub(crate) fn states_certified_entry(assembly: &str, symbol: &str, frame: SysvFrame) -> bool {
+    let expected = format!("# {}", frame.certified_by(&format!("{symbol}_certificate.hthr")));
     let mut claims = assembly.lines().take_while(|l| l.starts_with('#')).filter(|l| l.starts_with("# The program"));
-    matches!(claims.next(), Some(line) if line.starts_with("# The program and ") && line.ends_with(&expected))
+    claims.next() == Some(expected.as_str())
         && claims.next().is_none()
 }
 
-fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> Option<SysvFrame> {
-    let (args, results) = (lowered.parameters.len(), lowered.results.len());
-    if lowered.labels.first() != Some(&0) || args > MAX_WORDS { return None; }
-    if narrow.iter().any(|&(i, w)| lowered.parameters.get(i) != Some(&false) || !matches!(w, 1 | 2 | 4)) ||
+fn shim_frame(parameters: &[bool], outputs: &[bool], arrays: &StackArrays, narrow: &[(usize, u8)], guarded: bool, budget: u64) -> Option<SysvFrame> {
+    let (args, results) = (parameters.len(), outputs.len());
+    if args > MAX_WORDS { return None; }
+    if narrow.iter().any(|&(i, w)| parameters.get(i) != Some(&false) || !matches!(w, 1 | 2 | 4)) ||
         narrow.windows(2).any(|pair| pair[0].0 >= pair[1].0) { return None; }
-    if lowered.guarded && lowered.budget < 8 { return None; }
     // The scatter copies every word. Its proof tracks each borrowed
     // address in the mask, including record views with no length.
     if results > RESULT_REGISTERS.len() { return None; }
@@ -654,19 +653,19 @@ fn shim_frame(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -
         // most (MAX_WORDS / 2) * MAX_ARRAY_BYTES, as in array_limit().
         let valid = arrays.0.iter().all(|&(elem, count)| matches!(elem, 1 | 2 | 4 | 8) && count <= MAX_ARRAY_BYTES / u64::from(elem));
         if !valid || narrow.iter().any(|&(i, _)| i >= public) ||
-            !lowered.parameters[public..].chunks_exact(2).all(|pair| pair == [true, false]) { return None; }
+            !parameters[public..].chunks_exact(2).all(|pair| pair == [true, false]) { return None; }
         if results >= 3 {
-            return (lowered.budget >= 8).then_some(SysvFrame::ArrayWide { args: public, results, budget: lowered.budget });
+            return Some(SysvFrame::ArrayWide { args: public, results, budget });
         }
-        return Some(if args <= ARGUMENT_REGISTERS.len() && !lowered.guarded { SysvFrame::Arrays { args: public } }
-            else { SysvFrame::ArrayStack { args: public, budget: lowered.guarded.then_some(lowered.budget) } });
+        return Some(if args <= ARGUMENT_REGISTERS.len() && !guarded { SysvFrame::Arrays { args: public } }
+            else { SysvFrame::ArrayStack { args: public, budget: guarded.then_some(budget) } });
     }
-    if lowered.guarded && results <= 2 { return Some(SysvFrame::Guarded { budget: lowered.budget }); }
+    if guarded && results <= 2 { return Some(SysvFrame::Guarded { budget }); }
     if results >= 3 {
-        if !lowered.guarded && lowered.parameters == [true, false] && lowered.results == [false; 3] && narrow.is_empty() {
+        if !guarded && parameters == [true, false] && outputs == [false; 3] && narrow.is_empty() {
             return Some(SysvFrame::Triple);
         }
-        return Some(SysvFrame::Wide { args, results, budget: lowered.guarded.then_some(lowered.budget) });
+        return Some(SysvFrame::Wide { args, results, budget: guarded.then_some(budget) });
     }
     if narrow.last().is_some_and(|&(i, _)| i >= ARGUMENT_REGISTERS.len()) {
         return Some(SysvFrame::Stacked);
@@ -702,6 +701,11 @@ impl StackArrays {
 
     pub fn carve(&self) -> u64 { self.layout().1 }
 
+    pub fn header(&self) -> String {
+        format!("stack arrays: {} (owned_stack.hthr), carved by the shim from its own frame ({} bytes) and lent as the entry's last parameters; the program fills each before reading it",
+            self.0.iter().map(|(e, n)| format!("[u{}; {n}]", 8 * *e as u32)).collect::<Vec<_>>().join(", "), self.carve())
+    }
+
     /// Zero-filled buffers for the ELF harnesses, which lend them from the
     /// data segment.
     pub fn args(&self) -> Vec<Arg> {
@@ -733,9 +737,9 @@ pub struct SysvPrefix<'a> {
     pub registers: &'a [(usize, u8)],
     /// Each returned word is either a scalar or the address of a view.
     pub results: &'a [bool],
-    pub frame: SysvFrame,
+    pub stack: SysvStack,
     /// The checked public frame table when the adapter uses placed_tracks.
-    pub placed_rooms: Option<Vec<u64>>,
+    placed_rooms: Option<Vec<u64>>,
     pub arrays: StackArrays,
     /// One width per copied public stack word, including full-width ones.
     pub widths: Vec<u8>,
@@ -892,7 +896,9 @@ fn array_arguments(prefix: &mut Vec<u8>, args: usize, arrays: &StackArrays, base
 }
 
 pub fn sysv_prefix<'a>(lowered: &'a Lowered, arrays: &StackArrays, narrow: &'a [(usize, u8)]) -> Option<SysvPrefix<'a>> {
-    let frame = shim_frame(lowered, arrays, narrow)?;
+    if lowered.labels.first() != Some(&0) { return None; }
+    let stack = SysvStack::select(&lowered.parameters, &lowered.results, arrays, narrow, lowered.guarded, lowered.budget, lowered.room)?;
+    let frame = stack.frame;
     let n = ARGUMENT_REGISTERS.len();
     let (registers, stacked) = narrow.split_at(narrow.partition_point(|&(i, _)| i < n));
     // Hidden scratch arguments are built here. Only copy the public words.
@@ -980,7 +986,7 @@ pub fn sysv_prefix<'a>(lowered: &'a Lowered, arrays: &StackArrays, narrow: &'a [
         copy_arguments(&mut prefix, reserve + 8, &widths)?;
         call_and_release(&mut prefix, reserve as i32);
     }
-    Some(SysvPrefix { lowered, registers, results: &lowered.results, frame, arrays: arrays.clone(), widths, bytes: prefix, placed_rooms: None })
+    Some(SysvPrefix { lowered, registers, results: &lowered.results, stack, arrays: arrays.clone(), widths, bytes: prefix, placed_rooms: None })
 }
 
 // The private code follows the release sequence and RET.
@@ -997,37 +1003,63 @@ fn call_and_release(prefix: &mut Vec<u8>, reserve: i32) {
     call_past(prefix, &back);
 }
 
-impl SysvPrefix<'_> {
-    /// Stack below the public return address, through the private return
-    /// address. Direct entry adds no call. Include saved registers, private
-    /// copies of arguments, alignment and scratch space exactly once.
-    fn stack_bytes(&self) -> u64 {
-        let words = self.lowered.parameters.len();
-        match self.frame {
+/// One layout for the certificate, assembly header and linked wrapper.
+/// The Rust arithmetic is a proposal. PublicStack checks it against
+/// the private room table and the adapter's two return slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SysvStack {
+    pub frame: SysvFrame,
+    pub shim: u64,
+    pub entry: u64,
+    pub total: u64,
+    pub guarded: bool,
+    pub budget: u64,
+}
+
+impl SysvStack {
+    pub(crate) fn select(parameters: &[bool], outputs: &[bool], arrays: &StackArrays, narrow: &[(usize, u8)],
+        guarded: bool, budget: u64, entry: u64) -> Option<Self> {
+        // The standalone start reserves its private return word even
+        // when a direct public entry uses no adapter stack at all.
+        if entry.checked_add(8)? > budget { return None; }
+        let frame = shim_frame(parameters, outputs, arrays, narrow, guarded, budget)?;
+        let words = parameters.len();
+        let shim = match frame {
             SysvFrame::Direct => 0,
             SysvFrame::Triple => 16,
             SysvFrame::Guarded { .. } => (aligned_reserve(words) + 16) as u64,
-            SysvFrame::Arrays { .. } => self.arrays.carve() + 16,
+            SysvFrame::Arrays { .. } => arrays.carve() + 16,
             SysvFrame::ArrayStack { budget: Some(_), .. } | SysvFrame::ArrayWide { .. } =>
-                aligned_reserve(words) as u64 + self.arrays.carve() + 32,
+                aligned_reserve(words) as u64 + arrays.carve() + 32,
             SysvFrame::ArrayStack { budget: None, .. } =>
-                aligned_reserve(words) as u64 + self.arrays.carve() + 16,
+                aligned_reserve(words) as u64 + arrays.carve() + 16,
             SysvFrame::Wide { args, budget, .. } => (aligned_reserve(args) + if budget.is_some() { 32 } else { 16 }) as u64,
             SysvFrame::Stacked => (stack_reserve(words - ARGUMENT_REGISTERS.len()) + 8) as u64,
-        }
+        };
+        Some(Self { frame, shim, entry, total: shim.checked_add(entry)?, guarded, budget })
     }
 
-    /// The assembly header consumed by `linked::OwnedSignature::read`.
-    pub fn stack_line(&self) -> String {
-        let guarded = if self.lowered.guarded {
+    pub fn line(&self) -> String {
+        let guarded = if self.guarded {
             format!("some, and one with no room left above the floor exits the process with status {}", SPENT_STATUS)
         } else {
             "none".to_string()
         };
-        let shim = self.stack_bytes();
-        let room = self.placed_rooms.as_ref().and_then(|rs| rs.first()).copied().unwrap_or(self.lowered.room);
         format!("stack: {} bytes below the return address (the shim's {} and the entry's room {}); the floor {} bytes below the stack pointer; guarded calls: {guarded}",
-            shim + room, shim, room, self.lowered.budget)
+            self.total, self.shim, self.entry, self.budget)
+    }
+}
+
+impl SysvPrefix<'_> {
+    pub fn placed_rooms(&self) -> Option<&[u64]> { self.placed_rooms.as_deref() }
+
+    pub fn set_placed_rooms(&mut self, rooms: Vec<u64>) -> Result<(), String> {
+        let entry = *rooms.first().ok_or("missing public entry room")?;
+        if self.stack.guarded || entry > self.lowered.room { return Err("invalid public entry room".into()); }
+        self.stack.total = self.stack.shim.checked_add(entry).ok_or("public stack bound overflow")?;
+        self.stack.entry = entry;
+        self.placed_rooms = Some(rooms);
+        Ok(())
     }
 
     /// The same adapter and program as the public entry theorem. The
@@ -1056,7 +1088,7 @@ mod tests {
     use super::*;
 
     fn shim_stack_with(lowered: &Lowered, arrays: &StackArrays, narrow: &[(usize, u8)]) -> u64 {
-        sysv_prefix(lowered, arrays, narrow).unwrap().stack_bytes()
+        sysv_prefix(lowered, arrays, narrow).unwrap().stack.shim
     }
 
     fn shim_stack(lowered: &Lowered, narrow: &[(usize, u8)]) -> u64 {
@@ -1185,7 +1217,7 @@ mod tests {
         assert!(prefix(&code).is_none());
         code.labels[0] = 0;
         code.guarded = true;
-        assert_eq!(sysv_prefix(&code, &StackArrays::default(), &ns).unwrap().frame, SysvFrame::Guarded { budget: 4096 });
+        assert_eq!(sysv_prefix(&code, &StackArrays::default(), &ns).unwrap().stack.frame, SysvFrame::Guarded { budget: 4096 });
         code.budget = 7;
         assert!(prefix(&code).is_none());
         code.budget = 4096;
@@ -1193,7 +1225,7 @@ mod tests {
         for words in 7..=8 {
             code.parameters.resize(words, false);
             assert!(prefix(&code).is_some());
-            assert_eq!(sysv_prefix(&code, &StackArrays::default(), &[(words - 1, 4)]).map(|p| p.frame),
+            assert_eq!(sysv_prefix(&code, &StackArrays::default(), &[(words - 1, 4)]).map(|p| p.stack.frame),
                 Some(SysvFrame::Stacked));
         }
         code.parameters.push(false);
@@ -1216,21 +1248,21 @@ mod tests {
             results: vec![false; 3], budget: 4096, guarded: false, room: 64 };
         let arrays = StackArrays::default();
         let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Triple);
+        assert_eq!(prefix.stack.frame, SysvFrame::Triple);
         assert_eq!(prefix.bytes.len(), 50);
         assert_eq!(&prefix.bytes[15..20], &[0xe8, 30, 0, 0, 0]);
         assert_eq!(shim_stack(&code, &[]), 16);
-        assert_eq!(sysv_prefix(&code, &arrays, &[(1, 4)]).unwrap().frame, SysvFrame::Wide { args: 2, results: 3, budget: None });
+        assert_eq!(sysv_prefix(&code, &arrays, &[(1, 4)]).unwrap().stack.frame, SysvFrame::Wide { args: 2, results: 3, budget: None });
         assert!(sysv_prefix(&code, &arrays, &[(0, 4)]).is_none());
-        assert_eq!(sysv_prefix(&code, &StackArrays(vec![(8, 1)]), &[]).unwrap().frame,
+        assert_eq!(sysv_prefix(&code, &StackArrays(vec![(8, 1)]), &[]).unwrap().stack.frame,
             SysvFrame::ArrayWide { args: 0, results: 3, budget: 4096 });
         code.results[1] = true;
         let view = sysv_prefix(&code, &arrays, &[]).unwrap();
-        assert_eq!(view.frame, SysvFrame::Wide { args: 2, results: 3, budget: None });
+        assert_eq!(view.stack.frame, SysvFrame::Wide { args: 2, results: 3, budget: None });
         assert_eq!(view.results, [false, true, false]);
         code.results[1] = false;
         code.parameters[0] = false;
-        assert_eq!(sysv_prefix(&code, &arrays, &[]).unwrap().frame, SysvFrame::Wide { args: 2, results: 3, budget: None });
+        assert_eq!(sysv_prefix(&code, &arrays, &[]).unwrap().stack.frame, SysvFrame::Wide { args: 2, results: 3, budget: None });
         assert_eq!(shim_stack(&code, &[]), 16);
     }
 
@@ -1240,7 +1272,7 @@ mod tests {
             results: vec![false, false, false, true, false], budget: 4096, guarded: false, room: 64 };
         let arrays = StackArrays::default();
         let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Wide { args: 4, results: 5, budget: None });
+        assert_eq!(prefix.stack.frame, SysvFrame::Wide { args: 4, results: 5, budget: None });
         assert_eq!(prefix.results, [false, false, false, true, false]);
         assert_eq!(prefix.bytes.len(), 87);
         assert_eq!(&prefix.bytes[24..29], &[0xe8, 58, 0, 0, 0]);
@@ -1250,7 +1282,7 @@ mod tests {
         let unguarded = prefix.bytes;
         code.guarded = true;
         let guarded = sysv_prefix(&code, &arrays, &[]).unwrap();
-        assert_eq!(guarded.frame, SysvFrame::Wide { args: 4, results: 5, budget: Some(4096) });
+        assert_eq!(guarded.stack.frame, SysvFrame::Wide { args: 4, results: 5, budget: Some(4096) });
         assert_eq!(shim_stack(&code, &[]), 32);
         assert!(guarded.bytes.ends_with(&unguarded[29..]));
         code.guarded = false;
@@ -1342,10 +1374,10 @@ mod tests {
         let mut lowered = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false, true, false, true, false],
             results: vec![false], budget: 4096, guarded: false, room: 64 };
         let prefix = sysv_prefix(&lowered, &arrays, &[(0, 4)]).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Arrays { args: 3 });
+        assert_eq!(prefix.stack.frame, SysvFrame::Arrays { args: 3 });
         assert_eq!(prefix.bytes, [0x89, 0xff, 0x48, 0x81, 0xc4, 0xf8, 0xfb, 0xff, 0xff, 0x48, 0x89, 0xe1, 0x49, 0xb8, 0, 1, 0, 0, 0, 0, 0, 0,
             0xe8, 8, 0, 0, 0, 0x48, 0x81, 0xc4, 8, 4, 0, 0, 0xc3]);
-        assert!(prefix.stack_line().contains("the shim's 1040 "));
+        assert!(prefix.stack.line().contains("the shim's 1040 "));
         // Two arrays after five words. The first address is in R9, the
         // other three hidden words sit in the private argument area.
         let arrays = StackArrays(vec![(1, 10), (8, 3)]);
@@ -1355,15 +1387,15 @@ mod tests {
         lowered.parameters[5] = true;
         lowered.parameters[7] = true;
         let prefix = sysv_prefix(&lowered, &arrays, &[]).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::ArrayStack { args: 5, budget: None });
+        assert_eq!(prefix.stack.frame, SysvFrame::ArrayStack { args: 5, budget: None });
         // Three stack words round up to four slots. The other 16 bytes
         // provide the alignment pad and the private return address.
-        assert_eq!(prefix.stack_bytes(), 32 + 48 + 16);
+        assert_eq!(prefix.stack.shim, 32 + 48 + 16);
         // Copy word seven past the slots, carve, pad and public return.
         let arrays = StackArrays(vec![(2, 8)]);
         let prefix = sysv_prefix(&lowered, &arrays, &[]).unwrap();
         assert_eq!(prefix.widths, [8]);
-        assert_eq!(prefix.stack_bytes(), 32 + 16 + 16);
+        assert_eq!(prefix.stack.shim, 32 + 16 + 16);
         assert!(prefix.bytes.windows(5).any(|xs| xs == [0x48, 0x8b, 0x44, 0x24, 64]));
     }
 
@@ -1377,7 +1409,7 @@ mod tests {
             for count in [0, 1, 14, 15, 512] {
                 let arrays = StackArrays(vec![(8, count)]);
                 let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
-                assert_eq!(prefix.frame, SysvFrame::Arrays { args });
+                assert_eq!(prefix.stack.frame, SysvFrame::Arrays { args });
                 let at = if count <= 14 { 4 } else { 7 };
                 assert_eq!(&prefix.bytes[at + 5..at + 13], &count.to_le_bytes());
                 assert_eq!(prefix.bytes[at + 13], 0xe8);
@@ -1394,21 +1426,21 @@ mod tests {
         multi.parameters = vec![true, false, true, false, true, false];
         let three = StackArrays(vec![(1, 0), (4, 65), (8, 2)]);
         let prefix = sysv_prefix(&multi, &three, &[]).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Arrays { args: 0 });
+        assert_eq!(prefix.stack.frame, SysvFrame::Arrays { args: 0 });
         assert_eq!(prefix.arrays, three);
         assert_eq!(shim_stack_with(&multi, &three, &[]), 304);
         assert_eq!(&prefix.bytes[23..30], &[0x48, 0x81, 0xc2, 0, 0, 0, 0]);
         assert_eq!(&prefix.bytes[43..50], &[0x49, 0x81, 0xc0, 0x10, 1, 0, 0]);
         let two = StackArrays(vec![(2, 1), (8, 510)]);
-        assert_eq!(sysv_prefix(&multi, &two, &[]).unwrap().frame, SysvFrame::Arrays { args: 2 });
+        assert_eq!(sysv_prefix(&multi, &two, &[]).unwrap().stack.frame, SysvFrame::Arrays { args: 2 });
         // The cap is per array. 4093 raw bytes need 4112 after alignment.
         let padded = StackArrays(vec![(1, 1), (4, 1023)]);
         assert_eq!(padded.carve(), 4112);
-        assert_eq!(sysv_prefix(&multi, &padded, &[]).unwrap().stack_bytes(), 4128);
+        assert_eq!(sysv_prefix(&multi, &padded, &[]).unwrap().stack.shim, 4128);
         assert!(sysv_prefix(&multi, &StackArrays(vec![(8, 513)]), &[]).is_none());
         assert!(sysv_prefix(&multi, &StackArrays(vec![(8, u64::MAX), (8, 0)]), &[]).is_none());
         code.guarded = true;
-        assert_eq!(sysv_prefix(&code, &arrays, &[]).unwrap().frame, SysvFrame::ArrayStack { args: 4, budget: Some(4096) });
+        assert_eq!(sysv_prefix(&code, &arrays, &[]).unwrap().stack.frame, SysvFrame::ArrayStack { args: 4, budget: Some(4096) });
         assert_eq!(shim_stack_with(&code, &arrays, &[]), 48);
         code.budget = 7;
         assert!(sysv_prefix(&code, &arrays, &[]).is_none());
@@ -1430,7 +1462,7 @@ mod tests {
                 code.results = vec![false; results];
                 let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
                 let overhead = if guarded || results == 9 { 32 } else { 16 };
-                assert_eq!(prefix.stack_bytes(), 536576 + 256 * 8 + overhead);
+                assert_eq!(prefix.stack.shim, 536576 + 256 * 8 + overhead);
                 assert_eq!(prefix.widths.len(), 0);
             }
         }
@@ -1448,7 +1480,7 @@ mod tests {
             code.parameters = vec![false; args];
             code.parameters.extend([true, false]);
             let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
-            assert_eq!(prefix.frame, SysvFrame::ArrayStack { args, budget: None });
+            assert_eq!(prefix.stack.frame, SysvFrame::ArrayStack { args, budget: None });
             assert_eq!(prefix.widths, vec![8; args.saturating_sub(6)]);
             let reserve = 4096 + 8 + 16 * (args - 4).div_ceil(2);
             assert_eq!(shim_stack_with(&code, &arrays, &[]), (reserve + 8) as u64);
@@ -1499,7 +1531,7 @@ mod tests {
         let mut lowered = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 8], results: vec![false], budget: 4096, guarded: false, room: 64 };
         let ns = [(2, 4), (3, 1), (4, 2), (5, 1), (6, 4)];
         let prefix = sysv_prefix(&lowered, &StackArrays::default(), &ns).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Stacked);
+        assert_eq!(prefix.stack.frame, SysvFrame::Stacked);
         assert_eq!(prefix.widths, [4, 8]);
         assert_eq!(prefix.registers, &ns[..4]);
         assert_eq!(prefix.bytes, [
@@ -1511,7 +1543,7 @@ mod tests {
         lowered.parameters.push(false);
         lowered.guarded = true;
         let prefix = sysv_prefix(&lowered, &StackArrays::default(), &ns).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Guarded { budget: 4096 });
+        assert_eq!(prefix.stack.frame, SysvFrame::Guarded { budget: 4096 });
         assert_eq!(prefix.widths, [4, 8, 8]);
         assert_eq!(shim_stack(&lowered, &ns), 48);
     }
@@ -1558,7 +1590,7 @@ mod tests {
             code.parameters[3] = true;
             code.results = vec![false; results];
             let prefix = sysv_prefix(&code, &arrays, &[]).unwrap();
-            assert_eq!(prefix.frame, SysvFrame::Wide { args, results, budget: None });
+            assert_eq!(prefix.stack.frame, SysvFrame::Wide { args, results, budget: None });
             assert_eq!(prefix.bytes.len(), len);
             let call = if args == 6 { 29 } else { 33 + 10 * (args - 6) };
             assert_eq!(&prefix.bytes[call..call + 5], &[0xe8, (len - call - 5) as u8, 0, 0, 0]);
@@ -1593,7 +1625,7 @@ mod tests {
                 for count in [0, 1, 12, 13, 512] {
                     let arrays = StackArrays(vec![(8, count)]);
                     let prefix = sysv_prefix(&code, &arrays, &narrow).unwrap();
-                    assert_eq!(prefix.frame, SysvFrame::ArrayWide { args: 7, results, budget: 4096 });
+                    assert_eq!(prefix.stack.frame, SysvFrame::ArrayWide { args: 7, results, budget: 4096 });
                     assert_eq!(prefix.widths, [1]);
                     assert_eq!(shim_stack_with(&code, &arrays, &narrow), 64 + arrays.carve());
                     let off = (arrays.carve() + 24) as i32;
@@ -1632,7 +1664,7 @@ mod tests {
             code.parameters = vec![false; args];
             let ns = if args >= 7 { &[(6, 1)][..] } else { &[] };
             let prefix = sysv_prefix(&code, &arrays, ns).unwrap();
-            assert_eq!(prefix.frame, SysvFrame::Wide { args, results: 3, budget: Some(4096) });
+            assert_eq!(prefix.stack.frame, SysvFrame::Wide { args, results: 3, budget: Some(4096) });
             let reserve = 8 + 16 * args.saturating_sub(6).div_ceil(2);
             assert_eq!(shim_stack(&code, ns), (24 + reserve) as u64);
             let mut begin = vec![];
@@ -1656,7 +1688,7 @@ mod tests {
         for results in 5..=RESULT_REGISTERS.len() {
             code.results = vec![false; results];
             let prefix = sysv_prefix(&code, &arrays, &narrow).unwrap();
-            assert_eq!(prefix.frame, SysvFrame::Wide { args: 9, results, budget: None });
+            assert_eq!(prefix.stack.frame, SysvFrame::Wide { args: 9, results, budget: None });
             assert_eq!(prefix.widths, [8, 2, 8]);
             let back = 4 + 30 + 7 * (results - 1);
             let call = prefix.bytes.len() - back - 5;
@@ -1681,7 +1713,7 @@ mod tests {
             room: 64,
         };
         let prefix = sysv_prefix(&lowered, &StackArrays::default(), &[]).unwrap();
-        assert_eq!(prefix.frame, SysvFrame::Wide { args: 7, results: 5, budget: None });
+        assert_eq!(prefix.stack.frame, SysvFrame::Wide { args: 7, results: 5, budget: None });
         assert_eq!(prefix.results, [false, false, false, false, true]);
     }
 }

@@ -590,12 +590,22 @@ The proof boundary depends on the output.
   when replaying a cached certificate. It refuses unsupported layouts
   such as a private entry at a nonzero offset before emitting assembly.
   The header identifies the proof boundary and gives the C declaration.
-  It also states the symbol's signature
-  (`# signature:`, Rust-like) and its stack (`# stack:`: the bytes below
-  the return address the call takes, the shim's and the entry's room, and
-  whether any call is guarded), which `crates/linked` reads (§7). The
+  The Rust wrapper generator (§7) reconstructs the adapter from the
+  signature, scratch arrays and guard information. It checks the adapter
+  kind and the entire stack line against that layout. The
   certificate is named by its file name, beside the `.s`, so the text does
   not depend on where it was written.
+- **Stack accounting** · Every certified `.s` has a `_sysv_stack` theorem.
+  [PublicStack](../../lib/lang/ownership/owned_sysv.hthr) checks the
+  private entry's room against its routine table and the adapter's cost
+  against the distance between the private and public return slots.
+  Their sum is the minimum space below the public return address.
+  The caller supplies any incoming stack arguments above that address.
+  For example, `abi_triple_stats` needs 8 bytes to save the destination,
+  8 for the private return address and 0 more for the body. A header
+  claiming zero for both shim and total fails even though its sum agrees.
+  For guarded calls, the minimum admits entry. The recursion budget
+  determines how much further the call can grow before exiting.
 - **Stack arrays** (`let mut t = List::on_stack(v, N);` at the head of
   the body, lib/lang/ownership/owned_stack.hthr): each is the entry's
   last parameters to the certificate, a lent buffer the certified code
