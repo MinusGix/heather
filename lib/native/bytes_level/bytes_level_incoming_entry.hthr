@@ -58,6 +58,22 @@ theorem Stack::passes_entry<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>
     }
 }
 
+// A callee may leave an unused suffix of the caller's arguments
+// untouched. It still has to receive the entire public signature.
+theorem Stack::passes_seed_prefix<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
+    values: Valuation(), m: M, ids: List<Nat>): (keep, base: Nat) →
+    stack.Passes(words_of(values, ids), Nil, base, zero_gprs(), m) →
+    stack.Passes(words_of(values, ids.take(keep)), Nil, base, zero_gprs(), m)
+{
+    match ids {
+        Nil => λ _ _ _ => trivial,
+        Cons(_, rest) => λ keep base => match keep {
+            Zero => λ _ => trivial,
+            Succ(n) => λ h => ⟨h.left, stack.passes_seed_prefix(values, m, rest, n, base + 8, h.right)⟩,
+        },
+    }
+}
+
 // Only the entry clause (None) needs the caller's stack arguments.
 // Restrict the loan to the end of the saved return address for the
 // prologue, so stability does not assume any more room from the caller.

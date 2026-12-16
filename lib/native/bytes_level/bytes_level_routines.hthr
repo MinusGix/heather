@@ -108,10 +108,55 @@ fn Routine::outs(self r: Routine, spare: Nat) → List<Port> {
     Cons(Port(id := call_result(r.results, spare), width := 64), word_ports(call_also(r.results)))
 }
 
+// Every id a body reads, its loops' and arms' included.
+fn routine_reads(b: Body) → List<Nat> {
+    match b {
+        Leaf(is) => instrs_reads_list(is),
+        Seq(first, rest) => routine_reads(first) ++ routine_reads(rest),
+        Branch(condition, yes, no) => Cons(condition, routine_reads(yes) ++ routine_reads(no)),
+        Call(_, arguments, _) => typed_ids(arguments),
+        Loop(inputs, _, inner, _) => typed_ids(inputs) ++ routine_reads(inner),
+        Sys(call) => call.words(),
+        Exit(status) => [status],
+        Again(next) => typed_ids(next),
+        Leave(done) => typed_ids(done),
+    }
+}
+
+// The last stacked argument read by the routine determines how
+// much of the incoming area needs a private home. Keep intervening
+// words so the prologue can still copy a single contiguous prefix.
+fn seed_prefix(ids, reads: List<Nat>) → Nat {
+    match ids {
+        Nil => 0,
+        Cons(x, rest) => match seed_prefix(rest, reads) {
+            Zero => match listed(reads, x) { False => 0, True => 1 },
+            Succ(n) => n + 2,
+        },
+    }
+}
+
+// Keep the arity check on the full signature, even with a dead
+// suffix. A nonempty body can need the wide result reload protocol
+// for spills, so keep its first home even when all inputs are dead.
+fn Routine::seed_count(self r: Routine) → Nat {
+    let ids = seed_ids(typed_ids(r.parameters));
+    match ids {
+        Nil => 0,
+        Cons(_, _) => match ids.len().leb(frame_slots_most()) {
+            False => ids.len(),
+            True => {
+                let needed = seed_prefix(ids, typed_ids(r.results) ++ routine_reads(r.body));
+                match r.body { Leaf(Nil) => needed, _ => (1).max(needed) }
+            },
+        },
+    }
+}
+
 // The prologue loads at most two words. Wider routines enter with
-// just the six register arguments and seed their remaining words.
+// just the six register arguments and seed the needed stacked prefix.
 fn Routine::wide(self r: Routine) → Bool { (9).leb(r.parameters.len()) }
-fn Routine::seeds(self r: Routine) → List<Nat> { seed_ids(typed_ids(r.parameters)) }
+fn Routine::seeds(self r: Routine) → List<Nat> { seed_ids(typed_ids(r.parameters)).take(r.seed_count()) }
 fn Routine::loads(self r: Routine) → Nat { entry_ids(typed_ids(r.parameters)).drop(6).len() }
 
 // How many values a body may bind: its nodes, a call's results, a loop's
@@ -821,7 +866,8 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
                         guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, start, file, frame, placement, names, before, after),
                     λ e h => h.left, λ e h => p.returned(after, e, h.right)))
         },
-        moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, base.le_refl(), ⟨in_memory, args.right⟩, args.left, ⟨holds, reach⟩)
+        moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, base.le_refl(), ⟨in_memory,
+            stack.passes_seed_prefix(values, s0.memory, seed_ids(typed_ids(r.parameters)), r.seed_count(), base, args.right)⟩, args.left, ⟨holds, reach⟩)
 }
 
 // What the code's close leaves, after the RET: the stack pointer at the
@@ -1152,7 +1198,8 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
             stack.entry_mem(spans, values, ids, base, before), entry_world(before), site.ceiling(stack, c), c.count(), x.least(fuel),
             sub.entry_stable(values, ids, before), k, prog, file, entry_ids(typed_ids(r.parameters)), facts, values, d, None,
             x.Reached(site, stack), s.state, body_claims, Prog::within_trans(grew, body_in),
-            entered(values), few, trans(rsp, sym(at_back)), fits, { have near: (d + size <= base) = omega; near }, ⟨pre.right.right, words.right⟩, words.left, goes_on)
+            entered(values), few, trans(rsp, sym(at_back)), fits, { have near: (d + size <= base) = omega; near }, ⟨pre.right.right,
+                stack.passes_seed_prefix(values, s.state.memory, seed_ids(typed_ids(r.parameters)), r.seed_count(), base, words.right)⟩, words.left, goes_on)
             (s, here, resident, ⟨⟨refl, refl⟩, world⟩)
     }
 }

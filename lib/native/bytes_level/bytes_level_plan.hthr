@@ -161,35 +161,9 @@ fn sys_last(rs: List<Gpr>) → List<Gpr> { last_of(last_of(rs, sys_spare_registe
 // ---------------------------------------------------------------------------
 // What is read
 
-fn plan_instr_reads(i: Instr) → List<Nat> {
-    match i {
-        Compute(node) => function_ir_eval::Node::reads(node),
-        Load(_, _, _, place) => [place],
-        Store(_, _, place, value) => [place, value],
-        LoadRef(_, place) => [place],
-        StoreRef(place, value) => [place, value],
-        Offset(_, place, amount) => [place, amount],
-        Copy(target, source, length) => [target, source, length],
-        Alloc(_, length, fill) => [length, fill],
-    }
-}
-
-fn plan_instrs_reads(is: List<Instr>) → List<Nat> { match is { Nil => Nil, Cons(i, rest) => plan_instr_reads(i) ++ plan_instrs_reads(rest) } }
-
-// Every id a body reads, its loops' and arms' included.
-fn plan_reads(b: Body) → List<Nat> {
-    match b {
-        Leaf(is) => plan_instrs_reads(is),
-        Seq(first, rest) => plan_reads(first) ++ plan_reads(rest),
-        Branch(condition, yes, no) => Cons(condition, plan_reads(yes) ++ plan_reads(no)),
-        Call(_, arguments, _) => typed_ids(arguments),
-        Loop(inputs, _, inner, _) => typed_ids(inputs) ++ plan_reads(inner),
-        Sys(call) => call.words(),
-        Exit(status) => [status],
-        Again(next) => typed_ids(next),
-        Leave(done) => typed_ids(done),
-    }
-}
+fn plan_instr_reads(i: Instr) → List<Nat> { instr_reads_list(i) }
+fn plan_instrs_reads(is: List<Instr>) → List<Nat> { instrs_reads_list(is) }
+fn plan_reads(b: Body) → List<Nat> { routine_reads(b) }
 
 fn plan_after(k: Reads(), ids: List<Nat>) → Reads() { reads_add(k, ids) }
 
@@ -2549,6 +2523,21 @@ fn top_branch(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, cond
 
 fn slot_level() → Nat { 65536 }
 
+// Slot markers pack the loop depth above a 16-bit index. Avoid
+// repeated Peano division by 65536 when compacting a nested frame.
+fn slot_depth(k: Nat) → Nat { k.shr(16) }
+fn slot_index(k: Nat) → Nat { k - slot_depth(k) * slot_level() }
+
+theorem slot_depth_eq(k: Nat): slot_depth(k) = k.div(slot_level()) { Nat::shr_eq_div(16, k) }
+
+theorem slot_index_eq(k: Nat): slot_index(k) = k.mod(slot_level()) {
+    let n = k.mod(slot_level());
+    let high = slot_depth(k) * slot_level();
+    have parts: (high + n = k) = rewrite(sym(slot_depth_eq(k)), in := k.div_mul_add_mod(slot_level()));
+    let total = trans(n.add_comm(high), parts);
+    trans(cong_fn<Nat, Nat>(λ a => a - high, sym(total)), n.add_sub_cancel(high))
+}
+
 fn mark_slots(ps: List<Place>) → List<Place> {
     ps.map(λ (p: Place) => match p { Slot(k, r, load) => Slot(slot_level() + k, r, load), _ => p })
 }
@@ -2558,14 +2547,14 @@ fn level_need(ps: List<Place>, level: Nat) → Nat {
     match ps {
         Nil => 0,
         Cons(p, rest) => (match p {
-            Slot(k, _, _) => match k.div(slot_level()).same(level) { True => k.mod(slot_level()) + 1, False => 0 },
+            Slot(k, _, _) => match slot_depth(k).same(level) { True => slot_index(k) + 1, False => 0 },
             _ => 0,
         }).max(level_need(rest, level)),
     }
 }
 
 fn deepest(ps: List<Place>) → Nat {
-    match ps { Nil => 0, Cons(p, rest) => (match p { Slot(k, _, _) => k.div(slot_level()), _ => 0 }).max(deepest(rest)) }
+    match ps { Nil => 0, Cons(p, rest) => (match p { Slot(k, _, _) => slot_depth(k), _ => 0 }).max(deepest(rest)) }
 }
 
 // The words the levels from `level` to `depth` reach together.
@@ -2578,7 +2567,7 @@ fn below_need(ps: List<Place>, level, depth: Nat) → Nat {
 fn flatten_slots(ps: List<Place>) → List<Place> {
     shared<Nat, List<Place>>(deepest(ps), λ (depth: Nat) =>
         ps.map(λ (p: Place) => match p {
-            Slot(k, r, load) => Slot(k.mod(slot_level()) + below_need(ps, k.div(slot_level()) + 1, depth), r, load),
+            Slot(k, r, load) => Slot(slot_index(k) + below_need(ps, slot_depth(k) + 1, depth), r, load),
             _ => p,
         }))
 }
