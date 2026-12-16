@@ -29,17 +29,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 V=$repo/vendor/sequent-isa
 
-X86_REV=4f90811e3f499e3300e3a76cf18cd26dcb3194c7      # SequentAI/x86-hol
-ARM_REV=cf4f74c7ef1a347f32ad2121a8e584cde14bb511      # SequentAI/arm64-hol
+X86_REV=3bbead57638ffcf628947c76c998803a63f17c71      # SequentAI/x86-hol
+ARM_REV=e712d798d6726d83c2e6ae4d09ef27c4a7b8cbea      # SequentAI/arm64-hol
 POLY_TAG=v5.9.2                                        # polyml/polyml
-HOLBUILD_TAG=v0.15.58                                  # HOL-Theorem-Prover/holbuild
+HOLBUILD_TAG=v0.15.74                                  # HOL-Theorem-Prover/holbuild
 JOBS=${JOBS:-3}
 HEATHER=${HEATHER:-$repo/target/release/heather}
 
-X86_THYS=x86Isa,x86Aes,x86Fp,binary16,binary16Convert,binary16Flags,binary32,binary32Arith,binary32Flags,binary64,binary64Arith,binary64Flags,binaryFloatGrid
-X86_LIBS=binary_ieee,machine_ieee,binary64RoundProof,tables,RoundOp,Mult
-ARM_THYS=arm64Isa,arm64Simd,arm64Crypto
-ARM_LIBS=RoundOp,Mult,tables
+X86_THYS=x86Isa,x86Aes,x86Fp,x86X87Arith,x86X87Image,binary16,binary16Convert,binary16Flags,binary32,binary32Arith,binary32Flags,binary64,binary64Arith,binary64Flags,binary80,binaryFloatGrid,binaryFloatRound
+X86_LIBS=binary_ieee,machine_ieee,binary64RoundProof,tables,RoundOp,Mult,byte
+ARM_THYS=arm64Isa,arm64Simd,arm64Crypto,arm64Fp,binary64,binary64Arith,binary64Flags,binaryFloatGrid
+ARM_LIBS=binary_ieee,machine_ieee,binary64RoundProof,RoundOp,Mult,tables
 SPDX='SPDX-License-Identifier: BSD-3-Clause'
 HOL_NOTICE='Copyright 1985--2023 by the HOL4 CONTRIBUTORS (definitions taken from HOL4 library theories).'
 LICENSE_NOTICE='Licence text: vendor/sequent-isa/LICENSE. This file is a translation, not the original.'

@@ -5,7 +5,7 @@ full. Nothing else in this repository is covered by them.
   1. SequentAI/x86-hol (isa/)       BSD 3-Clause   x86isa.hthr, dump/x86.sexp.xz
   2. SequentAI/arm64-hol (isa/)     BSD 3-Clause   arm64isa.hthr, dump/arm64.sexp.xz
   3. HOL4 library theories          BSD 3-Clause   definitions in both modules and dumps
-     (src/floating-point, examples/Crypto/AES)
+     (src/floating-point, src/n-bit, examples/Crypto/AES)
 
 ======================================================================
 1. SequentAI/x86-hol

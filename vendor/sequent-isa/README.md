@@ -33,8 +33,11 @@ Heather's own files under Heather's licence.
   ASL-derived model under `arm64-hol/asl-equiv/` (BSD 3-Clause Clear) is
   not used.
 - Left out: `x86_next`, a specification relation that compares machine
-  states holding functions. Everything else in the listed theories is
-  translated (445 of 446 definitions for x86-64, 203 of 203 for A64).
+  states holding functions, and HOL4's `float_value`, a datatype over the
+  real numbers. Everything else in the listed theories is translated (550
+  of 551 definitions for x86-64, 267 of 267 for A64). What is left out is
+  listed with its reason under `left_out` in `scripts/hol-import/hints.json`,
+  and `translate` fails if anything else is missing.
 - Hardware observations (x86-hol's `tests/`) are not checked in. `run
   replay` fetches them at the commit the dump names; that needs git and
   Heather, not HOL4.
@@ -56,10 +59,17 @@ translator, the prelude's interface or `hints.json`.
 
 ## To update
 
-Edit the pinned commits at the top of `scripts/hol-import/run`, then
+Edit the pinned commits at the top of `scripts/hol-import/run`. If the ISA
+theory has new ancestors (its `Ancestors` line upstream), add them to the
+theory lists beside the pins: a theory that is not listed is not dumped,
+and `translate` then fails on the first definition that needs it. Then
 
 ```bash
 scripts/hol-import/run dump /path/outside/the/repo
+```
+
+```bash
+scripts/hol-import/run drift
 ```
 
 ```bash
@@ -74,6 +84,12 @@ scripts/hol-import/run check
 scripts/hol-import/run replay /path/outside/the/repo
 ```
 
-and commit the new dumps and modules together. `dump` builds Poly/ML,
+and commit the new dumps and modules together. `drift` says what the new
+dumps changed against the checked-in ones (datatypes, constructors, record
+fields and definitions, per theory), which is the readable form of the
+diff: the modules have one line per definition. A bump that changes the
+machine state or adds a kind of observation also needs the replay harness
+brought along (`scripts/hol-import/README.md`). `dump` builds Poly/ML,
 holbuild, HOL4 and the theories on first use (about a quarter of an hour on
-four cores). If the upstream `LICENSE` files changed, update `LICENSE` here.
+four cores). If the upstream `LICENSE` files changed, or a definition now
+comes from a HOL4 directory `LICENSE` does not name, update `LICENSE` here.

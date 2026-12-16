@@ -31,6 +31,13 @@ theorem h_even_eq(n: Nat): h_even(n) = n.mod(2).same(0) {
     let e: (h_mod_pow2(n, 1) = n.mod(2)) = h_mod_pow2_eq(n, 1);
     rewrite(e, refl)
 }
+// bit$BIT b n: bit b of the natural n (`BITS b b n = 1`, which is `(n DIV 2 ** b) MOD 2 = 1`).
+fn h_bit(b: Nat, n: Nat) → Bool { !h_even(h_div_pow2(n, b)) }
+theorem h_bit_eq(b: Nat, n: Nat): h_bit(b, n) = !n.div((2: Nat).pow(b)).mod(2).same(0) {
+    let d: (h_div_pow2(n, b) = n.div((2: Nat).pow(b))) = h_div_pow2_eq(n, b);
+    let e: (h_even(n.div((2: Nat).pow(b))) = n.div((2: Nat).pow(b)).mod(2).same(0)) = h_even_eq(n.div((2: Nat).pow(b)));
+    rewrite(d, rewrite(e, refl))
+}
 fn h_min(a: Nat, b: Nat) → Nat { (if a.leb(b) { a } else { b }: Nat) }
 fn h_max(a: Nat, b: Nat) → Nat { (if a.leb(b) { b } else { a }: Nat) }
 
@@ -103,6 +110,8 @@ theorem h_extract_example(): h_extract(8, 64, 15, 8, (0x1234ABCD: BitVec(64))).t
 theorem h_concat_example(): h_concat(16, 8, 8, (0xAB: BitVec(8)), (0xCD: BitVec(8))).toNat() = 43981 { refl }
 theorem h_bits_example(): h_bits(63, 60, (0xF000000000000001: BitVec(64))).toNat() = 15 { refl }
 theorem h_bit_reverse_example(): h_bit_reverse(8, 0x12) = 72 { refl }
+theorem h_bit_set(): h_bit(2, 0b0100) = True { refl }
+theorem h_bit_clear(): h_bit(1, 0b0100) = False { refl }
 theorem h_int_div_floors(): h_int_div(NegSucc(6), OfNat(2)) = NegSucc(3) { refl }
 theorem h_add_with_carry_carries(): h_add_with_carry(8, Pair((0xFF: BitVec(8)), Pair((1: BitVec(8)), False))) = Pair((0: BitVec(8)), Pair(True, False)) { refl }
 theorem h_add_with_carry_overflows(): h_add_with_carry(8, Pair((0x7F: BitVec(8)), Pair((1: BitVec(8)), False))) = Pair((0x80: BitVec(8)), Pair(False, True)) { refl }
