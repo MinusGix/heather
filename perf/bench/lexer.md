@@ -1,0 +1,73 @@
+# Linked lexer cost on the Heather library
+
+Keep Rust as the default. On 2026-12-16, linked lexing took **2.83×**
+as long for a complete read and **10.89×** as long when keeping eight
+tokens per source. Both readers produced the same tokens, values, spans
+and EOF positions across 1,729 files. There were no errors or fallbacks.
+The linked reader handled all 15,452,069 returned tokens including EOF.
+
+## Reproduce
+
+Run `scripts/bench-native --lexer` with Valgrind available. This run used
+the `lib` tree at `d6368e318` (57,484,597 bytes), an Intel Xeon Platinum
+8573C cloud CPU pinned to logical CPU 2, Linux x86-64, Rust 1.100.1 and
+Callgrind 3.24.0. The [method](../../docs/native/native-benchmarking.md#complete-lexer-and-prefix-reads)
+includes token construction and destruction on both sides. The full
+instruction counts subtract the cost of reading the corpus.
+
+| Full read | Instructions per byte | Instructions per token | MB/s |
+| --- | ---: | ---: | ---: |
+| Rust | 108.59 | 403.98 | 79.80 |
+| Linked | 303.62 | 1129.52 | 28.17 |
+
+Times below are milliseconds per pass over the corpus. Each entry gives
+the minimum, median and maximum of ten samples with alternating order.
+Each prefix sample averages 32 passes. The prefix includes reading the
+next token to decide to stop and returning a synthetic EOF.
+
+| Read | Rust | Linked |
+| --- | ---: | ---: |
+| Full | 669.716 / 720.341 / 832.821 | 1957.636 / 2040.755 / 2332.082 |
+| Eight tokens per file | 1.652 / 1.699 / 2.871 | 16.335 / 18.500 / 20.612 |
+
+The untimed full comparison observed 403,625 numeral and quoted reader
+scratch slices totaling 27,067,120 bytes, including each use of a local
+eight-word buffer. Of those calls 12,285 used heap-backed scratch.
+The largest single slice was 3,296 bytes. The prefix produced 15,561
+tokens including EOF with zero such calls. Reducing those allocations
+alone cannot fix the prefix cost. These measurements exclude token
+storage and do not estimate peak process memory.
+
+## What the instruction counts show
+
+Of 17,529,713,409 instructions in the raw linked profile, 9,913,987,510
+(56.56%) fell inside the emitted `scan_token` program. This denominator
+includes startup and loading, unlike the normalized figures above.
+These are self costs, so a call's body counts once. The addresses below
+are file virtual addresses from this particular executable.
+
+| Range, end exclusive | Work | Instructions |
+| --- | --- | ---: |
+| `adafa..adcb3` | `scan_from` loop and its frame | 4,339,928,197 |
+| `ad96c..ad9f2` | `scan_at` byte read and family selection | 1,777,976,223 |
+| `ad6e7..ad8fd` | `scan_choose` dispatch | 1,427,954,035 |
+| `ab597..ad6e7` | Individual transition families | 1,564,970,765 |
+
+To inspect this, run `objdump -d -M intel --no-show-raw-insn` on the
+executable named by the profile's `cmd` line. Follow the call at the
+end of `scan_token` to the [loop](../../lib/lang/lexer/lexer_span.hthr).
+The generated program has public labels only at selected entries.
+Callgrind attributes the loop to the nearby `scan_accept` symbol even
+though the loop inlines the acceptance check.
+
+The loop guard at `adb35..adb73` executes 17 instructions 100,697,903
+times, including 21,437,199 final tests. It builds Boolean results for
+the length, failure and dead-state checks and combines them before
+branching. Each of the 79,260,704 advancing iterations calls `scan_at`,
+which compares the index to the length again and follows its `movzx`
+byte load with a left and right shift by 56. The general optimization
+opportunity is to branch directly on the guard and carry its range fact
+into the byte read. This would benefit trivia too. Prefix timing alone
+does not isolate which step dominates prefix reads.
+
+Track the next experiment in [the scanner loop issue](../../issues/linked-scanner-loop-guard.md).

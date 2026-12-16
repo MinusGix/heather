@@ -1450,6 +1450,16 @@ fn giving_the_scanner_up_asks_about_each_token_once() {
     }
 }
 
+#[test]
+fn prefix_reports_a_restart_only_if_it_reaches_the_broken_cut() {
+    let reader = ScannedLexer { scan: refuses_late, ..LINKED };
+    let source = "theorem two(): 1 + 1 = 2 { refl }";
+    assert!(reader.lex_while_report(source, |_| false).1);
+    let (tokens, scanned) = reader.lex_while_report(source, |_| true);
+    assert!(!scanned);
+    assert_eq!(plain(&tokens), plain(&lex_rust(source).unwrap()));
+}
+
 /// What the lexer does not catch, said as a test so that it is not thought
 /// to: a cut that is wrong but whose every piece is a token of the kind
 /// named. The lexer reads each span alone, so `ab` cut as `a` and `b` is two

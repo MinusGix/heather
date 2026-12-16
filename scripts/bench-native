@@ -5,10 +5,12 @@
 # what each number means and when to re-record the snapshot
 # (`crates/linked/benches/baseline.tsv`).
 #
-# Usage: scripts/bench-native --kernels [--quick]
+# Usage: scripts/bench-native --lexer [--quick] [--no-count]
+#        scripts/bench-native --kernels [--quick]
 #        scripts/bench-native [--quick] [--no-compile] [--no-count]
 #                             [--data-structures | --ds <filter>] [--save | --check]
 #
+#   --lexer       paired full and eight-token prefix reads (must come first)
 #   --kernels     only Levenshtein and CRC32, freshly compiled with and
 #                 without optimization, against C and zlib (must come first)
 #   --quick       fewer, shorter samples, and only sha256_compress compiled
@@ -31,6 +33,19 @@
 #                 for an optimizer round
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Complete token streams and a prefix, interleaved in one release binary.
+if [[ ${1:-} == --lexer ]]; then
+  for option in "${@:2}"; do
+    case "$option" in
+      --quick|--no-count) ;;
+      *) echo "usage: scripts/bench-native --lexer [--quick] [--no-count]" >&2; exit 2 ;;
+    esac
+  done
+  cargo bench -q -p heather-linked --bench native --no-run
+  ulimit -v 8388608 -c 0 -t "${HEATHER_BENCH_CPU_SECS:-1500}"
+  exec cargo bench -q -p heather-linked --bench native -- "$@"
+fi
 
 if [[ ${1:-} == --kernels ]]; then
   shift

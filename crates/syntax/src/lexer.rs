@@ -1022,12 +1022,18 @@ impl ScannedLexer {
 
     /// As [`lex_while`], sharing the same token reader as [`Self::lex`].
     pub fn lex_while(self, src: &str, keep: impl FnMut(&Tok) -> bool) -> Vec<Tok> {
+        self.lex_while_report(src, keep).0
+    }
+
+    /// Like [`Self::lex`], report whether the scanner answered without restarting in Rust.
+    pub fn lex_while_report(self, src: &str, keep: impl FnMut(&Tok) -> bool) -> (Vec<Tok>, bool) {
         let mut toks = Vec::new();
-        if let (Err(stopped), _) = lex_into_scanned(self, src, &mut toks, keep) {
+        let (answer, scanned) = lex_into_scanned(self, src, &mut toks, keep);
+        if let Err(stopped) = answer {
             let at = stopped.span.start;
             toks.push(Tok { kind: TokKind::Eof, span: Span { start: at, end: at } });
         }
-        toks
+        (toks, scanned)
     }
 }
 

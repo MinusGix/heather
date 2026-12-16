@@ -6,8 +6,9 @@
 //! profiles and enters the caps); `docs/native/native-benchmarking.md` says how to
 //! read the table and when to re-record the snapshot.
 //!
-//! The binary has three modes, and the script drives them:
+//! The binary has four modes, and the script drives them:
 //!
+//! - `--lexer`: paired release measurements of complete and prefix reads.
 //! - `time`: every timed case of this build, one TSV row each. Built twice,
 //!   at the release profile (opt-level 3) and the `bench-o0` profile
 //!   (opt-level 0), so the Rust references are measured at both; the linked
@@ -23,6 +24,7 @@
 mod callgrind;
 mod compile;
 mod data_structures;
+mod lexer;
 mod mirror;
 mod report;
 mod textbook;
@@ -42,6 +44,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--bench").collect();
     let quick = args.iter().any(|a| a == "--quick");
     match args.first().map(String::as_str) {
+        Some("--lexer") => lexer::run(quick, !args.iter().any(|a| a == "--no-count")),
         Some("time") => {
             for row in time_all(quick, &Select::parse(&args)) {
                 println!("{}", row.tsv());
@@ -333,6 +336,8 @@ fn count(case: &str, n: u64) {
                 black_box(block::compress_spans(black_box(&mut context), black_box(&one)));
             }
         }
+        "lexer-linked" => lexer::full(&corpus(), true),
+        "lexer-rust" => lexer::full(&corpus(), false),
         "scanner" => {
             black_box(scan_all(&corpus()));
         }

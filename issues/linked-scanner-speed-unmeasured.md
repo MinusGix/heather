@@ -1,11 +1,11 @@
 ---
 title: Measure the linked scanner against the Rust lexer before the switch
-status: open
+status: closed
 labels: [native,lexer,perf]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-16
 ---
 
 The Rust scanner calls compiled Heather once for each token (`scanner::token`, [[self-lexer-linked]]), and nobody has timed it against `heather_syntax::lex` or against the Rust loop it replaced (kept as the reference in `crates/linked/tests/scanner.rs`).
@@ -26,3 +26,4 @@ The ratio is a number in `perf/`, and the switch's issue says whether it is acce
 ## Log
 
 - 2026-11-12: The switch exists now ([[self-lexer-linked]], `HEATHER_LEXER=linked`), so the measurement has a second subject: the lexer run by the scanner reads each token twice, once by the scanner for its cut and once by the Rust lexer on the span for its value, with a small vector allocated for each. The tokens that hold no value (most of them: punctuation and symbols) could be made from the scanner's code directly; that is not done, so that the first version checks every cut it can. `HEATHER_LEXER_REPORT` counts sources, which is enough to see the switch and not enough to time it.
+- 2026-12-16: Measured both complete readers and eight-token prefixes with scripts/bench-native --lexer. The [profile](../perf/bench/lexer.md) records the paired ratios, instruction counts and assembly ranges. [[self-lexer-linked]] records the default decision and [[linked-scanner-loop-guard]] tracks the loop cost.

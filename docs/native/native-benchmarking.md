@@ -897,6 +897,34 @@ are the noisiest numbers here.
 each, counted as callgrind's total for cutting the corpus minus its total
 for only reading it.
 
+## Complete lexer and prefix reads
+
+Run `scripts/bench-native --lexer` on x86-64 Linux. This measures complete
+token construction with the [linked readers](../../crates/linked/benches/native/lexer.rs)
+and Rust in the same release binary. The existing scanner row measures
+cuts alone on the linked side. No scanner is installed globally.
+
+- Walk `lib/**/*.hthr` once in sorted order. Before timing, compare token
+  kinds including values, spans and EOF, or the first error span and text.
+  Count sources that needed Rust fallback. Repeat the comparison with
+  `lex_while` keeping eight tokens, which exposes the stopping position as EOF.
+- Alternate which reader runs first over ten paired rounds. Each full
+  sample visits the corpus once. Each prefix sample averages 32 passes.
+  Both include dropping the resulting vectors. `--quick` uses two rounds
+  of one pass each for a smoke check.
+- The untimed comparison counts linked reader scratch slices. Numerals
+  receive the full eight-word local buffer or a larger heap buffer.
+  Quoted literals use a word per interior byte. The cumulative and largest
+  byte counts exclude token storage and allocator overhead.
+- With Valgrind, subtract a read-only pass from each full Callgrind
+  instruction total and divide by corpus bytes or returned tokens including
+  EOF. The paired profiles remain in `target/bench-native/callgrind.lexer-*.0.out`.
+  Use `--no-count` to skip profiling. Prefix reads report time per corpus
+  pass because they leave most source bytes untouched.
+
+See the [recorded comparison](../../perf/bench/lexer.md) for the default
+decision and the measured cost of stepping the automaton.
+
 ## Data structures
 
 `benches/native/data_structures.rs`: algorithms and data structures written

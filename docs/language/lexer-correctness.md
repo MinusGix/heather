@@ -501,3 +501,7 @@ decoded interior, directly from each refusal path. This would establish
 that every reachable fault on valid UTF-8 has a rendered message and a
 span on character boundaries. The Rust integration still needs differential
 coverage as the messages evolve.
+
+Keep linked lexing opt-in while the [scanner loop](../../issues/linked-scanner-loop-guard.md)
+is optimized. The [paired measurements](../../perf/bench/lexer.md) cover
+full reads and eight-token prefixes, including fallbacks and scratch space.

@@ -58,7 +58,10 @@ pub fn run(case: &str, n: u64, toggle: &[&str], work: &Path) -> Option<Counted> 
         })
         .unwrap_or(0);
     let text = std::fs::read_to_string(&out).ok()?;
-    let _ = std::fs::remove_file(&out);
+    // Keep the paired lexer profiles for per-function inspection.
+    if !case.starts_with("lexer-") {
+        let _ = std::fs::remove_file(&out);
+    }
     let (total, by_address) = parse(&text)?;
     Some(Counted { total, by_address, bias })
 }
