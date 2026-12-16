@@ -88,127 +88,36 @@ theorem uniform_first({r, start, n: u64},
     λ b ok => { rewrite step(b, ok); match b.as_u64().eq_bit(48) { True => refl, False => refl } }
 }
 
-theorem hex_start_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_START, b.as_u64()) = HEX {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
-    let g0: (HEX_START.eq_bit(HEX_START) = True) = refl;
-    let step: (step_hex(HEX_START, x) = HEX) = by auto_path(step_hex(HEX_START, x));
-    step
-}
-
-theorem hex_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX, b.as_u64()) = HEX {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
-    let g0: (HEX.eq_bit(HEX_START) = False) = refl;
-    let g1: (HEX.eq_bit(HEX) = True) = refl;
-    let step: (step_hex(HEX, x) = HEX) = by auto_path(step_hex(HEX, x));
-    step
-}
-
-theorem hex_under_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_UNDER, b.as_u64()) = HEX {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
-    let g0: (HEX_UNDER.eq_bit(HEX_START) = False) = refl;
-    let g1: (HEX_UNDER.eq_bit(HEX) = False) = refl;
-    let g2: (HEX_UNDER.eq_bit(HEX_UNDER) = True) = refl;
-    let step: (step_hex(HEX_UNDER, x) = HEX) = by auto_path(step_hex(HEX_UNDER, x));
-    step
+// All runs except an initial decimal share one accepting state.
+// The tactic follows the scanner's closed dispatch guards and then
+// uses the actual radix predicate for the remaining symbolic branch.
+fn uniform_rules(r, start, n, under: u64, live: live_state(n), pending: live_state(under),
+    first: (b: u8) → radix_digit(r, b) = True → scan_step(start, b.as_u64()) = n,
+    more: (b: u8) → radix_digit(r, b) = True → scan_step(n, b.as_u64()) = n,
+    resume: (b: u8) → radix_digit(r, b) = True → scan_step(under, b.as_u64()) = n,
+    sep: scan_step(n, 95) = under) → DigitRules(r, start, n, n, under) {
+    DigitRules(live, live, pending, uniform_first(first), more, more, resume, sep, sep)
 }
 
 fn hex_rules() → DigitRules(16, HEX_START, HEX, HEX, HEX_UNDER) {
-    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(hex_start_digit_step),
-        hex_digit_step, hex_digit_step, hex_under_digit_step, refl, refl)
-}
-
-theorem oct_start_digit_step(b: u8, ok: radix_digit(8, b) = True): scan_step(OCT_START, b.as_u64()) = OCT {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(8) = True) = ok;
-    let g0: (OCT_START.eq_bit(OCT_START) = True) = refl;
-    let step: (step_octal(OCT_START, x) = OCT) = by auto_path(step_octal(OCT_START, x));
-    step
-}
-
-theorem oct_digit_step(b: u8, ok: radix_digit(8, b) = True): scan_step(OCT, b.as_u64()) = OCT {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(8) = True) = ok;
-    let g0: (OCT.eq_bit(OCT_START) = False) = refl;
-    let g1: (OCT.eq_bit(OCT) = True) = refl;
-    let step: (step_octal(OCT, x) = OCT) = by auto_path(step_octal(OCT, x));
-    step
-}
-
-theorem oct_under_digit_step(b: u8, ok: radix_digit(8, b) = True): scan_step(OCT_UNDER, b.as_u64()) = OCT {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(8) = True) = ok;
-    let g0: (OCT_UNDER.eq_bit(OCT_START) = False) = refl;
-    let g1: (OCT_UNDER.eq_bit(OCT) = False) = refl;
-    let g2: (OCT_UNDER.eq_bit(OCT_UNDER) = True) = refl;
-    let step: (step_octal(OCT_UNDER, x) = OCT) = by auto_path(step_octal(OCT_UNDER, x));
-    step
+    uniform_rules(16, HEX_START, HEX, HEX_UNDER, And(refl, refl), And(refl, refl),
+        λ b ok => by auto_path(step_hex(HEX_START, b.as_u64())),
+        λ b ok => by auto_path(step_hex(HEX, b.as_u64())),
+        λ b ok => by auto_path(step_hex(HEX_UNDER, b.as_u64())), refl)
 }
 
 fn oct_rules() → DigitRules(8, OCT_START, OCT, OCT, OCT_UNDER) {
-    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(oct_start_digit_step),
-        oct_digit_step, oct_digit_step, oct_under_digit_step, refl, refl)
-}
-
-theorem bin_start_digit_step(b: u8, ok: radix_digit(2, b) = True): scan_step(BIN_START, b.as_u64()) = BIN {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(2) = True) = ok;
-    let g0: (BIN_START.eq_bit(BIN_START) = True) = refl;
-    let step: (step_binary(BIN_START, x) = BIN) = by auto_path(step_binary(BIN_START, x));
-    step
-}
-
-theorem bin_digit_step(b: u8, ok: radix_digit(2, b) = True): scan_step(BIN, b.as_u64()) = BIN {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(2) = True) = ok;
-    let g0: (BIN.eq_bit(BIN_START) = False) = refl;
-    let g1: (BIN.eq_bit(BIN) = True) = refl;
-    let step: (step_binary(BIN, x) = BIN) = by auto_path(step_binary(BIN, x));
-    step
-}
-
-theorem bin_under_digit_step(b: u8, ok: radix_digit(2, b) = True): scan_step(BIN_UNDER, b.as_u64()) = BIN {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(2) = True) = ok;
-    let g0: (BIN_UNDER.eq_bit(BIN_START) = False) = refl;
-    let g1: (BIN_UNDER.eq_bit(BIN) = False) = refl;
-    let g2: (BIN_UNDER.eq_bit(BIN_UNDER) = True) = refl;
-    let step: (step_binary(BIN_UNDER, x) = BIN) = by auto_path(step_binary(BIN_UNDER, x));
-    step
+    uniform_rules(8, OCT_START, OCT, OCT_UNDER, And(refl, refl), And(refl, refl),
+        λ b ok => by auto_path(step_octal(OCT_START, b.as_u64())),
+        λ b ok => by auto_path(step_octal(OCT, b.as_u64())),
+        λ b ok => by auto_path(step_octal(OCT_UNDER, b.as_u64())), refl)
 }
 
 fn bin_rules() → DigitRules(2, BIN_START, BIN, BIN, BIN_UNDER) {
-    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(bin_start_digit_step),
-        bin_digit_step, bin_digit_step, bin_under_digit_step, refl, refl)
-}
-
-theorem zero_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(ZERO, b.as_u64()) = DEC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
-    let g0: (ZERO.eq_bit(ZERO) = True) = refl;
-    let step: (step_decimal(ZERO, x) = DEC) = by auto_path(step_decimal(ZERO, x));
-    step
-}
-
-theorem dec_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC, b.as_u64()) = DEC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
-    let g0: (DEC.eq_bit(ZERO) = False) = refl;
-    let g1: (DEC.eq_bit(DEC) = True) = refl;
-    let step: (step_decimal(DEC, x) = DEC) = by auto_path(step_decimal(DEC, x));
-    step
-}
-
-theorem dec_under_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_UNDER, b.as_u64()) = DEC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
-    let g0: (DEC_UNDER.eq_bit(ZERO) = False) = refl;
-    let g1: (DEC_UNDER.eq_bit(DEC) = False) = refl;
-    let g2: (DEC_UNDER.eq_bit(DEC_UNDER) = True) = refl;
-    let step: (step_decimal(DEC_UNDER, x) = DEC) = by auto_path(step_decimal(DEC_UNDER, x));
-    step
+    uniform_rules(2, BIN_START, BIN, BIN_UNDER, And(refl, refl), And(refl, refl),
+        λ b ok => by auto_path(step_binary(BIN_START, b.as_u64())),
+        λ b ok => by auto_path(step_binary(BIN, b.as_u64())),
+        λ b ok => by auto_path(step_binary(BIN_UNDER, b.as_u64())), refl)
 }
 
 theorem start_decimal(s, x: u64, valid: x.sub(48).unsigned_lt_bit(10) = True):
@@ -235,7 +144,16 @@ theorem decimal_first(previous: u64, b: u8, ok: radix_digit(10, b) = True):
 }
 fn decimal_rules(previous: u64) → DigitRules(10, scan_begin(previous), DEC, ZERO, DEC_UNDER) {
     DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), λ b h => decimal_first(previous, b, h),
-        dec_digit_step, zero_digit_step, dec_under_digit_step, refl, refl)
+        λ b ok => by auto_path(step_decimal(DEC, b.as_u64())),
+        λ b ok => by auto_path(step_decimal(ZERO, b.as_u64())),
+        λ b ok => by auto_path(step_decimal(DEC_UNDER, b.as_u64())), refl, refl)
+}
+
+theorem run_after({r, start, n, under: u64}, ds: Digits(r), xs: List<u8>, s: u64,
+    prefix: follows(xs.rev(), s, start), rules: DigitRules(r, start, n, n, under)):
+    follows(ds.put(xs).rev(), s, n) {
+    rewrite ds.after(xs);
+    follows_append(xs.rev(), ds.bytes(), start, n, rewrite(same_end(ds, n), in := digit_path(ds, rules)), s, prefix)
 }
 
 theorem prefixed_path({tag, r, start, n, under: u64}, p: RadixPrefix(tag), ds: Digits(r), previous: u64,
@@ -250,9 +168,7 @@ theorem prefixed_path({tag, r, start, n, under: u64}, p: RadixPrefix(tag), ds: D
         { rewrite BitVec::eq_of_eq_bit(64, p.tag.byte.as_u64(), tag, p.tag.ok); mark };
     let prefix = follows_append([p.zero.byte], [p.tag.byte], ZERO, start, follows_byte(p.tag.byte, ZERO, start, letter, live),
         begin, follows_byte(p.zero.byte, begin, ZERO, lead, And(refl, refl)));
-    let more = rewrite(same_end(ds, n), in := digit_path(ds, rules));
-    rewrite ds.after(p.rev());
-    follows_append(p.rev().rev(), ds.bytes(), start, n, more, begin, prefix)
+    run_after(ds, p.rev(), begin, prefix, rules)
 }
 
 fn integral_end(n: Integral) → u64 {

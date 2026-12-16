@@ -222,6 +222,23 @@ fn path_guard(sc: Handle, ctx: PathContext, aliases: Bool) → Tac<Option<PathFa
 // Reconstruct a compound verdict from the comparisons on the path.
 // A deciding left operand needs no facts about the right operand.
 def path_true: Bool = True;
+def path_false: Bool = False;
+theorem path_computed_yes(): path_true = True { refl }
+theorem path_computed_no(): path_false = False { refl }
+
+// After local evidence and coordinate rewrites have been exhausted,
+// a dispatch guard may compute outright. Ask only about the current
+// guard. The kernel checks the selected equation by conversion.
+fn computed_guard(sc: Handle) → Tac<Option<PathFact>> {
+    match <- defeq(Hd(sc), <- quote_term(path_true)) {
+        True => pure(Some(<- path_verdict(sc, <- quote_term(path_computed_yes())))),
+        False => match <- defeq(Hd(sc), <- quote_term(path_false)) {
+            True => pure(Some(<- path_verdict(sc, <- quote_term(path_computed_no())))),
+            False => pure(None),
+        },
+    }
+}
+
 theorem path_and_stop(a, b: Bool, h: a = False): (a && b) = False { rewrite h; refl }
 theorem path_or_stop(a, b: Bool, h: a = True): (a || b) = True { rewrite h; refl }
 theorem path_and_take(a, b, v: Bool, h: a = True, k: b = v): (a && b) = v { rewrite h; k }
@@ -397,7 +414,10 @@ fn auto_steps(fuel: Nat, h: Handle, ctx: PathContext) → Tac<Expr> {
                     Nil => match v {
                         HMatch(sc) => match <- path_guard(sc, ctx, True) {
                             Some(e) => path_advance(h, e, λ next => auto_steps(n, next, ctx)),
-                            None => fail("auto_path: unresolved guard", [At(Hd(sc), Tried("guard", "no matching evidence"))]),
+                            None => match <- computed_guard(sc) {
+                                Some(e) => path_advance(h, e, λ next => auto_steps(n, next, ctx)),
+                                None => fail("auto_path: unresolved guard", [At(Hd(sc), Tried("guard", "no matching evidence"))]),
+                            },
                         },
                         _ => quote_term(@logic::eq_rfl(_, ${Hd(h)})),
                     },

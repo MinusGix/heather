@@ -15,61 +15,6 @@ import lexer_forward;
 import lexer_numeral_spelling;
 import lexer_numeral_forward;
 
-theorem run_after({r, start, n, under: u64}, ds: Digits(r), xs: List<u8>, s: u64,
-    prefix: follows(xs.rev(), s, start), rules: DigitRules(r, start, n, n, under)):
-    follows(ds.put(xs).rev(), s, n) {
-    rewrite ds.after(xs);
-    follows_append(xs.rev(), ds.bytes(), start, n, rewrite(same_end(ds, n), in := digit_path(ds, rules)), s, prefix)
-}
-
-theorem dec_point(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_DOT, b.as_u64()) = DEC_FRAC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
-    let eq: ((if x.sub(48).unsigned_lt_bit(10) { DEC_FRAC } else { DEAD }) = DEC_FRAC) = { rewrite digit; refl };
-    eq
-}
-theorem hex_point(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_DOT, b.as_u64()) = HEX_FRAC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
-    let eq: ((if x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) { HEX_FRAC } else { DEAD }) = HEX_FRAC) =
-        { rewrite digit; refl };
-    eq
-}
-
-theorem dec_frac_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_FRAC, b.as_u64()) = DEC_FRAC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
-    let g0: (DEC_FRAC.eq_bit(DEC_FRAC) = True) = refl;
-    let step: (step_fraction(DEC_FRAC, x) = DEC_FRAC) = by auto_path(step_fraction(DEC_FRAC, x));
-    step
-}
-
-theorem dec_frac_under_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_FRAC_UNDER, b.as_u64()) = DEC_FRAC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
-    let g0: (DEC_FRAC_UNDER.eq_bit(DEC_FRAC) = False) = refl;
-    let g1: (DEC_FRAC_UNDER.eq_bit(DEC_FRAC_UNDER) = True) = refl;
-    let step: (step_fraction(DEC_FRAC_UNDER, x) = DEC_FRAC) = by auto_path(step_fraction(DEC_FRAC_UNDER, x));
-    step
-}
-
-theorem hex_frac_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_FRAC, b.as_u64()) = HEX_FRAC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
-    let g0: (HEX_FRAC.eq_bit(HEX_FRAC) = True) = refl;
-    let step: (step_hex_fraction(HEX_FRAC, x) = HEX_FRAC) = by auto_path(step_hex_fraction(HEX_FRAC, x));
-    step
-}
-
-theorem hex_frac_under_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_FRAC_UNDER, b.as_u64()) = HEX_FRAC {
-    let x = b.as_u64();
-    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
-    let g0: (HEX_FRAC_UNDER.eq_bit(HEX_FRAC) = False) = refl;
-    let g1: (HEX_FRAC_UNDER.eq_bit(HEX_FRAC_UNDER) = True) = refl;
-    let step: (step_hex_fraction(HEX_FRAC_UNDER, x) = HEX_FRAC) = by auto_path(step_hex_fraction(HEX_FRAC_UNDER, x));
-    step
-}
-
 theorem decimal_fraction(ds: Digits(10), dot: Glyph(46), frac: Digits(10), previous: u64):
     follows(frac.put(Cons(dot.byte, ds.put([]))).rev(), scan_begin(previous), DEC_FRAC) {
     let start = scan_begin(previous);
@@ -79,9 +24,10 @@ theorem decimal_fraction(ds: Digits(10), dot: Glyph(46), frac: Digits(10), previ
     };
     let path = extend_path(ds.put([]), dot.byte, start, digit_end(ds, DEC, ZERO), DEC_DOT,
         digit_path(ds, decimal_rules(previous)), step, And(refl, refl));
-    let rules: DigitRules(10, DEC_DOT, DEC_FRAC, DEC_FRAC, DEC_FRAC_UNDER) =
-        DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(dec_point), dec_frac_digit_step,
-            dec_frac_digit_step, dec_frac_under_digit_step, refl, refl);
+    let rules = uniform_rules(10, DEC_DOT, DEC_FRAC, DEC_FRAC_UNDER, And(refl, refl), And(refl, refl),
+        λ b ok => by auto_path(step_decimal(DEC_DOT, b.as_u64())),
+        λ b ok => by auto_path(step_fraction(DEC_FRAC, b.as_u64())),
+        λ b ok => by auto_path(step_fraction(DEC_FRAC_UNDER, b.as_u64())), refl);
     run_after(frac, Cons(dot.byte, ds.put([])), start, path, rules)
 }
 
@@ -92,9 +38,10 @@ theorem hex_fraction(p: RadixPrefix(120), ds: Digits(16), dot: Glyph(46), frac: 
         { rewrite BitVec::eq_of_eq_bit(64, dot.byte.as_u64(), 46, dot.ok); refl };
     let path = extend_path(ds.put(p.rev()), dot.byte, start, HEX, HEX_DOT,
         integral_path(Hex(p, ds), previous), step, And(refl, refl));
-    let rules: DigitRules(16, HEX_DOT, HEX_FRAC, HEX_FRAC, HEX_FRAC_UNDER) =
-        DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(hex_point), hex_frac_digit_step,
-            hex_frac_digit_step, hex_frac_under_digit_step, refl, refl);
+    let rules = uniform_rules(16, HEX_DOT, HEX_FRAC, HEX_FRAC_UNDER, And(refl, refl), And(refl, refl),
+        λ b ok => by auto_path(step_hex(HEX_DOT, b.as_u64())),
+        λ b ok => by auto_path(step_hex_fraction(HEX_FRAC, b.as_u64())),
+        λ b ok => by auto_path(step_hex_fraction(HEX_FRAC_UNDER, b.as_u64())), refl);
     run_after(frac, Cons(dot.byte, ds.put(p.rev())), start, path, rules)
 }
 
@@ -123,13 +70,9 @@ theorem exp_digit(s: u64, fallback: u64 → u64,
 
 theorem exponent_run(s: u64, first: takes_digit(s), xs: List<u8>, start: u64, path: follows(xs.rev(), start, s),
     ds: Digits(10)): follows(ds.put(xs).rev(), start, EXP) {
-    let more = exp_digit(EXP, λ x => if x.eq_bit(95) { EXP_UNDER }
-        else if x.bor(32).sub(97).unsigned_lt_bit(26) { FAIL_AFTER } else { DEAD }, λ _ => refl);
-    let resume = exp_digit(EXP_UNDER, λ _ => FAIL_AFTER_UNDERSCORE, λ _ => refl);
-    let initial: ((b: u8) → radix_digit(10, b) = True → scan_step(s, b.as_u64()) = EXP) = first;
-    let rules: DigitRules(10, s, EXP, EXP, EXP_UNDER) =
-        DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(initial),
-            more, more, resume, refl, refl);
+    let rules = uniform_rules(10, s, EXP, EXP_UNDER, And(refl, refl), And(refl, refl), first,
+        λ b ok => by auto_path(step_fraction(EXP, b.as_u64())),
+        λ b ok => by auto_path(step_fraction(EXP_UNDER, b.as_u64())), refl);
     run_after(ds, xs, start, path, rules)
 }
 

@@ -248,3 +248,12 @@ fn at_bound(n, limit: u64) → Nat {
 theorem forward_eq(n, limit: u64, eq: n = limit): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
 theorem backward_eq(n, limit: u64, eq: limit = n): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
 theorem prefer_direct(n, limit: u64, eq: n = limit, hi: n <= limit): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
+
+// No local equations for the two constant guards. Preserve the
+// symbolic inner branch until its evidence selects the result.
+fn dispatch_flag(tag: u64, flag: Bool) → Nat {
+    if tag.eq_bit(0) { 0 } else if tag.eq_bit(1) { if flag { 1 } else { 2 } } else { 3 }
+}
+theorem computed_dispatch(flag: Bool, yes: flag = True): dispatch_flag(1, flag) = 1 {
+    by auto_path(dispatch_flag(1, flag))
+}
