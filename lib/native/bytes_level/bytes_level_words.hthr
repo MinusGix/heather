@@ -1,0 +1,128 @@
+// Scalar execution of bytes_level. The persistent word file has just
+// one u64 per id. The adapter for FunctionIR reads low bits on demand,
+// so Resize and SignResize still distinguish zero and sign extension.
+// Only a node's declared result is evaluated and written back.
+import bytes_level;
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import nat;
+import option;
+
+record WordLocals { words: Nat → BitVec(64), refs: Nat → Option<Loc> }
+record WordConfig { locals: WordLocals, memory: Heap, io: Io }
+
+fn WordLocals::empty() → WordLocals { WordLocals(λ _ => BitVec::zero(), λ _ => None) }
+
+fn WordLocals::views(self l: WordLocals) → Locals {
+    Locals(λ w id => word_value(l.words(id), w), l.refs)
+}
+
+fn WordConfig::views(self c: WordConfig) → Config { Config(c.locals.views(), c.memory, c.io) }
+
+fn WordLocals::put(self l: WordLocals, id: Nat, x: BitVec(64)) → WordLocals {
+    WordLocals(λ y => match y.eq_dec(id) { Inl(_) => x, Inr(_) => l.words(y) }, l.refs)
+}
+
+// The other instructions, calls and syscalls already bind whole words.
+// Share their semantics, discarding the read adapter on the way out.
+fn Locals::scalars(self l: Locals) → WordLocals { WordLocals(λ id => l.word(id), l.refs) }
+fn Config::scalars(self c: Config) → WordConfig { WordConfig(c.locals.scalars(), c.memory, c.io) }
+
+fn WordLocals::bind_many(self l: WordLocals, ids: List<Typed>, xs: List<Value>) → Option<WordLocals> {
+    bind_values(ids, xs, l.views()).map(λ v => v.scalars())
+}
+
+// Each operand conversion precedes its operation, including right
+// shifts and division checks. The output is zero-extended only afterwards.
+fn WordLocals::inputs(self l: WordLocals) → Valuation() { λ w id => l.words(id).resize(w) }
+
+fn Instr::word_step(self i: Instr, blocks: Blocks, c: WordConfig) → Option<WordConfig> {
+    match i {
+        Compute(n) => {
+            let values = c.locals.inputs();
+            let out = node_output(n);
+            match n.pure() && n.defined(values) {
+                False => None,
+                True => Some(WordConfig(c.locals.put(out.id, n.value(values)(out.width).resize(64)), c.memory, c.io)),
+            }
+        },
+        _ => i.step(blocks, c.views()).map(λ after => after.scalars()),
+    }
+}
+
+fn word_instrs(blocks: Blocks, xs: List<Instr>, c: WordConfig) → Option<WordConfig> {
+    match xs { Nil => Some(c), Cons(i, more) => i.word_step(blocks, c).and_then(λ after => word_instrs(blocks, more, after)) }
+}
+
+fn word_pass(step: Nat → WordConfig → Ran<WordConfig>, params: List<Typed>, inner: Body, fuel: Nat,
+    later: List<Value> → Heap → Io → Ran<Ended>) → List<Value> → Heap → Io → Ran<Ended> {
+    λ state m io => Ran::of(WordLocals::empty().bind_many(params, state), io).then(λ l =>
+        step(fuel, WordConfig(l, m, io)).then(λ after => Ran::of(inner.turn(after.locals.views().words), after.io).then(λ t =>
+            Ran::of(read_values(t.ids, after.locals.views()), after.io).then(λ more =>
+                match t.again {
+                    True => later(more, after.memory, after.io),
+                    False => Done(Ended(more, after.memory, after.io)),
+                }))))
+}
+
+fn word_later(step: Nat → WordConfig → Ran<WordConfig>, params: List<Typed>, inner: Body, fuel: Nat) →
+    List<Value> → Heap → Io → Ran<Ended> {
+    match fuel {
+        Zero => λ _ _ io => Going(io),
+        Succ(rest) => word_pass(step, params, inner, rest, word_later(step, params, inner, rest)),
+    }
+}
+
+fn Body::word_run(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: WordConfig) → Ran<WordConfig> {
+    match body {
+        Leaf(xs) => Ran::of(word_instrs(blocks, xs, c), c.io),
+        Seq(a, b) => a.word_run(blocks, calls, fuel, c).then(λ mid => b.word_run(blocks, calls, fuel, mid)),
+        Branch(k, a, b) => match c.locals.views().words(1, k).head_bit() {
+            True => a.word_run(blocks, calls, fuel, c),
+            False => b.word_run(blocks, calls, fuel, c),
+        },
+        Call(f, args, results) => Ran::of(read_values(args, c.locals.views()), c.io).then(λ xs =>
+            calls(f, xs, c.memory, c.io).then(λ ans =>
+                Ran::of(c.locals.bind_many(results, ans.words), ans.io).then(λ l => Done(WordConfig(l, ans.heap, ans.io))))),
+        Loop(inputs, params, inner, outputs) => Ran::of(read_values(inputs, c.locals.views()), c.io).then(λ state => {
+            let step = λ (n: Nat) (pass: WordConfig) => inner.word_run(blocks, calls, n, pass);
+            word_pass(step, params, inner, fuel, word_later(step, params, inner, fuel), state, c.memory, c.io)
+                .then(λ end => Ran::of(c.locals.bind_many(outputs, end.state), end.io).then(λ l => Done(WordConfig(l, end.memory, end.io))))
+        }),
+        Sys(call) => call.run(blocks, c.views()).then(λ after => Done(after.scalars())),
+        Exit(status) => Exited(c.locals.words(status), c.io),
+        Again(_) => Done(c),
+        Leave(_) => Done(c),
+    }
+}
+
+fn Routine::word_call(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, args: List<Value>, heap: Heap, io: Io) → Ran<Answer> {
+    Ran::of(WordLocals::empty().bind_many(r.parameters, args), io).then(λ l =>
+        r.body.word_run(blocks, calls, fuel, WordConfig(l, heap, io)).then(λ after =>
+            Ran::of(read_values(r.results, after.locals.views()), after.io).then(λ words => Done(Answer(words, after.memory, after.io)))))
+}
+
+fn word_calls(rs: List<Routine>, blocks: Blocks, fuel: Nat) → Calls() {
+    match fuel {
+        Zero => λ _ _ _ io => Going(io),
+        Succ(rest) => λ f args heap io => match rs.nth(f) {
+            None => Stuck(io),
+            Some(r) => r.word_call(blocks, word_calls(rs, blocks, rest), rest, args, heap, io),
+        },
+    }
+}
+
+// Raw semantics for comparison and proofs. Use Program::as_words in
+// bytes_level_widths to obtain a checked WordProgram before running.
+fn Program::run_words_unchecked(self p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io) → Ran<Answer> {
+    word_calls(p.routines, blocks, fuel, f, args, heap, io)
+}

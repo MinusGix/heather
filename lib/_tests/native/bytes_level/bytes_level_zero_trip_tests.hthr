@@ -19,11 +19,13 @@ import option;
 
 fn leaf(ns: List<Node>) → StructuredRegion { Dataflow(Region(Ports([]), ns, Ports([]))) }
 
-fn shifted_loop() → List<Function> {
+fn shifted_loop_with(finish: List<Node>) → List<Function> {
     [Function([0, 1], Compose(leaf([LogicalShiftRight(64, 2, 1, 4)]),
         Compose(Loop([2], 0, [3], 4, leaf([Move(64, 5, 3), Const(1, 6, 0)]), 6, [5], [7], 8),
-            leaf([Resize(8, 64, 9, 7)]))), 9)]
+            leaf(finish))), 9)]
 }
+
+fn shifted_loop() → List<Function> { shifted_loop_with([Resize(8, 64, 9, 7)]) }
 
 fn translated_shift() → Program { translate_program(shifted_loop()).unwrap_or(Program([])) }
 

@@ -111,9 +111,10 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   and spills share 256 slots after the six register arguments. Only live
   stack words need private copies. [Returning word 262](../crates/cli/tests/native_owned.rs)
   takes one slot and 30 code bytes. [Mixed-width copies](../lib/_tests/native/bytes_level/bytes_level_zero_trip_tests.hthr)
-  preserve loop state on zero trips. [One-word normalization](../lib/native/bytes_level/bytes_level_packed.hthr)
-  preserves execution when the live widths pass the check. The interpreter
-  still stores multiple width views. [Separate leaf and loop checks](../issues/owned-soa-insert-staging.md)
+  preserve loop state on zero trips. [Scalar execution](../lib/native/bytes_level/bytes_level_words.hthr)
+  stores one word per local. [Width inference and explicit casts](../lib/native/bytes_level/bytes_level_widths.hthr)
+  support [whole-program equivalence](../lib/native/bytes_level/bytes_level_words_sound.hthr)
+  for checked programs. The default compiler proofs still use the original evaluator. [Separate leaf and loop checks](../issues/owned-soa-insert-staging.md)
   keep slot-map and indexed-heap insertions within normal kernel fuel.
 - **Storage** · [Halfword loads and stores](../issues/bytes-level-copy-and-halfwords.md)
   now lower through the byte heap. [Typed copy](../lib/std/arch/x86_64/x86_64_copy_contract.hthr)

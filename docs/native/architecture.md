@@ -96,10 +96,25 @@ claims about their source.
   and inconsistent stack headers. Runtime entries have separate
   [offset and memory contracts](../../lib/native/function_ir/function_ir_sysv_spans.hthr).
   Assembly, linking and loading remain assumptions.
-- [One-word normalization](../../lib/native/bytes_level/bytes_level_packed.hthr)
-  preserves runs for programs that pass the live-width check. Projection
-  is a proof step and adds no machine instructions. The evaluator still
-  uses `Valuation` with multiple views per local.
+- [Scalar execution](../../lib/native/bytes_level/bytes_level_words.hthr)
+  stores one 64-bit word per local and keeps references separate. It
+  truncates operands before an operation and zero-extends its result for
+  storage. [Program::as_words](../../lib/native/bytes_level/bytes_level_widths.hthr)
+  collects the widths each routine reads and checks them against the
+  producers. A successful check gives a reusable `WordProgram`.
+  [Program::words_same](../../lib/native/bytes_level/bytes_level_words_sound.hthr)
+  proves equal outcomes for every fuel, entry, argument list, heap and
+  world, including stuck and unfinished runs. The compiler proofs still
+  target the original `run`. No assembly changes.
+  - For a word arriving from a call or loop, `cast_from_word` splits a
+    narrow read into an explicit `Resize` to a fresh id followed by the
+    original zero or sign extension. Its proof requires the old narrow
+    view to equal the low bits of the word and excludes the scratch id.
+  - For a [mixed-width shift](../../lib/_tests/native/bytes_level/bytes_level_words_tests.hthr),
+    the old 8-bit view shifts the low byte of the **input**. For 256,
+    narrowing before the shift returns 0 and narrowing after returns 16.
+    The checker refuses the ambiguous program. Choosing where to insert
+    the conversion requires knowledge of the intended operation.
 - [Checked copy selection](../../lib/native/bytes_level/bytes_level_copy_select.hthr)
   and [execution](../../lib/native/bytes_level/bytes_level_copy_run.hthr)
   cover a scoped computation followed by a 16-byte copy. The proof derives

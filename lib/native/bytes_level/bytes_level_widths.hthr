@@ -1,0 +1,131 @@
+// Infer a candidate live row from the actual operand widths, then check
+// it independently. Use the scalar evaluator only when every routine
+// passes. A conflicting use is never silently truncated.
+import bytes_level::{run};
+import bytes_level_agree::{View};
+import bytes_level_packed;
+import bytes_level_words;
+import bytes_level_words_sound;
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import bitvec;
+import bitvec_resize;
+import nat;
+import logic;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bool;
+import list;
+import option;
+
+// At a word boundary (parameter, loop or call result) make the
+// truncation into a fresh temporary explicit before extending. This
+// rewrite is unsound for an arbitrary Compute result. Its caller must
+// establish that the observed input really comes from the 64-bit word.
+fn Node::cast_from_word(self n: Node, tmp: Nat) → List<Node> {
+    match n {
+        Resize(from, to, out, src) => [Resize(64, from, tmp, src), Resize(from, to, out, tmp)],
+        SignResize(from, to, out, src) => [Resize(64, from, tmp, src), SignResize(from, to, out, tmp)],
+        _ => [n],
+    }
+}
+
+fn Node::word_source(self n: Node, v: Valuation()) → Type {
+    match n {
+        Resize(from, _, _, src) => word_value(v(64, src), from) = v(from, src),
+        SignResize(from, _, _, src) => word_value(v(64, src), from) = v(from, src),
+        _ => True,
+    }
+}
+
+// Every view other than the scratch id is preserved, including views
+// of the output other than the one the next instruction will read.
+theorem cast_step(v: Valuation(), from, src, out, tmp, w, id: Nat, apart: id ≠ tmp,
+    source: word_value(v(64, src), from) = v(from, src), extend: BitVec(from) → (u: Nat) → BitVec(u)):
+    Valuation::set(Resize(64, from, tmp, src).step(v), out, extend(Resize(64, from, tmp, src).step(v)(from, tmp)), w, id) =
+        Valuation::set(v, out, extend(v(from, src)), w, id) {
+    let read = Resize(64, from, tmp, src);
+    let at: (read.step(v)(from, tmp) = v(from, src)) = trans(Valuation::set_here(v, tmp, read.value(v), from),
+        trans(sym(word_value_resize(v(64, src), from)), source));
+    match id.eq_dec(out) {
+        Inl(_) => cong(at),
+        Inr(_) => Valuation::set_other(v, tmp, read.value(v), w, id, apart),
+    }
+}
+
+theorem Node::cast_from_word_same(self n: Node, v: Valuation(), tmp, w, id: Nat, apart: id ≠ tmp):
+    n.word_source(v) → eval_nodes(n.cast_from_word(tmp), v, w, id) = n.step(v)(w, id) {
+    match n {
+        Resize(from, _, out, src) => λ h => cast_step(v, from, src, out, tmp, w, id, apart, h, λ x u => x.resize(u)),
+        SignResize(from, _, out, src) => λ h => cast_step(v, from, src, out, tmp, w, id, apart, h, λ x u => x.sresize(u)),
+        _ => λ _ => refl,
+    }
+}
+
+fn instr_views(xs: List<Instr>) → List<View> {
+    match xs {
+        Nil => [],
+        Cons(i, more) => match i {
+            Compute(n) => node_demands(n, node_output(n).width) ++ instr_views(more),
+            _ => i.demands() ++ instr_views(more),
+        },
+    }
+}
+
+fn Body::operand_views(self b: Body) → List<View> {
+    match b {
+        Leaf(xs) => instr_views(xs),
+        Seq(a, rest) => a.operand_views() ++ rest.operand_views(),
+        Branch(k, yes, no) => Cons(View(1, k), yes.operand_views() ++ no.operand_views()),
+        Call(_, args, _) => word_views(args),
+        Loop(inputs, _, inner, _) => word_views(inputs) ++ inner.operand_views(),
+        Sys(call) => call.demands(),
+        Exit(id) => [View(64, id)],
+        Again(xs) => word_views(xs),
+        Leave(xs) => word_views(xs),
+    }
+}
+
+fn Routine::widths(self r: Routine) → Live { Live::indexed(r.body.operand_views() ++ word_views(r.results)) }
+
+fn Program::word_rows(self p: Program) → List<Live> { p.routines.map(λ r => r.widths()) }
+
+fn Program::explicit_widths(self p: Program) → Bool { can_pack_routines(p.routines, p.word_rows()) }
+
+// Callers can check once and retain the witness across runs.
+record WordProgram {
+    program: Program,
+    checked: program.explicit_widths() = True,
+}
+
+fn checked_words(p: Program, b: Bool) → p.explicit_widths() = b → Option<WordProgram> {
+    match b { True => λ h => Some(WordProgram(p, h)), False => λ _ => None }
+}
+
+fn Program::as_words(self p: Program) → Option<WordProgram> {
+    checked_words(p, p.explicit_widths(), refl)
+}
+
+fn WordProgram::run_words(self q: WordProgram, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io) → Ran<Answer> {
+    q.program.run_words_unchecked(blocks, fuel, f, args, heap, io)
+}
+
+theorem WordProgram::runs_same(self q: WordProgram, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    q.run_words(blocks, fuel, f, args, heap, io) = run(q.program, blocks, fuel, f, args, heap, io) {
+    q.program.words_same(q.program.word_rows(), q.checked, blocks, fuel, f, args, heap, io)
+}
+
+// Tie a successful conversion back to its input program.
+theorem Program::as_words_same(self p: Program, q: WordProgram, ok: p.as_words() = Some(q),
+    blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    q.run_words(blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    let original: ((b: Bool) → (h: p.explicit_widths() = b) → checked_words(p, b, h) = Some(q) → q.program = p) =
+        λ b => match b {
+            True => λ h e => cong_fn(λ (x: WordProgram) => x.program, sym(Option::some_inj(WordProgram(p, h), q, e))),
+            False => λ _ no => absurd(no),
+        };
+    let program = original(p.explicit_widths(), refl, ok);
+    trans(q.runs_same(blocks, fuel, f, args, heap, io), cong(program))
+}
