@@ -104,7 +104,7 @@ theorem extra_width(): sysv_array_stack_valid([], [8], 5, [Scratch(8, 1)]) = Fal
 theorem registers_only(): sysv_array_stack_valid([], [], 4, [Scratch(8, 1)]) = False { refl }
 theorem short_public(): sysv_array_stack_valid([], [], 3, tables()) = True { refl }
 theorem zero_size(): array_stack_size(6, [Scratch(8, 0)]) = 24 { refl }
-theorem max_size(): array_stack_size(260, [Scratch(1, 4096)]) = 6152 { refl }
+theorem largest_single_spill(): array_stack_size(260, [Scratch(1, 4096)]) = 6152 { refl }
 theorem excess_words(): sysv_array_stack_valid([], List::replicate(8, 255), 261, [Scratch(1, 1)]) = False { refl }
 
 // A pair wholly in registers followed by a split pair. The first
@@ -115,3 +115,11 @@ theorem mixed_registers(): sysv_array_stack([], [], 3, tables()) =
         0x48, 0x89, 0xe1, 0x48, 0x81, 0xc1, 16, 0, 0, 0, 0xe8, 5, 0, 0, 0, 0x48, 0x83, 0xc4, 56, 0xc3] { refl }
 
 theorem max_words(): sysv_array_stack_valid([], List::replicate(8, 254), 260, [Scratch(1, 4096)]) = True { refl }
+
+// Each full buffer uses one pointer and one word of length. The first
+// three pairs stay in registers, the remaining 128 occupy 256 slots.
+fn full_buffers() → List<Scratch> { List::replicate(Scratch(8, 512), 131) }
+
+theorem all_pairs(): sysv_array_stack_valid([], [], 0, full_buffers()) = True { refl }
+theorem full_size(): array_stack_size(0, full_buffers()) = 538632 { refl }
+theorem extra_pair(): sysv_array_stack_valid([], [], 0, Cons(Scratch(1, 0), full_buffers())) = False { refl }

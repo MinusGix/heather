@@ -65,7 +65,7 @@ theorem Site::array_guard_body<M>(self site: Site<M>, stack: Stack<M>(site.fetch
         clause(0, array_args(xs, bs, arrays), heap, io, front.state, i, front.back))
 {
     let few = Nat::le_of_leb(args + 2 * arrays.len(), 262, and_true_right(and_true_left(and_true_right(valid))));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(and_true_left(valid))));
+    let small = scratch_bound(regs, arrays, and_true_left(valid));
     let count = trans(cong_fn<List<Nat>, Nat>(λ ns => ns.len(), same),
         widths.len().same_sound(args - 6, and_true_left(and_true_right(and_true_right(valid)))));
     let size = guard_array_bytes(args, arrays);
@@ -162,7 +162,7 @@ theorem Site::guard_array_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetc
 {
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(and_true_left(ready)));
     let has = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(and_true_left(valid))));
+    let small = scratch_bound(regs, arrays, and_true_left(valid));
     let code = assemble(no_fills(), site.program, site.last);
     let pair = resident_split(site.fetch, s.memory, sysv_guard_array(regs, many_widths(extra), args, arrays, i + 8), code, s.rip, resident);
     let first = stack.guard_array_begin(s, i, regs, many_widths(extra), args, arrays, and_true_left(and_true_left(valid)), small, rsp, pair.left);
@@ -175,7 +175,7 @@ theorem Site::guard_array_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetc
 
 theorem Site::guard_array_finish<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
     s, v: MachineState<M>, i, args: Nat, arrays: List<Scratch>, extra: List<SysvInput>,
-    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= 4096,
+    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= array_limit(),
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), heap: Heap, bs: List<Nat>, c: Nat,
     frame: ArrayStackLoan<M>(site, stack, top, spans, heap, i + 16, bs, c, args, arrays),
     ret: u64, saved: read_word(site.data, s.memory, stack.at(guard_array_slot(i, args, arrays))) = Some(ret),
@@ -201,7 +201,7 @@ theorem Site::guard_array_finish<M>(self site: Site<M>, stack: Stack<M>(site.fet
             let wrote = rewrite(memory, in := restored.wrote);
             let same = loan.array_return(d + 16, { omega }, c, frame.held, omega(frame.full), s.memory, q.memory, wrote);
             let held = trans(rewrite(frame.slot, in := same), saved);
-            let release = stack.many_back_steps_bounded(q, d, size, ret, { omega }, restored.code, restored.rsp, { omega },
+            let release = stack.many_back_steps(q, d, size, ret, { omega }, restored.code, restored.rsp, { omega },
                 rewrite(sym(shift), held));
             let u = stack.frame_release(q, d + 8 + size, ret, many_close(size));
             let steps = machine_steps_trans(site.fetch, site.data, stack.writes, r.state, q, u, restored.steps, release);
@@ -233,7 +233,7 @@ theorem Site::guard_array_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fe
     site.Tracked(stack, spans, s, guard_array_slot(i, args, arrays), ret, io, n, o, esc)
 {
     let few = Nat::le_of_leb(args + 2 * arrays.len(), 262, and_true_right(and_true_left(and_true_right(valid))));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(and_true_left(valid))));
+    let small = scratch_bound(regs, arrays, and_true_left(valid));
     let v = stack.array_begun(s, i, regs, args, arrays);
     let t = front.state;
     let goal = site.Reached(stack, spans, s, guard_array_slot(i, args, arrays), ret, o);

@@ -40,10 +40,13 @@ fn array_carve(arrays: List<Scratch>) → Nat {
     match arrays { Nil => 0, Cons(x, rest) => x.space() + array_carve(rest) }
 }
 
+// Each scratch argument consumes two of the 262 private words.
+fn array_limit() → Nat { 131 * 4096 }
+
 fn array_reserve(arrays: List<Scratch>) → Nat { array_carve(arrays) + 8 }
 
-theorem array_max(arrays: List<Scratch>, small: array_carve(arrays) <= 4096): array_reserve(arrays) <= 4104 {
-    have bound: (array_carve(arrays) + 8 <= 4104) = omega;
+theorem array_max(arrays: List<Scratch>, small: array_carve(arrays) <= array_limit()): array_reserve(arrays) <= array_limit() + 8 {
+    have bound: (array_carve(arrays) + 8 <= array_limit() + 8) = omega;
     bound
 }
 
@@ -196,7 +199,7 @@ record ArrayTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: S
 
 theorem Stack::array_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>,
-    valid: sysv_valid(regs) = True, has: 0 < arrays.len(), few: args + 2 * arrays.len() <= 6, small: array_carve(arrays) <= 4096,
+    valid: sysv_valid(regs) = True, has: 0 < arrays.len(), few: args + 2 * arrays.len() <= 6, small: array_carve(arrays) <= array_limit(),
     rsp: s.gprs.rsp = stack.at(i + 8 + array_reserve(arrays)), enough: i + 8 <= stack.size,
     resident: CodeResident(fetch, s.memory, sysv_arrays(regs, args, arrays), s.rip)):
     ArrayTransfer<M>(fetch, data, stack, s, i, regs, args, arrays)
@@ -213,7 +216,7 @@ theorem Stack::array_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
     let v = sysv_after(regs, rs, s);
     let pair = resident_split(fetch, s.memory, open, moves ++ dispatch, v.rip, head.right);
     let pos: (0 < array_carve(arrays) + 8) = omega;
-    let start = stack.many_open_steps(v, d, size, pos, array_max(arrays, small), trans(prefix.right.left, rsp), pair.left);
+    let start = stack.many_open_steps(v, d, size, pos, omega(array_max(arrays, small)), trans(prefix.right.left, rsp), pair.left);
     let u = stack.many_opened(v, d, size);
     let rest = resident_split(fetch, s.memory, moves, dispatch, u.rip, pair.right);
     let g = array_regs(args, arrays, u.gprs);

@@ -141,7 +141,7 @@ theorem Site::array_stack_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetc
     let bounds = and_true_left(and_true_right(valid));
     let filled = Nat::le_of_leb(7, total, and_true_left(bounds));
     let few = Nat::le_of_leb(total, 262, and_true_right(bounds));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(checks)));
+    let small = scratch_bound(regs, arrays, checks);
     let count = trans(cong_fn<List<Nat>, Nat>(λ ns => ns.len(), same),
         widths.len().same_sound(args - 6, and_true_left(and_true_right(and_true_right(valid)))));
     let limit = array_stack_limit(i, args, arrays);
@@ -178,7 +178,7 @@ theorem Site::array_stack_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fe
 {
     let size = array_stack_size(args, arrays);
     let few = Nat::le_of_leb(args + 2 * arrays.len(), 262, and_true_right(and_true_left(and_true_right(valid))));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(and_true_left(valid))));
+    let small = scratch_bound(regs, arrays, and_true_left(valid));
     let bounded = array_stack_bounds(args, arrays, few, small);
     let d = i + 8 + size;
     let t = front.state;
@@ -190,7 +190,7 @@ theorem Site::array_stack_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fe
     let wrote = stack.wrote_in_own(limit, spans, s.memory, t.memory, front.wrote);
     let goal = site.Reached(stack, spans, s, d, ret, o);
     let finish = site.frame_finish(stack, spans, top, s, t, i, d, ret, back, many_back(size), many_close(size), limit, { omega },
-        { omega }, low, λ v => stack.many_back_steps_bounded(v, i, size, ret, bounded.right.right.right), loan, omega(frame.room), λ m changes => {
+        { omega }, low, λ v => stack.many_back_steps(v, i, size, ret, omega(bounded.right.right.right)), loan, omega(frame.room), λ m changes => {
             let kept = loan.array_return(limit, low, c, frame.held, omega(frame.full), s.memory, m, changes);
             trans(rewrite(frame.slot, in := kept), saved)
         }, front.resident, front.kept, wrote, o);

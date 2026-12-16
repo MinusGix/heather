@@ -95,3 +95,6 @@ theorem far_reload(): array_six_bytes(True, array_six_index([Scratch(8, 14)])) =
 theorem scratch_is_not_destination(): ¬wide_separate(3, array_args([x86_64_call_contract::Word(7)], [3], [Scratch(8, 1)])) {
     λ bad => bad.left(refl)
 }
+
+theorem two_full_reload(): array_six_bytes(True, array_six_index([Scratch(1, 4096), Scratch(8, 512)])) =
+    [0x4c, 0x8b, 0x8c, 0x24, 24, 32, 0, 0] { refl }

@@ -32,19 +32,19 @@ fn array_hidden(arrays: List<Scratch>, off: Nat) → List<ArrayArg> {
 }
 
 fn ArrayArg::fits(self a: ArrayArg) → Type {
-    match a { ArrayAddr(off) => off <= 6160, ArrayLen(_) => True }
+    match a { ArrayAddr(off) => off <= array_limit() + 8 * 256 + 16, ArrayLen(_) => True }
 }
 
 fn array_arg_fits(ws: List<ArrayArg>) → Type {
     match ws { Nil => True, Cons(w, rest) => w.fits() ∧ array_arg_fits(rest) }
 }
 
-theorem array_hidden_fits(arrays: List<Scratch>): (off: Nat) → off + array_carve(arrays) <= 6160 →
+theorem array_hidden_fits(arrays: List<Scratch>): (off: Nat) → off + array_carve(arrays) <= array_limit() + 8 * 256 + 16 →
     array_arg_fits(array_hidden(arrays, off)) ∧ (array_hidden(arrays, off).len() = 2 * arrays.len()) {
     match arrays {
         Nil => λ _ _ => ⟨trivial, refl⟩,
         Cons(x, more) => λ off small => {
-            let fits: (off + (x.space() + array_carve(more)) <= 6160) = small;
+            let fits: (off + (x.space() + array_carve(more)) <= array_limit() + 8 * 256 + 16) = small;
             let next = array_hidden_fits(more, off + x.space(), { omega });
             have len: (array_hidden(more, off + x.space()).len() + 2 = 2 * (more.len() + 1)) = omega(next.right);
             ⟨⟨{ omega }, ⟨trivial, next.left⟩⟩, len⟩
@@ -83,7 +83,7 @@ theorem ArrayArg::runs<M>(self w: ArrayArg, r: Gpr, s: MachineState<M>, low: u64
     match w {
         ArrayLen(_) => λ _ => ⟨refl, refl⟩,
         ArrayAddr(off) => λ small => {
-            have bound: (off <= 6160) = small;
+            have bound: (off <= array_limit() + 8 * 256 + 16) = small;
             let ptr = trans(cong_fn<u64, u64>(λ sp => sp.add(frame_raises(False, off)), rsp),
                 frame_raised(False, off, { omega }, λ no => false_elim(no), low, d));
             let effect: (execute_block_normal(ArrayAddr(off).loads(r), s).gprs =

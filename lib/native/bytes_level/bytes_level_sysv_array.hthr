@@ -47,15 +47,50 @@ fn sysv_arrays_ready(p: Program, program: Prog, regs: List<SysvNarrow>, args: Na
     })
 }
 
+// The source cap is per array. Round each one to its own 16-byte
+// boundary. A private signature has at most 262 words, hence 131
+// arrays of at most 4096 bytes each.
 fn scratch_widths(arrays: List<Scratch>) → Bool {
     match arrays {
         Nil => True,
-        Cons(x, rest) => (x.elem.same(1) || x.elem.same(2) || x.elem.same(4) || x.elem.same(8)) && scratch_widths(rest),
+        Cons(x, rest) => (x.elem.same(1) || x.elem.same(2) || x.elem.same(4) || x.elem.same(8)) &&
+            x.size().leb(4096) && scratch_widths(rest),
     }
 }
 
 fn sysv_arrays_valid(regs: List<SysvNarrow>, arrays: List<Scratch>) → Bool {
-    sysv_valid(regs) && (array_carve(arrays).leb(4096) && ((1: Nat).leb(arrays.len()) && scratch_widths(arrays)))
+    sysv_valid(regs) && (arrays.len().leb(131) && ((1: Nat).leb(arrays.len()) && scratch_widths(arrays)))
+}
+
+theorem Scratch::capped(self x: Scratch, small: x.size() <= 4096): x.space() <= 4096 {
+    let a = x.size() + 15;
+    let b = a.half();
+    let c = b.half();
+    let d = c.half();
+    have reserve: (x.space() = 16 * d.half()) = refl;
+    omega(reserve, a.half_add_le(), b.half_add_le(), c.half_add_le(), d.half_add_le())
+}
+
+theorem scratch_total(arrays: List<Scratch>): scratch_widths(arrays) = True → array_carve(arrays) <= 4096 * arrays.len() {
+    match arrays {
+        Nil => λ _ => Nat::le_refl(0),
+        Cons(x, rest) => λ h => {
+            let ok = and_true_left(h);
+            let fits = x.capped(Nat::le_of_leb(x.size(), 4096, and_true_right(ok)));
+            let tail = scratch_total(rest, and_true_right(h));
+            have sum: (x.space() + array_carve(rest) <= 4096 * (rest.len() + 1)) = omega;
+            sum
+        },
+    }
+}
+
+theorem scratch_bound(regs: List<SysvNarrow>, arrays: List<Scratch>, valid: sysv_arrays_valid(regs, arrays) = True):
+    array_carve(arrays) <= array_limit()
+{
+    let few = Nat::le_of_leb(arrays.len(), 131, and_true_left(and_true_right(valid)));
+    let total = scratch_total(arrays, and_true_right(and_true_right(and_true_right(valid))));
+    have bounded: (array_carve(arrays) <= 131 * 4096) = omega;
+    bounded
 }
 
 fn scratch_args(arrays: List<Scratch>, bs: List<Nat>) → List<Value> {
@@ -116,7 +151,7 @@ fn ScratchLayout(spans: Spans, heap: Heap, low: u64, d, off: Nat, arrays: List<S
     }
 }
 
-theorem scratch_ptr(low: u64, d, off: Nat, small: off <= 4096, first: Bool):
+theorem scratch_ptr(low: u64, d, off: Nat, small: off <= array_limit(), first: Bool):
     (first = True → off = 0) → next_rip(low, d + off) = array_ptr(next_rip(low, d), off, first)
 {
     match first {
@@ -127,7 +162,7 @@ theorem scratch_ptr(low: u64, d, off: Nat, small: off <= 4096, first: Bool):
 
 theorem scratch_words(spans: Spans, heap: Heap, low: u64, d, off: Nat, first: Bool, arrays: List<Scratch>):
     (bs: List<Nat>) → ScratchLayout(spans, heap, low, d, off, arrays, bs) →
-    off + array_carve(arrays) <= 4096 → (first = True → off = 0) →
+    off + array_carve(arrays) <= array_limit() → (first = True → off = 0) →
     lower_values(spans, scratch_args(arrays, bs)) = array_words(arrays, next_rip(low, d), off, first)
 {
     match arrays {
@@ -135,7 +170,7 @@ theorem scratch_words(spans: Spans, heap: Heap, low: u64, d, off: Nat, first: Bo
         Cons(x, rest) => λ bs => match bs {
             Nil => λ no _ _ => false_elim(no),
             Cons(b, tail) => λ h small start => {
-                have size: (off + (x.space() + array_carve(rest)) <= 4096) = small;
+                have size: (off + (x.space() + array_carve(rest)) <= array_limit()) = small;
                 let base = trans(h.left.start, scratch_ptr(low, d, off, { omega }, first, start));
                 let next = scratch_words(spans, heap, low, d, off + x.space(), False, rest, tail,
                     h.right.right, { omega }, λ no => absurd(no));
@@ -238,7 +273,7 @@ theorem Site::array_admit<M>(self site: Site<M>, stack: Stack<M>(site.fetch, sit
     let has_entry = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
     let has = Nat::le_of_leb(1, arrays.len(), and_true_left(and_true_right(and_true_right(valid))));
     let few = Nat::le_of_leb(args + 2 * arrays.len(), 6, and_true_left(and_true_right(ready)));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(valid)));
+    let small = scratch_bound(regs, arrays, valid);
     let low: (i + 8 <= top) = omega(frame.base);
     let inside: (i + 8 <= stack.size) = omega(low, loan.room);
     let code = assemble(no_fills(), site.program, site.last);
@@ -268,7 +303,7 @@ theorem Site::array_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, s
     site.Tracked(stack, spans, s, i + 8 + array_reserve(arrays), ret, io, n, o, esc)
 {
     let size = array_reserve(arrays);
-    let small: (array_carve(arrays) + 8 <= 4104) = omega(Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(valid))));
+    let small = array_max(arrays, scratch_bound(regs, arrays, valid));
     let d = i + 8 + size;
     let t = front.state;
     let back = front.back;
@@ -277,7 +312,7 @@ theorem Site::array_tracked<M>(self site: Site<M>, stack: Stack<M>(site.fetch, s
         rewrite(sym(front.memory), in := stack.wrote_in_word(i + 8, spans, s.memory, i, Nat::le_refl(i + 8), back));
     let goal = site.Reached(stack, spans, s, d, ret, o);
     let finish = site.frame_finish(stack, spans, top, s, t, i, d, ret, back, many_back(size), many_close(size), i + 8, { omega },
-        { omega }, low, λ v => stack.many_back_steps(v, i, size, ret, small), loan, frame.room, λ m changes => {
+        { omega }, low, λ v => stack.many_back_steps(v, i, size, ret, omega(small)), loan, frame.room, λ m changes => {
             let kept = loan.array_return(i + 8, low, c, frame.held, frame.full, s.memory, m, changes);
             trans(rewrite(frame.slot, in := kept), saved)
         }, front.resident, front.kept, wrote, o);

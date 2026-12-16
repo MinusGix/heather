@@ -55,7 +55,7 @@ theorem distance_frame():
 
 theorem short_frame(): array_reserve([Scratch(1, 112)]) = 120 { refl }
 theorem long_frame(): array_reserve([Scratch(1, 113)]) = 136 { refl }
-theorem largest_frame(): array_reserve([Scratch(1, 4096)]) = 4104 { refl }
+theorem single_array_limit(): array_reserve([Scratch(1, 4096)]) = 4104 { refl }
 theorem bad_elem(): sysv_arrays_valid([], [Scratch(3, 1)]) = False { refl }
 theorem too_large(): sysv_arrays_valid([], [Scratch(8, 513)]) = False { refl }
 theorem missing_pair(): sysv_arrays_ready(scratch_word(), Start, [], 4, [Scratch(4, 1)]) = False { refl }
@@ -111,7 +111,17 @@ theorem two_entry<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<
 theorem overlapping_second(): sysv_arrays([], 2, two_slots()).nth(23) ≠ Some(0) {
     λ h => BitVec::ne_of_eq_bit(8, 16, 0, refl, Option::some_inj<u8>(16, 0, h))
 }
-theorem over_padding(): sysv_arrays_valid([], [Scratch(1, 4081), Scratch(1, 1)]) = False { refl }
+theorem over_padding(): sysv_arrays_valid([], [Scratch(1, 4081), Scratch(1, 1)]) = True { refl }
+theorem second_too_large(): sysv_arrays_valid([], [Scratch(1, 0), Scratch(1, 4097)]) = False { refl }
+
+// owned_scratch_tests.rounded_over crosses 4096 only after rounding.
+// The second pointer must advance by 16 and both adjustments use 4120.
+theorem rounded_pair(): sysv_arrays([], 0, [Scratch(1, 1), Scratch(4, 1023)]) =
+    [0x48, 0x81, 0xc4, 0xe8, 0xef, 0xff, 0xff,
+        0x48, 0x89, 0xe7, 0x48, 0xbe, 1, 0, 0, 0, 0, 0, 0, 0,
+        0x48, 0x89, 0xe2, 0x48, 0x81, 0xc2, 16, 0, 0, 0, 0x48, 0xb9, 255, 3, 0, 0, 0, 0, 0, 0,
+        0xe8, 8, 0, 0, 0, 0x48, 0x81, 0xc4, 0x18, 0x10, 0, 0, 0xc3] { refl }
+
 theorem not_enough_registers(): sysv_arrays_ready(two_body(), Start, [], 2, [Scratch(1, 16), Scratch(4, 4), Scratch(1, 1)]) = False { refl }
 theorem too_few_slots(): sysv_arrays_ready(two_body(), Start, [], 2, [Scratch(1, 16)]) = False { refl }
 theorem empty_slots(): sysv_arrays_valid([], []) = False { refl }

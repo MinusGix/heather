@@ -44,9 +44,9 @@ theorem array_stack_alignment(args: Nat, arrays: List<Scratch>):
     omega(eq, wide_alignment(count), array_alignment(arrays))
 }
 
-theorem array_stack_bounds(args: Nat, arrays: List<Scratch>, few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= 4096):
+theorem array_stack_bounds(args: Nat, arrays: List<Scratch>, few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= array_limit()):
     (array_stacked(args, arrays) <= array_slots(args, arrays)) ∧ ((array_slots(args, arrays) <= 256) ∧
-        ((0 < array_stack_size(args, arrays)) ∧ (array_stack_size(args, arrays) <= 6152)))
+        ((0 < array_stack_size(args, arrays)) ∧ (array_stack_size(args, arrays) <= array_limit() + 8 * 256 + 8)))
 {
     let count = array_stacked(args, arrays);
     have len: (count = args + 2 * arrays.len() - 6) = refl;
@@ -121,8 +121,8 @@ record ArrayMoves<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, stack: Stac
 
 theorem Stack::move_array_args<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     u: MachineState<M>, d, args: Nat, arrays: List<Scratch>, off, total: Nat, xs: List<SysvInput>,
-    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= 4096, fits_off: off + array_carve(arrays) <= 6160,
-    far: total <= 772, above: array_slots(args, arrays) <= total, count: many_widths(xs).len() = args - 6,
+    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= array_limit(), fits_off: off + array_carve(arrays) <= array_limit() + 8 * 256 + 16,
+    far: total + (args - 6) < far_slots(), above: array_slots(args, arrays) <= total, count: many_widths(xs).len() = args - 6,
     rsp: u.gprs.rsp = stack.at(d), fits: d + 8 * array_slots(args, arrays) <= stack.size,
     raw: stack.Passes(many_raw(xs), [], d + 8 * total + 8, zero_gprs(), u.memory),
     resident: CodeResident(fetch, u.memory, array_moves(args, arrays, off, total, many_widths(xs)), u.rip)):
@@ -193,7 +193,7 @@ record ArrayStackTransfer<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, sta
 theorem Stack::array_stack_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
     s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, xs: List<SysvInput>,
     valid: sysv_valid(regs) = True, filled: 6 < args + 2 * arrays.len(), few: args + 2 * arrays.len() <= 262,
-    small: array_carve(arrays) <= 4096, count: many_widths(xs).len() = args - 6,
+    small: array_carve(arrays) <= array_limit(), count: many_widths(xs).len() = args - 6,
     rsp: s.gprs.rsp = stack.at(i + 8 + array_stack_size(args, arrays)),
     room: array_stack_limit(i, args, arrays) <= stack.size,
     raw: stack.Passes(many_raw(xs), [], i + 8 + array_stack_size(args, arrays) + 8, zero_gprs(), s.memory),
@@ -219,7 +219,7 @@ theorem Stack::array_stack_enter<M>({fetch: FetchAccess<M>}, {data: ByteReadAcce
     let prefix = sysv_adapter<M>(regs, rs, valid, refl, fetch, data, stack.writes, s, head.left);
     let v = sysv_after(regs, rs, s);
     let pair = resident_split(fetch, s.memory, open, moves ++ dispatch, v.rip, head.right);
-    let start = stack.many_open_steps_bounded(v, d, size, bounds.right.right.left, bounds.right.right.right,
+    let start = stack.many_open_steps(v, d, size, bounds.right.right.left, omega(bounds.right.right.right),
         trans(prefix.right.left, rsp), pair.left);
     let u = stack.many_opened(v, d, size);
     let parts = resident_split(fetch, s.memory, moves, dispatch, u.rip, pair.right);

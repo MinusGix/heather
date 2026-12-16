@@ -68,3 +68,6 @@ theorem missing_budget(): sysv_guard_array_valid([], [1], 7, [Scratch(8, 1)], 7)
 theorem bad_count(): sysv_guard_array_valid([], [], 7, [Scratch(8, 1)], 4096) = False { refl }
 theorem short_signature(): sysv_guard_array_valid([], [], 1, [Scratch(8, 1)], 4096) = True { refl }
 theorem stack_slot(): guard_array_slot(4096 - 8, 7, [Scratch(8, 1)]) = 4168 { refl }
+
+theorem two_full_arrays(): sysv_guard_array_valid([], [1], 7, [Scratch(1, 4096), Scratch(8, 512)], 4096) = True { refl }
+theorem large_stack_slot(): guard_array_slot(4096 - 8, 7, [Scratch(1, 4096), Scratch(8, 512)]) = 12360 { refl }

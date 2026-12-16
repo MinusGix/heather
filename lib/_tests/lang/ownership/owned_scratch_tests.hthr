@@ -91,3 +91,14 @@ owned fn guarded_array_pack(a, b, c, d, n: u64, f: u8, g: u16) → ArrayPack {
 }
 
 theorem guarded_array_pack_value(): guarded_array_pack(1, 2, 3, 4, 5, 6, 7) = ArrayPack(3, 8, 4, 6, 7) { refl }
+
+// The two buffers use 4093 bytes but require 4112 after alignment.
+owned fn rounded_over() → u64 {
+    let mut a = List::on_stack(17u8, 1);
+    let mut b = List::on_stack(23u32, 1023);
+    (a.nth(0).unwrap_or(0)).as_u64() + (b.nth(1022).unwrap_or(0)).as_u64()
+}
+
+theorem rounded_over_val(): rounded_over() = 40 { refl }
+theorem rounded_over_stack(): rounded_over::stack = [1, 1023] { refl }
+theorem rounded_over_placed(): owned::place_prog_ok(rounded_over::schema, rounded_over::program) = True { rounded_over::placed }

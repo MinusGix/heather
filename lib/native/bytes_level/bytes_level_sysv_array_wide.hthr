@@ -106,7 +106,7 @@ theorem Site::array_wide_admit<M>(self site: Site<M>, rule: ScatterRule, stack: 
 {
     let offset = asm_labels(site.program, 1).same_sound(0, and_true_left(and_true_left(ready)));
     let has = Nat::le_of_leb(1, p.routines.len(), and_true_left(and_true_right(and_true_left(ready))));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(and_true_left(valid))));
+    let small = scratch_bound(regs, arrays, and_true_left(valid));
     let code = assemble(no_fills(), site.program, site.last);
     let pair = resident_split(site.fetch, s.memory, sysv_array_wide(regs, many_widths(extra), args, arrays, outputs, i + 8), code, s.rip, resident);
     let first = stack.array_wide_begin(s, i, regs, many_widths(extra), args, arrays, input.x, outputs,
@@ -129,7 +129,7 @@ theorem Site::array_wide_admit<M>(self site: Site<M>, rule: ScatterRule, stack: 
 
 theorem Site::array_wide_finish<M>(self site: Site<M>, rule: ScatterRule, stack: Stack<M>(site.fetch, site.data), spans: Spans, top: Nat,
     s: MachineState<M>, i: Nat, regs: List<SysvNarrow>, args: Nat, arrays: List<Scratch>, extra: List<SysvInput>,
-    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= 4096,
+    few: args + 2 * arrays.len() <= 262, small: array_carve(arrays) <= array_limit(),
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), heap: Heap, xs: List<Value>, bs: List<Nat>, c, b: Nat, plan: Scatter,
     input: ArrayWideInput<M>(site, stack, top, spans, s, heap, i, regs, args, arrays, extra, xs, bs, c, b, plan),
     ret: u64, saved: read_word(site.data, s.memory, stack.at(guard_array_slot(i, args, arrays))) = Some(ret),
@@ -173,7 +173,7 @@ theorem Site::array_wide_finish<M>(self site: Site<M>, rule: ScatterRule, stack:
             let all = stack.wrote_in_trans(k + 24, spans, s.memory, p.memory, w.memory, stores, done.wrote);
             let unchanged = loan.array_return(k + 24, { omega }, c, frame.held, omega(frame.full), s.memory, w.memory, all);
             let held = trans(rewrite(frame.slot, in := unchanged), saved);
-            let release = stack.many_back_steps_bounded(w, k, size, ret, { omega }, done.code, done.rsp, { omega }, rewrite(sym(shift), held));
+            let release = stack.many_back_steps(w, k, size, ret, { omega }, done.code, done.rsp, { omega }, rewrite(sym(shift), held));
             let u = stack.frame_release(w, k + 8 + size, ret, many_close(size));
             let first = machine_steps_trans(site.fetch, site.data, stack.writes, r.state, q, p, restored.steps, pop.proof.left);
             let last = machine_steps_trans(site.fetch, site.data, stack.writes, p, w, u, done.steps, release);
@@ -219,7 +219,7 @@ theorem Site::array_wide_tracked<M>(self site: Site<M>, rule: ScatterRule, stack
         esc, calls, going_least(n, o), Running(s, io)))
 {
     let few = Nat::le_of_leb(args + 2 * arrays.len(), 262, and_true_right(and_true_left(and_true_right(valid))));
-    let small = Nat::le_of_leb(array_carve(arrays), 4096, and_true_left(and_true_right(and_true_left(valid))));
+    let small = scratch_bound(regs, arrays, and_true_left(valid));
     let v = stack.array_wide_begun(s, i, regs, args, arrays, input.x);
     let t = front.state;
     let plan = scatter_plan(outputs);
