@@ -1159,7 +1159,7 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
 
 #[cfg(unix)]
 #[test]
-fn resident_proof_edits_resume_only_the_verified_prefix() {
+fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     let root = scratch_dir("proof");
     let sock = root.join("d.sock");
     let cache = root.join("cache");
@@ -1175,6 +1175,7 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
         client.push_str(&format!("theorem good{i}(): f9() = 7 {{ refl }}\n"));
     }
     client.push_str("theorem later(): f9() = 7 { good15() }\n");
+    client.push_str("fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }\n");
     let check = |proof: &str, ok: bool| {
         let src = client.replace("good15(): f9() = 7 { refl }", &format!("good15(): f9() = 7 {{ {proof} }}"));
         std::fs::write(root.join("client.hthr"), src).unwrap();
@@ -1193,20 +1194,33 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
     check("refl", true);
     let first = check("good0()", true);
     assert!(count(&first, "decl_lookups") >= 25, "{first}");
-    for body in ["good1()", "missing_proof", "good10()"] {
+    for body in ["good1()", "missing_proof", "\n  good10()\n"] {
         let result = check(body, body != "missing_proof");
         assert_eq!(fresh_items(&result, "client"), ["good15"]);
         assert_eq!(count(&result, "decl_records_decoded"), 0);
-        assert!(count(&result, "decl_lookups") <= 5, "{result}");
+        assert_eq!(count(&result, "decl_lookups"), 0, "{result}");
     }
     // A different process can consume the compact snapshot under the
     // same key. No part of the daemon checkpoint is required on disk.
     let disk = run_check(&root, &cache, &[], "client.hthr");
     assert!(disk.status.success() && String::from_utf8_lossy(&disk.stdout)
         .contains("1 semantic module replayed"), "{disk:?}");
+    // The multiline proof moved the warning and its suggested fix.
+    let hot = run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    let cold = run_check(&root, &root.join("cold-warnings"), &[], "client.hthr");
+    // Only the cold closure reports the count of hidden import warnings.
+    let client_diagnostics = |out: &Output| {
+        assert!(out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("warning[lint/nested-call]"), "{out:?}");
+        stderr.split("\nnote: ").next().unwrap().trim_end().to_owned()
+    };
+    assert_eq!(client_diagnostics(&hot), client_diagnostics(&cold));
+    assert_eq!(client_diagnostics(&disk), client_diagnostics(&cold));
     // A forward reference is fine. A cycle through an erased proof
     // must fail both with and without the checkpoint.
-    check("good16()", true);
+    let forward = check("good16()", true);
+    assert!(count(&forward, "decl_lookups") > 0, "{forward}");
     check("later()", false);
     for store in [&cache, &root.join("cold")] {
         let out = run_check(&root, store, &[], "client.hthr");
@@ -1214,6 +1228,10 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("cyclic dependency"), "{out:?}");
     }
     check("good2()", true);
+    // Matching the outer bytes alone cannot prove the change is inside
+    // one declaration. A second theorem must still be checked.
+    check("good1() } theorem inserted(): f9() = 7 { missing_proof", false);
+    check("good5()", true);
     // Moving to another theorem must never resume past it.
     let earlier = client.replace("good1(): f9() = 7 { refl }", "good1(): f9() = 7 { absent }");
     std::fs::write(root.join("client.hthr"), earlier).unwrap();

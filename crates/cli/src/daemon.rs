@@ -927,11 +927,12 @@ impl ResidentState {
             }
             drop(guard);
             if let [target] = targets {
-                let previous = self.proof.lock().unwrap().as_ref()
-                    .filter(|p| p.store == scope.unwrap_or(dir) && p.profiles == profiles)
-                    .map(|p| (p.graph.clone(), p.plan.clone()));
-                if let Some((before, plan)) = previous
-                    && let Some(updated) = plan.for_leaf_edit(&before, graph, *target, profiles[*target])
+                let previous = self.proof.lock().unwrap();
+                if let Some(p) = previous.as_ref()
+                    && p.store == scope.unwrap_or(dir) && p.profiles == profiles
+                    && let Some(updated) = p.plan.for_leaf_edit(
+                        &p.graph, graph, *target, profiles[*target], &p.checkpoint,
+                    )
                 {
                     return Some(Arc::new(updated));
                 }

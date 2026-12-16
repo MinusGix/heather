@@ -1,5 +1,7 @@
 //! A module pass's part of the elaborator: entering a module and elaborating its items in order.
 
+mod opaque;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use heather_syntax::{Decl, Item, Span, parse_file};
@@ -37,6 +39,7 @@ pub(crate) enum DemandTargets<'a> {
 enum Attempt {
     Demand,
     Edited,
+    Isolated,
     Hint(usize),
     Ordered(usize),
 }
@@ -147,30 +150,31 @@ pub struct ProofPrefix {
 }
 
 impl ProofPrefix {
-    fn refresh(&mut self, elab: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize) -> Option<()> {
-        use crate::demand_index::DemandIndex;
-        if !heather_kernel::rc::Rc::ptr_eq(&self.initial, &elab.committed)
-            || modules.len() != self.sources.len()
-            || !self.sources.iter().zip(modules).enumerate().all(|(i, ((name, text, profile), &(n, s, p)))|
+    fn same_inputs(&self, elab: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize) -> bool {
+        heather_kernel::rc::Rc::ptr_eq(&self.initial, &elab.committed)
+            && modules.len() == self.sources.len()
+            && self.sources.iter().zip(modules).enumerate().all(|(i, ((name, text, profile), &(n, s, p)))|
                 name == n && *profile == p && (i == target || text == s))
-        {
-            return None;
-        }
+    }
+
+    fn same_plan(&self, elab: &Elaborator, target: usize, file: &heather_syntax::File) -> bool {
+        let prep = &self.prepared;
+        let old = &prep.plans[target];
+        let plan = item_plan(file, &|n| prep.all_scc_inductive_members.contains(n) || elab.lookup_member(n).is_some());
+        file.items.len() == prep.files[target].items.len()
+            && plan.groups == old.groups && plan.kinds == old.kinds
+            && crate::demand_index::DemandIndex::induction_heads(file) == self.state.index.modules[target].induction_heads
+    }
+
+    fn refresh(&mut self, elab: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize) -> Option<()> {
+        if !self.same_inputs(elab, modules, target) { return None; }
         // The provider proved the old and new sources differ only within
         // this body. Check the two body-sensitive parts of the static pass
         // as well. In particular a new recursive call can merge groups.
         let mut file = parse_file(modules[target].1).ok()?;
         crate::return_tuples::expand(&mut file.items).ok()?;
-        let prep = &mut self.prepared;
-        let old = &prep.plans[target];
-        let plan = item_plan(&file, &|n| prep.all_scc_inductive_members.contains(n) || elab.lookup_member(n).is_some());
-        if file.items.len() != prep.files[target].items.len()
-            || plan.groups != old.groups || plan.kinds != old.kinds
-            || DemandIndex::induction_heads(&file) != self.state.index.modules[target].induction_heads
-        {
-            return None;
-        }
-        prep.files[target] = file;
+        if !self.same_plan(elab, target, &file) { return None; }
+        self.prepared.files[target] = file;
         Some(())
     }
 }
@@ -2361,7 +2365,7 @@ impl ModulePassMut<'_> {
                         }
                         prov.lookup_ordered(self, n)
                     }
-                    Attempt::Edited => None,
+                    Attempt::Edited | Attempt::Isolated => None,
                     _ if generator || matches!(item, Item::UseInstance(_)) => None,
                     _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing),
                 }
@@ -2466,7 +2470,7 @@ impl ModulePassMut<'_> {
             // or manufacture a cycle. Bound speculative recursion and try
             // at most once between real demands, even on a partial miss.
             let hint_depth = match attempt {
-                Attempt::Demand | Attempt::Edited => 0,
+                Attempt::Demand | Attempt::Edited | Attempt::Isolated => 0,
                 Attempt::Hint(depth) => depth,
                 Attempt::Ordered(_) => {
                     demand_ctx.pop_active(&members, ItemStatus::Unvisited);
@@ -2765,6 +2769,10 @@ impl ModulePassMut<'_> {
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
                     stats::suspend_item(rows);
+                }
+                if matches!(attempt, Attempt::Isolated) {
+                    demand_ctx.pop_active(&members, ItemStatus::Unvisited);
+                    return Ok(());
                 }
                 match need {
                     DemandNeed::Items(targets) => {
