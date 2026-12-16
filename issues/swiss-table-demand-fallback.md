@@ -27,3 +27,21 @@ Aim for the same repeat, repair and undo checks as the other real modules,
 then remove the Swiss-specific bounds from `scripts/bench-modules`.
 Measure [[demand-replay-retries]] separately on edits once the restart is
 gone.
+
+## Log
+
+- 2026-12-16: A temporary diagnostic on the CLI's upstream failure branch reported
+  an unknown type `Pair` in `owned::plain_parts`. The first use could reach
+  `Pair` through `common`'s re-export in the live scope, but the demand
+  index only scanned written imports for bare names. Until another item
+  committed the record, no lookup requested it. The CLI and daemon both
+  call `run_cyclic_demand_replay` with that index.
+
+  Bare lookup now includes the injected `common` edge alongside unlisted
+  imports. Qualified-only paths stay qualified. The four-file regression
+  in `unified_demand_cache` previously restarted on every warm check,
+  replaying four modules. It now reaches a one-module exact hit with zero
+  kernel checks. Both a bad target proof and an upstream change that
+  invalidates it give the same conversion failure in warm and cold runs.
+  The `order_independence` tests cover local and listed precedence,
+  ambiguous imports and qualified-only paths.

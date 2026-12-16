@@ -97,6 +97,52 @@ fn big_leaf_source() -> String {
 }
 
 #[test]
+fn cyclic_demand_follows_implicit_common_reexports_before_first_use() {
+    let root = scratch_dir("common-reexport");
+    let cache = root.join("cache");
+    // Keep the prelude in the cyclic demand graph. A cold, dependency-ordered
+    // run commits Pair first. Demand must be able to find it starting at mk.
+    std::fs::write(root.join("common.hthr"), "export pair::{Pair};\n").unwrap();
+    std::fs::write(root.join("pair.hthr"),
+        "import common;\nrecord Pair<A, B> { fst: A, snd: B }\n").unwrap();
+    let up = "fn mk(n: Nat) -> Pair<Nat, Nat> { Pair(n, n) }\n";
+    let client = "import up;\ntheorem result(): mk(1).fst = 1 { refl }\n";
+    std::fs::write(root.join("up.hthr"), up).unwrap();
+    std::fs::write(root.join("client.hthr"), client).unwrap();
+
+    let check = || run_check(&root, &cache, &["-L", "."], "client.hthr");
+    let cold = check();
+    assert!(cold.status.success(), "{cold:?}");
+    let demand = check();
+    assert!(demand.status.success(), "{demand:?}");
+    assert!(String::from_utf8_lossy(&demand.stdout).contains("0 semantic modules replayed"),
+        "upstream failure restarted the whole graph: {demand:?}");
+    let exact = check();
+    assert!(exact.status.success(), "{exact:?}");
+    let out = String::from_utf8_lossy(&exact.stdout);
+    assert!(out.contains("0 declarations kernel-checked")
+        && out.contains("1 semantic module replayed"), "{exact:?}");
+
+    // A stale proof would hide either a bad target or a changed dependency.
+    for (file, src, bad) in [
+        ("client.hthr", client, client.replace("= 1", "= 2")),
+        ("up.hthr", up, up.replace("Pair(n, n)", "Pair(2, n)")),
+    ] {
+        std::fs::write(root.join(file), bad).unwrap();
+        for store in [&cache, &root.join(format!("cold-{file}"))] {
+            let rejected = run_check(&root, store, &["-L", "."], "client.hthr");
+            assert_eq!(rejected.status.code(), Some(1), "{file} {store:?}: {rejected:?}");
+            assert!(String::from_utf8_lossy(&rejected.stderr).contains("conv/mismatch"),
+                "{file} {store:?}: {rejected:?}");
+        }
+        std::fs::write(root.join(file), src).unwrap();
+        let repaired = check();
+        assert!(repaired.status.success(), "{file}: {repaired:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
     let root = scratch_dir("direct-leaf");
     let cache = root.join("cache");

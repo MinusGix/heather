@@ -55,6 +55,30 @@ fn bad(src: &str) -> String {
 }
 
 #[test]
+fn implicit_common_obeys_bare_import_precedence_on_demand() {
+    use heather_elab::LintProfile::Default;
+    let probe = |client: &str| {
+        let mut e = Elaborator::with_prelude().unwrap();
+        e.elab_modules_on_demand(&[
+            ("common", "fn pick() -> Nat { 1 }", Default),
+            ("other", "fn pick() -> Nat { 2 }\nfn value() -> Nat { 3 }", Default),
+            ("client", client, Default),
+        ], &[2], None, false).map(|_| e)
+    };
+    let local = probe("theorem check(): pick() = 3 { refl }\nfn pick() -> Nat { 3 }").unwrap();
+    assert!(!local.has_global("common::pick"));
+    let listed = probe("import other::{pick};\ntheorem check(): pick() = 2 { refl }").unwrap();
+    assert!(!listed.has_global("common::pick"));
+    // A written path also adds an implicit dependency, but never opens it.
+    let path = probe("theorem check(): pick() = 1 { refl }\nfn three() -> Nat { other::value() }").unwrap();
+    assert!(path.has_global("common::pick"));
+    assert!(!path.has_global("other::pick"));
+    let (_, err) = probe("import other;\nfn result() -> Nat { pick() }")
+        .err().expect("distinct unlisted origins must be ambiguous");
+    assert!(err.to_string().contains("ambiguous"), "{err}");
+}
+
+#[test]
 fn upside_down_theorem_fn_and_inductive() {
     ok(r#"
 theorem main_thm(): use_box(MkBox(3)) = 3 { refl }
