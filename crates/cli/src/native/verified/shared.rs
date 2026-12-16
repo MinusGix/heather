@@ -171,6 +171,30 @@ theorem {p}_returns<M>(machine: Machine<M>{comma}{typed}): {p}_code().Computes(m
 ")
 }
 
+// Ask the shared planner why it found no row, or the shared emitter
+// why it rejected the exact placement we passed it. FunctionIR only
+// supplies the source-order dump, never a second proposed placement.
+pub(super) fn explain_refusal(fork: &mut Reading, module: &str, imports: &str, p: &str, source: &str, placement: Option<&str>) -> String {
+    let (stage, why) = match placement {
+        None => ("plan", "plan_refusal()".to_string()),
+        Some(ps) => ("lower", format!("refusal({ps})")),
+    };
+    let text = format!("{imports}
+import function_ir_refusal;
+import bytes_level_refusal;
+import utf8;
+fn {p}_reason() → List<Nat> {{ bytes_numbers(utf8::encode({p}_translated().{why})) }}
+fn {p}_nodes() → List<Nat> {{ {source}.shown_bytes() }}
+");
+    if fork.define_now(module, &text).is_err() { return String::new(); }
+    let mut said = |item: &str| fork.read(&format!("{module}::{p}_{item}")).ok()
+        .map(|raw| String::from_utf8_lossy(&raw.iter().map(|&b| b as u8).collect::<Vec<_>>()).into_owned());
+    let mut detail = String::new();
+    if let Some(s) = said("reason") { detail.push_str(&format!("\nProgram::{stage}: {s}")); }
+    if let Some(s) = said("nodes") { detail.push_str(&format!("\n  the function's nodes, values by their ids: {s}")); }
+    detail
+}
+
 // Each routine contributes one checked room and one length-prefixed
 // row of tagged places. This is the same place encoding as compile-owned.
 // Jump relaxation happens after reading the row, before certification.
@@ -191,21 +215,9 @@ fn {p}_failure() → List<Nat> {{ {p}_translated().plan_fail() }}
         let mut diagnostic = String::from("the verified lowering refused this program during register planning");
         let failed = fork.read(&format!("{module}::{p}_failure"))?;
         if let [k] = failed.as_slice() {
-            let why = format!("{probe}_planning_refusal");
-            let text = format!("{imports}import {probe};
-import {module};
-import function_ir_refusal;
-import bytes_level_refusal;
-import utf8;
-fn {p}_reason() → List<Nat> {{ bytes_numbers(utf8::encode({p}_translated().plan_refusal())) }}
-fn {p}_nodes() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
-");
-            fork.define(&why, &text);
-            let mut said = |item: &str| fork.read(&format!("{why}::{p}_{item}")).ok()
-                .map(|raw| String::from_utf8_lossy(&raw.iter().map(|&b| b as u8).collect::<Vec<_>>()).into_owned());
             diagnostic.push_str(&format!(": its function {k} of {count}, callees first"));
-            if let Some(s) = said("reason") { diagnostic.push_str(&format!("\nProgram::plan: {s}")); }
-            if let Some(s) = said("nodes") { diagnostic.push_str(&format!("\n  the function's nodes, values by their ids: {s}")); }
+            diagnostic.push_str(&explain_refusal(fork, &format!("{probe}_planning_refusal"), &format!("{imports}import {probe};\nimport {module};"),
+                p, &format!("{stem}_fn{k}()"), None));
         }
         return Err(diagnostic);
     }

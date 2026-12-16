@@ -47,7 +47,7 @@ const LENT_IMPORTS: &[&str] = &["function_ir_writes", "function_ir_lower_reads",
 
 /// And what one that stores into them needs: the run of a program over a
 /// file, and the ending the generator states it with.
-const WRITTEN_IMPORTS: &[&str] = &["function_ir_run", "rt_file_loop", "rt_file_returns"];
+const WRITTEN_IMPORTS: &[&str] = &["function_ir_run", "rt_file_loop"];
 
 /// What a program and its agreement need (`heather reflect`'s module).
 pub(super) const PROGRAM_IMPORTS: &[&str] = &["function_ir", "function_ir_eval", "function_ir_compile", "bitvec", "bool", "list", "logic", "nat", "option"];
@@ -1588,28 +1588,10 @@ fn {prefix}_read_{k}() → List<Nat> {{
         fork.define(&step, &text);
         let numbers = read(&mut fork, &step, &format!("read_{k}"))?;
         match numbers[..] {
-            // Which function and where in it: the library's mirror of the
-            // emitter's tests says (`function_ir_refusal`,
-            // issues/function-ir-planner-register-pressure.md). Each a read
-            // of its own, as every read here is.
             [] => {
-                let counts = if lent { format!("{prefix}_counts()") } else { "[]".to_string() };
-                let why = format!("{probe}_refusal");
-                let translated = format!("import bytes_level_refusal;\nimport utf8;\nfn {prefix}_routine_refused() → List<Nat> {{ bytes_numbers(utf8::encode({prefix}_translated().refusal({}))) }}\n",
-                    rest(&placement, placement.len()));
-                let text = format!("{imports}import function_ir_refusal;\n{}
-{translated}
-fn {prefix}_refused() → List<Nat> {{ {stem}_fn{k}().refusal_bytes({k}, {names}, {counts}, {prefix}_rooms()) }}
-fn {prefix}_shown() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
-", uses(&modules));
-                let defined = fork.define_now(&why, &text).is_ok();
-                let mut said = |item: &str| (if defined { read(&mut fork, &why, item).ok() } else { None })
-                    .map(|bytes| String::from_utf8_lossy(&bytes.iter().map(|&b| b as u8).collect::<Vec<u8>>()).into_owned());
-                let (at, nodes) = (said("refused"), said("shown"));
-                let routine = said("routine_refused").map(|s| format!("\nProgram::lower: {s}")).unwrap_or_default();
-                return Err(format!("the verified lowering refused this program with the planner's placement: its function {k} of {m}, callees first{}{routine}{}",
-                    at.map_or(String::new(), |at| format!(", at {at}")),
-                    nodes.map_or(String::new(), |nodes| format!("\n  the function's nodes, values by their ids: {nodes}"))));
+                let detail = shared::explain_refusal(&mut fork, &format!("{probe}_refusal"), &format!("{imports}{}", uses(&modules)),
+                    prefix, &format!("{stem}_fn{k}()"), Some(&rest(&placement, placement.len())));
+                return Err(format!("the verified lowering refused this program with the planner's placement: its function {k} of {m}, callees first{detail}"));
             },
             [count, places, names, ..] if count as usize >= taken && places as usize <= left && numbers.len() >= 3 + count as usize - taken => {
                 let new = count as usize - taken;
