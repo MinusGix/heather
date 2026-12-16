@@ -1296,15 +1296,20 @@ inductive Answer { Returned(results: List<BitVec(64)>, buffers: Buffers()), Gone
 // holding the buffers under the caller's room, the stack's words from the
 // caller's frame up (`above`), every register a callee keeps as it was in
 // `g0`, and the results in their registers. Gone: at the exit.
-fn Target::Ends(self t: Target, answer: Answer, env: Env, g0: Gprs, ret: BitVec(64), above: List<BitVec(64)>,
+fn Target::EndsAt(self t: Target, at: Nat, answer: Answer, env: Env, g0: Gprs, ret: BitVec(64), above: List<BitVec(64)>,
     tree: ITree<BitVec(64)>(Events::linux())) → Type {
     match answer {
         Returned(results, buffers) => (u: MachineState<X86Memory(t.r.profile)>) → u.rip = ret → t.site().Resident(u.memory) →
-            t.Bare(Env(env.words, buffers, env.args), t.index, above, u.gprs, u.memory) →
+            t.Bare(Env(env.words, buffers, env.args), at, above, u.gprs, u.memory) →
             ((x: Gpr) → Mem(x, Cons(Rbx, kept_pool())) → read_gpr(x, u.gprs) = read_gpr(x, g0)) →
             u.gprs.Holding(result_registers(), results) → SimPaid(t.io(), tree, u),
         Gone(status) => (u: MachineState<X86Memory(t.r.profile)>) → LinuxSyscallAt(t.io(), u) → LinuxExits(u, status) → SimPaid(t.io(), tree, u),
     }
+}
+
+fn Target::Ends(self t: Target, answer: Answer, env: Env, g0: Gprs, ret: BitVec(64), above: List<BitVec(64)>,
+    tree: ITree<BitVec(64)>(Events::linux())) → Type {
+    t.EndsAt(t.index, answer, env, g0, ret, above, tree)
 }
 
 // The one contract of a callee (docs/native/native-procedures-are-functions-design.md
