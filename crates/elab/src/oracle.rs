@@ -1062,12 +1062,12 @@ pub(crate) struct TermReducts<'a> {
     call: Option<Term>,
 }
 
-impl Iterator for TermReducts<'_> {
-    type Item = Term;
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl TermReducts<'_> {
+    /// Like `next`, distinguishing a head that cannot step (`Ok(None)`)
+    /// from a walk that ran out of budget before finding out.
+    pub(crate) fn try_step(&mut self) -> Result<Option<Term>, OutOfFuel> {
         if self.remaining == 0 {
-            return None;
+            return Err(OutOfFuel);
         }
         self.remaining -= 1;
         let refolded = self.call.as_ref().and_then(|call| {
@@ -1076,13 +1076,24 @@ impl Iterator for TermReducts<'_> {
         });
         let next = match refolded {
             Some(next) => next,
-            None => reduce::step_term_delta(&self.current, self.gamma, Defs::transparent(&self.oracle.world)).ok()??,
+            None => match reduce::step_term_delta(&self.current, self.gamma, Defs::transparent(&self.oracle.world))? {
+                Some(next) => next,
+                None => return Ok(None),
+            },
         };
         if defined_call(&self.oracle.world, &next) {
             self.call = Some(next.clone());
         }
         self.current = next.clone();
-        Some(next)
+        Ok(Some(next))
+    }
+}
+
+impl Iterator for TermReducts<'_> {
+    type Item = Term;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.try_step().ok().flatten()
     }
 }
 

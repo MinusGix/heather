@@ -349,8 +349,9 @@ result in that branch. Two useful continuations are
   Assumptions, reflexivity and word arithmetic discharge the premises.
   [Escape preservation](../../lib/lang/lexer/lexer_escape_preservation.hthr)
   uses this to separate the state dispatch from the arithmetic of each
-  helper. Specialize large arithmetic rules to the relevant operands
-  before passing them in, as in [this issue](../../issues/split-path-contract-stack.md).
+  helper. Pass the general `wait_hex` and `safe_small` rules directly.
+  When a candidate [runs out of reduction steps](../../issues/split-path-contract-stack.md)
+  while matching a case, the next candidate can still succeed.
 - `on_path(other_call, next)` uses the known branch equations to reduce a
   second call in the target and continues with `next`. If that call needs
   a decision the current facts cannot supply, `auto_path` reports it.

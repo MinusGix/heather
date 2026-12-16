@@ -325,10 +325,10 @@ by split_path(escape_finish(n), path_rules([safe_error, safe_scalar]))
 ```
 
 Each branch supplies its test equations to the relevant contract. The
-dispatcher uses the same tactic with the helper contracts instantiated
-at their inputs. Supplying the two hexadecimal arguments explicitly
-avoids a [checker stack overflow](../../issues/split-path-contract-stack.md)
-observed during more general rule matching.
+dispatcher passes `wait_hex` and `safe_small` directly. A failed match
+against the Unicode continuation leaves the goal for the next rule.
+The [unifier](../../issues/split-path-contract-stack.md) now distinguishes
+an exhausted reduction budget from a case stuck on a variable.
 
 The [emitter](../../lib/lang/lexer/lexer_quoted_emit.hthr) uses one
 proof for all four UTF-8 widths.

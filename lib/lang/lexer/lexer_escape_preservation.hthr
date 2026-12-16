@@ -51,9 +51,6 @@ theorem escape_range(bytes: Bool, s, b: u64, active: active_escape(bytes, s) = T
     let n = s - UNICODE_BASE;
     let finish = text(escape_finish(n), finish_range(n));
     let more = text(escape_extend(n, b), extend_range(n, b));
-    let d = escape_digit(b);
-    let high = wait_hex(bytes, d);
-    let low = safe_small(bytes, (s - HEX_LOW_BASE) * 16 + d);
     by split_path(lex_escape_step(s, b),
-        path_rules([safe_error, initial, high, low, brace, first, finish, more]), budget := 2048)
+        path_rules([safe_error, initial, wait_hex, brace, first, finish, more, safe_small]))
 }

@@ -6,6 +6,10 @@ import bitvec;
 import option;
 import pair;
 import lexer_values;
+import bool;
+import lexer_escape;
+import lexer_escape_range;
+import tactic;
 
 theorem simple_escapes(t: List<u64>):
     read_escape(0, Cons(110, t)) = Some(Pair(10, t)) ∧
@@ -26,3 +30,10 @@ theorem short_hex(): read_escape(1, [120, 48]) = None { refl }
 theorem empty_unicode(): read_escape(0, [117, 123, 125]) = None { refl }
 theorem surrogate(): read_escape(0, [117, 123, 68, 56, 48, 48, 125]) = None { refl }
 theorem past_unicode(): read_escape(0, [117, 123, 49, 49, 48, 48, 48, 48, 125]) = None { refl }
+
+// A mismatched hex contract must leave this Unicode goal available
+// to the next rule. Previously the unifier exhausted the process stack.
+theorem skip_hex_rule(bytes: Bool, b: u64, h: SafeStep(bytes, escape_extend(0, b))):
+    SafeStep(bytes, escape_extend(0, b)) {
+    by first_of([apply(wait_hex, assumption()), assumption()])
+}

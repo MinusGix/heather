@@ -1,6 +1,6 @@
 ---
 title: Applying wait_hex to escape_extend overflows the checker stack
-status: open
+status: closed
 labels: [tactics,crash]
 area: tactics
 milestone: [tac-general]
@@ -8,7 +8,7 @@ created: 2026-12-16
 updated: 2026-12-16
 ---
 
-The crash also occurs with ordinary `apply`, independently of any
+The crash also occurred with ordinary `apply`, independently of any
 path splitting. This is the smaller failing theorem from the isolation
 test.
 
@@ -29,11 +29,11 @@ theorem first(bytes: Bool, b: u64): SafeStep(bytes, escape_extend(0, b)) {
 The conclusion of `wait_hex` has a different form. This candidate should
 be rejected cleanly, allowing a subsequent tactic to try another rule.
 Applying the same rule to `SafeStep(bytes, UNICODE_FIRST)` yields the
-expected refusal. With `escape_extend(0, b)` the checker aborts instead.
+expected refusal. With `escape_extend(0, b)` the checker aborted instead.
 
-The checked [escape_range](../lib/lang/lexer/lexer_escape_preservation.hthr)
-specializes the two hex contracts to the digit and low-byte expressions.
-To reproduce, remove the local `high` binding from that theorem, keep
+The original [escape_range](../lib/lang/lexer/lexer_escape_preservation.hthr)
+specialized the two hex contracts to the digit and low-byte expressions.
+To reproduce on that revision, remove the local `high` binding, keep
 `low`, and use the following final expression.
 
 ```heather
@@ -54,6 +54,21 @@ Two controls passed with the same checker and budget.
 - Use `wait_hex(bytes, escape_digit(b))` in its original position. Even
   the general `safe_small` works as the final rule in this version.
 
-The exact phase of the overflow still needs isolation. The checker
-should either build the proof or report the failed application or budget
-without aborting. Keep the specialized version as a positive control.
+## Resolution
+
+The failing stack repeated `unify_unfolded` and `unify_tm_in` over
+12,000 times. At a head mismatch, the unifier takes up to 64 reduction
+steps to find a head that the pattern can match. A case stuck on a
+neutral scrutinee can expose its arms to inference
+([unify-through-match-arms](unify-through-match-arms.md)). The walk
+also returned a case when it ran out of steps while still computing
+the scrutinee. Each mismatch then started a fresh walk on the same
+case, keeping another pair of frames on the stack.
+
+`TermReducts::try_step` lets `AppUnify::next_head` distinguish a stuck
+head from an exhausted walk. Only the former exposes the case. The
+unit test in [app_unify.rs](../crates/elab/src/app_unify.rs) checks a
+short countdown to a local variable, an already stuck case, and a
+countdown that exceeds the step limit. The original `apply` now reports
+the conclusion mismatch and `escape_range` uses both general contracts
+with the default path budget.

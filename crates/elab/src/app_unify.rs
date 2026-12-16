@@ -547,12 +547,17 @@ impl AppUnify<'_> {
     /// former or constructor. A β-redex or an eliminator on the way is
     /// stepped through, as a whnf would: a definition whose body is a
     /// `match` on a constructor argument reaches the arm it selects. One
-    /// stuck on a neutral is no next head (`None`), and nor is a walk past
-    /// [`Unfold::NextHead`] head reducts or the oracle's fuel.
+    /// stuck on a neutral exposes the case for arm matching. A walk past
+    /// [`Unfold::NextHead`] head reducts or the oracle's fuel returns `None`.
     pub(crate) fn next_head(&self, cx: &Cx, t: &Term) -> Option<Term> {
         let head = spelling::app_spine(t).0.clone();
         let mut last = None;
-        for r in self.semantic_oracle().unfold(&cx.gamma, t, Unfold::NextHead) {
+        let oracle = self.semantic_oracle();
+        let mut walk = oracle.unfold(&cx.gamma, t, Unfold::NextHead);
+        // A still-reducing case at the limit is not a new head. Returning
+        // it would restart the walk at each mismatch, one recursive call
+        // per chunk of scrutinee evaluation (issues/split-path-contract-stack.md).
+        while let Some(r) = walk.try_step().ok()? {
             let exposed = match spelling::app_spine(&r).0 {
                 h @ (Term::GlobalTm { .. } | Term::Var(_)) => *h != head,
                 h => !unification::steps_through(h),
@@ -1444,4 +1449,43 @@ fn spine_head_bucket_key(
     h = (h.rotate_left(5) ^ base_word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     h = (h.rotate_left(5) ^ gamma_addr as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     h.rotate_left(26)
+}
+
+#[test]
+fn next_head_exposes_a_stuck_case_but_not_an_unfinished_one() {
+    use heather_kernel::term::LocalVar;
+
+    let elab = Elaborator::new();
+    let mut cx = Cx::empty();
+    let nat = || Rc::new(Type::Nat);
+    let sum = Type::Sum { lhs_level: Level::Zero, rhs_level: Level::Zero, lhs: nat(), rhs: nat() };
+    cx.push("x".into(), sum.clone(), Level::Zero);
+
+    // A case on a countdown to x. A short countdown reaches the neutral
+    // and allows arm matching. A long one must not let a mismatch restart
+    // reduction with a fresh budget (issues/split-path-contract-stack.md).
+    let var = || Rc::new(Term::Var(LocalVar(0)));
+    let case = |n: u64| Term::Case {
+        lhs_level: Level::Zero,
+        rhs_level: Level::Zero,
+        motive_level: Level::Zero,
+        lhs: nat(),
+        rhs: nat(),
+        motive: nat(),
+        case_l: var(),
+        case_r: var(),
+        scrut: Rc::new(Term::ElimNat {
+            level: Level::Zero,
+            motive: Rc::new(sum.clone()),
+            base: var(),
+            step: var(),
+            scrut: Rc::new(Term::NatLit(n.into())),
+        }),
+    };
+    let unify = AppUnify(&elab);
+    let Some(stuck @ Term::Case { .. }) = unify.next_head(&cx, &case(1)) else {
+        panic!("expected to reach the case on x");
+    };
+    assert!(unify.next_head(&cx, &stuck).is_none());
+    assert!(unify.next_head(&cx, &case(Unfold::NextHead.steps())).is_none());
 }
