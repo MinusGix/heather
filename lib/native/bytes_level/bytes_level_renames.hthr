@@ -16,7 +16,7 @@
 // `then` of `Ran` or an `and_then` of `Option`, and a few lemmas carry a
 // relation across one. What a call answers is placeless where its callees
 // are (`CallsRenamed`), and a program's table is, fuel by fuel.
-import bytes_level::{run};
+import bytes_level_views;
 import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -523,7 +523,7 @@ theorem program_renames(routines: List<Routine>, r: Renaming, blocks, blocks2: B
 // blocks, at every fuel.
 theorem run_renames(r: Renaming, p: Program, still: p.allocates() = False, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel, f: Nat,
     args: List<Value>, heap, renamed: Heap, rel: HeapRenamed(r, heap, renamed), io: Io):
-    RanRelated<Answer>(answer_renamed(r), run(p, blocks, fuel, f, args, heap, io), run(p, blocks2, fuel, f, rename_values(r, args), renamed, io)) {
+    RanRelated<Answer>(answer_renamed(r), run_views(p, blocks, fuel, f, args, heap, io), run_views(p, blocks2, fuel, f, rename_values(r, args), renamed, io)) {
     program_renames(p.routines, r, blocks, blocks2, written, still, fuel, f, args, heap, renamed, rel, io, io, refl)
 }
 
@@ -587,7 +587,7 @@ theorem related_shown(r: Renaming): (a, b: Ran<Answer>) → RanRelated<Answer>(a
 // same under any renaming of the blocks it starts with, at every fuel.
 theorem run_words_alike(r: Renaming, p: Program, still: p.allocates() = False, blocks, blocks2: Blocks, written: BlocksRenamed(r, blocks, blocks2), fuel, f: Nat,
     args: List<Value>, heap, renamed: Heap, rel: HeapRenamed(r, heap, renamed), io: Io):
-    shown(run(p, blocks2, fuel, f, rename_values(r, args), renamed, io)) = shown(run(p, blocks, fuel, f, args, heap, io)) {
-    related_shown(r, run(p, blocks, fuel, f, args, heap, io), run(p, blocks2, fuel, f, rename_values(r, args), renamed, io),
+    shown(run_views(p, blocks2, fuel, f, rename_values(r, args), renamed, io)) = shown(run_views(p, blocks, fuel, f, args, heap, io)) {
+    related_shown(r, run_views(p, blocks, fuel, f, args, heap, io), run_views(p, blocks2, fuel, f, rename_values(r, args), renamed, io),
         run_renames(r, p, still, blocks, blocks2, written, fuel, f, args, heap, renamed, rel, io))
 }

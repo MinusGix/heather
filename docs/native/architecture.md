@@ -96,8 +96,13 @@ claims about their source.
   and inconsistent stack headers. Runtime entries have separate
   [offset and memory contracts](../../lib/native/function_ir/function_ir_sysv_spans.hthr).
   Assembly, linking and loading remain assumptions.
-- [Scalar execution](../../lib/native/bytes_level/bytes_level_words.hthr)
-  stores one 64-bit word per local and keeps references separate. It
+- [The default evaluator](../../lib/native/bytes_level/bytes_level.hthr)
+  checks the program's operand widths before choosing how to execute it.
+  Both `run` and `run_peak` select [scalar execution](../../lib/native/bytes_level/bytes_level_words.hthr)
+  on success. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
+  covers programs with unresolved widths. `run_eq_views` and `peak_eq_views`
+  prove this choice preserves every answer and call depth. The scalar
+  file stores one 64-bit word per local and keeps references separate. It
   truncates operands before an operation and zero-extends its result for
   storage. [Program::as_words](../../lib/native/bytes_level/bytes_level_widths.hthr)
   collects the widths each routine reads and checks them against the
@@ -117,20 +122,43 @@ claims about their source.
     node needs its result equation only at its declared width. A reference
     contributes its address. This supplies the existing x86 emitter with
     its facts, including for fused operations.
-  - [Whole-program lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
-    transfers the machine contract to `run_words` by equivalence. For a
-    placed export this uses the same code and per-entry stack table. The
-    guarded theorem keeps the original call-depth calculation. The
-    structured body and call proofs still reason about `run` internally.
-  - For a word arriving from a call or loop, `cast_from_word` splits a
-    narrow read into an explicit `Resize` to a fresh id followed by the
-    original zero or sign extension. Its proof requires the old narrow
-    view to equal the low bits of the word and excludes the scratch id.
-  - For a [mixed-width shift](../../lib/_tests/native/bytes_level/bytes_level_words_tests.hthr),
-    the old 8-bit view shifts the low byte of the **input**. For 256,
-    narrowing before the shift returns 0 and narrowing after returns 16.
-    The checker refuses the ambiguous program. Choosing where to insert
-    the conversion requires knowledge of the intended operation.
+  - [Structured lowering](../../lib/native/bytes_level/bytes_level_words_body.hthr)
+    uses the same register assignment across a sequence and the selected
+    branch arm. Fresh ids keep the condition's low bit stable. Every loop
+    pass gets a fresh assignment. Only the words selected by `Again` or
+    `Leave` cross its boundary. Calls bind returned words and references
+    in the caller's scalar locals.
+  - [Stops](../../lib/native/bytes_level/bytes_level_words_stop.hthr)
+    cover exits and fuel exhaustion, including a completed prefix followed
+    by a stopped call or pass. [Routine proofs](../../lib/native/bytes_level/bytes_level_words_return.hthr)
+    use these facts and the completed runs directly for fixed placements
+    and guarded calls.
+  - [Scalar call depth](../../lib/native/bytes_level/bytes_level_words_peak.hthr)
+    counts the return address on entry to a call. Sequences and loop passes
+    take the maximum along the executed path. [Guarded lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
+    uses `stop_rooms(f, peak)` to cover both frame use and the callee's
+    entry check. `lower_tracks` allows a guard stop with an I/O prefix
+    when room is short. `lower_tracks_at` rules it out at the full bound.
+    Fixed placements use a constant room table. A separate
+    [compatibility proof](../../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+    proves equal peaks and equal room requirements for every checked run.
+  - [Function::explicit_reads](../../lib/native/bytes_level/bytes_level_casts.hthr)
+    starts above the function's ids and carries whole-word bindings through
+    control flow. It converts narrow reads with a fresh `Resize` before
+    extension and uses `node_demands` for arithmetic and comparisons. A repeated operand
+    shares its temporary. Store indices stay at 64 bits. Branch conditions
+    and loop exit tests read one bit. A join keeps only facts common to
+    both arms.
+    `translate_words` checks the resulting translation. Its certificate
+    covers the rewritten program. The original translation used by the
+    native compiler stays independent of this optional preparation step.
+  - For a [mixed-width shift](../../lib/_tests/native/bytes_level/bytes_level_casts_tests.hthr),
+    the old 8-bit view shifts the low byte of the **input**. The pass
+    retains the wide shift and computes the narrow shift separately when
+    the input is still available. With 256 and a shift of four, these
+    results are 16 and 0. The local proofs cover the extension and
+    logical shift rewrites.
+    A general equivalence proof for the whole traversal remains open.
 - [Checked copy selection](../../lib/native/bytes_level/bytes_level_copy_select.hthr)
   and [execution](../../lib/native/bytes_level/bytes_level_copy_run.hthr)
   cover a scoped computation followed by a 16-byte copy. The proof derives

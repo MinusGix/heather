@@ -6218,10 +6218,7 @@ theorem peel_then_replay_runs_below(table: List<Rule>, p: Program, plans: List<R
             Some(q) => λ h => {
                 let x = map_some_parts(replay_routines(table, mid.routines, plans), λ (routines: List<Routine>) => Program(routines), q, h);
                 let sim = replay_routines_sound(table, mid.routines, plans, x.witness, x.proof.left);
-                j(x.proof.right, λ r _ => RunsSame(mid, r),
-                    ⟨λ blocks fuel f args heap io =>
-                        program_runs_same(mid, Program(x.witness), sim, blocks, fuel, f, args, heap, io),
-                     routines_sim_len(mid.routines, x.witness, sim)⟩)
+                j(x.proof.right, λ r _ => RunsSame(mid, r), sim_runs_same(mid, Program(x.witness), sim))
             },
         })(refl);
     runs_below_trans(p, mid, replayed(table, mid, plans), h1, runs_below_of_same(mid, replayed(table, mid, plans), h2))

@@ -114,7 +114,7 @@ theorem Instr::memory_holds_words(self i: Instr, blocks: Blocks, spans: Spans, r
     stepped: i.step(blocks, c.views()).map(λ d => d.scalars()) = Some(after),
     agrees: c.locals.AgreesWords(spans, regs, kinds), later: after.locals.AgreesWords(spans, regs, bound),
     con: i.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)):
-    i.Holds(spans, blocks, register_views(regs), c.memory, after.memory) ∧ c.memory.Grows(after.memory) {
+    i.Holds(spans, blocks, register_views(regs), c.memory, after.memory) {
     let result = memory_result(i.step(blocks, c.views()), after, kept, stepped);
     let d = result.witness;
     let ran = result.proof.left;
@@ -123,15 +123,14 @@ theorem Instr::memory_holds_words(self i: Instr, blocks: Blocks, spans: Spans, r
     let now = c.locals.views().agrees_views(spans, regs, λ _ _ => refl, kinds, agrees);
     let next = d.locals.agrees_views(spans, regs, result.proof.right.left, bound, rewrite(sym(e), in := later));
     let facts = i.holds_of(blocks, spans, register_views(regs), kinds, bound, c.views(), d, checked, ran, now, next, λ h => rewrite(mem, con(h)));
-    let grown = rewrite(ran, in := i.step_grows(blocks, c.memory, c.views(), c.memory.grows_refl()));
-    rewrite(sym(mem), ⟨facts, grown⟩)
+    rewrite(sym(mem), facts)
 }
 
 theorem Instr::word_holds(self i: Instr, live: Live, blocks: Blocks, spans: Spans, regs: Nat → BitVec(64), kinds, bound: List<Typed>, c, after: WordConfig,
     fits: i.packable(live) = True, checked: i.check(kinds) = Some(bound), stepped: i.word_step(blocks, c) = Some(after),
     agrees: c.locals.AgreesWords(spans, regs, kinds), later: after.locals.AgreesWords(spans, regs, bound),
     con: i.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)):
-    i.Holds(spans, blocks, register_views(regs), c.memory, after.memory) ∧ c.memory.Grows(after.memory) {
+    i.Holds(spans, blocks, register_views(regs), c.memory, after.memory) {
     let memory = λ (a: Instr) (kept: Keeps(canonical_config, a.step(blocks, c.views()))) (valid: a.check(kinds) = Some(bound))
         (ran: a.step(blocks, c.views()).map(λ d => d.scalars()) = Some(after))
         (ok: a.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)) =>
@@ -140,8 +139,7 @@ theorem Instr::word_holds(self i: Instr, live: Live, blocks: Blocks, spans: Span
         Compute(n) => {
             let port = Bool::and_true_split(fits).right;
             let small = node_output(n).width.le_of_leb(64, Bool::and_true_split(Bool::and_true_split(port).left).right);
-            let facts = word_compute_holds(n, blocks, spans, regs, kinds, bound, c, after, small, checked, stepped, agrees, later);
-            ⟨facts, rewrite(facts.right, c.memory.grows_refl())⟩
+            word_compute_holds(n, blocks, spans, regs, kinds, bound, c, after, small, checked, stepped, agrees, later)
         },
         _ => memory(i, i.memory_keeps(blocks, c.views(), λ _ _ => refl), checked, stepped, con),
     }
@@ -175,16 +173,22 @@ theorem Instr::word_shape(self i: Instr, blocks: Blocks, c, after: WordConfig, r
     }
 }
 
+// A whole-word binding is canonical by construction. Project its scope
+// back to the scalar file pointwise, without requiring function equality.
+theorem project_scope(l, d: Locals, used, used2: List<Nat>, bound: List<Typed>, ok: Canonical(d),
+    s: Scopes(l, d, used, used2, bound)): Scopes(l, d.scalars().views(), used, used2, bound) {
+    let same: ((id: Nat) → d.Same(d.scalars().views(), id)) = λ id => ⟨λ w => sym(ok(w, id)), refl⟩;
+    ⟨⟨d.kinded_same(d.scalars().views(), used2, λ id _ => same(id), bound, s.left.left), s.left.right⟩,
+        ⟨λ id back => l.same_trans(d, d.scalars().views(), id, s.right.left(id, back), same(id)), s.right.right⟩⟩
+}
+
 theorem Instr::word_scopes(self i: Instr, blocks: Blocks, c, after: WordConfig, kinds, bound: List<Typed>, used, used2: List<Nat>,
     checked: i.check(kinds) = Some(bound), fresh: fresh_bind(used, i.binds()) = Some(used2), ran: i.word_step(blocks, c) = Some(after),
     scoped: Scoped(c.locals.views(), used, kinds)): Scopes(c.locals.views(), after.locals.views(), used, used2, bound) {
     let shape = i.word_shape(blocks, c, after, ran);
     let d = shape.witness;
     let one = bind_scopes(i.binds(), c.locals.views(), d, used, used2, kinds, bound, scoped, fresh, shape.proof.left, i.check_shape(kinds, bound, checked));
-    let same: ((id: Nat) → d.Same(d.scalars().views(), id)) = λ id => ⟨λ w => sym(shape.proof.right.left(w, id)), refl⟩;
-    rewrite(sym(shape.proof.right.right),
-        ⟨⟨d.kinded_same(d.scalars().views(), used2, λ id _ => same(id), bound, one.left.left), one.left.right⟩,
-         ⟨λ id back => c.locals.views().same_trans(d, d.scalars().views(), id, one.right.left(id, back), same(id)), one.right.right⟩⟩)
+    rewrite(sym(shape.proof.right.right), project_scope(c.locals.views(), d, used, used2, bound, shape.proof.right.left, one))
 }
 
 theorem WordLocals::agrees_of_views(self l: WordLocals, spans: Spans, regs: Nat → BitVec(64), kinds: List<Typed>):
@@ -200,28 +204,53 @@ theorem WordLocals::agrees_of_views(self l: WordLocals, spans: Spans, regs: Nat 
     }
 }
 
-// Check freshness forwards and carry the final register assignment
-// backwards. The same induction returns heap growth for allocation.
-fn WordLeaf(spans: Spans, blocks: Blocks, xs: List<Instr>, kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: WordConfig) → Type {
-    Scopes(c.locals.views(), after.locals.views(), used, used2, bound) ∧ ((regs: Nat → BitVec(64)) →
-        ((id: Nat) → Mem(id, used2) → after.locals.views().Shows(spans, register_views(regs), id)) →
-        c.locals.AgreesWords(spans, regs, kinds) ∧ (InstrsHold(spans, blocks, register_views(regs), xs, c.memory, after.memory) ∧ c.memory.Grows(after.memory)))
+// Growth has to be available before the final arena is known. In a
+// sequence the suffix justifies the arena at the end of the prefix.
+theorem Instr::word_effect(self i: Instr, blocks: Blocks, c, after: WordConfig, ran: i.word_step(blocks, c) = Some(after)):
+    c.memory.Grows(after.memory) ∧ (after.io = c.io) {
+    match i {
+        Compute(n) => {
+            let p = node_output(n);
+            let made = WordConfig(c.locals.put(p.id, n.value(c.locals.inputs())(p.width).resize(64)), c.memory, c.io);
+            match ok: n.pure() && n.defined(c.locals.inputs()) {
+                False => absurd(j(ok, λ b _ => (match b { False => None, True => Some(made) }) = Some(after), ran)),
+                True => {
+                    let e = Option::some_inj(made, after, j(ok, λ b _ => (match b { False => None, True => Some(made) }) = Some(after), ran));
+                    rewrite(sym(e), ⟨c.memory.grows_refl(), refl⟩)
+                },
+            }
+        },
+        _ => {
+            let result = memory_result(i.step(blocks, c.views()), after, i.memory_keeps(blocks, c.views(), λ _ _ => refl), ran);
+            let grown = rewrite(result.proof.left, in := i.step_grows(blocks, c.memory, c.views(), c.memory.grows_refl()));
+            rewrite(sym(result.proof.right.right), ⟨grown, bytes_level_scope::Instr::step_io(i, blocks, c.views(), result.witness, result.proof.left)⟩)
+        },
+    }
+}
+
+record WordLeaf(spans: Spans, blocks: Blocks, xs: List<Instr>, kinds, bound: List<Typed>, used, used2: List<Nat>, c, after: WordConfig) {
+    scope: Scopes(c.locals.views(), after.locals.views(), used, used2, bound),
+    growth: c.memory.Grows(after.memory),
+    world: after.io = c.io,
+    facts: (regs: Nat → BitVec(64)) → ((id: Nat) → Mem(id, used2) → after.locals.views().Shows(spans, register_views(regs), id)) →
+        (instrs_allocate(xs) = True → ArenaConsistent(spans, spans.arena, after.memory)) →
+        c.locals.AgreesWords(spans, regs, kinds) ∧ InstrsHold(spans, blocks, register_views(regs), xs, c.memory, after.memory),
 }
 
 theorem word_leaf(live: Live, blocks: Blocks, spans: Spans, xs: List<Instr>): can_pack_instrs(live, xs) = True →
     (kinds, bound: List<Typed>) → (used, used2: List<Nat>) → (c, after: WordConfig) →
     check_instrs(xs, kinds) = Some(bound) → fresh_instrs(xs, used) = Some(used2) → word_instrs(blocks, xs, c) = Some(after) →
-    Scoped(c.locals.views(), used, kinds) → (instrs_allocate(xs) = True → ArenaConsistent(spans, spans.arena, after.memory)) →
+    Scoped(c.locals.views(), used, kinds) →
     WordLeaf(spans, blocks, xs, kinds, bound, used, used2, c, after) {
     match xs {
-        Nil => λ _ kinds bound used used2 c after checked fresh ran scoped _ => {
+        Nil => λ _ kinds bound used used2 c after checked fresh ran scoped => {
             let base: WordLeaf(spans, blocks, [], kinds, kinds, used, used, c, c) =
-                ⟨⟨scoped, frames_refl(c.locals.views(), used)⟩, λ regs shows =>
+                WordLeaf(⟨scoped, frames_refl(c.locals.views(), used)⟩, c.memory.grows_refl(), refl, λ regs shows _ =>
                     ⟨c.locals.agrees_of_views(spans, regs, kinds, c.locals.views().agrees_of(spans, register_views(regs), used, shows, kinds, scoped.left)),
-                        ⟨refl, c.memory.grows_refl()⟩⟩⟩;
+                        refl⟩);
             rewrite(sym(Option::some_inj(c, after, ran)), sym(Option::some_inj(used, used2, fresh)), sym(Option::some_inj(kinds, bound, checked)), base)
         },
-        Cons(i, rest) => λ fits kinds bound used used2 c after checked fresh ran scoped con => {
+        Cons(i, rest) => λ fits kinds bound used used2 c after checked fresh ran scoped => {
             let parts = Bool::and_true_split(Bool::and_true_split(fits).right);
             let check = Option::and_then_some(i.check(kinds), λ (k: List<Typed>) => check_instrs(rest, k), bound, checked);
             let names = Option::and_then_some(fresh_bind(used, i.binds()), λ (u: List<Nat>) => fresh_instrs(rest, u), used2, fresh);
@@ -230,19 +259,19 @@ theorem word_leaf(live: Live, blocks: Blocks, spans: Spans, xs: List<Instr>): ca
             let k = check.witness;
             let u = names.witness;
             let one = i.word_scopes(blocks, c, mid, kinds, k, used, u, check.proof.left, names.proof.left, step.proof.left, scoped);
-            let more = word_leaf(live, blocks, spans, rest, parts.right, k, bound, u, used2, mid, after, check.proof.right, names.proof.right, step.proof.right,
-                one.left, λ h => con(or_true_by_r(i.allocates(), instrs_allocate(rest), h)));
-            let frames = frames_trans(c.locals.views(), mid.locals.views(), after.locals.views(), used, u, used2, one.right, more.left.right);
-            ⟨⟨more.left.left, frames⟩, λ regs shows => {
+            let more = word_leaf(live, blocks, spans, rest, parts.right, k, bound, u, used2, mid, after, check.proof.right, names.proof.right, step.proof.right, one.left);
+            let effect = i.word_effect(blocks, c, mid, step.proof.left);
+            let frames = frames_trans(c.locals.views(), mid.locals.views(), after.locals.views(), used, u, used2, one.right, more.scope.right);
+            WordLeaf(⟨more.scope.left, frames⟩, c.memory.grows_trans(mid.memory, after.memory, effect.left, more.growth), trans(more.world, effect.right),
+                λ regs shows con => {
                 let values = register_views(regs);
                 let start = shows_back(c.locals.views(), after.locals.views(), spans, values, used, used2, frames, shows);
                 let now = c.locals.agrees_of_views(spans, regs, kinds, c.locals.views().agrees_of(spans, values, used, start, kinds, scoped.left));
-                let tail = more.right(regs, shows);
-                let grown = tail.right.right;
+                let tail = more.facts(regs, shows, λ h => con(or_true_by_r(i.allocates(), instrs_allocate(rest), h)));
                 let head = i.word_holds(live, blocks, spans, regs, kinds, k, c, mid, parts.left, check.proof.left, step.proof.left, now, tail.left,
-                    λ h => arena_consistent_grows(spans, spans.arena, mid.memory, after.memory, grown, con(or_true_by_l(i.allocates(), instrs_allocate(rest), h))));
-                ⟨now, ⟨Exists(mid.memory, ⟨head.left, tail.right.left⟩), c.memory.grows_trans(mid.memory, after.memory, head.right, grown)⟩⟩
-            }⟩
+                    λ h => arena_consistent_grows(spans, spans.arena, mid.memory, after.memory, more.growth, con(or_true_by_l(i.allocates(), instrs_allocate(rest), h))));
+                ⟨now, Exists(mid.memory, ⟨head, tail.right⟩)⟩
+            })
         },
     }
 }
@@ -264,8 +293,8 @@ theorem word_instrs_hold(live: Live, blocks: Blocks, spans: Spans, xs: List<Inst
     ran: word_instrs(blocks, xs, c) = Some(after), scoped: Scoped(c.locals.views(), used, kinds),
     con: instrs_allocate(xs) = True → ArenaConsistent(spans, spans.arena, after.memory)):
     InstrsHold(spans, blocks, register_views(after.locals.registers(spans)), xs, c.memory, after.memory) {
-    word_leaf(live, blocks, spans, xs, fits, kinds, bound, used, used2, c, after, checked, fresh, ran, scoped, con)
-        .right(after.locals.registers(spans), λ id _ => after.locals.shows_registers(spans, id)).right.left
+    word_leaf(live, blocks, spans, xs, fits, kinds, bound, used, used2, c, after, checked, fresh, ran, scoped)
+        .facts(after.locals.registers(spans), λ id _ => after.locals.shows_registers(spans, id), con).right
 }
 
 // Discharge the emitter's facts, including fused instruction groups,

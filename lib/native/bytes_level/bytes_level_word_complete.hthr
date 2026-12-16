@@ -321,7 +321,8 @@ theorem word_dag_on_complete(p: Program, selected: Nat → Bool, f: Nat, ws: Lis
         ws, ready.proof.right.left, Heap::of([]), io);
     let end = λ (o: Ran<Answer>) => word_return(word_result(o), io);
     let same = dag_single(call.witness, io, trans(call.proof.left, ready.proof.right.right));
-    trans(call.proof.right, trans(same, sym(cong_fn(end, call.proof.right))))
+    let result = trans(run_eq_views(p, Blocks(λ _ => False), f + 1, f, word_args(ws), Heap::of([]), io), call.proof.right);
+    trans(result, trans(same, sym(cong_fn(end, result))))
 }
 
 theorem word_dag_complete(p: Program, f: Nat, ws: List<u64>, io: Io,

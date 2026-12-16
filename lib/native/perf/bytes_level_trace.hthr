@@ -968,7 +968,8 @@ theorem program_run_traced_erases(
 ): ran_erase(run_traced(p, layout, blocks, fuel, f, args, heap, io)) =
    run(p, blocks, fuel, f, args, heap, io)
 {
-    program_calls_traced_erases(p.routines, layout, blocks, fuel, f, args, heap, io)
+    trans(program_calls_traced_erases(p.routines, layout, blocks, fuel, f, args, heap, io),
+        sym(run_eq_views(p, blocks, fuel, f, args, heap, io)))
 }
 
 // ===========================================================================

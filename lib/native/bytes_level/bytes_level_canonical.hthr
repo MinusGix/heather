@@ -232,7 +232,8 @@ theorem program_canonical(routines: List<Routine>, blocks: Blocks, fuel: Nat): K
 // From a canonical heap, a run that is done answers a canonical heap.
 theorem run_canonical(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io, canonical: heap.Canonical(), a: Answer,
     ran: run(p, blocks, fuel, f, args, heap, io) = Done(a)): a.heap.Canonical() {
-    j(ran, λ o _ => RanAll<Answer>(canonical_answer, o), program_canonical(p.routines, blocks, fuel, f, args, heap, io, canonical))
+    j(trans(sym(run_eq_views(p, blocks, fuel, f, args, heap, io)), ran), λ o _ => RanAll<Answer>(canonical_answer, o),
+        program_canonical(p.routines, blocks, fuel, f, args, heap, io, canonical))
 }
 
 // ---------------------------------------------------------------------------

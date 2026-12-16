@@ -114,11 +114,18 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   preserve loop state on zero trips. [Scalar execution](../lib/native/bytes_level/bytes_level_words.hthr)
   stores one word per local. [Width inference and explicit casts](../lib/native/bytes_level/bytes_level_widths.hthr)
   support [whole-program equivalence](../lib/native/bytes_level/bytes_level_words_sound.hthr)
-  for checked programs. Runtime exports check widths per routine.
-  [Scalar leaf proofs](../lib/native/bytes_level/bytes_level_words_leaf.hthr)
-  derive register facts from the final words, and the
-  [machine theorem](../lib/native/bytes_level/bytes_level_words_lower.hthr)
-  transfers the original stack bound to scalar execution.
+  for checked programs. [Default runs and call depths](../lib/native/bytes_level/bytes_level.hthr)
+  use scalar locals when the check passes. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
+  preserve narrow reads of whole words and can retain both views of a
+  right shift. Runtime exports check widths per routine.
+  [Leaves](../lib/native/bytes_level/bytes_level_words_leaf.hthr),
+  [branches, loops and calls](../lib/native/bytes_level/bytes_level_words_body.hthr)
+  and [stopped runs](../lib/native/bytes_level/bytes_level_words_stop.hthr)
+  now supply the [placed x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr)
+  directly from scalar locals. [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+  use the [scalar call depth](../lib/native/bytes_level/bytes_level_words_peak.hthr).
+  [Peak and room equality](../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+  holds at every fuel, including for exits and unfinished calls.
   [Separate leaf and loop checks](../issues/owned-soa-insert-staging.md)
   keep slot-map and indexed-heap insertions within normal kernel fuel.
 - **Storage** · [Halfword loads and stores](../issues/bytes-level-copy-and-halfwords.md)

@@ -21,7 +21,8 @@ fn reads() → Live { Live::indexed([View(64, 0), View(32, 1), View(32, 2), View
 
 theorem swapped_runs(blocks: Blocks, fuel: Nat, args: List<Value>, heap: Heap, io: Io):
     run(swapped().packed(), blocks, fuel, 0, args, heap, io) = run(swapped(), blocks, fuel, 0, args, heap, io) {
-    swapped().packed_runs([reads()], refl, blocks, fuel, 0, args, heap, io)
+    rewrite(run_eq_views(swapped().packed(), blocks, fuel, 0, args, heap, io), run_eq_views(swapped(), blocks, fuel, 0, args, heap, io),
+        swapped().packed_runs([reads()], refl, blocks, fuel, 0, args, heap, io))
 }
 
 theorem swapped_word(io: Io):

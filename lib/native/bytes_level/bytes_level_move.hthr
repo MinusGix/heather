@@ -49,7 +49,9 @@ theorem runs_same_sym(p, q: Program, pq: RunsSame(p, q)): RunsSame(q, p) {
 }
 
 theorem runs_same_refines(p, q: Program, pq: RunsSame(p, q)): Refines(p, q) {
-    refines_of_same(p, q, pq.left)
+    refines_of_same(p, q, λ blocks n f args heap io =>
+        trans(sym(run_eq_views(q, blocks, n, f, args, heap, io)),
+            trans(pq.left(blocks, n, f, args, heap, io), run_eq_views(p, blocks, n, f, args, heap, io))))
 }
 
 theorem routines_sim_len(olds: List<Routine>): (news: List<Routine>) → RoutinesSim(olds, news) → news.len() = olds.len() {
@@ -66,7 +68,9 @@ theorem routines_sim_len(olds: List<Routine>): (news: List<Routine>) → Routine
 }
 
 theorem sim_runs_same(p, q: Program, sim: RoutinesSim(p.routines, q.routines)): RunsSame(p, q) {
-    ⟨λ blocks n f args heap io => program_runs_same(p, q, sim, blocks, n, f, args, heap, io),
+    ⟨λ blocks n f args heap io =>
+        rewrite(run_eq_views(q, blocks, n, f, args, heap, io), run_eq_views(p, blocks, n, f, args, heap, io),
+            program_runs_same(p, q, sim, blocks, n, f, args, heap, io)),
      routines_sim_len(p.routines, q.routines, sim)⟩
 }
 
@@ -299,8 +303,9 @@ theorem map_routines_calls(f: Routine → Routine, step: RoutineStep(f), rs: Lis
 theorem map_routines_runs_same(f: Routine → Routine, step: RoutineStep(f), p: Program):
     RunsSame(p, Program(map_routines(f, p.routines))) {
     ⟨λ blocks n g args heap io =>
-        ran_same_eq(run(p, blocks, n, g, args, heap, io), run(Program(map_routines(f, p.routines)), blocks, n, g, args, heap, io),
-            map_routines_calls(f, step, p.routines, blocks, n, g, args, heap, io)),
+        rewrite(run_eq_views(p, blocks, n, g, args, heap, io), run_eq_views(Program(map_routines(f, p.routines)), blocks, n, g, args, heap, io),
+            ran_same_eq(program_calls(p.routines, blocks, n, g, args, heap, io), program_calls(map_routines(f, p.routines), blocks, n, g, args, heap, io),
+                map_routines_calls(f, step, p.routines, blocks, n, g, args, heap, io))),
      map_routines_len(f, p.routines)⟩
 }
 
@@ -440,7 +445,9 @@ theorem map_routines_calls_below(f: Routine → Routine, step: RoutineBelowStep(
 
 theorem map_routines_runs_below(f: Routine → Routine, step: RoutineBelowStep(f), p: Program):
     RunsBelow(p, Program(map_routines(f, p.routines))) {
-    ⟨λ blocks n g args heap io => map_routines_calls_below(f, step, p.routines, blocks, n, g, args, heap, io),
+    ⟨λ blocks n g args heap io =>
+        rewrite(run_eq_views(p, blocks, n, g, args, heap, io), run_eq_views(Program(map_routines(f, p.routines)), blocks, n, g, args, heap, io),
+            map_routines_calls_below(f, step, p.routines, blocks, n, g, args, heap, io)),
      map_routines_len(f, p.routines)⟩
 }
 

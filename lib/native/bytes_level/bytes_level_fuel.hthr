@@ -134,7 +134,8 @@ theorem program_below(routines: List<Routine>, blocks: Blocks, fuel: Nat): Calls
 // One more fuel: the same outcome unless the run was still going.
 theorem run_monotone(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     run(p, blocks, fuel, f, args, heap, io).Below(run(p, blocks, fuel + 1, f, args, heap, io)) {
-    program_below(p.routines, blocks, fuel, f, args, heap, io)
+    rewrite(run_eq_views(p, blocks, fuel, f, args, heap, io), run_eq_views(p, blocks, fuel + 1, f, args, heap, io),
+        program_below(p.routines, blocks, fuel, f, args, heap, io))
 }
 
 // Below is kept along more fuel.

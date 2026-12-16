@@ -137,7 +137,7 @@ theorem wide_shape(rule: ScatterRule, p: Program, program: Prog, blocks: Blocks,
     ready: sysv_scatter_ready(rule, p, program, arity, outputs, regs, widths) = True):
     rule.Shape(scatter_plan(outputs), run(p, blocks, fuel, 0, args, heap, io))
 {
-    match fuel {
+    have shape: rule.Shape(scatter_plan(outputs), run_views(p, blocks, fuel, 0, args, heap, io)) = match fuel {
         Zero => trivial,
         Succ(rest) => match found: p.routines.nth(0) {
             None => trivial,
@@ -147,7 +147,8 @@ theorem wide_shape(rule: ScatterRule, p: Program, program: Prog, blocks: Blocks,
                 wide_call_shape(rule, r, blocks, program_calls(p.routines, blocks, rest), rest, args, heap, io, scatter_plan(outputs), and_true_right(yes))
             },
         },
-    }
+    };
+    j(sym(run_eq_views(p, blocks, fuel, 0, args, heap, io)), λ r _ => rule.Shape(scatter_plan(outputs), r), shape)
 }
 
 theorem scalars_lower(spans: Spans, vs: List<u64>): lower_values(spans, vs.map(λ x => Word(x))) = vs {
