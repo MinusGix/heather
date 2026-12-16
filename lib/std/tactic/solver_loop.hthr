@@ -130,60 +130,6 @@ priv fn prior_fields(p: Projected) → Tac<List<TypedProof>> {
     prepare_proofs(p.fields.map(λ f => Hd(f.term)))
 }
 
-priv fn exit_arith(b: InductionBranch) → Tac<Expr> {
-    loop_arith([], otherwise := λ g why => {
-        let facts <- collect_facts(<- carried_records(b), prior_fields);
-        match facts {
-            Nil => missing_premise(g, why),
-            _ => step_premise(g.target, facts, loop_arith(facts), prefer_head := True),
-        }
-    })
-}
-
-priv fn exit_quantified(b: InductionBranch) → Tac<Expr> {
-    under_inputs(12, [], λ _ => {
-        let g <- goal();
-        let rules = b.premises.map(λ l => TypedProof(Local(l.ref), l.ty));
-        let premise = step_premise(g.target, [], arith());
-        let result <- match <- apply_matching(rules, g, premise) as λ _ => Tac<Option<Expr>> {
-            Some(p) => pure(Some(p)),
-            None => {
-                let ps <- carried_records(b);
-                let facts <- collect_facts(ps, prior_fields);
-                apply_matching(facts, g, step_premise(g.target, facts, loop_arith(facts)))
-            },
-        };
-        match result {
-            None => fail("verify_loop: missing exit invariant", [At(Hd(g.target), Tried("exit", "quantified goal"))]),
-            Some(p) => pure(p),
-        }
-    })
-}
-
-priv fn loop_exit(depth: Nat, b: InductionBranch) → Tac<Expr> {
-    let g <- goal();
-    match depth {
-        Zero => fail("verify_loop: nested conjunction limit", []),
-        Succ(d) => step_premise(g.target, [], {
-            let w <- whnf_or(g.target);
-            match <- view(w) {
-                HPi(_) => focus(GoalInfo(w, g.locals), exit_quantified(b)),
-                HGlobal(_, name, _) => match string_eq_dec(name, "And") {
-                    Inl(_) => {
-                        let c <- record_ctor(w);
-                        supply_fields(c.fields, c.term, g.locals, loop_exit(d, b))
-                    },
-                    Inr(_) => match <- is_order_prop_handle(w) {
-                        True => exit_arith(b),
-                        False => first_of([assumption(), exit_arith(b)]),
-                    },
-                },
-                _ => exit_arith(b),
-            }
-        }),
-    }
-}
-
 priv fn same_operation(a, b: Handle) → Tac<Bool> {
     let x <- view(a);
     let y <- view(b);
@@ -197,11 +143,15 @@ priv fn named_rules(names: List<String>) → Tac<List<TypedProof>> {
     })
 }
 
-priv fn order_bridge(g: GoalInfo, a, b: Handle, laws: List<String>) → Tac<Expr> {
+priv fn order_bridge(g: GoalInfo, a, b: Handle, laws: List<String>, known: List<TypedProof>) → Tac<Expr> {
     let want <- quote_term(Nat::Le(${Hd(a)}, ${Hd(b)}));
     let ty <- as_type(want).or_fail("verify_loop: ");
     let rules <- named_rules(laws);
-    match <- apply_matching(rules, GoalInfo(ty, g.locals), step_premise(g.target, [], arith())) {
+    // Try the locals before asking for projections. The order law may
+    // require a property of the container carried as a record field.
+    let premise = step_premise(g.target, [], loop_arith([], otherwise := λ t _ =>
+        step_premise(t.target, known, loop_arith(known), prefer_head := True)));
+    match <- apply_matching(rules, GoalInfo(ty, g.locals), premise) {
         Some(p) => pure(p),
         None => fail("verify_loop: missing monotonicity proof", [At(Hd(ty), Tried("order", "needed comparison"))]),
     }
@@ -219,9 +169,9 @@ priv fn ordered_exclusion(laws: List<String>, facts: List<TypedProof>) → Tac<E
             Cons(a, Cons(b, Nil)) => {
                 let links <- collect_facts<TypedProof, Expr>(facts, λ p => match <- view(p.ty) as λ _ => Tac<List<Expr>> {
                     HEq(_, value) => match <- same_operation(a, value) {
-                        True => { let q <- order_bridge(g, a, value, laws); pure([q]) },
+                        True => { let q <- order_bridge(g, a, value, laws, facts); pure([q]) },
                         False => match <- same_operation(b, value) {
-                            True => { let q <- order_bridge(g, value, b, laws); pure([q]) },
+                            True => { let q <- order_bridge(g, value, b, laws, facts); pure([q]) },
                             False => pure([]),
                         },
                     },
@@ -280,12 +230,11 @@ priv fn changed_premise(r: LoopRule, facts, links: List<TypedProof>,
 // Reuse the frame solver's constructor order and unchanged fields.
 // Each changed field is proved in the branch, with the old fields in
 // scope alongside the evidence for this particular step.
-priv fn change_record(b: InductionBranch, r: LoopRule, facts, links: List<TypedProof>, g: GoalInfo, why: String) → Tac<Expr> {
+priv fn change_record(ps: List<Projected>, r: LoopRule, facts, links: List<TypedProof>, g: GoalInfo, fallback: Tac<Expr>) → Tac<Expr> {
     match <- view(g.target) {
         HGlobal(op, _, _) => {
-            let ps <- carried_records(b);
             match ps.filter(λ p => p.ty.id.same(op.id)) {
-                Nil => missing_premise(g, why),
+                Nil => fallback,
                 Cons(old, Nil) => {
                     let known = facts ++ (<- prior_fields(old));
                     let change = changed_premise(r, known, links);
@@ -297,11 +246,81 @@ priv fn change_record(b: InductionBranch, r: LoopRule, facts, links: List<TypedP
                 _ => fail("verify_loop: ambiguous prior invariant", []),
             }
         },
-        _ => missing_premise(g, why),
+        _ => fallback,
     }
 }
 
 priv record LoopGuard { facts: List<TypedProof>, links: List<TypedProof> }
+
+priv fn exit_field(b: InductionBranch, r: LoopRule, guard: LoopGuard) → Tac<Expr> {
+    loop_arith(guard.facts, otherwise := λ g why => {
+        let ps <- carried_records(b);
+        change_record(ps, r, guard.facts, guard.links, g, {
+            let fields <- collect_facts(ps, prior_fields);
+            match fields {
+                Nil => missing_premise(g, why),
+                _ => step_premise(g.target, fields, loop_arith(fields ++ guard.facts), prefer_head := True),
+            }
+        })
+    })
+}
+
+priv fn exit_quantified(b: InductionBranch) → Tac<Expr> {
+    under_inputs(12, [], λ _ => {
+        let g <- goal();
+        let rules = b.premises.map(λ l => TypedProof(Local(l.ref), l.ty));
+        let premise = step_premise(g.target, [], arith());
+        let result <- match <- apply_matching(rules, g, premise) as λ _ => Tac<Option<Expr>> {
+            Some(p) => pure(Some(p)),
+            None => {
+                let ps <- carried_records(b);
+                let facts <- collect_facts(ps, prior_fields);
+                apply_matching(facts, g, step_premise(g.target, facts, loop_arith(facts)))
+            },
+        };
+        match result {
+            None => fail("verify_loop: missing exit invariant", [At(Hd(g.target), Tried("exit", "quantified goal"))]),
+            Some(p) => pure(p),
+        }
+    })
+}
+
+// A successful test can add the last visited entry before returning.
+// Try the old prefix first, then extend it in this branch alone.
+priv fn exit_prefix(b: InductionBranch, guard: LoopGuard) → Tac<Expr> {
+    match guard.facts {
+        Nil => exit_quantified(b),
+        _ => first_of([exit_quantified(b), {
+            let g <- goal();
+            let fields <- collect_facts(<- carried_records(b), prior_fields);
+            extend_invariant(g, guard.facts ++ fields, guard.links)
+        }]),
+    }
+}
+
+priv fn loop_exit(depth: Nat, b: InductionBranch, r: LoopRule, guard: LoopGuard) → Tac<Expr> {
+    let g <- goal();
+    match depth {
+        Zero => fail("verify_loop: nested conjunction limit", []),
+        Succ(d) => step_premise(g.target, [], {
+            let w <- whnf_or(g.target);
+            match <- view(w) {
+                HPi(_) => focus(GoalInfo(w, g.locals), exit_prefix(b, guard)),
+                HGlobal(_, name, _) => match string_eq_dec(name, "And") {
+                    Inl(_) => {
+                        let c <- record_ctor(w);
+                        supply_fields(c.fields, c.term, g.locals, loop_exit(d, b, r, guard))
+                    },
+                    Inr(_) => match <- is_order_prop_handle(w) {
+                        True => exit_field(b, r, guard),
+                        False => first_of([assumption(), exit_field(b, r, guard)]),
+                    },
+                },
+                _ => exit_field(b, r, guard),
+            }
+        }),
+    }
+}
 
 // Apply an equivalence in either polarity, but only from an actual test
 // on this path. An implication remains available in its stated direction.
@@ -631,7 +650,7 @@ priv fn verify_exit(b: InductionBranch, r: LoopRule, guard: LoopGuard, g: GoalIn
     let rules <- named_rules(r.results);
     let direct = match rules { Nil => direct_result(guard.facts), _ => result_proof(rules, guard.facts) };
     let end = match r.finish {
-        Nil => loop_exit(6, b),
+        Nil => loop_exit(6, b, r, guard),
         _ => prove_exit(r, guard, g, rules),
     };
     match guard.facts ++ rules {
@@ -657,7 +676,7 @@ priv fn verify_step(b: InductionBranch, ih: LocalInfo, r: LoopRule, guard: LoopG
         Nil => first_of([exact(Local(ih.ref)), loop_arith(Cons(TypedProof(Local(ih.ref), ih.ty), facts))]),
         _ => {
             let change = changed_premise(r, facts, guard.links,
-                otherwise := λ t why => change_record(b, r, facts, guard.links, t, why));
+                otherwise := λ t why => change_record(<- carried_records(b), r, facts, guard.links, t, missing_premise(t, why)));
             complete(apply(Local(ih.ref), step_premise(g.target, facts, change, prefer_head := True)))
         },
     }

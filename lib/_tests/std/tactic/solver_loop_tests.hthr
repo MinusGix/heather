@@ -103,6 +103,46 @@ theorem walk_history(limit, fuel, i: Nat, before: History(i, limit)):
 theorem walk_prefix(limit, fuel, i: Nat, before: History(i, limit)):
     Prefix(walk(limit, fuel, i), limit) { by verify_loop() }
 
+// The successful guard justifies the last entry both on the early
+// return and on the step. The other exit copies the old prefix.
+fn stop_after_hit(limit, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => i,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => match k.le_dec(i) {
+                Inl(_) => i + 1,
+                Inr(_) => stop_after_hit(limit, k, i + 1),
+            },
+            Inr(_) => i,
+        },
+    }
+}
+
+theorem stop_record(limit, fuel, i: Nat, state: History(i, limit)):
+    History(stop_after_hit(limit, fuel, i), limit) { by verify_loop() }
+
+theorem stop_prefix(limit, fuel, i: Nat, state: History(i, limit)):
+    Prefix(stop_after_hit(limit, fuel, i), limit) { by verify_loop() }
+
+// A failed test does not justify counting the last element.
+fn overrun(limit, fuel, i: Nat) → Nat {
+    match fuel {
+        Zero => i,
+        Succ(k) => match score(i, limit).le_dec(limit) {
+            Inl(_) => overrun(limit, k, i + 1),
+            Inr(_) => i + 1,
+        },
+    }
+}
+
+// expect-error: verify_loop: missing prefix evidence
+theorem overrun_record(limit, fuel, i: Nat, state: History(i, limit)):
+    History(overrun(limit, fuel, i), limit) { by verify_loop() }
+
+// expect-error: verify_loop: missing prefix evidence
+theorem overrun_prefix(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
+    Prefix(overrun(limit, fuel, i), limit) { by verify_loop() }
+
 // An outer test of the same operation is not a second guard on this path.
 theorem unrelated_test(limit, fuel, i, other: Nat, elsewhere: score(other, limit) <= limit,
     prev: (j: Nat) → j < i → Seen(j, limit)): Prefix(walk(limit, fuel, i), limit) {

@@ -1015,11 +1015,17 @@ that later fields depend on. It then proves the changed fields from
 the old projections and the branch evidence. A missing proof names
 the field. Two candidate records are ambiguous.
 
-An exit may return the record or use its fields to prove a different
-result. In the [binary search tests](../../lib/_tests/std/data/search_loop_tests.hthr),
+An exit may return a changed record or use its fields to prove a
+different result. For example, [`stop_after_hit`](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
+can count the current entry and immediately return. The successful
+test justifies one more prefix entry on that exit, just as it does on
+the recursive path. The failed test only justifies keeping the prefix.
+
+In the [binary search tests](../../lib/_tests/std/data/search_loop_tests.hthr),
 `SearchWindow` packages three bounds and the two ordered exclusions.
-The same `verify_loop()` proof works with separate premises and with
-the record. Both versions need sortedness of the searched list.
+`SortedWindow` adds the sortedness proof as a sixth field. The same
+`verify_loop()` proof also works with separate premises. All three
+versions need sortedness of the searched list.
 
 ### Teaching the tactic about operations
 
