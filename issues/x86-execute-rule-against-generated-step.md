@@ -5,7 +5,7 @@ labels: [native,x86,semantics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-16
 ---
 
 [[isa-model-platform-assumption]] item 3 and [[hol-generated-isa-models]]
@@ -28,9 +28,10 @@ Heather (`lib/std/arch/x86_64/x86_64.hthr`):
 
 Generated (`vendor/sequent-isa/x86isa.hthr`):
 
-- `SqX86Machine<A, B, C, D>` over a storage record `SqX86Storage`; it also
-  has the vector registers, MXCSR, the direction flag and the FS and GS
-  bases, which Heather's state lacks.
+- `SqX86Machine<F, A, B, C, D>` over a storage record `SqX86Storage` (five
+  storage types since the 2026-12-16 bump; four before); it also has the
+  vector registers, MXCSR, the direction flag, the FS and GS bases and the
+  x87 state, which Heather's state lacks.
 - `sq_step_with(ops, cpu, u, s) → SqX86Result<…>`: fetch up to fifteen
   bytes at `rip`, `sq_decode`, execute. A function, made total by two
   parameters: `u: SqEflags` supplies every flag an instruction leaves
@@ -104,3 +105,42 @@ the table is volume, which is where the step-lemma layer of
 `add_rr_simulated` is proved in the library with the kernel cost of the
 proof recorded here, and the shape of `Agree` is settled with
 [[x86-64-machine-model]].
+
+## A first probe (2026-12-16)
+
+The generated half of the lemma, checked against the model at x86-hol
+`3bbead5` (`-L scripts/hol-import/heather -L vendor/sequent-isa`, after
+`import hol_prelude; import x86isa;` and the standard modules). Both
+theorems check by `refl`, a few milliseconds each once the model is
+loaded: the kernel reduces the decoder on concrete bytes, and the
+executor's 191-arm `match` on a constructor with the state, the processor
+record and the flag oracle all symbolic.
+
+```
+def Machine: Type = SqX86Machine<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>;
+fn bytes_of(xs: List<Nat>) → List<BitVec(8)> { xs.map(λ (n: Nat) => (BitVec::ofNat(n): BitVec(8))) }
+def add_rbx_rax: SqX86Instr = SqBinopC(SqADD, SqS64, SqRmReg((0: BitVec(4))), SqRmReg((3: BitVec(4))));
+
+// The bytes `48 01 d8` are `add %rbx, %rax`, three bytes long.
+theorem decode_add(): sq_decode(bytes_of([0x48, 0x01, 0xD8])) = SqDecodedC(add_rbx_rax, 3) { refl }
+
+// Executing it, for every processor record, flag oracle and state: one unfolding of the executor's arm.
+theorem exec_add(cpu: SqX86Cpu, u: SqEflags, s: Machine):
+    sq_execute_with(sq_functional_storage, cpu, u, add_rbx_rax, 3, s)
+    = sq_next_rip(3, SqNext(sq_write_sized(sq_functional_storage, SqS64, (0: BitVec(4)),
+          sq_binop_result(u, s.flags.cf, SqS64, SqADD, (s.regs)((0: BitVec(4))).band(sq_size_mask(SqS64)), (s.regs)((3: BitVec(4))).band(sq_size_mask(SqS64))).fst,
+          ((s with { flags = sq_binop_result(u, s.flags.cf, SqS64, SqADD, (s.regs)((0: BitVec(4))).band(sq_size_mask(SqS64)), (s.regs)((3: BitVec(4))).band(sq_size_mask(SqS64))).snd }): Machine)))) {
+    refl
+}
+```
+
+So the generated side of an integer step lemma costs nothing to state one
+unfolding down. What is left is the part this issue is about: unfolding
+`sq_write_sized`, `sq_next_rip` and `sq_binop_result` to the register and
+flag updates, and relating those to `Execute` under the `DefinedFlags`
+mask. The record update needs its type written (`(s with { … }): Machine`)
+or the elaborator cannot infer the state's first type argument.
+
+## Log
+
+- 2026-12-16: Not started; two things from the 2026-12-16 bump of the generated model to start from. The state type gained a parameter and a field (x87), so state the relation over one alias for the instance and not over `SqX86Machine<…>` spelled out ([[isa-model-platform-assumption]] log, same date); the definitions `ADD r64, r64` goes through did not change in the bump beyond that retyping. And check the lemma file without `--cache` while it is under edit: a file that imports `x86isa` and uses its step re-elaborates the model on its first check and after every edit, and over a warm declaration store that takes about two and a half minutes and stops at the default rail every time, where without the store it takes half a minute and finishes ([[import-over-warm-declaration-store-elaborates-slowly]]). Half a minute per edit is still the loop to shorten before many lemmas are written: keep the lemmas about one instruction form in a file of their own, so that an edit pays for the model once and not for the neighbours' proofs too. A probe the same day (body, "A first probe") found the generated side of the lemma cheap: decode and one unfolding of the executor's arm are both `refl`.

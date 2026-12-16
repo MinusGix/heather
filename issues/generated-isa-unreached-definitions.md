@@ -5,11 +5,11 @@ labels: [native,x86,generator,testing]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-16
 ---
 
 The hardware replay says the generated x86-64 model agrees with a processor
-on 5,902 cases. It does not say how much of the model those cases run. A
+on 6,334 cases (`vendor/sequent-isa/replay.tsv`; 5,902 when this was filed). It does not say how much of the model those cases run. A
 definition no case reaches has been checked by the kernel for type and by
 nothing for meaning: not by hardware, and not against HOL, since the
 translation is trusted there ([[hol-generated-isa-models]] item 2).
@@ -31,7 +31,8 @@ does nothing else reach?
 
 ## Scope
 
-1. **Instruction coverage.** For every case in the four corpora, evaluate
+1. **Instruction coverage.** For every case in the corpora (four when this
+   was filed, seven since the 2026-12-16 bump), evaluate
    `sq_decode` on its bytes and record the constructor of `SqX86Instr` and
    the operand shapes. Report the constructors no case decodes to, and the
    ones only one or two do.
@@ -63,3 +64,7 @@ does nothing else reach?
 
 The three reports exist as a tier of `scripts/hol-import/run` and their
 first output is summarised here.
+
+## Log
+
+- 2026-12-16: Item 1's first output, after the bump to x86-hol `3bbead5` (191 constructors of `SqX86Instr`, 6,781 observations in seven corpora). Method: a `tag` function with one arm per constructor, generated from the `SqX86Instr` line of the module, and a linear sweep of each case's code bytes with `sq_decode` by `heather eval` (files of 150 cases; under a minute for everything, since decoding is cheap where executing is not), joined with the replay's verdict per case. Result: 173 constructors are decoded to by at least one case that agrees with the processor. 8 are decoded to only by cases the evaluator does not finish, so nothing has checked them: `SqX87ArithInt`, `SqX87CompareMem`, `SqX87CompareInt`, `SqX87Round`, `SqX87Scale`, `SqX87StoreBCD`, `SqCvtSI2SD`, `SqVFpDot`. `SqX87SaveEnv` is reached only by the 12 cases left out for their processor profile. 9 are decoded to by no execution observation at all: `SqPauseRexB`, `SqX87Store80`, `SqX87StoreStack`, `SqX87Exchange`, `SqX87Free`, `SqX87StoreCW`, `SqX87StoreSW`, `SqMmxStore`, `SqMmxLoadQ` (x86-hol's decode and encoding corpora, which have no harness here, may reach them). So 18 of 191 have no evidence on the Heather side, all but two of them (`SqCvtSI2SD`, `SqVFpDot`) from the last week's work upstream (x87, MMX, `PAUSE`). Thin rather than absent: 39 more constructors rest on one or two agreeing cases (`SqLahf`, `SqSahf`, `SqCallInd`, most of the AVX2 permutes and 128-bit lane moves, `SqVzeroupper`, `SqVzeroall`, the MMX register moves), and for 13 fewer than half of the cases that decode to them give a result (`SqX87Arith` 13 of 65, `SqVFmaPacked` 38 of 144, `SqFxRestore` 4 of 24). Two cases the decoder rejects are meant to be rejected (`lock add` to a register, `vaesimc` with a reserved field set). The other direction, same day: the 17 constructors Heather's compilers emit today ([[isa-model-platform-assumption]] log) have between 6 (`SqCall`) and 261 (`SqBinopC`) observations each, and every one of those agrees. The sweep was a scratch script; as a tier of `run` it is about forty lines beside `gen_replay.py`, and the constructor list wants to come from the dump rather than from the module's text. Items 2 and 3 (definitions and library entries reached) are not started; `heather eval` has no profile of the definitions it enters.

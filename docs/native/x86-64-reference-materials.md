@@ -50,7 +50,11 @@ Not part of the 2026-08-25 cache; clone at the pinned commits when needed.
 | `models/arm64-hol/` | [SequentAI/arm64-hol](https://github.com/SequentAI/arm64-hol), `cf4f74c7ef1a347f32ad2121a8e584cde14bb511` | The same for A64 at EL0, with a simulation proof against Arm's ASL-derived Armv9.4-A specification (`asl-equiv/`). Relevant only if an A64 model is started. | BSD-3-Clause, Sequent; `asl-equiv/model/` is BSD-3-Clause-Clear (Arm), `asl-equiv/lib/` is Lem's and Sail's. |
 
 Both are two weeks old at these commits and change daily, so a use of them
-names its commit. `docs/surveys/sequent-hol-isa-survey.md` has what they
+names its commit. These are the commits the survey read. The models
+generated from them (`vendor/sequent-isa/`) have moved since and name their
+own: the `source` lines of each dump, repeated at the head of each module,
+and `scripts/hol-import/run drift` says what a move changed.
+`docs/surveys/sequent-hol-isa-survey.md` has what they
 contain, how they compare with Heather's model, the licence review §2 below
 asks for, and a probe replaying x86-hol's observations against Heather's
 decoder and executor. In the authority order of §2 they sit with ACL2

@@ -148,7 +148,7 @@ does not give x86's ordering; Rosetta does), self-modifying code, signals.
    it. A difference with none of the three is a bug to file.
 5. **Only then choose the kernel-checked slice.** The replay cases worth a
    `refl` theorem in the suite are the ones on this list, not a sample of
-   the 5,902.
+   the cases that agree (`vendor/sequent-isa/replay.tsv`).
 
 ## Done when
 

@@ -5,7 +5,7 @@ labels: [native,x86,arm64,generator]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-10
-updated: 2026-12-11
+updated: 2026-12-16
 ---
 
 Minus wants Heather's machine modelling to grow by a large step with less
@@ -83,9 +83,10 @@ HOL proofs (see Out of scope).
    need both this and the floating-point corpus before they are believed.
 3. **Shape of the output.** One module per HOL theory; a naming scheme
    that does not need the `Sq` prefix everywhere; output through
-   `scripts/fmt`; no lint warnings (582 today, and one line per
-   definition, so a diff after an upstream bump is unreadable). The header
-   naming the upstream commits and carrying the notices is done.
+   `scripts/fmt`; no lint warnings (656 for x86-64 after the 2026-12-16
+   bump, and one line per definition, so a diff after an upstream bump is
+   unreadable; `run drift` reads the dumps instead). The header naming the
+   upstream commits and carrying the notices is done.
 4. **Relate it to `lib/std/arch/x86_64/`.** For the instructions both
    models have, prove that Heather's `Execute` step is one the generated
    `step` allows, reading the generated model's undefined-flag oracle
@@ -93,15 +94,29 @@ HOL proofs (see Out of scope).
    be justified against the generated model, and
    [[x86-flags-vendor-defined]] can read the vendor-defined flags
    off it.
-5. **Upstream drift.** Bumping is `run dump`, `translate`, `check`,
-   `replay` after editing the pins. Missing: a report of which definitions
-   changed. Both upstreams change many times a day.
+5. **Upstream drift.** Bumping is `run dump`, `drift`, `translate`,
+   `check`, `replay` after editing the pins. `run drift` (2026-12-16)
+   reports, per theory, the datatypes, constructors and fields that came
+   and went and the definitions added, removed, changed, or only retyped;
+   `translate` fails when a definition is left out that `hints.json` does
+   not list. Both upstreams change many times a day. Still by hand, and
+   found only by something failing: the theory lists in `run` (from the
+   ISA theory's `Ancestors`), and the whole replay side. `parse_cases.py`
+   reads the case theories by regular expression and
+   `replay_harness.hthr` is written after upstream's harness, so a change
+   of machine state, case shape or agreement predicate upstream needs both
+   edited. The export already gives typed terms for the ISA theories; the
+   case theories and `x86TestHarness` could come the same way, which would
+   leave only the functional-state instance written by hand.
 6. **Keep the checked-in modules honest in the suite.** Nothing runs
-   `run translate --check` (seven seconds of Python, too slow for the
-   pre-checks of every `scripts/test`) or `run check` (the two modules take
-   about 22 s with a cold cache) automatically. Decide the lane; a `--pr`
-   step that runs when the diff touches `scripts/hol-import/` or
-   `vendor/sequent-isa/` would cover both.
+   `run translate --check` (seconds of Python, too slow for the
+   pre-checks of every `scripts/test`) or `run check` (tens of seconds for
+   the two modules with a cold cache) automatically. Decide the lane; a
+   `--pr` step that runs when the diff touches `scripts/hol-import/` or
+   `vendor/sequent-isa/` would cover both. It has to run on changes under
+   `lib/` too: the modules import `logic`, `bitvec`, `list` and the rest,
+   and a renamed or retyped library function breaks them with nothing to
+   say so until the next bump.
 
 ## Decided (Minus, 2026-12-10)
 
@@ -137,3 +152,4 @@ their replay would be needed anyway.
 - 2026-12-10: 2026-12-10: checked in. `vendor/sequent-isa/` holds the typed dumps (xz) and both generated modules under BSD 3-Clause, with `THIRD-PARTY-NOTICES.md` at the root. The driver is three tiers: `dump` (HOL4), `translate [--check]` (Python), `check`/`replay` (Heather). Verified: the export reproduces the earlier dumps byte for byte; `translate --check` passes on repeated runs; both checked-in modules kernel-check from scratch (15 s and 7 s); a forty-case replay slice through the new driver agrees. The body gained the trust plan and Minus's two decisions.
 - 2026-12-11: Scope item 1, in part. The replay harness carries MXCSR, the upper YMM halves and the FS and GS bases, and `run replay` takes all four kinds of x86-hol observation under the agreement x86-hol defines for each (`CORPUS`, `LIMITS`). Against the checked-in model: `exec` 5,139 of 5,143 agree (the same four `idivq` cases exhaust the evaluator), `avx` 180 of 180, `fp` 387 of 516 and `avx_fp` 196 of 441, with no disagreement anywhere. The 374 floating-point cases without an answer ran out of memory or budget: the instructions that round a binary64 result and some that round several binary32 lanes ([[nat-wide-evaluation]]). The three float overrides are exercised by every comparison, minimum, maximum and NaN case, all of which ran. One translation change made binary32 arithmetic replayable at all: `DIV` and `MOD` by a syntactic power of two are written as the shifts `h_div_pow2` and `h_mod_pow2`, proved equal to `Nat::div` and `Nat::mod` in the prelude; both models were regenerated from the unchanged dumps. Still open under item 1: binary64 arithmetic, the decode corpus, the A64 harness, and stating cases as kernel theorems. What the model does not cover at all is in [[generated-isa-model-coverage-gaps]].
 - 2026-12-11: Scope items now have their own issues. Item 1's A64 half is [[arm64-hol-observation-replay]]. Item 4 starts with one instruction in [[x86-execute-rule-against-generated-step]], which also fixes the direction: the theorem that moves trust is that every generated step is one `Execute` allows, the converse of this item's wording. Item 2 (auditing the translation against HOL by `EVAL` instances) is put behind [[generated-isa-unreached-definitions]]: evidence about the translated artifact (the replay, [[float-model-rounding-rounds-to]], the `Execute` lemmas) holds whatever the translation did, so agreement with HOL is worth buying only where none of those reach, and the first job is to list where that is. What to check in the kernel, and in what order, is [[execution-environment-differences]]: the replay cannot see a model that defines too much, or an environment that is not the recorded processor.
+- 2026-12-16: Upstream bump: x86-hol `4f90811` to `3bbead5` (64 commits in six days: x87, binary80, MMX, FXSAVE/FXRSTOR) and arm64-hol `cf4f74c` to `e712d79` (27 commits: scalar floating point, FPCR/FPSR). Translated: 550 of 551 x86-64 definitions and 267 of 267 A64 ones, both modules kernel-check, `translate --check` matches. `run drift` (new) reads the bump: of the definitions the old x86 model had, 9 changed in body and 46 only in type; the state gained a fifth storage parameter and an `x87` field, the processor record went from 5 fields to 19, the instruction type from 137 constructors to 191; A64 gained 2 definitions in `arm64Isa` and changed 5. The hardware replay on the new model, whole (`vendor/sequent-isa/replay.tsv`, new): 6,334 of 6,781 observations agree, none disagrees, 399 give no result and 48 are left out. By kind: scalar and SSE integer 5,139 of 5,143 (the four `idiv`), SSE float 434 of 516, AVX/FMA/F16C float 258 of 441, AVX integer 180 of 180, x87 102 of 227, MMX 181 of 185, the x87 transcendental and save-image slice 40 of 89 with 48 left out because they run under a record of one processor's results that `parse_cases.py` does not carry. Every case without a result is the evaluator: its step budget, or the 8 GiB rail on binary64 and binary80 rounding ([[nat-wide-evaluation]]), so most x87 arithmetic (65 of 79 cases) and most binary64 FMA (102 of 130) have no evidence on this side. What the bump broke, each now guarded: (1) the translator dropped `execute_with`, `step` and `run` without failing, for want of two library entries (`REPLICATE`, `BIT`); `translate` now fails on anything left out that `hints.json` does not list under `left_out`. (2) The replay harness spelled the state type out and stopped checking; it now builds the processor records from `sq_default_cpu` and carries the x87 state. (3) `parse_cases.py`, regular expressions over SML, broke three ways (a `0w` literal, `bytes_of_num`, record literals for processor profiles). (4) Three evaluations in parallel near the memory rail were killed by the kernel and counted as no answer; `run replay` now shares the free memory in a first pass and reruns what stopped there one at a time. (5) One case that exhausts the evaluator hid its file-mate; cases of a file without a result now get a file each, and the comparison counts cases. The float counts rose against the last replay (387 to 434, 196 to 258); (4) and (5) are the likely reason, since the cases still without a result stop where they did, but the two runs were not compared case by case and used different builds of the evaluator. Cost by shape: the x86 module takes about twice as long to check cold as before, and a whole replay is hours on four cores where it was tens of minutes, nearly all of it float cases that end at a rail. Found on the way: [[import-over-warm-declaration-store-elaborates-slowly]]. Still open: the 48 profile cases, the decode and encoding corpora, A64 ([[arm64-hol-observation-replay]], which got a first smoke), and no lane runs any of this (item 6).
