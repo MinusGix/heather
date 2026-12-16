@@ -4,7 +4,7 @@ status: open
 labels: [kernel,soundness]
 area: kernel
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-16
 ---
 
 A review of `crates/kernel` for the two failures that matter most in a
@@ -172,3 +172,7 @@ Each is a unit of work for this issue:
 - **The less-travelled formers**: `M` / `out` / `corec`, `IWf`, `DVec` were
   read at their conversion arms only. The `elim_squash` finding was a slip in
   exactly such an arm, one that no test reached with a consumer.
+
+## Log
+
+- 2026-12-16: Trust audit (`docs/kernel/trust-audit-2026-12.md`, finding 10) confirmed three points on the "Replay without the kernel" item, none yet reviewed for a route to `False`: (1) `recheck_extension` (`crates/elab/src/module_delta.rs`) rechecks a replayed theorem's statement and not its proof, so under `--accept-stale-images` a proof was judged by the build that wrote the image, while `crates/cache/src/module_image.rs` and `docs/infrastructure/semantic-module-images-design.md` say replay rechecks every kernel binding; (2) the skip self-checks in `crates/kernel/src/checks.rs` are compiled only under `debug_assertions`, so `HEATHER_KERNEL_SELF_CHECKS` does nothing in the release binary the root `CLAUDE.md` prescribes; (3) `SharedClosedPairs` (`crates/kernel/src/conv.rs`) shares conversion verdicts across gates and threads and is not described in `DESIGN.md`, whose parallel-gate section says nothing is shared across workers but immutable terms.

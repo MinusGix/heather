@@ -5,7 +5,7 @@ labels: [kernel,metatheory,design]
 area: kernel
 milestone: [none]
 created: 2026-12-05
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 ## Log
@@ -67,3 +67,4 @@ updated: 2026-12-14
 - 2026-12-12: Typed substitution, context conversion and five applications removed eight more fields from `K0AlgMeta`, leaving 17. The [strict level-3 replays](../docs/kernel/k0-metatheory.md#focused-replay) agreed in Rust and Lean on 491/491 structural and 850/850 algorithmic declarations. The native checker verified 491/491 and 836/850 on the same inputs.
 - 2026-12-12: Proved prefix transport, declaration closedness and weakening at arbitrary depth in Heather. Removed weakening and four branch formation requirements from `K0AlgMeta`, leaving 25. The [strict level-3 replays](../docs/kernel/k0-metatheory.md#focused-replay) agreed in Rust and Lean on all 432 structural and 777 algorithmic declarations. The closures overlap.
 - 2026-12-12: Reduced the Heather `K0AlgMeta` premise from 71 to 30 fields. The [proof inventory](../docs/kernel/k0-metatheory.md) maps the remaining fields to Lean. Both independent checkers accepted the two revised algorithmic environment roots and their dependencies (690/690, strict level 3, identical lists). The earlier seven-root replay covers the preceding machine-code proof snapshot.
+- 2026-12-16: Trust audit of the K0 stack (`docs/kernel/trust-audit-2026-12.md`). Findings are owned by [[k0-5-start-theorem-vacuous-hdom]], [[k0-5-elf-bytes-unbound]], [[k0-5-law-records-uninstantiated]], [[k0-5-input-validation]], [[k0-lean-driver-and-decoders-unproved]], [[k0-replay-automation-and-pins]], [[k0-check-cli-hardening]], [[k0-differential-testing]] and [[trust-claims-drift]].

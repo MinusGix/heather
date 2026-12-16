@@ -1,0 +1,62 @@
+// The `.k0` text-parse relation `K0TextParsesTo` and the `hdom` hypothesis of
+// `k0_5_start_strict_sound` (`issues/k0-5-start-theorem-vacuous-hdom.md`).
+//
+// `hdom` quantifies over every parse of the input.  `LineSkip` puts no
+// constraint on the bytes it passes over, so any input holding one decl-shaped
+// line also has a parse with no nodes, for which `K0ArenaDeclsInBounds(0, [ad])`
+// asks `ad.ty_id < 0`.  The hypotheses below are the middle conjunct of `hdom`
+// alone, which `hdom` implies.
+
+import k0_5_parse_helpers_sound;
+import k0_5_sound;
+import k0_spec;
+import list;
+import logic;
+import nat;
+
+// A header and one decl-shaped line ending the input refute `hdom`.
+theorem hdom_refuted_end(byte_at: Nat → Nat, len, hdr_end, pos: Nat, ad: K0ArenaDecl,
+    hh: HeaderLineOk(byte_at, len, hdr_end),
+    hlt: hdr_end < pos, hple: pos <= len,
+    hd: DeclLineOk(byte_at, len, pos, len, ad),
+    hdom_weak: (nodes: List<K0ArenaNode>) → (decls_raw: List<K0ArenaDecl>) →
+        K0TextParsesTo(byte_at, len, nodes, decls_raw) →
+        K0ArenaDeclsInBounds(nodes.len(), decls_raw)): logic::False {
+    let steps: List<K0LineStep> = [LineSkip(pos), LineDecl(len, ad)];
+    have hsteps: K0StepsOk(byte_at, len, hdr_end, len, steps) = ⟨hlt, ⟨hple, ⟨hd, refl⟩⟩⟩;
+    have hlines: K0LinesParse(byte_at, len, hdr_end, len, Nil, [ad]) = Exists(steps, ⟨hsteps, ⟨refl, refl⟩⟩);
+    have hp: K0TextParsesTo(byte_at, len, Nil, [ad]) = Exists(hdr_end, ⟨hh, hlines⟩);
+    have dom: K0ArenaDeclsInBounds(0, [ad]) = hdom_weak(Nil, [ad], hp);
+    have hlt0: ad.ty_id < 0 = dom.left.left;
+    omega
+}
+
+// The same with the decl-shaped line anywhere before the end of the input.
+theorem hdom_refuted_mid(byte_at: Nat → Nat, len, hdr_end, pos, next: Nat, ad: K0ArenaDecl,
+    hh: HeaderLineOk(byte_at, len, hdr_end),
+    hlt: hdr_end < pos, hple: pos <= len,
+    hd: DeclLineOk(byte_at, len, pos, next, ad),
+    hnl: next < len,
+    hdom_weak: (nodes: List<K0ArenaNode>) → (decls_raw: List<K0ArenaDecl>) →
+        K0TextParsesTo(byte_at, len, nodes, decls_raw) →
+        K0ArenaDeclsInBounds(nodes.len(), decls_raw)): logic::False {
+    let steps: List<K0LineStep> = [LineSkip(pos), LineDecl(next, ad), LineSkip(len)];
+    have hsteps: K0StepsOk(byte_at, len, hdr_end, len, steps) =
+        ⟨hlt, ⟨hple, ⟨hd, ⟨hnl, ⟨Nat::le_refl(len), refl⟩⟩⟩⟩⟩;
+    have hlines: K0LinesParse(byte_at, len, hdr_end, len, Nil, [ad]) = Exists(steps, ⟨hsteps, ⟨refl, refl⟩⟩);
+    have hp: K0TextParsesTo(byte_at, len, Nil, [ad]) = Exists(hdr_end, ⟨hh, hlines⟩);
+    have dom: K0ArenaDeclsInBounds(0, [ad]) = hdom_weak(Nil, [ad], hp);
+    have hlt0: ad.ty_id < 0 = dom.left.left;
+    omega
+}
+
+// The parse that skips everything after the header is a parse of any input
+// with a valid header line, so "some parse decodes to a well-formed
+// environment" holds of every such input.
+theorem empty_parse_always(byte_at: Nat → Nat, len, hdr_end: Nat,
+    hh: HeaderLineOk(byte_at, len, hdr_end),
+    hlt: hdr_end < len): K0TextParsesTo(byte_at, len, Nil, Nil) {
+    let steps: List<K0LineStep> = [LineSkip(len)];
+    have hsteps: K0StepsOk(byte_at, len, hdr_end, len, steps) = ⟨hlt, ⟨Nat::le_refl(len), refl⟩⟩;
+    Exists(hdr_end, ⟨hh, Exists(steps, ⟨hsteps, ⟨refl, refl⟩⟩)⟩)
+}
