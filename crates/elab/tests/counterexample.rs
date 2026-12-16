@@ -108,6 +108,25 @@ fn counterexample_suite() {
     passing_proofs_run_no_search();
 }
 
+#[test]
+fn budget_is_local_to_a_module_pass() {
+    let mut elab = elaborator();
+    let before = heather_elab::counterexample::searches();
+    let mut many = String::from("import omega;\n");
+    for i in 0..257 {
+        many.push_str(&format!("theorem bad{i}(n: Nat): n = 1 {{ omega }}\n"));
+    }
+    let errors = elab.check_module_source("many", &many);
+    assert_eq!(errors.len(), 257);
+    assert_eq!(heather_elab::counterexample::searches(), before + 256);
+    assert!(counterexample(&message(errors.into_iter().last().unwrap())).is_none());
+
+    let mut errors = elab.check_module_source("next", "import omega;\ntheorem other(n: Nat): n = 1 { omega }");
+    assert_eq!(errors.len(), 1);
+    assert!(message(errors.pop().unwrap()).contains("counterexample: n = 0"));
+    assert_eq!(heather_elab::counterexample::searches(), before + 257);
+}
+
 /// The motivating failure: `l < na + nd` from `l <= na + nd`.
 fn missing_nat_bound() {
     expect_counterexample(

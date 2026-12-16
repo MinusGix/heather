@@ -119,6 +119,7 @@ impl ModulePassMut<'_> {
     /// groups of `docs/language/recursion/mutual-recursion-design.md` §1, and the declaration
     /// names §8's forward-reference message reads.
     fn begin_container(&mut self, file: &heather_syntax::File) -> ItemPlan {
+        crate::counterexample::reset_budget();
         let mut groups = measure_groups(&file.items);
         let mut kinds = vec![GroupKind::Measure; groups.len()];
         // Mutual `inductive` groups (docs/inductives/mutual-inductive-design.md §1).
@@ -951,6 +952,8 @@ impl ModulePassMut<'_> {
         use crate::demand::DemandContext;
         use crate::demand_index::{DemandIndex, ItemId};
 
+        // A cyclic pass builds its item plans directly, without begin_container.
+        crate::counterexample::reset_budget();
         let k = modules.len();
         if k == 0 {
             return Ok(CyclicElabOutcome {
