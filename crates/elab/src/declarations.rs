@@ -1530,6 +1530,18 @@ impl DeclarationsMut<'_> {
     /// equations and nothing generated from them: a generated principle's
     /// own recursion (`function_induction`) is cited, never unfolded.
     fn elab_measure_decl_as(&mut self, decl: &Decl, companions: bool) -> R<()> {
+        // A measured function builds its induction principle with its body.
+        // Branch generation suspends demand after commit, so request the
+        // reachable helpers here, while the enclosing item can still retry.
+        // Never make the helpers in bool depend on one another via this path.
+        if companions && decl.kind == DeclKind::Fn && self.demand_with(|d, active, _| {
+            active != "bool" && d.check_closure_items(active, "bool", &[
+                "Bool::convoy_true", "Bool::convoy_false", "Bool::picked_true", "Bool::picked_false",
+                "decide_bit_of", "decide_bit_of_not", "decide_true", "decide_false",
+            ], false)
+        }) {
+            return err("deferred measured function equations", decl.span);
+        }
         // The lowering reads names by their last binding, so a `let m = m - 1`
         // would shadow the measure's `m` (issues/decreases-shadowed-let.md).
         let decl = &measure::deshadowed(decl);

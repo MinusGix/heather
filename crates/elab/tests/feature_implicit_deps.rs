@@ -34,6 +34,35 @@ const NAT_PAIR_PREFIX: &[(&str, &str)] = &[
     ("pair", include_str!("../../../lib/std/core/pair.hthr")),
 ];
 
+#[test]
+fn measured_induction_demands_bool_equation_helpers_before_lowering() {
+    use heather_elab::LintProfile::Default;
+    // Build the actual prefix on demand. A preloaded bool module would hide
+    // missing helpers when drain's optional branch equations are generated.
+    let src = r#"
+import logic;
+import bool;
+import nat;
+
+fn drain(n: Nat) -> Nat decreases n {
+    match n { Zero => 0, Succ(k) => drain(k) }
+    on ?dec1 := { k.lt_succ_self() };
+}
+
+theorem drained(n: Nat): drain(n) = 0 {
+    drain::induct(λ (m: Nat) => drain(m) = 0,
+        λ eq => eq,
+        λ k eq ih => trans(eq, ih),
+        n)
+}
+"#;
+    let mut modules: Vec<_> = NAT_ONLY_PREFIX.iter().map(|&(name, body)| (name, body, Default)).collect();
+    modules.push(("probe", src, Default));
+    let mut e = Elaborator::with_prelude().unwrap();
+    e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, false).unwrap();
+    assert!(e.has_global("probe::drained"));
+}
+
 static NAT_ONLY_BASE: OnceLock<SemanticImage> = OnceLock::new();
 static NAT_PAIR_BASE: OnceLock<SemanticImage> = OnceLock::new();
 

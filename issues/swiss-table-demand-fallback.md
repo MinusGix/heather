@@ -57,3 +57,12 @@ gone.
   tactic-host regression also covers an inaccessible checker, a model
   through a transitive tactic-only import that skips the helpers, and
   a kernel-checked refutation.
+- 2026-12-16: A separate comparison using Nat::Lt also restarted during reduction. Its transparent instance head and standalone reproducer are tracked in [[demand-instance-transparent-head]].
+- 2026-12-16: Once SAT could run, the check reached `swiss_scan_group_run_spec`.
+  Its induction principle was unavailable because equation generation
+  could not find `bool::Bool::picked_true` despite `import bool;`.
+  Generation runs after commit with demand deliberately paused to avoid
+  restarting a committed item. Measured functions now request the Boolean
+  helpers before lowering, while the enclosing item can suspend. The
+  regression in `feature_implicit_deps` uses `drain::induct` with the real
+  logic, bool and nat sources starting from an empty demand context.
