@@ -101,3 +101,70 @@ fn a_row_the_code_does_not_take_is_refused() {
         }
     }
 }
+
+// Coverage only. The library suite checks the actual equalities. Require a
+// positive client theorem that spells out the world and the source call,
+// so changing both generated encoders in lockstep cannot hide a missing test.
+fn source_client(decl: &mut heather_syntax::Decl) -> Option<String> {
+    use heather_syntax::{DeclKind, Expr, ExprKind, TyKind};
+    fn called(e: &Expr) -> Option<&str> {
+        let ExprKind::App { head, .. } = &e.kind else { return None };
+        let ExprKind::Var(name) = &head.kind else { return None };
+        Some(name)
+    }
+    fn visits(e: &mut Expr, test: &impl Fn(&Expr) -> bool) -> bool {
+        let mut hit = test(e);
+        heather_syntax::expr_children_mut(e, &mut |child| hit = hit || visits(child, test));
+        hit
+    }
+    if decl.kind != DeclKind::Theorem || decl.params.is_empty() { return None; }
+    let function = called(&decl.body.result)?.strip_suffix("::pin")?;
+    let TyKind::Eq(left, right) = &mut decl.result.kind else { return None };
+    if called(left) != Some("leaf_world") || !visits(right, &|e| called(e) == Some(function)) { return None; }
+    let encoder = |e: &Expr| matches!(&e.kind, ExprKind::Var(n) if n.ends_with("::pin_args") || n.ends_with("::pin_result"));
+    if visits(left, &encoder) || visits(right, &encoder) { return None; }
+    Some(function.to_owned())
+}
+
+fn source_clients(name: &str, src: &str) -> Vec<String> {
+    let file = heather_syntax::parse_file(src).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let mut last = 0;
+    file.items.into_iter().filter_map(|item| {
+        let span = item.span();
+        let negative = heather_cli::expect::count(&src[last..span.start]) != 0;
+        last = span.end;
+        if negative { return None; }
+        let heather_syntax::Item::Decl(mut decl) = item else { return None };
+        source_client(&mut decl)
+    }).collect()
+}
+
+#[test]
+fn source_coverage_requires_an_independent_positive_statement() {
+    let sample = r#"
+        theorem args(x: Nat): leaf_world(f::pin_args(x)) = f(x) { f::pin(x) }
+        theorem result(x: Nat): leaf_world(x) = pair(f(x), f::pin_result(x)) { f::pin(x) }
+        theorem other(x: Nat): leaf_world(x) = g(x) { f::pin(x) } // f(x)
+        // expect-error: rejected
+        theorem refused(x: Nat): leaf_world(x) = f(x) { f::pin(x) }
+        theorem direct(x: Nat): leaf_world(x) = pair(g(x), x) { g::pin(x) }
+    "#;
+    assert_eq!(source_clients("sample", sample), ["g"]);
+}
+
+#[test]
+fn linked_source_clients() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let generated = root.join("crates/linked/generated");
+    let read = |name: &str| std::fs::read_to_string(generated.join(name)).unwrap();
+    let owned = heather_cli::linked::owned_exports(&read("OWNED.tsv"), &read("EXPORTS.tsv")).unwrap();
+    let mut missing: std::collections::BTreeSet<_> = owned.into_iter().map(|r| r.function).collect();
+    for entry in std::fs::read_dir(root.join("lib/_tests/lang/ownership")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !name.starts_with("owned_pin_") || !name.ends_with("_tests.hthr") { continue; }
+        let src = std::fs::read_to_string(&path).unwrap();
+        for f in source_clients(name, &src) { missing.remove(&f); }
+    }
+    assert!(missing.is_empty(), "missing independent source equations in owned_pin_*_tests.hthr for {missing:?}");
+}
