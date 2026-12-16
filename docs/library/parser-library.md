@@ -166,7 +166,11 @@ when failure should leave the whole input available for another parser.
 The [lexer](../../lib/lang/lexer/lexer_literal.hthr) uses the same operation
 on lists through `decode_chunks`. Its escape rules can emit several bytes
 per unit. See the [contracts](../../lib/std/parser/README.md) for inversion,
-determinism, refusal and the conditional output bound.
+determinism, refusal and the conditional output bound. For a second
+implementation, [simulate_chunks](../../lib/std/parser/chunk_simulation.hthr)
+lifts an invariant over the emitted prefix and unconsumed input to a
+postcondition on the complete result. The [in-place lexer proof](../language/lexer-correctness.md#from-a-grammar-derivation-to-a-mutable-buffer)
+uses this to connect a word loop to the grammar.
 
 ## Recursive grammars and the calculator
 

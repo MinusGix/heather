@@ -15,6 +15,7 @@ and proofs live as package submodules in `parser/`:
 | `parser::recursion` | Guarded recursion and proofs for recursive continuations |
 | `parser::repetition` | Consuming repetition and exact-count repetition, with progress evidence |
 | `parser::chunks` | Variable-width units, derivations, exact whole-input parsing, and output bounds |
+| `parser::chunk_simulation` | Agreement of another implementation with a chunk parser |
 
 ## Imports
 
@@ -82,6 +83,16 @@ retryable at the original cursor, even after a valid prefix. A client that
 needs an error location within a unit must track that information separately.
 See the [small client](../../_tests/std/parser_chunks_tests.hthr) and the
 [literal grammar](../../lang/lexer/lexer_literal.hthr).
+
+To verify a second implementation, fix its final observation and supply
+a `ChunkSimulation`. Its invariant `at(pre, rest)` relates the output
+already produced and the input still to read to that observation.
+At EOF prove `post(Some(pre))`. On a refused unit prove `post(None)`.
+On a successful unit reestablish the invariant for the extended prefix
+and returned remainder. `simulate_chunks` then proves the postcondition
+of `decode_chunks` from the initial invariant. See
+[the quoted loop](../../lang/lexer/lexer_quoted_agreement.hthr) for an
+instance with a mutable buffer and two cursors.
 
 The shared fixture in `crates/elab/tests/support/parser.rs` loads these modules
 in dependency order for the parser and calculator acceptance tests. The parser

@@ -1,0 +1,73 @@
+// Transfer a chunk parser's behavior to another implementation.
+// A client supplies a relation between a prefix, a remainder, and its
+// fixed observation. The library owns all recursion and fuel bookkeeping.
+import logic;
+import nat;
+import list;
+import pair;
+import option;
+import super::chunks::{ChunkReader, chunks_fuel, decode_chunks};
+
+fn ChunkNext<T, A>(at: List<A> → List<T> → Type, post: Option<List<A>> → Type, pre: List<A>,
+    answer: Option<Pair<List<A>, List<T>>>) → Type {
+    match answer {
+        None => post(None),
+        Some(r) => at(pre ++ r.fst, r.snd),
+    }
+}
+
+record ChunkSimulation<T, A>(p: ChunkReader<T, A>, at: List<A> → List<T> → Type, post: Option<List<A>> → Type) {
+    done: (pre: List<A>) → at(pre, []) → post(Some(pre)),
+    step: (pre: List<A>) → (b: T) → (tail: List<T>) → at(pre, Cons(b, tail)) →
+        ChunkNext(at, post, pre, p.read(b, tail)),
+}
+
+theorem simulate_fuel<T, A>(p: ChunkReader<T, A>, at: List<A> → List<T> → Type, post: Option<List<A>> → Type,
+    sim: ChunkSimulation<T, A>(p, at, post), fuel: Nat):
+    (pre: List<A>) → (xs: List<T>) → xs.len() <= fuel → at(pre, xs) →
+    post(chunks_fuel(fuel, p, xs).map(λ ys => pre ++ ys)) {
+    let stop: ((pre: List<A>) → at(pre, []) → post(Some(pre ++ []))) =
+        λ pre start => { rewrite pre.append_nil(); sim.done(pre, start) };
+    match fuel {
+        Zero => λ pre xs room start => match xs {
+            Nil => stop(pre, start),
+            Cons(_, _) => false_elim(room),
+        },
+        Succ(k) => λ pre xs room start => match xs {
+            Nil => stop(pre, start),
+            Cons(b, tail) => {
+                let enough: (tail.len() + 1 <= k + 1) = room;
+                let go = sim.step(pre, b, tail, start);
+                let result: post(p.read(b, tail).and_then(λ r =>
+                    chunks_fuel(k, p, r.snd).map(λ ys => r.fst ++ ys)).map(λ zs => pre ++ zs)) =
+                    match answer: p.read(b, tail) {
+                        None => rewrite(answer, in := go),
+                        Some(r) => {
+                            let small = p.progress(b, tail, r, answer);
+                            let more = simulate_fuel(p, at, post, sim, k, pre ++ r.fst, r.snd, omega, rewrite(answer, in := go));
+                            let out: post(chunks_fuel(k, p, r.snd).map(λ ys => r.fst ++ ys).map(λ zs => pre ++ zs)) =
+                                match next: chunks_fuel(k, p, r.snd) {
+                                    None => rewrite(next, in := more),
+                                    Some(ys) => {
+                                        let ok: post(Some((pre ++ r.fst) ++ ys)) = rewrite(next, in := more);
+                                        rewrite(pre.append_assoc(r.fst, ys), in := ok)
+                                    },
+                                };
+                            out
+                        },
+                    };
+                result
+            },
+        },
+    }
+}
+
+theorem simulate_chunks<T, A>(p: ChunkReader<T, A>, at: List<A> → List<T> → Type, post: Option<List<A>> → Type,
+    sim: ChunkSimulation<T, A>(p, at, post), xs: List<T>, start: at([], xs)): post(decode_chunks(p, xs)) {
+    let result = simulate_fuel(p, at, post, sim, xs.len(), [], xs, Nat::le_refl(xs.len()), start);
+    let out: post(chunks_fuel(xs.len(), p, xs)) = match ans: chunks_fuel(xs.len(), p, xs) {
+        None => rewrite(ans, in := result),
+        Some(_) => rewrite(ans, in := result),
+    };
+    out
+}

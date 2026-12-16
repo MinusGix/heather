@@ -74,6 +74,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("parser/recursion", include_str!("../../../../lib/std/parser/recursion.hthr")),
     ("parser/repetition", include_str!("../../../../lib/std/parser/repetition.hthr")),
     ("parser/chunks", include_str!("../../../../lib/std/parser/chunks.hthr")),
+    ("parser/chunk_simulation", include_str!("../../../../lib/std/parser/chunk_simulation.hthr")),
     ("parser", include_str!("../../../../lib/std/parser.hthr")),
 ];
 
