@@ -69,3 +69,26 @@ substantial elaboration before the first demand snapshot exists.
   The first repeat after cold still has 1,586 suspensions. On edits,
   `when::when_val_rules` accounts for ten retries and two retries of
   `solver_push_inv::find_mem_append_local` account for 21,881 queries.
+- 2026-12-16: Repeated the width-one A/B on the combined build through c10b57019.
+  Both edits retained the 43 retries, 50,682 retry queries, 2,316 lookups
+  and one kernel check. The initial unchanged demand pass still made
+  12,971,265 final-item queries. Guard that separately from edit retries.
+  Including the induction fingerprint and duplicate-position fix, the
+  second edit's module store grew by 616,193 bytes (1.06%) relative to
+  6464008f8, and the first edit published 2,414,519 more module bytes.
+- 2026-12-16: SwissTable can now finish the demand pass (see [[swiss-table-demand-fallback]]).
+  Its first real edit had 35 fresh non-prelude items, 431 retries across
+  39 declarations, and 1,754,436 retry queries. On a single width-one
+  run, retry rows accounted for 84 of 107 seconds. The older fallback
+  trace took about 40 seconds. The workloads differ, so repeat the
+  comparison before quoting a speed ratio.
+
+  Run `scripts/bench-modules --real swiss --check --timings-dir target/replay`
+  and `scripts/timings --retries target/replay/swiss-edit.tsv`. The
+  two largest retry costs were `swiss_scan_group` (91 attempts) and
+  `swiss_find_slot` (14). Both are `owned fn` items. The replay driver
+  skips prefixed declarations because their generators can inspect
+  siblings without leaving references in the term. Investigate scheduling
+  previously verified prerequisites while still running the generator
+  fresh. Check changed sibling reads, inaccessible names and diagnostics.
+  The edited proof itself suspended 73 times, separately from those loops.

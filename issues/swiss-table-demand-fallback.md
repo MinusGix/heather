@@ -1,6 +1,6 @@
 ---
 title: Isolate the upstream demand restart on unchanged SwissTable checks
-status: open
+status: closed
 labels: [perf,caching,elaboration]
 area: infrastructure
 created: 2026-12-16
@@ -81,3 +81,17 @@ gone.
   anonymous and matches the required full or opaque hash. A moved binding
   can still use the hash index. This recovered all 3,913 records of the
   failing snapshot with the opened-proof comparison unchanged.
+- 2026-12-16: A fresh cache at width one now completes all eight stages. Exact,
+  repair and undo replayed one module with zero fresh items, retries,
+  kernel checks or declaration writes. Their observed times were 0.88,
+  0.95 and 0.95 seconds. The previous repeat had 926 fresh item rows
+  and 41,185,187 bytes of declaration writes. The invalid proof reported
+  the expected unbound name, checked six declarations and wrote nothing.
+
+  The restart is fixed. Building the initial demand snapshot took 327
+  seconds. Edits took 107 and 106 seconds with 35 and 37 fresh item rows,
+  6 and 7 kernel checks and about 158 MB and 88 MB of logical publication.
+  Those edit costs exceed the former fallback's roughly 40 seconds and
+  41 MB. Track remaining generator retries in [[demand-replay-retries]].
+  The benchmark now guards all repeats identically and separately bounds
+  SwissTable edit and failure work.

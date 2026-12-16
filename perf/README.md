@@ -189,18 +189,25 @@ the second edit. `broken` inserts an unbound proof name and requires the
 corresponding diagnostic. `repair` restores the second edit and `undo`
 returns to the first.
 
-`--check` guards work counts, independent of machine speed. For `induct`
-and `staged`, exact repeats, repairs and undo must replay without retries,
+`--check` guards work counts, independent of machine speed. For all three
+cases, exact repeats, repairs and undo must replay without retries,
 fresh items or kernel checks. These stages and failed edits must leave
-declaration bundles untouched. The two induction edits also have budgets
-for [suspended attempts](../issues/demand-replay-retries.md) and conversion
-queries. The second staged edit opens additional solver dependencies.
+declaration bundles untouched. Both induction and SwissTable edits have
+budgets for [suspended attempts](../issues/demand-replay-retries.md) and
+conversion queries. Induction also bounds final-item queries during
+priming. The second staged edit opens additional solver dependencies.
 
-The [SwissTable restart](../issues/swiss-table-demand-fallback.md) currently
-prevents that same guarantee. After priming, each step is limited to 950
-fresh item rows, two kernel checks, 14,000 decoded records and 40 MiB of
-declaration writes. The selected proof must replay on `exact` and `repair`.
-Undo can still elaborate it again.
+The [SwissTable case](../issues/swiss-table-demand-fallback.md) exercises
+three dependencies that were easy to miss in demand order. An upstream
+declaration uses `Pair` through the implicit `common` import, a bit-vector
+proof needs LRAT certificate helpers, and induction on a loop needs
+Boolean lemmas before the loop's branch equations are generated.
+The benchmark rejects a restart of the import graph on either edit.
+Priming and proof edits still do substantial work. The first edit can
+republish upstream records, so its write budget is larger than the
+second edit's. The broken SwissTable edit still reaches generated code
+before rejecting the proof. It allows up to six kernel checks and
+requires zero declaration writes.
 
 The extra columns under `--phases` are alternative views of the same
 run. `items` sums final item rows outside the prelude, including the

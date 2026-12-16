@@ -111,32 +111,44 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
 
 def check_real_work(case, stage, counts):
     """Upper bounds leave room for improvements. Never gate on wall time."""
-    if stage in ("cold", "prime"):
+    if stage == "cold":
+        return
+    if stage == "prime":
+        if case == "swiss" and counts["modules"] > 1:
+            yield "unexpected replay of the upstream graph"
+        # Prefetching Boolean helpers for unrelated measured functions
+        # made induction priming generate millions of extra queries.
+        if case == "induct" and counts["queries"] > 14000000:
+            yield f"queries = {counts['queries']} (limit 14000000)"
         return
     repeat = stage in ("exact", "repair", "undo")
     written = counts["module_written"] + counts["bundle_written"]
     if repeat and not counts["modules"]:
         yield "expected a module replay"
-    if case == "swiss":
-        # Upstream demand currently falls back to SCC replay. Even undo
-        # re-elaborates the proof. See issues/swiss-table-demand-fallback.md.
-        limits = dict(items=950, checked=2, decoded=14000)
-        if stage in ("exact", "repair"):
-            limits["proof_rows"] = 0
-        if written > 40 * 1024 * 1024:
-            yield f"published {written} bytes (limit 40 MiB)"
-    elif repeat:
+    if repeat:
         limits = dict(items=0, checked=0, retries=0)
+    elif case == "swiss" and stage == "broken":
+        # The owned functions preceding the invalid proof still run their
+        # generators. Reject graph restarts and all declaration publication.
+        limits = dict(modules=0, checked=6, items=20, decoded=2700, retries=330)
     elif stage == "broken":
         limits = dict(checked=0)
     elif case == "induct":
         # Bound total work too: replay hints should not turn retries into
         # eager elaboration or decode the whole imported closure.
         limits = dict(checked=1, items=10, decoded=1700, retries=50, retry_queries=55000)
+    elif case == "swiss":
+        # A restart replays the upstream graph and elaborates hundreds
+        # of items. Keep this path on a single demand pass.
+        limits = dict(modules=0, checked=10, items=50, decoded=4200,
+                      retries=475, retry_queries=2000000)
+        limit_mib = 160 if stage == "edit" else 90
+        if written > limit_mib * 1024 * 1024:
+            yield f"published {written} bytes (limit {limit_mib} MiB)"
     else:
         # The second staged edit uses push_inv and opens solver_frame.
         limits = dict(checked=80 if stage == "edit2" else 0)
-    if case != "swiss" and (repeat or stage == "broken") and written:
+    if (repeat or stage == "broken") and written:
         yield f"unexpected publication of {written} bytes"
     for key, limit in limits.items():
         if counts[key] > limit:
