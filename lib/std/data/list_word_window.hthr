@@ -1,0 +1,64 @@
+// Consecutive stores at offsets from one machine cursor. The first store
+// uses w itself, as in an unrolled loop. Offset arithmetic may wrap until
+// a client supplies the bound in update_from_words.
+import nat;
+import list;
+import bitvec;
+import bitvec_nat;
+import list_window;
+import list_compact;
+
+fn word_offset(w: u64, i: Nat) → u64 {
+    match i { Zero => w, Succ(k) => w + BitVec::ofNat(k + 1) }
+}
+
+theorem word_offset_nat(w: u64, i: Nat, fits: w.toNat() + i < Nat::pow(2, 64)):
+    word_offset(w, i).toNat() = w.toNat() + i {
+    match i {
+        Zero => refl,
+        Succ(k) => {
+            let bound: (w.toNat() + (k + 1) < Nat::pow(2, 64)) = fits;
+            let off: u64 = BitVec::ofNat(k + 1);
+            let same: (off.toNat() = k + 1) = BitVec::toNat_ofNat(64, k + 1, omega);
+            trans(BitVec::toNat_add_of_lt(64, w, off, omega), cong_fn(λ (j: Nat) => w.toNat() + j, same))
+        },
+    }
+}
+
+fn List::store_words<A>(self buf: List<A>, w: u64, i: Nat, part: List<A>) → List<A> {
+    match part {
+        Nil => buf,
+        Cons(x, xs) => buf.update(word_offset(w, i).toNat(), λ _ => x).store_words(w, i + 1, xs),
+    }
+}
+
+theorem List::update_from_words<A>(self buf: List<A>, w: u64, i: Nat, part: List<A>,
+    fits: w.toNat() + i + part.len() <= Nat::pow(2, 64)):
+    buf.update_from(w.toNat() + i, part) = buf.store_words(w, i, part) {
+    match part {
+        Nil => refl,
+        Cons(x, xs) => {
+            let bound: (w.toNat() + i + (xs.len() + 1) <= Nat::pow(2, 64)) = fits;
+            let next = buf.update(w.toNat() + i, λ _ => x);
+            let step: (next.update_from(w.toNat() + i + 1, xs) =
+                buf.update(word_offset(w, i).toNat(), λ _ => x).store_words(w, i + 1, xs)) = {
+                rewrite word_offset_nat(w, i, omega); next.update_from_words(w, i + 1, xs, omega)
+            };
+            step
+        },
+    }
+}
+
+theorem List::word_window<A>(self buf: List<A>, w: u64, part: List<A>,
+    fits: w.toNat() + part.len() <= Nat::pow(2, 64)):
+    buf.update_from(w.toNat(), part) = buf.store_words(w, 0, part) {
+    buf.update_from_words(w, 0, part, fits)
+}
+
+theorem Compact::store_words<A>({n: Nat}, {buf: List<A>}, {w: u64}, {r: Nat}, {pre, rest: List<A>},
+    self f: Compact<A>(n, buf, w.toNat(), r, pre, rest), part: List<A>, size: n <= Nat::pow(2, 64),
+    room: w.toNat() + part.len() <= r):
+    Compact<A>(n, buf.store_words(w, 0, part), w.toNat() + part.len(), r, pre ++ part, rest) {
+    let left = f.left;
+    rewrite sym(buf.word_window(w, part, omega)); f.write(part, room)
+}

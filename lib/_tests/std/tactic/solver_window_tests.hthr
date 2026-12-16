@@ -1,0 +1,50 @@
+import tactic;
+import solver_split_path;
+import bool;
+import nat;
+import list;
+import bitvec;
+import list_window;
+import solver_window;
+
+fn store_pair<A>(xs: List<A>, w: u64, x, y: A) → List<A> {
+    xs.update(w.toNat(), λ _ => x).update((w + 1).toNat(), λ _ => y)
+}
+
+theorem pair_ok<A>(xs: List<A>, w: u64, x, y: A, fits: w.toNat() + 2 <= Nat::pow(2, 64)):
+    store_pair(xs, w, x, y) = xs.update_from(w.toNat(), [x, y]) {
+    by window_writes()
+}
+
+fn write(xs: List<Nat>, w: u64, a, b: Nat, two: Bool) → List<Nat> {
+    if two { store_pair(xs, w, a, b) } else { xs.update(w.toNat(), λ _ => a) }
+}
+
+fn piece(a, b: Nat, two: Bool) → List<Nat> {
+    if two { [a, b] } else { [a] }
+}
+
+theorem both(xs: List<Nat>, w: u64, a, b: Nat, two: Bool):
+    w.toNat() + piece(a, b, two).len() < Nat::pow(2, 64) →
+    write(xs, w, a, b, two) = xs.update_from(w.toNat(), piece(a, b, two)) {
+    by split_path(write(xs, w, a, b, two), on_path(piece(a, b, two), intro(window_writes())))
+}
+
+// The last store may reach the last representable index. A subsequent
+// cursor increment would require its own, stricter bound.
+theorem last_two(xs: List<Nat>, a, b: Nat):
+    store_pair(xs, 0xfffffffffffffffe, a, b) = xs.update_from(0xfffffffffffffffeu64.toNat(), [a, b]) {
+    by window_writes()
+}
+
+// expect-error: window_writes: cannot prove non-wrapping offsets
+theorem wraps(xs: List<Nat>, w: u64, a, b: Nat):
+    store_pair(xs, w, a, b) = xs.update_from(w.toNat(), [a, b]) {
+    by window_writes()
+}
+
+// expect-error: reflexivity:
+theorem swapped(xs: List<Nat>, w: u64, a, b: Nat, fits: w.toNat() + 2 < Nat::pow(2, 64)):
+    store_pair(xs, w, a, b) = xs.update_from(w.toNat(), [b, a]) {
+    by window_writes()
+}

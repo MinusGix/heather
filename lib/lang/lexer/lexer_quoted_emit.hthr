@@ -5,9 +5,9 @@ import nat;
 import list;
 import list_window;
 import bitvec;
-import bitvec_nat;
-import bitvec_omega;
-import solver_auto_path;
+import tactic;
+import solver_split_path;
+import solver_window;
 import owned;
 import lexer_quoted;
 
@@ -22,41 +22,5 @@ theorem emit_words(buf: List<u64>, w, x, mode: u64):
     (w.toNat() + emission(x, mode).len() < Nat::pow(2, 64)) →
     quoted_emit(buf, w, x, mode) = Mutated(buf.update_from(w.toNat(), emission(x, mode)),
         w + BitVec::ofNat(emission(x, mode).len())) {
-    match raw: mode.eq_bit(1) || x.unsigned_lt_bit(128) {
-        True => {
-            rewrite by auto_path(emission(x, mode));
-            λ _ => refl
-        },
-        False => match two: x.unsigned_lt_bit(2048) {
-            True => {
-                rewrite by auto_path(emission(x, mode));
-                λ h => {
-                    let fits: (w.toNat() + 2 < Nat::pow(2, 64)) = h;
-                    let p: ((w + 1).toNat() = w.toNat() + 1) = bv_omega;
-                    rewrite p; refl
-                }
-            },
-            False => match three: x.unsigned_lt_bit(65536) {
-                True => {
-                    rewrite by auto_path(emission(x, mode));
-                    λ h => {
-                        let fits: (w.toNat() + 3 < Nat::pow(2, 64)) = h;
-                        let p: ((w + 1).toNat() = w.toNat() + 1) = bv_omega;
-                        let q: ((w + 2).toNat() = w.toNat() + 2) = bv_omega;
-                        rewrite p, q; refl
-                    }
-                },
-                False => {
-                    rewrite by auto_path(emission(x, mode));
-                    λ h => {
-                        let fits: (w.toNat() + 4 < Nat::pow(2, 64)) = h;
-                        let p: ((w + 1).toNat() = w.toNat() + 1) = bv_omega;
-                        let q: ((w + 2).toNat() = w.toNat() + 2) = bv_omega;
-                        let r: ((w + 3).toNat() = w.toNat() + 3) = bv_omega;
-                        rewrite p, q, r; refl
-                    }
-                },
-            },
-        },
-    }
+    by split_path(quoted_emit(buf, w, x, mode), on_path(emission(x, mode), intro(window_writes())))
 }

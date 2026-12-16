@@ -1,0 +1,47 @@
+// Reconcile the consecutive stores of an unrolled writer with the one
+// update_from in its specification. The kernel checks every store, the
+// order and the enclosing result (including any returned cursor).
+import list;
+import option;
+import bitvec;
+import list_window;
+import list_word_window;
+import tactic;
+import quotation;
+import solver_frame;
+
+priv fn window_target(h: Handle) → Tac<Option<Captures>> {
+    match <- match_pat(h, quote_pat(List::update_from($buf, BitVec::toNat($w), $part))) {
+        Some(m) => pure(Some(m)),
+        None => match <- view(h) {
+            HCtor(_, _, _, Cons(buf, _)) => match_pat(buf, quote_pat(List::update_from($buf, BitVec::toNat($w), $part))),
+            _ => pure(None),
+        },
+    }
+}
+
+priv fn window_proof(m: Captures) → Tac<Expr> {
+    let buf <- m.expr("buf");
+    let w <- m.expr("w");
+    let part <- m.expr("part");
+    let rule <- quote_term(List::word_window($buf, $w, $part));
+    let ty <- infer(rule).or_fail("window_writes: ");
+    match <- view(ty) {
+        HPi(bound) => {
+            let fits <- arith_at(bound, []).or_fail("window_writes: cannot prove non-wrapping offsets: ");
+            frame_at([App(rule, Hd(fits))], reflexivity())
+        },
+        _ => fail("window_writes: missing bound", []),
+    }
+}
+
+fn window_writes() → Tac<Expr> {
+    let g <- goal();
+    match <- view(<- whnf_or(g.target)) {
+        HEq(_, r) => match <- window_target(r) {
+            None => fail("window_writes: expected update_from at a word cursor", []),
+            Some(m) => window_proof(m),
+        },
+        _ => fail("window_writes: expected an equation", []),
+    }
+}
