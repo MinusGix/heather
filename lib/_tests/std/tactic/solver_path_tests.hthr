@@ -257,3 +257,11 @@ fn dispatch_flag(tag: u64, flag: Bool) → Nat {
 theorem computed_dispatch(flag: Bool, yes: flag = True): dispatch_flag(1, flag) = 1 {
     by auto_path(dispatch_flag(1, flag))
 }
+
+// A branch equation stays useful after deriving an arithmetic bound.
+theorem redundant_guard(x, n: u64, test: x.unsigned_lt_bit(n) = True, small: x < n):
+    boundary(x, n) = 1 { by auto_path(boundary(x, n)) }
+
+// expect-error: auto_path: ambiguous guard
+theorem later_conflict(x, n: u64, first: x.unsigned_lt_bit(n) = True, again: x.unsigned_lt_bit(n) = True, large: n <= x):
+    boundary(x, n) = 1 { by auto_path(boundary(x, n)) }

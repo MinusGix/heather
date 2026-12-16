@@ -193,6 +193,22 @@ fn path_comparisons(sc: Handle, ctx: PathContext) → Tac<List<PathFact>> {
     }
 }
 
+// A branch test and a numeric bound often supply the same verdict.
+// Only disagreeing answers are ambiguous. Check every candidate, so a
+// repeated proof cannot hide a later contradiction.
+fn consistent_guard(sc: Handle, first: PathFact, rest: List<PathFact>) → Tac<Option<PathFact>> {
+    match rest {
+        Nil => pure(Some(PathFact(sc, first.rhs, first.proof))),
+        Cons(other, tail) => match <- defeq(Hd(first.rhs), Hd(other.rhs)) {
+            True => consistent_guard(sc, first, tail),
+            False => fail("auto_path: ambiguous guard", [
+                At(Hd(sc), Tried("guard", "conflicting verdicts")),
+                At(first.proof, Tried("first", "matches")), At(other.proof, Tried("second", "matches")),
+            ]),
+        },
+    }
+}
+
 // Check exact guard equations and word comparisons before touching
 // coordinates. Only try conversion on aliases once coordinates are in
 // place. Otherwise a packed guard can unfold the entire previous call.
@@ -211,11 +227,7 @@ fn path_guard(sc: Handle, ctx: PathContext, aliases: Bool) → Tac<Option<PathFa
     };
     match tests ++ bounds {
         Nil => pure(None),
-        Cons(e, Nil) => pure(Some(PathFact(sc, e.rhs, e.proof))),
-        Cons(e, Cons(f, _)) => fail("auto_path: ambiguous guard", [
-            At(Hd(sc), Tried("guard", "multiple matches")),
-            At(e.proof, Tried("first", "matches")), At(f.proof, Tried("second", "matches")),
-        ]),
+        Cons(e, rest) => consistent_guard(sc, e, rest),
     }
 }
 
