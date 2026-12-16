@@ -115,6 +115,13 @@ The delta gains `items: Vec<ItemSlice>`. The flat vectors stay as they are;
 the image format gains one table of five integers per item and bumps its
 format version. Nothing about the encoded terms changes.
 
+A forward reference can cause declarations to commit in a different order
+from their source positions. In that case slices still partition every
+binding, event and warning in commit order and retain the proofs opened
+after the first forward lookup. The journal clears `scope_at_entry` so an
+edit cannot reuse these slices by source position. Whole-module replay
+and selection by committed binding position remain available.
+
 ## 4. Replay after an edit
 
 Today a changed source is a `ModuleCacheKey` miss and the module is
