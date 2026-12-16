@@ -13,6 +13,7 @@ import char;
 import utf8;
 import string;
 import parser::chunks;
+import parser::chunk_choice;
 import lexer_scan;
 import lexer_tokens;
 import lexer_escape;
@@ -81,77 +82,80 @@ fn literal_rule(bytes: Bool, quote: u64) → ChunkRule<u64, u8>() {
     λ b t part rest => LiteralUnit(bytes, quote, b, t, part, rest)
 }
 
+// The head fixes the branch. A malformed escape cannot become an
+// ordinary backslash, even when ordinary bytes are otherwise allowed.
+fn is_slash(b: u64) → Bool { b.eq_bit(92) }
+
+fn ordinary_byte(b: u64) → u8 { BitVec::ofNat(b.toNat()) }
+
+fn after_slash(bytes: Bool, b: u64, t: List<u64>) → Option<Pair<Nat, List<u64>>> {
+    read_escape(escape_mode(bytes), t)
+}
+
+theorem after_slash_bound(bytes: Bool): TailBound(after_slash(bytes)) {
+    λ b t r hit => omega(read_escape_shorter(t, r, escape_mode(bytes), hit))
+}
+
+fn escape_parser(bytes: Bool) → ChunkParser<u64, u8> {
+    ChunkParser::read_then(after_slash(bytes), escaped_bytes(bytes), after_slash_bound(bytes))
+}
+
+fn literal_parser(bytes: Bool, quote: u64) → ChunkParser<u64, u8> {
+    ChunkParser::choose(is_slash, escape_parser(bytes), ChunkParser::copy(forbidden_byte(bytes, quote), ordinary_byte))
+}
+
+fn literal_reader(bytes: Bool, quote: u64) → ChunkReader<u64, u8> { literal_parser(bytes, quote).reader }
+
+// Expose the two decisions for the in-place implementation's step proof.
 fn literal_case(bytes: Bool, b: u64, t: List<u64>, slash, bad: Bool) → Option<Pair<List<u8>, List<u64>>> {
-    if slash {
-        read_escape(escape_mode(bytes), t).and_then(λ r =>
-            escaped_bytes(bytes, r.fst).map(λ part => Pair(part, r.snd)))
-    } else if bad { None }
-    else { Some(Pair([BitVec::ofNat(b.toNat())], t)) }
+    if slash { escape_parser(bytes).reader.read(b, t) }
+    else if bad { None }
+    else { Some(Pair([ordinary_byte(b)], t)) }
 }
 
 fn literal_unit(bytes: Bool, quote, b: u64, t: List<u64>) → Option<Pair<List<u8>, List<u64>>> {
-    literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b))
+    literal_reader(bytes, quote).read(b, t)
 }
 
-theorem unit_sound(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>,
-    hit: literal_unit(bytes, quote, b, t) = Some(Pair(part, rest))): LiteralUnit(bytes, quote, b, t, part, rest) {
-    let step: (literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b)) = Some(Pair(part, rest))) = hit;
-    match slash: b.eq_bit(92) {
-        False => match bad: forbidden_byte(bytes, quote, b) {
-            True => absurd(rewrite(slash, bad, in := step)),
-            False => {
-                let eq: (Some(Pair([BitVec::ofNat(b.toNat())], t)) = Some(Pair(part, rest))) = rewrite(slash, bad, in := step);
-                invert eq;
-                Ordinary(slash, bad, refl, refl)
-            },
-        },
-        True => {
-            let run: (read_escape(escape_mode(bytes), t).and_then(λ r =>
-                escaped_bytes(bytes, r.fst).map(λ p => Pair(p, r.snd))) = Some(Pair(part, rest))) = rewrite(slash, in := step);
-            let ⟨r, read, more⟩ = Option::and_then_split(run);
-            match r {
-                Pair(n, suffix) => {
-                    let ⟨p, emit, same⟩ = Option::map_split(more);
-                    let value: (p = part) = inj(same);
-                    let left: (suffix = rest) = cong_fn(λ (x: Pair<List<u8>, List<u64>>) => x.snd, same);
-                    let found: (read_escape(escape_mode(bytes), t) = Some(Pair(n, suffix))) = read;
-                    let wrote: (escaped_bytes(bytes, n) = Some(p)) = emit;
-                    Escaped(slash, n, rewrite(left, in := found), rewrite(value, in := wrote))
-                },
-            }
-        },
-    }
+theorem literal_unit_case(bytes: Bool, quote, b: u64, t: List<u64>):
+    literal_unit(bytes, quote, b, t) = literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b)) {
+    choose_or_copy(is_slash, escape_parser(bytes), forbidden_byte(bytes, quote), ordinary_byte, b, t)
 }
 
-theorem unit_complete(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>,
-    unit: LiteralUnit(bytes, quote, b, t, part, rest)): literal_unit(bytes, quote, b, t) = Some(Pair(part, rest)) {
-    let eq: (literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, quote, b)) = Some(Pair(part, rest))) = match unit {
-        Ordinary(plain, ok, one, same) => { rewrite plain, ok, one, same; refl },
-        Escaped(slash, _, read, emit) => {
-            let done: (read_escape(escape_mode(bytes), t).and_then(λ r =>
-                escaped_bytes(bytes, r.fst).map(λ p => Pair(p, r.snd))) = Some(Pair(part, rest))) =
-                { rewrite read, emit; refl };
-            rewrite slash; done
+// Keep the public grammar independent of the reader and its proof fields.
+theorem literal_branch_iff(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>):
+    literal_parser(bytes, quote).rule(b, t, part, rest) ↔ LiteralUnit(bytes, quote, b, t, part, rest) {
+    Iff(mp := λ branch => match branch {
+        Inl(escaped) => {
+            let ⟨n, read, emit⟩ = escaped.right;
+            Escaped(escaped.left, n, read, emit)
         },
-    };
-    eq
-}
-
-fn literal_reader(bytes: Bool, quote: u64) → ChunkReader<u64, u8> {
-    ChunkReader(λ b t => literal_unit(bytes, quote, b, t), λ b t r hit => match r {
-        Pair(part, rest) => match unit_sound(bytes, quote, b, t, part, rest, hit) {
-            Ordinary(_, _, _, same) => { rewrite same; Nat::le_refl(t.len()) },
-            Escaped(_, n, read, _) => {
-                let shorter = read_escape_shorter(t, Pair(n, rest), escape_mode(bytes), read);
-                omega
-            },
+        Inr(ordinary) => {
+            let ⟨ok, one, same⟩ = ordinary.right;
+            Ordinary(ordinary.left, ok, one, same)
         },
+    }, mpr := λ unit => match unit {
+        Escaped(slash, n, read, emit) => Inl(And(slash, Exists(n, And(read, emit)))),
+        Ordinary(plain, ok, one, same) => Inr(And(plain, And(ok, And(one, same)))),
     })
 }
 
 theorem literal_exact(bytes: Bool, quote: u64): Implements(literal_reader(bytes, quote), literal_rule(bytes, quote)) {
-    λ b t part rest => Iff(mp := λ h => unit_sound(bytes, quote, b, t, part, rest, h),
-        mpr := λ h => unit_complete(bytes, quote, b, t, part, rest, h))
+    λ b t part rest => {
+        let law = literal_parser(bytes, quote).exact(b, t, part, rest);
+        let grammar = literal_branch_iff(bytes, quote, b, t, part, rest);
+        Iff(mp := λ hit => grammar.mp(law.mp(hit)), mpr := λ unit => law.mpr(grammar.mpr(unit)))
+    }
+}
+
+theorem unit_sound(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>,
+    hit: literal_unit(bytes, quote, b, t) = Some(Pair(part, rest))): LiteralUnit(bytes, quote, b, t, part, rest) {
+    literal_exact(bytes, quote, b, t, part, rest).mp(hit)
+}
+
+theorem unit_complete(bytes: Bool, quote, b: u64, t: List<u64>, part: List<u8>, rest: List<u64>,
+    unit: LiteralUnit(bytes, quote, b, t, part, rest)): literal_unit(bytes, quote, b, t) = Some(Pair(part, rest)) {
+    literal_exact(bytes, quote, b, t, part, rest).mpr(unit)
 }
 
 fn literal_body(bytes: Bool, quote: u64, input: List<u64>) → Option<List<u8>> {

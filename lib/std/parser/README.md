@@ -15,6 +15,7 @@ and proofs live as package submodules in `parser/`:
 | `parser::recursion` | Guarded recursion and proofs for recursive continuations |
 | `parser::repetition` | Consuming repetition and exact-count repetition, with progress evidence |
 | `parser::chunks` | Variable-width units, derivations, exact whole-input parsing, and output bounds |
+| `parser::chunk_choice` | Choosing a reader by the head token, copying one token and encoding a parsed value |
 | `parser::chunk_simulation` | Agreement of another implementation with a chunk parser |
 
 ## Imports
@@ -29,10 +30,11 @@ import parser;
 import list;
 import result;
 
-fn next_number() -> Parser<Nat,Nat> {
+fn next_number() → Parser<Nat, Nat> {
     parser::token<Nat>(1).map(Succ)
 }
-theorem example(): parser::run(next_number(),[2]) = Ok<Nat,ErrorView>(3) {
+
+theorem example(): next_number().run_start([2]) = Ok<Nat, ErrorView>(3) {
     refl
 }
 ```
@@ -76,6 +78,14 @@ directions for a complete input, `chunks_unique` gives determinism and
 `chunks_refused` rules out every output on failure. With a local
 `Nonexpanding` proof, `chunks_prefix_fit` bounds every partial derivation
 without reference to an executable reader.
+
+[`ChunkParser`](chunk_choice.hthr) carries a reader, its grammar and the
+proof that they agree. Combine `ChunkParser::copy` and
+`ChunkParser::read_then` with `ChunkParser::choose` to dispatch on the
+head token. Failure of the selected branch fails the unit. For in-place
+use, prove the remaining width condition `p.room` and pass it to `p.fits`.
+See [the guide](../../../docs/library/parser-library.md#committed-choice-within-a-unit)
+for a worked example.
 
 Use `chunks(reader, expected)` for an atomic parse of the remaining input.
 `chunks_at` works at any valid cursor. Success ends at EOF. Failure is

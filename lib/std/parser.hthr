@@ -48,3 +48,9 @@ export self::chunks::{
     ChunkReader, ChunkRule, ChunkPath, Implements, Decodes, Nonexpanding,
     decodes_nil, decodes_cons, decodes_uncons, decode_chunks, chunks_iff, chunks_refused, chunks_unique, chunks_prefix_fit, chunks_fit, chunks, chunks_at
 };
+export self::chunk_choice::{
+    ChunkParser, ChunkParser::choose, ChunkParser::copy, ChunkParser::read_then,
+    choose_or_copy, choose_chunk, BranchRule, choose_chunk_exact, choose_chunk_fits,
+    copy_unless, CopyRule, copy_unless_exact, copy_unless_fits,
+    read_emit, TailBound, EmitRoom, EmitRule, read_emit_exact, read_emit_fits
+};

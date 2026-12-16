@@ -1,0 +1,189 @@
+// A choice made by inspecting the head commits to that branch, including
+// its failures. Neither failure nor empty output causes a second attempt.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import super::chunks::{ChunkReader, ChunkRule, Implements, Nonexpanding};
+
+fn choose_chunk<T, A>(guard: T → Bool, yes, no: ChunkReader<T, A>) → ChunkReader<T, A> {
+    ChunkReader(λ b t => if guard(b) { yes.read(b, t) } else { no.read(b, t) },
+        λ b t r hit => match guard(b) {
+            True => yes.progress(b, t, r, hit),
+            False => no.progress(b, t, r, hit),
+        })
+}
+
+fn BranchRule<T, A>(guard: T → Bool, yes, no: ChunkRule<T, A>()) → ChunkRule<T, A>() {
+    λ b t part rest =>
+        (guard(b) = True ∧ yes(b, t, part, rest)) ∨ (guard(b) = False ∧ no(b, t, part, rest))
+}
+
+theorem choose_chunk_exact<T, A>(guard: T → Bool, yes, no: ChunkReader<T, A>, left, right: ChunkRule<T, A>(),
+    p: Implements(yes, left), q: Implements(no, right)):
+    Implements(choose_chunk(guard, yes, no), BranchRule<T, A>(guard, left, right)) {
+    λ b t part rest => Iff(mp := λ hit => {
+        let run: ((if guard(b) { yes.read(b, t) } else { no.read(b, t) }) = Some(Pair(part, rest))) = hit;
+        match test: guard(b) {
+            True => Inl(And(test, p(b, t, part, rest).mp(rewrite(test, in := run)))),
+            False => Inr(And(test, q(b, t, part, rest).mp(rewrite(test, in := run)))),
+        }
+    }, mpr := λ rule => {
+        let run: ((if guard(b) { yes.read(b, t) } else { no.read(b, t) }) = Some(Pair(part, rest))) = match rule {
+            Inl(l) => { rewrite l.left; p(b, t, part, rest).mpr(l.right) },
+            Inr(r) => { rewrite r.left; q(b, t, part, rest).mpr(r.right) },
+        };
+        run
+    })
+}
+
+theorem choose_chunk_fits<T, A>(guard: T → Bool, left, right: ChunkRule<T, A>(),
+    p: Nonexpanding<T, A>(left), q: Nonexpanding<T, A>(right)):
+    Nonexpanding<T, A>(BranchRule<T, A>(guard, left, right)) {
+    λ b t part rest rule => match rule {
+        Inl(l) => p(b, t, part, rest, l.right),
+        Inr(r) => q(b, t, part, rest, r.right),
+    }
+}
+
+// A single-token branch. The result has exactly one element, and the
+// caller can recover the original tail, not merely a length bound.
+fn copy_unless<T, A>(bad: T → Bool, convert: T → A) → ChunkReader<T, A> {
+    ChunkReader(λ b t => if bad(b) { None } else { Some(Pair([convert(b)], t)) },
+        λ b t r hit => match bad(b) {
+            True => absurd(hit),
+            False => {
+                invert hit; Nat::le_refl(t.len())
+            },
+        })
+}
+
+fn CopyRule<T, A>(bad: T → Bool, convert: T → A) → ChunkRule<T, A>() {
+    λ b t part rest => bad(b) = False ∧ part = [convert(b)] ∧ rest = t
+}
+
+theorem copy_unless_exact<T, A>(bad: T → Bool, convert: T → A):
+    Implements(copy_unless(bad, convert), CopyRule(bad, convert)) {
+    λ b t part rest => Iff(mp := λ hit => {
+        let run: ((if bad(b) { None } else { Some(Pair([convert(b)], t)) }) = Some(Pair(part, rest))) = hit;
+        match test: bad(b) {
+            True => absurd(rewrite(test, in := run)),
+            False => {
+                let eq: (Some(Pair([convert(b)], t)) = Some(Pair(part, rest))) = rewrite(test, in := run);
+                invert eq; And(test, And(refl, refl))
+            },
+        }
+    }, mpr := λ rule => {
+        let ⟨ok, one, same⟩ = rule;
+        let run: ((if bad(b) { None } else { Some(Pair([convert(b)], t)) }) = Some(Pair(part, rest))) =
+            { rewrite ok, one, same; refl };
+        run
+    })
+}
+
+theorem copy_unless_fits<T, A>(bad: T → Bool, convert: T → A): Nonexpanding<T, A>(CopyRule(bad, convert)) {
+    λ b t part rest rule => {
+        let ⟨_, one, same⟩ = rule;
+        rewrite one, same; omega
+    }
+}
+
+// Read an intermediate value, then emit a variable-width piece. Either
+// stage may refuse. The head is already consumed, so the read need only
+// show that it leaves at most as many tokens as the tail contained.
+fn TailBound<T, V>(read: T → List<T> → Option<Pair<V, List<T>>>) → Type {
+    (b: T) → (t: List<T>) → (r: Pair<V, List<T>>) → read(b, t) = Some(r) → r.snd.len() <= t.len()
+}
+
+fn EmitRule<T, V, A>(read: T → List<T> → Option<Pair<V, List<T>>>, emit: V → Option<List<A>>) → ChunkRule<T, A>() {
+    λ b t part rest => ∃ v: V, read(b, t) = Some(Pair(v, rest)) ∧ emit(v) = Some(part)
+}
+
+section<T, V, A>(read: T → List<T> → Option<Pair<V, List<T>>>, emit: V → Option<List<A>>) {
+    fn emit_at(b: T, t: List<T>) → Option<Pair<List<A>, List<T>>> {
+        read(b, t).and_then(λ r => emit(r.fst).map(λ part => Pair(part, r.snd)))
+    }
+
+    theorem emit_sound(b: T, t: List<T>, part: List<A>, rest: List<T>, hit: emit_at(read, emit, b, t) = Some(Pair(part, rest))):
+        EmitRule(read, emit, b, t, part, rest) {
+        let run: (read(b, t).and_then(λ r => emit(r.fst).map(λ p => Pair(p, r.snd))) = Some(Pair(part, rest))) = hit;
+        let ⟨r, value, more⟩ = Option::and_then_split(run);
+        match r {
+            Pair(v, suffix) => {
+                let ⟨p, wrote, same⟩ = Option::map_split(more);
+                let one: (p = part) = inj(same);
+                let left: (suffix = rest) = cong_fn(λ (x: Pair<List<A>, List<T>>) => x.snd, same);
+                let found: (read(b, t) = Some(Pair(v, suffix))) = value;
+                let ok: (emit(v) = Some(p)) = wrote;
+                Exists(v, And(rewrite(left, in := found), rewrite(one, in := ok)))
+            },
+        }
+    }
+
+    fn read_emit(bound: TailBound(read)) → ChunkReader<T, A> {
+        ChunkReader(emit_at(read, emit), λ b t r hit => match r {
+            Pair(part, rest) => {
+                let ⟨v, value, _⟩ = emit_sound(read, emit, b, t, part, rest, hit);
+                bound(b, t, Pair(v, rest), value)
+            },
+        })
+    }
+
+    theorem read_emit_exact(bound: TailBound(read)): Implements(read_emit(read, emit, bound), EmitRule(read, emit)) {
+        λ b t part rest => Iff(mp := emit_sound(read, emit, b, t, part, rest), mpr := λ rule => {
+            let ⟨v, value, wrote⟩ = rule;
+            let run: (read(b, t).and_then(λ r => emit(r.fst).map(λ p => Pair(p, r.snd))) = Some(Pair(part, rest))) =
+                { rewrite value, wrote; refl };
+            run
+        })
+    }
+
+    fn EmitRoom() → Type {
+        (b: T) → (t: List<T>) → (v: V) → (rest: List<T>) → (part: List<A>) →
+        read(b, t) = Some(Pair(v, rest)) → emit(v) = Some(part) → part.len() + rest.len() <= t.len() + 1
+    }
+
+    theorem read_emit_fits(room: EmitRoom(read, emit)):
+        Nonexpanding<T, A>(EmitRule(read, emit)) {
+        λ b t part rest rule => {
+            let ⟨v, value, wrote⟩ = rule;
+            room(b, t, v, rest, part, value, wrote)
+        }
+    }
+}
+
+// Build the reader and its grammar together. Only in-place clients need
+// to prove the extra width condition, which can depend on a later lemma.
+record ChunkParser<T, A> {
+    reader: ChunkReader<T, A>,
+    rule: ChunkRule<T, A>(),
+    exact: Implements(reader, rule),
+    room: Type,
+    fits: room → Nonexpanding<T, A>(rule),
+}
+
+fn ChunkParser::copy<T, A>(bad: T → Bool, convert: T → A) → ChunkParser<T, A> {
+    ChunkParser(copy_unless(bad, convert), CopyRule(bad, convert), copy_unless_exact(bad, convert),
+        True, λ _ => copy_unless_fits(bad, convert))
+}
+
+fn ChunkParser::read_then<T, V, A>(read: T → List<T> → Option<Pair<V, List<T>>>, emit: V → Option<List<A>>,
+    bound: TailBound(read)) → ChunkParser<T, A> {
+    ChunkParser(read_emit(read, emit, bound), EmitRule(read, emit), read_emit_exact(read, emit, bound),
+        EmitRoom(read, emit), read_emit_fits(read, emit))
+}
+
+fn ChunkParser::choose<T, A>(guard: T → Bool, yes, no: ChunkParser<T, A>) → ChunkParser<T, A> {
+    ChunkParser(choose_chunk(guard, yes.reader, no.reader), BranchRule<T, A>(guard, yes.rule, no.rule),
+        choose_chunk_exact(guard, yes.reader, no.reader, yes.rule, no.rule, yes.exact, no.exact),
+        yes.room ∧ no.room,
+        λ h => choose_chunk_fits<T, A>(guard, yes.rule, no.rule, yes.fits(h.left), no.fits(h.right)))
+}
+
+// A step proof can inspect both guards without unfolding the certificates
+// or the implementation of the selected reader.
+theorem choose_or_copy<T, A>(guard: T → Bool, yes: ChunkParser<T, A>, bad: T → Bool, convert: T → A, b: T, t: List<T>):
+    ChunkParser::choose(guard, yes, ChunkParser::copy(bad, convert)).reader.read(b, t) =
+        if guard(b) { yes.reader.read(b, t) } else if bad(b) { None } else { Some(Pair([convert(b)], t)) } { refl }

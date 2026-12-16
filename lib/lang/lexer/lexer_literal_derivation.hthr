@@ -12,6 +12,7 @@ import char;
 import utf8;
 import solver_auto_path;
 import parser::chunks;
+import parser::chunk_choice;
 import lexer_escape;
 import lexer_escape_state;
 import lexer_values;
@@ -159,10 +160,9 @@ theorem escaped_fits(bytes: Bool, n: Nat, t, rest: List<u64>, part: List<u8>,
 }
 
 theorem literal_nonexpanding(bytes: Bool, quote: u64): Nonexpanding<u64, u8>(literal_rule(bytes, quote)) {
-    λ b t part rest unit => match unit {
-        Ordinary(_, _, one, same) => { rewrite one, same; omega },
-        Escaped(_, n, read, emit) => escaped_fits(bytes, n, t, rest, part, read, emit),
-    }
+    let room: EmitRoom(after_slash(bytes), escaped_bytes(bytes)) = λ b t n rest part => escaped_fits(bytes, n, t, rest, part);
+    let fits = literal_parser(bytes, quote).fits(And(room, trivial));
+    λ b t part rest unit => fits(b, t, part, rest, literal_branch_iff(bytes, quote, b, t, part, rest).mpr(unit))
 }
 
 theorem literal_fits(bytes: Bool, quote: u64, input, out: List<u8>, run: DecodesLiteral(bytes, quote, input, out)):

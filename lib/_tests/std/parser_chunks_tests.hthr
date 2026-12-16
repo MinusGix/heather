@@ -1,5 +1,6 @@
 // Exercise the public parser interface with a non-lexer client.
 import logic;
+import bool;
 import nat;
 import list;
 import pair;
@@ -66,4 +67,55 @@ theorem lower_size(n: Nat):
 theorem lower_all(xs: List<Nat>): same_size(xs.len(), decode_chunks(lower(), xs)) {
     simulate_chunks(lower(), λ pre rest => pre.len() + rest.len() = xs.len(), λ ans => same_size(xs.len(), ans),
         lower_size(xs.len()), xs, omega)
+}
+
+// Zero introduces a two-token instruction. Other tokens are copied.
+// The copy branch accepts every token, so retrying either failure below
+// would incorrectly make the whole input succeed.
+fn marker(n: Nat) → Bool { match n { Zero => True, Succ(_) => False } }
+
+fn argument(b: Nat, t: List<Nat>) → Option<Pair<Nat, List<Nat>>> {
+    match t { Nil => None, Cons(v, rest) => Some(Pair(v, rest)) }
+}
+
+theorem argument_bound(): TailBound(argument) {
+    λ b t r hit => match t {
+        Nil => absurd(hit),
+        Cons(_, _) => { invert hit; omega },
+    }
+}
+
+fn emit_twice(v: Nat) → Option<List<Nat>> {
+    match v { Zero => None, Succ(n) => Some([n, n]) }
+}
+
+fn instruction() → ChunkParser<Nat, Nat> {
+    ChunkParser::choose(marker, ChunkParser::read_then(argument, emit_twice, argument_bound()),
+        ChunkParser::copy<Nat, Nat>(λ _ => False, λ n => n))
+}
+
+theorem instruction_fits(): Nonexpanding<Nat, Nat>(instruction().rule) {
+    let room: EmitRoom(argument, emit_twice) = λ b t v rest part read emit => match t {
+        Nil => absurd(read),
+        Cons(_, _) => {
+            invert read;
+            match v {
+                Zero => absurd(emit),
+                Succ(_) => { invert emit; omega },
+            }
+        },
+    };
+    instruction().fits(And(room, trivial))
+}
+
+theorem mixed_units(): Decodes<Nat, Nat>(instruction().rule, [2, 0, 4, 1], [2, 3, 3, 1]) {
+    let p = instruction();
+    chunks_iff(p.reader, p.rule, p.exact, [2, 0, 4, 1], [2, 3, 3, 1]).mp(refl)
+}
+
+theorem refuse_missing_argument(): decode_chunks(instruction().reader, [1, 0]) = None { refl }
+
+theorem refuse_bad_emission(out: List<Nat>, run: Decodes<Nat, Nat>(instruction().rule, [0, 0], out)): False {
+    let p = instruction();
+    chunks_refused(p.reader, p.rule, p.exact, [0, 0]).mp(refl, out, run)
 }

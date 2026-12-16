@@ -2,9 +2,9 @@
 
 The public [parser module](../../lib/std/parser.hthr) is a facade that reexports the focused
 components in [`lib/std/parser/`](../../lib/std/parser/README.md). Use
-`-L lib/std -L lib/std/parser` and `import parser;`; every operation, type
-and certificate below is then `parser::name`, and the components stay
-importable on their own with the same identities.
+`import parser;` for the entire library. Each operation, type and
+certificate below is available as `parser::name`. You can also import
+individual components. Both paths refer to the same declarations.
 Examples and tests: `crates/elab/tests/parser_library.rs` and
 `docs/showcase/calc_parser.hthr`.
 
@@ -21,7 +21,7 @@ alone allowed equal-length sources to interchange in the prototype. It is
 ordinary checked equality, not allocation identity or an axiom. The remaining
 input is `drop(source,offset)`.
 
-Use `parser::run(p, source)` to return just the value or a diagnostic. Use
+Use `p.run_start(source)` to return just the value or a diagnostic. Use
 `p.run(source,begin)` for a dependent reply, or `parser::observe` to compare
 values, ending offsets, and diagnostics without comparing cursor/forward
 witnesses. `complete(p, expected)` additionally requires end-of-input.
@@ -171,6 +171,65 @@ implementation, [simulate_chunks](../../lib/std/parser/chunk_simulation.hthr)
 lifts an invariant over the emitted prefix and unconsumed input to a
 postcondition on the complete result. The [in-place lexer proof](../language/lexer-correctness.md#from-a-grammar-derivation-to-a-mutable-buffer)
 uses this to connect a word loop to the grammar.
+
+### Committed choice within a unit
+
+A [`ChunkParser`](../../lib/std/parser/chunk_choice.hthr) packages the
+reader, its rule and an exactness proof. Build it once. For example,
+the [instruction parser](../../lib/_tests/std/parser_chunks_tests.hthr)
+uses
+
+```heather
+ChunkParser::choose(marker, ChunkParser::read_then(argument, emit_twice, argument_bound()),
+    ChunkParser::copy<Nat, Nat>(λ _ => False, λ n => n))
+```
+
+For the resulting `p`, use `p.reader` to run it, `p.rule` to describe a
+derivation, and `p.exact` for the two-way correctness theorem. Only
+clients that need nonexpansion must supply `p.room`. For this choice
+that is the emission bound paired with `trivial` for the copy branch.
+Then `p.fits` applied to the pair establishes nonexpansion. This keeps
+expanding readers usable in contexts with a separate output buffer.
+
+The underlying `choose_chunk(guard, yes, no)` runs `yes` if the guard
+holds and `no` otherwise. If that branch fails, the unit fails.
+This commitment is local to the unit. An enclosing `chunks` parser still
+reports a retryable failure at the initial cursor.
+
+Each branch already carries a progress proof through `ChunkReader`.
+The grammar `BranchRule(guard, left, right)` records both the guard
+equation and the selected rule. Given exact implementations of `left`
+and `right`, `choose_chunk_exact` proves both directions for the choice.
+If each rule satisfies `part.len() + rest.len() <= tail.len() + 1`,
+`choose_chunk_fits` proves the same inequality for the choice. The
+extra token on the right is the head. The same laws work for nested
+choices.
+
+| Branch | What success establishes | How to show the output fits |
+|---|---|---|
+| `copy_unless(bad, convert)` | The head passes the check. The reader emits `[convert(head)]` and leaves the tail intact | `copy_unless_fits` needs no premise |
+| `read_emit(read, emit, bound)` | The value from `read` produces the piece through `emit`. The remainder comes from `read` | Give `read_emit_fits` the inequality above for each successful pair of calls |
+
+`copy_unless_exact` and `read_emit_exact` prove agreement with `CopyRule`
+and `EmitRule`, respectively. The `TailBound` argument of `read_emit`
+ensures the remainder is at most as long as the original tail. Even a
+read that leaves the entire tail intact has consumed the head. The
+`EmitRule` witness connects the read and emission through the same
+intermediate value.
+
+The [instruction example](../../lib/_tests/std/parser_chunks_tests.hthr)
+copies nonzero tokens. A zero instructs the reader to take a positive
+argument and emit two copies of its predecessor. Thus `[2, 0, 4, 1]`
+decodes to `[2, 3, 3, 1]`.
+A trailing zero lacks an argument, and `[0, 0]` fails during emission.
+Both must fail even though the copy branch would accept a zero.
+
+The [literal reader](../../lib/lang/lexer/lexer_literal.hthr) makes the
+same decision on a backslash. `literal_branch_iff` translates the branch
+evidence to and from the independent `LiteralUnit` constructors.
+This lets the [output bound](../../lib/lang/lexer/lexer_literal_derivation.hthr)
+reuse the same branch rules. The only encoding-specific arithmetic is
+the space needed by a successful escape.
 
 ## Recursive grammars and the calculator
 

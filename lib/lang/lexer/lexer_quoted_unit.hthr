@@ -85,5 +85,5 @@ theorem unit_run(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre, t: Li
                 }
             },
         };
-    step
+    rewrite literal_unit_case(bytes, q, b, t); step
 }
