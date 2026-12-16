@@ -6,39 +6,28 @@ sys.dont_write_bytecode = True
 from generate import Builder, Var, conj, generate
 
 
-# Join numbers are one-based, in preorder, excluding access and loop
-# guards. Record inverted conditions and comparisons tested via word flags.
+# Join numbers are one-based in preorder, excluding loop and access
+# guards. neg records inverted branches that IR alone cannot recover.
 rules = {
     'cutsat_solve::run': dict(neg=(1, 2, 3, 4)),
     'cs_norm_pass::run': dict(neg=(1,)),
-    'cs_norm_one_row': dict(flags={8: ('|', 6, 7)}),
-    'cs_find_ne_clash::run': dict(flags={4: ('&', 2, 3)}),
+    # is_unit is a source variable explicitly compared to 1.
+    'cs_find_unit_var::run': dict(flags={3: None}),
     'cs_vars_rel': dict(neg=(1, 2)),
     'cs_row_gcd::run': dict(neg=(2,)),
     'cs_mod::loop2_run': dict(neg=(2,)),
-    'cs_norm_zero_row': dict(neg=(17, 18), flags={6: ('|', ('&', 2, 3), 4), 11: ('|', ('|', 8, 9), 10), 16: ('|', 14, 15)}),
-    'cs_norm_div_row': dict(neg=(5, 6), flags={4: ('|', 2, 3)}),
+    # Both failing arms repeat the final comparison cn = 3.
+    'cs_norm_zero_row': dict(neg=(17, 18), flags={6: ('|', ('&', 2, 3), 4)}),
+    'cs_norm_div_row': dict(neg=(5, 6)),
     'cs_div::loop2_run': dict(neg=(2,)),
-    'cs_sm_ceil_neg': dict(flags={7: ('|', 5, 6)}),
     'cs_dvd_cut_step::run': dict(neg=(2,)),
     'cs_dvd_cut_step::run::run': dict(neg=(1,)),
-    'cs_try_dvd_pair': dict(neg=(1, 15, 16), flags={7: ('&', 5, 6), 11: ('|', 9, 10), 14: ('|', 12, 13)}),
-    'cs_sm_add_neg': dict(flags={3: ('|', 1, 2)}),
-    'cs_sm_add_mag': dict(flags={3: ('|', 1, 2)}),
-    'cs_sm_scale_neg': dict(flags={13: ('&', 11, 12)}),
-    'cs_var_in_dvd_ne::run': dict(flags={3: ('|', 1, 2), 5: ('&', 3, -4)}),
+    'cs_try_dvd_pair': dict(neg=(1, 15, 16)),
     'cs_eq_step::loop2_run': dict(neg=(1,)),
-    'cs_subst_one_row': dict(flags={4: ('|', ('|', 1, 2), 3), 11: ('|', 9, 10)}),
-    'cs_subst_one_row::loop1_run': dict(flags={5: ('|', 2, 4)}),
     'cs_try_antisym::run': dict(neg=(2,)),
-    'cs_try_antisym_row::run': dict(flags={5: ('&', ('&', -2, 3), 4)}),
     'cs_fm_step': dict(neg=(1,)),
     'cs_pick_fm_var::run::run': dict(neg=(2,)),
-    'cs_fm_step::loop1_run': dict(flags={4: ('&', -2, 3)}),
-    'cs_fm_for_pos::run': dict(flags={3: ('&', 1, -2)}),
     'cs_fm_combine': dict(neg=(1,)),
-    'cs_fm_combine::loop1_run': dict(flags={7: ('|', ('|', 2, 4), 6)}),
-    'cs_fm_step::loop2_run': dict(flags={3: ('&', 1, -2)}),
 }
 
 # Most tests are ordinary conditionals. These lifted loops retain a

@@ -1,8 +1,8 @@
 """Emit untrusted Heather proof terms for linked solver routines.
 
-The client supplies the source guard spellings erased by reflection.
-The routine names and lifted state layout can be inferred from the
-frontend or passed explicitly. The kernel checks the
+The frontend supplies routine names and loop state labels. The builder
+recognizes short-circuit flags in the reflected branches. Clients supply
+hints for tests whose source spelling was erased. The kernel checks the
 complete source call and actual IR against the same constructed trace.
 Run a client with --check to compare without updating the source.
 """
@@ -100,8 +100,8 @@ class Routine:
     fields are in State constructor order, index names the counter and
     end names the bound for an increasing counter. A descending fuel
     loop has no end. neg lists one-based inverted joins, excluding the
-    access guards, in preorder. For a word flag tested at a join, flags
-    gives its expression over previous joins. For a missing unfolding
+    access guards, in preorder. flags overrides the inferred test tree
+    at ambiguous joins (None keeps a word test). For a missing unfolding
     equation, measured asks for a proof via the measured recursor.
     """
     name: str
@@ -167,6 +167,7 @@ class Routine:
 class Var:
     n: str
     buf: bool = False
+    flag: bool | int | tuple | None = None
 
     @property
     def term(self):
@@ -190,6 +191,29 @@ def exits(t):
 
 def call(fn, xs):
     return fn + '(' + ','.join(xs) + ')'
+
+
+def joined_flag(k, y, n):
+    """Invert the frontend's flag_yield_arm for a short-circuit tree.
+
+    Leaves are literal bits. An integer denotes a previous comparison,
+    possibly negated. Two nonconstant arms need an explicit hint. Build
+    runs of one connective in the source parser's left-associative order.
+    """
+    def combine(op, first, rest):
+        if isinstance(rest, tuple) and rest[0] == op:
+            return op, combine(op, first, rest[1]), rest[2]
+        return op, first, rest
+
+    if y is None or n is None:
+        return None
+    if isinstance(y, bool) and isinstance(n, bool):
+        return None if y == n else k if y else -k
+    if isinstance(y, bool):
+        return combine('|', k, n) if y else combine('&', -k, n)
+    if isinstance(n, bool):
+        return combine('&', k, y) if not n else combine('|', -k, y)
+    return None
 
 
 def short_test(test, refs):
@@ -351,6 +375,7 @@ class Builder:
     def __init__(self, funcs, entry, prefix):
         self.fs = funcs
         self.entry = entry
+        self.uses_flags = False
         self.pfx = prefix
         self.total = prefix + 'total()'
         self.fn = prefix + 'program()'
@@ -397,7 +422,8 @@ class Builder:
             outs = []
             match op:
                 case 'Lit' | 'WordLit':
-                    outs = [Var('fixed(' + a[-1].removesuffix('u64') + 'u64)')]
+                    lit = a[-1].removesuffix('u64')
+                    outs = [Var(f'fixed({lit}u64)', flag={'0': False, '1': True}.get(lit))]
                 case 'Op':
                     outs = [self.let(emitop(get(a[1]).n, get(a[2]).n, a[0]))]
                 case 'Call':
@@ -440,8 +466,13 @@ class Builder:
         _, test, yes, no, rest = t
         self.joins += 1
         k = self.joins
-        if k in (self.f.flags or {}):
-            tree = short_test(self.f.flags[k], self.references)
+        # The frontend tests a materialized flag by comparing it with 1.
+        # A single literal choice may also be a user-written numeric if.
+        flag = loc[1].flag if test == ['TEq', 'L1', 'L0'] and loc[0].flag is True else None
+        flag = (self.f.flags or {}).get(k, flag if isinstance(flag, tuple) else None)
+        if flag is not None:
+            self.uses_flags = True
+            tree = short_test(flag, self.references)
             c = self.let(f'flag_test({tree})', 'test')
         else:
             c = self.let(emitop(get(test[1]).n, get(test[2]).n, test[0]), 'test')
@@ -475,6 +506,7 @@ class Builder:
                 x = self.let(f'chosen_not({c.n},{a.n},{b.n})')
             else:
                 x = self.let(f'chosen({c.n},{a.n},{b.n})')
+                x.flag = joined_flag(k, a.flag, b.flag)
             vals.append(x)
         return vals
 
@@ -792,10 +824,15 @@ def generate(source_path, entry, prefix, routines=None, special=None, patch=None
         raw_imports, defs = header.rsplit("\n\nfn ", 1)
         imports = [row for row in raw_imports.splitlines()
                    if row and row not in start and row != f"import {source_path.stem};"]
+        chunks = [banner, before, "fn " + defs]
+        for i in order(routines):
+            code = emitter.code(i, (special or {}).get(i, {}))
+            chunks.append(emitter.compact(patch(i, code) if patch else code))
+        chunks += [after, entry_pin(routines[0], prefix), "// End source agreement"]
         helpers = []
         if any(f.measured for f in routines.values()):
             helpers.append("tactic")
-        if any(f.flags for f in routines.values()):
+        if emitter.uses_flags:
             helpers.append("owned_pin_short")
         for mod in [*extra_imports, *helpers]:
             row = f"import {mod};"
@@ -804,11 +841,6 @@ def generate(source_path, entry, prefix, routines=None, special=None, patch=None
         bound = list(re.finditer(r"^import .+;\n", start, re.MULTILINE))[-1].end()
         section = "\n".join([marker] + imports + ["// End proof imports\n"])
         start = start[:bound] + section + start[bound:]
-        chunks = [banner, before, "fn " + defs]
-        for i in order(routines):
-            code = emitter.code(i, (special or {}).get(i, {}))
-            chunks.append(emitter.compact(patch(i, code) if patch else code))
-        chunks += [after, entry_pin(routines[0], prefix), "// End source agreement"]
         dest.write_text(start + "\n" + "\n".join(chunks) + "\n")
         run("fmt", dest)
         pre, sep, proof = dest.read_text().partition(banner)
