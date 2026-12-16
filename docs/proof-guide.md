@@ -362,11 +362,23 @@ Prefer these over hand-written `j` motives:
   [whole-source lexer](../lib/lang/lexer/lexer_payload.hthr).
 - **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
   both goal **and** hypotheses, closing contradictory arms.
+- **`by verify_loop()`** (with `import solver_loop for tactics;` or
+  `import tactics;`). State the invariant as premises of a theorem about
+  one recursive call, including a lifted `f::run`. Use distinct locals
+  for varying arguments. The tactic follows the program's branches,
+  reuses unchanged premises and proves the changed ones from the tests,
+  registered facts and arithmetic. Simple bounds need no registration.
+  Import `loop` for visited prefixes and `solver_laws` to register a
+  `LoopRule` for domain lemmas. Pass `rules := [...]` or `contracts := [...]`
+  to restrict discovery. See [the examples and limits](tactics/algorithm-proofs.md#verifying-a-loop).
 - **`induct f(x̄)`:** functional induction along any structural or `decreases`
   function's own recursion (auto-reverts relevant hypotheses; supplies branch
   tests, equations, and `ih`):
   - Uniform: `induct up(i, n, acc); all_goals { omega }`
   - Named arms: `induct f(x) { True::False => …, … }` (`runtime fn` arms see source test names).
+  - With `import solver_transition for tactics;`, use
+    `by advance(ih, hints := [proof])` to supply a missing reason in one
+    recursive arm and infer the other premises.
   - Automatic: `by induct_grind()` tries `induct f(x̄)` at such calls in the goal
     (a lifted loop's `f::run(…)` included), closing each arm with `cs_grind`
     and discharging the reverted invariants' premises on its `ih`.
