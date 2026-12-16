@@ -421,12 +421,21 @@ both decoding work and the space cost of that independence.
 Each payload puts its dependency slots after the length-prefixed terms.
 Demand lookup verifies the bytes, jumps over the terms, and resolves the
 slots first. A changed live binding still rejects the payload before
-decoding the term tree. When named globals are absent, the reader decodes
+decoding the term tree. When a scheduling key is available, the reader decodes
 the record once and checks its positions, source, module and static
-fingerprint. Only then can it suggest those keys as scheduling hints.
-An anonymous slot cannot supply a hint. It may become available when
-a named declaration commits. If only anonymous slots are missing, the
-lookup misses without decoding the terms.
+fingerprint. Only then can it suggest missing keys as scheduling hints.
+
+Anonymous bindings, such as intermediates emitted by an inductive, can
+carry the key of the declaration that produced them. Publication derives
+these hints from the binding ranges of records in the same capture.
+The key only suggests what to try first. The anonymous binding still
+has to match by hash. If every missing slot lacks a key, lookup misses
+without decoding the terms.
+
+Per-module payloads use slot tag 2 for an anonymous binding with an owner.
+Readers still accept tag 0 without an owner and tag 1 for a named binding.
+Republishing a record can add missing hints. Older readers reject the new
+tag as a cache miss. Exact and whole-SCC snapshots keep their encoding.
 
 **Dependency order on edits.** The driver tries the suggested keys in
 their recorded binding order. Each key must identify an unvisited local
@@ -441,7 +450,7 @@ against the live bindings, including hash and static fingerprint checks.
 The usual relocation, opened-proof, event and kernel checks still decide
 replay. On a miss the normal demand driver can discover the current
 dependencies. It tries hints once between actual demands and bounds
-speculative recursion at 64 edges. The cache format is unchanged.
+speculative recursion at 64 edges.
 
 A full target check can publish one cumulative `mod-*.patch.hscc`
 beside the full store. Both this patch and an exact edit describe the

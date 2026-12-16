@@ -187,7 +187,7 @@ impl ModuleRecords {
         let (old, deps, at) = self.records.get(&record.source)?;
         if old.static_fingerprint != record.static_fingerprint
             || old.export_proofs_captured != record.export_proofs_captured
-            || !super::same_dependencies(deps, slots)
+            || !super::reusable_dependencies(deps, slots)
         {
             return None;
         }
@@ -560,6 +560,75 @@ mod tests {
         assert!(ModuleRecords::open(&path, ImageFreshness::Exact, cache.limits).unwrap().patch.is_empty());
         assert!(snapshot.decode(3, "demo", |_| Some(())).unwrap().0.source.contains("333"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn publication_upgrades_unhinted_anonymous_slots() {
+        use crate::decl_cache::DemandDeclProvider;
+
+        let src = "inductive Token { First, Second }\n\
+                   fn keep(t: Token) -> Token { t }\n";
+        let (cache, _) = fixture_with_source("upgrade", src);
+        let load = || cache.load_module_records("demo", ImageFreshness::Exact).unwrap();
+        let mut bundle = load();
+        for slot in bundle.dep_slots.iter_mut().flatten() {
+            slot.owner_hint = None;
+        }
+        let incoming = bundle.records.iter().zip(bundle.dep_slots).collect();
+        let bytes = encode(incoming, None, true, None, cache.limits).unwrap();
+        write_atomic(&cache.module_path("demo"), &bytes).unwrap();
+
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut provider = DemandDeclProvider::new(&cache, ImageFreshness::Exact, &[], None);
+        let out = elab.elab_items_on_demand(
+            &[("demo", src, LintProfile::Default)], &[(0, 1)], Some(&mut provider), true,
+        ).unwrap();
+        assert_eq!(out.replayed_items, 2);
+        // Even an upstream module that replayed unchanged should learn
+        // the owner, so the next check can schedule Token immediately.
+        provider.publish(&out, &elab, &[], None);
+        assert!(load().dep_slots.iter().flatten().any(|slot|
+            slot.global_key.is_none() && slot.owner_hint.as_deref() == Some("demo::Token")));
+        let _ = std::fs::remove_dir_all(cache.dir);
+    }
+
+    #[test]
+    fn anonymous_bindings_schedule_their_inductive_but_still_require_the_hash() {
+        use crate::decl_cache::DemandDeclProvider;
+        use heather_elab::stats::{self, ScopeKind};
+
+        let src = "inductive Token { First, Second }\n\
+                   fn keep(t: Token) -> Token { t }\n";
+        let (cache, _) = fixture_with_source("anonymous", src);
+        let check = |expected_replays| {
+            let mut elab = Elaborator::with_prelude().unwrap();
+            let mut provider = DemandDeclProvider::new(&cache, ImageFreshness::Exact, &[], None);
+            stats::enable();
+            let result = elab.elab_items_on_demand(
+                &[("demo", src, LintProfile::Default)], &[(0, 1)], Some(&mut provider), true,
+            );
+            stats::disable();
+            let rows = stats::take_rows();
+            let out = result.unwrap();
+            assert_eq!(out.replayed_items, expected_replays);
+            assert_eq!(out.records.len(), 2);
+            assert!(out.records[0].was_replayed());
+            assert!(!rows.iter().any(|row| row.kind == ScopeKind::Retry));
+        };
+        check(2);
+
+        // Keep the owner hint and a valid payload checksum, change just
+        // one anonymous binding identity. Only Token can still replay.
+        let mut bundle = cache.load_module_records("demo", ImageFreshness::Exact).unwrap();
+        let slot = bundle.dep_slots[1].iter_mut()
+            .find(|s| s.owner_hint.as_deref() == Some("demo::Token")).unwrap();
+        assert!(slot.global_key.is_none());
+        slot.hash[0] ^= 1;
+        let incoming = bundle.records.iter().zip(bundle.dep_slots).collect();
+        let bytes = encode(incoming, None, true, None, cache.limits).unwrap();
+        write_atomic(&cache.module_path("demo"), &bytes).unwrap();
+        check(1);
+        let _ = std::fs::remove_dir_all(cache.dir);
     }
 
     #[test]

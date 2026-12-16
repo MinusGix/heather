@@ -53,3 +53,19 @@ substantial elaboration before the first demand snapshot exists.
   which anonymous bindings could be associated with their declaring item.
   Use `scripts/perf ab --mode modules --only induct --base REV --samples 1`
   to collect both traces.
+- 2026-12-16: Per-module records now remember which declaration emitted an anonymous
+  binding when it belongs to the same capture. A cache-only probe can try
+  that declaration first. The binding must still match by hash. Older
+  records can replay and learn missing hints at publication.
+
+  A width-one induction A/B against 6464008f8 gave the same counts on
+  both edits. Suspensions fell from 347 to 43 across 21 declarations,
+  retry queries from 154,374 to 50,682, lookups from 3,597 to 2,316 and
+  decoded records from 1,631 to 1,620. Seven fresh item rows and one
+  kernel check remained. The second edit's module store grew by 441,617
+  bytes (0.76%). The first edit published about 2.2 MB more module data.
+  The failed edit went from 282 suspensions to 30 and wrote nothing.
+
+  The first repeat after cold still has 1,586 suspensions. On edits,
+  `when::when_val_rules` accounts for ten retries and two retries of
+  `solver_push_inv::find_mem_append_local` account for 21,881 queries.

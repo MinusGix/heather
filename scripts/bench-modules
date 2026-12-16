@@ -132,7 +132,7 @@ def check_real_work(case, stage, counts):
     elif case == "induct":
         # Bound total work too: replay hints should not turn retries into
         # eager elaboration or decode the whole imported closure.
-        limits = dict(checked=1, items=10, decoded=1700, retries=375, retry_queries=165000)
+        limits = dict(checked=1, items=10, decoded=1700, retries=50, retry_queries=55000)
     else:
         # The second staged edit uses push_inv and opens solver_frame.
         limits = dict(checked=80 if stage == "edit2" else 0)
