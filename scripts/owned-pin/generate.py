@@ -333,7 +333,7 @@ def lifted_layout(name, variables, sig):
     return ' '.join(fields), counter, end
 
 
-def infer(rows, ir, rules, guards):
+def infer(rows, ir, guards):
     """Recover unambiguous runtime-word signatures. Unsupported layouts are rejected."""
     if len(rows) != len(ir):
         raise ValueError(f"expected {len(ir)} reflected labels, found {len(rows)}")
@@ -358,19 +358,11 @@ def infer(rows, ir, rules, guards):
             shape = ()
         else:
             shape = lifted_layout(name, names, sig)
-        profile = guards[i]
-        if name in rules:
-            expected, replacement = rules[name]
-            if profile != expected:
-                raise ValueError(f"{name}: expected source guards {expected!r}, found {profile!r}")
-            profile = replacement
-        routines[i] = Routine(name, ' '.join(names), *shape, measured=(kind == 'rec'), guards=profile)
-    if rules.keys() - known:
-        raise ValueError(f"rules reference unknown routines: {sorted(rules.keys() - known)}")
+        routines[i] = Routine(name, ' '.join(names), *shape, measured=(kind == 'rec'), guards=guards[i])
     return routines
 
 
-def discover(run, dest, source, entry, rules):
+def discover(run, dest, source, entry):
     # Check source carriers before the IR loses signedness and sequence
     # element types. Keep discovery out of the delivered solver file.
     dest.write_text(
@@ -382,7 +374,7 @@ def discover(run, dest, source, entry, rules):
     if not match:
         raise ValueError(f"missing pin layout for {entry}")
     ir = read(raw)
-    return ir, infer(json.loads(match[1]), ir, rules, json.loads(match[2]))
+    return ir, infer(json.loads(match[1]), ir, json.loads(match[2]))
 
 
 def align_guards(name, source, tests, groups):
@@ -862,7 +854,7 @@ def wrap_proof(source, width=124):
         yield row
 
 
-def generate(source_path, entry, prefix, routines=None, special=None, patch=None, *, rules=None,
+def generate(source_path, entry, prefix, routines=None, special=None, patch=None, *,
              extra_imports=(), before="", after="", builder_type=Builder):
     """Regenerate in a scratch file, promoting only a checked complete candidate."""
     root = Path(__file__).resolve().parents[2]
@@ -897,10 +889,8 @@ def generate(source_path, entry, prefix, routines=None, special=None, patch=None
         dest = Path(tmp) / ("pin_" + source_path.name)
         src = ("" if "import body;" in start else "import body;\n") + start
         if routines is None:
-            ir, routines = discover(run, dest, src, entry, rules or {})
+            ir, routines = discover(run, dest, src, entry)
         else:
-            if rules is not None:
-                raise ValueError("provide either rules for discovery or an explicit routine table")
             dest.write_text(src)
             ir = read(run("eval", "--type", "List<Func>", dest,
                           "owned::program_fns(" + entry + "::program)", capture=True))

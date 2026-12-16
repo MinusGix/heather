@@ -32,10 +32,14 @@ and reflected program. The emitter reads the tests in branch order.
 The source distinguishes a Boolean condition from a numeric choice
 followed by a comparison with one. Both may lower to the same joins.
 The emitter checks the complete comparison order and rejects missing,
-ambiguous and unused joins. CutSat's small `rules` table accounts for
-inlined sign tests and result projections. Each entry specifies the
-expected source order and the order to match against the IR. If either
-changes, inspect the affected declaration and its lifted body.
+ambiguous and unused joins. The layout generator opens result constructors
+and follows inlined leaf functions that have no separate program label.
+The leading operand of a short-circuit condition can contain an inlined
+test of its own. Later operands belong to the short-circuit group.
+
+Both solvers use the same pass. Neither has a table of comparison order
+overrides. CutSat still supplies proof terms for paired updates, dependent
+loop branches and some nested short-circuit returns.
 
 These choices guide proof construction. The evaluator and Python are
 untrusted. The kernel checks the resulting Heather proof against the

@@ -88,3 +88,31 @@ generate pin_discover("flag_bool", solver := True);
 theorem same_flag(): flag_word::owned_entry.f = flag_bool::owned_entry.f { refl }
 theorem numeric_flag(): flag_word::pin_guards = ["eee"] { refl }
 theorem boolean_flag(): flag_bool::pin_guards = ["c"] { refl }
+
+// A reflected leaf contributes its own comparison before the consuming
+// test. Only the first operand precedes a short-circuit group.
+owned fn magnitude(x: u64) → u64 {
+    if x < 0x8000000000000000 { x } else { 0 - x }
+}
+owned fn checks_leaf(x: u64) → u64 {
+    let y = magnitude(x);
+    if y ≠ 0 { 1 } else { 0 }
+}
+owned fn checks_either(x, y: u64) → u64 {
+    if (7 < magnitude(x)) || (7 < magnitude(y)) { 2 } else { 1 }
+}
+generate pin_discover("checks_leaf", solver := True);
+generate pin_discover("checks_either", solver := True);
+theorem inlined_leaf(): checks_leaf::pin_guards = ["lE"] { refl }
+theorem leading_leaf(): checks_either::pin_guards = ["lc"] { refl }
+
+// The equality sits in the value field of the final Mutated constructor.
+owned fn result_field(buf: &mut List<u64>, n: u64) → u64 {
+    let mut acc: u64 = 0;
+    for i in 0..n {
+        acc := acc + buf.nth(i.toNat()).unwrap_or(0);
+    }
+    if acc = 0 { 1 } else { acc }
+}
+generate pin_discover("result_field", solver := True);
+theorem inside_result(): result_field::pin_guards = ["e", "l"] { refl }

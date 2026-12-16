@@ -6,18 +6,6 @@ sys.dont_write_bytecode = True
 from generate import Builder, Var, conj, generate
 
 
-# Only these source preorders differ from the IR. Check both sides of
-# each correction. Inlined sign tests add less-than guards, while the
-# result constructors can hide an equality or expose a product match.
-rules = {
-    'cs_row_gcd::run': ('lEee', 'llEee'),
-    'cs_subst_one_row': ('ceecee', 'cellecee'),
-    'cs_subst_one_row::loop1_run': ('lc', 'llc'),
-    'cs_fm_combine': ('Lllleeeeex', 'Lllllleeeee'),
-    'cs_fm_combine::loop1_run': ('lc', 'llc'),
-    'cutsat_solve': ('', 'e'),
-}
-
 # Most tests are ordinary conditionals. These lifted loops retain a
 # branch equation for the recursor's decrease proof.
 equations = {
@@ -92,4 +80,4 @@ class CutBuilder(Builder):
 
 if __name__ == "__main__":
     generate("lib/native/solver/cutsat_native.hthr", "cutsat_solve", "cs_pin_",
-             rules=rules, extra_imports=("owned_pin_join",), builder_type=CutBuilder)
+             extra_imports=("owned_pin_join",), builder_type=CutBuilder)

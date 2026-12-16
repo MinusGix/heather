@@ -176,13 +176,54 @@ fn guard_polarity(h: Handle) → Tac<String> {
     }
 }
 
+fn source_args(sub: Handle → Tac<String>, args: List<Handle>) → Tac<String> {
+    match args {
+        Nil => pure(""),
+        Cons(a, rest) => {
+            let x <- sub(a);
+            let xs <- source_args(sub, rest);
+            pure(x ++ xs)
+        },
+    }
+}
+
+// A compound condition consumes its short-circuit group in the join
+// checker. Only computations in its first atom precede that group.
+fn guard_prefix(fuel: Nat, c: CondH, sub: Handle → Tac<String>) → Tac<String> {
+    match fuel {
+        Zero => pure("x"),
+        Succ(k) => match <- conn_of(4, c) {
+            KAnd(a, _) => guard_prefix(k, a, sub),
+            KOr(a, _) => guard_prefix(k, a, sub),
+            KNot(a) => guard_prefix(k, a, sub),
+            KLeaf => match c { CBit(h) => sub(h), _ => pure("") },
+            _ => pure(""),
+        },
+    }
+}
+
+// Read the original polarity of a branch in a leaf that disappeared
+// during reflection. Calls with a separate unit have their own row.
+fn leaf_branches(b: Body) → Bool {
+    match b {
+        Do(_, more) => leaf_branches(more),
+        Join(_, _, _, _) => True,
+        _ => False,
+    }
+}
+
+fn inlined_tests(es: List<OwnedEntry>, us: List<owned::Unit>) → List<OwnedEntry> {
+    es.filter(λ (e: OwnedEntry) => leaf_branches(e.f.body) && tail_inlinable(e.f.body)
+        && !us.any_bit(λ (u: owned::Unit) => u.is_owned && nat_list_same(str_to_codes(base_name(u.name)), e.name)))
+}
+
 // Follow let-bound expressions and branch bodies. A call has its own
 // row. The emitter checks this order against the actual reflected joins.
-fn source_tests(fuel: Nat, h: Handle) → Tac<String> {
+fn source_tests(fuel: Nat, leaves: List<OwnedEntry>, h: Handle) → Tac<String> {
     match fuel {
         Zero => pure("x"),
         Succ(k) => {
-            let sub: Handle → Tac<String> = λ x => source_tests(k, x);
+            let sub: Handle → Tac<String> = λ x => source_tests(k, leaves, x);
             match <- redex(h) {
                 Accepted(ri) => {
                     let v <- sub(ri.value);
@@ -198,6 +239,7 @@ fn source_tests(fuel: Nat, h: Handle) → Tac<String> {
                     HMatch(s) => {
                         let ar <- arms(h).or_fail("solver guard arms ");
                         let t <- guard_polarity(s);
+                        let before <- guard_prefix(k, CBit(s), sub);
                         match ar.arms {
                             Cons(n, Cons(y, Nil)) => match str_same(base_name(n.ctor), "False") && str_same(base_name(y.ctor), "True") {
                                 False => pure("x"),
@@ -205,10 +247,24 @@ fn source_tests(fuel: Nat, h: Handle) → Tac<String> {
                                     let no <- sub(n.body);
                                     let yes <- sub(y.body);
                                     let swap = str_same(t, "E") || str_same(t, "L");
-                                    pure(t ++ if swap { no ++ yes } else { yes ++ no })
+                                    pure(before ++ t ++ if swap { no ++ yes } else { yes ++ no })
                                 },
                             },
                             _ => pure("x"),
+                        }
+                    },
+                    HCtor(_, _, _, fields) => source_args(sub, fields),
+                    HField(of, _, args) => source_args(sub, Cons(of, args)),
+                    HGlobal(g, name, args) => {
+                        let slots <- source_args(sub, args);
+                        match find_entry_match(leaves, str_to_codes(base_name(name)), EMNone) {
+                            EMNone => pure(slots),
+                            EMMany => fail("ambiguous inline while reading solver guards " ++ name, []),
+                            EMOne(_) => {
+                                let b <- tactic::body(g).or_fail("missing inline body " ++ name);
+                                let guards <- sub(b);
+                                pure(slots ++ guards)
+                            },
                         }
                     },
                     _ => pure(""),
@@ -218,16 +274,16 @@ fn source_tests(fuel: Nat, h: Handle) → Tac<String> {
     }
 }
 
-fn guard_codes(q: QRefs, decode: GlobalRef, us: List<owned::Unit>) → Tac<List<Expr>> {
+fn guard_codes(q: QRefs, decode: GlobalRef, leaves: List<OwnedEntry>, us: List<owned::Unit>) → Tac<List<Expr>> {
     match us {
         Nil => pure([]),
         Cons(u, rest) => {
             let suffix = if u.is_owned { "" } else { "::body" };
             let g <- need_ref(u.name ++ suffix);
             let h <- tactic::body(g).or_fail("solver pin: missing body for " ++ u.name);
-            let s <- source_tests(64, h);
+            let s <- source_tests(128, leaves, h);
             let code <- expr_to_handle(ap1(Global(decode), q_nat_list(q, str_to_codes(s)))).or_fail("solver guards ");
-            let more <- guard_codes(q, decode, rest);
+            let more <- guard_codes(q, decode, leaves, rest);
             pure(Cons(Hd(code), more))
         },
     }
@@ -250,7 +306,7 @@ fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry, solver
             match solver {
                 False => pure([labels]),
                 True => {
-                    let gs <- guard_codes(q, decode, info.units);
+                    let gs <- guard_codes(q, decode, inlined_tests(entries, info.units), info.units);
                     let guards = q_list(q, Global(str), λ e => e, gs);
                     pure([labels, Decl(AsValue, name ++ "::pin_guards", Nil, Global(row), guards)])
                 },

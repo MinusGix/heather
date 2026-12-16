@@ -28,9 +28,14 @@ class GuardLayout(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not match IR join"):
                 align_guards("f", source, "ee", {})
 
-    def test_changed_source_correction(self):
-        with self.assertRaisesRegex(ValueError, "expected source guards"):
-            infer([["fn", "f", "x"]], [("T", 1, [], [])], {"f": ("e", "el")}, ["E"])
+    def test_inlined_leaf_before_short_circuit(self):
+        # The first leaf precedes the group. The other branch belongs to
+        # the same short-circuit condition and consumes no extra token.
+        self.assertEqual(align_guards("f", "lc", "lllle", {5: 2}), ((), {}))
+        with self.assertRaisesRegex(ValueError, "no compound test"):
+            align_guards("f", "c", "lllle", {5: 2})
+        with self.assertRaisesRegex(ValueError, "wrong number"):
+            infer([["fn", "f", "x"]], [("T", 1, [], [])], [])
 
     def test_shared_fallback(self):
         tests = {3: "x", 4: "x"}
