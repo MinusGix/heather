@@ -294,6 +294,11 @@ fn cached_owned_reads(
     Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack, abi)))
 }
 
+// Part of the cached read-back, shared by cold checking and voucher replay.
+// A precondition at a source encoder need only cover inputs in its domain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceProof { Reflected = 0, Pinned = 1, PinnedWithPres = 2 }
+
 fn compile_in(
     cwd: &Path,
     args: &[String],
@@ -377,9 +382,10 @@ fn compile_in(
     // soundness guarantee (the voucher was minted only after full kernel
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
-    let cached_pin = match answers.get("source_pin") {
-        Some([0]) => Some(false),
-        Some([1]) => Some(true),
+    let cached_pin = match answers.get("source_proof") {
+        Some([0]) => Some(SourceProof::Reflected),
+        Some([1]) => Some(SourceProof::Pinned),
+        Some([2]) => Some(SourceProof::PinnedWithPres),
         _ => None,
     };
     let mut world: Option<heather_elab::Elaborator> = None;
@@ -430,12 +436,13 @@ fn compile_in(
     };
 
     // Include the public adapter in the certificate text before computing its voucher key.
-    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], stack: &[u64], signature: &str, pinned: bool| {
+    let certificate = |defs: &Defs<'_>, lowered: &Lowered, params: &[Param], stack: &[u64], signature: &str, proof: SourceProof| {
         let narrow = image::narrow_words(params);
         let adapter = if o.asm.is_some() && !defs.allocates {
             image::sysv_prefix(lowered, &stack_arrays(params, stack)?, &narrow)
         } else { None };
-        defs.certificate(&prefix, lowered, signature, &recheck, adapter, pinned.then_some(&f))
+        let pin = (proof != SourceProof::Reflected).then_some((f.as_str(), proof == SourceProof::PinnedWithPres));
+        defs.certificate(&prefix, lowered, signature, &recheck, adapter, pin)
     };
 
     let (defs, lowered, params, results, stack, abi, signature, certificate_text, cert_voucher, cert_vouched) =
@@ -749,9 +756,11 @@ fn compile_in(
             let signature = image::signature(&o.function, visible(&params, &stack), &results);
             let certificate_text = if o.certify {
                 let elab = world.as_ref().unwrap();
-                let pinned = elab.has_global(&format!("{f_key}::pin"));
-                answers.record("source_pin", vec![u64::from(pinned)]);
-                certificate(&defs, &lowered, &params, &stack, &signature, pinned)?
+                let proof = if !elab.has_global(&format!("{f_key}::pin")) { SourceProof::Reflected }
+                    else if elab.has_global(&format!("{f_key}::pin_pres")) { SourceProof::PinnedWithPres }
+                    else { SourceProof::Pinned };
+                answers.record("source_proof", vec![proof as u64]);
+                certificate(&defs, &lowered, &params, &stack, &signature, proof)?
             } else { String::new() };
             let vouchers = o
                 .certify
@@ -966,6 +975,8 @@ fn compile_in(
             match (&defs.pres, &certificate_path) {
                 (Some(_), Some(_)) => format!("precondition: closed (`{prefix}_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list \
                     coded at the signature whose sequences' lengths fit a word"),
+                (_, Some(_)) if certificate_text.contains(&format!("theorem {prefix}_source_pres(")) =>
+                    format!("precondition: open for arbitrary calls. `{prefix}_source_pres` proves `spec_pres` for the declared source inputs"),
                 _ => format!("precondition: open: no `{}_pres_total` (`SpecTotal`) states `spec_pres` in closed form; the caller meets it", o.function),
             },
         ];
@@ -2229,7 +2240,7 @@ fn oc_bundle() → List<Nat> {
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
     fn certificate(&self, p: &str, lowered: &Lowered, signature: &str, recheck: &str,
-        adapter: Option<image::SysvPrefix<'_>>, pin: Option<&str>) -> Result<String, String> {
+        adapter: Option<image::SysvPrefix<'_>>, pin: Option<(&str, bool)>) -> Result<String, String> {
         let bytes = &lowered.bytes;
         let program_len = lowered.program_len;
         let boundary = if adapter.is_some() {

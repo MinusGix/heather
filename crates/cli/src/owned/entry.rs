@@ -83,7 +83,7 @@ theorem {p}_sysv_adapter<M>(): SysvAdapter<M>([{ns}], [{code}]) {{
     }
 }
 
-pub(super) fn emit(text: &mut String, p: &str, adapter: Option<&SysvPrefix<'_>>, pin: Option<&str>) {
+pub(super) fn emit(text: &mut String, p: &str, adapter: Option<&SysvPrefix<'_>>, pin: Option<(&str, bool)>) {
     let site = format!("{p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks");
     let public = adapter.map(|prefix| Public::new(text, p, prefix));
     if let Some(Public { reflected: (claim, proof), layout, evidence, .. }) = &public {
@@ -97,7 +97,16 @@ theorem {p}_sysv_entry<M>({MACHINE}):
 "));
     }
 
-    let Some(f) = pin else { return };
+    let Some((f, pres)) = pin else { return };
+    if pres {
+        text.push_str(&format!("
+// This precondition is specific to the source encoder's domain.
+theorem {p}_source_pres(a: {f}::PinInput):
+    spec_pres(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), spec_dflt({p}_ds()), spec_quiet({p}_pf()), 0, {f}::pin_args(a)) {{
+    {f}::pin_pres(a)
+}}
+"));
+    }
     let at = format!("spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds()), spec_quiet({p}_pf())),
         {site}, {f}::pin_args(a), {f}::pin_result(a)");
     text.push_str(&format!("

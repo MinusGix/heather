@@ -718,6 +718,30 @@ int main(int argc, char **argv) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn owned_rejects_an_unrelated_source_precondition() {
+    let dir = scratch("bad-pres");
+    let source = dir.join("bad_pres.hthr");
+    let assembly = dir.join("fetch.s");
+    std::fs::write(&source, r#"import bitvec;
+import list;
+import nat;
+import option;
+import logic;
+import owned;
+import owned_pin;
+owned fn fetch(xs: List<u64>, i, d: u64) → u64 { xs.nth(i.toNat()).unwrap_or(d) }
+generate pin_read("fetch");
+theorem fetch::pin_pres(t: fetch::PinInput): True { trivial }
+"#).unwrap();
+    let out = compile_owned_in(source.to_str().unwrap(), "fetch", &["--asm", assembly.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("the kernel refused the certificate")
+        && err.contains("spec_pres(") && err.contains("fetch::pin_pres(a)"), "{err}");
+    assert!(!assembly.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // A view returns its address in RSI and its length in RDI, both of
 // which the public caller sees through the hidden structure pointer.
 #[test]
@@ -730,11 +754,16 @@ fn owned_field_returns_a_borrowed_window_through_c() {
     let cert = std::fs::read_to_string(dir.join("field_certificate.hthr")).unwrap();
     assert!(cert.contains("SysvViewEntry<M>(") && cert.contains("sysv_view_entry<M>("));
     assert!(cert.contains("PinnedViewEntry<M>(") && cert.contains("kernels_field_source_sysv_entry<M>("));
+    assert!(cert.contains("theorem kernels_field_source_pres(") && cert.contains("field::pin_pres(a)"));
+    assert!(asm.contains("# precondition: open for arbitrary calls.") && asm.contains("kernels_field_source_pres"), "{asm}");
+    // Replay the read-back and certificate voucher at exactly this source.
+    compiled("field", &["--asm", assembly.to_str().unwrap()]);
+    assert_eq!(std::fs::read_to_string(dir.join("field_certificate.hthr")).unwrap(), cert);
     assert!(cert.contains("4, [False, False, False, True, False], [], []"));
     let paired = dir.join("paired_windows.s");
     compiled_in("examples/owned-native/borrowed.hthr", "paired_windows", &["--asm", paired.to_str().unwrap()]);
     let pair = std::fs::read_to_string(dir.join("paired_windows_certificate.hthr")).unwrap();
-    for claim in ["PinnedViewEntry<M>(", "borrowed_paired_windows_source_sysv_entry<M>(",
+    for claim in ["PinnedViewEntry<M>(", "borrowed_paired_windows_source_sysv_entry<M>(", "theorem borrowed_paired_windows_source_pres(",
         "7, [False, False, False, True, False, False, True, False, False], [], [1]", "narrow_stack([1], 6)"] {
         assert!(pair.contains(claim), "{claim}");
     }
