@@ -120,3 +120,20 @@ substantial elaboration before the first demand snapshot exists.
   in the daemon. Preserve the demand index, active registries, visibility
   and checks on opened proofs. Benchmark an actual changed body separately
   from an identical repeat.
+- 2026-12-16: b3a05ad48 retains a verified prefix in the daemon for a second edit
+  to the same theorem. Reproduce with scripts/bench-modules --real swiss
+  --resident --check --json or use --real induct. The first edit sets up
+  the checkpoint. Lookups on the second SwissTable edit fell from 5,655
+  to 542, with zero declaration records decoded. The one suspension still
+  has zero conversion queries. The induction edit made 412 lookups instead
+  of 1,770 and decoded zero records. Both bad proofs failed with no record
+  lookups or writes. The CLI tests include a cycle through an erased proof
+  that reusing a later sibling out of order could previously hide.
+
+  An instrumented SwissTable tactic change took 1.00 s including 647 ms
+  in the changed proof. End-to-end samples also exceeded a second. The
+  induction proof itself takes under 1 ms but the resident edit still
+  takes around 150 ms. Investigate cutting off suffix replay for unchanged
+  opaque interfaces while tracking actual proof openings, registrations,
+  source positions and import usage. A first edit still builds the prefix
+  and priming SwissTable still incurs 5,390 suspensions.

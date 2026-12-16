@@ -2,6 +2,7 @@
 """Measure synthetic or real module edits with a fresh cache per sample."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -40,16 +41,36 @@ def stores(directory):
             for st in (p.stat(),)}
 
 
-def check(binary, directory, target, *, instructions=False, theorem=None, broken=False):
+@contextmanager
+def daemon_socket(binary, root, resident):
+    sock = root / "bench.sock" if resident else None
+    try:
+        yield sock
+    finally:
+        if sock and sock.exists():
+            subprocess.run([binary, "daemon", "stop", "--socket", sock], cwd=root,
+                           env=dict(os.environ, HEATHER_LIMITS="dev", HEATHER_RUNS="off"),
+                           capture_output=True, check=True)
+
+
+def check(binary, directory, target, *, instructions=False, theorem=None, broken=False, sock=None):
     before = stores(directory)
-    timings = directory / "check.tsv"
+    # Keep live sidecar creation out of the watched source directory.
+    timings = (directory / "cache" if sock else directory) / "check.tsv"
+    timings.parent.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("HEATHER_")}
     env.update(HEATHER_RUNS="off", HEATHER_MODULE_WORKERS="1")
-    # File timings maintain a crash-recovery sidecar at every scope boundary.
-    # Request the final table on stderr instead. JSON diagnostics go to stdout.
-    cmd = [binary, "check", "--limits", "dev,cpu=600" if theorem else "dev",
-           "--no-daemon", "--kernel-workers", "1", "--cache", "--cache-dir", "cache",
-           "--format", "json", "--timings", "-"]
+    # Local checks can return the final table on stderr without a live
+    # sidecar. A daemon writes stderr in its own process, so use a file.
+    # An explicit --limits forces local execution.
+    limits = "dev,cpu=600" if theorem else "dev"
+    if sock:
+        env["HEATHER_LIMITS"] = limits
+        mode = ["--daemon", "--socket", sock]
+    else:
+        mode = ["--limits", limits, "--no-daemon"]
+    cmd = [binary, "check", *mode, "--kernel-workers", "1", "--cache", "--cache-dir", "cache",
+           "--format", "json", "--timings", timings if sock else "-"]
     if theorem:
         env["HEATHER_THEOREM_WORKERS"] = "1"
         cmd.extend(["-L", ROOT / "lib/std", "-L", ROOT / "lib"])
@@ -63,7 +84,8 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
     result = subprocess.run(cmd, cwd=directory, env=env, capture_output=True, text=True)
     if result.returncode != int(broken):
         raise SystemExit(f"{target}: unexpected exit {result.returncode}\n{result.stdout}{result.stderr[:2000]}")
-    timings.write_text(result.stderr)
+    if not sock:
+        timings.write_text(result.stderr)
     events = [json.loads(line) for line in result.stdout.splitlines()]
     if broken:
         errors = [(e["code"], e["message"]) for e in events
@@ -71,6 +93,8 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
         if errors != [("resolve/unbound", "unbound name `missing_edit_proof`")]:
             raise SystemExit(f"{target}: unexpected diagnostics: {errors}")
     verdict, = [e for e in events if e["event"] == "verdict"]
+    if sock and verdict.get("served_by") != "daemon":
+        raise SystemExit(f"{target}: daemon request fell back to local checking")
     table = Table(timings)
     run, = table.scoped("run")
     items = [r for r in table.scoped("item") if r[table.index("module")] != "prelude"]
@@ -110,7 +134,7 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
     return counts, table.value(run, "total ms"), phases
 
 
-def check_real_work(case, stage, counts):
+def check_real_work(case, stage, counts, *, resident=False):
     """Upper bounds leave room for improvements. Never gate on wall time."""
     if stage == "cold":
         return
@@ -158,6 +182,12 @@ def check_real_work(case, stage, counts):
             limits = dict(checked=0, items=1, retries=0, decoded=3800)
         if written > 3 * 1024 * 1024:
             yield f"published {written} bytes (limit 3 MiB)"
+    if resident and case in ("swiss", "induct"):
+        if stage == "edit2":
+            # The new proof may pull in a previously unused tactic.
+            limits.update(decoded=1, lookups=650 if case == "swiss" else 450)
+        if stage == "broken":
+            limits.update(decoded=0, lookups=0)
     if (repeat or stage == "broken") and written:
         yield f"unexpected publication of {written} bytes"
     for key, limit in limits.items():
@@ -165,7 +195,7 @@ def check_real_work(case, stage, counts):
             yield f"{key} = {counts[key]} (limit {limit})"
 
 
-def real_sample(binary, case, *, instructions=False, timings_dir=None):
+def real_sample(binary, case, *, instructions=False, timings_dir=None, resident=False):
     path, theorem, (proof, first, second) = REAL[case]
     source = (ROOT / "lib" / path).read_text()
     start = source.index("theorem " + theorem)
@@ -173,7 +203,7 @@ def real_sample(binary, case, *, instructions=False, timings_dir=None):
     end = source.index("}", body)
     if source[body + 1:end].strip() != proof:
         raise SystemExit(f"update the benchmark for {path}: unexpected proof of {theorem}")
-    with tempfile.TemporaryDirectory(prefix="heather-real-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="heather-real-") as tmp, daemon_socket(binary, Path(tmp), resident) as sock:
         root = Path(tmp)
         target = root / Path(path).name
         at = source.index(proof, body, end)
@@ -182,9 +212,10 @@ def real_sample(binary, case, *, instructions=False, timings_dir=None):
                                    ("broken", "missing_edit_proof"), ("repair", second), ("undo", first)]:
             if stage not in ("prime", "exact"):
                 target.write_text(source[:at] + replacement + source[at + len(proof):])
+            active = sock if stage not in ("cold", "prime") else None
             counts, total, phases = check(binary, root, target.name, instructions=instructions,
-                                          theorem=theorem, broken=stage == "broken")
-            timings = root / "check.tsv"
+                                          theorem=theorem, broken=stage == "broken", sock=active)
+            timings = (root / "cache" if active else root) / "check.tsv"
             if timings_dir:
                 timings_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(timings, timings_dir / f"{case}-{stage}.tsv")
@@ -335,6 +366,7 @@ def main():
     parser.add_argument("--history", action="store_true", help="edit distinct theorems through compaction and undo")
     parser.add_argument("--samples", type=int, help="fresh samples (default 3, or 1 for real modules)")
     parser.add_argument("--real", choices=[*REAL, "all"], help="edit a library proof in a temporary copy")
+    parser.add_argument("--resident", action="store_true", help="use one daemon for real edits after priming")
     parser.add_argument("--timings-dir", type=Path, help="keep the per-stage TSVs for a real sample")
     parser.add_argument("--size", type=int, help="run one size instead of the standard sweep (minimum 2)")
     parser.add_argument("--binary", type=Path, help="use an existing CLI and skip the release build")
@@ -343,6 +375,8 @@ def main():
     args = parser.parse_args()
     if args.samples is None:
         args.samples = 1 if args.real else 3
+    if args.resident and (not args.real or args.instructions):
+        parser.error("--resident requires --real without --instructions")
     if args.timings_dir and (not args.real or args.samples != 1):
         parser.error("--timings-dir requires --real with one sample")
     if args.samples < 1:
@@ -373,7 +407,7 @@ def main():
         for size in sizes:
             if args.real:
                 samples = [dict(real_sample(binary, graph, instructions=args.instructions,
-                                            timings_dir=args.timings_dir))
+                                            timings_dir=args.timings_dir, resident=args.resident))
                            for _ in range(args.samples)]
             else:
                 samples = [dict(sample(binary, graph == "cycle", size, instructions=args.instructions,
@@ -384,7 +418,7 @@ def main():
                     raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
                 if args.check and args.real:
                     failures.extend(f"{graph}/{stage}: {error}"
-                                    for error in check_real_work(graph, stage, counts))
+                                    for error in check_real_work(graph, stage, counts, resident=args.resident))
                 elif args.check:
                     expected = expected_stages["edit" if stage.startswith("history-") else stage]
                     actual = tuple(counts[k] for k in WORK)
@@ -414,6 +448,8 @@ def main():
                 if args.instructions:
                     values = [s[stage][2]["instructions"] for s in samples]
                     extra = dict(instructions=statistics.median(values), samples_instructions=values)
+                if args.resident:
+                    extra["resident"] = True
                 if args.json:
                     print(json.dumps(dict(graph=graph, size=size, stage=stage, **counts,
                                           median_ms=median, samples_ms=times, phases_ms=phases, **extra)))
