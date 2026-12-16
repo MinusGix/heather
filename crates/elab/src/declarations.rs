@@ -61,12 +61,6 @@ impl std::ops::DerefMut for DeclarationsMut<'_> {
     }
 }
 
-impl Declarations<'_> {
-    pub(crate) fn unfold_refusal(&self, name: &str) -> Option<String> {
-        self.pass.unfold_refusals.borrow().get(&qkey(self.names.module(), name)).cloned()
-    }
-}
-
 impl DeclarationsMut<'_> {
     fn record_unfold_refusal(&mut self, name: &str, why: String) {
         self.pass.unfold_refusals.borrow_mut().insert(qkey(self.names.module(), name), why);
@@ -356,7 +350,8 @@ impl DeclarationsMut<'_> {
         }
         crate::surface::walk_expr(&decl.body.result, &mut note);
         decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
-        // When the tactic discovers its own induction call (including verify_loop),
+        // When the declaration uses `by induct_grind()` / `by auto_induct()`,
+        // `induct_call` or `verify_loop`, the tactic chooses the call. First
         // demand functional induction principles for any structural recursive
         // functions appearing in its statement (goal or hypotheses), including
         // dot-method calls like `xs.assoc_remove(k)` or `xs.update(i, f)`.
@@ -974,6 +969,12 @@ impl DeclarationsMut<'_> {
 }
 
 impl Declarations<'_> {
+    /// A failure to build a companion belongs to the module that asked
+    /// for it, including when it asked about an imported function.
+    pub(crate) fn unfold_refusal(&self, name: &str) -> Option<String> {
+        self.pass.unfold_refusals.borrow().get(&qkey(self.names.module(), name)).cloned()
+    }
+
     /// Can `decl` recurse at the top on parameter `dec` (an index into the
     /// type parameters then the value parameters)? Slice 1 is an explicit
     /// `Nat` parameter (docs/language/recursion/recursion-at-the-top-design.md §4).
