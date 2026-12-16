@@ -28,9 +28,15 @@ impl Session {
         Session(unsafe { heather_sat_new() })
     }
 
-    pub(crate) fn add(&mut self, lit: i32) {
-        // SAFETY: `self.0` is live; literals are any nonzero int, 0 ends a clause.
+    /// Add a CaDiCaL literal, or 0 to end a clause.
+    pub(crate) fn add(&mut self, lit: i32) -> Result<(), i32> {
+        if lit == i32::MIN {
+            return Err(lit);
+        }
+        // SAFETY: `self.0` is live, and CaDiCaL accepts every `i32` except
+        // `i32::MIN`; 0 ends a clause.
         unsafe { heather_sat_add(self.0, lit) }
+        Ok(())
     }
 
     pub(crate) fn solve(&mut self) -> i32 {
