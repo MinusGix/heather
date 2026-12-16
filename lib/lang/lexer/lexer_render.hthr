@@ -1,0 +1,353 @@
+// Present the first fault in absolute, half-open byte coordinates.
+// Only the Debug spelling of an unexpected character depends on the
+// host's Unicode tables. Callers supply that spelling explicitly.
+import logic;
+import nat;
+import bool;
+import list;
+import list_window;
+import option;
+import pair;
+import result;
+import bitvec;
+import bitvec_resize;
+import string;
+import char;
+import utf8;
+import decimal;
+import lexer_escape;
+import lexer_scan;
+import lexer_tokens;
+import lexer_literal;
+import lexer_literal_derivation;
+import lexer_payload;
+import lexer_diagnostics;
+import lexer_stream;
+
+record LexDiagnostic { start: Nat, end: Nat, message: String }
+
+fn spelling(source: List<u8>, start, end: Nat) → String {
+    utf8::decode(source.take(end).drop(start)).unwrap_or("")
+}
+
+fn next_offset(source: List<u8>, at: Nat) → Nat {
+    match utf8::decode_char(source.drop(at)) {
+        None => at,
+        Some(p) => at + utf8::encode_char(p.fst).len(),
+    }
+}
+
+theorem next_offset_char(source, rest: List<u8>, at: Nat, c: Char,
+    here: source.drop(at) = utf8::encode_char(c) ++ rest):
+    next_offset(source, at) = at + utf8::encode_char(c).len() {
+    let advance: Option<Pair<Char, List<u8>>> → Nat = λ p => match p {
+        None => at, Some(r) => at + utf8::encode_char(r.fst).len(),
+    };
+    cong_fn(advance, trans(cong_fn(utf8::decode_char, here), utf8::decode_char_encode_char(c, rest)))
+}
+
+// Locate a marker without reading past the refusal. Positions returned
+// by the search already include the token's starting offset.
+fn last_marker(xs: List<u8>, at: Nat, marker: u8 → Bool, last: Option<Nat>) → Option<Nat> {
+    match xs {
+        Nil => last,
+        Cons(b, t) => last_marker(t, at + 1, marker, if marker(b) { Some(at) } else { last }),
+    }
+}
+
+fn marked(source: List<u8>, start, at: Nat, marker: u8 → Bool) → Option<Nat> {
+    last_marker(source.take(at).drop(start), start, marker, None)
+}
+
+fn bad_fraction(xs: List<u8>, at: Nat, past_point: Bool) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(b, t) => {
+            let missing = escape_digit(t.nth(0).unwrap_or(0).as_u64()).eq_bit(16);
+            if past_point && b.eq_bit(95) && missing { Some(at) }
+            else { bad_fraction(t, at + 1, past_point || b.eq_bit(46)) }
+        },
+    }
+}
+
+fn radix_name(source: List<u8>, start: Nat) → String {
+    let letter = source.nth(start + 1).unwrap_or(0);
+    if !source.nth(start).unwrap_or(0).eq_bit(48) { "decimal" }
+    else if letter.eq_bit(120) { "hexadecimal" }
+    else if letter.eq_bit(111) { "octal" }
+    else if letter.eq_bit(98) { "binary" }
+    else { "decimal" }
+}
+
+fn after_error(source: List<u8>, start, pos: Nat) → LexDiagnostic {
+    LexDiagnostic(pos, pos + 1, "invalid character `" ++ spelling(source, pos, pos + 1) ++
+        "` after the literal `" ++ spelling(source, start, pos) ++ "`")
+}
+
+fn number_error(source: List<u8>, start: Nat, r: u64, at: Nat) → Option<LexDiagnostic> {
+    let radix = radix_name(source, start);
+    if r.eq_bit(REFUSED_DIGIT) || r.eq_bit(REFUSED_MARK) || r.eq_bit(REFUSED_SIGNED_MARK) {
+        let pos = if r.eq_bit(REFUSED_DIGIT) { at } else if r.eq_bit(REFUSED_MARK) { at - 1 } else { at - 2 };
+        let article = if radix.string_eq_bit("octal") { "an " } else { "a " };
+        Some(LexDiagnostic(pos, pos + 1, "invalid digit `" ++ spelling(source, pos, pos + 1) ++ "` in " ++
+            article ++ radix ++ " numeral: " ++ spelling(source, start, pos + 1)))
+    } else if r.eq_bit(REFUSED_LEADING_UNDERSCORE) || r.eq_bit(REFUSED_UNDERSCORE) {
+        let pos = if r.eq_bit(REFUSED_UNDERSCORE) { at - 1 } else { at };
+        Some(LexDiagnostic(pos, pos + 1, "a `_` in a numeral must sit between two digits: " ++ spelling(source, start, pos + 1)))
+    } else if r.eq_bit(REFUSED_NO_DIGITS) {
+        Some(LexDiagnostic(start, start + 2, "`" ++ spelling(source, start, start + 2) ++ "` needs at least one " ++ radix ++ " digit"))
+    } else if r.eq_bit(REFUSED_AFTER) { Some(after_error(source, start, at)) }
+    else if r.eq_bit(REFUSED_AFTER_MARK) || r.eq_bit(REFUSED_AFTER_UNDERSCORE) { Some(after_error(source, start, at - 1)) }
+    else if r.eq_bit(REFUSED_AFTER_SIGNED_MARK) { Some(after_error(source, start, at - 2)) }
+    else if r.eq_bit(REFUSED_LEADING_ZEROS) {
+        marked(source, start, at, λ b => b.eq_bit(117) || b.eq_bit(105)).map(λ pos =>
+            LexDiagnostic(pos, at, "a width suffix is written without leading zeros: " ++ spelling(source, start, at)))
+    } else if r.eq_bit(REFUSED_FRACTION_UNDERSCORE) {
+        bad_fraction(source.take(at).drop(start), start, False).map(λ pos => after_error(source, start, pos))
+    } else { None }
+}
+
+// The escape examples in byte-literal errors use uppercase hexadecimal.
+// The padded code point has four to six digits. The byte examples always
+// have two digits per octet, including a leading zero if needed.
+fn hex_byte(n: Nat) → u8 {
+    BitVec::ofNat(if n.leb(9) { 48 + n } else { 55 + n })
+}
+
+fn hex_pair(n: u64) → List<u8> {
+    [hex_byte(n.shift_right(4).band(15).toNat()), hex_byte(n.band(15).toNat())]
+}
+
+fn code_point(c: Char) → String {
+    let n: u64 = BitVec::ofNat(c.code);
+    let high = n.shift_right(16);
+    let prefix: List<u8> = if high.eq_bit(0) { [] } else if high.unsigned_lt_bit(16) { [hex_byte(high.toNat())] } else { hex_pair(high) };
+    utf8::decode(prefix ++ hex_pair(n.shift_right(8)) ++ hex_pair(n)).unwrap_or("")
+}
+
+fn escaped_octets(xs: List<u8>) → String {
+    match xs {
+        Nil => "",
+        Cons(b, t) => "\\x" ++ utf8::decode(hex_pair(b.as_u64())).unwrap_or("") ++ escaped_octets(t),
+    }
+}
+
+fn non_ascii(one: Bool, what: String, at: Nat, c: Char) → LexDiagnostic {
+    let bytes = utf8::encode_char(c);
+    let shown = escaped_octets(bytes);
+    let hint = if one { "its UTF-8 bytes are `" ++ shown ++ "`, a byte string `b\"" ++ shown ++ "\"`" }
+        else { "write its UTF-8 bytes as escapes, `" ++ shown ++ "`" };
+    LexDiagnostic(at, at + bytes.len(), "a " ++ what ++ " holds ASCII characters, one byte each, and `" ++
+        String([c]) ++ "` (U+" ++ code_point(c) ++ ") is not one: " ++ hint)
+}
+
+fn count_error(source: List<u8>, start, at, count: Nat) → LexDiagnostic {
+    LexDiagnostic(start, at + 1, "a character literal holds exactly one scalar value, and `" ++
+            spelling(source, start, at + 1) ++ "` holds " ++ utf8::decode(decimal(count)).unwrap_or("") ++
+            ": write a string literal `\"…\"` for a sequence")
+}
+
+fn character_count(source: List<u8>, start, at: Nat) → Option<LexDiagnostic> {
+    let body = source.take(at).drop(start + 1);
+    literal_bytes(False, 39, body).and_then(utf8::decode).map(λ text => count_error(source, start, at, text.len()))
+}
+
+fn hex_error(source: List<u8>, bytes: Bool, slash, at: Nat) → LexDiagnostic {
+    let stop = next_offset(source, at);
+    let shown = "`" ++ spelling(source, slash, stop) ++ "`";
+    let why = if at.same(source.len()) { " ends the source" } else { " is not a byte escape" };
+    let msg = if bytes { shown ++ why ++ ": `\\x` takes exactly two hexadecimal digits, as in `\\x7F`" }
+        else { shown ++ " is not a `\\u{hex}` escape" };
+    LexDiagnostic(slash, stop, msg)
+}
+
+fn quoted_error(source: List<u8>, start: Nat, r: u64, at: Nat) → Option<LexDiagnostic> {
+    let bytes = source.nth(start).unwrap_or(0).eq_bit(98);
+    let open = if bytes { start + 1 } else { start };
+    let one = source.nth(open).unwrap_or(0).eq_bit(39);
+    let what = (if bytes { "byte " } else { "" }) ++ (if one { "character" } else { "string" });
+    if r.eq_bit(REFUSED_UNTERMINATED) {
+        Some(LexDiagnostic(start, open + 1, "unterminated " ++ what ++ " literal: no closing `" ++
+            spelling(source, open, open + 1) ++ "`"))
+    } else if r.eq_bit(REFUSED_CHAR_COUNT) { character_count(source, start, at) }
+    else if r.eq_bit(REFUSED_ESCAPE_END) { Some(LexDiagnostic(start, at, "a literal ends inside an escape")) }
+    else if r.eq_bit(REFUSED_ESCAPE) {
+        let stop = next_offset(source, at);
+        let suffix = if bytes { " in a " ++ what ++ ": its escapes are \\n \\t \\r \\\\ \\' \\\" \\0 and \\xHH" }
+            else { ": the escapes are \\n \\t \\r \\\\ \\' \\\" \\0 and \\u{hex}" };
+        Some(LexDiagnostic(at - 1, stop, "unknown escape `\\" ++ spelling(source, at, stop) ++ "`" ++ suffix))
+    } else if r.eq_bit(REFUSED_ESCAPE_BRACE) {
+        Some(LexDiagnostic(at - 2, at, "`\\u` needs a braced hexadecimal scalar value, as in `\\u{1F600}`"))
+    } else if r.eq_bit(REFUSED_ESCAPE_HEX) || r.eq_bit(REFUSED_BYTE_ESCAPE) {
+        marked(source, start, at, λ b => b.eq_bit(92)).map(λ slash => hex_error(source, bytes, slash, at))
+    } else if r.eq_bit(REFUSED_NOT_ASCII) {
+        utf8::decode_char(source.drop(at)).map(λ p => non_ascii(one, what, at, p.fst))
+    } else if r.eq_bit(REFUSED_BYTE_COUNT) {
+        if at.same(start + 2) {
+            Some(LexDiagnostic(start, at + 1, "empty byte character literal: `b'…'` holds exactly one byte"))
+        } else {
+            Some(LexDiagnostic(at, next_offset(source, at), "a byte character literal holds exactly one byte, so its closing `'` belongs here: write a byte string `b\"…\"` for more than one"))
+        }
+    } else { None }
+}
+
+// Render only a resolved fault. The priority between a bad scalar or
+// exponent and a later scanner rejection was settled by inspect_record.
+// None is an adapter fallback, including non-UTF-8 and unknown codes.
+fn render_fault(source: List<u8>, debug: Char → String, fault: LexFault) → Option<LexDiagnostic> {
+    match fault {
+        Scanner(start, r, at) => {
+            if r.eq_bit(REFUSED_UNEXPECTED) {
+                utf8::decode_char(source.drop(start)).map(λ p =>
+                    LexDiagnostic(start, start + utf8::encode_char(p.fst).len(), "unexpected character " ++ debug(p.fst)))
+            } else if r.unsigned_lt_bit(REFUSED_UNTERMINATED) { number_error(source, start, r, at) }
+            else { quoted_error(source, start, r, at) }
+        },
+        ExponentRange(start, digits, end) =>
+            Some(LexDiagnostic(digits, end, "the exponent of `" ++ spelling(source, start, end) ++ "` is out of range")),
+        SlotRange(start, end) => Some(LexDiagnostic(start, end, "argument-slot index is out of range")),
+        ScalarRange(slash, end, value) => {
+            let why = if Nat::leb(0xd800, value) && value.leb(0xdfff) { " is a surrogate, not a Unicode scalar value: `Char` excludes `0xD800`–`0xDFFF` so that encoding stays injective" }
+                else { " is above the last Unicode scalar value, `0x10FFFF`" };
+            Some(LexDiagnostic(slash, end, "`" ++ spelling(source, slash, end) ++ "`" ++ why))
+        },
+        InvalidPayload(_) => None,
+    }
+}
+
+fn lex_report(source: List<u8>, debug: Char → String) → Result<List<Pair<Token, Payload>>, Option<LexDiagnostic>> {
+    lex_detailed(source).map_err(λ e => render_fault(source, debug, e))
+}
+
+theorem report_iff(source: List<u8>, debug: Char → String, d: Option<LexDiagnostic>):
+    lex_report(source, debug) = Err(d) ↔
+        (∃ e: LexFault, first_fault(source, Record::of(source), e) ∧ render_fault(source, debug, e) = d) {
+    Iff(mp := λ seen => {
+        let failed: (lex_detailed(source).map_err(λ e => render_fault(source, debug, e)) = Err(d)) = seen;
+        match read: lex_detailed(source) {
+            Ok(_) => absurd(rewrite(read, in := failed)),
+            Err(e) => {
+                let eq: (Err<List<Pair<Token, Payload>>, Option<LexDiagnostic>>(render_fault(source, debug, e)) = Err(d)) =
+                    rewrite(read, in := failed);
+                Exists(e, And(first_fault_iff(source, e).mp(read),
+                    cong_fn(λ (x: Result<List<Pair<Token, Payload>>, Option<LexDiagnostic>>) => match x {
+                        Err(v) => v, Ok(_) => None,
+                    }, eq)))
+            },
+        }
+    }, mpr := λ h => {
+        let ⟨e, first, same⟩ = h;
+        let read = first_fault_iff(source, e).mpr(first);
+        let step = cong_fn(λ (x: Result<List<Pair<Token, Payload>>, LexFault>) =>
+            x.map_err(λ f => render_fault(source, debug, f)), read);
+        trans(step, cong_fn(λ (v: Option<LexDiagnostic>) => Err<List<Pair<Token, Payload>>, Option<LexDiagnostic>>(v), same))
+    })
+}
+
+theorem report_of_trace(source: List<u8>, debug: Char → String, e: LexFault, trace: Lexes(source, Err(e))):
+    lex_report(source, debug) = Err(render_fault(source, debug, e)) {
+    report_iff(source, debug, render_fault(source, debug, e)).mpr(Exists(e, And(lexes_fault_iff(source, e).mp(trace), refl)))
+}
+
+// Counts refer to the decoded text. An escape and a multibyte character
+// each contribute one, irrespective of the number of bytes consumed.
+theorem count_decoded(source: List<u8>, debug: Char → String, start, at: Nat, text: String,
+    run: DecodesLiteral(False, 39, source.take(at).drop(start + 1), utf8::encode(text))):
+    render_fault(source, debug, Scanner(start, REFUSED_CHAR_COUNT, at)) =
+        Some(count_error(source, start, at, text.len())) {
+    let body = source.take(at).drop(start + 1);
+    let eq = literal_iff(False, 39, body, utf8::encode(text)).mpr(run);
+    let decoded: (literal_bytes(False, 39, body).and_then(utf8::decode) = Some(text)) = {
+        rewrite eq;
+        utf8::decode_encode(text)
+    };
+    cong_fn(λ (v: Option<String>) => v.map(λ t => count_error(source, start, at, t.len())), decoded)
+}
+
+fn unmarked(xs: List<u8>, marker: u8 → Bool) → Type {
+    match xs {
+        Nil => True,
+        Cons(b, t) => marker(b) = False ∧ unmarked(t, marker),
+    }
+}
+
+theorem skip_unmarked(xs: List<u8>, start: Nat, marker: u8 → Bool, last: Option<Nat>):
+    unmarked(xs, marker) → last_marker(xs, start, marker, last) = last {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(b, t) => λ h => {
+            let step: (last_marker(t, start + 1, marker, if marker(b) { Some(start) } else { last }) = last) = {
+                rewrite h.left;
+                skip_unmarked(t, start + 1, marker, last, h.right)
+            };
+            step
+        },
+    }
+}
+
+// A marker followed by a marker-free suffix supersedes every earlier hit.
+theorem last_marker_at(pre, tail: List<u8>, b: u8, start: Nat, marker: u8 → Bool, last: Option<Nat>,
+    hit: marker(b) = True, clean: unmarked(tail, marker)):
+    last_marker(pre ++ Cons(b, tail), start, marker, last) = Some(start + pre.len()) {
+    match pre {
+        Nil => {
+            let step: (last_marker(tail, start + 1, marker, if marker(b) { Some(start) } else { last }) = Some(start)) = {
+                rewrite hit;
+                skip_unmarked(tail, start + 1, marker, Some(start), clean)
+            };
+            step
+        },
+        Cons(x, xs) => {
+            let ih = last_marker_at(xs, tail, b, start + 1, marker, if marker(x) { Some(start) } else { last }, hit, clean);
+            trans(ih, cong(Nat::add_succ_left(start, xs.len())))
+        },
+    }
+}
+
+theorem next_offset_eof(source: List<u8>): next_offset(source, source.len()) = source.len() {
+    let advance: Option<Pair<Char, List<u8>>> → Nat = λ p => match p {
+        None => source.len(), Some(r) => source.len() + utf8::encode_char(r.fst).len(),
+    };
+    cong_fn(advance, cong_fn(utf8::decode_char, source.drop_len()))
+}
+
+// The highlighted region starts at the final backslash. Its right edge
+// includes the offending scalar (next_offset_char) or stops at EOF.
+theorem malformed_hex(source, pre, tail: List<u8>, debug: Char → String, start, at: Nat, byte_escape: Bool,
+    layout: source.take(at).drop(start) = pre ++ Cons(92, tail),
+    clean: unmarked(tail, λ b => b.eq_bit(92))):
+    render_fault(source, debug, Scanner(start, if byte_escape { REFUSED_BYTE_ESCAPE } else { REFUSED_ESCAPE_HEX }, at)) =
+        Some(hex_error(source, source.nth(start).unwrap_or(0).eq_bit(98), start + pre.len(), at)) {
+    let slash: u8 → Bool = λ b => b.eq_bit(92);
+    let found = trans(cong_fn(λ (xs: List<u8>) => last_marker(xs, start, slash, None), layout),
+        last_marker_at(pre, tail, 92, start, slash, None, refl, clean));
+    let bytes = source.nth(start).unwrap_or(0).eq_bit(98);
+    let rendered = cong_fn(λ (v: Option<Nat>) => v.map(λ pos => hex_error(source, bytes, pos, at)), found);
+    match byte_escape { True => rendered, False => rendered }
+}
+
+// A failed exponent after a fractional literal points back to the
+// exponent marker, excluding both the sign and the following lookahead.
+theorem signed_exponent_report(source: List<u8>, debug: Char → String, start, pos: Nat,
+    trace: Lexes(source, Err(Scanner(start, REFUSED_AFTER_SIGNED_MARK, pos + 2)))):
+    lex_report(source, debug) = Err(Some(after_error(source, start, pos))) {
+    let back = Nat::add_sub_cancel(pos, 2);
+    let moved = cong_fn(λ (n: Nat) => Err<List<Pair<Token, Payload>>, Option<LexDiagnostic>>(Some(after_error(source, start, n))), back);
+    trans(report_of_trace(source, debug, Scanner(start, REFUSED_AFTER_SIGNED_MARK, pos + 2), trace), moved)
+}
+
+theorem width_report(source, pre, digits: List<u8>, debug: Char → String, start, at: Nat, letter: u8,
+    trace: Lexes(source, Err(Scanner(start, REFUSED_LEADING_ZEROS, at))),
+    layout: source.take(at).drop(start) = pre ++ Cons(letter, digits),
+    hit: (letter.eq_bit(117) || letter.eq_bit(105)) = True,
+    clean: unmarked(digits, λ b => b.eq_bit(117) || b.eq_bit(105))):
+    lex_report(source, debug) = Err(Some(LexDiagnostic(start + pre.len(), at,
+        "a width suffix is written without leading zeros: " ++ spelling(source, start, at)))) {
+    let marker: u8 → Bool = λ b => b.eq_bit(117) || b.eq_bit(105);
+    let found = trans(cong_fn(λ (xs: List<u8>) => last_marker(xs, start, marker, None), layout),
+        last_marker_at(pre, digits, letter, start, marker, None, hit, clean));
+    let message = "a width suffix is written without leading zeros: " ++ spelling(source, start, at);
+    let range = cong_fn(λ (v: Option<Nat>) => Err<List<Pair<Token, Payload>>, Option<LexDiagnostic>>(
+        v.map(λ pos => LexDiagnostic(pos, at, message))), found);
+    trans(report_of_trace(source, debug, Scanner(start, REFUSED_LEADING_ZEROS, at), trace), range)
+}

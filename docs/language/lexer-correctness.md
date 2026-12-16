@@ -227,7 +227,7 @@ reader and that its highlight extends from the backslash through the
 closing brace, even if the reader detected overflow earlier.
 
 Other scanner refusals retain the token start, reason and refusal offset.
-Other payload failures retain the token. Rust still renders the messages.
+Other payload failures retain the token. The linked adapter renders these in Rust.
 [Examples](../../lib/_tests/lang/lexer/lexer_diagnostics_tests.hthr)
 exercise both orders of scanner and value failure.
 
@@ -436,6 +436,44 @@ construct a name followed by a refused backtick directly from transitions.
 They also check that whitespace changes how `>>` is read in `x>> >>//z`.
 The comment contributes no token, but EOF still lands at byte nine.
 
+## Rendering the first fault
+
+[`lex_report`](../../lib/lang/lexer/lexer_render.hthr) keeps a successful
+stream intact. On failure it gives a message and a half-open byte span,
+or `Err(None)` if the renderer has no answer. The latter includes the
+scanner's invalid UTF-8 code, which cannot occur on a Rust `&str`.
+The caller supplies the debug spelling of an unexpected character so the
+proof does not assume a particular version of Rust's Unicode tables.
+
+`report_iff` characterizes an error by a resolved prefix, the first
+failing record and the rendering of its fault. `report_of_trace` starts
+from an arbitrary failing whole-stream derivation. Both use the same
+priority rules as `lex_detailed`. The renderer never chooses between two
+competing errors.
+
+| Theorem | What fixes the highlight or message |
+| --- | --- |
+| `signed_exponent_report` | A failed signed exponent after a fractional part points two bytes back to its marker. |
+| `width_report` | Given the split at the last width letter, the highlight covers the letter and its digits. |
+| `malformed_hex` | Given a final backslash followed by a backslash-free suffix before refusal, both kinds of hex escape start their highlight at that backslash. |
+| `next_offset_char` and `next_offset_eof` | The right edge includes one complete offending UTF-8 scalar when present and stays at EOF otherwise. |
+| `count_decoded` | Given a derivation for a character literal's interior, the count in the message is the decoded scalar count. |
+
+For example, in `x "\n\u{4∀"` the earlier escape is irrelevant. The last
+backslash is at byte 5, the scanner stops at byte 9 and `∀` ends at byte
+12. The message quotes the bytes in `[5, 12)`. At EOF after `"\u{` the
+same rule gives `[1, 4)`.
+
+The [executable cases](../../lib/_tests/lang/lexer/lexer_render_tests.hthr)
+are equations checked by conversion. The [integration test](../../crates/linked/tests/scanner.rs)
+reads those same arguments and requires identical message text and offsets
+from Rust and the linked lexer, with no restart. It checks coverage of all
+22 scanner reasons reachable on UTF-8 input. Additional cases cover slot,
+exponent and scalar overflow and competing failures. The renderer models
+resolved faults from a scan. Rust also guards against invalid answers from
+a misbehaving scanner. Agreement with Rust is tested on these cases and
+remains outside the universal Heather theorems.
+
 ## Where the guarantees meet
 
 - [`lex_values_iff`](../../lib/lang/lexer/lexer_payload.hthr) characterizes a
@@ -458,7 +496,8 @@ The comment contributes no token, but EOF still lands at byte nine.
 
 ## Remaining checks
 
-1. Relate each scanner refusal code and offset to the rendered span
-   and message, including malformed and incomplete escapes.
-2. Before changing the default, measure linked and Rust lexing on the
-   same corpus, including scratch space, fallback counts and early stops.
+Derive the local rendering hypotheses, including the last marker and
+decoded interior, directly from each refusal path. This would establish
+that every reachable fault on valid UTF-8 has a rendered message and a
+span on character boundaries. The Rust integration still needs differential
+coverage as the messages evolve.

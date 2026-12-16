@@ -1582,3 +1582,37 @@ fn earlier_value_error_within_a_refused_token() {
         assert_eq!((error.span.start, error.span.end), (start, end), "{src}");
     }
 }
+
+// The kernel checks each reports(source, start, end, message) by evaluation.
+// Read those same string literals with the surface lexer, including escapes,
+// so a wording change cannot silently leave the Heather model behind.
+#[test]
+fn the_evaluated_diagnostics_match_both_lexers() {
+    use TokKind::{Comma, Ident, LParen, Num, RParen, Str};
+    let cases = include_str!("../../../lib/_tests/lang/lexer/lexer_render_tests.hthr");
+    let kinds: Vec<_> = lex_rust(cases).unwrap().into_iter().map(|t| t.kind).collect();
+    let mut covered = std::collections::HashSet::new();
+    for (i, kind) in kinds.iter().enumerate() {
+        if !matches!(kind, Ident(name) if name == "reports") || matches!(kinds[..i].last(), Some(Ident(prev)) if prev == "fn") {
+            continue;
+        }
+        let [LParen, Str(src), Comma, Num(start), Comma, Num(end), Comma, Str(msg), RParen, ..] = &kinds[i + 1..] else {
+            panic!("reports case at token {i} must use literal arguments");
+        };
+        let expected = (start.as_u64().unwrap() as usize, end.as_u64().unwrap() as usize, msg.as_str());
+        let (linked, answered) = LINKED.lex(src);
+        assert!(answered, "fallback on {src:?}");
+        for result in [lex_rust(src), linked] {
+            let err = result.expect_err(src);
+            assert_eq!((err.span.start, err.span.end, err.msg.as_str()), expected, "{src:?}");
+        }
+        if let Some(r) = scan(src).1 {
+            covered.insert(ScanRefusal::of_code(r.reason).unwrap());
+        }
+    }
+    for reason in ScanRefusal::ALL {
+        if reason != ScanRefusal::NotUtf8 {
+            assert!(covered.contains(&reason), "missing Heather example for {reason:?}");
+        }
+    }
+}
