@@ -76,7 +76,7 @@ impl RetryRollbackState {
     }
 
     fn restore(self, elab: &mut Elaborator) {
-        elab.restore_demand_attempt(self.pass_cp);
+        stats::truncate_rows(elab.restore_demand_attempt(self.pass_cp));
         if let Some(info) = elab.policy.info.as_ref() {
             info.borrow_mut().truncate(self.info_len);
         }
@@ -847,7 +847,7 @@ impl ModulePassMut<'_> {
                     return Err(e);
                 }
                 if let Some(cp) = checkpoint {
-                    self.restore_demand_attempt(cp);
+                    stats::suspend_item(self.restore_demand_attempt(cp));
                 } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
@@ -856,7 +856,7 @@ impl ModulePassMut<'_> {
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
-                    crate::stats::truncate_rows(rows);
+                    stats::suspend_item(rows);
                 }
                 match need {
                     DemandNeed::Items(targets) => {
@@ -2446,7 +2446,7 @@ impl ModulePassMut<'_> {
                     return Err((mod_idx, e));
                 }
                 if let Some(cp) = checkpoint {
-                    self.restore_demand_attempt(cp);
+                    stats::suspend_item(self.restore_demand_attempt(cp));
                 } else if let Some((w, o, of, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
@@ -2454,7 +2454,7 @@ impl ModulePassMut<'_> {
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
-                    crate::stats::truncate_rows(rows);
+                    stats::suspend_item(rows);
                 }
                 match need {
                     DemandNeed::Items(targets) => {
@@ -3433,7 +3433,7 @@ impl ModulePassMut<'_> {
                     return;
                 }
                 if let Some(cp) = checkpoint {
-                    self.restore_demand_attempt(cp);
+                    stats::suspend_item(self.restore_demand_attempt(cp));
                 } else if let Some((w, o, of, imports, rows)) = simple_marks {
                     self.pass.warnings.borrow_mut().truncate(w);
                     self.pass.omega_reports.borrow_mut().truncate(o);
@@ -3442,7 +3442,7 @@ impl ModulePassMut<'_> {
                     self.pass.pending_derived.borrow_mut().clear();
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
-                    crate::stats::truncate_rows(rows);
+                    stats::suspend_item(rows);
                 }
                 match need {
                     DemandNeed::Items(targets) => {

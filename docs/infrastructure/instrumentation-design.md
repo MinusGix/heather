@@ -109,15 +109,25 @@ Two consequences worth stating out loud:
   so; the registry's column is the outer invocation's own share. The
   per-invocation `OmegaReport`s (with `depth` and `used_lemmas`) keep the old
   inclusive semantics and are still drained by `Elaborator::take_omega_reports`.
-- A module row's `total_ns` minus the sum of its declarations' `total_ns` is
+- At width one, a module row's `total_ns` minus its item and retry rows is
   module-level work: parsing, import resolution, image decode, replay,
   publication.
 
-**Scopes.** `ScopeKind::Item` is one surface declaration, `Module` is one
-module of the closure, `Run` is the whole invocation. A guard snapshots every
+**Scopes.** `ScopeKind::Item` is one surface declaration, `Retry` is one
+attempt suspended to check a dependency, `Module` is one module of the
+closure, and `Run` is the whole invocation. A guard snapshots every
 timer and counter on entry and pushes one row of deltas on drop. With
 collection off, constructing a guard is one branch and no clock: the item
 bracket is paid only by a run that asked for it.
+
+The demand driver closes the attempt before visiting the dependency.
+Rollback preserves that outer row as `retry` and discards any nested rows.
+The same declaration can have many retries and no `item` row if it
+ultimately replays from cache. Whole-pass rollback still discards both.
+Use `scripts/timings --retries run.tsv` to group these attempts by name.
+Each retry includes its own elaboration and kernel work. Its phase columns
+already contribute to the run, so adding retry time to phase time counts
+some work twice.
 
 Collection is thread-local, so a caller measures the elaborator it drives on
 its own thread and nothing else — the property the old `KERNEL_NS`
@@ -171,8 +181,8 @@ argument meet.
 scope   module  item    total_ns  <one column per Timer, ns>  <one column per counter>
 ```
 
-`scope` is `item`, `module` or `run`. `item` is the declaration's name for an
-item row and empty otherwise. Timer columns are named for their variant in
+`scope` is `item`, `retry`, `module` or `run`. The `item` column names the
+declaration on item and retry rows. Timer columns are named for their variant in
 snake case (`parse_ns`, `kernel_gate_ns`, `omega_search_ns`, …); counter
 columns carry the kernel's names plus the elaborator's own
 (`decls_gated`, `gendefs_pushed`, `resolve_goals`, `unify_calls`). The four
@@ -210,15 +220,12 @@ each row as its scope closes, so a run killed at the CPU rail leaves every
 closed scope's row. Beside it, `<stem>.open.tsv` (`scope`, `module`, `item`)
 lists the scopes open right now, outermost first; after a kill its last line
 is the declaration that was running, which has no row. It is removed when the
-run scope closes. The end-of-run dump rewrites the table with the final rows,
-because two things change a row after it closed: a deferred kernel check
-patches its item's row at the module's join
-(`docs/kernel/parallel-kernel-gate-design.md` §7), and
-the serial fallback discards a pass's rows. So in a table a killed run left,
-item rows at width > 1 lack their kernel time, and a module the fallback
-re-ran can have two rows for one declaration; at `HEATHER_KERNEL_WORKERS=1`
-the gate runs inside its item's scope and the lines are final. No signal
-handler is involved: nothing is buffered (zsh's `ulimit -t` kills with
+run scope closes. The end-of-run dump rewrites the table with the final rows.
+A killed run can still show suspended attempts as item rows even at width
+one. It can also show rows discarded by serial fallback and omit the time
+of deferred kernel checks folded in at the module's join
+(`docs/kernel/parallel-kernel-gate-design.md` §7).
+No signal handler is involved. Nothing is buffered (zsh's `ulimit -t` kills with
 SIGXCPU, bash's with SIGKILL, which no handler sees).
 
 **Reading it: `scripts/timings <file.tsv> [item…]`,** which looks every column
