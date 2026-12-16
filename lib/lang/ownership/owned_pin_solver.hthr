@@ -9,6 +9,9 @@ import nat;
 import bool;
 import list;
 import body;
+import logic;
+import tactic;
+import owned_pin;
 import owned_pin_choice;
 
 record BufferResult { ans: MutAnswer(), fits: Sized(ans.src.after) }
@@ -60,4 +63,88 @@ fn paired_or_three(a, b, c: Paired<Bool>) → Paired<Bool> {
     let ir = or_three(a.ir, b.ir, c.ir);
     let src = together(together(a, b, λ x y => x || y), c, λ x y => x || y);
     Paired(ir.ir, src.src, trans(ir.same, src.same))
+}
+
+// Package call facts before checking the entire Body::needs tree.
+// This keeps each proof's inferred type small even for a long routine.
+theorem call_facts<A, B>(a: A, b: B): A ∧ B {⟨a, b⟩}
+theorem no_calls(): True {trivial}
+theorem jump_fact(w: Callees(read_tys()), g: Nat, args: BudgetData()): w(g, args) = w(g, args) {refl}
+
+// Unfolding the measured recursor leaves a dependent match. Split that
+// outer guard with its equation, then split only the decisions that
+// select a return or a recursive call. Looking through an operand of a
+// guard here would unfold the solver's reads, finds and proof searches.
+theorem measure_cases<A>(b: Bool, y, z: b = True → A, n, m: b = False → A,
+    py: (h: b = True) → y(h) = z(h), pn: (h: b = False) → n(h) = m(h)):
+    (match h: b { False => n(h), True => y(h) }) = (match h: b { False => m(h), True => z(h) }) {
+    match b { True => py(refl), False => pn(refl) }
+}
+
+fn back_edge(back: Expr, args: Nat) → Expr {
+    match args { Zero => back, Succ(k) => App(back_edge(back, k), Blank) }
+}
+
+fn back_arguments(back: Expr, args: List<SpineArg>, picks: List<Nat>) → Tac<Expr> {
+    match picks {
+        Nil => pure(back),
+        Cons(i, rest) => match args.nth(i) {
+            None => fail("missing argument on the recursive call", []),
+            Some(x) => back_arguments(App(back, Hd(x.arg)), args, rest),
+        },
+    }
+}
+
+fn guard_step(fuel: Nat, leaf: Handle → Tac<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => fail("too many guards", []),
+        Succ(k) => {
+            let g <- goal();
+            match <- view(g.target) {
+                HEq(x, y) => match <- defeq(Hd(x), Hd(y)) {
+                    True => quote_term(@logic::eq_rfl(_, ${Hd(x)})),
+                    False => {
+                        let l <- next_spelling(Hd(x)).or_fail("left branch ");
+                        let r <- next_spelling(Hd(y)).or_fail("right branch ");
+                        match <- view(l) {
+                            HMatch(s) => {
+                                let exposed <- as_type(Equation(Hd(l), Hd(r))).or_fail("guard goal ");
+                                // A nested guard may also pass evidence to
+                                // the decrease proof. Abstracting that test
+                                // alone would change the type of the proof.
+                                let choice <- arms(l).or_fail("guard arms ");
+                                match choice.args {
+                                    Nil => {
+                                        let b <- cases(Hd(s), exposed).or_fail("guard cases ");
+                                        close_by(b, g.locals, guard_step(k, leaf))
+                                    },
+                                    Cons(_, _) => {
+                                        let cut <- quote_term(measure_cases);
+                                        focus(GoalInfo(exposed, g.locals), apply(cut, intro(guard_step(k, leaf))))
+                                    },
+                                }
+                            },
+                            _ => leaf(l),
+                        }
+                    },
+                },
+                _ => fail("expected equation", []),
+            }
+        },
+    }
+}
+
+// The result of the split determines the missing proof arguments.
+fn guard_split(fuel: Nat, back: Expr, args: Nat) → Tac<Expr> {
+    guard_step(fuel, λ _ => pure(back_edge(back, args)))
+}
+
+// When there is a direct recursive call with no inner decisions, take
+// the after-state and decrease evidence from the call itself. The first
+// argument of ::rec (the budget) is numbered zero.
+fn guard_using(fuel: Nat, back: Expr, picks: List<Nat>) → Tac<Expr> {
+    guard_step(fuel, λ l => {
+        let call <- spine(l).or_fail("back edge ");
+        back_arguments(back, call.args, picks)
+    })
 }
