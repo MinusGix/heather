@@ -24,14 +24,12 @@ fn prepare_frame<L, C>(ops: ScalarOps<L, C>, r: Routine) → ScalarRoutine {
     ScalarRoutine(scalar_call(ops, r), scalar_call_peak(ops, r))
 }
 
-fn resolve_using(planner: Routine → SlotPlan, r: Routine) → ScalarRoutine {
+fn Routine::resolve(self r: Routine) → ScalarRoutine {
     match r.packable(r.widths()) {
         True => prepare_frame(direct_words(), r),
-        False => shared(planner(r), λ plan => prepare_frame(slot_ops(plan), r)),
+        False => shared(r.slot_plan(), λ plan => prepare_frame(slot_ops(plan), r)),
     }
 }
-
-fn Routine::resolve(self r: Routine) → ScalarRoutine { resolve_using(Routine::slot_plan, r) }
 
 record ScalarProgram { routines: List<ScalarRoutine> }
 

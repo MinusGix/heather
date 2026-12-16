@@ -174,6 +174,8 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_slots", "lib/native/bytes_level/bytes_level_slots.hthr"),
     ("bytes_level_resolve", "lib/native/bytes_level/bytes_level_resolve.hthr"),
     ("bytes_level_words_peak_sound", "lib/native/bytes_level/bytes_level_words_peak_sound.hthr"),
+    ("perm", "lib/std/data/perm.hthr"),
+    ("bytes_level_demands_sound", "lib/native/bytes_level/bytes_level_demands_sound.hthr"),
     ("bytes_level_slots_check", "lib/native/bytes_level/bytes_level_slots_check.hthr"),
     ("bytes_level_slots_sound", "lib/native/bytes_level/bytes_level_slots_sound.hthr"),
     ("bytes_level_resolve_sound", "lib/native/bytes_level/bytes_level_resolve_sound.hthr"),

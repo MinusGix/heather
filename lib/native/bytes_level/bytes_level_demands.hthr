@@ -1,6 +1,6 @@
-// Infer the widths read at each id. Both scalar execution and the optimizer
-// validate this proposal independently. Roots include partiality checks
-// even for dead outputs. Grow backwards through every reachable producer.
+// The optimizer and scalar execution share this analysis. Start from
+// unconditional reads and propagate through all producers of each id.
+// The finite bound and completeness proof live in bytes_level_demands_sound.
 import bytes_level_views;
 import bytes_level_agree::{View};
 import function_ir;
@@ -70,6 +70,37 @@ fn close_views(nodes: List<Node>, views: List<View>, fuel: Nat) → List<View> {
     }
 }
 
+// A demand either propagates the requested width or reads the fixed
+// operand width. Its id always comes from a root or a node input.
+fn Node::fixed_width(self n: Node) → Nat {
+    match n {
+        UnsignedLessThan(w, _, _, _) => w,
+        SignedLessThan(w, _, _, _) => w,
+        Equal(w, _, _, _) => w,
+        Resize(w, _, _, _) => w,
+        SignResize(w, _, _, _) => w,
+        TableRead(_, _, w, _, _) => w,
+        Apply(_, w, _, _, _) => w,
+        _ => 64,
+    }
+}
+
+fn input_ids(nodes: List<Node>) → List<Nat> {
+    match nodes {
+        Nil => [],
+        Cons(n, rest) => node_demands(n, 0).map(λ v => v.id) ++ input_ids(rest),
+    }
+}
+
+// Count possible pairs without constructing their Cartesian product.
+// Each round either adds at least one fresh pair or stops.
+fn demand_limit(nodes: List<Node>, roots: List<View>) → Nat {
+    (roots.len() + nodes.len()) * (roots.len() + input_ids(nodes).len())
+}
+
+fn Routine::read_roots(self r: Routine) → List<View> { word_views(r.results) ++ r.body.roots() }
+
 fn routine_views(r: Routine) → List<View> {
-    shared(r.body.nodes(), λ nodes => close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8))
+    shared(r.body.nodes(), λ nodes => shared(r.read_roots(), λ roots =>
+        close_views(nodes, views_add(Nil, roots), demand_limit(nodes, roots) + 1)))
 }
