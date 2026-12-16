@@ -153,6 +153,59 @@ query counts exclude the prelude. The median and range cover the full
 only. For example, rising edit time with a flat kernel count points to work
 outside fresh kernel checks, such as decoding and relocating records.
 
+## Editing a library proof
+
+```sh
+scripts/bench-modules --real induct --check --phases --timings-dir target/replay
+scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,body ms,type ms,queries'
+scripts/bench-modules --real all --check --json > target/library-edits.jsonl
+```
+
+Each sample starts a fresh cache in a temporary directory and edits a
+copy of the named file. Imports come from the checkout. The CLI runs
+without a daemon, with one worker each for modules, theorems and kernel
+checks. These runs default to one sample because the cold closures take
+minutes. Use `--samples` for independent repetitions. The optional
+`--timings-dir` saves the raw tables for one sample.
+
+| Case | Module | Proof |
+| --- | --- | --- |
+| `induct` | `solver_induct` | `induct_hint_eq` |
+| `swiss` | `swiss_table` | `byte_full_add_empty_le` |
+| `staged` | `bytes_level_staged` | `routines_valid_cons_of` |
+
+`cold` builds the closure. `prime` checks the same file again. This first
+repeat can still build a demand-specific snapshot. `edit` and `edit2`
+replace just the proof body, with a different proof each time. The
+benchmark requires a fresh row for the edited theorem. `exact` repeats
+the second edit. `broken` inserts an unbound proof name and requires the
+corresponding diagnostic. `repair` restores the second edit and `undo`
+returns to the first.
+
+`--check` guards work counts, independent of machine speed. For `induct`
+and `staged`, exact repeats, repairs and undo must replay without retries,
+fresh items or kernel checks. These stages and failed edits must leave
+declaration bundles untouched. The two induction edits also have budgets
+for [suspended attempts](../issues/demand-replay-retries.md) and conversion
+queries. The second staged edit opens additional solver dependencies.
+
+The [SwissTable restart](../issues/swiss-table-demand-fallback.md) currently
+prevents that same guarantee. After priming, each step is limited to 950
+fresh item rows, two kernel checks, 14,000 decoded records and 40 MiB of
+declaration writes. The selected proof must replay on `exact` and `repair`.
+Undo can still elaborate it again.
+
+The extra columns under `--phases` are alternative views of the same
+run. `items` sums final item rows outside the prelude, including the
+selected `proof`. `retry` sums attempts suspended to check dependencies.
+A declaration can incur retry work and then replay successfully. The
+`queries` column covers final items only. JSON also reports `retries`
+and `retry_queries`. The kernel gate, parser and unattributed time
+(`other`) come from the run row and can overlap those item and retry
+totals. See the [timing schema](../docs/infrastructure/instrumentation-design.md).
+When comparing older binaries, a table from before retry reporting has
+no retry rows. Its zero retry count means the work was unmeasured.
+
 ## One slow thing at a time: `scripts/bench-probes`
 
 `perf/bench/` holds the probe suite (`docs/infrastructure/cloud-benchmarks.md` §3): cases
