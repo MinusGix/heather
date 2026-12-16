@@ -86,6 +86,7 @@ use crate::gendefs::GeneratedDefs;
 use crate::inductive::Inductives;
 use crate::app_unify::AppUnify;
 use crate::inference::Inference;
+use crate::stats::{self, Counter};
 use crate::traits::ClassesMut;
 
 mod sat;
@@ -3541,6 +3542,16 @@ impl Host<'_> {
             };
             if let Some(counter) = &self.policy.probe_requests_made {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            // Attribute proof search to the same declaration as its kernel
+            // and evaluation costs, even when a check also elaborates imports.
+            if run.kind != RunKind::Generate {
+                stats::count(Counter::TacticRequests);
+                match &request {
+                    Request::Cases(..) | Request::Branches(..) => stats::count(Counter::TacticSplits),
+                    Request::Restore(_) => stats::count(Counter::TacticRestores),
+                    _ => {}
+                }
             }
             let asked = profile.start(&request);
             let answer = match request {

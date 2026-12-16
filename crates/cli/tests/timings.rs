@@ -230,6 +230,26 @@ fn a_run_without_a_cache_checks_a_loaded_module_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn tactic_requests_are_attributed_to_the_proof_that_made_them() {
+    let out = std::env::temp_dir().join(format!("heather-tactic-counts-{}.tsv", std::process::id()));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = "import logic; import bool; import list; import tactic;
+               theorem direct(b: Bool): b = b { refl }
+               theorem searched(b: Bool): b = b { by first_of([assumption(), cases_on(b, reflexivity())]) }";
+    let result = heather(&root, &["check".as_ref(), "--no-daemon".as_ref(), "--timings".as_ref(),
+                                   out.as_os_str(), "-e".as_ref(), src.as_ref()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let table = Table::read(&out);
+    let _ = std::fs::remove_file(&out);
+    let direct = table.of_kind("item").find(|r| r[2] == "direct").unwrap();
+    let searched = table.of_kind("item").find(|r| r[2] == "searched").unwrap();
+    assert_eq!(table.at(direct, "tactic_requests"), 0);
+    assert!(table.at(searched, "tactic_requests") > 2);
+    assert_eq!(table.at(searched, "tactic_splits"), 1);
+    assert_eq!(table.at(searched, "tactic_restores"), 1);
+}
+
 /// Warming an unused import must not raise the number of records decoded.
 /// Changing the probe to use that import must still load and validate it.
 #[test]
