@@ -1,0 +1,54 @@
+// Source agreement for statement joins that update two variables
+// together, and for lifted branches carrying a decrease equation.
+import logic;
+import list;
+import nat;
+import bool;
+import bitvec;
+import body;
+import owned_pin_trace;
+import owned_pin_access;
+import owned_pin_budget;
+import owned_pin_short;
+
+// A join with two live variables selects a single packed value. Keep
+// that order through the Boolean tree and project only after the join.
+fn short_pair<A, B>(p: ShortTest<Mutated<A, B>>, xa: Paired<A>, xb: Paired<B>,
+    ya: Paired<A>, yb: Paired<B>) → Mutated<Paired<A>, Paired<B>> {
+    let x = together(xa, xb, λ a b => Mutated(a, b));
+    let y = together(ya, yb, λ a b => Mutated(a, b));
+    let r = chosen(fixed(p.src), x, y);
+    let z = Paired(p.route(x.ir, y.ir), r.src, trans(p.chooses(x.ir, y.ir), r.same));
+    Mutated(through(z, λ m => m.after), through(z, λ m => m.value))
+}
+
+// The lifted recursor can keep a branch equation in scope for its
+// decrease proof. Its branch has the same value as the ordinary test.
+fn trace_decision<A>(negated, b: Bool, y, n: A) → A {
+    if negated { if _h: !b { y } else { n } } else { if _h: b { y } else { n } }
+}
+
+fn dependent_at<S, A>(args: S → BudgetData(), enc: A → BudgetData(), ok: A → Type, c: Paired<Bool>,
+    y, n: LoopTrace<S, A>(args, enc, ok), negated: Bool := False) → LoopTrace<S, A>(args, enc, ok) {
+    let r = branch_at(args, enc, ok, c, y, n, negated := negated);
+    let src: (S → A) → A = λ run => trace_decision<A>(negated, c.src, y.src(run), n.src(run));
+    let same: ((d, b: Bool) → (x, z: A) → trace_decision<A>(d, b, x, z) = budget_test<A>(d, b, x, z)) =
+        λ d b x z => match d {
+            False => match b { False => refl, True => refl },
+            True => match b { False => refl, True => refl },
+        };
+    LoopTrace(r.ir, src, λ w run ih => {
+        let eq: (src(run) = r.src(run)) = same(negated, c.src, y.src(run), n.src(run));
+        eq_subst_l(λ a => Relates<A>(enc, ok, r.ir(w), a), eq, r.same(w, run, ih))
+    })
+}
+
+// A join of a status word and a mutated buffer must retain the size
+// witness of the selected buffer for the next call.
+fn short_update(p: ShortTest<Mutated<u64, List<u64>>>, x: Paired<u64>, xs: BufferPair,
+    y: Paired<u64>, ys: BufferPair) → Mutated<Paired<u64>, BufferPair> {
+    let pair = short_pair(p, x, xs.value, y, ys.value);
+    let sized: ((b: Bool) → (if b { Mutated(x.src, xs.value.src) } else { Mutated(y.src, ys.value.src) }).value.len() <
+        Nat::pow(2, 64)) = λ b => match b { True => xs.fits, False => ys.fits };
+    Mutated(pair.after, BufferPair(pair.value, sized(p.src)))
+}
