@@ -234,6 +234,17 @@ record Evidence(i, n, value: Nat) {
 theorem evidence(i, n: Nat): Evidence(i, n, score(i, n)) {
     Evidence(λ h => Seen(h), λ h s => h(s.ok), Iff(λ h => Marked(h), λ m => m.le))
 }
+
+// The outcome supplies a bound. The result asks for that bound under
+// another name. Try conversion if no constructor matches by head.
+fn Acceptable(i, n: Nat) → Type { score(i, n) <= n }
+record Choice(i, n: Nat) { valid: Acceptable(i, n) }
+
+theorem seek_choice(limit, fallback, fuel, i: Nat, init: Choice(fallback, limit)):
+    Choice(seek(limit, fallback, fuel, i), limit) {
+    by verify_loop(contracts := [ContractRule(name_of(score), name_of(evidence))])
+}
+
 // The test may appear on the right of a contract equivalence.
 record Reversed(i, n, value: Nat, test: Type) {
     yes: value <= n → Seen(i, n),

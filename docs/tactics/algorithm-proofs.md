@@ -1077,6 +1077,14 @@ of laws with the same tactic.
   assembles the result from the available fields or applies a theorem
   in `results` backwards. A proof of `False` closes an impossible exit.
 
+When a branch uses a contract with an equivalence, the first pass also
+indexes the exit evidence by its outer predicate. Insertion can then
+try both alternatives of its result before unfolding an expensive
+expression to check whether two differently named predicates coincide.
+If the branch still fails, the second pass includes all the evidence.
+The [`seek_choice` test](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
+needs this retry because its result names the guard's bound `Acceptable`.
+
 ### Limits and tests
 
 Varying arguments must be distinct locals. The tactic accepts at most one

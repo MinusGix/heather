@@ -250,7 +250,7 @@ priv fn change_record(ps: List<Projected>, r: LoopRule, facts, links: List<Typed
     }
 }
 
-priv record LoopGuard { facts: List<TypedProof>, links: List<TypedProof> }
+priv record LoopGuard { facts: List<TypedProof>, links: List<TypedProof>, aliases: Bool := True }
 
 priv fn exit_field(b: InductionBranch, r: LoopRule, guard: LoopGuard) → Tac<Expr> {
     loop_arith(guard.facts, otherwise := λ g why => {
@@ -403,15 +403,16 @@ priv fn branch_contract(b: InductionBranch, rules: List<ContractRule>, g: GoalIn
                     _ => [],
                 })
             });
-            // Limit conversion to matching heads first. If this branch
-            // needs an alias, restore the attempt and consider every test.
+            // Try the whole branch at matching heads before considering
+            // aliases, including when constructing its exit record. A failed
+            // field of the first disjunct need not hold in the second.
             let prove = λ (full: Bool) => {
                 let extra <- collect_facts<LoopIff, TypedProof>(pairs, λ p => {
                     let ps <- iff_side(s, path, p.proof, p.left, False, full);
                     let qs <- iff_side(s, path, p.proof, p.right, True, full);
                     pure(ps ++ qs)
                 });
-                use(LoopGuard(tests ++ extra, fields))
+                use(LoopGuard(tests ++ extra, fields, aliases := full))
             };
             match pairs {
                 Nil => use(LoopGuard(tests, fields)),
@@ -560,18 +561,18 @@ priv fn impossible_result(facts: List<TypedProof>) → Tac<Expr> {
 
 // Assemble a finite record / disjunction from the evidence of one exit.
 // A constructor is tried as a proof, never by splitting on the result.
-priv fn fill_result(depth: Nat, facts: List<TypedProof>) → Tac<Expr> {
+priv fn fill_result(depth: Nat, facts: List<TypedProof>, select: Handle → Tac<List<TypedProof>>) → Tac<Expr> {
     let g <- goal();
     let missing = fail<Expr>("verify_loop: missing result field", [At(Hd(g.target), Tried("exit", "required field"))]);
     match depth {
         Zero => missing,
-        Succ(d) => step_premise(g.target, facts, {
+        Succ(d) => step_premise(g.target, <- select(g.target), {
             let w <- whnf_or_non_order(g.target);
             let v <- view(w);
             match v {
                 HPi(_) => impossible_result(facts),
                 HGlobal(_, _, _) => {
-                    let field = fill_result(d, facts);
+                    let field = fill_result(d, facts, select);
                     let build = λ (c: CtorInfo) => match c.ctor {
                         None => missing,
                         Some(k) => supply_fields(c.fields, Hd(k), g.locals, field),
@@ -591,14 +592,36 @@ priv fn fill_result(depth: Nat, facts: List<TypedProof>) → Tac<Expr> {
     }
 }
 
-priv fn direct_result(facts: List<TypedProof>) → Tac<Expr> {
+// Share one index across all the fields of a result or the domains of
+// a list of implications. Only the first attempt narrows the evidence.
+// Keep the full facts for contradictions and for the conversion retry.
+priv fn exit_index(anchor: Handle, facts: List<TypedProof>, aliases: Bool) → Tac<Handle → Tac<List<TypedProof>>> {
+    match aliases {
+        True => pure(λ _ => pure(facts)),
+        False => {
+            let cs <- loop_candidates(GoalInfo(anchor, []), facts);
+            pure(λ t => {
+                let want <- view(t);
+                pure(cs.filter(λ c => plausible(want, c.head)).map(λ c => c.fact))
+            })
+        },
+    }
+}
+
+priv fn assemble_result(facts: List<TypedProof>, aliases: Bool) → Tac<Expr> {
+    let g <- goal();
+    let select <- exit_index(g.target, facts, aliases);
+    fill_result(5, facts, select)
+}
+
+priv fn direct_result(facts: List<TypedProof>, aliases: Bool) → Tac<Expr> {
     match facts {
         Nil => fail("verify_loop: missing result", []),
         Cons(p, _) => match <- fields(p.proof) {
             Refused(_) => fail("verify_loop: no record outcome", []),
             Accepted(fs) => {
                 let parts <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
-                fill_result(5, parts ++ facts)
+                assemble_result(parts ++ facts, aliases)
             },
         },
     }
@@ -637,9 +660,10 @@ priv fn finish_result(rules: List<TypedProof>, facts: List<TypedProof>) → Tac<
 
 // One implication layer. Only a proof of the domain permits using the
 // conclusion. In particular no converse is generated for a one-way field.
-priv fn consequences(links, facts: List<TypedProof>) → Tac<List<TypedProof>> {
+priv fn consequences(anchor: Handle, links, facts: List<TypedProof>, aliases: Bool) → Tac<List<TypedProof>> {
+    let select <- exit_index(anchor, facts, aliases);
     collect_facts<TypedProof, TypedProof>(links, λ f => match <- view(f.ty) as λ _ => Tac<List<TypedProof>> {
-        HPi(dom) => match <- attempt(field_premise(facts, GoalInfo(dom, []))) {
+        HPi(dom) => match <- attempt(field_premise(<- select(dom), GoalInfo(dom, []))) {
             Done(p) => prepare_proofs([App(f.proof, p)]),
             Failed(_, _) => pure([]),
         },
@@ -674,13 +698,13 @@ priv fn prove_exit(r: LoopRule, guard: LoopGuard, g: GoalInfo, rules: List<Typed
         True => quote_term(@logic::false_elim(${Hd(g.target)}, $result)),
         False => {
             let update <- advance_facts(g, r, guard, setup, r.update);
-            let implied <- consequences(guard.links, guard.facts);
-            let extra <- consequences(update, implied ++ guard.facts);
+            let implied <- consequences(g.target, guard.links, guard.facts, guard.aliases);
+            let extra <- consequences(g.target, update, implied ++ guard.facts, guard.aliases);
             let finished = TypedProof(result, ty);
             match rules {
                 Nil => {
                     let parts <- collect_facts(extra, λ f => project_pair(f.proof));
-                    fill_result(5, Cons(finished, parts ++ extra ++ update ++ implied ++ guard.facts))
+                    assemble_result(Cons(finished, parts ++ extra ++ update ++ implied ++ guard.facts), guard.aliases)
                 },
                 _ => finish_result(rules, Cons(finished, extra ++ update ++ implied ++ guard.facts)),
             }
@@ -690,7 +714,7 @@ priv fn prove_exit(r: LoopRule, guard: LoopGuard, g: GoalInfo, rules: List<Typed
 
 priv fn verify_exit(b: InductionBranch, r: LoopRule, guard: LoopGuard, g: GoalInfo) → Tac<Expr> {
     let rules <- named_rules(r.results);
-    let direct = match rules { Nil => direct_result(guard.facts), _ => result_proof(rules, guard.facts) };
+    let direct = match rules { Nil => direct_result(guard.facts, guard.aliases), _ => result_proof(rules, guard.facts) };
     let end = match r.finish {
         Nil => loop_exit(6, b, r, guard),
         _ => prove_exit(r, guard, g, rules),
