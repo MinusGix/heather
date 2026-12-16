@@ -282,6 +282,12 @@ fn fingerprint_registries(index: &crate::demand_index::DemandIndex, in_mod: usiz
     use crate::demand_index::HeadKey;
     let m = &index.modules[in_mod];
     let mut out = Vec::new();
+    // Adding an induction proof can change which companions a measured
+    // function generates even when that function's own source is unchanged.
+    out.extend_from_slice(&(m.induction_heads.len() as u32).to_le_bytes());
+    for head in &m.induction_heads {
+        put_str(&mut out, head);
+    }
     // Scoped dictionaries override ambient instances, last one wins.
     // Their order can change without changing any registry head or
     // the bindings of the previously selected dictionary.

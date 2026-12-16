@@ -56,11 +56,19 @@ theorem drained(n: Nat): drain(n) = 0 {
         n)
 }
 "#;
-    let mut modules: Vec<_> = NAT_ONLY_PREFIX.iter().map(|&(name, body)| (name, body, Default)).collect();
-    modules.push(("probe", src, Default));
-    let mut e = Elaborator::with_prelude().unwrap();
-    e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, false).unwrap();
-    assert!(e.has_global("probe::drained"));
+    let check = |source: &str| {
+        let mut modules: Vec<_> = NAT_ONLY_PREFIX.iter().map(|&(name, body)| (name, body, Default)).collect();
+        modules.push(("probe", source, Default));
+        let mut e = Elaborator::with_prelude().unwrap();
+        let out = e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, true).unwrap();
+        let function = out.records.iter().find(|r| r.module == "probe" && r.item_name == "drain").unwrap();
+        (e, function.static_fingerprint.clone())
+    };
+    let (alone, before) = check(src.split_once("theorem drained").unwrap().0);
+    assert!(!alone.has_global("bool::Bool::picked_true"));
+    let (proved, after) = check(src);
+    assert!(proved.has_global("probe::drained"));
+    assert_ne!(before, after, "adding the proof must invalidate a capture without the principle");
 }
 
 static NAT_ONLY_BASE: OnceLock<SemanticImage> = OnceLock::new();

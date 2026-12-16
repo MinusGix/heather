@@ -134,6 +134,8 @@ pub struct ModuleIndex {
     /// Only the injected prelude opens bare names. Other implicit edges come
     /// from qualified paths and must stay qualified.
     pub implicit_common: Option<usize>,
+    /// Explicit requests for generated induction principles in this file.
+    pub(crate) induction_heads: BTreeSet<String>,
     /// Standing disambiguations (`import M::{x}`) in this file:
     /// `name -> (target_module_idx, span)`.
     pub listed_disambigs: BTreeMap<String, (usize, Span)>,
@@ -234,6 +236,20 @@ pub struct DemandIndex {
 }
 
 impl DemandIndex {
+    fn induction_heads(file: &File) -> BTreeSet<String> {
+        use crate::declarations::Declarations;
+        let mut heads = BTreeSet::new();
+        for item in &file.items {
+            let Item::Decl(decl) = item else { continue };
+            Declarations::walk_body(decl, |expr| {
+                if let Some(head) = Declarations::explicit_induction(expr) {
+                    heads.insert(head.to_string());
+                }
+            });
+        }
+        heads
+    }
+
     /// Build a single-file index for order-independent elaboration within one
     /// module whose imports have already been committed (`Stage 1b`).
     ///
@@ -282,6 +298,7 @@ impl DemandIndex {
                 exported,
                 imports: Vec::new(),
                 implicit_common: None,
+                induction_heads: Self::induction_heads(file),
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -376,6 +393,7 @@ impl DemandIndex {
                 exported: BTreeMap::new(),
                 imports: Vec::new(),
                 implicit_common: None,
+                induction_heads: Self::induction_heads(file),
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),

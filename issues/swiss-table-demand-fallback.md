@@ -66,3 +66,10 @@ gone.
   helpers before lowering, while the enclosing item can suspend. The
   regression in `feature_implicit_deps` uses `drain::induct` with the real
   logic, bool and nat sources starting from an empty demand context.
+- 2026-12-16: Requesting Boolean helpers for every measured function made unused
+  branch equations available throughout imported tactic code. On induction
+  priming, item queries rose from 12,971,265 to 89,744,129. The demand
+  index now records explicit uses of `induct f(…)` and `f::induct` in each
+  module. Only named measured functions prefetch the helpers. The set is
+  part of the static fingerprint, so adding a use cannot replay a record
+  that lacks the principle. The induction query count returned to baseline.

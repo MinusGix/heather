@@ -452,6 +452,15 @@ replay. On a miss the normal demand driver can discover the current
 dependencies. It tries hints once between actual demands and bounds
 speculative recursion at 64 edges.
 
+**Measured functions.** A file's explicit `induct f(…)` and `f::induct`
+references are indexed before elaboration. A measured function named
+there, including a lifted loop such as `f::run`, can request the Boolean
+lemmas its equations need before it commits. Equation generation itself
+keeps demand paused. Loading those lemmas for every measured function
+would also build unused equations throughout the tactic libraries.
+The set of named principles enters the module fingerprint so adding the
+first use invalidates records captured without the principle.
+
 A full target check can publish one cumulative `mod-*.patch.hscc`
 beside the full store. Both this patch and an exact edit describe the
 current order with runs. Each run copies a range of the original target
