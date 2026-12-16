@@ -1,0 +1,77 @@
+import logic;
+import bool;
+import list;
+import bitvec;
+import pair;
+import result;
+import utf8;
+import lexer_scan;
+import lexer_tokens;
+import lexer_payload;
+import lexer_literal;
+import lexer_literal_derivation;
+import lexer_diagnostics;
+import lexer_maximal;
+import lexer_stream;
+
+// Construct a derivation directly. The saved a must stop before the
+// backtick. The successful prefix is still present in the witness.
+theorem name_then_refusal(): lex_detailed([97, 96]) = Err(Scanner(1, REFUSED_UNEXPECTED, 1)) {
+    let a = Accepted(KIND_IDENT, 1, [96]);
+    let tr = EmitValue(a, Payload::Name("a"), RefuseCut(REFUSED_UNEXPECTED, 1));
+    let name: token_rule([97, 96], 0, 0, Cut::Found(a)) =
+        Inr(Inl(Exists(97, Exists([], Exists([96], Exists(IDENT,
+            And(refl, And(And(And(refl, refl), refl), And(refl, And(And(refl, λ live => absurd(live)), refl))))))))));
+    let bad: token_rule([96], KIND_IDENT, 1, Cut::Refusal(REFUSED_UNEXPECTED, 1)) =
+        Inl(And(And(refl, λ live => absurd(live)), refl));
+    let ok: tr.valid([97, 96], 0, [97, 96], 0) =
+        And(And(λ eq => absurd(eq), name), And(refl, And(refl, And(λ eq => absurd(eq), bad))));
+    lex_detailed_iff([97, 96], Err(Scanner(1, REFUSED_UNEXPECTED, 1))).mpr(Exists(tr, And(ok, refl)))
+}
+
+// Whitespace changes the start state for >>. A comment adds no value.
+fn shift_values() → List<Pair<Token, Payload>> {
+    [Pair(Token(KIND_IDENT, 0, 1), Payload::Name("x")), Pair(Token(KIND_GT, 1, 2), Payload::Fixed),
+        Pair(Token(KIND_GT, 2, 3), Payload::Fixed), Pair(Token(KIND_SHR, 4, 6), Payload::Fixed),
+        Pair(Token(KIND_EOF, 9, 9), Payload::Fixed)]
+}
+
+theorem stream_trivia(): Lexes(utf8::encode("x>> >>//z"), Ok(shift_values())) {
+    lex_detailed_iff(utf8::encode("x>> >>//z"), Ok(shift_values())).mp(refl)
+}
+
+theorem stream_payload_first(): Lexes(utf8::encode("a 0e-2147483648 `"), Err(ExponentRange(2, 5, 15))) {
+    lex_detailed_iff(utf8::encode("a 0e-2147483648 `"), Err(ExponentRange(2, 5, 15))).mp(refl)
+}
+
+theorem stream_scanner_first(): Lexes(utf8::encode("a ` 0e-2147483648"), Err(Scanner(2, REFUSED_UNEXPECTED, 2))) {
+    lex_detailed_iff(utf8::encode("a ` 0e-2147483648"), Err(Scanner(2, REFUSED_UNEXPECTED, 2))).mp(refl)
+}
+
+theorem empty_bytes_span(): QuotedSpan(True, False, [98, 34, 34], []) {
+    quoted_payload_iff(True, False, [98, 34, 34], []).mp(refl)
+}
+
+theorem wrong_close(out: List<u8>): QuotedSpan(True, False, [98, 34, 39], out) → False {
+    λ span => absurd(quoted_payload_iff(True, False, [98, 34, 39], out).mpr(span))
+}
+
+theorem empty_stream(): Lexes([], Ok([Pair(Token(KIND_EOF, 0, 0), Payload::Fixed)])) {
+    Exists(EndOfInput, And(refl, refl))
+}
+
+theorem text_after_space(): QuotedSpan(False, False, [34, 92, 110, 34], [10]) {
+    let src = utf8::encode(" \"\\n\"");
+    let vs: List<Pair<Token, Payload>> = [Pair(Token(KIND_STR, 1, 5), Payload::Quoted(Literal::Text("\n"))),
+        Pair(Token(KIND_EOF, 5, 5), Payload::Fixed)];
+    lexes_text_span(src, vs, 1, 5, "\n", lex_detailed_iff(src, Ok(vs)).mp(refl), Inl(refl))
+}
+
+// On "0x" the accepting zero is superseded by a refusal at END.
+theorem refusal_overrides_zero(): lex_detailed([48, 120]) = Err(Scanner(0, REFUSED_NO_DIGITS, 2)) {
+    let bad: token_rule([48, 120], 0, 0, Cut::Refusal(REFUSED_NO_DIGITS, 2)) =
+        Inr(Inr(Exists([48, 120], Exists([], Exists(HEX_START,
+            And(refl, And(And(And(refl, refl), And(And(refl, refl), refl)), And(refl, refl))))))));
+    lex_detailed_iff([48, 120], Err(Scanner(0, REFUSED_NO_DIGITS, 2))).mpr(
+        Exists(RefuseCut(REFUSED_NO_DIGITS, 2), And(And(λ eq => absurd(eq), bad), refl)))
+}

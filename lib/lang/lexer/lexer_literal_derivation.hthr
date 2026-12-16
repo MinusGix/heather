@@ -171,3 +171,49 @@ theorem literal_fits(bytes: Bool, quote: u64, input, out: List<u8>, run: Decodes
         input.map(λ b => b.as_u64()), out, run);
     rewrite(input.len_map(λ b => b.as_u64()), in := bound)
 }
+
+// Extend an exact reader through one rejecting guard.
+theorem unless_some<A, P>(bad: Bool, p: Option<A>, v: A, law: p = Some(v) ↔ P):
+    (if bad { None } else { p }) = Some(v) ↔ (bad = False ∧ P) {
+    match bad {
+        True => Iff(mp := λ hit => absurd(hit), mpr := λ h => absurd(h.left)),
+        False => Iff(mp := λ hit => And(refl, law.mp(hit)), mpr := λ h => law.mpr(h.right)),
+    }
+}
+
+// The opening and closing quotes occupy distinct bytes, even for an
+// empty interior. Only the byte modes require the initial b.
+fn QuotedSpan(bytes, one: Bool, span, out: List<u8>) → Type {
+    let quote: u64 = if one { 39 } else { 34 };
+    let start: Nat = if bytes { 2 } else { 1 };
+    let len = span.len();
+    len.leb(start) = False ∧ (bytes && !(span.nth(0).unwrap_or(0).eq_bit(98))) = False ∧
+        span.nth(start - 1).unwrap_or(0).as_u64().eq_bit(quote) = True ∧
+        span.nth(len - 1).unwrap_or(0).as_u64().eq_bit(quote) = True ∧
+        DecodesLiteral(bytes, quote, span.drop(start).take(len - start - 1), out)
+}
+
+theorem quoted_payload_iff(bytes, one: Bool, span, out: List<u8>):
+    quoted_payload(bytes, one, span) = Some(out) ↔ QuotedSpan(bytes, one, span, out) {
+    let quote: u64 = if one { 39 } else { 34 };
+    let start: Nat = if bytes { 2 } else { 1 };
+    let len = span.len();
+    let body = span.drop(start).take(len - start - 1);
+    let open = span.nth(start - 1).unwrap_or(0).as_u64().eq_bit(quote);
+    let close = span.nth(len - 1).unwrap_or(0).as_u64().eq_bit(quote);
+    let missing = bytes && !(span.nth(0).unwrap_or(0).eq_bit(98));
+    let p = literal_bytes(bytes, quote, body);
+    let q = if !close { None } else { p };
+    let r = if !open { None } else { q };
+    let finish = unless_some(!close, p, out, literal_iff(bytes, quote, body, out));
+    let begin = unless_some(!open, q, out, finish);
+    let prefix = unless_some(missing, r, out, begin);
+    let law = unless_some(len.leb(start), if missing { None } else { r }, out, prefix);
+    Iff(mp := λ hit => {
+        let ⟨room, sigil, first, last, run⟩ = law.mp(hit);
+        And(room, And(sigil, And(open.not_false_iff().mp(first), And(close.not_false_iff().mp(last), run))))
+    }, mpr := λ h => {
+        let ⟨room, sigil, first, last, run⟩ = h;
+        law.mpr(And(room, And(sigil, And(open.not_false_iff().mpr(first), And(close.not_false_iff().mpr(last), run)))))
+    })
+}

@@ -1,0 +1,181 @@
+// The evidence for a cut refers only to the automaton. An accepting
+// path must consume a byte and survive all lookahead. A path into FAIL
+// overrides even a previously accepted token, including on END.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import bitvec_resize;
+import lexer_scan;
+import lexer_tokens;
+import lexer_forward;
+
+fn maximal(input: List<u8>, s: u64, at: Nat, c: Cut) → Type {
+    ∃ b: u8, ∃ xs: List<u8>, ∃ rest: List<u8>, ∃ dest: u64,
+        input = Cons(b, xs) ++ rest ∧ follows(Cons(b, xs), s, dest) ∧
+        scan_accept(dest).eq_bit(0) = False ∧ boundary(rest, dest) ∧
+        c = Cut::Found(Accepted(scan_accept(dest), at + Cons(b, xs).len(), rest))
+}
+
+fn lookahead(s: u64, rest: List<u8>) → u64 {
+    scan_step(s, match rest { Nil => END, Cons(b, _) => b.as_u64() })
+}
+
+fn refusing(input: List<u8>, s: u64, at: Nat, c: Cut) → Type {
+    ∃ xs: List<u8>, ∃ rest: List<u8>, ∃ dest: u64,
+        input = xs ++ rest ∧ follows(xs, s, dest) ∧
+        lookahead(dest, rest).band(255).eq_bit(FAIL) = True ∧
+        c = Cut::Refusal(scan_accept(lookahead(dest, rest)), at + xs.len())
+}
+
+fn cut_rule(input: List<u8>, s: u64, at: Nat, last, c: Cut) → Type {
+    (boundary(input, s) ∧ c = last) ∨ maximal(input, s, at, c) ∨ refusing(input, s, at, c)
+}
+
+theorem extend_cut(b: u8, t: List<u8>, s: u64, at: Nat, last, c: Cut,
+    live: live_state(scan_step(s, b.as_u64())),
+    tail: cut_rule(t, scan_step(s, b.as_u64()), at + 1, Accepted::after(scan_step(s, b.as_u64()), t, at + 1, last), c)):
+    cut_rule(Cons(b, t), s, at, last, c) {
+    let next = scan_step(s, b.as_u64());
+    match tail {
+        Inl(keep) => {
+            let eq: (c = if scan_accept(next).eq_bit(0) { last } else { Cut::Found(Accepted(scan_accept(next), at + 1, t)) }) =
+                keep.right;
+            match skip: scan_accept(next).eq_bit(0) {
+                True => Inl(And(And(live.left, λ _ => And(skip, keep.left)), rewrite(skip, in := eq))),
+                False => Inr(Inl(Exists(b, Exists([], Exists(t, Exists(next,
+                    And(refl, And(And(live, refl), And(skip, And(keep.left, rewrite(skip, in := eq))))))))))),
+            }
+        },
+        Inr(other) => match other {
+            Inl(hit) => {
+                let ⟨d, ds, rest, dest, shape, path, accept, stop, eq⟩ = hit;
+                let end: (at + 1 + Cons(d, ds).len() = at + Cons(b, Cons(d, ds)).len()) = omega;
+                Inr(Inl(Exists(b, Exists(Cons(d, ds), Exists(rest, Exists(dest,
+                    And(List::cong_cons(b, shape), And(And(live, path), And(accept, And(stop, rewrite(end, in := eq)))))))))))
+            },
+            Inr(bad) => {
+                let ⟨xs, rest, dest, shape, path, fail, eq⟩ = bad;
+                let end: (at + 1 + xs.len() = at + Cons(b, xs).len()) = omega;
+                Inr(Inr(Exists(Cons(b, xs), Exists(rest, Exists(dest,
+                    And(List::cong_cons(b, shape), And(And(live, path), And(fail, rewrite(end, in := eq)))))))))
+            },
+        },
+    }
+}
+
+theorem fail_cut(input: List<u8>, s: u64, at: Nat, last: Cut, fail: lookahead(s, input).band(255).eq_bit(FAIL) = True):
+    Accepted::longest(s, input, at, last) = Cut::Refusal(scan_accept(lookahead(s, input)), at) {
+    match input {
+        Nil => {
+            let end = scan_step(s, END);
+            let eq: (end.band(255).eq_bit(FAIL) = True) = fail;
+            let done: ((if end.band(255).eq_bit(FAIL) { Cut::Refusal(scan_accept(end), at) } else { last }) =
+                Cut::Refusal(scan_accept(end), at)) = { rewrite eq; refl };
+            done
+        },
+        Cons(b, t) => {
+            let next = scan_step(s, b.as_u64());
+            let eq: (next.band(255).eq_bit(FAIL) = True) = fail;
+            let done: ((if next.band(255).eq_bit(FAIL) { Cut::Refusal(scan_accept(next), at) }
+                else if next.eq_bit(DEAD) { last }
+                else { Accepted::longest(next, t, at + 1, Accepted::after(next, t, at + 1, last)) }) =
+                Cut::Refusal(scan_accept(next), at)) = { rewrite eq; refl };
+            trans(at_byte(b, t, s, at, last), done)
+        },
+    }
+}
+
+theorem fail_path(xs, rest: List<u8>, dest: u64, fail: lookahead(dest, rest).band(255).eq_bit(FAIL) = True):
+    (s: u64) → (at: Nat) → (last: Cut) → follows(xs, s, dest) →
+    Accepted::longest(s, xs ++ rest, at, last) = Cut::Refusal(scan_accept(lookahead(dest, rest)), at + xs.len()) {
+    match xs {
+        Nil => λ s at last path => {
+            let eq: (s = dest) = path;
+            rewrite eq; fail_cut(rest, dest, at, last, fail)
+        },
+        Cons(b, t) => λ s at last path => {
+            let next = scan_step(s, b.as_u64());
+            let step = trans(at_byte(b, t ++ rest, s, at, last), pass_live(next, t ++ rest, at, last, path.left));
+            let end: (at + 1 + t.len() = at + Cons(b, t).len()) = omega;
+            let more = fail_path(t, rest, dest, fail, next, at + 1, Accepted::after(next, t ++ rest, at + 1, last), path.right);
+            trans(step, rewrite(end, in := more))
+        },
+    }
+}
+
+theorem longest_rule(input: List<u8>): (s: u64) → (at: Nat) → (last: Cut) →
+    cut_rule(input, s, at, last, Accepted::longest(s, input, at, last)) {
+    match input {
+        Nil => λ s at last => match failed: scan_step(s, END).band(255).eq_bit(FAIL) {
+            True => Inr(Inr(Exists([], Exists([], Exists(s, And(refl, And(refl, And(failed, fail_cut([], s, at, last, failed))))))))),
+            False => Inl(And(failed, boundary_keeps([], last, s, at, failed))),
+        },
+        Cons(b, t) => λ s at last => {
+            let next = scan_step(s, b.as_u64());
+            match failed: next.band(255).eq_bit(FAIL) {
+                True => Inr(Inr(Exists([], Exists(Cons(b, t), Exists(s,
+                    And(refl, And(refl, And(failed, fail_cut(Cons(b, t), s, at, last, failed))))))))),
+                False => match dead: next.eq_bit(DEAD) {
+                    True => {
+                        let stop: boundary(Cons(b, t), s) = And(failed, λ live => absurd(trans(sym(dead), live)));
+                        Inl(And(stop, boundary_keeps(Cons(b, t), last, s, at, stop)))
+                    },
+                    False => {
+                        let live: live_state(next) = And(failed, dead);
+                        let step = trans(at_byte(b, t, s, at, last), pass_live(next, t, at, last, live));
+                        rewrite step;
+                        extend_cut(b, t, s, at, last, Accepted::longest(next, t, at + 1, Accepted::after(next, t, at + 1, last)),
+                            live, longest_rule(t, next, at + 1, Accepted::after(next, t, at + 1, last)))
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn token_rule(input: List<u8>, previous: u64, at: Nat, c: Cut) → Type {
+    cut_rule(input, scan_begin(previous), at, Cut::Refusal(REFUSED_UNEXPECTED, at), c)
+}
+
+theorem token_iff(input: List<u8>, previous: u64, at: Nat, c: Cut):
+    Accepted::longest(scan_begin(previous), input, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) = c ↔
+    token_rule(input, previous, at, c) {
+    let s = scan_begin(previous);
+    let last = Cut::Refusal(REFUSED_UNEXPECTED, at);
+    Iff(mp := λ eq => { rewrite sym(eq); longest_rule(input, s, at, last) },
+        mpr := λ rule => match rule {
+            Inl(keep) => trans(boundary_keeps(input, last, s, at, keep.left), sym(keep.right)),
+            Inr(other) => match other {
+                Inl(hit) => {
+                    let ⟨b, xs, rest, dest, shape, path, accept, stop, eq⟩ = hit;
+                    rewrite shape; trans(forward_cut(Cons(b, xs), rest, previous, dest, at, path, accept, stop), sym(eq))
+                },
+                Inr(bad) => {
+                    let ⟨xs, rest, dest, shape, path, fail, eq⟩ = bad;
+                    rewrite shape; trans(fail_path(xs, rest, dest, fail, s, at, last, path), sym(eq))
+                },
+            },
+        })
+}
+
+// Every accepted path buys one recursive step, including trivia.
+theorem token_shorter(input: List<u8>, previous: u64, at: Nat, a: Accepted,
+    rule: token_rule(input, previous, at, Cut::Found(a))): a.rest.len() < input.len() {
+    match rule {
+        Inl(keep) => absurd(keep.right),
+        Inr(other) => match other {
+            Inl(hit) => {
+                let ⟨b, xs, rest, dest, shape, path, accept, stop, eq⟩ = hit;
+                let size = xs.len_append(rest);
+                let left: (a.rest = rest) = cong_fn(λ (c: Cut) => match c { Found(t) => t.rest, Refusal(_, _) => [] }, eq);
+                rewrite shape, left; omega
+            },
+            Inr(bad) => {
+                let ⟨xs, rest, dest, shape, path, fail, eq⟩ = bad;
+                absurd(eq)
+            },
+        },
+    }
+}

@@ -1,0 +1,207 @@
+// A finite derivation keeps the successful prefix even when the public
+// result is just Err. Its rules have no fuel, record buffer or scanner
+// loop. In particular neither failure constructor has a continuation.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import option;
+import pair;
+import result;
+import string;
+import utf8;
+import lexer_literal;
+import lexer_literal_derivation;
+import lexer_composition;
+import lexer_scan;
+import lexer_tokens;
+import lexer_maximal;
+import lexer_payload;
+import lexer_diagnostics;
+
+inductive LexTrace {
+    EndOfInput,
+    RefuseCut(reason: u64, pos: Nat),
+    RefuseValue(a: Accepted),
+    SkipTrivia(a: Accepted, tail: LexTrace),
+    EmitValue(a: Accepted, value: Payload, tail: LexTrace),
+}
+
+fn Accepted::token(self a: Accepted, at: Nat) → Token { Token(a.kind, at, a.end) }
+
+fn step_rule(input: List<u8>, previous: u64, at: Nat, c: Cut) → Type {
+    input ≠ Nil ∧ token_rule(input, previous, at, c)
+}
+
+fn LexTrace::valid(self tr: LexTrace, source: List<u8>, previous: u64, input: List<u8>, at: Nat) → Type {
+    match tr {
+        EndOfInput => input = Nil,
+        RefuseCut(reason, pos) => step_rule(input, previous, at, Cut::Refusal(reason, pos)),
+        RefuseValue(a) => step_rule(input, previous, at, Cut::Found(a)) ∧ Token::kept(a.kind) = True ∧
+            a.token(at).payload(source) = None,
+        SkipTrivia(a, tail) => step_rule(input, previous, at, Cut::Found(a)) ∧ Token::kept(a.kind) = False ∧
+            tail.valid(source, a.kind, a.rest, a.end),
+        EmitValue(a, v, tail) => step_rule(input, previous, at, Cut::Found(a)) ∧ Token::kept(a.kind) = True ∧
+            a.token(at).payload(source) = Some(v) ∧ tail.valid(source, a.kind, a.rest, a.end),
+    }
+}
+
+fn LexTrace::outcome(self tr: LexTrace, source: List<u8>, at: Nat) → Result<List<Pair<Token, Payload>>, LexFault> {
+    match tr {
+        EndOfInput => Ok([Pair(Token(KIND_EOF, at, at), Payload::Fixed)]),
+        RefuseCut(reason, pos) => Err(scanner_fault(source, at, reason, pos)),
+        RefuseValue(a) => Err(payload_fault(source, a.token(at))),
+        SkipTrivia(a, tail) => tail.outcome(source, a.end),
+        EmitValue(a, v, tail) => tail.outcome(source, a.end).map(λ vs => Cons(Pair(a.token(at), v), vs)),
+    }
+}
+
+fn Lexes(source: List<u8>, result: Result<List<Pair<Token, Payload>>, LexFault>) → Type {
+    ∃ tr: LexTrace, tr.valid(source, 0, source, 0) ∧ tr.outcome(source, 0) = result
+}
+
+// Choose the next rule from the automaton. The induction bound is
+// internal to the proof. Only a strictly shorter suffix needs a trace.
+theorem trace_exists(source: List<u8>, fuel: Nat):
+    (previous: u64) → (input: List<u8>) → (at: Nat) → input.len() <= fuel →
+    ∃ tr: LexTrace, tr.valid(source, previous, input, at) {
+    match fuel {
+        Zero => λ previous input at bound => match input {
+            Nil => Exists(EndOfInput, refl),
+            Cons(_, t) => { let limit: (t.len() + 1 <= 0) = bound; false_elim(omega) },
+        },
+        Succ(more) => λ previous input at bound => match input {
+            Nil => Exists(EndOfInput, refl),
+            Cons(b, t) => {
+                let c = Accepted::longest(scan_begin(previous), Cons(b, t), at, Cut::Refusal(REFUSED_UNEXPECTED, at));
+                let first: step_rule(Cons(b, t), previous, at, c) =
+                    And(λ eq => absurd(eq), token_iff(Cons(b, t), previous, at, c).mp(refl));
+                match c {
+                    Refusal(r, pos) => Exists(RefuseCut(r, pos), first),
+                    Found(a) => {
+                        let limit: (t.len() + 1 <= Succ(more)) = bound;
+                        let shorter = token_shorter(Cons(b, t), previous, at, a, first.right);
+                        let ⟨tail, ok⟩ = trace_exists(source, more, a.kind, a.rest, a.end, omega);
+                        match keep: Token::kept(a.kind) {
+                            False => Exists(SkipTrivia(a, tail), And(first, And(keep, ok))),
+                            True => match value: a.token(at).payload(source) {
+                                None => Exists(RefuseValue(a), And(first, And(keep, value))),
+                                Some(v) => Exists(EmitValue(a, v, tail), And(first, And(keep, And(value, ok)))),
+                            },
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Expose one record only after justifying the cut. An exhausted
+// nonempty scan is impossible at every reachable cursor.
+theorem records_step(fuel: Nat, previous: u64, input: List<u8>, at: Nat, c: Cut,
+    room: input.len() <= fuel, first: step_rule(input, previous, at, c)):
+    Record::from(fuel, previous, input, at) = more_records(fuel - 1, at, c) {
+    match input {
+        Nil => false_elim(first.left(refl)),
+        Cons(b, t) => match fuel {
+            Zero => { let limit: (t.len() + 1 <= 0) = room; false_elim(omega) },
+            Succ(more) => {
+                let pred: (Succ(more) - 1 = more) = omega;
+                rewrite pred;
+                cong_fn(λ x => more_records(more, at, x), token_iff(Cons(b, t), previous, at, c).mpr(first.right))
+            },
+        },
+    }
+}
+
+theorem records_found(fuel: Nat, previous: u64, input: List<u8>, at: Nat, a: Accepted, keep: Bool,
+    room: input.len() <= fuel, first: step_rule(input, previous, at, Cut::Found(a)), kept: Token::kept(a.kind) = keep):
+    Record::from(fuel, previous, input, at) =
+        if keep { Cons(Record(at, Cut::Found(a)), Record::from(fuel - 1, a.kind, a.rest, a.end)) }
+        else { Record::from(fuel - 1, a.kind, a.rest, a.end) } {
+    rewrite sym(kept); records_step(fuel, previous, input, at, Cut::Found(a), room, first)
+}
+
+theorem inspect_found(source: List<u8>, at: Nat, a: Accepted, p: Option<Payload>, read: a.token(at).payload(source) = p):
+    inspect_record(source, Record(at, Cut::Found(a))) =
+        match p { None => Err(payload_fault(source, a.token(at))), Some(v) => Ok(Pair(a.token(at), v)) } {
+    rewrite sym(read); refl
+}
+
+theorem trace_agrees(source: List<u8>, tr: LexTrace):
+    (previous: u64) → (input: List<u8>) → (at, fuel: Nat) → input.len() <= fuel → tr.valid(source, previous, input, at) →
+    diagnose(source, Record::from(fuel, previous, input, at)) = tr.outcome(source, at) {
+    match tr {
+        EndOfInput => λ previous input at fuel room valid => {
+            let empty: (input = Nil) = valid;
+            rewrite empty; match fuel { Zero => refl, Succ(_) => refl }
+        },
+        RefuseCut(r, pos) => λ previous input at fuel room valid => {
+            rewrite records_step(fuel, previous, input, at, Cut::Refusal(r, pos), room, valid); refl
+        },
+        RefuseValue(a) => λ previous input at fuel room valid => {
+            let ⟨first, kept, bad⟩ = valid;
+            let rs = Record::from(fuel - 1, a.kind, a.rest, a.end);
+            let step = inspect_found(source, at, a, None, bad);
+            let err: (inspect_record(source, Record(at, Cut::Found(a))).and_then(λ v => diagnose(source, rs).map(λ vs => Cons(v, vs))) =
+                Err(payload_fault(source, a.token(at)))) = { rewrite step; refl };
+            rewrite records_found(fuel, previous, input, at, a, True, room, first, kept); err
+        },
+        SkipTrivia(a, tail) => λ previous input at fuel room valid => {
+            let ⟨first, skipped, ok⟩ = valid;
+            let shorter = token_shorter(input, previous, at, a, first.right);
+            rewrite records_found(fuel, previous, input, at, a, False, room, first, skipped);
+            trace_agrees(source, tail, a.kind, a.rest, a.end, fuel - 1, omega, ok)
+        },
+        EmitValue(a, v, tail) => λ previous input at fuel room valid => {
+            let ⟨first, kept, read, ok⟩ = valid;
+            let shorter = token_shorter(input, previous, at, a, first.right);
+            let later = trace_agrees(source, tail, a.kind, a.rest, a.end, fuel - 1, omega, ok);
+            let rs = Record::from(fuel - 1, a.kind, a.rest, a.end);
+            let step = inspect_found(source, at, a, Some(v), read);
+            let emit: (inspect_record(source, Record(at, Cut::Found(a))).and_then(λ w => diagnose(source, rs).map(λ vs => Cons(w, vs))) =
+                tail.outcome(source, a.end).map(λ vs => Cons(Pair(a.token(at), v), vs))) = { rewrite step, later; refl };
+            rewrite records_found(fuel, previous, input, at, a, True, room, first, kept); emit
+        },
+    }
+}
+
+theorem lex_detailed_iff(source: List<u8>, result: Result<List<Pair<Token, Payload>>, LexFault>):
+    lex_detailed(source) = result ↔ Lexes(source, result) {
+    Iff(mp := λ eq => {
+        let ⟨tr, valid⟩ = trace_exists(source, source.len(), 0, source, 0, omega);
+        let read = trace_agrees(source, tr, 0, source, 0, source.len(), omega, valid);
+        Exists(tr, And(valid, trans(sym(read), eq)))
+    }, mpr := λ run => {
+        let ⟨tr, valid, eq⟩ = run;
+        trans(trace_agrees(source, tr, 0, source, 0, source.len(), omega, valid), eq)
+    })
+}
+
+theorem lexes_unique(source: List<u8>, x, y: Result<List<Pair<Token, Payload>>, LexFault>,
+    first: Lexes(source, x), second: Lexes(source, y)): x = y {
+    trans(sym(lex_detailed_iff(source, x).mpr(first)), lex_detailed_iff(source, y).mpr(second))
+}
+
+theorem lexes_values(source: List<u8>, result: Result<List<Pair<Token, Payload>>, LexFault>, run: Lexes(source, result)):
+    lex_values(source) = values_only(result) {
+    trans(sym(diagnostics_agree(source)), cong_fn(values_only, lex_detailed_iff(source, result).mpr(run)))
+}
+
+// The stopping rule identifies exactly the first bad retained record.
+// In particular a later scanner refusal cannot hide a bad payload.
+theorem lexes_fault_iff(source: List<u8>, e: LexFault):
+    Lexes(source, Err(e)) ↔ first_fault(source, Record::of(source), e) {
+    let run = lex_detailed_iff(source, Err(e));
+    let fault = first_fault_iff(source, e);
+    Iff(mp := λ h => fault.mp(run.mpr(h)), mpr := λ h => run.mp(fault.mpr(h)))
+}
+
+theorem lexes_text_span(source: List<u8>, ys: List<Pair<Token, Payload>>, start, stop: Nat,
+    text: String, run: Lexes(source, Ok(ys)),
+    member: Mem(Pair(Token(KIND_STR, start, stop), Payload::Quoted(Literal::Text(text))), ys)):
+    QuotedSpan(False, False, source.take(stop).drop(start), utf8::encode(text)) {
+    quoted_payload_iff(False, False, source.take(stop).drop(start), utf8::encode(text)).mp(
+        lex_text_bytes(source, ys, start, stop, text, lexes_values(source, Ok(ys), run), member))
+}

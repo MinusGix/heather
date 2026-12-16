@@ -1,5 +1,10 @@
 # What the Heather lexer proves
 
+For any byte source and result, [`lex_detailed_iff`](../../lib/lang/lexer/lexer_stream.hthr)
+proves that the evaluated reader returns that result exactly when a
+[whole-stream derivation](#whole-stream-equivalence) exists. A derivation
+records trivia and the successful prefix, even on failure.
+
 Given a successful scan, choose any integer or scaled token. The scanner
 determines the exact source bytes, the numeral grammar explains them, and
 the owned reader returns the value of that spelling or rejects an oversized
@@ -385,14 +390,51 @@ The caller still proves the write ends before the unread suffix.
 [Compact](../../lib/std/data/list_compact.hthr) then preserves that suffix.
 All three tactics produce ordinary proof terms.
 
-### Whole-stream target
+## Whole-stream equivalence
 
-For the full lexer, the analogous target is one relation for a source
-and its outcome. Its success case should derive a maximal token and
-payload at each step through EOF. Its error case should derive the
-successful prefix and the first failing boundary or payload. Both
-directions matter because soundness alone permits a lexer that always
-refuses. This target remains open.
+```heather
+lex_detailed(source) = result ↔ Lexes(source, result)
+```
+
+A [`LexTrace`](../../lib/lang/lexer/lexer_stream.hthr) starts at byte zero
+with previous kind zero. The validity rules check the input suffix, byte
+offset and previous kind at each step. The resulting specification has
+no fuel parameter and makes no reference to the record buffer.
+
+| Rule | Evidence | Continuation |
+| --- | --- | --- |
+| `SkipTrivia` | A maximal space or comment | Advance and update the previous kind without emitting a value |
+| `EmitValue` | A maximal kept token with a successful payload | Advance and prepend the token and payload on success |
+| `EndOfInput` | The suffix is empty | Emit one zero-width EOF with a fixed payload |
+| `RefuseCut` | A nonempty suffix with a scanner refusal | Stop with the corresponding scanner fault |
+| `RefuseValue` | A maximal kept token whose payload fails | Stop with the corresponding payload fault |
+
+[`token_iff`](../../lib/lang/lexer/lexer_maximal.hthr) connects one
+`Accepted::longest` call to evidence about the automaton. A nonempty path
+can reach an acceptance that survives all lookahead. A live path can
+instead reach a failing transition on a byte or on END. If neither
+occurs, the boundary preserves the initial unexpected-byte refusal.
+The nonempty path gives `token_shorter`, including for skipped trivia.
+
+`trace_exists` uses that decrease to build a valid trace for every input.
+`trace_agrees` goes the other way by induction on any valid trace, with
+enough fuel for the remaining bytes. Thus the public theorem needs no
+size assumption. `lexes_unique` gives uniqueness of the outcome.
+`lexes_values` erases the diagnostic and recovers the value reader.
+`lexes_fault_iff` identifies the first failing retained record.
+
+The local rules use `Token::payload`, `scanner_fault` and `payload_fault`.
+Their individual specifications can be applied at the corresponding
+step. For example, [`quoted_payload_iff`](../../lib/lang/lexer/lexer_literal_derivation.hthr)
+requires distinct opening and closing delimiters, the initial b in byte
+modes and a derivation of the interior bytes. `lexes_text_span` recovers
+those checks and the exact UTF-8 bytes of a string from membership in a
+successful result.
+
+The [stream tests](../../lib/_tests/lang/lexer/lexer_stream_tests.hthr)
+construct a name followed by a refused backtick directly from transitions.
+They also check that whitespace changes how `>>` is read in `x>> >>//z`.
+The comment contributes no token, but EOF still lands at byte nine.
 
 ## Where the guarantees meet
 
@@ -416,10 +458,7 @@ refuses. This target remains open.
 
 ## Remaining checks
 
-1. Compose the token, payload and first-failure theorems into the
-   whole-stream relation above. Include trivia, EOF and the delimiter
-   checks around quoted interiors.
-2. Relate each scanner refusal code and offset to the rendered span
+1. Relate each scanner refusal code and offset to the rendered span
    and message, including malformed and incomplete escapes.
-3. Before changing the default, measure linked and Rust lexing on the
+2. Before changing the default, measure linked and Rust lexing on the
    same corpus, including scratch space, fallback counts and early stops.
