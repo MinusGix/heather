@@ -1,12 +1,14 @@
 """Emit untrusted Heather proof terms for linked solver routines.
 
-The client supplies routine names, the lifted state layout and the
-source guard spellings erased by reflection. The kernel checks the
+The client supplies the source guard spellings erased by reflection.
+The routine names and lifted state layout can be inferred from the
+frontend or passed explicitly. The kernel checks the
 complete source call and actual IR against the same constructed trace.
 Run a client with --check to compare without updating the source.
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -193,6 +195,8 @@ def call(fn, xs):
 def short_test(test, refs):
     """Rebuild a short-circuit tree from one-based join indices."""
     if isinstance(test, int) and test != 0:
+        if abs(test) not in refs:
+            raise ValueError(f"flag refers to unavailable join {abs(test)}")
         name = refs[abs(test)]
         return f'atom_test<u64>({name})' + ('.neg()' if test < 0 else '')
     op, lhs, rhs = test
@@ -254,6 +258,85 @@ def measured(f):
         declarations.append(f'        source_decl("{name}",\n            {text})')
     contents = ',\n'.join(declarations)
     return f'fn {helper}() → Tac<List<Decl>> {{\n    pure([\n{contents},\n    ])\n}}\n\ngenerate {helper}();\n\n'
+
+
+def lifted_layout(name, variables, sig):
+    """Infer a counted loop or a decreasing word budget from the outer join."""
+    modes, nr, _, body = sig
+    outputs = nr + modes.count('W')
+    if outputs == 0:
+        raise ValueError(f"{name}: expected at least one loop state result")
+    match body:
+        case ['Join', ['TLt', index, bound], _, _, _]:
+            ascending = True
+        case ['Do', ['Lit', '0'], ['Join', ['TLt', 'L0', index], _, _, _]]:
+            ascending = False
+            bound = None
+        case _:
+            raise ValueError(f"{name}: expected i < end or 0 < fuel as the loop guard")
+
+    def param(var):
+        if not re.fullmatch(r'A\d+', var):
+            raise ValueError(f"{name}: expected a parameter in the loop guard, got {var}")
+        i = int(var[1:])
+        if i >= len(variables) or modes[i] != 'T':
+            raise ValueError(f"{name}: loop guard parameter {var} is not a word")
+        return variables[i]
+
+    counter, end = param(index), param(bound) if ascending else ''
+    if ascending and counter != variables[-1]:
+        raise ValueError(f"{name}: counted loop must have a trailing index")
+    fields = variables[:-1] if ascending else variables
+    fields = fields[-outputs:]
+    if len(fields) != outputs or ('W' in modes) != ('buf' in fields):
+        raise ValueError(f"{name}: ambiguous loop state layout {fields} for {outputs} results")
+    if not ascending and counter not in fields:
+        raise ValueError(f"{name}: decreasing fuel {counter} missing from the loop state")
+    return ' '.join(fields), counter, end
+
+
+def infer(rows, ir, rules):
+    """Recover unambiguous runtime-word signatures. Unsupported layouts are rejected."""
+    if len(rows) != len(ir):
+        raise ValueError(f"expected {len(ir)} reflected labels, found {len(rows)}")
+    known = set()
+    routines = {}
+    for i, (row, sig) in enumerate(zip(rows, ir)):
+        kind, name, *names = row
+        if kind not in {'fn', 'loop', 'rec'} or name in known:
+            raise ValueError(f"unknown or ambiguous routine {name} in slot {i}")
+        known.add(name)
+        modes, nr, _, _ = sig
+        if not names or len(names) != len(modes) or len(names) != len(set(names)):
+            raise ValueError(f"{name}: expected {len(modes)} distinct labels, found {names}")
+        for mode, arg in zip(modes, names):
+            if (mode != 'T') != (arg == 'buf'):
+                raise ValueError(f"{name}: expected a single word buffer named buf")
+        if kind == 'fn':
+            if nr != 1 and not (nr == 0 and 'W' in modes):
+                raise ValueError(f"{name}: expected a word result or a mutable buffer procedure")
+            shape = ()
+        else:
+            shape = lifted_layout(name, names, sig)
+        routines[i] = Routine(name, ' '.join(names), *shape, measured=(kind == 'rec'), **rules.get(name, {}))
+    if rules.keys() - known:
+        raise ValueError(f"rules reference unknown routines: {sorted(rules.keys() - known)}")
+    return routines
+
+
+def discover(run, dest, source, entry, rules):
+    # Keep discovery declarations out of the delivered solver file. The
+    # evaluator prints its nested string lists as JSON on a single line.
+    dest.write_text(
+        'import owned_pin_layout;\n' + source +
+        f'\ngenerate pin_discover("{entry}");\n')
+    raw = run('eval', '--type', 'PinLayout', dest,
+              f'PinLayout({entry}::pin_layout,owned::program_fns({entry}::program))', capture=True)
+    match = re.search(r'^PinLayout\(names := (\[.*?\]), program := ', raw, re.MULTILINE)
+    if not match:
+        raise ValueError(f"missing pin layout for {entry}")
+    ir = read(raw)
+    return ir, infer(json.loads(match[1]), ir, rules)
 
 
 class Builder:
@@ -436,6 +519,20 @@ class Builder:
             agree = 'paired_apply(' + agree + ',' + v.term + ')'
         return self.let(f'again_at(next,{f.encode},{f.valid},{data},{init},{agree}.same)', 'edge')
 
+    def call_evidence(self):
+        """Build the model's call obligations independently of its type.
+
+        A client may instead check the nested pairs in place by returning
+        conj(self.needs), if conversion of the inferred type costs more.
+        """
+        if not self.f.calls:
+            return 'trivial'
+        facts = 'no_calls()'
+        for req in reversed(self.needs):
+            facts = f'call_facts({req},{facts})'
+        self.lines.append('let facts=' + facts + ';')
+        return 'facts'
+
     def code(self, i, special=None):
         f = self.f = self.fs[i]
         self.lines = []
@@ -495,6 +592,9 @@ class Builder:
             z = self.walk(t[2], (ag, []))
         else:
             z = self.walk(f.ast, (ag, []))
+        unknown = (set(f.neg) | set(f.flags or {})) - self.references.keys()
+        if unknown:
+            raise ValueError(f"{f.name}: missing joins {sorted(unknown)}")
         inv = '⟨refl,' + conj([fit if p != 'T' else 'word_positive()' for p in f.ps]) + '⟩'
         model = world
         if f.calls:
@@ -503,13 +603,7 @@ class Builder:
                 tree = 'if g.same(' + str(j) + ') { ' + self.fs[j].model() + ' } else { ' + tree + ' }'
             self.lines.append('let model:Callees(read_tys())=λ g data=>' + tree + ';')
             model = 'model'
-        needs = 'trivial'
-        if f.calls:
-            needs = 'no_calls()'
-            for req in reversed(self.needs):
-                needs = f'call_facts({req},{needs})'
-            self.lines.append('let facts=' + needs + ';')
-            needs = 'facts'
+        needs = self.call_evidence()
         if f.loop:
             ck = 'refl' if not f.calls else f'model_denotes(read_schema(),{self.fn},{i},inputs(s,i0),{model},{needs})'
             unfold = (f.fn if f.measured else f.name) + '_unfold'
@@ -546,7 +640,7 @@ class Builder:
         name = re.compile(r'(?<![.:])\b[a-zA-Z_]\w*\d+\b')
         values, aliases, rows = {}, {}, []
         for row in body.splitlines(keepends=True):
-            match = re.fullmatch(r'\s*let (\w+)=(.*);', row.rstrip())
+            match = re.fullmatch(r'\s*let (\w+)=([^;]*);', row.rstrip())
             key = match[1] if match and match[1] in self.bindings else None
             if aliases:
                 row = name.sub(lambda m: aliases.get(m[0], m[0]), row)
@@ -613,6 +707,8 @@ def order(routines):
             raise ValueError(f"recursive Call at {i}, expected Jump")
         active.add(i)
         for g in routines[i].calls:
+            if g not in routines:
+                raise ValueError(f"{routines[i].name}: missing callee in slot {g}")
             visit(g)
         active.remove(i)
         marked[i] = None
@@ -643,13 +739,14 @@ def wrap_proof(source, width=124):
         yield row
 
 
-def generate(source_path, entry, prefix, routines, special=None, patch=None, *,
+def generate(source_path, entry, prefix, routines=None, special=None, patch=None, *, rules=None,
              extra_imports=(), before="", after="", builder_type=Builder):
     """Regenerate in a scratch file, promoting only a checked complete candidate."""
     root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="reject a stale file, write nothing")
-    parser.add_argument("--out", type=Path, help="check and write to a separate path")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--check", action="store_true", help="reject stale proofs, leave the solver unchanged")
+    output.add_argument("--out", type=Path, help="check and write to a separate path")
     parser.add_argument("--cache-dir", default=os.environ.get("HEATHER_CACHE_DIR", "target/native-images"))
     parser.add_argument("--binary", default="target/release/heather")
     opts = parser.parse_args()
@@ -666,6 +763,7 @@ def generate(source_path, entry, prefix, routines, special=None, patch=None, *,
         raise ValueError("additional declarations after generated proof")
     if not opts.binary:
         raise ValueError("missing Heather executable")
+
     def run(mode, *params, capture=False):
         cmd = [opts.binary, mode, "--limits", "dev,cpu=1200"]
         if mode != "fmt":
@@ -674,9 +772,15 @@ def generate(source_path, entry, prefix, routines, special=None, patch=None, *,
                               stdout=subprocess.PIPE if capture else None, text=True).stdout
     with tempfile.TemporaryDirectory(prefix="owned-pin-") as tmp:
         dest = Path(tmp) / ("pin_" + source_path.name)
-        dest.write_text(("" if "import body;" in start else "import body;\n") + start)
-        ir = read(run("eval", "--type", "List<Func>", dest,
-                      "owned::program_fns(" + entry + "::program)", capture=True))
+        src = ("" if "import body;" in start else "import body;\n") + start
+        if routines is None:
+            ir, routines = discover(run, dest, src, entry, rules or {})
+        else:
+            if rules is not None:
+                raise ValueError("provide either rules for discovery or an explicit routine table")
+            dest.write_text(src)
+            ir = read(run("eval", "--type", "List<Func>", dest,
+                          "owned::program_fns(" + entry + "::program)", capture=True))
         if set(routines) != set(range(len(ir))):
             raise ValueError(f"expected metadata for all {len(ir)} routines")
         if routines[0].name != entry:

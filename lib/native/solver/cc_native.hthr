@@ -1048,13 +1048,13 @@ theorem pin_cc_rd(buf: List<u64>, idx: u64, fits: Sized(buf)):
 
 fn pin_cc_wr_out(s: Mutated<List<u64>, True>) → BudgetData() { [write_result(s.after)] }
 fn pin_cc_wr_sized(s: Mutated<List<u64>, True>) → Type { Sized(s.after) }
-theorem pin_cc_wr(buf: List<u64>, idx: u64, value: u64, fits: Sized(buf)):
+theorem pin_cc_wr(buf: List<u64>, idx: u64, v: u64, fits: Sized(buf)):
     Relates<Mutated<List<u64>, True>>(pin_cc_wr_out, pin_cc_wr_sized, cc_pin_world()(18, [write_result(buf),
-        read_word(idx), read_word(value)]), cc_wr(buf, idx, value)) {
+        read_word(idx), read_word(v)]), cc_wr(buf, idx, v)) {
     let b0 = initial(buf, fits);
-    let out1 = b0.store(fixed(idx), fixed(value));
+    let out1 = b0.store(fixed(idx), fixed(v));
     let actual_call = checked_calls(read_schema(), cc_pin_program(), cc_pin_total(), 18, [write_result(buf),
-        read_word(idx), read_word(value)], ⟨refl, ⟨fits, ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩⟩, cc_pin_world(),
+        read_word(idx), read_word(v)], ⟨refl, ⟨fits, ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩⟩, cc_pin_world(),
         trivial);
     ⟨trans(actual_call, cong_fn(buffer_answer, out1.value.same)), out1.fits⟩
 }

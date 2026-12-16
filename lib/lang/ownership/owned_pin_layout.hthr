@@ -1,0 +1,57 @@
+// A solver pin generator reads the checked frontend's declaration order,
+// argument labels and lifted-loop companions in one evaluation. The
+// consumer still checks its proof against the actual published program.
+import string;
+import tactic;
+import body;
+import owned;
+import list;
+
+record PinLayout { names: List<List<String>>, program: List<Func> }
+
+fn layout_rows(us: List<owned::Unit>) → Tac<List<List<String>>> {
+    match us {
+        Nil => pure([]),
+        Cons(u, rest) => {
+            let names <- declared_labels(u.name, u.sig.params.len());
+            let eq <- lookup(u.name ++ "_unfold");
+            match names {
+                None => fail("missing or ambiguous argument names for " ++ u.name, []),
+                Some(ns) => {
+                    let tag = if u.is_owned { "fn" } else { match eq { Accepted(_) => "loop", Refused(_) => "rec" } };
+                    let tail <- layout_rows(rest);
+                    pure(Cons(Cons(tag, Cons(u.name, ns)), tail))
+                },
+            }
+        },
+    }
+}
+
+fn row_type() → Type { List<String> }
+fn rows_type() → Type { List<List<String>> }
+
+fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry) → Tac<List<Decl>> {
+    let ref <- splice_entry(128, OwnedCache(entries, root.reprs), name, root, [], []);
+    match ref {
+        None => fail("missing or ambiguous callee while expanding " ++ name, []),
+        Some(info) => {
+            let rows <- layout_rows(info.units);
+            let q <- load_qrefs();
+            let decode <- need_ref("owned::codes_to_str");
+            let str <- need_ref("String");
+            let row <- need_ref("owned_pin_layout::row_type");
+            let ty <- need_ref("owned_pin_layout::rows_type");
+            let code = q_list(q, Global(row), λ names =>
+                q_list(q, Global(str), λ s => ap1(Global(decode), q_nat_list(q, str_to_codes(s))), names), rows);
+            pure([Decl(AsValue, name ++ "::pin_layout", Nil, Global(ty), code)])
+        },
+    }
+}
+
+fn pin_discover(name: String, entries: List<OwnedEntry> := registered(OwnedEntry)) → Tac<List<Decl>> {
+    match find_entry_match(entries, str_to_codes(base_name(name)), EMNone) {
+        EMNone => fail("no owned entry for " ++ name, []),
+        EMMany => fail("ambiguous owned entry for " ++ name, []),
+        EMOne(root) => layout_decl(name, entries, root),
+    }
+}

@@ -1,0 +1,31 @@
+import owned_pin_layout;
+import owned;
+import bitvec;
+import list;
+import nat;
+import string;
+import option;
+
+owned fn pin_count(buf: List<u64>, n: u64) → u64 {
+    let mut total: u64 = 0;
+    for i in 0..n {
+        total := total + buf.nth(i.toNat()).unwrap_or(0);
+    }
+    total
+}
+
+owned fn pin_nested(buf: &mut List<u64>, n: u64) → u64 {
+    let a = pin_count(buf, n);
+    buf[0] := a;
+    pin_count(buf, n)
+}
+
+generate pin_discover("pin_nested");
+theorem fields(): pin_nested::pin_layout = [
+    ["fn", "pin_nested", "buf", "n"],
+    ["fn", "pin_count", "buf", "n"],
+    ["loop", "pin_count::run", "buf", "n", "total", "i"],
+] { refl }
+
+// expect-error: ambiguous owned entry for pin_count
+generate pin_discover("pin_count", entries := [pin_count::owned_entry, pin_count::owned_entry]);
