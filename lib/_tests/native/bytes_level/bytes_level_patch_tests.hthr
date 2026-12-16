@@ -41,8 +41,8 @@ theorem wrong_input(): window([mask_polarity], changed_mask(ShiftLeft(64, 6, 1, 
 // An output seen at a different width or a scratch word escaping into
 // the rest of the routine must prevent the edit.
 fn with_use(body: Body) → Routine { Routine([], Seq(Leaf(computes(simple().old())), body), []) }
-theorem live_scratch(): with_use(Leaf([Store(8, 64, 15, 6)])).try_words([mask_polarity]) = None { refl }
-theorem narrow_use(): with_use(Leaf([Store(4, 32, 15, 11)])).try_words([mask_polarity]) = None { refl }
+theorem live_scratch(): with_use(Leaf([Store(8, 15, 6)])).try_words([mask_polarity]) = None { refl }
+theorem narrow_use(): with_use(Leaf([Compute(Resize(32, 64, 12, 11)), Store(4, 15, 12)])).try_words([mask_polarity]) = None { refl }
 theorem loop_carried(): Routine([], Loop([], [], Seq(Leaf(computes(simple().old())), Again([Typed(6, WordKind)])), []), [])
     .try_words([mask_polarity]) = None { refl }
 
@@ -93,7 +93,7 @@ theorem reads_earlier_scratch(): gap(Add(64, 13, 4, 2)).try_words([mask_polarity
 theorem no_division_gap(): gap(Apply(UDiv, 64, 13, 0, 1)).try_words([mask_polarity]) = None { refl }
 theorem no_read_gap(): gap(BufferLoad(13, 0, 1)).try_words([mask_polarity]) = None { refl }
 theorem no_store_gap(): window([mask_polarity], computes(simple().old().take(3)) ++
-    Cons(Store(8, 64, 15, 1), computes(simple().old().drop(3)))) = None { refl }
+    Cons(Store(8, 15, 1), computes(simple().old().drop(3)))) = None { refl }
 
 // Passes that always propose the patch still go through selection.
 // Neither effects nor an over-budget gap can bypass the checker.
@@ -115,7 +115,7 @@ theorem unchecked_read_refused(): gap(BufferLoad(13, 0, 1)).try_words([off_targe
 // reads a declared result of the first. A store must stay between them.
 fn second(t: Nat) → MaskUse { MaskUse(t, 1, 2, 13, 14, 15, 16, 17, 18, 19, 20, 21) }
 fn pair_block(a, b: List<Node>, results: List<Typed>) → Routine {
-    Routine([], Leaf(computes(a) ++ Cons(Store(8, 64, 30, 8), computes(b))), results)
+    Routine([], Leaf(computes(a) ++ Cons(Store(8, 30, 8), computes(b))), results)
 }
 fn both_results() → List<Typed> { [Typed(11, WordKind), Typed(21, WordKind)] }
 theorem two_windows(): pair_block(simple().old(), second(11).old(), both_results()).patched([mask_polarity]) =

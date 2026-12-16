@@ -2516,7 +2516,7 @@ fn plans_literal(codes: &[u64]) -> Result<Vec<staged::RoutinePlanLit>, String> {
                     0 => "Edit::Keep".to_string(),
                     1 => "Edit::Drop".to_string(),
                     2 => format!("Edit::Rule({})", instance(&mut next)?),
-                    3 => "Edit::Forward".to_string(),
+                    3 => format!("Edit::Forward({})", next()?),
                     4 => "Edit::DropStore".to_string(),
                     5 => "Edit::Fold".to_string(),
                     6 => "Edit::Prune".to_string(),
@@ -2877,6 +2877,13 @@ mod tests {
 
     // The library's report is read where the planner or the lowering
     // refused, not where `refusal` already says it all.
+    #[test]
+    fn forwarded_load_round_trips_its_temporary() {
+        let plans = plans_literal(&[0, 1, 2, 3, 42, 0]).unwrap();
+        assert_eq!(plans[0].leaves, ["[Edit::Forward(42), Edit::Keep]"]);
+        assert!(plans_literal(&[0, 1, 1, 3]).is_err());
+    }
+
     #[test]
     fn plans_are_read_as_place_literals() {
         assert_eq!(places_literal(&[0, 0, 1, 2, 6, 3, 5, 4, 127, 5, 9, 6, 2, 15, 1, 6, 0, 1, 0]).unwrap().join(", "),

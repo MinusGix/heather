@@ -19,9 +19,9 @@ fn update_regs() → File {
 }
 
 fn update_leaf(base, scale, width: Nat, tail: List<Instr>) → List<Instr> {
-    [Compute(ShiftLeft(64, 3, 1, scale)), Offset(4, 0, 3), Load(8, 64, 5, 4),
+    [Compute(ShiftLeft(64, 3, 1, scale)), Offset(4, 0, 3), Load(8, 5, 4),
         Compute(Move(64, 6, 5)), Compute(BitOr(64, 7, 6, 2)), Compute(Move(64, 8, 3)),
-        Offset(9, base, 8), Store(width, 64, 9, 7)] ++ tail
+        Offset(9, base, 8), Store(width, 9, 7)] ++ tail
 }
 
 fn update_plan(tail: List<Instr>, live: List<Nat>) → Option<Plan> {
@@ -38,4 +38,4 @@ theorem update_other_scale(): indexed_update(update_leaf(0, 2, 8, []), update_re
 theorem update_narrow_store(): indexed_update(update_leaf(0, 3, 4, []), update_regs()).is_some() = False { refl }
 theorem update_missing_source(): indexed_update(update_leaf(0, 3, 8, []), update_regs().write(Rax, None)).is_some() = False { refl }
 theorem update_intervening_store():
-    indexed_update(update_leaf(0, 3, 8, []).take(7) ++ [Store(8, 64, 9, 2), Store(8, 64, 9, 7)], update_regs()).is_some() = False { refl }
+    indexed_update(update_leaf(0, 3, 8, []).take(7) ++ [Store(8, 9, 2), Store(8, 9, 7)], update_regs()).is_some() = False { refl }

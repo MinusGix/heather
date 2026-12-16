@@ -464,7 +464,7 @@ fn mem_store_loop_prog() → Program {
                                 Offset(22, 11, 21),
                                 Compute(Const(64, 23, 1)),
                                 Compute(Add(64, 24, 10, 23)),
-                                Store(8, 64, 22, 24),
+                                Store(8, 22, 24),
                             ]),
                             Again([wp(24), rp(11), wp(12)])),
                         Leave([wp(10)]))),

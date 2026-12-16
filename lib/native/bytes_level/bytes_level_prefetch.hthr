@@ -89,10 +89,10 @@ theorem file_write_from_cleared(file: File, values: Valuation(), gprs: Gprs, r: 
 // ---------------------------------------------------------------------------
 // Tree-stride load pattern
 
-record PrefetchIds { base: Nat, index: Nat, scale: Nat, ptr: Nat, view: Nat, loaded: Nat }
+record PrefetchIds { base: Nat, index: Nat, scale: Nat, ptr: Nat, loaded: Nat }
 
 fn PrefetchIds::prefix(self p: PrefetchIds, tail: List<Instr>) → List<Instr> {
-    [Compute(ShiftLeft(64, p.scale, p.index, 3)), Offset(p.ptr, p.base, p.scale), Load(8, p.view, p.loaded, p.ptr)] ++ tail
+    [Compute(ShiftLeft(64, p.scale, p.index, 3)), Offset(p.ptr, p.base, p.scale), Load(8, p.loaded, p.ptr)] ++ tail
 }
 
 fn PrefetchIds::addr(self p: PrefetchIds, v: Valuation()) → BitVec(64) {
@@ -100,7 +100,7 @@ fn PrefetchIds::addr(self p: PrefetchIds, v: Valuation()) → BitVec(64) {
 }
 
 fn PrefetchIds::Facts(self p: PrefetchIds, spans: Spans, v: Valuation(), heap: Heap) → Type {
-    Loads(spans, v, heap, 8, p.view, p.loaded, p.ptr) ∧ (v(64, p.ptr) = p.addr(v))
+    Loads(spans, v, heap, 8, p.loaded, p.ptr) ∧ (v(64, p.ptr) = p.addr(v))
 }
 
 theorem PrefetchIds::split(self p: PrefetchIds, spans: Spans, blocks: Blocks, v: Valuation(), tail: List<Instr>, before, after: Heap,
@@ -113,7 +113,7 @@ theorem PrefetchIds::split(self p: PrefetchIds, spans: Spans, blocks: Blocks, v:
     let same13: (h3 = before) = trans(load.right, same12);
     let add = λ (w: BitVec(64)) => v(64, p.base).add(w);
     let a: (v(64, p.ptr) = p.addr(v)) = trans(offset_adds(spans, v, p.ptr, p.base, p.scale, ptr.left), cong_fn(add, scale.left));
-    ⟨⟨j(same12, λ x _ => Loads(spans, v, x, 8, p.view, p.loaded, p.ptr), load.left), a⟩,
+    ⟨⟨j(same12, λ x _ => Loads(spans, v, x, 8, p.loaded, p.ptr), load.left), a⟩,
      j(same13, λ x _ => InstrsHold(spans, blocks, v, tail, x, after), more)⟩
 }
 
@@ -131,8 +131,8 @@ fn tail_has_tree_shift(xs: List<Instr>, idx: Nat) → Bool {
 fn instr_reads_id(i: Instr, id: Nat) → Bool {
     match i {
         Compute(node) => function_ir_eval::Node::reads(node).any_bit(λ (x: Nat) => x.same(id)),
-        Load(_, _, _, place) => place.same(id),
-        Store(_, _, place, value) => place.same(id) || value.same(id),
+        Load(_, _, place) => place.same(id),
+        Store(_, place, value) => place.same(id) || value.same(id),
         LoadRef(_, place) => place.same(id),
         StoreRef(place, value) => place.same(id) || value.same(id),
         Offset(_, place, amount) => place.same(id) || amount.same(id),
@@ -174,7 +174,7 @@ fn PrefetchMatch::prog({saves: Nat}, {xs: List<Instr>}, {file: File}, self m: Pr
 }
 
 fn PrefetchMatch::out_file({saves: Nat}, {xs: List<Instr>}, {file: File}, self m: PrefetchMatch(saves, xs, file)) → File {
-    file.write(m.dst, Some(Held(m.ids.loaded, view_kind(m.ids.view))))
+    file.write(m.dst, Some(Held(m.ids.loaded, Word)))
 }
 
 fn prefetch_match(saves: Nat, xs: List<Instr>, file: File, p: PrefetchIds, tail: List<Instr>, dst: Gpr) →
@@ -226,12 +226,12 @@ fn selected_prefetch(saves: Nat, xs: List<Instr>, file: File, ps: List<Place>) �
     match prefetch_request(ps) {
         None => None,
         Some(dst) => match xs {
-            Cons(Compute(ShiftLeft(_, scale, index, _)), Cons(Offset(ptr, base, _), Cons(Load(_, view, loaded, _), tail))) =>
+            Cons(Compute(ShiftLeft(_, scale, index, _)), Cons(Offset(ptr, base, _), Cons(Load(_, loaded, _), tail))) =>
                 match tail.drop(24) {
                     Cons(_, _) => None,
                     Nil => match tail_has_tree_shift(tail, index) && (!tail_reads_id(tail, scale) && !tail_reads_id(tail, ptr)) {
                         False => None,
-                        True => prefetch_match(saves, xs, file, PrefetchIds(base, index, scale, ptr, view, loaded), tail, dst),
+                        True => prefetch_match(saves, xs, file, PrefetchIds(base, index, scale, ptr, loaded), tail, dst),
                     },
                 },
             _ => None,
@@ -311,7 +311,7 @@ theorem prefetch_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out
                     let word = word_of_bytes(bytes);
                     Exists(word, ⟨j(sym(at), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
                         ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
-                         ⟨file_write_from_cleared(file, values, s.gprs, m.dst, Some(Held(m.ids.loaded, view_kind(m.ids.view))), word,
+                         ⟨file_write_from_cleared(file, values, s.gprs, m.dst, Some(Held(m.ids.loaded, Word)), word,
                                 held.left.left, loads.proof.right.proof.right),
                           ⟨kept_trans(body_kept(saves), s0.gprs, s.gprs, write_gpr(m.dst, word, s.gprs), held.right.right.left,
                                 kept_write(body_kept(saves), m.dst, word, s.gprs, m.apart)),
@@ -394,8 +394,8 @@ fn selected_prefetch_only(saves: Nat, xs: List<Instr>, file: File, ps: List<Plac
         True => match xs {
             Cons(Compute(ShiftLeft(w, scale, index, amt)),
                 Cons(Offset(ptr, base, scale2),
-                    Cons(Load(bytes, view, _, ptr2), tail))) =>
-                match w.same(64) && (amt.same(3) && (scale2.same(scale) && (bytes.same(8) && (view.same(64) && ptr2.same(ptr))))) {
+                    Cons(Load(bytes, _, ptr2), tail))) =>
+                match w.same(64) && (amt.same(3) && (scale2.same(scale) && (bytes.same(8) && ptr2.same(ptr)))) {
                     False => None,
                     True => match tail.drop(24) {
                         Cons(_, _) => None,

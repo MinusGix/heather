@@ -152,9 +152,9 @@ fn ir_ct_eq_prog() → Program {
             Seq(
                 Leaf([
                     Offset(16, 10, 13),                // p1 + i (Public)
-                    Load(1, 64, 17, 16),               // b1 (Secret)
+                    Load(1, 17, 16),               // b1 (Secret)
                     Offset(18, 11, 13),                // p2 + i (Public)
-                    Load(1, 64, 19, 18),               // b2 (Secret)
+                    Load(1, 19, 18),               // b2 (Secret)
                     Compute(BitXor(64, 20, 17, 19)),   // b1 ^ b2 (Secret)
                     Compute(BitOr(64, 21, 14, 20)),    // acc | diff (Secret)
                     Compute(Const(64, 22, 1)),
@@ -404,7 +404,7 @@ theorem neg_asm_secret_branch():
 fn ir_bad_secret_array_lookup() → Program {
     let body = Leaf([
         Offset(2, 0, 1),     // arr + secret -> REJECTED!
-        Load(1, 64, 3, 2),
+        Load(1, 3, 2),
     ]);
     Program([Routine([ref_id(0), word_id(1)], body, [word_id(3)])])
 }

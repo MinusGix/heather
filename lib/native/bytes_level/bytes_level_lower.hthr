@@ -81,13 +81,6 @@ theorem word_of_four(bytes: List<BitVec(8)>, len: bytes.len() = 4):
     word_of_few(bytes, omega(len))
 }
 
-// Read from four bytes or fewer, a word is its 32-bit view widened.
-theorem word_of_bytes_round(bytes: List<BitVec(8)>, few: bytes.len() <= 4): word_of_bytes(bytes).resize(32).resize(64) = word_of_bytes(bytes) {
-    let low = imm32_from_bytes(byte_at(bytes, 0), byte_at(bytes, 1), byte_at(bytes, 2), byte_at(bytes, 3));
-    let wide: (word_of_bytes(bytes) = low.resize(64)) = trans(word_of_few(bytes, few), sym(BitVec::resize_zero_extend(32, 32, low)));
-    j(sym(wide), λ y _ => y.resize(32).resize(64) = y, cong_fn<BitVec(32), BitVec(64)>(λ y => y.resize(64), BitVec::resize_round_trip(32, 64, omega(), low)))
-}
-
 // ---------------------------------------------------------------------------
 // The memory clause
 
@@ -341,26 +334,10 @@ theorem may_emit_now_of_linux<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site
 // ---------------------------------------------------------------------------
 // Loads
 
-// The kind a word is held at for an access's view (`view_ok`): `Word` at
-// 64, `Narrow(view)` at any other width.
-fn view_kind(view: Nat) → Kind { match view.same(64) { True => Word, False => Narrow(view) } }
-
-// A register holding a word at its view's kind holds the view's word.
-theorem view_word_held(values: Valuation(), view, id: Nat, word: BitVec(64)):
-    Held(id, view_kind(view)).Rep(values, word) → view_word(values, view, id) = word {
-    match view.same(64) as λ b => Held(id, match b { True => Word, False => Narrow(view) }).Rep(values, word) →
-        (match b { True => values(64, id), False => values(view, id).resize(64) }) = word {
-        True => λ r => r,
-        False => λ r => r,
-    }
-}
-
-// A load's meaning at the valuation: `place` holds a reference's address,
-// the `n` plain, defined bytes there are read, and `output` is held at its
-// view's kind as their word.
-fn Loads(spans: Spans, values: Valuation(), heap: Heap, n, view, output, place: Nat) → Type {
+// A successful load binds the zero-extended word in a register.
+fn Loads(spans: Spans, values: Valuation(), heap: Heap, n, output, place: Nat) → Type {
     Exists<Loc>(λ loc => (values(64, place) = loc.address(spans)) ∧
-        Exists<List<BitVec(8)>>(λ bytes => (heap.read_bytes(loc, n) = Some(bytes)) ∧ Held(output, view_kind(view)).Rep(values, word_of_bytes(bytes))))
+        Exists<List<BitVec(8)>>(λ bytes => (heap.read_bytes(loc, n) = Some(bytes)) ∧ Held(output, Word).Rep(values, word_of_bytes(bytes))))
 }
 
 // A word written into a register the body may write, memory untouched: the
@@ -400,13 +377,13 @@ fn HeapPre<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, saves: Nat, st
 // A byte loaded: `MOVZX destination, byte [base]`.
 theorem load_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
+    file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, view, output, place), heap, heap,
-        Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, output, place), heap, heap,
+        Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
     let load = ByteLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
-    let facts = Loads(spans, values, heap, 1, view, output, place);
+    let out_file = file.write(destination, Some(Held(output, Word)));
+    let facts = Loads(spans, values, heap, 1, output, place);
     ⟨prog.within_then(0, LoadByte(load)),
      λ within => site.moves_load_byte(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -423,9 +400,9 @@ theorem load_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
             let byte = byte_at(bytes, 0);
             Exists(byte, ⟨j(sym(at), λ x _ => x.toNat() < Nat::pow(2, 47), omega(low)),
                 ⟨j(sym(at), λ x _ => site.data.read(s.memory, x) = Some(byte), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), byte.zero_extend(56),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, byte.zero_extend(56),
                     apart, s, s.flags, next_rip(s.rip, byte_load_bytes(load).len()), held.left.left, held.right,
-                    j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                    j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
         })⟩
 }
@@ -433,13 +410,13 @@ theorem load_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
 // Two bytes loaded: `MOVZX destination, word [base]`.
 theorem load_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
+    file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 2, view, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 2, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
     let load = HalfLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
-    let facts = Loads(spans, values, heap, 2, view, output, place);
+    let out_file = file.write(destination, Some(Held(output, Word)));
+    let facts = Loads(spans, values, heap, 2, output, place);
     ⟨prog.within_then(0, asm_half_load(load)),
      λ within => site.moves_half_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -455,9 +432,9 @@ theorem load_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
             let half = byte_at(bytes, 0).concat(byte_at(bytes, 1));
             Exists(half, ⟨j(sym(at), λ x _ => x.toNat() + 2 <= Nat::pow(2, 47), loan.below(loc, 2, got.left)),
                 ⟨j(sym(at), λ x _ => read_half(site.data, s.memory, x) = Some(half), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), half.zero_extend(48),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, half.zero_extend(48),
                     apart, s, s.flags, next_rip(s.rip, half_load_bytes(load).len()), held.left.left, held.right,
-                    j(word_of_two(bytes, heap.read_bytes_len(loc, 2, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                    j(word_of_two(bytes, heap.read_bytes_len(loc, 2, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
         })⟩
 }
@@ -465,13 +442,13 @@ theorem load_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
 // Four bytes loaded: `MOV destination32, dword [base]`.
 theorem load_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
+    file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 4, view, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 4, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
     let load = DwordLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
-    let facts = Loads(spans, values, heap, 4, view, output, place);
+    let out_file = file.write(destination, Some(Held(output, Word)));
+    let facts = Loads(spans, values, heap, 4, output, place);
     ⟨prog.within_then(0, asm_dword_load(load)),
      λ within => site.moves_dword_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -487,9 +464,9 @@ theorem load_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
             let dword = imm32_from_bytes(byte_at(bytes, 0), byte_at(bytes, 1), byte_at(bytes, 2), byte_at(bytes, 3));
             Exists(dword, ⟨j(sym(at), λ x _ => x.toNat() + 4 <= Nat::pow(2, 47), loan.below(loc, 4, got.left)),
                 ⟨j(sym(at), λ x _ => read_dword(site.data, s.memory, x) = Some(dword), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), dword.zero_extend(32),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, dword.zero_extend(32),
                     apart, s, s.flags, next_rip(s.rip, dword_load_bytes(load).len()), held.left.left, held.right,
-                    j(word_of_four(bytes, heap.read_bytes_len(loc, 4, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                    j(word_of_four(bytes, heap.read_bytes_len(loc, 4, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
         })⟩
 }
@@ -497,13 +474,13 @@ theorem load_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
 // Eight bytes loaded: `MOV destination, qword [base]`.
 theorem load_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
+    file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, view, output, place), heap, heap,
-        Emitted(At(prog, 0, Load(WordLoad(destination, base))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, output, place), heap, heap,
+        Emitted(At(prog, 0, Load(WordLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
     let load = WordLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
-    let facts = Loads(spans, values, heap, 8, view, output, place);
+    let out_file = file.write(destination, Some(Held(output, Word)));
+    let facts = Loads(spans, values, heap, 8, output, place);
     ⟨prog.within_then(0, Load(load)),
      λ within => site.moves_word_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -519,7 +496,7 @@ theorem load_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
             let word = word_of_bytes(bytes);
             Exists(word, ⟨j(sym(at), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
                 ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), word,
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, word,
                     apart, s, s.flags, next_rip(s.rip, word_load_bytes(load).len()), held.left.left, held.right, loads.proof.right.proof.right)⟩⟩)
         })⟩
 }
@@ -601,13 +578,13 @@ fn File::indexed_byte_at(self file: File, place: Nat) → Option<IndexedAddress(
 
 theorem load_indexed_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times1),
+    file: File, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times1),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, view, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, Word))), placement, names)) {
     let load = IndexedByteLoad(destination, addr.base, addr.index);
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
-    let facts = Loads(spans, values, heap, 1, view, output, place);
+    let out_file = file.write(destination, Some(Held(output, Word)));
+    let facts = Loads(spans, values, heap, 1, output, place);
     ⟨prog.within_then(0, asm_indexed_byte_load(load)),
      λ within => site.moves_indexed_byte_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -624,22 +601,22 @@ theorem load_indexed_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program
             let byte = byte_at(bytes, 0);
             Exists(byte, ⟨j(sym(at), λ x _ => x.toNat() < Nat::pow(2, 47), omega(low)),
                 ⟨j(sym(at), λ x _ => site.data.read(s.memory, x) = Some(byte), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), byte.zero_extend(56),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, byte.zero_extend(56),
                     apart, s, s.flags, next_rip(s.rip, 5), held.left.left, held.right,
-                    j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                    j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
         })⟩
 }
 
 theorem load_indexed_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times8),
+    file: File, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times8),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, view, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, Word))), placement, names)) {
     let load = IndexedWordLoad(destination, addr.base, addr.index);
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
-    let facts = Loads(spans, values, heap, 8, view, output, place);
+    let out_file = file.write(destination, Some(Held(output, Word)));
+    let facts = Loads(spans, values, heap, 8, output, place);
     ⟨prog.within_then(0, asm_indexed_load(load)),
      λ within => site.moves_indexed_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -655,7 +632,7 @@ theorem load_indexed_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
             let word = word_of_bytes(bytes);
             Exists(word, ⟨j(sym(at), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
                 ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), word,
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, word,
                     apart, s, s.flags, next_rip(s.rip, 4), held.left.left, held.right, loads.proof.right.proof.right)⟩⟩)
         })⟩
 }
@@ -702,10 +679,10 @@ theorem load_ref_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out
 // Stores
 
 // A store's meaning at the valuation: `place` holds a reference's address,
-// and the low `n` bytes of `value`'s view at width `view` are put there.
-fn Stores(spans: Spans, values: Valuation(), blocks: Blocks, heap, after: Heap, n, view, place, value: Nat) → Type {
+// and the low `n` bytes of the word are put there.
+fn Stores(spans: Spans, values: Valuation(), blocks: Blocks, heap, after: Heap, n, place, value: Nat) → Type {
     Exists<Loc>(λ loc => (values(64, place) = loc.address(spans)) ∧
-        (heap.put(blocks.written, loc, Piece::plain(low_bytes(n, view_word(values, view, value)))) = Some(after)))
+        (heap.put(blocks.written, loc, Piece::plain(low_bytes(n, values(64, value)))) = Some(after)))
 }
 
 // A reference's store's: `place` holds a reference's address and `value`
@@ -746,12 +723,12 @@ theorem stored_leaves<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, 
 // A byte stored: `MOV byte [base], source8`.
 theorem store_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, view, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
-    at_value: FoundAt(file, Held(value, view_kind(view)), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 1, view, place, value), heap, after,
+    s0: MachineState<M>, prog: Prog, file: File, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
+    at_value: FoundAt(file, Held(value, Word), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 1, place, value), heap, after,
         Emitted(At(prog, 0, StoreByte(ByteStore(base, source))), file, placement, names)) {
     let store = ByteStore(base, source);
-    let facts = Stores(spans, values, blocks, heap, after, 1, view, place, value);
+    let facts = Stores(spans, values, blocks, heap, after, 1, place, value);
     ⟨prog.within_then(0, StoreByte(store)),
      λ within => site.moves_store_byte(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -760,29 +737,29 @@ theorem store_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
             let stores = held.left.right;
             let loc = stores.witness;
             let at = Loads::at<M>(spans, values, heap, place, file, base, at_place, s.gprs, held.left.left, loc, stores.proof.left);
-            let word: (view_word(values, view, value) = read_gpr(source, s.gprs)) =
-                view_word_held(values, view, value, read_gpr(source, s.gprs), at_value.rep(values, s.gprs, held.left.left));
+            let word: (values(64, value) = read_gpr(source, s.gprs)) =
+                at_value.rep(values, s.gprs, held.left.left);
             let rip = next_rip(s.rip, 3);
             let goal = λ (x: BitVec(64)) (w: BitVec(64)) => stack.writes.writable(s.memory, x, 1) ∧
                 (site.Resident(stack.writes.store(s.memory, x, low_bytes(1, w))) ∧
                     (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
                         MachineState(s.gprs, s.flags, rip, stack.writes.store(s.memory, x, low_bytes(1, w))))));
             let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, loc,
-                low_bytes(1, view_word(values, view, value)), Nat::le_refl(1), stores.proof.right, s, resident, held.right, s.flags, rip);
-            let done: goal(loc.address(spans), view_word(values, view, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
-            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, view_word(values, view, value)), done))⟩
+                low_bytes(1, values(64, value)), Nat::le_refl(1), stores.proof.right, s, resident, held.right, s.flags, rip);
+            let done: goal(loc.address(spans), values(64, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, values(64, value)), done))⟩
         })⟩
 }
 
 // Two bytes stored: `MOV word [base], source16`.
 theorem store_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, view, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
-    at_value: FoundAt(file, Held(value, view_kind(view)), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 2, view, place, value), heap, after,
+    s0: MachineState<M>, prog: Prog, file: File, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
+    at_value: FoundAt(file, Held(value, Word), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 2, place, value), heap, after,
         Emitted(At(prog, 0, asm_half_store(HalfStore(base, source))), file, placement, names)) {
     let store = HalfStore(base, source);
-    let facts = Stores(spans, values, blocks, heap, after, 2, view, place, value);
+    let facts = Stores(spans, values, blocks, heap, after, 2, place, value);
     ⟨prog.within_then(0, asm_half_store(store)),
      λ within => site.moves_half_store(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -791,29 +768,29 @@ theorem store_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
             let stores = held.left.right;
             let loc = stores.witness;
             let at = Loads::at<M>(spans, values, heap, place, file, base, at_place, s.gprs, held.left.left, loc, stores.proof.left);
-            let word: (view_word(values, view, value) = read_gpr(source, s.gprs)) =
-                view_word_held(values, view, value, read_gpr(source, s.gprs), at_value.rep(values, s.gprs, held.left.left));
+            let word: (values(64, value) = read_gpr(source, s.gprs)) =
+                at_value.rep(values, s.gprs, held.left.left);
             let rip = next_rip(s.rip, 4);
             let goal = λ (x: BitVec(64)) (w: BitVec(64)) => stack.writes.writable(s.memory, x, 2) ∧
                 (site.Resident(stack.writes.store(s.memory, x, low_bytes(2, w))) ∧
                     (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
                         MachineState(s.gprs, s.flags, rip, stack.writes.store(s.memory, x, low_bytes(2, w))))));
             let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, loc,
-                low_bytes(2, view_word(values, view, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
-            let done: goal(loc.address(spans), view_word(values, view, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
-            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, view_word(values, view, value)), done))⟩
+                low_bytes(2, values(64, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
+            let done: goal(loc.address(spans), values(64, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, values(64, value)), done))⟩
         })⟩
 }
 
 // Four bytes stored: `MOV dword [base], source32`.
 theorem store_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, view, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
-    at_value: FoundAt(file, Held(value, view_kind(view)), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 4, view, place, value), heap, after,
+    s0: MachineState<M>, prog: Prog, file: File, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
+    at_value: FoundAt(file, Held(value, Word), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 4, place, value), heap, after,
         Emitted(At(prog, 0, asm_dword_store(DwordStore(base, source))), file, placement, names)) {
     let store = DwordStore(base, source);
-    let facts = Stores(spans, values, blocks, heap, after, 4, view, place, value);
+    let facts = Stores(spans, values, blocks, heap, after, 4, place, value);
     ⟨prog.within_then(0, asm_dword_store(store)),
      λ within => site.moves_dword_store(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -822,29 +799,29 @@ theorem store_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
             let stores = held.left.right;
             let loc = stores.witness;
             let at = Loads::at<M>(spans, values, heap, place, file, base, at_place, s.gprs, held.left.left, loc, stores.proof.left);
-            let word: (view_word(values, view, value) = read_gpr(source, s.gprs)) =
-                view_word_held(values, view, value, read_gpr(source, s.gprs), at_value.rep(values, s.gprs, held.left.left));
+            let word: (values(64, value) = read_gpr(source, s.gprs)) =
+                at_value.rep(values, s.gprs, held.left.left);
             let rip = next_rip(s.rip, 3);
             let goal = λ (x: BitVec(64)) (w: BitVec(64)) => stack.writes.writable(s.memory, x, 4) ∧
                 (site.Resident(stack.writes.store(s.memory, x, low_bytes(4, w))) ∧
                     (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
                         MachineState(s.gprs, s.flags, rip, stack.writes.store(s.memory, x, low_bytes(4, w))))));
             let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, loc,
-                low_bytes(4, view_word(values, view, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
-            let done: goal(loc.address(spans), view_word(values, view, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
-            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, view_word(values, view, value)), done))⟩
+                low_bytes(4, values(64, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
+            let done: goal(loc.address(spans), values(64, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, values(64, value)), done))⟩
         })⟩
 }
 
 // Eight bytes stored: `MOV qword [base], source`.
 theorem store_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, view, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
-    at_value: FoundAt(file, Held(value, view_kind(view)), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
-    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 8, view, place, value), heap, after,
+    s0: MachineState<M>, prog: Prog, file: File, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
+    at_value: FoundAt(file, Held(value, Word), source), plain: store_base_plain(base) = True, placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, 8, place, value), heap, after,
         Emitted(At(prog, 0, asm_word_store(WordStore(base, source))), file, placement, names)) {
     let store = WordStore(base, source);
-    let facts = Stores(spans, values, blocks, heap, after, 8, view, place, value);
+    let facts = Stores(spans, values, blocks, heap, after, 8, place, value);
     ⟨prog.within_then(0, asm_word_store(store)),
      λ within => site.moves_word_store(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
         HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
@@ -853,17 +830,17 @@ theorem store_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
             let stores = held.left.right;
             let loc = stores.witness;
             let at = Loads::at<M>(spans, values, heap, place, file, base, at_place, s.gprs, held.left.left, loc, stores.proof.left);
-            let word: (view_word(values, view, value) = read_gpr(source, s.gprs)) =
-                view_word_held(values, view, value, read_gpr(source, s.gprs), at_value.rep(values, s.gprs, held.left.left));
+            let word: (values(64, value) = read_gpr(source, s.gprs)) =
+                at_value.rep(values, s.gprs, held.left.left);
             let rip = next_rip(s.rip, 3);
             let goal = λ (x: BitVec(64)) (w: BitVec(64)) => stack.writes.writable(s.memory, x, 8) ∧
                 (site.Resident(stack.writes.store(s.memory, x, low_bytes(8, w))) ∧
                     (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
                         MachineState(s.gprs, s.flags, rip, stack.writes.store(s.memory, x, low_bytes(8, w))))));
             let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, loc,
-                low_bytes(8, view_word(values, view, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
-            let done: goal(loc.address(spans), view_word(values, view, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
-            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, view_word(values, view, value)), done))⟩
+                low_bytes(8, values(64, value)), omega(), stores.proof.right, s, resident, held.right, s.flags, rip);
+            let done: goal(loc.address(spans), values(64, value)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+            ⟨plain, j(word, λ w _ => goal(read_gpr(base, s.gprs), w), j(sym(at), λ x _ => goal(x, values(64, value)), done))⟩
         })⟩
 }
 
@@ -1027,8 +1004,8 @@ fn MayEmitHeap<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.da
 }
 
 // A load reads exactly one, two, four or eight bytes.
-fn emit_load(prog: Prog, file: File, view, output, place: Nat, destination, base: Gpr, bytes: Nat, later: List<Place>, names: Nat) → Option<Emitted> {
-    let out = λ (item: Asm) => Some(Emitted(At(prog, 0, item), file.write(destination, Some(Held(output, view_kind(view)))), later, names));
+fn emit_load(prog: Prog, file: File, output, place: Nat, destination, base: Gpr, bytes: Nat, later: List<Place>, names: Nat) → Option<Emitted> {
+    let out = λ (item: Asm) => Some(Emitted(At(prog, 0, item), file.write(destination, Some(Held(output, Word))), later, names));
     match bytes.same(1) {
         True => out(LoadByte(ByteLoad(destination, base))),
         False => match bytes.same(2) {
@@ -1043,30 +1020,30 @@ fn emit_load(prog: Prog, file: File, view, output, place: Nat, destination, base
 
 theorem emit_load_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
+    file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), bytes: Nat, later: List<Place>, names: Nat, heap: Heap):
-    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, bytes, view, output, place), heap, heap,
-        emit_load(prog, file, view, output, place, destination, base, bytes, later, names)) {
-    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, bytes, output, place), heap, heap,
+        emit_load(prog, file, output, place, destination, base, bytes, later, names)) {
+    let out_file = file.write(destination, Some(Held(output, Word)));
     let at = λ (n: Nat) (e: bytes.same(n) = True) (out: Emitted)
-        (emits: EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, n, view, output, place), heap, heap, out)) =>
-        j(sym(bytes.same_sound(n, e)), λ k _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, k, view, output, place),
+        (emits: EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, n, output, place), heap, heap, out)) =>
+        j(sym(bytes.same_sound(n, e)), λ k _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, k, output, place),
             heap, heap, out), emits);
     match one: bytes.same(1) {
         True => at(1, one, Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), out_file, later, names),
-            load_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+            load_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                 found, apart, later, names, heap)),
         False => match two: bytes.same(2) {
             True => at(2, two, Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), out_file, later, names),
-                load_half_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                load_half_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                     found, apart, later, names, heap)),
             False => match four: bytes.same(4) {
                 True => at(4, four, Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), out_file, later, names),
-                    load_dword_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                    load_dword_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                         found, apart, later, names, heap)),
                 False => match eight: bytes.same(8) {
                     True => at(8, eight, Emitted(At(prog, 0, Load(WordLoad(destination, base))), out_file, later, names),
-                        load_word_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, base, destination,
+                        load_word_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                             found, apart, later, names, heap)),
                     False => trivial,
                 },
@@ -1097,32 +1074,32 @@ fn emit_store(prog: Prog, file: File, base, source: Gpr, bytes: Nat, later: List
 
 theorem emit_store_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, view, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
-    at_value: FoundAt(file, Held(value, view_kind(view)), source), bytes: Nat, later: List<Place>, names: Nat, heap, after: Heap):
-    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, bytes, view, place, value), heap, after,
+    s0: MachineState<M>, prog: Prog, file: File, place, value: Nat, base, source: Gpr, at_place: FoundAt(file, Held(place, Word), base),
+    at_value: FoundAt(file, Held(value, Word), source), bytes: Nat, later: List<Place>, names: Nat, heap, after: Heap):
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, bytes, place, value), heap, after,
         emit_store(prog, file, base, source, bytes, later, names)) {
     let at = λ (n: Nat) (e: bytes.same(n) = True) (out: Emitted)
-        (emits: EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, n, view, place, value), heap,
+        (emits: EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, n, place, value), heap,
             after, out)) =>
         j(sym(bytes.same_sound(n, e)), λ k _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-            Stores(spans, values, blocks, heap, after, k, view, place, value), heap, after, out), emits);
+            Stores(spans, values, blocks, heap, after, k, place, value), heap, after, out), emits);
     match plain: store_base_plain(base) {
         False => trivial,
         True => match one: bytes.same(1) {
             True => at(1, one, Emitted(At(prog, 0, StoreByte(ByteStore(base, source))), file, later, names),
-                store_byte_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
+                store_byte_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, place, value, base, source,
                     at_place, at_value, plain, later, names, heap, after)),
             False => match two: bytes.same(2) {
                 True => at(2, two, Emitted(At(prog, 0, asm_half_store(HalfStore(base, source))), file, later, names),
-                    store_half_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
+                    store_half_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, place, value, base, source,
                         at_place, at_value, plain, later, names, heap, after)),
                 False => match four: bytes.same(4) {
                     True => at(4, four, Emitted(At(prog, 0, asm_dword_store(DwordStore(base, source))), file, later, names),
-                        store_dword_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base, source,
+                        store_dword_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, place, value, base, source,
                             at_place, at_value, plain, later, names, heap, after)),
                     False => match eight: bytes.same(8) {
                         True => at(8, eight, Emitted(At(prog, 0, asm_word_store(WordStore(base, source))), file, later, names),
-                            store_word_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value, base,
+                            store_word_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, place, value, base,
                                 source, at_place, at_value, plain, later, names, heap, after)),
                         False => trivial,
                     },
@@ -1158,7 +1135,7 @@ theorem Place::destination_apart(self p: Place, saves: Nat, register: Gpr, named
 
 // A load through the register the file says holds the reference, into the
 // register the placement names.
-fn emit_load_at(saves: Nat, prog: Prog, file: File, view, output, place, bytes: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
+fn emit_load_at(saves: Nat, prog: Prog, file: File, output, place, bytes: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
     match placement {
         Nil => None,
         Cons(p, later) => match p.destination(saves) {
@@ -1170,16 +1147,16 @@ fn emit_load_at(saves: Nat, prog: Prog, file: File, view, output, place, bytes: 
                         Inl(_) => match file.indexed_byte_at(place) {
                             None => None,
                             Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
-                                file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                                file.write(destination, Some(Held(output, Word))), later, names)),
                         },
                     },
                     Inl(_) => match file.indexed_at(place) {
                         None => None,
                         Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
-                            file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                            file.write(destination, Some(Held(output, Word))), later, names)),
                     },
                 },
-                Some(found) => emit_load(prog, file, view, output, place, destination, found.register, bytes, later, names),
+                Some(found) => emit_load(prog, file, output, place, destination, found.register, bytes, later, names),
             },
         },
     }
@@ -1187,9 +1164,9 @@ fn emit_load_at(saves: Nat, prog: Prog, file: File, view, output, place, bytes: 
 
 theorem emit_load_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place, bytes: Nat, placement: List<Place>, names: Nat, heap: Heap):
-    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, bytes, view, output, place), heap, heap,
-        emit_load_at(saves, prog, file, view, output, place, bytes, placement, names)) {
+    file: File, output, place, bytes: Nat, placement: List<Place>, names: Nat, heap: Heap):
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, bytes, output, place), heap, heap,
+        emit_load_at(saves, prog, file, output, place, bytes, placement, names)) {
     match placement {
         Nil => trivial,
         Cons(p, later) => match named: p.destination(saves) {
@@ -1201,24 +1178,24 @@ theorem emit_load_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
                         Inl(e) => match file.indexed_byte_at(place) {
                             None => trivial,
                             Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-                                Loads(spans, values, heap, n, view, output, place), heap, heap,
+                                Loads(spans, values, heap, n, output, place), heap, heap,
                                 Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
-                                    file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                                    file.write(destination, Some(Held(output, Word))), later, names)),
                                 load_indexed_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
-                                    view, output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
+                                    output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
                         },
                     },
                     Inl(e) => match file.indexed_at(place) {
                         None => trivial,
                         Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-                            Loads(spans, values, heap, n, view, output, place), heap, heap,
+                            Loads(spans, values, heap, n, output, place), heap, heap,
                             Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
-                                file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                                file.write(destination, Some(Held(output, Word))), later, names)),
                             load_indexed_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
-                                view, output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
+                                output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
                     },
                 },
-                Some(found) => emit_load_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, found.register,
+                Some(found) => emit_load_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, found.register,
                     destination, found.at, p.destination_apart(saves, destination, named), bytes, later, names, heap),
             },
         },
@@ -1260,12 +1237,12 @@ theorem emit_load_ref_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.
 
 // A store from the register holding the word through the one holding the
 // reference; the placement's entry for it is passed over.
-fn emit_store_at(prog: Prog, file: File, view, place, value, bytes: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
+fn emit_store_at(prog: Prog, file: File, place, value, bytes: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
     match placement {
         Nil => None,
         Cons(skipped, later) => match file.find(Held(place, Word)) {
             None => None,
-            Some(base) => match file.find(Held(value, view_kind(view))) {
+            Some(base) => match file.find(Held(value, Word)) {
                 None => None,
                 Some(source) => emit_store(prog, file, base.register, source.register, bytes, later, names),
             },
@@ -1275,25 +1252,25 @@ fn emit_store_at(prog: Prog, file: File, view, place, value, bytes: Nat, placeme
 
 theorem emit_store_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(),
-    d: Nat, s0: MachineState<M>, prog: Prog, file: File, view, place, value, bytes: Nat, placement: List<Place>, names: Nat, heap, after: Heap):
-    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, bytes, view, place, value), heap, after,
-        emit_store_at(prog, file, view, place, value, bytes, placement, names)) {
-    let facts = Stores(spans, values, blocks, heap, after, bytes, view, place, value);
+    d: Nat, s0: MachineState<M>, prog: Prog, file: File, place, value, bytes: Nat, placement: List<Place>, names: Nat, heap, after: Heap):
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Stores(spans, values, blocks, heap, after, bytes, place, value), heap, after,
+        emit_store_at(prog, file, place, value, bytes, placement, names)) {
+    let facts = Stores(spans, values, blocks, heap, after, bytes, place, value);
     match placement {
         Nil => trivial,
         Cons(skipped, later) => (match file.find(Held(place, Word)) as λ o => MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, facts,
                 heap, after, match o {
                     None => None,
-                    Some(base) => match file.find(Held(value, view_kind(view))) {
+                    Some(base) => match file.find(Held(value, Word)) {
                         None => None,
                         Some(source) => emit_store(prog, file, base.register, source.register, bytes, later, names),
                     },
                 }) {
             None => trivial,
-            Some(base) => (match file.find(Held(value, view_kind(view))) as λ o => MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, facts,
+            Some(base) => (match file.find(Held(value, Word)) as λ o => MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, facts,
                     heap, after, match o { None => None, Some(source) => emit_store(prog, file, base.register, source.register, bytes, later, names) }) {
                 None => trivial,
-                Some(source) => emit_store_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place, value,
+                Some(source) => emit_store_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, place, value,
                     base.register, source.register, base.at, source.at, bytes, later, names, heap, after),
             }),
         }),
@@ -1521,8 +1498,8 @@ theorem emit_compute_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
 fn Instr::Holds(self instr: Instr, spans: Spans, blocks: Blocks, values: Valuation(), before, after: Heap) → Type {
     match instr {
         Compute(node) => NodeHolds(values, node) ∧ (after = before),
-        Load(bytes, view, output, place) => Loads(spans, values, before, bytes, view, output, place) ∧ (after = before),
-        Store(bytes, view, place, value) => Stores(spans, values, blocks, before, after, bytes, view, place, value),
+        Load(bytes, output, place) => Loads(spans, values, before, bytes, output, place) ∧ (after = before),
+        Store(bytes, place, value) => Stores(spans, values, blocks, before, after, bytes, place, value),
         LoadRef(output, place) => LoadsRef(spans, values, before, output, place) ∧ (after = before),
         StoreRef(place, value) => StoresRef(spans, values, blocks, before, after, place, value),
         Offset(output, place, amount) => Offsets(spans, values, output, place, amount) ∧ (after = before),
@@ -1538,8 +1515,8 @@ fn Instr::Holds(self instr: Instr, spans: Spans, blocks: Blocks, values: Valuati
 fn Instr::emit(self instr: Instr, saves: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat) → Option<Emitted> {
     match instr {
         Compute(node) => emit_compute(saves, prog, file, node, placement, names),
-        Load(bytes, view, output, place) => emit_load_at(saves, prog, file, view, output, place, bytes, placement, names),
-        Store(bytes, view, place, value) => emit_store_at(prog, file, view, place, value, bytes, placement, names),
+        Load(bytes, output, place) => emit_load_at(saves, prog, file, output, place, bytes, placement, names),
+        Store(bytes, place, value) => emit_store_at(prog, file, place, value, bytes, placement, names),
         LoadRef(output, place) => emit_load_ref_at(saves, prog, file, output, place, placement, names),
         StoreRef(place, value) => emit_store_ref_at(prog, file, place, value, placement, names),
         Offset(output, place, amount) => emit_word_nodes(saves, prog, file, [Add(64, output, place, amount)], placement, names),
@@ -1564,15 +1541,15 @@ theorem Instr::emit_emits<M>(self instr: Instr, saves: Nat, site: Site<M>, laid:
                 NodeHolds(values, node) ∧ (after = before), λ h => h.left, before, before,
                 emit_compute(saves, prog, file, node, placement, names),
                 emit_compute_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, node, placement, names, before))),
-        Load(bytes, view, output, place) => may_emit_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-            Loads(spans, values, before, bytes, view, output, place) ∧ (after = before), before, after, λ h => h.right,
-            emit_load_at(saves, prog, file, view, output, place, bytes, placement, names),
-            may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file, Loads(spans, values, before, bytes, view, output, place),
-                Loads(spans, values, before, bytes, view, output, place) ∧ (after = before), λ h => h.left, before, before,
-                emit_load_at(saves, prog, file, view, output, place, bytes, placement, names),
-                emit_load_at_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, bytes, placement, names,
+        Load(bytes, output, place) => may_emit_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+            Loads(spans, values, before, bytes, output, place) ∧ (after = before), before, after, λ h => h.right,
+            emit_load_at(saves, prog, file, output, place, bytes, placement, names),
+            may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file, Loads(spans, values, before, bytes, output, place),
+                Loads(spans, values, before, bytes, output, place) ∧ (after = before), λ h => h.left, before, before,
+                emit_load_at(saves, prog, file, output, place, bytes, placement, names),
+                emit_load_at_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, bytes, placement, names,
                     before))),
-        Store(bytes, view, place, value) => emit_store_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, view, place,
+        Store(bytes, place, value) => emit_store_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, prog, file, place,
             value, bytes, placement, names, before, after),
         LoadRef(output, place) => may_emit_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
             LoadsRef(spans, values, before, output, place) ∧ (after = before), before, after, λ h => h.right,
@@ -1682,11 +1659,11 @@ theorem word_cmp_then_block_emits<M>(saves: Nat, site: Site<M>, laid: site.progr
         out_file.Represents(values, execute_block_normal(tail, s).gprs),
     later: List<Place>, names: Nat, heap: Heap):
     EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-        Loads(spans, values, heap, 8, 64, loaded, place) ∧ extra, heap, heap,
+        Loads(spans, values, heap, 8, loaded, place) ∧ extra, heap, heap,
         Emitted(At(At(prog, 0, addr.asm(reg_left, reg)), 0, asm_flag_block(tail)), out_file, later, names)) {
     let p1 = At(prog, 0, addr.asm(reg_left, reg));
     let p2 = At(p1, 0, asm_flag_block(tail));
-    let facts = Loads(spans, values, heap, 8, 64, loaded, place) ∧ extra;
+    let facts = Loads(spans, values, heap, 8, loaded, place) ∧ extra;
     let Pre = HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap);
     let Mid = λ (s: MachineState<M>) =>
         ((file.Represents(values, s.gprs) ∧ extra) ∧
@@ -1939,23 +1916,22 @@ theorem carry_word_from_cmp(v: Valuation(), cond, cl, cr, step: Nat,
 
 // Aliasing an 8-byte / 64-bit `Load` through a 64-bit `Move` preserves `Loads`.
 theorem loads_alias_move(spans: Spans, values: Valuation(), heap: Heap, loaded, alias, place: Nat,
-    ld: Loads(spans, values, heap, 8, 64, loaded, place),
+    ld: Loads(spans, values, heap, 8, loaded, place),
     mv: values(64, alias) = values(64, loaded)):
-    Loads(spans, values, heap, 8, 64, alias, place) {
+    Loads(spans, values, heap, 8, alias, place) {
     let loc = ld.witness;
     let bytes = ld.proof.right.witness;
     Exists(loc, ⟨ld.proof.left, Exists(bytes, ⟨ld.proof.right.proof.left, trans(mv, ld.proof.right.proof.right)⟩)⟩)
 }
 
-theorem instrs_hold_load_move(spans: Spans, blocks: Blocks, values: Valuation(), bytes, view, loaded, place, wm, alias, src: Nat,
-    eb: bytes = 8, ev: view = 64, ewm: wm = 64, esrc: src = loaded, tail: List<Instr>, before, after: Heap,
-    h: InstrsHold(spans, blocks, values, Cons(Load(bytes, view, loaded, place), Cons(Compute(Move(wm, alias, src)), tail)), before, after)):
-    InstrsHold(spans, blocks, values, Cons(Load(8, 64, alias, place), tail), before, after) {
+theorem instrs_hold_load_move(spans: Spans, blocks: Blocks, values: Valuation(), bytes, loaded, place, wm, alias, src: Nat,
+    eb: bytes = 8, ewm: wm = 64, esrc: src = loaded, tail: List<Instr>, before, after: Heap,
+    h: InstrsHold(spans, blocks, values, Cons(Load(bytes, loaded, place), Cons(Compute(Move(wm, alias, src)), tail)), before, after)):
+    InstrsHold(spans, blocks, values, Cons(Load(8, alias, place), tail), before, after) {
     let ⟨h1, p1, t1⟩ = h;
     let ⟨h2, p2, rest⟩ = t1;
-    let ld: Loads(spans, values, before, 8, 64, loaded, place) =
-        j(ev, λ v _ => Loads(spans, values, before, 8, v, loaded, place),
-            j(eb, λ b _ => Loads(spans, values, before, b, view, loaded, place), p1.left));
+    let ld: Loads(spans, values, before, 8, loaded, place) =
+        j(eb, λ b _ => Loads(spans, values, before, b, loaded, place), p1.left);
     let mv: (values(64, alias) = values(64, loaded)) =
         j(esrc, λ s _ => values(64, alias) = values(64, s),
             j(ewm, λ w _ => values(w, alias) = values(w, src), p2.left));
@@ -1977,7 +1953,7 @@ fn fused_arity(instr: Instr, placement: List<Place>) → FusedArity {
                 _ => Arity1,
             },
         },
-        Load(bytes, view, _, _) => match bytes.same(8) && view.same(64) {
+        Load(bytes, _, _) => match bytes.same(8) {
             False => Arity1,
             True => match placement {
                 Cons(Folded, Cons(Into(_), _)) => Arity2,
@@ -2014,7 +1990,7 @@ fn fused_place(k, saves: Nat, placement: List<Place>) → Option<FusedPlace> {
 
 // 2-instruction fused steps (`[Folded, Into(dst)]`):
 // (a) `[Compute(Resize(1, 64, step, cond)), Compute(Add(64, out, l, r))]`
-// (b) `[Load(8, 64, loaded, place), Compute(Compare(64, out, l, r))]`
+// (b) `[Load(8, loaded, place), Compute(Compare(64, out, l, r))]`
 fn emit_fused2_at(saves: Nat, prog: Prog, file: File, i1, i2: Instr, dst: Gpr, later: List<Place>, names: Nat) → Option<Emitted> {
     match i1 {
         Compute(Resize(from, to, step, cond)) => match from.eq_dec(1) {
@@ -2030,35 +2006,32 @@ fn emit_fused2_at(saves: Nat, prog: Prog, file: File, i1, i2: Instr, dst: Gpr, l
                 },
             },
         },
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => None,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => None,
-                Inl(_) => match i2 {
-                    Compute(node) => match compare_node_of(node) {
+            Inl(_) => match i2 {
+                Compute(node) => match compare_node_of(node) {
+                    None => None,
+                    Some(cmp) => match dst.low_byte() {
                         None => None,
-                        Some(cmp) => match dst.low_byte() {
+                        Some(low) => match file.word_cmp_addr(place) {
                             None => None,
-                            Some(low) => match file.word_cmp_addr(place) {
+                            Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
                                 None => None,
-                                Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
-                                    None => None,
-                                    Some(side) => {
-                                        let reg = low_byte_gpr(low);
-                                        let tail: List<Instruction> = [MovRI32(reg, BitVec::zero()), cmp.op.instruction(low)];
-                                        let out_file = file.cleared(low).write(reg, Some(Held(cmp.output, Bit))).know(Compared(cmp.output, cmp.op, cmp.left, cmp.right));
-                                        match leaves_all(tail, body_kept(saves)) {
-                                            False => None,
-                                            True => Some(Emitted(At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
-                                                out_file, later, names)),
-                                        }
-                                    },
+                                Some(side) => {
+                                    let reg = low_byte_gpr(low);
+                                    let tail: List<Instruction> = [MovRI32(reg, BitVec::zero()), cmp.op.instruction(low)];
+                                    let out_file = file.cleared(low).write(reg, Some(Held(cmp.output, Bit))).know(Compared(cmp.output, cmp.op, cmp.left, cmp.right));
+                                    match leaves_all(tail, body_kept(saves)) {
+                                        False => None,
+                                        True => Some(Emitted(At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
+                                            out_file, later, names)),
+                                    }
                                 },
                             },
                         },
                     },
-                    _ => None,
                 },
+                _ => None,
             },
         },
         _ => None,
@@ -2088,29 +2061,26 @@ theorem emit_fused2_at_grows(saves: Nat, prog: Prog, file: File, i1, i2: Instr, 
                 },
             },
         },
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(_) => match i2 {
-                    Compute(node) => match compare_node_of(node) {
+            Inl(_) => match i2 {
+                Compute(node) => match compare_node_of(node) {
+                    None => trivial,
+                    Some(cmp) => match dst.low_byte() {
                         None => trivial,
-                        Some(cmp) => match dst.low_byte() {
+                        Some(low) => match file.word_cmp_addr(place) {
                             None => trivial,
-                            Some(low) => match file.word_cmp_addr(place) {
+                            Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
                                 None => trivial,
-                                Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
-                                    None => trivial,
-                                    Some(side) => match leaves_all([MovRI32(low_byte_gpr(low), BitVec::zero()), cmp.op.instruction(low)], body_kept(saves)) {
-                                        False => trivial,
-                                        True => Exists(2, refl),
-                                    },
+                                Some(side) => match leaves_all([MovRI32(low_byte_gpr(low), BitVec::zero()), cmp.op.instruction(low)], body_kept(saves)) {
+                                    False => trivial,
+                                    True => Exists(2, refl),
                                 },
                             },
                         },
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2176,87 +2146,83 @@ theorem emit_fused2_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.la
                 },
             },
         },
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(eb) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(ev) => match i2 {
-                    Compute(node) => match compare_node_of(node) {
+            Inl(eb) => match i2 {
+                Compute(node) => match compare_node_of(node) {
+                    None => trivial,
+                    Some(cmp) => match dst.low_byte() {
                         None => trivial,
-                        Some(cmp) => match dst.low_byte() {
+                        Some(low) => match file.word_cmp_addr(place) {
                             None => trivial,
-                            Some(low) => match file.word_cmp_addr(place) {
+                            Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
                                 None => trivial,
-                                Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
-                                    None => trivial,
-                                    Some(side) => {
-                                        let reg = low_byte_gpr(low);
-                                        let tail: List<Instruction> = [MovRI32(reg, BitVec::zero()), cmp.op.instruction(low)];
-                                        let out_file = file.cleared(low).write(reg, Some(Held(cmp.output, Bit))).know(Compared(cmp.output, cmp.op, cmp.left, cmp.right));
-                                        match left_ok: leaves_all(tail, body_kept(saves)) {
-                                            False => trivial,
-                                            True => {
-                                                let seq_facts = InstrsHold(spans, blocks, values,
-                                                    [Load(bytes, view, loaded, place), Compute(node)], before, after);
-                                                let out_e = Emitted(At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
-                                                    out_file, later, names);
-                                                let same_heap = λ (h: seq_facts) => {
-                                                    let ⟨h1, p1, t1⟩ = h;
-                                                    let ⟨h2, p2, done⟩ = t1;
-                                                    trans(done, trans(p2.right, p1.right))
-                                                };
-                                                let need = Loads(spans, values, before, 8, 64, loaded, place) ∧ cmp.op.Holds(values, cmp.output, cmp.left, cmp.right);
-                                                let implies: seq_facts → need = λ h => {
-                                                    let ⟨h1, p1, t1⟩ = h;
-                                                    let ⟨h2, p2, _⟩ = t1;
-                                                    ⟨j(ev, λ v _ => Loads(spans, values, before, 8, v, loaded, place),
-                                                        j(eb, λ b _ => Loads(spans, values, before, b, view, loaded, place), p1.left)),
-                                                     cmp.holds(values, p2.left)⟩
-                                                };
-                                                let step_gprs = λ (s: MachineState<M>) (rep: file.Represents(values, s.gprs))
-                                                    (holds: cmp.op.Holds(values, cmp.output, cmp.left, cmp.right))
-                                                    (feq: s.flags = word_cmp_flags(side.reg_left, values(64, loaded), read_gpr(side.reg, s.gprs))) => {
-                                                    let zeroing = execute_normal(decoded_canonical(MovRI32(reg, BitVec::zero())), s);
-                                                    let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
-                                                        file.represents_write(values, s.gprs, reg, None, BitVec::zero(n := 32).zero_extend(32), rep, trivial);
-                                                    let sflags: (zeroing.flags = sub_flags(values(64, cmp.left), values(64, cmp.right))) =
-                                                        trans(feq, side.flags_eq(values, s.gprs, rep));
-                                                    let fl_eq: (cmp.op.flag(zeroing.flags) = cmp.op.flag(sub_flags(values(64, cmp.left), values(64, cmp.right)))) =
-                                                        cong_fn(λ (fl: Flags) => cmp.op.flag(fl), sflags);
-                                                    let written: (values(1, cmp.output).zero_extend(63) =
-                                                        condition_byte(cmp.op.flag(zeroing.flags)).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56))) =
-                                                        j(sym(fl_eq), λ fl _ => values(1, cmp.output).zero_extend(63) =
-                                                            condition_byte(fl).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56)),
-                                                            compare_written(values, cmp.op, cmp.output, cmp.left, cmp.right,
-                                                                values(64, cmp.left), values(64, cmp.right), read_gpr(reg, zeroing.gprs),
-                                                                holds, refl, refl,
-                                                                read_gpr_after_write(reg, BitVec::zero(n := 32).zero_extend(32), s.gprs)));
-                                                    j(sym(cmp.op.executes<M>(low, zeroing)),
-                                                        λ gprs _ => out_file.Represents(values, gprs),
-                                                        file.cleared(low).write(reg, Some(Held(cmp.output, Bit))).represents_know(values,
-                                                            write_gpr(reg, condition_byte(cmp.op.flag(zeroing.flags)).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56)), zeroing.gprs),
-                                                            Compared(cmp.output, cmp.op, cmp.left, cmp.right),
-                                                            file.cleared(low).represents_write(values, zeroing.gprs, reg, Some(Held(cmp.output, Bit)),
-                                                                condition_byte(cmp.op.flag(zeroing.flags)).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56)),
-                                                                zeroed, written), holds))
-                                                };
-                                                emits_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                                    seq_facts, before, after, same_heap, out_e,
-                                                    emits_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                                        need, seq_facts, implies, before, before, out_e,
-                                                        word_cmp_then_block_emits<M>(saves, site, laid, stack, top, spans, loan,
-                                                            values, d, s0, prog, file, out_file, loaded, place, addr, side.reg_left, side.reg,
-                                                            tail, setcc_tail_reads(cmp.op, low), is_true_of_eq(leaves_all(tail, body_kept(saves)), left_ok),
-                                                            cmp.op.Holds(values, cmp.output, cmp.left, cmp.right), step_gprs, later, names, before)))
-                                            },
-                                        }
-                                    },
+                                Some(side) => {
+                                    let reg = low_byte_gpr(low);
+                                    let tail: List<Instruction> = [MovRI32(reg, BitVec::zero()), cmp.op.instruction(low)];
+                                    let out_file = file.cleared(low).write(reg, Some(Held(cmp.output, Bit))).know(Compared(cmp.output, cmp.op, cmp.left, cmp.right));
+                                    match left_ok: leaves_all(tail, body_kept(saves)) {
+                                        False => trivial,
+                                        True => {
+                                            let seq_facts = InstrsHold(spans, blocks, values,
+                                                [Load(bytes, loaded, place), Compute(node)], before, after);
+                                            let out_e = Emitted(At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
+                                                out_file, later, names);
+                                            let same_heap = λ (h: seq_facts) => {
+                                                let ⟨h1, p1, t1⟩ = h;
+                                                let ⟨h2, p2, done⟩ = t1;
+                                                trans(done, trans(p2.right, p1.right))
+                                            };
+                                            let need = Loads(spans, values, before, 8, loaded, place) ∧ cmp.op.Holds(values, cmp.output, cmp.left, cmp.right);
+                                            let implies: seq_facts → need = λ h => {
+                                                let ⟨h1, p1, t1⟩ = h;
+                                                let ⟨h2, p2, _⟩ = t1;
+                                                ⟨j(eb, λ b _ => Loads(spans, values, before, b, loaded, place), p1.left),
+                                                 cmp.holds(values, p2.left)⟩
+                                            };
+                                            let step_gprs = λ (s: MachineState<M>) (rep: file.Represents(values, s.gprs))
+                                                (holds: cmp.op.Holds(values, cmp.output, cmp.left, cmp.right))
+                                                (feq: s.flags = word_cmp_flags(side.reg_left, values(64, loaded), read_gpr(side.reg, s.gprs))) => {
+                                                let zeroing = execute_normal(decoded_canonical(MovRI32(reg, BitVec::zero())), s);
+                                                let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
+                                                    file.represents_write(values, s.gprs, reg, None, BitVec::zero(n := 32).zero_extend(32), rep, trivial);
+                                                let sflags: (zeroing.flags = sub_flags(values(64, cmp.left), values(64, cmp.right))) =
+                                                    trans(feq, side.flags_eq(values, s.gprs, rep));
+                                                let fl_eq: (cmp.op.flag(zeroing.flags) = cmp.op.flag(sub_flags(values(64, cmp.left), values(64, cmp.right)))) =
+                                                    cong_fn(λ (fl: Flags) => cmp.op.flag(fl), sflags);
+                                                let written: (values(1, cmp.output).zero_extend(63) =
+                                                    condition_byte(cmp.op.flag(zeroing.flags)).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56))) =
+                                                    j(sym(fl_eq), λ fl _ => values(1, cmp.output).zero_extend(63) =
+                                                        condition_byte(fl).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56)),
+                                                        compare_written(values, cmp.op, cmp.output, cmp.left, cmp.right,
+                                                            values(64, cmp.left), values(64, cmp.right), read_gpr(reg, zeroing.gprs),
+                                                            holds, refl, refl,
+                                                            read_gpr_after_write(reg, BitVec::zero(n := 32).zero_extend(32), s.gprs)));
+                                                j(sym(cmp.op.executes<M>(low, zeroing)),
+                                                    λ gprs _ => out_file.Represents(values, gprs),
+                                                    file.cleared(low).write(reg, Some(Held(cmp.output, Bit))).represents_know(values,
+                                                        write_gpr(reg, condition_byte(cmp.op.flag(zeroing.flags)).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56)), zeroing.gprs),
+                                                        Compared(cmp.output, cmp.op, cmp.left, cmp.right),
+                                                        file.cleared(low).represents_write(values, zeroing.gprs, reg, Some(Held(cmp.output, Bit)),
+                                                            condition_byte(cmp.op.flag(zeroing.flags)).concat(read_gpr(reg, zeroing.gprs).drop_low(8, 56)),
+                                                            zeroed, written), holds))
+                                            };
+                                            emits_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                                                seq_facts, before, after, same_heap, out_e,
+                                                emits_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                                                    need, seq_facts, implies, before, before, out_e,
+                                                    word_cmp_then_block_emits<M>(saves, site, laid, stack, top, spans, loan,
+                                                        values, d, s0, prog, file, out_file, loaded, place, addr, side.reg_left, side.reg,
+                                                        tail, setcc_tail_reads(cmp.op, low), is_true_of_eq(leaves_all(tail, body_kept(saves)), left_ok),
+                                                        cmp.op.Holds(values, cmp.output, cmp.left, cmp.right), step_gprs, later, names, before)))
+                                        },
+                                    }
                                 },
                             },
                         },
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2298,20 +2264,17 @@ fn emit_fused3_at(saves: Nat, prog: Prog, file: File, i1, i2, i3: Instr, dst: Gp
                 },
             },
         },
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => None,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => None,
-                Inl(_) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => None,
+                    Inl(_) => match src.eq_dec(loaded) {
                         Inr(_) => None,
-                        Inl(_) => match src.eq_dec(loaded) {
-                            Inr(_) => None,
-                            Inl(_) => emit_fused2_at(saves, prog, file, Load(8, 64, alias, place), i3, dst, later, names),
-                        },
+                        Inl(_) => emit_fused2_at(saves, prog, file, Load(8, alias, place), i3, dst, later, names),
                     },
-                    _ => None,
                 },
+                _ => None,
             },
         },
         _ => None,
@@ -2345,20 +2308,17 @@ theorem emit_fused3_at_grows(saves: Nat, prog: Prog, file: File, i1, i2, i3: Ins
                 },
             },
         },
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(_) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match src.eq_dec(loaded) {
                         Inr(_) => trivial,
-                        Inl(_) => match src.eq_dec(loaded) {
-                            Inr(_) => trivial,
-                            Inl(_) => emit_fused2_at_grows(saves, prog, file, Load(8, 64, alias, place), i3, dst, later, names),
-                        },
+                        Inl(_) => emit_fused2_at_grows(saves, prog, file, Load(8, alias, place), i3, dst, later, names),
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2434,26 +2394,23 @@ theorem emit_fused3_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.la
                 },
             },
         },
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(eb) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(ev) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(eb) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(ewm) => match src.eq_dec(loaded) {
                         Inr(_) => trivial,
-                        Inl(ewm) => match src.eq_dec(loaded) {
-                            Inr(_) => trivial,
-                            Inl(esrc) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                InstrsHold(spans, blocks, values, [Load(8, 64, alias, place), i3], before, after),
-                                InstrsHold(spans, blocks, values, [Load(bytes, view, loaded, place), Compute(Move(wm, alias, src)), i3], before, after),
-                                λ h => instrs_hold_load_move(spans, blocks, values, bytes, view, loaded, place, wm, alias, src, eb, ev, ewm, esrc, [i3], before, after, h),
-                                before, after, emit_fused2_at(saves, prog, file, Load(8, 64, alias, place), i3, dst, later, names),
-                                emit_fused2_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, values, d, s0, prog, file,
-                                    Load(8, 64, alias, place), i3, dst, later, names, before, after)),
-                        },
+                        Inl(esrc) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                            InstrsHold(spans, blocks, values, [Load(8, alias, place), i3], before, after),
+                            InstrsHold(spans, blocks, values, [Load(bytes, loaded, place), Compute(Move(wm, alias, src)), i3], before, after),
+                            λ h => instrs_hold_load_move(spans, blocks, values, bytes, loaded, place, wm, alias, src, eb, ewm, esrc, [i3], before, after, h),
+                            before, after, emit_fused2_at(saves, prog, file, Load(8, alias, place), i3, dst, later, names),
+                            emit_fused2_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, values, d, s0, prog, file,
+                                Load(8, alias, place), i3, dst, later, names, before, after)),
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2493,60 +2450,57 @@ fn add_step_of(step, out, al, ar: Nat) → Option<AddStep(step, out, al, ar)> {
 }
 
 // 4-instruction fused step (`[Folded, Folded, Folded, Into(dst)]`):
-// `[Load(8, 64, loaded, place), UnsignedLessThan(64, cond, cl, cr), Resize(1, 64, step, cond), Add(64, out, al, ar)]`
+// `[Load(8, loaded, place), UnsignedLessThan(64, cond, cl, cr), Resize(1, 64, step, cond), Add(64, out, al, ar)]`
 // Emits `CMP [mem], reg; [MOV dst, src;] ADC dst, dst` (if `acc` is `known_double`)
 // or `CMP [mem], reg; [MOV dst, src;] ADC dst, 0` (e.g. `stree_lower_bound`).
 fn emit_fused4_at(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4: Instr, dst: Gpr, later: List<Place>, names: Nat) → Option<Emitted> {
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => None,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => None,
-                Inl(_) => match i2 {
-                    Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
-                        Inr(_) => None,
-                        Inl(_) => match i3 {
-                            Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+            Inl(_) => match i2 {
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => None,
+                    Inl(_) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => None,
+                            Inl(_) => match to.eq_dec(64) {
                                 Inr(_) => None,
-                                Inl(_) => match to.eq_dec(64) {
+                                Inl(_) => match cond2.eq_dec(cond) {
                                     Inr(_) => None,
-                                    Inl(_) => match cond2.eq_dec(cond) {
-                                        Inr(_) => None,
-                                        Inl(_) => match i4 {
-                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
-                                                Inr(_) => None,
-                                                Inl(_) => match add_step_of(step, out, al, ar) {
+                                    Inl(_) => match i4 {
+                                        Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                            Inr(_) => None,
+                                            Inl(_) => match add_step_of(step, out, al, ar) {
+                                                None => None,
+                                                Some(as_) => match file.word_cmp_addr(place) {
                                                     None => None,
-                                                    Some(as_) => match file.word_cmp_addr(place) {
+                                                    Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
                                                         None => None,
-                                                        Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                        Some(side) => match file.carry_tail_kind(as_.acc) {
                                                             None => None,
-                                                            Some(side) => match file.carry_tail_kind(as_.acc) {
-                                                                None => None,
-                                                                Some(tk) => {
-                                                                    let tail = tk.code(dst);
-                                                                    match leaves_all(tail, body_kept(saves)) {
-                                                                        False => None,
-                                                                        True => Some(Emitted(
-                                                                            At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
-                                                                            file.write(dst, Some(Held(out, Word))), later, names)),
-                                                                    }
-                                                                },
+                                                            Some(tk) => {
+                                                                let tail = tk.code(dst);
+                                                                match leaves_all(tail, body_kept(saves)) {
+                                                                    False => None,
+                                                                    True => Some(Emitted(
+                                                                        At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
+                                                                        file.write(dst, Some(Held(out, Word))), later, names)),
+                                                                }
                                                             },
                                                         },
                                                     },
                                                 },
                                             },
-                                            _ => None,
                                         },
+                                        _ => None,
                                     },
                                 },
                             },
-                            _ => None,
                         },
+                        _ => None,
                     },
-                    _ => None,
                 },
+                _ => None,
             },
         },
         _ => None,
@@ -2563,50 +2517,47 @@ fn emit_fused4(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4: Instr, placem
 theorem emit_fused4_at_grows(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4: Instr, dst: Gpr, later: List<Place>, names: Nat):
     Grows(prog, emit_fused4_at(saves, prog, file, i1, i2, i3, i4, dst, later, names)) {
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(_) => match i2 {
-                    Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
-                        Inr(_) => trivial,
-                        Inl(_) => match i3 {
-                            Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+            Inl(_) => match i2 {
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(_) => match to.eq_dec(64) {
                                 Inr(_) => trivial,
-                                Inl(_) => match to.eq_dec(64) {
+                                Inl(_) => match cond2.eq_dec(cond) {
                                     Inr(_) => trivial,
-                                    Inl(_) => match cond2.eq_dec(cond) {
-                                        Inr(_) => trivial,
-                                        Inl(_) => match i4 {
-                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
-                                                Inr(_) => trivial,
-                                                Inl(_) => match add_step_of(step, out, al, ar) {
+                                    Inl(_) => match i4 {
+                                        Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                            Inr(_) => trivial,
+                                            Inl(_) => match add_step_of(step, out, al, ar) {
+                                                None => trivial,
+                                                Some(as_) => match file.word_cmp_addr(place) {
                                                     None => trivial,
-                                                    Some(as_) => match file.word_cmp_addr(place) {
+                                                    Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
                                                         None => trivial,
-                                                        Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                        Some(side) => match file.carry_tail_kind(as_.acc) {
                                                             None => trivial,
-                                                            Some(side) => match file.carry_tail_kind(as_.acc) {
-                                                                None => trivial,
-                                                                Some(tk) => match leaves_all(tk.code(dst), body_kept(saves)) {
-                                                                    False => trivial,
-                                                                    True => Exists(2, refl),
-                                                                },
+                                                            Some(tk) => match leaves_all(tk.code(dst), body_kept(saves)) {
+                                                                False => trivial,
+                                                                True => Exists(2, refl),
                                                             },
                                                         },
                                                     },
                                                 },
                                             },
-                                            _ => trivial,
                                         },
+                                        _ => trivial,
                                     },
                                 },
                             },
-                            _ => trivial,
                         },
+                        _ => trivial,
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2630,110 +2581,106 @@ theorem emit_fused4_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.la
         emit_fused4_at(saves, prog, file, i1, i2, i3, i4, dst, later, names)) {
     let mem = heap_in<M>(site.data, spans);
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(eb) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(ev) => match i2 {
-                    Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
-                        Inr(_) => trivial,
-                        Inl(ewc) => match i3 {
-                            Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+            Inl(eb) => match i2 {
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(ewc) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(ef) => match to.eq_dec(64) {
                                 Inr(_) => trivial,
-                                Inl(ef) => match to.eq_dec(64) {
+                                Inl(et) => match cond2.eq_dec(cond) {
                                     Inr(_) => trivial,
-                                    Inl(et) => match cond2.eq_dec(cond) {
-                                        Inr(_) => trivial,
-                                        Inl(ec) => match i4 {
-                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
-                                                Inr(_) => trivial,
-                                                Inl(ewa) => match add_step_of(step, out, al, ar) {
+                                    Inl(ec) => match i4 {
+                                        Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                            Inr(_) => trivial,
+                                            Inl(ewa) => match add_step_of(step, out, al, ar) {
+                                                None => trivial,
+                                                Some(as_) => match file.word_cmp_addr(place) {
                                                     None => trivial,
-                                                    Some(as_) => match file.word_cmp_addr(place) {
+                                                    Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
                                                         None => trivial,
-                                                        Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                        Some(side) => match file.carry_tail_kind(as_.acc) {
                                                             None => trivial,
-                                                            Some(side) => match file.carry_tail_kind(as_.acc) {
-                                                                None => trivial,
-                                                                Some(tk) => {
-                                                                    let tail = tk.code(dst);
-                                                                    match left_ok: leaves_all(tail, body_kept(saves)) {
-                                                                        False => trivial,
-                                                                        True => {
-                                                                            let seq_facts = InstrsHold(spans, blocks, values,
-                                                                                [Load(bytes, view, loaded, place), Compute(UnsignedLessThan(wc, cond, cl, cr)),
-                                                                                 Compute(Resize(from, to, step, cond2)), Compute(Add(wa, out, al, ar))],
-                                                                                before, after);
-                                                                            let out_file = file.write(dst, Some(Held(out, Word)));
-                                                                            let out_e = Emitted(
-                                                                                At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
-                                                                                out_file, later, names);
-                                                                            let extra = values(64, out) = values(64, as_.acc).add(bit_word(sub_flags(values(64, cl), values(64, cr)).cf));
-                                                                            let need = Loads(spans, values, before, 8, 64, loaded, place) ∧ extra;
-                                                                            let same_heap = λ (h: seq_facts) => {
-                                                                                let ⟨h1, p1, t1⟩ = h;
-                                                                                let ⟨h2, p2, t2⟩ = t1;
-                                                                                let ⟨h3, p3, t3⟩ = t2;
-                                                                                let ⟨h4, p4h, done⟩ = t3;
-                                                                                trans(done, trans(p4h.right, trans(p3.right, trans(p2.right, p1.right))))
-                                                                            };
-                                                                            let implies: seq_facts → need = λ h => {
-                                                                                let ⟨h1, p1, t1⟩ = h;
-                                                                                let ⟨h2, p2, t2⟩ = t1;
-                                                                                let ⟨h3, p3, t3⟩ = t2;
-                                                                                let ⟨h4, p4h, _⟩ = t3;
-                                                                                let hload: Loads(spans, values, before, 8, 64, loaded, place) =
-                                                                                    j(ev, λ v _ => Loads(spans, values, before, 8, v, loaded, place),
-                                                                                        j(eb, λ b _ => Loads(spans, values, before, b, view, loaded, place), p1.left));
-                                                                                let hcmp: (values(1, cond) = bit_value(values(64, cl).unsigned_lt_bit(values(64, cr)), 1)) =
-                                                                                    j(ewc, λ k _ => values(1, cond) = bit_value(values(k, cl).unsigned_lt_bit(values(k, cr)), 1), p2.left);
-                                                                                let hres: (values(64, step) = values(1, cond).resize(64)) =
-                                                                                    j(ec, λ c _ => values(64, step) = values(1, c).resize(64),
-                                                                                        j(ef, λ f _ => values(64, step) = values(f, cond2).resize(64),
-                                                                                            j(et, λ t _ => values(t, step) = values(from, cond2).resize(t), p3.left)));
-                                                                                let hadd: (values(64, out) = values(64, al).add(values(64, ar))) =
-                                                                                    j(ewa, λ k _ => values(k, out) = values(k, al).add(values(k, ar)), p4h.left);
-                                                                                let hstep = carry_word_from_cmp(values, cond, cl, cr, step, hcmp, hres);
-                                                                                ⟨hload, trans(as_.holds(values, hadd),
-                                                                                    cong_fn(λ (u: BitVec(64)) => values(64, as_.acc).add(u), hstep))⟩
-                                                                            };
-                                                                            let step_gprs = λ (s: MachineState<M>) (rep: file.Represents(values, s.gprs))
-                                                                                (holds: extra) (feq: s.flags = word_cmp_flags(side.reg_left, values(64, loaded), read_gpr(side.reg, s.gprs))) => {
-                                                                                let cf_eq: (s.flags.cf = sub_flags(values(64, cl), values(64, cr)).cf) =
-                                                                                    cong_fn<Flags, Bool>(λ f => f.cf, trans(feq, side.flags_eq(values, s.gprs, rep)));
-                                                                                let val_eq: (values(64, out) = values(64, as_.acc).add(bit_word(s.flags.cf))) =
-                                                                                    trans(holds, cong_fn(λ (b: Bool) => values(64, as_.acc).add(bit_word(b)), sym(cf_eq)));
-                                                                                j(sym(tk.gprs<M>(dst, values, s, rep)),
-                                                                                    λ g _ => out_file.Represents(values, g),
-                                                                                    file.represents_write(values, s.gprs, dst, Some(Held(out, Word)),
-                                                                                        values(64, as_.acc).add(bit_word(s.flags.cf)), rep, val_eq))
-                                                                            };
-                                                                            emits_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                                                                seq_facts, before, after, same_heap, out_e,
-                                                                                emits_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                                                                    need, seq_facts, implies, before, before, out_e,
-                                                                                    word_cmp_then_block_emits<M>(saves, site, laid, stack, top, spans, loan,
-                                                                                        values, d, s0, prog, file, out_file, loaded, place, addr, side.reg_left, side.reg,
-                                                                                        tail, tk.reads(dst), is_true_of_eq(leaves_all(tail, body_kept(saves)), left_ok),
-                                                                                        extra, step_gprs, later, names, before)))
-                                                                        },
-                                                                    }
-                                                                },
+                                                            Some(tk) => {
+                                                                let tail = tk.code(dst);
+                                                                match left_ok: leaves_all(tail, body_kept(saves)) {
+                                                                    False => trivial,
+                                                                    True => {
+                                                                        let seq_facts = InstrsHold(spans, blocks, values,
+                                                                            [Load(bytes, loaded, place), Compute(UnsignedLessThan(wc, cond, cl, cr)),
+                                                                             Compute(Resize(from, to, step, cond2)), Compute(Add(wa, out, al, ar))],
+                                                                            before, after);
+                                                                        let out_file = file.write(dst, Some(Held(out, Word)));
+                                                                        let out_e = Emitted(
+                                                                            At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
+                                                                            out_file, later, names);
+                                                                        let extra = values(64, out) = values(64, as_.acc).add(bit_word(sub_flags(values(64, cl), values(64, cr)).cf));
+                                                                        let need = Loads(spans, values, before, 8, loaded, place) ∧ extra;
+                                                                        let same_heap = λ (h: seq_facts) => {
+                                                                            let ⟨h1, p1, t1⟩ = h;
+                                                                            let ⟨h2, p2, t2⟩ = t1;
+                                                                            let ⟨h3, p3, t3⟩ = t2;
+                                                                            let ⟨h4, p4h, done⟩ = t3;
+                                                                            trans(done, trans(p4h.right, trans(p3.right, trans(p2.right, p1.right))))
+                                                                        };
+                                                                        let implies: seq_facts → need = λ h => {
+                                                                            let ⟨h1, p1, t1⟩ = h;
+                                                                            let ⟨h2, p2, t2⟩ = t1;
+                                                                            let ⟨h3, p3, t3⟩ = t2;
+                                                                            let ⟨h4, p4h, _⟩ = t3;
+                                                                            let hload: Loads(spans, values, before, 8, loaded, place) =
+                                                                                j(eb, λ b _ => Loads(spans, values, before, b, loaded, place), p1.left);
+                                                                            let hcmp: (values(1, cond) = bit_value(values(64, cl).unsigned_lt_bit(values(64, cr)), 1)) =
+                                                                                j(ewc, λ k _ => values(1, cond) = bit_value(values(k, cl).unsigned_lt_bit(values(k, cr)), 1), p2.left);
+                                                                            let hres: (values(64, step) = values(1, cond).resize(64)) =
+                                                                                j(ec, λ c _ => values(64, step) = values(1, c).resize(64),
+                                                                                    j(ef, λ f _ => values(64, step) = values(f, cond2).resize(64),
+                                                                                        j(et, λ t _ => values(t, step) = values(from, cond2).resize(t), p3.left)));
+                                                                            let hadd: (values(64, out) = values(64, al).add(values(64, ar))) =
+                                                                                j(ewa, λ k _ => values(k, out) = values(k, al).add(values(k, ar)), p4h.left);
+                                                                            let hstep = carry_word_from_cmp(values, cond, cl, cr, step, hcmp, hres);
+                                                                            ⟨hload, trans(as_.holds(values, hadd),
+                                                                                cong_fn(λ (u: BitVec(64)) => values(64, as_.acc).add(u), hstep))⟩
+                                                                        };
+                                                                        let step_gprs = λ (s: MachineState<M>) (rep: file.Represents(values, s.gprs))
+                                                                            (holds: extra) (feq: s.flags = word_cmp_flags(side.reg_left, values(64, loaded), read_gpr(side.reg, s.gprs))) => {
+                                                                            let cf_eq: (s.flags.cf = sub_flags(values(64, cl), values(64, cr)).cf) =
+                                                                                cong_fn<Flags, Bool>(λ f => f.cf, trans(feq, side.flags_eq(values, s.gprs, rep)));
+                                                                            let val_eq: (values(64, out) = values(64, as_.acc).add(bit_word(s.flags.cf))) =
+                                                                                trans(holds, cong_fn(λ (b: Bool) => values(64, as_.acc).add(bit_word(b)), sym(cf_eq)));
+                                                                            j(sym(tk.gprs<M>(dst, values, s, rep)),
+                                                                                λ g _ => out_file.Represents(values, g),
+                                                                                file.represents_write(values, s.gprs, dst, Some(Held(out, Word)),
+                                                                                    values(64, as_.acc).add(bit_word(s.flags.cf)), rep, val_eq))
+                                                                        };
+                                                                        emits_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                                                                            seq_facts, before, after, same_heap, out_e,
+                                                                            emits_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                                                                                need, seq_facts, implies, before, before, out_e,
+                                                                                word_cmp_then_block_emits<M>(saves, site, laid, stack, top, spans, loan,
+                                                                                    values, d, s0, prog, file, out_file, loaded, place, addr, side.reg_left, side.reg,
+                                                                                    tail, tk.reads(dst), is_true_of_eq(leaves_all(tail, body_kept(saves)), left_ok),
+                                                                                    extra, step_gprs, later, names, before)))
+                                                                    },
+                                                                }
                                                             },
                                                         },
                                                     },
                                                 },
                                             },
-                                            _ => trivial,
                                         },
+                                        _ => trivial,
                                     },
                                 },
                             },
-                            _ => trivial,
                         },
+                        _ => trivial,
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2755,73 +2702,70 @@ theorem emit_fused4_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
 }
 
 // 5-instruction fused step (`[Folded, Folded, Folded, Folded, Into(dst)]`):
-// `[Load(8, 64, loaded, place), UnsignedLessThan(64, cond, cl, cr), Resize(1, 64, step, cond),
+// `[Load(8, loaded, place), UnsignedLessThan(64, cond, cl, cr), Resize(1, 64, step, cond),
 //   DoubleInstr(dbl, x), Add(64, out, al, ar)]`
 // Emits `CMP [mem], reg; [MOV dst, rx;] ADC dst, dst` (e.g. `eytzinger_lower_bound`).
 fn emit_fused5_at(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5: Instr, dst: Gpr, later: List<Place>, names: Nat) → Option<Emitted> {
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => None,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => None,
-                Inl(_) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => None,
+                    Inl(_) => match src.eq_dec(loaded) {
                         Inr(_) => None,
-                        Inl(_) => match src.eq_dec(loaded) {
-                            Inr(_) => None,
-                            Inl(_) => emit_fused4_at(saves, prog, file, Load(8, 64, alias, place), i3, i4, i5, dst, later, names),
-                        },
+                        Inl(_) => emit_fused4_at(saves, prog, file, Load(8, alias, place), i3, i4, i5, dst, later, names),
                     },
-                    Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
-                        Inr(_) => None,
-                        Inl(_) => match i3 {
-                            Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                },
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => None,
+                    Inl(_) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => None,
+                            Inl(_) => match to.eq_dec(64) {
                                 Inr(_) => None,
-                                Inl(_) => match to.eq_dec(64) {
+                                Inl(_) => match cond2.eq_dec(cond) {
                                     Inr(_) => None,
-                                    Inl(_) => match cond2.eq_dec(cond) {
-                                        Inr(_) => None,
-                                        Inl(_) => match double_instr_of(i4) {
-                                            None => None,
-                                            Some(dbl) => match i5 {
-                                                Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
-                                                    Inr(_) => None,
-                                                    Inl(_) => match add_step_of(step, out, al, ar) {
-                                                        None => None,
-                                                        Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
-                                                            Inr(_) => None,
-                                                            Inl(_) => match file.word_cmp_addr(place) {
+                                    Inl(_) => match double_instr_of(i4) {
+                                        None => None,
+                                        Some(dbl) => match i5 {
+                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                                Inr(_) => None,
+                                                Inl(_) => match add_step_of(step, out, al, ar) {
+                                                    None => None,
+                                                    Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
+                                                        Inr(_) => None,
+                                                        Inl(_) => match file.word_cmp_addr(place) {
+                                                            None => None,
+                                                            Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
                                                                 None => None,
-                                                                Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                                Some(side) => match file.find(Held(dbl.x, Word)) {
                                                                     None => None,
-                                                                    Some(side) => match file.find(Held(dbl.x, Word)) {
-                                                                        None => None,
-                                                                        Some(fx) => {
-                                                                            let tail = carry_tail_double(dst, fx.register);
-                                                                            match leaves_all(tail, body_kept(saves)) {
-                                                                                False => None,
-                                                                                True => Some(Emitted(
-                                                                                    At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
-                                                                                    file.write(dst, Some(Held(out, Word))), later, names)),
-                                                                            }
-                                                                        },
+                                                                    Some(fx) => {
+                                                                        let tail = carry_tail_double(dst, fx.register);
+                                                                        match leaves_all(tail, body_kept(saves)) {
+                                                                            False => None,
+                                                                            True => Some(Emitted(
+                                                                                At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
+                                                                                file.write(dst, Some(Held(out, Word))), later, names)),
+                                                                        }
                                                                     },
                                                                 },
                                                             },
                                                         },
                                                     },
                                                 },
-                                                _ => None,
                                             },
+                                            _ => None,
                                         },
                                     },
                                 },
                             },
-                            _ => None,
                         },
+                        _ => None,
                     },
-                    _ => None,
                 },
+                _ => None,
             },
         },
         _ => None,
@@ -2838,63 +2782,60 @@ fn emit_fused5(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5: Instr, pl
 theorem emit_fused5_at_grows(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5: Instr, dst: Gpr, later: List<Place>, names: Nat):
     Grows(prog, emit_fused5_at(saves, prog, file, i1, i2, i3, i4, i5, dst, later, names)) {
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(_) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match src.eq_dec(loaded) {
                         Inr(_) => trivial,
-                        Inl(_) => match src.eq_dec(loaded) {
-                            Inr(_) => trivial,
-                            Inl(_) => emit_fused4_at_grows(saves, prog, file, Load(8, 64, alias, place), i3, i4, i5, dst, later, names),
-                        },
+                        Inl(_) => emit_fused4_at_grows(saves, prog, file, Load(8, alias, place), i3, i4, i5, dst, later, names),
                     },
-                    Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
-                        Inr(_) => trivial,
-                        Inl(_) => match i3 {
-                            Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                },
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(_) => match to.eq_dec(64) {
                                 Inr(_) => trivial,
-                                Inl(_) => match to.eq_dec(64) {
+                                Inl(_) => match cond2.eq_dec(cond) {
                                     Inr(_) => trivial,
-                                    Inl(_) => match cond2.eq_dec(cond) {
-                                        Inr(_) => trivial,
-                                        Inl(_) => match double_instr_of(i4) {
-                                            None => trivial,
-                                            Some(dbl) => match i5 {
-                                                Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
-                                                    Inr(_) => trivial,
-                                                    Inl(_) => match add_step_of(step, out, al, ar) {
-                                                        None => trivial,
-                                                        Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
-                                                            Inr(_) => trivial,
-                                                            Inl(_) => match file.word_cmp_addr(place) {
+                                    Inl(_) => match double_instr_of(i4) {
+                                        None => trivial,
+                                        Some(dbl) => match i5 {
+                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                                Inr(_) => trivial,
+                                                Inl(_) => match add_step_of(step, out, al, ar) {
+                                                    None => trivial,
+                                                    Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
+                                                        Inr(_) => trivial,
+                                                        Inl(_) => match file.word_cmp_addr(place) {
+                                                            None => trivial,
+                                                            Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
                                                                 None => trivial,
-                                                                Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                                Some(side) => match file.find(Held(dbl.x, Word)) {
                                                                     None => trivial,
-                                                                    Some(side) => match file.find(Held(dbl.x, Word)) {
-                                                                        None => trivial,
-                                                                        Some(fx) => match leaves_all(carry_tail_double(dst, fx.register), body_kept(saves)) {
-                                                                            False => trivial,
-                                                                            True => Exists(2, refl),
-                                                                        },
+                                                                    Some(fx) => match leaves_all(carry_tail_double(dst, fx.register), body_kept(saves)) {
+                                                                        False => trivial,
+                                                                        True => Exists(2, refl),
                                                                     },
                                                                 },
                                                             },
                                                         },
                                                     },
                                                 },
-                                                _ => trivial,
                                             },
+                                            _ => trivial,
                                         },
                                     },
                                 },
                             },
-                            _ => trivial,
                         },
+                        _ => trivial,
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -2918,152 +2859,148 @@ theorem emit_fused5_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.la
         emit_fused5_at(saves, prog, file, i1, i2, i3, i4, i5, dst, later, names)) {
     let mem = heap_in<M>(site.data, spans);
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(eb) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(ev) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(eb) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(ewm) => match src.eq_dec(loaded) {
                         Inr(_) => trivial,
-                        Inl(ewm) => match src.eq_dec(loaded) {
-                            Inr(_) => trivial,
-                            Inl(esrc) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                InstrsHold(spans, blocks, values, [Load(8, 64, alias, place), i3, i4, i5], before, after),
-                                InstrsHold(spans, blocks, values, [Load(bytes, view, loaded, place), Compute(Move(wm, alias, src)), i3, i4, i5], before, after),
-                                λ h => instrs_hold_load_move(spans, blocks, values, bytes, view, loaded, place, wm, alias, src, eb, ev, ewm, esrc, [i3, i4, i5], before, after, h),
-                                before, after, emit_fused4_at(saves, prog, file, Load(8, 64, alias, place), i3, i4, i5, dst, later, names),
-                                emit_fused4_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, values, d, s0, prog, file,
-                                    Load(8, 64, alias, place), i3, i4, i5, dst, later, names, before, after)),
-                        },
+                        Inl(esrc) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                            InstrsHold(spans, blocks, values, [Load(8, alias, place), i3, i4, i5], before, after),
+                            InstrsHold(spans, blocks, values, [Load(bytes, loaded, place), Compute(Move(wm, alias, src)), i3, i4, i5], before, after),
+                            λ h => instrs_hold_load_move(spans, blocks, values, bytes, loaded, place, wm, alias, src, eb, ewm, esrc, [i3, i4, i5], before, after, h),
+                            before, after, emit_fused4_at(saves, prog, file, Load(8, alias, place), i3, i4, i5, dst, later, names),
+                            emit_fused4_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, values, d, s0, prog, file,
+                                Load(8, alias, place), i3, i4, i5, dst, later, names, before, after)),
                     },
-                    Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
-                        Inr(_) => trivial,
-                        Inl(ewc) => match i3 {
-                            Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                },
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(ewc) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(ef) => match to.eq_dec(64) {
                                 Inr(_) => trivial,
-                                Inl(ef) => match to.eq_dec(64) {
+                                Inl(et) => match cond2.eq_dec(cond) {
                                     Inr(_) => trivial,
-                                    Inl(et) => match cond2.eq_dec(cond) {
-                                        Inr(_) => trivial,
-                                        Inl(ec) => match double_instr_of(i4) {
-                                            None => trivial,
-                                            Some(dbl) => match i5 {
-                                                Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
-                                                    Inr(_) => trivial,
-                                                    Inl(ewa) => match add_step_of(step, out, al, ar) {
-                                                        None => trivial,
-                                                        Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
-                                                            Inr(_) => trivial,
-                                                            Inl(ed) => match file.word_cmp_addr(place) {
+                                    Inl(ec) => match double_instr_of(i4) {
+                                        None => trivial,
+                                        Some(dbl) => match i5 {
+                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                                Inr(_) => trivial,
+                                                Inl(ewa) => match add_step_of(step, out, al, ar) {
+                                                    None => trivial,
+                                                    Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
+                                                        Inr(_) => trivial,
+                                                        Inl(ed) => match file.word_cmp_addr(place) {
+                                                            None => trivial,
+                                                            Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
                                                                 None => trivial,
-                                                                Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                                Some(side) => match file.find(Held(dbl.x, Word)) {
                                                                     None => trivial,
-                                                                    Some(side) => match file.find(Held(dbl.x, Word)) {
-                                                                        None => trivial,
-                                                                        Some(fx) => match left_ok: leaves_all(carry_tail_double(dst, fx.register), body_kept(saves)) as λ b =>
-                                                                            MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
-                                                                                InstrsHold(spans, blocks, values,
-                                                                                    [Load(bytes, view, loaded, place), Compute(UnsignedLessThan(wc, cond, cl, cr)),
+                                                                    Some(fx) => match left_ok: leaves_all(carry_tail_double(dst, fx.register), body_kept(saves)) as λ b =>
+                                                                        MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
+                                                                            InstrsHold(spans, blocks, values,
+                                                                                [Load(bytes, loaded, place), Compute(UnsignedLessThan(wc, cond, cl, cr)),
+                                                                                 Compute(Resize(from, to, step, cond2)), i4, Compute(Add(wa, out, al, ar))],
+                                                                                before, after), before, after,
+                                                                            match b {
+                                                                                False => None,
+                                                                                True => Some(Emitted(
+                                                                                    At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(carry_tail_double(dst, fx.register))),
+                                                                                    file.write(dst, Some(Held(out, Word))), later, names)),
+                                                                            }) {
+                                                                        False => trivial,
+                                                                        True => {
+                                                                            let tail = carry_tail_double(dst, fx.register);
+                                                                                let seq_facts = InstrsHold(spans, blocks, values,
+                                                                                    [Load(bytes, loaded, place), Compute(UnsignedLessThan(wc, cond, cl, cr)),
                                                                                      Compute(Resize(from, to, step, cond2)), i4, Compute(Add(wa, out, al, ar))],
-                                                                                    before, after), before, after,
-                                                                                match b {
-                                                                                    False => None,
-                                                                                    True => Some(Emitted(
-                                                                                        At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(carry_tail_double(dst, fx.register))),
-                                                                                        file.write(dst, Some(Held(out, Word))), later, names)),
-                                                                                }) {
-                                                                            False => trivial,
-                                                                            True => {
-                                                                                let tail = carry_tail_double(dst, fx.register);
-                                                                                    let seq_facts = InstrsHold(spans, blocks, values,
-                                                                                        [Load(bytes, view, loaded, place), Compute(UnsignedLessThan(wc, cond, cl, cr)),
-                                                                                         Compute(Resize(from, to, step, cond2)), i4, Compute(Add(wa, out, al, ar))],
-                                                                                        before, after);
-                                                                                    let out_file = file.write(dst, Some(Held(out, Word)));
-                                                                                    let out_e = Emitted(
-                                                                                        At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
-                                                                                        out_file, later, names);
-                                                                                    let extra = values(64, out) = (values(64, dbl.x).add(values(64, dbl.x))).add(bit_word(sub_flags(values(64, cl), values(64, cr)).cf));
-                                                                                    let need = Loads(spans, values, before, 8, 64, loaded, place) ∧ extra;
-                                                                                    let same_heap = λ (h: seq_facts) => {
-                                                                                        let ⟨h1, p1, t1⟩ = h;
-                                                                                        let ⟨h2, p2, t2⟩ = t1;
-                                                                                        let ⟨h3, p3, t3⟩ = t2;
-                                                                                        let ⟨h4, p4h, t4⟩ = t3;
-                                                                                        let ⟨h5, p5h, done⟩ = t4;
-                                                                                        let d4 = dbl.holds(spans, blocks, values, h3, h4, p4h);
-                                                                                        trans(done, trans(p5h.right, trans(d4.right, trans(p3.right, trans(p2.right, p1.right)))))
-                                                                                    };
-                                                                                    let implies: seq_facts → need = λ h => {
-                                                                                        let ⟨h1, p1, t1⟩ = h;
-                                                                                        let ⟨h2, p2, t2⟩ = t1;
-                                                                                        let ⟨h3, p3, t3⟩ = t2;
-                                                                                        let ⟨h4, p4h, t4⟩ = t3;
-                                                                                        let ⟨h5, p5h, _⟩ = t4;
-                                                                                        let hload: Loads(spans, values, before, 8, 64, loaded, place) =
-                                                                                            j(ev, λ v _ => Loads(spans, values, before, 8, v, loaded, place),
-                                                                                                j(eb, λ b _ => Loads(spans, values, before, b, view, loaded, place), p1.left));
-                                                                                        let hcmp: (values(1, cond) = bit_value(values(64, cl).unsigned_lt_bit(values(64, cr)), 1)) =
-                                                                                            j(ewc, λ k _ => values(1, cond) = bit_value(values(k, cl).unsigned_lt_bit(values(k, cr)), 1), p2.left);
-                                                                                        let hres: (values(64, step) = values(1, cond).resize(64)) =
-                                                                                            j(ec, λ c _ => values(64, step) = values(1, c).resize(64),
-                                                                                                j(ef, λ f _ => values(64, step) = values(f, cond2).resize(64),
-                                                                                                    j(et, λ t _ => values(t, step) = values(from, cond2).resize(t), p3.left)));
-                                                                                        let d4 = dbl.holds(spans, blocks, values, h3, h4, p4h);
-                                                                                        let hdbl: (values(64, dbl.doubled) = values(64, dbl.x).add(values(64, dbl.x))) =
-                                                                                            trans(d4.left, shift_left_one_eq_add_self(values(64, dbl.x)));
-                                                                                        let hadd: (values(64, out) = values(64, al).add(values(64, ar))) =
-                                                                                            j(ewa, λ k _ => values(k, out) = values(k, al).add(values(k, ar)), p5h.left);
-                                                                                        let hstep = carry_word_from_cmp(values, cond, cl, cr, step, hcmp, hres);
-                                                                                        ⟨hload, trans(as_.holds(values, hadd),
-                                                                                            rewrite_both(λ (u: BitVec(64)) (v: BitVec(64)) => u.add(v),
-                                                                                                trans(cong_fn(λ (id: Nat) => values(64, id), ed), hdbl), hstep))⟩
-                                                                                    };
-                                                                                    let step_gprs = λ (s: MachineState<M>) (rep: file.Represents(values, s.gprs))
-                                                                                        (holds: extra) (feq: s.flags = word_cmp_flags(side.reg_left, values(64, loaded), read_gpr(side.reg, s.gprs))) => {
-                                                                                        let cf_eq: (s.flags.cf = sub_flags(values(64, cl), values(64, cr)).cf) =
-                                                                                            cong_fn<Flags, Bool>(λ f => f.cf, trans(feq, side.flags_eq(values, s.gprs, rep)));
-                                                                                        let rx_eq: (read_gpr(fx.register, s.gprs) = values(64, dbl.x)) = sym(fx.at.rep(values, s.gprs, rep));
-                                                                                        let val_eq: (values(64, out) = read_gpr(fx.register, s.gprs).add_bits(read_gpr(fx.register, s.gprs), s.flags.cf)) =
-                                                                                            trans(holds, trans(
-                                                                                                cong_fn(λ (b: Bool) => (values(64, dbl.x).add(values(64, dbl.x))).add(bit_word(b)), sym(cf_eq)),
-                                                                                                trans(cong_fn(λ (u: BitVec(64)) => u.add(bit_word(s.flags.cf)),
-                                                                                                    eq2(λ (a: BitVec(64)) (b: BitVec(64)) => a.add(b), sym(rx_eq), sym(rx_eq))),
-                                                                                                    sym(add_bits_eq_add_carry(read_gpr(fx.register, s.gprs), read_gpr(fx.register, s.gprs), s.flags.cf)))));
-                                                                                        j(sym(carry_tail_double_gprs<M>(dst, fx.register, s)),
-                                                                                            λ g _ => out_file.Represents(values, g),
-                                                                                            file.represents_write(values, s.gprs, dst, Some(Held(out, Word)),
-                                                                                                read_gpr(fx.register, s.gprs).add_bits(read_gpr(fx.register, s.gprs), s.flags.cf),
-                                                                                                rep, val_eq))
-                                                                                    };
-                                                                                    emits_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                                                                        seq_facts, before, after, same_heap, out_e,
-                                                                                        emits_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                                                                            need, seq_facts, implies, before, before, out_e,
-                                                                                            word_cmp_then_block_emits<M>(saves, site, laid, stack, top, spans, loan,
-                                                                                                values, d, s0, prog, file, out_file, loaded, place, addr, side.reg_left, side.reg,
-                                                                                                tail, carry_tail_double_reads(dst, fx.register),
-                                                                                                is_true_of_eq(leaves_all(tail, body_kept(saves)), left_ok),
-                                                                                                extra, step_gprs, later, names, before)))
-                                                                                },
-                                                                        },
+                                                                                    before, after);
+                                                                                let out_file = file.write(dst, Some(Held(out, Word)));
+                                                                                let out_e = Emitted(
+                                                                                    At(At(prog, 0, addr.asm(side.reg_left, side.reg)), 0, asm_flag_block(tail)),
+                                                                                    out_file, later, names);
+                                                                                let extra = values(64, out) = (values(64, dbl.x).add(values(64, dbl.x))).add(bit_word(sub_flags(values(64, cl), values(64, cr)).cf));
+                                                                                let need = Loads(spans, values, before, 8, loaded, place) ∧ extra;
+                                                                                let same_heap = λ (h: seq_facts) => {
+                                                                                    let ⟨h1, p1, t1⟩ = h;
+                                                                                    let ⟨h2, p2, t2⟩ = t1;
+                                                                                    let ⟨h3, p3, t3⟩ = t2;
+                                                                                    let ⟨h4, p4h, t4⟩ = t3;
+                                                                                    let ⟨h5, p5h, done⟩ = t4;
+                                                                                    let d4 = dbl.holds(spans, blocks, values, h3, h4, p4h);
+                                                                                    trans(done, trans(p5h.right, trans(d4.right, trans(p3.right, trans(p2.right, p1.right)))))
+                                                                                };
+                                                                                let implies: seq_facts → need = λ h => {
+                                                                                    let ⟨h1, p1, t1⟩ = h;
+                                                                                    let ⟨h2, p2, t2⟩ = t1;
+                                                                                    let ⟨h3, p3, t3⟩ = t2;
+                                                                                    let ⟨h4, p4h, t4⟩ = t3;
+                                                                                    let ⟨h5, p5h, _⟩ = t4;
+                                                                                    let hload: Loads(spans, values, before, 8, loaded, place) =
+                                                                                        j(eb, λ b _ => Loads(spans, values, before, b, loaded, place), p1.left);
+                                                                                    let hcmp: (values(1, cond) = bit_value(values(64, cl).unsigned_lt_bit(values(64, cr)), 1)) =
+                                                                                        j(ewc, λ k _ => values(1, cond) = bit_value(values(k, cl).unsigned_lt_bit(values(k, cr)), 1), p2.left);
+                                                                                    let hres: (values(64, step) = values(1, cond).resize(64)) =
+                                                                                        j(ec, λ c _ => values(64, step) = values(1, c).resize(64),
+                                                                                            j(ef, λ f _ => values(64, step) = values(f, cond2).resize(64),
+                                                                                                j(et, λ t _ => values(t, step) = values(from, cond2).resize(t), p3.left)));
+                                                                                    let d4 = dbl.holds(spans, blocks, values, h3, h4, p4h);
+                                                                                    let hdbl: (values(64, dbl.doubled) = values(64, dbl.x).add(values(64, dbl.x))) =
+                                                                                        trans(d4.left, shift_left_one_eq_add_self(values(64, dbl.x)));
+                                                                                    let hadd: (values(64, out) = values(64, al).add(values(64, ar))) =
+                                                                                        j(ewa, λ k _ => values(k, out) = values(k, al).add(values(k, ar)), p5h.left);
+                                                                                    let hstep = carry_word_from_cmp(values, cond, cl, cr, step, hcmp, hres);
+                                                                                    ⟨hload, trans(as_.holds(values, hadd),
+                                                                                        rewrite_both(λ (u: BitVec(64)) (v: BitVec(64)) => u.add(v),
+                                                                                            trans(cong_fn(λ (id: Nat) => values(64, id), ed), hdbl), hstep))⟩
+                                                                                };
+                                                                                let step_gprs = λ (s: MachineState<M>) (rep: file.Represents(values, s.gprs))
+                                                                                    (holds: extra) (feq: s.flags = word_cmp_flags(side.reg_left, values(64, loaded), read_gpr(side.reg, s.gprs))) => {
+                                                                                    let cf_eq: (s.flags.cf = sub_flags(values(64, cl), values(64, cr)).cf) =
+                                                                                        cong_fn<Flags, Bool>(λ f => f.cf, trans(feq, side.flags_eq(values, s.gprs, rep)));
+                                                                                    let rx_eq: (read_gpr(fx.register, s.gprs) = values(64, dbl.x)) = sym(fx.at.rep(values, s.gprs, rep));
+                                                                                    let val_eq: (values(64, out) = read_gpr(fx.register, s.gprs).add_bits(read_gpr(fx.register, s.gprs), s.flags.cf)) =
+                                                                                        trans(holds, trans(
+                                                                                            cong_fn(λ (b: Bool) => (values(64, dbl.x).add(values(64, dbl.x))).add(bit_word(b)), sym(cf_eq)),
+                                                                                            trans(cong_fn(λ (u: BitVec(64)) => u.add(bit_word(s.flags.cf)),
+                                                                                                eq2(λ (a: BitVec(64)) (b: BitVec(64)) => a.add(b), sym(rx_eq), sym(rx_eq))),
+                                                                                                sym(add_bits_eq_add_carry(read_gpr(fx.register, s.gprs), read_gpr(fx.register, s.gprs), s.flags.cf)))));
+                                                                                    j(sym(carry_tail_double_gprs<M>(dst, fx.register, s)),
+                                                                                        λ g _ => out_file.Represents(values, g),
+                                                                                        file.represents_write(values, s.gprs, dst, Some(Held(out, Word)),
+                                                                                            read_gpr(fx.register, s.gprs).add_bits(read_gpr(fx.register, s.gprs), s.flags.cf),
+                                                                                            rep, val_eq))
+                                                                                };
+                                                                                emits_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                                                                                    seq_facts, before, after, same_heap, out_e,
+                                                                                    emits_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                                                                                        need, seq_facts, implies, before, before, out_e,
+                                                                                        word_cmp_then_block_emits<M>(saves, site, laid, stack, top, spans, loan,
+                                                                                            values, d, s0, prog, file, out_file, loaded, place, addr, side.reg_left, side.reg,
+                                                                                            tail, carry_tail_double_reads(dst, fx.register),
+                                                                                            is_true_of_eq(leaves_all(tail, body_kept(saves)), left_ok),
+                                                                                            extra, step_gprs, later, names, before)))
+                                                                            },
                                                                     },
                                                                 },
                                                             },
                                                         },
                                                     },
                                                 },
-                                                _ => trivial,
                                             },
+                                            _ => trivial,
                                         },
                                     },
                                 },
                             },
-                            _ => trivial,
                         },
+                        _ => trivial,
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -3085,24 +3022,21 @@ theorem emit_fused5_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
 }
 
 // 6-instruction fused step (`[Folded, Folded, Folded, Folded, Folded, Into(dst)]`):
-// `[Load(8, 64, loaded, place), Move(64, alias, loaded), UnsignedLessThan(64, ...), Resize(1, 64, ...), DoubleInstr, Add(64, ...)]`
+// `[Load(8, loaded, place), Move(64, alias, loaded), UnsignedLessThan(64, ...), Resize(1, 64, ...), DoubleInstr, Add(64, ...)]`
 // Delegates directly to `emit_fused5_at` via `instrs_hold_load_move`.
 fn emit_fused6_at(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5, i6: Instr, dst: Gpr, later: List<Place>, names: Nat) → Option<Emitted> {
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => None,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => None,
-                Inl(_) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => None,
+                    Inl(_) => match src.eq_dec(loaded) {
                         Inr(_) => None,
-                        Inl(_) => match src.eq_dec(loaded) {
-                            Inr(_) => None,
-                            Inl(_) => emit_fused5_at(saves, prog, file, Load(8, 64, alias, place), i3, i4, i5, i6, dst, later, names),
-                        },
+                        Inl(_) => emit_fused5_at(saves, prog, file, Load(8, alias, place), i3, i4, i5, i6, dst, later, names),
                     },
-                    _ => None,
                 },
+                _ => None,
             },
         },
         _ => None,
@@ -3119,20 +3053,17 @@ fn emit_fused6(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5, i6: Instr
 theorem emit_fused6_at_grows(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5, i6: Instr, dst: Gpr, later: List<Place>, names: Nat):
     Grows(prog, emit_fused6_at(saves, prog, file, i1, i2, i3, i4, i5, i6, dst, later, names)) {
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(_) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(_) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match src.eq_dec(loaded) {
                         Inr(_) => trivial,
-                        Inl(_) => match src.eq_dec(loaded) {
-                            Inr(_) => trivial,
-                            Inl(_) => emit_fused5_at_grows(saves, prog, file, Load(8, 64, alias, place), i3, i4, i5, i6, dst, later, names),
-                        },
+                        Inl(_) => emit_fused5_at_grows(saves, prog, file, Load(8, alias, place), i3, i4, i5, i6, dst, later, names),
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -3156,26 +3087,23 @@ theorem emit_fused6_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.la
         emit_fused6_at(saves, prog, file, i1, i2, i3, i4, i5, i6, dst, later, names)) {
     let mem = heap_in<M>(site.data, spans);
     match i1 {
-        Load(bytes, view, loaded, place) => match bytes.eq_dec(8) {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
             Inr(_) => trivial,
-            Inl(eb) => match view.eq_dec(64) {
-                Inr(_) => trivial,
-                Inl(ev) => match i2 {
-                    Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+            Inl(eb) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(ewm) => match src.eq_dec(loaded) {
                         Inr(_) => trivial,
-                        Inl(ewm) => match src.eq_dec(loaded) {
-                            Inr(_) => trivial,
-                            Inl(esrc) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-                                InstrsHold(spans, blocks, values, [Load(8, 64, alias, place), i3, i4, i5, i6], before, after),
-                                InstrsHold(spans, blocks, values, [Load(bytes, view, loaded, place), Compute(Move(wm, alias, src)), i3, i4, i5, i6], before, after),
-                                λ h => instrs_hold_load_move(spans, blocks, values, bytes, view, loaded, place, wm, alias, src, eb, ev, ewm, esrc, [i3, i4, i5, i6], before, after, h),
-                                before, after, emit_fused5_at(saves, prog, file, Load(8, 64, alias, place), i3, i4, i5, i6, dst, later, names),
-                                emit_fused5_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, values, d, s0, prog, file,
-                                    Load(8, 64, alias, place), i3, i4, i5, i6, dst, later, names, before, after)),
-                        },
+                        Inl(esrc) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
+                            InstrsHold(spans, blocks, values, [Load(8, alias, place), i3, i4, i5, i6], before, after),
+                            InstrsHold(spans, blocks, values, [Load(bytes, loaded, place), Compute(Move(wm, alias, src)), i3, i4, i5, i6], before, after),
+                            λ h => instrs_hold_load_move(spans, blocks, values, bytes, loaded, place, wm, alias, src, eb, ewm, esrc, [i3, i4, i5, i6], before, after, h),
+                            before, after, emit_fused5_at(saves, prog, file, Load(8, alias, place), i3, i4, i5, i6, dst, later, names),
+                            emit_fused5_at_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, values, d, s0, prog, file,
+                                Load(8, alias, place), i3, i4, i5, i6, dst, later, names, before, after)),
                     },
-                    _ => trivial,
                 },
+                _ => trivial,
             },
         },
         _ => trivial,
@@ -3691,32 +3619,11 @@ theorem Locals::word_set(self l: Locals, spans: Spans, values: Valuation(), boun
         trans(cong_fn<Locals, BitVec(64)>(λ x => x.words(64, out), sym(set)), Valuation::set_here(before.words, out, word_value(word), 64)))
 }
 
-// A loaded word held at its view's kind (`view_ok`): at 64 the word itself;
-// at 32 its view widened back, which is the word, since it was read from
-// four bytes or fewer.
-theorem load_view_held(values: Valuation(), bytes, view, output: Nat, list: List<BitVec(8)>, len: list.len() = bytes,
-    viewed: view_ok(bytes, view) = True, at_width: (w: Nat) → values(w, output) = word_value(word_of_bytes(list))(w)):
-    Held(output, view_kind(view)).Rep(values, word_of_bytes(list)) {
-    (match view.same(64) as λ b => (match b { True => True, False => view.same(32) && bytes.leb(4) }) = True →
-            Held(output, match b { True => Word, False => Narrow(view) }).Rep(values, word_of_bytes(list)) {
-        True => λ _ => at_width(64),
-        False => λ narrow => {
-            let parts = Bool::and_true_parts(view.same(32), bytes.leb(4), narrow);
-            let is32: (view = 32) = view.same_sound(32, parts.left);
-            let few: (bytes <= 4) = bytes.leb_sound(4, is_true_of_eq(bytes.leb(4), parts.right));
-            j(sym(is32), λ v _ => values(v, output).resize(64) = word_of_bytes(list),
-                trans(cong_fn<BitVec(32), BitVec(64)>(λ y => y.resize(64),
-                        trans(at_width(32), sym(BitVec::resize_eq_ofNat_toNat(64, 32, word_of_bytes(list))))),
-                    word_of_bytes_round(list, omega(len, few))))
-        },
-    })(viewed)
-}
-
-theorem load_holds(bytes, view, output, place: Nat, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
-    checked: Instr::Load(bytes, view, output, place).check(kinds) = Some(bound),
-    stepped: Instr::Load(bytes, view, output, place).step(blocks, c) = Some(after),
+theorem load_holds(bytes, output, place: Nat, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
+    checked: Instr::Load(bytes, output, place).check(kinds) = Some(bound),
+    stepped: Instr::Load(bytes, output, place).step(blocks, c) = Some(after),
     agrees: c.locals.Agrees(spans, values, kinds), later: after.locals.Agrees(spans, values, bound)):
-    Loads(spans, values, c.memory, bytes, view, output, place) ∧ (after.memory = c.memory) {
+    Loads(spans, values, c.memory, bytes, output, place) ∧ (after.memory = c.memory) {
     let first = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
         c.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) => Some(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io))), after, stepped);
     let loc = first.witness;
@@ -3726,20 +3633,18 @@ theorem load_holds(bytes, view, output, place: Nat, blocks: Blocks, spans: Spans
     let e: (Config(c.locals.set_word(output, word_value(x)), c.memory, c.io) = after) =
         Option::some_inj(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), after, second.proof.right);
     let read = c.memory.load_some(loc, bytes, x, second.proof.left);
-    match ok: access_ok(bytes, view) && has_kind(kinds, place, RefKind) {
+    match ok: width_ok(bytes) && has_kind(kinds, place, RefKind) {
         False => absurd(j(ok, λ v _ => (match v { False => None, True => bind_kind(kinds, word_id(output)) }) = Some(bound), checked)),
         True => {
             let bind: (bind_kind(kinds, word_id(output)) = Some(bound)) =
                 j(ok, λ v _ => (match v { False => None, True => bind_kind(kinds, word_id(output)) }) = Some(bound), checked);
-            let parts = Bool::and_true_parts(access_ok(bytes, view), has_kind(kinds, place, RefKind), ok);
-            let viewed = Bool::and_true_parts(width_ok(bytes), view_ok(bytes, view), parts.left).right;
+            let parts = Bool::and_true_parts(width_ok(bytes), has_kind(kinds, place, RefKind), ok);
             let set: (c.locals.set_word(output, word_value(x)) = after.locals) = cong_fn<Config, Locals>(λ y => y.locals, e);
             let list = read.witness;
             let at_width = λ (w: Nat) => trans(
                 after.locals.agrees_word(spans, values, bound, output, bind_kind_has(word_id(output), kinds, bound, bind), later, w),
                 trans(cong_fn<Locals, BitVec(w)>(λ y => y.words(w, output), sym(set)), Valuation::set_here(c.locals.words, output, word_value(x), w)));
-            let held = load_view_held(values, bytes, view, output, list, c.memory.read_bytes_len(loc, bytes, list, read.proof.left), viewed,
-                λ w => j(sym(read.proof.right), λ y _ => values(w, output) = word_value(y)(w), at_width(w)));
+            let held = trans(at_width(64), sym(read.proof.right));
             ⟨Exists(loc, ⟨c.locals.ref_at(spans, values, kinds, place, parts.right, agrees, loc, first.proof.left),
                 Exists(list, ⟨read.proof.left, held⟩)⟩),
              cong_fn<Config, Heap>(λ y => y.memory, sym(e))⟩
@@ -3747,25 +3652,24 @@ theorem load_holds(bytes, view, output, place: Nat, blocks: Blocks, spans: Spans
     }
 }
 
-theorem store_holds(bytes, view, place, value: Nat, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
-    checked: Instr::Store(bytes, view, place, value).check(kinds) = Some(bound),
-    stepped: Instr::Store(bytes, view, place, value).step(blocks, c) = Some(after),
-    agrees: c.locals.Agrees(spans, values, kinds)): Stores(spans, values, blocks, c.memory, after.memory, bytes, view, place, value) {
+theorem store_holds(bytes, place, value: Nat, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
+    checked: Instr::Store(bytes, place, value).check(kinds) = Some(bound),
+    stepped: Instr::Store(bytes, place, value).step(blocks, c) = Some(after),
+    agrees: c.locals.Agrees(spans, values, kinds)): Stores(spans, values, blocks, c.memory, after.memory, bytes, place, value) {
     let piece = λ (w: BitVec(64)) => Piece::plain(low_bytes(bytes, w));
     let first = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
-        c.memory.put(blocks.written, loc, piece(c.locals.view(view, value))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))), after, stepped);
+        c.memory.put(blocks.written, loc, piece(c.locals.word(value))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))), after, stepped);
     let loc = first.witness;
-    let second = Option::and_then_some(c.memory.put(blocks.written, loc, piece(c.locals.view(view, value))), λ (m: Heap) => Some(Config(c.locals, m, c.io)),
+    let second = Option::and_then_some(c.memory.put(blocks.written, loc, piece(c.locals.word(value))), λ (m: Heap) => Some(Config(c.locals, m, c.io)),
         after, first.proof.right);
     let e: (Config(c.locals, second.witness, c.io) = after) = Option::some_inj(Config(c.locals, second.witness, c.io), after, second.proof.right);
-    let ok = access_ok(bytes, view) && (has_kind(kinds, place, RefKind) && has_kind(kinds, value, WordKind));
+    let ok = width_ok(bytes) && (has_kind(kinds, place, RefKind) && has_kind(kinds, value, WordKind));
     match yes: ok {
         False => absurd(j(yes, λ v _ => (match v { False => None, True => Some(kinds) }) = Some(bound), checked)),
         True => {
             let parts = Bool::and_true_parts(has_kind(kinds, place, RefKind), has_kind(kinds, value, WordKind),
-                Bool::and_true_parts(access_ok(bytes, view), has_kind(kinds, place, RefKind) && has_kind(kinds, value, WordKind), yes).right);
-            let word: (view_word(values, view, value) = c.locals.view(view, value)) = view_word_agrees(values, c.locals.words, view, value,
-                c.locals.agrees_word(spans, values, kinds, value, parts.right, agrees, view));
+                Bool::and_true_parts(width_ok(bytes), has_kind(kinds, place, RefKind) && has_kind(kinds, value, WordKind), yes).right);
+            let word: (values(64, value) = c.locals.word(value)) = c.locals.agrees_word(spans, values, kinds, value, parts.right, agrees, 64);
             Exists(loc, ⟨c.locals.ref_at(spans, values, kinds, place, parts.left, agrees, loc, first.proof.left),
                 j(sym(word), λ w _ => c.memory.put(blocks.written, loc, piece(w)) = Some(after.memory),
                     trans(second.proof.left, cong_fn<Config, Option<Heap>>(λ y => Some(y.memory), e)))⟩)
@@ -3929,8 +3833,8 @@ theorem Instr::holds_of(self instr: Instr, blocks: Blocks, spans: Spans, values:
     instr.Holds(spans, blocks, values, c.memory, after.memory) {
     match instr {
         Compute(node) => compute_holds(node, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
-        Load(bytes, view, output, place) => load_holds(bytes, view, output, place, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
-        Store(bytes, view, place, value) => store_holds(bytes, view, place, value, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
+        Load(bytes, output, place) => load_holds(bytes, output, place, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
+        Store(bytes, place, value) => store_holds(bytes, place, value, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
         LoadRef(output, place) => load_ref_holds(output, place, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
         StoreRef(place, value) => store_ref_holds(place, value, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
         Offset(output, place, amount) => offset_holds(output, place, amount, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),

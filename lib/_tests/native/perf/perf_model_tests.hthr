@@ -108,13 +108,13 @@ fn sparse_has_ir_body() → Body {
     Branch(
         0,
         Seq(
-            Leaf([Offset(1, 0, 2), Load(8, 64, 3, 1)]),
+            Leaf([Offset(1, 0, 2), Load(8, 3, 1)]),
             Branch(
                 4,
                 Branch(
                     5,
                     Seq(
-                        Leaf([Offset(6, 7, 3), Load(8, 64, 8, 6)]),
+                        Leaf([Offset(6, 7, 3), Load(8, 8, 6)]),
                         Branch(9, Leaf(Nil), Leaf(Nil))
                     ),
                     Leaf(Nil)

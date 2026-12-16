@@ -48,9 +48,9 @@ theorem loop_and_call(io: Io): WordProgram(through_turn(), refl).run_words(Block
 
 theorem insufficient_fuel(io: Io): WordProgram(through_turn(), refl).run_words(Blocks(λ _ => False), 1, 0, [Word(256)], Heap::of([]), io) = Going(io) { refl }
 
-theorem transfer_checked(): transfer(32).explicit_widths() && transfer(64).explicit_widths() = True { refl }
+theorem transfer_checked(): explicit_transfer().explicit_widths() && transfer(64).explicit_widths() = True { refl }
 
-theorem bad_transfer(): transfer(16).as_words() = None { refl }
+theorem implicit_transfer_refused(): transfer(32).as_words() = None { refl }
 
 theorem failed_read(): WordProgram(Program([read_then_load()]), refl).run_words(blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing())) =
     run(Program([read_then_load()]), blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing())) {
@@ -153,16 +153,16 @@ theorem byte_leaf(spans: Spans, io: Io):
 }
 
 // A byte load binds a whole word. The machine sees the address of
-// the source reference and the 32-bit view of the loaded value.
+// the source reference and an explicit 32-bit result.
 fn load_locals() → WordLocals {
     WordLocals(λ _ => 0, λ id => match id { Zero => Some(Loc(1, 0)), Succ(_) => None })
 }
 
-fn load_ops() → List<Instr> { [Load(1, 32, 1, 0), Compute(Resize(32, 64, 2, 1))] }
+fn load_ops() → List<Instr> { [Load(1, 1, 0), Compute(Resize(64, 32, 2, 1))] }
 
 theorem load_leaf(spans: Spans, io: Io):
     InstrsHold(spans, blocks(), register_views(load_locals().put(1, 7).put(2, 7).registers(spans)), load_ops(), memory(), memory()) {
-    word_instrs_hold(Only([View(32, 1), View(64, 2)]), blocks(), spans, load_ops(), [ref_id(0)], [word_id(2), word_id(1), ref_id(0)], [0], [2, 1, 0],
+    word_instrs_hold(Only([View(64, 1), View(32, 2)]), blocks(), spans, load_ops(), [ref_id(0)], [word_id(2), word_id(1), ref_id(0)], [0], [2, 1, 0],
         WordConfig(load_locals(), memory(), io), WordConfig(load_locals().put(1, 7).put(2, 7), memory(), io), refl, refl, refl, refl,
         ⟨⟨⟨Inl(refl), Exists(Loc(1, 0), refl)⟩, trivial⟩, λ id => match id {
             Zero => λ _ _ => Inl(refl),

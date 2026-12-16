@@ -14,6 +14,7 @@
 // which evaluates `bytes_level_compare` against each compile's certificate.
 import function_ir_reference;
 import bytes_level::{run};
+import bytes_level_widths;
 import bytes_memory;
 import bytes_level_from_function_ir;
 import bytes_level_compare;
@@ -152,11 +153,23 @@ theorem blind_store_refused(): refused(stores_blind()) = True { refl }
 
 // A wide load and a wide store of four bytes, the span's bound known
 // through the index plus three.
-fn wide_at() → List<Function> {
+fn wide_body(nodes: List<Node>) → List<Function> {
     [Function(parameters := [0, 1, 2], body := compose(leaf([Const(64, 3, 3), Add(64, 4, 2, 3), UnsignedLessThan(64, 5, 2, 1), UnsignedLessThan(64, 6, 4, 1)]),
-        when(5, when(6, leaf([WideLoad(4, 7, 0, 2), WideStore(4, 8, 0, 2, 7), WideLoad(4, 9, 0, 2)]), leaf([Const(64, 9, 0)])), leaf([Const(64, 9, 0)]))),
+        when(5, when(6, leaf(nodes), leaf([Const(64, 9, 0)])), leaf([Const(64, 9, 0)]))),
         result := 9, lent := 1)]
 }
+
+fn wide_at() → List<Function> {
+    wide_body([WideLoad(4, 7, 0, 2), WideStore(4, 8, 0, 2, 7), WideLoad(4, 9, 0, 2)])
+}
+
+// The swap sees a 32-bit value. Store consumes the extended word and
+// its live result returns through a second narrow read.
+fn swap_at() → List<Function> {
+    wide_body([WideLoad(4, 7, 0, 2), ByteSwap(32, 8, 7), WideStore(4, 10, 0, 2, 8), Resize(32, 64, 9, 10)])
+}
+
+theorem swap_checked(): translated(swap_at()).explicit_widths() = True { refl }
 
 // Control: the same load with no knowledge of the last byte is refused.
 fn wide_blind() → List<Function> {
@@ -209,6 +222,8 @@ theorem store_bytes(): answer_bytes(run(translated(stores_at()), writing(), 4, 0
 theorem store_output_new(): answer_word(run(translated(stores_at()), writing(), 4, 0, [Ref(Loc(0, 0)), word(5), word(1), word(300)], Heap::of([text()]), io()), 0) = Some(44) { refl }
 theorem store_output_old(): old_word(stores_at(), [text()], 0, [0, 5, 1, 300]) = 44 { refl }
 theorem store_output(): answer_word(run(translated(stores_at()), writing(), 4, 0, [Ref(Loc(0, 0)), word(5), word(1), word(300)], Heap::of([text()]), io()), 0) = Some(old_word(stores_at(), [text()], 0, [0, 5, 1, 300])) { trans(store_output_new(), cong_fn<Nat, Option<Nat>>(λ x => Some(x), sym(store_output_old()))) }
+theorem swap_word(): answer_word(run(translated(swap_at()), writing(), 4, 0, [Ref(Loc(0, 0)), word(5), word(1)], Heap::of([text()]), io()), 0) = Some(174197347) { refl }
+
 theorem wide_word_new(): answer_word(run(translated(wide_at()), writing(), 4, 0, [Ref(Loc(0, 0)), word(5), word(1)], Heap::of([text()]), io()), 0) = Some(1661624842) { refl }
 theorem wide_word_old(): old_word(wide_at(), [text()], 0, [0, 5, 1]) = 1661624842 { refl }
 theorem wide_word(): answer_word(run(translated(wide_at()), writing(), 4, 0, [Ref(Loc(0, 0)), word(5), word(1)], Heap::of([text()]), io()), 0) = Some(old_word(wide_at(), [text()], 0, [0, 5, 1])) { trans(wide_word_new(), cong_fn<Nat, Option<Nat>>(λ x => Some(x), sym(wide_word_old()))) }

@@ -427,7 +427,7 @@ theorem two_bytes_toNat(b0, b1: BitVec(8)):
 // word as FunctionIR's `buffer_word`, at every width.
 theorem wide_read_toNat(count: Nat, views: Nat → ViewSpan, heap: Heap, buffers: Buffers(),
     holds: ViewsHold(count, views, heap, buffers), k, i, bytes: Nat, k_lt: k < count,
-    ok_w: wide_bytes(bytes) = True, in_view: i + bytes <= views(k).size,
+    ok_w: width_ok(bytes) = True, in_view: i + bytes <= views(k).size,
     bs: List<BitVec(8)>, read: heap.read_bytes(Loc(views(k).block, views(k).offset + i), bytes) = Some(bs)):
     word_of_bytes(bs).toNat() = buffer_word(buffers, k, i, bytes).toNat() {
     let blen: (bs.len() = bytes) = heap.read_bytes_len(Loc(views(k).block, views(k).offset + i), bytes, bs, read);
@@ -534,7 +534,7 @@ theorem buffer_bytes_store_word_two(buffers: Buffers(), buffer, index: Nat, word
     }
 }
 
-theorem low_bytes_len_wide(bytes: Nat, w: BitVec(64), ok: wide_bytes(bytes) = True): low_bytes(bytes, w).len() = bytes {
+theorem low_bytes_len_wide(bytes: Nat, w: BitVec(64), ok: width_ok(bytes) = True): low_bytes(bytes, w).len() = bytes {
     match Bool::or_true_parts(bytes.same(1), bytes.same(2) || (bytes.same(4) || bytes.same(8)), ok) {
         Inl(is1) => j(sym(bytes.same_sound(1, is1)), λ n _ => low_bytes(n, w).len() = n, refl),
         Inr(r248) => match Bool::or_true_parts(bytes.same(2), bytes.same(4) || bytes.same(8), r248) {
@@ -547,19 +547,19 @@ theorem low_bytes_len_wide(bytes: Nat, w: BitVec(64), ok: wide_bytes(bytes) = Tr
     }
 }
 
-theorem wide_store_effect(bytes: Nat, ok: wide_bytes(bytes) = True, buffers: Buffers(), k, i: Nat,
+theorem wide_store_effect(bytes: Nat, ok: width_ok(bytes) = True, buffers: Buffers(), k, i: Nat,
     vals: Valuation(), value: Nat, fits: i + bytes <= buffer_bytes(buffers, k).len()):
-    (low_bytes(bytes, view_word(vals, wide_view(bytes), value)).len() = bytes) ∧
+    (low_bytes(bytes, vals(8 * bytes, value).resize(64)).len() = bytes) ∧
     ((buffer_bytes(store_word(buffers, k, i, bytes, vals(8 * bytes, value)), k) =
-        buffer_bytes(buffers, k).put_window(i, low_bytes(bytes, view_word(vals, wide_view(bytes), value)))) ∧
+        buffer_bytes(buffers, k).put_window(i, low_bytes(bytes, vals(8 * bytes, value).resize(64)))) ∧
         ((c: Nat) → c ≠ k → buffer_bytes(store_word(buffers, k, i, bytes, vals(8 * bytes, value)), c) = buffer_bytes(buffers, c))) {
     match Bool::or_true_parts(bytes.same(1), bytes.same(2) || (bytes.same(4) || bytes.same(8)), ok) {
         Inl(is1) => {
             let e = bytes.same_sound(1, is1);
             j(sym(e), λ n _ => (i + n <= buffer_bytes(buffers, k).len()) →
-                    (low_bytes(n, view_word(vals, wide_view(n), value)).len() = n) ∧
+                    (low_bytes(n, vals(8 * n, value).resize(64)).len() = n) ∧
                     ((buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), k) =
-                        buffer_bytes(buffers, k).put_window(i, low_bytes(n, view_word(vals, wide_view(n), value)))) ∧
+                        buffer_bytes(buffers, k).put_window(i, low_bytes(n, vals(8 * n, value).resize(64)))) ∧
                         ((c: Nat) → c ≠ k → buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), c) = buffer_bytes(buffers, c))),
                 λ fits1 => {
                     let b = vals(8, value);
@@ -576,9 +576,9 @@ theorem wide_store_effect(bytes: Nat, ok: wide_bytes(bytes) = True, buffers: Buf
             Inl(is2) => {
                 let e = bytes.same_sound(2, is2);
                 j(sym(e), λ n _ => (i + n <= buffer_bytes(buffers, k).len()) →
-                        (low_bytes(n, view_word(vals, wide_view(n), value)).len() = n) ∧
+                        (low_bytes(n, vals(8 * n, value).resize(64)).len() = n) ∧
                         ((buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), k) =
-                            buffer_bytes(buffers, k).put_window(i, low_bytes(n, view_word(vals, wide_view(n), value)))) ∧
+                            buffer_bytes(buffers, k).put_window(i, low_bytes(n, vals(8 * n, value).resize(64)))) ∧
                             ((c: Nat) → c ≠ k → buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), c) = buffer_bytes(buffers, c))),
                     λ fits2 => {
                         let w = vals(16, value);
@@ -594,9 +594,9 @@ theorem wide_store_effect(bytes: Nat, ok: wide_bytes(bytes) = True, buffers: Buf
                 Inl(is4) => {
                     let e = bytes.same_sound(4, is4);
                     j(sym(e), λ n _ => (i + n <= buffer_bytes(buffers, k).len()) →
-                            (low_bytes(n, view_word(vals, wide_view(n), value)).len() = n) ∧
+                            (low_bytes(n, vals(8 * n, value).resize(64)).len() = n) ∧
                             ((buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), k) =
-                                buffer_bytes(buffers, k).put_window(i, low_bytes(n, view_word(vals, wide_view(n), value)))) ∧
+                                buffer_bytes(buffers, k).put_window(i, low_bytes(n, vals(8 * n, value).resize(64)))) ∧
                                 ((c: Nat) → c ≠ k → buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), c) = buffer_bytes(buffers, c))),
                         λ fits4 => {
                             let w = vals(32, value);
@@ -611,15 +611,16 @@ theorem wide_store_effect(bytes: Nat, ok: wide_bytes(bytes) = True, buffers: Buf
                 Inr(is8) => {
                     let e = bytes.same_sound(8, is8);
                     j(sym(e), λ n _ => (i + n <= buffer_bytes(buffers, k).len()) →
-                            (low_bytes(n, view_word(vals, wide_view(n), value)).len() = n) ∧
+                            (low_bytes(n, vals(8 * n, value).resize(64)).len() = n) ∧
                             ((buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), k) =
-                                buffer_bytes(buffers, k).put_window(i, low_bytes(n, view_word(vals, wide_view(n), value)))) ∧
+                                buffer_bytes(buffers, k).put_window(i, low_bytes(n, vals(8 * n, value).resize(64)))) ∧
                                 ((c: Nat) → c ≠ k → buffer_bytes(store_word(buffers, k, i, n, vals(8 * n, value)), c) = buffer_bytes(buffers, c))),
                         λ fits8 => {
                             let w = vals(64, value);
                             let st = buffer_bytes_store_word_eight(buffers, k, i, w, omega(fits8));
-                            ⟨refl, ⟨trans(st(k), buffer_bytes_spanned(buffers, k, i, eight_bytes(w), omega(fits8))),
-                                λ c ne => trans(st(c), buffer_bytes_span_other(buffers, k, i, eight_bytes(w), c, λ eq => ne(sym(eq))))⟩⟩
+                            let eq: (vals(8 * 8, value).resize(64) = w) = BitVec::resize_self(64, w);
+                            rewrite(eq, ⟨refl, ⟨trans(st(k), buffer_bytes_spanned(buffers, k, i, eight_bytes(w), omega(fits8))),
+                                λ c ne => trans(st(c), buffer_bytes_span_other(buffers, k, i, eight_bytes(w), c, λ eq => ne(sym(eq))))⟩⟩)
                         })(fits)
                 },
             },
@@ -627,11 +628,11 @@ theorem wide_store_effect(bytes: Nat, ok: wide_bytes(bytes) = True, buffers: Buf
     }
 }
 
-theorem store_step_any(blocks: Blocks, c: Config, bytes, view, place, value: Nat, loc: Loc, at: c.locals.refs(place) = Some(loc),
-    ok: wide_bytes(bytes) = True, after: Config, stepped: bytes_level::Store(bytes, view, place, value).step(blocks, c) = Some(after)):
-    (after.locals = c.locals) ∧ ((after.memory = c.memory.placed(loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))) ∧
+theorem store_step_any(blocks: Blocks, c: Config, bytes, place, value: Nat, loc: Loc, at: c.locals.refs(place) = Some(loc),
+    ok: width_ok(bytes) = True, after: Config, stepped: bytes_level::Store(bytes, place, value).step(blocks, c) = Some(after)):
+    (after.locals = c.locals) ∧ ((after.memory = c.memory.placed(loc, Piece::plain(low_bytes(bytes, c.locals.word(value))))) ∧
         (loc.offset + bytes <= c.memory.bytes(loc.block).len())) {
-    let bs = low_bytes(bytes, c.locals.view(view, value));
+    let bs = low_bytes(bytes, c.locals.word(value));
     let piece = Piece::plain(bs);
     let put = λ (l: Loc) => c.memory.put(blocks.written, l, piece).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io)));
     let stepped2: (put(loc) = Some(after)) = j(at, λ o _ => o.and_then(put) = Some(after), stepped);
@@ -644,7 +645,7 @@ theorem store_step_any(blocks: Blocks, c: Config, bytes, view, place, value: Nat
             let facts = c.memory.put_some(blocks.written, loc, piece, m, found);
             let fits_bs = c.memory.fits_parts(loc, bs.len(), facts.right.left).left;
             let fits_n: (loc.offset + bytes <= c.memory.bytes(loc.block).len()) =
-                j(low_bytes_len_wide(bytes, c.locals.view(view, value), ok), λ n _ => loc.offset + n <= c.memory.bytes(loc.block).len(), fits_bs);
+                j(low_bytes_len_wide(bytes, c.locals.word(value), ok), λ n _ => loc.offset + n <= c.memory.bytes(loc.block).len(), fits_bs);
             ⟨cong_fn<Config, Locals>(λ x => x.locals, sym(end)),
                 ⟨trans(cong_fn<Config, Heap>(λ x => x.memory, sym(end)), sym(facts.right.right)), fits_n⟩⟩
         },
@@ -1054,8 +1055,8 @@ fn typed_ids(ts: List<Typed>) → List<Nat> { match ts { Nil => [], Cons(t, rest
 fn instr_writes(instr: Instr, id: Nat) → Bool {
     match instr {
         Compute(node) => node_output(node).id.same(id),
-        Load(_, _, output, _) => output.same(id),
-        Store(_, _, _, _) => False,
+        Load(_, output, _) => output.same(id),
+        Store(_, _, _) => False,
         LoadRef(_, _) => False,
         StoreRef(_, _) => False,
         Offset(_, _, _) => False,
@@ -1137,7 +1138,7 @@ theorem instr_keeps_word(blocks: Blocks, instr: Instr, id: Nat, c, after: Config
                     Valuation::set_other(c.locals.words, node_output(node).id, node.value(c.locals.words), w, id, ne)),
             })(h)
         },
-        Load(bytes, _, output, place) => λ q h => {
+        Load(bytes, output, place) => λ q h => {
             let ne: (id ≠ output) = λ eq => absurd(trans(sym(j(sym(eq), λ y _ => output.same(y) = True, output.same_self())), q));
             (match c.locals.refs(place) as λ o => o.and_then(λ (loc: Loc) => c.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
                     Some(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io)))) = Some(after) → after.locals.words(w, id) = c.locals.words(w, id) {
@@ -1150,11 +1151,11 @@ theorem instr_keeps_word(blocks: Blocks, instr: Instr, id: Nat, c, after: Config
                 })(h1),
             })(h)
         },
-        Store(bytes, view, place, value) => λ _ h => (match c.locals.refs(place) as λ o => o.and_then(λ (loc: Loc) =>
-                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io)))) = Some(after) →
+        Store(bytes, place, value) => λ _ h => (match c.locals.refs(place) as λ o => o.and_then(λ (loc: Loc) =>
+                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io)))) = Some(after) →
                 after.locals.words(w, id) = c.locals.words(w, id) {
             None => λ never => absurd(never),
-            Some(loc) => λ h1 => (match c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))) as λ o2 =>
+            Some(loc) => λ h1 => (match c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))) as λ o2 =>
                     o2.and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))) = Some(after) → after.locals.words(w, id) = c.locals.words(w, id) {
                 None => λ never => absurd(never),
                 Some(m) => λ ok => cong_fn<Config, BitVec(w)>(λ x => x.locals.words(w, id), sym(Option::some_inj(Config(c.locals, m, c.io), after, ok))),

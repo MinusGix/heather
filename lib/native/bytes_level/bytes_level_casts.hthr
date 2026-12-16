@@ -75,7 +75,7 @@ fn CastScope::node(self s: CastScope, n: Node, prev: Option<Node>) → CastNodes
         // The index remains a word even if it also supplies the value.
         WideStore(bytes, out, buffer, ix, src) => match bytes.same(8).not() && mem_nat(src, s.words) {
             False => CastNodes([n], s),
-            True => CastNodes([Resize(64, wide_view(bytes), s.next, src), WideStore(bytes, out, buffer, ix, s.next)],
+            True => CastNodes([Resize(64, wide_bits(bytes), s.next, src), WideStore(bytes, out, buffer, ix, s.next)],
                 CastScope(s.words, s.next + 1)),
         },
         _ => cast_operands(node_demands(n, node_output(n).width), n, s, NatMap::empty()),

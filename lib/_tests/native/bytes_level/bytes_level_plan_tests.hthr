@@ -849,15 +849,15 @@ theorem nested_folded_runs():
 // Keep either result materialized when a later instruction needs it.
 fn lookup_plan(shift, bytes: Nat, tail: List<Instr>) → Program {
     Program([Routine([ref_id(0), word_id(1)],
-        Leaf([Compute(ShiftLeft(64, 2, 1, shift)), Offset(3, 0, 2), Load(bytes, 64, 4, 3)] ++ tail),
+        Leaf([Compute(ShiftLeft(64, 2, 1, shift)), Offset(3, 0, 2), Load(bytes, 4, 3)] ++ tail),
         [word_id(4)])])
 }
 
 theorem plan_indexed_word(): folds(lookup_plan(3, 8, [])) = Some(2) { refl }
 theorem plan_indexed_word_lowers(): lookup_plan(3, 8, []).lower_planned().is_some() = True { refl }
 theorem plan_scaled_dword(): folds(lookup_plan(2, 4, [])) = Some(1) { refl }
-theorem shared_offset(): folds(lookup_plan(3, 8, [Store(8, 64, 3, 4)])) = Some(1) { refl }
-theorem shared_shift(): folds(lookup_plan(3, 8, [Offset(5, 0, 2), Store(8, 64, 5, 4)])) = Some(0) { refl }
+theorem shared_offset(): folds(lookup_plan(3, 8, [Store(8, 3, 4)])) = Some(1) { refl }
+theorem shared_shift(): folds(lookup_plan(3, 8, [Offset(5, 0, 2), Store(8, 5, 4)])) = Some(0) { refl }
 
 // A pruned comparison can still be live under the same id in another
 // arm. The local continuation determines whether this bit needs a GPR.
@@ -873,12 +873,12 @@ theorem escaping_bit_placed(): bit_places([], [1]) = Some([Into(Rcx)]) { refl }
 
 // Only a single-use, unscaled byte address can disappear into MOVZX.
 fn byte_lookup(tail: List<Instr>) → Program {
-    Program([Routine([ref_id(0), word_id(1)], Leaf([Offset(2, 0, 1), Load(1, 64, 3, 2)] ++ tail), [word_id(3)])])
+    Program([Routine([ref_id(0), word_id(1)], Leaf([Offset(2, 0, 1), Load(1, 3, 2)] ++ tail), [word_id(3)])])
 }
 
 theorem plan_indexed_byte(): folds(byte_lookup([])) = Some(1) { refl }
 theorem plan_indexed_byte_lowers(): byte_lookup([]).lower_planned().is_some() = True { refl }
-theorem live_byte_address(): folds(byte_lookup([Store(1, 64, 2, 3)])) = Some(0) { refl }
+theorem live_byte_address(): folds(byte_lookup([Store(1, 2, 3)])) = Some(0) { refl }
 theorem scaled_byte_offset(): folds(lookup_plan(3, 1, [])) = Some(1) { refl }
 
 // A known sum alone cannot justify the addressing mode.
@@ -899,7 +899,7 @@ fn framed_byte_folds(later: List<Nat>) → Option<Nat> {
     let empty = reads_from([]);
     let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, empty, empty, False, [], None, MCorePolicy::zen3(), empty, empty);
     let file = File::empty().write(Rdi, Some(Held(0, Word)));
-    let body: List<Instr> = [Offset(2, 0, 1), Load(1, 64, 3, 2)];
+    let body: List<Instr> = [Offset(2, 0, 1), Load(1, 3, 2)];
     top_instrs(cx, Top([], file, [Some(1)]), body, leaf_afters(body, reads_from(later))).map(λ (p: Top) =>
         p.places.filter(λ (q: Place) => match q { Folded => True, _ => False }).len())
 }

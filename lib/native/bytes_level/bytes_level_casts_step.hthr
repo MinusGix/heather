@@ -113,12 +113,12 @@ theorem wide_ok(b, bytes, out, k, ix, src: Nat, v, u: Valuation(), m: Buffers(),
     match yes: bytes.same(8).not() && mem_nat(src, s.words) {
         False => one_node(b, n, n, v, u, m, s, le, kept_node(b, n, v, u, m, reads, agree)),
         True => {
-            let low = Resize(64, wide_view(bytes), s.next, src);
+            let low = Resize(64, wide_bits(bytes), s.next, src);
             let z = low.step(u);
             let next = WideStore(bytes, out, k, ix, s.next);
             let kept = scratch_keeps(b, s.next, le, v, u, agree, low.value(u));
             let idx = kept(ix, Bool::and_true_split(reads).left, 64);
-            let value = scratch_at(b, wide_view(bytes), src, s.next, v, u, agree,
+            let value = scratch_at(b, wide_bits(bytes), src, s.next, v, u, agree,
                 Bool::and_true_split(Bool::and_true_split(reads).right).left, words(src, Bool::and_true_split(yes).right));
             let buffers = eq2(λ (a: BitVec(64)) (x: BitVec(8 * bytes)) => store_word(m, k, a.toNat(), bytes, x), idx, value);
             let put = set_below(b, v, z, kept, out, n.run_value(v, m), next.run_value(z, m),

@@ -72,8 +72,8 @@ fn node_avoids(node: Node, dead: List<Nat>) → Bool {
 fn instr_avoids(i: Instr, dead: List<Nat>) → Bool {
     match i {
         Compute(node) => node_avoids(node, dead),
-        Load(_, _, _, _) => True,
-        Store(_, _, _, value) => avoid_one(value, dead),
+        Load(_, _, _) => True,
+        Store(_, _, value) => avoid_one(value, dead),
         LoadRef(_, _) => True,
         StoreRef(_, _) => True,
         Offset(_, _, amount) => avoid_one(amount, dead),
@@ -152,8 +152,8 @@ fn drop_instr_reads(i: Instr, cands: List<Nat>) → List<Nat> {
         Nil => Nil,
         Cons(_, _) => match i {
             Compute(node) => remove_nats(cands, function_ir_eval::Node::reads(node)),
-            Load(_, _, _, _) => cands,
-            Store(_, _, _, value) => remove_nat(cands, value),
+            Load(_, _, _) => cands,
+            Store(_, _, value) => remove_nat(cands, value),
             LoadRef(_, _) => cands,
             StoreRef(_, _) => cands,
             Offset(_, _, amount) => remove_nat(cands, amount),
@@ -560,13 +560,13 @@ theorem Instr::step_except(self instr: Instr, dead: List<Nat>, blocks: Blocks, a
                     }),
             })(refl)
         },
-        Load(bytes, _, output, place) => λ _ =>
+        Load(bytes, output, place) => λ _ =>
             option_and_then_same(config_except(dead), agree.locals.refs(place), λ loc =>
                 option_and_then_same(config_except(dead), cong_fn(λ (m: Heap) => m.load(loc, bytes), agree.memory),
                     λ x => ConfigExcept(agree.locals.set_word(output, word_value(x)), agree.memory, agree.io))),
-        Store(bytes, view, place, value) => λ c => {
-            let veq: (b.locals.view(view, value) = a.locals.view(view, value)) =
-                view_word_agrees(b.locals.words, a.locals.words, view, value, agree.locals.words(view, value, avoid_one_false(value, dead, c)));
+        Store(bytes, place, value) => λ c => {
+            let veq: (b.locals.word(value) = a.locals.word(value)) =
+                agree.locals.words(64, value, avoid_one_false(value, dead, c));
             option_and_then_same(config_except(dead), agree.locals.refs(place), λ loc =>
                 option_and_then_same(config_except(dead),
                     eq2_e(λ (m: Heap) (x: BitVec(64)) => m.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.memory, veq),
@@ -1424,8 +1424,8 @@ theorem instrs_avoids_nil(is: List<Instr>): instrs_avoids(is, Nil) = True {
         Cons(i, rest) => {
             let hi: (instr_avoids(i, Nil) = True) = match i {
                 Compute(node) => ids_avoid_nil(function_ir_eval::Node::reads(node)),
-                Load(_, _, _, _) => refl,
-                Store(_, _, _, _) => refl,
+                Load(_, _, _) => refl,
+                Store(_, _, _) => refl,
                 LoadRef(_, _) => refl,
                 StoreRef(_, _) => refl,
                 Offset(_, _, _) => refl,

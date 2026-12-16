@@ -1,12 +1,17 @@
 ---
 title: The bytes level's loads and stores name the view they use; the loop's back edge; the comparison again
-status: open
+status: closed
 labels: [native,function-ir,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-16
 ---
+
+**Superseded by [[bytes-level-single-width-locals]].** Loads and stores
+now use word operands at every transfer size. Narrow operations have
+explicit conversions at the boundary. The record below describes the
+earlier design.
 
 The bytes level's word ids have a view at every width (FunctionIR's valuation inside `Compute`), and views at different widths are independent in general. The lowering holds an id at one kind. Before this round a `Store` and a `Load` silently meant the 64-bit view and the kind `Word`. So a `ByteSwap(32)` result could not be stored by a four-byte store, and a four-byte load could not feed a `ByteSwap(32)`. That refused the four SHA-256 buffer rows and `scan_tokens` ([[bytes-level-translation]], item 4, cause 3; `docs/language/ownership-design.md` §17.8).
 

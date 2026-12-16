@@ -25,7 +25,7 @@ import option;
 // and the length at [rsp]. The table starts after two outgoing slots.
 fn split_pair() → Program {
     Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), ref_id(5), word_id(6)],
-        Leaf([Store(8, 64, 5, 4), Load(8, 64, 7, 5)]), [word_id(7), word_id(6)])])
+        Leaf([Store(8, 5, 4), Load(8, 7, 5)]), [word_id(7), word_id(6)])])
 }
 fn split_places() → List<Place> { split_pair().plan().unwrap_or([]) }
 fn split_code() → Prog { split_pair().lower(split_places()).unwrap_or(Start) }
@@ -57,8 +57,8 @@ theorem overlapping_count(): sysv_array_stack([], [], 5, [Scratch(8, 1)]) ≠ sp
 
 fn mixed() → Program {
     Program([Routine([word_id(0), word_id(1), word_id(2), word_id(3), word_id(4), word_id(5), word_id(6), word_id(7),
-        ref_id(8), word_id(9), ref_id(10), word_id(11)], Leaf([Store(1, 64, 8, 6), Store(8, 64, 10, 7),
-            Load(1, 64, 12, 8), Load(8, 64, 13, 10)]), [word_id(12), word_id(13)])])
+        ref_id(8), word_id(9), ref_id(10), word_id(11)], Leaf([Store(1, 8, 6), Store(8, 10, 7),
+            Load(1, 12, 8), Load(8, 13, 10)]), [word_id(12), word_id(13)])])
 }
 
 fn mixed_places() → List<Place> { mixed().plan().unwrap_or([]) }

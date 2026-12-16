@@ -41,7 +41,7 @@ fn destination() → Loc { Loc(0, 0) }
 // Local 0 holds the hidden pointer. Each field gets fresh locals for
 // its byte offset and store address, below the user words.
 fn spill_one(id, at: Nat) → Body {
-    Leaf([Compute(Const(64, at + 1, at)), bytes_level::Offset(at + 2, 0, at + 1), bytes_level::Store(8, 64, at + 2, id)])
+    Leaf([Compute(Const(64, at + 1, at)), bytes_level::Offset(at + 2, 0, at + 1), bytes_level::Store(8, at + 2, id)])
 }
 
 fn spill(ports: List<Nat>, at: Nat) → Body {
@@ -91,11 +91,11 @@ theorem spill_step(id, at: Nat, l: Locals, slot: List<u8>, io: Io, calls: Calls(
     let found: (done.refs(at + 2) = Some(addr)) =
         cong_fn(λ (b: Bool) => match b { True => Some(addr), False => m.refs(at + 2) }, (at + 2).same_self());
     let put = λ (o: Option<Heap>) => o.and_then(λ a => Some(Config(done, a, io)));
-    let wrote: (bytes_level::Store(8, 64, at + 2, id).step(blocks, Config(done, h, io)) = Some(Config(done, next, io))) =
+    let wrote: (bytes_level::Store(8, at + 2, id).step(blocks, Config(done, h, io)) = Some(Config(done, next, io))) =
         trans(cong_fn(λ (a: Option<Loc>) => a.and_then(λ (loc: Loc) => put(h.put(blocks.written, loc, Piece::plain(bs)))), found),
             cong_fn(put, ok));
-    let by_ptr = step_before(blocks, bytes_level::Offset(at + 2, 0, at + 1), [bytes_level::Store(8, 64, at + 2, id)], Config(m, h, io), Config(done, h, io), good);
-    let by_store = step_before(blocks, bytes_level::Store(8, 64, at + 2, id), [], Config(done, h, io), Config(done, next, io), wrote);
+    let by_ptr = step_before(blocks, bytes_level::Offset(at + 2, 0, at + 1), [bytes_level::Store(8, at + 2, id)], Config(m, h, io), Config(done, h, io), good);
+    let by_store = step_before(blocks, bytes_level::Store(8, at + 2, id), [], Config(done, h, io), Config(done, next, io), wrote);
     cong_fn(λ (o: Option<Config>) => Ran::of(o, io), trans(by_ptr, by_store))
 }
 
