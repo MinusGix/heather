@@ -255,8 +255,34 @@ at least two classes. `rollback_union_close` and `rollback_app_close`
 restore the entire original state, including unfinished work. The
 [tests](../../lib/_tests/std/data/incremental_cc_tests.hthr) compare all
 node pairs with `EGraph.close` across a merge, rollback and a cyclic
-sibling, and exercise id reuse and both rank outcomes. Proving that the
-indexes discover every implied equality remains open.
+sibling, and exercise id reuse and both rank outcomes.
+
+### Completeness
+
+For live ids in a state built through the public operations,
+[`close_reflects`](../../lib/std/data/incremental_cc_complete.hthr)
+decides whether the equations and binary applications imply an equality.
+`explain_complete` gives an oriented proof path for every implied equality.
+On a miss, `close_countermodel` gives a model separating the queried ids.
+
+The [index invariant](../../lib/std/data/incremental_cc_index.hthr)
+accounts for each application in one of three places. It is in the
+unvisited suffix of the current batch, queued for the next round, or
+connected to the witness stored under its current child roots. A link
+moves the losing root's use list and queues every application whose key
+changes. Existing slot witnesses stay equivalent to their original keys.
+Even an old slot therefore justifies a merge whenever a lookup by current
+roots reaches it. `CCValid` tracks this invariant at each checkpoint.
+Start with `new_valid` and use the corresponding `*_valid` theorem after
+each edit, round, commit or rollback.
+
+Once the queue drains, each registered application has a witness. Map
+each id to its final root with `class_of`. Interpret application on two
+roots with `apply_class`, which returns the witness's class and defaults
+to zero on absent pairs. `close_model` proves that these representatives
+satisfy the original forest equations and application congruence. This
+one natural-number model suffices for completeness and works for cyclic
+classes such as `a = f(a)`. Soundness holds for any interpretation type.
 
 ### Grind integration
 
@@ -278,11 +304,23 @@ linear scan of the disequalities on a conflict query. Use `forest_cc`
 for native constructor injection and disjointness. Both tactics leave
 the default `grind` path unchanged.
 
+The [backend completeness proof](../../lib/std/tactic/incremental_grind_complete.hthr)
+works directly with the equations, applications and disequalities in
+`CCGraph`. It assumes successful graph loading and in-range query and
+disequality endpoints. If the conflict scan misses, `IncClosed::sat`
+constructs one model satisfying every local constraint. Hence an implied
+equality yields a path or a conflict. For a disequality goal, a successfully
+loaded temporary equality must lead to a conflict whenever the original
+graph implies the disequality. The
+[regressions](../../lib/_tests/std/tactic/incremental_grind_complete_tests.hthr)
+exercise both queries and rollback. These results cover graph evidence
+discovery. Snapshot construction and conversion of evidence to Heather
+proof terms remain separate, with the kernel checking each returned term.
+
 ## Next milestones
 
 ### 5 · Speculative rewriting and shared evidence
 
-Prove coverage of the use lists and signature table for reachable states.
 Share repeated subproofs in a DAG, then minimize the input assumptions
 while retaining a replayable derivation. Try a rewrite, rebuild, inspect
 an analysis such as extraction cost, then commit or discard the branch.
