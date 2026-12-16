@@ -82,8 +82,33 @@ within one pass. With no fuel left at the first `Again`, the
 [stop proof](../lib/native/bytes_level/bytes_level_words_stop.hthr)
 ends there. A placed export has the same stack allowance at every depth.
 Its [call proof](../lib/native/bytes_level/bytes_level_words_return.hthr)
-uses decreasing fuel to cover nested calls. Guarded stacks still need
-a depth bound accurate enough for their variable room table.
+uses decreasing fuel to cover nested calls.
+
+## Guarded stack accounting
+
+[Scalar peak calculation](../lib/native/bytes_level/bytes_level_words_peak.hthr)
+follows the actual branch and the values passed to each iteration.
+A call counts as soon as its arguments have been read, even if the
+callee exhausts its fuel or exits. A stopped prefix has no suffix.
+
+```text
+downh(1)                 depth below entry
+  ├─ inc(1) returns              1
+  └─ downh(0) returns            1
+                             max = 1
+stop_rooms(downh, 1)           320 bytes
+```
+
+The [guard regression](../lib/_tests/native/bytes_level/bytes_level_guard_tests.hthr)
+shows why the table matters. The guard for the recursive call checks an
+entry allowance that includes space for `inc`, even when the input is
+zero. With 272 bytes it stops. With 320 bytes it returns.
+
+[Guarded lowering](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+derives the machine claim from scalar runs at this depth. The
+[comparison proof](../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+independently shows that the scalar and original calculations select the
+same room for any entry, fuel, arguments, heap and I/O world.
 
 ## Related
 - [[bytes-level-access-view]]
@@ -98,3 +123,4 @@ a depth bound accurate enough for their variable room table.
 - 2026-12-16: Evaluating `translate_program(fs).map(λ p => p.explicit_widths())` on the 17 runtime programs in `crates/linked/generated/EXPORTS.tsv` returned `Some(True)` for all 17 before optimization. Treat this as a survey. The single `refl` proof for `scan_token` exceeded kernel fuel. Split large certificates by routine and reuse the staged translation before using this as a gate.
 - 2026-12-16: [Runtime certificate generation](../crates/cli/src/native/verified/shared.rs) now stages the width check on the actual translated routines. All 17 linked runtime programs earned the scalar machine theorem across 198 routine rows, including 39 for `scan_token` and 47 for `scan_tokens`. All assembly files matched byte for byte. The linked-export test requires the theorem and a width check per emitted routine. The direct leaf theorem covers scalar execution through fused instruction emission. Branches, loops and calls still use whole-program equivalence, and the default evaluator and memory view fields remain in place.
 - 2026-12-16: Placed programs now derive return, exit and fuel-exhaustion claims directly from scalar runs. Both evaluators supply the same checked routine facts to the emitter. The guarded theorem still transfers the original peak bound by equivalence.
+- 2026-12-16: Guarded and placed programs now share the scalar call-depth induction. `WordProgram::lower_tracks` covers guard stops and `lower_tracks_at` rules them out with sufficient room. `peaks_same` and `room_same` verify compatibility separately. The original evaluator remains available for programs without width certificates.

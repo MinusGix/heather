@@ -9,6 +9,7 @@ import bytes_level_lower;
 import bytes_level_scope;
 import bytes_level_packed;
 import bytes_level_words;
+import bytes_level_words_peak;
 import bytes_level_words_leaf;
 import bytes_level_words_sound::{sys_kept};
 import bytes_memory;
@@ -37,7 +38,8 @@ record WordContext {
     calls: Calls(),
     spare: Nat,
     alloc: Bool,
-    depth: Nat,
+    peaks: Peaks(),
+    cap: Nat,
     effects: WordEffects(calls),
 }
 
@@ -45,12 +47,28 @@ fn WordContext::consistent(self ctx: WordContext, m: Heap) → Type {
     ctx.alloc = True → ArenaConsistent(ctx.spans, ctx.spans.arena, m)
 }
 
-// For a fixed placement the same room works at every depth. Remaining
-// fuel bounds the callee depth without replaying the body to find a peak.
-fn word_depth(n: Nat) → Peaks() { λ _ _ _ _ => n }
+fn WordContext::peak(self ctx: WordContext, b: Body, fuel: Nat, c: WordConfig) → Nat {
+    b.word_peak(ctx.blocks, ctx.calls, ctx.peaks, fuel, c)
+}
+
+fn WordContext::pass_peak(self ctx: WordContext, params: List<Typed>, inner: Body, n: Nat) → List<Value> → Heap → Io → Nat {
+    word_later_peak(λ k p => inner.word_run(ctx.blocks, ctx.calls, k, p), λ k p => ctx.peak(inner, k, p), params, inner, n)
+}
+
+theorem WordContext::pass_bounds(self ctx: WordContext, params: List<Typed>, inner: Body, n: Nat, state: List<Value>, m: Heap, io: Io,
+    l: WordLocals, init: WordLocals::empty().bind_many(params, state) = Some(l), h: ctx.pass_peak(params, inner, Succ(n), state, m, io) <= ctx.cap):
+    (ctx.peak(inner, n, WordConfig(l, m, io)) <= ctx.cap) ∧ ((c: WordConfig) →
+        inner.word_run(ctx.blocks, ctx.calls, n, WordConfig(l, m, io)) = Done(c) →
+        word_after_peak(inner, ctx.pass_peak(params, inner, n), c) <= ctx.cap) {
+    let step = λ (p: WordLocals) => inner.word_run(ctx.blocks, ctx.calls, n, WordConfig(p, m, io));
+    let next = λ (c: WordConfig) => word_after_peak(inner, ctx.pass_peak(params, inner, n), c);
+    let both = depth_some(WordLocals::empty().bind_many(params, state), l, init,
+        λ p => ctx.peak(inner, n, WordConfig(p, m, io)).max(step(p).deeper(next)), ctx.cap, h);
+    depth_split(ctx.peak(inner, n, WordConfig(l, m, io)), step(l), next, ctx.cap, both)
+}
 
 fn WordContext::answers(self ctx: WordContext) → RoutineAnswers() {
-    peak_answers(ctx.spans, ctx.alloc, ctx.calls, word_depth(ctx.depth), ctx.depth + 1)
+    peak_answers(ctx.spans, ctx.alloc, ctx.calls, ctx.peaks, ctx.cap)
 }
 
 fn WordConfig::now(self c: WordConfig) → Now { Now(c.memory, c.io) }
@@ -79,7 +97,7 @@ record WordFacts(b: Body, ctx: WordContext, used, used2: List<Nat>, bound: List<
 fn WordProof(b: Body, ctx: WordContext) → Type {
     (fuel: Nat) → (kinds, bound: List<Typed>) → (used, used2: List<Nat>) → (c, after: WordConfig) →
     b.check(ctx.sigs, kinds) = Some(bound) → b.fresh(used) = Some(used2) → b.word_run(ctx.blocks, ctx.calls, fuel, c) = Done(after) →
-    Scoped(c.locals.views(), used, kinds) → WordFacts(b, ctx, used, used2, bound, c, after)
+    ctx.peak(b, fuel, c) <= ctx.cap → Scoped(c.locals.views(), used, kinds) → WordFacts(b, ctx, used, used2, bound, c, after)
 }
 
 theorem word_empty_scope(): Scoped(WordLocals::empty().views(), [], []) {
@@ -108,7 +126,7 @@ theorem WordLocals::bindings(self l: WordLocals, ids: List<Typed>, xs: List<Valu
 
 theorem word_leaf_facts(ctx: WordContext, live: Live, xs: List<Instr>, fits: can_pack_instrs(live, xs) = True,
     sub: instrs_allocate(xs) = True → ctx.alloc = True): WordProof(Leaf(xs), ctx) {
-    λ fuel kinds bound used used2 c after checked fresh ran scoped => {
+    λ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
         let step = Ran::of_done<WordConfig>(word_instrs(ctx.blocks, xs, c), c.io, after, ran);
         let leaf = word_leaf(live, ctx.blocks, ctx.spans, xs, fits, kinds, bound, used, used2, c, after, checked, fresh, step, scoped);
         WordFacts(leaf.scope, leaf.growth, io_extends_same(c.io, after.io, leaf.world), λ _ _ _ never => absurd(never),
@@ -117,14 +135,15 @@ theorem word_leaf_facts(ctx: WordContext, live: Live, xs: List<Instr>, fits: can
 }
 
 theorem word_seq(ctx: WordContext, a, b: Body, first: WordProof(a, ctx), rest: WordProof(b, ctx)): WordProof(Seq(a, b), ctx) {
-    λ fuel kinds bound used used2 c after checked fresh ran scoped => {
+    λ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
         let ck = Option::and_then_some(a.check(ctx.sigs, kinds), λ k => b.check(ctx.sigs, k), bound, checked);
         let fr = Option::and_then_some(a.fresh(used), λ u => b.fresh(u), used2, fresh);
         let r = Ran::then_done<WordConfig, WordConfig>(a.word_run(ctx.blocks, ctx.calls, fuel, c),
             λ mid => b.word_run(ctx.blocks, ctx.calls, fuel, mid), after, ran);
         let mid = r.witness;
-        let one = first(fuel, kinds, ck.witness, used, fr.witness, c, mid, ck.proof.left, fr.proof.left, r.proof.left, scoped);
-        let two = rest(fuel, ck.witness, bound, fr.witness, used2, mid, after, ck.proof.right, fr.proof.right, r.proof.right, one.scope.left);
+        let limits = depth_split(ctx.peak(a, fuel, c), a.word_run(ctx.blocks, ctx.calls, fuel, c), λ d => ctx.peak(b, fuel, d), ctx.cap, peaked);
+        let one = first(fuel, kinds, ck.witness, used, fr.witness, c, mid, ck.proof.left, fr.proof.left, r.proof.left, limits.left, scoped);
+        let two = rest(fuel, ck.witness, bound, fr.witness, used2, mid, after, ck.proof.right, fr.proof.right, r.proof.right, limits.right(mid, r.proof.left), one.scope.left);
         let frames = frames_trans(c.locals.views(), mid.locals.views(), after.locals.views(), used, fr.witness, used2, one.scope.right, two.scope.right);
         WordFacts(⟨two.scope.left, frames⟩, c.memory.grows_trans(mid.memory, after.memory, one.growth, two.growth),
             extends_trans(after.io.past, mid.io.past, c.io.past, two.history, one.history), two.turn,
@@ -140,7 +159,7 @@ theorem word_seq(ctx: WordContext, a, b: Body, first: WordProof(a, ctx), rest: W
 // A condition is already bound when the branch starts. Freshness keeps
 // its low bit unchanged through the selected arm, up to the loop turn.
 theorem word_branch(ctx: WordContext, id: Nat, a, b: Body, yes: WordProof(a, ctx), no: WordProof(b, ctx)): WordProof(Branch(id, a, b), ctx) {
-    λ fuel kinds bound used used2 c after checked fresh ran scoped => {
+    λ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
         let checks = a.check(ctx.sigs, kinds).and_then(λ ay => b.check(ctx.sigs, kinds).and_then(λ an => Some(meet_kinds(ay, an))));
         let has = true_of_some<List<Typed>>(has_kind(kinds, id, WordKind), checks, bound, checked);
         let both = true_some<List<Typed>>(has_kind(kinds, id, WordKind), checks, bound, checked);
@@ -174,16 +193,17 @@ theorem word_branch(ctx: WordContext, id: Nat, a, b: Body, yes: WordProof(a, ctx
                 result
             };
             (match bit as λ x => (match x { True => a.word_run(ctx.blocks, ctx.calls, fuel, c), False => b.word_run(ctx.blocks, ctx.calls, fuel, c) }) =
-                Done(after) → WordFacts(pick(x), ctx, used, used2, bound, c, after) {
-                True => λ r => {
-                    let one = yes(fuel, kinds, ca.witness, used, uy, c, after, ca.proof.left, fa.proof.left, r, scoped);
+                Done(after) → (match x { True => ctx.peak(a, fuel, c), False => ctx.peak(b, fuel, c) }) <= ctx.cap →
+                WordFacts(pick(x), ctx, used, used2, bound, c, after) {
+                True => λ r low => {
+                    let one = yes(fuel, kinds, ca.witness, used, uy, c, after, ca.proof.left, fa.proof.left, r, low, scoped);
                     widen(a, uy, ca.witness, one, branch_scopes_yes(l, d, used, uy, un, ca.witness, cb.witness, one.scope), join_ids_l(uy, un, used))
                 },
-                False => λ r => {
-                    let one = no(fuel, kinds, cb.witness, used, un, c, after, cb.proof.left, fb.proof.left, r, scoped);
+                False => λ r low => {
+                    let one = no(fuel, kinds, cb.witness, used, un, c, after, cb.proof.left, fb.proof.left, r, low, scoped);
                     widen(b, un, cb.witness, one, branch_scopes_no(l, d, used, uy, un, gy, ca.witness, cb.witness, one.scope), join_ids_r(uy, un, used, gy))
                 },
-            })(ran)
+            })(ran, peaked)
         };
         let low = λ (regs: Nat → BitVec(64)) (shows: after.locals.shown(ctx, regs, used2)) => {
             let v = register_views(regs);
@@ -210,7 +230,7 @@ theorem word_branch(ctx: WordContext, id: Nat, a, b: Body, yes: WordProof(a, ctx
 }
 
 theorem word_call_facts(ctx: WordContext, f: Nat, args, outs: List<Typed>): WordProof(Call(f, args, outs), ctx) {
-    λ fuel kinds bound used used2 c after checked fresh ran scoped => {
+    λ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
         let ok = has_kinds(kinds, args) && fits_signature(ctx.sigs, f, args, outs);
         let binds = true_some<List<Typed>>(ok, bind_kinds(kinds, outs), bound, checked);
         let has = Bool::and_true_split(true_of_some<List<Typed>>(ok, bind_kinds(kinds, outs), bound, checked)).left;
@@ -220,6 +240,7 @@ theorem word_call_facts(ctx: WordContext, f: Nat, args, outs: List<Typed>): Word
         let entry = Ran::then_done<List<Value>, WordConfig>(Ran::of(inputs, c.io), λ xs => ctx.calls(f, xs, c.memory, c.io).then(results), after, ran);
         let xs = entry.witness;
         let read = Ran::of_done<List<Value>>(inputs, c.io, xs, entry.proof.left);
+        let low = depth_some(inputs, xs, read, λ ys => ctx.peaks(f, ys, c.memory, c.io) + 1, ctx.cap, peaked);
         let call = Ran::then_done<Answer, WordConfig>(ctx.calls(f, xs, c.memory, c.io), results, after, entry.proof.right);
         let a = call.witness;
         let o = c.locals.bind_many(outs, a.words);
@@ -237,7 +258,7 @@ theorem word_call_facts(ctx: WordContext, f: Nat, args, outs: List<Typed>): Word
                 let final = l.views().agrees_of(ctx.spans, v, used2, shows, bound, scope.left.left.left);
                 let ws = read_values_lower(ctx.spans, v, l.views(), bound, final, outs, bind_kinds_has(outs, kinds, bound, binds), a.words, scope.right);
                 let lands = lands_words(outs, ctx.spare, v, zero);
-                Exists(xs, Exists(a, ⟨⟨call.proof.left, ⟨(ctx.depth + 1).le_refl(), con⟩⟩,
+                Exists(xs, Exists(a, ⟨⟨call.proof.left, ⟨low, con⟩⟩,
                     ⟨⟨read_values_lower(ctx.spans, v, c.locals.views(), kinds, before, args, has, xs, read),
                         ⟨⟨trans(cong_fn<List<BitVec(64)>, BitVec(64)>(λ ys => answer_head(ys), ws), lands.left),
                             trans(cong_fn<List<BitVec(64)>, List<BitVec(64)>>(λ ys => answer_tail(ys), ws), lands.right)⟩, refl⟩⟩, refl⟩⟩))
@@ -246,7 +267,7 @@ theorem word_call_facts(ctx: WordContext, f: Nat, args, outs: List<Typed>): Word
 }
 
 theorem word_sys(ctx: WordContext, call: SysCall): WordProof(Sys(call), ctx) {
-    λ fuel kinds bound used used2 c after checked fresh ran scoped => {
+    λ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
         let step = Ran::then_done<Config, WordConfig>(call.run(ctx.blocks, c.views()), λ d => Done(d.scalars()), after, ran);
         let d = step.witness;
         let e = Ran::done_inj<WordConfig>(d.scalars(), after, step.proof.right);
@@ -306,19 +327,21 @@ record WordPasses(ctx: WordContext, params: List<Typed>, inner: Body, inside: Li
 }
 
 fn LaterWords(ctx: WordContext, params: List<Typed>, inner: Body, inside: List<Nat>, n: Nat, later: List<Value> → Heap → Io → Ran<Ended>) → Type {
-    (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → later(state, m, io) = Done(end) →
+    (state: List<Value>) → (m: Heap) → (io: Io) → (end: Ended) → later(state, m, io) = Done(end) → ctx.pass_peak(params, inner, n, state, m, io) <= ctx.cap →
         WordPasses(ctx, params, inner, inside, n, True, state, m, io, end)
 }
 
 theorem word_tail(ctx: WordContext, params: List<Typed>, inner: Body, inside: List<Nat>, n: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
-    ih: LaterWords(ctx, params, inner, inside, n, later), c: WordConfig, end: Ended, t: Turn, more: List<Value>, last: AfterDone(later, c.views(), end, t, more)):
+    ih: LaterWords(ctx, params, inner, inside, n, later), c: WordConfig, end: Ended, t: Turn, more: List<Value>, last: AfterDone(later, c.views(), end, t, more),
+    low: (match t.again { True => ctx.pass_peak(params, inner, n, more, c.memory, c.io), False => 0 }) <= ctx.cap):
     WordPasses(ctx, params, inner, inside, n, t.again, more, c.memory, c.io, end) {
     (match t.again as λ b => (match b as λ _ => Type {
         True => later(more, c.memory, c.io) = Done(end), False => end = Ended(more, c.memory, c.io),
-    }) → WordPasses(ctx, params, inner, inside, n, b, more, c.memory, c.io, end) {
+    }) → (match b { True => ctx.pass_peak(params, inner, n, more, c.memory, c.io), False => 0 }) <= ctx.cap →
+        WordPasses(ctx, params, inner, inside, n, b, more, c.memory, c.io, end) {
         True => ih(more, c.memory, c.io, end),
-        False => λ e => rewrite(e, WordPasses(c.memory.grows_refl(), extends_refl(c.io.past), λ _ _ => ⟨refl, refl⟩)),
-    })(last)
+        False => λ e _ => rewrite(e, WordPasses(c.memory.grows_refl(), extends_refl(c.io.past), λ _ _ => ⟨refl, refl⟩)),
+    })(last, low)
 }
 
 theorem word_iteration(ctx: WordContext, params: List<Typed>, inner: Body, proof: WordProof(inner, ctx),
@@ -327,7 +350,7 @@ theorem word_iteration(ctx: WordContext, params: List<Typed>, inner: Body, proof
     later: List<Value> → Heap → Io → Ran<Ended>, ih: LaterWords(ctx, params, inner, inside, fuel, later)):
     LaterWords(ctx, params, inner, inside, Succ(fuel),
         word_pass(λ n c => inner.word_run(ctx.blocks, ctx.calls, n, c), params, inner, fuel, later)) {
-    λ state m io end ran => {
+    λ state m io end ran peaked => {
         let init = WordLocals::empty().bind_many(params, state);
         let step = λ (l: WordLocals) => inner.word_run(ctx.blocks, ctx.calls, fuel, WordConfig(l, m, io));
         let next = λ (c: WordConfig) => pass_after(λ v => inner.turn(v), later, c.views());
@@ -336,10 +359,12 @@ theorem word_iteration(ctx: WordContext, params: List<Typed>, inner: Body, proof
         let two = Ran::then_done<WordConfig, Ended>(step(l), next, end, one.proof.right);
         let c = two.witness;
         let last = pass_after_done(λ v => inner.turn(v), later, c.views(), end, two.proof.right);
-        let tail = word_tail(ctx, params, inner, inside, fuel, later, ih, c, end, last.turn, last.more, last.done);
+        let limits = ctx.pass_bounds(params, inner, fuel, state, m, io, l, Ran::of_done<WordLocals>(init, io, l, one.proof.left), peaked);
+        let low = depth_turn(inner, ctx.pass_peak(params, inner, fuel), c, last.turn, last.more, last.ended, last.read, ctx.cap, limits.right(c, two.proof.left));
+        let tail = word_tail(ctx, params, inner, inside, fuel, later, ih, c, end, last.turn, last.more, last.done, low);
         let entered = WordLocals::empty().bindings(params, state, l, m, io, [], [], u0, [], start,
             Ran::of_done<WordLocals>(init, io, l, one.proof.left), fresh, bind, word_empty_scope()).left;
-        let body = proof(fuel, start, bound, u0, inside, WordConfig(l, m, io), c, check, names, two.proof.left, entered.left.left);
+        let body = proof(fuel, start, bound, u0, inside, WordConfig(l, m, io), c, check, names, two.proof.left, limits.left, entered.left.left);
         WordPasses(m.grows_trans(c.memory, end.memory, body.growth, tail.growth),
             extends_trans(end.io.past, c.io.past, io.past, tail.history, body.history), λ absent con => {
                 let regs = c.locals.registers(ctx.spans);
@@ -366,7 +391,7 @@ theorem word_iterations(ctx: WordContext, params: List<Typed>, inner: Body, proo
     fresh: fresh_ids([], typed_ids(params)) = Some(u0), names: inner.fresh(u0) = Some(inside), fuel: Nat):
     LaterWords(ctx, params, inner, inside, fuel, word_later(λ n c => inner.word_run(ctx.blocks, ctx.calls, n, c), params, inner, fuel)) {
     match fuel {
-        Zero => λ _ _ _ _ never => absurd(never),
+        Zero => λ _ _ _ _ never _ => absurd(never),
         Succ(n) => word_iteration(ctx, params, inner, proof, start, bound, u0, inside, bind, check, fresh, names, n,
             word_later(λ k c => inner.word_run(ctx.blocks, ctx.calls, k, c), params, inner, n),
             word_iterations(ctx, params, inner, proof, start, bound, u0, inside, bind, check, fresh, names, n)),
@@ -375,7 +400,7 @@ theorem word_iterations(ctx: WordContext, params: List<Typed>, inner: Body, proo
 
 theorem word_loop(ctx: WordContext, inputs, params: List<Typed>, inner: Body, outs: List<Typed>, proof: WordProof(inner, ctx)):
     WordProof(Loop(inputs, params, inner, outs), ctx) {
-    λ fuel kinds bound used used2 c after checked fresh ran scoped => {
+    λ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
         let ck = loop_checked(ctx.sigs, kinds, bound, inputs, params, inner, outs, checked);
         let fr = loop_fresh(used, used2, inputs, params, inner, outs, fresh);
         let step = λ (n: Nat) (p: WordConfig) => inner.word_run(ctx.blocks, ctx.calls, n, p);
@@ -394,8 +419,10 @@ theorem word_loop(ctx: WordContext, inputs, params: List<Typed>, inner: Body, ou
         let bound_out = c.locals.bindings(outs, end.state, l, end.memory, end.io, used, fr.inside, used2, kinds, bound,
             Ran::of_done<WordLocals>(o, end.io, l, three.proof.left), fr.outs, ck.outs, scoped);
         let frame = bound_out.left.left;
+        let low = depth_some(args, state, Ran::of_done<List<Value>>(args, c.io, state, one.proof.left),
+            λ xs => ctx.pass_peak(params, inner, Succ(fuel), xs, c.memory, c.io), ctx.cap, peaked);
         let all = word_iterations(ctx, params, inner, proof, ck.start, ck.end, fr.start, fr.inside, ck.params, ck.body, fr.params, fr.body,
-            Succ(fuel), state, c.memory, c.io, end, two.proof.left);
+            Succ(fuel), state, c.memory, c.io, end, two.proof.left, low);
         rewrite(sym(e), WordFacts(frame, all.growth, all.history, λ _ _ _ never => absurd(never), λ regs zero shows absent con => {
             let v = register_views(regs);
             let start = shows_back(c.locals.views(), l.views(), ctx.spans, v, used, used2, frame.right, shows);
@@ -433,8 +460,8 @@ theorem Body::word_facts(self b: Body, ctx: WordContext, live: Live):
             word_loop(ctx, inputs, params, inner, outs, inner.word_facts(ctx, live, body, sub))
         },
         Sys(call) => λ _ _ => word_sys(ctx, call),
-        Exit(_) => λ _ _ _ _ _ _ _ _ _ _ _ never _ => absurd(never),
-        Again(ids) => λ _ _ fuel kinds bound used used2 c after checked fresh ran scoped => {
+        Exit(_) => λ _ _ _ _ _ _ _ _ _ _ _ never _ _ => absurd(never),
+        Again(ids) => λ _ _ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
             let eq = Ran::done_inj<WordConfig>(c, after, ran);
             let done = cong_fn<WordConfig, Ran<Config>>(λ d => Done(d.views()), eq);
             let scope = leaf_turn_scopes(kinds, bound, used, used2, c.views(), after.views(), has_kinds(kinds, ids), checked, fresh, done, scoped);
@@ -442,7 +469,7 @@ theorem Body::word_facts(self b: Body, ctx: WordContext, live: Live):
             WordFacts(scope, rewrite(sym(eq), c.memory.grows_refl()), rewrite(sym(eq), extends_refl(c.io.past)),
                 λ _ _ t e => ⟨e, held(t, e)⟩, λ _ _ _ _ _ => cong_fn<WordConfig, Now>(λ d => d.now(), sym(eq)))
         },
-        Leave(ids) => λ _ _ fuel kinds bound used used2 c after checked fresh ran scoped => {
+        Leave(ids) => λ _ _ fuel kinds bound used used2 c after checked fresh ran peaked scoped => {
             let eq = Ran::done_inj<WordConfig>(c, after, ran);
             let done = cong_fn<WordConfig, Ran<Config>>(λ d => Done(d.views()), eq);
             let scope = leaf_turn_scopes(kinds, bound, used, used2, c.views(), after.views(), has_kinds(kinds, ids), checked, fresh, done, scoped);

@@ -3,8 +3,8 @@
 import bytes_level::{run};
 import bytes_level_widths;
 import bytes_level_words;
+import bytes_level_words_peak;
 import bytes_level_words_leaf;
-import bytes_level_words_body;
 import bytes_level_words_return;
 import bytes_level_routines;
 import bytes_level_scope;
@@ -26,6 +26,7 @@ import bool;
 import list;
 import logic;
 import option;
+import nat;
 
 theorem swapped_checked(): swapped().explicit_widths() = True { refl }
 
@@ -178,23 +179,24 @@ fn retry_args() → List<Value> { [Word(0), Ref(Loc(1, 0))] }
 
 theorem retry_return(spans: Spans, io: Io):
     RoutineFacts(retry_then_call(), blocks(), peak_answers(spans, False, word_calls(retry_program().program.routines, blocks(), 1),
-        word_depth(1), 2), spans, 8, retry_args(), memory(), io, Answer([Ref(Loc(1, 0)), Word(1)], memory(), io)) {
+        word_peaks(retry_program().program.routines, blocks(), 1), 1), spans, 8, retry_args(), memory(), io, Answer([Ref(Loc(1, 0)), Word(1)], memory(), io)) {
     let q = retry_program();
     let rs = q.program.routines;
     let effects = q.word_effects(blocks(), spans, refl, ⟨Exists([7, 6, 5, 4, 3, 2, 1, 0], refl), ⟨Exists([1, 0], refl), trivial⟩⟩, 1);
     retry_then_call().word_return(blocks(), word_calls(rs, blocks(), 1), 1, program_signatures(rs), spans, retry_args(), memory(), io,
         Answer([Ref(Loc(1, 0)), Word(1)], memory(), io), [7, 6, 5, 4, 3, 2, 1, 0], refl, refl, retry_then_call().widths(),
-        refl, effects, False, λ e => absurd(e), refl).right(λ e => absurd(e))
+        refl, effects, False, λ e => absurd(e), refl, word_peaks(rs, blocks(), 1), 1, Nat::le_refl(1)).right(λ e => absurd(e))
 }
 
 // With no fuel for another pass, the exact same loop stops on Again.
 theorem retry_exhausted(spans: Spans, io: Io):
     RoutineStopFacts(retry_then_call(), blocks(), spans, retry_args(), memory(), io, StopGoing(io), 8, 0,
-        peak_answers(spans, False, word_calls(retry_program().program.routines, blocks(), 0), word_depth(0), 1),
-        peak_stops(StopGoing(io), word_calls(retry_program().program.routines, blocks(), 0), word_depth(0), 1)) {
+        peak_answers(spans, False, word_calls(retry_program().program.routines, blocks(), 0), word_peaks(retry_program().program.routines, blocks(), 0), 0),
+        peak_stops(StopGoing(io), word_calls(retry_program().program.routines, blocks(), 0), word_peaks(retry_program().program.routines, blocks(), 0), 0)) {
     let rs = retry_program().program.routines;
     retry_then_call().word_stopped(blocks(), word_calls(rs, blocks(), 0), 0, program_signatures(rs), spans, retry_args(), memory(), io,
-        StopGoing(io), [7, 6, 5, 4, 3, 2, 1, 0], refl, refl, retry_then_call().widths(), refl, λ _ _ _ _ _ e => absurd(e), λ e => e, refl)
+        StopGoing(io), [7, 6, 5, 4, 3, 2, 1, 0], refl, refl, retry_then_call().widths(), refl, λ _ _ _ _ _ e => absurd(e), λ e => e, refl,
+        word_peaks(rs, blocks(), 0), 0, Nat::le_refl(0))
 }
 
 // One bit chooses the arm, but the callee exits with the entire word.
@@ -210,11 +212,67 @@ fn exiting_program() → WordProgram {
 
 theorem callee_exits(spans: Spans, io: Io):
     RoutineStopFacts(calling_branch(), blocks(), spans, [Word(257)], memory(), io, StopExited(257, io), 3, 1,
-        peak_answers(spans, False, word_calls(exiting_program().program.routines, blocks(), 1), word_depth(1), 2),
-        peak_stops(StopExited(257, io), word_calls(exiting_program().program.routines, blocks(), 1), word_depth(1), 2)) {
+        peak_answers(spans, False, word_calls(exiting_program().program.routines, blocks(), 1), word_peaks(exiting_program().program.routines, blocks(), 1), 1),
+        peak_stops(StopExited(257, io), word_calls(exiting_program().program.routines, blocks(), 1), word_peaks(exiting_program().program.routines, blocks(), 1), 1)) {
     let q = exiting_program();
     let rs = q.program.routines;
     let effects = q.word_effects(blocks(), spans, refl, ⟨Exists([2, 1, 0], refl), ⟨Exists([0], refl), trivial⟩⟩, 1);
     calling_branch().word_stopped(blocks(), word_calls(rs, blocks(), 1), 1, program_signatures(rs), spans, [Word(257)], memory(), io,
-        StopExited(257, io), [2, 1, 0], refl, refl, calling_branch().widths(), refl, effects, λ e => e, refl)
+        StopExited(257, io), [2, 1, 0], refl, refl, calling_branch().widths(), refl, effects, λ e => e, refl,
+        word_peaks(rs, blocks(), 1), 1, Nat::le_refl(1))
+}
+
+// A loop pass does not push a frame. With too little fuel, the call
+// after the loop is unreachable. Extra fuel leaves the peak unchanged.
+theorem retry_peak(io: Io):
+    (retry_program().run_word_peak(blocks(), 1, 0, retry_args(), memory(), io) = 0) ∧
+    (retry_program().run_word_peak(blocks(), 8, 0, retry_args(), memory(), io) = 1) {
+    ⟨refl, refl⟩
+}
+
+// Count the return address even if the callee never returns. The
+// untaken branch exits locally and pushes nothing.
+theorem exit_peak(io: Io):
+    (exiting_program().run_word_peak(blocks(), 2, 0, [Word(0)], memory(), io) = 0) ∧
+    ((exiting_program().run_word_peak(blocks(), 1, 0, [Word(257)], memory(), io) = 1) ∧
+     (exiting_program().run_word_peak(blocks(), 2, 0, [Word(257)], memory(), io) = 1)) {
+    ⟨refl, ⟨refl, refl⟩⟩
+}
+
+// A pass may call before Again. Two iterations reuse the same frame.
+fn calling_loop() → WordProgram {
+    let pass = Seq(Call(1, [word_id(1)], [word_id(2)]),
+        Seq(Leaf([Compute(Equal(64, 3, 1, 2))]), Branch(3, Leave([word_id(1)]), Again([word_id(2)]))));
+    let loop = Routine([word_id(0)], Loop([word_id(0)], [word_id(1)], pass, [word_id(4)]), [word_id(4)]);
+    let next = Routine([word_id(0)], Leaf([Compute(Const(64, 1, 1))]), [word_id(1)]);
+    WordProgram(Program([loop, next]), refl)
+}
+
+theorem pass_peak(io: Io):
+    (calling_loop().run_words(blocks(), 4, 0, [Word(0)], memory(), io) = Done(Answer([Word(1)], memory(), io))) ∧
+    (calling_loop().run_word_peak(blocks(), 4, 0, [Word(0)], memory(), io) = 1) {
+    ⟨refl, refl⟩
+}
+
+// Only the second pass makes a call. The maximum must include the
+// continuation of Again, even when the first pass used no stack.
+fn late_call() → WordProgram {
+    let done = Seq(Call(1, [word_id(1)], [word_id(4)]), Leave([word_id(4)]));
+    let pass = Seq(Leaf([Compute(Const(64, 2, 1)), Compute(Equal(64, 3, 1, 2))]),
+        Branch(3, done, Again([word_id(2)])));
+    let loop = Routine([word_id(0)], Loop([word_id(0)], [word_id(1)], pass, [word_id(5)]), [word_id(5)]);
+    WordProgram(Program([loop, Routine([word_id(0)], Leaf([]), [word_id(0)])]), refl)
+}
+
+theorem later_pass_peak(io: Io):
+    (late_call().run_word_peak(blocks(), 1, 0, [Word(0)], memory(), io) = 0) ∧
+    (late_call().run_word_peak(blocks(), 2, 0, [Word(0)], memory(), io) = 1) {
+    ⟨refl, refl⟩
+}
+
+// A failed argument binding never reaches the call in the body.
+theorem refused_peak(io: Io):
+    (retry_program().run_words(blocks(), 3, 0, [], memory(), io) = Stuck(io)) ∧
+    (retry_program().run_word_peak(blocks(), 3, 0, [], memory(), io) = 0) {
+    ⟨refl, refl⟩
 }

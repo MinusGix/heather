@@ -125,11 +125,18 @@ claims about their source.
     in the caller's scalar locals.
   - [Stops](../../lib/native/bytes_level/bytes_level_words_stop.hthr)
     cover exits and fuel exhaustion, including a completed prefix followed
-    by a stopped call or pass. The [placed machine proof](../../lib/native/bytes_level/bytes_level_words_return.hthr)
-    uses these facts and the completed runs directly. A fixed room table
-    works at every depth, so induction on call fuel suffices. The
-    [guarded theorem](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
-    still uses equivalence and the original call-depth calculation.
+    by a stopped call or pass. [Routine proofs](../../lib/native/bytes_level/bytes_level_words_return.hthr)
+    use these facts and the completed runs directly for fixed placements
+    and guarded calls.
+  - [Scalar call depth](../../lib/native/bytes_level/bytes_level_words_peak.hthr)
+    counts the return address on entry to a call. Sequences and loop passes
+    take the maximum along the executed path. [Guarded lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
+    uses `stop_rooms(f, peak)` to cover both frame use and the callee's
+    entry check. `lower_tracks` allows a guard stop with an I/O prefix
+    when room is short. `lower_tracks_at` rules it out at the full bound.
+    Fixed placements use a constant room table. A separate
+    [compatibility proof](../../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+    proves equal peaks and equal room requirements for every checked run.
   - For a word arriving from a call or loop, `cast_from_word` splits a
     narrow read into an explicit `Resize` to a fresh id followed by the
     original zero or sign extension. Its proof requires the old narrow

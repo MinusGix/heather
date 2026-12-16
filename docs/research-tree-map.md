@@ -119,8 +119,10 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   [branches, loops and calls](../lib/native/bytes_level/bytes_level_words_body.hthr)
   and [stopped runs](../lib/native/bytes_level/bytes_level_words_stop.hthr)
   now supply the [placed x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr)
-  directly from scalar locals. Guarded stacks still use the original peak
-  calculation and equivalence.
+  directly from scalar locals. [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+  use the [scalar call depth](../lib/native/bytes_level/bytes_level_words_peak.hthr).
+  [Peak and room equality](../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+  holds at every fuel, including for exits and unfinished calls.
   [Separate leaf and loop checks](../issues/owned-soa-insert-staging.md)
   keep slot-map and indexed-heap insertions within normal kernel fuel.
 - **Storage** · [Halfword loads and stores](../issues/bytes-level-copy-and-halfwords.md)
