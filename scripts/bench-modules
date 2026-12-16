@@ -27,6 +27,9 @@ REAL = {
     "induct": ("std/tactic/solver_induct.hthr", "induct_hint_eq",
                ("h", "sym(sym(h))", "sym(sym(sym(sym(h))))")),
     "swiss": ("std/data/swiss_table.hthr", "byte_full_add_empty_le", GRIND),
+    "search": ("std/data/sorted_vec.hthr", "bsearch_fuel_spec",
+               ("by verify_loop()", "by verify_loop(rules := [search_loop])",
+                "by verify_loop(rules := [search_loop], contracts := [])")),
     "staged": ("native/bytes_level/bytes_level_staged.hthr", "routines_valid_cons_of", GRIND),
 }
 
@@ -155,13 +158,19 @@ def check_real_work(case, stage, counts, *, resident=False):
     elif stage == "broken":
         # Reuse the entire verified prefix, including earlier generators.
         limits = dict(modules=0, checked=0, items=1, retries=0,
-                      decoded={"swiss": 6000, "induct": 1800, "staged": 3800}[case])
+                      decoded={"swiss": 6000, "induct": 1800, "search": 2500, "staged": 3800}[case])
     elif case == "induct":
         # Ordered edits read the full demand snapshot once. Cap total
         # decodes as well as the work on the changed theorem.
         limits = dict(checked=1, items=1, decoded=1800, retries=0, queries=50)
         if written > 64 * 1024:
             yield f"published {written} bytes (limit 64 KiB)"
+    elif case == "search":
+        # Both explicit arguments select the same laws as the defaults.
+        # Only the proof and sorted_vec_rules need fresh item rows.
+        limits = dict(modules=0, checked=0, items=2, decoded=2500, retries=0, queries=30000)
+        if written > 2 * 1024 * 1024:
+            yield f"published {written} bytes (limit 2 MiB)"
     elif case == "swiss":
         # Do not rerun owned generators or restart the graph. The second
         # proof can demand additional dependencies for push_inv.
@@ -182,10 +191,11 @@ def check_real_work(case, stage, counts, *, resident=False):
             limits = dict(checked=0, items=1, retries=0, decoded=3800)
         if written > 3 * 1024 * 1024:
             yield f"published {written} bytes (limit 3 MiB)"
-    if resident and case in ("swiss", "induct"):
+    if resident and case in ("swiss", "induct", "search"):
         if stage == "edit2":
-            # The new proof may pull in a previously unused tactic.
-            limits.update(decoded=1, lookups=650 if case == "swiss" else 450)
+            # Search already has every dependency of the explicit proof.
+            limits.update(decoded=0 if case == "search" else 1,
+                          lookups={"swiss": 650, "induct": 450, "search": 128}[case])
         if stage == "broken":
             limits.update(decoded=0, lookups=0)
     if (repeat or stage == "broken") and written:

@@ -160,6 +160,7 @@ scripts/bench-modules --real induct --check --phases --timings-dir target/replay
 scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,body ms,type ms,queries'
 scripts/bench-modules --real all --check --json > target/library-edits.jsonl
 scripts/bench-modules --real swiss --resident --check --json > target/resident-edits.jsonl
+scripts/bench-modules --real search --resident --check --phases
 scripts/perf ab --mode modules --only induct --base REV --samples 1
 ```
 
@@ -175,11 +176,11 @@ A private daemon handles the remaining stages. The first changed body
 builds the checkpoint. The second changes the proof again and exercises
 the checkpoint. The benchmark verifies which process served the check.
 `replayed` includes records inherited from the prefix. Use `lookups` and
-`decoded` in JSON to see the work the daemon actually did. For induction
-and SwissTable, the second edit has a suffix lookup budget and the broken
-edit must reach the diagnostic with zero lookups. Timings cover the
-daemon's run row, including file-based instrumentation. They exclude
-client startup and transport.
+`decoded` in JSON to see the work the daemon actually did. For induction,
+SwissTable and binary search, the second edit has a suffix lookup budget
+and the broken edit must reach the diagnostic with zero lookups. Timings
+cover the daemon's run row, including file-based instrumentation. They
+exclude client startup and transport.
 
 For a release comparison, give `scripts/perf ab` the exact case name
 with `--only`. Each binary seeds its own cache. A single pair also saves
@@ -191,6 +192,7 @@ runs only the small direct and cyclic graphs.
 | --- | --- | --- |
 | `induct` | `solver_induct` | `induct_hint_eq` |
 | `swiss` | `swiss_table` | `byte_full_add_empty_le` |
+| `search` | `sorted_vec` | `bsearch_fuel_spec` |
 | `staged` | `bytes_level_staged` | `routines_valid_cons_of` |
 
 `cold` builds the closure. `prime` checks the same file again. This first
@@ -201,13 +203,20 @@ the second edit. `broken` inserts an unbound proof name and requires the
 corresponding diagnostic. `repair` restores the second edit and `undo`
 returns to the first.
 
-`--check` guards work counts, independent of machine speed. For all three
-cases, exact repeats, repairs and undo must replay without retries,
+`--check` guards work counts, independent of machine speed. In every
+case, exact repeats, repairs and undo must replay without retries,
 fresh items or kernel checks. These stages and failed edits must leave
-declaration bundles untouched. Both induction and SwissTable edits have
-budgets for [suspended attempts](../issues/demand-replay-retries.md) and
-conversion queries. Induction also bounds final-item queries during
+declaration bundles untouched. Induction, SwissTable and binary search
+edits have budgets for [suspended attempts](../issues/demand-replay-retries.md)
+and conversion queries. Induction also bounds final-item queries during
 priming. The second staged edit opens additional solver dependencies.
+
+The binary search case repeats [`by verify_loop()`](../docs/tactics/algorithm-proofs.md#verifying-a-loop)
+with the loop rule and then the contract list supplied explicitly. On
+the first repeat, the partial import must still load the Boolean lemmas
+needed to generate the structural induction principle. The two edits
+select the same laws and produce the same proof. With a resident daemon,
+the second edit must decode no declarations.
 
 The [SwissTable case](../issues/swiss-table-demand-fallback.md) exercises
 three dependencies that were easy to miss in demand order. An upstream
@@ -215,7 +224,7 @@ declaration uses `Pair` through the implicit `common` import, a bit-vector
 proof needs LRAT certificate helpers, and induction on a loop needs
 Boolean lemmas before the loop's branch equations are generated.
 The benchmark rejects a restart of the import graph on either edit.
-All three cases use the commit order of a verified snapshot. The
+All cases use the commit order of a verified snapshot. The
 benchmark counts its entire decode, including replaced records, and
 includes the source hint in module bytes. A smaller edit can therefore
 read more records while writing far fewer bytes. The first SwissTable
