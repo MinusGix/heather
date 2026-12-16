@@ -75,14 +75,30 @@ fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfC
     }
 }
 
-fn inc_refute(r: HGRefs, s: SnapInfo, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, goal: Handle) → Tac<Expr> {
+// Both replay strategies receive the path already found by the solver.
+// Keep the temporary equality in scope when a strategy adds proof binders.
+fn inc_path(r: HGRefs, s: SnapInfo, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat,
+    ss: List<UfStep<ProofEdge>>) → Tac<Expr> {
+    forest_require(forest_replay(r, s, g, f, a, ss, g.nodes.len()))
+}
+
+fn inc_refute_with(r: HGRefs, s: SnapInfo, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, goal: Handle,
+    replay: HGRefs → SnapInfo → CCGraph → BacktrackUnionFind<ProofEdge> → Nat → Nat → List<UfStep<ProofEdge>> → Tac<Expr>)
+    → Tac<Expr> {
     match inc_clash(g.neqs, f) {
         None => fail("incremental_cc: no violated disequality", []),
-        Some(c) => forest_eliminate(r, s, g, f, c, goal),
+        Some(c) => replay(r, s, g, f, c.apart.a, c.apart.b, c.path)
+            .bind(λ pf => pure(mk_hg_false_elim(r, Hd(goal), App(c.apart.reason.proof, pf)))),
     }
 }
 
-fn inc_goal(r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<Expr> {
+fn inc_refute(r: HGRefs, s: SnapInfo, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, goal: Handle) → Tac<Expr> {
+    inc_refute_with(r, s, g, f, goal, inc_path)
+}
+
+fn inc_goal_with(r: HGRefs, s: SnapInfo, g: CCGraph,
+    replay: HGRefs → SnapInfo → CCGraph → BacktrackUnionFind<ProofEdge> → Nat → Nat → List<UfStep<ProofEdge>> → Tac<Expr>)
+    → Tac<Expr> {
     let goal = s.handle_of(s.target);
     match g.incremental() {
         None => fail("incremental_cc: invalid node or equality", []),
@@ -93,7 +109,8 @@ fn inc_goal(r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<Expr> {
                 let h = HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Local(op.local.ref));
                 match inc_given(u.checkpoint(), h, g.eqs.len()) {
                     None => fail("incremental_cc: invalid assumption", []),
-                    Some(v) => inc_refute(r, s, g with { eqs = g.eqs ++ [h] }, v.close(inc_cong).forest, op.body)
+                    Some(v) => inc_refute_with(r.with_under(Some(op.local.ref)), s, g with { eqs = g.eqs ++ [h] },
+                        v.close(inc_cong).forest, op.body, replay)
                         .bind(λ pf => pure(Lam(op.local.ref, pf))),
                 }
             }),
@@ -101,14 +118,16 @@ fn inc_goal(r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<Expr> {
                 SEq => match two_args(s.args_of(s.target)) {
                     None => fail("incremental_cc: malformed equality", []),
                     Some(Pair(a, b)) => match u.forest.explain(g.cc_of_snap(a), g.cc_of_snap(b)) {
-                        None => inc_refute(r, s, g, u.forest, goal),
-                        Some(ss) => forest_require(forest_replay(r, s, g, u.forest, g.cc_of_snap(a), ss, g.nodes.len())),
+                        None => inc_refute_with(r, s, g, u.forest, goal, replay),
+                        Some(ss) => replay(r, s, g, u.forest, g.cc_of_snap(a), g.cc_of_snap(b), ss),
                     },
                 },
-                _ => inc_refute(r, s, g, u.forest, goal),
+                _ => inc_refute_with(r, s, g, u.forest, goal, replay),
             },
         },
     }
 }
+
+fn inc_goal(r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<Expr> { inc_goal_with(r, s, g, inc_path) }
 
 fn incremental_cc() → Tac<Expr> { forest_snapshot("incremental_cc: ", inc_goal) }

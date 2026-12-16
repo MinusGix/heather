@@ -1,0 +1,298 @@
+// Shared equality certificates for the binary incremental backend.
+// A pair of graph ids names a proof, in either direction. Reflexivity is
+// implicit. Every other premise must be an earlier line of the certificate.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import backtrack_union_find;
+import incremental_cc;
+import hgrind_core;
+import incremental_grind;
+
+record DagTable<A> { rows: NatMap<NatMap<A>> }
+
+fn DagTable::empty<A>() → DagTable<A> { DagTable(NatMap::empty()) }
+
+fn DagTable::get<A>(self t: DagTable<A>, a, b: Nat) → Option<A> {
+    t.rows.get(a).unwrap_or(NatMap::empty()).get(b)
+}
+
+fn DagTable::put<A>(self t: DagTable<A>, a, b: Nat, x: A) → DagTable<A> {
+    let row = t.rows.get(a).unwrap_or(NatMap::empty());
+    DagTable(t.rows.set(a, row.set(b, x)))
+}
+
+fn DagTable::known<A>(self t: DagTable<A>, a, b: Nat) → Bool {
+    if a.same(b) { True } else {
+        match t.get(a, b) { Some(_) => True, None => t.get(b, a).is_some() }
+    }
+}
+
+inductive DagRule {
+    DagGiven(index: Nat),
+    DagApp,
+    DagTrans(mid: Nat),
+}
+record DagLine { a: Nat, b: Nat, rule: DagRule }
+record CCDag { lines: List<DagLine> }
+
+record DagBuild {
+    rev: List<DagLine>,
+    seen: DagTable<Bool>,
+}
+
+fn DagBuild::add(self d: DagBuild, a, b: Nat, rule: DagRule) → DagBuild {
+    if d.seen.known(a, b) { d } else { DagBuild(Cons(DagLine(a, b, rule), d.rev), d.seen.put(a, b, True)) }
+}
+
+// Walk each demanded forest edge once. For congruence, visit both child
+// pairs first, passing the left child's memo table to the right child.
+fn dag_edge(g: CCGraph, d: DagBuild, e: ProofEdge, rec: DagBuild → Nat → Nat → Option<DagBuild>)
+    → Option<DagBuild> {
+    if d.seen.known(e.u, e.v) { Some(d) } else {
+        if e.kind.same(1) { Some(d.add(e.u, e.v, DagGiven(e.arg_a))) } else {
+            if e.kind.same(2) {
+                match g.node_at(e.u) {
+                    None => None,
+                    Some(x) => match g.node_at(e.v) {
+                        None => None,
+                        Some(y) => match rec(d, x.left, y.left) {
+                            None => None,
+                            Some(l) => match rec(l, x.right, y.right) {
+                                None => None,
+                                Some(r) => Some(r.add(e.u, e.v, DagApp)),
+                            },
+                        },
+                    },
+                }
+            } else { None }
+        }
+    }
+}
+
+fn dag_walk(ss: List<UfStep<ProofEdge>>, g: CCGraph, src: Nat, d: DagBuild,
+    rec: DagBuild → Nat → Nat → Option<DagBuild>) → Option<DagBuild> {
+    match ss {
+        Nil => Some(d),
+        Cons(st, rest) => match dag_edge(g, d, st.edge.reason, rec) {
+            None => None,
+            Some(next) => dag_walk(rest, g, src, next.add(src, st.dst(), DagTrans(st.src())), rec),
+        },
+    }
+}
+
+fn dag_build(depth: Nat, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBuild, a, b: Nat) → Option<DagBuild> {
+    if d.seen.known(a, b) { Some(d) } else {
+        match depth {
+            Zero => None,
+            Succ(k) => match f.explain(a, b) {
+                None => None,
+                Some(ss) => dag_walk(ss, g, a, d, λ acc x y => dag_build(k, g, f, acc, x, y)),
+            },
+        }
+    }
+}
+
+fn dag_from_path(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a: Nat, ss: List<UfStep<ProofEdge>>) → Option<CCDag> {
+    match dag_walk(ss, g, a, DagBuild([], DagTable::empty()), λ d x y => dag_build(f.len(), g, f, d, x, y)) {
+        None => None,
+        Some(d) => Some(CCDag(hg_rev(d.rev))),
+    }
+}
+
+fn CCGraph::proof_dag(self g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat) → Option<CCDag> {
+    match f.explain(a, b) {
+        None => None,
+        Some(ss) => dag_from_path(g, f, a, ss),
+    }
+}
+
+// Check the serialized order independently of the forest and its labels.
+// Reject a duplicate pair even when it is presented in reverse order.
+fn DagLine::valid(self p: DagLine, g: CCGraph, t: DagTable<Bool>) → Bool {
+    match p.rule {
+        DagGiven(i) => match g.eqs.nth(i) {
+            None => False,
+            Some(h) => p.a.same(h.lhs) && p.b.same(h.rhs),
+        },
+        DagTrans(m) => t.known(p.a, m) && t.known(m, p.b),
+        DagApp => match g.node_at(p.a) {
+            None => False,
+            Some(x) => match g.node_at(p.b) {
+                None => False,
+                Some(y) => (x.kind.same(1) && y.kind.same(1)) &&
+                    (t.known(x.left, y.left) && t.known(x.right, y.right)),
+            },
+        },
+    }
+}
+
+fn dag_check(ps: List<DagLine>, g: CCGraph, t: DagTable<Bool>, a, b: Nat) → Bool {
+    match ps {
+        Nil => t.known(a, b),
+        Cons(p, rest) => if t.known(p.a, p.b) { False } else {
+            if p.valid(g, t) { dag_check(rest, g, t.put(p.a, p.b, True), a, b) } else { False }
+        },
+    }
+}
+
+fn CCDag::check(self d: CCDag, g: CCGraph, a, b: Nat) → Bool {
+    ((a + 1).leb(g.nodes.len()) && (b + 1).leb(g.nodes.len())) &&
+        dag_check(d.lines, g, DagTable::empty(), a, b)
+}
+
+fn dag_givens(ps: List<DagLine>) → List<Nat> {
+    match ps {
+        Nil => [],
+        Cons(p, rest) => match p.rule {
+            DagGiven(i) => Cons(i, dag_givens(rest)),
+            _ => dag_givens(rest),
+        },
+    }
+}
+
+fn CCDag::support(self d: CCDag) → List<Nat> { dag_givens(d.lines) }
+
+// Restrict only the input facts. Graph ids, including those of applications
+// with no remaining direct premise, stay stable across all trials.
+fn dag_select(g: CCGraph, ids: List<Nat>) → List<HGEq> {
+    match ids {
+        Nil => [],
+        Cons(i, rest) => match g.eqs.nth(i) {
+            None => dag_select(g, rest),
+            Some(h) => Cons(h, dag_select(g, rest)),
+        },
+    }
+}
+
+fn dag_graph(g: CCGraph, ids: List<Nat>) → CCGraph { g with { eqs = dag_select(g, ids), neqs = [] } }
+
+fn dag_without(ids: List<Nat>, i: Nat) → List<Nat> {
+    match ids {
+        Nil => [],
+        Cons(j, rest) => if j.same(i) { dag_without(rest, i) } else { Cons(j, dag_without(rest, i)) },
+    }
+}
+
+// Trial labels are dense positions in the restricted graph. Rebase them
+// before checking the new certificate against the original snapshot.
+fn dag_rebase(ps: List<DagLine>, ids: List<Nat>) → Option<List<DagLine>> {
+    match ps {
+        Nil => Some([]),
+        Cons(p, rest) => match dag_rebase(rest, ids) {
+            None => None,
+            Some(tail) => match p.rule {
+                DagGiven(k) => match ids.nth(k) {
+                    None => None,
+                    Some(i) => Some(Cons(p with { rule = DagGiven(i) }, tail)),
+                },
+                _ => Some(Cons(p, tail)),
+            },
+        },
+    }
+}
+
+inductive DagPass { DagBad, DagMinimal, DagSmaller(next: CCDag) }
+
+fn dag_replace(sub: CCGraph, u: IncrementalCC<ProofEdge>, ids: List<Nat>, a, b: Nat) → DagPass {
+    match sub.proof_dag(u.forest, a, b) {
+        None => DagBad,
+        Some(p) => match dag_rebase(p.lines, ids) {
+            None => DagBad,
+            Some(ps) => DagSmaller(CCDag(ps)),
+        },
+    }
+}
+
+// Build the term index once and branch from the same immutable state
+// on each trial. No equality from a previous trial can leak into it.
+fn dag_seed(g: CCGraph) → Option<IncrementalCC<ProofEdge>> {
+    inc_nodes(g.nodes, IncrementalCC::new(0))
+}
+
+fn dag_trial(seed: Option<IncrementalCC<ProofEdge>>, sub: CCGraph) → Option<IncrementalCC<ProofEdge>> {
+    match seed {
+        None => None,
+        Some(u) => inc_facts(sub.eqs, 0, u),
+    }
+}
+
+fn dag_try(ids: List<Nat>, g: CCGraph, d: CCDag, a, b: Nat, seed: Option<IncrementalCC<ProofEdge>>) → DagPass {
+    match ids {
+        Nil => DagMinimal,
+        Cons(i, rest) => {
+            let keep = dag_without(d.support(), i);
+            let sub = dag_graph(g, keep);
+            match dag_trial(seed, sub) {
+                None => DagBad,
+                Some(u) => if u.forest.connected(a, b) {
+                    dag_replace(sub, u, keep, a, b)
+                } else { dag_try(rest, g, d, a, b, seed) },
+            }
+        },
+    }
+}
+
+// Restart after a deletion. The final pass tests every leaf of exactly
+// the certificate we return. A failed trial is never a negative answer.
+fn dag_shrink(fuel: Nat, g: CCGraph, d: CCDag, a, b: Nat, seed: Option<IncrementalCC<ProofEdge>>) → Option<CCDag> {
+    match fuel {
+        Zero => None,
+        Succ(k) => if d.check(g, a, b) {
+            match dag_try(d.support(), g, d, a, b, seed) {
+                DagBad => None,
+                DagMinimal => Some(d),
+                DagSmaller(p) => if (p.support().len() + 1).leb(d.support().len()) {
+                    dag_shrink(k, g, p, a, b, seed)
+                } else { None },
+            }
+        } else { None },
+    }
+}
+
+fn CCDag::minimize(self d: CCDag, g: CCGraph, a, b: Nat) → Option<CCDag> {
+    dag_shrink(d.support().len() + 1, g, d, a, b, dag_seed(g))
+}
+
+fn CCGraph::minimal_dag(self g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat) → Option<CCDag> {
+    match g.proof_dag(f, a, b) {
+        None => None,
+        Some(d) => d.minimize(g, a, b),
+    }
+}
+
+// Mark the second use of a premise in either direction. Replay needs
+// binders only for derived pairs with more than one incoming reference.
+fn dag_use(t: DagTable<Bool>, a, b: Nat) → DagTable<Bool> {
+    if a.same(b) { t } else {
+        let again = t.get(a, b).is_some();
+        t.put(a, b, again).put(b, a, again)
+    }
+}
+
+fn dag_uses(ps: List<DagLine>, g: CCGraph, t: DagTable<Bool>) → DagTable<Bool> {
+    match ps {
+        Nil => t,
+        Cons(p, rest) => {
+            let next = match p.rule {
+                DagGiven(_) => t,
+                DagTrans(m) => dag_use(dag_use(t, p.a, m), m, p.b),
+                DagApp => match g.node_at(p.a) {
+                    None => t,
+                    Some(x) => match g.node_at(p.b) {
+                        None => t,
+                        Some(y) => dag_use(dag_use(t, x.left, y.left), x.right, y.right),
+                    },
+                },
+            };
+            dag_uses(rest, g, next)
+        },
+    }
+}
+
+fn CCDag::uses(self d: CCDag, g: CCGraph) → DagTable<Bool> {
+    dag_uses(d.lines, g, DagTable::empty())
+}

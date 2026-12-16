@@ -317,13 +317,57 @@ exercise both queries and rollback. These results cover graph evidence
 discovery. Snapshot construction and conversion of evidence to Heather
 proof terms remain separate, with the kernel checking each returned term.
 
+## Milestone 5 · Shared proof DAGs and minimal assumptions
+
+Use `import dag_grind for tactics;` to opt into
+[`dag_cc()`](../../lib/std/tactic/dag_grind.hthr). It shares the incremental
+solver's snapshot, conflict scan and temporary equality handling.
+
+```heather
+theorem diamond(f, g: Nat → Nat, p: Nat → Nat → Nat, a, b: Nat, h: a = b,
+    shortcut: g(f(a)) = g(f(b))): p(f(a), g(f(a))) = p(f(b), g(f(b))) { by dag_cc() }
+```
+
+Here the forest can use both givens. Deleting the shortcut leaves a
+derivation from `h` alone. Replay binds the proof of `f(a) = f(b)` once
+and uses it under both `p` and `g`.
+
+The [certificate API](../../lib/std/tactic/cc_dag.hthr) separates three operations.
+
+* `g.proof_dag(f, a, b)` follows incremental forest explanations. A line
+  proves a pair of graph ids by a given, binary congruence or transitivity.
+  Reflexivity is implicit. Either orientation can reference an earlier line.
+* `d.check(g, a, b)` validates the lines in order with an initially empty
+  table. `d.support()` lists original equality indices. Both the ids and
+  the indices belong to the snapshot that produced the certificate.
+* `d.minimize(g, a, b)` tests deletion of each listed input using the same
+  immutable term index. Successful deletions rebuild the proof, restore
+  the original indices and restart with strictly fewer premises.
+  Invalid certificates and failed trials return `None`.
+  `g.minimal_dag(f, a, b)` combines extraction and minimization.
+
+The [proofs](../../lib/std/tactic/cc_dag_sound.hthr) establish sufficiency
+for every accepted certificate in the binary application model. For every
+successful minimization, deleting any retained equality admits a quotient
+model separating the endpoints. For a selected disequality,
+`dag_conflict_minimal` shows that the core is inconsistent and dropping
+any member, including the disequality itself, restores satisfiability.
+This is inclusion minimality within the selected explanation. Other forest
+paths or other clashes may have smaller cores. The guarantee concerns graph
+inputs, which may themselves have proofs using local hypotheses.
+
+Minimization can take quadratically many closure trials in the initial
+support size. It stays opt-in. The [certificate tests](../../lib/_tests/std/tactic/cc_dag_tests.hthr)
+check sharing, deletion, index restoration and malformed inputs. The
+[tactic tests](../../lib/_tests/std/tactic/dag_grind_tests.hthr) replay
+nested sharing, symmetry and speculative conflicts through the kernel.
+
 ## Next milestones
 
-### 5 · Speculative rewriting and shared evidence
+### 6 · Speculative rewriting
 
-Share repeated subproofs in a DAG, then minimize the input assumptions
-while retaining a replayable derivation. Try a rewrite, rebuild, inspect
-an analysis such as extraction cost, then commit or discard the branch.
+Try a rewrite, rebuild, inspect an analysis such as extraction cost, then
+commit or discard the branch.
 A later SAT client can push a decision level, learn a clause from a
 disequality conflict, and backjump using the same evidence.
 

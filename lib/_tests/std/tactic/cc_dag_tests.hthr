@@ -1,0 +1,66 @@
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import incremental_cc;
+import hgrind_core;
+import incremental_grind;
+import tactic;
+import cc_dag;
+import cc_dag_sound;
+
+fn atom() → HGNode { HGNode(0, 0, 0, 0, 0, 0, None, Blank, False, "", False, False, "", 0) }
+fn call(f, x: Nat) → HGNode { HGNode(1, f, x, 0, 0, 0, None, Blank, False, "", False, False, "", 0) }
+
+// p(f(a), g(f(a))) = p(f(b), g(f(b))). The forest uses both the
+// g(...) shortcut and a = b. After deletion f(a) = f(b) is shared.
+fn diamond() → CCGraph {
+    CCGraph([atom(), atom(), atom(), call(2, 0), call(2, 1), atom(), call(5, 3), call(5, 4),
+        atom(), call(8, 3), call(8, 4), call(9, 6), call(10, 7), atom()], [],
+        [HGEq(6, 7, Blank), HGEq(0, 1, Blank), HGEq(2, 13, Blank)], [HGNeq(11, 12, Blank)], [], [], [])
+}
+
+fn closed() → IncrementalCC<ProofEdge> { diamond().incremental().unwrap_or(IncrementalCC::new(0)) }
+fn raw() → CCDag { diamond().proof_dag(closed().forest, 11, 12).unwrap_or(CCDag([])) }
+fn small() → CCDag { raw().minimize(diamond(), 11, 12).unwrap_or(CCDag([])) }
+
+theorem initial(): raw().support().len() = 2 { refl }
+theorem valid(): raw().check(diamond(), 11, 12) = True { refl }
+theorem minimal(): diamond().minimal_dag(closed().forest, 11, 12) = Some(small()) { refl }
+theorem certified(): DagMinimalProof(diamond(), small(), 11, 12) {
+    diamond().minimal_dag_sound(closed().forest, 11, 12, small(), minimal())
+}
+theorem rebased(): small().support() = [1] { refl }
+theorem necessary(): DagEssential(diamond(), small(), 11, 12, 1) {
+    certified().essential(1, { rewrite rebased(); Inl(refl) })
+}
+theorem shared(): small().uses(diamond()).get(4, 3) = Some(True) { refl }
+theorem once(): small().lines.len() = 5 { refl }
+theorem reversed(): small().check(diamond(), 12, 11) = True { refl }
+theorem reflexive(): diamond().minimal_dag(closed().forest, 1, 1) = Some(CCDag([])) { refl }
+theorem missing(): diamond().proof_dag(closed().forest, 0, 3) = None { refl }
+theorem bounds(): CCDag([]).check(diamond(), 14, 14) = False { refl }
+theorem forward(): CCDag([DagLine(3, 4, DagApp), DagLine(0, 1, DagGiven(1))]).check(diamond(), 3, 4) = False { refl }
+theorem cycle(): CCDag([DagLine(0, 1, DagTrans(0))]).check(diamond(), 0, 1) = False { refl }
+theorem duplicate(): CCDag([DagLine(0, 1, DagGiven(1)), DagLine(1, 0, DagTrans(1))]).check(diamond(), 1, 0) = False { refl }
+theorem stale(): small().minimize(diamond() with { eqs = [] }, 11, 12) = None { refl }
+theorem wrong(): CCDag([DagLine(0, 1, DagGiven(0))]).check(diamond(), 0, 1) = False { refl }
+
+theorem minimal_conflict(): DagConflictProof(diamond(), small(), HGNeq(11, 12, Blank)) {
+    dag_conflict_minimal(diamond(), small(), HGNeq(11, 12, Blank), certified())
+}
+
+// A malformed term index makes the deletion trial fail. It cannot
+// certify a premise as essential just because the query didn't run.
+fn broken() → CCGraph { diamond() with { nodes = [atom(), call(2, 0)] } }
+theorem invalid_trial(): CCDag([DagLine(0, 1, DagGiven(1))]).minimize(broken(), 0, 1) = None { refl }
+
+// First drop the f shortcut. The rebuilt forest still uses the g
+// shortcut, which can be dropped only by another pass over the new DAG.
+fn shortcuts() → CCGraph { diamond() with { eqs = diamond().eqs ++ [HGEq(3, 4, Blank)] } }
+fn extra() → CCDag {
+    CCDag([DagLine(3, 4, DagGiven(3)), DagLine(6, 7, DagGiven(0)), DagLine(0, 1, DagGiven(1)),
+        DagLine(9, 10, DagApp), DagLine(11, 12, DagApp)])
+}
+theorem trim(): extra().minimize(shortcuts(), 11, 12) = Some(small()) { refl }
